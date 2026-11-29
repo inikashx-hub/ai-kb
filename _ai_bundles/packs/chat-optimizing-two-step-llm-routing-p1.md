@@ -606,3 +606,5 @@ jobs:
 4. Check your repo root—you will now see `_ai_bundles/` containing `llms.txt`, `hot-core.md`, `hot-recent.md`, and `cold/cold-*.<hash>.md`.
 
 ---
+
+### Step 5: Connect Your 3 Static URLs to Google AI Studio

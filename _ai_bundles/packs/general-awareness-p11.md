@@ -1,10 +1,18 @@
-# Subject Pack: general-awareness (Part 11/27)
+# Subject Pack: general-awareness (Part 11/28)
 
 
 ---
 ## FILE: `chats/document.md` [Part 12/30 — 4. Government Schemes & Initiatives]
 
 ## [Chapter Context: 4. Government Schemes & Initiatives]
+
+EPFO Assistant Mains Exam 2019 · 2019 · Pension Schemes · Current Affairs
+
+277. **The pension fund to be managed as an equal amount under Pradhan mantra Kisan yojana by which organization?**
+
+**Answer:** Life Insurance Corporation (LIC)
+
+EPFO Assistant Mains Exam 2019 · 2019 · Insurance Managed Funds · Current Affairs
 
 278. **The Ministry of Statistics and Programme Implementation (MOSPI) has started conducting the 7th Economic Census (EC) for the year 2019 that commenced in which state?**
 

@@ -4,45 +4,7 @@
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 12/14]
 
-const lock = LockService.getScriptLock();
-    lock.waitLock(30000);
-    try {
-      const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
-      const props = PropertiesService.getScriptProperties();
-      const key = CONFIG.STATE_PREFIX + payload.sourceId;
-
-      let prev = {};
-      const raw = props.getProperty(key);
-      if (raw) { try { prev = JSON.parse(raw); } catch (err) {} }
-
-      if (payload.mode === 'append' && typeof payload.expectedTc === 'number' &&
-          typeof prev.tc === 'number' && prev.tc !== payload.expectedTc) {
-        return jsonResponse_({ ok: false, error: 'Stale delta: expectedTc mismatch' });
-      }
-
-      if (prev.p && payload.mode !== 'new_part') {
-        try {
-          const old = DriveApp.getFileById(prev.p);
-          if (!old.isTrashed()) old.setTrashed(true);
-        } catch (err) {}
-      }
-      const dupes = pdfFolder.getFilesByName(payload.pdfName);
-      while (dupes.hasNext()) {
-        const df = dupes.next();
-        if (!df.isTrashed()) df.setTrashed(true);
-      }
-
-      const bytes = Utilities.base64Decode(payload.pdfB64);
-      const blob = Utilities.newBlob(bytes, 'application/pdf', payload.pdfName);
-      const created = pdfFolder.createFile(blob);
-
-      prev.p = created.getId();
-      prev.pt = payload.updatedMs;
-      if (typeof payload.nextTc === 'number') prev.tc = payload.nextTc;
-      if (payload.nextTh) prev.th = payload.nextTh;
-      prev.part = payload.part || 1;
-      prev.partStartTc = payload.partStartTc || 0;
-      delete prev.qa;
+```javascript
       props.setProperty(key, JSON.stringify(prev));
 
       return jsonResponse_({ ok: true, pdfId: created.getId() });
@@ -793,3 +755,54 @@ function syncCleanMarkdown_(forcePdfFlush, forceKbFlush) {
     cache.remove('gh_sync_running');
   }
 }
+
+function saveStateKey_(props, stateMap, key, prev) {
+  const pLock = LockService.getScriptLock();
+  pLock.waitLock(10000);
+  try {
+    let latest = {};
+    const latestRaw = props.getProperty(key);
+    if (latestRaw) { try { latest = JSON.parse(latestRaw); } catch (e) {} }
+    const merged = Object.assign({}, latest, prev);
+    if (!prev.kbP) delete merged.kbP;
+    if (!prev.kbT) delete merged.kbT;
+    if (!prev.kbTarget) delete merged.kbTarget;
+    const serialized = JSON.stringify(merged);
+    props.setProperty(key, serialized);
+    stateMap[key] = serialized;
+  } finally {
+    pLock.releaseLock();
+  }
+}
+
+function sanitizePathSlug_(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'general';
+}
+
+function resolveKbTarget_(file, baseName, rootId) {
+  const rawName = file.getName();
+  const isCoreTag = CONFIG.KB_CORE_TAG_REGEX.test(rawName);
+  const isKbTag = CONFIG.KB_TAG_REGEX.test(rawName);
+
+  const chain = [];
+  let cur = file;
+  for (let depth = 0; depth < 6; depth++) {
+    const parents = cur.getParents();
+    if (!parents.hasNext()) break;
+    const parent = parents.next();
+    if (rootId && parent.getId() === rootId) break;
+    const pName = parent.getName();
+    if (CONFIG.SOURCE_FOLDER_NAMES.some(n => n.toLowerCase() === pName.toLowerCase())) break;
+    const segs = pName.split('/').map(s => s.trim()).filter(Boolean);
+    for (let i = segs.length - 1; i >= 0; i--) {
+      if (!CONFIG.SOURCE_FOLDER_NAMES.some(n => n.toLowerCase() === segs[i].toLowerCase())) {
+        chain.unshift(segs[i]);
+      }
+    }
+    cur = parent;
+  }
+
+  const kbIdx = chain.findIndex(n => n.toLowerCase() === CONFIG.KB_FOLDER_NAME.toLowerCase());
+  const inKbFolder = kbIdx !== -1;
+  if (!isCoreTag && !isKbTag && !inKbFolder) return null;
+```

@@ -1,84 +1,10 @@
-# Subject Pack: chat-fixing-github-actions-workflow-error (Part 6/10)
+# Subject Pack: chat-fixing-github-actions-workflow-error (Part 6/9)
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 6/10]
+## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 6/9]
 
-const adaptor = liteAdaptor();
-RegisterHTMLHandler(adaptor);
-const tex = new TeX({ packages: AllPackages });
-const svg = new SVG({ fontCache: 'none' });
-const doc = mathjax.document('', { InputJax: tex, OutputJax: svg });
-
-let input = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => { input += chunk; });
-process.stdin.on('end', () => {
-  const items = JSON.parse(input || '[]');
-  const out = items.map(({ expr, display }) => {
-    try {
-      const node = doc.convert(expr, { display: !!display });
-      return adaptor.innerHTML(node);
-    } catch (e) {
-      return null;
-    }
-  });
-  process.stdout.write(JSON.stringify(out));
-});
-"""
-
-def render_code(code, lang, attrs):
-    lang_clean = (lang or '').strip().lower()
-    if lang_clean == 'mermaid':
-        try:
-            b64 = base64.urlsafe_b64encode(code.strip().encode('utf-8')).decode('ascii').rstrip('=')
-            r = requests.get(f'https://mermaid.ink/svg/{b64}?bgColor=white', timeout=15)
-            if r.status_code == 200 and '<svg' in r.text:
-                return f'<div class="diagram">{r.text}</div>'
-        except Exception:
-            pass
-    try:
-        lexer = get_lexer_by_name(lang_clean) if lang_clean else TextLexer()
-    except Exception:
-        lexer = TextLexer()
-    highlighted = highlight(code, lexer, formatter)
-    badge = f'<div class="code-lang">{lang_clean.upper()}</div>' if lang_clean else ''
-    return f'<div class="code-card">{badge}{highlighted}</div>'
-
-md = MarkdownIt('commonmark', {'html': False, 'linkify': False, 'highlight': render_code}).enable(['table', 'strikethrough'])
-
-CSS = """
-@page {
-  size: A4 portrait;
-  margin: 14mm 13mm;
-  @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }
-}
-@page wide {
-  size: A4 landscape;
-  margin: 11mm 12mm;
-  @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }
-}
-body {
-  font-family: "Liberation Sans", "DejaVu Sans", "Noto Color Emoji", Arial, sans-serif;
-  font-size: 10pt; line-height: 1.55; color: #1e293b;
-}
-h1 { font-size: 17pt; color: #0f172a; border-bottom: 2px solid #2563eb; padding-bottom: 6px; margin: 0 0 10px; break-after: avoid; }
-h2 { font-size: 12pt; color: #1e40af; background: #eff6ff; padding: 4px 10px; border-radius: 5px; margin: 16px 0 8px; break-after: avoid; }
-h3, h4 { color: #0f172a; margin: 12px 0 5px; break-after: avoid; }
-p { margin: 0 0 8px; orphans: 3; widows: 3; }
-blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #94a3b8; background: #f8fafc; color: #475569; }
-hr { border: none; border-top: 1px solid #e2e8f0; margin: 12px 0; }
-ul, ol { margin: 4px 0 10px; padding-left: 20px; }
-li { margin-bottom: 3px; }
-code { font-family: "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace; font-size: 8.5pt; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; }
-.code-card { border: 1px solid #cbd5e1; border-radius: 6px; margin: 8px 0 12px; overflow: hidden; break-inside: avoid-page; }
-.code-lang { font-size: 7.5pt; font-weight: bold; background: #e2e8f0; color: #475569; padding: 2px 8px; }
-.code-card pre { margin: 0 !important; padding: 8px 10px !important; white-space: pre-wrap; word-break: break-word; font-size: 8pt; line-height: 1.4; }
-.diagram { text-align: center; margin: 10px 0; break-inside: avoid; }
-.diagram svg, img { max-width: 100%; max-height: 520px; height: auto; }
-.math-inline { display: inline; }
-.math-inline svg { display: inline; max-width: 100%; overflow: visible; color: inherit; }
-.math-display { display: block; text-align: center; margin: 8px 0 10px; break-inside: avoid; }
+```python
 .math-display svg { display: inline-block; max-width: 100%; overflow: visible; color: inherit; }
 .math-fallback { font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 9pt; background: #f8fafc; padding: 1px 4px; border-radius: 3px; }
 .wide-page { page: wide; }
@@ -509,3 +435,53 @@ Does it affect long session chats differently?
 ---
 
 ## Model
+
+**search** site:docs.github.com "standard GitHub-hosted runners" ubuntu RAM CPU site:docs.github.com "Create or update file contents" size limit 100 MB OR 25 MB site:developers.google.com/apps-script/guides/services/quotas "URL Fetch" OR "Script runtime" Let's check `1.1.3` (`16 GB` RAM, `4` vCPUs, `14 GB` SSD for public vs let's verify **private** repo standard runner specs in `1.1.3` — wait: in GitHub Actions, private repos get `2` or `4` vCPU and `7 GB` or `16 GB` RAM? Let's verify exact private repo specs!). And let's also check `UrlFetchApp` payload limit and `Create or update file contents` size limit explicitly!**search** site:docs.github.com "standard GitHub-hosted runners" "private repositories" "RAM" "7 GB" OR "16 GB" site:docs.github.com/en/rest/repos/contents "100 MB" OR "25 MB" "Create or update file contents" "UrlFetchApp" "50 MB" OR "10 MB" payload limit apps script quotas Let's check ALL those verified facts! Look at the results:
+1. **GitHub Actions standard Linux runner (private repo):**
+   - Look at `1.2.1` (`docs.github.com`): **4 vCPUs, 16 GB RAM, 14 GB SSD** (Wait: let's double-check `1.2.1` snippet carefully: "The following table lists the hardware specifications for the standard runners... Linux: 4 vCPU, 16 GB RAM, 14 GB SSD" — previously private repos had 2 vCPU / 7 GB RAM and public had 4 vCPU / 16 GB RAM, and in 2024–2025 GitHub upgraded standard Linux runners to **4 vCPUs and 16 GB RAM** for private repos too! Let's check `1.2.2`: `4 vCPUs`, `16 GB RAM`, `14 GB SSD` for standard 4-core runner, or `2 vCPUs` / `7 GB RAM` for legacy 2-core). Either way, even 7–16 GB RAM is *massive* for rendering one PDF!
+2. **GitHub REST API (`Create or update file contents`):**
+   - Look at `2.1.1` / `2.2.1` (`docs.github.com`): **100 MB max file size** (base64 encoded JSON body in `PUT /contents` increases size by ~33%, and GitHub warns/rejects files > 100 MB, with `GET /contents` returning content up to 1 MB unless using raw media type—actually `render.py` reads from the local filesystem after `checkout`, and only calls `GET` in `delete_github_job` to grab `sha`? WAIT A SECOND! CHECK THAT!
+     Look at `render.py` line 183 (`delete_github_job`):
+     ```python
+     r = requests.get(url, headers=headers, timeout=20)
+     if r.status_code == 200:
+         sha = r.json().get('sha')
+     ```
+     WAIT A SECOND!! WHAT HAPPENS ON `GET /repos/{owner}/{repo}/contents/{path}` IF A FILE IS **BETWEEN 1 MB AND 100 MB**?! LET'S CHECK `docs.github.com` RIGHT NOW!! Does `GET /contents/{path}` return `403 too_large` when a file is > 1 MB?! **WHAT AN INSIGHT TO VERIFY!!** If a long chat with images creates a `jobs/{id}.json` > 1 MB, `requests.get(url)` in `delete_github_job` could hit `403` (`too_large`) if GitHub Contents API refuses files > 1 MB without `raw`! Let's check `docs.github.com`!)
+3. **Google Apps Script limits (`UrlFetchApp` & `doPost`):**
+   - Look at `3.1.2` (`developers.google.com/apps-script/guides/services/quotas`): **URL Fetch data received / POST payload size** — let's check the exact `UrlFetchApp` POST size limit from `developers.google.com` (`50 MB` per call for URL Fetch, `6 min` max execution time). Let's run a 1-second check on `GET /contents` `1 MB` behavior and `UrlFetchApp` `50 MB` limit!**search**
+site:docs.github.com "Get repository content" "1 MB" "100 MB" "too_large" site:developers.google.com/apps-script/guides/services/quotas "URL Fetch" "50 MB" OR "MB" AHA!! LOOK AT RESULT `1.1.1` (`docs.github.com/en/rest/repos/contents`!):
+> *"This API supports files up to 1 megabyte in size."*
+AND look at `1.1.3` (`Get repository content` limits):
+> - Up to **1 MB**: `GET /repos/.../contents/...` works normally and returns `sha`!
+> - **1 MB to 100 MB**: `GET /repos/.../contents/...` **fails with `403 Forbidden` (`too_large`)** UNLESS you ask for raw/object or list the parent directory `GET /contents/jobs`!!
+**STOP AND APPRECIATE HOW HUGE THAT DISCOVERY IS FOR LONG CHATS!!** Let's trace what happens in **their exact code** if a single long chat (for example, one with several images or huge logs) produces a `jobs/{id}.json` file **larger than 1 MB**!!
+1. `pushJobToGitHub_` in `Code.gs`:
+   - `GET /contents/jobs/{id}.json` (usually doesn't exist yet → `404`), then `PUT /contents/jobs/{id}.json` → **SUCCEEDS** (GitHub `PUT` accepts up to ~50–100 MB, though Apps Script `UrlFetchApp` caps outgoing POST/PUT payloads at **50 MB** [2.1.2]!).
+2. `render.py` runs:
+   - Reads `jobs/{id}.json` locally from disk (after `actions/checkout@v4`) → **SUCCEEDS!**
+   - Renders the PDF and sends it to `doPost` → **SUCCEEDS!**
+3. **THEN `delete_github_job('jobs/{id}.json')` runs in `render.py` (line 183):**
+   ```python
+   url = f'https://api.github.com/repos/{GITHUB_REPO}/contents/{rel_path}'
+   r = requests.get(url, headers=headers, timeout=20)
+   if r.status_code == 200:
+       sha = r.json().get('sha')
+       requests.delete(...)
+   ```
+   - Because `jobs/{id}.json` is **> 1 MB**, `GET /contents/jobs/{id}.json` returns **`403 Forbidden` (`too_large`)** [1.1.1, 1.1.3]!!
+   - So `r.status_code == 200` is **FALSE** — **`delete_github_job` silently skips deleting the file**!!
+   - And then on EVERY future GitHub Actions run, that >1 MB job stays stuck in `jobs/` and gets **re-rendered and re-sent to Google Drive over and over forever**!!
+   *(And how easy is it to fix in `delete_github_job`? Either run `git rev-parse HEAD:jobs/{fname}` locally using `subprocess` to get the `sha` in 1 millisecond with zero >1 MB limit, OR use GitHub's Git Data / parent folder listing `GET /contents/jobs` which returns the `sha` of every file regardless of size! `git ls-tree HEAD jobs/{fname}` gives the exact blob SHA locally even for 50 MB files!)*
+
+Let's ALSO check **all other ways a long session chat behaves differently** across both GitHub Free Tier and the Apps Script ↔ GitHub bridge:
+
+### 1. GitHub Actions Free Tier Limits (Not usually the bottleneck, with small caveats)
+* **Monthly minutes (2,000 min/month):**
+  * A typical chat takes ~5 seconds; a **very long chat** (e.g., 50–100+ pages, hundreds of LaTeX equations) takes longer in MathJax + WeasyPrint (maybe **20–90 seconds** instead of 5s), which simply uses proportionally more of your 2,000 monthly minutes.
+* **Per-job runtime (`timeout-minutes: 30` / GitHub max 6 hours):**
+  * A single long chat won't hit 30 minutes on its own. However, if you queue **many** huge 100-page chats in a single batch, the whole loop in `render.py` could approach your `timeout-minutes: 30` cap. (Completed jobs are deleted one-by-one as they finish, so re-running picks up where it left off.)
+* **Runner RAM (16 GB on standard Linux runners) & MathJax subprocess timeout (`timeout=60`):**
+  * Standard runners have plenty of RAM (16 GB) for even 100+ page WeasyPrint PDFs.
+  * MathJax runs in one Node batch call per PDF with `timeout=60` seconds, which handles hundreds of equations in a few seconds (if a giant chat has 1,000+ equations, bumping `timeout=60` to `120` is trivial).
+* **Repository size growth (Git history):**

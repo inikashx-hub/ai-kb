@@ -1181,7 +1181,3 @@ ESIC UDC Mains Exam 2019 · 2019 · European Countries · Current Static GK
 **Answer:** Chennai
 
 ESIC UDC Mains Exam 2019 · 2019 · City Sobriquets · Static GK
-
-194. **The Doctrine of Lapse was an annexation policy purportedly devised by**
-
-**Answer:** Lord Dalhousie

@@ -6,6 +6,10 @@
 
 ## [Chapter Context: 10. Science, Technology & Defence]
 
+IBPS Clerk Mains Exam 2020 · 2020 · DRDO Lab setup · Current Affairs
+
+147. **Exercise tiger triumph was conducted between India and which country?**
+
 **Answer:** USA.
 
 IBPS Clerk Mains Exam 2020 · 2020 · Military exercise · Current Affairs

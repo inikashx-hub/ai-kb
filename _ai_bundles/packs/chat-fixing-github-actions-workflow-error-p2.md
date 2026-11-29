@@ -1,37 +1,10 @@
-# Subject Pack: chat-fixing-github-actions-workflow-error (Part 2/10)
+# Subject Pack: chat-fixing-github-actions-workflow-error (Part 2/9)
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 2/10]
+## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 2/9]
 
-Once I see lines 1–125 of `render.py`, I'll give you an updated `render.py` (and workflow update if needed) that:
-* Fixes the `$` / `**$S$**` corruption,
-* Repairs the missing-newline `:* ` and `.* ` bullets cleanly, and
-* Renders every `$...$` and `$$...$$` LaTeX formula (`\text{}`, `\mathbf{}`, `\frac{}{}`, `\implies`, `\dots`, etc.) as **crisp vector math equations** in the PDF instead of raw code!**search**
-"mathjax-full" liteAdaptor TeX SVG convert svg node.js weasyprint inline svg vertical-align mathjax Look at `1.2.1`, `1.2.2`, `1.2.5`, and `2.1.4`!! Let's check every detail from those docs:
-1. **`mathjax-full` Node.js API (`1.2.2`, `1.2.5`):**
-   ```js
-   const { mathjax } = require('mathjax-full/js/mathjax.js');
-   const { TeX } = require('mathjax-full/js/input/tex.js');
-   const { SVG } = require('mathjax-full/js/output/svg.js');
-   const { liteAdaptor } = require('mathjax-full/js/adaptors/liteAdaptor.js');
-   const { RegisterHTMLHandler } = require('mathjax-full/js/handlers/html.js');
-   const { AllPackages } = require('mathjax-full/js/input/tex/AllPackages.js');
-   ```
-   - `const adaptor = liteAdaptor();`
-   - `RegisterHTMLHandler(adaptor);`
-   - `const tex = new TeX({ packages: AllPackages });`
-   - `const svg = new SVG({ fontCache: 'none' });` *(Crucial! `fontCache: 'none'` embeds the exact `<path>` definitions inside each `<svg>` so WeasyPrint doesn't lose glyphs or require shared `<defs>` across `<svg>` elements!)* [1.2.2, 1.2.5]
-   - `const html = mathjax.document('', { InputJax: tex, OutputJax: svg });` [1.2.2, 1.2.5]
-   - `const node = html.convert(texStr, { display: isDisplay });` [1.2.2, 1.2.5]
-   - `adaptor.innerHTML(node)` gives `<svg style="vertical-align: -0.xxxex;" width="...ex" height="...ex" ...>...</svg>`! [1.2.2, 2.1.4]
-2. **WAIT — Check WeasyPrint compatibility with MathJax `<svg>`!**
-   Look at `2.1.4` (`GitHub Kozea/WeasyPrint#1773`) and `2.2.1`: In MathJax SVG output:
-   - MathJax sets `width="...ex" height="...ex"` and `style="vertical-align: -0.xxxex;"` on the `<svg>`, AND uses `stroke="currentColor" fill="currentColor"` (which WeasyPrint supports — or explicitly inherits `color`).
-   -Wait: look at `2.1.4` carefully! Let's check if WeasyPrint has ANY quirk with MathJax SVG `ex` units or `mjx-container`! Let's run one targeted search on `WeasyPrint MathJax SVG` (`Kozea/WeasyPrint#1773` or `mathjax svg weasyprint`).**search** "WeasyPrint" mathjax svg "ex" OR "vertical-align" OR "mjx-container" Look at `1.2.1` (`WeasyPrint#1773`!) and `1.2.3`:
-- In WeasyPrint, `<mjx-container>` can be styled cleanly as `display: inline-block;` (for inline math) or `display: block; text-align: center; margin: 8px 0;` (for display math `$$...$$`)!
-- Even more important: notice in our `render.py` right now:
-  ```css
+```css
   .diagram svg, img { max-width: 100%; max-height: 520px; height: auto; }
   ```
   Notice the selector `.diagram svg, img` ONLY targets `.diagram svg` and `img` (NOT `svg` globally — good! Never apply `height: auto` to inline math `<svg>`s because `height: auto` breaks MathJax's `height="...ex"` sizing!). Putting math `<svg>`s inside `<span class="math-inline">...</span>` and `<div class="math-display">...</div>` keeps them completely isolated from `.diagram svg`!
@@ -300,3 +273,60 @@ Let's trace EVERY step carefully on real Gemini / AI Studio Markdown:
      - Can `\uE000M0\uE001` EVER be escaped by `html.escape` or `MarkdownIt`? **NEVER!**
      - Can `\uE000M0\uE001` EVER appear naturally in a user's AI Studio chat? **Practically ZERO chance** (and even if it did, only our own generated index keys `0..N-1` are substituted)!
      - Can `BeautifulSoup(..., 'html.parser')` preserve `\uE000M0\uE001` cleanly? **YES!**
+
+7. **Wait — ALSO check the `render.py` bullet fixer with `\uE000M0\uE001`!**
+   Let's trace `fix_inline_bullets(text)` on the exact `.md` file the user pasted! After code & math are replaced by `\uE000C0\uE001` and `\uE000M0\uE001`:
+   - Line in `.md`:
+     `Now, track only the coefficient of **$S$**:* $H = \text{Total} - (L + M) = \mathbf{+3S} + \dots$`
+     Becomes:
+     `Now, track only the coefficient of **\uE000M3\uE001**:* \uE000M4\uE001`
+   - When `fix_inline_bullets` sees `:* ` outside italics:
+     Does the line start with `* `? No. Is `in_italic` True? No. So `:* ` becomes `:\n\n* `!
+   - Next line:
+     `In algebra, a **coefficient** is simply the number multiplied by a variable.* In $3S$, the coefficient of $S$ is **$3$**.* In $6S$, the coefficient of $S$ is **$6$**.* In $-3S$, the coefficient of $S$ is **$-3$**.`
+     Becomes:
+     ```markdown
+     In algebra, a **coefficient** is simply the number multiplied by a variable.
+
+     * In $3S$, the coefficient of $S$ is **$3$**.
+     * In $6S$, the coefficient of $S$ is **$6$**.
+     * In $-3S$, the coefficient of $S$ is **$-3$**.
+     ```
+   - Next line:
+     `* If Statement I was $(6S - 4K \dots)$ and Statement III was $(6S - 6K \dots)$, tracking only $S$ will not distinguish between them.* *What to do:* You would then need to track a second variable (e.g., track $K$ as well) or solve the full expression.`
+     Becomes:
+     ```markdown
+     * If Statement I was ... will not distinguish between them.
+     * *What to do:* You would then need to track a second variable (e.g., track $K$ as well) or solve the full expression.
+     ```
+     (And `*What to do:*` stays intact as italic *What to do:* because `in_italic` is True at `:*`!)
+   - Next line:
+     `### Method 2: Complete 30-Second Algebraic Solution`
+     `Let the three numbers in ascending order be:* Lowest $= L$`
+     Becomes:
+     ```markdown
+     Let the three numbers in ascending order be:
+
+     * Lowest $= L$
+     * Middle $= M$
+     * Highest $= H$
+     ```
+   - Next line:
+     `Look at the given statements:* **I.** starts with $3S$ ❌`
+     Becomes:
+     ```markdown
+     Look at the given statements:
+
+     * **I.** starts with $3S$ ❌
+     * **II.** starts with $2S$ ❌
+     * **III.** starts with **$6S$** *(Only statement III is valid)*
+     ```
+   - **AND WAIT:** what about `$$\text{Average} = S - 6$$ $$\text{Total} (L + M + H) = 3 \times (S - 6) = \mathbf{3S} - 18$$` (two display math blocks on one line)?
+     In CSS, `.math-display` has `display: block;` so each `$$...$$` renders cleanly centered on its own line!
+   - **AND WAIT:** what about lines like `### 1. ...` or emoji `👉` / `❌` on Page 1–3?
+     Look at Page 1 & 2 of the PDF screenshot:
+     - On Page 1: `❌` rendered in color (`Noto Color Emoji`)!
+     - On Page 2: `👉` rendered in color!
+     - Look at `render.py` line 44:
+       `font-family: "Liberation Sans", "DejaVu Sans", "Noto Color Emoji", Arial, sans-serif;`
+       That already renders emojis nicely!

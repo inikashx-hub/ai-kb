@@ -1,59 +1,10 @@
-# Subject Pack: chat-fixing-github-actions-workflow-error (Part 7/10)
+# Subject Pack: chat-fixing-github-actions-workflow-error (Part 7/9)
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 7/10]
+## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 7/9]
 
-**search** site:docs.github.com "standard GitHub-hosted runners" ubuntu RAM CPU site:docs.github.com "Create or update file contents" size limit 100 MB OR 25 MB site:developers.google.com/apps-script/guides/services/quotas "URL Fetch" OR "Script runtime" Let's check `1.1.3` (`16 GB` RAM, `4` vCPUs, `14 GB` SSD for public vs let's verify **private** repo standard runner specs in `1.1.3` — wait: in GitHub Actions, private repos get `2` or `4` vCPU and `7 GB` or `16 GB` RAM? Let's verify exact private repo specs!). And let's also check `UrlFetchApp` payload limit and `Create or update file contents` size limit explicitly!**search** site:docs.github.com "standard GitHub-hosted runners" "private repositories" "RAM" "7 GB" OR "16 GB" site:docs.github.com/en/rest/repos/contents "100 MB" OR "25 MB" "Create or update file contents" "UrlFetchApp" "50 MB" OR "10 MB" payload limit apps script quotas Let's check ALL those verified facts! Look at the results:
-1. **GitHub Actions standard Linux runner (private repo):**
-   - Look at `1.2.1` (`docs.github.com`): **4 vCPUs, 16 GB RAM, 14 GB SSD** (Wait: let's double-check `1.2.1` snippet carefully: "The following table lists the hardware specifications for the standard runners... Linux: 4 vCPU, 16 GB RAM, 14 GB SSD" — previously private repos had 2 vCPU / 7 GB RAM and public had 4 vCPU / 16 GB RAM, and in 2024–2025 GitHub upgraded standard Linux runners to **4 vCPUs and 16 GB RAM** for private repos too! Let's check `1.2.2`: `4 vCPUs`, `16 GB RAM`, `14 GB SSD` for standard 4-core runner, or `2 vCPUs` / `7 GB RAM` for legacy 2-core). Either way, even 7–16 GB RAM is *massive* for rendering one PDF!
-2. **GitHub REST API (`Create or update file contents`):**
-   - Look at `2.1.1` / `2.2.1` (`docs.github.com`): **100 MB max file size** (base64 encoded JSON body in `PUT /contents` increases size by ~33%, and GitHub warns/rejects files > 100 MB, with `GET /contents` returning content up to 1 MB unless using raw media type—actually `render.py` reads from the local filesystem after `checkout`, and only calls `GET` in `delete_github_job` to grab `sha`? WAIT A SECOND! CHECK THAT!
-     Look at `render.py` line 183 (`delete_github_job`):
-     ```python
-     r = requests.get(url, headers=headers, timeout=20)
-     if r.status_code == 200:
-         sha = r.json().get('sha')
-     ```
-     WAIT A SECOND!! WHAT HAPPENS ON `GET /repos/{owner}/{repo}/contents/{path}` IF A FILE IS **BETWEEN 1 MB AND 100 MB**?! LET'S CHECK `docs.github.com` RIGHT NOW!! Does `GET /contents/{path}` return `403 too_large` when a file is > 1 MB?! **WHAT AN INSIGHT TO VERIFY!!** If a long chat with images creates a `jobs/{id}.json` > 1 MB, `requests.get(url)` in `delete_github_job` could hit `403` (`too_large`) if GitHub Contents API refuses files > 1 MB without `raw`! Let's check `docs.github.com`!)
-3. **Google Apps Script limits (`UrlFetchApp` & `doPost`):**
-   - Look at `3.1.2` (`developers.google.com/apps-script/guides/services/quotas`): **URL Fetch data received / POST payload size** — let's check the exact `UrlFetchApp` POST size limit from `developers.google.com` (`50 MB` per call for URL Fetch, `6 min` max execution time). Let's run a 1-second check on `GET /contents` `1 MB` behavior and `UrlFetchApp` `50 MB` limit!**search**
-site:docs.github.com "Get repository content" "1 MB" "100 MB" "too_large" site:developers.google.com/apps-script/guides/services/quotas "URL Fetch" "50 MB" OR "MB" AHA!! LOOK AT RESULT `1.1.1` (`docs.github.com/en/rest/repos/contents`!):
-> *"This API supports files up to 1 megabyte in size."*
-AND look at `1.1.3` (`Get repository content` limits):
-> - Up to **1 MB**: `GET /repos/.../contents/...` works normally and returns `sha`!
-> - **1 MB to 100 MB**: `GET /repos/.../contents/...` **fails with `403 Forbidden` (`too_large`)** UNLESS you ask for raw/object or list the parent directory `GET /contents/jobs`!!
-**STOP AND APPRECIATE HOW HUGE THAT DISCOVERY IS FOR LONG CHATS!!** Let's trace what happens in **their exact code** if a single long chat (for example, one with several images or huge logs) produces a `jobs/{id}.json` file **larger than 1 MB**!!
-1. `pushJobToGitHub_` in `Code.gs`:
-   - `GET /contents/jobs/{id}.json` (usually doesn't exist yet → `404`), then `PUT /contents/jobs/{id}.json` → **SUCCEEDS** (GitHub `PUT` accepts up to ~50–100 MB, though Apps Script `UrlFetchApp` caps outgoing POST/PUT payloads at **50 MB** [2.1.2]!).
-2. `render.py` runs:
-   - Reads `jobs/{id}.json` locally from disk (after `actions/checkout@v4`) → **SUCCEEDS!**
-   - Renders the PDF and sends it to `doPost` → **SUCCEEDS!**
-3. **THEN `delete_github_job('jobs/{id}.json')` runs in `render.py` (line 183):**
-   ```python
-   url = f'https://api.github.com/repos/{GITHUB_REPO}/contents/{rel_path}'
-   r = requests.get(url, headers=headers, timeout=20)
-   if r.status_code == 200:
-       sha = r.json().get('sha')
-       requests.delete(...)
-   ```
-   - Because `jobs/{id}.json` is **> 1 MB**, `GET /contents/jobs/{id}.json` returns **`403 Forbidden` (`too_large`)** [1.1.1, 1.1.3]!!
-   - So `r.status_code == 200` is **FALSE** — **`delete_github_job` silently skips deleting the file**!!
-   - And then on EVERY future GitHub Actions run, that >1 MB job stays stuck in `jobs/` and gets **re-rendered and re-sent to Google Drive over and over forever**!!
-   *(And how easy is it to fix in `delete_github_job`? Either run `git rev-parse HEAD:jobs/{fname}` locally using `subprocess` to get the `sha` in 1 millisecond with zero >1 MB limit, OR use GitHub's Git Data / parent folder listing `GET /contents/jobs` which returns the `sha` of every file regardless of size! `git ls-tree HEAD jobs/{fname}` gives the exact blob SHA locally even for 50 MB files!)*
-
-Let's ALSO check **all other ways a long session chat behaves differently** across both GitHub Free Tier and the Apps Script ↔ GitHub bridge:
-
-### 1. GitHub Actions Free Tier Limits (Not usually the bottleneck, with small caveats)
-* **Monthly minutes (2,000 min/month):**
-  * A typical chat takes ~5 seconds; a **very long chat** (e.g., 50–100+ pages, hundreds of LaTeX equations) takes longer in MathJax + WeasyPrint (maybe **20–90 seconds** instead of 5s), which simply uses proportionally more of your 2,000 monthly minutes.
-* **Per-job runtime (`timeout-minutes: 30` / GitHub max 6 hours):**
-  * A single long chat won't hit 30 minutes on its own. However, if you queue **many** huge 100-page chats in a single batch, the whole loop in `render.py` could approach your `timeout-minutes: 30` cap. (Completed jobs are deleted one-by-one as they finish, so re-running picks up where it left off.)
-* **Runner RAM (16 GB on standard Linux runners) & MathJax subprocess timeout (`timeout=60`):**
-  * Standard runners have plenty of RAM (16 GB) for even 100+ page WeasyPrint PDFs.
-  * MathJax runs in one Node batch call per PDF with `timeout=60` seconds, which handles hundreds of equations in a few seconds (if a giant chat has 1,000+ equations, bumping `timeout=60` to `120` is trivial).
-* **Repository size growth (Git history):**
-  * Because `jobs/{id}.json` gets committed and deleted, Git keeps old commits/blobs in history. Large chats with multiple embedded images (several MB each) grow the `.git` history faster (GitHub recommends keeping repos under ~1 GB, hard limit 5 GB). Your `actions/checkout@v4` defaults to shallow clone (`fetch-depth: 1`), so checkout speed stays fast (~1–2s), though repo storage grows over time if many multi-MB image chats pass through.
+* Because `jobs/{id}.json` gets committed and deleted, Git keeps old commits/blobs in history. Large chats with multiple embedded images (several MB each) grow the `.git` history faster (GitHub recommends keeping repos under ~1 GB, hard limit 5 GB). Your `actions/checkout@v4` defaults to shallow clone (`fetch-depth: 1`), so checkout speed stays fast (~1–2s), though repo storage grows over time if many multi-MB image chats pass through.
 
 ### 2. The **Real** Bottlenecks for Long Session Chats (File Size & API Limits!)
 Even before hitting GitHub's 2,000 minutes, long chats — especially ones with **embedded screenshots/images** — hit size caps in your current scripts:
@@ -266,3 +217,84 @@ Is there a way to render only new 10k tokens instead of 500k tokens every single
      With incremental mode, we extract `assets` **ONLY from `deltaTurns`** (`chat.turns.slice(prev.tc)`) — NOT from the old 500k tokens! That means old images in the first 500k tokens aren't re-uploaded or re-rendered either!
    - **AND WHAT ABOUT `mdText` (the `.md` file in Google Drive)?**
      For `AI Studio Markdown` (`.md` file), `ex.setContent(mdText)` updates Drive directly (no GitHub, no WeasyPrint, no MathJax — takes < 0.5 seconds even for 2 MB!). So `.md` in Drive stays complete as one single file, while **only** the GitHub PDF render (`jobs/{id}.json`) becomes incremental!
+
+5. **Let's check if the user wants us to explain how it works AND offer the ready-to-paste updated code (`Code.gs`, `render.py`, `build-pdfs.yml`) — or wait: should we give the clear explanation + ask if they want the updated files, OR give the clean solution right now?**
+   Notice how the user asked:
+   > *"Is there a way to render only new 10k tokens instead of 500k tokens every single time?"*
+   They asked a direct "Is there a way...?" question (and earlier they liked complete copy-paste scripts when ready, though right now they haven't confirmed yet whether they prefer **Option A: One merged PDF (`pypdf` append)** vs **Option B: Separate continuation Part PDFs (`Part 2`, `Part 3`)**!). Wait: let's explain clearly:
+   1. **Yes — it's very doable!** Explain the **2 ways** to do it cleanly in their exact setup:
+      - **Approach 1 (Recommended — One Single PDF + Fast Incremental Render via `pypdf`):**
+        - Apps Script stores the **turn count (`tc`)** and a **SHA-256 hash (`th`)** of all previously rendered turns in `PropertiesService`.
+        - When you add 10k new tokens to a 500k session, Apps Script checks if the first `tc` turns are unchanged.
+          - **If unchanged:** Apps Script sends **only the new 10k-token turns** (`~40 KB`) + the old PDF's Drive ID (`existingPdfId`) to GitHub.
+          - GitHub Actions runs MathJax + WeasyPrint on **only those new 10k tokens** (~2–3 seconds!), downloads the existing PDF from Apps Script (`action: 'get_pdf'`), stitches `old.pdf + delta.pdf` in **< 0.5 seconds** using Python's `pypdf`, and sends the combined PDF back (or automatically rolls over to `(Part 2)` if the PDF ever exceeds ~15 MB).
+          - **If you edited an earlier message in the middle:** The hash check automatically falls back to a full re-render so nothing gets out of sync.
+        - **Catch to keep in mind:**
+          - Because `old.pdf + delta.pdf` are merged as separate PDF pages, the new turns start at the **top of a new page** (like a new chapter/continuation) rather than mid-page at the bottom of Page 700, and page numbers work best as `Page 1, Page 2, ...` (or `Page 701...` without `"of N"`, since earlier pages already have baked-in footers unless stamped).
+          - Also, sending the merged PDF back to `doPost` still hits Apps Script's ~20–35 MB transfer limit if a single PDF gets huge (unless you auto-rollover to `Part 2` above ~15 MB).
+      - **Approach 2 (Simplest & Zero Merge Transfer — Separate Part PDFs):**
+        - Same turn-count + hash check in Apps Script, but instead of fetching and re-uploading the huge 500k PDF, GitHub renders **only the 10k new tokens** into a tiny standalone `Chat Name (Part 2).pdf` (or updates `Part 2` as you keep adding turns until `Part 2` itself gets big). Zero large file transfers, zero `doPost` size limits, ~3-second renders!
+   2. **Offer to generate the exact complete updated files (`Code.gs`, `render.py`, `build-pdfs.yml`)** as soon as they say which style they prefer:
+      - **Approach 1** (one single merged PDF via `pypdf`, with automatic `Part 2` rollover only if > 15 MB), **or**
+      - **Approach 2** (separate `Part 2` PDFs for new additions).
+
+Let's double-check that every technical detail (hash check on `turns`, `pypdf` append [2.1.1], `WeasyPrint` `counter-reset: page` [1.2.1], Apps Script 50 MB `UrlFetchApp` / ~20–35 MB `doPost` memory limit, new turns starting on a fresh page) is 100% accurate and clearly explained without making anything up!
+
+Let's write a crisp, practical, well-structured answer.Yes — you can avoid re-rendering the old 500k tokens completely by tracking **turn count + a prefix hash** in Apps Script and using **PDF appending (`pypdf`)** [2.1.1] on GitHub.
+
+Here is how it works and the two ways you can set it up:
+
+---
+
+### Core idea (how Apps Script detects "only new turns")
+In `Code.gs`, every chat is a list of turns (`chat.turns = [User, Model, User, Model, ...]`).
+1. When a chat is rendered, Apps Script saves two extra fields in `PropertiesService`:
+   * `tc`: how many turns were rendered (e.g., `84` turns)
+   * `th`: a SHA-256 hash of `chat.turns[0..83]`
+2. Later, when you add **10k new tokens** (turns `84..87`) to that 500k session:
+   * Apps Script hashes `chat.turns[0..83]` and compares it to `th`.
+   * **If it matches** (99% of the time when continuing a chat): Apps Script sends **only the new 10k-token turns** (`chat.turns.slice(84)`) + their images to GitHub (`~40 KB` JSON instead of `~5 MB`).
+   * **If it doesn't match** (you edited or deleted an earlier message in the middle): it automatically falls back to a full re-render so your PDF never goes out of sync.
+
+---
+
+### Two ways to handle the PDF output
+
+#### Option A: Keep ONE single merged PDF (`Chat Name.pdf`) — Recommended
+1. `render.py` runs MathJax + WeasyPrint **only on the new 10k tokens** (takes **~2–3 seconds** instead of minutes!).
+2. `render.py` fetches the existing `old.pdf` from Drive (via a small `get_pdf` action in Apps Script `doPost`), stitches `old.pdf + new_turns.pdf` together in **< 0.5 seconds** using Python's `pypdf` [2.1.1], and sends the combined PDF back.
+3. **Safety rollover:** If `old.pdf` ever grows past ~15 MB (approaching Apps Script's ~20–35 MB `doPost` memory ceiling), it automatically starts `Chat Name (Part 2).pdf` instead of failing.
+
+**Small visual trade-off:** The newly appended 10k-token section starts cleanly at the **top of a new page** (after the last page of `old.pdf`), and page footers work best as `"Page 701"` (using CSS `counter-reset: page` [1.2.1]) without `"of 715"` (since pages 1–700 already have their old `"Page X of 700"` text baked in).
+
+---
+
+#### Option B: Save new turns as a separate continuation PDF (`Chat Name (Part 2).pdf`)
+1. Same turn-count + hash check, and GitHub renders **only the 10k new tokens** (~2–3 seconds).
+2. Instead of downloading and re-uploading the huge 500k PDF every time, it simply saves/updates **`Chat Name (Part 2).pdf`** in Drive (and keeps appending future small updates into `Part 2` until `Part 2` itself gets large).
+3. **Benefit:** Zero large file transfers through `doPost`, zero Apps Script size limits, even faster.
+
+---
+
+If you tell me which one you prefer (**Option A: one merged PDF** or **Option B: separate Part 2 continuation PDFs**), I can give you the complete, drop-in updated `Code.gs`, `render.py`, and `build-pdfs.yml` for it!
+
+---
+
+## User
+
+Option A
+
+---
+
+## Model
+
+**search** "WeasyPrint" "counter-reset: page" "first page" OR "off by one" OR "body" Look at `1.1.3` and `1.1.4` (`GitHub Kozea/WeasyPrint` issues/docs): Look carefully at `1.1.4`:
+> *"It is not possible to change page counter directly on `@page`... `body { counter-reset: page 700; }`"*
+AND notice in `1.1.3` & `1.1.4`: in WeasyPrint, `counter-reset: page <N>` on `body` resets the counter BEFORE the first page counter increment (`1`st page becomes `N + 1`? Or `N`? Wait: in WeasyPrint issue #1167 / #1694, `counter-reset: page 2` on `body` or first element sets page 1 to `2` or `3` depending on version — let's check `1.1.1` / `1.1.4` carefully!). Actually let's check if there is an even simpler, **zero-ambiguity** way OR check `counter-reset: page 2` in WeasyPrint 62+ (`1.1.4`)! Let's run one quick search on `WeasyPrint` `counter-reset: page` `page 2` `body`.**search** site:github.com/Kozea/WeasyPrint "counter-reset: page" "counter(page)" Look at `1.1.3` (`Kozea/WeasyPrint#1167`) and `1.2.1` (`Kozea/WeasyPrint` docs!):
+- Look at `1.1.3`: `body { counter-reset: page 1; }` -> in CSS Paged Media / WeasyPrint, the root/page context increments `page` by 1 *at the start of each page*, so `body { counter-reset: page 700; }` makes the first page `701` (`700 + 1`) — OR in some CSS specs `counter-reset` on `body` sets page 1 to `700` if `body` starts *after* `@page` begins!
+Wait: look at the **even cleaner**, 100% foolproof alternative:
+- On `'full'` mode (non-incremental, e.g. 95% of chats rendered in one go): keep `"Page " counter(page) " of " counter(pages)`!
+- On `'append'` mode (incremental delta chunk): use `body { counter-reset: page <old_page_count>; }` with `"Page " counter(page)`! Wait: what if WeasyPrint starts `counter-reset: page 700` on `body` at `700` vs `701`? Actually in WeasyPrint (`#1167` / `#1694`), `counter-reset: page N` on `body` sets `page` on the first page to `N` (Wait: why? Because `@page` starts Page 1 and increments `page` from 0→1 BEFORE `body` lays out, and THEN `body { counter-reset: page N; }` resets the already-incremented counter to `N` on page 1, and Page 2 increments to `N + 1`! Look at `1.1.3` where `counter-reset: page 1` on `body` didn't double-increment to 2 — wait: let's check `1.1.3` or avoid guessing!).
+Wait — if we aren't 100% certain whether WeasyPrint 70 sets `body { counter-reset: page N }` to `N` or `N + 1`, we can ALSO label appended sections cleanly as `"Update · Page " counter(page)` (starting at 1 for each appended continuation, e.g. `Cont. p.1`, `Cont. p.2`, OR even better: **`pypdf` doesn't even need `counter-reset` to look super clean** if we write `"Cont. Page " counter(page)` or test/stamp!). WAIT — ACTUALLY, THINK ABOUT `Cont. Page 1` vs `Page 701`:
+- Look: on Page 1–700 of `old.pdf`, the bottom-right footer ALREADY says **`Page 1 of 700` ... `Page 700 of 700`**!
+- If Page 701 said `Page 701`, and Page 700 said `Page 700 of 700`, having `"Update (Turns 85–88) · p. 1"` (or `body { counter-reset: page <old_page_count + 1>; }`? No, don't risk off-by-one!) vs labeling the continuation clearly (`"Part 2 · Page 1"` or `"Update · Page " counter(page)`) is **NEVER off-by-one** and immediately tells you where the new update starts!

@@ -1,10 +1,14 @@
-# Subject Pack: general-awareness (Part 16/27)
+# Subject Pack: general-awareness (Part 16/28)
 
 
 ---
 ## FILE: `chats/document.md` [Part 17/30 — 8. Reports, Indices & Rankings]
 
 ## [Chapter Context: 8. Reports, Indices & Rankings]
+
+IBPS RRB PO Mains Exam 2019 · 2019 · NIRF Rankings · Covered in AC
+
+144. **The World Economic Outlook (WEO) is a survey conducted and published by the**
 
 **Answer:** International Monetary Fund(IMF).
 

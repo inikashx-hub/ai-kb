@@ -4,11 +4,7 @@
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 3/14]
 
-- name: Commit updated bundles
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add _ai_bundles/
+```yaml
           if git diff --staged --quiet; then
             echo "No bundle changes to commit."
           else
@@ -644,3 +640,6 @@ def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]: chunks 
     written = [] for idx, (blocks, metas) in enumerate(chunks, start=1): suffix = f"-part{idx}" if len(chunks) > 1 else "" content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "".join(blocks) short_hash = hashlib.md5(content.encode("utf-8")).hexdigest[:8] filename = f"cold-{group_name}{suffix}.{short_hash}.md" (COLD_DIR / filename).write_text(content, encoding="utf-8")
 
         titles, prompts, sections, summaries, keywords = [], [], [], [], [] seen_titles = set for m in metas: d = m["updated_date"].isoformat if m["updated_date"] else "" lbl = f"{m['title']} {m.get('part_label', '')}".strip full_t = f"{lbl} ({d})" if d else lbl if full_t not in seen_titles: seen_titles.add(full_t) titles.append(full_t) prompts.extend(m["prompts"]) sections.extend(m["sections"]) if m["summary"]: summaries.append(m["summary"]) if m["keywords"]: keywords.append(m["keywords"])
+
+        written.append( { "url": f"{RAW_BASE}/_ai_bundles/cold/{filename}", "group": f"{group_name}{suffix}", "titles": titles, "prompts": list(dict.fromkeys(prompts))[:10], "sections": list(dict.fromkeys(sections))[:16], "summaries": list(dict.fromkeys(summaries)), "keywords": list(dict.fromkeys(keywords)), } ) return written
+```

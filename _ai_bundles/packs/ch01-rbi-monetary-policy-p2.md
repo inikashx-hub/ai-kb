@@ -6,6 +6,12 @@
 
 ## [Chapter Context: 1. RBI & Monetary Policy]
 
+IBPS CLERK Mains Exam 2022 · 2022 · Regulatory Action · Current Affairs
+
+127. **What is the current (as of Oct '22) Bank Rate 2022?**
+
+**Answer:** 6.15%
+
 IBPS PO Mains Exam 2022 · 2022 · Repo Rate/Bank Rate · Static Banking & Finance
 
 128. **Name of the SupTech app that has launched by the Reserve Bank of India (RBI)**

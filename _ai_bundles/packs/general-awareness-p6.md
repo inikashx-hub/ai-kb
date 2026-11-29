@@ -1,10 +1,28 @@
-# Subject Pack: general-awareness (Part 6/27)
+# Subject Pack: general-awareness (Part 6/28)
 
 
 ---
 ## FILE: `chats/document.md` [Part 6/30 — 2. Banking & Financial Awareness]
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Banking Capital Norms · Static Banking & Finance
+
+459. **Which public sector bank has launched 'Insta Click Savings Account' uses a new form of digital KYC and Aadhaar-based OTP?**
+
+**Answer:** Bank of Baroda
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Digital Savings Account · Current Affairs
+
+460. **If the funds of firm is managed by SEBI then it is called as**
+
+**Answer:** Asset Management Company (AMC)
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · AMC SEBI Regulations · Static Banking & Finance
+
+461. **Atal Pension Yojana is regulated by?**
+
+**Answer:** PFRDA
 
 SBI Clerk Mains 2020 · Shift 1 · 2020 · Pension Scheme Regulation · Static Banking & Finance
 
@@ -867,25 +885,3 @@ RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · BHIM App Updates · Current 
 **Answer:** 50 crore
 
 RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Fraud Committee · Static Banking & Finance
-
-605. **As per the announcement of Finance Minister Nirmala Sitharaman, Andhra Bank and Corporation bank will merger of which bank?**
-
-**Answer:** Union Bank of India (UBI)
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Bank Merger · Current Affairs
-
-606. **Nearly 17 months after it began operations, which payments bank has announced winding up of its business?**
-
-**Answer:** Aditya Birla Idea Payments Bank
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Payment Bank · Current Affairs
-
-607. **The Digi smart card is launched from which bank?**
-
-**Answer:** Standard Chartered Bank
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Card Launch · Current Affairs
-
-608. **India's first interactive credit card with buttons**
-
-**Answer:** IndusInd Bank

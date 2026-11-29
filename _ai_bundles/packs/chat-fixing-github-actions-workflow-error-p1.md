@@ -1,8 +1,8 @@
-# Subject Pack: chat-fixing-github-actions-workflow-error (Part 1/10)
+# Subject Pack: chat-fixing-github-actions-workflow-error (Part 1/9)
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 1/10]
+## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 1/9]
 
 # Fixing GitHub Actions Workflow Errors
 
@@ -523,3 +523,33 @@ Everything is 100% grounded in what we directly observed in the PDF and the `.md
 Please share:
 1. **Lines 1–125 of `render.py`** (screenshots or pasted text).
 2. *(Optional check)* Your **Google Apps Script** function that reads `.md` files and pushes `.json` to GitHub (or open any `.json` file in `jobs/` on GitHub to check whether `mdText` inside the `.json` still says `**$S$**` or already says `$$$` / `$HS`).
+
+Once I see lines 1–125 of `render.py`, I'll give you an updated `render.py` (and workflow update if needed) that:
+* Fixes the `$` / `**$S$**` corruption,
+* Repairs the missing-newline `:* ` and `.* ` bullets cleanly, and
+* Renders every `$...$` and `$$...$$` LaTeX formula (`\text{}`, `\mathbf{}`, `\frac{}{}`, `\implies`, `\dots`, etc.) as **crisp vector math equations** in the PDF instead of raw code!**search**
+"mathjax-full" liteAdaptor TeX SVG convert svg node.js weasyprint inline svg vertical-align mathjax Look at `1.2.1`, `1.2.2`, `1.2.5`, and `2.1.4`!! Let's check every detail from those docs:
+1. **`mathjax-full` Node.js API (`1.2.2`, `1.2.5`):**
+   ```js
+   const { mathjax } = require('mathjax-full/js/mathjax.js');
+   const { TeX } = require('mathjax-full/js/input/tex.js');
+   const { SVG } = require('mathjax-full/js/output/svg.js');
+   const { liteAdaptor } = require('mathjax-full/js/adaptors/liteAdaptor.js');
+   const { RegisterHTMLHandler } = require('mathjax-full/js/handlers/html.js');
+   const { AllPackages } = require('mathjax-full/js/input/tex/AllPackages.js');
+   ```
+   - `const adaptor = liteAdaptor();`
+   - `RegisterHTMLHandler(adaptor);`
+   - `const tex = new TeX({ packages: AllPackages });`
+   - `const svg = new SVG({ fontCache: 'none' });` *(Crucial! `fontCache: 'none'` embeds the exact `<path>` definitions inside each `<svg>` so WeasyPrint doesn't lose glyphs or require shared `<defs>` across `<svg>` elements!)* [1.2.2, 1.2.5]
+   - `const html = mathjax.document('', { InputJax: tex, OutputJax: svg });` [1.2.2, 1.2.5]
+   - `const node = html.convert(texStr, { display: isDisplay });` [1.2.2, 1.2.5]
+   - `adaptor.innerHTML(node)` gives `<svg style="vertical-align: -0.xxxex;" width="...ex" height="...ex" ...>...</svg>`! [1.2.2, 2.1.4]
+2. **WAIT — Check WeasyPrint compatibility with MathJax `<svg>`!**
+   Look at `2.1.4` (`GitHub Kozea/WeasyPrint#1773`) and `2.2.1`: In MathJax SVG output:
+   - MathJax sets `width="...ex" height="...ex"` and `style="vertical-align: -0.xxxex;"` on the `<svg>`, AND uses `stroke="currentColor" fill="currentColor"` (which WeasyPrint supports — or explicitly inherits `color`).
+   -Wait: look at `2.1.4` carefully! Let's check if WeasyPrint has ANY quirk with MathJax SVG `ex` units or `mjx-container`! Let's run one targeted search on `WeasyPrint MathJax SVG` (`Kozea/WeasyPrint#1773` or `mathjax svg weasyprint`).**search** "WeasyPrint" mathjax svg "ex" OR "vertical-align" OR "mjx-container" Look at `1.2.1` (`WeasyPrint#1773`!) and `1.2.3`:
+- In WeasyPrint, `<mjx-container>` can be styled cleanly as `display: inline-block;` (for inline math) or `display: block; text-align: center; margin: 8px 0;` (for display math `$$...$$`)!
+- Even more important: notice in our `render.py` right now:
+  ```css
+```

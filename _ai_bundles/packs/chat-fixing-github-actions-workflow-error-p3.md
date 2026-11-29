@@ -1,66 +1,10 @@
-# Subject Pack: chat-fixing-github-actions-workflow-error (Part 3/10)
+# Subject Pack: chat-fixing-github-actions-workflow-error (Part 3/9)
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 3/10]
+## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 3/9]
 
-7. **Wait — ALSO check the `render.py` bullet fixer with `\uE000M0\uE001`!**
-   Let's trace `fix_inline_bullets(text)` on the exact `.md` file the user pasted! After code & math are replaced by `\uE000C0\uE001` and `\uE000M0\uE001`:
-   - Line in `.md`:
-     `Now, track only the coefficient of **$S$**:* $H = \text{Total} - (L + M) = \mathbf{+3S} + \dots$`
-     Becomes:
-     `Now, track only the coefficient of **\uE000M3\uE001**:* \uE000M4\uE001`
-   - When `fix_inline_bullets` sees `:* ` outside italics:
-     Does the line start with `* `? No. Is `in_italic` True? No. So `:* ` becomes `:\n\n* `!
-   - Next line:
-     `In algebra, a **coefficient** is simply the number multiplied by a variable.* In $3S$, the coefficient of $S$ is **$3$**.* In $6S$, the coefficient of $S$ is **$6$**.* In $-3S$, the coefficient of $S$ is **$-3$**.`
-     Becomes:
-     ```markdown
-     In algebra, a **coefficient** is simply the number multiplied by a variable.
-
-     * In $3S$, the coefficient of $S$ is **$3$**.
-     * In $6S$, the coefficient of $S$ is **$6$**.
-     * In $-3S$, the coefficient of $S$ is **$-3$**.
-     ```
-   - Next line:
-     `* If Statement I was $(6S - 4K \dots)$ and Statement III was $(6S - 6K \dots)$, tracking only $S$ will not distinguish between them.* *What to do:* You would then need to track a second variable (e.g., track $K$ as well) or solve the full expression.`
-     Becomes:
-     ```markdown
-     * If Statement I was ... will not distinguish between them.
-     * *What to do:* You would then need to track a second variable (e.g., track $K$ as well) or solve the full expression.
-     ```
-     (And `*What to do:*` stays intact as italic *What to do:* because `in_italic` is True at `:*`!)
-   - Next line:
-     `### Method 2: Complete 30-Second Algebraic Solution`
-     `Let the three numbers in ascending order be:* Lowest $= L$`
-     Becomes:
-     ```markdown
-     Let the three numbers in ascending order be:
-
-     * Lowest $= L$
-     * Middle $= M$
-     * Highest $= H$
-     ```
-   - Next line:
-     `Look at the given statements:* **I.** starts with $3S$ ❌`
-     Becomes:
-     ```markdown
-     Look at the given statements:
-
-     * **I.** starts with $3S$ ❌
-     * **II.** starts with $2S$ ❌
-     * **III.** starts with **$6S$** *(Only statement III is valid)*
-     ```
-   - **AND WAIT:** what about `$$\text{Average} = S - 6$$ $$\text{Total} (L + M + H) = 3 \times (S - 6) = \mathbf{3S} - 18$$` (two display math blocks on one line)?
-     In CSS, `.math-display` has `display: block;` so each `$$...$$` renders cleanly centered on its own line!
-   - **AND WAIT:** what about lines like `### 1. ...` or emoji `👉` / `❌` on Page 1–3?
-     Look at Page 1 & 2 of the PDF screenshot:
-     - On Page 1: `❌` rendered in color (`Noto Color Emoji`)!
-     - On Page 2: `👉` rendered in color!
-     - Look at `render.py` line 44:
-       `font-family: "Liberation Sans", "DejaVu Sans", "Noto Color Emoji", Arial, sans-serif;`
-       That already renders emojis nicely!
-     - Wait: check if there's an emoji/character `` (`\ufffd`)? Look at Page 3 OCR (`speedmath`), whereas Page 3 image actually rendered `speed-math` cleanly (`speed-` + newline `math`). That was just OCR misreading the hyphen!
+- Wait: check if there's an emoji/character `` (`\ufffd`)? Look at Page 3 OCR (`speedmath`), whereas Page 3 image actually rendered `speed-math` cleanly (`speed-` + newline `math`). That was just OCR misreading the hyphen!
 
 8. **WAIT — Let's ALSO check one MORE thing about `$$S$$` and `$HS`!**
    Remember we MUST be honest and clear about `$HS`, `$LS`, `$MS`, `$$$`, `$$S$$`:
@@ -548,3 +492,76 @@ def build_pdf_bytes(md_text, assets):
     soup = BeautifulSoup(md.render(clean_md), 'html.parser')
     for a in soup.find_all('a'):
         a.unwrap()
+
+    for tbl in soup.find_all('table'):
+        for cell in tbl.find_all(['th', 'td']):
+            for txt_node in list(cell.find_all(string=True)):
+                if txt_node.parent and txt_node.parent.name in ('code', 'pre'):
+                    continue
+                val = str(txt_node)
+                if re.search(r'<br\s*/?>', val, re.I):
+                    parts = re.split(r'<br\s*/?>', val, flags=re.I)
+                    new_nodes = []
+                    for idx, part in enumerate(parts):
+                        if part:
+                            new_nodes.append(NavigableString(part))
+                        if idx < len(parts) - 1:
+                            new_nodes.append(soup.new_tag('br'))
+                    if new_nodes:
+                        txt_node.replace_with(*new_nodes)
+
+        rows = tbl.find_all('tr')
+        if rows:
+            col_count = max(len(r.find_all(['th', 'td'])) for r in rows)
+            if col_count > 0:
+                max_lens = [4] * col_count
+                for r in rows:
+                    for idx, cell in enumerate(r.find_all(['th', 'td'])):
+                        if idx < col_count:
+                            for seg in cell.get_text('\n').split('\n'):
+                                max_lens[idx] = max(max_lens[idx], len(seg.strip()))
+                weights = [max(8, min(45, l + 2)) for l in max_lens]
+                total_w = sum(weights)
+                colgroup = soup.new_tag('colgroup')
+                for w in weights:
+                    colgroup.append(soup.new_tag('col', style=f'width: {(w / total_w) * 100:.1f}%;'))
+                tbl.insert(0, colgroup)
+                if col_count >= 5:
+                    tbl['class'] = tbl.get('class', []) + ['compact-tbl']
+                    wrapper = soup.new_tag('div', attrs={'class': 'wide-page'})
+                    tbl.wrap(wrapper)
+
+    rendered_svgs = render_math_batch(math_items)
+    body_html = str(soup)
+    for idx, item in enumerate(math_items):
+        svg_markup = rendered_svgs[idx] if idx < len(rendered_svgs) else None
+        cls = 'math-display' if item['display'] else 'math-inline'
+        if svg_markup:
+            replacement = f'<span class="{cls}">{svg_markup}</span>'
+        else:
+            replacement = f'<span class="{cls} math-fallback">{html.escape(item["expr"])}</span>'
+        body_html = body_html.replace(f'\uE000M{idx}\uE001', replacement)
+
+    assets_html = ''
+    for asset in assets:
+        mime = asset.get('mimeType', 'image/png')
+        b64 = asset.get('dataB64', '')
+        if b64:
+            assets_html += f'<div class="diagram"><img src="data:{mime};base64,{b64}" /></div>'
+
+    full_html = f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>{CSS}</style></head><body>{body_html}{assets_html}</body></html>'
+    return HTML(string=full_html).write_pdf()
+
+def delete_github_job(rel_path):
+    url = f'https://api.github.com/repos/{GITHUB_REPO}/contents/{rel_path}'
+    headers = {'Authorization': f'Bearer {GITHUB_TOKEN}', 'Accept': 'application/vnd.github+json'}
+    r = requests.get(url, headers=headers, timeout=20)
+    if r.status_code == 200:
+        sha = r.json().get('sha')
+        requests.delete(url, headers=headers, json={'message': f'Done {rel_path}', 'sha': sha}, timeout=20)
+
+def main():
+    if not os.path.isdir('jobs'):
+        print('No jobs directory found.')
+        return
+```

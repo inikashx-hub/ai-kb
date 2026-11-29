@@ -1,10 +1,32 @@
-# Subject Pack: general-awareness (Part 7/27)
+# Subject Pack: general-awareness (Part 7/28)
 
 
 ---
 ## FILE: `chats/document.md` [Part 7/30 — 2. Banking & Financial Awareness]
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
+
+605. **As per the announcement of Finance Minister Nirmala Sitharaman, Andhra Bank and Corporation bank will merger of which bank?**
+
+**Answer:** Union Bank of India (UBI)
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Bank Merger · Current Affairs
+
+606. **Nearly 17 months after it began operations, which payments bank has announced winding up of its business?**
+
+**Answer:** Aditya Birla Idea Payments Bank
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Payment Bank · Current Affairs
+
+607. **The Digi smart card is launched from which bank?**
+
+**Answer:** Standard Chartered Bank
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Card Launch · Current Affairs
+
+608. **India's first interactive credit card with buttons**
+
+**Answer:** IndusInd Bank
 
 Repco Bank Clerk Exam 2019 · 2019 · Banking Innovations · Covered in AC
 

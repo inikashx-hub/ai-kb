@@ -4,60 +4,7 @@
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 14/14]
 
-if (!skipQueue) {
-          const assets = collectAssets_(turnsForPdf);
-          const jobPayload = {
-            sourceId: id, updatedMs, baseName, pdfName, mode, existingPdfId,
-            expectedTc, nextTc: fullTc, nextTh: fullTh, part, partStartTc,
-            mdText: jobMdText, assets
-          };
-          if (pushJobToGitHub_(`jobs/${id}.json`, jobPayload, token)) {
-            prev.qt = updatedMs;
-            prev.qa = Date.now();
-            queuedPdfCount++;
-          }
-        }
-        saveStateKey_(props, stateMap, key, prev);
-      }
-
-      if (queuedPdfCount > 0) {
-        triggerGitHubWorkflow_(token);
-        if (!paused) props.setProperty(CONFIG.DISPATCH_STATE_KEY, String(Date.now()));
-      }
-    }
-
-    // PHASE 3: Batched Selective Sync to Public ai-kb Repo
-    const lastKbMs = Number(props.getProperty(CONFIG.KB_DISPATCH_STATE_KEY) || 0);
-    const canDispatchKb = forceKbFlush || (Date.now() - lastKbMs >= CONFIG.KB_BATCH_HOURS * 60 * 60 * 1000);
-    const kbIdleMs = CONFIG.KB_IDLE_MINUTES * 60 * 1000;
-    let kbTrackedCount = 0;
-
-    if (canDispatchKb && !paused) {
-      const kbOps = [];
-      const pendingStateUpdates = [];
-
-      for (const key of Object.keys(stateMap)) {
-        if (!key.startsWith(CONFIG.STATE_PREFIX)) continue;
-        if (kbOps.length >= CONFIG.KB_MAX_BATCH_FILES) break;
-        if (Date.now() - startTime > 240000) { paused = true; break; }
-
-        let prev = {};
-        try { prev = JSON.parse(stateMap[key]); } catch (e) { continue; }
-        if (!prev.t || !prev.m) continue;
-
-        const targetPath = prev.kbTarget || null;
-        const oldPath = prev.kbP || null;
-        if (targetPath) kbTrackedCount++;
-        if (!targetPath && !oldPath) continue;
-        if (targetPath && prev.kbT === prev.t && oldPath === targetPath) continue;
-        if (!forceKbFlush && (Date.now() - prev.t < kbIdleMs)) continue;
-
-        const id = key.slice(CONFIG.STATE_PREFIX.length);
-        let srcFile;
-        try { srcFile = DriveApp.getFileById(id); } catch (e) { continue; }
-
-        if (srcFile.isTrashed() || !targetPath) {
-          if (oldPath) {
+```javascript
             kbOps.push({ path: oldPath, content: null });
             delete prev.kbP; delete prev.kbT; delete prev.kbTarget;
             pendingStateUpdates.push({ key, prev });

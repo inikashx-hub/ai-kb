@@ -4,28 +4,7 @@
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 6/14]
 
-recent_text = (
-        f"# Tier 1: Recent Compact Chats (Last {RECENT_DAYS} Days)\n" + "".join(selected_recent)
-        if selected_recent
-        else f"# Tier 1: Recent Changes\nNo compact chats updated in the last {RECENT_DAYS} days (large compendiums are indexed in llms.txt)."
-    )
-    (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
-
-    index_entries = []
-    for group_name, items in sorted(cold_groups.items()):
-        index_entries.extend(write_cold_chunks(group_name, items))
-
-    lines = [
-        "# Knowledge Base Index (Tier 2 Cold Bundles)",
-        "# Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.",
-        "",
-    ]
-    for entry in index_entries:
-        lines.append(f"- URL: {entry['url']}")
-        lines.append(f"  Topic Group: {entry['group']}")
-        lines.append(f"  Files/Parts: {' | '.join(entry['titles'])}")
-        if entry["prompts"]:
-            lines.append(f"  User Questions: {' | '.join(entry['prompts'])}")
+lines.append(f"  User Questions: {' | '.join(entry['prompts'])}")
         if entry["sections"]:
             lines.append(f"  Topics/Chapters: {' | '.join(entry['sections'])}")
         if entry["preview"]:
@@ -614,3 +593,26 @@ Comprehensive analysis of examiner's question setting pattern for important days
 ## AI Studio
 
 I cannot complete this retrieval-grounded analysis yet because I do not currently have access to your knowledge base files:
+
+- **Gap found:** The Tier 1 Core, Tier 1 Recent, and Tier 2 Index (`llms.txt`) sources listed in the instructions are not pre-loaded in context, and attempting to fetch them returned a restriction error stating that `google:browse` can only access URLs that appear in the **user prompt** or search results (not URLs only present in system/developer instructions) [1.1][1.2][1.3].
+- Because I cannot inspect Tier 1 or `llms.txt` yet, I cannot provide an analysis grounded in your notes with exact `FILE:` citations without guessing.
+
+To unblock this, paste the following block in your next message so the Tier 1 and Tier 2 index URLs appear in the user prompt and can be read:
+
+```text
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms.txt
+Read every URL above via URL context and check whether they answer my previous question with exact FILE citations, or identify the relevant Cold Bundle URLs from llms.txt.
+```
+
+---
+
+## You
+
+Read every URL above via URL context and check whether they answer my previous question with exact FILE citations, or identify the relevant Cold Bundle URLs from llms.txt.
+
+---
+
+## AI Studio
+```

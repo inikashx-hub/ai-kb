@@ -6,6 +6,10 @@
 
 ## [Chapter Context: 18. Countries, Capitals & General Static GK]
 
+194. **The Doctrine of Lapse was an annexation policy purportedly devised by**
+
+**Answer:** Lord Dalhousie
+
 ESIC UDC Mains Exam 2019 · 2019 · Modern Indian History · Covered in AC
 
 195. **The Capital of Hungary**

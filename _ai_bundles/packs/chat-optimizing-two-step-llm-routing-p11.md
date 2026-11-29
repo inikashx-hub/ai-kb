@@ -4,44 +4,6 @@
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 11/14]
 
-function collectFiles_(folder, visited, out, sinceIso) {
-  const id = folder.getId();
-  if (visited.has(id)) return;
-  visited.add(id);
-  const fi = sinceIso
-    ? folder.searchFiles(`trashed = false and modifiedDate > "${sinceIso}"`)
-    : folder.getFiles();
-  while (fi.hasNext()) out.push(fi.next());
-  const si = folder.getFolders();
-  while (si.hasNext()) {
-    const s = si.next();
-    if (!s.isTrashed()) collectFiles_(s, visited, out, sinceIso);
-  }
-}
-
-function cleanName_(raw) {
-  return raw.replace(/\.(json|prompt|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'Untitled prompt';
-}
-```
-
-### Quick Checklist After Pasting
-1. **Save** the Apps Script (`Ctrl + S` / Save icon).
-2. Make sure you also update **`.github/workflows/build-pdfs.yml`** in `AI-Studio-pdf-worker` with the `actions/cache@v4` version from the previous message.
-3. Want to test it right away without waiting 4 hours? Select **`flushPendingPdfsNow`** from the Run dropdown in Apps Script and tap **Run**. *(Once the first cached GitHub run finishes, every run after that restores all packages from cache!)*
-
----
-
-## User
-
-Should I update version in apps script?
-
----
-
-## Model
-
-**No—you don't need to update the deployment version for this change**, and here is why:
-
-* **Time-driven triggers (`syncCleanMarkdown`) and manual runs (`flushPendingPdfsNow`)** always execute your latest saved code automatically as soon as you hit Save.
 * **Your Web App deployment (`doPost`)** only runs the pinned deployment version—**but we didn't change a single line of `doPost`**, `getSecrets_`, or `PDF_FOLDER_NAME`, so your existing `GAS_WEBHOOK_URL` will keep working identically as-is.
 
 ### If You Still Want to Sync the Version (Optional)
@@ -721,3 +683,44 @@ function doPost(e) {
       const bytes = existing.getBlob().getBytes();
       return jsonResponse_({ ok: true, pdfB64: Utilities.base64Encode(bytes) });
     }
+
+    const lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try {
+      const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
+      const props = PropertiesService.getScriptProperties();
+      const key = CONFIG.STATE_PREFIX + payload.sourceId;
+
+      let prev = {};
+      const raw = props.getProperty(key);
+      if (raw) { try { prev = JSON.parse(raw); } catch (err) {} }
+
+      if (payload.mode === 'append' && typeof payload.expectedTc === 'number' &&
+          typeof prev.tc === 'number' && prev.tc !== payload.expectedTc) {
+        return jsonResponse_({ ok: false, error: 'Stale delta: expectedTc mismatch' });
+      }
+
+      if (prev.p && payload.mode !== 'new_part') {
+        try {
+          const old = DriveApp.getFileById(prev.p);
+          if (!old.isTrashed()) old.setTrashed(true);
+        } catch (err) {}
+      }
+      const dupes = pdfFolder.getFilesByName(payload.pdfName);
+      while (dupes.hasNext()) {
+        const df = dupes.next();
+        if (!df.isTrashed()) df.setTrashed(true);
+      }
+
+      const bytes = Utilities.base64Decode(payload.pdfB64);
+      const blob = Utilities.newBlob(bytes, 'application/pdf', payload.pdfName);
+      const created = pdfFolder.createFile(blob);
+
+      prev.p = created.getId();
+      prev.pt = payload.updatedMs;
+      if (typeof payload.nextTc === 'number') prev.tc = payload.nextTc;
+      if (payload.nextTh) prev.th = payload.nextTh;
+      prev.part = payload.part || 1;
+      prev.partStartTc = payload.partStartTc || 0;
+      delete prev.qa;
+```

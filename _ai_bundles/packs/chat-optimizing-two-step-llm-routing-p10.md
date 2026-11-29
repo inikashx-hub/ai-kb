@@ -4,40 +4,7 @@
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 10/14]
 
-if (canDispatchPdf && !paused) {
-      for (const key of Object.keys(stateMap)) {
-        if (!key.startsWith(CONFIG.STATE_PREFIX)) continue;
-        if (Date.now() - startTime > 220000) { paused = true; break; }
-
-        let prev = {};
-        try { prev = JSON.parse(stateMap[key]); } catch (e) { continue; }
-        if (!prev.t) continue;
-
-        const jobInFlight = prev.qa && (Date.now() - prev.qa < 20 * 60 * 1000);
-        const needsPdf = (prev.pt !== prev.t || !prev.p) && !jobInFlight;
-        if (!needsPdf) continue;
-
-        if (!forceFlush && (Date.now() - prev.t < idleThresholdMs)) continue;
-
-        const id = key.slice(CONFIG.STATE_PREFIX.length);
-        let file;
-        try { file = DriveApp.getFileById(id); } catch (e) { continue; }
-        if (file.isTrashed() || file.getSize() > 15 * 1024 * 1024) continue;
-
-        const updatedMs = file.getLastUpdated().getTime();
-        if (!forceFlush && (Date.now() - updatedMs < idleThresholdMs)) continue;
-
-        let data;
-        try { data = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (e) { continue; }
-        if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) continue;
-
-        const chat = extractCleanChat_(data, file);
-        const baseName = cleanName_(file.getName());
-        const fullMdText = renderCleanMd_(chat);
-
-        const fullTc = chat.turns.length;
-        const fullTh = hashTurns_(chat.turns);
-        let mode = 'full', part = 1, partStartTc = 0, expectedTc = 0, existingPdfId = null;
+```javascript
         let pdfName = `${baseName}.pdf`, turnsForPdf = chat.turns, jobMdText = fullMdText, skipQueue = false;
 
         if (prev.p && typeof prev.tc === 'number' && prev.tc > 0 && prev.tc <= fullTc && prev.th) {
@@ -858,3 +825,42 @@ function getOrCreateFolder_(name) {
   while (it.hasNext()) { const f = it.next(); if (!f.isTrashed()) return f; }
   return DriveApp.createFolder(name);
 }
+
+function collectFiles_(folder, visited, out, sinceIso) {
+  const id = folder.getId();
+  if (visited.has(id)) return;
+  visited.add(id);
+  const fi = sinceIso
+    ? folder.searchFiles(`trashed = false and modifiedDate > "${sinceIso}"`)
+    : folder.getFiles();
+  while (fi.hasNext()) out.push(fi.next());
+  const si = folder.getFolders();
+  while (si.hasNext()) {
+    const s = si.next();
+    if (!s.isTrashed()) collectFiles_(s, visited, out, sinceIso);
+  }
+}
+
+function cleanName_(raw) {
+  return raw.replace(/\.(json|prompt|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'Untitled prompt';
+}
+```
+
+### Quick Checklist After Pasting
+1. **Save** the Apps Script (`Ctrl + S` / Save icon).
+2. Make sure you also update **`.github/workflows/build-pdfs.yml`** in `AI-Studio-pdf-worker` with the `actions/cache@v4` version from the previous message.
+3. Want to test it right away without waiting 4 hours? Select **`flushPendingPdfsNow`** from the Run dropdown in Apps Script and tap **Run**. *(Once the first cached GitHub run finishes, every run after that restores all packages from cache!)*
+
+---
+
+## User
+
+Should I update version in apps script?
+
+---
+
+## Model
+
+**No—you don't need to update the deployment version for this change**, and here is why:
+
+* **Time-driven triggers (`syncCleanMarkdown`) and manual runs (`flushPendingPdfsNow`)** always execute your latest saved code automatically as soon as you hit Save.

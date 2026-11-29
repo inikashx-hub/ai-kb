@@ -1,104 +1,10 @@
-# Subject Pack: chat-fixing-github-actions-workflow-error (Part 5/10)
+# Subject Pack: chat-fixing-github-actions-workflow-error (Part 5/9)
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 5/10]
+## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 5/9]
 
-function getSecrets_() {
-  const props = PropertiesService.getScriptProperties();
-  const token = (props.getProperty('GITHUB_TOKEN') || '').trim();
-  const secret = (props.getProperty('CALLBACK_SECRET') || '').trim();
-  if (!token || !secret) {
-    throw new Error('Missing GITHUB_TOKEN or CALLBACK_SECRET in Project Settings -> Script Properties.');
-  }
-  return { token, secret };
-}
-
-function syncCleanMarkdown() {
-  const cache = CacheService.getScriptCache();
-  if (cache.get('gh_sync_running')) return;
-  cache.put('gh_sync_running', '1', 300);
-
-  const startTime = Date.now();
-
-  try {
-    const { token } = getSecrets_();
-    const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
-    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
-    const visited = new Set([mdFolder.getId(), pdfFolder.getId()]);
-
-    const files = [];
-    for (const f of getSourceFolders_()) collectFiles_(f, visited, files);
-
-    const seen = new Set(files.map(f => f.getId()));
-    try {
-      const q = DriveApp.searchFiles('mimeType = "application/vnd.google-makersuite.prompt" and trashed = false');
-      while (q.hasNext()) {
-        const pf = q.next();
-        if (!seen.has(pf.getId())) { seen.add(pf.getId()); files.push(pf); }
-      }
-    } catch (e) {}
-
-    const props = PropertiesService.getScriptProperties();
-    const stateMap = props.getProperties();
-    let mdCount = 0, queuedCount = 0, paused = false;
-
-    for (const file of files) {
-      if (Date.now() - startTime > 220000) { paused = true; break; }
-      if (file.isTrashed()) continue;
-      const mime = file.getMimeType();
-      if (mime.startsWith('application/vnd.google-apps.') || mime.startsWith('image/') ||
-          mime.startsWith('video/') || mime.startsWith('audio/') || mime === 'application/pdf') continue;
-
-      const id = file.getId();
-      const updatedMs = file.getLastUpdated().getTime();
-      const key = CONFIG.STATE_PREFIX + id;
-      let prev = {};
-      if (stateMap[key]) { try { prev = JSON.parse(stateMap[key]); } catch (e) {} }
-
-      const needsMd = prev.t !== updatedMs || !prev.m;
-      const recentlyQueued = prev.qt === updatedMs && prev.qa && (Date.now() - prev.qa < 15 * 60 * 1000);
-      const needsPdf = (prev.pt !== updatedMs || !prev.p) && !recentlyQueued;
-
-      if (!needsMd && !needsPdf) continue;
-      if (file.getSize() > 15 * 1024 * 1024) continue;
-
-      let data;
-      try { data = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (e) { continue; }
-      if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) continue;
-
-      const chat = extractCleanChat_(data, file);
-      const baseName = cleanName_(file.getName());
-      const mdName = `${baseName}.md`;
-      const mdText = renderCleanMd_(chat);
-
-      let mdId = prev.m || null;
-      if (needsMd) {
-        if (!mdId) {
-          const byName = mdFolder.getFilesByName(mdName);
-          while (byName.hasNext()) {
-            const ef = byName.next();
-            if (!ef.isTrashed()) { mdId = ef.getId(); break; }
-          }
-        }
-        let updated = false;
-        if (mdId) {
-          try {
-            const ex = DriveApp.getFileById(mdId);
-            if (!ex.isTrashed()) {
-              ex.setContent(mdText);
-              if (ex.getName() !== mdName) ex.setName(mdName);
-              updated = true;
-            }
-          } catch (e) {}
-        }
-        if (!updated) mdId = mdFolder.createFile(Utilities.newBlob(mdText, 'text/markdown', mdName)).getId();
-        prev.t = updatedMs;
-        prev.m = mdId;
-        mdCount++;
-      }
-
-      if (needsPdf) {
+```javascript
         const assets = [];
         for (const turn of chat.turns) {
           for (const item of turn.items) {
@@ -711,3 +617,80 @@ const { SVG } = require('/tmp/mj/node_modules/mathjax-full/js/output/svg.js');
 const { liteAdaptor } = require('/tmp/mj/node_modules/mathjax-full/js/adaptors/liteAdaptor.js');
 const { RegisterHTMLHandler } = require('/tmp/mj/node_modules/mathjax-full/js/handlers/html.js');
 const { AllPackages } = require('/tmp/mj/node_modules/mathjax-full/js/input/tex/AllPackages.js');
+
+const adaptor = liteAdaptor();
+RegisterHTMLHandler(adaptor);
+const tex = new TeX({ packages: AllPackages });
+const svg = new SVG({ fontCache: 'none' });
+const doc = mathjax.document('', { InputJax: tex, OutputJax: svg });
+
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', chunk => { input += chunk; });
+process.stdin.on('end', () => {
+  const items = JSON.parse(input || '[]');
+  const out = items.map(({ expr, display }) => {
+    try {
+      const node = doc.convert(expr, { display: !!display });
+      return adaptor.innerHTML(node);
+    } catch (e) {
+      return null;
+    }
+  });
+  process.stdout.write(JSON.stringify(out));
+});
+"""
+
+def render_code(code, lang, attrs):
+    lang_clean = (lang or '').strip().lower()
+    if lang_clean == 'mermaid':
+        try:
+            b64 = base64.urlsafe_b64encode(code.strip().encode('utf-8')).decode('ascii').rstrip('=')
+            r = requests.get(f'https://mermaid.ink/svg/{b64}?bgColor=white', timeout=15)
+            if r.status_code == 200 and '<svg' in r.text:
+                return f'<div class="diagram">{r.text}</div>'
+        except Exception:
+            pass
+    try:
+        lexer = get_lexer_by_name(lang_clean) if lang_clean else TextLexer()
+    except Exception:
+        lexer = TextLexer()
+    highlighted = highlight(code, lexer, formatter)
+    badge = f'<div class="code-lang">{lang_clean.upper()}</div>' if lang_clean else ''
+    return f'<div class="code-card">{badge}{highlighted}</div>'
+
+md = MarkdownIt('commonmark', {'html': False, 'linkify': False, 'highlight': render_code}).enable(['table', 'strikethrough'])
+
+CSS = """
+@page {
+  size: A4 portrait;
+  margin: 14mm 13mm;
+  @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }
+}
+@page wide {
+  size: A4 landscape;
+  margin: 11mm 12mm;
+  @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }
+}
+body {
+  font-family: "Liberation Sans", "DejaVu Sans", "Noto Color Emoji", Arial, sans-serif;
+  font-size: 10pt; line-height: 1.55; color: #1e293b;
+}
+h1 { font-size: 17pt; color: #0f172a; border-bottom: 2px solid #2563eb; padding-bottom: 6px; margin: 0 0 10px; break-after: avoid; }
+h2 { font-size: 12pt; color: #1e40af; background: #eff6ff; padding: 4px 10px; border-radius: 5px; margin: 16px 0 8px; break-after: avoid; }
+h3, h4 { color: #0f172a; margin: 12px 0 5px; break-after: avoid; }
+p { margin: 0 0 8px; orphans: 3; widows: 3; }
+blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #94a3b8; background: #f8fafc; color: #475569; }
+hr { border: none; border-top: 1px solid #e2e8f0; margin: 12px 0; }
+ul, ol { margin: 4px 0 10px; padding-left: 20px; }
+li { margin-bottom: 3px; }
+code { font-family: "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace; font-size: 8.5pt; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; }
+.code-card { border: 1px solid #cbd5e1; border-radius: 6px; margin: 8px 0 12px; overflow: hidden; break-inside: avoid-page; }
+.code-lang { font-size: 7.5pt; font-weight: bold; background: #e2e8f0; color: #475569; padding: 2px 8px; }
+.code-card pre { margin: 0 !important; padding: 8px 10px !important; white-space: pre-wrap; word-break: break-word; font-size: 8pt; line-height: 1.4; }
+.diagram { text-align: center; margin: 10px 0; break-inside: avoid; }
+.diagram svg, img { max-width: 100%; max-height: 520px; height: auto; }
+.math-inline { display: inline; }
+.math-inline svg { display: inline; max-width: 100%; overflow: visible; color: inherit; }
+.math-display { display: block; text-align: center; margin: 8px 0 10px; break-inside: avoid; }
+```

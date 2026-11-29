@@ -879,7 +879,3 @@ IBPS RRB Clerk Mains Exam 2019 · 2019 · Peace Index · Current Affairs
 143. **Which institute tops NIRF higher education rankings**
 
 **Answer:** IIT-Madras
-
-IBPS RRB PO Mains Exam 2019 · 2019 · NIRF Rankings · Covered in AC
-
-144. **The World Economic Outlook (WEO) is a survey conducted and published by the**

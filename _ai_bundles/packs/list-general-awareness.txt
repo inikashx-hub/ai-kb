@@ -1,6 +1,6 @@
 # 1-Turn Packs — Subject: General Awareness
 
-## PACK: General Awareness (All) [general-awareness] (27 Parts — Topic Index)
+## PACK: General Awareness (All) [general-awareness] (28 Parts — Topic Index)
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-index.md
 Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.
 
@@ -44,8 +44,9 @@ https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch08
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch08-reports-indices-rankings-p2.md
 Read every URL above via URL context and answer my question with exact FILE citations.
 
-## PACK: 9. MoUs, Partnerships & Acquisitions [ch09-mous-partnerships-acquisitions] (1 URLs)
+## PACK: 9. MoUs, Partnerships & Acquisitions [ch09-mous-partnerships-acquisitions] (2 URLs)
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch09-mous-partnerships-acquisitions-p1.md
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch09-mous-partnerships-acquisitions-p2.md
 Read every URL above via URL context and answer my question with exact FILE citations.
 
 ## PACK: 10. Science, Technology & Defence [ch10-science-technology-defence] (2 URLs)

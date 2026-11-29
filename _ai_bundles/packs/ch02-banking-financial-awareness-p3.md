@@ -6,6 +6,16 @@
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
 
+IBPS PO Mains Exam 2022 · 2022 · UPI Services · Current Affairs
+
+288. **In December 2021, SBI acquired a minority stake in JSW Cement for Rs 100 crore through CCPS. What does CCPS stand for?**
+
+**Answer:** -Compulsorily Convertible Preference Shares (CCPS)
+
+IBPS PO Mains Exam 2022 · 2022 · Financial Instruments · Static Banking & Finance
+
+289. **Affairscloud Excluded News**
+
 **Answer:** 1 (Q27)
 
 IBPS RRB CLERK Mains Exam 2022 · 2022 · General Knowledge · Static Banking & Finance
@@ -1025,21 +1035,3 @@ SBI Clerk Mains 2020 · Shift 1 · 2020 · Digital Payment Launch · Current Aff
 458. **What is the minimum paid up capital for retail banking under a new umbrella entity?**
 
 **Answer:** 500Cr.
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Banking Capital Norms · Static Banking & Finance
-
-459. **Which public sector bank has launched 'Insta Click Savings Account' uses a new form of digital KYC and Aadhaar-based OTP?**
-
-**Answer:** Bank of Baroda
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Digital Savings Account · Current Affairs
-
-460. **If the funds of firm is managed by SEBI then it is called as**
-
-**Answer:** Asset Management Company (AMC)
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · AMC SEBI Regulations · Static Banking & Finance
-
-461. **Atal Pension Yojana is regulated by?**
-
-**Answer:** PFRDA

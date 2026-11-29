@@ -1,81 +1,10 @@
-# Subject Pack: miscellaneous (Part 4/24)
+# Subject Pack: miscellaneous (Part 4/23)
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 4/10]
+## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 4/9]
 
-for tbl in soup.find_all('table'):
-        for cell in tbl.find_all(['th', 'td']):
-            for txt_node in list(cell.find_all(string=True)):
-                if txt_node.parent and txt_node.parent.name in ('code', 'pre'):
-                    continue
-                val = str(txt_node)
-                if re.search(r'<br\s*/?>', val, re.I):
-                    parts = re.split(r'<br\s*/?>', val, flags=re.I)
-                    new_nodes = []
-                    for idx, part in enumerate(parts):
-                        if part:
-                            new_nodes.append(NavigableString(part))
-                        if idx < len(parts) - 1:
-                            new_nodes.append(soup.new_tag('br'))
-                    if new_nodes:
-                        txt_node.replace_with(*new_nodes)
-
-        rows = tbl.find_all('tr')
-        if rows:
-            col_count = max(len(r.find_all(['th', 'td'])) for r in rows)
-            if col_count > 0:
-                max_lens = [4] * col_count
-                for r in rows:
-                    for idx, cell in enumerate(r.find_all(['th', 'td'])):
-                        if idx < col_count:
-                            for seg in cell.get_text('\n').split('\n'):
-                                max_lens[idx] = max(max_lens[idx], len(seg.strip()))
-                weights = [max(8, min(45, l + 2)) for l in max_lens]
-                total_w = sum(weights)
-                colgroup = soup.new_tag('colgroup')
-                for w in weights:
-                    colgroup.append(soup.new_tag('col', style=f'width: {(w / total_w) * 100:.1f}%;'))
-                tbl.insert(0, colgroup)
-                if col_count >= 5:
-                    tbl['class'] = tbl.get('class', []) + ['compact-tbl']
-                    wrapper = soup.new_tag('div', attrs={'class': 'wide-page'})
-                    tbl.wrap(wrapper)
-
-    rendered_svgs = render_math_batch(math_items)
-    body_html = str(soup)
-    for idx, item in enumerate(math_items):
-        svg_markup = rendered_svgs[idx] if idx < len(rendered_svgs) else None
-        cls = 'math-display' if item['display'] else 'math-inline'
-        if svg_markup:
-            replacement = f'<span class="{cls}">{svg_markup}</span>'
-        else:
-            replacement = f'<span class="{cls} math-fallback">{html.escape(item["expr"])}</span>'
-        body_html = body_html.replace(f'\uE000M{idx}\uE001', replacement)
-
-    assets_html = ''
-    for asset in assets:
-        mime = asset.get('mimeType', 'image/png')
-        b64 = asset.get('dataB64', '')
-        if b64:
-            assets_html += f'<div class="diagram"><img src="data:{mime};base64,{b64}" /></div>'
-
-    full_html = f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>{CSS}</style></head><body>{body_html}{assets_html}</body></html>'
-    return HTML(string=full_html).write_pdf()
-
-def delete_github_job(rel_path):
-    url = f'https://api.github.com/repos/{GITHUB_REPO}/contents/{rel_path}'
-    headers = {'Authorization': f'Bearer {GITHUB_TOKEN}', 'Accept': 'application/vnd.github+json'}
-    r = requests.get(url, headers=headers, timeout=20)
-    if r.status_code == 200:
-        sha = r.json().get('sha')
-        requests.delete(url, headers=headers, json={'message': f'Done {rel_path}', 'sha': sha}, timeout=20)
-
-def main():
-    if not os.path.isdir('jobs'):
-        print('No jobs directory found.')
-        return
-
+```python
     job_files = sorted(f for f in os.listdir('jobs') if f.endswith('.json'))
     print(f'Found {len(job_files)} queued jobs.')
 
@@ -507,3 +436,100 @@ const CONFIG = {
   INCLUDE_METADATA: true,
   STATE_PREFIX: 'gh_sync_'
 };
+
+function getSecrets_() {
+  const props = PropertiesService.getScriptProperties();
+  const token = (props.getProperty('GITHUB_TOKEN') || '').trim();
+  const secret = (props.getProperty('CALLBACK_SECRET') || '').trim();
+  if (!token || !secret) {
+    throw new Error('Missing GITHUB_TOKEN or CALLBACK_SECRET in Project Settings -> Script Properties.');
+  }
+  return { token, secret };
+}
+
+function syncCleanMarkdown() {
+  const cache = CacheService.getScriptCache();
+  if (cache.get('gh_sync_running')) return;
+  cache.put('gh_sync_running', '1', 300);
+
+  const startTime = Date.now();
+
+  try {
+    const { token } = getSecrets_();
+    const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
+    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
+    const visited = new Set([mdFolder.getId(), pdfFolder.getId()]);
+
+    const files = [];
+    for (const f of getSourceFolders_()) collectFiles_(f, visited, files);
+
+    const seen = new Set(files.map(f => f.getId()));
+    try {
+      const q = DriveApp.searchFiles('mimeType = "application/vnd.google-makersuite.prompt" and trashed = false');
+      while (q.hasNext()) {
+        const pf = q.next();
+        if (!seen.has(pf.getId())) { seen.add(pf.getId()); files.push(pf); }
+      }
+    } catch (e) {}
+
+    const props = PropertiesService.getScriptProperties();
+    const stateMap = props.getProperties();
+    let mdCount = 0, queuedCount = 0, paused = false;
+
+    for (const file of files) {
+      if (Date.now() - startTime > 220000) { paused = true; break; }
+      if (file.isTrashed()) continue;
+      const mime = file.getMimeType();
+      if (mime.startsWith('application/vnd.google-apps.') || mime.startsWith('image/') ||
+          mime.startsWith('video/') || mime.startsWith('audio/') || mime === 'application/pdf') continue;
+
+      const id = file.getId();
+      const updatedMs = file.getLastUpdated().getTime();
+      const key = CONFIG.STATE_PREFIX + id;
+      let prev = {};
+      if (stateMap[key]) { try { prev = JSON.parse(stateMap[key]); } catch (e) {} }
+
+      const needsMd = prev.t !== updatedMs || !prev.m;
+      const recentlyQueued = prev.qt === updatedMs && prev.qa && (Date.now() - prev.qa < 15 * 60 * 1000);
+      const needsPdf = (prev.pt !== updatedMs || !prev.p) && !recentlyQueued;
+
+      if (!needsMd && !needsPdf) continue;
+      if (file.getSize() > 15 * 1024 * 1024) continue;
+
+      let data;
+      try { data = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (e) { continue; }
+      if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) continue;
+
+      const chat = extractCleanChat_(data, file);
+      const baseName = cleanName_(file.getName());
+      const mdName = `${baseName}.md`;
+      const mdText = renderCleanMd_(chat);
+
+      let mdId = prev.m || null;
+      if (needsMd) {
+        if (!mdId) {
+          const byName = mdFolder.getFilesByName(mdName);
+          while (byName.hasNext()) {
+            const ef = byName.next();
+            if (!ef.isTrashed()) { mdId = ef.getId(); break; }
+          }
+        }
+        let updated = false;
+        if (mdId) {
+          try {
+            const ex = DriveApp.getFileById(mdId);
+            if (!ex.isTrashed()) {
+              ex.setContent(mdText);
+              if (ex.getName() !== mdName) ex.setName(mdName);
+              updated = true;
+            }
+          } catch (e) {}
+        }
+        if (!updated) mdId = mdFolder.createFile(Utilities.newBlob(mdText, 'text/markdown', mdName)).getId();
+        prev.t = updatedMs;
+        prev.m = mdId;
+        mdCount++;
+      }
+
+      if (needsPdf) {
+```

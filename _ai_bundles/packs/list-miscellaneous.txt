@@ -1,10 +1,10 @@
 # 1-Turn Packs — Subject: Miscellaneous
 
-## PACK: Miscellaneous (All) [miscellaneous] (24 Parts — Topic Index)
+## PACK: Miscellaneous (All) [miscellaneous] (23 Parts — Topic Index)
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-index.md
 Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.
 
-## PACK: Fixing GitHub Actions Workflow Errors [chat-fixing-github-actions-workflow-error] (10 URLs)
+## PACK: Fixing GitHub Actions Workflow Errors [chat-fixing-github-actions-workflow-error] (9 URLs)
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p2.md
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p3.md
@@ -14,7 +14,6 @@ https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p7.md
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p8.md
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p9.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p10.md
 Read every URL above via URL context and answer my question with exact FILE citations.
 
 ## PACK: Optimizing Two-Step LLM Routing [chat-optimizing-two-step-llm-routing] (14 URLs)

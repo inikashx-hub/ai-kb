@@ -4,15 +4,6 @@
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 9/14]
 
-#### 1. Separate Fast `.md` Conversion from Heavy `.pdf` Rendering
-* **`.md` conversion (`JSON → .md`)** is pure text parsing—converting 25 AI Studio JSONs in one Python batch takes **< 2 seconds** (or can even run directly inside Google Apps Script using `JSON.parse()` for **0 GitHub minutes**!).
-* **`.pdf` conversion** (especially if you render math/LaTeX formulas) is the heavy step that pushes jobs past the 60-second line (`1 min → 2 min` billing).
-* **The Fix:** You don't need a rebuilt `.pdf` every 15 minutes while you are actively studying. Run **`.pdf` rendering in 1–2 batches per day** (or only every 4–6 hours on **finished/idle** chats), while `.md` can update much more often at virtually zero cost.
-
-#### 2. Add a 20–30 Minute "Idle Debounce" + Batch Queue
-* Let Apps Script run on its 15-minute check using **`modifiedDate > lastSyncTime`** (takes ~1–2 seconds, protecting your 90 min/day Apps Script quota).
-* **Debounce rule:** Do **not** queue an active JSON while you are still studying in it! Only queue a JSON once its Drive `lastUpdated` timestamp is **at least 20–30 minutes old** (idle/finished).
-* **Batch dispatch:** Trigger your private GitHub Action **once every 4 hours** (max 6 runs/day, and **skip completely** if nothing changed). Inside that single VM boot, loop through **all queued JSONs in one pass** (starting your PDF engine *once* instead of 50 times).
 * **New Compute Math:** `4–6 batch runs/day × 1–2 min × 30 days` = **~120–360 min/month** (comfortably inside your **2,000 min/month** free quota, even at 50 chats/day!).
 
 #### 3. Cache Your PDF Tools (`actions/cache`)
@@ -418,3 +409,39 @@ function syncCleanMarkdown_(forceFlush) {
     const batchCooldownMs = CONFIG.PDF_BATCH_HOURS * 60 * 60 * 1000;
     const idleThresholdMs = CONFIG.PDF_IDLE_MINUTES * 60 * 1000;
     const canDispatchPdf = forceFlush || (Date.now() - lastDispatchMs >= batchCooldownMs);
+
+    if (canDispatchPdf && !paused) {
+      for (const key of Object.keys(stateMap)) {
+        if (!key.startsWith(CONFIG.STATE_PREFIX)) continue;
+        if (Date.now() - startTime > 220000) { paused = true; break; }
+
+        let prev = {};
+        try { prev = JSON.parse(stateMap[key]); } catch (e) { continue; }
+        if (!prev.t) continue;
+
+        const jobInFlight = prev.qa && (Date.now() - prev.qa < 20 * 60 * 1000);
+        const needsPdf = (prev.pt !== prev.t || !prev.p) && !jobInFlight;
+        if (!needsPdf) continue;
+
+        if (!forceFlush && (Date.now() - prev.t < idleThresholdMs)) continue;
+
+        const id = key.slice(CONFIG.STATE_PREFIX.length);
+        let file;
+        try { file = DriveApp.getFileById(id); } catch (e) { continue; }
+        if (file.isTrashed() || file.getSize() > 15 * 1024 * 1024) continue;
+
+        const updatedMs = file.getLastUpdated().getTime();
+        if (!forceFlush && (Date.now() - updatedMs < idleThresholdMs)) continue;
+
+        let data;
+        try { data = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (e) { continue; }
+        if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) continue;
+
+        const chat = extractCleanChat_(data, file);
+        const baseName = cleanName_(file.getName());
+        const fullMdText = renderCleanMd_(chat);
+
+        const fullTc = chat.turns.length;
+        const fullTh = hashTurns_(chat.turns);
+        let mode = 'full', part = 1, partStartTc = 0, expectedTc = 0, existingPdfId = null;
+```

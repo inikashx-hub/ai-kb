@@ -885,9 +885,3 @@ IBPS CLERK Mains Exam 2022 · 2022 · NBFC Regulation · Static Banking & Financ
 126. **What was the Penalty awarded by RBI to Tata Communications Payment Solutions Ltd (TCPSL) for Non-compliance on directions related to White Label ATM deployment targets & Net-** **worth requirement?**
 
 **Answer:** -Rs. 2 Crore
-
-IBPS CLERK Mains Exam 2022 · 2022 · Regulatory Action · Current Affairs
-
-127. **What is the current (as of Oct '22) Bank Rate 2022?**
-
-**Answer:** 6.15%

@@ -938,15 +938,15 @@ SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Union Cabinet · Covered in AC
 
 SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Taxation · Covered in AC
 
-153. **The government has constituted a working group for the revision of current series of WPI (Base 2011-12) under Chairmanship of**
-
-**Answer:** Ramesh Chand
-
 
 ---
 ## FILE: `chats/document.md` [Part 9/30 — 3. Indian Economy & Union Budget]
 
 ## [Chapter Context: 3. Indian Economy & Union Budget]
+
+153. **The government has constituted a working group for the revision of current series of WPI (Base 2011-12) under Chairmanship of**
+
+**Answer:** Ramesh Chand
 
 SBI PO Mains Exam 2019 · 2019 · WPI Revision Committee · Covered in AC
 

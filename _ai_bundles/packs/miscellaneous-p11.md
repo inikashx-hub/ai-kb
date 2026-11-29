@@ -1,370 +1,293 @@
-# Subject Pack: miscellaneous (Part 11/24)
+# Subject Pack: miscellaneous (Part 11/23)
 
 
 ---
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 1/14]
+## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 2/14]
 
-# Optimizing Two-Step LLM Routing
-
-> **Model:** gemini-4-hydrogen | **Updated:** 2026-11-27 15:12 UTC
-
----
-
-## User
-
-Thinking of ways to get RAG like functionality in normal Google AI Studio instead of using API with the help of URL toggle and GitHub
-
----
-
-## Model
-
-You can get surprisingly close to a real RAG pipeline right inside the **Google AI Studio Playground** (no API keys, vector DBs, or custom servers) by treating **GitHub as your dynamic document store** and **URL context** as your retriever.
-
-However, simply pasting `https://github.com/user/repo` won't work like RAG—URL Context **does not crawl nested links or folders**. It only reads the exact URLs you give it (meaning a standard GitHub repo link only gives Gemini the landing page HTML and `README.md`).
-
-To make it behave like actual RAG, here are the best ways to architect **GitHub + URL Context** in normal Google AI Studio, ranked from simplest to most scalable.
-
----
-
-### First, Two Crucial Rules for GitHub + URL Context
-1. **Always use `raw.githubusercontent.com` (or GitHub Gist `/raw`), NOT `github.com/user/repo/blob/...`:**
-   Standard GitHub URLs return heavy HTML UI wrappers, navigation menus, and truncated previews. Raw URLs return pure Markdown, JSON, CSV, XML, or code—saving massive amounts of tokens and avoiding parsing errors.
-2. **Public repos only:**
-   URL Context can only fetch **publicly accessible URLs**. Do **not** put private/sensitive data in a public repo just to use this trick. (For private codebases, check **Method 4** below.)
-
----
-
-### Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best for < 20 Files / Medium KBs)
-URL Context allows up to **20 URLs per request** (up to **34 MB per URL**, though bounded by the model's context window). Instead of linking 200 tiny notes, bundle them into **5–15 logical files** in a public GitHub repo.
-
-1. **Organize your repo into topic files** (e.g., `docs/architecture.md`, `docs/api-spec.md`, `notes/decisions.md`).
-2. **Automate bundling (optional but huge time-saver):** Add a simple **GitHub Action** using a tool like **Repomix** (`repomix --split-output 1mb`) or a small Python script that merges folders into clean `.md` or `.xml` bundles on every `git push`.
-3. **Save a Template in Google AI Studio:**
-   * Turn **ON** the **URL context** toggle in the right-hand Tools sidebar.
-   * In **System Instructions**, paste your list of `https://raw.githubusercontent.com/<user>/<repo>/main/bundle-1.md` URLs along with a rule like:
-     > *"Use your URL context / browse tool to read the raw GitHub files listed below before answering. Only answer using facts found in those URLs, and cite the exact filename/URL for every claim."*
-   * **Save the prompt** in AI Studio. Whenever you open it, you have a live, synced chat over your GitHub repo—just edit and push to GitHub to update the "knowledge base."
-
----
-
-### Method 2: The `llms.txt` Two-Step "Router" (True Retrieval for Large Repos)
-If your repo has **hundreds of files** (way too big to stuff all at once into 20 URLs or a single turn's token budget), mimic a two-step RAG retriever using an index file—similar to how `llms.txt` works for developer docs.
-
-1. Create a lightweight **`llms.txt`** (or `manifest.json`) in your repo root containing **1–2 line descriptions + exact raw URLs** for every doc/chunk:
-   ```markdown
-   # Knowledge Base Index
-   - [Auth & OAuth Flows](https://raw.githubusercontent.com/you/kb/main/auth.md): JWT setup, refresh tokens, middleware.
-   - [Billing Webhook Spec](https://raw.githubusercontent.com/you/kb/main/billing.md): Stripe events, retry logic, DB schema.
-   ```
-   *(You can auto-generate this index via a GitHub Action whenever files change.)*
-2. Put **only** the `llms.txt` URL in your **System Instructions**, and instruct Gemini:
-   > *"On the first turn of a question, read `llms.txt`. Identify the 2–4 raw URLs most relevant to the user's question and list them explicitly. Do not guess answers before reading the target files."*
-3. **Two-turn retrieval:**
-   * **Turn 1:** You ask your question -> Gemini reads `llms.txt` and identifies the exact 3 URLs needed.
-   * **Turn 2:** Paste those 3 URLs (or tell it to fetch them if you copy-paste them in) -> Gemini reads only the relevant chunks and answers with zero context bloat.
-
----
-
-### Method 3: GitHub Pages + "Google Search Grounding" + "URL Context" (Zero-Manual-URL Search)
-Notice that Google AI Studio lets you toggle **both** **Grounding with Google Search** and **URL context** at the same time. Google explicitly recommends this pairing: *"Search for breadth, URL Context for depth."*
-
-If you publish your GitHub repo via **GitHub Pages** (`https://<username>.github.io/<repo>/`, e.g., with MkDocs or plain Markdown/HTML) and it gets indexed by Google:
-1. Enable **both** `Grounding with Google Search` and `URL context` in AI Studio.
-2. Put this in **System Instructions**:
-   > *"Before answering, always search `site:username.github.io/your-repo` using Google Search, then use the URL context / browse tool to read the full content of the top matching pages."*
-
-**Why this feels like real RAG:** Google Search acts as your free semantic/keyword retriever across unlimited pages, and URL Context reads the top matching pages in full before generating the answer. **Catch:** Newly pushed GitHub Pages edits aren't searchable until Google crawls/re-indexes them, so this works better for stable documentation than rapid minute-by-minute edits.
-
----
-
-### Method 4: Need Private Repos? Use AI Studio's Native GitHub Sync (or Upload Bundles)
-If your repo **cannot be public**:
-* **AI Studio Build Tab (Two-Way GitHub Sync):** In Google AI Studio's **Build** section, you can click `+` -> **Import from GitHub** to link a repository (and even sync changes back and forth) directly inside an AI Studio workspace without exposing raw public URLs.
-* **Playground Drag-and-Drop:** Run `npx repomix` locally (with `--split-output 1mb` if huge) to flatten your private repo into 1–3 clean text/XML files and drop them straight into a Playground chat. You lose the "auto-update via URL" benefit, but it keeps private code off the public internet.
-
----
-
-### Watch Out for These Gotchas
-* **Stale Cache Behavior:** URL Context uses a two-stage fetch—it checks Google's internal web index cache first, and only falls back to a live fetch if not cached. GitHub's `raw.githubusercontent.com` CDN also caches files for ~5 minutes. If you just pushed a fix and Gemini insists on old info, try appending a dummy query string like `?v=2` (or linking a specific commit SHA URL instead of `/main/`) to force a fresh fetch.
-* **Toggle Resetting:** In Google AI Studio Playground, double-check that **URL context** is actually toggled ON in the right sidebar when starting a new chat or duplicating prompts, as it defaults to OFF on fresh sessions.
-* **Verify Retrieval:** Turn on **Show Thoughts** (if available on your selected model) or ask Gemini to quote exact headings—if a URL silently fails to fetch (e.g., repo is private or URL has a typo), you want the model instructed to tell you *"URL fetch failed"* rather than hallucinating from memory.
-
----
-
-## User
-
-Compare method 1 and 2
-
----
-
-## Model
-
-Here is a side-by-side breakdown of **Method 1 (Sharded Bundles)** vs. **Method 2 (`llms.txt` Two-Step Router)** so you can pick the right architecture for your knowledge base.
-
-### At a Glance
-
-| Feature | Method 1: Sharded Bundles | Method 2: `llms.txt` Two-Step Router |
-| :--- | :--- | :--- |
-| **How it works** | Loads all bundled files upfront via System Instructions. | Loads only a tiny index (`llms.txt`) first, then fetches specific files in Turn 2. |
-| **User Experience** | **1-Turn (Instant):** Ask a question, get the answer immediately. | **2-Turn (Manual step):** Ask question → Gemini picks URLs → You paste/confirm them → Answer. |
-| **Max Knowledge Base Size** | **Medium:** Hard-capped at **20 URLs** and Gemini’s context window (~1M tokens total). | **Massive:** Virtually unlimited files in GitHub; only 2–5 relevant files enter context per question. |
-| **Latency & Token Usage** | **Slower / Heavy:** Re-processes massive documents even for tiny questions. | **Fast / Lightweight:** Context stays small and focused on just what’s needed. |
-| **Accuracy / Failure Mode** | **High Recall:** Never misses a file, but huge contexts can dilute attention on subtle details. | **Routing Risk:** If your `llms.txt` summaries are vague, Gemini might pick the wrong file. |
-| **Maintenance Effort** | Low–Medium (best with a GitHub Action that auto-merges files on push). | Medium (requires keeping `llms.txt` descriptions accurate as you add files). |
-
----
-
-### The 4 Biggest Trade-Offs
-
-#### 1. Friction vs. Scalability (The Core Trade-off)
-* **Method 1 feels like magic** once set up: you open your saved AI Studio prompt, type a question, and get an answer in one shot. However, it hits a brick wall if your repo grows past **20 files** (or ~500k–800k tokens across bundles, leaving room for chat history).
-* **Method 2 scales indefinitely**—your repo can have 500 separate Markdown files, PDFs, or code modules—but because Google AI Studio's URL Context tool doesn't recursively auto-crawl links found *inside* `llms.txt` in a single turn, **you** act as the middleman copying the 2–4 URLs Gemini asks for into Turn 2.
-
-#### 2. Context Pollution & Speed
-* **Method 1** dumps *everything* into the prompt. Even if you only ask about a single API error code, Gemini still has to read 400k tokens of unrelated HR docs, UI specs, and old meeting notes. That makes responses noticeably slower and can occasionally cause "needle-in-a-haystack" misses across multi-turn chats.
-* **Method 2** keeps
-
----
-
-## User
-
-How can we optimise the method 2 for accuracy and user experience?
-
----
-
-## Model
-
-Method 2 (`llms.txt` Two-Step Router) usually breaks down in two places:
-1. **Accuracy:** Gemini picks the wrong files from `llms.txt`, forgets a related dependency file, or guesses the answer in Turn 1 without waiting to read the actual docs.
-2. **UX:** Having to highlight and copy-paste multiple `raw.githubusercontent.com` links into Turn 2 gets tedious fast.
-
-You can solve both inside the normal Google AI Studio UI using the optimizations below.
-
----
-
-### Part 1: Optimizing Accuracy (Better Retrieval, Zero Hallucinations)
-
-#### 1. Turn `llms.txt` into a "Semantic Index" (Not Just Filenames)
-If `llms.txt` only has file names and vague 5-word summaries, the router will miss files whenever your question uses different terminology. Structure each entry like a mini search-index record:
-```markdown
-- URL: https://raw.githubusercontent.com/user/repo/a1b2c3d/docs/auth.md
-  Topic: Authentication, OAuth2, JWT & Session Middleware
-  Keywords/Symbols: verifyToken(), RefreshTokenError, RedisStore, HTTP 401/403
-  Answers: Login flows, token expiration, role-based access control (RBAC)
-  Related/Dependencies: docs/db-schema.md, config/security-env.md
-```
-* **Automate it:** Add a GitHub Action (`on: push`) with a short Python/Node script that parses every Markdown/code file’s `#` headings, exported symbols/functions, and tags to rebuild `llms.txt` automatically on every commit.
-
-#### 2. Use "Hybrid Chunking" Instead of 500 Micro-Files
-If your repo has 400 tiny files (e.g., 1–2 KB each), two bad things happen: `llms.txt` becomes huge and noisy, and retrieving only 3 tiny files often misses surrounding context.
-* **The Fix:** Have your GitHub Action bundle micro-files by feature/module into **30–60 medium-sized files** (e.g., ~20–100 KB each) and index *those* in `llms.txt`.
-* Now `llms.txt` stays super compact, and every URL Gemini fetches in Turn 2 brings complete, self-contained context.
-
-#### 3. Defeat Stale Caching with Commit-Pinned URLs
-Because URL Context checks Google's internal index cache before doing a live fetch (and GitHub's raw CDN caches `/main/` links for ~5 minutes), editing a file doesn't always show up immediately if the URL string stays identical.
-* **The Fix:** Have your GitHub Action write **commit-SHA URLs** inside `llms.txt`:
-  `https://raw.githubusercontent.com/<user>/<repo>/<COMMIT_SHA>/bundle-auth.md`
-* Every time a file changes, its URL in `llms.txt` changes. Google sees a brand-new URL, skips any stale index cache, and live-fetches your exact latest version. *(For `llms.txt` itself in System Instructions, you still point to `main/llms.txt`.)*
-
-#### 4. Enforce Strict Router & Grounding Rules
-* **Lower Temperature:** In AI Studio’s right sidebar, set **Temperature to `0.0`–`0.1`** so file selection and factual extraction stay deterministic.
-* **Forbid Early Guessing:** Explicitly ban Gemini from answering in Turn 1 from memory or from the 1-line summaries inside `llms.txt`.
-* **Always Fetch Dependencies (Top 3–5 URLs):** Tell Gemini to include any linked `Related/Dependencies` URLs (like schemas, config files, or shared types) alongside the primary match—up to the 20-URL per-request cap.
-* **Allow a Turn-3 Re-Route:** Instruct Gemini: *"If the fetched files don't fully answer the question, tell me which 1–2 additional URLs from `llms.txt` you need instead of guessing."*
-
----
-
-### Part 2: Optimizing UX (Removing the Copy-Paste Friction)
-
-#### 1. The "1-Click Copy Code Block" Trick
-The biggest annoyance in Method 2 is dragging your mouse to copy 4 separate URLs. In Google AI Studio, any Markdown fenced code block gets a **1-click Copy icon** in the corner.
-
-Instruct Gemini to output Turn 1's requested URLs inside a **single plain `text` code block** (no markdown `[link](url)` formatting, no bullets—just raw `https://...` URLs) *plus* your Turn 2 instruction right inside the same block:
-
-```text
-https://raw.githubusercontent.com/user/repo/a1b2c3d/docs/auth.md
-https://raw.githubusercontent.com/user/repo/a1b2c3d/docs/db-schema.md
-
-Read the full contents of every URL above via URL context and answer my previous question thoroughly with exact file/section citations.
-```
-* **Your workflow becomes:** Ask question → Click **Copy** on the code block → **Ctrl+V** → **Enter**. It cuts Turn 2 down to ~2 seconds.
-
-#### 2. The "80/20 Hot Cache" Hybrid (Makes Most Queries 1-Turn!)
-You get **20 URL slots per request**, and `llms.txt` only uses **1 slot**. Don't waste the other 19!
-* Put `llms.txt` **plus your 5–8 most frequently needed "core" files** (e.g., `README.md`, `architecture.md`, `api-overview.md`, `glossary.md`) directly into **System Instructions**.
-* Tell Gemini: *"If the pre-loaded Core URLs fully answer the question, answer immediately in Turn 1. ONLY output the code block requesting extra URLs from `llms.txt` when specialized files are needed."*
-* **Result:** ~70–80% of everyday questions answer instantly in **1 turn** (like Method 1), and deep/niche questions seamlessly invoke the **2-turn router** (like Method 2).
-
-#### 3. Stay in Topic Threads, Reset Between Topics
-* Once you paste URLs in Turn 2, their content remains in the conversation history for Turn 3, Turn 4, etc.—so follow-up questions on the same feature don't require re-pasting URLs.
-* When switching to a completely unrelated part of your repo, open a fresh chat from your **Saved Prompt Template** so old documents don't pollute the active context.
-
----
-
-### Copy-Paste System Instructions Template
-
-Save this in a Google AI Studio Prompt with **URL context** toggled **ON** and **Temperature = `0.1`**:
+1. Open Google AI Studio Playground, toggle **URL context** **ON**, and set **Temperature** to **`0.1`**.
+2. Paste these **3 static URLs** (replace `<USER>` and `<REPO>`) into **System Instructions**:
 
 ```markdown
-You are a strict, retrieval-grounded assistant for my knowledge base.
+You are a retrieval-grounded assistant for my knowledge base.
 
-### Always-Loaded Core Sources (Read via URL context)
-- Index: https://raw.githubusercontent.com/<USER>/<REPO>/main/llms.txt
-- Core Overview: https://raw.githubusercontent.com/<USER>/<REPO>/main/docs/overview.md
-- Core Schema/Glossary: https://raw.githubusercontent.com/<USER>/<REPO>/main/docs/glossary.md
+### Always-Loaded Tier 1 Sources + Tier 2 Index (Read via URL context)
+- Tier 1 Core: https://raw.githubusercontent.com/<USER>/<REPO>/main/_ai_bundles/hot-core.md
+- Tier 1 Recent: https://raw.githubusercontent.com/<USER>/<REPO>/main/_ai_bundles/hot-recent.md
+- Tier 2 Index: https://raw.githubusercontent.com/<USER>/<REPO>/main/_ai_bundles/llms.txt
 
-### Workflow Rules
-1. Check the pre-loaded Core Sources first. If they completely and unambiguously answer the user's question, answer immediately and cite the exact file/URL.
-2. If the answer requires files listed in `llms.txt` that are NOT pre-loaded above:
-   - DO NOT answer or guess from `llms.txt` summaries or your own memory.
-   - Select the 2 to 5 most relevant URLs from `llms.txt` (including any listed dependency files).
-   - Output a brief 1-line note explaining why you need them, followed by a SINGLE fenced `text` code block containing ONLY the raw `https://...` URLs (one per line) and the instruction line below at the bottom of the block:
-     `Read every URL above via URL context and answer my question thoroughly with citations.`
-3. Once those URLs are provided in the next turn, read them completely before answering. If a URL fails to load or lacks the answer, state that explicitly and request any missing URLs from `llms.txt`.
+### Rules
+1. First check Tier 1 Core and Tier 1 Recent. If they fully answer the user's question, answer immediately in this turn and cite the exact `FILE:` path.
+2. If the question requires files listed in `llms.txt` that are NOT in Tier 1:
+   - Do NOT guess or answer from `llms.txt` summaries alone.
+   - Pick the 1 to 4 most relevant Cold Bundle URLs from `llms.txt`.
+   - Output a 1-line note explaining why, followed by a SINGLE `text` code block containing ONLY the raw `https://...` URLs (one per line) and this final line inside the block:
+     `Read every URL above via URL context and answer my previous question with exact FILE citations.`
+3. Once provided in the next turn, read the Cold Bundles completely before answering.
 ```
+
+3. **Save the prompt** in Google AI Studio. From now on, just push edits to `kb/` on GitHub—your AI Studio chat stays permanently synced. *(Note: After a push, `raw.githubusercontent.com` can take ~1–5 minutes to refresh `llms.txt` and Tier 1 links on `/main/`, though once `llms.txt` updates, the hashed Tier 2 Cold URLs load fresh immediately.)*
 
 ---
 
 ## User
 
-Can we combine method 1 and method 2 to balance their respective weaknesses in one architecture?
+Help me to fill the blanks to create repository
 
 ---
 
 ## Model
 
-Yes—in fact, combining them into a **"Tiered Hybrid" (Hot Bundles + Cold Router)** is the strongest no-API RAG architecture you can build in Google AI Studio.
+Here is exactly how to fill out each field on those two screens:
 
-Instead of choosing between *"load everything upfront"* (Method 1) and *"load nothing until Turn 2"* (Method 2), you merge **both** ideas in two ways:
-1. **Tier 1 (Method 1 style):** Pre-load a few **Hot Bundles** directly in System Instructions for 1-turn speed.
-2. **Tier 2 (Method 2 + Method 1 style):** Don't index 500 tiny raw files in `llms.txt`—index **Cold Bundles** (sharded topic files) so even Turn-2 retrieval benefits from Method 1's bundling!
+### Screen 1 (General)
+* **Owner:** Leave as `inikashx-hub`
+* **Repository name:** Type `ai-kb` *(short, lowercase, no spaces—you can also use `my-ai-kb` or any name you like)*
+* **Description:** *(Optional)* `Knowledge base for Google AI Studio RAG`
 
----
+### Screen 2 (Configuration)
+* **Choose visibility:** Keep it on **Public** *(required so Google AI Studio’s URL Context can read it)*
+* **Add README:** Toggle **ON** *(important on mobile—this automatically creates your `main` branch right away so you can start adding files immediately)*
+* **Add .gitignore:** Leave as **No .gitignore**
+* **Add license:** Leave as **No license**
 
-### How the Hybrid Architecture Works
-
-```text
-                [ Google AI Studio System Instructions ]
-                ├── 1. llms.txt (Semantic index of Tier 2 Cold Bundles)
-                └── 2. 4–6 Tier 1 "Hot Bundles" (Core / Active / Recent docs)
-                                      │
-                             User asks question
-                                      │
-          ┌───────────────────────────┴───────────────────────────┐
-          ▼                                                       ▼
-   Answered by Hot Bundles?                              Needs deep/niche info?
-          │                                                       │
-          ▼                                                       ▼
-  [ 1-Turn Instant Answer ]                        [ Turn 1: Output 1-Click Copy
-   (Zero copy-paste UX)                              block with 2–4 Cold Bundle URLs ]
-                                                                  │
-                                                                  ▼
-                                                   [ Turn 2: Paste → Full Answer ]
-```
-
-#### Why This Cancels Out Both Methods' Weaknesses
-* **Fixes Method 2’s UX Friction:** Daily questions (core architecture, conventions, active sprint work, glossary) hit **Tier 1 Hot Bundles** and resolve in **1 turn**.
-* **Fixes Method 2’s Routing Misses:** Because **Tier 2** is *also* pre-bundled into ~20–50 medium topic chunks (instead of 500 tiny files), `llms.txt` stays short, sharp, and much harder for the router to misread.
-* **Fixes Method 1’s Context Bloat & 20-URL Cap:** Massive archives, legacy modules, logs, and deep reference docs stay out of context in **Tier 2** until actually needed—keeping answers fast and focused.
+Tap the green **Create repository** button.
 
 ---
 
-### How to Set Up the GitHub Pipeline
+### Quick Tip for Adding Folders on Mobile (Next Screen)
+GitHub doesn't have a separate "New Folder" button in the browser. Once your repo opens:
+1. Tap **Add file** → **Create new file**.
+2. In the **Name your file...** box, typing a `/` automatically creates folders:
+   * Type `kb/core/overview.md` → paste a sample note → tap **Commit changes...**
+   * Repeat to create `scripts/build_kb.py` → paste the Python script → commit.
+   * Repeat to create `.github/workflows/build-kb.yml` → paste the workflow YAML → commit.
 
-You only need one **GitHub Action** (`on: push`) that splits your repository into two tiers automatically:
-
-#### 1. Define What Goes into "Hot" vs. "Cold"
-Pick whichever rule fits your workflow best:
-* **By Folder / Tag:** Anything in `/core/` (or Markdown files with `tier: hot` in YAML frontmatter) merges into Tier 1. Everything else merges by directory into Tier 2 Cold Bundles.
-* **By Recency ("Active Working Set"):** Have your GitHub Action bundle **all files edited in the last 14–30 days** (`git log`) into `hot-recent.md`, plus permanent essentials into `hot-core.md`. *(This is huge for active projects—whatever you're actively working on is always 1-turn!)*.
-
-#### 2. Watch Your "20-URL Budget" Math
-Remember that Google AI Studio enforces a limit of **20 URLs per request**. Because System Instructions are sent with every turn, you must leave headroom for Turn 2:
-* `1 URL`: `llms.txt` (in System Instructions)
-* `4–6 URLs`: Tier 1 Hot Bundles (in System Instructions)
-* **Remaining headroom (`13–15 URLs`)**: Safely available for Turn 2 Cold Bundle fetches + any extra links you paste mid-chat.
-
-*(Avoid putting 15+ URLs into System Instructions, or you'll leave almost no room for Turn 2 retrieval.)*
-
-#### 3. Keep `llms.txt` Lean by Excluding Tier 1
-Inside `llms.txt`, **only index Tier 2 Cold Bundles** (and optionally note at the top: *"Core architecture, glossary, and recent changes are already pre-loaded in Tier 1"*). That prevents Gemini from wasting Turn 2 fetching a file it already has in System Instructions.
-
----
-
-### Power-User Upgrade: "Role-Sliced Prompts" on One Repo
-Because your GitHub Action already builds modular bundles, you can save **2 or 3 different AI Studio Prompt Templates** pointing to the *same* repository:
-* **Prompt A ("Backend Expert"):** Tier 1 = `hot-core.md` + `bundle-api.md` + `bundle-db.md` + `llms.txt`
-* **Prompt B ("Frontend Expert"):** Tier 1 = `hot-core.md` + `bundle-ui.md` + `bundle-state.md` + `llms.txt`
-
-Each prompt stays super light and instant for its primary domain, yet can still cross over into the other domain via `llms.txt` whenever needed.
-
----
-
-### Final Comparison
-
-| Dimension | Pure Method 1 | Pure Method 2 | Tiered Hybrid (1 + 2) |
-| :--- | :--- | :--- | :--- |
-| **Routine Questions** | 1 turn | 2 turns | **1 turn** (~80% of the time) |
-| **Deep / Niche Questions** | Fails past 20 URLs / context cap | 2 turns (risk of missing micro-files) | **2 turns** (high accuracy via bundled shards) |
-| **Context Speed** | Slow (everything loaded) | Fast | **Fast** (small hot core + lazy cold load) |
-| **Max Repo Size** | Medium | Unlimited | **Unlimited** |
-| **Maintenance** | 1 Action (Bundler) | 1 Action (Indexer) | **1 Action** (Does both in one pass) |
+*(Note: If you name your repo `ai-kb`, your 3 Google AI Studio System Instruction URLs will be under `inikashx-hub/ai-kb`!)*
 
 ---
 
 ## User
 
-Give me a step by step guide to set up GitHub essentials for the hybrid
+Should I create separate folder for .txt and .md files?
 
 ---
 
 ## Model
 
-Here is a complete, step-by-step guide to setting up the **GitHub backend** for the **Tiered Hybrid** architecture. Once configured, every `git push` automatically builds your **Tier 1 Hot Bundles**, **Tier 2 Cold Bundles**, and **`llms.txt` Semantic Index**—with zero external dependencies or API keys.
+**No—do not separate folders by file type.** Group your folders by **topic or subject** instead (and mix `.md` and `.txt` freely inside them).
+
+### Why?
+Our `build_kb.py` script already supports both `.md` and `.txt` (plus `.json`, `.csv`, `.py`, etc.) automatically, and it creates **Tier 2 Cold Bundles based on your folder names**:
+* If you make `kb/txt/` and `kb/md/`, your bundles get split awkwardly by file extension (`cold-txt.md` vs. `cold-md.md`), scattering related info across different files.
+* If you make topic folders like `kb/core/`, `kb/work/`, `kb/study/`, or `kb/coding/`, all `.txt` and `.md` files on the same subject get bundled together—so Gemini gets the full picture in a single fetch.
+
+### One Quick Tip for `.txt` Files
+Since `llms.txt` extracts Markdown `#` headings to figure out which bundle to fetch, plain `.txt` files without headings have slightly fewer routing clues. To keep accuracy high:
+1. **Give `.txt` files descriptive filenames** (e.g., `kb/finance/tax-rules-2026.txt` instead of `notes1.txt`)—filenames are always included in `llms.txt`.
+2. **Use `.md` for new notes** whenever possible, since `#` headings help Gemini navigate long bundles faster.
 
 ---
 
-### Step 1: Create a Public Repo with This Folder Structure
-URL Context requires publicly accessible URLs, so make sure the repository is **Public** (do not store secrets or private data).
+## User
 
-Create this folder layout:
-```text
-my-ai-kb/
-├── kb/                          # Put all your notes, docs, and code here
-│   ├── core/                    # Tier 1: Always pre-loaded (1-turn answers)
-│   │   ├── architecture.md
-│   │   └── glossary.md
-│   ├── backend/                 # Tier 2: Auto-bundled into cold-backend.<hash>.md
-│   │   ├── auth.md
-│   │   └── billing.md
-│   └── frontend/                # Tier 2: Auto-bundled into cold-frontend.<hash>.md
-│       └── state.md
-├── scripts/
-│   └── build_kb.py              # The builder script (Step 2)
-└── .github/
-    └── workflows/
-        └── build-kb.yml         # The GitHub Action (Step 3)
-```
-
-> **Tip for better routing accuracy:** You can optionally add simple YAML frontmatter to the top of any Markdown file to help `llms.txt` route questions accurately (or force a non-`core/` file into Tier 1):
-> ```markdown
-> ---
-> tier: hot          # Optional: promotes this file into hot-core.md
-> summary: Explains Stripe webhook verification and retry backoff rules.
-> keywords: stripe, webhook, 400, idempotency, signature
-> ---
-> ```
+I meant the code that you have given in the previous chats for creating new files in repository
 
 ---
 
-### Step 2: Add the Builder Script (`scripts/build_kb.py`)
-This standard-library Python script does four critical things automatically:
-1. Bundles `kb/core/` (and any `tier: hot` file) into **`_ai_bundles/hot-core.md`**.
-2. Bundles any file modified in the **last 14 days** (`git log`) into **`_ai_bundles/hot-recent.md`**.
-3. Groups everything else by subfolder into **Tier 2 Cold Bundles** (splitting at ~180 KB per file so Turn 2 stays fast) using **content-hashed filenames** (`cold-backend.a1b2c3d4.md`) so neither GitHub’s CDN nor Google’s URL Context serves stale versions.
-4. Generates **`_ai_bundles/llms.txt`** by extracting file paths, frontmatter summaries/keywords, and Markdown `#` / `##` headings.
+## Model
 
-Create **`scripts/build_kb.py`**:
+Got it! Here is the exact breakdown of **only the files you need to create manually** from the previous guide—and where each one goes:
+
+### 1. The 2 Code Files (Exact Paths Required)
+Keep these **outside** `kb/`, in their exact folders:
+* **`scripts/build_kb.py`** → The Python builder script.
+* **`.github/workflows/build-kb.yml`** → The GitHub Action workflow.
+
+*(GitHub Actions only detects workflows inside `.github/workflows/`, and that workflow specifically runs `scripts/build_kb.py`, so those folder names must match exactly.)*
+
+---
+
+### 2. Your Knowledge Files (`.md` and `.txt`)
+Put all your notes/docs inside **`kb/`**:
+* **`kb/core/...`** → Anything here (whether `.md` or `.txt`) goes into Tier 1 (`hot-core.md`).
+* **`kb/<any-topic>/...`** → Anything here (`.md` or `.txt` mixed together) becomes Tier 2 Cold Bundles.
+
+*(You do **not** need to make separate `.txt` and `.md` folders.)*
+
+---
+
+### 3. Do NOT Create `_ai_bundles/` Manually!
+You might have seen **`llms.txt`** (`.txt`) and **`hot-core.md`** / **`hot-recent.md`** (`.md`) in the folder diagram earlier. **Do not create those files or the `_ai_bundles/` folder yourself.**
+
+Once you commit:
+1. `scripts/build_kb.py`
+2. `.github/workflows/build-kb.yml`
+3. At least one starter file inside `kb/` (e.g., `kb/core/overview.md`)
+
+…GitHub Actions will run automatically and generate **`_ai_bundles/llms.txt`**, **`hot-core.md`**, **`hot-recent.md`**, and **`cold/`** for you!
+
+---
+
+## User
+
+Can I upload python script by creating new file now?
+
+---
+
+## Model
+
+**Almost—just step out of `.github/workflows/` first!**
+
+Right now your screen shows you are inside **`ai-kb / .github / workflows /`**. If you create a new file from here, GitHub will put it inside the `workflows` folder by mistake.
+
+### Do This Instead:
+1. **Go back to the repo root:** Tap **`ai-kb`** in the blue path (`ai-kb / .github / workflows /`).
+2. **Create the script:** Once you are at the main `ai-kb` page, tap **`Add file`** (or **`+`**) → **Create new file**.
+3. **Name & commit:** Type `scripts/build_kb.py`, paste the Python code, and tap **Commit changes...**.
+
+---
+
+### Quick Heads-Up Before You Commit
+If you haven't created any file inside `kb/` yet:
+* Creating `scripts/build_kb.py` will trigger the GitHub Action right away, and it will fail once with `"Missing 'kb/' directory"`—totally harmless, and it will turn green as soon as you add your first file in `kb/`.
+* **Pro tip:** If you want a green ✅ on the very first run, create `kb/core/overview.md` (with any short starter text) *first*, and then create `scripts/build_kb.py` right after!
+
+---
+
+## User
+
+I have my knowledge base files in Google drive
+
+---
+
+## Model
+
+thought Awesome! Look at those fresh 2026 facts:
+- Google Docs natively supports **File → Download → Markdown (.md)** AND (as of Oct 2026!) Google Drive / Docs natively opens and edits `.md` files directly in Markdown Mode without converting them!
+- In Google AI Studio, you *can* attach files from Google Drive manually per prompt—**however**, that's static attachment per chat (not dynamic RAG across dozens of folders, and doesn't auto-sync when files are edited after attaching).
+
+Now let's give the user **3 practical paths** from Google Drive into `inikashx-hub/ai-kb/kb/`, tailored to how often their files change and what file formats they have (Google Docs, `.md`/`.txt`, or `.pdf`/`.docx`):
+
+1. **Quickest Option (Manual Upload from Android/Desktop — 2 Minutes, Zero Extra Setup):**
+   - **If your Drive files are `.md` or `.txt`:**
+     - Go to `inikashx-hub/ai-kb` → navigate into `kb/core/` (or create `kb/<topic>/` with a tiny placeholder file first so the folder exists) → tap **Add file → Upload files**.
+     - On Android, when the file picker opens, tap the top-left menu (`≡`) and select **Google Drive** directly (or download them to your phone first) and upload multiple files at once!
+   - **If your files are Google Docs:**
+     - Open the Google Doc (in browser / desktop mode) → **File → Download → Markdown (`.md`)** (or Plain Text `.txt`) → upload to `kb/`.
+   - **If your files are PDFs or `.docx`:**
+     - Tell them honestly: right now `build_kb.py` only merges text formats (`.md`, `.txt`, `.csv`, `.json`), so it skips `.pdf`/`.docx`. *Offer:* "If your Drive is mostly PDFs or `.docx`, let me know and I can give you a 5-line update to `build-kb.yml` and `build_kb.py` that automatically extracts text from PDFs/Word docs inside GitHub Actions!"
+
+2. **Automatic Sync Option (Google Apps Script — Free, Runs Inside Google Drive, No PC Required!):**
+   - If they **actively edit** their knowledge base in Google Drive and want Drive changes to auto-push into `inikashx-hub/ai-kb/kb/` every hour or day:
+   - Explain the **Google Apps Script** bridge (without dumping a massive wall of code unless they want it, OR give a concise working overview and offer the copy-paste script!):
+     - Create a script at `script.google.com`.
+     - Give it a folder ID from Google Drive + a GitHub Personal Access Token (fine-grained PAT with `Contents: Read & Write` scoped *only* to `inikashx-hub/ai-kb`).
+     - It automatically converts Google Docs → Markdown/Text (`Drive.Files.export` / `DocumentApp`), reads `.md`/`.txt` files, preserves subfolders under `kb/`, and pushes updates via GitHub's Contents API on a schedule (e.g., every hour or on manual click).
+     - GitHub Actions then automatically rebuilds `hot-core.md`, `hot-recent.md`, `cold/`, and `llms.txt`!
+   - *(Wait: Let's offer to write the exact Google Apps Script for them if they want automatic sync, AND ask what file types are in their Drive—Google Docs, PDFs, `.docx`, or `.md`/`.txt`—so we don't overwhelm them with code they might not need if manual upload or PDF extraction is what they actually want!)*
+
+3. **Wait—Also Note the Native AI Studio Drive Button (and Why GitHub Hybrid Still Wins):**
+   - Mention briefly: Google AI Studio also has a built-in **Google Drive** attach option (`+` → **Drive**), which is great for quick one-off chats on 1–3 files, **but** it doesn't scale like RAG (you have to manually pick/re-attach files for new chats, and it can hit context limits fast if you attach an entire Drive folder). Keeping Drive synced into `ai-kb` gives you the true 2-tier RAG index (`llms.txt` + Hot/Cold bundles).
+
+Let's keep the response super structured, helpful, and focused on their next move! Ask one simple clarifying question at the end (*"What file types are mostly in your Google Drive—Google Docs, PDFs/Word files, or `.txt`/`.md`—and do you edit them daily or mostly keep them static?"*) so we can give them the exact snippet they need next (whether it's PDF/DOCX extraction in `build_kb.py` or the Google Apps Script auto-syncer).You have two clean ways to bridge **Google Drive → GitHub (`ai-kb/kb/`)**, depending on whether your Drive files are mostly static or edited regularly—plus one important check on file types.
+
+---
+
+### First: Check Your File Types in Google Drive
+Right now, `build_kb.py` only bundles **plain-text formats** (`.md`, `.txt`, `.csv`, `.json`, `.yaml`, code files).
+* **Google Docs:** Need to be exported as **Markdown (`.md`)** or **Plain Text (`.txt`)** (`File → Download → Markdown (.md)` in Google Docs).
+* **`.md` / `.txt` files:** Ready to go as-is! *(Note: Google Drive also supports opening and editing `.md` files directly inside Google Docs now without converting them.)*
+* **PDFs / Word (`.docx`):** Currently skipped by `build_kb.py`—*though we can easily add a 5-line PDF/Word text extractor to your GitHub Action if you have lots of PDFs.*
+
+---
+
+### Option 1: Quick Manual Upload (Best if Files Don't Change Daily)
+You can upload directly from your phone without any extra scripts:
+1. In your `ai-kb` repo on GitHub, create at least one starter file inside each folder you want (e.g., `kb/core/readme.md`, `kb/notes/readme.md`) so the folders exist.
+2. Open that folder → tap **Add file** → **Upload files**.
+3. When Android's file picker opens, tap the **menu (`≡`)** on the left and pick **Google Drive** directly (or download the files first) to batch-upload multiple `.md` / `.txt` files in one commit.
+
+---
+
+### Option 2: Auto-Sync Google Drive → GitHub (Best if You Edit in Drive Often)
+If you want changes in a Google Drive folder to **automatically sync** to `inikashx-hub/ai-kb/kb/` (without touching GitHub manually):
+* Use **Google Apps Script** (`script.google.com`)—it is 100% free, runs directly on Google's servers, and needs no PC.
+* A short Apps Script can:
+  1. Scan a specific Google Drive folder (and its subfolders).
+  2. Automatically convert **Google Docs → Markdown/Text** (and read `.md`/`.txt` files).
+  3. Push only changed files into `kb/` on GitHub using a fine-grained GitHub Token on an hourly or daily timer.
+  4. Your existing GitHub Action (`build-kb.yml`) then automatically rebuilds `hot-core.md`, `hot-recent.md`, `cold/`, and `llms.txt`.
+
+*(Tip: Google AI Studio also has a built-in **Drive** button (`+` → Drive) to attach individual files per chat, which works well for 1–3 files—but it doesn't give you automatic multi-folder indexing or Tier 1/Tier 2 RAG scaling like GitHub does.)*
+
+---
+
+### Which Fits Your Drive Best?
+Tell me two quick things and I'll give you the exact next step:
+1. **What file types are in your Google Drive?** (Google Docs, `.md`/`.txt`, or PDFs/Word `.docx`?)
+2. **Do you update those files frequently**, or is a one-time upload + occasional additions enough?
+
+---
+
+## User
+
+I already have a private repository in GitHub that gets jobs from Google apps script with 15 minutes trigger to convert Google AI Studio chats into .md and .pdf files and save them in Google drive dynamically. My knowledge base is mostly Google AI Studio chats
+
+---
+
+## Model
+
+That actually puts you **90% ahead of the game**—your pipeline is already converting messy AI Studio chats into clean `.md` files automatically!
+
+Before connecting the two, there is **one critical privacy decision** you need to make first, because it determines which path you should take.
+
+---
+
+### First: The Privacy Fork (Public vs. Private)
+Because `inikashx-hub/ai-kb` is **Public** (required for Google AI Studio’s **URL Context** toggle), **anyone on the internet can read files pushed to `ai-kb`**.
+
+* **Path A (Chats are non-sensitive / filtered):** You can auto-push your `.md` chat exports from your private repo into `ai-kb/kb/` and get full hands-free **URL Context** RAG.
+* **Path B (Chats contain private/personal/work data):** **Do NOT push them to `ai-kb`.** Instead, run `build_kb.py` *inside your existing private repo*, have it save `hot-recent.md` + `llms.txt` + `cold/*.md` straight into a dedicated **`AI-KB-Bundles/` folder in your Google Drive**, and attach them in AI Studio using the built-in **`+` → Google Drive** button when starting a chat. *(Zero public exposure, though you attach the updated bundle files manually per new chat instead of via URL Context.)*
+
+---
+
+### If You Go with Path A: Connecting Your Existing Pipeline to `ai-kb`
+You don't need to touch your Google Apps Script at all. Your **private repo's GitHub Action** already receives the chats and builds the `.md` files—so just let it drop a copy of the `.md` files (ignore the `.pdf`s, since `.md` is cleaner and lighter) into `ai-kb`:
+
+1. Create a **Fine-grained Personal Access Token (PAT)** on GitHub scoped **only** to `inikashx-hub/ai-kb` with **Contents: Read and write** permission.
+2. Add that token as a Secret (e.g., `AI_KB_TOKEN`) in your **private** repo’s Settings.
+3. Add a final step at the end of your private repo’s workflow that clones `inikashx-hub/ai-kb`, copies only the new/updated `.md` files into `kb/chats/YYYY-MM/` (or only chats tagged `#kb` / non-private if you want selective sync), and pushes.
+4. `ai-kb`'s `build-kb.yml` will automatically trigger, update `hot-recent.md` (last 14 days of chats), shard older chats into `cold/`, and rebuild `llms.txt`.
+
+---
+
+### 3 Optimizations Specifically for AI Studio Chat Logs
+Because your knowledge base is **chat transcripts** rather than handwritten docs, tweaking `build_kb.py` for chats will dramatically improve retrieval accuracy:
+
+1. **Index "User Prompts" Instead of Random `#` Headings:**
+   AI responses inside chat `.md` files are full of generic headings like `## Step 1` or `## Summary`, which add noise to `llms.txt`. Instead, extract the **chat title + the first 3–5 User messages** into `llms.txt`—those capture the exact questions/problems you solved in that chat!
+2. **Auto-Group Cold Bundles by Month (`YYYY-MM`) or Topic Keywords:**
+   Since chats arrive dynamically without manual folder sorting, saving them as `kb/2026-11/<chat-title>.md`, `kb/2026-10/<chat-title>.md` (or auto-routing by keyword like `python`, `finance`, `prompts`) automatically gives `build_kb.py` clean Cold Bundles (`cold-2026-11.<hash>.md`) with zero manual organizing.
+3. **Strip Redundant Noise Before Bundling:**
+   If your `.md` exporter includes long base64 strings, system boilerplate, or thinking traces, strip them before writing to `kb/` so your `hot-recent.md` and Cold Bundles stay compact and token-efficient.
+
+---
+
+Do you want to keep everything **100% private via Drive Bundles (Path B)**, or are your exported chats safe for **cross-repo push to `ai-kb` (Path A)**—and how are user vs. model turns formatted inside your exported `.md` files? If you share a quick snippet of one exported `.md` header, I can tailor `build_kb.py` to extract your exact chat titles and prompts cleanly.Looking at your `.md` format, this is actually **ideal** for the Tiered Hybrid setup—and sharing this sample just saved you from **two hidden bugs** that the generic `build_kb.py` would have hit:
+
+1. **Heading Pollution:** Your chat exports use `## User` and `## Model` as level-2 headings, while the real topics live in **`# Title`**, the **User questions**, and **`###` subheadings**. The generic script would have put `User, Model, User, Model` into `llms.txt`.
+2. **Bulk-Import `hot-recent.md` Bloat:** If you import 50 older chats from September/October into `ai-kb` today, `git log` would think all 50 were "edited today" and dump everything into `hot-recent.md`. Instead, we can read your **`**Updated:** YYYY-MM-DD`** timestamp directly!
+
+*(Also, since your sample is SBI Clerk Mains math shortcuts with no sensitive personal data, **Path A**—cross-pushing non-private `.md` chats into `inikashx-hub/ai-kb`—is a great fit.)*
+
+---
+
+### Updated `scripts/build_kb.py` (Tailored to Your AI Studio Chat Format)
+
+Replace the contents of **`scripts/build_kb.py`** with this version. It automatically:
+* Parses **`# Title`** and **`**Updated:** YYYY-MM-DD`** for accurate 14-day recency detection.
+* Extracts your **`## User` prompts** and **`###` section titles** (ignoring `User`/`Model` labels) into `llms.txt` for sharp semantic routing.
+* Auto-groups flat chat dumps under `kb/chats/` by **Month (`YYYY-MM`)** if you don't sort them into topic folders, or by **folder name** if you organize them (e.g., `kb/quant/`, `kb/reasoning/`).
 
 ```python
 import hashlib
@@ -372,6 +295,7 @@ import os
 import re
 import shutil
 import subprocess
+from datetime import date, datetime
 from pathlib import Path
 
 KB_DIR = Path("kb")
@@ -382,11 +306,12 @@ ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", "
 MAX_COLD_BYTES = 180_000  # ~45k tokens max per Cold Bundle
 RECENT_DAYS = 14
 
-REPO = os.environ.get("GITHUB_REPOSITORY", "YOUR_USERNAME/YOUR_REPO")
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
 BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+TODAY = date.today()
 
-def get_recent_files(days: int) -> set[Path]:
+def get_git_recent_files(days: int) -> set[Path]:
     try:
         out = subprocess.check_output(
             ["git", "log", f"--since={days} days ago", "--name-only", "--pretty=format:", "--", str(KB_DIR)],
@@ -407,19 +332,53 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
             meta[k.strip().lower()] = v.strip()
     return meta, text[match.end() :]
 
-def extract_headings(text: str, limit: int = 12) -> list[str]:
-    headings = re.findall(r"^#{1,2}\s+(.+)$", text, re.MULTILINE)
-    cleaned = [h.strip().replace("\n", " ") for h in headings]
-    return cleaned[:limit]
+def clean_chat_wrapper(text: str) -> str:
+    return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
+
+def extract_chat_info(path: Path, body: str) -> dict:
+    # 1. Title from H1 or filename
+    h1_match = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
+    title = h1_match.group(1).strip() if h1_match else path.stem
+
+    # 2. Updated date from "> **Model:** ... | **Updated:** YYYY-MM-DD ..."
+    updated_date = None
+    upd_match = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", body)
+    if upd_match:
+        try:
+            updated_date = datetime.strptime(upd_match.group(1), "%Y-%m-%d").date()
+        except ValueError:
+            updated_date = None
+
+    # 3. User prompts (the actual questions asked in the chat)
+    raw_prompts = re.findall(
+        r"^##\s+User\s*\n+(.*?)(?=\n+---|\n+##\s+Model|\Z)",
+        body,
+        re.DOTALL | re.MULTILINE,
+    )
+    prompts = []
+    for p in raw_prompts[:4]:
+        compact = " ".join(p.split())
+        if compact:
+            prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
+
+    # 4. H3 subheadings (skipping generic labels)
+    h3s = re.findall(r"^###\s+(.+)$", body, re.MULTILINE)
+    skip = {"conclusion", "summary", "summary checklist before applying:"}
+    sections = [h.strip() for h in h3s if h.strip().lower() not in skip][:8]
+
+    return {
+        "title": title,
+        "updated_date": updated_date,
+        "prompts": prompts,
+        "sections": sections,
+    }
 
 def format_file_block(rel_path: Path, body: str) -> str:
-    return f"\n\n---\n## FILE: `{rel_path.as_posix()}`\n\n{body.strip()}\n"
+    return f"\n\n---\n## FILE: `{rel_path.as_posix()}`\n\n{body}\n"
 
 def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]:
     chunks = []
-    current_blocks = []
-    current_meta = []
-    current_size = 0
+    current_blocks, current_meta, current_size = [], [], 0
 
     for item in items:
         block = format_file_block(item["path"], item["body"])
@@ -442,11 +401,12 @@ def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]:
         filename = f"cold-{group_name}{suffix}.{short_hash}.md"
         (COLD_DIR / filename).write_text(content, encoding="utf-8")
 
-        all_headings = []
-        summaries = []
-        keywords = []
+        titles, prompts, sections, summaries, keywords = [], [], [], [], []
         for m in metas:
-            all_headings.extend(m["headings"])
+            d = m["updated_date"].isoformat() if m["updated_date"] else ""
+            titles.append(f"{m['title']} ({d})" if d else m["title"])
+            prompts.extend(m["prompts"])
+            sections.extend(m["sections"])
             if m["summary"]:
                 summaries.append(m["summary"])
             if m["keywords"]:
@@ -456,8 +416,9 @@ def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]:
             {
                 "url": f"{RAW_BASE}/_ai_bundles/cold/{filename}",
                 "group": f"{group_name}{suffix}",
-                "files": [m["path"].as_posix() for m in metas],
-                "headings": all_headings[:15],
+                "titles": titles,
+                "prompts": prompts[:12],
+                "sections": sections[:15],
                 "summaries": summaries,
                 "keywords": keywords,
             }
@@ -472,7 +433,7 @@ def main():
     shutil.rmtree(COLD_DIR, ignore_errors=True)
     COLD_DIR.mkdir(parents=True, exist_ok=True)
 
-    recent_paths = get_recent_files(RECENT_DAYS)
+    git_recent = get_git_recent_files(RECENT_DAYS)
     hot_core_blocks = []
     hot_recent_blocks = []
     cold_groups: dict[str, list[dict]] = {}
@@ -483,6 +444,9 @@ def main():
 
         raw_text = path.read_text(encoding="utf-8", errors="ignore")
         meta, body = parse_frontmatter(raw_text)
+        body = clean_chat_wrapper(body)
+        info = extract_chat_info(path, body)
+
         rel_from_kb = path.relative_to(KB_DIR)
         top_folder = rel_from_kb.parts[0] if len(rel_from_kb.parts) > 1 else "general"
 
@@ -492,20 +456,33 @@ def main():
         if is_hot:
             hot_core_blocks.append(block)
         else:
-            if path in recent_paths:
+            # Prefer chat's **Updated:** date if present; otherwise fall back to git log
+            if info["updated_date"] is not None:
+                is_recent = (TODAY - info["updated_date"]).days <= RECENT_DAYS
+            else:
+                is_recent = path in git_recent
+
+            if is_recent:
                 hot_recent_blocks.append(block)
 
-            cold_groups.setdefault(top_folder, []).append(
+            # If dumped flat into kb/chats/, auto-shard by month (YYYY-MM)
+            group_key = top_folder
+            if top_folder == "chats" and info["updated_date"] is not None:
+                group_key = f"chats-{info['updated_date'].strftime('%Y-%m')}"
+
+            cold_groups.setdefault(group_key, []).append(
                 {
                     "path": path,
                     "body": body,
-                    "headings": extract_headings(body),
+                    "title": info["title"],
+                    "updated_date": info["updated_date"],
+                    "prompts": info["prompts"],
+                    "sections": info["sections"],
                     "summary": meta.get("summary", ""),
                     "keywords": meta.get("keywords", ""),
                 }
             )
 
-    # Write static Tier 1 Hot Bundles (never 404 even if empty)
     core_text = (
         "# Tier 1: Core Knowledge\n" + "".join(hot_core_blocks)
         if hot_core_blocks
@@ -514,32 +491,33 @@ def main():
     (OUT_DIR / "hot-core.md").write_text(core_text, encoding="utf-8")
 
     recent_text = (
-        f"# Tier 1: Files Modified in Last {RECENT_DAYS} Days\n" + "".join(hot_recent_blocks)
+        f"# Tier 1: Chats & Docs Updated in Last {RECENT_DAYS} Days\n" + "".join(hot_recent_blocks)
         if hot_recent_blocks
-        else f"# Tier 1: Recent Changes\nNo non-core files modified in the last {RECENT_DAYS} days."
+        else f"# Tier 1: Recent Changes\nNo chats or docs updated in the last {RECENT_DAYS} days."
     )
     (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
 
-    # Write content-hashed Tier 2 Cold Bundles & build llms.txt
     index_entries = []
     for group_name, items in sorted(cold_groups.items()):
         index_entries.extend(write_cold_chunks(group_name, items))
 
     lines = [
         "# Knowledge Base Index (Tier 2 Cold Bundles)",
-        "# Note: Core docs and recently modified files (last 14 days) are already pre-loaded in Tier 1.",
+        "# Note: Core docs and chats updated in the last 14 days are already pre-loaded in Tier 1.",
         "",
     ]
     for entry in index_entries:
         lines.append(f"- URL: {entry['url']}")
         lines.append(f"  Topic Group: {entry['group']}")
-        lines.append(f"  Files: {', '.join(entry['files'])}")
+        lines.append(f"  Chats/Files: {' | '.join(entry['titles'])}")
+        if entry["prompts"]:
+            lines.append(f"  User Questions: {' | '.join(entry['prompts'])}")
+        if entry["sections"]:
+            lines.append(f"  Key Sections: {' | '.join(entry['sections'])}")
         if entry["summaries"]:
             lines.append(f"  Summary: {' | '.join(entry['summaries'])}")
         if entry["keywords"]:
-            lines.append(f"  Keywords: {', '.join(entry['keywords'])}")
-        if entry["headings"]:
-            lines.append(f"  Headings: {', '.join(entry['headings'])}")
+            lines.append(f"  Keywords: {' | '.join(entry['keywords'])}")
         lines.append("")
 
     (OUT_DIR / "llms.txt").write_text("\n".join(lines), encoding="utf-8")
@@ -551,12 +529,75 @@ if __name__ == "__main__":
 
 ---
 
-### Step 3: Add the GitHub Action (`.github/workflows/build-kb.yml`)
-Two subtle gotchas are handled here for you:
-1. **`fetch-depth: 0`**: Required so `git log` sees commit history for `hot-recent.md`.
-2. **`paths:` + `[skip ci]`**: Prevents the Action from triggering an infinite commit loop when it pushes `_ai_bundles/`.
+### What `llms.txt` Will Look Like for Your Sample Chat
+Instead of noisy `User, Model` headings, Gemini sees this crystal-clear index entry:
+```text
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-09.8e4a12c1.md
+  Topic Group: chats-2026-09
+  Chats/Files: Solving Math Questions Under 30s (2026-09-29)
+  User Questions: How to solve the given question within 30 seconds | I don't understand the coefficient method | When to use this method and when to be cautious about the same?
+  Key Sections: Method 1: The 10-Second Coefficient Shortcut (Exam Trick) | Method 2: Complete 30-Second Algebraic Solution | What is a "Coefficient"? | The Idea Behind the Shortcut | When to USE this method: | When to be CAUTIOUS (or NOT use it):
+```
+That makes Turn-2 retrieval nearly effortless when you later ask *"What was that SBI Clerk coefficient shortcut for linear equations and when shouldn't I use it?"*
 
-Create **`.github/workflows/build-kb.yml`**:
+### One Small Tip on Organizing `kb/`
+* If you dump all synced chats into **`kb/chats/`**, the script automatically bundles them by month (`chats-2026-09`, `chats-2026-10`, etc.).
+* If you prefer topic-based bundles (even better for accuracy!), sort key subjects into subfolders like **`kb/quant/`**, **`kb/reasoning/`**, **`kb/ga/`**, and **`kb/core/`** (for master cheat sheets you always want in 1-turn memory).
+
+---
+
+## User
+
+Where should I upload a knowledge base before uploading python script?
+
+---
+
+## Model
+
+Upload your `.md` knowledge base files into a **`kb/`** folder at the **root** of your `inikashx-hub/ai-kb` repository (on the same level as `README.md` and `.github`).
+
+### Which Subfolder Inside `kb/` Should You Use?
+* **`kb/core/`** → Put your **most important master notes / cheat sheets** here (always pre-loaded for 1-turn answers).
+* **`kb/chats/`** → Put your exported AI Studio **`.md` chat files** here if you want one simple dump folder (the script will automatically bundle them by month, like `2026-09`, and put the last 14 days into `hot-recent.md`).
+* **OR `kb/<topic>/`** (e.g., `kb/quant/`, `kb/reasoning/`) → Use topic folders instead of `kb/chats/` if you want subject-based bundles.
+
+*(Upload **only the `.md` files**—skip the `.pdf` duplicates.)*
+
+---
+
+### How to Upload Them on Mobile Right Now
+GitHub won't let you upload into a folder until that folder exists, so create it in 10 seconds first:
+
+1. Go to the **main root page** of `ai-kb` (tap `ai-kb` in the path if you're still inside `.github`).
+2. Tap **Add file** → **Create new file**.
+3. Type **`kb/chats/README.md`** (or `kb/core/README.md`) in the filename box, type `# Knowledge Base` in the body, and tap **Commit changes...**. *(This creates the `kb/` folder!)*
+4. Open **`kb/chats/`** (or whichever subfolder you created) → tap **Add file** → **Upload files** → select your `.md` files from your phone or Google Drive → tap **Commit changes**.
+5. **Now add the Python script:** Return to the root of `ai-kb`, tap **Add file** → **Create new file**, type **`scripts/build_kb.py`**, paste the script from the previous message, and commit.
+
+As soon as you commit `scripts/build_kb.py`, open the **Actions** tab—your workflow will run automatically and build `_ai_bundles/`!
+
+---
+
+## User
+
+I have just pasted the python code
+
+---
+
+## Model
+
+Great job getting everything uploaded! Looking closely at your screenshot, I spotted **two small path differences** between your repo and what the workflow currently expects:
+
+1. Your folder is named **`chats/`** at the root (instead of `kb/chats/`).
+2. Your Python file is at the root named **`build-kb.py`** (with a hyphen, instead of `scripts/build_kb.py`).
+
+Instead of making you delete or move your `chats/` folder on mobile, **it’s much easier to just update `build-kb.yml` and `build-kb.py` to match your exact layout right now.**
+
+---
+
+### Fix 1: Update `.github/workflows/build-kb.yml`
+1. Open **`.github/workflows`** → tap **`build-kb.yml`** → tap the **pencil icon (✏️)** to edit.
+2. Replace everything with this:
 
 ```yaml
 name: Build AI Knowledge Bundles
@@ -565,8 +606,9 @@ on:
   push:
     branches: ["main"]
     paths:
-      - "kb/**"
-      - "scripts/build_kb.py"
+      - "chats/**"
+      - "core/**"
+      - "build-kb.py"
   workflow_dispatch:
 
 permissions:
@@ -582,27 +624,11 @@ jobs:
           fetch-depth: 0
 
       - name: Build Hot/Cold bundles and llms.txt
-        run: python3 scripts/build_kb.py
+        run: python3 build-kb.py
 
       - name: Commit updated bundles
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add _ai_bundles/
-          if git diff --staged --quiet; then
-            echo "No bundle changes to commit."
-          else
-            git commit -m "chore: rebuild AI knowledge bundles [skip ci]"
-            git push
-          fi
 ```
-
----
-
-### Step 4: Verify Permissions & First Build
-1. On GitHub, go to **Settings → Actions → General → Workflow permissions** and ensure **Read and write permissions** is enabled (some accounts restrict write permissions by default even when set in YAML).
-2. Commit and push at least one file inside `kb/` (along with `build_kb.py` and `build-kb.yml`).
-3. Open the **Actions** tab and confirm **Build AI Knowledge Bundles** turns green.
-4. Check your repo root—you will now see `_ai_bundles/` containing `llms.txt`, `hot-core.md`, `hot-recent.md`, and `cold/cold-*.<hash>.md`.
-
----

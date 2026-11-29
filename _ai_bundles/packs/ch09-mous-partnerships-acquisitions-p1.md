@@ -1,4 +1,4 @@
-# Subject Pack: ch09-mous-partnerships-acquisitions (Part 1/1)
+# Subject Pack: ch09-mous-partnerships-acquisitions (Part 1/2)
 
 
 ---
@@ -803,39 +803,3 @@ SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Bank Partnerships · Covered in 
 **Answer:** Microfinance Lender
 
 SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Bank Mergers · Covered in AC
-
-131. **Receivables Exchange of India Ltd (RXIL) was incorporated on February 25, 2016 as a joint venture between**
-
-
----
-## FILE: `chats/document.md` [Part 19/30 — 9. MoUs, Partnerships & Acquisitions]
-
-## [Chapter Context: 9. MoUs, Partnerships & Acquisitions]
-
-**Answer:** Small Industries Development Bank of India (SIDBI) and National Stock Exchange of India Limited (NSE)
-
-SBI PO Mains Exam 2019 · 2019 · Joint Ventures · Covered in AC
-
-132. **Which bank to buy a stake in BSE subsidiary INX for Rs 31 crore?**
-
-**Answer:** ICICI Bank
-
-SBI PO Mains Exam 2019 · 2019 · Banking Mergers/Acquisitions · Covered in AC
-
-133. **Which bank partners with M1Xchange for MSME bill discounting**
-
-**Answer:** Bank of Maharashtra(BoM)
-
-SBI PO Mains Exam 2019 · 2019 · Banking Fintech Partnerships · Covered in AC
-
-134. **Government of Kerala and the \_\_\_\_ signed a Loan Agreement of USD 250 million for the First Resilient Kerala Program to enhance the State's resilience against the impacts of natural disasters and climate change.**
-
-**Answer:** World Bank
-
-SBI PO Mains Exam 2019 · 2019 · World Bank Loans · Covered in AC
-
-135. **Which of the following bank and the Commonwealth Bank of Australia (CommBank) have teamed up for 'World First' Blockchain Bond Transaction**
-
-**Answer:** World Bank
-
-SBI PO Mains Exam 2019 · 2019 · International Financial Deals · Covered in AC

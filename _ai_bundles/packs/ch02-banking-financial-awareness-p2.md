@@ -6,6 +6,10 @@
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
 
+140. **Presence of Indian banks increased in overseas through \_\_\_\_\_\_\_\_.- Subsidiaries route/** **Branches and etc**
+
+**Answer:** Not provided in source
+
 SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Overseas Banking · Static Banking & Finance
 
 141. **SBI raised 600 million dollars via 5-year senior unsecured fixed rate notes from which branch?**
@@ -891,13 +895,3 @@ IBPS PO Mains Exam 2022 · 2022 · Digital Payment Systems · Current Affairs
 287. **Which bank recently became the 1st Indian bank to go live on UPI for Cross Border Payments/** **NRI Remittances?**
 
 **Answer:** -IndusInd Bank
-
-IBPS PO Mains Exam 2022 · 2022 · UPI Services · Current Affairs
-
-288. **In December 2021, SBI acquired a minority stake in JSW Cement for Rs 100 crore through CCPS. What does CCPS stand for?**
-
-**Answer:** -Compulsorily Convertible Preference Shares (CCPS)
-
-IBPS PO Mains Exam 2022 · 2022 · Financial Instruments · Static Banking & Finance
-
-289. **Affairscloud Excluded News**

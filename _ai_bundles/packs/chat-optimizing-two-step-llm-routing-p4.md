@@ -4,8 +4,7 @@
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 4/14]
 
-written.append( { "url": f"{RAW_BASE}/_ai_bundles/cold/{filename}", "group": f"{group_name}{suffix}", "titles": titles, "prompts": list(dict.fromkeys(prompts))[:10], "sections": list(dict.fromkeys(sections))[:16], "summaries": list(dict.fromkeys(summaries)), "keywords": list(dict.fromkeys(keywords)), } ) return written
-
+```python
 def main: scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb")) if d.exists] if not scan_dirs: raise SystemExit("Missing 'chats/' or 'core/' directory.")
 
     OUT_DIR.mkdir(parents=True, exist_ok=True) shutil.rmtree(COLD_DIR, ignore_errors=True) COLD_DIR.mkdir(parents=True, exist_ok=True)
@@ -372,3 +371,29 @@ def extract_doc_info(path: Path, text: str, fallback_title: str = "") -> dict:
             compact = " ".join(p.split())
             if compact:
                 prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
+
+        h3s = re.findall(r"^###\s+(.+)$", text, re.MULTILINE)
+        skip = {"conclusion", "summary", "summary checklist before applying:"}
+        sections = [h.strip()[:90] for h in h3s if h.strip().lower() not in skip][:8]
+    else:
+        # Prioritize chapter-level markers first, then H3 subheadings
+        seen = set()
+        for line in text.splitlines():
+            ch = find_chapter_marker(line)
+            if ch and ch not in seen:
+                seen.add(ch)
+                sections.append(ch)
+                if len(sections) >= 15:
+                    break
+        if len(sections) < 15:
+            for h in re.findall(r"^###\s+(.+)$", text, re.MULTILINE):
+                clean_h = " ".join(h.split())[:90]
+                if clean_h and clean_h not in seen:
+                    seen.add(clean_h)
+                    sections.append(clean_h)
+                    if len(sections) >= 15:
+                        break
+
+    return {
+        "title": title,
+        "updated_date": updated_date,

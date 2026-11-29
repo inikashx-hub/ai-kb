@@ -897,7 +897,3 @@ SBI PO Mains Exam · 2021 · Missile Complex Location · Current Affairs
 146. **Which organisation will build 5 young scientist laboratories?**
 
 **Answer:** DRDO.
-
-IBPS Clerk Mains Exam 2020 · 2020 · DRDO Lab setup · Current Affairs
-
-147. **Exercise tiger triumph was conducted between India and which country?**

@@ -1,28 +1,239 @@
-# Subject Pack: miscellaneous (Part 13/24)
+# Subject Pack: miscellaneous (Part 13/23)
 
 
 ---
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 3/14]
+## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 4/14]
 
-- name: Commit updated bundles
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add _ai_bundles/
-          if git diff --staged --quiet; then
-            echo "No bundle changes to commit."
-          else
-            git commit -m "chore: rebuild AI knowledge bundles [skip ci]"
-            git push
-          fi
-```
+```python
+def main: scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb")) if d.exists] if not scan_dirs: raise SystemExit("Missing 'chats/' or 'core/' directory.")
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True) shutil.rmtree(COLD_DIR, ignore_errors=True) COLD_DIR.mkdir(parents=True, exist_ok=True)
+
+    git_recent = get_git_recent_files(RECENT_DAYS) hot_core_blocks = [] recent_candidates = [] # (sort_date, block, byte_size) cold_groups: dict[str, list[dict]] = {}
+
+    for root_dir in scan_dirs: for path in sorted(root_dir.rglob("*")): if not path.is_file or path.suffix.lower not in ALLOWED_EXTS: continue
+
+            raw_text = path.read_text(encoding="utf-8", errors="ignore") meta, body = parse_frontmatter(raw_text) body = clean_chat_wrapper(body) top_info = extract_doc_info(path, body) parts = path.parts
+
+            is_hot = ( root_dir.name == "core" or (root_dir.name == "kb" and len(parts) > 2 and parts == "core") or meta.get("tier") == "hot" )
+
+            if is_hot: hot_core_blocks.append(format_file_block(path, body)) continue
+
+            # Tier 1 Recent check (only compact files <= MAX_RECENT_FILE_BYTES)
+            body_bytes = len(body.encode("utf-8")) if top_info["updated_date"] is not None: is_recent = (TODAY - top_info["updated_date"]).days <= RECENT_DAYS sort_d = top_info["updated_date"] else: is_recent = path in git_recent sort_d = TODAY if is_recent else date.min
+
+            if is_recent and body_bytes <= MAX_RECENT_FILE_BYTES: blk = format_file_block(path, body) recent_candidates.append((sort_d, blk, len(blk.encode("utf-8"))))
+
+            # Determine Tier 2 Cold group
+            if root_dir.name == "chats": if len(parts) > 2: group_key = sanitize_slug(parts) elif top_info["updated_date"] is not None: group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}" else: group_key = "chats-general" else: raw_sub = parts if len(parts) > 2 else "general" group_key = sanitize_slug(raw_sub) if group_key == "chats" and top_info["updated_date"] is not None: group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}"
+
+            # Split giant files into <65 KB parts and index each part's own headings
+            body_parts = split_large_body(body, MAX_COLD_BYTES - 1500) total_parts = len(body_parts) for idx, part_body in enumerate(body_parts, start=1): part_label = f"[Part {idx}/{total_parts}]" if total_parts > 1 else "" part_info = extract_doc_info(path, part_body, fallback_title=top_info["title"]) cold_groups.setdefault(group_key, []).append( { "path": path, "body": part_body, "part_label": part_label, "title": top_info["title"], "updated_date": top_info["updated_date"], "prompts": part_info["prompts"], "sections": part_info["sections"], "summary": meta.get("summary", ""), "keywords": meta.get("keywords", ""), } )
+
+    # Write Tier 1 Core
+    core_text = ( "# Tier 1: Core Knowledge\n" + "".join(hot_core_blocks) if hot_core_blocks else "# Tier 1: Core Knowledge\nNo core files configured yet." ) (OUT_DIR / "hot-core.md").write_text(core_text, encoding="utf-8")
+
+    # Write Tier 1 Recent (newest first, capped at MAX_RECENT_TOTAL_BYTES)
+    recent_candidates.sort(key=lambda x: x, reverse=True) selected_recent, recent_bytes = [], 0 for _, blk, b_size in recent_candidates: if selected_recent and (recent_bytes + b_size > MAX_RECENT_TOTAL_BYTES): break selected_recent.append(blk) recent_bytes += b_size
+
+    recent_text = ( f"# Tier 1: Recent Compact Chats (Last {RECENT_DAYS} Days)\n" + "".join(selected_recent) if selected_recent else f"# Tier 1: Recent Changes\nNo compact chats updated in the last {RECENT_DAYS} days (large compendiums are indexed in llms.txt)." ) (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
+
+    # Write Tier 2 Cold Bundles & llms.txt
+    index_entries = [] for group_name, items in sorted(cold_groups.items): index_entries.extend(write_cold_chunks(group_name, items))
+
+    lines = [ "# Knowledge Base Index (Tier 2 Cold Bundles)", "# Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read Cold parts below.", "", ] for entry in index_entries: lines.append(f"- URL: {entry['url']}") lines.append(f" Topic Group: {entry['group']}") lines.append(f" Files/Parts: {' | '.join(entry['titles'])}") if entry["prompts"]: lines.append(f" User Questions: {' | '.join(entry['prompts'])}") if entry["sections"]: lines.append(f" Topics/Chapters: {' | '.join(entry['sections'])}") if entry["summaries"]: lines.append(f" Summary: {' | '.join(entry['summaries'])}") if entry["keywords"]: lines.append(f" Keywords: {' | '.join(entry['keywords'])}") lines.append("")
+
+    (OUT_DIR / "llms.txt").write_text("\n".join(lines), encoding="utf-8") print(f"Built {len(index_entries)} cold bundle(s) and updated Tier 1 + llms.txt.")
+
+if __name__ == "__main__": main ```
+
 3. Tap **Commit changes...**.
 
 ---
 
-### Fix 2: Update `build-kb.py` (So It Reads `chats/` Directly)
-1. Tap **`build-kb.py`** at the root of `ai-kb` → tap the **pencil icon (✏️)**.
-2. Replace everything with this updated version (it scans `chats/` and optional `core/` directly at the root):
+### Quick Test After Commit
+1. Wait ~15 seconds (check **More ▾ → Actions** until green ✅).
+2. In Google AI Studio, turn **Grounding with Google Search → OFF** (leave only **URL context → ON**).
+3. Start a **fresh chat**, paste your **3 pinned URLs + a question about Chapter 4 of `document.md`** (e.g., *"Which exact Cold Bundle has Chapter 4 Government Schemes, and what topics/years are inside it?"*), and watch it route cleanly to the exact `<65 KB` part!
+
+---
+
+## User
+
+# Untitled prompt
+
+---
+
+## You
+
+Read every URL above via URL context and answer my previous question with exact FILE citations. Comprehensive analysis of the examiner's question setting pattern for scheme questions
+
+---
+
+## AI Studio
+
+Tier 1 contains no relevant compendium files, so I am requesting Part 1 (the only bundle in `llms.txt` listing `Included Topic Chapters`) alongside evenly spaced Parts 4, 8, and 12 to map the archive and locate all scheme questions.
+
+```text
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.b4ef2929.md
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part4.c8517c24.md
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part8.1bd816b5.md
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part12.c260178d.md
+Read every URL above via URL context and answer my previous question with exact FILE citations.
+```
+
+---
+
+## You
+
+Read every URL above via URL context and answer my previous question with exact FILE citations.
+
+---
+
+## AI Studio
+
+Part 1 identifies Chapter 4 (*Government Schemes & Initiatives*, 342 questions) and Chapter 3 (*Indian Economy & Union Budget*, 156 questions), which fall between Part 4 (Chapter 2) and Part 8 (Chapter 7), so please load Parts 5, 6, and 7 to read those chapters in full.
+
+```text
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part5.5b52c641.md
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part6.2c69a78c.md
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part7.a6658fe9.md
+Read every URL above via URL context and answer my previous question with exact FILE citations.
+```
+
+---
+
+## You
+
+Read every URL above via URL context and answer my previous question with exact FILE citations.
+
+---
+
+## AI Studio
+
+### Evidence Scope & Archive Structure
+
+This analysis is grounded in `FILE: chats/document.md [Part 5/13]`, `FILE: chats/document.md [Part 6/13]`, and `FILE: chats/document.md [Part 7/13]`:
+- **`FILE: chats/document.md [Part 5/13]`** contains the tail of Chapter 2 (*Banking & Financial Awareness*, Q593–Q642), the entire Chapter 3 (*Indian Economy & Union Budget*, 156 Qs: Q1–Q156), and the start of Chapter 4 (*Government Schemes & Initiatives*, 342 Qs: Q1–Q19 retrieved before browse snippet truncation).
+- **`FILE: chats/document.md [Part 6/13]`** contains Chapter 4 (*Government Schemes & Initiatives*) Q72–Q286 retrieved before browse snippet truncation.
+- **`FILE: chats/document.md [Part 7/13]`** begins in Chapter 5 (*Appointments & Resignations*) and continues into Chapter 6 (*Awards & Honours*), confirming that Chapter 4 ends inside Part 6. *(Note: Chapter 4 Q20–Q71 in Part 5 and Q287–Q342 in Part 6 fall beyond the URL-context browse snippet length limit and are excluded from sample counts below.)*
+
+---
+
+### 1. Volume, Year-Wise Consistency & Cross-Chapter Distribution
+
+- **Sustained High Weightage:** Chapter 4 (*Government Schemes & Initiatives*) comprises **342 questions** across 2019–2026: **2019 (70)**, **2020 (13)**, **2021 (53)**, **2022 (44)**, **2023 (50)**, **2024 (48)**, **2025 (48)**, and **2026 (16, partial year)**. Excluding the pandemic-disrupted 2020 cycle, Mains papers consistently draw **44–53 dedicated scheme questions per year**.
+- **Schemes Leak Across Three Chapters:** Examiners do not restrict scheme testing to Chapter 4:
+  - **Budget-linked Funds & Production Schemes (Chapter 3):** Examples include **PLI** domestic electronics output jumping from Rs 1.90 lakh cr to Rs 9.52 lakh cr (Q22), the **Urban Challenge Fund** of Rs 1 lakh cr (Q23), **RoDTEP** deadline extension (Q21), Kharif P&K fertiliser subsidy of Rs 37,216 cr (Q25), **UIDF** statement testing (Q39), Budget 2023–24 **Agricultural Accelerator Fund / EMRS / DigiLocker** (Q46–Q48), **Sovereign Green Bonds** of Rs 16,000 cr (Q71), **10,000 FPOs** in Budget 2020 (Q101), and **Carbon Credit Trading Scheme (CCTS)** administration by BEE (Q2).
+  - **Bank-Routed / Small Savings Schemes (Chapter 2):** Examples include **Sovereign Gold Bonds (SGB)** eligible investors (Q637), quarterly interest-rate review of **Small Savings Schemes** (Q641), and commercial bank deposit schemes like Axis Bank's *Express Fixed Scheme* (Q593) and ICICI's *FD Health* (Q599).
+
+---
+
+### 2. The Nine Recurring Question-Setting Hooks
+
+Across the **234 directly observed Chapter 4 questions** (Q1–Q19 in `[Part 5/13]` and Q72–Q286 in `[Part 6/13]`) plus scheme items in Chapters 2–3, examiners rely on nine repeatable "angle triggers":
+
+#### (1) Hyper-Specific Numerical Parameters & Sub-Component Figures (Dominant Hook)
+Examiners test exact numbers—and increasingly ask for **sub-shares, revised caps, and multi-tier brackets** rather than just headline outlays:
+- **Outlays & Corpus:** PMAY-G total outlay Rs 3,06,137 cr specifically asking for the **state share** (`Rs 1 Lakh crore`, Ch 4 Q78); 7 farmer schemes Rs 14,235.30 cr asking for **1st and 2nd highest allocations** (*Crop science for food and nutritional security* & *Digital Agriculture Mission*, Ch 4 Q77); Fund of Funds for Startups (`Rs 10,000 cr`, Ch 4 Q87); PLI Semiconductor (`Rs 76,000 cr`, Ch 4 Q182) and enhanced Solar PLI (`Rs 24,000 cr`, Ch 4 Q172); PMGKAY total spend across phases (`Rs 3.91 lakh cr`, Ch 4 Q148); Atmanirbhar Bharat Rozgar Yojana (`Rs 22,810 cr`, Ch 4 Q213); AIF corpus (`Rs 1 lakh cr`, Ch 4 Q115, Q247, Q259); RuPay/BHIM-UPI incentive (`Rs 1,300 cr`, Ch 4 Q178); BharatNet (`Rs 6,000 cr`, Ch 4 Q269).
+- **Loan Limits, Guarantees, Subsidies & Withdrawal Caps:** MSME **TREAD** grant (`30%`, Ch 4 Q88); **MSSC** partial withdrawal (`40%`, Ch 4 Q110); **VGF** GoI share (`40%`, Ch 4 Q122); **CGSS** guarantee (`75%` for loans above Rs 3 cr up to Rs 5 cr, Ch 4 Q144); **PMEGP** manufacturing cap (`Rs 50 lakh`, Ch 4 Q145); **ECLGS** aviation ceiling raised from Rs 400 cr to `Rs 1,500 cr` (Ch 4 Q146); **CBFTE** max reimbursement (`Rs 10,000`, Ch 4 Q149); **SIDBI ARISE** (`Rs 3 cr`, Ch 4 Q200) & **SFURTI** (`Rs 8 cr`, Ch 4 Q205); **DAY-NULM** SHG max loan (`Rs 20 lakh`, Ch 4 Q216); **PMJDY** overdraft (`Rs 10,000`, Ch 4 Q221, Q243); **MUDRA** *Kishore* (`Rs 5 lakh`, Ch 4 Q262) & *Tarun* (`>5 to 10 lakh`, Ch 4 Q238); **PSB Loans in 59 minutes** (`Rs 1 lakh to Rs 5 cr`, Ch 4 Q240); **CLCSS** subsidy (`up to Rs 1 cr` across `51 sub-sectors`, Ch 4 Q263–Q264); ethanol interest subvention (`6% p.a.`, Ch 4 Q255); **MPLAD** (`Rs 5 cr/yr`, Ch 4 Q108); **IREDA** Navratna cap without GoI nod (`Rs 1,000 cr`, Ch 4 Q85).
+- **Insurance & Pension Mechanics:** **PMSBY** partial disability cover (`Rs 1 lakh`, Ch 4 Q118); **PMJJBY** premium hike (`Rs 330 to Rs 436`, Ch 4 Q191); **PM-SYM** monthly contribution for <40 yrs (`Rs 200`, Ch 4 Q142) and income cap (`< Rs 15,000`, Ch 4 Q215); **PMFBY** Kharif premium (`2%`, Ch 4 Q222); **APY** plan count (`5 plans`, Ch 4 Q248); **PM-KISAN** payout cadence (`3 installments in 4 quarters`, Ch 4 Q261).
+- **Scheme Scope Counts & Exception Rules:** **PLI** (`14 sectors`, Ch 4 Q155); **PM-MITRA** (`7` states/parks, Ch 4 Q139, Q203); **PM-JANMAN** (`73` ST communities across `18` states, Ch 4 Q105); **PM Gati Shakti** (`7 Engines`, Ch 4 Q81); **DAY-NRLM** minimum SHG size in **remote/tribal/difficult areas** (`5 members`, Ch 4 Q6—testing an exception rule rather than the standard 10–20 norm).
+
+#### (2) Single-Letter Acronym Expansion ("What does X stand for?")
+Examiners avoid asking for full expansions and instead isolate **one middle or final letter**, especially on newly coined schemes (persisting straight through 2026):
+- **2026:** `SHATAYU` -> `'H'` = *Holistic* (Ch 4 Q2, IBPS PO Mains 2026); `BHAVYA` -> `'V'` = *Vikas* (Ch 4 Q15, SBI PO Mains 2026).
+- **2024:** `Project PRAYAS` -> `'R'` = *Regular* (Ch 4 Q94, IBPS RRB Clerk Mains 2024).
+- **2023:** `SHRESHTA` -> `'T'` = *Targeted* (Ch 4 Q147, SBI Clerk Mains 2023); `ACABC` -> `'C'` = *Clinic* (Ch 4 Q156, SBI PO Mains 2023).
+- **2022–2021:** `MMF` under textile PLI -> **second `'M'`** = *Made* (Ch 4 Q202, SBI PO Mains 2022); `ASHA` -> `'A'` = *Accredited* (Ch 4 Q225); `RAFTAAR` -> **last `'R'`** = *Rejuvenation* (Ch 4 Q231); `TOPS` -> `'P'` = *Podium* (Ch 4 Q242). *(Ch 3 also tests `NCAER` `'A'` = Applied, Q24; `HAM` `'A'` = Annuity, Q87; `OPC` `'P'` = Person, Q88.)*
+
+#### (3) Four-Part Timeline Testing (Launch Year, Duration, Extensions, Target Years)
+Every exam year tests four distinct date angles:
+1. **Static Launch Years (revived sharply in 2026):** `AIF` (`2020`, Ch 4 Q7, RRB Clerk Mains 2025–26); `PMKVY` (`2015`, Ch 4 Q13, SBI PO Mains 2026); `Khelo India` (`2017`, Ch 4 Q195); `NITI Aayog` (`Jan 1, 2015`, Ch 4 Q282).
+2. **Scheme Tenure / Period:** `One Scientist One Product` (`5 years`, Ch 4 Q95); `National Quantum Mission` (`8 years`, Ch 4 Q106); `PRITHVI` (`2021–2026`, Ch 4 Q111); `AIF` (`2020–2025` / `FY 2020–2029`, Ch 4 Q115, Q258); `PLI` (`5 years`, Ch 4 Q249).
+3. **Cabinet Extension Deadlines:** `PM-SGMBY` till `March 2027` (Ch 4 Q11); `RoDTEP` till `Sep 30, 2025` / `March 31, 2026` (Ch 4 Q75; Ch 3 Q21); `Project Unnati` till `March 2025` (Ch 4 Q96); `PMEGP` till `FY 2025–26` (Ch 4 Q145); `PM SVANidhi` till `Dec 2024` (Ch 4 Q167); `FAME India II` till `March 2024` (Ch 4 Q217); `PMGKAY` extensions (Ch 4 Q173, Q218).
+4. **Effective Dates & Policy Target Years:** `SCSS` Rs 30L effective date (`1st April 2023`, Ch 4 Q159); `Bima Vahaks` gram panchayat deadline (`31 Dec 2024`, Ch 4 Q140); `Green Hydrogen` (`2029–30` / `5 MMT by 2030`, Ch 4 Q72, Q137); `Indian Railways` net-zero (`2030`, Ch 4 Q120); `National Logistics Policy` top-25 LPI (`2030`, Ch 4 Q150, Q175); `15% ethanol` (`2023–24`, Ch 4 Q157); `175 GW` renewables (`2022`, Ch 4 Q260, Q281).
+
+#### (4) Non-Obvious Nodal Ministries, Implementing Agencies & Exclusions
+Examiners deliberately pick schemes whose ministry or executing agency differs from surface intuition:
+- **Nodal Ministry Traps:** `'Samudra Manthan'` -> `Ministry of Petroleum and Natural Gas` (Ch 4 Q3); `SMILE` & `SHATAYU` -> `Ministry of Social Justice and Empowerment` (Ch 4 Q2, Q8); `Viksit Bharat Sankalp Yatra` -> joint `MoIB & MoHUA` (Ch 4 Q112); `FAME India` -> `Ministry of Heavy Industries` (Ch 4 Q114); `GOBARDHAN` -> `Ministry of Jal Shakti` (Ch 4 Q128); `APY` -> `MoF (DFS)` (Ch 4 Q129); `RuPay/BHIM-UPI Incentive` -> `MeitY` (Ch 4 Q178); `Solar Charkha Mission`, `PMEGP`, `FFDC` -> `Ministry of MSME` (Ch 4 Q171, Q184, Q244); `PM-FME` working capital partner -> `Ministry of Rural Development` (Ch 4 Q219).
+- **Implementing / Channelizing / Administering Bodies:** `PACT` under `e-FAST India` -> `NITI Aayog` (Ch 4 Q1); `ICM/CCTS` -> `BEE` (Ch 3 Q2); `Saubhagya` -> `REC Ltd` (Ch 4 Q168, Q226—asked twice); `e-NAM` -> `SFAC` (Ch 4 Q229); `National SC/ST Hub` -> `NSIC` (Ch 4 Q234); `ACABC` subsidy channel -> `NABARD` (Ch 4 Q156); `PM Kisan` pension fund manager -> `LIC` (Ch 4 Q277).
+- **Negative / Exclusion List:** *"Which of the following Banks does not issue the Mahila Samman Savings Certificate?"* (`Bandhan, IDBI, Axis, HDFC, ICICI`, Ch 4 Q116).
+
+#### (5) Digital Portals, Apps & Brand Names (Major 2021–2026 Trend)
+Scheme delivery mechanisms—especially apps, portals, and language counts—form a dedicated sub-genre:
+- **2025–2026:** `Mobile Seva` (govt SMS platform, Ch 4 Q10); `SARAS / e-SARAS` (SHG product brand, Ch 4 Q12); `DigiLocker` (Ch 4 Q16; also Ch 3 Q46 in 2023); `SHATAYU` dashboard (Ch 4 Q2); `Jeevan Pramaan` (digital life certificate, Ch 4 Q17); `NITI NCAER States Economic Forum` (Ch 3 Q24).
+- **2021–2024:** `e-Jagriti` (Ch 4 Q82), `CDP-SURAKSHA` (Ch 4 Q89), `Saksham App` (Ch 4 Q101), `SAKSHAM` MoHFW (Ch 4 Q113), `ULLAS` (Ch 4 Q117), `Sanchar Saathi` (Ch 4 Q125), `Digi Yatra` (Ch 4 Q135), `Kisan eMitra` (**5 languages**, Ch 4 Q141), `PRANA` (Ch 4 Q162), `Jan Samarth` (Ch 4 Q188), `MSME Sambandh` (Ch 4 Q201), `CHAMPIONS` (Ch 4 Q235), `SWAYAM` (Ch 4 Q251), `Mera Ration` (Ch 4 Q253).
+
+#### (6) Eligibility Boundaries, Age Brackets & Legal Qualifiers
+- **Age Cut-offs:** `RBSK 2.0` (`0–18 yrs`, Ch 4 Q5); `PMJJBY` upper limit (`50 yrs`, Ch 4 Q19); `NEP` Grade 1 min (`6 yrs`, Ch 4 Q138); `DDU-GKY` (`15–35 yrs`, Ch 4 Q152, Q214, Q220—asked three times); `RSETI` (`18–45 yrs`, Ch 4 Q223); `PM Laghu Vyapari Maan Dhan` (`18–40 yrs`, Ch 4 Q276); `Saksham App` (`85+ yrs` & `40%` PwD, Ch 4 Q101).
+- **Beneficiary & Qualifier Precision:** `PMMY` extends credit to *individuals and **non-corporate, non-farm** micro and small enterprises* (Ch 4 Q4); `SMILE` (*Transgender welfare*, Ch 4 Q8); `PM Vishwakarma` coir weavers (*Artisans*, Ch 4 Q91); `Donate-a-Pension` worker list (Ch 4 Q194); `Poshan Abhiyan` (`Children, Pregnant women and lactating mothers`, Ch 4 Q227); small farmer definition (`upto 2.0 hectares`, Ch 3 Q103).
+
+#### (7) Multi-Statement / "NOT True" / Component Elimination Questions
+Rather than asking one fact, higher-tier papers bundle 3–4 facts (outlay + start date + duration + ministry) into one item:
+- `RuPay & BHIM-UPI Incentive Scheme` testing duration (`1 year w.e.f. April 01, 2021`), outlay (`Rs 1,300 cr`), and ministry (`MeitY`) together (*Only A & C are correct*, Ch 4 Q177–Q178).
+- *"Which of the following is NOT a component of PMKSY 2016–17?"* (Ch 4 Q176); *"Green Credit Program & Ecomark Scheme — Which among the following was not True?"* (Ch 4 Q158); *"Which scheme is not related to education?"* (`PRASAD`, Ch 4 Q236).
+- Dedicated statement-based questions on `UIDF` (Ch 3 Q39), `PM-KISAN` (Ch 4 Q83), `PMGSY` (Ch 4 Q98), `PMFBY` land tenancy eligibility (Ch 4 Q131), `PM CARES for Children` (Ch 4 Q151), `GeM` (Ch 4 Q154), `NRLM SHG` (Ch 4 Q189), `7 PM MITRA parks` (Ch 4 Q203), `PMAY` (Ch 4 Q204), and `PMMVY` (Ch 4 Q257).
+
+#### (8) "First State / City" & Geographic Cluster Pinning
+- **Adoption Firsts:** `Himachal Pradesh` (1st state for Aadhaar FaceAuth in PDS, Ch 4 Q9); `Andhra Pradesh` (1st state Gender Budget, Ch 3 Q98); `Gujarat` (1st domestic emissions trading scheme, Ch 3 Q148); `Puri` (1st city 24x7 drinking water, Ch 4 Q246); `Rajasthan` (1st biofuel policy, Ch 4 Q279); `Tripura` (7th Economic Census launch, Ch 4 Q278); `Uttar Pradesh` (1st agri export policy, Ch 4 Q275).
+- **Location-Specific Clusters & State Schemes:** `Rajasthan` (*Indira Gandhi Urban Employment Guarantee Scheme*, Ch 4 Q187), `Koppal, Karnataka` (1st toy cluster, Ch 4 Q209), `Kalol, Gujarat` (1st nano urea plant, Ch 4 Q183), `Gwalior, MP` (1st Drone School, Ch 4 Q198), `Dholera, Gujarat` (Greenfield airport, Ch 4 Q193), `Ken-Betwa` (`MP & UP`, Ch 4 Q192), `6 Lighthouse projects` (Ch 4 Q210).
+
+#### (9) Objective Matching & Indirect Policy Linkages (SDGs, Brand Ambassadors, Committees)
+Examiners ask second-order linkages around schemes: `LiFE initiative` mapped to **SDG 12** (Ch 4 Q161); *Viksit Bharat Buildathon 2025* Brand Ambassador **Shubhanshu Shukla** (Ch 4 Q18); *NEP* draft committee **K. Kasturirangan** (Ch 4 Q274); *PM Surya Sarovar Yojana* purpose (*floating solar on water bodies*, Ch 4 Q14); *SATAT* (*Compressed Biogas*, Ch 4 Q109); *Svamitva* (*Record of Rights*, Ch 4 Q104); *AVSAR* (*SHG space at airports*, Ch 4 Q185); *NIRVIK* (*Exports*, Ch 4 Q245).
+
+---
+
+### 3. Chronological Evolution (2019 -> 2026) & Exam-Tier Split
+
+#### Evolution Across Cycles
+1. **2019–2020 (Direct Headline Recall):** Short, single-fact questions on purpose, basic age caps, and "first state" milestones (e.g., `AMRUT` Q272, `Mission Karmayogi` Q267, `PM Laghu Vyapari Maan Dhan` Q276, `Rajasthan` Q279).
+2. **2021–2023 (Statement Bundles + Amendments + Evergreen Mechanics):** Surge in multi-statement/negative-elimination questions (`PMKSY`, `RuPay/BHIM`, `Green Credit`, `GeM`, `PMFBY`), active testing of revised ceilings/premiums (`PMJJBY` Rs 330->436, `SCSS` Rs 15L->30L, `PMEGP` Rs 50L, `ECLGS` Rs 1,500 cr), and repeated re-testing of legacy schemes (`PMJDY`, `APY`, `MUDRA`, `Saubhagya`, `DDU-GKY`).
+3. **2024–2026 (Sub-Component Granularity + Digital Platforms + Static Revival):**
+   - **2026 shows a dual pattern:** testing **brand-new 2026 launches/guidelines** up to the exam window (`PACT` Sept 2026, `Samudra Manthan` July 2026, `SHATAYU` May 2026, `RBSK 2.0` May 2026, `BHAVYA`, `PM Surya Sarovar`) **alongside a sharp revival of static origin/rule questions on 2015–2020 schemes** (`PMKVY` 2015, `AIF` 2020, `PMMY` non-corporate/non-farm scope, `DAY-NRLM` 5-member tribal SHG exception, `PMJJBY` age 50).
+   - **Budget/Scheme allocation questions** shifted from headline totals to **sub-shares and internal rankings** (PMAY-G state share Q78; top-2 of 7 agri schemes Q77; specific HSR corridor pair in Budget 2026–27 Ch 3 Q3).
+
+#### Exam-Tier Differentiation
+- **IBPS PO Mains & SBI PO Mains:** Heavily favor **multi-statement/NOT-true elimination** (`Q158`, `Q176`, `Q177–178`, `Q203`, `Q204`, `Q257`), **subtle legal/eligibility qualifiers** (`non-corporate, non-farm` Q4; remote SHG `5 members` Q6), **sub-allocations** (`Q77`, `Q78`), **middle-letter acronyms** (`SHATAYU` Q2, `BHAVYA` Q15; `ACABC` Q156, `MMF` Q202), **SDG links** (`Q161`), and **current-year new launches** (`Q1–Q5`, `Q14`).
+- **IBPS Clerk / SBI Clerk / RRB Clerk Mains:** Concentrate on **numerical caps, extensions, portals/apps, non-issuing bank exclusions, and single-fact ministry/beneficiary matches** (e.g., `Mobile Seva` Q10, `PM-SGMBY` March 2027 Q11, `e-SARAS` Q12, `Jeevan Pramaan` Q17, `PMJJBY` age 50 Q19; `FFS` Q87, `TREAD` Q88, `MSSC` Q110 & Q116, `PM-SYM` Q142, `PMEGP` Q145, `ECLGS` Q146, `PMGKAY` Q148).
+- **RRB PO / Scale 1 & Insurance (LIC / ESIC / EPFO):** Weight toward **rural/agri/cooperative/social-security** (`PMFBY` Q131, `PM Vishwakarma` Q133, `Sahkar se Samriddhi` Q134, `Svamitva` Q104, `GOBARDHAN` Q128, `e-NAM` Q229) and **insurance/pension/welfare timelines** (`Bima Vahaks` Q140, `PM-MITRA` Q139, `PM Laghu Vyapari Maan Dhan` Q276).
+
+---
+
+### 4. Practical Takeaways: The Examiner's 8-Field Scheme Checklist
+
+To match how questions are actually constructed in `FILE: chats/document.md [Part 5/13]` and `FILE: chats/document.md [Part 6/13]`, notes for any government scheme (new or evergreen) must capture these 8 specific fields:
+1. **Exact Acronym Expansion** (watch the middle/last letters, e.g., `SHATAYU`, `BHAVYA`, `PRAYAS`, `SHRESHTA`).
+2. **Nodal Ministry + Implementing/Channelizing Agency** (flag non-obvious pairings like `GOBARDHAN -> Jal Shakti`, `FAME -> Heavy Industries`, `e-NAM -> SFAC`, `Saubhagya -> REC`, `CCTS -> BEE`).
+3. **Origin Year + Tenure + Latest Extension / Effective Date / Target Year** (`2015–2020` launch years are actively re-tested in 2026).
+4. **Total Outlay + Sub-Allocations / Centre-State Share** (do not stop at headline outlay—note state share and top-ranked sub-schemes).
+5. **Revised Financial Caps, Interest/Premiums & Sub-Categories** (capture *before vs. after* values, e.g., `PMJJBY` 330->436, `SCSS` 15L->30L, `ECLGS` 400->1,500 cr).
+6. **Eligibility Qualifiers, Age Brackets & Exception Rules** (e.g., *non-corporate/non-farm*, `0–18` vs `15–35` vs `18–50`, remote-area `5-member` SHG rule, non-issuing bank exclusions).
+7. **Associated Portal / Mobile App / Brand Name (+ Language Count)** (`Mobile Seva`, `e-SARAS`, `Jeevan Pramaan`, `e-Jagriti`, `CDP-SURAKSHA`, `Kisan eMitra`).
+8. **First Adopting State/City, Cluster Locations & Multi-Statement Components** (especially for PO Mains component/exclusion traps).
+
+---
+
+## Model
+
+That output is impressive—and your transcript just revealed **the exact two bottlenecks** keeping your hybrid from hitting 100% recall in 1–2 hops:
+
+### What Your Transcript Just Proved
+1. **The Exact Truncation Ceiling (~40–45 KB per URL):**
+   Look at AI Studio's own note:
+   > *"Chapter 4 Q20–Q71 in Part 5 and Q287–Q342 in Part 6 fall beyond the URL-context browse snippet length limit."*
+   
+   Our 65 KB chunks (`MAX_COLD_BYTES = 65_000`) were ~20 KB too big—Playground's URL-context tool clipped the bottom ~20% of both files! Dropping the limit to **35 KB per chunk** means Gemini reads **every single question** with **zero truncation** (and since you can request up to 20 URLs per turn, pulling 4–5 chunks of 35 KB in one message works cleanly).
+
+2. **Why Gemini Had to Binary-Search (`Parts 1, 4, 8, 12` → `Parts 5, 6, 7`):**
+   * `Part 6` was a mid-chapter continuation of Chapter 4, so the *"04. Government Schemes"* heading only appeared back in `Part 5` (and was crowded out of `llms.txt` by earlier subheadings).
+   * If `build-kb.py` **carries forward the active chapter name** (`## [Chapter Context: 04. Government Schemes & Initiatives (342)]`) onto every continuation chunk and prioritizes chapter headers in `llms.txt`, Gemini will jump **straight to every Chapter 4 part on Turn 2** without wasting a turn probing `Parts 1, 4, 8, 12`.
+
+---
+
+### Patched `build-kb.py` (Zero Truncation + Direct Chapter Routing)
+
+Replace **`build-kb.py`** with this updated version (`MAX_COLD_BYTES = 35_000` + chapter carry-forward):
 
 ```python
 import hashlib
@@ -37,7 +248,9 @@ OUT_DIR = Path("_ai_bundles")
 COLD_DIR = OUT_DIR / "cold"
 
 ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
-MAX_COLD_BYTES = 180_000  # ~45k tokens max per Cold Bundle
+MAX_COLD_BYTES = 35_000          # Fits comfortably inside Playground's URL-context snippet limit
+MAX_RECENT_FILE_BYTES = 25_000   # Keep hot-recent.md small so it is never truncated
+MAX_RECENT_TOTAL_BYTES = 40_000
 RECENT_DAYS = 14
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
@@ -69,531 +282,19 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
 def clean_chat_wrapper(text: str) -> str:
     return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
 
-def extract_chat_info(path: Path, body: str) -> dict:
-    h1_match = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
-    title = h1_match.group(1).strip() if h1_match else path.stem
-
-    updated_date = None
-    upd_match = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", body)
-    if upd_match:
-        try:
-            updated_date = datetime.strptime(upd_match.group(1), "%Y-%m-%d").date()
-        except ValueError:
-            updated_date = None
-
-    raw_prompts = re.findall(
-        r"^##\s+User\s*\n+(.*?)(?=\n+---|\n+##\s+Model|\Z)",
-        body,
-        re.DOTALL | re.MULTILINE,
-    )
-    prompts = []
-    for p in raw_prompts[:4]:
-        compact = " ".join(p.split())
-        if compact:
-            prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
-
-    h3s = re.findall(r"^###\s+(.+)$", body, re.MULTILINE)
-    skip = {"conclusion", "summary", "summary checklist before applying:"}
-    sections = [h.strip() for h in h3s if h.strip().lower() not in skip][:8]
-
-    return {
-        "title": title,
-        "updated_date": updated_date,
-        "prompts": prompts,
-        "sections": sections,
-    }
-
-def sanitize_slug(name: str) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower()
-    return slug or "general"
-
-def format_file_block(rel_path: Path, body: str) -> str:
-    return f"\n\n---\n## FILE: `{rel_path.as_posix()}`\n\n{body}\n"
-
-def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]:
-    chunks = []
-    current_blocks, current_meta, current_size = [], [], 0
-
-    for item in items:
-        block = format_file_block(item["path"], item["body"])
-        block_size = len(block.encode("utf-8"))
-        if current_blocks and (current_size + block_size > MAX_COLD_BYTES):
-            chunks.append((current_blocks, current_meta))
-            current_blocks, current_meta, current_size = [], [], 0
-        current_blocks.append(block)
-        current_meta.append(item)
-        current_size += block_size
-
-    if current_blocks:
-        chunks.append((current_blocks, current_meta))
-
-    written = []
-    for idx, (blocks, metas) in enumerate(chunks, start=1):
-        suffix = f"-part{idx}" if len(chunks) > 1 else ""
-        content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "".join(blocks)
-        short_hash = hashlib.md5(content.encode("utf-8")).hexdigest()[:8]
-        filename = f"cold-{group_name}{suffix}.{short_hash}.md"
-        (COLD_DIR / filename).write_text(content, encoding="utf-8")
-
-        titles, prompts, sections, summaries, keywords = [], [], [], [], []
-        for m in metas:
-            d = m["updated_date"].isoformat() if m["updated_date"] else ""
-            titles.append(f"{m['title']} ({d})" if d else m["title"])
-            prompts.extend(m["prompts"])
-            sections.extend(m["sections"])
-            if m["summary"]:
-                summaries.append(m["summary"])
-            if m["keywords"]:
-                keywords.append(m["keywords"])
-
-        written.append(
-            {
-                "url": f"{RAW_BASE}/_ai_bundles/cold/{filename}",
-                "group": f"{group_name}{suffix}",
-                "titles": titles,
-                "prompts": prompts[:12],
-                "sections": sections[:15],
-                "summaries": summaries,
-                "keywords": keywords,
-            }
-        )
-    return written
-
-def main():
-    scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb")) if d.exists()]
-    if not scan_dirs:
-        raise SystemExit("Missing 'chats/' or 'core/' directory.")
-
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(COLD_DIR, ignore_errors=True)
-    COLD_DIR.mkdir(parents=True, exist_ok=True)
-
-    git_recent = get_git_recent_files(RECENT_DAYS)
-    hot_core_blocks = []
-    hot_recent_blocks = []
-    cold_groups: dict[str, list[dict]] = {}
-
-    for root_dir in scan_dirs:
-        for path in sorted(root_dir.rglob("*")):
-            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS:
-                continue
-
-            raw_text = path.read_text(encoding="utf-8", errors="ignore")
-            meta, body = parse_frontmatter(raw_text)
-            body = clean_chat_wrapper(body)
-            info = extract_chat_info(path, body)
-            parts = path.parts
-
-            is_hot = (
-                root_dir.name == "core"
-                or (root_dir.name == "kb" and len(parts) > 2 and parts[1] == "core")
-                or meta.get("tier") == "hot"
-            )
-            block = format_file_block(path, body)
-
-            if is_hot:
-                hot_core_blocks.append(block)
-            else:
-                if info["updated_date"] is not None:
-                    is_recent = (TODAY - info["updated_date"]).days <= RECENT_DAYS
-                else:
-                    is_recent = path in git_recent
-
-                if is_recent:
-                    hot_recent_blocks.append(block)
-
-                if root_dir.name == "chats":
-                    if len(parts) > 2:
-                        group_key = sanitize_slug(parts[1])
-                    elif info["updated_date"] is not None:
-                        group_key = f"chats-{info['updated_date'].strftime('%Y-%m')}"
-                    else:
-                        group_key = "chats-general"
-                else:
-                    raw_sub = parts[1] if len(parts) > 2 else "general"
-                    group_key = sanitize_slug(raw_sub)
-                    if group_key == "chats" and info["updated_date"] is not None:
-                        group_key = f"chats-{info['updated_date'].strftime('%Y-%m')}"
-
-                cold_groups.setdefault(group_key, []).append(
-                    {
-                        "path": path,
-                        "body": body,
-                        "title": info["title"],
-                        "updated_date": info["updated_date"],
-                        "prompts": info["prompts"],
-                        "sections": info["sections"],
-                        "summary": meta.get("summary", ""),
-                        "keywords": meta.get("keywords", ""),
-                    }
-                )
-
-    core_text = (
-        "# Tier 1: Core Knowledge\n" + "".join(hot_core_blocks)
-        if hot_core_blocks
-        else "# Tier 1: Core Knowledge\nNo core files configured yet."
-    )
-    (OUT_DIR / "hot-core.md").write_text(core_text, encoding="utf-8")
-
-    recent_text = (
-        f"# Tier 1: Chats & Docs Updated in Last {RECENT_DAYS} Days\n" + "".join(hot_recent_blocks)
-        if hot_recent_blocks
-        else f"# Tier 1: Recent Changes\nNo chats or docs updated in the last {RECENT_DAYS} days."
-    )
-    (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
-
-    index_entries = []
-    for group_name, items in sorted(cold_groups.items()):
-        index_entries.extend(write_cold_chunks(group_name, items))
-
-    lines = [
-        "# Knowledge Base Index (Tier 2 Cold Bundles)",
-        "# Note: Core docs and chats updated in the last 14 days are already pre-loaded in Tier 1.",
-        "",
-    ]
-    for entry in index_entries:
-        lines.append(f"- URL: {entry['url']}")
-        lines.append(f"  Topic Group: {entry['group']}")
-        lines.append(f"  Chats/Files: {' | '.join(entry['titles'])}")
-        if entry["prompts"]:
-            lines.append(f"  User Questions: {' | '.join(entry['prompts'])}")
-        if entry["sections"]:
-            lines.append(f"  Key Sections: {' | '.join(entry['sections'])}")
-        if entry["summaries"]:
-            lines.append(f"  Summary: {' | '.join(entry['summaries'])}")
-        if entry["keywords"]:
-            lines.append(f"  Keywords: {' | '.join(entry['keywords'])}")
-        lines.append("")
-
-    (OUT_DIR / "llms.txt").write_text("\n".join(lines), encoding="utf-8")
-    print(f"Built {len(index_entries)} cold bundle(s) and updated Tier 1 + llms.txt.")
-
-if __name__ == "__main__":
-    main()
-```
-3. Tap **Commit changes...**.
-
----
-
-### Check That It Worked
-1. After committing `build-kb.py`, tap **`More ▾`** (top right, next to *Pull requests*) → **`Actions`**.
-2. Wait ~10–15 seconds for **Build AI Knowledge Bundles** to turn green ✅.
-3. Go back to **Code**—you’ll see a brand-new **`_ai_bundles/`** folder ready to connect to Google AI Studio!
-
----
-
-## User
-
-I updated them
-
----
-
-## Model
-
-**Awesome—it worked!** Look at **`github-actions[bot] 1 minute ago`** and the new **`_ai_bundles`** folder on your screen. Your GitHub pipeline is completely live.
-
-Now all that's left is connecting it to **Google AI Studio**:
-
----
-
-### Step 1: Set Up Google AI Studio
-1. Open **Google AI Studio** → **Chat / Playground**.
-2. In the settings/tools panel:
-   * Turn **URL context** → **ON**
-   * Set **Temperature** → **`0.1`**
-3. Open **System Instructions** and paste this exact block (your `inikashx-hub/ai-kb` URLs are already filled in):
-
-```markdown
-You are a retrieval-grounded assistant for my knowledge base.
-
-### Always-Loaded Tier 1 Sources + Tier 2 Index (Read via URL context)
-- Tier 1 Core: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
-- Tier 1 Recent: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
-- Tier 2 Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms.txt
-
-### Rules
-1. First check Tier 1 Core and Tier 1 Recent. If they fully answer the user's question, answer immediately in this turn and cite the exact `FILE:` path.
-2. If the question requires files listed in `llms.txt` that are NOT in Tier 1:
-   - Do NOT guess or answer from `llms.txt` summaries alone.
-   - Pick the 1 to 4 most relevant Cold Bundle URLs from `llms.txt`.
-   - Output a 1-line note explaining why, followed by a SINGLE `text` code block containing ONLY the raw `https://...` URLs (one per line) and this final line inside the block:
-     `Read every URL above via URL context and answer my previous question with exact FILE citations.`
-3. Once provided in the next turn, read the Cold Bundles completely before answering.
-```
-
-4. **Save the prompt** in AI Studio so you never have to paste this again.
-
----
-
-### Step 2: Test It Right Now (2-Turn Test)
-Since your sample math chat (`2026-09-29`) is older than 14 days, it sits in **Tier 2 Cold**—which lets you test the full router immediately. Ask this in the chat box:
-
-> *"When should I be cautious about using the Coefficient Method for math questions?"*
-
-**What you should see:**
-1. **Turn 1:** Gemini checks `llms.txt` and gives you a **1-click Copy code block** containing your `cold-chats-2026-09.<hash>.md` URL.
-2. **Turn 2:** Tap **Copy** on that block → **Paste** → **Send** → Gemini reads the Cold Bundle and answers directly from your notes with the exact `FILE:` citation.
-
-*(Whenever you're ready to wire your **private repo's 15-minute pipeline** to auto-push new `.md` chats straight into `inikashx-hub/ai-kb/chats/`, just let me know and I'll give you that snippet too!)*
-
----
-
-## User
-
-There is no temperature toggle
-
----
-
-## Model
-
-That’s completely normal—**Google removed the Temperature slider on Gemini 3.6 Flash and newer models** (including **Gemini 3.8 Flash**, which I noticed you were using in your chat export).
-
-You don't need Temperature for this setup—the strict System Instructions already handle the grounding rules.
-
-### What to Set Instead (Tap the Tune/Sliders Icon at Top Right):
-1. **Tools → URL context:** Toggle **ON** *(this is the only required switch)*.
-2. **Thinking level** *(optional)*: Leave at default (or set higher for complex multi-file lookups, lower for faster 1-turn answers).
-
-Go ahead and run your **2-turn test**!
-
----
-
-## Model
-
-**It actually worked!** Look at your last two screenshots:
-* Gemini fetched both `hot-recent.md` and `llms.txt` directly from `raw.githubusercontent.com` (**Sources 1 & 2**).
-* It gave the exact answer (**342 questions**), cited `FILE: chats/document.md`, and even identified the exact Tier 2 Cold Bundle (`cold-chats-general-part2.8485172c.md`) if you want to drill deeper into Chapter 4.
-
-At the same time, your test just revealed **two super useful things** we can fix right away to make it smoother:
-
----
-
-### 1. Why Turn 1 Asked You to Paste the 3 URLs
-Look at Screenshot 2:
-> *"My URL browsing tool can only access URLs that appear in the **user prompt** ... and blocked fetching the Tier 1 / Tier 2 URLs listed only in the system instructions."*
-
-In the Google AI Studio Playground, **URL Context will not fetch URLs placed only in System Instructions**—they must appear in a **User message** at least once in the chat.
-
-#### The 1-Tap Fix (Eliminates That Extra Turn):
-1. **Pin those 3 URLs in your Android keyboard clipboard** (Gboard → Clipboard → Pin):
-   ```text
-   https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
-   https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
-   https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms.txt
-   ```
-2. Whenever you start a brand-new chat, tap that pinned snippet **+ type your question right below it in Turn 1**. Once they're in Turn 1, you never have to paste them again for follow-up turns in that chat!
-3. *(Optional)* In the top-right Settings (tune icon), turn **Grounding with Google Search OFF** and leave only **URL context ON**—that stops Gemini from wasting time trying to Google-search `inikashx-hub/ai-kb`.
-
-*(Also update Rule 2 in your System Instructions to remove `Always-Loaded Tier 1 Sources...` if you prefer keeping the 3 URLs in Turn 1—or leave it as a handy reminder.)*
-
----
-
-### 2. Why `hot-recent.md` Only Showed Chapter 1 of `chats/document.md`
-Look closely at Screenshot 5:
-* `chats/document.md` is a **massive** 3,246-question compendium. Because it didn't have an `**Updated:** YYYY-MM-DD` line, `git log` treated it as "new today" and put the whole giant file into `hot-recent.md`.
-* When a single fetched file gets very large, URL Context may only pull a partial window/excerpt (so it saw the Table of Contents + first 201 questions, rather than all 3,246!).
-
-**How to fix this for big compendiums:**
-* Keep `hot-recent.md` for **small/medium recent chats**, and split giant static compendiums (>150 KB) into smaller chapter files (or let `build-kb.py` automatically split any giant single `.md` file by heading into `<150 KB` Cold Bundle parts and skip huge >150 KB files from `hot-recent.md`).
-
-If you want me to add that **auto-splitter for giant `.md` files** to `build-kb.py` (so massive compendiums like `document.md` are split into readable chapter chunks inside `cold/` and never clog `hot-recent.md`), just say the word!
-
----
-
-## User
-
-How does our RAG perform against Claude, Chatgpt and NotebookLM?
-
----
-
-## Model
-
-Your custom **GitHub + Google AI Studio Tiered Hybrid** actually outperforms the free tiers of **ChatGPT**, **Claude**, and **NotebookLM (renamed Gemini Notebook)** on scale and automation—while trailing them slightly on zero-click convenience and giant-PDF search.
-
-Here is an honest, engineering-level comparison based on current platform limits and how your test just performed:
-
----
-
-### Side-by-Side Comparison
-
-| Feature | **Your GitHub + AI Studio Hybrid** | **NotebookLM (Gemini Notebook)** | **Claude Projects** | **ChatGPT Projects** |
-| :--- | :--- | :--- | :--- | :--- |
-| **Cost** | **$0 (Free)** | Free (Paid tiers for higher quotas) | Free (Paid required for RAG expansion) | Free (Paid required for >5 files) |
-| **File / Source Cap** | **Unlimited** (auto-sharded via `llms.txt`) | **50 sources**/notebook Free (up to 600 on Ultra) | **Unlimited count**, capped by context on Free (**10× with Paid RAG**) | **5 files** Free, **25** Plus, **40** Pro/Enterprise |
-| **Max Single File Size** | **34 MB** per URL *(but very huge files get excerpted)* | **500K words** / 200 MB per source | **30 MB** per file in Projects | **512 MB** / 2M tokens per file |
-| **Auto-Sync New Chats** | **Automatic** (rebuilds on every GitHub push) | Manual re-upload / manual Drive re-sync | Manual re-upload on Free | Manual re-upload (Drive links don't auto-sync) |
-| **Retrieval Type** | **Agentic Index Routing** (`llms.txt` → full Cold Bundle) | **Vector + Long Context** (chunk retrieval + inline quotes) | **Full Context** (Free) / **Auto-RAG** (Paid) | **Vector Chunk Retrieval** (top-K snippets) |
-| **Privacy** | **Public repo** required for URL Context | **Private** by default | **Private** by default | **Private** by default |
-| **UX Friction** | Medium (paste 3 URLs in Turn 1 + occasional Turn 2) | **Zero** (open & ask) | **Zero** (open & ask) | **Zero** (open & ask) |
-
----
-
-### Where Your Hybrid Setup Actually **Beats** Them
-
-1. **Unlimited, Auto-Updating History at $0:**
-   * **ChatGPT Projects (Free)** hits a brick wall at **5 files**.
-   * **NotebookLM (Free)** caps out at **50 sources per notebook**—if you drop in daily AI Studio chats, you fill it up in two months.
-   * **Claude (Free)** doesn't turn on RAG expansion; once your uploads fill the context window, you're stuck.
-   * **Your setup** has **no file cap** and automatically rolls the last 14 days into `hot-recent.md` and archives older chats into `llms.txt` whenever you push.
-2. **Whole-Conversation Reasoning (No "Missing Half" Bug):**
-   * Vector-chunk RAG (like **ChatGPT**) slices documents into small paragraphs and only retrieves the top matching chunks. On exam-prep or coding chats, that often grabs the formula *without* the *"When to be cautious"* section right below it.
-   * Your setup retrieves **whole topic/month bundles**, so Gemini reads the full conversation arc from start to finish—leading to much better reasoning and synthesis.
-3. **100% Transparent Debugging:**
-   * In Claude/ChatGPT RAG mode, retrieval is a black box—if it misses a document, you have no idea why.
-   * With your `llms.txt` setup, you can literally open `llms.txt` or inspect Gemini's Turn-1 selection to see *exact* titles, user prompts, and Cold Bundle URLs.
-
----
-
-### Where They Still **Beat** Your Setup
-
-1. **Searching Inside Massive Single Files (like your 3,246-question `document.md`):**
-   * As you saw in Screenshot 5, when one single file is enormous, URL Context may only read a portion/excerpt of it.
-   * **NotebookLM** and **ChatGPT** index giant 300-page PDFs into searchable chunks automatically, so asking *"Find every question about PM-KISAN from 2022 inside this 400-page compendium"* is more reliable there *(unless we auto-split large `.md` files into <100 KB chapter files in `build-kb.py`)*.
-2. **Zero-Friction Daily UX & Privacy:**
-   * You never have to pin/paste 3 URLs in Turn 1 or copy-paste a Cold Bundle URL in Turn 2, and everything stays private out of the box.
-3. **Dedicated Study Features (NotebookLM):**
-   * NotebookLM gives you clickable paragraph-level citations, Audio/Video Overviews, Mind Maps, and study quizzes—things AI Studio Playground doesn't try to do.
-
----
-
-### The Best Setup? Use Both for What They're Built For
-* **Use Your GitHub + AI Studio Hybrid** as your **living, auto-syncing brain** for all your ongoing AI Studio chats, shortcuts, coding notes, and daily Q&A (unlimited, $0, zero manual uploading).
-* **Use NotebookLM (Gemini Notebook)** for **massive, static reference books & compendiums** (like that 3,246-question Banking GA PDF/book), where you want deep keyword search across 400 pages, flashcards, and audio revision.
-
----
-
-## User
-
-Can we make our hybrid better?
-
----
-
-## Model
-
-Yes—looking at your screenshots, there are **5 concrete upgrades** that will make your hybrid dramatically faster, stop giant files from getting cut off, and eliminate manual uploading.
-
-Here are the highest-impact upgrades, ranked from #1 downward:
-
----
-
-### Upgrade 1: Auto-Split Giant Files (<60 KB Chunks) + Cap `hot-recent.md` *(Fixes What Happened to `document.md`)*
-In Screenshot 5, `chats/document.md` (3,246 questions) was so big that:
-1. It bloated `hot-recent.md`.
-2. URL Context only read the Table of Contents and the first 201 questions instead of the whole file.
-
-**The Fix in `build-kb.py`:**
-* **Never put huge (>40 KB) files into `hot-recent.md`**, and cap `hot-recent.md` at ~60 KB total (newest chats first). That guarantees Tier 1 is **always read 100% in full** on Turn 1.
-* **Auto-split any large file (>60 KB) at chapter headings (`#` / `##`)** into smaller Cold Bundle parts (`cold-compendium-part1.<hash>.md`, `part2`, etc.). Each part stays compact enough that Gemini reads **every single question inside a fetched chapter**, instead of an excerpt.
-
----
-
-### Upgrade 2: Smart Dual-Mode Indexing (`Chats` vs. `Books/Compendiums`)
-Right now, `build-kb.py` only extracts `###` headings (to avoid `## User` / `## Model`). That works great for AI Studio chats, **but** for reference books/compendiums like `document.md`, chapter titles are often `##` headings—so `llms.txt` misses them.
-
-**The Fix:**
-* If a file contains `## User` / `## Model` → index **User Questions + `###` headings**.
-* If it does **not** (a compendium or PDF-to-MD book) → index **`##` and `###` chapter titles** (e.g., `04. Government Schemes & Initiatives (342)`).
-* Result: `llms.txt` routes you straight to the exact chapter part of a 400-page book—often beating ChatGPT/NotebookLM because you get the **entire chapter intact**, not fragmented chunks.
-
----
-
-### Upgrade 3: Eliminate Wasted Web Search & Speed Up Turn 1
-In Screenshot 2, Gemini wasted time running a Google Web Search (`"Web search did not return any indexed pages for inikashx-hub/ai-kb"`).
-* **In AI Studio Settings (tune icon):** Turn **Grounding with Google Search → OFF** and keep only **URL context → ON**.
-* **In Turn 1:** Keep your 3 URLs pinned in Gboard Clipboard and paste **3 URLs + Question** together in Message 1 so you skip the "please paste the URLs" round-trip completely.
-
----
-
-### Upgrade 4: Connect Your Private Repo (True Zero-Touch Automation)
-Right now you uploaded `.md` files manually from mobile. Since your private repo already runs every 15 minutes to convert AI Studio chats to `.md`:
-* Add a **10-line cross-repo push step** at the end of your private GitHub Action (using a fine-grained PAT scoped only to `inikashx-hub/ai-kb`).
-* Add a simple filter (e.g., **skip chats with `[private]` in the title**, push everything else to `chats/`).
-* Your knowledge base will stay updated every 15 minutes with **zero manual work**.
-
----
-
-### Upgrade 5: Actually Use `core/` (1-Turn Instant Cheat Sheets)
-Right now `hot-core.md` is empty. Create a `core/` folder at the root of `ai-kb` and put 1–3 high-frequency master files there (e.g., `core/math-shortcuts-master.md`, `core/ga-important-dates.md`, `core/syllabus.md`). Anything in `core/` stays permanently loaded in Tier 1 for instant 1-turn answers.
-
----
-
-### Which Upgrade Should We Do First?
-* Say **"Upgrade the script"** and I’ll give you the drop-in **`build-kb.py`** with **#1 (60 KB auto-splitter + `hot-recent` size guard)** and **#2 (smart chat + book chapter indexing)** ready to paste.
-* Or say **"Connect private repo"** and I’ll give you the **10-line cross-repo auto-sync YAML step** for your 15-minute pipeline!
-
----
-
-## User
-
-Upgrade the script
-
----
-
-## Model
-
-Here is the upgraded **`build-kb.py`** with all three script improvements built in:
-
-1. **Auto-Splits Giant Files (<65 KB Chunks):** Splits large books/compendiums like `document.md` cleanly at `#` / `##` chapter boundaries (ignoring `#` inside code blocks) so URL Context reads **100% of every fetched part** without cutting off mid-book.
-2. **Protects `hot-recent.md`:** Never dumps huge (>40 KB) compendiums into `hot-recent.md`, and caps `hot-recent.md` at 70 KB total (newest chats first) so Turn 1 stays fast and complete.
-3. **Dual-Mode Indexing (`Chats` vs. `Compendiums`):**
-   * For **AI Studio chats** (`## User` / `## Model`): extracts **User Questions + `###` subheadings**.
-   * For **Books / Compendiums** (like `document.md`): extracts **`#`, `##`, and `###` chapter titles** so `llms.txt` points straight to the exact chapter part.
-
----
-
-### How to Apply It
-1. Open **`build-kb.py`** at the root of `inikashx-hub/ai-kb` → tap the **pencil icon (✏️)**.
-2. Select all and replace with this upgraded script:
-
-```python
-import hashlib
-import os
-import re
-import shutil
-import subprocess
-from datetime import date, datetime
-from pathlib import Path
-
-OUT_DIR = Path("_ai_bundles")
-COLD_DIR = OUT_DIR / "cold"
-
-ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
-MAX_COLD_BYTES = 65_000          # Small enough that URL Context reads 100% without truncation
-MAX_RECENT_FILE_BYTES = 40_000   # Huge compendiums go straight to Cold chunks, not hot-recent
-MAX_RECENT_TOTAL_BYTES = 70_000  # Keep hot-recent.md fast and lightweight
-RECENT_DAYS = 14
-
-REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
-BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
-RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
-TODAY = date.today()
-
-def get_git_recent_files(days: int) -> set[Path]:
-    try:
-        out = subprocess.check_output(
-            ["git", "log", f"--since={days} days ago", "--name-only", "--pretty=format:"],
-            text=True,
-        )
-        return {Path(line.strip()) for line in out.splitlines() if line.strip()}
-    except Exception:
-        return set()
-
-def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
-    if not match:
-        return {}, text
-    meta = {}
-    for line in match.group(1).splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            meta[k.strip().lower()] = v.strip()
-    return meta, text[match.end() :]
-
-def clean_chat_wrapper(text: str) -> str:
-    return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
+def find_chapter_marker(line: str) -> str | None:
+    s = line.strip()
+    m = re.match(r"^#{1,2}\s+(.+)$", s)
+    if m:
+        txt = " ".join(m.group(1).split())
+        if txt.lower() not in {"table of contents", "contents", "index", "user", "model"}:
+            return txt[:90]
+    m2 = re.match(r"^(?:#{3,4}\s+|\*\*)?((?:Chapter\s+\d+|\d{2}\.\s+[A-Z]).{5,85}?)(?:\*\*)?$", s)
+    if m2:
+        return " ".join(m2.group(1).split())[:90]
+    return None
 
 def split_by_heading_pattern(text: str, pattern: str) -> list[str]:
-    """Split markdown text on heading lines outside fenced code blocks."""
     regex = re.compile(pattern)
     sections, current = [], []
     in_fence = False
@@ -603,44 +304,96 @@ def split_by_heading_pattern(text: str, pattern: str) -> list[str]:
 
     if current: sections.append("".join(current).strip) return [s for s in sections if s]
 
-def split_large_body(body: str, max_bytes: int) -> list[str]: """Split huge files cleanly at chapters (H1/H2), then H3, then paragraphs.""" if len(body.encode("utf-8")) <= max_bytes: return [body]
+def split_large_body(body: str, max_bytes: int) -> list[str]: """Split huge files into <= max_bytes parts and carry forward active chapter headings.""" if len(body.encode("utf-8")) <= max_bytes: return [body]
 
     pieces = [] for sec in split_by_heading_pattern(body, r"^#{1,2}\s+"): if len(sec.encode("utf-8")) <= max_bytes: pieces.append(sec) continue
 
         for sub in split_by_heading_pattern(sec, r"^#{3}\s+"): if len(sub.encode("utf-8")) <= max_bytes: pieces.append(sub) continue
 
-            # Fallback: split oversized section by paragraph breaks
             buf, buf_bytes = [], 0 for para in sub.split("\n\n"): p_bytes = len(para.encode("utf-8")) + 2 if buf and (buf_bytes + p_bytes > max_bytes): pieces.append("\n\n".join(buf).strip) buf, buf_bytes = [], 0 buf.append(para) buf_bytes += p_bytes if buf: pieces.append("\n\n".join(buf).strip)
 
-    # Merge adjacent small sections back up to max_bytes
-    merged, cur, cur_bytes = [], [], 0 for p in pieces: p_bytes = len(p.encode("utf-8")) + 2 if cur and (cur_bytes + p_bytes > max_bytes): merged.append("\n\n".join(cur)) cur, cur_bytes = [], 0 cur.append(p) cur_bytes += p_bytes if cur: merged.append("\n\n".join(cur))
+    # Track active chapter heading across pieces
+    tagged_pieces = [] running_chapter = None for p in pieces: tagged_pieces.append((p, running_chapter)) in_fence = False for line in p.splitlines: if line.lstrip.startswith("```"):
+                in_fence = not in_fence
+            if not in_fence:
+                ch = find_chapter_marker(line)
+                if ch:
+                    running_chapter = ch
+
+    # Merge small pieces up to max_bytes, prepending chapter context on continuation chunks
+    merged, cur, cur_bytes, chunk_chapter = [], [], 0, None
+    for p, start_chapter in tagged_pieces:
+        p_bytes = len(p.encode("utf-8")) + 2
+        if cur and (cur_bytes + p_bytes > max_bytes):
+            chunk_text = "\n\n".join(cur)
+            first_line = chunk_text.lstrip().splitlines()[0] if chunk_text.strip() else ""
+            if chunk_chapter and not find_chapter_marker(first_line):
+                chunk_text = f"## [Chapter Context: {chunk_chapter}]\n\n{chunk_text}"
+            merged.append(chunk_text)
+            cur, cur_bytes, chunk_chapter = [], 0, start_chapter
+        if not cur:
+            chunk_chapter = start_chapter
+        cur.append(p)
+        cur_bytes += p_bytes
+
+    if cur:
+        chunk_text = "\n\n".join(cur)
+        first_line = chunk_text.lstrip().splitlines()[0] if chunk_text.strip() else ""
+        if chunk_chapter and not find_chapter_marker(first_line):
+            chunk_text = f"## [Chapter Context: {chunk_chapter}]\n\n{chunk_text}"
+        merged.append(chunk_text)
 
     return merged
 
-def extract_doc_info(path: Path, text: str, fallback_title: str = "") -> dict: h1_match = re.search(r"^#\s+(.+)$", text, re.MULTILINE) title = h1_match.group(1).strip if h1_match else (fallback_title or path.stem)
+def extract_doc_info(path: Path, text: str, fallback_title: str = "") -> dict:
+    h1_match = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
+    title = h1_match.group(1).strip() if h1_match else (fallback_title or path.stem)
 
-    updated_date = None upd_match = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", text) if upd_match: try: updated_date = datetime.strptime(upd_match.group(1), "%Y-%m-%d").date except ValueError: updated_date = None
+    updated_date = None
+    upd_match = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", text)
+    if upd_match:
+        try:
+            updated_date = datetime.strptime(upd_match.group(1), "%Y-%m-%d").date()
+        except ValueError:
+            updated_date = None
 
-    is_chat = bool(re.search(r"^##\s+(User|Model)\s*$", text, re.MULTILINE)) prompts = [] sections = []
+    is_chat = bool(re.search(r"^##\s+(User|Model)\s*$", text, re.MULTILINE))
+    prompts = []
+    sections = []
 
-    if is_chat: raw_prompts = re.findall( r"^##\s+User\s*\n+(.*?)(?=\n+---|\n+##\s+Model|\Z)", text, re.DOTALL | re.MULTILINE, ) for p in raw_prompts[:4]: compact = " ".join(p.split) if compact: prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
+    if is_chat:
+        raw_prompts = re.findall(
+            r"^##\s+User\s*\n+(.*?)(?=\n+---|\n+##\s+Model|\Z)",
+            text,
+            re.DOTALL | re.MULTILINE,
+        )
+        for p in raw_prompts[:4]:
+            compact = " ".join(p.split())
+            if compact:
+                prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
 
-        h3s = re.findall(r"^###\s+(.+)$", text, re.MULTILINE) skip = {"conclusion", "summary", "summary checklist before applying:"} sections = [h.strip[:90] for h in h3s if h.strip.lower not in skip][:8] else:
-        # Non-chat compendium / notes: capture H1, H2, and H3 chapter headings
-        hs = re.findall(r"^#{1,3}\s+(.+)$", text, re.MULTILINE) skip = {"table of contents", "contents", "index"} seen = set for h in hs: clean_h = " ".join(h.split)[:90] if clean_h and clean_h.lower not in skip and clean_h not in seen: seen.add(clean_h) sections.append(clean_h) if len(sections) >= 12: break
+        h3s = re.findall(r"^###\s+(.+)$", text, re.MULTILINE)
+        skip = {"conclusion", "summary", "summary checklist before applying:"}
+        sections = [h.strip()[:90] for h in h3s if h.strip().lower() not in skip][:8]
+    else:
+        # Prioritize chapter-level markers first, then H3 subheadings
+        seen = set()
+        for line in text.splitlines():
+            ch = find_chapter_marker(line)
+            if ch and ch not in seen:
+                seen.add(ch)
+                sections.append(ch)
+                if len(sections) >= 15:
+                    break
+        if len(sections) < 15:
+            for h in re.findall(r"^###\s+(.+)$", text, re.MULTILINE):
+                clean_h = " ".join(h.split())[:90]
+                if clean_h and clean_h not in seen:
+                    seen.add(clean_h)
+                    sections.append(clean_h)
+                    if len(sections) >= 15:
+                        break
 
-    return { "title": title, "updated_date": updated_date, "prompts": prompts, "sections": sections, }
-
-def sanitize_slug(name: str) -> str: slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower return slug or "general"
-
-def format_file_block(rel_path: Path, body: str, part_label: str = "") -> str: label = f" {part_label}" if part_label else "" return f"\n\n---\n## FILE: `{rel_path.as_posix()}`{label}\n\n{body}\n"
-
-def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]: chunks = [] current_blocks, current_meta, current_size = [], [], 0
-
-    for item in items: block = format_file_block(item["path"], item["body"], item.get("part_label", "")) block_size = len(block.encode("utf-8")) if current_blocks and (current_size + block_size > MAX_COLD_BYTES): chunks.append((current_blocks, current_meta)) current_blocks, current_meta, current_size = [], [], 0 current_blocks.append(block) current_meta.append(item) current_size += block_size
-
-    if current_blocks: chunks.append((current_blocks, current_meta))
-
-    written = [] for idx, (blocks, metas) in enumerate(chunks, start=1): suffix = f"-part{idx}" if len(chunks) > 1 else "" content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "".join(blocks) short_hash = hashlib.md5(content.encode("utf-8")).hexdigest[:8] filename = f"cold-{group_name}{suffix}.{short_hash}.md" (COLD_DIR / filename).write_text(content, encoding="utf-8")
-
-        titles, prompts, sections, summaries, keywords = [], [], [], [], [] seen_titles = set for m in metas: d = m["updated_date"].isoformat if m["updated_date"] else "" lbl = f"{m['title']} {m.get('part_label', '')}".strip full_t = f"{lbl} ({d})" if d else lbl if full_t not in seen_titles: seen_titles.add(full_t) titles.append(full_t) prompts.extend(m["prompts"]) sections.extend(m["sections"]) if m["summary"]: summaries.append(m["summary"]) if m["keywords"]: keywords.append(m["keywords"])
+    return {
+        "title": title,
+        "updated_date": updated_date,

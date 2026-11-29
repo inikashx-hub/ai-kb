@@ -1,89 +1,9 @@
-# Subject Pack: miscellaneous (Part 8/24)
+# Subject Pack: miscellaneous (Part 8/23)
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 8/10]
+## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 8/9]
 
-5. **Let's check if the user wants us to explain how it works AND offer the ready-to-paste updated code (`Code.gs`, `render.py`, `build-pdfs.yml`) — or wait: should we give the clear explanation + ask if they want the updated files, OR give the clean solution right now?**
-   Notice how the user asked:
-   > *"Is there a way to render only new 10k tokens instead of 500k tokens every single time?"*
-   They asked a direct "Is there a way...?" question (and earlier they liked complete copy-paste scripts when ready, though right now they haven't confirmed yet whether they prefer **Option A: One merged PDF (`pypdf` append)** vs **Option B: Separate continuation Part PDFs (`Part 2`, `Part 3`)**!). Wait: let's explain clearly:
-   1. **Yes — it's very doable!** Explain the **2 ways** to do it cleanly in their exact setup:
-      - **Approach 1 (Recommended — One Single PDF + Fast Incremental Render via `pypdf`):**
-        - Apps Script stores the **turn count (`tc`)** and a **SHA-256 hash (`th`)** of all previously rendered turns in `PropertiesService`.
-        - When you add 10k new tokens to a 500k session, Apps Script checks if the first `tc` turns are unchanged.
-          - **If unchanged:** Apps Script sends **only the new 10k-token turns** (`~40 KB`) + the old PDF's Drive ID (`existingPdfId`) to GitHub.
-          - GitHub Actions runs MathJax + WeasyPrint on **only those new 10k tokens** (~2–3 seconds!), downloads the existing PDF from Apps Script (`action: 'get_pdf'`), stitches `old.pdf + delta.pdf` in **< 0.5 seconds** using Python's `pypdf`, and sends the combined PDF back (or automatically rolls over to `(Part 2)` if the PDF ever exceeds ~15 MB).
-          - **If you edited an earlier message in the middle:** The hash check automatically falls back to a full re-render so nothing gets out of sync.
-        - **Catch to keep in mind:**
-          - Because `old.pdf + delta.pdf` are merged as separate PDF pages, the new turns start at the **top of a new page** (like a new chapter/continuation) rather than mid-page at the bottom of Page 700, and page numbers work best as `Page 1, Page 2, ...` (or `Page 701...` without `"of N"`, since earlier pages already have baked-in footers unless stamped).
-          - Also, sending the merged PDF back to `doPost` still hits Apps Script's ~20–35 MB transfer limit if a single PDF gets huge (unless you auto-rollover to `Part 2` above ~15 MB).
-      - **Approach 2 (Simplest & Zero Merge Transfer — Separate Part PDFs):**
-        - Same turn-count + hash check in Apps Script, but instead of fetching and re-uploading the huge 500k PDF, GitHub renders **only the 10k new tokens** into a tiny standalone `Chat Name (Part 2).pdf` (or updates `Part 2` as you keep adding turns until `Part 2` itself gets big). Zero large file transfers, zero `doPost` size limits, ~3-second renders!
-   2. **Offer to generate the exact complete updated files (`Code.gs`, `render.py`, `build-pdfs.yml`)** as soon as they say which style they prefer:
-      - **Approach 1** (one single merged PDF via `pypdf`, with automatic `Part 2` rollover only if > 15 MB), **or**
-      - **Approach 2** (separate `Part 2` PDFs for new additions).
-
-Let's double-check that every technical detail (hash check on `turns`, `pypdf` append [2.1.1], `WeasyPrint` `counter-reset: page` [1.2.1], Apps Script 50 MB `UrlFetchApp` / ~20–35 MB `doPost` memory limit, new turns starting on a fresh page) is 100% accurate and clearly explained without making anything up!
-
-Let's write a crisp, practical, well-structured answer.Yes — you can avoid re-rendering the old 500k tokens completely by tracking **turn count + a prefix hash** in Apps Script and using **PDF appending (`pypdf`)** [2.1.1] on GitHub.
-
-Here is how it works and the two ways you can set it up:
-
----
-
-### Core idea (how Apps Script detects "only new turns")
-In `Code.gs`, every chat is a list of turns (`chat.turns = [User, Model, User, Model, ...]`).
-1. When a chat is rendered, Apps Script saves two extra fields in `PropertiesService`:
-   * `tc`: how many turns were rendered (e.g., `84` turns)
-   * `th`: a SHA-256 hash of `chat.turns[0..83]`
-2. Later, when you add **10k new tokens** (turns `84..87`) to that 500k session:
-   * Apps Script hashes `chat.turns[0..83]` and compares it to `th`.
-   * **If it matches** (99% of the time when continuing a chat): Apps Script sends **only the new 10k-token turns** (`chat.turns.slice(84)`) + their images to GitHub (`~40 KB` JSON instead of `~5 MB`).
-   * **If it doesn't match** (you edited or deleted an earlier message in the middle): it automatically falls back to a full re-render so your PDF never goes out of sync.
-
----
-
-### Two ways to handle the PDF output
-
-#### Option A: Keep ONE single merged PDF (`Chat Name.pdf`) — Recommended
-1. `render.py` runs MathJax + WeasyPrint **only on the new 10k tokens** (takes **~2–3 seconds** instead of minutes!).
-2. `render.py` fetches the existing `old.pdf` from Drive (via a small `get_pdf` action in Apps Script `doPost`), stitches `old.pdf + new_turns.pdf` together in **< 0.5 seconds** using Python's `pypdf` [2.1.1], and sends the combined PDF back.
-3. **Safety rollover:** If `old.pdf` ever grows past ~15 MB (approaching Apps Script's ~20–35 MB `doPost` memory ceiling), it automatically starts `Chat Name (Part 2).pdf` instead of failing.
-
-**Small visual trade-off:** The newly appended 10k-token section starts cleanly at the **top of a new page** (after the last page of `old.pdf`), and page footers work best as `"Page 701"` (using CSS `counter-reset: page` [1.2.1]) without `"of 715"` (since pages 1–700 already have their old `"Page X of 700"` text baked in).
-
----
-
-#### Option B: Save new turns as a separate continuation PDF (`Chat Name (Part 2).pdf`)
-1. Same turn-count + hash check, and GitHub renders **only the 10k new tokens** (~2–3 seconds).
-2. Instead of downloading and re-uploading the huge 500k PDF every time, it simply saves/updates **`Chat Name (Part 2).pdf`** in Drive (and keeps appending future small updates into `Part 2` until `Part 2` itself gets large).
-3. **Benefit:** Zero large file transfers through `doPost`, zero Apps Script size limits, even faster.
-
----
-
-If you tell me which one you prefer (**Option A: one merged PDF** or **Option B: separate Part 2 continuation PDFs**), I can give you the complete, drop-in updated `Code.gs`, `render.py`, and `build-pdfs.yml` for it!
-
----
-
-## User
-
-Option A
-
----
-
-## Model
-
-**search** "WeasyPrint" "counter-reset: page" "first page" OR "off by one" OR "body" Look at `1.1.3` and `1.1.4` (`GitHub Kozea/WeasyPrint` issues/docs): Look carefully at `1.1.4`:
-> *"It is not possible to change page counter directly on `@page`... `body { counter-reset: page 700; }`"*
-AND notice in `1.1.3` & `1.1.4`: in WeasyPrint, `counter-reset: page <N>` on `body` resets the counter BEFORE the first page counter increment (`1`st page becomes `N + 1`? Or `N`? Wait: in WeasyPrint issue #1167 / #1694, `counter-reset: page 2` on `body` or first element sets page 1 to `2` or `3` depending on version — let's check `1.1.1` / `1.1.4` carefully!). Actually let's check if there is an even simpler, **zero-ambiguity** way OR check `counter-reset: page 2` in WeasyPrint 62+ (`1.1.4`)! Let's run one quick search on `WeasyPrint` `counter-reset: page` `page 2` `body`.**search** site:github.com/Kozea/WeasyPrint "counter-reset: page" "counter(page)" Look at `1.1.3` (`Kozea/WeasyPrint#1167`) and `1.2.1` (`Kozea/WeasyPrint` docs!):
-- Look at `1.1.3`: `body { counter-reset: page 1; }` -> in CSS Paged Media / WeasyPrint, the root/page context increments `page` by 1 *at the start of each page*, so `body { counter-reset: page 700; }` makes the first page `701` (`700 + 1`) — OR in some CSS specs `counter-reset` on `body` sets page 1 to `700` if `body` starts *after* `@page` begins!
-Wait: look at the **even cleaner**, 100% foolproof alternative:
-- On `'full'` mode (non-incremental, e.g. 95% of chats rendered in one go): keep `"Page " counter(page) " of " counter(pages)`!
-- On `'append'` mode (incremental delta chunk): use `body { counter-reset: page <old_page_count>; }` with `"Page " counter(page)`! Wait: what if WeasyPrint starts `counter-reset: page 700` on `body` at `700` vs `701`? Actually in WeasyPrint (`#1167` / `#1694`), `counter-reset: page N` on `body` sets `page` on the first page to `N` (Wait: why? Because `@page` starts Page 1 and increments `page` from 0→1 BEFORE `body` lays out, and THEN `body { counter-reset: page N; }` resets the already-incremented counter to `N` on page 1, and Page 2 increments to `N + 1`! Look at `1.1.3` where `counter-reset: page 1` on `body` didn't double-increment to 2 — wait: let's check `1.1.3` or avoid guessing!).
-Wait — if we aren't 100% certain whether WeasyPrint 70 sets `body { counter-reset: page N }` to `N` or `N + 1`, we can ALSO label appended sections cleanly as `"Update · Page " counter(page)` (starting at 1 for each appended continuation, e.g. `Cont. p.1`, `Cont. p.2`, OR even better: **`pypdf` doesn't even need `counter-reset` to look super clean** if we write `"Cont. Page " counter(page)` or test/stamp!). WAIT — ACTUALLY, THINK ABOUT `Cont. Page 1` vs `Page 701`:
-- Look: on Page 1–700 of `old.pdf`, the bottom-right footer ALREADY says **`Page 1 of 700` ... `Page 700 of 700`**!
-- If Page 701 said `Page 701`, and Page 700 said `Page 700 of 700`, having `"Update (Turns 85–88) · p. 1"` (or `body { counter-reset: page <old_page_count + 1>; }`? No, don't risk off-by-one!) vs labeling the continuation clearly (`"Part 2 · Page 1"` or `"Update · Page " counter(page)`) is **NEVER off-by-one** and immediately tells you where the new update starts!
 - Wait: OR if you WANT continuous numbering `701, 702...`, even `render.py` can check `len(PdfReader(...).pages)`? No, checking the rendered text of `delta` in Python takes 1 line with `pypdf` (`PdfReader(io.BytesIO(delta_bytes)).pages[0].extract_text()`)? No, don't do double renders! Putting **`"Cont. (Turns X–Y) · Page " counter(page) " of " counter(pages)`** (or `"Continued · Page " counter(page) " of " counter(pages)`) in `@bottom-right` on appended pages is **100% consistent, zero off-by-one risk, and works with `"of " counter(pages)` cleanly for that update section**!!
 That's genuinely cleaner and more readable when skimming a 700-page PDF (`Page 700 of 700` → `Continued · Page 1 of 4` → `Continued · Page 2 of 4`)!
 
@@ -548,3 +468,249 @@ def prepare_markdown_and_math(md_text):
         text = text.replace(f'\uE000C{idx}\uE001', original_code)
 
     return text, math_items
+
+def build_pdf_bytes(md_text, assets, footer_prefix='Page '):
+    clean_md, math_items = prepare_markdown_and_math(md_text)
+    soup = BeautifulSoup(md.render(clean_md), 'html.parser')
+    for a in soup.find_all('a'):
+        a.unwrap()
+
+    for tbl in soup.find_all('table'):
+        for cell in tbl.find_all(['th', 'td']):
+            for txt_node in list(cell.find_all(string=True)):
+                if txt_node.parent and txt_node.parent.name in ('code', 'pre'):
+                    continue
+                val = str(txt_node)
+                if re.search(r'<br\s*/?>', val, re.I):
+                    parts = re.split(r'<br\s*/?>', val, flags=re.I)
+                    new_nodes = []
+                    for idx, part in enumerate(parts):
+                        if part:
+                            new_nodes.append(NavigableString(part))
+                        if idx < len(parts) - 1:
+                            new_nodes.append(soup.new_tag('br'))
+                    if new_nodes:
+                        txt_node.replace_with(*new_nodes)
+
+        rows = tbl.find_all('tr')
+        if rows:
+            col_count = max(len(r.find_all(['th', 'td'])) for r in rows)
+            if col_count > 0:
+                max_lens = [4] * col_count
+                for r in rows:
+                    for idx, cell in enumerate(r.find_all(['th', 'td'])):
+                        if idx < col_count:
+                            for seg in cell.get_text('\n').split('\n'):
+                                max_lens[idx] = max(max_lens[idx], len(seg.strip()))
+                weights = [max(8, min(45, l + 2)) for l in max_lens]
+                total_w = sum(weights)
+                colgroup = soup.new_tag('colgroup')
+                for w in weights:
+                    colgroup.append(soup.new_tag('col', style=f'width: {(w / total_w) * 100:.1f}%;'))
+                tbl.insert(0, colgroup)
+                if col_count >= 5:
+                    tbl['class'] = tbl.get('class', []) + ['compact-tbl']
+                    wrapper = soup.new_tag('div', attrs={'class': 'wide-page'})
+                    tbl.wrap(wrapper)
+
+    rendered_svgs = render_math_batch(math_items)
+    body_html = str(soup)
+    for idx, item in enumerate(math_items):
+        svg_markup = rendered_svgs[idx] if idx < len(rendered_svgs) else None
+        cls = 'math-display' if item['display'] else 'math-inline'
+        if svg_markup:
+            replacement = f'<span class="{cls}">{svg_markup}</span>'
+        else:
+            replacement = f'<span class="{cls} math-fallback">{html.escape(item["expr"])}</span>'
+        body_html = body_html.replace(f'\uE000M{idx}\uE001', replacement)
+
+    assets_html = ''
+    for asset in assets:
+        mime = asset.get('mimeType', 'image/png')
+        b64 = asset.get('dataB64', '')
+        if b64:
+            assets_html += f'<div class="diagram"><img src="data:{mime};base64,{b64}" /></div>'
+
+    css = build_css(footer_prefix)
+    full_html = f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>{css}</style></head><body>{body_html}{assets_html}</body></html>'
+    return HTML(string=full_html).write_pdf()
+
+def fetch_existing_pdf(file_id):
+    for attempt in range(1, 4):
+        try:
+            resp = requests.post(
+                GAS_WEBHOOK_URL,
+                json={'secret': GAS_SECRET, 'action': 'get_pdf', 'fileId': file_id},
+                timeout=120
+            )
+            try:
+                res_json = resp.json()
+            except Exception:
+                raise RuntimeError(
+                    f"Non-JSON get_pdf response (status={resp.status_code}): {resp.text[:400]}"
+                )
+            if not res_json.get('ok'):
+                raise RuntimeError(f"get_pdf failed for {file_id}: {res_json}")
+            return base64.b64decode(res_json['pdfB64'])
+        except Exception as e:
+            if attempt < 3 and 'timed out' in str(e).lower():
+                time.sleep(attempt * 10)
+                continue
+            raise
+
+def merge_pdfs(old_bytes, delta_bytes):
+    writer = PdfWriter()
+    writer.append(io.BytesIO(old_bytes))
+    writer.append(io.BytesIO(delta_bytes))
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+def delete_github_job(rel_path):
+    sha = None
+    try:
+        p = subprocess.run(['git', 'rev-parse', f'HEAD:{rel_path}'], text=True, capture_output=True, timeout=10)
+        if p.returncode == 0:
+            sha = p.stdout.strip()
+    except Exception:
+        pass
+
+    url = f'https://api.github.com/repos/{GITHUB_REPO}/contents/{rel_path}'
+    headers = {'Authorization': f'Bearer {GITHUB_TOKEN}', 'Accept': 'application/vnd.github+json'}
+    if not sha:
+        r = requests.get(url, headers=headers, timeout=20)
+        if r.status_code == 200:
+            sha = r.json().get('sha')
+    if sha:
+        requests.delete(url, headers=headers, json={'message': f'Done {rel_path}', 'sha': sha}, timeout=20)
+
+def main():
+    if not os.path.isdir('jobs'):
+        print('No jobs directory found.')
+        return
+
+    job_files = sorted(f for f in os.listdir('jobs') if f.endswith('.json'))
+    print(f'Found {len(job_files)} queued jobs.')
+
+    for fname in job_files:
+        path = os.path.join('jobs', fname)
+        with open(path, 'r', encoding='utf-8') as f:
+            job = json.load(f)
+
+        mode = job.get('mode', 'full')
+        footer_prefix = 'Cont. · Page ' if mode in ('append', 'new_part') else 'Page '
+        delta_bytes = build_pdf_bytes(job['mdText'], job.get('assets', []), footer_prefix=footer_prefix)
+
+        if mode == 'append' and job.get('existingPdfId'):
+            old_bytes = fetch_existing_pdf(job['existingPdfId'])
+            final_pdf_bytes = merge_pdfs(old_bytes, delta_bytes)
+        else:
+            final_pdf_bytes = delta_bytes
+
+        pdf_b64 = base64.b64encode(final_pdf_bytes).decode('ascii')
+        pdf_name = job.get('pdfName') or f"{job['baseName']}.pdf"
+
+        for attempt in range(1, 5):
+            try:
+                resp = requests.post(
+                    GAS_WEBHOOK_URL,
+                    json={
+                        'secret': GAS_SECRET,
+                        'mode': mode,
+                        'sourceId': job['sourceId'],
+                        'updatedMs': job['updatedMs'],
+                        'pdfName': pdf_name,
+                        'pdfB64': pdf_b64,
+                        'expectedTc': job.get('expectedTc', 0),
+                        'nextTc': job.get('nextTc'),
+                        'nextTh': job.get('nextTh'),
+                        'part': job.get('part', 1),
+                        'partStartTc': job.get('partStartTc', 0)
+                    },
+                    timeout=180
+                )
+                try:
+                    res_json = resp.json()
+                except Exception:
+                    raise RuntimeError(
+                        f"Non-JSON response for {fname} "
+                        f"(status={resp.status_code}, url={resp.url}): {resp.text[:500]}"
+                    )
+
+                if res_json.get('ok'):
+                    break
+
+                err_msg = str(res_json.get('error', res_json))
+                if 'lock timeout' in err_msg.lower() and attempt < 4:
+                    wait_s = attempt * 15
+                    print(f"Lock busy for {fname}, retrying in {wait_s}s (attempt {attempt}/4)...")
+                    time.sleep(wait_s)
+                    continue
+                raise RuntimeError(f"Callback failed for {fname}: {res_json}")
+            except Exception as e:
+                if attempt < 4 and ('lock timeout' in str(e).lower() or 'timed out' in str(e).lower()):
+                    wait_s = attempt * 15
+                    print(f"Retrying {fname} in {wait_s}s (attempt {attempt}/4): {e}")
+                    time.sleep(wait_s)
+                    continue
+                raise
+
+        delete_github_job(f'jobs/{fname}')
+        print(f"Delivered ({mode}): {pdf_name}")
+
+if __name__ == '__main__':
+    main()
+```
+
+---
+
+### 3. Google Apps Script (`Code.gs`)
+
+```javascript
+/**
+ * Syncs AI Studio chats -> Clean .md in Drive -> Private GitHub Actions -> Incremental PDFs via doPost()
+ * Reads GITHUB_TOKEN and CALLBACK_SECRET safely from Project Settings -> Script Properties.
+ */
+const CONFIG = {
+  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
+  MD_FOLDER_NAME: 'AI Studio Markdown',
+  PDF_FOLDER_NAME: 'AI Studio PDF',
+
+  GITHUB_OWNER: 'inikashx-hub',
+  GITHUB_REPO: 'AI-Studio-pdf-worker',
+  GITHUB_BRANCH: 'main',
+
+  INCLUDE_THOUGHTS: false,
+  INCLUDE_METADATA: true,
+  STATE_PREFIX: 'gh_sync_',
+  MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024
+};
+
+function getSecrets_() {
+  const props = PropertiesService.getScriptProperties();
+  const token = (props.getProperty('GITHUB_TOKEN') || '').trim();
+  const secret = (props.getProperty('CALLBACK_SECRET') || '').trim();
+  if (!token || !secret) {
+    throw new Error('Missing GITHUB_TOKEN or CALLBACK_SECRET in Project Settings -> Script Properties.');
+  }
+  return { token, secret };
+}
+
+function hashTurns_(turns) {
+  const raw = JSON.stringify(turns);
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
+  return digest.map(b => ('0' + ((b & 0xff).toString(16))).slice(-2)).join('');
+}
+
+function syncCleanMarkdown() {
+  const cache = CacheService.getScriptCache();
+  if (cache.get('gh_sync_running')) return;
+  cache.put('gh_sync_running', '1', 300);
+
+  const startTime = Date.now();
+
+  try {
+    const { token } = getSecrets_();
+    const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
+    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
+```

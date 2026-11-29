@@ -4,32 +4,7 @@
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 5/14]
 
-h3s = re.findall(r"^###\s+(.+)$", text, re.MULTILINE)
-        skip = {"conclusion", "summary", "summary checklist before applying:"}
-        sections = [h.strip()[:90] for h in h3s if h.strip().lower() not in skip][:8]
-    else:
-        # Prioritize chapter-level markers first, then H3 subheadings
-        seen = set()
-        for line in text.splitlines():
-            ch = find_chapter_marker(line)
-            if ch and ch not in seen:
-                seen.add(ch)
-                sections.append(ch)
-                if len(sections) >= 15:
-                    break
-        if len(sections) < 15:
-            for h in re.findall(r"^###\s+(.+)$", text, re.MULTILINE):
-                clean_h = " ".join(h.split())[:90]
-                if clean_h and clean_h not in seen:
-                    seen.add(clean_h)
-                    sections.append(clean_h)
-                    if len(sections) >= 15:
-                        break
-
-    return {
-        "title": title,
-        "updated_date": updated_date,
-        "prompts": prompts,
+"prompts": prompts,
         "sections": sections,
     }
 
@@ -715,3 +690,25 @@ def main():
             break
         selected_recent.append(blk)
         recent_bytes += b_size
+
+    recent_text = (
+        f"# Tier 1: Recent Compact Chats (Last {RECENT_DAYS} Days)\n" + "".join(selected_recent)
+        if selected_recent
+        else f"# Tier 1: Recent Changes\nNo compact chats updated in the last {RECENT_DAYS} days (large compendiums are indexed in llms.txt)."
+    )
+    (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
+
+    index_entries = []
+    for group_name, items in sorted(cold_groups.items()):
+        index_entries.extend(write_cold_chunks(group_name, items))
+
+    lines = [
+        "# Knowledge Base Index (Tier 2 Cold Bundles)",
+        "# Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.",
+        "",
+    ]
+    for entry in index_entries:
+        lines.append(f"- URL: {entry['url']}")
+        lines.append(f"  Topic Group: {entry['group']}")
+        lines.append(f"  Files/Parts: {' | '.join(entry['titles'])}")
+        if entry["prompts"]:

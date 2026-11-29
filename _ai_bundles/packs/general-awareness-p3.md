@@ -1,4 +1,4 @@
-# Subject Pack: general-awareness (Part 3/27)
+# Subject Pack: general-awareness (Part 3/28)
 
 
 ---
@@ -847,7 +847,3 @@ SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Foreign Banking Licence �
 **Answer:** Clearing Corporation of India Limited
 
 SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · SEBI Regulations · Static Banking & Finance
-
-140. **Presence of Indian banks increased in overseas through \_\_\_\_\_\_\_\_.- Subsidiaries route/** **Branches and etc**
-
-**Answer:** Not provided in source

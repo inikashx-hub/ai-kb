@@ -6,6 +6,10 @@
 
 ## [Chapter Context: 8. Reports, Indices & Rankings]
 
+IBPS RRB PO Mains Exam 2019 · 2019 · NIRF Rankings · Covered in AC
+
+144. **The World Economic Outlook (WEO) is a survey conducted and published by the**
+
 **Answer:** International Monetary Fund(IMF).
 
 IDBI Assistant Manager Exam 2019 · 2019 · Economic Outlook Reports · Covered in AC

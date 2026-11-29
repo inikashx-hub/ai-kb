@@ -4,7 +4,6 @@
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 2/14]
 
-### Step 5: Connect Your 3 Static URLs to Google AI Studio
 1. Open Google AI Studio Playground, toggle **URL context** **ON**, and set **Temperature** to **`0.1`**.
 2. Paste these **3 static URLs** (replace `<USER>` and `<REPO>`) into **System Instructions**:
 
@@ -626,3 +625,10 @@ jobs:
 
       - name: Build Hot/Cold bundles and llms.txt
         run: python3 build-kb.py
+
+      - name: Commit updated bundles
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add _ai_bundles/
+```

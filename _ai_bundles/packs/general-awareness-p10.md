@@ -1,10 +1,12 @@
-# Subject Pack: general-awareness (Part 10/27)
+# Subject Pack: general-awareness (Part 10/28)
 
 
 ---
 ## FILE: `chats/document.md` [Part 11/30 — 4. Government Schemes & Initiatives]
 
 ## [Chapter Context: 4. Government Schemes & Initiatives]
+
+135. **Name the portal that was launched by the Ministry of Civil Aviation (MoCA) to achieve contactless, seamless passenger processing at airports.- Digi Yatra**
 
 **Answer:** Not provided in source
 
@@ -861,11 +863,3 @@ EPFO Assistant Mains Exam 2019 · 2019 · State Agriculture Policies · Current 
 276. **What is the age limit of Pradhan Mantri Laghu Vyapari Maan Dhan Yojana?**
 
 **Answer:** 18-40 years
-
-EPFO Assistant Mains Exam 2019 · 2019 · Pension Schemes · Current Affairs
-
-277. **The pension fund to be managed as an equal amount under Pradhan mantra Kisan yojana by which organization?**
-
-**Answer:** Life Insurance Corporation (LIC)
-
-EPFO Assistant Mains Exam 2019 · 2019 · Insurance Managed Funds · Current Affairs

@@ -1,0 +1,8 @@
+# Topic Cold Index: english (1 cold bundle(s))
+# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-english.714541b1.md (16.6 KB)
+  Topic Group: english
+  - File: Adjectives (2026-11-28)
+    Questions: Comprehensive analysis of the common errors in using adjectives
+    Sections: 1. Errors in Degrees of Comparison | 2. Confusing Adjectives with Adverbs | 3. Participial Adjectives (`-ed` vs. `-ing`) | 4. Errors in Intensifiers (`Very`, `Much`, `Too`, `Enough`)

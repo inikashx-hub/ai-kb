@@ -4,56 +4,7 @@
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 13/14]
 
-function saveStateKey_(props, stateMap, key, prev) {
-  const pLock = LockService.getScriptLock();
-  pLock.waitLock(10000);
-  try {
-    let latest = {};
-    const latestRaw = props.getProperty(key);
-    if (latestRaw) { try { latest = JSON.parse(latestRaw); } catch (e) {} }
-    const merged = Object.assign({}, latest, prev);
-    if (!prev.kbP) delete merged.kbP;
-    if (!prev.kbT) delete merged.kbT;
-    if (!prev.kbTarget) delete merged.kbTarget;
-    const serialized = JSON.stringify(merged);
-    props.setProperty(key, serialized);
-    stateMap[key] = serialized;
-  } finally {
-    pLock.releaseLock();
-  }
-}
-
-function sanitizePathSlug_(name) {
-  return String(name || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'general';
-}
-
-function resolveKbTarget_(file, baseName, rootId) {
-  const rawName = file.getName();
-  const isCoreTag = CONFIG.KB_CORE_TAG_REGEX.test(rawName);
-  const isKbTag = CONFIG.KB_TAG_REGEX.test(rawName);
-
-  const chain = [];
-  let cur = file;
-  for (let depth = 0; depth < 6; depth++) {
-    const parents = cur.getParents();
-    if (!parents.hasNext()) break;
-    const parent = parents.next();
-    if (rootId && parent.getId() === rootId) break;
-    const pName = parent.getName();
-    if (CONFIG.SOURCE_FOLDER_NAMES.some(n => n.toLowerCase() === pName.toLowerCase())) break;
-    const segs = pName.split('/').map(s => s.trim()).filter(Boolean);
-    for (let i = segs.length - 1; i >= 0; i--) {
-      if (!CONFIG.SOURCE_FOLDER_NAMES.some(n => n.toLowerCase() === segs[i].toLowerCase())) {
-        chain.unshift(segs[i]);
-      }
-    }
-    cur = parent;
-  }
-
-  const kbIdx = chain.findIndex(n => n.toLowerCase() === CONFIG.KB_FOLDER_NAME.toLowerCase());
-  const inKbFolder = kbIdx !== -1;
-  if (!isCoreTag && !isKbTag && !inKbFolder) return null;
-
+```javascript
   const relFolders = inKbFolder ? chain.slice(kbIdx + 1) : chain;
   const cleanFile = baseName
     .replace(/\s*\[(kb|core)\]\s*/gi, ' ')
@@ -817,3 +768,59 @@ function syncCleanMarkdown_(forcePdfFlush, forceKbFlush) {
             } catch (e) {}
           }
         }
+
+        if (!skipQueue) {
+          const assets = collectAssets_(turnsForPdf);
+          const jobPayload = {
+            sourceId: id, updatedMs, baseName, pdfName, mode, existingPdfId,
+            expectedTc, nextTc: fullTc, nextTh: fullTh, part, partStartTc,
+            mdText: jobMdText, assets
+          };
+          if (pushJobToGitHub_(`jobs/${id}.json`, jobPayload, token)) {
+            prev.qt = updatedMs;
+            prev.qa = Date.now();
+            queuedPdfCount++;
+          }
+        }
+        saveStateKey_(props, stateMap, key, prev);
+      }
+
+      if (queuedPdfCount > 0) {
+        triggerGitHubWorkflow_(token);
+        if (!paused) props.setProperty(CONFIG.DISPATCH_STATE_KEY, String(Date.now()));
+      }
+    }
+
+    // PHASE 3: Batched Selective Sync to Public ai-kb Repo
+    const lastKbMs = Number(props.getProperty(CONFIG.KB_DISPATCH_STATE_KEY) || 0);
+    const canDispatchKb = forceKbFlush || (Date.now() - lastKbMs >= CONFIG.KB_BATCH_HOURS * 60 * 60 * 1000);
+    const kbIdleMs = CONFIG.KB_IDLE_MINUTES * 60 * 1000;
+    let kbTrackedCount = 0;
+
+    if (canDispatchKb && !paused) {
+      const kbOps = [];
+      const pendingStateUpdates = [];
+
+      for (const key of Object.keys(stateMap)) {
+        if (!key.startsWith(CONFIG.STATE_PREFIX)) continue;
+        if (kbOps.length >= CONFIG.KB_MAX_BATCH_FILES) break;
+        if (Date.now() - startTime > 240000) { paused = true; break; }
+
+        let prev = {};
+        try { prev = JSON.parse(stateMap[key]); } catch (e) { continue; }
+        if (!prev.t || !prev.m) continue;
+
+        const targetPath = prev.kbTarget || null;
+        const oldPath = prev.kbP || null;
+        if (targetPath) kbTrackedCount++;
+        if (!targetPath && !oldPath) continue;
+        if (targetPath && prev.kbT === prev.t && oldPath === targetPath) continue;
+        if (!forceKbFlush && (Date.now() - prev.t < kbIdleMs)) continue;
+
+        const id = key.slice(CONFIG.STATE_PREFIX.length);
+        let srcFile;
+        try { srcFile = DriveApp.getFileById(id); } catch (e) { continue; }
+
+        if (srcFile.isTrashed() || !targetPath) {
+          if (oldPath) {
+```

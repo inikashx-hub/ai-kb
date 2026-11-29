@@ -1,4 +1,4 @@
-# Subject Pack: general-awareness (Part 9/27)
+# Subject Pack: general-awareness (Part 9/28)
 
 
 ---
@@ -819,5 +819,3 @@ IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Livelihood Schemes · Current Affair
 **Answer:** Not provided in source
 
 IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Cooperative Sector · Current Affairs
-
-135. **Name the portal that was launched by the Ministry of Civil Aviation (MoCA) to achieve contactless, seamless passenger processing at airports.- Digi Yatra**
