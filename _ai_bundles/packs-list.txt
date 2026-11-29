@@ -2,6 +2,18 @@
 # Packs > 20 parts automatically use a 1-URL Topic Index so they fit AI Studio's URL Context cap.
 
 # ========================================
+# SUBJECT: Distilled
+# ========================================
+
+## PACK: Distilled (All) [distilled-all] (1 URLs)
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-all-p1.md
+Read every URL above via URL context and answer my question with exact FILE citations.
+
+## PACK: Distilled: English [distilled-english] (1 URLs)
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-english-p1.md
+Read every URL above via URL context and answer my question with exact FILE citations.
+
+# ========================================
 # SUBJECT: English
 # ========================================
 
