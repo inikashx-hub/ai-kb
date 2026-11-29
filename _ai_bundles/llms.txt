@@ -1,5 +1,4 @@
 # Knowledge Base Master Directory (2-Level Index)
-# Tier 1 (Always-ready): paste hot-core.md and/or hot-recent.md directly.
 # Hot Core: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
 # Hot Recent (14d Digest): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
 # 1-Turn Static Packs List: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs-list.txt

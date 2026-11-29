@@ -1,5 +1,5 @@
-# Tier 1: Recent Activity Digest + Compact Files (Last 14 Days)
-Covers 5 recently updated file(s), including >25 KB chats via direct Pack/Cold links.
+# Tier 1: Recent Distilled Summaries + Activity Digest (Last 14 Days)
+Covers 5 recently updated file(s) with distilled takeaways and direct Pack/Cold links.
 
 ## Recent Activity Digest
 
@@ -24,7 +24,7 @@ Covers 5 recently updated file(s), including >25 KB chats via direct Pack/Cold l
   - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part10.28d8068d.md .. (14 bundles)
   - Prompts: Thinking of ways to get RAG like functionality in normal Google AI Studio instead of using API with the help o... | Compare method 1 and 2
 
-## Compact Recent Files (Full Inline)
+## Recent Distilled & Compact Notes (Full Inline)
 
 
 ---
