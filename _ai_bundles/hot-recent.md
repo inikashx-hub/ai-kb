@@ -9,8 +9,8 @@ Covers 10 recently updated file(s) with distilled takeaways and direct Pack/Cold
   - Sections: Weak Areas & Mistake Radar, 🔥 Due Today for Spaced Revision, Top Recurring Weak Topics, Error Type Breakdown
 - **SBI PO 2027 Preparation Timeline** (`core/Preparation Timeline.md`, 0.5 KB, Updated: 2026-11-30)
   - Sections: SBI PO 2027 Preparation Timeline, Weekly Focus Priorities
-- **Cross-URL Semantic Synthesis** (`core/Semantic Synthesis.md`, 2.7 KB, Updated: 2026-11-30)
-  - Sections: Cross-URL Semantic Synthesis, Weak / Areas / Mistake (slug: weak-areas-mistake), AffairsCloud / Banking Awareness / General Awareness (slug: affairscloud-banking-awareness
+- **Cross-URL Semantic Synthesis** (`core/Semantic Synthesis.md`, 2.3 KB, Updated: 2026-11-30)
+  - Sections: Cross-URL Semantic Synthesis, Weak / Areas / Mistake, Affairscloud / Banking Awareness / General Awareness
 - **Optimizing Two-Step LLM Routing** (`chats/miscellaneous/Optimizing Two-Step LLM Routing.md`, 359.5 KB, Updated: 2026-11-30)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p24.md .. (12 parts)
   - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part1.e1e984bc.md .. (12 bundles)
@@ -91,29 +91,29 @@ Covers 10 recently updated file(s) with distilled takeaways and direct Pack/Cold
 
 # Cross-URL Semantic Synthesis
 
-> Updated `2026-11-30 08:36 UTC` | Engine: `gemini-3.6-flash` | Clusters Synthesized: 3
+> Updated `2026-11-30 10:15 UTC` | Engine: `gemini-3.5-flash-lite` | Clusters Synthesized: 3
 
-## Weak / Areas / Mistake (slug: weak-areas-mistake)
+## Weak / Areas / Mistake
 
-1. **Common Thread:** Establishing core progress-tracking infrastructure for the SBI PO 2027 timeline (~258 days to Prelims, ~294 days to Mains as of late Nov 2026), unifying mock score logging, active phase tracking, and spaced revision radars.
-2. **Recurring Gaps & Technical Decisions:** A clear cold-start gap exists between system design and actual logging (e.g., the Mistake Radar active framework shows 0 tracked mistakes despite mock integration templates existing). Technical choice leans toward template-first tracking across multi-platform mock providers (Oliveboard, PM, Guidely, Smartkeeda).
-3. **Concrete Next Action:** Populate the Mock Scoreboard with data from 3 recent mock tests and tag at least 5 specific recurring error types in the Mistake Radar to activate the spaced revision engine.
-
----
-
-## LLM Routing / Apps Script / Banking Exam Mentor (slug: llm-routing-apps-script-banking-exam-mentor)
-
-1. **Common Thread:** Architectural optimization of a custom, low-cost AI Banking Exam Mentor using Google AI Studio and Google Apps Script without relying on external paid vector databases.
-2. **Recurring Gaps & Technical Decisions:** Overcoming Google Apps Script payload/storage bottlenecks (migrating state storage off restrictive `ScriptProperties` onto Google Drive JSON objects) and trading traditional vector DB embeddings for lightweight 2-step routing ( sharded `llms.txt` / GitHub context index files -> targeted prompt context retrieval).
-3. **Concrete Next Action:** Deploy the Drive JSON state management script and execute a latency/accuracy benchmark comparing full-bundle context injection against the 2-step routing approach.
+* **Common Thread:** The aspirant is systematically tracking early-phase foundation metrics (~258 days to Prelims as of late 2026), setting up multi-platform mock scoreboards (Oliveboard, PracticeMock, Guidely, Smartkeeda), and maintaining a zero-tracked-mistakes baseline for spaced repetition drills.
+* **Recurring Bottlenecks / Architectural Decisions:** While the timeline framework is well-established (Phase 1: Foundation & Mains-level Puzzles/DI), the zero-count on tracked mistakes indicates a cold-start problem or a lack of granular logging for daily error patterns from early mock attempts.
+* **Concrete Next Action:** Populate the Mistake Radar immediately following the next full-length mock to activate active-recall spaced repetition loops.
 
 ---
 
-## AffairsCloud / Banking Awareness / General Awareness (slug: affairscloud-banking-awareness-general-awareness)
+## Llm Routing / Apps Script / Banking Exam Mentor
 
-1. **Common Thread:** End-to-end automation pipeline designed to extract, categorize (18 thematic topics), and compile 3,246+ AffairsCloud General/Banking Awareness PYQs (2019–2026) into clean printable archives via CI/CD workflows.
-2. **Recurring Gaps & Technical Decisions:** CI/CD pipeline breakage caused by dynamic GitHub Actions runner environment shifts (Ubuntu runner updates removing native C/system libraries like `libgdk-pixbuf2.0-0`). Shifted from OS-dependent rendering packages to a pure Python incremental PDF compilation setup using `pypdf`.
-3. **Concrete Next Action:** Lock the workflow environment via a standardized Docker container step in GitHub Actions to prevent future host OS package deprecation issues during document compilation runs.
+* **Common Thread:** Building and scaling a custom technical ecosystem (Google AI Studio, Apps Script, GitHub integration, and `llm.txt` routing) to support banking exam preparation without relying on heavy external vector databases.
+* **Recurring Bottlenecks / Architectural Decisions:** Hitting storage limitations with Google's `ScriptProperties` and transitioning state management to structured JSON stored on Drive or GitHub, alongside optimizing two-step RAG routing strategies.
+* **Concrete Next Action:** Finalize the migration of state management from `ScriptProperties` to Drive JSON to prevent execution limits during automated mentor prompts.
+
+---
+
+## Affairscloud / Banking Awareness / General Awareness
+
+* **Common Thread:** Managing large-scale General Awareness datasets (3,246 PYQs from 2019–2026 across 18 thematic topics) while automating the underlying technical infrastructure (GitHub Actions, PDF builders, and incremental updates).
+* **Recurring Bottlenecks / Architectural Decisions:** CI/CD pipeline breakage caused by runner-environment upgrades (Ubuntu runner shifts breaking legacy dependencies like `libgdk-pixbuf2.0-0`), countered by modularizing build workflows using lightweight tools like `pypdf`.
+* **Concrete Next Action:** Lock the runner environment version explicitly in the GitHub Actions YAML configuration to prevent future Ubuntu dependency depreciation breaks.
 
 
 ---

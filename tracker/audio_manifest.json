@@ -1,0 +1,68 @@
+{
+  "last_generated_date": "2026-11-30",
+  "tracks": [
+    {
+      "id": "interview-drill-2026-11-30",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO 2027 Interview and Group Exercise Initiation Drill",
+      "date": "2026-11-30",
+      "topics": [
+        "PREP and OBQ Openers",
+        "Deposit Mobilization vs Credit Growth",
+        "AI and RBI Digital Lending Norms",
+        "Formal Adjective Precision"
+      ],
+      "script_model": "gemini-4-hydrogen",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-11-30.mp3",
+      "pages_path": "_ai_bundles/audio/interview-drill-2026-11-30.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-11-30.mp3",
+      "transcript": [
+        "Coach: Welcome to your SBI PO 2027 conversation drill. Today we focus on starting strong in group exercises and interviews with clear, grammatical English.",
+        "Panelist: Let us begin with your first prompt. Imagine your group is discussing how public sector banks can boost low cost deposits. Pause this audio now and speak your opening lines first.",
+        "Coach: Great effort. Here is a crisp two sentence model using the Point Reason Example Point framework. Strengthening current and savings accounts is vital because stable retail deposits lower funding costs for banks. For instance, tailored digital onboarding attracts younger earners, making deposit growth both sustainable and profitable.",
+        "Panelist: Notice the accurate comparative adjectives and clean structure. Your first banking talking point here is deposit mobilization versus credit growth, as banks must fund expanding loan books without relying on expensive bulk deposits.",
+        "Coach: Now let us practice an interview conversation opener using Observation, Bridge, and Question. Listen carefully to the scenario, pause, and take the lead before hearing our model.",
+        "Panelist: Your panel brings up artificial intelligence in branch operations, and there is a brief silence. Pause now and initiate the dialogue with a thoughtful two sentence response.",
+        "Coach: Here is a sharp two sentence Observation Bridge Question opener. Automated screening makes credit underwriting noticeably faster, yet empathetic human judgment remains essential for complex small business loans. How should branches balance rapid digital processing with personalized relationship banking for local entrepreneurs?",
+        "Panelist: That question invites strong discussion. Your second current affairs talking point is pairing artificial intelligence efficiency with Reserve Bank digital lending guidelines and strict customer data protection.",
+        "Coach: Pay attention to adjective precision in formal speech too. Say noticeably faster instead of more fast, and use automated screening rather than automating screening so your delivery sounds polished.",
+        "Panelist: Consistent spoken practice alongside your daily quantitative and puzzle foundation builds genuine executive presence. Keep refining these two sentence openers every week as you prepare for SBI PO 2027."
+      ],
+      "size_kb": 1089.6
+    },
+    {
+      "id": "daily-briefing-2026-11-30",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Strategy and Infrastructure Briefing",
+      "date": "2026-11-30",
+      "topics": [
+        "Spaced Repetition Cold Start",
+        "Quant DI and Mains Puzzles",
+        "GA Automation Pipeline",
+        "LLM Architecture Migration"
+      ],
+      "script_model": "gemini-3.6-flash",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-11-30.mp3",
+      "pages_path": "_ai_bundles/audio/daily-briefing-2026-11-30.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-11-30.mp3",
+      "transcript": [
+        "Host: Welcome back to the briefing! We are two hundred fifty eight days out from SBI PO Prelims, and the foundation phase is moving fast. Mentor, how are we looking on today's mistake radar?",
+        "Mentor: Right now, our mistake count shows zero, but that is actually a classic cold start issue. We need to complete a full length mock immediately and populate the radar so our spaced repetition engine can actually work.",
+        "Host: Got it, so logging those error patterns is priority number one! Meanwhile, what is our daily practice focus looking like while we build up that error log?",
+        "Mentor: We are holding the line on daily mixed Quant Data Interpretation, Mains level Puzzles, and editorial reading drills, while also tightening up English grammar rules on adjective syntax and participial forms.",
+        "Host: Nice! On the technical side, I noticed some huge moves in automating our General Awareness stack with over three thousand past year questions. What was the fix there?",
+        "Mentor: We fixed a GitHub Actions build failure by switching to lightweight PDF tools and locking the runner environment. That keeps our massive banking awareness evaluation dataset updating smoothly without broken dependencies.",
+        "Host: And what about our AI study mentor backend? I saw we hit storage limits with basic script properties.",
+        "Mentor: Exactly. We are migrating our state management over to structured JSON files on Google Drive. That keeps our two step retrieval system light, fast, and completely scalable without needing heavy external databases.",
+        "Host: That is a serious setup! So to wrap up, the immediate game plan is logging real mock errors, executing daily DI puzzles, and finishing that state migration.",
+        "Mentor: Spot on. Clear your daily priorities, log every single slip up, and keep building that depth. With nearly three hundred days to Mains, steady execution wins the game!"
+      ],
+      "size_kb": 848.7
+    }
+  ],
+  "updated_at": "2026-11-30T10:19:45Z"
+}
