@@ -10,8 +10,11 @@ on:
       - "distilled/**"
       - "packs.json"
       - "distill.py"
+      - "semantic.py"
       - "build-kb.py"
       - ".github/workflows/build-kb.yml"
+  schedule:
+    - cron: "0 22 * * *"
   workflow_dispatch:
 
 permissions:
@@ -32,14 +35,26 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Distill new/updated chats into distilled/
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Distill new/updated chats into distilled/ (packed 5-chat batches)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite"
-          MAX_DISTILL_PER_RUN: "15"
+          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+          DISTILL_MAX_CALLS: "16"
+          DISTILL_SLEEP_SEC: "13.0"
         run: python3 distill.py
 
-      - name: Build Hot/Cold bundles and llms.txt
+      - name: Build inter-URL semantic graph & synthesis (semantic.py)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ENABLE_CLUSTER_SYNTHESIS: "1"
+        run: python3 semantic.py
+
+      - name: Build Hot/Cold bundles, semantic packs, llms.txt & UI
         run: |
           python3 build-kb.py
           if [ ! -f index.html ] && [ -f _ai_bundles/packs.html ]; then
@@ -47,15 +62,15 @@ jobs:
           fi
           touch .nojekyll
 
-      - name: Commit updated distilled notes and bundles
+      - name: Commit updated distilled notes, semantic links & bundles
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add distilled/ _ai_bundles/ index.html .nojekyll
+          git add distilled/ tracker/ core/ _ai_bundles/ index.html llms.txt .nojekyll
           if git diff --staged --quiet; then
             echo "No bundle changes to commit."
           else
-            git commit -m "chore: distill chats and rebuild AI knowledge bundles [skip ci]"
+            git commit -m "chore: distill, semantic link & rebuild AI knowledge bundles [skip ci]"
             git pull --rebase origin main || true
             git push
           fi
@@ -64,6 +79,7 @@ jobs:
         run: |
           mkdir -p _site
           cp index.html .nojekyll _site/
+          if [ -f llms.txt ]; then cp llms.txt _site/; fi
           cp -r _ai_bundles _site/_ai_bundles
 
       - name: Upload Pages artifact
