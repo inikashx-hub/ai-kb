@@ -53,85 +53,85 @@
     Questions: I updated all the three files. How much are we going to save in comparison with previous method especially for...
     Sections: Order to deploy | 1. GitHub Actions Free Tier Minutes (2,000 min/month) | 2. GitHub Repository Size & Git History Bloat (Private Repo) | 3. Google Apps Script Quotas & Reliability
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part10.e1dd5912.md (33.5 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part10.b51a1ea4.md (33.6 KB)
   Topic Group: chats-2026-11-part10
   - File: Optimizing Two-Step LLM Routing [Part 1/14] (2026-11-27)
     Questions: Thinking of ways to get RAG like functionality in normal Google AI Studio instead of using API with the help o... | Compare method 1 and 2
     Sections: First, Two Crucial Rules for GitHub + URL Context | Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best for < 20 Files / Medium KBs) | Method 2: The `llms.txt` Two-Step "Router" (True Retrieval for Large Repos) | Method 3: GitHub Pages + "Google Search Grounding" + "URL Context" (Zero-Manual-URL Search
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part11.7f614b30.md (33.6 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part11.9c809f16.md (33.6 KB)
   Topic Group: chats-2026-11-part11
   - File: Optimizing Two-Step LLM Routing [Part 2/14] (2026-11-27)
     Questions: Help me to fill the blanks to create repository | Should I create separate folder for .txt and .md files?
     Sections: Always-Loaded Tier 1 Sources + Tier 2 Index (Read via URL context) | Rules | Screen 1 (General) | Screen 2 (Configuration)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part12.581e6316.md (33.5 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part12.72031d91.md (33.5 KB)
   Topic Group: chats-2026-11-part12
   - File: Optimizing Two-Step LLM Routing [Part 3/14] (2026-11-27)
     Questions: I updated them | There is no temperature toggle
     Sections: Fix 2: Update `build-kb.py` (So It Reads `chats/` Directly) | Check That It Worked | Step 1: Set Up Google AI Studio | Always-Loaded Tier 1 Sources + Tier 2 Index (Read via URL context)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part13.da27446d.md (33.6 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part13.4a1a965e.md (33.6 KB)
   Topic Group: chats-2026-11-part13
   - File: Optimizing Two-Step LLM Routing [Part 4/14] (2026-11-27)
     Questions: # Untitled prompt
     Sections: Quick Test After Commit | Evidence Scope & Archive Structure | 1. Volume, Year-Wise Consistency & Cross-Chapter Distribution | 2. The Nine Recurring Question-Setting Hooks
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part14.92e85174.md (33.5 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part14.7d3819f7.md (33.6 KB)
   Topic Group: chats-2026-11-part14
   - File: Optimizing Two-Step LLM Routing [Part 5/14] (2026-11-27)
     Questions: It read 11 to 18 chapters rather than the scheme chapter | # Knowledge Base Index (Tier 2 Cold Bundles) # Note: Core docs and recent compact chats are pre-loaded in Tier...
     Sections: Also Update Rule 2 in Your AI Studio System Instructions | The Fix (3 Tweaks in `build-kb.py`)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part15.83c817f9.md (33.5 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part15.2b935848.md (33.5 KB)
   Topic Group: chats-2026-11-part15
   - File: Optimizing Two-Step LLM Routing [Part 6/14] (2026-11-27)
     Questions: # Knowledge Base Index (Tier 2 Cold Bundles) # Note: Core docs and recent compact chats are pre-loaded in Tier... | # Untitled prompt
     Sections: After You Commit | The Permanent Fix for `build-kb.py` | Quick Verify After Commit
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part16.ef19af6c.md (33.4 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part16.5cacd87f.md (33.5 KB)
   Topic Group: chats-2026-11-part16
   - File: Optimizing Two-Step LLM Routing [Part 7/14] (2026-11-27)
     Questions: I need it in one turn | Option 1
     Sections: How to Shave Off That Extra First Turn (3 Turns → 2 Turns) | Option 1: Static "Subject Packs" via URL Context *(Best if You Want Pure GitHub + URL Togg | Option 2: Single Master File (`all-kb.md`) via `+` → Google Drive *(Best for 1-Turn Over E | Option 3: GitHub Pages + Search Grounding *(1-Turn, Zero Pasting — With Indexing Lag)*
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part17.538584e8.md (33.5 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part17.d6e1ef73.md (33.5 KB)
   Topic Group: chats-2026-11-part17
   - File: Optimizing Two-Step LLM Routing [Part 8/14] (2026-11-27)
     Questions: How to create custom packs.json? | My knowledge base is going to include many files in the future. How can I work about it?
     Sections: Step 2: How You Control Packs Yourself (`packs.json` — Optional) | Step 3: Universal System Instructions (Handles Both 1-Turn & 2-Turn) | Rules | Step 1: Check Your Exact Auto-Pack Names First
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part18.e431d842.md (33.5 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part18.ad9f6fde.md (33.6 KB)
   Topic Group: chats-2026-11-part18
   - File: Optimizing Two-Step LLM Routing [Part 9/14] (2026-11-27)
     Questions: Apps script code: /** * Syncs AI Studio chats -> Clean .md in Drive -> Private GitHub Actions -> Incremental P...
     Sections: Ready to Patch Your Private Pipeline? | Fix 1: Cache Dependencies in `build-pdfs.yml` (Private Repo) | Fix 2: Batch + Idle-Debounce + Incremental Scan in Google Apps Script
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part19.c3cbcb07.md (33.3 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part19.aa7acacb.md (33.4 KB)
   Topic Group: chats-2026-11-part19
   - File: Optimizing Two-Step LLM Routing [Part 10/14] (2026-11-27)
     Questions: Give me the complete updated javascript code; so that, I can paste and delete the old one | Should I update version in apps script?
     Sections: Expected Compute After This Patch | Quick Checklist After Pasting
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part20.b323fd4e.md (33.5 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part20.1ffd453b.md (33.6 KB)
   Topic Group: chats-2026-11-part20
   - File: Optimizing Two-Step LLM Routing [Part 11/14] (2026-11-27)
     Questions: Updated it | Compare the 3 choices across various parameters
     Sections: If You Still Want to Sync the Version (Optional) | 1. Quick Compute Check | 2. Next Up: Storage & Connecting to `ai-kb` (at 50 Chats/Day) | Side-by-Side Comparison
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part21.3b0d18e3.md (33.5 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part21.96dda240.md (33.6 KB)
   Topic Group: chats-2026-11-part21
   - File: Optimizing Two-Step LLM Routing [Part 12/14] (2026-11-27)
     Questions: I don't know how to edit the token | I renamed it in drive. But, app script still shows 0 processed
     Sections: Quick Test to Verify End-to-End | Step 1: Check Your Token Prefix in Apps Script | Step 2: Grant Access to `ai-kb` on GitHub | How to Run Your First `ai-kb` Sync Test
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part22.ec9af593.md (33.6 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part22.a07c96c4.md (33.6 KB)
   Topic Group: chats-2026-11-part22
   - File: Optimizing Two-Step LLM Routing [Part 13/14] (2026-11-27)
     Questions: Still no
     Sections: Replace Your Code in `Untitled 2.gs` with This Complete Version
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part23.ec0cd1e3.md (24.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part23.9cf3f27f.md (25.0 KB)
   Topic Group: chats-2026-11-part23
   - File: Optimizing Two-Step LLM Routing [Part 14/14] (2026-11-27)
   Preview: javascript kbOps.push({ path: oldPath, content: null }); delete prev.kbP; delete prev.kbT; delete pr ... de `English[KB]` are your AI Studio JSON/chat files or `.md`/`.txt` files, not PDFs or Google Docs.)

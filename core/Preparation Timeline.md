@@ -7,5 +7,5 @@
 - **Total Distilled Chats:** 5
 
 ## Weekly Focus Priorities
+- Clear `Due Today for Spaced Revision` drills before starting new mock tests.
 - Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.
-- Review top 3 recurring items in `core/Weak Areas & Mistake Radar.md` before every weekend mock.

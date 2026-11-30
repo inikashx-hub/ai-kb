@@ -3,21 +3,21 @@ Covers 10 recently updated file(s) with distilled takeaways and direct Pack/Cold
 
 ## Recent Activity Digest
 
-- **Weak Areas & Mistake Radar** (`core/Weak Areas & Mistake Radar.md`, 0.3 KB, Updated: 2026-11-30)
-  - Sections: Weak Areas & Mistake Radar, Top Recurring Weak Topics, Error Type Breakdown, Recent Mistake Log & Action Drills
 - **Mock Scoreboard (SBI PO 2027)** (`core/Mock Scoreboard.md`, 0.3 KB, Updated: 2026-11-30)
   - Sections: Mock Scoreboard (SBI PO 2027)
+- **Weak Areas & Mistake Radar** (`core/Weak Areas & Mistake Radar.md`, 0.4 KB, Updated: 2026-11-30)
+  - Sections: Weak Areas & Mistake Radar, 🔥 Due Today for Spaced Revision, Top Recurring Weak Topics, Error Type Breakdown
 - **SBI PO 2027 Preparation Timeline** (`core/Preparation Timeline.md`, 0.5 KB, Updated: 2026-11-30)
   - Sections: SBI PO 2027 Preparation Timeline, Weekly Focus Priorities
-- **Cross-URL Semantic Synthesis** (`core/Semantic Synthesis.md`, 1.9 KB, Updated: 2026-11-30)
-  - Sections: Cross-URL Semantic Synthesis, Weak / Areas / Mistake (`weak-areas-mistake`)
+- **Cross-URL Semantic Synthesis** (`core/Semantic Synthesis.md`, 2.7 KB, Updated: 2026-11-30)
+  - Sections: Cross-URL Semantic Synthesis, Weak / Areas / Mistake (slug: weak-areas-mistake), AffairsCloud / Banking Awareness / General Awareness (slug: affairscloud-banking-awareness
 - **Optimizing Two-Step LLM Routing** (`chats/miscellaneous/Optimizing Two-Step LLM Routing.md`, 359.5 KB, Updated: 2026-11-30)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p24.md .. (12 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part1.aeb6c088.md .. (12 bundles)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part1.e1e984bc.md .. (12 bundles)
   - Prompts: Read every URL above via URL context and answer my question with exact FILE citations. Wait, I will give anoth... | Read every URL above via URL context and answer my question with exact FILE citations. Is there any upgrade le...
 - **Knowledge Base** (`chats/README.md`, 0.0 KB, Updated: 2026-11-28)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p23.md
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.6c486f80.md
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.92591fc6.md
   - Sections: Knowledge Base
 - **Adjectives** (`chats/english/Adjectives.md`, 16.6 KB, Updated: 2026-11-28)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english-p1.md
@@ -29,30 +29,14 @@ Covers 10 recently updated file(s) with distilled takeaways and direct Pack/Cold
   - Prompts: I needed GitHub to run the jobs that are sent by Google apps script to convert and save Google AI Studio chats... | But, all the re-runs are failed
 - **Banking & Insurance General Awareness Compendium** (`chats/document.md`, 692.7 KB, Updated: 2026-11-28)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md .. (59 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.6c486f80.md .. (29 bundles)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.92591fc6.md .. (29 bundles)
   - Sections: Banking & Insurance General Awareness Compendium, 1. RBI & Monetary Policy (224), 02. Banking & Financial Awareness (642), 3. Indian Economy & Union Budget (156)
 - **Optimizing Two-Step LLM Routing** (`chats/Optimizing Two-Step LLM Routing.md`, 447.5 KB, Updated: 2026-11-27)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md .. (28 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part10.e1dd5912.md .. (14 bundles)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part10.b51a1ea4.md .. (14 bundles)
   - Prompts: Thinking of ways to get RAG like functionality in normal Google AI Studio instead of using API with the help o... | Compare method 1 and 2
 
 ## Recent Distilled & Compact Notes (Full Inline)
-
-
----
-## FILE: `core/Weak Areas & Mistake Radar.md`
-
-# Weak Areas & Mistake Radar
-
-> Auto-generated on `2026-11-30` | Tracked Mistakes: **0**
-
-## Top Recurring Weak Topics
-- No `[TRACK | ...]` or mock errors logged yet.
-
-## Error Type Breakdown
-- Pending first tracked session.
-
-## Recent Mistake Log & Action Drills
 
 
 ---
@@ -68,6 +52,25 @@ Covers 10 recently updated file(s) with distilled takeaways and direct Pack/Cold
 
 
 ---
+## FILE: `core/Weak Areas & Mistake Radar.md`
+
+# Weak Areas & Mistake Radar
+
+> Auto-generated on `2026-11-30` | Tracked Mistakes: **0**
+
+## 🔥 Due Today for Spaced Revision
+- No interval drills due today; focus on top recurring weak topics below.
+
+## Top Recurring Weak Topics
+- No `[TRACK | ...]` or mock errors logged yet.
+
+## Error Type Breakdown
+- Pending first tracked session.
+
+## Recent Mistake Log & Action Drills
+
+
+---
 ## FILE: `core/Preparation Timeline.md`
 
 # SBI PO 2027 Preparation Timeline
@@ -79,8 +82,8 @@ Covers 10 recently updated file(s) with distilled takeaways and direct Pack/Cold
 - **Total Distilled Chats:** 5
 
 ## Weekly Focus Priorities
+- Clear `Due Today for Spaced Revision` drills before starting new mock tests.
 - Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.
-- Review top 3 recurring items in `core/Weak Areas & Mistake Radar.md` before every weekend mock.
 
 
 ---
@@ -88,21 +91,29 @@ Covers 10 recently updated file(s) with distilled takeaways and direct Pack/Cold
 
 # Cross-URL Semantic Synthesis
 
-> Updated `2026-11-30 07:30 UTC` | Engine: `gemini-4-hydrogen` | Clusters Synthesized: 3
+> Updated `2026-11-30 08:36 UTC` | Engine: `gemini-3.6-flash` | Clusters Synthesized: 3
 
-## Weak / Areas / Mistake (`weak-areas-mistake`)
+## Weak / Areas / Mistake (slug: weak-areas-mistake)
 
-* **(1) Common thread:** All three core notes were initialized on `2026-11-30` to establish the foundational tracking system for your SBI PO 2027 cycle (258 days to Prelims, 294 days to Mains, currently in Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI).
-* **(2) Recurring gaps/mistakes:** Complete tracking infrastructure exists across platforms (Oliveboard, PracticeMock, Guidely, Smartkeeda), yet **0 mistakes are tracked** (`[TRACK | ...]` tags and mock error breakdowns remain unpopulated, pending the first tracked session). There is an execution gap between building tracking templates and feeding real practice/mock data into them.
-* **(3) Concrete next action:** Take one baseline mock or complete a timed Phase 1 Puzzles/DI set today, then log your exact score, weakest area, and at least one `[TRACK | ...]` error entry to activate both the Mock Scoreboard and Mistake Radar.
+1. **Common Thread:** Establishing core progress-tracking infrastructure for the SBI PO 2027 timeline (~258 days to Prelims, ~294 days to Mains as of late Nov 2026), unifying mock score logging, active phase tracking, and spaced revision radars.
+2. **Recurring Gaps & Technical Decisions:** A clear cold-start gap exists between system design and actual logging (e.g., the Mistake Radar active framework shows 0 tracked mistakes despite mock integration templates existing). Technical choice leans toward template-first tracking across multi-platform mock providers (Oliveboard, PM, Guidely, Smartkeeda).
+3. **Concrete Next Action:** Populate the Mock Scoreboard with data from 3 recent mock tests and tag at least 5 specific recurring error types in the Mistake Radar to activate the spaced revision engine.
 
 ---
 
-## Llm Routing / Apps Script / Banking Exam Mentor (`llm-routing-apps-script-banking-exam-mentor`)
+## LLM Routing / Apps Script / Banking Exam Mentor (slug: llm-routing-apps-script-banking-exam-mentor)
 
-* **(1) Common thread:** Both chats focus on architecting a lightweight, zero-vector-database RAG and two-step LLM routing system for your banking exam mentor knowledge base across Google ecosystem tools (Apps Script + Drive and Google AI Studio + GitHub).
-* **(2) Technical decisions & gaps:** Key architectural decisions include migrating state out of size-limited `ScriptProperties` to Drive JSON, organizing KB indices, and evaluating `llms.txt` two-step routing against sharded bundles via GitHub URL contexts. A potential gap is maintaining parallel retrieval designs (Apps Script/Drive JSON vs. AI Studio/GitHub contexts) without committing to a single unified routing standard.
-* **(3) Concrete next action:** Benchmark `llms.txt
+1. **Common Thread:** Architectural optimization of a custom, low-cost AI Banking Exam Mentor using Google AI Studio and Google Apps Script without relying on external paid vector databases.
+2. **Recurring Gaps & Technical Decisions:** Overcoming Google Apps Script payload/storage bottlenecks (migrating state storage off restrictive `ScriptProperties` onto Google Drive JSON objects) and trading traditional vector DB embeddings for lightweight 2-step routing ( sharded `llms.txt` / GitHub context index files -> targeted prompt context retrieval).
+3. **Concrete Next Action:** Deploy the Drive JSON state management script and execute a latency/accuracy benchmark comparing full-bundle context injection against the 2-step routing approach.
+
+---
+
+## AffairsCloud / Banking Awareness / General Awareness (slug: affairscloud-banking-awareness-general-awareness)
+
+1. **Common Thread:** End-to-end automation pipeline designed to extract, categorize (18 thematic topics), and compile 3,246+ AffairsCloud General/Banking Awareness PYQs (2019–2026) into clean printable archives via CI/CD workflows.
+2. **Recurring Gaps & Technical Decisions:** CI/CD pipeline breakage caused by dynamic GitHub Actions runner environment shifts (Ubuntu runner updates removing native C/system libraries like `libgdk-pixbuf2.0-0`). Shifted from OS-dependent rendering packages to a pure Python incremental PDF compilation setup using `pypdf`.
+3. **Concrete Next Action:** Lock the workflow environment via a standardized Docker container step in GitHub Actions to prevent future host OS package deprecation issues during document compilation runs.
 
 
 ---
