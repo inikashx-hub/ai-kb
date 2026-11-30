@@ -4,138 +4,31 @@ Covers 6 recently updated file(s) with distilled takeaways and direct Pack/Cold 
 ## Recent Activity Digest
 
 - **Optimizing Two-Step LLM Routing** (`chats/miscellaneous/Optimizing Two-Step LLM Routing.md`, 359.5 KB, Updated: 2026-11-30)
-  - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p24.md .. (11 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part1.b6b7cf2f.md .. (11 bundles)
+  - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p24.md .. (12 parts)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part1.aeb6c088.md .. (12 bundles)
   - Prompts: Read every URL above via URL context and answer my question with exact FILE citations. Wait, I will give anoth... | Read every URL above via URL context and answer my question with exact FILE citations. Is there any upgrade le...
 - **Knowledge Base** (`chats/README.md`, 0.0 KB, Updated: 2026-11-28)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p23.md
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.aaa3bba0.md
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.6c486f80.md
   - Sections: Knowledge Base
 - **Adjectives** (`chats/english/Adjectives.md`, 16.6 KB, Updated: 2026-11-28)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english-p1.md
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-english.714541b1.md
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-english.decac743.md
   - Prompts: Comprehensive analysis of the common errors in using adjectives
 - **Fixing GitHub Actions Workflow Errors** (`chats/Fixing GitHub Actions Workflow Errors.md`, 289.7 KB, Updated: 2026-11-28)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md .. (18 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part1.696469d3.md .. (9 bundles)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part1.7c7bb0c6.md .. (9 bundles)
   - Prompts: I needed GitHub to run the jobs that are sent by Google apps script to convert and save Google AI Studio chats... | But, all the re-runs are failed
 - **Banking & Insurance General Awareness Compendium** (`chats/document.md`, 692.7 KB, Updated: 2026-11-28)
-  - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md .. (57 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.aaa3bba0.md .. (28 bundles)
+  - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md .. (59 parts)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.6c486f80.md .. (29 bundles)
   - Sections: Banking & Insurance General Awareness Compendium, 1. RBI & Monetary Policy (224), 02. Banking & Financial Awareness (642), 3. Indian Economy & Union Budget (156)
 - **Optimizing Two-Step LLM Routing** (`chats/Optimizing Two-Step LLM Routing.md`, 447.5 KB, Updated: 2026-11-27)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md .. (28 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part10.28d8068d.md .. (14 bundles)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part10.e1dd5912.md .. (14 bundles)
   - Prompts: Thinking of ways to get RAG like functionality in normal Google AI Studio instead of using API with the help o... | Compare method 1 and 2
 
 ## Recent Distilled & Compact Notes (Full Inline)
-
-
----
-## FILE: `distilled/miscellaneous/Optimizing Two-Step LLM Routing.md`
-
-# Optimizing Two-Step LLM Routing (Distilled)
-
-> **Source:** `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` | **Updated:** 2026-11-30 | **Engine:** `gemini-3.6-flash`
-
----
-
-## TL;DR
-Architected a two-stage LLM pipeline migrating Apps Script state from `ScriptProperties` (500 KB limit) to Drive-backed `_sync_state.json`, powering a 2-level `llms.txt` RAG index, an auto-rolling WeasyPrint PDF generator (>18 MB split), and a Gemini API model cascade telemetry tracker.
-
----
-
-## Key Concepts, Rules & Formulas
-
-### System Quotas & Thresholds
-* **Apps Script (GAS) & Drive**: `ScriptProperties` hard cap **500 KB** total (UI locks at **>50 keys**). V8 Heap guards: `MAX_JSON_BYTES = 18 MB`, `MAX_SINGLE_PDF_BYTES = 15 MB`. Execution time guards: 120s (Phase 1), 190s (Phase 2), 240s (Phase 3). `LockService.waitLock(20000)`.
-* **RAG & Routing Limits**: `MAX_PART_BYTES = 35 KB` (URL context cap), `MAX_INDEX_BYTES = 30 KB` (`llms.txt` shards), `MAX_URLS_PER_PROMPT = 20`. `hot-core.md` combined budget $\le 34 \text{ KB}$ (1-URL context window).
-* **Batching & Debounce Timers**:
-  * *PDF Worker*: `DISPATCH_INTERVAL = 4h`, `IDLE_DEBOUNCE = 25m`, `PDF_DELAY = 1000ms`.
-  * *KB Sync*: `KB_DISPATCH_INTERVAL = 4h`, `KB_IDLE_DEBOUNCE = 15m`, `KB_MAX_BATCH_FILES = 25`.
-  * *Distillator*: Sleep delay 4.0s/call (`MAX_DISTILL_PER_RUN = 15–25`).
-
-### Model Routing Cascade Chain
-1. `gemini-4-hydrogen` (Primary reasoning)
-2. `gemini-3.8-flash` (First fallback)
-3. `gemini-3.6-flash` (Second fallback)
-4. `gemini-3.5-flash-lite` (High-quota safety net)
-5. Offline Extractive Python Parser (Zero-API local fallback)
-
----
-
-## Final Working Code / Config / Decisions ONLY
-
-### 1. Settling GAS State to Prevent PDF Floods (`Untitled 2.gs`)
-```javascript
-function stopPdfFloodAndRestoreBaseline() {
-  const props = PropertiesService.getScriptProperties();
-  const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
-  const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try {
-    const stateFile = getOrCreateStateFile_(props, mdFolder);
-    const state = JSON.parse(stateFile.getBlob().getDataAsString('UTF-8'));
-    for (const id of Object.keys(state.files || {})) {
-      const rec = state.files[id];
-      if (rec && rec.t && !rec.pt && !rec.p) {
-        rec.pt = rec.t; // Mark legacy records as baseline-settled
-        delete rec.qa; delete rec.qt;
-      }
-    }
-    stateFile.setContent(JSON.stringify(state));
-    props.setProperty(CONFIG.SCAN_STATE_KEY, new Date().toISOString());
-    props.setProperty(CONFIG.DISPATCH_STATE_KEY, String(Date.now()));
-  } finally { lock.releaseLock(); }
-}
-```
-
-### 2. PDF Auto-Rollover & Conflict-Free Job Deletion (`render.py`)
-```python
-# >18MB PDF Auto-Rollover
-if upload_mode == 'append' and len(final_pdf_bytes) > 18 * 1024 * 1024:
-    upload_mode = 'new_part'
-    upload_part = int(job.get('part') or 1) + 1
-    upload_pdf_name = f"{job['baseName']} (Part {upload_part}).pdf"
-    part_md = f"# {job['baseName']} (Part {upload_part})\n\n" + re.sub(r'^#\s+.*?\n+', '', job['mdText'], count=1)
-    final_pdf_bytes = weasyprint.HTML(string=build_html(part_md, job.get('assets', []), upload_pdf_name, True)).write_pdf()
-
-# GitHub Job File Deletion Handling 409/422/5xx SHA Stale Errors
-def delete_github_job(rel_path: str, token: str, repo: str):
-    r_del = requests.delete(url, headers=headers, json={'message': f'Done {rel_path}', 'sha': sha}, timeout=20)
-    if r_del.status_code in (409, 422, 500, 502, 503):
-        r_get = requests.get(url, headers=headers, timeout=20)
-        if r_get.status_code == 200:
-            requests.delete(url, headers=headers, json={'message': f'Done {rel_path}', 'sha': r_get.json().get('sha')}, timeout=20)
-```
-
-### 3. Single-Pass Telemetry Extraction & Aggregation (`distill.py`)
-```python
-EXTRACTION_PROMPT = """Extract content into two blocks separated by '===TELEMETRY===':
-1. DENSE CHEAT SHEET (Markdown format).
-===TELEMETRY===
-Valid JSON: {"subject": "string", "topic": "string", "mistakes": [{"subtopic": "string", "cause": "Concept Gap|Silly Calculation|Time Trap / Speed|Misread / Option Trap", "rule_to_fix": "string"}]}"""
-
-def extract_and_aggregate(chat_text: str, client: genai.Client) -> tuple[str, dict]:
-    res = client.models.generate_content(model="gemini-2.5-flash", contents=[EXTRACTION_PROMPT, chat_text])
-    raw = res.text or ""
-    if "===TELEMETRY===" in raw:
-        summary, json_str = raw.split("===TELEMETRY===", 1)
-        try: telemetry = json.loads(re.sub(r"```json|```", "", json_str).strip())
-        except Exception: telemetry = {"subject": "General", "topic": "Misc", "mistakes": []}
-        return summary.strip(), telemetry
-    return raw.strip(), {"subject": "General", "topic": "Misc", "mistakes": []}
-```
-
----
-
-## Gotchas & Pitfalls
-
-* **GAS Legacy State Floods**: Migrating legacy `md_sync_*` properties to `_sync_state.json` without `pt` (PDF updated) forces the renderer to compile hundreds of historical Markdown files. Run `stopPdfFloodAndRestoreBaseline()` immediately post-migration.
-* **Cold-Start GAS OOM (31s Crash)**: Scanning folders without pre-existing `folderSignatures` triggers a full sweep of all files. Skip deep scanning if `!hasBaselineSigs`, filter out binary MIME types, and bypass files `>18 MB`.
-* **LaTeX Math Corruption**: Native JS `String.replace(str, val)` evaluates `$$` as a `$` character substitution. Use replacer functions `() => val` when inserting LaTeX blocks.
-* **GAS UI Lockout**: Exceeding 50 `ScriptProperties` keys locks the GAS admin UI into read-only mode. Keep only core operational tokens in properties; offload sync state to Drive.
-* **GitHub Actions Commit Race**: High-volume runs cause git push collisions. Pipeline scripts must run `git pull --rebase origin main` before invoking `git push`.
 
 
 ---
@@ -155,300 +48,74 @@ def extract_and_aggregate(chat_text: str, client: genai.Client) -> tuple[str, di
 
 # Adjectives (Distilled)
 
-> **Source:** `chats/english/Adjectives.md` | **Updated:** 2026-11-28 | **Engine:** `gemini-3.6-flash`
+- **Subject:** `english` | **Updated:** 2026-11-28 | **Engine:** `gemini-3.5-flash-lite`
+- **Source:** `chats/english/Adjectives.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/english/Adjectives.md))
+- **Concepts:** adjectives, comparatives, superlatives, syntax, morphology, quantifiers, participles, grammar
 
----
+## Summary
+This chat analyzes common grammatical errors in English adjective usage, focusing on syntax, morphology, and semantics. It details rules regarding degrees of comparison, participial adjectives, quantifiers, and prepositional collocations to improve formal writing.
 
-## TL;DR
-English adjectives modify nouns/pronouns and follow strict syntax (OSASCOMP order), morphological rules (non-pluralization, comparative forms), and semantic constraints (countable vs. uncountable quantifiers). Major errors arise from misordering, double comparatives, illogical comparisons, misusing `-ed`/`-ing` participles, and using adverbs after linking verbs.
-
----
-
-## Key Concepts, Rules & Formulas
-
-### Adjective Order (OSASCOMP)
-When stacking pre-noun adjectives: **O**pinion $\rightarrow$ **S**ize $\rightarrow$ **A**ge $\rightarrow$ **S**hape $\rightarrow$ **C**olor $\rightarrow$ **O**rigin $\rightarrow$ **M**aterial $\rightarrow$ **P**urpose.
-*   **Coordinate Adjectives:** Same OSASCOMP category. Separate with commas or *and* (*kind, generous teacher*).
-*   **Cumulative Adjectives:** Different OSASCOMP categories. No commas (*bright red silk saree*).
-
-### Quantifier & Degree Rules by Count
-*   **2 Items:** Comparative (`-er`/`more`), *either*, *neither*, *latter*.
-*   **3+ Items:** Superlative (`-est`/`most`), *any*, *none*, *every*.
-*   **Countable (Plural):** `Fewer`, `few` (almost none), `a few` (some).
-*   **Uncountable:** `Less`, `little` (almost none), `a little` (some).
-
-### Structural Rules & Formats
-*   **Latin Comparatives (`-ior`):** *senior, junior, superior, inferior, prior* + *preferable* take **to** (never *than* or *more/most*).
-*   **Group Exclusion:** Comparatives within a group require *other* or *else* (*"Gold is more precious than any **other** metal"*).
-*   **Parallel Structure:** Combine forms correctly (*as good **as**, if not better than*).
-*   **Hyphenation:** Hyphenate compound adjectives *before* nouns (*a five-year-old boy*), but leave open *after* linking verbs (*the boy is five years old*). **Never** hyphenate `-ly` adverbs (*a clearly written report*).
-*   **Participles:** `-ing` = active source/cause (*exciting news*); `-ed` = passive experiencer (*bored student*).
-
----
-
-## Final Working Reference & Decisions
-
-| Context / Adjective Class | Rule | Correct Syntax Example |
-| :--- | :--- | :--- |
-| **Sense/Linking Verbs** | Use **Adjective** (describes state, not verb) | *Smells **delicious*** (not *deliciously*) |
-| **Predicative-Only (`a-` words)** | Cannot precede nouns (*afraid, asleep, alive, alone, awake*) | *A **sleeping** baby* OR *The baby is **asleep*** |
-| **Attributive-Only** | Must precede nouns (*former, main, chief, inner, utter, mere*) | *The **main** issue* (not *The issue is main*) |
-| **Postpositive** | Placed *after* indefinite pronouns | *Something **interesting*** |
-| **Nominalized Adjectives** | `the + adjective` = plural class (no `-s`) | *The **poor** need help* (plural verb) |
-| **Preposition Locks** | Fixed collocations | *Good **at***, *Married **to***, *Afraid **of***, *Interested **in***, *Different **from*** |
-
----
-
-## Gotchas & Pitfalls
-
-*   **Absolutes Are Non-Gradable:** Never use *more/most/very* with absolute terms (*unique, dead, perfect, square, infinite, empty*).
-*   **Illogical Comparisons:** Compare like entities using *that of* / *those of*.
-    *   ❌ *The climate of X is cooler than Y.*
-    *   ✅ *The climate of X is cooler than **that of** Y.*
-*   **Intensifier Errors:**
-    *   Use **very** for positive adjectives/`-ing` forms (*very happy*).
-    *   Use **much** (or *very much*) for comparatives and true passive past participles (*much better*, *very much appreciated*).
-    *   Use **too** only for negative excess (*too hot to drink*), not as a synonym for *very*.
-*   **Misplacing "Enough":** *Enough* follows adjectives/adverbs (*old **enough***), but precedes nouns (* **enough** time*).
-*   **Dangling Participial Modifiers:** Introductory adjectival phrases must explicitly describe the primary subject following the comma.
-    *   ❌ *Covered in mud, I bathed the dog.*
-    *   ✅ *Covered in mud, the dog needed a bath.*
-*   **Redundancies (Tautology):** Omit redundant modifiers (*past history*, *free gift*, *final conclusion*, *true facts*).
+## Key Takeaways & Formulas
+- Never combine -er/-est endings with more/most (double comparatives).
+- Use comparative for 2 items and superlative for 3 or more.
+- Adjectives modify nouns/pronouns; adverbs modify verbs, adjectives, and other adverbs.
+- Latin comparatives ending in -ior (e.g., senior, inferior) take 'to' instead of 'than'.
+- Compound adjectives before a noun require hyphens, but never hyphenate after -ly adverbs.
 
 
 ---
-## FILE: `distilled/Fixing GitHub Actions Workflow Errors.md`
+## FILE: `distilled/miscellaneous/Fixing GitHub Actions Workflow Errors.md`
 
 # Fixing GitHub Actions Workflow Errors (Distilled)
 
-> **Source:** `chats/Fixing GitHub Actions Workflow Errors.md` | **Updated:** 2026-11-28 | **Engine:** `gemini-4-hydrogen`
+- **Subject:** `miscellaneous` | **Updated:** 2026-11-28 | **Engine:** `gemini-3.5-flash-lite`
+- **Source:** `chats/Fixing GitHub Actions Workflow Errors.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Fixing%20GitHub%20Actions%20Workflow%20Errors.md))
+- **Concepts:** github actions, weasyprint, ci/cd optimization, incremental pdf rendering, ubuntu-latest, git bloat reduction
 
----
+## Summary
+Resolved GitHub Actions build failures caused by runner updates from Ubuntu 24.04 to 26.04 which removed legacy packages like `libgdk-pixbuf2.0-0`. Optimized the PDF building workflow and implemented incremental updates with `pypdf` to drastically reduce GitHub minutes and Git history bloat.
 
-## TL;DR
-Fixes a GitHub Actions + Google Apps Script (GAS) AI Studio PDF pipeline—resolving Ubuntu 26.04 WeasyPrint deprecations, PEP 668 errors, GAS lock starvation, and MathJax v3 SVG rendering—and upgrades it to incremental turn-only rendering (`Option A`). By hashing turn prefixes and merging deltas via `pypdf`, follow-up renders cut GitHub Actions minutes by **75%–90%+** and Git history bloat by **~98%**.
-
----
-
-## Key Concepts, Rules & Formulas
-
-* **Platform Quotas & Limits:**
-  * **GitHub Actions (Free, Private):** **2,000 min/month**, **500 MB** artifacts, **20** concurrent jobs, **4 vCPUs / 16 GB RAM / 14 GB SSD**, **1,000 req/hr** (`GITHUB_TOKEN`). `GET /contents/{path}` fails (`403 too_large`) **> 1 MB** (`PUT` allows 100 MB).
-  * **GAS (Consumer):** **6 min/exec** (220s time guard), **90 min/day** triggers, **20,000 URL Fetch/day**, **50 MB** `UrlFetchApp`/`DriveApp` cap (~**20–35 MB** practical `doPost` JSON/base64 V8 ceiling).
-* **Ubuntu 26.04 & PEP 668:** `libgdk-pixbuf2.0-0` is removed. Install `libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola` + `fc-cache -f`, and pass `--break-system-packages` to `pip` in CI.
-* **GAS Auth & Lock Optimization:** Deploy as **Execute as: Me**, **Who has access: Anyone** via `/exec` (never `/dev`). Use `CacheService` (300s TTL) for scan exclusivity; restrict `LockService` (`waitLock(10000)`) to atomic `PropertiesService` writes.
-* **LaTeX & MathJax v3:** Pin `mathjax-full@3` with `SVG({ fontCache: 'none' })`. Keep `height: auto` off inline math SVGs to preserve `ex` alignment. Stash code blocks and math (`$$...$$`, `\(...\)`, `$...$`) into `\uE000M{i}\uE001` tokens *before* text regexes or CommonMark parsing.
-* **Incremental Turn Hashing (`Option A`):** GAS stores `tc` (turn count) and `th` (SHA-256 of `turns[0..tc-1]`):
-  * `prefixHash === th` & `fullTc === tc` → rename/timestamp update only (**0 GH min**).
-  * `prefixHash === th` & `fullTc > tc` & PDF **< 15 MB** → `mode: 'append'` (renders `turns.slice(tc)`, fetches old PDF, merges with `pypdf`; **~0.7 min** vs. 2.5–9+ min).
-  * Existing PDF **>= 15 MB** → `mode: 'new_part'` (keeps `Part 1`, writes `Part 2.pdf`).
-  * `prefixHash !== th` or missing PDF → `mode: 'full'`.
-
----
-
-## Final Working Code / Config / Decisions ONLY
-
-### 1. `.github/workflows/build-pdfs.yml`
-```yaml
-name: Build AI Studio PDFs
-on:
-  workflow_dispatch:
-permissions:
-  contents: write
-concurrency:
-  group: ai-studio-pdf-renderer
-  cancel-in-progress: false
-jobs:
-  render:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola
-          fc-cache -f
-      - run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests pypdf
-      - run: npm install --no-save --prefix /tmp/mj mathjax-full@3
-      - env:
-          GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }}
-          GAS_SECRET: ${{ secrets.GAS_SECRET }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPO: ${{ github.repository }}
-        run: python3 render.py
-```
-
-### 2. `render.py` (Tokenization, Merge, >1 MB Delete & Retry)
-* **MathJax Node bridge:** `TeX({ packages: AllPackages })` + `SVG({ fontCache: 'none' })`; log `proc.returncode`/`proc.stderr` on failure (`timeout=120`).
-* **Tokenize safely:** Stash fenced/inline code first, then `$$...$$`, `\( ... \)`, and `$...$` (`(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)`), then restore code before Markdown parsing.
-* **Incremental merge & >1 MB deletion:** Fetch `existingPdfId` via `doPost` (`action: 'get_pdf'`), stitch with `PdfWriter().append(old)` + `append(delta)`, and use `"Cont. · Page " counter(page) " of " counter(pages)` footers. Resolve large job SHAs locally before `DELETE`:
-```python
-p = subprocess.run(['git', 'rev-parse', f'HEAD:{rel_path}'], text=True, capture_output=True, timeout=10)
-sha = p.stdout.strip() if p.returncode == 0 else None
-```
-* **Webhook retries (`timeout=180`):** Retry up to 4× with `attempt * 15`s backoff on `lock timeout` / `timed out`; wrap `resp.json()` in `try/except`.
-
-### 3. `Code.gs` & Deploy Order
-* **`cleanTextArtifacts_`:** Stash code/math tokens, apply `text.replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')`, then restore.
-* **`doPost` guards:** Verify `expectedTc === prev.tc` on `append` to reject stale deltas; skip trashing `prev.p` when `payload.mode === 'new_part'`.
-* **Deploy order:** Commit workflow + `render.py` → update `Code.gs` → **Deploy → Manage deployments → Edit → New version** → run `requeueAllPastChats()` once.
-
----
-
-## Gotchas & Pitfalls
-* **Path & YAML Casing:** Path must be exact lowercase `.github/workflows/build-pdfs.yml` with `workflow_dispatch:` indented 2 spaces; `.github/build-pdfs.yml` or `.GitHub/` causes `422` trigger errors.
-* **Workflow Re-runs (`↻`):** Re-running an old run executes its original commit SHA; trigger a **new** `workflow_dispatch` after committing fixes.
-* **Unpinned `mathjax-full`:** Installing v4 breaks `/js/` requires (moved to `cjs/`/`mjs/`), silently producing gray `.math-fallback` boxes.
-* **Regex & Currency:** Using `\s+\*` instead of `[ \t]+\*` collapses newlines (`:\n* item` → `:* item`). Omitting `(?!\d)` or space lookarounds breaks `$50`–`$100` currency text.
-* **>1 MB Jobs & Part 1 Deletion:** Without `git rev-parse`, >1 MB `jobs/*.json` fail deletion and re-render forever. Unconditionally trashing `prev.p` in `doPost` deletes `Part 1` on `new_part` rollover.
+## Key Takeaways & Formulas
+- Updated Ubuntu package dependencies to `libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0`.
+- Fixed pip installation errors on modern Ubuntu versions by adding `--break-system-packages`.
+- Option A Incremental Updates: Reduced render time by ~95% and Git commit sizes by ~98% on large chat sessions.
+- Ensured workflow directory follows strict case sensitivity (`.github/workflows/`).
 
 
 ---
-## FILE: `distilled/document.md`
+## FILE: `distilled/miscellaneous/document.md`
 
-# Banking & Insurance General Awareness Compendium (Distilled)
+# document (Distilled)
 
-> **Source:** `chats/document.md` | **Engine:** `gemini-3.6-flash`
+- **Subject:** `miscellaneous` | **Updated:** 2026-11-28 | **Engine:** `gemini-3.5-flash-lite`
+- **Source:** `chats/document.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/document.md))
+- **Concepts:** general awareness, banking awareness, rbi & monetary policy, previous year questions, affairscloud, sbi po, ibps po
 
----
+## Summary
+Compiled a comprehensive AffairsCloud Self Evaluation Archive covering Topic-Wise Previous Year Questions from 2019 to 2026. Collated 3,246 questions across 18 thematic topics including RBI & Monetary Policy, Banking Awareness, and Government Schemes to prepare for banking and insurance exams.
 
-## TL;DR
-A consolidated quantitative and regulatory reference sheet distilling monetary policy ratios, Priority Sector Lending (PSL) targets, capital thresholds, digital transaction ceilings, taxation rules, and key institutional frameworks for banking and insurance exams.
-
-## Key Concepts, Rules & Formulas
-
-### Monetary Policy & Liquidity Norms
-* **Statutory Liquidity Ratio (SLR):** Maintained daily; ceiling 40% (baseline 18%).
-* **Inflation Target:** CPI inflation target is 4% (tolerance band: 2% to 6%).
-* **Lending & Money Market:** External benchmark lending rates must reset at least once every **3 months**. Cheque validity is **3 months**. Certificate of Deposit (CD) min **₹1 lakh** (min maturity 7 days); Commercial Paper (CP) min **₹5 lakh** (max maturity 270 days).
-
-### Capital Requirements & Net Owned Funds (NOF)
-* **Small Finance Banks (SFBs):** Min ₹200 crore paid-up capital (on-tap); ₹100 crore for UCB-to-SFB voluntary conversion.
-* **NBFCs & ARCs:** NBFC min NOF **₹10 crore** (by March 2027); Asset Reconstruction Companies (ARCs) min NOF **₹1,000 crore** for IBC Resolution Applicants. Infrastructure Finance Companies (IFCs) min NOF **₹300 crore** ($\ge75\%$ in infra loans).
-* **Payment Entities:** Non-bank BBPOU min net worth **₹25 crore**; New Umbrella Entity (NUE) paid-up capital **₹500 crore** (net worth ₹300 crore).
-
-### PSL Targets & Financial Ceilings
-* **PSL Targets:** SFBs: **75%** of ANBC; Urban Co-operative Banks (UCBs): **60%**. Collateral-free agri loans ceiling: **₹1.6 lakh**. PSL Education limits: **₹10 lakh** (India), **₹20 lakh** (abroad). Crop loan subvention up to **₹3 lakh** at 7%.
-* **Transaction Ceilings:** LRS limit: **USD 2,50,000/FY**. Indo-Nepal Remittance: **₹50,000/txn**. Bulk Term Deposit: **₹3 crore+** (SCBs), **₹1 crore+** (LABs).
-* **UPI & Digital Rules:** Tax/IPO/Retail Direct: **₹5 lakh/txn**; UPI Lite: **₹500/txn** (max wallet ₹5,000); UPI123Pay & ATM Cash: **₹10,000/txn**. Zero MDR on RuPay Credit Card UPI $\le ₹2,000$. IMPS limit: **₹5 lakh**. DRT & SARFAESI recovery min threshold: **₹20 lakh**. CRILC reporting mandate: aggregate exposure $\ge \mathbf{₹5\text{ crore}}$.
-
-### Flagship Pension & Inclusion Schemes
-* **PMJJBY & PMSBY:** PMJJBY (18–50 yrs, **₹436/year**, ₹2L cover); PMSBY (18–70 yrs, **₹20/year**).
-* **PMLVMDY:** Retail traders (turnover $\le \mathbf{₹1.5\text{ crore}}$) get ₹3,000/month pension post age 60.
-* **PMJDY & SCSS:** Overdraft up to **₹10,000** (SHG women ₹5,000). Senior Citizens Savings Scheme (SCSS) tenure 5 yrs, cap **₹30 lakh**.
-
-## Final Working Code / Config / Decisions ONLY
-
-### RBI Digital Infrastructure & Subsidiaries
-* **UDGAM:** Centralized portal for unclaimed deposits (accounts inoperative $\ge 10$ years).
-* **e-Kuber:** RBI core banking platform executing transfers to the DEAF fund.
-* **PRAVAAH:** Web portal for online RBI regulatory approvals and authorizations.
-* **NDS-OM & ULI:** Owned and operated directly by RBI (ULI = Unified Lending Interface). ReBIT is RBI's dedicated IT/cybersecurity subsidiary.
-
-### Consolidated Entities & Joint Ventures
-* **12 Public Sector Banks:** PNB (absorbed OBC + United); Bank of Baroda (absorbed Dena + Vijaya); Union Bank (absorbed Andhra + Corporation); Indian Bank (absorbed Allahabad).
-* **Joint Ventures & Stakes:** RXIL (SIDBI + NSE); KABIL (NALCO + HCL + MECL). RRB Equity Split: **50% Central : 15% State : 35% Sponsor Bank**. LIC holds 51% in IDBI Bank.
-
-### Corporate, Tax & International HQ Quick-Map
-* **Taxation & FDI:** 2% TDS on cash withdrawals $>₹1\text{ crore/year}$. Corporate FDI limits: Defence **74%**, Digital Media **26%** (Singapore is top FDI source).
-* **International HQs:** **Geneva** (WTO, ILO, WIPO, ITU); **Paris** (FATF, OECD, UNESCO); **Lausanne** (IOC); **Basel** (BIS); **Songdo** (Green Climate Fund).
-
-## Gotchas & Pitfalls
-
-* **Legacy vs. Revised Statutory Limits:** Always apply current thresholds: SFB on-tap capital is **₹200 crore** (formerly ₹100 crore); PMJJBY premium is **₹436/yr** (formerly ₹330); SCSS deposit cap is **₹30 lakh** (formerly ₹15 lakh); Payments Bank max deposit cap is **₹2 lakh**.
-* **Ombudsman Coverage:** The RBI Integrated Ombudsman Scheme applies to SCBs, SFBs, PBs, UCBs, and systemically important NBFCs, but **strictly excludes Local Area Banks (LABs)**.
-* **Property Document Timelines:** Banks/NBFCs must release original property documents within **30 days** of full loan settlement; failure attracts per-day penalty compensation.
-* **ATM Down-Time Penalty:** Banks face a penalty of **₹10,000 per ATM** if an ATM remains out-of-cash for $>10$ hours in a month.
-* **Miscellaneous Exclusions:** Mathematics is **NOT** a Nobel Prize category (uses Fields Medal/Abel Prize). Electric Vehicles (EVs) require **Green** number plates across all vehicle types. BRICS includes 10 full members (**Indonesia** joined as the 10th member).
+## Key Takeaways & Formulas
+- Total Collated PYQs: 3,246 questions across 64 distinct exam papers.
+- Span: 2019 to 2026 across 18 thematic categories.
+- Key focus chapters: RBI & Monetary Policy (224 Qs), Banking & Financial Awareness (642 Qs).
+- Provides precise exam provenances for rigorous retrospective analysis.
 
 
 ---
-## FILE: `distilled/Optimizing Two-Step LLM Routing.md`
+## FILE: `distilled/miscellaneous/Optimizing Two-Step LLM Routing.md`
 
 # Optimizing Two-Step LLM Routing (Distilled)
 
-> **Source:** `chats/Optimizing Two-Step LLM Routing.md` | **Updated:** 2026-11-27 | **Engine:** `gemini-4-hydrogen`
+- **Subject:** `miscellaneous` | **Updated:** 2026-11-27 | **Engine:** `gemini-3.5-flash-lite`
+- **Source:** `chats/Optimizing Two-Step LLM Routing.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Optimizing%20Two-Step%20LLM%20Routing.md))
+- **Concepts:** rag, llm routing, google ai studio, github, llms.txt, prompt engineering, context window
 
----
+## Summary
+This chat explores architectures for implementing Retrieval-Augmented Generation (RAG) inside Google AI Studio without external vector databases, using GitHub and URL contexts. It compares sharded bundles and llms.txt two-step routing methods to optimize token usage and context relevance.
 
-## TL;DR
-Build a $0, unlimited-file RAG pipeline in Google AI Studio Playground by pairing a public GitHub repo (`inikashx-hub/ai-kb`) with **URL Context** in a **Tiered Hybrid** architecture (1-turn static Subject Packs or 2-turn `llms.txt` → content-hashed Cold bundles `<=35 KB`). Automate ingestion from Google Drive via a 3-phase Google Apps Script (GAS) pipeline that converts chats to Markdown, batches private GitHub Actions PDF builds, and debounces `[kb]`/`[core]` syncs every 4 hours.
-
----
-
-## Key Concepts, Rules & Formulas
-
-* **AI Studio URL Context Ceilings:**
-  * **20 URLs max/request**; **34 MB/URL** hard cap, but Playground truncates files above **~35–45 KB**. Never auto-crawls URLs found inside another URL in the same turn.
-  * GitHub Raw CDN caches `/main/` URLs for **~5 minutes**; content-hashing Cold files (`cold-<group>.<8-char-md5>.md`) forces fresh fetches once `llms.txt` updates.
-* **Bundle & Indexing Thresholds (`build-kb.py`):**
-  * `MAX_COLD_BYTES = 35_000` (split target `MAX_PART_BYTES - 1500`), `MAX_RECENT_FILE_BYTES = 25_000`, `MAX_RECENT_TOTAL_BYTES = 40_000`, `RECENT_DAYS = 14`. Allowed: `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, `.py`, `.ts`, `.js`.
-  * **1-Turn Packs (`packs-list.txt`):** Hash-free `_ai_bundles/packs/<name>-p<idx>.md` (`<250 KB`, `~3–7` URLs, always `<20`). **2-Turn Routing:** Turn 1 pins `hot-core.md`, `hot-recent.md`, `llms.txt` → model outputs **1–8** Cold URLs in one fenced `text` block → paste in Turn 2.
-  * **Chapter-Aware Splitting:** Extracts `(num, title)` TOC from first `25,000` chars; `match_known_chapter()` updates active chapter only after `answer:` appears and only when `len(hits) == 1` (excluding `answer:`, `?`, ` exam `), carrying `## [Chapter Context: <title>]` onto continuation chunks.
-* **Scaling, Quotas & GAS 3-Phase Debouncing:**
-  * **Quotas:** Public `ai-kb` Actions = unlimited; private `AI-Studio-pdf-worker` = **2,000 min/mo** (jobs round up to full minutes; batching + `actions/cache` cuts 50 chats/day from `3,000` to `~180–360 min/mo`). GAS = **90 min/day**, **6 min/run**, **20,000 UrlFetch/day**, **500 KB** `ScriptProperties` (~230 B/chat ≈ 2,000 chats).
-  * **Phase 1 (MD, 120s guard):** Incremental scan (`modifiedDate > sinceIso` with **5-min overlap**); parses `chunkedPrompt.chunks` or `contents`, merges consecutive same-role/type items, wraps thoughts in `<details>`, formats timestamps `YYYY-MM-DD HH:MM UTC`.
-  * **Phase 2 (PDF, 190s guard):** **25 min** idle debounce, **4h** batch dispatch (max 6 runs/day), `MAX_SINGLE_PDF_BYTES = 15 MB`.
-  * **Phase 3 (KB Sync, 240s guard):** **15 min** idle debounce, **4h** batch commit (`KB_MAX_BATCH_FILES = 25`). `[kb]` → `chats/<path>/<name>.md`, `[core]` → `core/<name>.md`; any `KB`/`[KB]` folder syncs all nested items.
-
----
-
-## Final Working Code / Config / Decisions ONLY
-
-**Playground & Turn-1 Pin:** Set **URL context = ON**, **Grounding with Google Search = OFF**. Paste in User Turn 1:
-```text
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms.txt
-```
-
-**Custom Packs (`packs.json`, strict JSON `fnmatch` wildcards) + Workflow (`.github/workflows/build-kb.yml`):**
-```json
-{
-  "economy-and-schemes": ["ch01-*", "ch03-*", "ch04-*"],
-  "math-and-core": ["core", "study-chats"]
-}
-```
-```yaml
-on:
-  push:
-    branches: ["main"]
-    paths: ["chats/**", "core/**", "build-kb.py", "packs.json"]
-  workflow_dispatch:
-permissions: { contents: write }
-jobs:
-  build-bundles:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - run: python3 build-kb.py
-      - run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add _ai_bundles/
-          git diff --staged --quiet || (git commit -m "chore: rebuild AI knowledge bundles [skip ci]" && git push)
-```
-
-**PDF Worker Cache (`.github/workflows/build-pdfs.yml`):** Cache `/tmp/apt-cache`, `~/.cache/pip`, and `/tmp/mj/node_modules` (`mathjax-full@3`) via `actions/cache@v4`, installing WeasyPrint/Pango/Emoji fonts with `apt-get -o Dir::Cache::Archives=/tmp/apt-cache`.
-
-**GAS Config, Secrets & Entrypoints:** Store `GITHUB_TOKEN`, `AI_KB_TOKEN` (`Contents: Read & write` on `ai-kb`), and `CALLBACK_SECRET` in `ScriptProperties`. Manual triggers: `flushPendingPdfsNow()`, `flushKbSyncNow()`, `requeueAllPastChats()`.
-```javascript
-const CONFIG = {
-  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
-  MD_FOLDER_NAME: 'AI Studio Markdown', PDF_FOLDER_NAME: 'AI Studio PDF',
-  GITHUB_OWNER: 'inikashx-hub', GITHUB_REPO: 'AI-Studio-pdf-worker', GITHUB_BRANCH: 'main',
-  KB_GITHUB_OWNER: 'inikashx-hub', KB_GITHUB_REPO: 'ai-kb', KB_GITHUB_BRANCH: 'main',
-  KB_FOLDER_NAME: 'KB', KB_TAG_REGEX: /\[kb\]/i, KB_CORE_TAG_REGEX: /\[core\]/i,
-  KB_IDLE_MINUTES: 15, KB_BATCH_HOURS: 4, KB_MAX_BATCH_FILES: 25,
-  PDF_IDLE_MINUTES: 25, PDF_BATCH_HOURS: 4, MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024
-};
-```
-
----
-
-## Gotchas & Pitfalls
-* **URL Context Constraints:** URLs placed only in System Instructions are never fetched—always include them in a **User** message. Use `raw.githubusercontent.com` (never `/blob/`), and never push private data to public `ai-kb`.
-* **Action Loops & Repo Bloat:** Enable *Read and write permissions* in Repo Settings → Actions; keep `paths:` + `[skip ci]`, batch commits (4h), and never commit `.pdf` files.
-* **Index & JSON Limits:** If `llms.txt` nears `~30–35 KB`, drop `Preview:` lines or use a 2-level index; `packs.json` disallows comments and trailing commas.
-* **GAS & Drive Quirks:** Drive treats `/` in a folder name literally (`.split('/')` required). `formatTurnsMd_` drops `image_b64`/`image_drive` items; PDFs/Google Docs inside `[KB]` folders do not sync. Never use `Deploy → New deployment` (breaks `GAS_WEBHOOK_URL`)—always edit the existing deployment.
+## Key Takeaways & Formulas
+- Use raw.githubusercontent.com URLs to bypass HTML UI wrappers and feed clean markdown directly.
+- Method 1 uses sharded bundle files linked via system instructions for knowledge bases under 20 files.
+- Method 2 uses an llms.txt index file as a two-step router to scale retrieval across large repositories.
+- URL context checks Google's internal web index cache first; append query strings like ?v=2 to force fresh fetches.
+- Combine Google Search Grounding with URL context for broad web search plus deep URL reading.

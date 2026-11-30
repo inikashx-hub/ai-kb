@@ -1,859 +1,412 @@
-# Subject Pack: general-awareness (Part 12/28)
+# Subject Pack: general-awareness (Part 12/29)
+
+## 🔗 Semantically Related Inter-URLs
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing** (`sim=0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p24.md
+- [core · Doc] **Preparation Timeline** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
+- [core · Doc] **Mock Scoreboard** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors** (`sim=0.63`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
 
 
 ---
-## FILE: `chats/document.md` [Part 13/30 — 5. Appointments & Resignations]
+## FILE: `chats/document.md` [Part 12/30 — 4. Government Schemes & Initiatives]
 
-5. **Appointments & Resignations** **139 Qs**
+## [Chapter Context: 4. Government Schemes & Initiatives]
 
-**Years Covered:** 2026 (5) · 2025 (11) · 2024 (5) · 2023 (9) · 2022 (24) · 2021 (11) · 2020 (11) · 2019 (63) **Key Sub-Topics:** Union Cabinet Ministers · Government Appointments · Political Appointments · International Appointments · World Leaders · Corporate Leadership
+EPFO Assistant Mains Exam 2019 · 2019 · Pension Schemes · Current Affairs
 
-**2026 Examinations**
+277. **The pension fund to be managed as an equal amount under Pradhan mantra Kisan yojana by which organization?**
 
-1. **Who is the present Chairman of NABARD?**
+**Answer:** Life Insurance Corporation (LIC)
 
-**Answer:** Shaji K.V.
+EPFO Assistant Mains Exam 2019 · 2019 · Insurance Managed Funds · Current Affairs
 
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · NABARD Chairman · Current Affairs
+278. **The Ministry of Statistics and Programme Implementation (MOSPI) has started conducting the 7th Economic Census (EC) for the year 2019 that commenced in which state?**
 
-2. **Which actor was serving as the Brand Ambassador of the "Incredible India" campaign?**
+**Answer:** Tripura
 
-**Answer:** Amitabh Bachchan
+EPFO SSA Mains Exam 2019 · 2019 · Census & Surveys · Current Affairs
 
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Brand Ambassadors · Current Affairs
+279. **Which state has become 1st Indian state to implement biofuel policy?**
 
-3. **Who is the current Union Minister of New and Renewable Energy (MNRE)?**
+**Answer:** Rajasthan
 
-**Answer:** Pralhad Joshi
+EPFO SSA Mains Exam 2019 · 2019 · State Policies · Current Affairs
 
-SBI PO Mains Exam 2026 · 2026 · Union Cabinet Ministers · Current Affairs
+280. **Which state became the first state to unveiled bio-fencing to protect the mangroves from waste?**
 
-4. **Who is the current Managing Director (MD) and Chief Executive Officer (CEO) of the Life Insurance Corporation of India (LIC)?**
+**Answer:** Mumbai, Maharashtra
 
-**Answer:** R. Doraiswamy
+EPFO SSA Mains Exam 2019 · 2019 · Environment Schemes · Current Affairs
 
-SBI PO Mains Exam 2026 · 2026 · Insurance Sector Appointments · Current Affairs
+281. **The Ministry of New and Renewable Energy denounced a report that may miss the renewable energy target by 42 percent, and asserted that the clean solar power capacity by 2022 will exceed the goal of how much gigawatts?**
 
-5. **Who has been appointed as the Executive Director (ED) at the World Bank Group, representing India, Bangladesh, Bhutan and Sri Lanka?**
+**Answer:** 175 GW
 
-**Answer:** Neelkanth Mishra
+EPFO SSA Mains Exam 2019 · 2019 · Renewable Energy · Current Affairs
 
-SBI PO Mains Exam 2026 · 2026 · International Org Appointments · Current Affairs
+282. **The National Institution for Transforming India (NITI) Aayog, was formed on**
 
-**2025 Examinations**
+**Answer:** January 1, 2015
 
-6. **Chandrapuram Ponnusamy (C.P.) Radhakrishnan, sworn in as the 15th Vice President of India on September 12, 2025, was the former Governor of which state?**
+ESIC UDC Mains Exam 2019 · 2019 · NITI Aayog · Covered in AC
 
-**Answer:** Maharashtra
+283. **The inventor of Zero Budget Natural Farming (ZBNF)**
 
-IBPS PO Mains Exam 2025 · 2025 · Political Appointments · Current Affairs
+**Answer:** Subhash Palekar
 
-7. **Who was appointed as the Chair of the World Intellectual Property Organization (WIPO) Advisory Board of Judges for the 2025-2027 term?**
+ESIC UDC Mains Exam 2019 · 2019 · Agriculture Innovations · Static GK
 
-**Answer:** Prathiba Maninder (M). Singh
+284. **Which color number plated named by GOI for Electric Vehicles**
 
-RRB PO Mains Exam 2025 · 2025 · International Appointments · Current Affairs
+**Answer:** Green
 
-8. **Who is the Chairman of the Competition Commission of India (CCI)?**
+ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Electric Vehicle Policy · Covered in AC
 
-**Answer:** Ravneet Kaur
+285. **The first tree ambulance launched in**
 
-RRB PO Mains Exam 2025 · 2025 · Regulatory Bodies Chiefs · Current Affairs
+**Answer:** Chennai
 
-9. **Who is the current rural development minister?**
+ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Civic Innovation Project · Covered in AC
 
-**Answer:** Shivraj Singh Chouhan
+286. **Union Jal Shakti Minister, Shri Gajendra Singh Shekhawat, announced the commencement of the Jal Shakti Abhiyan**
 
-RRB PO Mains Exam 2025 · 2025 · Union Cabinet Ministers · Current Affairs
+**Answer:** a campaign for water conservation and water security.
 
-10. **Who has been recently (in January '25) appointed as Director General of Directorate General of Civil Aviation (DGCA)?**
+FCI Mains Exam 2019 · 2019 · Water Conservation · Covered in AC
 
-**Answer:** Faiz Ahmed Kidwai
+287. **The Chairman of the Committee for Draft National Education Policy**
 
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · DGCA Appointment · Current Affairs
+**Answer:** Dr. K. Kasturirangan
 
-11. **Bahadur Singh Sagoo, elected as the new President of the Athletics Federation of India (AFI) in January 2025, is associated with which sport?**
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Education Policy · Covered in AC
 
-**Answer:** Shot Put
+288. **Which plan is exclusively designed for female lives having Aadhaar Card?**
 
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Sports Federation · Current Affairs
+**Answer:** LIC's Aadhaar Shila Plan
 
-12. **Mark Carney elected as Prime Minister of which country?**
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · LIC Products · Static Banking & Finance
 
-**Answer:** Canada
+289. **The brand ambassador of Eat right movement launched by FSSAI is**
 
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · World Leaders · Current Affairs
+**Answer:** Rajkummar Rao
 
-13. **Who is the Ministry of State for Jal Shakti**
+IBPS Clerk Mains Exam 2019 · 2019 · Brand Ambassador · Current Affairs
 
-**Answer:** RaJ Bhushan Choudhary and V. Somanna
+290. **India to cut 30-35% of carbon emission by which year?**
 
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Union Ministers · Current Affairs
+**Answer:** 2030
 
-14. **Who is the current Chief Minister of Odisha?**
+IBPS Clerk Mains Exam 2019 · 2019 · Climate Targets · Static GK
 
-**Answer:** Mohan Charan Majhi
+291. **Jan Dhan Darshak" app launched by**
 
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Chief Ministers · Current Affairs
+**Answer:** Ministry of Finance
 
-15. **\_\_\_\_\_\_\_ has been appointed as the Director of the All India Institute of Ayurveda?**
+IBPS Clerk Mains Exam 2019 · 2019 · Financial Apps · Covered in AC
 
-**Answer:** Pradeep Kumar Prajapat
+292. **Which is the first central government healthcare center to have a robotic surgery facility?**
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Head of Institutions · Current Affairs
+**Answer:** Safdarjung Hospital
 
-16. **In March 2025, the Government of India (GoI) set up an Inter-Ministerial-Industry Committee on Fintech (IMICF), which will be chaired by whom?**
+IBPS PO Main Exam 2019 · 2019 · Healthcare Infrastructure · Current Affairs
 
-**Answer:** Nagaraju Maddirala
+293. **Which state has become the first state in the country to get the law on contract farming?**
 
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Government Committee Appointments · Current Affairs
+**Answer:** Tamil Nadu
 
-**2024 Examinations**
+IBPS PO Main Exam 2019 · 2019 · State Level Reforms · Current Affairs
 
-17. **Partha Pratim Sengupta has been appointed as the Managing Director and Chief Executive Officer of Bandhan Bank, previously he held the same position in which of the following banks?**
+294. **Which state government has launched the ABADHA scheme?**
 
-**Answer:** Indian Overseas Bank
+**Answer:** Odisha
 
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Banking Appointments · Current Affairs
+IBPS PO Main Exam 2019 · 2019 · State Government Schemes · Current Affairs
 
-18. **Who has been re-elected unanimously as the IOC from India at the 142nd IOC session in Paris?**
+295. **President Ram Nath Kovind has been launched Global Alumni Endowment Fund to which institute?**
 
-**Answer:** Nita Ambani
+**Answer:** IIT Delhi
 
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Sports Appointments · Current Affairs
+IBPS PO Main Exam 2019 · 2019 · Educational Initiatives · Current Affairs
 
-19. **Pavel Durov, founder and Chief Executive Officer(CEO) of '\_\_\_\_\_\_\_ was arrested in Paris, France.**
+296. **Indian Railways' which zone conducted 'Operation Dhanush' against ticket touts involved in e-** **ticketing?**
 
-**Answer:** Telegram
+**Answer:** Central Railway zone
 
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Tech CEO Arrest · Current Affairs
+IBPS PO Main Exam 2019 · 2019 · Railway Operations · Current Affairs
 
-20. **Who took charge as Registrar general and census commissioner of India**
+297. **UGC STRIDE scheme is related to**
 
-**Answer:** Shri Mritunjay Kumar Narayan
+**Answer:** Research
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Census Commissioner Appointment · Current Affairs
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Educational Scheme · Covered in AC
 
-21. **GoI has constituted Dr Arvind Panagariya as Chairman of 16th Finance Commission of India .**
+298. **FSSAI plans compulsory display of which color-coding for packed food with high fat, sugar, salt content**
 
-**Answer:** Dr Arvind Panagariya is \_\_\_\_\_\_\_\_. Former vice chairman NITI Aayog
+**Answer:** RED colour-coding
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Finance Commission · Current Affairs
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Food Safety Norms · Covered in AC
 
-**2023 Examinations**
+299. **The Swachh Survekshan 2019, the fourth edition of the annual cleanliness survey of Urban India was launched by**
 
-22. **Who is the current Managing Director (MD) and Chief Executive Officer (CEO) of HDFC Bank?**
+**Answer:** Ministry of Housing and Urban Affairs(MoHUA)
 
-**Answer:** Sashidhar Jagdishan
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Cleanliness Survey · Covered in AC
 
-IBPS RRB OA 2023 · 2023 · Bank MD & CEO · Current Affairs
+300. **India's first Aqua Mega Food Park commissioned in**
 
-23. **Question related to the Ambassador of India with a different country?**
+**Answer:** Andhra Pradesh
 
-**Answer:** Doraiswami- for United Kingdom
+IBPS RRB PO Mains Exam 2019 · 2019 · Mega Food Parks · Covered in AC
 
-IBPS RRB OA 2023 · 2023 · Diplomatic Appointments · Current Affairs
+301. **Electric Vehicles to get which color Number Plates In India**
 
-24. **Who is the current chairman of Vedanta Group?**
+**Answer:** Green
 
-**Answer:** -Anil Agarwal
+IBPS RRB PO Mains Exam 2019 · 2019 · EV Policies · Covered in AC
 
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Corporate Leadership · Current Affairs
+302. **The full form of SHREYAS is**
 
-25. **Which of the following international companies is/are led by an Indian Origin CEO?**
+**Answer:** Scheme for Higher Education Youth in Apprenticeship and Skills
 
-**Answer:** a) Alphabet b) IBM c) Adobe d) Starbucks
+IDBI Assistant Manager Exam 2019 · 2019 · Educational Schemes · Covered in AC
 
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Global CEOs · Current Affairs
+303. **Indian Government has a policy of helping farmers get remunerative prices through**
 
-26. **Ajay Banga has been nominated by US President Joe Biden to head the World Bank.**
+**Answer:** Minimum Support Price (MSP)
 
-**Answer:** Ajay Banga was the CEO of which company?- Mastercard
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Agricultural Price Policy · Current Affairs
 
-LIC AAO mains exam 2023 · 2023 · International Appointments · Current Affairs
+304. **Under which scheme farmers can avail a short-term crop loan up to Rs 3 lakhs at a subsidized interest rate of 7 percent?**
 
-27. **Who is currently serving as the G20 Sherpa?**
+**Answer:** Interest Subvention Scheme
 
-**Answer:** Amitabh Kant
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Interest Subvention · Covered in AC
 
-LIC ADO Mains Examination 2023 · 2023 · Government Appointments · Current Affairs
+305. **Financial Inclusion program launched by govt of India in which more than 12 crore bank accounts were opened is called?**
 
-28. **In PM CARES Fun, Rajiv Mehrishi, Anand Shah & \_\_\_\_\_\_\_ was nominated as a member of the Advisory Board?**
+**Answer:** . PMJDY (Pradhan Mantri Jan Dhan Yojana)
 
-**Answer:** Sudha Murthy
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Financial Inclusion · Covered in AC
 
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · PM CARES Board · Current Affairs
+306. **Who launched Micro Bachat Yojana?**
 
-29. **R Gandhi has been appointed as the chairman of YES Bank for the \_\_\_\_\_\_\_ years- 3 years**
+**Answer:** LIC
 
-**Answer:** Not provided in source
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Insurance Schemes · Covered in AC
 
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Bank Chairman Appointment · Current Affairs
+307. **GOI formulated its forest policy for the first time in which of the following year?**
 
-30. **Who was appointed as the Chair of Business 20 (B20)?**
+**Answer:** 1952
 
-**Answer:** N Chandrasekaran
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Environmental Policy · Static GK
 
-SBI PO Mains Exam 2023 · 2023 · B20 Chairperson · Current Affairs
+308. **'Hawa Ane De' is a campaign launched by which ministry**
 
-**2022 Examinations**
+**Answer:** Ministry of Environment, Forest and Climate Change
 
-31. **In Feb'22, \_\_\_\_\_\_\_\_\_ became the 1st Woman to be appointed as the chairman of the Securities and Exchange Board of India (SEBI) for the period of 3years. -Madhabi Puri Buch**
+LIC AAO Mains Exam 2019 · 2019 · Environmental Campaigns · Covered in AC
 
-**Answer:** Not provided in source
+309. **'Golden Card' Permanent Residency Scheme is launched by**
 
-ESIC UDC Mains Exam 2022 · 2022 · Regulatory Appointments · Current Affairs
+**Answer:** The United Arab Emirates (UAE). Covered in AC
 
-32. **Amitabh Kant was appointed as India's new\_\_\_\_\_\_\_\_\_for the Group of Twenty (G20)?**
+LIC AAO Mains Exam 2019 · 2019 · Visa and Residency · Current Affairs
 
-**Answer:** Sherpa
+310. **The Committee for Draft National Education Policy**
 
-IBPS CLERK Mains Exam 2022 · 2022 · G20 Sherpa Appointment · Current Affairs
+**Answer:** Dr K. Kasturirangan
 
-33. **When did Shinzo Abe become Prime Minister (PM) for the first time?**
+LIC AAO Mains Exam 2019 · 2019 · Committees and Policies · Covered in AC
 
-**Answer:** 26 September 2006
+311. **Haryana Chief Minister Manohar Lal Khattar has invited which country to be the partner country for this year's 'Gita Jayanti Mahotsav'**
 
-IBPS CLERK Mains Exam 2022 · 2022 · Political History · Current Static GK
+**Answer:** Nepal
 
-34. **Ruchir Sharma resigned from the position of Chief Global Strategist of which investment company?**
+LIC HFL Assistant Exam 2019 · 2019 · State Events · Covered in AC
 
-**Answer:** -Morgan Stanley Investment Management
+312. **One Nation-one Ration Card scheme implemented on a pilot basis in four states**
 
-IBPS CLERK Mains Exam 2022 · 2022 · Corporate Leaders · Current Affairs
+**Answer:** Gujarat, Maharashtra, Telangana, and Andhra Pradesh
 
-35. **Following Liz Truss's short period resignation, Rishi Sunak was appointed as the \_\_\_\_\_\_ Prime Minister (PM) of the United Kingdom (UK). -57th**
+LIC HFL Assistant Exam 2019 · 2019 · Public Welfare · Covered in AC
 
-**Answer:** Not provided in source
+313. **What is the limit for GST turnover to enroll for Pradhan Mantri Laghu Vyapari Maan-Dhan Yojana (PMLVMDY). Under this scheme, all shopkeepers, retail traders, and self-employed persons are assured a minimum monthly pension of Rs. 3,000/- month after attaining the age of 60 years?**
 
-IBPS PO Mains Exam 2022 · 2022 · Global Leaders · Current Affairs
+**Answer:** 1.5 crore
 
-36. **Who recently became the Chairperson of IN-SPACe?**
+LIC HFL Assistant Exam 2019 · 2019 · Pension Scheme · Covered in AC
 
-**Answer:** -Pawan Kumar Goenka
+314. **Paisa scheme platform launched by which bank**
 
-IBPS PO Mains Exam 2022 · 2022 · IN-SPACe Chair · Current Affairs
+**Answer:** Allahabad Bank.
 
-37. **Centre Constitutes Delimitation Commission headed by. -Ranjana Prakash Desai**
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Banking Linked Schemes · Covered in AC
 
-**Answer:** Not provided in source
+315. **'S' in Kusum Scheme stands for**
 
-IBPS PO Mains Exam 2022 · 2022 · Commission Head · Current Affairs
+**Answer:** Suraksha.
 
-38. **Hindustan Unilever Limited's Chairman Sanjiv Mehta recently got appointed as the President of which organisation?**
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Scheme Abbreviations · Covered in AC
 
-**Answer:** -FICCI
+316. **"Per drop more crop" under which scheme**
 
-IBPS PO Mains Exam 2022 · 2022 · Chamber of Commerce · Current Affairs
+**Answer:** Pradhan Mantri Krishi Sinchayee Yojana.
 
-39. **Manoj Chandrashekhar Pande was appointed as the 29th chief of which organisation?**
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Agricultural Schemes · Covered in AC
 
-**Answer:** Chief of Army Staff of India
+317. **The state which is set to become the first state in India to roll out Universal Basic Income**
 
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Army Chief Appointment · Current Affairs
+**Answer:** Sikkim
 
-40. **Who was appointed as the 23rd Prime Minister (PM) of Pakistan?**
+NIACL AO Mains Exam 2019 · 2019 · State Government Schemes · Covered in AC
 
-**Answer:** Mian Mohammad Shehbaz Sharif
+318. **Pradhan Mantri Vaya Vandana Yojana: Minimum Entry Age**
 
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Pakistan PM Appointment · Current Affairs
+**Answer:** 60 years
 
-41. **Who was appointed as the 22nd Lieutenant Governor (LG) of the National Capital Territory of Delhi (NCT-Delhi)?**
+NIACL AO Mains Exam 2019 · 2019 · Social Security Schemes · Covered in AC
 
-**Answer:** Vinai Kumar Saxena
+319. **Which state launches 'One Family, One Job' scheme**
 
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Delhi LG Appointment · Current Affairs
+**Answer:** Sikkim
 
-42. **Who was the 'Chief Economic Advisor' (CEA) for the Ministry of Finance?**
+NIACL AO Mains Exam 2019 · 2019 · State Welfare Schemes · Covered in AC
 
-**Answer:** V. Anantha Nageswaran
+320. **Which ministry launched the Pradhan Mantri innovative learning program called "Dhruv"?**
 
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Chief Economic Advisor · Current Affairs
+**Answer:** Human resource development ministry (HRD)
 
-43. **Name the personality who was appointed as the Foreign Secretary of India.-Vinay Mohan Kwatra**
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Learning Program · Current Affairs
 
-**Answer:** Not provided in source
+321. **Damanganga-Pinjal river linking project will fulfill water needs till 2060 in-?**
 
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Foreign Secretary · Current Affairs
+**Answer:** , Mumbai, Maharashtra.
 
-44. **Name the personality who took charge as the Indian Envoy to Ukraine.-Harsh Kumar Jain**
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · River Projects · Covered in AC
 
-**Answer:** Not provided in source
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Diplomatic Appointment · Current Affairs
-
-45. **Who was appointed as the Chairman of the board of directors of Reliance Jio Infocomm Ltd?**
-
-**Answer:** Akash Ambani
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Corporate Leadership · Current Affairs
-
-46. **Who is the chief executive officer (CEO) of Infosys?**
-
-**Answer:** -Salil Parekh
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Corporate Leadership · Current Affairs
-
-47. **Who is the Founder of Zomato?**
-
-**Answer:** Deepinder Goyal
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Corporate Founders · Current Static GK
-
-48. **\_\_\_\_\_\_\_ Became the first woman combat aviator to join the Indian Army Aviation Corps as a helicopter pilot. -Abhilasha Barak (Haryana)**
-
-**Answer:** Not provided in source
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Defence Appointments · Current Affairs
-
-49. **Who was elected (in March'22) as the Director-General of the International Labour Organization" with effect from October 2022?**
-
-**Answer:** Gilbert Houngbo
-
-RBI Assistant Mains Exam 2022 · 2022 · ILO Leadership Election · Current Affairs
-
-50. **In March 2022, Indian Army launched the chair of excellence in memory of \_\_\_\_\_\_\_ at the United Service Institution of India (USI).**
-
-**Answer:** Bipin Rawat
-
-RBI Assistant Mains Exam 2022 · 2022 · Army Chair Excellence · Current Affairs
-
-51. **Match the following Companies with their respective CEOs:**
-
-**Answer:** (Here all are Correctly matched)
-
-SBI PO Mains Exam 2022 · 2022 · Company CEO List · Current Affairs
-
-52. **ii. Alphabet**
-
-**Answer:** Sundar Pichai
-
-SBI PO Mains Exam 2022 · 2022 · Alphabet CEO · Current Affairs
-
-53. **iii. Microsoft**
-
-**Answer:** Satya Nadella
-
-SBI PO Mains Exam 2022 · 2022 · Microsoft CEO · Current Affairs
-
-54. **v. Micron Technology**
-
-**Answer:** Sanjay Mehrotra
-
-SBI PO Mains Exam 2022 · 2022 · Micron CEO · Current Affairs
-
-**2021 Examinations**
-
-55. **R S Sharma appointed as the CEO of National Health Authority who succeeds?**
-
-**Answer:** Indu Bhushan
-
-IBPS Clerk Mains Exam · 2021 · Government Appointments · Current Affairs
-
-56. **Who is the CEO of Twitter?**
-
-**Answer:** Jack Dorsey
-
-IBPS Clerk Mains Exam · 2021 · Corporate Leaders · Current Affairs
-
-57. **Name of the Indian American US Air force Colonel selected as the commander of the space X screw 3 mission to the International space station by NASA and the European space agency.?**
-
-**Answer:** Raja Chari
-
-IBPS PO Mains Exam · 2021 · Space Mission Leadership · Current Affairs
-
-58. **Industrialist 'Shiv Nadar' is related to which organization?**
-
-**Answer:** HCL
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Industrialist Affiliations · Static GK
-
-59. **Name the airline company that was launched by stock market investor 'Rakesh Jhunjhunwala'.**
-
-**Answer:** Akasa
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Aviation Industry · Current Affairs
-
-60. **In May 2021, N Rangaswamy became the Chief Minister of Puducherry for the \_\_\_\_ time.**
-
-**Answer:** 4th
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Political Appointments · Current Affairs
-
-61. **Who is the Chairman of the Economic Advisory Council to the Prime Minister (EAC-PM)?**
-
-**Answer:** Bibek Debroy
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Economic Advisory Council · Current Affairs
-
-62. **Who is the Chief Statistician of India (CSI)?**
-
-**Answer:** GP Samanta
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Statistical Authority · Current Affairs
-
-63. **Who is the MD & CEO of ICICI Bank?**
-
-**Answer:** Sandeep Bakshi
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Bank Leadership · Current Affairs
-
-64. **Narinder Batra was appointed as the President of which organisation?**
-
-**Answer:** International Hockey Federation
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Sports Federations · Current Affairs
-
-65. **Who is the 1st women chairperson of SAIL (Steel Authority of India Limited)?**
-
-**Answer:** Soma Mondal
-
-SBI PO Mains Exam · 2021 · SAIL Chairperson · Current Affairs
-
-**2020 Examinations**
-
-66. **Vijay Kumar Iyer appointed as liquidator of which payments bank?**
-
-**Answer:** Aditya Birla idea payments bank.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Liquidator appointment · Current Affairs
-
-67. **Hemant Soren has been appointed as the chief minister of which state?**
-
-**Answer:** Jharkhand.
-
-IBPS Clerk Mains Exam 2020 · 2020 · CM appointment · Current Affairs
-
-68. **Who is the CEO of HDFC (Housing Development Finance Corporation) ?**
-
-**Answer:** Sashidhar Jagdishan
-
-RBI Assistant Mains 2020 · 2020 · Banking Leadership · Current Affairs
-
-69. **Who is the chairman of TRAI?**
-
-**Answer:** P D Vaghela
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · TRAI Chairman Appointment · Current Affairs
-
-70. **Who is currently the Chairperson of the Parliamentary Standing Committee of Finance?**
-
-**Answer:** Sri Jayanth Sinha
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Committee Chairperson · Current Affairs
-
-71. **Who is the Prime Minister (PM) of Japan?**
-
-**Answer:** Yoshihide Suga
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Prime Minister Appointment · Current Affairs
-
-72. **Who was appointed as Chairman of the National Institute of Public Finance and Policy?**
-
-**Answer:** Urjit Patel
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · New Appointments · Current Affairs
-
-73. **Who is the founder and executive chairman of India's leading online travel company, MakeMyTrip Limited?**
-
-**Answer:** Deep Kalra
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Corporate Leaders · Current Affairs
-
-74. **Who is the first chairman of the National Medical Commission?**
-
-**Answer:** Suresh Chandra Sharma
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · New Appointments · Current Affairs
-
-75. **Who is the MD & CEO of Bank of Baroda?**
-
-**Answer:** Sanjiv Chadha
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Bank CEOs · Current Affairs
-
-76. **Who is the head of the Internal Working Group to review extant ownership guidelines and corporate structure for Indian private sector banks?**
-
-**Answer:** Prasanna Kumar Mohanty
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Committee Heads · Current Affairs
-
-**2019 Examinations**
-
-77. **Arif Mohammad Khanis a former cabinet minister in the union of India and is currently serving as the Governor of?**
+322. **Which state government would set up a first-of-its-kind elephant rehabilitation centre at an outlay of Rs 105 crore?**
 
 **Answer:** Kerala
 
-EPFO Assistant Mains Exam 2019 · 2019 · State Governors · Current Affairs
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · State Welfare · Covered in AC
 
-78. **Name the Mongolian president, who has visited India recently?**
+323. **The Stand Up India Scheme has been extended up to \_\_\_\_**
 
-**Answer:** Khaltmaagiin Battulga
+**Answer:** 2025
 
-EPFO Assistant Mains Exam 2019 · 2019 · Foreign Dignitaries · Current Affairs
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Startup Schemes · Covered in AC
 
-79. **Name the MD of the State Bank Of India (SBI) who has been appointed as managing director (MD)and Chief financial officer (CFO) of the World Bank (WB)?**
+324. **One woman in every Self Help Group(SHG) with a Jan Dhan Bank Account to get an overdraft of**
 
-**Answer:** Anshula Kant
+**Answer:** Rs.5,000
 
-EPFO SSA Mains Exam 2019 · 2019 · International Appointments · Current Affairs
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Financial Inclusion · Covered in AC
 
-80. **The Minister of Micro, Small and Medium Enterprises(MSME) is**
+325. **According to the National annual rural sanitation survey 2018-19, what % of households in rural India accessed toilets**
 
-**Answer:** Nitin Jairam Gadkari
+**Answer:** 93%
 
-ESIC UDC Mains Exam 2019 · 2019 · Union Cabinet Ministers · Covered in AC
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Sanitation Data · Current Affairs
 
-81. **The Minister of Consumer Affairs, Food and Public Distribution is**
+326. **The government has allocated loans up to Rs 350 crore for 2019-20 for \_\_\_\_ interest subvention to GST-registered MSMEs on fresh and or on incremental loans under the interest subvention scheme for MSMEs.**
 
-**Answer:** Ram Vilas Paswan.
+**Answer:** 2%
 
-ESIC UDC Mains Exam 2019 · 2019 · Union Cabinet Ministers · Covered in AC
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · MSME Support · Covered in AC
 
-82. **The Minister of Labour and Employment is**
+327. **A new scheme, to promote processing in the fisheries and allocated an estimated Rs 3,737 crore for the newly carved out Ministry of Fisheries, Animal Husbandry, and Dairying is**
 
-**Answer:** Santosh Gangwar
+**Answer:** PMMSY
 
-ESIC UDC Mains Exam 2019 · 2019 · Union Cabinet Ministers · Covered in AC
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Fisheries Sector · Covered in AC
 
-83. **The Prime Minister of the United Kingdom is**
+328. **One woman in every Self Help Group(SHG) will be made eligible for a loan up to\_\_\_\_ under the MUDRA scheme**
 
-**Answer:** Boris Johnson
+**Answer:** Rs 1 lakh
 
-ESIC UDC Mains Exam 2019 · 2019 · World Leaders · Current Affairs
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Mudra Loans · Covered in AC
 
-84. **The first woman to head the Indian National Science Academy (INSA)**
+329. **Under Solar Charkha Mission, the Government will disburse subsidy of Rs 550 crore to thousands of artisans, generating employment in rural areas. It will cover 50 clusters across the country including in the Northeast and each cluster will employ 400 to 2,000 artisans. The Solar Charkha Mission is launched by which of the following ministry?**
 
-**Answer:** Chandrima Shaha
+**Answer:** the Ministry of Micro Small & Medium Enterprises
 
-ESIC UDC Mains Exam 2019 · 2019 · Leadership Appointments · Covered in AC
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · MSME Support · Covered in AC
 
-85. **Who is the new Finance & Corporate Affairs Minister**
+330. **Which of the following has launched STRIDE scheme aimed at strengthening research culture and innovation in universities**
 
-**Answer:** Mrs. Nirmala Sitharaman
+**Answer:** UGC
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Cabinet Minister Appointment · Covered in AC
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Education Research · Covered in AC
 
-86. **Who is the present Finance Minister**
+331. **Under the Pradhan Mantri Laghu Vyapari Maan-Dhan Yojana scheme, pension benefits will be extended to 3 crore retail traders and shopkeepers whose annual turnover is less than**
 
-**Answer:** Mrs. Nirmala Sitharaman
+**Answer:** Rs. 1.5 crore.
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Minister Appointment · Covered in AC
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Pension Schemes · Covered in AC
 
-87. **New CM of Andhra Pradesh**
+332. **Pradhan Mantri Matru Vandana Yojana**
 
-**Answer:** Jaganmohan Reddy
+**Answer:** PMMVY is a maternity benefit program offered by the government of India under which a cash incentive of \_\_\_\_ in three installments is provided to pregnant women and lactating mothers.- Rs.5000
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · State CM Appointment · Covered in AC
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Maternity Benefits · Current Affairs
 
-88. **Who has been named as the goodwill ambassador of the Indian team for the Street Child Cricket World Cup**
+333. **The government will set up a \_\_\_\_\_\_\_ to fund, coordinate and promote research in the country**
 
-**Answer:** Mithali Raj
+**Answer:** National Research Foundation (NRF)
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Goodwill Ambassador · Covered in AC
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Research Funding · Current Affairs
 
-89. **Supreme Court appoints BCCI's first ombudsman, former judge**
-
-**Answer:** DK Jain
-
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Legal Official Appointment · Covered in AC
-
-90. **The new President of Federation of Indian Export Organisations(FIEO)**
-
-**Answer:** Sharad Kumar Saraf
-
-FCI Mains Exam 2019 · 2019 · Organizational Appointments · Covered in AC
-
-91. **Who has been reappointed as the National Security Adviser (NSA)?**
-
-**Answer:** Ajit Doval
-
-FCI Mains Exam 2019 · 2019 · Government Appointments · Covered in AC
-
-92. **New Leader Of Rajya Sabha**
-
-**Answer:** Union Minister Thawar Chand Gehlot
-
-FCI Mains Exam 2019 · 2019 · Political Appointments · Covered in AC
-
-93. **Who gets Cabinet rank recently?**
-
-**Answer:** Ajith Doval(National Security Advisor)
-
-FCI Mains Exam 2019 · 2019 · Government Appointments · Covered in AC
-
-94. **Indian Navy chief**
-
-**Answer:** Karambir Singh
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Naval Chief · Covered in AC
-
-95. **The first Lokpal of India or anti-corruption watchdog is**
-
-**Answer:** Justice Pinaki Chandra Ghose
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Lokpal Appointments · Covered in AC
-
-96. **Which of the following options is wrong?**
-
-**Answer:** \[Finance Minister - Piyush Goyal\](Correct Options - Amit Shah - Home Minister, Rajnath Singh - Defence Minister, Thawar Chand Gehlot - Minister of Social Justice and Empowerment)
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Cabinet Ministers · Covered in AC
-
-97. **Arunachal Pradesh CM**
-
-**Answer:** Pema Khandu
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · State CMs · Covered in AC
-
-98. **Executive Director for UN Women**
-
-**Answer:** Anita Bhatia
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · International Bodies · Covered in AC
-
-99. **The chairman of Indian Banking Association(IBA)**
-
-**Answer:** Sunil Mehta
-
-IBPS Clerk Mains Exam 2019 · 2019 · Banking Head · Covered in AC
-
-100. **The chairman of HDFC Bank**
-
-**Answer:** Deepak Parekh
-
-IBPS Clerk Mains Exam 2019 · 2019 · Banking Head · Covered in AC
-
-101. **Who has been appointed as the 47th Chief Justice of India (CJI) of India?**
-
-**Answer:** Sharad Arvind Bobde
-
-IBPS PO Main Exam 2019 · 2019 · Judiciary Appointments · Current Affairs
-
-102. **Karnam Sekar has been appointed as the chairman of Indian Overseas Bank and he was the former MD and CEO of which bank?**
-
-**Answer:** Dena Bank
-
-IBPS PO Main Exam 2019 · 2019 · Banking Leadership · Current Affairs
-
-103. **Who is the Chairman of the high-level panel to suggest possible structures and regulations for creating 'social stock exchanges' formed by SEBI?**
-
-**Answer:** Ishaat Husain
-
-IBPS PO Main Exam 2019 · 2019 · High Level Committees · Current Affairs
-
-104. **Minister of Information & Broadcasting**
-
-**Answer:** Prakash Javadekar
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Union Minister · Covered in AC
-
-105. **Chairman of SEBI**
-
-**Answer:** Ajay Tyagi
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Regulatory Chairman · Covered in AC
-
-106. **Who has become the first-ever woman to be appointed to the ICC International Panel of Match Referees**
-
-**Answer:** GS Lakshmi
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Sports Official · Covered in AC
-
-107. **The present HRD Minister of India**
-
-**Answer:** Ramesh Pokhriyal
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Union Cabinet Ministers · Covered in AC
-
-108. **Who among the following appointed as first lady Vice-Chancellor of Jamia Millia Islamia (JMI)?**
-
-**Answer:** Najma Akhtar
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Institutional Appointments · Covered in AC
-
-109. **The chairperson of NGT(National Green Tribunal)**
-
-**Answer:** Adarsh Kumar Goel
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Statutory Body Heads · Covered in AC
-
-110. **The incumbent president of the World Bank**
-
-**Answer:** David R. Malpass
-
-IBPS RRB PO Mains Exam 2019 · 2019 · International Leadership · Covered in AC
-
-111. **Vikramjit Singh Sahney is the president of**
-
-**Answer:** International Chamber of Commerce (ICC) - India
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Chamber of Commerce · Covered in AC
-
-112. **Chief Economic Advisor to PM**
-
-**Answer:** Krishnamurthy Subramanian
-
-IDBI Assistant Manager Exam 2019 · 2019 · Government Appointments · Covered in AC
-
-113. **The 23rd Chief Election Commissioner (CEC) of India**
-
-**Answer:** Sunil Arora
-
-IDBI Assistant Manager Exam 2019 · 2019 · Constitutional Bodies · Covered in AC
-
-114. **The first woman vice-chancellor of Jamia Millia Islamia University (JMI).**
-
-**Answer:** Najma Akhtar
-
-IDBI Assistant Manager Exam 2019 · 2019 · University Heads · Covered in AC
-
-115. **Who governed the Financial Stability and Development Council (FSDC) meeting which was held on June 2019?**
-
-**Answer:** Nirmala Sitharaman
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · FSDC Appointments · Covered in AC
-
-116. **The current finance minister of India**
-
-**Answer:** Nirmala Sitharaman
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Cabinet Ministers · Covered in AC
-
-117. **The governor of West Bengal**
-
-**Answer:** Jagdeep Dhankhar
-
-LIC HFL Assistant Exam 2019 · 2019 · State Governors · Covered in AC
-
-118. **Who is the present Chairman of LIC**
-
-**Answer:** MR Kumar.
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · LIC Leadership · Covered in AC
-
-119. **Who is the CEO of True caller?**
-
-**Answer:** Alan Mamedi.
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Corporate Leadership · Current Affairs
-
-120. **Who is the External Affairs Minister of India**
-
-**Answer:** Subrahmanyam Jaishankar.
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Cabinet Ministers · Covered in AC
-
-121. **Chairman of NGT**
-
-**Answer:** A.K.Goel
-
-NIACL AO Mains Exam 2019 · 2019 · Constitutional/Statutory Heads · Covered in AC
-
-122. **Chief Information Commissioner of India**
-
-**Answer:** Sudhir Bhargava
-
-NIACL AO Mains Exam 2019 · 2019 · Central Government Appointments · Covered in AC
-
-123. **Women and Child Development Minister**
-
-**Answer:** Maneka Gandhi
-
-NIACL AO Mains Exam 2019 · 2019 · Cabinet Ministers · Covered in AC
-
-124. **Lalji Tandon is an Indian politician serving as the 22nd current Governor of?**
+334. **Which state has launched the Mukhyamantri Yuva Swabhiman Yojana to provide employment for youth**
 
 **Answer:** Madhya Pradesh
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Political Appointments · Current Affairs
+SBI PO Mains Exam 2019 · 2019 · State Welfare Schemes · Covered in AC
 
-125. **Who is the first Lieutenant Governor of the union territory of Ladakh?**
+335. **Which company has launched Project 'Sangam' To Boost India's Swachh Bharat Mission?**
 
-**Answer:** Radha Krishna Mathur
+**Answer:** Microsoft
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Government Appointments · Current Affairs
+SBI PO Mains Exam 2019 · 2019 · Corporate Social Responsibility · Covered in AC
 
-126. **Edgar Lungu is the current president of which country?**
+336. **Which state has launched a major water conservation scheme Jalamrutha?**
 
-**Answer:** Zambia
+**Answer:** Karnataka
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · World Leaders · Current Affairs
+SBI PO Mains Exam 2019 · 2019 · Water Conservation Schemes · Covered in AC
 
-127. **Who is the present Prime Minister of Malaysia?**
+337. **Which insurance company has announced the launch of 'Wings', a specially designed mentorship program to empower the female workforce?**
 
-**Answer:** Mahathir Bin Mohama
+**Answer:** Aviva Life Insurance
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · World Leaders · Current Affairs
+SBI PO Mains Exam 2019 · 2019 · Insurance Sector Initiatives · Covered in AC
 
-128. **Ram Vilas Paswan is the Minister of Environment, Forest and Climate Change and Minister of Information and Broadcasting of India. The Constituency of Minister Ram Vilas Paswan is**
+338. **In EQuIP, I stands for**
 
-**Answer:** Bihar
+**Answer:** Industrial (Enhancing the Quality of Industrial Policies) -
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Minister Constituency · Current Affairs
+SIB Clerk Exam 2019 · Shift 1 · 2019 · Industrial Policy · Current Affairs
 
-129. **Jagdeepdhankar is the present governor of**
+339. **Which state government has fixed the weight of school bags for classes 1 to 10 and made it clear that no bag should weigh than 10% of the children's average body weight?**
 
-**Answer:** West Bengal
+**Answer:** Karnataka
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · State Governor · Current Affairs
+SIB Clerk Exam 2019 · Shift 1 · 2019 · Education Policy · Covered in AC
 
-130. **Myntra appoints which pair as first brand ambassadors**
+340. **Which government has launched Pink Sarathi vehicles for women's safety**
 
-**Answer:** Virat Kohli, Anushka Sharma
+**Answer:** Karnataka
 
-Repco Bank Clerk Exam 2019 · 2019 · Brand Ambassadors · Covered in AC
+SIB Clerk Exam 2019 · Shift 2 · 2019 · Women Safety Schemes · Covered in AC
 
-131. **The new World Bank President**
+341. **Which state gets world's largest lift irrigation project?**
 
-**Answer:** David Malpass
+**Answer:** Telangana
 
-Repco Bank Clerk Exam 2019 · 2019 · International Appointments · Covered in AC
+SIB PO Exam 2019 · 2019 · Infrastructure Projects · Covered in AC
 
-132. **The new coach of Indian Football team**
+342. **An \_\_\_\_\_ can avail business loan from INR 1 Lacs to INR 5 Crore through www.psbloansin59minutes.com.**
 
-**Answer:** Igor Stimac
+**Answer:** MSME
 
-Repco Bank Clerk Exam 2019 · 2019 · Sports Coaching · Covered in AC
-
-133. **Japan's New emperor**
-
-**Answer:** Naruhito
-
-Repco Bank Clerk Exam 2019 · 2019 · Global Leaders · Covered in AC
-
-134. **Anshula Kant MD and CFO of**
-
-**Answer:** World Bank
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Global Appointments · Covered in AC
-
-135. **MD of National Housing Finance**
-
-**Answer:** Sarada Kumar Hota
-
-SBI PO Mains Exam 2019 · 2019 · Bank Executive Appointments · Covered in AC
-
-136. **Additional Director of Yes Bank**
-
-**Answer:** R. Gandhi
-
-SBI PO Mains Exam 2019 · 2019 · Bank Board Appointments · Covered in AC
-
-137. **The Chief of the Naval Staff**
-
-**Answer:** Karambir Singh
-
-SIB Clerk Exam 2019 · Shift 2 · 2019 · Defence Appointments · Covered in AC
-
-138. **The youngest deputy governor post-economic liberalization**
-
-**Answer:** Viral Acharya
-
-SIB PO Exam 2019 · 2019 · RBI Deputy Governor · Current Affairs
-
-139. **Chief Economic Adviser to the Government of India**
-
-**Answer:** Krishnamurthy Subramanian
-
-SIB PO Exam 2019 · 2019 · Economic Advisor Appointment · Covered in AC
+SIB PO Exam 2019 · 2019 · MSME Loan Portals · Covered in AC

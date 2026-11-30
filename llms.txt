@@ -1,0 +1,27 @@
+# Knowledge Base Master Directory (2-Level + Semantic Index)
+# Inter-URL Semantic Map (4 clusters): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt
+# Hot Core: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
+# Hot Recent (14d Digest): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
+# 1-Turn Static Packs List: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs-list.txt
+
+## Routing Instructions
+1. For cross-folder topics or concepts, pick Semantic Cluster URLs from `llms-semantic.txt`; otherwise pick matching Topic Index URL(s) (`llms-*.txt`) below.
+2. In Turn 2, read that Topic Index or Semantic Cluster to load the exact 1 to 8 URLs.
+
+## Tier 2 Topic Sub-Indexes (4 groups)
+
+## Group: `chats-2026-11` (23 cold bundle(s))
+- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-2026-11.txt
+- Includes: Fixing GitHub Actions Workflow Errors (2026-11-28), Optimizing Two-Step LLM Routing (2026-11-27)
+
+## Group: `chats-general` (29 cold bundle(s))
+- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-general.txt
+- Includes: Knowledge Base, Banking & Insurance General Awareness Compendium
+
+## Group: `english` (1 cold bundle(s))
+- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-english.txt
+- Includes: Adjectives (2026-11-28)
+
+## Group: `miscellaneous` (12 cold bundle(s))
+- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-miscellaneous.txt
+- Includes: Optimizing Two-Step LLM Routing (2026-11-30)

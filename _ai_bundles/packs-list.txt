@@ -29,7 +29,7 @@ Read every URL above via URL context and answer my question with exact FILE cita
 # SUBJECT: General Awareness
 # ========================================
 
-## PACK: General Awareness (All) [general-awareness] (28 Parts — Topic Index)
+## PACK: General Awareness (All) [general-awareness] (29 Parts — Topic Index)
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-index.md
 Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.
 
@@ -46,8 +46,9 @@ https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch02
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch02-banking-financial-awareness-p5.md
 Read every URL above via URL context and answer my question with exact FILE citations.
 
-## PACK: 3. Indian Economy & Union Budget [ch03-indian-economy-union-budget] (1 URLs)
+## PACK: 3. Indian Economy & Union Budget [ch03-indian-economy-union-budget] (2 URLs)
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch03-indian-economy-union-budget-p1.md
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch03-indian-economy-union-budget-p2.md
 Read every URL above via URL context and answer my question with exact FILE citations.
 
 ## PACK: 4. Government Schemes & Initiatives [ch04-government-schemes-initiatives] (3 URLs)
@@ -120,7 +121,7 @@ Read every URL above via URL context and answer my question with exact FILE cita
 # SUBJECT: Miscellaneous
 # ========================================
 
-## PACK: Miscellaneous (All) [miscellaneous] (34 Parts — Topic Index)
+## PACK: Miscellaneous (All) [miscellaneous] (35 Parts — Topic Index)
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-index.md
 Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.
 

@@ -1,553 +1,836 @@
-# Subject Pack: general-awareness (Part 14/28)
+# Subject Pack: general-awareness (Part 14/29)
+
+## 🔗 Semantically Related Inter-URLs
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing** (`sim=0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p24.md
+- [core · Doc] **Preparation Timeline** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
+- [core · Doc] **Mock Scoreboard** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors** (`sim=0.63`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
 
 
 ---
-## FILE: `chats/document.md` [Part 15/30 — 7. Summits, Conferences & Events]
+## FILE: `chats/document.md` [Part 14/30 — 6. Awards & Honours]
 
-7. **Summits, Conferences & Events** **88 Qs**
+6. **Awards & Honours** **134 Qs**
 
-**Years Covered:** 2026 (2) · 2025 (6) · 2024 (6) · 2023 (8) · 2022 (5) · 2021 (3) · 2020 (4) · 2019 (54) **Key Sub-Topics:** International Summits · BRICS Summit · Global Summits · International Summit · G20 Summits · G20 Summit Venue
+**Years Covered:** 2026 (7) · 2025 (8) · 2024 (14) · 2023 (18) · 2022 (16) · 2021 (7) · 2020 (2) · 2019 (62) **Key Sub-Topics:** Film Awards · Literary Awards · Sports Awards · Padma Awards · Nobel Prize · Nobel Prize Categories
 
 **2026 Examinations**
 
-1. **Which country hosted the inaugural International Space Summit 2026, held in September 2026 to strengthen global cooperation in space exploration, innovation and security?**
+1. **Where were the 72nd National Film Awards presented in September 2026, marking a major shift from the traditional venue in New Delhi?**
 
-**Answer:** France
+**Answer:** Ekta Nagar, Gujarat
 
-IBPS PO Mains Exam 2026 · 2026 · International Summit · Current Affairs
+IBPS PO Mains Exam 2026 · 2026 · Film Awards · Current Affairs
 
-2. **In which city was the 17th BRICS Summit, held under the theme "Strengthening Global South Cooperation for More Inclusive and Sustainable Governance", organised in 2025?**
+2. **Ustad Bismillah Khan Yuva Puraskar is associated with which field?**
 
-**Answer:** Rio de Janeiro, Brazil
+**Answer:** All the above (Music, Dance, theatre and allied performing arts)
 
-SBI PO Mains Exam 2026 · 2026 · BRICS Summit · Current Affairs
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Performing Arts Awards · Current Static GK
+
+3. **Which of the following personalities has not been awarded the Dadasaheb Phalke Award?**
+
+**Answer:** M. R. Radha (Rajinikanth, Vinod Khanna, M. R. Radha)
+
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Film Awards · Static GK
+
+4. **Which film won an award at the 72nd National Film Awards?**
+
+**Answer:** Article 370
+
+SBI PO Mains Exam 2026 · 2026 · National Film Awards · Current Affairs
+
+5. **Which of the following is a gallantry award in India?**
+
+**Answer:** Kirthi Chakra
+
+SBI PO Mains Exam 2026 · 2026 · Gallantry Awards · Static GK
+
+6. **Which bank became the first Southeast Asian bank to be named the "World's Best Corporate Bank" at the 2026 Global Bank Awards by Global Finance magazine?**
+
+**Answer:** DBS Bank
+
+SBI PO Mains Exam 2026 · 2026 · Banking Sector Awards · Current Affairs
+
+7. **Which of the following field the nobel price is not given?**
+
+**Answer:** Mathematics
+
+SBI PO Mains Exam 2026 · 2026 · Nobel Prize Categories · Static GK
 
 **2025 Examinations**
 
-3. **World Green Economy Summit 2025 held in \_\_\_\_\_?**
+8. **Which among the following are correct about Padma Awards?**
 
-**Answer:** Dubai
+**Answer:** i.Not awarded posthumously
 
-RRB PO Mains Exam 2025 · 2025 · Global Summits · Current Affairs
+IBPS PO Mains Exam 2025 · 2025 · Civilian Awards · Static GK
 
-4. **Maritime week 2025 held in which state?**
+9. **Which category of the Rashtriya Vigyan prishkar is awarded for lifetime achievement in any field of science and technology?**
 
-**Answer:** Mumbai, Maharashtra
+**Answer:** Vigyan Ratna
 
-RRB PO Mains Exam 2025 · 2025 · Maritime Events · Current Affairs
+RRB PO Mains Exam 2025 · 2025 · Science Awards · Current Affairs
 
-5. **What is the theme of the 55th Annual Meeting of the World Economic Forum held in Switzerland in January 2025?**
+10. **Which of the following won the Best Motion Picture - Drama at the 82nd Golden Globe Awards?**
 
-**Answer:** "Collaboration for the Intelligent Age"
+**Answer:** The Brutalist
 
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · WEF Annual Meeting · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Golden Globe Awards · Current Affairs
 
-6. **The G20 summit in 2025 is held in \_\_\_\_\_\_\_\_.- South Africa.**
+11. **Which of the following won the "2024 Pulitzer Prize" in Fiction category under Books, Drama and Music in May 2024 -"Night Watch" by Jayne Anne Phillips**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · G20 Summits · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Pulitzer Prize · Current Affairs
 
-7. **Which country was elected as the Chairman of the Executive Board of the Asia-Pacific Institute for Broadcasting Development (AIBD) during its 23rd General Conference held in Thailand in August 2025?**
+12. **Shraddha Sinha was awarded Padma Vibhushan in 2025 in the field of \_\_\_\_\_\_.**
 
-**Answer:** India
+**Answer:** Arts
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · International Conferences · Current Affairs
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Padma Awards · Current Affairs
 
-8. **Where was the 89th General Meeting of the International Electrotechnical Commission (IEC) held in September 2025?**
+13. **Which of the following did not received Nobel Prize (as of Oct 2025)**
 
-**Answer:** NEW DELHI
+**Answer:** Satyajit Ray
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Global Meetings · Current Affairs
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Nobel Prize Winners · Static GK
+
+14. **Which of the following fields has not been awarded a Nobel Prize?**
+
+**Answer:** Maths
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Nobel Prize Categories · Static GK
+
+15. **Question related to Book: Bal puraskar award**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Government Awards · Current Affairs
 
 **2024 Examinations**
 
-9. **ICC annual conference 2024 held at which place?**
+16. **70th National Film awards: which of the following has won a golden lotus award?**
 
-**Answer:** Colombo, Sri Lanka
+**Answer:** Sooraj R. Barjatya
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · International Cricket Conference · Current Affairs
+IBPS Clerk Mains Exam 2024 · 2024 · National Film Awards · Current Affairs
 
-10. **Where is 1st Nuclear Energy Summit 2024 held**
-
-**Answer:** Brussels, Belgium
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Nuclear Energy Summit · Current Affairs
-
-11. **Which Exercise that tackles key global issues in geopolitics and geo-economics by fostering cross-sectoral discussions among heads of state, ministers?**
-
-**Answer:** Raisina Dialogue
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Global Geopolitical Summit · Current Affairs
-
-12. **Which country will host the G20 Summit in 2025?**
+17. **National Award for e-Governance 2024 Categories?**
 
 **Answer:** Not provided in source
 
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · G20 Summit Hosting · Current Affairs
+IBPS Clerk Mains Exam 2024 · 2024 · E-Governance Awards · Current Affairs
 
-13. **Which of the following personalities does not head the G20 sherpa?**
+18. **What is the prize money for the Booker Prize?**
 
-**Answer:** Girish Chandra Murmu
+**Answer:** 50,000 Pound
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · G20 Sherpa · Current Affairs
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Literature Awards · Current Static GK
 
-14. **Davos Summit is also known as \_\_\_\_\_\_\_\_\_\_.- World Economic Forum**
+19. **Who is the director of the Oscar entry film "Lapata Ladies" from India?**
 
-**Answer:** Not provided in source
+**Answer:** Kiran Rao
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · WEF Davos · Static GK
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Cinema Awards · Current Affairs
+
+20. **Which company has recently (in April' 24) conferred the Outstanding Public Sector Undertaking (PSU) of the Year award at the All India Management Association (AIMA) Managing India Awards ceremony?**
+
+**Answer:** HAL
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Corporate Sector Awards · Current Affairs
+
+21. **Jeevan Rakhsha Padak statement questions?**
+
+**Answer:** Content- https://affairscloud.com/75th-republic-day-of-india-january-26-2024/
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Jeevan Raksha Padak · Current Affairs
+
+22. **Nobel prize winner Peter Higgs won the oldest scientific prize for his work on the theory of which of the following?**
+
+**Answer:** God's Particle
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Nobel Prize Achievement · Current Affairs
+
+23. **Ms. Rezwana Choudhary Bannya Bangladeshi Women, was awarded Padma Awards for which field?**
+
+**Answer:** Art
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Padma Awards Recipient · Current Affairs
+
+24. **Who won the Best Actor award at the 96th Academy award 2024?**
+
+**Answer:** Cillian Murphy
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Academy Award Actor · Current Affairs
+
+25. **Which airport received the skytrax award 2024 for best airport staff in India and SouthAsia?**
+
+**Answer:** Hyderabad
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Airport Service Excellence · Current Affairs
+
+26. **Who won the AIFF Best Men's Player Award in 2024?**
+
+**Answer:** Lallianzuala Chhangte
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Football Player Award · Current Affairs
+
+27. **Nobel prize-winning British Physicist Peter Higgs won the world's oldest scientific prize, the Royal Society's Copley Medal for his work \_\_\_\_\_\_\_\_\_?**
+
+**Answer:** The god particle
+
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Scientific Achievement Award · Current Affairs
+
+28. **Which of the following are Winners of Rashtriya Khel Protsahan Puruskar 2023?**
+
+**Answer:** Jain Deemed to be University, (Bengaluru, Karnataka) & Odisha Mining Corporate Limited
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Sports Promotion Awards · Current Affairs
+
+29. **Which of the following states won the Swachh Survekshan (Cleanliness Survey) Awards 2023 under the Best Performing State category?**
+
+**Answer:** Madhya Pradesh (2nd) & Chhattisgarh (3rd)
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Swachh Survekshan · Current Affairs
 
 **2023 Examinations**
 
-15. **The 3rd global initiative led by India Involvement after ISA, CDRI**
+30. **Indian-origin scientist Joyeeta Gupta honoured with NWO Spinoza Prize 2023 for which field?**
 
-**Answer:** Biofuels Alliance
+**Answer:** Climate Change field
 
-IBPS PO Mains Exam 2023 · 2023 · Global Alliances · Current Affairs
+IBPS PO Mains Exam 2023 · 2023 · Scientific Awards · Current Affairs
 
-16. **Question related to COP 26**
+31. **Pradhan Mantri Rashtriya Bal Puraskar award is given to which field?**
+
+**Answer:** Sports, Innovation.
+
+IBPS RRB OA 2023 · 2023 · Bal Puraskar · Current Affairs
+
+32. **Georgi Gospodinov and translator Angela Rodel won the International Booker Prize 2023 for the dark comic novel titled "Time Shelter", originally written in \_\_\_\_\_\_\_ (and translated into English) won the International Booker Prize.- Bulgarian**
 
 **Answer:** Not provided in source
 
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Climate Conferences · Current Affairs
+IBPS RRB OA 2023 · 2023 · International Booker Prize · Current Affairs
 
-17. **Which country will host the 28th Conference of the Parties (COP 28) of the United Nations Framework Convention on Climate Change (UNFCCC)?**
+33. **International Film Festival of India (IFFI) Awards organized by**
 
-**Answer:** United Arab Emirates (UAE)
+**Answer:** Not provided in source
 
-LIC AAO mains exam 2023 · 2023 · Climate Change Conference · Current Affairs
+IBPS RRB OA 2023 · 2023 · Film Festival Awards · Current Affairs
 
-18. **Which country will host the 15th BRICS summit in August 2023?**
+34. **Which of the following films won the Oscar Award?**
 
-**Answer:** South Africa
+**Answer:** Not provided in source
 
-LIC AAO mains exam 2023 · 2023 · BRICS Summit · Current Affairs
+IBPS RRB OA 2023 · 2023 · Oscar Awards · Current Affairs
 
-19. **In November, India held the 2+2 ministerial dialogues with which countries?**
+35. **Question related to Padma Shri awardee**
 
-**Answer:** United States & Australia
+**Answer:** Not provided in source
 
-RBI Assistant MAINS Exam 2023 · 2023 · Ministerial Dialogue · Current Affairs
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Padma Awards · Current Affairs
 
-20. **Which country will host the COP29?**
+36. **To how many people, Padma Vibhushan Awards 2023 have been conferred?**
 
-**Answer:** Azerbaijan
+**Answer:** -6
 
-RBI Assistant MAINS Exam 2023 · 2023 · Climate Change Summit · Current Affairs
+LIC AAO mains exam 2023 · 2023 · Padma Awards 2023 · Current Affairs
 
-21. **Who chaired the 14th BRICS Summit in Beijing, China on June, 2022?**
+37. **Which country established the Abel Prize?**
 
-**Answer:** Chinese President Xi Jinping
+**Answer:** -Norway
 
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · BRICS Summit Chair · Current Affairs
+LIC ADO Mains Examination 2023 · 2023 · International Awards · Current Static GK
 
-22. **Who is the Chief Guest of 21st World Congress of Accountants (WCOA) in November 2022?**
+38. **Which of the following personalities related to ICC Hall of Fame 2023?**
 
-**Answer:** -Om Birla, Speaker of Lok Sabha
+**Answer:** -Virender Sehwag, Diana Edulji and Aravinda de Silva
 
-SBI PO Mains Exam 2023 · 2023 · Professional congress event · Current Affairs
+RBI Assistant MAINS Exam 2023 · 2023 · Cricket Hall Fame · Current Affairs
+
+39. **In which year Waheeda Rehman received the Padma Shri and Padma Bhushan awards?**
+
+**Answer:** Padma Shri (1972) and Padma Bhushan (Art) in 2011
+
+RBI Assistant MAINS Exam 2023 · 2023 · Padma Award History · Current Static GK
+
+40. **Who among the following has won the Chemistry Nobel Prizes award?**
+
+**Answer:** (Carolyn R Bertozzi, Morten Meldal, K Barry Sharpless, David MacMillan)- I, II, and III follows
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Nobel Chemistry Prize · Current Affairs
+
+41. **Ales Bialiatski of\_\_\_\_\_\_\_ , the Russian human rights organisation 'Memorial', and the Ukrainian human rights organisation 'Center for Civil Liberties' has won the 'Nobel Peace Prize 2022'- Belarus**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Nobel Peace Prize · Current Affairs
+
+42. **Ben S. Bernanke from the USA has won the Sveriges Riksbank Prize in Economic Sciences in Memory of Alfred Nobel 2022. He is the former chairman of which organisation?**
+
+**Answer:** Federal Reserve System
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Economics Nobel Prize · Current Affairs
+
+43. **Which university has won the Maulana Abul Kalam Azad (MAKA) Trophy 2022?**
+
+**Answer:** Guru Nanak Dev University
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Sports Awards · Current Affairs
+
+44. **Anton Zeilinger from \_\_\_\_\_\_\_ and John clauser from \_\_\_\_\_\_\_ has won the Nobel Prize in Physics 2022 along with Alain Aspect from France.**
+
+**Answer:** Austria and USA respectively
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Nobel Prize · Current Affairs
+
+45. **The French author Annie Ernaux became \_\_\_\_\_\_\_\_\_ woman awarded the Nobel literature prize in Literature for 2022.- 17th**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Nobel Literature · Current Affairs
+
+46. **Khalid Jawed's book "The Paradise of Food", translated by Baran Farooqi, won the 2022 JCB Prize for Literature. The Paradise of food book is initially written in which language?**
+
+**Answer:** Urdu (Nov)
+
+SBI PO Mains Exam 2023 · 2023 · Literary prize details · Current Affairs
+
+47. **The 2023 Nobel Prize in Physics has been awarded for the contributions to attosecond science.**
+
+**Answer:** Few tenths of attoseconds are transpired into how many Quintillions?- (10 18)
+
+SBI PO MAINS Exam 2023 · 2023 · Nobel Physics Prize · Current Affairs
 
 **2022 Examinations**
 
-23. **In which city the '48th G7 summit 2022' was held?**
-
-**Answer:** Bavarian Alps, Germany
-
-IBPS CLERK Mains Exam 2022 · 2022 · G7 Summit Venue · Current Affairs
-
-24. **Which city is the Cultural & Tourism Capital city of the Shanghai Cooperation Organization (SCO)?**
-
-**Answer:** -Varanasi, Uttar Pradesh
-
-IBPS PO Mains Exam 2022 · 2022 · International Summits · Current Affairs
-
-25. **The 14th edition of World Spice Congress (WSC) will be held at \_\_\_\_\_\_\_ in February 2023**
-
-**Answer:** Navi Mumbai, Maharashtra.
-
-IBPS PO Mains Exam 2022 · 2022 · Global Events · Current Affairs
-
-26. **Question abouts 38th Meeting of Ministerial Level Joint Rivers Commission of India and Bangladesh at New Delhi.**
+48. **Name the movie that won the best picture at 94th academy awards (Oscar Award 2022)- CODA**
 
 **Answer:** Not provided in source
 
-IBPS RRB PO Mains Exam 2022 · 2022 · Bilateral River Commissions · Current Affairs
+ESIC UDC Mains Exam 2022 · 2022 · Film Awards · Current Affairs
 
-27. **Where was the 13th Asia-Europe Meeting (ASEM) Summit held?**
+49. **Who becomes first para-athlete to receive Padma Bhushan in 2022?**
 
-**Answer:** -Phnom Penh, Cambodia
+**Answer:** Devendra Jhajharia
 
-SBI PO Mains Exam 2022 · 2022 · ASEM Summit Venue · Current Affairs
+ESIC UDC Mains Exam 2022 · 2022 · Padma Awards · Current Affairs
+
+50. **In Dadasaheb Phalke International Film Festival (DPIFF) Awards 2022, \_\_\_\_\_ won the Film of the Year.**
+
+**Answer:** Pushpa: The Rise
+
+ESIC UDC Mains Exam 2022 · 2022 · Film Awards · Current Affairs
+
+51. **The 125-year-old Swami Sivananda received the Padma Shri award 2022 in \_\_\_\_\_\_ field.**
+
+**Answer:** Yoga (Others)
+
+ESIC UDC Mains Exam 2022 · 2022 · Padma Awards · Current Affairs
+
+52. **Maryna Viazovska (ukraine) got \_\_\_\_\_\_ medal was honoured by the Nobel Prize for mathematics?**
+
+**Answer:** Field Medal
+
+IBPS CLERK Mains Exam 2022 · 2022 · Fields Medal Mathematics · Current Affairs
+
+53. **Ben S. Bernanke, Douglas W. Diamond & Philip H. Dybvig received the 2022 Nobel Prizes for?**
+
+**Answer:** Research on banks and financial crises
+
+IBPS PO Mains Exam 2022 · 2022 · Nobel Prizes · Current Affairs
+
+54. **Name the Online Payment company that has won the 'Startup of the year' at the 6th the Economic Times (ET) Startup Awards 2022?**
+
+**Answer:** Razorpay
+
+IBPS PO Mains Exam 2022 · 2022 · Startup Awards · Current Affairs
+
+55. **Name the personality who was conferred with the Royal Gold Medal in 2022 for Architecture.-** **Balkrishna Vithaldas Doshi**
+
+**Answer:** Not provided in source
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · Architecture Gold Medal · Current Affairs
+
+56. **Which of the following organisation is Among 6 Winners of the WHO Director-General's Global Health Leaders Award 2022 for their "crucial role" towards healthcare in rural areas?**
+
+**Answer:** ASHA workers
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · WHO Health Award · Current Affairs
+
+57. **Which of the following options are related to the Nobel Prize award category?**
+
+**Answer:** Economics
+
+IBPS RRB PO Mains Exam 2022 · 2022 · Nobel Prize Categories · Static GK
+
+58. **Which ministry won the Best Central Ministries/Departments in 73rd Republic Day parade 2022 on 26th January 2022?**
+
+**Answer:** Ministry of Education (MoE) and Ministry of Civil Aviation (MoCA)
+
+RBI Assistant Mains Exam 2022 · 2022 · Republic Day Awards · Current Affairs
+
+59. **Name the singer who recently (in March'22) conferred with the Padma Shri award under Art category in 2022.- Sonu Nigam**
+
+**Answer:** Not provided in source
+
+RBI Assistant Mains Exam 2022 · 2022 · Padma Shri Award · Current Affairs
+
+60. **In Dadasaheb Phalke International Film Festival (DPIFF) Awards 2022, \_\_\_\_\_ won the Best Film. -Shershaah**
+
+**Answer:** Not provided in source
+
+RBI Assistant Mains Exam 2022 · 2022 · Film Festival Awards · Current Affairs
+
+61. **During the \_\_\_\_ edition of Miss Universe competition India's Harnaaz Sandhu was crowned as 2021's Miss Universe -70th**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2022 · 2022 · Miss Universe · Current Affairs
+
+62. **Indian architect Balkrishna Doshi was awarded with the 2022 Royal Gold Medal, which is annually awarded by which country?**
+
+**Answer:** -Britain
+
+SBI PO Mains Exam 2022 · 2022 · Royal Gold Medal · Current Affairs
+
+63. **Elon musk was named as 2021's 'Person of the Year' by Which Magazine?**
+
+**Answer:** -Time
+
+SBI PO Mains Exam 2022 · 2022 · Time Person of Year · Current Affairs
 
 **2021 Examinations**
 
-28. **51st IFFI held in Goa. Who was the head of the jury?**
+64. **PATA GRAND AWARD 2020 HUMAN BY NATURE Bagged by which state?**
 
-**Answer:** Pablo cesar
+**Answer:** KERALA
 
-IBPS PO Mains Exam · 2021 · Film Festival Jury · Current Affairs
+IBPS RRB Clerk Mains Exam · 2021 · PATA Grand Award · Current Affairs
 
-29. **The G-20 summit will be hosted by India in which year?**
+65. **Who is the Young Mathematician Ramanujan prize 2020 winner?**
 
-**Answer:** 2023
+**Answer:** Caraulina Arajuho
 
-IBPS RRB Clerk Mains Exam · 2021 · G-20 summit host · Current Affairs
+IBPS RRB Clerk Mains Exam · 2021 · Ramanujan Prize winner · Current Affairs
 
-30. **What is the theme of the 15th G20 (Group of Twenty) leaders Summit held by Saudi Arabia on November 21-22 2020?**
+66. **Which International Airport from India won the 2020's Airport Council International (ACI) Director General's 'Roll of Excellence' honour for Quality of Service?**
 
-**Answer:** Realizing Opportunities of the 21st Century For All
+**Answer:** Cochin International Airport
 
-IBPS RRB PO Mains Exam · 2021 · G20 Summit Theme · Current Affairs
+IBPS RRB PO Mains Exam · 2021 · Airport service quality award · Current Affairs
+
+67. **When did Kailash Satyarthi receive the Nobel Peace Prize?**
+
+**Answer:** 2014
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Nobel Prize History · Static GK
+
+68. **2020's Nobel Peace Prize was awarded to \_\_\_\_\_\_\_\_\_\_\_.**
+
+**Answer:** UN World Food Programme
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Nobel Prize Winners · Current Affairs
+
+69. **Payal Kapadiya won the Oeil d'or (Golden Eye) award for best documentary at \_\_\_\_\_\_\_\_\_\_\_\_ Cannes Film Festival**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Film Festival Awards · Current Affairs
+
+70. **Who was named as the 'Sportswoman of the Year' in the 2021 Laureus World Sports Award?**
+
+**Answer:** Naomi Osaka
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Sports Awards · Current Affairs
 
 **2020 Examinations**
 
-31. **107th indian science Congress was held in which city?**
+71. **Who is the awardee of the Nobel prize for literature 2019?**
 
-**Answer:** Bengaluru, Karnataka.
+**Answer:** Peter Handke.
 
-IBPS Clerk Mains Exam 2020 · 2020 · Indian Science Congress · Current Affairs
+IBPS Clerk Mains Exam 2020 · 2020 · Nobel Prize Literature · Current Affairs
 
-32. **What was the theme of Delhi book fair 2020?**
+72. **To whom the 2020 Nobel Prize in Physics was awarded for the discovery of black hole formation?**
 
-**Answer:** Gandhi: the writers' writer.
+**Answer:** Roger Penrose
 
-IBPS Clerk Mains Exam 2020 · 2020 · Delhi book fair · Current Affairs
-
-33. **India - U.S. 2+2 Ministerial Dialogue is represented by ministries in the form of ?**
-
-**Answer:** Ministry of External Affairs, Defence Ministry.
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Diplomatic Dialogue Format · Current Affairs
-
-34. **The inauguration of new buildings of Rani Lakshmi Bai Central Agricultural University held at?**
-
-**Answer:** Jhansi, Uttar Pradesh
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Inauguration Events · Current Affairs
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Nobel Prize · Current Affairs
 
 **2019 Examinations**
 
-35. **G-20 Finance Ministers and central bank governors meeting was held in**
+73. **Which has entered prestigious World Architecture News Awards 2019 in the mixed-use category**
 
-**Answer:** Fukuoka, Japan
+**Answer:** World's tallest idol Statue of Unity
 
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Global Summits · Covered in AC
+CWC Junior Superintendent Mains Exam 2019 · 2019 · Architecture Awards · Current Affairs
 
-36. **The UN Climate Action Summit 2019 was held in which city?**
+74. **Who have been picked for the coveted Global Leadership Awards 2019 by business advocacy group USIBC?**
 
-**Answer:** New York, USA
+**Answer:** Google's Chief Executive Officer (CEO) Sundar Pichai and Nasdaq President Adena Friedman
 
-EPFO Assistant Mains Exam 2019 · 2019 · Climate Summits · Current Affairs
+CWC Junior Superintendent Mains Exam 2019 · 2019 · Leadership Awards · Covered in AC
 
-37. **India International Science Festival (IISF) was held in which place**
+75. **The total number of Indians who won the Spelling Bee competition 2019**
 
-**Answer:** Kolkata, West Bengal
+**Answer:** Six
 
-EPFO Assistant Mains Exam 2019 · 2019 · Science Festivals · Current Affairs
+CWC Junior Superintendent Mains Exam 2019 · 2019 · Competition Winners · Covered in AC
 
-38. **The 64th Commonwealth Parliamentary Conference (CPC) for 2019 was held in?**
+76. **The Vaccine Hero Award 2019 was received by?**
 
-**Answer:** Kampala, Uganda
+**Answer:** Sheikh Hasina, Prime Minister of Bangladesh
 
-EPFO Assistant Mains Exam 2019 · 2019 · Parliamentary Conferences · Current Affairs
+EPFO Assistant Mains Exam 2019 · 2019 · Global Awards · Current Affairs
 
-39. **The Commonwealth Finance Ministers Meeting was held in which place?**
+77. **The MP Birla Memorial Award 2019 for his contributions to the world of cosmology was received by?**
 
-**Answer:** Washington D.C, US
+**Answer:** Thanu Padmanabhan
 
-EPFO Assistant Mains Exam 2019 · 2019 · Finance Ministers Meetings · Current Affairs
+EPFO Assistant Mains Exam 2019 · 2019 · Science Awards · Current Affairs
 
-40. **The Prime Minister of India Shri Narendra Modi and the President of the People's Republic of China Mr Xi Jinping held their Second Informal Summit in**
+78. **The national award for best Hindi movie was won by which movie?**
 
-**Answer:** Chennai, Tamil Nadu
+**Answer:** Andhadhun
 
-EPFO Assistant Mains Exam 2019 · 2019 · Diplomatic Summits · Current Affairs
+EPFO Assistant Mains Exam 2019 · 2019 · Film Awards · Current Affairs
 
-41. **Prime Minister, Narendra Modi inaugurated the Gandhi peace garden at the UN headquarters in which place?**
+79. **The platinum award for 'Best Green Strategy for a Data Center' has won by which company?**
 
-**Answer:** New York
+**Answer:** Infosys
 
-EPFO Assistant Mains Exam 2019 · 2019 · UN Events · Current Affairs
+EPFO Assistant Mains Exam 2019 · 2019 · Corporate Awards · Current Affairs
 
-42. **The 5thEastern Economic Forum (EEF)Summit was held in which place?**
+80. **Name the Indian writer, who was awarded with the Asian version of the Nobel Prize, 2019 Ramon Magsaysay Award for "harnessing journalism to give voice to the voiceless"?**
 
-**Answer:** Vladivostok, Russia
+**Answer:** Ravish Kumar
 
-EPFO SSA Mains Exam 2019 · 2019 · International Summits · Current Affairs
+EPFO SSA Mains Exam 2019 · 2019 · International Awards · Current Affairs
 
-43. **The 22nd National Conference on e-Governance Summit was held in which place?**
+81. **Who has been selected for the Dada Saheb Phalke award for the year 2018 for his contribution to the Indian film industry?**
 
-**Answer:** Shillong, Meghalaya
+**Answer:** Amitabh Bachchan
 
-EPFO SSA Mains Exam 2019 · 2019 · National Conferences · Current Affairs
+EPFO SSA Mains Exam 2019 · 2019 · Film Awards · Current Affairs
 
-44. **Prime Minister Narendra Modi inaugurated the Gandhi Solar Park in which city?**
+82. **Which state wins the Most Film Friendly Award at 66th National Film Awards 2018?**
 
-**Answer:** New York
+**Answer:** Uttarakhand
 
-EPFO SSA Mains Exam 2019 · 2019 · International Events · Current Affairs
+EPFO SSA Mains Exam 2019 · 2019 · National Awards · Current Affairs
 
-45. **The India Economic Summit of the World Economic Forum (WEF) was held in which city?**
+83. **Who won the Dada Saheb Phalke Excellence Award 2019?**
 
-**Answer:** NewDelhi
+**Answer:** Janhvi Kapoor
 
-EPFO SSA Mains Exam 2019 · 2019 · Global Summits · Current Affairs
+ESIC UDC Mains Exam 2019 · 2019 · Film Awards · Current Affairs
 
-46. **The United Nations(UN) climate change summit 2019 venue in which city?**
+84. **Who among the following was posthumously awarded the Bharat Ratna India's highest civilian award, in 2019?**
 
-**Answer:** New York
+**Answer:** Bhupen Hazarika
 
-EPFO SSA Mains Exam 2019 · 2019 · UN Summits · Current Affairs
+ESIC UDC Mains Exam 2019 · 2019 · National Civilian Awards · Covered in AC
 
-47. **The Venue of G20 summit 2019**
+85. **Which country honored President Ram Nath Kovind with the highest civilian award?**
 
-**Answer:** Osaka, Japan
+**Answer:** Croatia
 
-ESIC UDC Mains Exam 2019 · 2019 · G20 Summit · Covered in AC
+ESIC UDC Mains Exam 2019 · 2019 · International State Honours · Covered in AC
 
-48. **PM. Modi attended G-20 2019 summit at**
+86. **The winner of annual 'Political and Public Life Award' in the United Kingdom**
 
-**Answer:** Osaka, Japan
+**Answer:** Shatrughan Sinha
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · G20 Summit Details · Covered in AC
+ESIC UDC Mains Exam 2019 · 2019 · Global Awards · Covered in AC
 
-49. **G-20 summit 2020 will host by**
+87. **Who gets Russia's Highest Civilian Award 'Order of St Andrew the Apostle'- PM Modi**
 
-**Answer:** Saudi Arabia
+**Answer:** Not provided in source
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · G20 Summit Venue · Covered in AC
+ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · International Civilian Award · Covered in AC
 
-50. **First-ever India International Cooperatives Trade Fair (IICTF) was held in**
+88. **CEAT Awards-2019, who named as International Woman Cricketer of the Year**
 
-**Answer:** New Delhi (India) Covered in AC
+**Answer:** Smriti Mandhana
 
-FCI Mains Exam 2019 · 2019 · Trade Fairs · Current Affairs
+ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Sports Award Recipient · Covered in AC
 
-51. **The Chief Guest of 2019 Republic Day parade**
+89. **Miss India-2019**
 
-**Answer:** South African President Cyril Ramaphosa
+**Answer:** Suman Rao
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Republic Day Guests · Covered in AC
+ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Beauty Pageant Winner · Covered in AC
 
-52. **The location of 2019 Pravasi Bharatiya Divas**
+90. **Who has been chosen for the 'Yashwantrao Chavan National Award 2018'**
 
-**Answer:** Varanasi
+**Answer:** Former RBI Governor Raghuram Rajan
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Pravasi Bharatiya Divas · Covered in AC
+ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · National Award Recipient · Covered in AC
 
-53. **The 2019 G20 summit**
+91. **Who has been honoured by World Book of Records London for being one of the most viewed stand-up comedians**
 
-**Answer:** Japan
+**Answer:** Kapil Sharma
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · G20 Summits · Covered in AC
+ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Entertainment Award · Covered in AC
 
-54. **2019 BRICS summit**
+92. **Bal Sahitya Puraskar for the English Language**
 
-**Answer:** Brazil
+**Answer:** Tanuj Solanki
 
-IBPS Clerk Mains Exam 2019 · 2019 · International Summit · Covered in AC
+FCI Mains Exam 2019 · 2019 · Literary Awards · Covered in AC
 
-55. **Venue of academy awards 2019**
+93. **Who has received Padma Bhusan 2019 for sports?**
 
-**Answer:** L.A, US
+**Answer:** Bachendri Pal
 
-IBPS Clerk Mains Exam 2019 · 2019 · Global Event · Current Affairs
+FCI Mains Exam 2019 · 2019 · National Awards · Covered in AC
 
-56. **Department of Industrial Policy and Promotion (DIPP) hosts conference on Global Digital Content Market (GDCM) in which city?**
+94. **Prime Minister Narendra Modi was conferred with the highest civilian award, the Order of the Distinguished Rule of Izzudeen of**
 
-**Answer:** -NewDelhi
+**Answer:** Maldives
 
-IBPS Clerk Mains Exam 2019 · 2019 · Policy Conference · Covered in AC
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · International Civilian Awards · Covered in AC
 
-57. **2019 United Nations Climate Change Conference (COP25) is scheduled to hold in which country?**
+95. **The Golden Globe Award for Best Film**
 
-**Answer:** Madrid, Spain
+**Answer:** Green Book
 
-IBPS PO Main Exam 2019 · 2019 · International Climate Summits · Current Affairs
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Film Awards · Covered in AC
 
-58. **The venue of BRICS informal summit 2019**
+96. **The winner of the golden Man Booker Prize 2018**
 
-**Answer:** Osaka, Japan
+**Answer:** The English Patient by Michael Ondaatje.
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · BRICS Summit · Covered in AC
+IBPS Clerk Mains Exam 2019 · 2019 · Literary Awards · Covered in AC
 
-59. **Dr. Subrahmanyam Jaishankar, External Affairs Minister of India visited which country to participate in the 10th Mekong-Ganga Cooperation Ministerial Meeting (10th MGC MM)**
+97. **Which bank bagged the Rajbhasha Kirti award 2017-18?**
 
-**Answer:** Thailand
+**Answer:** -Punjab National Bank
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Ministerial Meeting · Covered in AC
+IBPS Clerk Mains Exam 2019 · 2019 · Banking Awards · Covered in AC
 
-60. **The Venue of 2020 G-20 Summit**
+98. **Which organization presented the Mother Teresa Memorial Award 2019 for social justice?**
 
-**Answer:** Riyadh, Saudi Arabia
+**Answer:** Harmony Foundation
 
-IBPS RRB PO Mains Exam 2019 · 2019 · G20 Summit Venue · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · Social Welfare Awards · Current Affairs
 
-61. **International Convention on World Homoeopathy Day held in**
+99. **Who has been awarded the Vyas Samman for 'Jitane Log Utane Prem' poem?**
 
-**Answer:** New Delhi
+**Answer:** Liladhar Jagudi
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Health Conventions · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · Literary Awards · Current Affairs
 
-62. **11th BRICS summit 2019 venue**
+100. **Who has become the first Indian to win the Italian Golden Sand Art Award, 2019?**
 
-**Answer:** Brazil
+**Answer:** Sudarsan Pattnaik from Odisha
 
-IDBI Assistant Manager Exam 2019 · 2019 · BRICS Summit Venue · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · Arts & Culture Awards · Current Affairs
 
-63. **Which country will host G20 Summit In 2022?**
+101. **The winner of 2019 Ramon Magsaysay Award**
 
-**Answer:** India
+**Answer:** Ravish Kumar
 
-IDBI Assistant Manager Exam 2019 · 2019 · G20 Summit Host · Covered in AC
+IBPS RRB Clerk Mains Exam 2019 · 2019 · International Award · Covered in AC
 
-64. **SCO summit 2019 was held in**
+102. **The total number of Padma Bhushan and Padma Vibhusan Awardees in 2019**
 
-**Answer:** Kyrgyzstan
+**Answer:** 18
 
-LIC AAO Mains Exam 2019 · 2019 · International Summits · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · Padma Awards Statistics · Covered in AC
 
-65. **President Ramnath Kovind recently visited which 3 African countries recently?**
+103. **The first Indian woman scientist to be elected Royal Society Fellow in 360 years**
 
-**Answer:** Benin, Gambia, and Guinea.
+**Answer:** Gagandeep Kang
 
-LIC HFL Assistant Exam 2019 · 2019 · Presidential Visits · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · Scientific Recognition · Covered in AC
 
-66. **The Venue of 11th BRICS summit 2019 is**
+104. **Rajiv Gandhi Khel Ratna Award 2018 winner**
 
-**Answer:** Brasília, Brazil
+**Answer:** Virat Kohli
 
-LIC HFL Assistant Exam 2019 · 2019 · BRICS Summit · Covered in AC
+IDBI Assistant Manager Exam 2019 · 2019 · Sports Awards · Covered in AC
 
-67. **The venue of UNICEF South Asian Parliamentarian Conference on Children Right's Convention**
+105. **Glenfiddich's Emerging Artist of the Year 2019**
 
-**Answer:** Colombo, Sri Lanka
+**Answer:** Raju Baraiya
 
-LIC HFL Assistant Exam 2019 · 2019 · International Conference · Covered in AC
+IDBI Assistant Manager Exam 2019 · 2019 · Artistic Awards · Current Affairs
 
-68. **The 8th Regional Comprehensive Economic Partnership (RCEP) Intersessional Ministerial Meeting held in**
+106. **Indian Winners of 2018 Ramon Magsaysay Award**
 
-**Answer:** Beijing, China.
+**Answer:** Bharat Vatwani and Sonam Wangchuk
 
-LIC HFL Assistant Exam 2019 · 2019 · RCEP Meeting · Covered in AC
+IDBI Assistant Manager Exam 2019 · 2019 · Magsaysay Award · Covered in AC
 
-69. **The chief guest at India's 70th Republic Day**
+107. **Who was conferred with Knight of the Order of Arts and Letters (Chevalier dans l'Ordre des Arts et des Lettres)?**
 
-**Answer:** South African President(Cyril Ramaphosa)
+**Answer:** Kalki Koechlin
 
-NIACL AO Mains Exam 2019 · 2019 · Republic Day Guest · Covered in AC
+IDBI Assistant Manager Exam 2019 · 2019 · Cultural Awards · Covered in AC
 
-70. **World Economic Forum Meeting in the Year 2020 will be held in which city?**
+108. **Man Booker International Prize 2019: Jokha Alharthi wins for Celestial Bodies is related to which country**
 
-**Answer:** Davos, Switzerland
+**Answer:** Oman
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · International Summits · Current Affairs
+LIC AAO Mains Exam 2019 · 2019 · Literary Awards · Covered in AC
 
-71. **In which city, Defence minister Rajnath Singh has attended the meeting of the Council of Heads of Government (CHG) of Shanghai Cooperation Organisation (SCO)?**
+109. **Paani film (Marathi) won the best film on Environment conservation at National Film Awards recently which was produced by Priyanka Chopra. Who is the director of the film ?**
 
-**Answer:** Tashkent, Uzbekistan
+**Answer:** -Adinath Kothare
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · International Meetings · Current Affairs
+LIC HFL Assistant Exam 2019 · 2019 · Film Awards · Covered in AC
 
-72. **The venue of Next G20 Summit 2020?**
+110. **Which honors Pullela Gopichand with an honorary doctorate?**
 
-**Answer:** Riyadh, Saudi Arabia
+**Answer:** IIT Kanpur
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · International Summits · Current Affairs
+LIC HFL Assistant Exam 2019 · 2019 · Academic Honours · Covered in AC
 
-73. **Which country takes the presidency of the UN convention to combat desertification presidency from China for Next 2 years?**
+111. **Which hockey player conferred with Mohun Bagan Ratna Award 2019?**
 
-**Answer:** India
+**Answer:** Keshav Dutt
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · International Leadership · Current Affairs
+LIC HFL Assistant Exam 2019 · 2019 · Sports Awards · Covered in AC
 
-74. **The venue of the 5th World Parliament of Science Religion & Philosophy?**
+112. **Which company has been conferred with the 'Non-Life Insurer of The Year Award 2019 by the Assocham**
 
-**Answer:** Pune
+**Answer:** Bharti AXA General.
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Educational Conferences · Current Affairs
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Insurance Sector Awards · Covered in AC
 
-75. **Where is the Venue of 7th WHEF?**
+113. **Name the Best actor in Cannes 2019**
 
-**Answer:** Mumbai (WHEF- World Hindu Economic Forum)
+**Answer:** Antonio Banderas.
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Economic Forums · Current Affairs
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · International Film Awards · Covered in AC
 
-76. **National youth parliament festival 2019 was held in**
+114. **Man Booker Prize Winner for "Celestial Bodies"**
 
-**Answer:** New Delhi
+**Answer:** Jokha Alharthi.
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Youth Programs · Current Affairs
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Literary Awards · Covered in AC
 
-77. **The BRICS Culture Ministers' meeting held in**
+115. **Oscar Award for the Best film**
 
-**Answer:** Curitiba, Brazil
+**Answer:** Green Book
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · BRICS Meeting · Current Affairs
+NIACL AO Mains Exam 2019 · 2019 · Cinema Awards · Covered in AC
 
-78. **The G7 meet for the year 2020 will be held in which country**
+116. **The Nobel Prize in Chemistry 2019 rewards the development of the-?**
 
-**Answer:** the USA
+**Answer:** Lithium-Ion Battery Creators (John B. Goodenough, M. Stanley Whittingham, and Akira Yoshino share the 2019 Nobel Prize in Chemistry)
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · G7 Meet · Current Affairs
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Nobel Prize · Current Affairs
 
-79. **The first-ever "India International Cooperatives Trade Fair" was held recently in which city?**
+117. **Michael Mayor and James Peebles have shared the 2019 Nobel Prize in which subject?**
 
-**Answer:** New Delhi
+**Answer:** Physics
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Trade Fair · Current Affairs
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Nobel Prize · Current Affairs
 
-80. **The annual Startup India Venture Capital Summit**
+118. **The courage in journalism award is a prize awarded by?**
 
-**Answer:** Goa
+**Answer:** International women's media foundation
 
-Repco Bank Clerk Exam 2019 · 2019 · Entrepreneurship Summits · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Journalism Awards · Current Affairs
 
-81. **20 days Course in "Film Criticism & the Art of Review" at New Delhi**
+119. **Who has recently won the "Peter Mackler Award" which was given for courageous journalism?**
 
-**Answer:** Indian Institute of Mass Communication (IIMC), New Delhi, in association with Film and Television Institute of India (FTII), Pune
+**Answer:** Paolo Borrometi (Italian Journalist)
 
-Repco Bank Clerk Exam 2019 · 2019 · Educational Programs · Current Affairs
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Journalism Awards · Current Affairs
 
-82. **The 19th summit of Shanghai Cooperation Organisation (SCO 2019) held in**
+120. **Who is the winner of the PCA Award 2019?**
 
-**Answer:** Bishkek, Kyrgyzstan
+**Answer:** Ben Stokes
 
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · International Summits · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Sports Awards · Current Affairs
 
-83. **The International Cooperative Trade fair will be held in**
+121. **Name the books that won the 2019 Booker Prize?**
 
-**Answer:** 2019 (It will be held in New Delhi from 11th till 13th October 2019)
+**Answer:** The Testaments and Girl, Woman, Other
 
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Cooperative Trade · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Booker Prize · Current Affairs
 
-84. **Which of the following Union Minister attended the G20 Ministerial Meeting on Trade and Digital Economy**
+122. **Peter Handke win 2019 Nobel Prize in Literature belongs to which Country?**
 
-**Answer:** Piyush Goyal (Minister of Railways and Commerce & Industry)
+**Answer:** Austria
 
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · G20 Meetings · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Nobel Prize Winner · Current Affairs
 
-85. **The venue of BRICS Summit 2019**
+123. **Who won the "European golden shoe" award of the year?**
 
-**Answer:** Brazil
+**Answer:** Lionel Messi
 
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · International Summits · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Football Award · Current Affairs
 
-86. **During an official visit to India, which of the following country's Foreign Minister Sheikh Abdullah met with the External Affairs Minister, Dr. S Jaishankar**
+124. **Gloria church which recently won the "UNESCO award" is located in**
 
-**Answer:** UAE
+**Answer:** Mumbai
 
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Diplomatic Visits · Current Affairs
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · UNESCO Award · Current Affairs
 
-87. **G20 Finance Ministers and Central Bank Governors Meeting held in**
+125. **Ethiopian Prime Minister Abiy Ahmed was announced as the winner of the Nobel peace prize for the year 2019 because of his efforts which ended two decades of hostility with a longtime enemy?**
 
-**Answer:** Japan
+**Answer:** Eritrea
 
-SBI PO Mains Exam 2019 · 2019 · G20 Meetings · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Nobel Peace Prize · Current Affairs
 
-88. **Which state to host 10th National Science Film Festival of India in 2020**
+126. **Indian sports honors are an initiative by Sanjay Goenka, chairman, RP-SG group and ViratKohli. who was awarded the lifetime achievement award for the year 2019?**
 
-**Answer:** Tripura
+**Answer:** Legendary Athlete Milkha Singh
 
-SIB Clerk Exam 2019 · Shift 1 · 2019 · Film Festivals · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Lifetime Achievement · Current Affairs
+
+127. **Who along with AyushmanKhurana won the best actor award in recently concluded "national film award"?**
+
+**Answer:** Vicky Kaushal
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Film Award · Current Affairs
+
+128. **Nobel prize for medicine was won by William G. Kaelin, Gregg L. Semenza, peter J. Ratcliffe for the reasons of?**
+
+**Answer:** For their discoveries of how cells sense and adapt to oxygen availability
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Nobel Medicine · Current Affairs
+
+129. **Who bagged the International Cricketer and Batsman of the Year award during the CEAT Cricket Rating (CCR) International awards 2019.**
+
+**Answer:** Virat Kohli
+
+SBI PO Mains Exam 2019 · 2019 · Cricket Awards · Covered in AC
+
+130. **Who became the world's first woman to cross the Atlantic Ocean solo in a Light Sports Aircraft (LSA)?**
+
+**Answer:** Captain Aarohi Pandit, a 23-year-old pilot from Mumbai.
+
+SBI PO Mains Exam 2019 · 2019 · Record-Breaking Achievements · Covered in AC
+
+131. **Railway's 'Plan Bee' Using Amplified Version Of Honey Bee Buzz To Keep Elephants Away From Tracks Wins Innovation Award. Which Railways had come up with this innovative solution to keep the elephants away from the railway tracks?**
+
+**Answer:** The Northeast Frontier Railways (NFR)
+
+SBI PO Mains Exam 2019 · 2019 · Innovation Awards · Covered in AC
+
+132. **Who was felicitated with the 54th Jnanpith Award for his "outstanding contribution to the enrichment of Indian Literature in English**
+
+**Answer:** Author Amitav Ghosh
+
+SIB Clerk Exam 2019 · Shift 1 · 2019 · Literary Awards · Covered in AC
+
+133. **Who among the following honored with VK Krishna Menon Award?**
+
+**Answer:** GD Robert Govender
+
+SIB PO Exam 2019 · 2019 · Prestigious Personal Awards · Covered in AC
+
+134. **Who receives 'Compassionate Kid Award' from PETA?**
+
+**Answer:** Derek C Lalchhanhima
+
+SIB PO Exam 2019 · 2019 · PETA Awards · Covered in AC

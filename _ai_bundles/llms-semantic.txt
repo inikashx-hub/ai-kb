@@ -1,0 +1,12 @@
+# Inter-URL Semantic Concept Index
+> Updated `2026-11-30T06:27:24Z` | Cross-Folder Clusters: 4
+> Use these URLs when a question spans multiple folders or dates.
+
+## Semantic Concept Clusters
+- **Weak / Areas / Mistake** (3 docs | folders: core): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/weak-areas-mistake.md
+- **Llm Routing / Apps Script / Banking Exam Mentor** (2 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/llm-routing-apps-script-banking-exam-mentor.md
+  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p24.md
+- **Affairscloud / Banking Awareness / General Awareness** (2 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/affairscloud-banking-awareness-general-awareness.md
+  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+- **Adjectives / Comparatives / Grammar** (1 docs | folders: english): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-comparatives-grammar.md
+  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english-p1.md

@@ -1,5 +1,12 @@
 # Subject Pack: ch10-science-technology-defence (Part 2/2)
 
+## 🔗 Semantically Related Inter-URLs
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing** (`sim=0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p24.md
+- [core · Doc] **Preparation Timeline** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
+- [core · Doc] **Mock Scoreboard** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors** (`sim=0.63`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+
 
 ---
 ## FILE: `chats/document.md` [Part 21/30 — 10. Science, Technology & Defence]

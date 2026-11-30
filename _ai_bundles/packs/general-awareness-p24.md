@@ -1,475 +1,910 @@
-# Subject Pack: general-awareness (Part 24/28)
+# Subject Pack: general-awareness (Part 24/29)
+
+## 🔗 Semantically Related Inter-URLs
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing** (`sim=0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p24.md
+- [core · Doc] **Preparation Timeline** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
+- [core · Doc] **Mock Scoreboard** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors** (`sim=0.63`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
 
 
 ---
-## FILE: `chats/document.md` [Part 26/30 — 15. Indian Polity & Constitution]
+## FILE: `chats/document.md` [Part 25/30 — 14. International Organisations & HQ]
 
-15. **Indian Polity & Constitution** **75 Qs**
+14. **International Organisations & HQ** **146 Qs**
 
-**Years Covered:** 2026 (4) · 2025 (9) · 2024 (5) · 2023 (17) · 2022 (10) · 2021 (8) · 2020 (1) · 2019 (21) **Key Sub-Topics:** Constitutional Appointments · Parliamentary Affairs · Constituency Details · Union Territories · Presidential Powers · Indian Constitution Schedules
+**Years Covered:** 2026 (4) · 2025 (27) · 2024 (10) · 2023 (21) · 2022 (20) · 2021 (14) · 2020 (8) · 2019 (42) **Key Sub-Topics:** UN Bodies · BRICS Membership · International Appointments · G7 Membership · FATF Membership 
+
+- International HQ
 
 **2026 Examinations**
 
-1. **How many Union Territories in India have their own Legislative Assembly?**
+1. **Where is the headquarters of the United Nations Entity for Gender Equality and the Empowerment of Women (UN Women) located?**
 
-**Answer:** 3 (Delhi, Puducherry, Jammu & Kashmir
+**Answer:** New York, USA
 
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Union Territories · Static GK
+IBPS PO Mains Exam 2026 · 2026 · UN Agencies · Static GK
 
-2. **Who administers the oath of office to the President of India?**
+2. **1 . Where is the headquarters of the International Maritime Organization (IMO) located?**
 
-**Answer:** Chief Justice of India
+**Answer:** London, United Kingdom
 
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Constitutional Appointments · Static GK
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · IMO Headquarters · Current Static GK
 
-3. **Which authority is appointed by the President of India?**
+3. **What is the headquarters location of NALSA (National Legal Services Authority)?**
 
-**Answer:** All the above (Election Commissioners, Attorney General, Supreme/High Court Judge, CJI)
+**Answer:** New Delhi
 
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Presidential Powers · Static GK
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Legal Authority HQ · Current Static GK
 
-4. **Under which Schedule of the Constitution of India are seats in the Rajya Sabha allocated to the States and Union Territories?**
+4. **Under the Paris Agreement, countries agreed to hold the increase in global average temperature to well below what level above pre-industrial levels?**
 
-**Answer:** Fourth Schedule
+**Answer:** 2°C
 
-SBI PO Mains Exam 2026 · 2026 · Indian Constitution Schedules · Static GK
+SBI PO Mains Exam 2026 · 2026 · Climate Change Agreements · Static GK
 
 **2025 Examinations**
 
-5. **Nirmala Sitharaman is the minister of which department other than finance?**
+5. **The IUCN World Conservation Congress is held once every how many years?**
 
-**Answer:** Corporate Affairs
+**Answer:** 4years
 
-IBPS Clerk Mains Exam 2025 · 2025 · Union Cabinet Ministers · Current Affairs
+IBPS Clerk Mains Exam 2025 · 2025 · Environment Organizations · Static GK
 
-6. **2nd longest serving Prime Minister**
+6. **For how many years has India been elected to the UN Human Rights Council (UNHRC)?**
 
-**Answer:** Narendra Modi
+**Answer:** 2 years
 
-IBPS Clerk Mains Exam 2025 · 2025 · Political History · Current Affairs
+IBPS Clerk Mains Exam 2025 · 2025 · UN Bodies · Current Affairs
 
-7. **The tenure of the Legislative Assembly will end in which Indian state in 2026, with elections scheduled for April-May 2026?**
+7. **Which hosted the United Nations Troop Contributing Countries' (UNTCC) Chiefs Conclave 2025 in October 2025?**
 
-**Answer:** All the Above
+**Answer:** India
 
-IBPS Clerk Mains Exam 2025 · 2025 · Electoral Cycles · Current Affairs
+IBPS Clerk Mains Exam 2025 · 2025 · UN Peacekeeping · Current Affairs
 
-8. **e-EPIC Card, the digital version of voter ID card issued by the Election Commission**
+8. **Which country is supplying 200,000 tonnes of fortified rice for World Food Programme?**
 
-**Answer:** How many digits does it contain - 10
+**Answer:** India
 
-IBPS PO Mains Exam 2025 · 2025 · Electoral Systems · Current Static GK
+IBPS PO Mains Exam 2025 · 2025 · Food Aid Programs · Current Affairs
 
-9. **In the Lok Sabha, how many seats are currently reserved for Scheduled Tribes (STs) based on their population?**
+9. **In August 2025, India and the Eurasian Economic Union (EAEU) signed the Terms of Reference (ToR) to launch negotiations on a Free Trade Agreement (FTA). Which of the following countries are member states of the EAEU?**
 
-**Answer:** 47
+**Answer:** Russia, Belarus, Kazakhstan, Kyrgyzstan, Armenia
 
-RRB PO Mains Exam 2025 · 2025 · Parliamentary Seats · Static GK
+IBPS PO Mains Exam 2025 · 2025 · Trade Agreements · Current Affairs
 
-10. **Who appoints the Election Commissioner of India?**
+10. **ASEAN Total Members?**
 
-**Answer:** President of India
+**Answer:** 11 members
 
-RRB PO Mains Exam 2025 · 2025 · Constitutional Authorities · Static GK
+RRB PO Mains Exam 2025 · 2025 · Regional Grouping Membership · Static GK
 
-11. **Under the Right to Information (RTI) Act, what is the application fee for an applicant belonging to the Below Poverty Line (BPL) category?**
+11. **The headquarters of the World Anti-Doping Agency (WADA) is located in \_\_\_\_\_\_.**
 
-**Answer:** No fee
+**Answer:** Montreal, Canada
 
-RRB PO Mains Exam 2025 · 2025 · RTI Regulations · Static GK
+RRB PO Mains Exam 2025 · 2025 · International Agency HQs · Static GK
 
-12. **Who translated the Constitution of India into the English language?**
+12. **Which Southeast Asian country became the 10th full member of the BRICS alliance in January 2025?**
 
-**Answer:** Prem Behari Narain Raizada
+**Answer:** Indonesia
 
-RRB PO Mains Exam 2025 · 2025 · Constitution Origins · Static GK
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · BRICS Membership · Current Affairs
 
-13. **Which of the following is/are Members of the drafting committee of the constitution?**
+13. **Where is the headquarters of the International Olympic Committee (IOC) located?**
 
-**Answer:** Alladi Krishnaswami Ayyar
+**Answer:** Lausanne, Switzerland
 
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Constitutional Committee · Static GK
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · IOC Headquarters · Static GK
+
+14. **Which country withdrew from the World Health Organization (WHO) in January 2025?**
+
+**Answer:** United States of America
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · WHO Membership · Current Affairs
+
+15. **Question related to Codex Alimentarius?**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Codex Alimentarius · Static GK
+
+16. **Which two international organizations jointly conduct the Financial Sector Assessment Program (FSAP)?**
+
+**Answer:** The International Monetary Fund (IMF) and the World Bank
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · FSAP Framework · Static Banking & Finance
+
+17. **How many non-permanent members are there in the United Nations Security Council (UNSC)**
+
+**Answer:** 10 (Pakistan, Denmark, Greece, Panama, Somalia, Algeria, Guyana, South Korea, Sierra Leone & Slovenia)
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · UNSC Membership · Static GK
+
+18. **How many permanent member countries are there in the Shanghai Cooperation Organisation (SCO)**
+
+**Answer:** 10
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · SCO Permanent Members · Static GK
+
+19. **Who is the current Secretary General of SAARC Presidency?**
+
+**Answer:** Md. Golam Sarwar of Bangladesh is the current Secretary General
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · SAARC Presidency · Current Affairs
+
+20. **Where is the headquarters of the Marine Products Export Development Authority (MPEDA) located?**
+
+**Answer:** Kochi, Kerala
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Statutory Body HQ · Static GK
+
+21. **International Crops Research Institute for the Semi-Arid Tropics (ICRISAT) was established on the 28 March 1972 by the Government of India and which institute?**
+
+**Answer:** Or ICRISAT is a research center of which institute? - Consortium of International Agricultural Research Centres (CGIAR)
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Research Organisation Origins · Static GK
+
+22. **Which of the following is currently serving as the Chair of Forum of the Election Management Bodies of South Asia (FEMBoSA)**
+
+**Answer:** Election Commission of Bhutan
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Regional Electoral Bodies · Current Affairs
+
+23. **Where is the headquarters of the United Nations Human Settlements Programme (UN-Habitat) located?**
+
+**Answer:** Nairobi, Kenya
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · UN Bodies · Static GK
+
+24. **Which country is the largest shareholder in the World Bank?**
+
+**Answer:** United States of America (USA)
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · World Bank Governance · Static GK
+
+25. **Where is the headquarters of the International Olympic Committee (IOC) located?**
+
+**Answer:** Lausanne, Switzerland.
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Sports Organizations · Static GK
+
+26. **How many member countries are there in the Indian Ocean Rim Association (IORA)?**
+
+**Answer:** 23
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Regional Organizations · Static GK
+
+27. **Where is the headquarters of the World Trade Organization (WTO) located?**
+
+**Answer:** Geneva, Switzerland.
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Global Trade Org · Static GK
+
+28. **Which of the following is not a member of the United Nations Security Council?**
+
+**Answer:** India
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · UN Security Council · Static GK
+
+29. **In which year was the International Bank for Reconstruction and Development (World Bank) established?**
+
+**Answer:** 1944.
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · World Bank History · Static Banking & Finance
+
+30. **Question related to FATF COUNTRIES**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · FATF Membership · Static Banking & Finance
+
+31. **Which of the following is not a partner country of BRICS?**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · BRICS Membership · Current Static GK
 
 **2024 Examinations**
 
-14. **Which of the following are the different revenue sources of the Consolidated fund of India?**
+32. **Which Institute has given USD 1.5 Billion Dollar loan for low carbon energy purpose?**
 
-**Answer:** Indirect Taxes, Direct Taxes, Government Services, Profits and Dividends from Public Sector Enterprises, Proceeds from Disinvestment, Loan Recoveries and Debt Repayments
+**Answer:** World Bank
 
-IBPS Clerk Mains Exam 2024 · 2024 · Consolidated Fund · Static GK
+IBPS Clerk Mains Exam 2024 · 2024 · World Bank Loans · Current Affairs
 
-15. **As the highest law officer in India, which of the following statements about the Attorney General of India (AGI) are correct?**
+33. **GoI has signed a USD 200 million loan agreement with \_\_\_\_\_\_\_\_\_ to enhance solid waste management and sanitation in 100 cities across 8 states in India as a part of the Swachh Bharat Mission(SBM) 2.0.**
+
+**Answer:** Asian Development Bank
+
+IBPS Clerk Mains Exam 2024 · 2024 · ADB Loan Projects · Current Affairs
+
+34. **Where is the headquarters of the Financial Action Task Force (FATF), which recently (in February 2024) concluded its 5th plenary session?**
+
+**Answer:** Paris, France
+
+IBPS Clerk Mains Exam 2024 · 2024 · FATF Headquarters · Current Static GK
+
+35. **FATF-High risk jurisdictions subject to a call for action -related question?**
 
 **Answer:** Not provided in source
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Attorney General India · Static GK
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Financial Task Force · Current Affairs
 
-16. **The electronic voting machine (EVM) fully replaced the ballot paper in the \_\_\_\_\_\_\_\_\_\_ Lok Sabha elections, making it the first time EVMs were used across all parliamentary constituencies in India.**
+36. **India is elected to the UN statistical commission for a period of?**
+
+**Answer:** 4-year (2024-2027)
+
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · UN Bodies · Current Affairs
+
+37. **Where is the headquarters of the UNFCCC (United Nations Framework Convention on Climate Change) located?**
+
+**Answer:** Bonn, Germany
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Climate Organisation HQ · Static GK
+
+38. **Green climate fund Headquarters**
+
+**Answer:** Songodo, Incheon city, Republic of Korea
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Green Fund Headquarter · Static GK
+
+39. **Which anniversary did NATO recently celebrate in 2024?**
+
+**Answer:** 75
+
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · NATO Anniversary Celebration · Current Affairs
+
+40. **Which of the Following is not elected as Non-Permanent Members of the UNSC?**
 
 **Answer:** Not provided in source
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Electoral System Evolution · Static GK
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · UNSC Member Election · Current Static GK
 
-17. **For the 1st time which of the tribal community, Particularly Vulnerable Tribal Groups (PVTS) in country took part in the election process by casting their votes**
+41. **Question related to Indian Ocean Rim Association (IORA).**
 
-**Answer:** Shompen tribes
+**Answer:** Not provided in source
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Tribal Electoral Rights · Current Affairs
-
-18. **How many votes can be recorded in an EVM (Electronic Voting Machine)?**
-
-**Answer:** 2000
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Voting Technology Spec · Static GK
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · IORA Membership · Current Affairs
 
 **2023 Examinations**
 
-19. **Question related to the Cinematograph Amendment Bill.**
+42. **Where is the Headquarters of the Bank for International Settlements (BIS) located?**
+
+**Answer:** Basel, Switzerland
+
+IBPS Clerk Mains Exam 2023 · 2023 · Financial Institution HQ · Static Banking & Finance
+
+43. **Where is the Headquarter of Second Schedule of the RBI Act, 1934, NongHyup Bank is located?**
+
+**Answer:** South Korea
+
+IBPS Clerk Mains Exam 2023 · 2023 · Foreign Bank Locations · Current Static GK
+
+44. **The Infrastructure Development Fund is a program of which of the following Organisations?**
+
+**Answer:** World Bank, Asian Development Bank,
+
+IBPS Clerk Mains Exam 2023 · 2023 · Infrastructure Funding · Static Banking & Finance
+
+45. **Question related to Convention on International Civil Aviation (also known as Chicago Convention)**
 
 **Answer:** Not provided in source
 
-IBPS Clerk Mains Exam 2023 · 2023 · Amendment Legislation · Current Affairs
+IBPS Clerk Mains Exam 2023 · 2023 · International Conventions · Static GK
 
-20. **Who chaired the 8-member Committee on 'One Nation One Election' formed by GoI?**
+46. **The International Monetary Fund (IMF) has projected India's Gross Domestic Product (GDP) for FY24 to \_\_\_\_\_ and for FY25 to \_\_\_\_\_\_.**
 
-**Answer:** Former President Ram Nath Kovind
+**Answer:** 5.9% & 6.3%
 
-IBPS PO Mains Exam 2023 · 2023 · Committees and Commissions · Current Affairs
+IBPS PO Mains Exam 2023 · 2023 · Economic Projections · Current Affairs
 
-21. **What is the role of Prime Minister of India?**
+47. **Who is the current 77th United Nations General Assembly (UNGA) president?**
 
-**Answer:** -Cabinet Head
+**Answer:** Csaba Korosi
 
-IBPS RRB OA 2023 · 2023 · Executive Powers · Static GK
+IBPS RRB OA 2023 · 2023 · UNGA President · Current Affairs
 
-22. **Which of the following Is/are true about the post office amendment Bill?**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Post Office Bill · Current Affairs
-
-23. **Which of the following is governor of UT in India?**
-
-**Answer:** -
-
-IBPS RRB OA 2023 · 2023 · UT Administration · Static GK
-
-24. **Who is the chairman of Rajya Sabha Monsoon Meeting held in July 2023?**
-
-**Answer:** Vice President of India, ex-officio Chairman of Rajya Sabha Jagdeep Dhankhar
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Parliamentary Affairs · Current Affairs
-
-25. **Which of the following is not a Supreme court Judge?**
+48. **Which of the following countries in the Member countries of the G20?**
 
 **Answer:** Not provided in source
 
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Judiciary · Static GK
+IBPS RRB OA 2023 · 2023 · G20 Members · Current Static GK
 
-26. **The Union Cabinet approved the extension of the term of the 22nd Law Commission of India up to \_\_\_\_\_\_\_\_\_\_.-31st August, 2024**
-
-**Answer:** Not provided in source
-
-LIC AAO mains exam 2023 · 2023 · Law Commission Extension · Current Affairs
-
-27. **In India, who is responsible for enforcing account and audit regulations?**
-
-**Answer:** Comptroller and Auditor General
-
-LIC ADO Mains Examination 2023 · 2023 · Constitutional Bodies · Static GK
-
-28. **What were the five verdicts given by the Super Court Judges regarding the Election Commission, Chief Election Commission appointed by the Prime Minister of India, \_\_\_\_\_\_\_ and the opposition leader of Lok Sabha ?**
-
-**Answer:** Chief Justice of India
-
-LIC ADO Mains Examination 2023 · 2023 · Judicial Verdicts · Current Affairs
-
-29. **Section 8 of companies act 2013 is which section of companies act 1956?**
-
-**Answer:** 25
-
-RBI Assistant MAINS Exam 2023 · 2023 · Company Law Sections · Static GK
-
-30. **The Chief Information Commissioner (CIC) has appointed under which Section of RTI Act 2005?**
-
-**Answer:** Section 12(3)
-
-RBI Assistant MAINS Exam 2023 · 2023 · RTI Act Provisions · Static GK
-
-31. **Who among the following is not appointed by the President of India?**
-
-**Answer:** Solicitor General of India
-
-RBI Assistant MAINS Exam 2023 · 2023 · Constitutional Appointments · Static GK
-
-32. **When the National Flag of India was adopted by the constituent assembly?**
-
-**Answer:** 22 July 1947
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · National Flag Adoption · Static GK
-
-33. **The Central government created a new Ministry of Co-operation on \_\_\_\_\_\_\_\_\_ .- 06th July 2021**
+49. **Which among the Pillars of BRICS?**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Ministry of Cooperation · Current Affairs
+IBPS RRB OA 2023 · 2023 · BRICS Framework · Current Affairs
 
-34. **The Foreign Contribution Regulation Act (FCRA) comes under which ministry?**
+50. **Which country is not a member of the African Union?**
 
-**Answer:** Ministry of Home Affairs
+**Answer:** Topic Name- International affairs
 
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · FCRA Ministry Oversight · Static GK
+IBPS RRB OA 2023 · 2023 · African Union · Current Affairs
 
-35. **In which Article of Indian Constitution, the Union Budget is referred as the Annual Financial Statement (AFS)?**
+51. **Which International Organisation has declared 2023 as the International Year of Millet?**
 
-**Answer:** Article 112
+**Answer:** United Nations
 
-SBI PO MAINS Exam 2023 · 2023 · Annual Financial Statement · Static GK
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · UN Observances · Current Affairs
+
+52. **India is a Member of which of the following organisations?**
+
+**Answer:** G20, ASEAN, Un Heritage & IMF
+
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · International Membership · Static GK
+
+53. **Where is the headquarters of the International Telecommunication Union (ITU) located?**
+
+**Answer:** Geneva, Switzerland
+
+LIC ADO Mains Examination 2023 · 2023 · International HQ · Current Static GK
+
+54. **Which organisation has provided a $2.9 billion loan to Sri Lanka?**
+
+**Answer:** -International Monetary Fund (IMF)
+
+LIC ADO Mains Examination 2023 · 2023 · Loan Agreements · Current Affairs
+
+55. **Which organization has its headquarters in Davos, Switzerland?**
+
+**Answer:** World Economic Forum
+
+LIC ADO Mains Examination 2023 · 2023 · International HQ · Static GK
+
+56. **The European Union signed an agreement with the G7 Group to ban Russian \_\_\_\_\_\_\_\_\_\_\_.**
+
+**Answer:** Diamond
+
+RBI Assistant MAINS Exam 2023 · 2023 · Sanctions Policy · Current Affairs
+
+57. **Which country's bank is Sberbank?**
+
+**Answer:** Russia
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Russian Banking · Current Static GK
+
+58. **According to the 2022 edition of the UN's World Population Prospects (WPP), India is projected to surpass china as the world's most populous country in \_\_\_\_\_ year.- 2050 Topic Name- International Affairs**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · World Population Prospects · Current Affairs
+
+59. **India and \_\_\_ have been re-elected as President and Co-President of the International Solar Alliance-France**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2023 · 2023 · Solar alliance leadership · Current Affairs
+
+60. **Which of the following Asean countries are Not in G20?**
+
+**Answer:** Malaysia
+
+SBI PO MAINS Exam 2023 · 2023 · G20 Membership · Current Static GK
+
+61. **Temasek Holding is which country's company?**
+
+**Answer:** -Singapore
+
+SBI PO MAINS Exam 2023 · 2023 · Temasek Holdings · Current Static GK
+
+62. **GE-BIZ based in which country?**
+
+**Answer:** Singapore
+
+SBI PO MAINS Exam 2023 · 2023 · GE-BIZ Origin · Current Static GK
 
 **2022 Examinations**
 
-36. **Who appoints the Judges of High Court of India?**
+63. **In which country the Cold Response 2022 was conducted by North Atlantic Treaty Organisation (NATO)?**
 
-**Answer:** President
+**Answer:** Norway
 
-ESIC UDC Mains Exam 2022 · 2022 · Judicial Appointments · Static GK
+ESIC UDC Mains Exam 2022 · 2022 · International Alliances · Current Affairs
 
-37. **Which Schedules of the Constitution of India contain provisions regarding anti-defection Act?**
+64. **The North Atlantic Treaty Organization (NATO) extended the term of its Secretary-General \_\_\_\_\_\_\_\_ until 30th September 2023.**
 
-**Answer:** 10th
+**Answer:** Jens Stoltenberg
 
-IBPS CLERK Mains Exam 2022 · 2022 · Anti-Defection Law · Static GK
+ESIC UDC Mains Exam 2022 · 2022 · International Leadership · Current Affairs
 
-38. **Which of these organisations is a part of CAPF?**
-
-**Answer:** (i)CRPF
-
-IBPS CLERK Mains Exam 2022 · 2022 · Security Forces · Static GK
-
-39. **In October 2017, President of India Ram Nath Kovind notified a five-member Commission headed by \_\_\_\_\_\_\_\_ to explore the idea of OBC sub-categorisation.**
+65. **India Secures Leadership in Council Standing Committee on Administration & Management of ITU in April 2022, \_\_\_\_\_\_ appointed as the vice-chair of the committee from India for the years 2023 and 2024- Aprajita Sharrma**
 
 **Answer:** Not provided in source
 
-IBPS CLERK Mains Exam 2022 · 2022 · Commission Reports · Current Static GK
+ESIC UDC Mains Exam 2022 · 2022 · ITU Appointments · Current Affairs
 
-40. **Which state government has recently banned online gambling?**
+66. **Under which treaty North Atlantic Treaty Organization (NATO) was formed?**
 
-**Answer:** Tamil Nadu
+**Answer:** Washington Treaty
 
-IBPS PO Mains Exam 2022 · 2022 · State Laws · Current Affairs
+IBPS CLERK Mains Exam 2022 · 2022 · NATO Foundation Treaty · Static GK
 
-41. **Competition Commission of India (CCI) composed of a Chairperson and \_\_\_\_\_\_\_ members appointed by the Central Government.- 6**
+67. **Which animal is featured on the logo of the World Wildlife Fund (WWF)?**
+
+**Answer:** Giant Panda
+
+IBPS CLERK Mains Exam 2022 · 2022 · WWF Logo Identification · Static GK
+
+68. **The Red List of Threatened species is given by which Organisation?**
+
+**Answer:** IUCN
+
+IBPS CLERK Mains Exam 2022 · 2022 · Red List Organisation · Static GK
+
+69. **India is set to receive USD 2 billion loan for COVID 19 Vaccine procurement under Asian Development Bank (ADB) Asia Pacific Vaccine Access Facility (APVAX). Of the USD 2 billion, ADB will provide 1.5 billion and the remaining USD 500 million will be provided by which Organisation?**
+
+**Answer:** -Asian Infrastructure Investment Bank (AIIB)
+
+IBPS CLERK Mains Exam 2022 · 2022 · Development Banks · Current Affairs
+
+70. **How is the BRICS Bank formally referred to as?**
+
+**Answer:** -New Development Bank
+
+IBPS CLERK Mains Exam 2022 · 2022 · BRICS Banking · Static Banking & Finance
+
+71. **When was the international treaty on the United Nations Convention on the Law of the Sea (UNCLOS) signed?**
+
+**Answer:** -1982
+
+IBPS CLERK Mains Exam 2022 · 2022 · UNCLOS Treaty · Static GK
+
+72. **Where is the Headquarters of Tibetan Parliament-in-Exile (TPiE)?**
+
+**Answer:** -Dharamsala, Himachal Pradesh
+
+IBPS CLERK Mains Exam 2022 · 2022 · Geopolitics · Current Static GK
+
+73. **Who was elected as the Director-General (DG) of the World Health Organisation (WHO) for 5-** **year term?**
+
+**Answer:** Tedros Adhanom Ghebreyesus
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · WHO Leadership · Current Affairs
+
+74. **Which of the following countries is 'Not' a member of QUAD?**
+
+**Answer:** Pakistan
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · QUAD Membership · Current Affairs
+
+75. **Who is the current Managing Director of the International Monetary Fund?**
+
+**Answer:** Kristalina Georgieva
+
+IBPS RRB PO Mains Exam 2022 · 2022 · IMF Leadership · Current Affairs
+
+76. **Which country was elected as a member of the Intergovernmental Committee of UNESCO's 2003 Convention for the Safeguarding of the Intangible Cultural Heritage for the 2022-26 cycle?**
+
+**Answer:** India
+
+IBPS RRB PO Mains Exam 2022 · 2022 · UNESCO Committee Membership · Current Affairs
+
+77. **Who is the current United Nations (UN) Secretary-General?**
+
+**Answer:** Antönio Guterres
+
+IBPS RRB PO Mains Exam 2022 · 2022 · UN Secretary General · Current Affairs
+
+78. **Where is the headquarters of the World Economic Forum?**
+
+**Answer:** Cologny, Switzerland
+
+RBI Assistant Mains Exam 2022 · 2022 · WEF Headquarters · Current Static GK
+
+79. **Which country is Not Related to the European Union?**
+
+**Answer:** United Kingdom Content-https://affairscloud.com/european-commission-council-presidents-sign-brexit- agreement/
+
+RBI Assistant Mains Exam 2022 · 2022 · European Union Membership · Current Static GK
+
+80. **Where is the Headquarters of the National Green Tribunal?**
+
+**Answer:** New Delhi
+
+RBI Assistant Mains Exam 2022 · 2022 · Environmental Tribunal HQ · Static GK
+
+81. **Australia cancelled deal with France and entered into the AUKUS partnership to purchase \_\_\_\_\_\_\_\_ -Nuclear Powered Submarines**
 
 **Answer:** Not provided in source
 
-IBPS PO Mains Exam 2022 · 2022 · Regulatory Bodies · Static GK
+SBI PO Mains Exam 2022 · 2022 · AUKUS Partnership · Current Affairs
 
-42. **How many Lok Sabha Sessions are normally conducted in a year?**
+82. **The World Bank arm which was established in 1960 to provide interest-free loans and grants to governments of the poorest countries?**
 
-**Answer:** -3 (Budget, Monsoon, Winter)
+**Answer:** International Development Association
 
-IBPS PO Mains Exam 2022 · 2022 · Parliamentary Sessions · Static GK
-
-43. **What is the maximum age for giving pre-education to children under article 45 of the Indian Constitution?**
-
-**Answer:** 14 years
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Directive Principles · Static GK
-
-44. **Statement-based questions about the President of India, Age, Supreme court appointment, Rajya Sabha. -**
-
-**Answer:** Not provided in source
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Presidential Qualifications · Static GK
-
-45. **Which Schedule defines the powers & functions of States & Union Territories in India?**
-
-**Answer:** -Seventh Schedule
-
-SBI PO Mains Exam 2022 · 2022 · Constitutional Schedules · Static GK
+SBI PO Mains Exam 2022 · 2022 · World Bank Arm · Static Banking & Finance
 
 **2021 Examinations**
 
-46. **Who is the chairperson of National Disaster Management Authority(NDMA)?**
+83. **Where is the headquarters of the United Nations World Tourism Organization located?**
 
-**Answer:** PM of India
+**Answer:** Madrid, Spain
 
-IBPS Clerk Mains Exam · 2021 · Statutory Bodies · Static GK
+IBPS Clerk Mains Exam · 2021 · Headquarters · Static GK
 
-47. **What is the total strength (Elected & Nominated) of West Bengal Assembly?**
+84. **Which country was re-elected as the President of International Solar Alliance (ISA) for a period of 2 year?**
 
-**Answer:** 295 (294 Elected+1 Anglo Indian)
+**Answer:** India
 
-IBPS Clerk Mains Exam · 2021 · Legislative Assembly · Static GK
+IBPS Clerk Mains Exam · 2021 · Renewable Energy · Current Affairs
 
-48. **OTT like Netflix etc came under which ministry?**
+85. **IFSC headquarters are located in?**
 
-**Answer:** Ministry of Information and Broadcasting
+**Answer:** Gandhinagar
 
-IBPS PO Mains Exam · 2021 · Ministry Jurisdiction · Current Affairs
+IBPS PO Mains Exam · 2021 · Financial Institutions HQ · Static GK
 
-49. **The Ministry of Labour & Employment recently merged 29 Central Labour Laws into \_\_\_ broad legislations. 4**
+86. **Which country is not a member of G-7 Group?**
 
-**Answer:** Not provided in source
+**Answer:** Australia
 
-IBPS RRB Clerk Mains Exam · 2021 · Labour Law Legislations · Current Affairs
+IBPS RRB Clerk Mains Exam · 2021 · G-7 member countries · Static GK
 
-50. **National Council for Transgender Persons comes under which ministry ?**
+87. **Singapore's central bank name?**
 
-**Answer:** Social empowerment and justice
+**Answer:** Monetary Authority of Singapore
 
-IBPS RRB Clerk Mains Exam · 2021 · Transgender Council ministry · Current Affairs
+IBPS RRB Clerk Mains Exam · 2021 · Singapore Central Bank · Static Banking & Finance
 
-51. **National Productivity Council comes under which ministry?**
+88. **The National Dairy Development Board was Founded in which Year?**
 
-**Answer:** Ministry of Commerce
+**Answer:** 1965
 
-IBPS RRB Clerk Mains Exam · 2021 · NPC parent ministry · Static GK
+IBPS RRB Clerk Mains Exam · 2021 · NDDB foundation year · Static GK
 
-52. **What is the new name given to the 'Model Rental Act'?**
+89. **What was the Minimum global corporate tax that will be levied on Multinational companies as per the decision taken during the G7 Finance Ministers meeting?**
 
-**Answer:** Model Tenancy Act'
+**Answer:** 15%
 
-IBPS RRB PO Mains Exam · 2021 · Legislative Acts · Current Affairs
+IBPS RRB PO Mains Exam · 2021 · G7 tax policy · Current Affairs
 
-53. **What is the maximum time allocated for a RTI response?**
+90. **The World Health Organisation (WHO) proposed the use of \_\_\_\_\_\_\_ words for naming of COVID-19 variants to remove the stigma of complex names in public discussions.**
 
-**Answer:** 30 days
+**Answer:** Greek words
 
-IBPS RRB PO Mains Exam · 2021 · RTI act provisions · Static GK
+IBPS RRB PO Mains Exam · 2021 · WHO variant naming · Current Affairs
+
+91. **How many member countries are there in NATO?**
+
+**Answer:** 30
+
+IBPS RRB PO Mains Exam · 2021 · NATO membership count · Current Static GK
+
+92. **Who created the Special drawing rights (SDR) in 1969?**
+
+**Answer:** International monetary fund
+
+IBPS RRB PO Mains Exam · 2021 · Monetary Instrument Origin · Static Banking & Finance
+
+93. **WHO's a global strategy towards eliminating cervical cancer aims to set the world on the right track by which year?**
+
+**Answer:** 2030
+
+IBPS RRB PO Mains Exam · 2021 · Global Health Goals · Current Affairs
+
+94. **Which organization awards the 'Equator Prize'?**
+
+**Answer:** UNDP
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Environmental Awards · Current Affairs
+
+95. **Where is the headquarters of the United Nations University?**
+
+**Answer:** Tokyo, Japan
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Global Headquarters · Static GK
+
+96. **Which International organization was established in 1988 to offer insurance for political risks?**
+
+**Answer:** MIGA (Multilateral Investment Guarantee Agency)
+
+SBI PO Mains Exam · 2021 · MIGA Establishment · Static Banking & Finance
 
 **2020 Examinations**
 
-54. **Who appoints the Solicitor General of India?**
+97. **Headquarters of IAEA?**
 
-**Answer:** President of India
+**Answer:** Vienna, Austria.
 
-RBI Assistant Mains 2020 · 2020 · Constitutional Appointments · Static GK
+IBPS Clerk Mains Exam 2020 · 2020 · IAEA Headquarters · Current Static GK
+
+98. **Headquarters of SWIFT?**
+
+**Answer:** Belgium.
+
+IBPS Clerk Mains Exam 2020 · 2020 · SWIFT Headquarters · Current Static GK
+
+99. **Where is the headquarters of new development bank?**
+
+**Answer:** Shanghai,China.
+
+IBPS Clerk Mains Exam 2020 · 2020 · NDB headquarters · Current Static GK
+
+100. **The IPU (Inter Parliamentary Union) Head is from which country?**
+
+**Answer:** Portugal
+
+RBI Assistant Mains 2020 · 2020 · Organization Leadership · Current Affairs
+
+101. **Where is the Headquarters of CSIR-Institute of Genomics and Integrative Biology located?**
+
+**Answer:** New Delhi
+
+RBI Assistant Mains 2020 · 2020 · Research Institution HQ · Static GK
+
+102. **SAARC country Central Banks mismatched?**
+
+**Answer:** Bank of Bhutan
+
+RBI Assistant Mains 2020 · 2020 · Central Banks · Static Banking & Finance
+
+103. **Headquarters of the United Nations Development Program?**
+
+**Answer:** New York, USA
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · UNDP Headquarters · Static GK
+
+104. **Which country signs a peace deal with Israel?**
+
+**Answer:** UAE
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Diplomatic Relations · Current Affairs
 
 **2019 Examinations**
 
-55. **Who is the present governor of Telangana?**
+105. **Which of the following is not a member of BIMSTEC**
 
-**Answer:** Dr. Tamilisai Soundararajan
+**Answer:** Bangladesh, India, Myanmar, Sri Lanka, Thailand, Nepal, and Bhutan
 
-EPFO SSA Mains Exam 2019 · 2019 · Governors of States · Current Affairs
+CWC Junior Superintendent Mains Exam 2019 · 2019 · BIMSTEC Members · Covered in AC
 
-56. **Who is the 1st Lokpal of India**
+106. **The Managing Director of the International Monetary Fund(IMF)?**
 
-**Answer:** Pinaki Chandra Ghose
+**Answer:** Kristalina Georgieva
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Constitutional Post Holder · Covered in AC
+EPFO Assistant Mains Exam 2019 · 2019 · International Appointments · Current Affairs
 
-57. **The Indian National Congress party won how many seats in 2019 Indian general election**
+107. **Asian Development Bank will provide how much dollar loan amount for a piped water supply project for rapidly urbanizing small towns, covering 3 lakh households, in Madhya Pradesh?**
 
-**Answer:** 52 seats
+**Answer:** USD 275 million
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · General Election Results · Current Affairs
+EPFO SSA Mains Exam 2019 · 2019 · ADB Loans · Current Affairs
 
-58. **Chairman of Rajyasabaha**
+108. **The 35th ASEAN Summit 2019 was held in which country?**
 
-**Answer:** Venkaiah Naidu
+**Answer:** Bangkok, Thailand
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Parliamentary Chairperson · Covered in AC
+EPFO SSA Mains Exam 2019 · 2019 · ASEAN Summits · Current Affairs
 
-59. **The first voting machine in the country was used in Paravoor. The testing was carried out in the 1982 polls. Paravoor is located in**
+109. **Which country has been removed from the gray list from the Financial Action Task Force(FATF) to monitoring under its on-going global anti-money laundering and countering the financing of terrorism (AML/CFT) compliance process?**
 
-**Answer:** Kerala
+**Answer:** Sri Lanka
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Election History Facts · Static GK
+EPFO SSA Mains Exam 2019 · 2019 · Financial Oversight · Current Affairs
 
-60. **The Lokayukta (also Lok Ayukta) is an anti-corruption ombudsman organization in**
+110. **The headquarters of WTO is located in**
 
-**Answer:** State Level
+**Answer:** Geneva, Switzerland
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Anti-Corruption Body Structure · Static GK
+ESIC UDC Mains Exam 2019 · 2019 · Global Organizations · Static Banking & Finance
 
-61. **Who is not a speaker of Loksabha?**
+111. **Who is the Chief Economist of IMF**
 
-**Answer:** Snehlata Srivastava among option given( OM birla, Snehlata Srivastava, Meira Kumar, Sumitra Mahajan)
+**Answer:** Gita Gopinath
 
-FCI Mains Exam 2019 · 2019 · Parliamentary Affairs · Static GK
+ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · IMF Leadership · Covered in AC
 
-62. **Public Sector Enterprises (PSEs) comes under**
+112. **In May 2019, 4th meeting of Quadrilateral Security dialogue in Bangkok. Which of the following countries is not part of the meeting?**
 
-**Answer:** Ministry of Heavy Industries and Public Enterprises
+**Answer:** (China, Australia, India, USA, Japan) China\[The Quadrilateral Security Dialogue (QSD, also known as the Quad) is an informal strategic dialogue between the United States, Japan, Australia and India\]
 
-IBPS Clerk Mains Exam 2019 · 2019 · Government Ministries · Static GK
+FCI Mains Exam 2019 · 2019 · International Relations · Covered in AC
 
-63. **Which Section Electoral bonds comes under?**
+113. **India has become Vice Chair Regional head of the Asia Pacific region of which organization for a period of two years from July 2018 to June 2020**
 
-**Answer:** Section -29A
+**Answer:** World Custom Organization
 
-IBPS PO Main Exam 2019 · 2019 · Legal Framework · Current Static GK
+FCI Mains Exam 2019 · 2019 · International Appointments · Covered in AC
 
-64. **The First Deputy PM of India**
+114. **Which has become the first Arab country to be granted full membership of the Financial Action Task Force (FATF)?**
 
-**Answer:** Vallabhbhai Patel
+**Answer:** Saudi Arabia
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Constitutional History · Covered in AC
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · FATF Membership · Covered in AC
 
-65. **Which is the first constituency in India where a Lok Sabha election has been canceled because of cash for votes?**
+115. **\_\_\_\_ call for an open Indo-Pacific region**
 
-**Answer:** Vellore, Tamil Nadu
+**Answer:** (India, Australia, Japan, US)
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Election Commission · Static GK
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Geopolitical Groups · Covered in AC
 
-66. **How many Rajya Sabha members retire every two years?**
+116. **BOND-I is launched by**
 
-**Answer:** 1/3
+**Answer:** World Bank
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Rajya Sabha Structure · Static GK
+IBPS Clerk Mains Exam 2019 · 2019 · World Bank Initiatives · Covered in AC
 
-67. **Article 19 Freedom of the Indian constitution is not related to**
+117. **Which Bank has endorsed $25-30 billion plan for India for the 2019-22 period?**
 
-**Answer:** to move freely all over the world
+**Answer:** -World Bank
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Fundamental Rights · Static GK
+IBPS Clerk Mains Exam 2019 · 2019 · Development Funding · Covered in AC
 
-68. **Department for Promotion of Industry and Internal Trade under the**
+118. **How many countries have signed the International Solar Alliance(ISA) framework?**
 
-**Answer:** Ministry of Commerce and Industry.
+**Answer:** 83
 
-IDBI Assistant Manager Exam 2019 · 2019 · Government Departments · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · Global Alliances · Current Affairs
 
-69. **Lok Sabha constituency of Arjun Munda**
+119. **Where is the headquarters of Ujjivan Small Finance Bank?**
 
-**Answer:** Khunti, Jharkhand
+**Answer:** Bengaluru
 
-LIC AAO Mains Exam 2019 · 2019 · Constituency Details · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · Bank Headquarters · Static Banking & Finance
 
-70. **Lok Sabha constituency of Mahendra Nath Pandey**
+120. **The headquarters of the Asian Development Bank(ADB)**
 
-**Answer:** Chandauli, Uttar Pradesh
+**Answer:** Manila, Philippines
 
-LIC AAO Mains Exam 2019 · 2019 · Constituency Details · Covered in AC
+IBPS RRB Clerk Mains Exam 2019 · 2019 · International Bank · Covered in AC
 
-71. **The Constituency of Piyush Goyal, the Minister of Railways and Minister of Commerce is**
+121. **Headquarters of Think Tank Atlantic council**
 
-**Answer:** - Rajya Sabha, Maharashtra
+**Answer:** Washington DC, US
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Political Constituencies · Current Affairs
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Global Think Tank · Current Static GK
 
-72. **Which article of our constitution says that "no person who is arrested shall be detained in custody without being informed, as soon as maybe?**
+122. **The Headquarters of OECD**
 
-**Answer:** Article 22
+**Answer:** Paris, France
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Constitutional Article · Static GK
+IBPS RRB PO Mains Exam 2019 · 2019 · OECD Headquarters · Covered in AC
 
-73. **How many members are there in the Ayodhya land dispute committee?**
+123. **Which of the following organization is celebrated its 100th anniversary?**
 
-**Answer:** 3
+**Answer:** International Labour Organization(ILO)
 
-Repco Bank Clerk Exam 2019 · 2019 · Judicial Committees · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · Centenary Celebrations · Covered in AC
 
-74. **The Lok Sabha constituency of Arjun Munda**
+124. **Which of the following country is not a member of BRICS?**
 
-**Answer:** Khunti, Jharkhand
+**Answer:** Sri Lanka
 
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Constituencies · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · BRICS Membership · Covered in AC
 
-75. **The youngest Member of Parliament to the 17th Lok Sabha**
+125. **Which of the following country is not a member of G7?**
 
-**Answer:** Chandrani Murmu
+**Answer:** Russia
 
-SIB PO Exam 2019 · 2019 · Parliamentary Affairs · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · G7 Membership · Covered in AC
+
+126. **Headquarters of the World Economic Forum (WEF) is located in**
+
+**Answer:** Cologny-Geneva, Switzerland
+
+IDBI Assistant Manager Exam 2019 · 2019 · WEF Headquarters · Covered in AC
+
+127. **In FATF, "T" stands for**
+
+**Answer:** Task(Financial Action Task Force (FATF))
+
+IDBI Assistant Manager Exam 2019 · 2019 · FATF Terminology · Covered in AC
+
+128. **ADB(Asian Development Bank) Headquarters**
+
+**Answer:** Manila, Philippines
+
+IDBI Assistant Manager Exam 2019 · 2019 · ADB Headquarters · Covered in AC
+
+129. **The Generalized System of Preference recently in news. Which country has this trade program?**
+
+**Answer:** US
+
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Trade Programs · Covered in AC
+
+130. **UNSD goals for 2030 are**
+
+**Answer:** 17
+
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · UNSDG Goals · Covered in AC
+
+131. **Comptroller and Auditor General of India Rajiv Mehrishi has been elected as**
+
+**Answer:** External Auditor of the World Health Organization (WHO).
+
+LIC AAO Mains Exam 2019 · 2019 · International Appointments · Covered in AC
+
+132. **The headquarters of UN-Habitat**
+
+**Answer:** Nairobi, Kenya
+
+LIC AAO Mains Exam 2019 · 2019 · Agency Headquarters · Covered in AC
+
+133. **Which of the following country is not part of G7?**
+
+**Answer:** Options: 1. France
+
+LIC HFL Assistant Exam 2019 · 2019 · G7 Membership · Static GK
+
+134. **Australia. Answer**
+
+**Answer:** 5. Australia; G7 Countries\[Canada, France, Germany, Italy, Japan, the United Kingdom, and the United States\]
+
+LIC HFL Assistant Exam 2019 · 2019 · G7 Membership · Covered in AC
+
+135. **UIIC Headquarters located in**
+
+**Answer:** Chennai
+
+NIACL AO Mains Exam 2019 · 2019 · Insurance Company HQ · Covered in AC
+
+136. **Where is the headquarters of The International Atomic Energy Agency (IAEA)?**
+
+**Answer:** Vienna, Austria
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Global Organization HQ · Static GK
+
+137. **Where is the headquarters of UN-Habitat?**
+
+**Answer:** Nairobi, Kenya
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Global Organization HQ · Static GK
+
+138. **The headquarters of UNESCO is located in**
+
+**Answer:** Paris, France
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · UNESCO Headquarters · Static GK
+
+139. **Where is the headquarters of the "International Solar Alliance"?**
+
+**Answer:** Gurugram
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Solar Alliance HQ · Static GK
+
+140. **The headquarters of Interpol is located in**
+
+**Answer:** Lyon, France
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Interpol HQ · Static GK
+
+141. **Which country has announced to abolish the "kafala system"?**
+
+**Answer:** Qatar
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Labour System · Current Affairs
+
+142. **Where is the headquarters of the "International Olympic Committee" is located?**
+
+**Answer:** Lausanne, Switzerland.
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Olympic Committee HQ · Static GK
+
+143. **Which country organizing the 2019 World Trade Organization (WTO) ministerial meeting of developing countries?**
+
+**Answer:** India
+
+Repco Bank Clerk Exam 2019 · 2019 · WTO Meetings · Covered in AC
+
+144. **The World Economic Situation and Prospects (WESP) report is published by**
+
+**Answer:** United Nations
+
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Global Reports · Covered in AC
+
+145. **The Headquarters of National Institute of panchayat raj located at**
+
+**Answer:** Hyderabad
+
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Institutional HQs · Static GK
+
+146. **The number of countries in BIMSTEC (Bay of Bengal Initiative for Multi-Sectoral Technical and Economic Cooperation)**
+
+**Answer:** 7; The BIMSTEC members-Bangladesh, India, Myanmar, Sri Lanka, Thailand, Nepal, and Bhutan.
+
+SIB PO Exam 2019 · 2019 · BIMSTEC Member Countries · Covered in AC
