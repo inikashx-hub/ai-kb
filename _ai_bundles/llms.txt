@@ -7,7 +7,7 @@
 1. Output ONLY the matching Topic Index URL(s) (`llms-*.txt`) below for the user's question.
 2. In Turn 2, read that Topic Index to pick the exact 1 to 8 Cold Bundle URLs.
 
-## Tier 2 Topic Sub-Indexes (3 groups)
+## Tier 2 Topic Sub-Indexes (4 groups)
 
 ## Group: `chats-2026-11` (23 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-2026-11.txt
@@ -20,3 +20,7 @@
 ## Group: `english` (1 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-english.txt
 - Includes: Adjectives (2026-11-28)
+
+## Group: `miscellaneous` (14 cold bundle(s))
+- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-miscellaneous.txt
+- Includes: Optimizing Two-Step LLM Routing (2026-11-29)

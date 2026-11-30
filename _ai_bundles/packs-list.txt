@@ -13,6 +13,10 @@ Read every URL above via URL context and answer my question with exact FILE cita
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-english-p1.md
 Read every URL above via URL context and answer my question with exact FILE citations.
 
+## PACK: Distilled: Miscellaneous [distilled-miscellaneous] (1 URLs)
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-miscellaneous-p1.md
+Read every URL above via URL context and answer my question with exact FILE citations.
+
 # ========================================
 # SUBJECT: English
 # ========================================
@@ -116,7 +120,7 @@ Read every URL above via URL context and answer my question with exact FILE cita
 # SUBJECT: Miscellaneous
 # ========================================
 
-## PACK: Miscellaneous (All) [miscellaneous] (23 Parts — Topic Index)
+## PACK: Miscellaneous (All) [miscellaneous] (37 Parts — Topic Index)
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-index.md
 Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.
 
