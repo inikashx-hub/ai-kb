@@ -50,26 +50,26 @@
 
 # Cross-URL Semantic Synthesis
 
-> Updated `2026-11-30 06:27 UTC` | Engine: `gemini-3.6-flash` | Clusters Synthesized: 3
+> Updated `2026-11-30 06:49 UTC` | Engine: `gemini-3.5-flash-lite` | Clusters Synthesized: 3
 
-## Weak / Areas / Mistake
+## Weak / Areas / Mistake (slug: weak-areas-mistake)
 
-* **Common Thread:** Foundation-stage infrastructure setup for tracking SBI PO 2027 prep telemetry—establishing baseline timelines (~258 days to Prelims), error radars, and multi-platform mock scoreboards.
-* **Recurring Gaps / Technical Decisions:** Tracking overhead is built out, but operational logging is empty; zero `[TRACK]` mistake entries or mock scores have been logged into the system despite active Phase 1 readiness.
-* **Concrete Next Action:** Take and log 1 baseline Oliveboard or PracticeMock Prelims test to populate the score board and seed the Mistake Radar with initial weak-topic tags.
-
----
-
-## Llm Routing / Apps Script / Banking Exam Mentor
-
-* **Common Thread:** Designing zero-cost/low-infrastructure RAG and LLM mentoring workflows tailored for banking exam prep using Google AI Studio, Apps Script, GitHub, and light context routing.
-* **Recurring Gaps / Technical Decisions:** Transitioning away from Google Apps Script's restrictive `ScriptProperties` quota toward Drive-backed JSON stores while bypassing expensive vector DBs in favor of `llms.txt` and sharded index routing.
-* **Concrete Next Action:** Deploy the Drive JSON schema script and benchmark full-context vs. two-step `llms.txt` routing accuracy on a subset of banking awareness questions.
+* **Common Thread:** Establishing the initial tracking infrastructure, timeline baselines (~258 days to Prelims as of late Nov 2026), and baseline scoreboards for the SBI PO 2027 journey across core preparation documents.
+* **Recurring Gaps / Mistakes / Technical Decisions:** Complete absence of active error logging (`Tracked Mistakes: 0`, no mock errors recorded yet), indicating a bootstrap phase where data collection mechanisms are set up but empirical performance data from mocks has not yet populated.
+* **Concrete Next Action:** Log the first full-length mock test score and input at least 5 active mistake entries into the Weak Areas & Mistake Radar to initialize the feedback loop.
 
 ---
 
-## Affairscloud / Banking Awareness / General Awareness
+## Llm Routing / Apps Script / Banking Exam Mentor (slug: llm-routing-apps-script-banking-exam-mentor)
 
-* **Common Thread:** Ingestion, structural archiving, and automated PDF compilation of massive GA resources (3,246 AffairsCloud PYQs across 18 thematic topics from 2019–2026) for long-term revision.
-* **Recurring Gaps / Technical Decisions:** Build failures stemming from OS runner upgrades (Ubuntu 24.04 to 26.04 breaking native dependencies like `libgdk-pixbuf2.0-0`), prompting a refactor toward lightweight Python-native incremental compilation using `pypdf`.
-* **Concrete Next Action:** Pin OS dependencies or containerize the PDF-generation environment in the GitHub Actions workflow to prevent future runner updates from breaking incremental GA builds.
+* **Common Thread:** Designing and optimizing custom backend architectures, specifically focusing on lightweight RAG, prompt routing, and state management without relying on external vector databases.
+* **Recurring Gaps / Mistakes / Technical Decisions:** Hitting storage limitations with Google Apps Script's `ScriptProperties`; migrating state persistence to Drive JSON / GitHub contexts, and evaluating sharded bundles versus two-step `llms.txt` routing frameworks.
+* **Concrete Next Action:** Finalize the migration of state management from `ScriptProperties` to a structured Drive JSON storage system to prevent payload overflow during RAG index scaling.
+
+---
+
+## Affairscloud / Banking Awareness / General Awareness (slug: affairscloud-banking-awareness-general-awareness)
+
+* **Common Thread:** Building, maintaining, and automating heavy content archives (such as the 3,246-question AffairsCloud PYQ repository) alongside the technical CI/CD pipelines required to compile and build study materials.
+* **Recurring Gaps / Mistakes / Technical Decisions:** Encountering pipeline failures due to GitHub Actions runner updates (Ubuntu 24.04 to 26.04) deprecating legacy packages (`libgdk-pixbuf2.0-0`), solved by optimizing PDF build scripts and transitioning to `pypdf` for incremental updates.
+* **Concrete Next Action:** Run a test execution of the updated GitHub Actions PDF-building workflow to ensure the `pypdf` incremental update script executes cleanly on the latest runner environment.
