@@ -1111,7 +1111,7 @@ def build_journey_payload(journal: dict) -> dict:
     }
 
 
-HTML_TEMPLATE = """<!DOCTYPE html>
+HTML_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -1314,7 +1314,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
     function renderQuick() {
       document.getElementById("subInfo").textContent =
-        `${DATA.repo} • ${DATA.packs.length} pack(s) • ${DATA.semantic_clusters.length} semantic clusters • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
+        `${DATA.repo} • ${DATA.packs.length} pack(s) • ${(DATA.semantic_clusters || []).length} semantic clusters • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
       const qb = document.getElementById("quickBar");
       const coreJoined = (DATA.quick.core_urls && DATA.quick.core_urls.length) ? DATA.quick.core_urls.join("\n") : DATA.quick.core;
       const items = [
@@ -1530,7 +1530,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     function renderSemanticClusters() {
       const q = document.getElementById("semanticSearchBox").value.trim().toLowerCase();
       const root = document.getElementById("semanticRoot");
-      visibleClusters = DATA.semantic_clusters.filter(c => {
+      visibleClusters = (DATA.semantic_clusters || []).filter(c => {
         if (!q) return true;
         return (c.label + " " + c.subjects.join(" ") + " " + c.concepts.join(" ")).toLowerCase().includes(q);
       });
@@ -1587,7 +1587,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     }
 
     function renderJourney() {
-      const j = DATA.journey;
+      const j = DATA.journey || { prelims_days: 0, mains_days: 0, total_distilled: 0, mistakes: [], mocks: [], top_topics: [] };
       document.getElementById("journeyStats").innerHTML = `
         <div class="card"><div class="meta">SBI PO Prelims (Aug 2027)</div><div class="stat-num" style="color:#60a5fa;">${j.prelims_days}d</div></div>
         <div class="card"><div class="meta">SBI PO Mains (Sep 2027)</div><div class="stat-num" style="color:var(--warn);">${j.mains_days}d</div></div>
@@ -1628,12 +1628,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       copyText([...new Set(urls)].join("\n") + "\n" + suffix, document.getElementById("mixCopyBtn"), "Copied!");
     };
 
-    renderQuick();
-    renderTabs();
-    renderList();
-    renderSemanticClusters();
-    renderDocSearch();
-    renderJourney();
+    try {
+      renderQuick();
+      renderTabs();
+      renderList();
+      renderSemanticClusters();
+      renderDocSearch();
+      renderJourney();
+    } catch (err) {
+      document.getElementById("subInfo").textContent = "Render error: " + err.message;
+    }
   </script>
 </body>
 </html>
