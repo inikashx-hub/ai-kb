@@ -33,7 +33,8 @@ EMBED_DIMS = 768
 EMBED_BATCH_SIZE = 15
 EMBED_SLEEP_SEC = float(os.environ.get("EMBED_SLEEP_SEC", "12.0"))
 MAX_EMBED_BATCHES = int(os.environ.get("EMBED_MAX_BATCHES", "15"))
-MAX_EMBED_TEXT_CHARS = 1800  # ~450 tokens max -> <= 6,750 tokens/batch (safe for 30K TPM)
+MAX_EMBED_TEXT_CHARS = 1800
+MAX_KB_CHAPTER_VECTORS = 35
 DUPLICATE_THRESHOLD = 0.90
 
 DEFAULT_SYNTH_MODELS = [
@@ -123,11 +124,43 @@ def normalize_stem(rel_path: str) -> str:
     return stem
 
 
-def collect_documents(journal: dict) -> list[dict]:
+def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[str, str]]:
+    """Split a large kb/ compendium into chapter segments for granular embeddings."""
+    heading_re = re.compile(r"(?m)^(#{1,2}\s+.+|\d{1,2}\.\s+[A-Z][^\n]{4,80})$")
+    matches = list(heading_re.finditer(txt))
+    chapters: list[tuple[str, str]] = []
+
+    if len(matches) >= 3:
+        for i, m in enumerate(matches):
+            start = m.start()
+            end = matches[i + 1].start() if i + 1 < len(matches) else len(txt)
+            body = txt[start:end].strip()
+            if len(body) < 180:
+                continue
+            ch_title = m.group(1).lstrip("#").strip()[:70]
+            chapters.append((ch_title, f"Book: {book_stem}\nChapter: {ch_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
+            if len(chapters) >= MAX_KB_CHAPTER_VECTORS:
+                break
+
+    if not chapters:
+        # Fixed-window slices for unheaded compendiums
+        step = max(2000, len(txt) // min(MAX_KB_CHAPTER_VECTORS, max(1, len(txt) // 20000)))
+        for idx, pos in enumerate(range(0, len(txt), step), 1):
+            slice_txt = txt[pos : pos + MAX_EMBED_TEXT_CHARS].strip()
+            if slice_txt:
+                chapters.append((f"Part {idx}", f"Book: {book_stem} (Part {idx})\n{slice_txt}"[:MAX_EMBED_TEXT_CHARS]))
+            if len(chapters) >= MAX_KB_CHAPTER_VECTORS:
+                break
+
+    return chapters or [("Overview", f"Reference Book: {book_stem}\n{txt}"[:MAX_EMBED_TEXT_CHARS])]
+
+
+def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
     docs = []
+    embed_units = []  # Individual vectors (1 per chat/core doc, N per kb chapter)
     chats_journal = journal.get("chats", {})
 
-    # 1. Distilled chats (primary semantic units for chats/)
+    # 1. Distilled chats
     seen_chat_sources = set()
     for chat_rel, rec in chats_journal.items():
         dist_rel = rec.get("distilled_path", "")
@@ -149,8 +182,9 @@ def collect_documents(journal: dict) -> list[dict]:
             f"Facts: {facts}\n"
             f"Mistakes: {mistakes}"
         )[:MAX_EMBED_TEXT_CHARS]
+        sha = sha1_text(embed_text)
 
-        docs.append({
+        doc = {
             "doc_id": chat_rel,
             "doc_type": "chat",
             "subject": subj,
@@ -163,11 +197,14 @@ def collect_documents(journal: dict) -> list[dict]:
             "concepts": sorted({str(c).strip().lower() for c in concepts if str(c).strip()}),
             "summary": rec.get("summary", ""),
             "embed_text": embed_text,
-            "sha1": sha1_text(embed_text),
+            "sha1": sha,
             "stem_norm": normalize_stem(chat_rel),
-        })
+            "unit_ids": [chat_rel],
+        }
+        docs.append(doc)
+        embed_units.append({"unit_id": chat_rel, "doc_id": chat_rel, "label": doc["title"], "date": doc["date"], "text": embed_text, "sha1": sha})
 
-    # 2. Any un-distilled raw chat files (fallback)
+    # 2. Un-distilled raw chats (fallback)
     if CHATS_DIR.exists():
         for p in sorted(CHATS_DIR.rglob("*")):
             if (
@@ -186,7 +223,9 @@ def collect_documents(journal: dict) -> list[dict]:
             txt_head = txt[:MAX_EMBED_TEXT_CHARS]
             parts = p.relative_to(CHATS_DIR).parts
             subj = canonical_subject(parts[0]) if len(parts) >= 2 else "miscellaneous"
-            docs.append({
+            embed_text = f"Title: {p.stem}\nSubject: {subj}\n{txt_head}"[:MAX_EMBED_TEXT_CHARS]
+            sha = sha1_text(embed_text)
+            doc = {
                 "doc_id": rel,
                 "doc_type": "chat",
                 "subject": subj,
@@ -198,12 +237,15 @@ def collect_documents(journal: dict) -> list[dict]:
                 "distilled_url": "",
                 "concepts": tokenize(p.stem)[:6],
                 "summary": txt_head[:260].replace("\n", " "),
-                "embed_text": f"Title: {p.stem}\nSubject: {subj}\n{txt_head}"[:MAX_EMBED_TEXT_CHARS],
-                "sha1": sha1_text(txt_head),
+                "embed_text": embed_text,
+                "sha1": sha,
                 "stem_norm": normalize_stem(rel),
-            })
+                "unit_ids": [rel],
+            }
+            docs.append(doc)
+            embed_units.append({"unit_id": rel, "doc_id": rel, "label": p.stem, "date": "", "text": embed_text, "sha1": sha})
 
-    # 3. Core docs (excluding Semantic Synthesis itself to avoid self-feedback loop)
+    # 3. Core docs (excluding Semantic Synthesis itself)
     if CORE_DIR.exists():
         for p in sorted(CORE_DIR.rglob("*")):
             if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
@@ -215,7 +257,8 @@ def collect_documents(journal: dict) -> list[dict]:
             if not txt:
                 continue
             embed_text = f"Core Document: {p.stem}\n{txt}"[:MAX_EMBED_TEXT_CHARS]
-            docs.append({
+            sha = sha1_text(embed_text)
+            doc = {
                 "doc_id": rel,
                 "doc_type": "core",
                 "subject": "core",
@@ -228,11 +271,14 @@ def collect_documents(journal: dict) -> list[dict]:
                 "concepts": tokenize(p.stem)[:6],
                 "summary": txt[:260].replace("\n", " "),
                 "embed_text": embed_text,
-                "sha1": sha1_text(embed_text),
+                "sha1": sha,
                 "stem_norm": normalize_stem(rel),
-            })
+                "unit_ids": [rel],
+            }
+            docs.append(doc)
+            embed_units.append({"unit_id": rel, "doc_id": rel, "label": p.stem, "date": "", "text": embed_text, "sha1": sha})
 
-    # 4. KB compendiums
+    # 4. KB compendiums (chapter-granular vectors mapped back to doc_id = rel)
     if KB_DIR.exists():
         for p in sorted(KB_DIR.rglob("*")):
             if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
@@ -241,9 +287,21 @@ def collect_documents(journal: dict) -> list[dict]:
             txt = read_text_safe(p).strip()
             if not txt:
                 continue
-            headings = [ln.strip() for ln in txt.splitlines() if ln.strip().startswith("#")][:40]
-            head_block = "\n".join(headings) if headings else txt[:1200]
-            embed_text = f"Reference Book: {p.stem}\nOutline:\n{head_block}\n{txt[:700]}"[:MAX_EMBED_TEXT_CHARS]
+            chapters = split_kb_chapters(txt, p.stem)
+            unit_ids = []
+            for idx, (ch_title, ch_text) in enumerate(chapters, 1):
+                uid = f"{rel}#ch{idx:02d}"
+                unit_ids.append(uid)
+                embed_units.append({
+                    "unit_id": uid,
+                    "doc_id": rel,
+                    "label": ch_title,
+                    "date": "",
+                    "text": ch_text,
+                    "sha1": sha1_text(ch_text),
+                })
+
+            outline = ", ".join(c[0] for c in chapters[:8])
             docs.append({
                 "doc_id": rel,
                 "doc_type": "kb",
@@ -254,14 +312,15 @@ def collect_documents(journal: dict) -> list[dict]:
                 "distilled_rel": "",
                 "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
                 "distilled_url": "",
-                "concepts": tokenize(p.stem + " " + head_block)[:8],
-                "summary": head_block[:260].replace("\n", " "),
-                "embed_text": embed_text,
-                "sha1": sha1_text(embed_text),
+                "concepts": tokenize(p.stem + " " + outline)[:10],
+                "summary": f"Reference chapters: {outline}"[:260],
+                "embed_text": f"Reference Book: {p.stem}\n{outline}\n{txt[:900]}"[:MAX_EMBED_TEXT_CHARS],
+                "sha1": sha1_text(txt[:5000]),
                 "stem_norm": normalize_stem(rel),
+                "unit_ids": unit_ids,
             })
 
-    return docs
+    return docs, embed_units
 
 
 def load_embeddings_cache() -> dict:
@@ -300,21 +359,20 @@ def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
     return [e.get("values", []) for e in embs]
 
 
-def refresh_embeddings(docs: list[dict], cache: dict, api_key: str) -> tuple[dict[str, list[float]], int]:
+def refresh_embeddings(embed_units: list[dict], cache: dict, api_key: str) -> tuple[dict[str, list[float]], int]:
     items = cache.get("items", {})
-    active_ids = {d["doc_id"] for d in docs}
+    active_ids = {u["unit_id"] for u in embed_units}
     for k in list(items.keys()):
         if k not in active_ids:
             del items[k]
 
     need_api = []
-    for d in docs:
-        prev = items.get(d["doc_id"])
-        if not prev or prev.get("sha1") != d["sha1"] or not prev.get("vec_f16"):
-            need_api.append(d)
+    for u in embed_units:
+        prev = items.get(u["unit_id"])
+        if not prev or prev.get("sha1") != u["sha1"] or not prev.get("vec_f16"):
+            need_api.append(u)
 
-    # Newest dated chats embedded first if initial backfill exceeds batch cap
-    need_api.sort(key=lambda d: (d["date"], d["doc_id"]), reverse=True)
+    need_api.sort(key=lambda u: (u["date"], u["unit_id"]), reverse=True)
 
     api_batches = 0
     if api_key and need_api:
@@ -327,13 +385,13 @@ def refresh_embeddings(docs: list[dict], cache: dict, api_key: str) -> tuple[dic
 
             for attempt in range(2):
                 try:
-                    vecs = batch_embed_gemini([b["embed_text"] for b in batch], api_key)
+                    vecs = batch_embed_gemini([b["text"] for b in batch], api_key)
                     api_batches += 1
                     if len(vecs) == len(batch):
-                        for doc, vec in zip(batch, vecs):
+                        for unit, vec in zip(batch, vecs):
                             if vec:
-                                items[doc["doc_id"]] = {
-                                    "sha1": doc["sha1"],
+                                items[unit["unit_id"]] = {
+                                    "sha1": unit["sha1"],
                                     "vec_f16": encode_f16_b64(vec),
                                 }
                     break
@@ -343,7 +401,7 @@ def refresh_embeddings(docs: list[dict], cache: dict, api_key: str) -> tuple[dic
                     if e.code == 429 and attempt == 0:
                         time.sleep(30.0)
                         continue
-                    need_api = []  # Stop further batches cleanly on quota/fatal errors
+                    need_api = []
                     break
                 except Exception as e:
                     print(f"[WARN] Embedding API failed: {e}")
@@ -351,11 +409,11 @@ def refresh_embeddings(docs: list[dict], cache: dict, api_key: str) -> tuple[dic
                     break
 
     dense_vecs = {}
-    for d in docs:
-        rec = items.get(d["doc_id"])
-        if rec and rec.get("sha1") == d["sha1"] and rec.get("vec_f16"):
+    for u in embed_units:
+        rec = items.get(u["unit_id"])
+        if rec and rec.get("sha1") == u["sha1"] and rec.get("vec_f16"):
             try:
-                dense_vecs[d["doc_id"]] = decode_f16_b64(rec["vec_f16"])
+                dense_vecs[u["unit_id"]] = decode_f16_b64(rec["vec_f16"])
             except Exception:
                 pass
 
@@ -405,26 +463,43 @@ def jaccard_concepts(a: list[str], b: list[str]) -> float:
     return len(sa & sb) / len(sa | sb)
 
 
-def pair_similarity(d1: dict, d2: dict, dense_vecs: dict, tfidf_vecs: dict) -> tuple[float, list[str], str]:
+def pair_similarity(
+    d1: dict, d2: dict, dense_vecs: dict, tfidf_vecs: dict, unit_labels: dict[str, str]
+) -> tuple[float, list[str], str, str]:
     id1, id2 = d1["doc_id"], d2["doc_id"]
     tf_sim = cosine_sparse(tfidf_vecs.get(id1, {}), tfidf_vecs.get(id2, {}))
     tag_sim = jaccard_concepts(d1["concepts"], d2["concepts"])
     shared = sorted(set(d1["concepts"]) & set(d2["concepts"]))
 
-    v1, v2 = dense_vecs.get(id1), dense_vecs.get(id2)
-    if v1 and v2:
-        gem_sim = max(0.0, cosine_dense(v1, v2))
-        score = min(1.0, 0.80 * gem_sim + 0.12 * tf_sim + 0.08 * tag_sim)
-        return round(score, 4), shared, "gemini+hybrid"
+    best_gem = -1.0
+    matched_chapter = ""
+    for u1 in d1["unit_ids"]:
+        v1 = dense_vecs.get(u1)
+        if not v1:
+            continue
+        for u2 in d2["unit_ids"]:
+            v2 = dense_vecs.get(u2)
+            if not v2:
+                continue
+            sim = cosine_dense(v1, v2)
+            if sim > best_gem:
+                best_gem = sim
+                if "#" in u2:
+                    matched_chapter = unit_labels.get(u2, "")
+
+    if best_gem >= 0.0:
+        score = min(1.0, 0.80 * best_gem + 0.12 * tf_sim + 0.08 * tag_sim)
+        return round(score, 4), shared, "gemini+hybrid", matched_chapter
     score = min(1.0, 0.85 * tf_sim + 0.15 * tag_sim)
-    return round(score, 4), shared, "tfidf"
+    return round(score, 4), shared, "tfidf", ""
 
 
-def cluster_documents(docs: list[dict], dense_vecs: dict, tfidf_vecs: dict) -> list[dict]:
+def cluster_documents(docs: list[dict], dense_vecs: dict, tfidf_vecs: dict, unit_labels: dict[str, str]) -> list[dict]:
     candidates = sorted(docs, key=lambda d: (d["doc_type"] != "chat", d["date"], d["doc_id"]), reverse=True)
     clusters = []
     max_cluster_size = 12
-    mostly_dense = bool(docs) and (len(dense_vecs) >= len(docs) * 0.7)
+    dense_docs = sum(1 for d in docs if any(u in dense_vecs for u in d["unit_ids"]))
+    mostly_dense = bool(docs) and (dense_docs >= len(docs) * 0.7)
     sim_threshold = 0.72 if mostly_dense else 0.24
 
     for d in candidates:
@@ -434,9 +509,9 @@ def cluster_documents(docs: list[dict], dense_vecs: dict, tfidf_vecs: dict) -> l
             if len(cl["members"]) >= max_cluster_size:
                 continue
             anchor = cl["anchor"]
-            sim, _, _ = pair_similarity(d, anchor, dense_vecs, tfidf_vecs)
+            sim = pair_similarity(d, anchor, dense_vecs, tfidf_vecs, unit_labels)[0]
             if len(cl["members"]) > 1:
-                sims = [pair_similarity(d, m, dense_vecs, tfidf_vecs)[0] for m in cl["members"][:3]]
+                sims = [pair_similarity(d, m, dense_vecs, tfidf_vecs, unit_labels)[0] for m in cl["members"][:3]]
                 sim = sum(sims) / len(sims)
             if sim >= sim_threshold and sim > best_sim:
                 best_sim = sim
@@ -499,18 +574,41 @@ def cluster_documents(docs: list[dict], dense_vecs: dict, tfidf_vecs: dict) -> l
     return labeled
 
 
-def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str) -> str:
+def compute_synthesis_hash(clusters: list[dict], doc_map: dict) -> str:
+    active = [c for c in clusters if c["size"] >= 2][:4]
+    payload = [
+        {
+            "slug": c["slug"],
+            "docs": [(did, doc_map[did]["sha1"]) for did in sorted(c["doc_ids"]) if did in doc_map],
+        }
+        for c in active
+    ]
+    return sha1_text(json.dumps(payload, sort_keys=True))
+
+
+def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str, prev_graph: dict) -> tuple[str | None, str]:
     enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
     active = [c for c in clusters if c["size"] >= 2][:4]
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
-    models = env_models or DEFAULT_SYNTH_MODELS
+    synth_hash = compute_synthesis_hash(clusters, doc_map)
+
+    if (
+        SYNTHESIS_PATH.exists()
+        and prev_graph.get("synthesis_hash") == synth_hash
+        and os.environ.get("FORCE_SYNTHESIS", "0") != "1"
+    ):
+        print("[INFO] Cluster hash unchanged; reusing cached Semantic Synthesis.md (0 RPD spent).")
+        return None, synth_hash
 
     if not active:
         return (
             "# Cross-URL Semantic Synthesis\n\n"
-            f"> Updated `{now_str}` — Waiting for 2+ semantically connected chats to form active clusters.\n"
+            f"> Updated `{now_str}` — Waiting for 2+ semantically connected chats to form active clusters.\n",
+            synth_hash,
         )
+
+    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
+    models = env_models or DEFAULT_SYNTH_MODELS
 
     if enabled and api_key:
         blocks = []
@@ -525,17 +623,17 @@ def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str) -> st
             )
 
         prompt = (
-            "You are synthesizing cross-chat patterns for an SBI PO 2027 aspirant and builder.\n"
-            "For each semantic cluster below, write concise cross-URL insights: "
-            "(1) common thread uniting these chats across folders/dates, "
-            "(2) recurring gaps/mistakes or technical decisions, and "
+            "Synthesize cross-chat patterns for an SBI PO 2027 aspirant and builder.\n"
+            "For each cluster below, write concise cross-URL insights: "
+            "(1) common thread across folders/dates, "
+            "(2) recurring bottlenecks/mistakes or architectural decisions, and "
             "(3) one concrete next action.\n"
             "Format cleanly in Markdown with ## headings per cluster.\n\n"
             + "\n\n".join(blocks)
         )
+        # Omit temperature for Gemini 4 & 3.8 Flash compatibility
         body = json.dumps({
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.25},
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         }).encode("utf-8")
 
         for model in models:
@@ -545,7 +643,7 @@ def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str) -> st
             )
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
             try:
-                with urllib.request.urlopen(req, timeout=75) as resp:
+                with urllib.request.urlopen(req, timeout=90) as resp:
                     raw = json.loads(resp.read().decode("utf-8"))
                 cands = raw.get("candidates") or []
                 parts = (cands[0].get("content") or {}).get("parts") if cands else []
@@ -556,7 +654,7 @@ def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str) -> st
                         f"> Updated `{now_str}` | Engine: `{model}` | Clusters Synthesized: {len(active)}\n\n"
                         + txt
                         + "\n"
-                    )
+                    ), synth_hash
             except urllib.error.HTTPError as e:
                 print(f"[WARN] Synthesis model {model} HTTP {e.code}")
                 continue
@@ -578,7 +676,7 @@ def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str) -> st
             d = doc_map[did]
             lines.append(f"  - `{d['doc_id']}` — {d['summary'][:160]}")
         lines.append("")
-    return "\n".join(lines)
+    return "\n".join(lines), synth_hash
 
 
 def main() -> None:
@@ -592,18 +690,28 @@ def main() -> None:
         except Exception:
             pass
 
-    docs = collect_documents(journal)
+    prev_graph = {}
+    if GRAPH_PATH.exists():
+        try:
+            prev_graph = json.loads(read_text_safe(GRAPH_PATH))
+        except Exception:
+            pass
+
+    docs, embed_units = collect_documents(journal)
     doc_map = {d["doc_id"]: d for d in docs}
+    unit_labels = {u["unit_id"]: u["label"] for u in embed_units}
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
     emb_cache = load_embeddings_cache()
-    dense_vecs, embed_batches = refresh_embeddings(docs, emb_cache, api_key)
+    dense_vecs, embed_batches = refresh_embeddings(embed_units, emb_cache, api_key)
     EMBEDDINGS_PATH.write_text(json.dumps(emb_cache, ensure_ascii=False), encoding="utf-8")
 
     tfidf_vecs = build_tfidf_vectors(docs)
 
-    mostly_dense = bool(docs) and (len(dense_vecs) >= len(docs) * 0.7)
+    dense_docs = sum(1 for d in docs if any(u in dense_vecs for u in d["unit_ids"]))
+    mostly_dense = bool(docs) and (dense_docs >= len(docs) * 0.7)
     min_threshold = 0.62 if mostly_dense else 0.18
+
     neighbors = {}
     duplicates = []
     seen_dup_pairs = set()
@@ -614,9 +722,9 @@ def main() -> None:
         for d2 in docs:
             if d1["doc_id"] == d2["doc_id"]:
                 continue
-            sim, shared, mode = pair_similarity(d1, d2, dense_vecs, tfidf_vecs)
+            sim, shared, mode, matched_ch = pair_similarity(d1, d2, dense_vecs, tfidf_vecs, unit_labels)
 
-            if sim >= DUPLICATE_THRESHOLD and d1["subject"] != d2["subject"]:
+            if sim >= DUPLICATE_THRESHOLD and d1["subject"] != d2["subject"] and d1["doc_type"] == "chat" and d2["doc_type"] == "chat":
                 pair_key = tuple(sorted([d1["doc_id"], d2["doc_id"]]))
                 if pair_key not in seen_dup_pairs:
                     seen_dup_pairs.add(pair_key)
@@ -639,16 +747,17 @@ def main() -> None:
                 same_stem_kept += 1
 
             cross_bonus = 0.02 if d1["subject"] != d2["subject"] else 0.0
-            scored.append((sim + cross_bonus, sim, d2, shared, mode))
+            scored.append((sim + cross_bonus, sim, d2, shared, mode, matched_ch))
 
         scored.sort(key=lambda x: x[0], reverse=True)
         top_links = []
-        for _, raw_sim, d2, shared, mode in scored[:5]:
+        for _, raw_sim, d2, shared, mode, matched_ch in scored[:5]:
+            disp_title = f"{d2['title']} · {matched_ch}" if matched_ch else d2["title"]
             top_links.append({
                 "doc_id": d2["doc_id"],
                 "doc_type": d2["doc_type"],
                 "subject": d2["subject"],
-                "title": d2["title"],
+                "title": disp_title,
                 "score": raw_sim,
                 "shared_concepts": shared[:5],
                 "target_url": d2["distilled_url"] or d2["raw_url"],
@@ -657,15 +766,18 @@ def main() -> None:
             })
         neighbors[d1["doc_id"]] = top_links
 
-    clusters = cluster_documents(docs, dense_vecs, tfidf_vecs)
-    synth_md = synthesize_clusters(clusters, doc_map, api_key)
-    SYNTHESIS_PATH.write_text(synth_md, encoding="utf-8")
+    clusters = cluster_documents(docs, dense_vecs, tfidf_vecs, unit_labels)
+    synth_md, synth_hash = synthesize_clusters(clusters, doc_map, api_key, prev_graph)
+    if synth_md is not None:
+        SYNTHESIS_PATH.write_text(synth_md, encoding="utf-8")
 
     graph = {
-        "version": 1,
+        "version": 2,
         "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "synthesis_hash": synth_hash,
         "doc_count": len(docs),
-        "gemini_embedded_count": len(dense_vecs),
+        "embed_unit_count": len(embed_units),
+        "gemini_embedded_units": len(dense_vecs),
         "embed_api_batches": embed_batches,
         "clusters": clusters,
         "duplicates": sorted(duplicates, key=lambda x: x["score"], reverse=True)[:30],
@@ -688,8 +800,9 @@ def main() -> None:
     GRAPH_PATH.write_text(json.dumps(graph, indent=2, ensure_ascii=False), encoding="utf-8")
 
     print(
-        f"semantic.py complete: docs={len(docs)}, gemini_vecs={len(dense_vecs)}, "
-        f"embed_batches={embed_batches}, clusters={len(clusters)}, duplicates={len(duplicates)}"
+        f"semantic.py complete: docs={len(docs)}, units={len(embed_units)}, "
+        f"gemini_units={len(dense_vecs)}, embed_batches={embed_batches}, "
+        f"clusters={len(clusters)}, duplicates={len(duplicates)}"
     )
 
 
