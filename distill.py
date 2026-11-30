@@ -7,7 +7,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -21,12 +21,12 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
 BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
 
-# Pacing designed for 70-80 chats/day within Free Tier RPM/RPD limits
-PACK_MAX_CHATS = 5
-PACK_MAX_CHARS = 55_000
+# Pack 10 chats (~27K input tokens) at 15s pacing -> 70-80 chats/day in 7-8 calls/day!
+PACK_MAX_CHATS = 10
+PACK_MAX_CHARS = 110_000
 MAX_PER_CHAT_CHARS = 14_000
 MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", os.environ.get("MAX_DISTILL_PER_RUN", "16")))
-RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "13.0"))
+RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "15.0"))
 
 DEFAULT_MODELS = [
     "gemini-4-hydrogen",
@@ -44,6 +44,111 @@ TRACK_RE = re.compile(
     re.IGNORECASE,
 )
 UPDATED_RE = re.compile(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?")
+
+CANONICAL_TOPICS = {
+    "Quant": [
+        "DI - Tabular & Bar/Line",
+        "DI - Pie & Radar",
+        "DI - Caselet & Missing",
+        "Arithmetic - Percentage/Ratio/Profit",
+        "Arithmetic - SI/CI & Partnerships",
+        "Arithmetic - TSD/Boats/Trains",
+        "Arithmetic - Time & Work/Pipes",
+        "Arithmetic - Mixture/Alligation/Ages",
+        "Number Series & Quadratic",
+        "Approximation & Simplification",
+        "P&C & Probability",
+        "Mensuration & Data Sufficiency",
+    ],
+    "Reasoning": [
+        "Puzzles - Linear & Parallel",
+        "Puzzles - Circular & Polygon",
+        "Puzzles - Floor/Flat/Box",
+        "Puzzles - Scheduling/Day/Month",
+        "Seating + Blood Relation/Variable",
+        "Syllogism & Reverse Syllogism",
+        "Inequality & Coded Inequality",
+        "Alphanumeric & Coding-Decoding",
+        "Blood Relations & Direction Sense",
+        "Input-Output & Data Sufficiency",
+        "Critical & Statement Reasoning",
+    ],
+    "English": [
+        "Reading Comprehension",
+        "Cloze Test",
+        "Para Jumbles & Rearrangement",
+        "Error Spotting & Grammar",
+        "Sentence Improvement & Connectors",
+        "Vocabulary/Fillers/Match Column",
+        "Descriptive Essay & Letter",
+    ],
+    "GA": [
+        "Banking & RBI Circulars",
+        "Current Affairs",
+        "Financial & Economic Awareness",
+        "Static GK & Schemes",
+        "Appointments/Reports/Indices",
+    ],
+}
+
+SYSTEM_INSTRUCTION = (
+    "You are distilling study & engineering chats for an SBI PO 2027 aspirant and builder.\n"
+    "Follow these strict rules:\n"
+    "1. Preserve every numerical edge case, shortcut, formula, and engineering decision accurately.\n"
+    "2. Never omit any chat provided in the batch; match each output item's rel_path verbatim.\n"
+    "3. Extract any explicit [TRACK | ...] tags and mock scorecards into 'mistakes' and 'mocks'.\n"
+    "4. For banking subjects, normalize 'mistakes[].subject' to one of Quant, Reasoning, English, GA "
+    "and normalize 'mistakes[].topic' to the closest canonical topic below:\n"
+    + "\n".join(f"   - {subj}: {', '.join(topics)}" for subj, topics in CANONICAL_TOPICS.items())
+)
+
+RESPONSE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "items": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "rel_path": {"type": "STRING"},
+                    "summary": {"type": "STRING"},
+                    "key_facts": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "concepts": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "mistakes": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "subject": {"type": "STRING"},
+                                "topic": {"type": "STRING"},
+                                "platform": {"type": "STRING"},
+                                "error": {"type": "STRING"},
+                                "action": {"type": "STRING"},
+                            },
+                            "required": ["subject", "topic", "platform", "error", "action"],
+                        },
+                    },
+                    "mocks": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "platform": {"type": "STRING"},
+                                "exam": {"type": "STRING"},
+                                "score": {"type": "STRING"},
+                                "percentile": {"type": "STRING"},
+                                "weakest_area": {"type": "STRING"},
+                            },
+                            "required": ["platform", "exam", "score", "percentile", "weakest_area"],
+                        },
+                    },
+                },
+                "required": ["rel_path", "summary", "key_facts", "concepts", "mistakes", "mocks"],
+            },
+        }
+    },
+    "required": ["items"],
+}
 
 
 def sha1_text(text: str) -> str:
@@ -74,8 +179,40 @@ def trim_chat_text(text: str, limit: int = MAX_PER_CHAT_CHARS) -> str:
     )
 
 
+def canonicalize_subject_and_topic(raw_subj: str, raw_topic: str) -> tuple[str, str]:
+    s_low = (raw_subj or "").strip().lower()
+    if any(k in s_low for k in ("quant", "math", "di")):
+        subj = "Quant"
+    elif "reason" in s_low or "puzzle" in s_low:
+        subj = "Reasoning"
+    elif "eng" in s_low or "vocab" in s_low or "rc" in s_low:
+        subj = "English"
+    elif any(k in s_low for k in ("ga", "gk", "bank", "aware", "current")):
+        subj = "GA"
+    else:
+        subj = (raw_subj or "General").strip()
+
+    t_clean = (raw_topic or "General").strip()
+    t_low = t_clean.lower()
+    if subj in CANONICAL_TOPICS:
+        for canon in CANONICAL_TOPICS[subj]:
+            if canon.lower() == t_low:
+                return subj, canon
+        # Token overlap match to prevent fragmentation
+        t_words = set(re.findall(r"[a-z0-9]+", t_low))
+        best_canon, best_hits = None, 0
+        for canon in CANONICAL_TOPICS[subj]:
+            c_words = set(re.findall(r"[a-z0-9]+", canon.lower()))
+            hits = len(t_words & c_words)
+            if hits > best_hits:
+                best_hits = hits
+                best_canon = canon
+        if best_canon and best_hits >= 1:
+            return subj, best_canon
+    return subj, t_clean
+
+
 def get_git_commit_timestamps() -> dict[str, tuple[float, str]]:
-    """Map repo-relative file path -> (unix_ts, YYYY-MM-DD) from git log."""
     result: dict[str, tuple[float, str]] = {}
     try:
         out = subprocess.check_output(
@@ -104,7 +241,9 @@ def get_git_commit_timestamps() -> dict[str, tuple[float, str]]:
     return result
 
 
-def resolve_timestamp_and_date(text: str, rel_path: str, p: Path, git_dates: dict[str, tuple[float, str]]) -> tuple[float, str]:
+def resolve_timestamp_and_date(
+    text: str, rel_path: str, p: Path, git_dates: dict[str, tuple[float, str]]
+) -> tuple[float, str]:
     m = UPDATED_RE.search(text[:2000])
     if m:
         d_str = m.group(1)
@@ -164,9 +303,10 @@ def discover_chat_files() -> list[dict]:
 def parse_explicit_tracks(text: str) -> list[dict]:
     hits = []
     for m in TRACK_RE.finditer(text):
+        subj, topic = canonicalize_subject_and_topic(m.group(1), m.group(2))
         hits.append({
-            "subject": m.group(1).strip(),
-            "topic": m.group(2).strip(),
+            "subject": subj,
+            "topic": topic,
             "platform": m.group(3).strip(),
             "error": m.group(4).strip(),
             "action": m.group(5).strip(),
@@ -188,9 +328,7 @@ def extractive_fallback(item: dict) -> dict:
     if not bullets:
         bullets = [ln[:220] for ln in lines[:4]]
 
-    summary = " ".join(bullets[:2])[:420]
-    if not summary:
-        summary = text[:320].replace("\n", " ")
+    summary = " ".join(bullets[:2])[:420] or text[:320].replace("\n", " ")
 
     words = re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}", item["title"] + " " + summary)
     stop = {
@@ -216,12 +354,17 @@ def extractive_fallback(item: dict) -> dict:
     }
 
 
+def is_daily_quota_error(err_txt: str) -> bool:
+    low = err_txt.lower()
+    return any(tok in low for tok in ("perday", "generaterequestsperday", "rpd", "daily"))
+
+
 def call_gemini_pack(
     pack_items: list[dict],
     models: list[str],
     api_key: str,
     disabled_models: set[str],
-    rate_limited_counts: Counter,
+    rpm_limited_counts: Counter,
 ) -> tuple[list[dict] | None, str]:
     payload_blocks = []
     for idx, it in enumerate(pack_items, 1):
@@ -236,26 +379,19 @@ def call_gemini_pack(
         )
 
     prompt = (
-        "You are distilling study & engineering chats for an SBI PO 2027 aspirant and developer.\n"
-        "Return a valid JSON object with a top-level key 'items' containing one object per chat.\n"
-        "Schema per item:\n"
-        "{\n"
-        '  "rel_path": "exact rel_path provided",\n'
-        '  "summary": "2-4 dense sentences capturing core goal, method, formulas/architecture, and conclusion",\n'
-        '  "key_facts": ["3 to 6 crisp, actionable bullets or formulas or code decisions"],\n'
-        '  "concepts": ["5 to 10 normalized lowercase topic tags/keywords for semantic linking"],\n'
-        '  "mistakes": [{"subject": "", "topic": "", "platform": "", "error": "", "action": ""}],\n'
-        '  "mocks": [{"platform": "", "exam": "", "score": "", "percentile": "", "weakest_area": ""}]\n'
-        "}\n"
-        "Preserve any explicit [TRACK | ...] items accurately inside 'mistakes'. Do not omit any chat.\n\n"
+        f"Distill all {len(pack_items)} chats below into the JSON schema.\n"
+        "For each item: summary (2-4 dense sentences), key_facts (3-6 concrete takeaways/formulas/decisions), "
+        "concepts (5-10 lowercase keywords), mistakes, and mocks.\n\n"
         + "\n".join(payload_blocks)
     )
 
+    # Omit sampling parameters (temperature/topP/topK) for Gemini 4 & 3.8 Flash compatibility
     body = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
+        "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {
-            "temperature": 0.2,
             "responseMimeType": "application/json",
+            "responseSchema": RESPONSE_SCHEMA,
         },
     }).encode("utf-8")
 
@@ -266,37 +402,50 @@ def call_gemini_pack(
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
         )
-        req = urllib.request.Request(
-            url,
-            data=body,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=90) as resp:
-                raw = json.loads(resp.read().decode("utf-8"))
-            cand = raw["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(strip_fence(cand))
-            items = parsed.get("items", parsed if isinstance(parsed, list) else [])
-            if isinstance(items, list) and items:
-                return items, model
-        except urllib.error.HTTPError as e:
-            err_txt = e.read().decode("utf-8", errors="ignore")[:240]
-            print(f"[WARN] Model {model} HTTP {e.code}: {err_txt}")
-            if e.code == 404:
-                disabled_models.add(model)
-                continue
-            if e.code == 429:
-                rate_limited_counts[model] += 1
-                if rate_limited_counts[model] >= 2:
+
+        for retry in range(2):
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                cands = raw.get("candidates") or []
+                parts = (cands[0].get("content") or {}).get("parts") if cands else []
+                cand = (parts[0].get("text") or "") if parts else ""
+                if not cand:
+                    break
+                parsed = json.loads(strip_fence(cand))
+                items = parsed.get("items", parsed if isinstance(parsed, list) else [])
+                if isinstance(items, list) and items:
+                    return items, model
+                break
+            except urllib.error.HTTPError as e:
+                err_txt = e.read().decode("utf-8", errors="ignore")[:320]
+                print(f"[WARN] Model {model} HTTP {e.code}: {err_txt}")
+                if e.code == 404:
                     disabled_models.add(model)
-                continue
-            if e.code in (400, 500, 503):
-                continue
-            break
-        except Exception as e:
-            print(f"[WARN] Model {model} failed: {e}")
-            continue
+                    break
+                if e.code == 429:
+                    if is_daily_quota_error(err_txt):
+                        disabled_models.add(model)
+                        break
+                    rpm_limited_counts[model] += 1
+                    if retry == 0:
+                        time.sleep(16.0)
+                        continue
+                    if rpm_limited_counts[model] >= 2:
+                        disabled_models.add(model)
+                    break
+                if e.code in (400, 500, 503):
+                    break
+                return None, "extractive"
+            except Exception as e:
+                print(f"[WARN] Model {model} failed: {e}")
+                break
 
     return None, "extractive"
 
@@ -372,21 +521,26 @@ def write_distilled_card(item: dict, rec: dict) -> str:
 def rebuild_core_trackers(journal: dict) -> None:
     CORE_DIR.mkdir(parents=True, exist_ok=True)
     chats = journal.get("chats", {})
+    today = date.today()
 
     all_mistakes = []
     all_mocks = []
-    topic_counts = Counter()
-    error_counts = Counter()
+    topic_counts: Counter = Counter()
+    error_counts: Counter = Counter()
+    latest_topic_action: dict[tuple[str, str], dict] = {}
 
     for rel, rec in chats.items():
+        d_str = rec.get("date", "")
         for m in rec.get("mistakes", []):
-            subj = (m.get("subject") or rec.get("subject") or "General").strip()
-            topic = (m.get("topic") or "General").strip()
+            subj, topic = canonicalize_subject_and_topic(
+                m.get("subject") or rec.get("subject") or "General",
+                m.get("topic") or "General",
+            )
             err = (m.get("error") or "Review").strip()
             plat = (m.get("platform") or "Self").strip()
             act = (m.get("action") or "").strip()
             entry = {
-                "date": rec.get("date", ""),
+                "date": d_str,
                 "subject": subj,
                 "topic": topic,
                 "platform": plat,
@@ -397,10 +551,13 @@ def rebuild_core_trackers(journal: dict) -> None:
             all_mistakes.append(entry)
             topic_counts[(subj, topic)] += 1
             error_counts[err] += 1
+            prev_t = latest_topic_action.get((subj, topic))
+            if not prev_t or d_str >= prev_t["date"]:
+                latest_topic_action[(subj, topic)] = entry
 
         for mk in rec.get("mocks", []):
             all_mocks.append({
-                "date": rec.get("date", ""),
+                "date": d_str,
                 "platform": mk.get("platform", "Mock"),
                 "exam": mk.get("exam", "SBI PO"),
                 "score": mk.get("score", "-"),
@@ -409,14 +566,32 @@ def rebuild_core_trackers(journal: dict) -> None:
                 "source": rel,
             })
 
-    # 1. Weak Areas & Mistake Radar.md
+    # Spaced-repetition due queue (1d, 3d, 7d, 14d, 21d intervals)
+    due_today = []
+    for (subj, topic), info in latest_topic_action.items():
+        try:
+            d_obj = datetime.strptime(info["date"], "%Y-%m-%d").date()
+            age = (today - d_obj).days
+        except Exception:
+            age = 1
+        if age in (1, 3, 7, 14, 21) or (age == 0 and topic_counts[(subj, topic)] >= 2):
+            due_today.append((topic_counts[(subj, topic)], age, subj, topic, info["action"]))
+    due_today.sort(key=lambda x: (x[0], -x[1]), reverse=True)
+
     radar = [
         "# Weak Areas & Mistake Radar",
         "",
-        f"> Auto-generated on `{date.today().isoformat()}` | Tracked Mistakes: **{len(all_mistakes)}**",
+        f"> Auto-generated on `{today.isoformat()}` | Tracked Mistakes: **{len(all_mistakes)}**",
         "",
-        "## Top Recurring Weak Topics",
+        "## 🔥 Due Today for Spaced Revision",
     ]
+    if due_today:
+        for cnt, age, subj, topic, act in due_today[:8]:
+            radar.append(f"- **{subj} → {topic}** ({cnt}x, {age}d ago) — Drill: {act}")
+    else:
+        radar.append("- No interval drills due today; focus on top recurring weak topics below.")
+
+    radar.extend(["", "## Top Recurring Weak Topics"])
     if topic_counts:
         for (subj, topic), cnt in topic_counts.most_common(15):
             radar.append(f"- **{subj} → {topic}** ({cnt}x)")
@@ -442,7 +617,7 @@ def rebuild_core_trackers(journal: dict) -> None:
     sb = [
         "# Mock Scoreboard (SBI PO 2027)",
         "",
-        f"> Updated `{date.today().isoformat()}` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda",
+        f"> Updated `{today.isoformat()}` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda",
         "",
         "| Date | Platform | Exam | Score | Percentile | Weakest Area |",
         "|---|---|---|---|---|---|",
@@ -458,7 +633,6 @@ def rebuild_core_trackers(journal: dict) -> None:
     (CORE_DIR / "Mock Scoreboard.md").write_text("\n".join(sb) + "\n", encoding="utf-8")
 
     # 3. Preparation Timeline.md
-    today = date.today()
     days_prelims = (PRELIMS_TARGET - today).days
     days_mains = (MAINS_TARGET - today).days
     phase = (
@@ -476,8 +650,8 @@ def rebuild_core_trackers(journal: dict) -> None:
         f"- **Total Distilled Chats:** {len(chats)}",
         "",
         "## Weekly Focus Priorities",
+        "- Clear `Due Today for Spaced Revision` drills before starting new mock tests.",
         "- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.",
-        "- Review top 3 recurring items in `core/Weak Areas & Mistake Radar.md` before every weekend mock.",
     ]
     (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
 
@@ -496,7 +670,6 @@ def main() -> None:
     discovered = discover_chat_files()
     discovered_paths = {d["rel_path"] for d in discovered}
 
-    # Prune deleted chats from journal & distilled/
     for old_rel in list(chats_map.keys()):
         if old_rel not in discovered_paths:
             old_dist = chats_map[old_rel].get("distilled_path")
@@ -526,7 +699,6 @@ def main() -> None:
     to_process.sort(key=lambda x: (x[0], x[1]), reverse=True)
     pending_items = [x[2] for x in to_process]
 
-    # Build packed batches (<= 5 chats and <= 55KB per call)
     packs = []
     cur_pack = []
     cur_chars = 0
@@ -544,7 +716,7 @@ def main() -> None:
     api_calls = 0
     processed_count = 0
     disabled_models: set[str] = set()
-    rate_limited_counts: Counter = Counter()
+    rpm_limited_counts: Counter = Counter()
 
     for pack in packs:
         llm_results = None
@@ -555,7 +727,7 @@ def main() -> None:
             if api_calls > 0:
                 time.sleep(RPM_SLEEP_SEC)
             llm_results, used_model = call_gemini_pack(
-                pack, models, api_key, disabled_models, rate_limited_counts
+                pack, models, api_key, disabled_models, rpm_limited_counts
             )
             api_calls += 1
 
@@ -571,15 +743,31 @@ def main() -> None:
         for item in pack:
             r = by_path.get(item["rel_path"]) or by_title.get(item["title"].lower())
             if r:
-                explicit = parse_explicit_tracks(item["text"])
-                existing_mistakes = r.get("mistakes") or []
-                seen_keys = {
-                    (str(m.get("topic", "")).lower(), str(m.get("error", "")).lower())
-                    for m in existing_mistakes
-                }
-                for ex in explicit:
-                    if (ex["topic"].lower(), ex["error"].lower()) not in seen_keys:
-                        existing_mistakes.append(ex)
+                raw_mistakes = r.get("mistakes") or []
+                normalized_mistakes = []
+                seen_keys = set()
+                for m in raw_mistakes:
+                    subj, topic = canonicalize_subject_and_topic(
+                        str(m.get("subject") or item["subject"]),
+                        str(m.get("topic") or "General"),
+                    )
+                    err = str(m.get("error") or "Review").strip()
+                    key = (subj.lower(), topic.lower(), err.lower())
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        normalized_mistakes.append({
+                            "subject": subj,
+                            "topic": topic,
+                            "platform": str(m.get("platform") or "Self").strip(),
+                            "error": err,
+                            "action": str(m.get("action") or "").strip(),
+                        })
+
+                for ex in parse_explicit_tracks(item["text"]):
+                    key = (ex["subject"].lower(), ex["topic"].lower(), ex["error"].lower())
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        normalized_mistakes.append(ex)
 
                 rec = {
                     "sha1": item["sha1"],
@@ -591,7 +779,7 @@ def main() -> None:
                     "summary": str(r.get("summary", "")).strip(),
                     "key_facts": [str(k).strip() for k in (r.get("key_facts") or []) if str(k).strip()],
                     "concepts": [str(c).strip().lower() for c in (r.get("concepts") or []) if str(c).strip()],
-                    "mistakes": existing_mistakes,
+                    "mistakes": normalized_mistakes,
                     "mocks": r.get("mocks") or [],
                     "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 }
