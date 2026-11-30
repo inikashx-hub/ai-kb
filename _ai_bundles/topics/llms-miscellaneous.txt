@@ -1,82 +1,66 @@
-# Topic Cold Index: miscellaneous (14 cold bundle(s))
+# Topic Cold Index: miscellaneous (11 cold bundle(s))
 # Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part1.98664241.md (32.7 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part1.b6b7cf2f.md (32.7 KB)
   Topic Group: miscellaneous-part1
-  - File: Optimizing Two-Step LLM Routing [Part 1/14] (2026-11-29)
+  - File: Optimizing Two-Step LLM Routing [Part 1/12] (2026-11-30)
     Questions: Read every URL above via URL context and answer my question with exact FILE citations. Wait, I will give anoth... | Read every URL above via URL context and answer my question with exact FILE citations. Is there any upgrade le...
     Sections: 1. Critical Time-Bomb: Migrate `ScriptProperties` State (500 KB Limit) | 2. RAG Scaling Upgrades in `ai-kb` (`build-kb.py` & `build-kb.yml`) | 3. Bugs & Efficiency Gaps Left in `Untitled 2.gs` (Drive Sync) | 4. Compute, Caching & PDF Edge Cases (`build-pdfs.yml` & `render.py`)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part2.a30ed6c3.md (32.8 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part2.bfffc269.md (32.8 KB)
   Topic Group: miscellaneous-part2
-  - File: Optimizing Two-Step LLM Routing [Part 2/14] (2026-11-29)
+  - File: Optimizing Two-Step LLM Routing [Part 2/12] (2026-11-30)
     Sections: Quick Setup Checklist (30 Seconds) | Replace ALL of `Untitled.gs` (Select All → Delete → Paste)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part3.2808beb1.md (32.8 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part3.ffbca7cb.md (32.8 KB)
   Topic Group: miscellaneous-part3
-  - File: Optimizing Two-Step LLM Routing [Part 3/14] (2026-11-29)
+  - File: Optimizing Two-Step LLM Routing [Part 3/12] (2026-11-30)
     Sections: Next Step
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part4.730d9407.md (32.8 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part4.73513c29.md (32.8 KB)
   Topic Group: miscellaneous-part4
-  - File: Optimizing Two-Step LLM Routing [Part 4/14] (2026-11-29)
+  - File: Optimizing Two-Step LLM Routing [Part 4/12] (2026-11-30)
     Questions: function inspectExistingState { const props = PropertiesService.getScriptProperties; const keys = props.getKey... | 2
     Sections: 3 Quick Fixes to Complete Setup | Cleanup & Final Test | Step 1: Migrate `md_sync_*` & Unlock Script Properties UI | Step 2: Finish Setup (Once Remaining Keys Drops Below 50)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part5.676b9ef1.md (32.7 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part5.ca762542.md (32.7 KB)
   Topic Group: miscellaneous-part5
-  - File: Optimizing Two-Step LLM Routing [Part 5/14] (2026-11-29)
+  - File: Optimizing Two-Step LLM Routing [Part 5/12] (2026-11-30)
     Questions: Should I delete the exiting .py file to add the new .py file? | I have provided the old .py code. How does our new replacement affect the establishment pipeline?
     Sections: File 2: `.github/workflows/build-kb.yml` | Verify After Pushing Both Files to `inikashx-hub/ai-kb` | What Actually Needs Upgrading in Your Real `.py` + `build-kb.yml` | Merged Replacement: `build-kb.py` (Keep at Your Existing Script Path)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part6.facaaa64.md (32.8 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part6.c29db078.md (32.8 KB)
   Topic Group: miscellaneous-part6
-  - File: Optimizing Two-Step LLM Routing [Part 6/14] (2026-11-29)
+  - File: Optimizing Two-Step LLM Routing [Part 6/12] (2026-11-30)
     Questions: Should the delete the old .py file and replace it with the new one by creating new file in the main or add .Gi...
     Sections: Updated `.github/workflows/build-kb.yml` | Simplest Path (Recommended on Mobile) | Only If You *Want* to Move It to `.github/scripts/build-kb.py`
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part7.a8cad2e9.md (32.8 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part7.cd3f82b8.md (32.8 KB)
   Topic Group: miscellaneous-part7
-  - File: Optimizing Two-Step LLM Routing [Part 7/14] (2026-11-29)
+  - File: Optimizing Two-Step LLM Routing [Part 7/12] (2026-11-30)
     Questions: name: Build AI Knowledge Bundles on: push: branches: ["main"] paths: - "chats/**" - "core/**" - "kb/**" - "pac... | All the old code files are in the 24 URLs that I have given at the start of this session. How can you miss the...
     Sections: How the Merged `build-kb.py` Works With Your Existing `.yml` | What to Do Right Now | Exact Replacement Built Directly on Your Real Code (``, ``, ``)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part8.e95049a7.md (32.7 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part8.b77241a2.md (32.7 KB)
   Topic Group: miscellaneous-part8
-  - File: Optimizing Two-Step LLM Routing [Part 8/14] (2026-11-29)
+  - File: Optimizing Two-Step LLM Routing [Part 8/12] (2026-11-30)
     Questions: You are messing out again. Apps script sends so many jobs tomy private GitHub repository. You are breaking my ... | I have made dynamic incremental processing of chats in the architecture
     Sections: Apply Steps | Run This Right Now to Stop All Further PDF Jobs (5 Seconds) | What This Fixes Immediately | To Confirm Strict Incremental Mode Is Restored
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part9.71969504.md (32.7 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part9.3aed0b54.md (32.7 KB)
   Topic Group: miscellaneous-part9
-  - File: Optimizing Two-Step LLM Routing [Part 9/14] (2026-11-29)
+  - File: Optimizing Two-Step LLM Routing [Part 9/12] (2026-11-30)
     Questions: Didn't squash history present in your URLs? | name: Squash Git History on: schedule: - cron: '30 21 * * 6' # Weekly: Sunday 03:00 AM IST (Saturday 21:30 UTC...
     Sections: 2. `.github/workflows/build-pdfs.yml` | 3. New File: `.github/workflows/prune-history.yml` (Monthly History Squash) | What to Do With `AI-Studio-pdf-worker` Now | How It Fits Your Current `ai-kb` Pipeline
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part10.79fb598e.md (32.8 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part10.e74cb118.md (32.8 KB)
   Topic Group: miscellaneous-part10
-  - File: Optimizing Two-Step LLM Routing [Part 10/14] (2026-11-29)
+  - File: Optimizing Two-Step LLM Routing [Part 10/12] (2026-11-30)
     Sections: Prefer embedding full distilled cheat sheet for recent chats; fallback to compact <=25 KB 
   Preview: python def parse_frontmatter(text: str) -> tuple[dict[str, str], str]: match = re.match(r"^---\s*\n( ... {totalUrls}} / 20 URLs`; info.classList.toggle("over", totalUrls > 20); }} function renderQuick() {{
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part11.d451308c.md (32.7 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part11.f1cb2b42.md (33.6 KB)
   Topic Group: miscellaneous-part11
-  - File: Optimizing Two-Step LLM Routing [Part 11/14] (2026-11-29)
+  - File: Optimizing Two-Step LLM Routing [Part 11/12] (2026-11-30)
     Questions: I want to use Google AI Studio as a real-time mentor for banking examinations that have subjects such as Maths...
     Sections: File 3 (Edit in Place): `.github/workflows/build-kb.yml` | Setup Steps (1 Minute) | 1. Drive Folder Setup (Your Existing Apps Script Picks This Up Automatically) | 2. The "Living Mentor Memory" Inside `ai-kb` (`core/` + `tracker/`)
-
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part12.30a06cd5.md (32.1 KB)
-  Topic Group: miscellaneous-part12
-  - File: Optimizing Two-Step LLM Routing [Part 12/14] (2026-11-29)
-    Questions: Banking exams: SBI PO level since all other banking examinations covered automatically even though I take othe...
-    Sections: How This Architecture Handles 70–80 Chats/Day Without Dropping Quality | File 1 (Create): `core/Mentor Profile.md` | File 2 (Replace): `distill.py` | File 3 (Edit in Place): `build-kb.py`
-
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part13.bb5bd092.md (32.6 KB)
-  Topic Group: miscellaneous-part13
-  - File: Optimizing Two-Step LLM Routing [Part 13/14] (2026-11-29)
-  Preview: CORE_SUBJECTS = [ ("distilled", "Distilled"), ("maths", "Maths"), ("reasoning", "Reasoning"), ("engl ... ${selected.size} pack(s) • ${totalUrls} / 20 URLs`; info.classList.toggle("over", totalUrls > 20); }
-
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-miscellaneous-part14.b367f5dc.md (25.4 KB)
-  Topic Group: miscellaneous-part14
-  - File: Optimizing Two-Step LLM Routing [Part 14/14] (2026-11-29)
-  Preview: function renderQuick { const j = DATA.journey || { total_chats: 0, mistakes: [] }; document.getEleme ... lish / GA chats, and tap `Copy Core + Recent (Mentor)` in your Pages UI whenever starting a session!

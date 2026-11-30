@@ -1,8 +1,8 @@
-# Subject Pack: miscellaneous (Part 34/37)
+# Subject Pack: miscellaneous (Part 34/34)
 
 
 ---
-## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 11/14]
+## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 11/12]
 
 ```python
       document.getElementById("subInfo").textContent = `${{DATA.repo}} • ${{DATA.packs.length}} pack(s) • Built ${{DATA.built}}`;
@@ -737,3 +737,19 @@ COACHING RULES:
 
 ### Want Me to Build the Tracker Layer Into Your Repo Right Now?
 Tell me just 3 quick things so I tailor `core/Mentor Profile.md`, the `distill.py` telemetry extractor, and the System Prompt to you:
+
+
+---
+## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 12/12]
+
+1. **Which banking exams** are you targeting right now (e.g., IBPS PO, SBI PO, RRB PO, Clerk, RBI Grade B/Assistant) and approximate **Prelims/Mains target months**?
+2. **Which mock platforms** do you mainly use (e.g., Oliveboard, Testbook, PracticeMock, Guidely, Smartkeeda)?
+3. Do you also want a **Journey / Mistake Tracker tab** added directly inside your **`index.html` GitHub Pages UI** alongside the Subject Packs?
+
+---
+
+## User
+
+Banking exams: SBI PO level since all other banking examinations covered automatically even though I take other exam Mocks. Approximate exam date: August 2027(Prelims), September 2027(Mains). Mock Platforms: Oliveboard, Practice mock, Guidely and Smartkeeda. Journey and Mistake tracker. I have about 70-80 chats per day. So, be conscious of any usage constraints without compromising quality of distillation
+
+---

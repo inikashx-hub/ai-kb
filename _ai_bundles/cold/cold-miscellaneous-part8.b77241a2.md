@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 8/14]
+## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 8/12]
 
 ```javascript
 function resolveKbTarget_(file, baseName, rootId) {

@@ -1,50 +1,41 @@
 <!-- source-path: chats/miscellaneous/Optimizing Two-Step LLM Routing.md -->
-<!-- source-sha256: 4da04a92545ec993d67b759a6b6c65263e3356805e6e44eac3d553cc0658a15d -->
+<!-- source-sha256: 94e0f5ae0863bba168b3ee1754a135f6036ce0de1bf61cf89d53b0d362b78304 -->
 <!-- distill-mode: llm -->
 <!-- distill-model: gemini-3.6-flash -->
 
 # Optimizing Two-Step LLM Routing (Distilled)
 
-> **Source:** `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` | **Updated:** 2026-11-29 | **Engine:** `gemini-3.6-flash`
+> **Source:** `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` | **Updated:** 2026-11-30 | **Engine:** `gemini-3.6-flash`
 
 ---
 
 ## TL;DR
-Optimizes multi-tiered LLM routing, packed distillation, and state management for high-volume chat feeds. Replaces Apps Script `ScriptProperties` with Drive-backed JSON state (`_sync_state.json`), auto-shards RAG knowledge indexes to stay within AI Studio context caps, and deploys an automated Gemini fallback cascade pipeline via GitHub Pages.
+Architected a two-stage LLM pipeline migrating Apps Script state from `ScriptProperties` (500 KB limit) to Drive-backed `_sync_state.json`, powering a 2-level `llms.txt` RAG index, an auto-rolling WeasyPrint PDF generator (>18 MB split), and a Gemini API model cascade telemetry tracker.
 
 ---
 
 ## Key Concepts, Rules & Formulas
 
-### 1. Storage, PDF & Sync Caps
-* **Apps Script Limits**: `ScriptProperties` cap = 500 KB (>50 keys locks IDE settings UI). Checkpoints: Phase 1 (120s), Phase 2 (190s), Phase 3 (240s). Max JSON payload = 18 MB (`MAX_JSON_BYTES`).
-* **PDF Engine**: Batch interval = 4h, idle debounce = 25m. Single PDF split cap = 15 MB (`MAX_SINGLE_PDF_BYTES`). Uploads exceeding 18 MB (`MAX_UPLOAD_PDF_BYTES`) trigger auto-rollover to `(Part N+1).pdf`.
-* **State Sync**: Driven by `_sync_state.json` via Drive. Folders track structural signatures (`folderName|parentId|isKbFolder|isCoreFolder`). Sync dispatch occurs in batches (`KB_MAX_BATCH_FILES = 25`).
+### System Quotas & Thresholds
+* **Apps Script (GAS) & Drive**: `ScriptProperties` hard cap **500 KB** total (UI locks at **>50 keys**). V8 Heap guards: `MAX_JSON_BYTES = 18 MB`, `MAX_SINGLE_PDF_BYTES = 15 MB`. Execution time guards: 120s (Phase 1), 190s (Phase 2), 240s (Phase 3). `LockService.waitLock(20000)`.
+* **RAG & Routing Limits**: `MAX_PART_BYTES = 35 KB` (URL context cap), `MAX_INDEX_BYTES = 30 KB` (`llms.txt` shards), `MAX_URLS_PER_PROMPT = 20`. `hot-core.md` combined budget $\le 34 \text{ KB}$ (1-URL context window).
+* **Batching & Debounce Timers**:
+  * *PDF Worker*: `DISPATCH_INTERVAL = 4h`, `IDLE_DEBOUNCE = 25m`, `PDF_DELAY = 1000ms`.
+  * *KB Sync*: `KB_DISPATCH_INTERVAL = 4h`, `KB_IDLE_DEBOUNCE = 15m`, `KB_MAX_BATCH_FILES = 25`.
+  * *Distillator*: Sleep delay 4.0s/call (`MAX_DISTILL_PER_RUN = 15–25`).
 
-### 2. Context Limits & Routing Architecture
-* **AI Studio Constraints**: Context limit = 20 URLs/prompt. Split/Bundle max = 34 KB (`MAX_BUNDLE_BYTES`). Topic Index shard cap = 30 KB (`MAX_INDEX_BYTES`), autosharding to `llms-<topic>-N.txt`. Individual context chunk limit = 35 KB (`MAX_PART_BYTES`).
-* **2-Level Routing Index**:
-  1. **Master (`llms.txt`)**: Points to `hot-core.md`, `hot-recent.md`, and Topic Indexes.
-  2. **Topic Indexes (`llms-<topic>.txt`)**: Contains doc metadata, headings, and prompts. When subject packs exceed 20 parts, context switches to 1-URL Topic Index routing (directing models to select 1–8 target URLs).
-* **Hot Context Budgets (`MAX_BUNDLE_BYTES` = 34 KB)**:
-  * `Weak Areas & Mistake Radar.md`: Capped to $\le$12 KB (top 25 active mistakes).
-  * `Preparation Timeline.md`: Capped to $\le$6 KB (rolling 8-week log).
-  * `hot-recent.md`: 14-day window (`RECENT_DAYS`), chats >25 KB use condensed reference entries.
-
-### 3. Distillation Engine & Gemini Rate Limits
-* **Quota Management**: `gemini-4-hydrogen` Free Tier (~5 RPM, 250K TPM, 20 RPD).
-* **Pacing & Thresholds**: Sleep `13.0s` between calls. `MAX_DISTILL_CALLS_PER_RUN = 16`.
-  * $\le 1.8 \text{ KB}$ (`COMPACT_BYTES`): Processed locally in Python without API calls.
-  * $> 22 \text{ KB}$ (`SOLO_CHAT_THRESHOLD`): Executed as solo API calls.
-  * $> 150 \text{ KB}$ (`MEGA_CHAT_CHAR_LIMIT`): Segmented via map-reduce (max 4 segments).
-* **Packing Budget**: Packs up to **5 chats** (`PACK_MAX_CHATS`) or **55 KB** (`PACK_MAX_CHARS`) per API request (~12–15K tokens).
-* **Fallback Cascade Chain**: `gemini-4-hydrogen` $\rightarrow$ `gemini-3.8-flash` $\rightarrow$ `gemini-3.6-flash` $\rightarrow$ `gemini-3.5-flash-lite` $\rightarrow$ `gemini-3.1-flash-lite` $\rightarrow$ `Offline Extractive Python`.
+### Model Routing Cascade Chain
+1. `gemini-4-hydrogen` (Primary reasoning)
+2. `gemini-3.8-flash` (First fallback)
+3. `gemini-3.6-flash` (Second fallback)
+4. `gemini-3.5-flash-lite` (High-quota safety net)
+5. Offline Extractive Python Parser (Zero-API local fallback)
 
 ---
 
-## Final Working Code & Pipelines
+## Final Working Code / Config / Decisions ONLY
 
-### 1. Apps Script PDF Baseline Settlement
+### 1. Settling GAS State to Prevent PDF Floods (`Untitled 2.gs`)
 ```javascript
 function stopPdfFloodAndRestoreBaseline() {
   const props = PropertiesService.getScriptProperties();
@@ -57,7 +48,7 @@ function stopPdfFloodAndRestoreBaseline() {
     for (const id of Object.keys(state.files || {})) {
       const rec = state.files[id];
       if (rec && rec.t && !rec.pt && !rec.p) {
-        rec.pt = rec.t; // Mark legacy records as settled to stop queueing floods
+        rec.pt = rec.t; // Mark legacy records as baseline-settled
         delete rec.qa; delete rec.qt;
       }
     }
@@ -68,80 +59,49 @@ function stopPdfFloodAndRestoreBaseline() {
 }
 ```
 
-### 2. PDF Worker Rollover Guard (`render.py`)
+### 2. PDF Auto-Rollover & Conflict-Free Job Deletion (`render.py`)
 ```python
-if upload_mode == 'append' and len(final_pdf_bytes) > MAX_UPLOAD_PDF_BYTES:
+# >18MB PDF Auto-Rollover
+if upload_mode == 'append' and len(final_pdf_bytes) > 18 * 1024 * 1024:
     upload_mode = 'new_part'
     upload_part = int(job.get('part') or 1) + 1
     upload_pdf_name = f"{job['baseName']} (Part {upload_part}).pdf"
     part_md = f"# {job['baseName']} (Part {upload_part})\n\n" + re.sub(r'^#\s+.*?\n+', '', job['mdText'], count=1)
-    part_html = build_html(part_md, job.get('assets', []), upload_pdf_name, is_continuation=True)
-    final_pdf_bytes = weasyprint.HTML(string=part_html).write_pdf()
+    final_pdf_bytes = weasyprint.HTML(string=build_html(part_md, job.get('assets', []), upload_pdf_name, True)).write_pdf()
+
+# GitHub Job File Deletion Handling 409/422/5xx SHA Stale Errors
+def delete_github_job(rel_path: str, token: str, repo: str):
+    r_del = requests.delete(url, headers=headers, json={'message': f'Done {rel_path}', 'sha': sha}, timeout=20)
+    if r_del.status_code in (409, 422, 500, 502, 503):
+        r_get = requests.get(url, headers=headers, timeout=20)
+        if r_get.status_code == 200:
+            requests.delete(url, headers=headers, json={'message': f'Done {rel_path}', 'sha': r_get.json().get('sha')}, timeout=20)
 ```
 
-### 3. Unified GitHub Actions CI/CD Pipeline (`build-kb.yml`)
-```yaml
-name: Build AI Knowledge Bundles
-on:
-  push:
-    branches: ["main"]
-    paths: ["chats/**", "core/**", "kb/**", "distilled/**", "packs.json", "distill.py", "build-kb.py"]
-  workflow_dispatch:
+### 3. Single-Pass Telemetry Extraction & Aggregation (`distill.py`)
+```python
+EXTRACTION_PROMPT = """Extract content into two blocks separated by '===TELEMETRY===':
+1. DENSE CHEAT SHEET (Markdown format).
+===TELEMETRY===
+Valid JSON: {"subject": "string", "topic": "string", "mistakes": [{"subtopic": "string", "cause": "Concept Gap|Silly Calculation|Time Trap / Speed|Misread / Option Trap", "rule_to_fix": "string"}]}"""
 
-concurrency:
-  group: "build-and-pages"
-  cancel-in-progress: false
-
-jobs:
-  build-and-deploy:
-    runs-on: ubuntu-latest
-    permissions: { contents: write, pages: write, id-token: write }
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - name: Distill & Rebuild Bundles
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
-          MAX_DISTILL_CALLS_PER_RUN: "16"
-          DISTILL_SLEEP_SEC: "13.0"
-        run: |
-          python3 distill.py
-          python3 build-kb.py
-          [ -f _ai_bundles/packs.html ] && cp _ai_bundles/packs.html index.html
-          touch .nojekyll
-      - name: Commit Changes
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add distilled/ tracker/ core/ _ai_bundles/ index.html .nojekyll
-          if ! git diff --staged --quiet; then
-            git commit -m "chore: distill chats, update tracker, rebuild bundles [skip ci]"
-            git pull --rebase origin main || true
-            git push
-          fi
-      - name: Deploy Pages
-        run: |
-          mkdir -p _site && cp index.html .nojekyll _site/ && cp -r _ai_bundles _site/
-        uses: actions/upload-pages-artifact@v3
-        with: { path: _site }
-  deploy-pages:
-    needs: build-and-deploy
-    runs-on: ubuntu-latest
-    environment: { name: github-pages, url: ${{ steps.deployment.outputs.page_url }} }
-    steps:
-      - uses: actions/deploy-pages@v4
-        id: deployment
+def extract_and_aggregate(chat_text: str, client: genai.Client) -> tuple[str, dict]:
+    res = client.models.generate_content(model="gemini-2.5-flash", contents=[EXTRACTION_PROMPT, chat_text])
+    raw = res.text or ""
+    if "===TELEMETRY===" in raw:
+        summary, json_str = raw.split("===TELEMETRY===", 1)
+        try: telemetry = json.loads(re.sub(r"```json|```", "", json_str).strip())
+        except Exception: telemetry = {"subject": "General", "topic": "Misc", "mistakes": []}
+        return summary.strip(), telemetry
+    return raw.strip(), {"subject": "General", "topic": "Misc", "mistakes": []}
 ```
 
 ---
 
 ## Gotchas & Pitfalls
 
-* **Apps Script Property UI Read-Only Lockout**: Storing >50 keys locks the IDE settings screen. Run legacy property purging (`migrateLegacyPropsAndUnlockUI()`) to clear obsolete keys before writing new configurations.
-* **LaTeX Math Group Corruption**: String `.replace()` using `"$1"` or `"$$"` corrupts stashed LaTeX blocks. Use functional callbacks for replacement: `out.replace('@@STASH_' + i + '@@', () => val);`.
-* **Premature Cooldown Stamping**: Setting `KB_DISPATCH_STATE_KEY` on early loop exit starves items past `KB_MAX_BATCH_FILES` (25). Update timestamp **only** when `hasMoreKbPending === false`.
-* **Jekyll Folder Suppression**: GitHub Pages ignores `_ai_bundles/` by default because of the leading underscore. You **must** generate a `.nojekyll` file in both root and `_site/`.
-* **Infinite CI Loops**: Failing to include `[skip ci]` in automated GitHub Action commit messages causes recursive, infinite action executions.
+* **GAS Legacy State Floods**: Migrating legacy `md_sync_*` properties to `_sync_state.json` without `pt` (PDF updated) forces the renderer to compile hundreds of historical Markdown files. Run `stopPdfFloodAndRestoreBaseline()` immediately post-migration.
+* **Cold-Start GAS OOM (31s Crash)**: Scanning folders without pre-existing `folderSignatures` triggers a full sweep of all files. Skip deep scanning if `!hasBaselineSigs`, filter out binary MIME types, and bypass files `>18 MB`.
+* **LaTeX Math Corruption**: Native JS `String.replace(str, val)` evaluates `$$` as a `$` character substitution. Use replacer functions `() => val` when inserting LaTeX blocks.
+* **GAS UI Lockout**: Exceeding 50 `ScriptProperties` keys locks the GAS admin UI into read-only mode. Keep only core operational tokens in properties; offload sync state to Drive.
+* **GitHub Actions Commit Race**: High-volume runs cause git push collisions. Pipeline scripts must run `git pull --rebase origin main` before invoking `git push`.

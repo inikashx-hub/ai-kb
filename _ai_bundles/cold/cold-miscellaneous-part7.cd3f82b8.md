@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 7/14]
+## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 7/12]
 
 1. Create **`.github/scripts/build-kb.py`** with the new code.
 2. **Delete** the old `.py` file from root so you don't have two copies.

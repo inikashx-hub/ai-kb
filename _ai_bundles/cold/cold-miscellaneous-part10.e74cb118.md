@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 10/14]
+## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 10/12]
 
 ```python
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:

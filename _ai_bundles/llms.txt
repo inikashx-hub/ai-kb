@@ -21,6 +21,6 @@
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-english.txt
 - Includes: Adjectives (2026-11-28)
 
-## Group: `miscellaneous` (14 cold bundle(s))
+## Group: `miscellaneous` (11 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-miscellaneous.txt
-- Includes: Optimizing Two-Step LLM Routing (2026-11-29)
+- Includes: Optimizing Two-Step LLM Routing (2026-11-30)

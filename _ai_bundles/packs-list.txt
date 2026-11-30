@@ -120,7 +120,7 @@ Read every URL above via URL context and answer my question with exact FILE cita
 # SUBJECT: Miscellaneous
 # ========================================
 
-## PACK: Miscellaneous (All) [miscellaneous] (37 Parts — Topic Index)
+## PACK: Miscellaneous (All) [miscellaneous] (34 Parts — Topic Index)
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-index.md
 Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.
 

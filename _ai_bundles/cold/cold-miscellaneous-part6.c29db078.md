@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 6/14]
+## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 6/12]
 
 ```python
     master_header = [ "# Knowledge Base Master Directory (2-Level Index)", "# Tier 1 (Always-ready): paste hot-core.md and/or hot-recent.md directly.", f"# Hot Core: {' | '.join(hot_core_urls)}", f"# Hot Recent (14d Digest): {RAW_BASE}/_ai_bundles/hot-recent.md", f"# 1-Turn Static Packs List: {RAW_BASE}/_ai_bundles/packs-list.txt", "", "## Routing Instructions", "1. Output ONLY the matching Topic Index URL(s) (`llms-*.txt`) below for the user's question.", "2. In Turn 2, read that Topic Index to pick the exact 1 to 8 Cold Bundle URLs.", "", f"## Tier 2 Topic Sub-Indexes ({len(cold_groups)} groups)", "", ]

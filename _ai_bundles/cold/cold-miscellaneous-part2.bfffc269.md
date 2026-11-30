@@ -1,422 +1,10 @@
-# Cold Knowledge Bundle: miscellaneous-part3
+# Cold Knowledge Bundle: miscellaneous-part2
 
 
 ---
-## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 3/14]
+## FILE: `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 2/12]
 
 ```javascript
-      let data = null;
-      try {
-        data = JSON.parse(rawStr);
-      } catch (_) {
-        rawStr = null;
-        continue;
-      }
-      rawStr = null;
-
-      let turns = extractTurnsFromAiStudioJson_(data);
-      data = null;
-      if (!turns.length) continue;
-
-      const cleanTitle = sanitizeFileName_(stripKbTags_(file.getName().replace(/\.json$/i, '')));
-      const totalTurns = turns.length;
-      const newPrefixHash = computeTurnsPrefixHash_(turns, totalTurns);
-
-      let existingPdf = null;
-      if (rec.p) {
-        try {
-          existingPdf = DriveApp.getFileById(rec.p);
-          if (existingPdf.isTrashed()) existingPdf = null;
-        } catch (_) {
-          existingPdf = null;
-        }
-      }
-      if (!existingPdf && rec.p) {
-        rec.p = '';
-        rec.pt = 0;
-        rec.tc = 0;
-        rec.th = '';
-        rec.part = 1;
-        rec.partStartTc = 0;
-        state.files[id] = rec;
-        pdfPatches[id] = rec;
-      }
-
-      let mode = 'full';
-      let part = 1;
-      let partStartTc = 0;
-      let turnsToSend = turns;
-      let existingPdfId = '';
-
-      if (existingPdf && rec.tc > 0 && rec.tc <= totalTurns && rec.th) {
-        const currentPrefixHash = computeTurnsPrefixHash_(turns, rec.tc);
-        if (currentPrefixHash === rec.th) {
-          if (totalTurns === rec.tc) {
-            rec.pt = rec.t;
-            state.files[id] = rec;
-            pdfPatches[id] = rec;
-            turns = null;
-            continue;
-          }
-          if (existingPdf.getSize() < CONFIG.MAX_SINGLE_PDF_BYTES) {
-            mode = 'append';
-            part = rec.part || 1;
-            partStartTc = rec.partStartTc || 0;
-            turnsToSend = turns.slice(rec.tc);
-            existingPdfId = existingPdf.getId();
-          } else {
-            mode = 'new_part';
-            part = (rec.part || 1) + 1;
-            partStartTc = rec.tc;
-            turnsToSend = turns.slice(rec.tc);
-          }
-        }
-      }
-
-      const pdfName = cleanTitle + (part > 1 ? ' (Part ' + part + ').pdf' : '.pdf');
-      let jobPayload = {
-        fileId: id,
-        title: cleanTitle + (part > 1 ? ' (Part ' + part + ')' : ''),
-        pdfName: pdfName,
-        mode: mode,
-        existingPdfId: existingPdfId,
-        part: part,
-        partStartTc: partStartTc,
-        totalTurns: totalTurns,
-        prefixHash: newPrefixHash,
-        sourceUpdatedMs: rec.t,
-        turns: turnsToSend,
-        webAppUrl: webAppUrl,
-        callbackSecret: callbackSecret
-      };
-      turns = null;
-      turnsToSend = null;
-
-      pushJobToGitHub_(pdfToken, 'jobs/' + id + '.json', jobPayload);
-      jobPayload = null;
-      queuedPdfCount++;
-
-      if (CONFIG.PDF_DELAY_MS > 0 && i < pendingPdfIds.length - 1) {
-        Utilities.sleep(CONFIG.PDF_DELAY_MS);
-      }
-    }
-
-    if (Object.keys(pdfPatches).length > 0) {
-      saveSyncStatePatch_(props, mdFolder, pdfPatches, null, startTime);
-    }
-
-    if (queuedPdfCount > 0) {
-      dispatchGitHubWorkflow_(pdfToken);
-      if (!paused) {
-        props.setProperty(CONFIG.DISPATCH_STATE_KEY, String(Date.now()));
-      }
-      Logger.log('Queued ' + queuedPdfCount + ' PDF job(s) to GitHub.');
-    }
-  }
-
-  /* ------------------------------------------------------------------------
-   * PHASE 3: Batched Selective Sync to Public ai-kb (Git Data API)
-   * ---------------------------------------------------------------------- */
-  const kbToken = props.getProperty(CONFIG.KB_GITHUB_TOKEN_KEY) || pdfToken;
-  const lastKbDispatch = Number(props.getProperty(CONFIG.KB_DISPATCH_STATE_KEY) || 0);
-
-  let newestKbActivityMs = 0;
-  const pendingKbIds = [];
-
-  for (let i = 0; i < allFileIds.length; i++) {
-    const id = allFileIds[i];
-    const rec = state.files[id];
-    if (!rec) continue;
-    const target = rec.kbTarget || '';
-    const pushedPath = rec.kbP || '';
-    const isDirty = (target !== pushedPath) || (target !== '' && rec.kbT !== rec.t);
-    if (isDirty) {
-      pendingKbIds.push(id);
-      if (rec.t && rec.t > newestKbActivityMs) newestKbActivityMs = rec.t;
-    }
-  }
-
-  const kbIntervalPassed = (Date.now() - lastKbDispatch) >= CONFIG.KB_DISPATCH_INTERVAL_MS;
-  const kbIdlePassed = newestKbActivityMs === 0 || (Date.now() - newestKbActivityMs) >= CONFIG.KB_IDLE_DEBOUNCE_MS;
-  const canDispatchKb = Boolean(
-    !paused &&
-    kbToken &&
-    pendingKbIds.length > 0 &&
-    (opts.forceDispatchKb || (kbIntervalPassed && kbIdlePassed))
-  );
-
-  if (canDispatchKb) {
-    let cursor = 0;
-    let totalBatchesPushed = 0;
-
-    while (cursor < pendingKbIds.length) {
-      if (Date.now() - startTime > 240000) {
-        paused = true;
-        Logger.log('Phase 3 time guard reached.');
-        break;
-      }
-
-      const kbOps = [];
-      const batchFileUpdates = [];
-
-      while (cursor < pendingKbIds.length) {
-        const id = pendingKbIds[cursor];
-        const rec = state.files[id];
-        const target = rec.kbTarget || '';
-        const pushedPath = rec.kbP || '';
-        const opsForThisFile = [];
-
-        if (pushedPath && pushedPath !== target) {
-          opsForThisFile.push({ action: 'delete', path: pushedPath });
-        }
-        if (target && rec.m) {
-          try {
-            const mdFile = DriveApp.getFileById(rec.m);
-            if (!mdFile.isTrashed()) {
-              opsForThisFile.push({
-                action: 'upsert',
-                path: target,
-                content: mdFile.getBlob().getDataAsString()
-              });
-            }
-          } catch (_) {}
-        }
-
-        if (kbOps.length > 0 && kbOps.length + opsForThisFile.length > CONFIG.KB_MAX_BATCH_FILES) {
-          break;
-        }
-
-        for (let k = 0; k < opsForThisFile.length; k++) kbOps.push(opsForThisFile[k]);
-        batchFileUpdates.push({ id: id, newTarget: target, newT: target ? rec.t : 0 });
-        cursor++;
-
-        if (kbOps.length >= CONFIG.KB_MAX_BATCH_FILES) {
-          break;
-        }
-      }
-
-      if (kbOps.length > 0) {
-        pushBatchToGitHubRepo_(
-          kbToken,
-          CONFIG.KB_GITHUB_OWNER,
-          CONFIG.KB_GITHUB_REPO,
-          CONFIG.KB_GITHUB_BRANCH,
-          kbOps,
-          'Sync ' + batchFileUpdates.length + ' KB file(s) from Drive'
-        );
-        totalBatchesPushed++;
-      }
-
-      if (batchFileUpdates.length > 0) {
-        const kbPatches = {};
-        for (let u = 0; u < batchFileUpdates.length; u++) {
-          const upd = batchFileUpdates[u];
-          const nextRec = Object.assign({}, state.files[upd.id]);
-          nextRec.kbP = upd.newTarget;
-          nextRec.kbT = upd.newT;
-          state.files[upd.id] = nextRec;
-          kbPatches[upd.id] = nextRec;
-        }
-        saveSyncStatePatch_(props, mdFolder, kbPatches, null, startTime);
-      }
-
-      if (!opts.drainAllKbBatches) {
-        break;
-      }
-    }
-
-    const hasMoreKbPending = cursor < pendingKbIds.length;
-    if (!hasMoreKbPending && !paused) {
-      props.setProperty(CONFIG.KB_DISPATCH_STATE_KEY, String(Date.now()));
-    } else if (hasMoreKbPending) {
-      Logger.log('Remaining KB files queued (' + (pendingKbIds.length - cursor) + '); skipping 4h cooldown so next run drains.');
-    }
-    Logger.log('Phase 3 pushed ' + totalBatchesPushed + ' KB commit(s).');
-  }
-
-  if (!paused && !opts.skipScanCursorUpdate) {
-    props.setProperty(CONFIG.SCAN_STATE_KEY, scanWindowEndIso);
-  }
-}
-
-/* ============================================================================
- * FILE FILTER & DRIVE-BACKED STATE ENGINE
- * ========================================================================== */
-
-function isAllowedSourceFile_(file, rawName) {
-  if (!rawName || rawName === CONFIG.STATE_FILE_NAME) return false;
-  const mime = String(file.getMimeType() || '').toLowerCase();
-  if (
-    mime.indexOf('application/vnd.google-apps.') === 0 ||
-    mime.indexOf('image/') === 0 ||
-    mime.indexOf('video/') === 0 ||
-    mime.indexOf('audio/') === 0 ||
-    mime === 'application/pdf' ||
-    mime === 'application/zip'
-  ) {
-    return false;
-  }
-  if (/\.(pdf|png|jpe?g|gif|webp|mp4|mp3|wav|zip|tar|gz)$/i.test(rawName)) {
-    return false;
-  }
-  return true;
-}
-
-function getOrCreateStateFile_(props, mdFolder) {
-  const cachedId = props.getProperty(CONFIG.STATE_FILE_ID_KEY);
-  if (cachedId) {
-    try {
-      const f = DriveApp.getFileById(cachedId);
-      if (!f.isTrashed()) return f;
-    } catch (_) {}
-  }
-
-  const iter = mdFolder.getFilesByName(CONFIG.STATE_FILE_NAME);
-  if (iter.hasNext()) {
-    const existing = iter.next();
-    if (!existing.isTrashed()) {
-      props.setProperty(CONFIG.STATE_FILE_ID_KEY, existing.getId());
-      return existing;
-    }
-  }
-
-  const initialPayload = JSON.stringify({
-    version: 2,
-    migratedFromProps: false,
-    folderSignatures: {},
-    files: {}
-  });
-  const created = mdFolder.createFile(CONFIG.STATE_FILE_NAME, initialPayload, MimeType.PLAIN_TEXT);
-  props.setProperty(CONFIG.STATE_FILE_ID_KEY, created.getId());
-  return created;
-}
-
-function loadSyncState_(props, mdFolder) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try {
-    const stateFile = getOrCreateStateFile_(props, mdFolder);
-    let state = null;
-    try {
-      state = JSON.parse(stateFile.getBlob().getDataAsString());
-    } catch (_) {}
-
-    if (!state || typeof state !== 'object') {
-      state = { version: 2, migratedFromProps: false, folderSignatures: {}, files: {} };
-    }
-    if (!state.files || typeof state.files !== 'object') state.files = {};
-    if (!state.folderSignatures || typeof state.folderSignatures !== 'object') state.folderSignatures = {};
-
-    if (!state.migratedFromProps) {
-      const allProps = props.getProperties();
-      const oldKeys = [];
-      let importedCount = 0;
-
-      for (const key in allProps) {
-        if (key.indexOf('gh_sync_') === 0) {
-          oldKeys.push(key);
-          const fileId = key.substring(8);
-          try {
-            const parsed = JSON.parse(allProps[key]);
-            if (parsed && typeof parsed === 'object' && !state.files[fileId]) {
-              state.files[fileId] = parsed;
-              importedCount++;
-            }
-          } catch (_) {}
-        } else if (key === 'kb_tracked_ids_v1') {
-          oldKeys.push(key);
-        }
-      }
-
-      state.version = 2;
-      state.migratedFromProps = true;
-      stateFile.setContent(JSON.stringify(state));
-
-      const verify = JSON.parse(DriveApp.getFileById(stateFile.getId()).getBlob().getDataAsString());
-      if (verify && verify.migratedFromProps === true && oldKeys.length > 0) {
-        for (let i = 0; i < oldKeys.length; i++) {
-          props.deleteProperty(oldKeys[i]);
-        }
-        Logger.log('Migrated ' + importedCount + ' records to _sync_state.json and freed ' + oldKeys.length + ' ScriptProperties keys.');
-      }
-    }
-
-    return state;
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function saveSyncStatePatch_(props, mdFolder, patchedFiles, newFolderSignatures, syncStartMs) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try {
-    const stateFile = getOrCreateStateFile_(props, mdFolder);
-    let latest;
-    try {
-      latest = JSON.parse(stateFile.getBlob().getDataAsString());
-    } catch (_) {
-      latest = { version: 2, migratedFromProps: true, folderSignatures: {}, files: {} };
-    }
-    if (!latest.files) latest.files = {};
-    if (!latest.folderSignatures) latest.folderSignatures = {};
-
-    if (newFolderSignatures) {
-      latest.folderSignatures = newFolderSignatures;
-    }
-
-    if (patchedFiles) {
-      const ids = Object.keys(patchedFiles);
-      for (let i = 0; i < ids.length; i++) {
-        const id = ids[i];
-        const patch = patchedFiles[id];
-        const curr = latest.files[id] || {};
-        const merged = Object.assign({}, curr, patch);
-
-        if (curr.doPostTs && syncStartMs && curr.doPostTs >= syncStartMs) {
-          merged.p = curr.p;
-          merged.pt = curr.pt;
-          merged.tc = curr.tc;
-          merged.th = curr.th;
-          merged.part = curr.part;
-          merged.partStartTc = curr.partStartTc;
-          merged.doPostTs = curr.doPostTs;
-        }
-
-        latest.files[id] = merged;
-      }
-    }
-
-    stateFile.setContent(JSON.stringify(latest));
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function updateSingleFileStateFromDoPost_(fileId, updates) {
-  const props = PropertiesService.getScriptProperties();
-  const mdFolder = getOrCreateFolder_(DriveApp.getRootFolder(), CONFIG.MARKDOWN_FOLDER_NAME);
-  const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try {
-    const stateFile = getOrCreateStateFile_(props, mdFolder);
-    let latest;
-    try {
-      latest = JSON.parse(stateFile.getBlob().getDataAsString());
-    } catch (_) {
-      latest = { version: 2, migratedFromProps: true, folderSignatures: {}, files: {} };
-    }
-    if (!latest.files) latest.files = {};
-    const curr = latest.files[fileId] || {};
-    latest.files[fileId] = Object.assign({}, curr, updates, { doPostTs: Date.now() });
-    stateFile.setContent(JSON.stringify(latest));
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-/* ============================================================================
- * FOLDER DISCOVERY & MOVE/RENAME/TRASH-AWARE FILE COLLECTION
  * ========================================================================== */
 
 function getSourceFolders_() {
@@ -429,18 +17,21 @@ function getSourceFolders_() {
     walkSubfolders_(folder, relParts, isKb, isCore, parentId || 'root', outList, seenFolderIds, folderById);
   }
 
+  // 1. Primary "Google AI Studio" folder + all subfolders
   const studioIter = DriveApp.getFoldersByName(CONFIG.SOURCE_FOLDER_NAME);
   while (studioIter.hasNext()) {
     const f = studioIter.next();
     if (!f.isTrashed()) addRootFolder(f, [], false, false, 'root');
   }
 
+  // 2. Top-level "KB" folder + all subfolders
   const kbIter = DriveApp.getFoldersByName('KB');
   while (kbIter.hasNext()) {
     const f = kbIter.next();
     if (!f.isTrashed()) addRootFolder(f, [], true, false, 'root');
   }
 
+  // 3. Any folder containing "KB" or "[core]" in its name anywhere in Drive
   const taggedIter = DriveApp.searchFolders("trashed = false and (title contains 'KB' or title contains 'kb' or title contains '[core]')");
   while (taggedIter.hasNext()) {
     const f = taggedIter.next();
@@ -502,32 +93,30 @@ function collectCandidateFiles_(sourceInfo, state, sinceIso, fullScan) {
   const clearedKbIds = [];
 
   const oldSigs = state.folderSignatures || {};
-  const hasBaselineSigs = Object.keys(oldSigs).length > 0;
   const newSigs = {};
-  let folderSignaturesDirty = !hasBaselineSigs;
+  let folderSignaturesDirty = false;
 
+  // Detect new, renamed, or moved folders
   for (let i = 0; i < sourceInfo.folders.length; i++) {
     const fi = sourceInfo.folders[i];
     const sig = fi.folderName + '|' + fi.parentId + '|' + (fi.isKbFolder ? '1' : '0') + '|' + (fi.isCoreFolder ? '1' : '0');
     newSigs[fi.folderId] = sig;
-    if (hasBaselineSigs && oldSigs[fi.folderId] !== sig) {
+    if (oldSigs[fi.folderId] !== sig) {
       fi.signatureChanged = true;
       folderSignaturesDirty = true;
     }
   }
-
-  if (hasBaselineSigs) {
-    const oldFolderIds = Object.keys(oldSigs);
-    for (let i = 0; i < oldFolderIds.length; i++) {
-      if (!newSigs[oldFolderIds[i]]) {
-        folderSignaturesDirty = true;
-        break;
-      }
+  const oldFolderIds = Object.keys(oldSigs);
+  for (let i = 0; i < oldFolderIds.length; i++) {
+    if (!newSigs[oldFolderIds[i]]) {
+      folderSignaturesDirty = true;
+      break;
     }
   }
 
   for (let i = 0; i < sourceInfo.folders.length; i++) {
     const fi = sourceInfo.folders[i];
+    // Sweep full contents for KB folders and any renamed/moved folder; incremental for regular folders
     const sweepFullFolder = Boolean(fullScan || !sinceIso || fi.isKbFolder || fi.signatureChanged);
     const iter = sweepFullFolder
       ? fi.folder.getFiles()
@@ -550,6 +139,7 @@ function collectCandidateFiles_(sourceInfo, state, sinceIso, fullScan) {
     }
   }
 
+  // Catch files moved OUT of a KB folder (without renaming the folder or editing the file)
   const trackedIds = Object.keys(state.files);
   for (let i = 0; i < trackedIds.length; i++) {
     const id = trackedIds[i];
@@ -564,6 +154,7 @@ function collectCandidateFiles_(sourceInfo, state, sinceIso, fullScan) {
       } else {
         const name = f.getName();
         if (hasKbTag_(name) || hasCoreTag_(name)) {
+          // Still tagged in filename even though moved out of KB folder; queue re-resolution
           const pIter = f.getParents();
           const pid = pIter.hasNext() ? pIter.next().getId() : '';
           const fallbackFolderInfo = sourceInfo.folderById[pid] || {
@@ -583,6 +174,7 @@ function collectCandidateFiles_(sourceInfo, state, sinceIso, fullScan) {
     }
   }
 
+  // Catch files trashed since last scan (e.g. [kb] file deleted from Drive)
   if (!fullScan && sinceIso) {
     const trashedIter = DriveApp.searchFiles("trashed = true and modifiedDate > '" + sinceIso + "'");
     while (trashedIter.hasNext()) {
@@ -710,6 +302,7 @@ function cleanTextArtifacts_(text) {
     return key;
   }
 
+  // Protect code fences, inline code, and LaTeX math before fixing trailing bullet artifacts
   let out = text
     .replace(/```[\s\S]*?```/g, stash)
     .replace(/`[^`\n]+`/g, stash)
@@ -721,8 +314,7 @@ function cleanTextArtifacts_(text) {
     .replace(/\n{3,}/g, '\n\n');
 
   for (let i = 0; i < stashed.length; i++) {
-    const val = stashed[i];
-    out = out.replace('@@STASH_' + i + '@@', function() { return val; });
+    out = out.replace('@@STASH_' + i + '@@', stashed[i]);
   }
   return out.trim();
 }
@@ -862,6 +454,7 @@ function pushBatchToGitHubRepo_(token, owner, repo, branch, ops, commitMessage) 
   const commitObj = githubRequest_(base + '/git/commits/' + headCommitSha, 'get', token, null);
   const baseTreeSha = commitObj.tree.sha;
 
+  // Read existing tree paths to avoid 422 errors if deleting a path already missing on GitHub
   const fullTree = githubRequest_(base + '/git/trees/' + baseTreeSha + '?recursive=1', 'get', token, null);
   const existingPathSet = {};
   if (fullTree && Array.isArray(fullTree.tree)) {
@@ -933,6 +526,7 @@ function doPost(e) {
       return jsonResponse_({ ok: false, error: 'Unauthorized' });
     }
 
+    // Mode 1: Worker requests existing PDF bytes for pypdf append
     if (data.action === 'get_pdf') {
       const pdfFile = DriveApp.getFileById(data.existingPdfId);
       if (pdfFile.isTrashed()) {
@@ -944,25 +538,31 @@ function doPost(e) {
       });
     }
 
+    // Mode 2: Worker uploads rendered PDF bytes
     const fileId = data.fileId;
     const pdfName = data.pdfName;
     const pdfBytes = Utilities.base64Decode(data.pdfBase64);
     const pdfBlob = Utilities.newBlob(pdfBytes, 'application/pdf', pdfName);
     const pdfFolder = getOrCreateFolder_(DriveApp.getRootFolder(), CONFIG.PDF_FOLDER_NAME);
 
+    let savedPdfFile = null;
     if (data.mode === 'append' && data.existingPdfId) {
       try {
         const existing = DriveApp.getFileById(data.existingPdfId);
-        if (!existing.isTrashed()) existing.setTrashed(true);
+        if (!existing.isTrashed()) {
+          // Replace in place by removing old file or creating updated version cleanly
+          existing.setTrashed(true);
+        }
       } catch (_) {}
     }
 
+    // Trash any same-named PDFs in pdfFolder before writing new file
     const sameNameIter = pdfFolder.getFilesByName(pdfName);
     while (sameNameIter.hasNext()) {
       const old = sameNameIter.next();
       if (!old.isTrashed()) old.setTrashed(true);
     }
-    const savedPdfFile = pdfFolder.createFile(pdfBlob);
+    savedPdfFile = pdfFolder.createFile(pdfBlob);
 
     updateSingleFileStateFromDoPost_(fileId, {
       p: savedPdfFile.getId(),
@@ -988,58 +588,390 @@ function jsonResponse_(obj) {
 
 ---
 
-### Next Step
-1. Select all and replace `Untitled.gs`, save, and select **`diagnoseSyncEnvironment`** from the top dropdown → click **Run**.
-2. Paste the Execution Log output here (or if it shows clean counts, run **`syncCleanMarkdown`** and deploy **New version** under **Deploy → Manage deployments**).
+### Quick Setup Checklist (30 Seconds)
+1. **Check `WEB_APP_URL`:** Either set `WEB_APP_URL` in **Project Settings → Script Properties** or paste your `/exec` URL into `CONFIG.WEB_APP_URL` above.
+2. **Re-deploy Web App (`doPost` changed!):** Click **Deploy → Manage deployments → Edit (pencil icon) → Version: New version → Deploy** (this updates your existing `/exec` URL so GitHub Actions uses the new `_sync_state.json`-aware `doPost`).
+3. **Verify migration once:** Run `migrateScriptPropsToDriveNow()` in the editor (or wait for your 15-minute `syncCleanMarkdown` trigger) and check **Execution log** — you should see `_sync_state.json` appear inside `AI Studio Markdown/` and your `gh_sync_*` keys disappear from Script Properties.
+
+Want to move on to **#2** (2-level `llms.txt` index + compact `hot-recent.md` digest + `build-kb.yml` `concurrency:` in `ai-kb`) or **#3** (`ghcr.io` container + batch job push/delete + Git history pruning in `AI-Studio-pdf-worker`)?
 
 ---
 
 ## Model
 
-That diagnostic output explains the `Out of memory error.` cleanly:
-* No single file is `>10 MB`, **but** `last_scan_iso` is **`(empty)`** and `_sync_state.json` only has **20** tracked files out of **726**.
-* Because `last_scan_iso` was empty, `syncCleanMarkdown()` tried to read and `JSON.parse()` **706 Drive files in a single execution**—exhausting Apps Script's Blob/V8 memory after ~31 seconds.
+Two things jump out from your screenshot:
 
-Before running `syncCleanMarkdown()`, let's check **two things** in 5 seconds so we don't accidentally re-render 700 already-converted chats or miss differently-named `ScriptProperties` keys from your old script:
-1. Whether your previous script saved state/cursor under **other key names** in `ScriptProperties`.
-2. How many `.md` and `.pdf` files **already exist** in `AI Studio Markdown/` and `AI Studio PDFs/`.
+1. **Why `Out of memory error.` happened at 31s:**
+   * On the first v2 run, `state.folderSignatures` started empty (`{}`), so `oldSigs[fid] !== sig` triggered a **full sweep** of every folder in `Google AI Studio/`—hitting an oversized chat (`>18 MB` JSON with base64 images) or a non-JSON binary file without a MIME/size guard inside `file.getBlob().getDataAsString()` + `JSON.parse()`.
+   * Also, notice `doPost(e)` is at **line 1192** in `Untitled.gs` (our whole script was ~900 lines), which usually means ~250–300 old lines were still sitting above line 1.
 
-Paste this small read-only helper at the very bottom of `Untitled.gs`, select **`inspectExistingState`** from the dropdown, click **Run**, and send a screenshot of the Execution Log (it masks all tokens/secrets):
+2. **What this fixed version changes:**
+   * **No cold-start full sweep:** When `folderSignatures` is empty (`first run`), it saves the baseline signatures without forcing `sweepFullFolder = true` on non-KB folders.
+   * **MIME + Size Guard (`MAX_JSON_BYTES = 18 MB`):** Skips images/PDFs/Docs/Videos and any `>18 MB` file before `getBlob()`/`JSON.parse()`, explicitly frees parsed objects (`null`), and checkpoints `_sync_state.json` every **20 files** in Phase 1.
+   * **Fixes LaTeX `$$` restore:** Uses a callback in `cleanTextArtifacts_` so `$$...$$` isn't corrupted by `String.replace`.
+   * **Adds `diagnoseSyncEnvironment()`:** Run this first (~2 seconds) to print folder counts, `_sync_state.json` status, and flag any `>15 MB` files in your Drive folders.
+
+---
+
+### Replace ALL of `Untitled.gs` (Select All → Delete → Paste)
+
+> **Important before pasting:** Make sure you **Select All → Delete** everything currently in `Untitled.gs` first so no old code remains above line 1, and confirm `WEB_APP_URL` is either in **Script Properties** (`WEB_APP_URL`) or pasted into `CONFIG.WEB_APP_URL`.
 
 ```javascript
-function inspectExistingState() {
+/**
+ * Google AI Studio -> Clean Markdown + Incremental PDF Worker + Selective ai-kb Sync
+ * OOM-hardened: Drive-backed _sync_state.json, MIME/size guards, folder-move/rename detection, batch cooldown fix.
+ */
+
+const CONFIG = {
+  SOURCE_FOLDER_NAME: 'Google AI Studio',
+  MARKDOWN_FOLDER_NAME: 'AI Studio Markdown',
+  PDF_FOLDER_NAME: 'AI Studio PDFs',
+  STATE_FILE_NAME: '_sync_state.json',
+
+  // Private PDF Worker repo
+  GITHUB_OWNER: 'inikashx-hub',
+  GITHUB_REPO: 'AI-Studio-pdf-worker',
+  GITHUB_BRANCH: 'main',
+
+  // Public KB repo
+  KB_GITHUB_OWNER: 'inikashx-hub',
+  KB_GITHUB_REPO: 'ai-kb',
+  KB_GITHUB_BRANCH: 'main',
+
+  // PDF batching / limits
+  DISPATCH_INTERVAL_MS: 4 * 60 * 60 * 1000,   // 4 hours
+  IDLE_DEBOUNCE_MS: 25 * 60 * 1000,           // 25 minutes
+  MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024,     // 15 MB rollover
+  MAX_JSON_BYTES: 18 * 1024 * 1024,           // 18 MB V8 heap safety guard
+  PDF_DELAY_MS: 1000,
+
+  // KB batching / limits
+  KB_DISPATCH_INTERVAL_MS: 4 * 60 * 60 * 1000, // 4 hours
+  KB_IDLE_DEBOUNCE_MS: 15 * 60 * 1000,         // 15 minutes
+  KB_MAX_BATCH_FILES: 25,
+
+  // Fallback Web App URL (prefer storing WEB_APP_URL in Script Properties)
+  WEB_APP_URL: 'PASTE_YOUR_WEB_APP_URL_HERE',
+
+  // ScriptProperties keys (small metadata & secrets only)
+  SCAN_STATE_KEY: 'last_scan_iso',
+  DISPATCH_STATE_KEY: 'last_pdf_dispatch_ts',
+  KB_DISPATCH_STATE_KEY: 'last_kb_dispatch_ts',
+  STATE_FILE_ID_KEY: 'sync_state_file_id_v2',
+  CALLBACK_SECRET_KEY: 'CALLBACK_SECRET',
+  GITHUB_TOKEN_KEY: 'GITHUB_TOKEN',
+  KB_GITHUB_TOKEN_KEY: 'KB_GITHUB_TOKEN'
+};
+
+/* ============================================================================
+ * ENTRY POINTS & DIAGNOSTICS
+ * ========================================================================== */
+
+function syncCleanMarkdown() {
+  return syncCleanMarkdown_({
+    fullScan: false,
+    forceDispatchPdf: false,
+    forceDispatchKb: false,
+    skipScanCursorUpdate: false,
+    drainAllKbBatches: false
+  });
+}
+
+function flushPendingPdfsNow() {
+  return syncCleanMarkdown_({
+    fullScan: true,
+    forceDispatchPdf: true,
+    forceDispatchKb: false,
+    skipScanCursorUpdate: true,
+    drainAllKbBatches: false
+  });
+}
+
+function flushKbSyncNow() {
+  return syncCleanMarkdown_({
+    fullScan: true,
+    forceDispatchPdf: false,
+    forceDispatchKb: true,
+    skipScanCursorUpdate: true,
+    drainAllKbBatches: true
+  });
+}
+
+function migrateScriptPropsToDriveNow() {
   const props = PropertiesService.getScriptProperties();
-  const keys = props.getKeys();
-  const prefixCounts = {};
-  const nonSecretKeys = [];
+  const mdFolder = getOrCreateFolder_(DriveApp.getRootFolder(), CONFIG.MARKDOWN_FOLDER_NAME);
+  const state = loadSyncState_(props, mdFolder);
+  Logger.log('State ready. Tracked files: ' + Object.keys(state.files).length);
+}
 
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i];
-    if (/token|secret|url/i.test(k)) {
-      nonSecretKeys.push(k + ' [MASKED]');
-      continue;
-    }
-    const m = k.match(/^([a-zA-Z0-9]+_)/);
-    const prefix = m ? m[1] : k;
-    prefixCounts[prefix] = (prefixCounts[prefix] || 0) + 1;
-    if (!/^[a-zA-Z0-9]+_[A-Za-z0-9_-]{15,}$/.test(k)) {
-      nonSecretKeys.push(k + ' = ' + String(props.getProperty(k) || '').substring(0, 60));
+function diagnoseSyncEnvironment() {
+  const props = PropertiesService.getScriptProperties();
+  const mdFolder = getOrCreateFolder_(DriveApp.getRootFolder(), CONFIG.MARKDOWN_FOLDER_NAME);
+  const state = loadSyncState_(props, mdFolder);
+  const sourceInfo = getSourceFolders_();
+
+  let totalFiles = 0;
+  const largeFiles = [];
+  for (let i = 0; i < sourceInfo.folders.length; i++) {
+    const fi = sourceInfo.folders[i];
+    const iter = fi.folder.getFiles();
+    while (iter.hasNext()) {
+      const f = iter.next();
+      if (f.isTrashed()) continue;
+      totalFiles++;
+      const sz = f.getSize();
+      if (sz > 10 * 1024 * 1024) {
+        largeFiles.push(f.getName() + ' (' + (sz / (1024 * 1024)).toFixed(1) + ' MB, ' + f.getMimeType() + ')');
+      }
     }
   }
 
-  function countFolder(name) {
-    const it = DriveApp.getFoldersByName(name);
-    if (!it.hasNext()) return 0;
-    const f = it.next().getFiles();
-    let n = 0;
-    while (f.hasNext()) { if (!f.next().isTrashed()) n++; }
-    return n;
+  Logger.log('Folders found: ' + sourceInfo.folders.length);
+  Logger.log('Total files across source folders: ' + totalFiles);
+  Logger.log('Tracked files in _sync_state.json: ' + Object.keys(state.files).length);
+  Logger.log('last_scan_iso: ' + (props.getProperty(CONFIG.SCAN_STATE_KEY) || '(empty)'));
+  Logger.log('Large files (>10 MB): ' + (largeFiles.length ? largeFiles.join(' | ') : 'None'));
+}
+
+/* ============================================================================
+ * CORE 3-PHASE PIPELINE
+ * ========================================================================== */
+
+function syncCleanMarkdown_(options) {
+  const opts = options || {};
+  const startTime = Date.now();
+  const props = PropertiesService.getScriptProperties();
+
+  const mdFolder = getOrCreateFolder_(DriveApp.getRootFolder(), CONFIG.MARKDOWN_FOLDER_NAME);
+  getOrCreateFolder_(DriveApp.getRootFolder(), CONFIG.PDF_FOLDER_NAME);
+
+  const state = loadSyncState_(props, mdFolder);
+  const lastScanIso = props.getProperty(CONFIG.SCAN_STATE_KEY) || '';
+  const sinceIso = (!opts.fullScan && lastScanIso)
+    ? new Date(Math.max(0, new Date(lastScanIso).getTime() - 2 * 60 * 1000)).toISOString()
+    : '';
+  const scanWindowEndIso = new Date().toISOString();
+
+  const sourceInfo = getSourceFolders_();
+  if (!sourceInfo.folders.length) {
+    Logger.log('No source folders found.');
+    return;
   }
 
-  const src = getSourceFolders_();
-  let totalBytes = 0;
-  const sizes = [];
-  for (let i = 0; i < src.folders.length; i++) {
-    const fit = src.folders[i].folder.getFiles();
-    while (fit.hasNext()) {
+  const candidateResult = collectCandidateFiles_(sourceInfo, state, sinceIso, Boolean(opts.fullScan));
+  let patchedFiles = {};
+  let patchedCount = 0;
+  let paused = false;
+
+  /* ------------------------------------------------------------------------
+   * PHASE 1: Drive AI Studio JSON -> Clean Markdown + KB Target Resolution
+   * ---------------------------------------------------------------------- */
+  for (let i = 0; i < candidateResult.candidates.length; i++) {
+    if (Date.now() - startTime > 120000) {
+      paused = true;
+      Logger.log('Phase 1 time guard reached at candidate ' + i + '/' + candidateResult.candidates.length);
+      break;
+    }
+
+    const item = candidateResult.candidates[i];
+    const file = item.file;
+    const id = file.getId();
+    const rawName = file.getName();
+
+    if (!isAllowedSourceFile_(file, rawName)) continue;
+
+    const updatedMs = file.getLastUpdated().getTime();
+    const prev = state.files[id] ? Object.assign({}, state.files[id]) : {};
+
+    const isPlainText = /\.(md|txt)$/i.test(rawName);
+    const cleanTitle = sanitizeFileName_(stripKbTags_(rawName.replace(/\.(json|md|txt)$/i, '')));
+    const kbInfo = resolveKbTarget_(rawName, cleanTitle, item.folderInfo);
+    const targetKbPath = kbInfo.targetPath || '';
+    const kbByFolder = Boolean(kbInfo.byFolder);
+
+    const needsMd = !prev.oversize && ((prev.t !== updatedMs) || !prev.m);
+    const needsKbPathSync =
+      (targetKbPath !== (prev.kbTarget || '')) ||
+      (targetKbPath !== (prev.kbP || '')) ||
+      (kbByFolder !== Boolean(prev.kbByFolder));
+
+    if (!needsMd && !needsKbPathSync) continue;
+
+    if (isPlainText) {
+      if (targetKbPath) {
+        prev.t = updatedMs;
+        prev.m = id;
+        prev.isPlainText = true;
+        prev.kbTarget = targetKbPath;
+        prev.kbByFolder = kbByFolder;
+        prev.parentId = item.folderInfo.folderId;
+        state.files[id] = prev;
+        patchedFiles[id] = prev;
+        patchedCount++;
+      } else if (prev.kbTarget || prev.kbP) {
+        prev.kbTarget = '';
+        prev.kbByFolder = false;
+        state.files[id] = prev;
+        patchedFiles[id] = prev;
+        patchedCount++;
+      }
+    } else {
+      if (needsMd) {
+        const fileSize = file.getSize();
+        if (fileSize > CONFIG.MAX_JSON_BYTES) {
+          Logger.log('Skipping oversized file (>18 MB): ' + rawName + ' (' + (fileSize / (1024 * 1024)).toFixed(1) + ' MB)');
+          prev.t = updatedMs;
+          prev.oversize = true;
+          prev.parentId = item.folderInfo.folderId;
+          state.files[id] = prev;
+          patchedFiles[id] = prev;
+          patchedCount++;
+          continue;
+        }
+
+        let rawStr = file.getBlob().getDataAsString();
+        let data = null;
+        try {
+          data = JSON.parse(rawStr);
+        } catch (_) {
+          rawStr = null;
+          continue;
+        }
+        rawStr = null;
+
+        let turns = extractTurnsFromAiStudioJson_(data);
+        data = null;
+        if (!turns.length) continue;
+
+        let mdText = buildCleanMarkdown_(cleanTitle, updatedMs, turns);
+        turns = null;
+
+        const mdName = cleanTitle + '.md';
+        let mdFile = null;
+        if (prev.m && !prev.isPlainText) {
+          try {
+            mdFile = DriveApp.getFileById(prev.m);
+            if (mdFile.isTrashed()) mdFile = null;
+          } catch (_) {
+            mdFile = null;
+          }
+        }
+        if (mdFile) {
+          if (mdFile.getName() !== mdName) mdFile.setName(mdName);
+          mdFile.setContent(mdText);
+        } else {
+          mdFile = upsertDriveFile_(mdFolder, mdName, mdText, MimeType.PLAIN_TEXT);
+        }
+        mdText = null;
+
+        prev.t = updatedMs;
+        prev.m = mdFile.getId();
+        prev.isPlainText = false;
+        prev.oversize = false;
+      }
+
+      prev.kbTarget = targetKbPath;
+      prev.kbByFolder = kbByFolder;
+      prev.parentId = item.folderInfo.folderId;
+      state.files[id] = prev;
+      patchedFiles[id] = prev;
+      patchedCount++;
+    }
+
+    // Checkpoint every 20 patched files so progress survives pauses/limits
+    if (patchedCount >= 20) {
+      saveSyncStatePatch_(props, mdFolder, patchedFiles, null, startTime);
+      patchedFiles = {};
+      patchedCount = 0;
+    }
+  }
+
+  for (let i = 0; i < candidateResult.clearedKbIds.length; i++) {
+    const id = candidateResult.clearedKbIds[i];
+    const prev = state.files[id] ? Object.assign({}, state.files[id]) : null;
+    if (!prev) continue;
+    prev.kbTarget = '';
+    prev.kbByFolder = false;
+    state.files[id] = prev;
+    patchedFiles[id] = prev;
+    patchedCount++;
+  }
+
+  if (patchedCount > 0 || candidateResult.folderSignaturesDirty) {
+    saveSyncStatePatch_(
+      props,
+      mdFolder,
+      patchedFiles,
+      candidateResult.folderSignaturesDirty ? candidateResult.newFolderSignatures : null,
+      startTime
+    );
+  }
+
+  /* ------------------------------------------------------------------------
+   * PHASE 2: Batched & Debounced PDF Worker Queue (AI-Studio-pdf-worker)
+   * ---------------------------------------------------------------------- */
+  const pdfToken = props.getProperty(CONFIG.GITHUB_TOKEN_KEY);
+  const callbackSecret = props.getProperty(CONFIG.CALLBACK_SECRET_KEY);
+  const webAppUrl = props.getProperty('WEB_APP_URL') || CONFIG.WEB_APP_URL;
+  const lastPdfDispatch = Number(props.getProperty(CONFIG.DISPATCH_STATE_KEY) || 0);
+
+  let newestPdfActivityMs = 0;
+  const pendingPdfIds = [];
+  const allFileIds = Object.keys(state.files);
+
+  for (let i = 0; i < allFileIds.length; i++) {
+    const id = allFileIds[i];
+    const rec = state.files[id];
+    if (!rec || rec.isPlainText || rec.oversize || !rec.t) continue;
+    if (rec.pt !== rec.t) {
+      pendingPdfIds.push(id);
+      if (rec.t > newestPdfActivityMs) newestPdfActivityMs = rec.t;
+    }
+  }
+
+  const pdfIntervalPassed = (Date.now() - lastPdfDispatch) >= CONFIG.DISPATCH_INTERVAL_MS;
+  const pdfIdlePassed = newestPdfActivityMs === 0 || (Date.now() - newestPdfActivityMs) >= CONFIG.IDLE_DEBOUNCE_MS;
+  const canDispatchPdf = Boolean(
+    !paused &&
+    pdfToken &&
+    callbackSecret &&
+    webAppUrl &&
+    webAppUrl.indexOf('PASTE_YOUR_WEB_APP_URL') === -1 &&
+    pendingPdfIds.length > 0 &&
+    (opts.forceDispatchPdf || (pdfIntervalPassed && pdfIdlePassed))
+  );
+
+  if (canDispatchPdf) {
+    let queuedPdfCount = 0;
+    const pdfPatches = {};
+
+    for (let i = 0; i < pendingPdfIds.length; i++) {
+      if (Date.now() - startTime > 190000) {
+        paused = true;
+        Logger.log('Phase 2 time guard reached; pausing PDF dispatch.');
+        break;
+      }
+
+      const id = pendingPdfIds[i];
+      const rec = state.files[id] ? Object.assign({}, state.files[id]) : null;
+      if (!rec) continue;
+
+      let file;
+      try {
+        file = DriveApp.getFileById(id);
+        if (file.isTrashed()) continue;
+      } catch (_) {
+        continue;
+      }
+
+      if (file.getSize() > CONFIG.MAX_JSON_BYTES) {
+        rec.oversize = true;
+        rec.pt = rec.t;
+        state.files[id] = rec;
+        pdfPatches[id] = rec;
+        continue;
+      }
+
+      let rawStr = file.getBlob().getDataAsString();
 ```
