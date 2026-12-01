@@ -1,278 +1,830 @@
-# Subject Pack: miscellaneous (Part 13/23)
+# Subject Pack: miscellaneous (Part 13/54)
 
 ## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 15-15** (`sim=0.80` | concepts: google apps script): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
-- [miscellaneous · Pack] **document · Section 7** (`sim=0.65`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
-- [core · Doc] **Preparation Timeline** (`sim=0.62`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 14-14** (`sim=0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **document · Section 12** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 4/14]
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 13/31]
+
+This updated `semantic.py` is tuned for `gemini-embedding-001`'s `30,000 TPM` Free-Tier ceiling (`15`-doc batches with adaptive TPM pacing and partial-cache saving so an initial backfill never triggers `429` or loses progress), aligns `SUBJECT_ALIASES` with `build-kb.py`, and falls back deterministically to TF-IDF + tag similarity if `GEMINI_API_KEY` is unavailable.
+
+---
+
+### File 2 of 5: `semantic.py`
 
 ```python
-def main: scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb")) if d.exists] if not scan_dirs: raise SystemExit("Missing 'chats/' or 'core/' directory.")
+import base64
+import hashlib
+import json
+import math
+import os
+import re
+import struct
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True) shutil.rmtree(COLD_DIR, ignore_errors=True) COLD_DIR.mkdir(parents=True, exist_ok=True)
+CHATS_DIR = Path("chats")
+DISTILLED_DIR = Path("distilled")
+KB_DIR = Path("kb")
+CORE_DIR = Path("core")
+TRACKER_DIR = Path("tracker")
 
-    git_recent = get_git_recent_files(RECENT_DAYS) hot_core_blocks = [] recent_candidates = [] # (sort_date, block, byte_size) cold_groups: dict[str, list[dict]] = {}
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+EMBEDDINGS_PATH = TRACKER_DIR / "embeddings.json"
+GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
+SYNTHESIS_PATH = CORE_DIR / "Semantic Synthesis.md"
 
-    for root_dir in scan_dirs: for path in sorted(root_dir.rglob("*")): if not path.is_file or path.suffix.lower not in ALLOWED_EXTS: continue
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
 
-            raw_text = path.read_text(encoding="utf-8", errors="ignore") meta, body = parse_frontmatter(raw_text) body = clean_chat_wrapper(body) top_info = extract_doc_info(path, body) parts = path.parts
+EMBED_MODEL = "gemini-embedding-001"
+EMBED_DIMS = 768
+EMBED_BATCH_SIZE = 15
+EMBED_SLEEP_SEC = float(os.environ.get("EMBED_SLEEP_SEC", "12.0"))
+MAX_EMBED_BATCHES = int(os.environ.get("EMBED_MAX_BATCHES", "15"))
+MAX_EMBED_TEXT_CHARS = 1800  # ~450 tokens max -> <= 6,750 tokens/batch (safe for 30K TPM)
+DUPLICATE_THRESHOLD = 0.90
 
-            is_hot = ( root_dir.name == "core" or (root_dir.name == "kb" and len(parts) > 2 and parts == "core") or meta.get("tier") == "hot" )
+DEFAULT_SYNTH_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
 
-            if is_hot: hot_core_blocks.append(format_file_block(path, body)) continue
+SUBJECT_ALIASES = {
+    "distilled": "distilled",
+    "maths": "maths",
+    "math": "maths",
+    "quant": "maths",
+    "quantitative-aptitude": "maths",
+    "reasoning": "reasoning",
+    "logical-reasoning": "reasoning",
+    "english": "english",
+    "general-awareness": "general-awareness",
+    "ga": "general-awareness",
+    "banking-ga": "general-awareness",
+    "gk": "general-awareness",
+    "books": "general-awareness",
+    "miscellaneous": "miscellaneous",
+    "misc": "miscellaneous",
+    "study-chats": "miscellaneous",
+    "general": "miscellaneous",
+}
 
-            # Tier 1 Recent check (only compact files <= MAX_RECENT_FILE_BYTES)
-            body_bytes = len(body.encode("utf-8")) if top_info["updated_date"] is not None: is_recent = (TODAY - top_info["updated_date"]).days <= RECENT_DAYS sort_d = top_info["updated_date"] else: is_recent = path in git_recent sort_d = TODAY if is_recent else date.min
+STOPWORDS = {
+    "this", "that", "with", "from", "have", "what", "when", "where", "which",
+    "your", "will", "into", "about", "there", "these", "those", "their", "then",
+    "than", "some", "such", "also", "only", "more", "most", "very", "just",
+    "like", "been", "were", "they", "them", "here", "each", "file", "part",
+    "chat", "distilled", "summary", "takeaways", "model", "user", "using",
+}
 
-            if is_recent and body_bytes <= MAX_RECENT_FILE_BYTES: blk = format_file_block(path, body) recent_candidates.append((sort_d, blk, len(blk.encode("utf-8"))))
+def sha1_text(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
 
-            # Determine Tier 2 Cold group
-            if root_dir.name == "chats": if len(parts) > 2: group_key = sanitize_slug(parts) elif top_info["updated_date"] is not None: group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}" else: group_key = "chats-general" else: raw_sub = parts if len(parts) > 2 else "general" group_key = sanitize_slug(raw_sub) if group_key == "chats" and top_info["updated_date"] is not None: group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}"
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
 
-            # Split giant files into <65 KB parts and index each part's own headings
-            body_parts = split_large_body(body, MAX_COLD_BYTES - 1500) total_parts = len(body_parts) for idx, part_body in enumerate(body_parts, start=1): part_label = f"[Part {idx}/{total_parts}]" if total_parts > 1 else "" part_info = extract_doc_info(path, part_body, fallback_title=top_info["title"]) cold_groups.setdefault(group_key, []).append( { "path": path, "body": part_body, "part_label": part_label, "title": top_info["title"], "updated_date": top_info["updated_date"], "prompts": part_info["prompts"], "sections": part_info["sections"], "summary": meta.get("summary", ""), "keywords": meta.get("keywords", ""), } )
+def sanitize_slug(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower() or "miscellaneous"
 
-    # Write Tier 1 Core
-    core_text = ( "# Tier 1: Core Knowledge\n" + "".join(hot_core_blocks) if hot_core_blocks else "# Tier 1: Core Knowledge\nNo core files configured yet." ) (OUT_DIR / "hot-core.md").write_text(core_text, encoding="utf-8")
+def canonical_subject(raw: str) -> str:
+    s = sanitize_slug(raw)
+    return SUBJECT_ALIASES.get(s, s)
 
-    # Write Tier 1 Recent (newest first, capped at MAX_RECENT_TOTAL_BYTES)
-    recent_candidates.sort(key=lambda x: x, reverse=True) selected_recent, recent_bytes = [], 0 for _, blk, b_size in recent_candidates: if selected_recent and (recent_bytes + b_size > MAX_RECENT_TOTAL_BYTES): break selected_recent.append(blk) recent_bytes += b_size
+def encode_f16_b64(vec: list[float]) -> str:
+    norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+    unit = [max(-65500.0, min(65500.0, float(v) / norm)) for v in vec]
+    raw = struct.pack(f"<{len(unit)}e", *unit)
+    return base64.b64encode(raw).decode("ascii")
 
-    recent_text = ( f"# Tier 1: Recent Compact Chats (Last {RECENT_DAYS} Days)\n" + "".join(selected_recent) if selected_recent else f"# Tier 1: Recent Changes\nNo compact chats updated in the last {RECENT_DAYS} days (large compendiums are indexed in llms.txt)." ) (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
+def decode_f16_b64(b64: str) -> list[float]:
+    raw = base64.b64decode(b64.encode("ascii"))
+    n = len(raw) // 2
+    return list(struct.unpack(f"<{n}e", raw))
 
-    # Write Tier 2 Cold Bundles & llms.txt
-    index_entries = [] for group_name, items in sorted(cold_groups.items): index_entries.extend(write_cold_chunks(group_name, items))
+def cosine_dense(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if (na > 0 and nb > 0) else 0.0
 
-    lines = [ "# Knowledge Base Index (Tier 2 Cold Bundles)", "# Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read Cold parts below.", "", ] for entry in index_entries: lines.append(f"- URL: {entry['url']}") lines.append(f" Topic Group: {entry['group']}") lines.append(f" Files/Parts: {' | '.join(entry['titles'])}") if entry["prompts"]: lines.append(f" User Questions: {' | '.join(entry['prompts'])}") if entry["sections"]: lines.append(f" Topics/Chapters: {' | '.join(entry['sections'])}") if entry["summaries"]: lines.append(f" Summary: {' | '.join(entry['summaries'])}") if entry["keywords"]: lines.append(f" Keywords: {' | '.join(entry['keywords'])}") lines.append("")
+def tokenize(text: str) -> list[str]:
+    tokens = re.findall(r"[a-z0-9][a-z0-9_-]{2,}", text.lower())
+    return [t for t in tokens if t not in STOPWORDS]
 
-    (OUT_DIR / "llms.txt").write_text("\n".join(lines), encoding="utf-8") print(f"Built {len(index_entries)} cold bundle(s) and updated Tier 1 + llms.txt.")
+def normalize_stem(rel_path: str) -> str:
+    stem = Path(rel_path).stem.lower()
+    stem = re.sub(r"[\s_-]*\(?(?:part|p)\s*\d+(?:\s*of\s*\d+)?\)?$", "", stem).strip()
+    return stem
 
-if __name__ == "__main__": main ```
+def collect_documents(journal: dict) -> list[dict]:
+    docs = []
+    chats_journal = journal.get("chats", {})
 
-3. Tap **Commit changes...**.
+    # 1. Distilled chats (primary semantic units for chats/)
+    seen_chat_sources = set()
+    for chat_rel, rec in chats_journal.items():
+        dist_rel = rec.get("distilled_path", "")
+        if not dist_rel or not Path(dist_rel).exists():
+            continue
+        seen_chat_sources.add(chat_rel)
+        subj = canonical_subject(rec.get("subject", "miscellaneous"))
+        concepts = rec.get("concepts") or []
+        facts = " | ".join(rec.get("key_facts") or [])
+        mistakes = " ".join(
+            f"{m.get('subject', '')} {m.get('topic', '')} {m.get('error', '')} {m.get('action', '')}"
+            for m in (rec.get("mistakes") or [])
+        )
+        embed_text = (
+            f"Subject: {subj}\n"
+            f"Title: {rec.get('title', '')}\n"
+            f"Concepts: {', '.join(concepts)}\n"
+            f"Summary: {rec.get('summary', '')}\n"
+            f"Facts: {facts}\n"
+            f"Mistakes: {mistakes}"
+        )[:MAX_EMBED_TEXT_CHARS]
 
----
+        docs.append({
+            "doc_id": chat_rel,
+            "doc_type": "chat",
+            "subject": subj,
+            "title": rec.get("title", Path(chat_rel).stem),
+            "date": rec.get("date", ""),
+            "source_rel": chat_rel,
+            "distilled_rel": dist_rel,
+            "raw_url": f"{RAW_BASE}/{urllib.parse.quote(chat_rel)}",
+            "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(dist_rel)}",
+            "concepts": sorted({str(c).strip().lower() for c in concepts if str(c).strip()}),
+            "summary": rec.get("summary", ""),
+            "embed_text": embed_text,
+            "sha1": sha1_text(embed_text),
+            "stem_norm": normalize_stem(chat_rel),
+        })
 
-### Quick Test After Commit
-1. Wait ~15 seconds (check **More ▾ → Actions** until green ✅).
-2. In Google AI Studio, turn **Grounding with Google Search → OFF** (leave only **URL context → ON**).
-3. Start a **fresh chat**, paste your **3 pinned URLs + a question about Chapter 4 of `document.md`** (e.g., *"Which exact Cold Bundle has Chapter 4 Government Schemes, and what topics/years are inside it?"*), and watch it route cleanly to the exact `<65 KB` part!
+    # 2. Any un-distilled raw chat files (fallback)
+    if CHATS_DIR.exists():
+        for p in sorted(CHATS_DIR.rglob("*")):
+            if (
+                not p.is_file()
+                or p.suffix.lower() not in {".md", ".txt"}
+                or p.name.lower() == "readme.md"
+                or p.name.startswith(".")
+            ):
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            if rel in seen_chat_sources:
+                continue
+            txt = read_text_safe(p).strip()
+            if len(txt) < 40:
+                continue
+            txt_head = txt[:MAX_EMBED_TEXT_CHARS]
+            parts = p.relative_to(CHATS_DIR).parts
+            subj = canonical_subject(parts[0]) if len(parts) >= 2 else "miscellaneous"
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "chat",
+                "subject": subj,
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": "",
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": "",
+                "concepts": tokenize(p.stem)[:6],
+                "summary": txt_head[:260].replace("\n", " "),
+                "embed_text": f"Title: {p.stem}\nSubject: {subj}\n{txt_head}"[:MAX_EMBED_TEXT_CHARS],
+                "sha1": sha1_text(txt_head),
+                "stem_norm": normalize_stem(rel),
+            })
+
+    # 3. Core docs (excluding Semantic Synthesis itself to avoid self-feedback loop)
+    if CORE_DIR.exists():
+        for p in sorted(CORE_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            if p.name == SYNTHESIS_PATH.name:
+                continue
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            embed_text = f"Core Document: {p.stem}\n{txt}"[:MAX_EMBED_TEXT_CHARS]
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "core",
+                "subject": "core",
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": rel,
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "concepts": tokenize(p.stem)[:6],
+                "summary": txt[:260].replace("\n", " "),
+                "embed_text": embed_text,
+                "sha1": sha1_text(embed_text),
+                "stem_norm": normalize_stem(rel),
+            })
+
+    # 4. KB compendiums
+    if KB_DIR.exists():
+        for p in sorted(KB_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            headings = [ln.strip() for ln in txt.splitlines() if ln.strip().startswith("#")][:40]
+            head_block = "\n".join(headings) if headings else txt[:1200]
+            embed_text = f"Reference Book: {p.stem}\nOutline:\n{head_block}\n{txt[:700]}"[:MAX_EMBED_TEXT_CHARS]
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "kb",
+                "subject": "general-awareness",
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": "",
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": "",
+                "concepts": tokenize(p.stem + " " + head_block)[:8],
+                "summary": head_block[:260].replace("\n", " "),
+                "embed_text": embed_text,
+                "sha1": sha1_text(embed_text),
+                "stem_norm": normalize_stem(rel),
+            })
+
+    return docs
+
+def load_embeddings_cache() -> dict:
+    if EMBEDDINGS_PATH.exists():
+        try:
+            data = json.loads(read_text_safe(EMBEDDINGS_PATH))
+            if isinstance(data, dict):
+                data.setdefault("items", {})
+                return data
+        except Exception:
+            pass
+    return {"model": EMBED_MODEL, "dims": EMBED_DIMS, "items": {}}
+
+def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{EMBED_MODEL}:batchEmbedContents?key={urllib.parse.quote(api_key)}"
+    )
+    requests_payload = [
+        {
+            "model": f"models/{EMBED_MODEL}",
+            "content": {"parts": [{"text": t}]},
+            "taskType": "SEMANTIC_SIMILARITY",
+            "outputDimensionality": EMBED_DIMS,
+        }
+        for t in texts
+    ]
+    body = json.dumps({"requests": requests_payload}).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+    embs = raw.get("embeddings", [])
+    return [e.get("values", []) for e in embs]
+
+def refresh_embeddings(docs: list[dict], cache: dict, api_key: str) -> tuple[dict[str, list[float]], int]:
+    items = cache.get("items", {})
+    active_ids = {d["doc_id"] for d in docs}
+    for k in list(items.keys()):
+        if k not in active_ids:
+            del items[k]
+
+    need_api = []
+    for d in docs:
+        prev = items.get(d["doc_id"])
+        if not prev or prev.get("sha1") != d["sha1"] or not prev.get("vec_f16"):
+            need_api.append(d)
+
+    # Newest dated chats embedded first if initial backfill exceeds batch cap
+    need_api.sort(key=lambda d: (d["date"], d["doc_id"]), reverse=True)
+
+    api_batches = 0
+    if api_key and need_api:
+        for i in range(0, len(need_api), EMBED_BATCH_SIZE):
+            if api_batches >= MAX_EMBED_BATCHES:
+                break
+            batch = need_api[i : i + EMBED_BATCH_SIZE]
+            if api_batches > 0:
+                time.sleep(EMBED_SLEEP_SEC)
+
+            for attempt in range(2):
+                try:
+                    vecs = batch_embed_gemini([b["embed_text"] for b in batch], api_key)
+                    api_batches += 1
+                    if len(vecs) == len(batch):
+                        for doc, vec in zip(batch, vecs):
+                            if vec:
+                                items[doc["doc_id"]] = {
+                                    "sha1": doc["sha1"],
+                                    "vec_f16": encode_f16_b64(vec),
+                                }
+                    break
+                except urllib.error.HTTPError as e:
+                    err_txt = e.read().decode("utf-8", errors="ignore")[:200]
+                    print(f"[WARN] Embedding API HTTP {e.code}: {err_txt}")
+                    if e.code == 429 and attempt == 0:
+                        time.sleep(30.0)
+                        continue
+                    need_api = []  # Stop further batches cleanly on quota/fatal errors
+                    break
+                except Exception as e:
+                    print(f"[WARN] Embedding API failed: {e}")
+                    need_api = []
+                    break
+
+    dense_vecs = {}
+    for d in docs:
+        rec = items.get(d["doc_id"])
+        if rec and rec.get("sha1") == d["sha1"] and rec.get("vec_f16"):
+            try:
+                dense_vecs[d["doc_id"]] = decode_f16_b64(rec["vec_f16"])
+            except Exception:
+                pass
+
+    cache["model"] = EMBED_MODEL
+    cache["dims"] = EMBED_DIMS
+    cache["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cache["items"] = items
+    return dense_vecs, api_batches
+
+def build_tfidf_vectors(docs: list[dict]) -> dict[str, dict[str, float]]:
+    n_docs = max(1, len(docs))
+    doc_tokens = {}
+    df: Counter = Counter()
+    for d in docs:
+        toks = tokenize(d["embed_text"] + " " + " ".join(d["concepts"] * 2))
+        tf = Counter(toks)
+        doc_tokens[d["doc_id"]] = tf
+        for term in tf:
+            df[term] += 1
+
+    vecs = {}
+    for d in docs:
+        tf = doc_tokens[d["doc_id"]]
+        total = sum(tf.values()) or 1
+        w = {}
+        for term, cnt in tf.items():
+            idf = math.log((1.0 + n_docs) / (1.0 + df[term])) + 1.0
+            w[term] = (cnt / total) * idf
+        norm = math.sqrt(sum(v * v for v in w.values())) or 1.0
+        vecs[d["doc_id"]] = {t: val / norm for t, val in w.items()}
+    return vecs
+
+def cosine_sparse(a: dict[str, float], b: dict[str, float]) -> float:
+    if not a or not b:
+        return 0.0
+    if len(a) > len(b):
+        a, b = b, a
+    return sum(val * b.get(k, 0.0) for k, val in a.items())
+
+def jaccard_concepts(a: list[str], b: list[str]) -> float:
+    sa, sb = set(a), set(b)
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / len(sa | sb)
+
+def pair_similarity(d1: dict, d2: dict, dense_vecs: dict, tfidf_vecs: dict) -> tuple[float, list[str], str]:
+    id1, id2 = d1["doc_id"], d2["doc_id"]
+    tf_sim = cosine_sparse(tfidf_vecs.get(id1, {}), tfidf_vecs.get(id2, {}))
+    tag_sim = jaccard_concepts(d1["concepts"], d2["concepts"])
+    shared = sorted(set(d1["concepts"]) & set(d2["concepts"]))
+
+    v1, v2 = dense_vecs.get(id1), dense_vecs.get(id2)
+    if v1 and v2:
+        gem_sim = max(0.0, cosine_dense(v1, v2))
+        score = min(1.0, 0.80 * gem_sim + 0.12 * tf_sim + 0.08 * tag_sim)
+        return round(score, 4), shared, "gemini+hybrid"
+    score = min(1.0, 0.85 * tf_sim + 0.15 * tag_sim)
+    return round(score, 4), shared, "tfidf"
+
+def cluster_documents(docs: list[dict], dense_vecs: dict, tfidf_vecs: dict) -> list[dict]:
+    candidates = sorted(docs, key=lambda d: (d["doc_type"] != "chat", d["date"], d["doc_id"]), reverse=True)
+    clusters = []
+    max_cluster_size = 12
+    mostly_dense = bool(docs) and (len(dense_vecs) >= len(docs) * 0.7)
+    sim_threshold = 0.72 if mostly_dense else 0.24
+
+    for d in candidates:
+        best_idx = -1
+        best_sim = 0.0
+        for idx, cl in enumerate(clusters):
+            if len(cl["members"]) >= max_cluster_size:
+                continue
+            anchor = cl["anchor"]
+            sim, _, _ = pair_similarity(d, anchor, dense_vecs, tfidf_vecs)
+            if len(cl["members"]) > 1:
+                sims = [pair_similarity(d, m, dense_vecs, tfidf_vecs)[0] for m in cl["members"][:3]]
+                sim = sum(sims) / len(sims)
+            if sim >= sim_threshold and sim > best_sim:
+                best_sim = sim
+                best_idx = idx
+
+        if best_idx >= 0:
+            clusters[best_idx]["members"].append(d)
+        else:
+            clusters.append({"anchor": d, "members": [d]})
+
+    final_clusters = []
+    singletons = []
+    for cl in clusters:
+        if len(cl["members"]) >= 2:
+            final_clusters.append(cl["members"])
+        else:
+            singletons.extend(cl["members"])
+
+    if singletons:
+        by_subj = defaultdict(list)
+        for s in singletons:
+            by_subj[s["subject"]].append(s)
+        for members in by_subj.values():
+            for i in range(0, len(members), max_cluster_size):
+                final_clusters.append(members[i : i + max_cluster_size])
+
+    labeled = []
+    used_slugs = set()
+    for idx, members in enumerate(final_clusters, 1):
+        concept_counts: Counter = Counter()
+        subjects: Counter = Counter()
+        for m in members:
+            subjects[m["subject"]] += 1
+            for c in m["concepts"]:
+                concept_counts[c] += 1
+
+        top_terms = [w for w, _ in concept_counts.most_common(3)]
+        if not top_terms:
+            top_terms = tokenize(members[0]["title"])[:3] or [members[0]["subject"]]
+        label = " / ".join(t.replace("-", " ").title() for t in top_terms)
+        base_slug = re.sub(r"[^a-z0-9]+", "-", "-".join(top_terms).lower()).strip("-") or f"cluster-{idx}"
+        slug = base_slug
+        n = 2
+        while slug in used_slugs:
+            slug = f"{base_slug}-{n}"
+            n += 1
+        used_slugs.add(slug)
+
+        labeled.append({
+            "cluster_id": f"c{idx:03d}",
+            "slug": slug,
+            "label": label,
+            "subjects": sorted(subjects.keys()),
+            "concepts": [w for w, _ in concept_counts.most_common(8)],
+            "doc_ids": [m["doc_id"] for m in members],
+            "size": len(members),
+        })
+
+    labeled.sort(key=lambda c: c["size"], reverse=True)
+    return labeled
+
+def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str) -> str:
+    enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
+    active = [c for c in clusters if c["size"] >= 2][:4]
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
+    models = env_models or DEFAULT_SYNTH_MODELS
+
+    if not active:
+        return (
+            "# Cross-URL Semantic Synthesis\n\n"
+            f"> Updated `{now_str}` — Waiting for 2+ semantically connected chats to form active clusters.\n"
+        )
+
+    if enabled and api_key:
+        blocks = []
+        for cl in active:
+            member_notes = []
+            for did in cl["doc_ids"][:8]:
+                d = doc_map[did]
+                member_notes.append(f"- [{d['subject']}] {d['title']}: {d['summary'][:240]}")
+            blocks.append(
+                f"CLUSTER: {cl['label']} (slug: {cl['slug']}, subjects: {', '.join(cl['subjects'])})\n"
+                + "\n".join(member_notes)
+            )
+
+        prompt = (
+            "You are synthesizing cross-chat patterns for an SBI PO 2027 aspirant and builder.\n"
+            "For each semantic cluster below, write concise cross-URL insights: "
+            "(1) common thread uniting these chats across folders/dates, "
+            "(2) recurring gaps/mistakes or technical decisions, and "
+            "(3) one concrete next action.\n"
+            "Format cleanly in Markdown with ## headings per cluster.\n\n"
+            + "\n\n".join(blocks)
+        )
+        body = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.25},
+        }).encode("utf-8")
+
+        for model in models:
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+            )
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=75) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                cands = raw.get("candidates") or []
+                parts = (cands[0].get("content") or {}).get("parts") if cands else []
+                txt = (parts[0].get("text") or "").strip() if parts else ""
+                if txt:
+                    return (
+                        "# Cross-URL Semantic Synthesis\n\n"
+                        f"> Updated `{now_str}` | Engine: `{model}` | Clusters Synthesized: {len(active)}\n\n"
+                        + txt
+                        + "\n"
+                    )
+            except urllib.error.HTTPError as e:
+                print(f"[WARN] Synthesis model {model} HTTP {e.code}")
+                continue
+            except Exception as e:
+                print(f"[WARN] Synthesis model {model} failed: {e}")
+                continue
+
+    lines = [
+        "# Cross-URL Semantic Synthesis",
+        "",
+        f"> Updated `{now_str}` | Deterministic Semantic Summary | Active Clusters: {len(active)}",
+        "",
+    ]
+    for cl in active:
+        lines.append(f"## {cl['label']}")
+        lines.append(f"- **Cross-Folder Scope:** {', '.join(cl['subjects'])} ({cl['size']} linked docs)")
+        lines.append(f"- **Core Concepts:** {', '.join(cl['concepts'][:6])}")
+        for did in cl["doc_ids"][:5]:
+            d = doc_map[did]
+            lines.append(f"  - `{d['doc_id']}` — {d['summary'][:160]}")
+        lines.append("")
+    return "\n".join(lines)
+
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+
+    journal = {"chats": {}}
+    if JOURNAL_PATH.exists():
+        try:
+            journal = json.loads(read_text_safe(JOURNAL_PATH))
+        except Exception:
+            pass
+
+    docs = collect_documents(journal)
+    doc_map = {d["doc_id"]: d for d in docs}
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    emb_cache = load_embeddings_cache()
+    dense_vecs, embed_batches = refresh_embeddings(docs, emb_cache, api_key)
+    EMBEDDINGS_PATH.write_text(json.dumps(emb_cache, ensure_ascii=False), encoding="utf-8")
+
+    tfidf_vecs = build_tfidf_vectors(docs)
+
+    mostly_dense = bool(docs) and (len(dense_vecs) >= len(docs) * 0.7)
+    min_threshold = 0.62 if mostly_dense else 0.18
+    neighbors = {}
+    duplicates = []
+    seen_dup_pairs = set()
+
+    for d1 in docs:
+        scored = []
+        same_stem_kept = 0
+        for d2 in docs:
+            if d1["doc_id"] == d2["doc_id"]:
+                continue
+            sim, shared, mode = pair_similarity(d1, d2, dense_vecs, tfidf_vecs)
+
+            if sim >= DUPLICATE_THRESHOLD and d1["subject"] != d2["subject"]:
+                pair_key = tuple(sorted([d1["doc_id"], d2["doc_id"]]))
+                if pair_key not in seen_dup_pairs:
+                    seen_dup_pairs.add(pair_key)
+                    duplicates.append({
+                        "a": d1["doc_id"],
+                        "b": d2["doc_id"],
+                        "score": sim,
+                        "shared_concepts": shared[:5],
+                    })
+
+            if sim < min_threshold:
+                continue
+
+            is_same_stem = bool(
+                d1["stem_norm"] and d1["stem_norm"] == d2["stem_norm"] and d1["subject"] == d2["subject"]
+            )
+            if is_same_stem and same_stem_kept >= 1:
+                continue
+            if is_same_stem:
+                same_stem_kept += 1
+
+            cross_bonus = 0.02 if d1["subject"] != d2["subject"] else 0.0
+            scored.append((sim + cross_bonus, sim, d2, shared, mode))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        top_links = []
+        for _, raw_sim, d2, shared, mode in scored[:5]:
+            top_links.append({
+                "doc_id": d2["doc_id"],
+                "doc_type": d2["doc_type"],
+                "subject": d2["subject"],
+                "title": d2["title"],
+                "score": raw_sim,
+                "shared_concepts": shared[:5],
+                "target_url": d2["distilled_url"] or d2["raw_url"],
+                "raw_url": d2["raw_url"],
+                "mode": mode,
+            })
+        neighbors[d1["doc_id"]] = top_links
+
+    clusters = cluster_documents(docs, dense_vecs, tfidf_vecs)
+    synth_md = synthesize_clusters(clusters, doc_map, api_key)
+    SYNTHESIS_PATH.write_text(synth_md, encoding="utf-8")
+
+    graph = {
+        "version": 1,
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "doc_count": len(docs),
+        "gemini_embedded_count": len(dense_vecs),
+        "embed_api_batches": embed_batches,
+        "clusters": clusters,
+        "duplicates": sorted(duplicates, key=lambda x: x["score"], reverse=True)[:30],
+        "neighbors": neighbors,
+        "docs": {
+            d["doc_id"]: {
+                "doc_type": d["doc_type"],
+                "subject": d["subject"],
+                "title": d["title"],
+                "date": d["date"],
+                "distilled_rel": d["distilled_rel"],
+                "raw_url": d["raw_url"],
+                "distilled_url": d["distilled_url"],
+                "concepts": d["concepts"],
+                "summary": d["summary"][:280],
+            }
+            for d in docs
+        },
+    }
+    GRAPH_PATH.write_text(json.dumps(graph, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    print(
+        f"semantic.py complete: docs={len(docs)}, gemini_vecs={len(dense_vecs)}, "
+        f"embed_batches={embed_batches}, clusters={len(clusters)}, duplicates={len(duplicates)}"
+    )
+
+if __name__ == "__main__":
+    main()
+```
+
+Say **`3`** (or **`Next`**) when you're ready for File 3: **`build-kb.py`**.
 
 ---
 
 ## User
 
-# Untitled prompt
-
----
-
-## You
-
-Read every URL above via URL context and answer my previous question with exact FILE citations. Comprehensive analysis of the examiner's question setting pattern for scheme questions
-
----
-
-## AI Studio
-
-Tier 1 contains no relevant compendium files, so I am requesting Part 1 (the only bundle in `llms.txt` listing `Included Topic Chapters`) alongside evenly spaced Parts 4, 8, and 12 to map the archive and locate all scheme questions.
-
-```text
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.b4ef2929.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part4.c8517c24.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part8.1bd816b5.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part12.c260178d.md
-Read every URL above via URL context and answer my previous question with exact FILE citations.
-```
-
----
-
-## You
-
-Read every URL above via URL context and answer my previous question with exact FILE citations.
-
----
-
-## AI Studio
-
-Part 1 identifies Chapter 4 (*Government Schemes & Initiatives*, 342 questions) and Chapter 3 (*Indian Economy & Union Budget*, 156 questions), which fall between Part 4 (Chapter 2) and Part 8 (Chapter 7), so please load Parts 5, 6, and 7 to read those chapters in full.
-
-```text
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part5.5b52c641.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part6.2c69a78c.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part7.a6658fe9.md
-Read every URL above via URL context and answer my previous question with exact FILE citations.
-```
-
----
-
-## You
-
-Read every URL above via URL context and answer my previous question with exact FILE citations.
-
----
-
-## AI Studio
-
-### Evidence Scope & Archive Structure
-
-This analysis is grounded in `FILE: chats/document.md [Part 5/13]`, `FILE: chats/document.md [Part 6/13]`, and `FILE: chats/document.md [Part 7/13]`:
-- **`FILE: chats/document.md [Part 5/13]`** contains the tail of Chapter 2 (*Banking & Financial Awareness*, Q593–Q642), the entire Chapter 3 (*Indian Economy & Union Budget*, 156 Qs: Q1–Q156), and the start of Chapter 4 (*Government Schemes & Initiatives*, 342 Qs: Q1–Q19 retrieved before browse snippet truncation).
-- **`FILE: chats/document.md [Part 6/13]`** contains Chapter 4 (*Government Schemes & Initiatives*) Q72–Q286 retrieved before browse snippet truncation.
-- **`FILE: chats/document.md [Part 7/13]`** begins in Chapter 5 (*Appointments & Resignations*) and continues into Chapter 6 (*Awards & Honours*), confirming that Chapter 4 ends inside Part 6. *(Note: Chapter 4 Q20–Q71 in Part 5 and Q287–Q342 in Part 6 fall beyond the URL-context browse snippet length limit and are excluded from sample counts below.)*
-
----
-
-### 1. Volume, Year-Wise Consistency & Cross-Chapter Distribution
-
-- **Sustained High Weightage:** Chapter 4 (*Government Schemes & Initiatives*) comprises **342 questions** across 2019–2026: **2019 (70)**, **2020 (13)**, **2021 (53)**, **2022 (44)**, **2023 (50)**, **2024 (48)**, **2025 (48)**, and **2026 (16, partial year)**. Excluding the pandemic-disrupted 2020 cycle, Mains papers consistently draw **44–53 dedicated scheme questions per year**.
-- **Schemes Leak Across Three Chapters:** Examiners do not restrict scheme testing to Chapter 4:
-  - **Budget-linked Funds & Production Schemes (Chapter 3):** Examples include **PLI** domestic electronics output jumping from Rs 1.90 lakh cr to Rs 9.52 lakh cr (Q22), the **Urban Challenge Fund** of Rs 1 lakh cr (Q23), **RoDTEP** deadline extension (Q21), Kharif P&K fertiliser subsidy of Rs 37,216 cr (Q25), **UIDF** statement testing (Q39), Budget 2023–24 **Agricultural Accelerator Fund / EMRS / DigiLocker** (Q46–Q48), **Sovereign Green Bonds** of Rs 16,000 cr (Q71), **10,000 FPOs** in Budget 2020 (Q101), and **Carbon Credit Trading Scheme (CCTS)** administration by BEE (Q2).
-  - **Bank-Routed / Small Savings Schemes (Chapter 2):** Examples include **Sovereign Gold Bonds (SGB)** eligible investors (Q637), quarterly interest-rate review of **Small Savings Schemes** (Q641), and commercial bank deposit schemes like Axis Bank's *Express Fixed Scheme* (Q593) and ICICI's *FD Health* (Q599).
-
----
-
-### 2. The Nine Recurring Question-Setting Hooks
-
-Across the **234 directly observed Chapter 4 questions** (Q1–Q19 in `[Part 5/13]` and Q72–Q286 in `[Part 6/13]`) plus scheme items in Chapters 2–3, examiners rely on nine repeatable "angle triggers":
-
-#### (1) Hyper-Specific Numerical Parameters & Sub-Component Figures (Dominant Hook)
-Examiners test exact numbers—and increasingly ask for **sub-shares, revised caps, and multi-tier brackets** rather than just headline outlays:
-- **Outlays & Corpus:** PMAY-G total outlay Rs 3,06,137 cr specifically asking for the **state share** (`Rs 1 Lakh crore`, Ch 4 Q78); 7 farmer schemes Rs 14,235.30 cr asking for **1st and 2nd highest allocations** (*Crop science for food and nutritional security* & *Digital Agriculture Mission*, Ch 4 Q77); Fund of Funds for Startups (`Rs 10,000 cr`, Ch 4 Q87); PLI Semiconductor (`Rs 76,000 cr`, Ch 4 Q182) and enhanced Solar PLI (`Rs 24,000 cr`, Ch 4 Q172); PMGKAY total spend across phases (`Rs 3.91 lakh cr`, Ch 4 Q148); Atmanirbhar Bharat Rozgar Yojana (`Rs 22,810 cr`, Ch 4 Q213); AIF corpus (`Rs 1 lakh cr`, Ch 4 Q115, Q247, Q259); RuPay/BHIM-UPI incentive (`Rs 1,300 cr`, Ch 4 Q178); BharatNet (`Rs 6,000 cr`, Ch 4 Q269).
-- **Loan Limits, Guarantees, Subsidies & Withdrawal Caps:** MSME **TREAD** grant (`30%`, Ch 4 Q88); **MSSC** partial withdrawal (`40%`, Ch 4 Q110); **VGF** GoI share (`40%`, Ch 4 Q122); **CGSS** guarantee (`75%` for loans above Rs 3 cr up to Rs 5 cr, Ch 4 Q144); **PMEGP** manufacturing cap (`Rs 50 lakh`, Ch 4 Q145); **ECLGS** aviation ceiling raised from Rs 400 cr to `Rs 1,500 cr` (Ch 4 Q146); **CBFTE** max reimbursement (`Rs 10,000`, Ch 4 Q149); **SIDBI ARISE** (`Rs 3 cr`, Ch 4 Q200) & **SFURTI** (`Rs 8 cr`, Ch 4 Q205); **DAY-NULM** SHG max loan (`Rs 20 lakh`, Ch 4 Q216); **PMJDY** overdraft (`Rs 10,000`, Ch 4 Q221, Q243); **MUDRA** *Kishore* (`Rs 5 lakh`, Ch 4 Q262) & *Tarun* (`>5 to 10 lakh`, Ch 4 Q238); **PSB Loans in 59 minutes** (`Rs 1 lakh to Rs 5 cr`, Ch 4 Q240); **CLCSS** subsidy (`up to Rs 1 cr` across `51 sub-sectors`, Ch 4 Q263–Q264); ethanol interest subvention (`6% p.a.`, Ch 4 Q255); **MPLAD** (`Rs 5 cr/yr`, Ch 4 Q108); **IREDA** Navratna cap without GoI nod (`Rs 1,000 cr`, Ch 4 Q85).
-- **Insurance & Pension Mechanics:** **PMSBY** partial disability cover (`Rs 1 lakh`, Ch 4 Q118); **PMJJBY** premium hike (`Rs 330 to Rs 436`, Ch 4 Q191); **PM-SYM** monthly contribution for <40 yrs (`Rs 200`, Ch 4 Q142) and income cap (`< Rs 15,000`, Ch 4 Q215); **PMFBY** Kharif premium (`2%`, Ch 4 Q222); **APY** plan count (`5 plans`, Ch 4 Q248); **PM-KISAN** payout cadence (`3 installments in 4 quarters`, Ch 4 Q261).
-- **Scheme Scope Counts & Exception Rules:** **PLI** (`14 sectors`, Ch 4 Q155); **PM-MITRA** (`7` states/parks, Ch 4 Q139, Q203); **PM-JANMAN** (`73` ST communities across `18` states, Ch 4 Q105); **PM Gati Shakti** (`7 Engines`, Ch 4 Q81); **DAY-NRLM** minimum SHG size in **remote/tribal/difficult areas** (`5 members`, Ch 4 Q6—testing an exception rule rather than the standard 10–20 norm).
-
-#### (2) Single-Letter Acronym Expansion ("What does X stand for?")
-Examiners avoid asking for full expansions and instead isolate **one middle or final letter**, especially on newly coined schemes (persisting straight through 2026):
-- **2026:** `SHATAYU` -> `'H'` = *Holistic* (Ch 4 Q2, IBPS PO Mains 2026); `BHAVYA` -> `'V'` = *Vikas* (Ch 4 Q15, SBI PO Mains 2026).
-- **2024:** `Project PRAYAS` -> `'R'` = *Regular* (Ch 4 Q94, IBPS RRB Clerk Mains 2024).
-- **2023:** `SHRESHTA` -> `'T'` = *Targeted* (Ch 4 Q147, SBI Clerk Mains 2023); `ACABC` -> `'C'` = *Clinic* (Ch 4 Q156, SBI PO Mains 2023).
-- **2022–2021:** `MMF` under textile PLI -> **second `'M'`** = *Made* (Ch 4 Q202, SBI PO Mains 2022); `ASHA` -> `'A'` = *Accredited* (Ch 4 Q225); `RAFTAAR` -> **last `'R'`** = *Rejuvenation* (Ch 4 Q231); `TOPS` -> `'P'` = *Podium* (Ch 4 Q242). *(Ch 3 also tests `NCAER` `'A'` = Applied, Q24; `HAM` `'A'` = Annuity, Q87; `OPC` `'P'` = Person, Q88.)*
-
-#### (3) Four-Part Timeline Testing (Launch Year, Duration, Extensions, Target Years)
-Every exam year tests four distinct date angles:
-1. **Static Launch Years (revived sharply in 2026):** `AIF` (`2020`, Ch 4 Q7, RRB Clerk Mains 2025–26); `PMKVY` (`2015`, Ch 4 Q13, SBI PO Mains 2026); `Khelo India` (`2017`, Ch 4 Q195); `NITI Aayog` (`Jan 1, 2015`, Ch 4 Q282).
-2. **Scheme Tenure / Period:** `One Scientist One Product` (`5 years`, Ch 4 Q95); `National Quantum Mission` (`8 years`, Ch 4 Q106); `PRITHVI` (`2021–2026`, Ch 4 Q111); `AIF` (`2020–2025` / `FY 2020–2029`, Ch 4 Q115, Q258); `PLI` (`5 years`, Ch 4 Q249).
-3. **Cabinet Extension Deadlines:** `PM-SGMBY` till `March 2027` (Ch 4 Q11); `RoDTEP` till `Sep 30, 2025` / `March 31, 2026` (Ch 4 Q75; Ch 3 Q21); `Project Unnati` till `March 2025` (Ch 4 Q96); `PMEGP` till `FY 2025–26` (Ch 4 Q145); `PM SVANidhi` till `Dec 2024` (Ch 4 Q167); `FAME India II` till `March 2024` (Ch 4 Q217); `PMGKAY` extensions (Ch 4 Q173, Q218).
-4. **Effective Dates & Policy Target Years:** `SCSS` Rs 30L effective date (`1st April 2023`, Ch 4 Q159); `Bima Vahaks` gram panchayat deadline (`31 Dec 2024`, Ch 4 Q140); `Green Hydrogen` (`2029–30` / `5 MMT by 2030`, Ch 4 Q72, Q137); `Indian Railways` net-zero (`2030`, Ch 4 Q120); `National Logistics Policy` top-25 LPI (`2030`, Ch 4 Q150, Q175); `15% ethanol` (`2023–24`, Ch 4 Q157); `175 GW` renewables (`2022`, Ch 4 Q260, Q281).
-
-#### (4) Non-Obvious Nodal Ministries, Implementing Agencies & Exclusions
-Examiners deliberately pick schemes whose ministry or executing agency differs from surface intuition:
-- **Nodal Ministry Traps:** `'Samudra Manthan'` -> `Ministry of Petroleum and Natural Gas` (Ch 4 Q3); `SMILE` & `SHATAYU` -> `Ministry of Social Justice and Empowerment` (Ch 4 Q2, Q8); `Viksit Bharat Sankalp Yatra` -> joint `MoIB & MoHUA` (Ch 4 Q112); `FAME India` -> `Ministry of Heavy Industries` (Ch 4 Q114); `GOBARDHAN` -> `Ministry of Jal Shakti` (Ch 4 Q128); `APY` -> `MoF (DFS)` (Ch 4 Q129); `RuPay/BHIM-UPI Incentive` -> `MeitY` (Ch 4 Q178); `Solar Charkha Mission`, `PMEGP`, `FFDC` -> `Ministry of MSME` (Ch 4 Q171, Q184, Q244); `PM-FME` working capital partner -> `Ministry of Rural Development` (Ch 4 Q219).
-- **Implementing / Channelizing / Administering Bodies:** `PACT` under `e-FAST India` -> `NITI Aayog` (Ch 4 Q1); `ICM/CCTS` -> `BEE` (Ch 3 Q2); `Saubhagya` -> `REC Ltd` (Ch 4 Q168, Q226—asked twice); `e-NAM` -> `SFAC` (Ch 4 Q229); `National SC/ST Hub` -> `NSIC` (Ch 4 Q234); `ACABC` subsidy channel -> `NABARD` (Ch 4 Q156); `PM Kisan` pension fund manager -> `LIC` (Ch 4 Q277).
-- **Negative / Exclusion List:** *"Which of the following Banks does not issue the Mahila Samman Savings Certificate?"* (`Bandhan, IDBI, Axis, HDFC, ICICI`, Ch 4 Q116).
-
-#### (5) Digital Portals, Apps & Brand Names (Major 2021–2026 Trend)
-Scheme delivery mechanisms—especially apps, portals, and language counts—form a dedicated sub-genre:
-- **2025–2026:** `Mobile Seva` (govt SMS platform, Ch 4 Q10); `SARAS / e-SARAS` (SHG product brand, Ch 4 Q12); `DigiLocker` (Ch 4 Q16; also Ch 3 Q46 in 2023); `SHATAYU` dashboard (Ch 4 Q2); `Jeevan Pramaan` (digital life certificate, Ch 4 Q17); `NITI NCAER States Economic Forum` (Ch 3 Q24).
-- **2021–2024:** `e-Jagriti` (Ch 4 Q82), `CDP-SURAKSHA` (Ch 4 Q89), `Saksham App` (Ch 4 Q101), `SAKSHAM` MoHFW (Ch 4 Q113), `ULLAS` (Ch 4 Q117), `Sanchar Saathi` (Ch 4 Q125), `Digi Yatra` (Ch 4 Q135), `Kisan eMitra` (**5 languages**, Ch 4 Q141), `PRANA` (Ch 4 Q162), `Jan Samarth` (Ch 4 Q188), `MSME Sambandh` (Ch 4 Q201), `CHAMPIONS` (Ch 4 Q235), `SWAYAM` (Ch 4 Q251), `Mera Ration` (Ch 4 Q253).
-
-#### (6) Eligibility Boundaries, Age Brackets & Legal Qualifiers
-- **Age Cut-offs:** `RBSK 2.0` (`0–18 yrs`, Ch 4 Q5); `PMJJBY` upper limit (`50 yrs`, Ch 4 Q19); `NEP` Grade 1 min (`6 yrs`, Ch 4 Q138); `DDU-GKY` (`15–35 yrs`, Ch 4 Q152, Q214, Q220—asked three times); `RSETI` (`18–45 yrs`, Ch 4 Q223); `PM Laghu Vyapari Maan Dhan` (`18–40 yrs`, Ch 4 Q276); `Saksham App` (`85+ yrs` & `40%` PwD, Ch 4 Q101).
-- **Beneficiary & Qualifier Precision:** `PMMY` extends credit to *individuals and **non-corporate, non-farm** micro and small enterprises* (Ch 4 Q4); `SMILE` (*Transgender welfare*, Ch 4 Q8); `PM Vishwakarma` coir weavers (*Artisans*, Ch 4 Q91); `Donate-a-Pension` worker list (Ch 4 Q194); `Poshan Abhiyan` (`Children, Pregnant women and lactating mothers`, Ch 4 Q227); small farmer definition (`upto 2.0 hectares`, Ch 3 Q103).
-
-#### (7) Multi-Statement / "NOT True" / Component Elimination Questions
-Rather than asking one fact, higher-tier papers bundle 3–4 facts (outlay + start date + duration + ministry) into one item:
-- `RuPay & BHIM-UPI Incentive Scheme` testing duration (`1 year w.e.f. April 01, 2021`), outlay (`Rs 1,300 cr`), and ministry (`MeitY`) together (*Only A & C are correct*, Ch 4 Q177–Q178).
-- *"Which of the following is NOT a component of PMKSY 2016–17?"* (Ch 4 Q176); *"Green Credit Program & Ecomark Scheme — Which among the following was not True?"* (Ch 4 Q158); *"Which scheme is not related to education?"* (`PRASAD`, Ch 4 Q236).
-- Dedicated statement-based questions on `UIDF` (Ch 3 Q39), `PM-KISAN` (Ch 4 Q83), `PMGSY` (Ch 4 Q98), `PMFBY` land tenancy eligibility (Ch 4 Q131), `PM CARES for Children` (Ch 4 Q151), `GeM` (Ch 4 Q154), `NRLM SHG` (Ch 4 Q189), `7 PM MITRA parks` (Ch 4 Q203), `PMAY` (Ch 4 Q204), and `PMMVY` (Ch 4 Q257).
-
-#### (8) "First State / City" & Geographic Cluster Pinning
-- **Adoption Firsts:** `Himachal Pradesh` (1st state for Aadhaar FaceAuth in PDS, Ch 4 Q9); `Andhra Pradesh` (1st state Gender Budget, Ch 3 Q98); `Gujarat` (1st domestic emissions trading scheme, Ch 3 Q148); `Puri` (1st city 24x7 drinking water, Ch 4 Q246); `Rajasthan` (1st biofuel policy, Ch 4 Q279); `Tripura` (7th Economic Census launch, Ch 4 Q278); `Uttar Pradesh` (1st agri export policy, Ch 4 Q275).
-- **Location-Specific Clusters & State Schemes:** `Rajasthan` (*Indira Gandhi Urban Employment Guarantee Scheme*, Ch 4 Q187), `Koppal, Karnataka` (1st toy cluster, Ch 4 Q209), `Kalol, Gujarat` (1st nano urea plant, Ch 4 Q183), `Gwalior, MP` (1st Drone School, Ch 4 Q198), `Dholera, Gujarat` (Greenfield airport, Ch 4 Q193), `Ken-Betwa` (`MP & UP`, Ch 4 Q192), `6 Lighthouse projects` (Ch 4 Q210).
-
-#### (9) Objective Matching & Indirect Policy Linkages (SDGs, Brand Ambassadors, Committees)
-Examiners ask second-order linkages around schemes: `LiFE initiative` mapped to **SDG 12** (Ch 4 Q161); *Viksit Bharat Buildathon 2025* Brand Ambassador **Shubhanshu Shukla** (Ch 4 Q18); *NEP* draft committee **K. Kasturirangan** (Ch 4 Q274); *PM Surya Sarovar Yojana* purpose (*floating solar on water bodies*, Ch 4 Q14); *SATAT* (*Compressed Biogas*, Ch 4 Q109); *Svamitva* (*Record of Rights*, Ch 4 Q104); *AVSAR* (*SHG space at airports*, Ch 4 Q185); *NIRVIK* (*Exports*, Ch 4 Q245).
-
----
-
-### 3. Chronological Evolution (2019 -> 2026) & Exam-Tier Split
-
-#### Evolution Across Cycles
-1. **2019–2020 (Direct Headline Recall):** Short, single-fact questions on purpose, basic age caps, and "first state" milestones (e.g., `AMRUT` Q272, `Mission Karmayogi` Q267, `PM Laghu Vyapari Maan Dhan` Q276, `Rajasthan` Q279).
-2. **2021–2023 (Statement Bundles + Amendments + Evergreen Mechanics):** Surge in multi-statement/negative-elimination questions (`PMKSY`, `RuPay/BHIM`, `Green Credit`, `GeM`, `PMFBY`), active testing of revised ceilings/premiums (`PMJJBY` Rs 330->436, `SCSS` Rs 15L->30L, `PMEGP` Rs 50L, `ECLGS` Rs 1,500 cr), and repeated re-testing of legacy schemes (`PMJDY`, `APY`, `MUDRA`, `Saubhagya`, `DDU-GKY`).
-3. **2024–2026 (Sub-Component Granularity + Digital Platforms + Static Revival):**
-   - **2026 shows a dual pattern:** testing **brand-new 2026 launches/guidelines** up to the exam window (`PACT` Sept 2026, `Samudra Manthan` July 2026, `SHATAYU` May 2026, `RBSK 2.0` May 2026, `BHAVYA`, `PM Surya Sarovar`) **alongside a sharp revival of static origin/rule questions on 2015–2020 schemes** (`PMKVY` 2015, `AIF` 2020, `PMMY` non-corporate/non-farm scope, `DAY-NRLM` 5-member tribal SHG exception, `PMJJBY` age 50).
-   - **Budget/Scheme allocation questions** shifted from headline totals to **sub-shares and internal rankings** (PMAY-G state share Q78; top-2 of 7 agri schemes Q77; specific HSR corridor pair in Budget 2026–27 Ch 3 Q3).
-
-#### Exam-Tier Differentiation
-- **IBPS PO Mains & SBI PO Mains:** Heavily favor **multi-statement/NOT-true elimination** (`Q158`, `Q176`, `Q177–178`, `Q203`, `Q204`, `Q257`), **subtle legal/eligibility qualifiers** (`non-corporate, non-farm` Q4; remote SHG `5 members` Q6), **sub-allocations** (`Q77`, `Q78`), **middle-letter acronyms** (`SHATAYU` Q2, `BHAVYA` Q15; `ACABC` Q156, `MMF` Q202), **SDG links** (`Q161`), and **current-year new launches** (`Q1–Q5`, `Q14`).
-- **IBPS Clerk / SBI Clerk / RRB Clerk Mains:** Concentrate on **numerical caps, extensions, portals/apps, non-issuing bank exclusions, and single-fact ministry/beneficiary matches** (e.g., `Mobile Seva` Q10, `PM-SGMBY` March 2027 Q11, `e-SARAS` Q12, `Jeevan Pramaan` Q17, `PMJJBY` age 50 Q19; `FFS` Q87, `TREAD` Q88, `MSSC` Q110 & Q116, `PM-SYM` Q142, `PMEGP` Q145, `ECLGS` Q146, `PMGKAY` Q148).
-- **RRB PO / Scale 1 & Insurance (LIC / ESIC / EPFO):** Weight toward **rural/agri/cooperative/social-security** (`PMFBY` Q131, `PM Vishwakarma` Q133, `Sahkar se Samriddhi` Q134, `Svamitva` Q104, `GOBARDHAN` Q128, `e-NAM` Q229) and **insurance/pension/welfare timelines** (`Bima Vahaks` Q140, `PM-MITRA` Q139, `PM Laghu Vyapari Maan Dhan` Q276).
-
----
-
-### 4. Practical Takeaways: The Examiner's 8-Field Scheme Checklist
-
-To match how questions are actually constructed in `FILE: chats/document.md [Part 5/13]` and `FILE: chats/document.md [Part 6/13]`, notes for any government scheme (new or evergreen) must capture these 8 specific fields:
-1. **Exact Acronym Expansion** (watch the middle/last letters, e.g., `SHATAYU`, `BHAVYA`, `PRAYAS`, `SHRESHTA`).
-2. **Nodal Ministry + Implementing/Channelizing Agency** (flag non-obvious pairings like `GOBARDHAN -> Jal Shakti`, `FAME -> Heavy Industries`, `e-NAM -> SFAC`, `Saubhagya -> REC`, `CCTS -> BEE`).
-3. **Origin Year + Tenure + Latest Extension / Effective Date / Target Year** (`2015–2020` launch years are actively re-tested in 2026).
-4. **Total Outlay + Sub-Allocations / Centre-State Share** (do not stop at headline outlay—note state share and top-ranked sub-schemes).
-5. **Revised Financial Caps, Interest/Premiums & Sub-Categories** (capture *before vs. after* values, e.g., `PMJJBY` 330->436, `SCSS` 15L->30L, `ECLGS` 400->1,500 cr).
-6. **Eligibility Qualifiers, Age Brackets & Exception Rules** (e.g., *non-corporate/non-farm*, `0–18` vs `15–35` vs `18–50`, remote-area `5-member` SHG rule, non-issuing bank exclusions).
-7. **Associated Portal / Mobile App / Brand Name (+ Language Count)** (`Mobile Seva`, `e-SARAS`, `Jeevan Pramaan`, `e-Jagriti`, `CDP-SURAKSHA`, `Kisan eMitra`).
-8. **First Adopting State/City, Cluster Locations & Multi-Statement Components** (especially for PO Mains component/exclusion traps).
+3
 
 ---
 
 ## Model
 
-That output is impressive—and your transcript just revealed **the exact two bottlenecks** keeping your hybrid from hitting 100% recall in 1–2 hops:
+**Exact filename (at repo root):** `build-kb.py`
 
-### What Your Transcript Just Proved
-1. **The Exact Truncation Ceiling (~40–45 KB per URL):**
-   Look at AI Studio's own note:
-   > *"Chapter 4 Q20–Q71 in Part 5 and Q287–Q342 in Part 6 fall beyond the URL-context browse snippet length limit."*
-   
-   Our 65 KB chunks (`MAX_COLD_BYTES = 65_000`) were ~20 KB too big—Playground's URL-context tool clipped the bottom ~20% of both files! Dropping the limit to **35 KB per chunk** means Gemini reads **every single question** with **zero truncation** (and since you can request up to 20 URLs per turn, pulling 4–5 chunks of 35 KB in one message works cleanly).
-
-2. **Why Gemini Had to Binary-Search (`Parts 1, 4, 8, 12` → `Parts 5, 6, 7`):**
-   * `Part 6` was a mid-chapter continuation of Chapter 4, so the *"04. Government Schemes"* heading only appeared back in `Part 5` (and was crowded out of `llms.txt` by earlier subheadings).
-   * If `build-kb.py` **carries forward the active chapter name** (`## [Chapter Context: 04. Government Schemes & Initiatives (342)]`) onto every continuation chunk and prioritizes chapter headers in `llms.txt`, Gemini will jump **straight to every Chapter 4 part on Turn 2** without wasting a turn probing `Parts 1, 4, 8, 12`.
+This updated `build-kb.py` preserves 100% of your existing features (`packs.json` custom combos, `COLD_DIR`, `20`-part Topic Indexes, `SUBJECT_ALIASES`, `extract_toc_chapters`, `split_compendium_by_chapters`, fence-safe `split_plain_large_body`, `packs-list.txt`, `list-{subject}.txt`, `_ai_bundles/packs.html` + root `index.html`, and the `+` Mix Bar), and adds two key fixes on top of the previous draft:
+* **`<!-- source-path: ... -->` space-safe matching:** Captures paths containing spaces (such as `chats/miscellaneous/Optimizing Two-Step LLM Routing.md`) and strips old `SEMANTIC_LINKS` blocks before packing `distilled/` summaries into `hot-recent.md`.
+* **XSS/quote-safe copy buttons:** Replaces inline `JSON.stringify(...)` inside `onclick` attributes in Semantic Clusters & Search cards with index-based JS lookups so apostrophes or special characters in chat titles never break buttons.
 
 ---
 
-### Patched `build-kb.py` (Zero Truncation + Direct Chapter Routing)
-
-Replace **`build-kb.py`** with this updated version (`MAX_COLD_BYTES = 35_000` + chapter carry-forward):
+### File 3 of 5: `build-kb.py`
 
 ```python
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
+import urllib.parse
+from collections import defaultdict
 from datetime import date, datetime
+from fnmatch import fnmatch
 from pathlib import Path
 
 OUT_DIR = Path("_ai_bundles")
 COLD_DIR = OUT_DIR / "cold"
+TOPICS_DIR = OUT_DIR / "topics"
+PACKS_DIR = OUT_DIR / "packs"
+SEMANTIC_DIR = OUT_DIR / "semantic"
+TRACKER_DIR = Path("tracker")
+PACKS_CONFIG = Path("packs.json")
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
 
 ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
-MAX_COLD_BYTES = 35_000          # Fits comfortably inside Playground's URL-context snippet limit
-MAX_RECENT_FILE_BYTES = 25_000   # Keep hot-recent.md small so it is never truncated
-MAX_RECENT_TOTAL_BYTES = 40_000
+MAX_PART_BYTES = 35_000          # Fits inside Playground's URL-context browse limit
+MAX_INDEX_BYTES = 30_000         # Safe ceiling for llms.txt & llms-<group>.txt shards
+MAX_SEMANTIC_PACK_BYTES = 32_000
+MAX_URLS_PER_PROMPT = 20         # Google AI Studio URL Context cap per prompt
+MAX_RECENT_FILE_BYTES = 25_000
+MAX_RECENT_TOTAL_BYTES = 34_000
+MAX_RECENT_DIGEST_BYTES = 24_000
 RECENT_DAYS = 14
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
-BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
 TODAY = date.today()
 
-def get_git_recent_files(days: int) -> set[Path]:
+FENCE = "`" * 3
+SEMANTIC_HEADER_START = "<!-- SEMANTIC_LINKS_START -->"
+SEMANTIC_HEADER_END = "<!-- SEMANTIC_LINKS_END -->"
+
+CORE_SUBJECTS = [
+    ("distilled", "Distilled"),
+    ("maths", "Maths"),
+    ("reasoning", "Reasoning"),
+    ("english", "English"),
+    ("general-awareness", "General Awareness"),
+    ("miscellaneous", "Miscellaneous"),
+]
+SUBJECT_RANK = {slug: f"{idx:02d}" for idx, (slug, _) in enumerate(CORE_SUBJECTS)}
+SUBJECT_ALIASES = {
+    "distilled": ("distilled", "Distilled"),
+    "maths": ("maths", "Maths"),
+    "math": ("maths", "Maths"),
+    "quant": ("maths", "Maths"),
+    "quantitative-aptitude": ("maths", "Maths"),
+    "reasoning": ("reasoning", "Reasoning"),
+    "logical-reasoning": ("reasoning", "Reasoning"),
+    "english": ("english", "English"),
+    "general-awareness": ("general-awareness", "General Awareness"),
+    "ga": ("general-awareness", "General Awareness"),
+    "banking-ga": ("general-awareness", "General Awareness"),
+    "gk": ("general-awareness", "General Awareness"),
+    "books": ("general-awareness", "General Awareness"),
+    "miscellaneous": ("miscellaneous", "Miscellaneous"),
+    "misc": ("miscellaneous", "Miscellaneous"),
+    "study-chats": ("miscellaneous", "Miscellaneous"),
+    "general": ("miscellaneous", "Miscellaneous"),
+}
+
+def utf8_len(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+def load_json_safe(p: Path, default):
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            pass
+    return default
+
+def get_git_recent_dates(days: int) -> dict[Path, date]:
+    recent_map: dict[Path, date] = {}
     try:
         out = subprocess.check_output(
-            ["git", "log", f"--since={days} days ago", "--name-only", "--pretty=format:"],
+            ["git", "log", f"--since={days} days ago", "--name-only", "--format=__DATE__:%cs"],
             text=True,
+            stderr=subprocess.DEVNULL,
         )
-        return {Path(line.strip()) for line in out.splitlines() if line.strip()}
+        cur_date = TODAY
+        for raw_line in out.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("__DATE__:"):
+                try:
+                    cur_date = datetime.strptime(line[9:], "%Y-%m-%d").date()
+                except ValueError:
+                    cur_date = TODAY
+            else:
+                p = Path(line)
+                if p not in recent_map:
+                    recent_map[p] = cur_date
     except Exception:
-        return set()
+        pass
+    return recent_map
 
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
@@ -288,118 +840,45 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
 def clean_chat_wrapper(text: str) -> str:
     return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
 
-def find_chapter_marker(line: str) -> str | None:
-    s = line.strip()
-    m = re.match(r"^#{1,2}\s+(.+)$", s)
-    if m:
-        txt = " ".join(m.group(1).split())
-        if txt.lower() not in {"table of contents", "contents", "index", "user", "model"}:
-            return txt[:90]
-    m2 = re.match(r"^(?:#{3,4}\s+|\*\*)?((?:Chapter\s+\d+|\d{2}\.\s+[A-Z]).{5,85}?)(?:\*\*)?$", s)
-    if m2:
-        return " ".join(m2.group(1).split())[:90]
-    return None
+def strip_md_noise(line: str) -> str:
+    s = re.sub(r"<[^>]+>", " ", line)
+    s = re.sub(r"^[#>*`\-\s]+", "", s)
+    s = re.sub(r"[*`]+$", "", s)
+    return " ".join(s.replace("**", "").split())
 
-def split_by_heading_pattern(text: str, pattern: str) -> list[str]:
-    regex = re.compile(pattern)
-    sections, current = [], []
-    in_fence = False
+def sanitize_slug(name: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower()
+    return slug or "general"
 
-    for line in text.splitlines(keepends=True):
-        if line.lstrip().startswith("```"): in_fence = not in_fence if not in_fence and regex.match(line) and current: sections.append("".join(current).strip) current = [line] else: current.append(line)
+def prettify_label(name: str) -> str:
+    s = re.sub(r"[-_]+", " ", str(name or "")).strip()
+    return " ".join(
+        w.upper() if w.lower() in {"kb", "ga", "rbi", "ai", "pdf", "hq"} else w.capitalize()
+        for w in s.split()
+    ) or "General"
 
-    if current: sections.append("".join(current).strip) return [s for s in sections if s]
+def normalize_subject(raw_name: str, default_slug: str = "miscellaneous") -> tuple[str, str]:
+    slug = sanitize_slug(raw_name) if raw_name else default_slug
+    if slug in SUBJECT_ALIASES:
+        return SUBJECT_ALIASES[slug]
+    return slug, prettify_label(raw_name or default_slug)
 
-def split_large_body(body: str, max_bytes: int) -> list[str]: """Split huge files into <= max_bytes parts and carry forward active chapter headings.""" if len(body.encode("utf-8")) <= max_bytes: return [body]
+def subject_rank_prefix(subj_slug: str) -> str:
+    return SUBJECT_RANK.get(subj_slug, "50")
 
-    pieces = [] for sec in split_by_heading_pattern(body, r"^#{1,2}\s+"): if len(sec.encode("utf-8")) <= max_bytes: pieces.append(sec) continue
+def make_chapter_slug(num: int, title: str) -> str:
+    body_slug = sanitize_slug(title)[:32].strip("-")
+    return f"ch{num:02d}-{body_slug}" if body_slug else f"ch{num:02d}"
 
-        for sub in split_by_heading_pattern(sec, r"^#{3}\s+"): if len(sub.encode("utf-8")) <= max_bytes: pieces.append(sub) continue
-
-            buf, buf_bytes = [], 0 for para in sub.split("\n\n"): p_bytes = len(para.encode("utf-8")) + 2 if buf and (buf_bytes + p_bytes > max_bytes): pieces.append("\n\n".join(buf).strip) buf, buf_bytes = [], 0 buf.append(para) buf_bytes += p_bytes if buf: pieces.append("\n\n".join(buf).strip)
-
-    # Track active chapter heading across pieces
-    tagged_pieces = [] running_chapter = None for p in pieces: tagged_pieces.append((p, running_chapter)) in_fence = False for line in p.splitlines: if line.lstrip.startswith("```"):
-                in_fence = not in_fence
-            if not in_fence:
-                ch = find_chapter_marker(line)
-                if ch:
-                    running_chapter = ch
-
-    # Merge small pieces up to max_bytes, prepending chapter context on continuation chunks
-    merged, cur, cur_bytes, chunk_chapter = [], [], 0, None
-    for p, start_chapter in tagged_pieces:
-        p_bytes = len(p.encode("utf-8")) + 2
-        if cur and (cur_bytes + p_bytes > max_bytes):
-            chunk_text = "\n\n".join(cur)
-            first_line = chunk_text.lstrip().splitlines()[0] if chunk_text.strip() else ""
-            if chunk_chapter and not find_chapter_marker(first_line):
-                chunk_text = f"## [Chapter Context: {chunk_chapter}]\n\n{chunk_text}"
-            merged.append(chunk_text)
-            cur, cur_bytes, chunk_chapter = [], 0, start_chapter
-        if not cur:
-            chunk_chapter = start_chapter
-        cur.append(p)
-        cur_bytes += p_bytes
-
-    if cur:
-        chunk_text = "\n\n".join(cur)
-        first_line = chunk_text.lstrip().splitlines()[0] if chunk_text.strip() else ""
-        if chunk_chapter and not find_chapter_marker(first_line):
-            chunk_text = f"## [Chapter Context: {chunk_chapter}]\n\n{chunk_text}"
-        merged.append(chunk_text)
-
-    return merged
-
-def extract_doc_info(path: Path, text: str, fallback_title: str = "") -> dict:
-    h1_match = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
-    title = h1_match.group(1).strip() if h1_match else (fallback_title or path.stem)
-
-    updated_date = None
-    upd_match = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", text)
-    if upd_match:
-        try:
-            updated_date = datetime.strptime(upd_match.group(1), "%Y-%m-%d").date()
-        except ValueError:
-            updated_date = None
-
-    is_chat = bool(re.search(r"^##\s+(User|Model)\s*$", text, re.MULTILINE))
-    prompts = []
-    sections = []
-
-    if is_chat:
-        raw_prompts = re.findall(
-            r"^##\s+User\s*\n+(.*?)(?=\n+---|\n+##\s+Model|\Z)",
-            text,
-            re.DOTALL | re.MULTILINE,
-        )
-        for p in raw_prompts[:4]:
-            compact = " ".join(p.split())
-            if compact:
-                prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
-
-        h3s = re.findall(r"^###\s+(.+)$", text, re.MULTILINE)
-        skip = {"conclusion", "summary", "summary checklist before applying:"}
-        sections = [h.strip()[:90] for h in h3s if h.strip().lower() not in skip][:8]
-    else:
-        # Prioritize chapter-level markers first, then H3 subheadings
-        seen = set()
-        for line in text.splitlines():
-            ch = find_chapter_marker(line)
-            if ch and ch not in seen:
-                seen.add(ch)
-                sections.append(ch)
-                if len(sections) >= 15:
-                    break
-        if len(sections) < 15:
-            for h in re.findall(r"^###\s+(.+)$", text, re.MULTILINE):
-                clean_h = " ".join(h.split())[:90]
-                if clean_h and clean_h not in seen:
-                    seen.add(clean_h)
-                    sections.append(clean_h)
-                    if len(sections) >= 15:
-                        break
-
-    return {
-        "title": title,
-        "updated_date": updated_date,
+def extract_toc_chapters(body: str) -> list[tuple[int, str]]:
+    head = body[:25_000]
+    raw = re.findall(
+        r"\b(0?[1-9]|1\d|2[0-5])\.\s+([A-Z][A-Za-z0-9&,'/\-\s]{4,60}?)(?=\s*\(\d+\)|\s+\d{1,2}\.\s+[A-Z]|\n|$)",
+        head,
+    )
+    by_num: dict[int, str] = {}
+    for num_str, title_str in raw:
+        num = int(num_str)
+        clean = " ".join(title_str.split()).strip(" .:-")
+        low = clean.lower()
+```

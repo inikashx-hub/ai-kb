@@ -1,571 +1,894 @@
-# Subject Pack: miscellaneous (Part 3/23)
+# Subject Pack: miscellaneous (Part 3/54)
 
 ## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.80` | concepts: google apps script): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
-- [miscellaneous · Pack] **document · Section 3** (`sim=0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 14-14** (`sim=0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **document · Section 12** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 3/9]
-
-- Wait: check if there's an emoji/character `` (`\ufffd`)? Look at Page 3 OCR (`speedmath`), whereas Page 3 image actually rendered `speed-math` cleanly (`speed-` + newline `math`). That was just OCR misreading the hyphen!
-
-8. **WAIT — Let's ALSO check one MORE thing about `$$S$$` and `$HS`!**
-   Remember we MUST be honest and clear about `$HS`, `$LS`, `$MS`, `$$$`, `$$S$$`:
-   - Looking at the complete `render.py` the user just shared, `render.py` has **ZERO** code transforming `$H$` into `$HS` or `$S$` into `$$S$$` / `$$$`.
-   - That means that `$HS` / `$$S$$` / `$$$` corruption happened **in Google Apps Script** (before `jobs/*.json` was pushed to GitHub) OR was already inside an older copy of the `.json` job in `jobs/`!
-   - Let's tell the user clearly:
-     1. Show them that `render.py` itself wasn't causing `$HS`/`$$S$$`, **so we should check their Google Apps Script `.md` → `.json` code** (in case GAS has a regex/string-replace bug corrupting `**$H$**` → `$HS` and `$S$` → `$$S$$`).
-     2. Upgrade **`build-pdfs.yml`** (add `npm install --no-save --prefix /tmp/mj mathjax-full`) and **`render.py`** so that:
-        - All `$...$` / `$$...$$` / `\(...\)` / `\[...\]` LaTeX formulas render as **crisp inline/display SVG equations via MathJax v3**,
-        - Currency like `$50` / `$100` is NOT mistakenly treated as math,
-        - Missing-newline AI Studio bullets (`:* ` and `.* `) are automatically split into clean bullet lists without breaking `*italic:*` phrases,
-        - Escaped `\$` outside math becomes plain `$`,
-        - And the Apps Script `Lock timeout` retry fix is preserved!
-
-Let's double-check EVERY line of the updated `render.py` and Node helper before presenting it! Wait: where should the Node helper live? We can either:
-- Have `render.py` invoke `node -e "..."` passing the list of math items as JSON over `stdin` (`subprocess.run(['node', '-e', MJ_SCRIPT], input=json.dumps(items), text=True, capture_output=True, timeout=30)`), **OR**
-- Write `/tmp/mj/render_math.js` in `build-pdfs.yml`?
-**Passing `-e MJ_SCRIPT` directly from `render.py` is SO MUCH CLEANER!** Why? Because then `build-pdfs.yml` only needs **1 extra step**:
-```yaml
-      - name: Install MathJax for LaTeX equations
-        run: npm install --no-save --prefix /tmp/mj mathjax-full
-```
-And `render.py` stays completely self-contained (zero extra `.js` file to manage in the repo)!
-
-Let's trace `MJ_SCRIPT` carefully!
-```javascript
-const fs = require('fs');
-const path = '/tmp/mj/node_modules/mathjax-full/js';
-const { mathjax } = require(path + '/mathjax.js');
-const { TeX } = require(path + '/input/tex.js');
-const { SVG } = require(path + '/output/svg.js');
-const { liteAdaptor } = require(path + '/adaptors/liteAdaptor.js');
-const { RegisterHTMLHandler } = require(path + '/handlers/html.js');
-const { AllPackages } = require(path + '/input/tex/AllPackages.js');
-
-const adaptor = liteAdaptor();
-RegisterHTMLHandler(adaptor);
-const tex = new TeX({ packages: AllPackages });
-const svg = new SVG({ fontCache: 'none' });
-const doc = mathjax.document('', { InputJax: tex, OutputJax: svg });
-
-const items = JSON.parse(fs.readFileSync(0, 'utf8'));
-const out = items.map(({ expr, display }) => {
-  try {
-    const node = doc.convert(expr, { display: !!display });
-    return adaptor.innerHTML(node);
-  } catch (e) {
-    return null;
-  }
-});
-process.stdout.write(JSON.stringify(out));
-```
-Let's check every line of `MJ_SCRIPT`:
-1. `fs.readFileSync(0, 'utf8')`: Wait — on Linux (`ubuntu-latest`), does `fs.readFileSync(0, 'utf8')` work reliably when stdin is piped from Python `subprocess.run(..., input=...)`?
-   Usually yes, though on some Node versions reading fd `0` directly can throw `EAGAIN` if piped data is larger than 64KB! Using `let buf = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', c => buf += c); process.stdin.on('end', () => { ... });` NEVER throws `EAGAIN` even on huge documents with 200 equations! That's 100% safe for any payload size.
-2. What if `expr` contains `$$` or weird whitespace? It's passed inside a JSON array, so no shell escaping issues whatsoever!
-3. What if a `mathjax` macro isn't supported or `expr` has a syntax error (like `\text{Coefficient of } S` works, what about `{` unmatched)? `try { ... } catch (e) { return null; }` catches it gracefully and Python falls back to rendering the plain text nicely inside `<span class="math-fallback">`!
-4. Check `require(path + '/mathjax.js')` — verify the exact file paths inside `mathjax-full/js/` from our search results:
-   Look back at search result `1.2.2` and `1.2.5`:
-   - `mathjax-full/js/mathjax.js` ✅
-   - `mathjax-full/js/input/tex.js` ✅
-   - `mathjax-full/js/output/svg.js` ✅
-   - `mathjax-full/js/adaptors/liteAdaptor.js` ✅
-   - `mathjax-full/js/handlers/html.js` ✅
-   - `mathjax-full/js/input/tex/AllPackages.js` ✅
-   Every single module path is verified from MathJax's official `mathjax-full` repository!
-5. Wait: check `tex` package configuration! By default in `TeX({ packages: AllPackages })`, does `AllPackages` include `base`, `ams`, `newcommand`, `boldsymbol`, `color`, etc.?
-   Wait: look closely at `AllPackages` in `mathjax-full/js/input/tex/AllPackages.js`! Let's double-check whether `AllPackages` exports an array of package names AND whether `\mathbf` / `\implies` / `\text` / `\dots` / `\times` / `\frac` are all in it! Let's run a 1-second search on `mathjax-full AllPackages.js`.**search** "mathjax-full/js/input/tex/AllPackages.js" Look at `1.2.1` and `1.2.4`! `AllPackages` exports the array of all TeX packages (`base`, `ams`, `newcommand`, `boldsymbol`, `color`, `bbox`, `braket`, `cancel`, `cases`, `empheq`, `enclose`, `extpfeil`, `html`, `mathtools`, `mhchem`, `physics`, `textcomp`, `textmacros`, `unicode`, `verb`, etc.)! (And if you want to be extra clean, `[...AllPackages]` or `AllPackages` works directly in `new TeX({ packages: AllPackages })`, as shown in `1.2.1`, `1.2.4`, and `1.2.5`!).
-
-WAIT — let's check ONE tiny CSS detail in MathJax SVG inside WeasyPrint: Look at how MathJax v3 sizes its `<svg>`: MathJax sets `width="...ex" height="...ex"` on `<svg>` and `style="vertical-align: -0.xxxex;"`. Wait: in `CSS` inside `render.py`, `body` has `font-size: 10pt;`. What is `1ex` in WeasyPrint? Around `5pt` (depending on the font's `x-height`), so a formula height of `2ex` is `~10pt` — matching `body` text size (`10pt`) naturally! Wait: what about inside `<h3>` / `<h4>` or `<table>` (`font-size: 8.8pt` / `7.8pt`)? Because `ex` is relative to the element's current font size, MathJax's `ex`-unit SVG automatically scales down in compact tables (`7.8pt`) and scales up in headings (`h3`)! That's why `ex` units are so awesome! And notice one tiny safeguard: in `render.py` CSS:
-```css
-.math-inline svg {
-  display: inline;
-  overflow: visible;
-  color: inherit;
-}
-.math-display {
-  display: block;
-  text-align: center;
-  margin: 8px 0 10px;
-  break-inside: avoid;
-}
-.math-display svg {
-  display: inline-block;
-  max-width: 100%;
-  overflow: visible;
-  color: inherit;
-}
-.math-fallback {
-  font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
-  font-size: 9pt;
-  background: #f8fafc;
-  padding: 1px 4px;
-  border-radius: 3px;
-}
-```
-Wait: what if `math-display` wraps a super wide formula on `A4` (`max-width: 100%`), AND `height` is set in `ex` on the `<svg>`? If an `<svg>` has `width="120ex" height="3ex"` and `max-width: 100%`, in CSS without `height: auto`, Wait: when `max-width: 100%` shrinks `width` on an SVG with fixed `height`, SVG's `preserveAspectRatio="xMidYMid meet"` keeps the content proportional inside the `3ex`-tall box (which makes it shrink nicely without distorting!).
-
-Now let's also double check **all** Python code we're putting into `render.py` so there are **zero** syntax errors, **zero** missing imports, and **zero** regressions!
-
-Let's trace `preprocess_markdown(md_text)` line by line:
-1. Imports at top:
-   ```python
-   import os, re, json, base64, html, time, subprocess, requests
-   ```
-   (`html` for `html.escape` in fallback; `time` at top so `main()` doesn't even need `import time`; `subprocess` for `node`.)
-2. Extract **fenced code blocks** (```` ```...``` ```` or `~~~...~~~`) and **inline code** (`` `...` ``) FIRST!
-   - Replace each with `\uE000C{i}\uE001`.
-   - Wait: watch out for fenced code blocks with 4 backticks or indentation—using `re.compile(r'(^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2[ \t]*(?=\n|$)')` and inline `` (`+)([^\n]*?)\1 `` works cleanly!
-3. Extract **math blocks** (`$$...$$`, `\[...\]`, `\( ... \)`, `$...$`)!
-   - Wait: what if `$$...$$` is written on multiple lines, or two `$$...$$` on one line?
-     `re.compile(r'(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$')` (and `(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]`) handles both!
-   - Inline math:
-     `re.compile(r'(?<!\\)\\\((.+?)(?<!\\)\\\)')`
-     and `re.compile(r'(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)')` *(Wait: let's double check one case in the user's `.md`! Look at Page 2 of `.md`:
-     `constants like $-10$, $+1$, $-17$, etc.`
-     - `$-10$`: after opening `$` is `-` (not space), before closing `$` is `0` (not space), after closing `$` is `,` (not digit) → **MATCHES!**
-     - `$+1$`: **MATCHES!**
-     - `$-17$`: **MATCHES!**
-     - `**$3$**`, `**$6$**`, `**$-3$**`: **MATCHES!**
-     - `What about $100 and $200?`: opening `$` has `1`, before second `$` is a space (`and `) AND after second `$` is `2` (digit!) → **IGNORED (kept as currency)!**
-     - What if someone writes `$50-$100`? First `$` has `5`, second `$` has `1` (digit!) after it → `(?!\d)` rejects it → **IGNORED (kept as currency)!**
-     - Wait: what if someone writes `I earned $50 and saved $50.`? Same, space before `$50.` AND `5` after `$` → **IGNORED!**
-     - Wait: what if someone writes `between $10 and $20,`? Same!
-     - Wait: what if someone writes `a $5` (only one `$`)? No second `$` → **IGNORED!**)*
-   - Also: replace escaped `\$` (outside math/code) with `$`? Wait: if someone wrote `\$50`, `MarkdownIt('commonmark')` ALREADY unescapes `\$` → `$`! So we don't even need to manually touch `\$`!
-4. Run `fix_inline_bullets(text)` on the math-and-code-protected text!
-   Let's trace `fix_inline_bullets(text)` carefully on every line:
-   ```python
-   def fix_inline_bullets(text):
-       out_lines = []
-       for line in text.split('\n'):
-           if not line.strip():
-               out_lines.append(line)
-               continue
-
-           # Detect if line already starts as a markdown list item
-           m_lead = re.match(r'^(\s*(?:[-*+]|\d+[.)])\s+)', line)
-           pos = len(m_lead.group(1)) if m_lead else 0
-           is_list_line = bool(m_lead)
-
-           in_italic = False
-           res = [line[:pos]]
-           i = pos
-           n = len(line)
-           split_count = 0
-
-           while i < n:
-               # Skip bold/italic double-triple asterisks (** or ***)
-               if line[i] == '*':
-                   j = i
-                   while j < n and line[j] == '*':
-                       j += 1
-                   star_run = j - i
-                   if star_run == 1:
-                       # Could this be an inline bullet marker after :, ., or ) ?
-                       prev_ch = line[i - 1] if i > pos else ''
-                       next_ch = line[i + 1] if i + 1 < n else ''
-                       if not in_italic and prev_ch in (':', '.', ')') and next_ch == ' ':
-                           # Wait: check if previous token was a URL or decimal? '.' after word/math/')' + '* '
-                           if split_count == 0 and not is_list_line:
-                               res.append('\n\n* ')
-                           else:
-                               res.append('\n* ')
-                           split_count += 1
-                           i += 2  # skip '* '
-                           continue
-                       else:
-                           in_italic = not in_italic
-                   res.append(line[i:j])
-                   i = j
-                   continue
-               res.append(line[i])
-               i += 1
-           out_lines.append(''.join(res))
-       return '\n'.join(out_lines)
-   ```
-   **HOLD ON! TEST AN EDGE CASE ON `fix_inline_bullets`!** What if a line is: `**1. Find $H$:**`? No `* ` after `:`. What if a line is: `Look at the given statements:* **I.** starts with $3S$`?
-   - `pos = 0`, `is_list_line = False`, `in_italic = False`.
-   - At `statements:* `: `prev_ch = ':'`, `next_ch = ' '`, `not in_italic` is True → inserts `\n\n* `, skips `* `, `res` gets `**I.** starts with ...`!
-   - Result:
-     ```markdown
-     Look at the given statements:
-
-     * **I.** starts with $3S$
-     ```
-   What if a line is: `In algebra, a **coefficient** is simply the number multiplied by a variable.* In $3S$, the coefficient of $S$ is **$3$**.* In $6S$...`?
-   - At `**coefficient**`: `star_run == 2`, skipped without changing `in_italic`!
-   - At `variable.* `: `prev_ch = '.'`, `next_ch = ' '`, `split_count == 0`, `not is_list_line` → inserts `\n\n* `! (`split_count` becomes `1`.)
-   - At `**$3$**.* `: `**` skipped (`star_run == 2`), then `.`, then `* ` (`prev_ch = '.'`, `next_ch = ' '`, `split_count == 1`) → inserts `\n* `!
-   - Result:
-     ```markdown
-     In algebra, a **coefficient** is simply the number multiplied by a variable.
-
-     * In $3S$, the coefficient of $S$ is **$3$**.
-     * In $6S$, the coefficient of $S$ is **$6$**.
-     * In $-3S$, the coefficient of $S$ is **$-3$**.
-     ```
-   What if a line has `*italic text.* Next sentence.`?
-   - At `*italic`: `i == 0` → Wait! `*italic` has NO space after `*`, so `m_lead` (`\s*(?:[-*+]|\d+[.)])\s+`) does NOT match!
-   - `pos = 0`. At `*`: `star_run == 1`, `prev_ch = ''`, so `in_italic` becomes `True`!
-   - At `.* `: `in_italic` is `True`, so `not in_italic` is `False`! It does NOT split; instead it closes `in_italic = False`!
-   - Result: `*italic text.* Next sentence.` stays completely untouched!
-   What if a line has `Note:* **bold**`?
-   - Splits `Note:\n\n* **bold**` — Wait: what if `Note:*` is `**Note:**`? No `:* ` there (`:` is inside `**`).
-   What if a line has `* **First item.** Some detail`?
-   - `m_lead` matches `* `, sets `pos = 2`, `is_list_line = True`. `**First item.**` has `star_run == 2`, never triggers!
-   What if a line has `1. **Options:** * First` (space before `*`)? Wait: `prev_ch` is `' '`, not `':'`, so it wouldn't touch normal `**Options:** * First`. What if a line has `**$S$**:* $H = ...`?
-   - Wait: look closely at that line in `.md`:
-     `Now, track only the coefficient of **$S$**:* $H = ...`
-     `prev_ch = ':'`, `next_ch = ' '` → splits `:\n\n* $H = ...`! What if a line has `equations:*` at the VERY END of a line with NO space after `*` (e.g., `be:*\n* Lowest`)?
-   - `next_ch` is `''` (not `' '`), so it won't falsely trigger on trailing `*` without space! (Wait: what if `be:*` at the end of a line actually had a newline right after `*`, like `be:*\nLowest`? In the user's `.md`, it had a space: `be:* Lowest $= L$`!)
-   What if a line has `*italic.* *Another*`?
-   - At first `*`, `in_italic = True`; at `.* `, `in_italic` is `True` -> closes `in_italic = False` -> does NOT split!
-
-   That `fix_inline_bullets` function is rock-solid!
-
-5. **Step E: Render math via MathJax batch call, then restore code + math AFTER `BeautifulSoup`!**
-   - Wait: restore **code** placeholders BEFORE `md.render(...)`?
-     **YES!!** Of course!! Think about that: If you replace ```` ```python\n...\n``` ```` with `\uE000C0\uE001` and don't restore it before `md.render(...)`, then `render_code` (Pygments & Mermaid) wouldn't run!! Let's trace the EXACT order:
-     1. Protect code blocks & inline code (`\uE000C{i}\uE001`).
-     2. Protect math blocks (`$$...$$`, `\[...\]`, `\( ... \)`, `$...$`) as `\uE000M{i}\uE001`.
-     3. Run `fix_inline_bullets(...)` (now neither code nor math can be touched!).
-     4. Restore **code** placeholders (`\uE000C{i}\uE001` → original ```` ```...``` ```` and `` `...` ``) **BEFORE** calling `md.render(...)`! (Wait: why did we protect code in step 1 if we restore it in step 4? Because steps 2 and 3—math extraction and inline bullet fixing—MUST NOT inspect inside code blocks or inline code!)
-     5. Run `md.render(...)` → `BeautifulSoup(..., 'html.parser')` → unwrap `<a>`, format `<table>` (preserving `@@`? Wait: `<p>` and `<td>` still have `\uE000M{i}\uE001`).
-     6. Batch-convert all extracted math expressions with Node + `mathjax-full` (`SVG` with `fontCache: 'none'`).
-     7. Replace `\uE000M{i}\uE001` in `str(soup)` with `<div class="math-display">...</div>` or `<span class="math-inline">...</span>`!
-     - **Wait:** What if `$$...$$` sits inside `<p>\uE000M0\uE001</p>`? Putting `<div class="math-display">` inside `<p>` is technically nested `<div>` inside `<p>`, which browsers/WeasyPrint handle fine, OR even cleaner: use `<span class="math-display">` with `display: block;` in CSS!!
-       **YES!!** `<span class="math-display">` with `display: block; text-align: center; margin: 8px 0 10px;` is 100% valid HTML inside `<p>`, `<li>`, `<td>`, AND renders as a centered display block!
-
-Let's double check `render.py` + `build-pdfs.yml` end-to-end:
-- In `build-pdfs.yml`, add:
-  ```yaml
-      - name: Install MathJax for LaTeX equations
-        run: npm install --no-save --prefix /tmp/mj mathjax-full
-  ```
-  Wait: remember to also keep `node_modules` clean—installing to `/tmp/mj` takes ~3 seconds and doesn't touch the repo directory.
-- In `render.py`:
-  - Preserves ALL existing functionality (`render_code` with Pygments + Mermaid, `CSS` with portrait/landscape `@page`, `wide-page`, `table` column sizing + `<br>`, `assets`, `delete_github_job`, and the `Lock timeout` retry loop in `main()`!).
-  - Adds:
-    1. Code-safe & currency-safe LaTeX math extraction (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`).
-    2. `fix_inline_bullets()` to repair `:* ` and `.* ` broken bullets from AI Studio `.md` exports.
-    3. MathJax v3 SVG batch rendering (with `fontCache: 'none'` and clean text fallback if Node/MathJax ever fails).
-
-- **AND remind them about the one separate thing (`$HS`, `$LS`, `$MS`, `$$$`, `$$S$$`):**
-  Point out clearly that `render.py` didn't cause `$HS` or `$$S$$` — if those still appear in any newly created jobs (not just old jobs already in `jobs/`), sharing the Apps Script function that converts `.md` → `.json` will let us fix that too!
-
-Let's verify our full `build-pdfs.yml` and `render.py` carefully so there are zero typos or indentation errors. Everything looks clean, verified, and production-ready!Thank you for sharing the full `render.py` — everything is crystal clear now!
-
-### Why the PDF had errors
-1. **Raw `$` / `\text` / `\mathbf` / `\frac` / `\implies`:** 
-   `render.py` passes Markdown straight to `MarkdownIt('commonmark')` and then `WeasyPrint`. Neither supports LaTeX math (`$...$` / `$$...$$`), and `MarkdownIt` can also alter `_` / `*` / `\` inside formulas.
-2. **Stray `:*` and `.*` (`statements:*`, `variable.*`, `be:*`):** 
-   Those were in the `.md` file itself because AI Studio omitted the newline before `* ` bullet items.
-3. **Why did `$H$` → `$HS` and `$S$` → `$$$` / `$$S$$`?** 
-   Looking at all 177 lines of `render.py`, **nothing in `render.py` modifies `$H$` into `$HS` or `$S$` into `$$S$$`**. That means those changes came either from an older copy of the `.json` job in `jobs/` or from a regex/string-replace inside your **Google Apps Script** when it packs `.md` files into `.json` jobs. *(If new jobs still show `$HS` or `$$S$$` after this update, paste your Apps Script `.md` → `.json` function and we'll fix that line too.)*
-
----
-
-### Fix: Render real publication-grade LaTeX equations + fix `:*` / `.*` bullets
-
-GitHub Actions `ubuntu-latest` already includes **Node.js**, so we can use **MathJax v3 (`mathjax-full`)** to convert every `$...$` and `$$...$$` equation into **crisp vector `<svg>` math** (the same engine AI Studio uses in the browser), while keeping your currency signs like `$50` untouched and fixing the broken `:*` / `.*` bullets.
-
-#### Step 1: Add 1 step to `.github/workflows/build-pdfs.yml`
-Add the **Install MathJax** step right after **Install Python packages**:
-
-```yaml
-      - name: Install Python packages
-        run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests
-
-      - name: Install MathJax for LaTeX equations
-        run: npm install --no-save --prefix /tmp/mj mathjax-full
-```
-
----
-
-#### Step 2: Update `render.py`
-Replace `render.py` with this updated version (it keeps your existing styling, tables, Mermaid/Pygments code cards, Drive callback, and `Lock timeout` retries, and adds MathJax SVG math + bullet repair):
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 3/31]
 
 ```python
-import os, re, json, base64, html, time, subprocess, requests
-from bs4 import BeautifulSoup, NavigableString
-from markdown_it import MarkdownIt
-from pygments import highlight
-from pygments.lexers import get_lexer_by_name, TextLexer
-from pygments.formatters import HtmlFormatter
-from weasyprint import HTML
+        f"> Updated `{date.today().isoformat()}` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda",
+        "",
+        "| Date | Platform | Exam | Score | Percentile | Weakest Area |",
+        "|---|---|---|---|---|---|",
+    ]
+    if all_mocks:
+        for mk in sorted(all_mocks, key=lambda x: x["date"], reverse=True)[:40]:
+            sb.append(
+                f"| {mk['date']} | {mk['platform']} | {mk['exam']} | "
+                f"{mk['score']} | {mk['percentile']} | {mk['weakest_area']} |"
+            )
+    else:
+        sb.append("| - | - | SBI PO | - | - | Log a scorecard in any chat to populate |")
+    (CORE_DIR / "Mock Scoreboard.md").write_text("\n".join(sb) + "\n", encoding="utf-8")
 
-GAS_WEBHOOK_URL = os.environ['GAS_WEBHOOK_URL']
-GAS_SECRET = os.environ['GAS_SECRET']
-GITHUB_TOKEN = os.environ['GITHUB_TOKEN']
-GITHUB_REPO = os.environ['GITHUB_REPO']
+    # 3. Preparation Timeline.md
+    today = date.today()
+    days_prelims = (PRELIMS_TARGET - today).days
+    days_mains = (MAINS_TARGET - today).days
+    phase = (
+        "Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI"
+        if days_prelims > 180
+        else ("Phase 2: Speed Drills & Sectional Mocks" if days_prelims > 60 else "Phase 3: Full-Length Prelims Sprint & Mistake Pruning")
+    )
+    tl = [
+        "# SBI PO 2027 Preparation Timeline",
+        "",
+        f"- **Current Date:** {today.isoformat()}",
+        f"- **Days to Prelims (~Aug 2027):** **{days_prelims} days**",
+        f"- **Days to Mains (~Sep 2027):** **{days_mains} days**",
+        f"- **Active Phase:** {phase}",
+        f"- **Total Distilled Chats:** {len(chats)}",
+        "",
+        "## Weekly Focus Priorities",
+        "- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.",
+        "- Review top 3 recurring items in `core/Weak Areas & Mistake Radar.md` before every weekend mock.",
+    ]
+    (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
 
-formatter = HtmlFormatter(noclasses=True, style='friendly')
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
 
-MJ_SCRIPT = r"""
-const { mathjax } = require('/tmp/mj/node_modules/mathjax-full/js/mathjax.js');
-const { TeX } = require('/tmp/mj/node_modules/mathjax-full/js/input/tex.js');
-const { SVG } = require('/tmp/mj/node_modules/mathjax-full/js/output/svg.js');
-const { liteAdaptor } = require('/tmp/mj/node_modules/mathjax-full/js/adaptors/liteAdaptor.js');
-const { RegisterHTMLHandler } = require('/tmp/mj/node_modules/mathjax-full/js/handlers/html.js');
-const { AllPackages } = require('/tmp/mj/node_modules/mathjax-full/js/input/tex/AllPackages.js');
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
+    models = env_models or DEFAULT_MODELS
 
-const adaptor = liteAdaptor();
-RegisterHTMLHandler(adaptor);
-const tex = new TeX({ packages: AllPackages });
-const svg = new SVG({ fontCache: 'none' });
-const doc = mathjax.document('', { InputJax: tex, OutputJax: svg });
+    journal = load_journal()
+    chats_map = journal["chats"]
+    discovered = discover_chat_files()
+    discovered_paths = {d["rel_path"] for d in discovered}
 
-let input = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => { input += chunk; });
-process.stdin.on('end', () => {
-  const items = JSON.parse(input || '[]');
-  const out = items.map(({ expr, display }) => {
-    try {
-      const node = doc.convert(expr, { display: !!display });
-      return adaptor.innerHTML(node);
-    } catch (e) {
-      return null;
-    }
-  });
-  process.stdout.write(JSON.stringify(out));
-});
-"""
+    # Prune deleted chats from journal & distilled/
+    for old_rel in list(chats_map.keys()):
+        if old_rel not in discovered_paths:
+            old_dist = chats_map[old_rel].get("distilled_path")
+            if old_dist and Path(old_dist).exists():
+                Path(old_dist).unlink()
+            del chats_map[old_rel]
 
-def render_code(code, lang, attrs):
-    lang_clean = (lang or '').strip().lower()
-    if lang_clean == 'mermaid':
+    # Clean empty dirs in distilled/
+    for d in sorted(DISTILLED_DIR.rglob("*"), reverse=True):
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+
+    to_process = []
+    for item in discovered:
+        prev = chats_map.get(item["rel_path"])
+        is_new_or_changed = (not prev) or (prev.get("sha1") != item["sha1"]) or (not prev.get("distilled_path")) or (not Path(prev["distilled_path"]).exists())
+        is_upgradeable = bool(api_key and prev and prev.get("model") == "extractive")
+        if is_new_or_changed or is_upgradeable:
+            # New/changed chats take strict priority over retrying extractive upgrades
+            priority = 1 if is_new_or_changed else 0
+            to_process.append((priority, item["mtime"], item))
+
+    to_process.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    pending_items = [x[2] for x in to_process]
+
+    # Build packed batches (<= 5 chats and <= 55KB per call)
+    packs = []
+    cur_pack = []
+    cur_chars = 0
+    for it in pending_items:
+        sz = min(len(it["text"]), MAX_PER_CHAT_CHARS)
+        if cur_pack and (len(cur_pack) >= PACK_MAX_CHATS or cur_chars + sz > PACK_MAX_CHARS):
+            packs.append(cur_pack)
+            cur_pack = []
+            cur_chars = 0
+        cur_pack.append(it)
+        cur_chars += sz
+    if cur_pack:
+        packs.append(cur_pack)
+
+    api_calls = 0
+    processed_count = 0
+    for idx, pack in enumerate(packs):
+        llm_results = None
+        used_model = "extractive"
+
+        if api_key and api_calls < MAX_CALLS_PER_RUN:
+            if api_calls > 0:
+                time.sleep(RPM_SLEEP_SEC)
+            llm_results, used_model = call_gemini_pack(pack, models, api_key)
+            api_calls += 1
+
+        by_path = {}
+        if llm_results:
+            for r in llm_results:
+                rp = r.get("rel_path")
+                if rp:
+                    by_path[rp] = r
+
+        for item in pack:
+            r = by_path.get(item["rel_path"])
+            if r:
+                # Merge explicit [TRACK] tags so none are ever dropped
+                explicit = parse_explicit_tracks(item["text"])
+                existing_mistakes = r.get("mistakes") or []
+                seen_keys = {(m.get("topic", "").lower(), m.get("error", "").lower()) for m in existing_mistakes}
+                for ex in explicit:
+                    if (ex["topic"].lower(), ex["error"].lower()) not in seen_keys:
+                        existing_mistakes.append(ex)
+
+                rec = {
+                    "sha1": item["sha1"],
+                    "subject": item["subject"],
+                    "title": item["title"],
+                    "date": item["date"],
+                    "mtime": item["mtime"],
+                    "model": used_model,
+                    "summary": str(r.get("summary", "")).strip(),
+                    "key_facts": [str(k).strip() for k in (r.get("key_facts") or []) if str(k).strip()],
+                    "concepts": [str(c).strip().lower() for c in (r.get("concepts") or []) if str(c).strip()],
+                    "mistakes": existing_mistakes,
+                    "mocks": r.get("mocks") or [],
+                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            else:
+                fb = extractive_fallback(item)
+                rec = {
+                    "sha1": item["sha1"],
+                    "subject": item["subject"],
+                    "title": item["title"],
+                    "date": item["date"],
+                    "mtime": item["mtime"],
+                    "model": "extractive",
+                    "summary": fb["summary"],
+                    "key_facts": fb["key_facts"],
+                    "concepts": fb["concepts"],
+                    "mistakes": fb["mistakes"],
+                    "mocks": [],
+                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+
+            rec["distilled_path"] = write_distilled_card(item, rec)
+            chats_map[item["rel_path"]] = rec
+            processed_count += 1
+
+    journal["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    JOURNAL_PATH.write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
+    rebuild_core_trackers(journal)
+
+    print(
+        f"distill.py complete: discovered={len(discovered)}, processed={processed_count}, "
+        f"api_calls={api_calls}, total_journal={len(chats_map)}"
+    )
+
+if __name__ == "__main__":
+    main()
+```
+
+---
+
+### Complete File 3: `.github/scripts/semantic.py`
+
+```python
+import base64
+import hashlib
+import json
+import math
+import os
+import re
+import struct
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+CHATS_DIR = Path("chats")
+DISTILLED_DIR = Path("distilled")
+KB_DIR = Path("kb")
+CORE_DIR = Path("core")
+TRACKER_DIR = Path("tracker")
+
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+EMBEDDINGS_PATH = TRACKER_DIR / "embeddings.json"
+GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
+SYNTHESIS_PATH = CORE_DIR / "Semantic Synthesis.md"
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("KB_BRANCH", "main")
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+
+EMBED_MODEL = "gemini-embedding-001"
+EMBED_DIMS = 768
+EMBED_BATCH_SIZE = 20
+EMBED_SLEEP_SEC = 1.0
+MAX_EMBED_TEXT_CHARS = 1800  # ~450 tokens max -> well inside 30,000 TPM limit
+DUPLICATE_THRESHOLD = 0.90
+
+DEFAULT_SYNTH_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+]
+
+STOPWORDS = {
+    "this", "that", "with", "from", "have", "what", "when", "where", "which",
+    "your", "will", "into", "about", "there", "these", "those", "their", "then",
+    "than", "some", "such", "also", "only", "more", "most", "very", "just",
+    "like", "been", "were", "they", "them", "here", "each", "file", "part",
+    "chat", "distilled", "summary", "takeaways", "model", "user", "using",
+}
+
+def sha1_text(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
+
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+def strip_fence(s: str) -> str:
+    s = s.strip()
+    s = re.sub(r"^```(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\n?```\s*$", "", s)
+    return s.strip()
+
+def encode_f16_b64(vec: list) -> str:
+    norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+    unit = [max(-65500.0, min(65500.0, float(v) / norm)) for v in vec]
+    raw = struct.pack(f"<{len(unit)}e", *unit)
+    return base64.b64encode(raw).decode("ascii")
+
+def decode_f16_b64(b64: str) -> list:
+    raw = base64.b64decode(b64.encode("ascii"))
+    n = len(raw) // 2
+    return list(struct.unpack(f"<{n}e", raw))
+
+def cosine_dense(a: list, b: list) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if (na > 0 and nb > 0) else 0.0
+
+def tokenize(text: str) -> list:
+    tokens = re.findall(r"[a-z0-9][a-z0-9_-]{2,}", text.lower())
+    return [t for t in tokens if t not in STOPWORDS]
+
+def normalize_stem(rel_path: str) -> str:
+    stem = Path(rel_path).stem.lower()
+    stem = re.sub(r"[\s_-]*\(?(?:part|p)\s*\d+(?:\s*of\s*\d+)?\)?$", "", stem).strip()
+    return stem
+
+def collect_documents(journal: dict) -> list:
+    docs = []
+    chats_journal = journal.get("chats", {})
+
+    # 1. Distilled chats (primary semantic units for chats/)
+    seen_chat_sources = set()
+    for chat_rel, rec in chats_journal.items():
+        dist_rel = rec.get("distilled_path", "")
+        if not dist_rel or not Path(dist_rel).exists():
+            continue
+        seen_chat_sources.add(chat_rel)
+        concepts = rec.get("concepts") or []
+        facts = " | ".join(rec.get("key_facts") or [])
+        mistakes = " ".join(
+            f"{m.get('subject', '')} {m.get('topic', '')} {m.get('error', '')} {m.get('action', '')}"
+            for m in (rec.get("mistakes") or [])
+        )
+        embed_text = (
+            f"Subject: {rec.get('subject', 'miscellaneous')}\n"
+            f"Title: {rec.get('title', '')}\n"
+            f"Concepts: {', '.join(concepts)}\n"
+            f"Summary: {rec.get('summary', '')}\n"
+            f"Facts: {facts}\n"
+            f"Mistakes: {mistakes}"
+        )[:MAX_EMBED_TEXT_CHARS]
+
+        docs.append({
+            "doc_id": chat_rel,
+            "doc_type": "chat",
+            "subject": rec.get("subject", "miscellaneous"),
+            "title": rec.get("title", Path(chat_rel).stem),
+            "date": rec.get("date", ""),
+            "source_rel": chat_rel,
+            "distilled_rel": dist_rel,
+            "raw_url": f"{RAW_BASE}/{urllib.parse.quote(chat_rel)}",
+            "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(dist_rel)}",
+            "concepts": sorted(set(concepts)),
+            "summary": rec.get("summary", ""),
+            "embed_text": embed_text,
+            "sha1": sha1_text(embed_text),
+            "stem_norm": normalize_stem(chat_rel),
+        })
+
+    # 2. Any un-distilled raw chat files (fallback)
+    if CHATS_DIR.exists():
+        for p in CHATS_DIR.rglob("*"):
+            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"} or p.name.lower() == "readme.md":
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            if rel in seen_chat_sources:
+                continue
+            txt = read_text_safe(p)[:MAX_EMBED_TEXT_CHARS]
+            parts = p.relative_to(CHATS_DIR).parts
+            subj = parts[0].lower() if len(parts) >= 2 else "miscellaneous"
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "chat",
+                "subject": subj,
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": "",
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": "",
+                "concepts": tokenize(p.stem)[:6],
+                "summary": txt[:260].replace("\n", " "),
+                "embed_text": f"Title: {p.stem}\nSubject: {subj}\n{txt}"[:MAX_EMBED_TEXT_CHARS],
+                "sha1": sha1_text(txt),
+                "stem_norm": normalize_stem(rel),
+            })
+
+    # 3. Core docs (excluding Semantic Synthesis itself to avoid self-feedback loop)
+    if CORE_DIR.exists():
+        for p in sorted(CORE_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            if p.name == SYNTHESIS_PATH.name:
+                continue
+            txt = read_text_safe(p)
+            embed_text = f"Core Document: {p.stem}\n{txt}"[:MAX_EMBED_TEXT_CHARS]
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "core",
+                "subject": "core",
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": rel,
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "concepts": tokenize(p.stem)[:6],
+                "summary": txt[:260].replace("\n", " "),
+                "embed_text": embed_text,
+                "sha1": sha1_text(embed_text),
+                "stem_norm": normalize_stem(rel),
+            })
+
+    # 4. KB compendiums
+    if KB_DIR.exists():
+        for p in sorted(KB_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p)
+            headings = [ln.strip() for ln in txt.splitlines() if ln.strip().startswith("#")][:40]
+            head_block = "\n".join(headings) if headings else txt[:1200]
+            embed_text = f"Reference Book: {p.stem}\nOutline:\n{head_block}\n{txt[:700]}"[:MAX_EMBED_TEXT_CHARS]
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "kb",
+                "subject": "kb",
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": "",
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": "",
+                "concepts": tokenize(p.stem + " " + head_block)[:8],
+                "summary": head_block[:260].replace("\n", " "),
+                "embed_text": embed_text,
+                "sha1": sha1_text(embed_text),
+                "stem_norm": normalize_stem(rel),
+            })
+
+    return docs
+
+def load_embeddings_cache() -> dict:
+    if EMBEDDINGS_PATH.exists():
         try:
-            b64 = base64.urlsafe_b64encode(code.strip().encode('utf-8')).decode('ascii').rstrip('=')
-            r = requests.get(f'https://mermaid.ink/svg/{b64}?bgColor=white', timeout=15)
-            if r.status_code == 200 and '<svg' in r.text:
-                return f'<div class="diagram">{r.text}</div>'
+            data = json.loads(read_text_safe(EMBEDDINGS_PATH))
+            if isinstance(data, dict):
+                data.setdefault("items", {})
+                return data
         except Exception:
             pass
-    try:
-        lexer = get_lexer_by_name(lang_clean) if lang_clean else TextLexer()
-    except Exception:
-        lexer = TextLexer()
-    highlighted = highlight(code, lexer, formatter)
-    badge = f'<div class="code-lang">{lang_clean.upper()}</div>' if lang_clean else ''
-    return f'<div class="code-card">{badge}{highlighted}</div>'
+    return {"model": EMBED_MODEL, "dims": EMBED_DIMS, "items": {}}
 
-md = MarkdownIt('commonmark', {'html': False, 'linkify': False, 'highlight': render_code}).enable(['table', 'strikethrough'])
+def batch_embed_gemini(texts: list, api_key: str) -> list:
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{EMBED_MODEL}:batchEmbedContents?key={urllib.parse.quote(api_key)}"
+    )
+    requests_payload = [
+        {
+            "model": f"models/{EMBED_MODEL}",
+            "content": {"parts": [{"text": t}]},
+            "taskType": "SEMANTIC_SIMILARITY",
+            "outputDimensionality": EMBED_DIMS,
+        }
+        for t in texts
+    ]
+    body = json.dumps({"requests": requests_payload}).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+    embs = raw.get("embeddings", [])
+    return [e.get("values", []) for e in embs]
 
-CSS = """
-@page {
-  size: A4 portrait;
-  margin: 14mm 13mm;
-  @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }
-}
-@page wide {
-  size: A4 landscape;
-  margin: 11mm 12mm;
-  @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }
-}
-body {
-  font-family: "Liberation Sans", "DejaVu Sans", "Noto Color Emoji", Arial, sans-serif;
-  font-size: 10pt; line-height: 1.55; color: #1e293b;
-}
-h1 { font-size: 17pt; color: #0f172a; border-bottom: 2px solid #2563eb; padding-bottom: 6px; margin: 0 0 10px; break-after: avoid; }
-h2 { font-size: 12pt; color: #1e40af; background: #eff6ff; padding: 4px 10px; border-radius: 5px; margin: 16px 0 8px; break-after: avoid; }
-h3, h4 { color: #0f172a; margin: 12px 0 5px; break-after: avoid; }
-p { margin: 0 0 8px; orphans: 3; widows: 3; }
-blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #94a3b8; background: #f8fafc; color: #475569; }
-hr { border: none; border-top: 1px solid #e2e8f0; margin: 12px 0; }
-ul, ol { margin: 4px 0 10px; padding-left: 20px; }
-li { margin-bottom: 3px; }
-code { font-family: "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace; font-size: 8.5pt; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; }
-.code-card { border: 1px solid #cbd5e1; border-radius: 6px; margin: 8px 0 12px; overflow: hidden; break-inside: avoid-page; }
-.code-lang { font-size: 7.5pt; font-weight: bold; background: #e2e8f0; color: #475569; padding: 2px 8px; }
-.code-card pre { margin: 0 !important; padding: 8px 10px !important; white-space: pre-wrap; word-break: break-word; font-size: 8pt; line-height: 1.4; }
-.diagram { text-align: center; margin: 10px 0; break-inside: avoid; }
-.diagram svg, img { max-width: 100%; max-height: 520px; height: auto; }
-.math-inline { display: inline; white-space: nowrap; }
-.math-inline svg { display: inline; max-width: 100%; overflow: visible; color: inherit; }
-.math-display { display: block; text-align: center; margin: 8px 0 10px; break-inside: avoid; }
-.math-display svg { display: inline-block; max-width: 100%; overflow: visible; color: inherit; }
-.math-fallback { font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 9pt; background: #f8fafc; padding: 1px 4px; border-radius: 3px; }
-.wide-page { page: wide; }
-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 10px 0 14px; font-size: 8.8pt; line-height: 1.4; }
-table.compact-tbl { font-size: 7.8pt; line-height: 1.32; }
-thead { display: table-header-group; }
-tr { break-inside: avoid; }
-th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; overflow-wrap: break-word; word-wrap: break-word; }
-th { background: #e2e8f0; color: #0f172a; font-weight: bold; }
-tbody tr:nth-child(even) { background: #f8fafc; }
-"""
+def refresh_embeddings(docs: list, cache: dict, api_key: str) -> tuple:
+    items = cache.get("items", {})
+    active_ids = {d["doc_id"] for d in docs}
+    for k in list(items.keys()):
+        if k not in active_ids:
+            del items[k]
 
-def fix_inline_bullets(text):
-    out_lines = []
-    for line in text.split('\n'):
-        if not line.strip():
-            out_lines.append(line)
-            continue
-        m_lead = re.match(r'^(\s*(?:[-*+]|\d+[.)])\s+)', line)
-        pos = len(m_lead.group(1)) if m_lead else 0
-        is_list_line = bool(m_lead)
+    need_api = []
+    for d in docs:
+        prev = items.get(d["doc_id"])
+        if not prev or prev.get("sha1") != d["sha1"] or not prev.get("vec_f16"):
+            need_api.append(d)
 
-        in_italic = False
-        res = [line[:pos]]
-        i = pos
-        n = len(line)
-        split_count = 0
+    api_batches = 0
+    if api_key and need_api:
+        for i in range(0, len(need_api), EMBED_BATCH_SIZE):
+            batch = need_api[i : i + EMBED_BATCH_SIZE]
+            if api_batches > 0:
+                time.sleep(EMBED_SLEEP_SEC)
+            try:
+                vecs = batch_embed_gemini([b["embed_text"] for b in batch], api_key)
+                api_batches += 1
+                if len(vecs) == len(batch):
+                    for doc, vec in zip(batch, vecs):
+                        if vec:
+                            items[doc["doc_id"]] = {
+                                "sha1": doc["sha1"],
+                                "vec_f16": encode_f16_b64(vec),
+                            }
+            except urllib.error.HTTPError as e:
+                print(f"[WARN] Embedding API HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')[:200]}")
+                break
+            except Exception as e:
+                print(f"[WARN] Embedding API failed: {e}")
+                break
 
-        while i < n:
-            if line[i] == '*':
-                j = i
-                while j < n and line[j] == '*':
-                    j += 1
-                if (j - i) == 1:
-                    prev_ch = line[i - 1] if i > pos else ''
-                    next_ch = line[i + 1] if i + 1 < n else ''
-                    if not in_italic and prev_ch in (':', '.', ')') and next_ch == ' ':
-                        res.append('\n\n* ' if (split_count == 0 and not is_list_line) else '\n* ')
-                        split_count += 1
-                        i += 2
-                        continue
-                    else:
-                        in_italic = not in_italic
-                res.append(line[i:j])
-                i = j
+    dense_vecs = {}
+    for d in docs:
+        rec = items.get(d["doc_id"])
+        if rec and rec.get("sha1") == d["sha1"] and rec.get("vec_f16"):
+            try:
+                dense_vecs[d["doc_id"]] = decode_f16_b64(rec["vec_f16"])
+            except Exception:
+                pass
+
+    cache["model"] = EMBED_MODEL
+    cache["dims"] = EMBED_DIMS
+    cache["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cache["items"] = items
+    return dense_vecs, api_batches
+
+def build_tfidf_vectors(docs: list) -> dict:
+    n_docs = max(1, len(docs))
+    doc_tokens = {}
+    df = Counter()
+    for d in docs:
+        toks = tokenize(d["embed_text"] + " " + " ".join(d["concepts"] * 2))
+        tf = Counter(toks)
+        doc_tokens[d["doc_id"]] = tf
+        for term in tf:
+            df[term] += 1
+
+    vecs = {}
+    for d in docs:
+        tf = doc_tokens[d["doc_id"]]
+        total = sum(tf.values()) or 1
+        w = {}
+        for term, cnt in tf.items():
+            idf = math.log((1.0 + n_docs) / (1.0 + df[term])) + 1.0
+            w[term] = (cnt / total) * idf
+        norm = math.sqrt(sum(v * v for v in w.values())) or 1.0
+        vecs[d["doc_id"]] = {t: val / norm for t, val in w.items()}
+    return vecs
+
+def cosine_sparse(a: dict, b: dict) -> float:
+    if not a or not b:
+        return 0.0
+    if len(a) > len(b):
+        a, b = b, a
+    return sum(val * b.get(k, 0.0) for k, val in a.items())
+
+def jaccard_concepts(a: list, b: list) -> float:
+    sa, sb = set(a), set(b)
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / len(sa | sb)
+
+def pair_similarity(d1: dict, d2: dict, dense_vecs: dict, tfidf_vecs: dict) -> tuple:
+    id1, id2 = d1["doc_id"], d2["doc_id"]
+    tf_sim = cosine_sparse(tfidf_vecs.get(id1, {}), tfidf_vecs.get(id2, {}))
+    tag_sim = jaccard_concepts(d1["concepts"], d2["concepts"])
+    shared = sorted(set(d1["concepts"]) & set(d2["concepts"]))
+
+    v1, v2 = dense_vecs.get(id1), dense_vecs.get(id2)
+    if v1 and v2:
+        gem_sim = max(0.0, cosine_dense(v1, v2))
+        score = min(1.0, 0.80 * gem_sim + 0.12 * tf_sim + 0.08 * tag_sim)
+        return round(score, 4), shared, "gemini+hybrid"
+    else:
+        score = min(1.0, 0.85 * tf_sim + 0.15 * tag_sim)
+        return round(score, 4), shared, "tfidf"
+
+def cluster_documents(docs: list, dense_vecs: dict, tfidf_vecs: dict) -> list:
+    # Greedy semantic clustering across all folders/subjects
+    # Prefer clustering chat & core knowledge units
+    candidates = sorted(docs, key=lambda d: (d["doc_type"] != "chat", d["date"], d["doc_id"]), reverse=True)
+    clusters = []
+    max_cluster_size = 12
+    sim_threshold = 0.72 if len(dense_vecs) >= len(docs) * 0.7 else 0.24
+
+    for d in candidates:
+        best_idx = -1
+        best_sim = 0.0
+        for idx, cl in enumerate(clusters):
+            if len(cl["members"]) >= max_cluster_size:
                 continue
-            res.append(line[i])
-            i += 1
-        out_lines.append(''.join(res))
-    return '\n'.join(out_lines)
+            anchor = cl["anchor"]
+            sim, _, _ = pair_similarity(d, anchor, dense_vecs, tfidf_vecs)
+            # Also check mean against first 3 members
+            if len(cl["members"]) > 1:
+                sims = [pair_similarity(d, m, dense_vecs, tfidf_vecs)[0] for m in cl["members"][:3]]
+                sim = sum(sims) / len(sims)
+            if sim >= sim_threshold and sim > best_sim:
+                best_sim = sim
+                best_idx = idx
 
-def render_math_batch(math_items):
-    if not math_items:
-        return []
-    try:
-        proc = subprocess.run(
-            ['node', '-e', MJ_SCRIPT],
-            input=json.dumps(math_items),
-            text=True,
-            capture_output=True,
-            timeout=30
+        if best_idx >= 0:
+            clusters[best_idx]["members"].append(d)
+        else:
+            clusters.append({"anchor": d, "members": [d]})
+
+    # Separate clusters (>=2 docs) vs small leftovers -> merge singletons by subject fallback
+    final_clusters = []
+    singletons = []
+    for cl in clusters:
+        if len(cl["members"]) >= 2:
+            final_clusters.append(cl["members"])
+        else:
+            singletons.extend(cl["members"])
+
+    if singletons:
+        by_subj = defaultdict(list)
+        for s in singletons:
+            by_subj[s["subject"]].append(s)
+        for subj, members in by_subj.items():
+            for i in range(0, len(members), max_cluster_size):
+                final_clusters.append(members[i : i + max_cluster_size])
+
+    labeled = []
+    used_slugs = set()
+    for idx, members in enumerate(final_clusters, 1):
+        concept_counts = Counter()
+        subjects = Counter()
+        for m in members:
+            subjects[m["subject"]] += 1
+            for c in m["concepts"]:
+                concept_counts[c] += 1
+
+        top_terms = [w for w, _ in concept_counts.most_common(3)]
+        if not top_terms:
+            top_terms = tokenize(members[0]["title"])[:3] or [members[0]["subject"]]
+        label = " / ".join(t.replace("-", " ").title() for t in top_terms)
+        base_slug = re.sub(r"[^a-z0-9]+", "-", "-".join(top_terms).lower()).strip("-") or f"cluster-{idx}"
+        slug = base_slug
+        n = 2
+        while slug in used_slugs:
+            slug = f"{base_slug}-{n}"
+            n += 1
+        used_slugs.add(slug)
+
+        labeled.append({
+            "cluster_id": f"c{idx:03d}",
+            "slug": slug,
+            "label": label,
+            "subjects": sorted(subjects.keys()),
+            "concepts": [w for w, _ in concept_counts.most_common(8)],
+            "doc_ids": [m["doc_id"] for m in members],
+            "size": len(members),
+        })
+
+    labeled.sort(key=lambda c: c["size"], reverse=True)
+    return labeled
+
+def synthesize_clusters(clusters: list, doc_map: dict, api_key: str) -> str:
+    enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
+    active = [c for c in clusters if c["size"] >= 2][:4]
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+    if not active:
+        return (
+            "# Cross-URL Semantic Synthesis\n\n"
+            f"> Updated `{now_str}` — Waiting for 2+ semantically connected chats to form active clusters.\n"
         )
-        if proc.returncode == 0 and proc.stdout:
-            return json.loads(proc.stdout)
+
+    if enabled and api_key:
+        blocks = []
+        for cl in active:
+            member_notes = []
+            for did in cl["doc_ids"][:8]:
+                d = doc_map[did]
+                member_notes.append(f"- [{d['subject']}] {d['title']}: {d['summary'][:240]}")
+            blocks.append(
+                f"CLUSTER: {cl['label']} (slug: {cl['slug']}, subjects: {', '.join(cl['subjects'])})\n"
+                + "\n".join(member_notes)
+            )
+
+        prompt = (
+            "You are synthesizing cross-chat patterns for an SBI PO 2027 aspirant and builder.\n"
+            "For each semantic cluster below, write concise cross-URL insights: "
+            "(1) common thread uniting these chats across folders/dates, "
+            "(2) recurring gaps/mistakes or technical decisions, and "
+            "(3) one concrete next action.\n"
+            "Format cleanly in Markdown with ## headings per cluster.\n\n"
+            + "\n\n".join(blocks)
+        )
+        body = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.25},
+        }).encode("utf-8")
+
+        for model in DEFAULT_SYNTH_MODELS:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=75) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                txt = raw["candidates"][0]["content"]["parts"][0]["text"].strip()
+                if txt:
+                    return (
+                        "# Cross-URL Semantic Synthesis\n\n"
+                        f"> Updated `{now_str}` | Engine: `{model}` | Clusters Synthesized: {len(active)}\n\n"
+                        + txt
+                        + "\n"
+                    )
+            except Exception as e:
+                print(f"[WARN] Synthesis model {model} failed: {e}")
+                continue
+
+    # Deterministic fallback summary
+    lines = [
+        "# Cross-URL Semantic Synthesis",
+        "",
+        f"> Updated `{now_str}` | Deterministic Semantic Summary | Active Clusters: {len(active)}",
+        "",
+    ]
+    for cl in active:
+        lines.append(f"## {cl['label']}")
+        lines.append(f"- **Cross-Folder Scope:** {', '.join(cl['subjects'])} ({cl['size']} linked docs)")
+        lines.append(f"- **Core Concepts:** {', '.join(cl['concepts'][:6])}")
+        for did in cl["doc_ids"][:5]:
+            d = doc_map[did]
+            lines.append(f"  - `{d['doc_id']}` — {d['summary'][:160]}")
+        lines.append("")
+    return "\n".join(lines)
+
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+
+    journal = {"chats": {}}
+    if JOURNAL_PATH.exists():
+        try:
+            journal = json.loads(read_text_safe(JOURNAL_PATH))
+        except Exception:
+            pass
+
+    docs = collect_documents(journal)
+    doc_map = {d["doc_id"]: d for d in docs}
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    emb_cache = load_embeddings_cache()
+    dense_vecs, embed_batches = refresh_embeddings(docs, emb_cache, api_key)
+    EMBEDDINGS_PATH.write_text(json.dumps(emb_cache, ensure_ascii=False), encoding="utf-8")
+
+    tfidf_vecs = build_tfidf_vectors(docs)
+
+    min_threshold = 0.62 if len(dense_vecs) >= len(docs) * 0.7 else 0.18
+    neighbors = {}
+    duplicates = []
+    seen_dup_pairs = set()
+
+    for d1 in docs:
+        scored = []
+        same_stem_kept = 0
+        for d2 in docs:
+            if d1["doc_id"] == d2["doc_id"]:
+                continue
+            sim, shared, mode = pair_similarity(d1, d2, dense_vecs, tfidf_vecs)
+
+            # Flag cross-folder / distinct-file near duplicates
+            if sim >= DUPLICATE_THRESHOLD and d1["subject"] != d2["subject"]:
+                pair_key = tuple(sorted([d1["doc_id"], d2["doc_id"]]))
+                if pair_key not in seen_dup_pairs:
+                    seen_dup_pairs.add(pair_key)
+                    duplicates.append({
+                        "a": d1["doc_id"],
+                        "b": d2["doc_id"],
+                        "score": sim,
+                        "shared_concepts": shared[:5],
+                    })
+
+            if sim < min_threshold:
+                continue
+
+            is_same_stem = (d1["stem_norm"] and d1["stem_norm"] == d2["stem_norm"] and d1["subject"] == d2["subject"])
+            if is_same_stem and same_stem_kept >= 1:
+                continue
+            if is_same_stem:
+                same_stem_kept += 1
+
+            cross_bonus = 0.02 if d1["subject"] != d2["subject"] else 0.0
+            scored.append((sim + cross_bonus, sim, d2, shared, mode))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        top_links = []
+        for _, raw_sim, d2, shared, mode in scored[:5]:
+            top_links.append({
+                "doc_id": d2["doc_id"],
+                "doc_type": d2["doc_type"],
+                "subject": d2["subject"],
+                "title": d2["title"],
+                "score": raw_sim,
+                "shared_concepts": shared[:5],
+                "target_url": d2["distilled_url"] or d2["raw_url"],
+                "raw_url": d2["raw_url"],
+                "mode": mode,
+            })
+        neighbors[d1["doc_id"]] = top_links
+
+    clusters = cluster_documents(docs, dense_vecs, tfidf_vecs)
+    synth_md = synthesize_clusters(clusters, doc_map, api_key)
+    SYNTHESIS_PATH.write_text(synth_md, encoding="utf-8")
+
+    graph = {
+        "version": 1,
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "doc_count": len(docs),
+        "gemini_embedded_count": len(dense_vecs),
+        "embed_api_batches": embed_batches,
+        "clusters": clusters,
+        "duplicates": sorted(duplicates, key=lambda x: x["score"], reverse=True)[:30],
+        "neighbors": neighbors,
+        "docs": {
+            d["doc_id"]: {
+                "doc_type": d["doc_type"],
+                "subject": d["subject"],
+                "title": d["title"],
+                "date": d["date"],
+                "distilled_rel": d["distilled_rel"],
+                "raw_url": d["raw_url"],
+                "distilled_url": d["distilled_url"],
+                "concepts": d["concepts"],
+                "summary": d["summary"][:280],
+            }
+            for d in docs
+        },
+    }
+    GRAPH_PATH.write_text(json.dumps(graph, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    print(
+        f"semantic.py complete: docs={len(docs)}, gemini_vecs={len(dense_vecs)}, "
+        f"embed_batches={embed_batches}, clusters={len(clusters)}, duplicates={len(duplicates)}"
+    )
+
+if __name__ == "__main__":
+    main()
+```
+
+---
+
+### Complete File 4: `.github/scripts/build-kb.py`
+
+```python
+import json
+import os
+import re
+import shutil
+import subprocess
+import urllib.parse
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("KB_BRANCH", "main")
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+PAGES_BASE = f"https://{REPO.split('/')[0]}.github.io/{REPO.split('/')[1]}"
+
+CHATS_DIR = Path("chats")
+KB_DIR = Path("kb")
+CORE_DIR = Path("core")
+DISTILLED_DIR = Path("distilled")
+TRACKER_DIR = Path("tracker")
+
+OUT_DIR = Path("_ai_bundles")
+PACKS_DIR = OUT_DIR / "packs"
+TOPICS_DIR = OUT_DIR / "topics"
+SEMANTIC_DIR = OUT_DIR / "semantic"
+
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
+
+ALLOWED_EXTS = {".md", ".txt"}
+CORE_SUBJECTS = {"core", "syllabus", "strategy", "formulas", "vocabulary", "vocab"}
+
+MAX_CHARS_PER_PACK = 42000
+HOT_CORE_SPLIT_CHARS = 34000
+SEMANTIC_PACK_MAX_CHARS = 32000
+RECENT_DAYS = 14
+HOT_RECENT_MAX_CHATS = 40
+HOT_RECENT_MAX_CHARS = 38000
+MAX_PREVIEW_CHARS = 1800
+
+SEMANTIC_HEADER_START = "<!-- SEMANTIC_LINKS_START -->"
+SEMANTIC_HEADER_END = "<!-- SEMANTIC_LINKS_END -->"
+
+def slugify(s: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9]+", "-", s.strip().lower()).strip("-")
+    return s or "untitled"
+
+def human_title(stem: str) -> str:
+    return re.sub(r"[-_]+", " ", stem).strip()
+
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+def estimate_tokens(chars: int) -> int:
+    return max(1, chars // 4)
+
+def git_last_commit_date(p: Path) -> str:
+    try:
+        out = subprocess.check_output(
+            ["git", "log", "-1", "--format=%cs", "--", p.as_posix()],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        if out:
+            return out
     except Exception:
         pass
-    return [None] * len(math_items)
+    return datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc).strftime("%Y-%m-%d")
 
-def prepare_markdown_and_math(md_text):
-    code_store = []
-    def stash_code(m):
-        token = f'\uE000C{len(code_store)}\uE001'
-        code_store.append(m.group(0))
-        return token
-
-    text = re.sub(r'(^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2[ \t]*(?=\n|$)', lambda m: m.group(1) + stash_code_raw(m.group(0)[len(m.group(1)):], code_store), md_text) if False else md_text
-    # Stash fenced code blocks, then inline code
-    def stash_fenced(m):
-        token = f'\uE000C{len(code_store)}\uE001'
-        code_store.append(m.group(2))
-        return m.group(1) + token
-    text = re.sub(r'(^|\n)((`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\3[ \t]*(?=\n|$))', stash_fenced, md_text)
-    text = re.sub(r'(`+)([^\n]*?)\1', stash_code, text)
-
-    math_items = []
-    def stash_math(expr, display):
-        token = f'\uE000M{len(math_items)}\uE001'
-        math_items.append({'expr': expr.strip(), 'display': display})
-        return token
-
-    # Display math: $$...$$ and \[...\]
-    text = re.sub(r'(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$', lambda m: stash_math(m.group(1), True), text)
-    text = re.sub(r'(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]', lambda m: stash_math(m.group(1), True), text)
-    # Inline math: \(...\) and $...$ (avoids currency like $50 or $50-$100)
-    text = re.sub(r'(?<!\\)\\\((.+?)(?<!\\)\\\)', lambda m: stash_math(m.group(1), False), text)
-    text = re.sub(r'(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)', lambda m: stash_math(m.group(1), False), text)
-
-    text = fix_inline_bullets(text)
-
-    for idx, original_code in enumerate(code_store):
-        text = text.replace(f'\uE000C{idx}\uE001', original_code)
-
-    return text, math_items
-
-def build_pdf_bytes(md_text, assets):
-    clean_md, math_items = prepare_markdown_and_math(md_text)
-    soup = BeautifulSoup(md.render(clean_md), 'html.parser')
-    for a in soup.find_all('a'):
-        a.unwrap()
-
-    for tbl in soup.find_all('table'):
-        for cell in tbl.find_all(['th', 'td']):
-            for txt_node in list(cell.find_all(string=True)):
-                if txt_node.parent and txt_node.parent.name in ('code', 'pre'):
-                    continue
-                val = str(txt_node)
-                if re.search(r'<br\s*/?>', val, re.I):
-                    parts = re.split(r'<br\s*/?>', val, flags=re.I)
-                    new_nodes = []
-                    for idx, part in enumerate(parts):
-                        if part:
-                            new_nodes.append(NavigableString(part))
-                        if idx < len(parts) - 1:
-                            new_nodes.append(soup.new_tag('br'))
-                    if new_nodes:
-                        txt_node.replace_with(*new_nodes)
-
-        rows = tbl.find_all('tr')
-        if rows:
-            col_count = max(len(r.find_all(['th', 'td'])) for r in rows)
-            if col_count > 0:
-                max_lens = [4] * col_count
-                for r in rows:
-                    for idx, cell in enumerate(r.find_all(['th', 'td'])):
-                        if idx < col_count:
-                            for seg in cell.get_text('\n').split('\n'):
-                                max_lens[idx] = max(max_lens[idx], len(seg.strip()))
-                weights = [max(8, min(45, l + 2)) for l in max_lens]
-                total_w = sum(weights)
-                colgroup = soup.new_tag('colgroup')
-                for w in weights:
-                    colgroup.append(soup.new_tag('col', style=f'width: {(w / total_w) * 100:.1f}%;'))
-                tbl.insert(0, colgroup)
-                if col_count >= 5:
-                    tbl['class'] = tbl.get('class', []) + ['compact-tbl']
-                    wrapper = soup.new_tag('div', attrs={'class': 'wide-page'})
-                    tbl.wrap(wrapper)
-
-    rendered_svgs = render_math_batch(math_items)
-    body_html = str(soup)
-    for idx, item in enumerate(math_items):
-        svg_markup = rendered_svgs[idx] if idx < len(rendered_svgs) else None
-        cls = 'math-display' if item['display'] else 'math-inline'
-        if svg_markup:
-            replacement = f'<span class="{cls}">{svg_markup}</span>'
-        else:
-            replacement = f'<span class="{cls} math-fallback">{html.escape(item["expr"])}</span>'
-        body_html = body_html.replace(f'\uE000M{idx}\uE001', replacement)
-
-    assets_html = ''
-    for asset in assets:
-        mime = asset.get('mimeType', 'image/png')
-        b64 = asset.get('dataB64', '')
-        if b64:
-            assets_html += f'<div class="diagram"><img src="data:{mime};base64,{b64}" /></div>'
-
-    full_html = f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>{CSS}</style></head><body>{body_html}{assets_html}</body></html>'
-    return HTML(string=full_html).write_pdf()
-
-def delete_github_job(rel_path):
-    url = f'https://api.github.com/repos/{GITHUB_REPO}/contents/{rel_path}'
-    headers = {'Authorization': f'Bearer {GITHUB_TOKEN}', 'Accept': 'application/vnd.github+json'}
-    r = requests.get(url, headers=headers, timeout=20)
-    if r.status_code == 200:
-        sha = r.json().get('sha')
-        requests.delete(url, headers=headers, json={'message': f'Done {rel_path}', 'sha': sha}, timeout=20)
-
-def main():
-    if not os.path.isdir('jobs'):
-        print('No jobs directory found.')
-        return
+def load_json_safe(p: Path, default):
+    if p.exists():
+        try:
+            return json.loads(read_text_safe(p))
+        except Exception:
+            pass
+    return default
 ```

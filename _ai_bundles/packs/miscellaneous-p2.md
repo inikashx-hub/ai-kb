@@ -1,336 +1,980 @@
-# Subject Pack: miscellaneous (Part 2/23)
+# Subject Pack: miscellaneous (Part 2/54)
 
 ## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.80` | concepts: google apps script): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
-- [miscellaneous · Pack] **document · Section 3** (`sim=0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 14-14** (`sim=0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **document · Section 12** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 2/9]
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 2/31]
 
-```css
-  .diagram svg, img { max-width: 100%; max-height: 520px; height: auto; }
-  ```
-  Notice the selector `.diagram svg, img` ONLY targets `.diagram svg` and `img` (NOT `svg` globally — good! Never apply `height: auto` to inline math `<svg>`s because `height: auto` breaks MathJax's `height="...ex"` sizing!). Putting math `<svg>`s inside `<span class="math-inline">...</span>` and `<div class="math-display">...</div>` keeps them completely isolated from `.diagram svg`!
-- Also note `1.2.3`: in WeasyPrint, `vertical-align` works on inline `<svg>` directly inside `<span class="math-inline">`! Adding `overflow: visible;` on `svg` and preserving MathJax's `style="vertical-align: ..."` ensures superscripts/subscripts/fractions align cleanly with surrounding text!
+```javascript
+  Object.keys(folderMap || {}).forEach(function(fid) {
+    const info = folderMap[fid];
+    if (info && (info.kind === 'kb' || info.kind === 'tagged')) out[fid] = info;
+  });
+  return out;
+}
 
-WAIT — BEFORE WE WRITE ANY CODE, STOP AND CHECK **ALL FOUR** THINGS IN `render.py` AND THE SOURCE `.md`!
+function resolveKbTarget_(file, folderInfo, kbFolders) {
+  const name = file.getName();
+  const folderName = (folderInfo && folderInfo.name) ? folderInfo.name : '';
+  const isCoreFile = /\[core\]/i.test(name) || /\[core\]/i.test(folderName) || /^core(\/|$)/i.test(folderName);
+  const isKbFile = /\[kb\]/i.test(name) || /\[kb\]/i.test(folderName) ||
+    folderName === CONFIG.KB_ROOT_FOLDER_NAME || folderName.indexOf(CONFIG.KB_ROOT_FOLDER_NAME + '/') === 0;
 
-Let's examine **WHY** the user's PDF had ALL the weird artifacts on Pages 1–4:
-1. **Why were raw `$...$`, `$$...$$`, `\text{}`, `\mathbf{}`, `\frac{}{}`, `\implies`, `\dots`, `\times` printed as raw text?**
-   Because `render.py` used `MarkdownIt('commonmark')` with **no math extraction/rendering**! Look at `render.py` line 34:
-   `md = MarkdownIt('commonmark', {'html': False, 'linkify': False, 'highlight': render_code}).enable(['table', 'strikethrough'])`
-   AND look at what happens when **CommonMark** parses raw LaTeX BEFORE math is protected:
-   - CommonMark eats `*`, `_`, `\`, etc. **inside** `$...$` and `$$...$$`!!
-   - For example: if a formula has `$a_1 + a_2$` or `$\mathbf{x}$` or `$a * b$`, CommonMark turns `_1 ... _2` into `<em>1 ... </em>2` and strips backslashes (`\\` → `\`), breaking LaTeX!
-   - **Solution:** Extract and protect **fenced code blocks / inline code first**, THEN extract `$$...$$` and `$...$` math blocks **into placeholder tokens (`@@MATH_0@@`) BEFORE running `md.render(...)`**, render those math expressions via MathJax SVG, and substitute the `<svg>` HTML back in AFTER `BeautifulSoup` finishes!
+  if (!isCoreFile && !isKbFile) return null;
 
-2. **WAIT — NOW LOOK AGAIN AT THE MYSTERY WE NOTICED EARLIER:**
-   Why did the user's PDF screenshot have:
-   - `Notice that the variable $$$ appears` (when `.md` had `**$S$**`)
-   - `1. Find $HS:` (when `.md` had `1. **Find $H$:**`)
-   - `using $LS:` (when `.md` had `**$L$:**`)
-   - `coefficient of $$S$$` (when `.md` had `$S$`)
-   - `Find what $MS contains:` (when `.md` had `**$M$**`)
-   WAIT A SECOND!! We ALREADY saw EVERY line of `render.py` (`lines 1–177`). `render.py` has **NO** code that turns `$H$` into `$HS` or `$S$` into `$$$`/`$$S$$`! **WHERE DID THAT HAPPEN?!** Look at the two possibilities:
-   - Either **Google Apps Script** (when creating the `.json` job in `jobs/` from the `.md` file!) ran a buggy regex / `replace()` (remember in JavaScript `str.replace(pattern, replacement)`: if `replacement` contains `$`, e.g., `$$` → `$` or `$&` → matched text, or a custom math sanitizer in GAS!), **OR**
-   - When the `.md` file was originally created/edited before the user copied it!
-   **HOLD ON!** Let's tell the user **plainly**:
-   - We inspected every single line of `render.py` (lines 1–177), and `render.py` itself is **not** changing `$H$` to `$HS` or `$S$` to `$$S$$` — so that specific `$HS`/`$$S$$`/`$$$` mangling is coming from **Google Apps Script** (when it converts `.md` → `jobs/*.json`) or from an older copy of the `.md` in Drive!
-   - **Ask them to check/paste the Apps Script code** that reads `.md` and creates the `.json` job (or inspect one `.json` in `jobs/`), **AND** we can EVEN add a small defensive repair rule in `render.py`? Wait: be very careful with guessing `$$$` -> `$S$`! Don't silently corrupt valid `$$`! Better to find and fix the exact line in Google Apps Script if it's doing a `.replace()` on `mdText`, AND check why `**$H$:**` became `$HS:`!
-   - **WAIT A SECOND!!** Look again at why `**$S$**` → `$$$` and `**$H$**` → `$HS`!!
-     WHAT IF IN `render.py` IT WASN'T APPS SCRIPT — WAIT... COULD **WEASYPRINT** OR **`**$H$**`** HAVE SOMETHING ELSE?! No! Let's verify: In `render.py`:
-     - `md = MarkdownIt('commonmark', ...)` parses `1. **Find $H$:**` into `<ol><li><strong>Find $H$:</strong>...`
-     - `BeautifulSoup(..., 'html.parser')` parses `<strong>Find $H$:</strong>`.
-     - `WeasyPrint` renders `<strong>Find $H$:</strong>` using `"Liberation Sans"`.
-     WAIT... COULD `"Liberation Sans"` Bold HAVE AN ISSUE? NO, in `"Liberation Sans"` Bold, `$` is `$` (look at `**$3S$**`, `**$6$**`, `**$6S$**` on Page 1 & 2 — those ALL rendered `$` cleanly in bold!). AND in **`In this question, $S$ appeared` -> `$$S$$`** on Page 3, it wasn't even bold! So it **100% happened BEFORE `render.py`**, inside **Google Apps Script** when converting `.md` → `.json` (OR the `.json` job in `jobs/` came from an earlier version of the `.md` file)! WAIT — THINK ABOUT WHAT IN GOOGLE APPS SCRIPT TURNS:
-     - `**$H$**` -> `$HS`
-     - `**$L$**` -> `$LS`
-     - `**$M$**` -> `$MS`
-     - `**$S$**` -> `$$$` (or `$$S$$`)
-     - `$S$` -> `$$S$$`
-     Wait: could Google Apps Script be using `String.replace(..., ...)` where `$` is a special pattern in JS?! Think: if someone wrote in Apps Script `mdText.replace(/\*\*(.*?)\*\*/g, ...)` or tried to convert something with `replace()`, `$'` inserts everything after the match, `` $` `` inserts before, `$&` inserts match, `$$` inserts `$`! No wait: `$H$` has `$H` (not special in JS `replace`, only `$1`–`$99`, `$&`, `` $` ``, `$'`, `$$`). What if in `Apps Script` (or a Chrome extension that saved the chat!), someone used an expression or regex? Checking Apps Script's `.md` → `.json` function will reveal it immediately!
+  let cleanBase = name
+    .replace(/\[(kb|core)\]/gi, '')
+    .replace(/\.(json|md|txt|markdown)$/i, '')
+    .trim();
+  if (!cleanBase) cleanBase = 'Untitled';
 
-3. **Look at Bug 3 (the stray `:*` and `.*` bullets AND `Lowest $= L$`):**
-   Look at the `.md` file the user pasted:
-   - `Now, track only the coefficient of **$S$**:* $H = ...`
-   - `Look at the given statements:* **I.**`
-   - `Let the three numbers in ascending order be:* Lowest $= L$`
-   - `In algebra, a **coefficient** is simply the number multiplied by a variable.* In $3S$, the coefficient of $S$ is **$3$**.* In $6S$, the coefficient of $S$ is **$6$**.* In $-3S$, the coefficient of $S$ is **$-3$**.`
-   - `Look at the options given in your question:* Statement I has: **$3S$**`
-   - `Let the three numbers be:* $L$ = Lowest`
-   - `Look at the options first (take 2 seconds).* If Option I has $3S$`
-   - `did not contain $S$ at all.* This means`
-   - `distinguish between them.* *What to do:*`
-   - `trap shortcut users.* *Rule of thumb:*`
-   - `If equations involve terms like $\frac{S}{K}$, $S \times K$, or $S^2$:* Tracking`
-   - `scale with each other.* Use the shortcut`
-   - `$3S - 3S = 0$).* In such dense systems`
+  if (isCoreFile) {
+    return { bucket: 'core', repoPath: 'core/' + cleanBase + '.md' };
+  }
 
-   **LOOK AT THAT PATTERN!!** Every single `:* ` and `.* ` and `).* ` followed by a space (and outside `$...$` math / code blocks!) is a **missing newline before a `* ` bullet item**! Look at WHY that happens in Google AI Studio: When AI Studio streams or exports bulleted lists after bold/inline math, it sometimes joins the previous line's ending (`:`, `.`, `)`) directly to the first bullet `* ` without `\n\n* `! Look what happens when we normalize that in `render.py` **before** parsing Markdown (outside code blocks & math!):
-   - `statements:* **I.**` → `statements:\n\n* **I.**`
-   - `variable.* In $3S$, the coefficient of $S$ is **$3$**.* In $6S$...` →
-     ```markdown
-     variable.
+  // Extract subfolder under KB/ or tagged folder name
+  let subject = 'miscellaneous';
+  if (folderName.indexOf(CONFIG.KB_ROOT_FOLDER_NAME + '/') === 0) {
+    subject = folderName.slice(CONFIG.KB_ROOT_FOLDER_NAME.length + 1);
+  } else if (/\[(kb|core)\]/i.test(folderName)) {
+    subject = folderName.replace(/\[(kb|core)\]/gi, '').trim();
+  }
+  subject = subject.replace(/\s+/g, '-').toLowerCase().replace(/[^a-z0-9/_-]/g, '') || 'miscellaneous';
+  subject = subject.replace(/^\/+|\/+$/g, '') || 'miscellaneous';
 
-     * In $3S$, the coefficient of $S$ is **$3$**.
-     * In $6S$, the coefficient of $S$ is **$6$**.
-     * In $-3S$, the coefficient of $S$ is **$-3$**.
-     ```
-   - `distinguish between them.* *What to do:*` →
-     ```markdown
-     distinguish between them.
+  return { bucket: 'chats', repoPath: 'chats/' + subject + '/' + cleanBase + '.md' };
+}
 
-     * *What to do:*
-     ```
-   Wait: check for false positives! Could `.* ` or `:* ` ever appear legitimately in normal Markdown prose?
-   - What about `*italic*`? Wait: in `*italic*` ending at a sentence: `*This is italic.* Next sentence.` -> THAT HAS `.* `!!
-   **WHOA!! GOOD CATCH!!** Think about `*italic.* Next sentence` vs `variable.* In $3S$`!! Look at the `.md` file the user pasted:
-   - `is **$6$**.*` -> `**$6$**` is bold, then `.`, then `* ` (an UNPAIRED `*` followed by space!)
-   - `Look at the options first (take 2 seconds).* If Option I...` -> NO opening `*` on that line!
-   - `did not contain $S$ at all.* This means...` -> NO opening `*` on that line!
-   - `distinguish between them.* *What to do:*` -> NO opening `*` before `them.*`!
-   - Look! In Markdown, `*italic.* Next` ONLY happens if there is an opening `*` earlier in that paragraph (so the `*` after `.` is a **closing** emphasis delimiter, NOT an opening bullet)! Whereas in EVERY broken bullet case:
-     1. It's `:* ` (colon + `* ` — almost NEVER closing italics!)
-     2. Or it's `.* ` / `).* ` where the line/paragraph **has an odd/unmatched number of `*`** or is followed by another `.* ` or `\n* `!
-     Even better: check if the **next lines** start with `* ` (like `Look at the given statements:* **I.** ...\n* **II.** ...`) OR if there is no matching opening `*` earlier on the line (ignoring `**`)! Let's trace that rule on EVERY single example in the user's `.md` file!
-     - `Now, track only the coefficient of **$S$**:* $H = ...` → `:* ` (after stripping `**`, zero unpaired `*` before `:* `) → turns into `:\n\n* $H = ...`!
-     - `In algebra, a **coefficient** is simply the number multiplied by a variable.* In $3S$...` → zero unpaired `*` before `.* `, and multiple `.* ` on the line → turns each into `\n* `!
-     - `*(contains no $S$)*` → HAS opening `*` before `(contains`! Because there's an opening `*`, the closing `*` is NOT followed by `.` anyway (`)*`), and even if it were `*(note).* Next`, tracking open `*` prevents splitting real italics!
-     - `*What to do:*` → starts with `*` (opening italic), ends with `:* ` — wait: `*What to do:* You would` IS real italics (`<em>What to do:</em>`)!!
-       **WHAT A CATCH!!** Look at Page 4 of the user's `.md` file:
-       `* If Statement I was ... distinguish between them.* *What to do:* You would then need...`
-       `*What to do:*` starts with `*` and ends with `:*`! If we blindly split ALL `:* `, we would break `*What to do:* You would...`! **HOW TO AVOID BREAKING `*What to do:*`:** Count **single `*`** (ignoring `**`) on the current line from left to right!
-       - At `them.*`: single-`*` count before `them.` is `1` (the line started with `* If Statement...`—wait: a leading `* ` bullet at index 0 is a bullet marker, NOT italics!). Once you ignore a leading bullet `* `, single-`*` count before `them.*` is **0 (even)**! So `.* ` IS a missing-newline bullet!
-       - Then at `*What to do:*`: the `*` before `What` opens italics (`count = 1`, odd!), so at `:* ` after `do`, `count` is **odd (`1`)** → that `*` **closes italics**, so do NOT split it!
-       - Look at `Rule of thumb:` right below it:
-         `to trap shortcut users.* *Rule of thumb:* In Banking Mains`
-         - Leading `* ` is bullet marker (doesn't toggle italic).
-         - At `users.*`: `in_italic` is `False` → split into `\n* ` (`\n* *Rule of thumb:*`)!
-         - At `*Rule`: `in_italic` becomes `True`!
-         - At `thumb:*`: `in_italic` is `True` → do NOT split! Closes italic (`in_italic = False`)!
-       - Look at `or $S^2$:* Tracking coefficients`:
-         - `in_italic` is `False` → splits `:* ` into `:\n\n* Tracking...`!
-       - Look at `scale with each other.* Use the shortcut`:
-         - `in_italic` is `False` → splits `.* ` into `.\n\n* Use the shortcut...`!
-       THAT STATE-MACHINE CHECK (`in_italic` ignoring leading `^\s*\* ` and `**`) HANDLES 100% OF BOTH CASES WITH ZERO FALSE POSITIVES!!
+// --- GITHUB API HELPERS ---
+function pushBatchToGitHubRepo_(repo, branch, token, adds, deletes, commitMsg) {
+  try {
+    const refData = githubRequest_('GET', repo, '/git/ref/heads/' + encodeURIComponent(branch), token, null);
+    if (!refData || !refData.object || !refData.object.sha) return false;
+    const baseCommitSha = refData.object.sha;
 
-4. **AND look at one more detail in the `.md` file + Page 1:**
-   Look at Page 1 of the `.md` file:
-   `Let the three numbers in ascending order be:* Lowest $= L$`
-   Notice `Lowest $= L$` — there the LLM itself wrote `$= L$` instead of `= $L$`, which renders cleanly once MathJax renders `$= L$` as `= L`! And look at `$$$` / `$HS` / `$LS` / `$MS` / `$$S$$`: Wait — **WHY** did `**$S$**` become `$$$` / `$$S$$` and `**$H$**` become `$HS`? Let's make sure we tell the user clearly:
-   - We checked **every single line of `render.py`**, and `render.py` has **nothing** that converts `$H$` to `$HS` or `$S$` to `$$S$$`.
-   - That means that specific corruption (`$HS`, `$LS`, `$MS`, `$$$`, `$$S$$`) happened **inside Google Apps Script** (when creating the `.json` file in `jobs/`) OR the `.json` job came from a modified version of the `.md`!
-   - If they share the part of their **Google Apps Script** that reads `.md` files and pushes `.json` to GitHub (or inspect one `.json` in `jobs/`), we can pinpoint the exact line doing that too!
+    const commitData = githubRequest_('GET', repo, '/git/commits/' + baseCommitSha, token, null);
+    if (!commitData || !commitData.tree || !commitData.tree.sha) return false;
+    const baseTreeSha = commitData.tree.sha;
 
-5. **Wait — check Page 5 of the PDF (`assets`)!**
-   Look at Page 5 in the screenshot: The user attached a tall mobile phone screenshot (`720x1600` aspect ratio), and in `render.py` CSS:
-   `.diagram svg, img { max-width: 100%; max-height: 520px; height: auto; }`
-   Actually Page 5 looks pretty clean, though wait: `max-height: 520px` on a `9:20` portrait phone screenshot shrinks it to a small centered image at the top of Page 5 (around `234px` wide), which is totally fine (`height: auto` preserves aspect ratio). Just make sure our MathJax `<svg>` CSS does **NOT** match `img` or `.diagram svg`! Using `.math-inline svg` and `.math-display svg` keeps them completely separate.
+    const treeItems = [];
+    for (let i = 0; i < adds.length; i++) {
+      const blob = githubRequest_('POST', repo, '/git/blobs', token, {
+        content: Utilities.base64Encode(Utilities.newBlob(adds[i].content, 'text/plain; charset=UTF-8').getBytes()),
+        encoding: 'base64'
+      });
+      if (!blob || !blob.sha) return false;
+      treeItems.push({ path: adds[i].path, mode: '100644', type: 'blob', sha: blob.sha });
+    }
 
-6. **Let's check `build-pdfs.yml` + `render.py` for MathJax v3 SVG rendering!**
-   Let's verify EVERY detail of adding `mathjax-full` to `build-pdfs.yml` and `render.py`:
-   - In **`.github/workflows/build-pdfs.yml`**:
-     GitHub Actions `ubuntu-latest` (Ubuntu 26.04) has **Node.js** preinstalled! (Let's double-check Ubuntu 26.04 GitHub runner README if needed, or even better: `actions/setup-node@v4` or `node` preinstalled—wait: let's check our earlier search result `Ubuntu2604-Readme.md` or search if `node` and `npm` are preinstalled on `ubuntu-26.04`!). Let's do a quick search on `Ubuntu2604-Readme.md` for `Node.js` / `npm` so we don't assume anything unverified!**search** site:github.com/actions/runner-images "Ubuntu2604-Readme.md" "Node" Let's check! Look at `1.2.1` (`Ubuntu2604-Readme.md`):
-- `Node 20.20.2` / `Node 24.14.1` and `npm 11.11.0` are preinstalled directly on `ubuntu-26.04`!
-So in `.github/workflows/build-pdfs.yml`, a single line:
-```yaml
-      - name: Install MathJax (for LaTeX equations)
-        run: npm install --no-save --prefix /tmp/mj mathjax-full
+    for (let j = 0; j < deletes.length; j++) {
+      // Check file exists before scheduling deletion in Git Tree
+      const existing = githubRequest_('GET', repo, '/contents/' + encodePath_(deletes[j]) + '?ref=' + encodeURIComponent(branch), token, null, true);
+      if (existing && existing.sha) {
+        treeItems.push({ path: deletes[j], mode: '100644', type: 'blob', sha: null });
+      }
+    }
+
+    if (treeItems.length === 0) return true;
+
+    const newTree = githubRequest_('POST', repo, '/git/trees', token, {
+      base_tree: baseTreeSha,
+      tree: treeItems
+    });
+    if (!newTree || !newTree.sha) return false;
+
+    const newCommit = githubRequest_('POST', repo, '/git/commits', token, {
+      message: commitMsg,
+      tree: newTree.sha,
+      parents: [baseCommitSha]
+    });
+    if (!newCommit || !newCommit.sha) return false;
+
+    const updatedRef = githubRequest_('PATCH', repo, '/git/refs/heads/' + encodeURIComponent(branch), token, {
+      sha: newCommit.sha,
+      force: false
+    });
+    return !!(updatedRef && updatedRef.object);
+  } catch (e) {
+    console.error('pushBatchToGitHubRepo_ error: ' + e.message);
+    return false;
+  }
+}
+
+function pushJobToGitHub_(repo, branch, token, file, parsed, rec, webAppUrl) {
+  const sourceId = file.getId();
+  const baseName = file.getName().replace(/\.json$/i, '');
+  const expectedTc = parsed.turns.length;
+
+  let mode = 'full';
+  let startTurn = 0;
+  const oldHashes = rec.h || [];
+  const newHashes = hashTurns_(parsed.turns);
+
+  if (rec.p && oldHashes.length > 0 && newHashes.length >= oldHashes.length) {
+    let prefixMatch = true;
+    for (let i = 0; i < oldHashes.length; i++) {
+      if (oldHashes[i] !== newHashes[i]) {
+        prefixMatch = false;
+        break;
+      }
+    }
+    if (prefixMatch && newHashes.length > oldHashes.length) {
+      mode = 'append';
+      startTurn = oldHashes.length;
+    } else if (prefixMatch && newHashes.length === oldHashes.length) {
+      mode = 'full';
+      startTurn = 0;
+    }
+  }
+
+  const turnsToRender = (mode === 'append') ? parsed.turns.slice(startTurn) : parsed.turns;
+  const jobPayload = {
+    sourceId: sourceId,
+    title: baseName,
+    model: parsed.model || '',
+    mode: mode,
+    startTurn: startTurn,
+    expectedTc: expectedTc,
+    existingPdfId: rec.p || '',
+    part2PdfId: rec.p2 || '',
+    webAppUrl: webAppUrl,
+    turns: turnsToRender
+  };
+
+  const jobPath = 'jobs/' + sourceId + '.json';
+  const existing = githubRequest_('GET', repo, '/contents/' + jobPath + '?ref=' + encodeURIComponent(branch), token, null, true);
+  const body = {
+    message: 'Queue PDF job: ' + baseName + ' (' + mode + ')',
+    content: Utilities.base64Encode(Utilities.newBlob(JSON.stringify(jobPayload), 'application/json; charset=UTF-8').getBytes()),
+    branch: branch
+  };
+  if (existing && existing.sha) body.sha = existing.sha;
+
+  const res = githubRequest_('PUT', repo, '/contents/' + jobPath, token, body);
+  if (res && res.content) {
+    rec.h = newHashes;
+    return true;
+  }
+  return false;
+}
+
+function triggerGitHubWorkflow_(repo, branch, token, workflowFile) {
+  try {
+    githubRequest_(
+      'POST',
+      repo,
+      '/actions/workflows/' + encodeURIComponent(workflowFile) + '/dispatches',
+      token,
+      { ref: branch },
+      true
+    );
+  } catch (e) {
+    console.warn('Workflow dispatch warning: ' + e.message);
+  }
+}
+
+// --- WEB APP RECEIVER (Called by render.py) ---
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const data = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
+    const mode = (data.mode || 'full').toLowerCase();
+    const fileId = data.fileId || '';
+    const pdfB64 = data.pdfB64 || '';
+    const sourceId = data.sourceId || '';
+    const expectedTc = Number(data.expectedTc || 0);
+    const title = data.title || 'AI Studio Chat';
+
+    if (!pdfB64) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Missing pdfB64' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    const pdfBytes = Utilities.base64Decode(pdfB64);
+    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
+    let savedFile = null;
+
+    if ((mode === 'append' || mode === 'replace') && fileId) {
+      try {
+        const existing = DriveApp.getFileById(fileId);
+        if (!existing.isTrashed()) {
+          const blob = Utilities.newBlob(pdfBytes, MimeType.PDF, existing.getName());
+          Drive.Files.update({}, existing.getId(), blob);
+          savedFile = existing;
+        }
+      } catch (err) {
+        console.warn('Could not update existing PDF ' + fileId + ', creating new file: ' + err.message);
+      }
+    }
+
+    if (!savedFile) {
+      const targetName = (mode === 'new_part' ? title + ' (Part 2).pdf' : title + '.pdf');
+      const existingByName = findFileInFolder_(pdfFolder, targetName);
+      if (existingByName && mode !== 'new_part') {
+        const blob = Utilities.newBlob(pdfBytes, MimeType.PDF, targetName);
+        Drive.Files.update({}, existingByName.getId(), blob);
+        savedFile = existingByName;
+      } else {
+        const blob = Utilities.newBlob(pdfBytes, MimeType.PDF, targetName);
+        savedFile = pdfFolder.createFile(blob);
+      }
+    }
+
+    if (sourceId) {
+      const state = loadSyncState_();
+      if (!state.files[sourceId]) state.files[sourceId] = {};
+      if (mode === 'new_part') {
+        state.files[sourceId].p2 = savedFile.getId();
+      } else {
+        state.files[sourceId].p = savedFile.getId();
+      }
+      if (expectedTc > 0) state.files[sourceId].pt = expectedTc;
+      saveSyncState_(state);
+    }
+
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, fileId: savedFile.getId() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// --- CHAT PARSING & TEXT CLEANING (FIXED FENCE PARSER) ---
+function extractCleanChat_(rawJson) {
+  try {
+    const obj = JSON.parse(rawJson);
+    const model = (obj.runSettings && obj.runSettings.model) ? obj.runSettings.model : '';
+    const chunks = (obj.chunkedPrompt && Array.isArray(obj.chunkedPrompt.chunks))
+      ? obj.chunkedPrompt.chunks
+      : (Array.isArray(obj.chunks) ? obj.chunks : []);
+
+    const turns = [];
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i];
+      if (!c || c.isThought) continue;
+      let text = '';
+      if (typeof c.text === 'string') {
+        text = c.text;
+      } else if (Array.isArray(c.parts)) {
+        text = c.parts.map(function(p) { return (p && p.text) ? p.text : ''; }).join('');
+      }
+      text = cleanTextArtifacts_(text);
+      if (!text) continue;
+
+      const role = (c.role === 'model' || c.role === 'assistant') ? 'model' : 'user';
+      if (turns.length > 0 && turns[turns.length - 1].role === role) {
+        turns[turns.length - 1].text += '\n\n' + text;
+      } else {
+        turns.push({ role: role, text: text });
+      }
+    }
+
+    if (turns.length > 0 && turns[turns.length - 1].role === 'user') {
+      turns[turns.length - 1].text = stripTrailingPrompt_(turns[turns.length - 1].text);
+      if (!turns[turns.length - 1].text) turns.pop();
+    }
+    return { model: model, turns: turns };
+  } catch (e) {
+    return null;
+  }
+}
+
+function cleanTextArtifacts_(raw) {
+  if (!raw) return '';
+
+  // Step 1: CommonMark line-by-line fenced code extractor.
+  // Never closes early on triple-backtick regexes embedded inside code lines.
+  const lines = String(raw).replace(/\r\n?/g, '\n').split('\n');
+  const codeBlocks = [];
+  const rebuilt = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let fenceBuf = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!inFence) {
+      const openMatch = line.match(/^[ \t]{0,3}(`{3,}|~{3,})(.*)$/);
+      if (openMatch) {
+        const marker = openMatch[1];
+        const info = openMatch[2] || '';
+        // CommonMark rule: backtick info string cannot contain backticks
+        if (!(marker.charAt(0) === '`' && info.indexOf('`') !== -1)) {
+          inFence = true;
+          fenceChar = marker.charAt(0);
+          fenceLen = marker.length;
+          fenceBuf = [line];
+          continue;
+        }
+      }
+      rebuilt.push(line);
+    } else {
+      fenceBuf.push(line);
+      const closeRe = new RegExp('^[ \\t]{0,3}' + fenceChar + '{' + fenceLen + ',}[ \\t]*$');
+      if (closeRe.test(line)) {
+        codeBlocks.push(fenceBuf.join('\n'));
+        rebuilt.push('\uE000FENCE' + (codeBlocks.length - 1) + '\uE000');
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+        fenceBuf = [];
+      }
+    }
+  }
+  if (inFence && fenceBuf.length > 0) {
+    codeBlocks.push(fenceBuf.join('\n'));
+    rebuilt.push('\uE000FENCE' + (codeBlocks.length - 1) + '\uE000');
+  }
+
+  let t = rebuilt.join('\n');
+
+  // Step 2: Stash inline code spans
+  const inlineCode = [];
+  t = t.replace(/`[^`\n]+`/g, function(m) {
+    inlineCode.push(m);
+    return '\uE000INLINE' + (inlineCode.length - 1) + '\uE000';
+  });
+
+  // Step 3: Clean UI/grounding artifacts on prose only
+  t = t.replace(/\u200B|\uFEFF/g, '');
+  t = t.replace(/\[([^\]]+)\]\((?:https?:\/\/|mailto:)[^)]+\)/gi, '$1');
+  t = t.replace(/\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]/g, '');
+  t = t.replace(/\(\s*\)/g, '');
+  t = t.replace(/[ \t]+\n/g, '\n');
+  t = t.replace(/\n{3,}/g, '\n\n');
+
+  // Step 4: Restore inline code and fenced code verbatim
+  t = t.replace(/\uE000INLINE(\d+)\uE000/g, function(_, idx) {
+    return inlineCode[Number(idx)] || '';
+  });
+  t = t.replace(/\uE000FENCE(\d+)\uE000/g, function(_, idx) {
+    return codeBlocks[Number(idx)] || '';
+  });
+
+  return t.trim();
+}
+
+function formatChatMarkdown_(fileName, parsed, mtimeMs) {
+  const title = fileName.replace(/\.(json|md|txt|markdown)$/i, '').trim();
+  const updated = formatDate_(new Date(mtimeMs || Date.now()));
+  const out = [
+    '# ' + title,
+    '',
+    '> **Model:** ' + (parsed.model || 'unknown') + ' | **Updated:** ' + updated,
+    ''
+  ];
+
+  for (let i = 0; i < parsed.turns.length; i++) {
+    const turn = parsed.turns[i];
+    out.push(turn.role === 'user' ? '## User' : '## Model');
+    out.push('');
+    out.push(turn.text);
+    out.push('');
+  }
+  return out.join('\n');
+}
+
+function stripTrailingPrompt_(text) {
+  if (!text) return '';
+  return text.replace(/\n{2,}---\s*$/g, '').trim();
+}
+
+function hashTurns_(turns) {
+  const parts = [];
+  for (let i = 0; i < turns.length; i++) {
+    const digest = Utilities.computeDigest(
+      Utilities.DigestAlgorithm.SHA_1,
+      turns[i].role + '|' + turns[i].text,
+      Utilities.Charset.UTF_8
+    );
+    parts.push(
+      digest.map(function(b) {
+        const v = (b < 0) ? b + 256 : b;
+        return ('0' + v.toString(16)).slice(-2);
+      }).join('').slice(0, 12)
+    );
+  }
+  return parts;
+}
+
+// --- DRIVE & HTTP UTILITIES ---
+function getOrCreateFolder_(name) {
+  const iter = DriveApp.getFoldersByName(name);
+  while (iter.hasNext()) {
+    const f = iter.next();
+    if (!f.isTrashed()) return f;
+  }
+  return DriveApp.createFolder(name);
+}
+
+function findFileInFolder_(folder, name) {
+  const iter = folder.getFilesByName(name);
+  while (iter.hasNext()) {
+    const f = iter.next();
+    if (!f.isTrashed()) return f;
+  }
+  return null;
+}
+
+function saveOrUpdateTextFile_(folder, name, content) {
+  const existing = findFileInFolder_(folder, name);
+  if (existing) {
+    existing.setContent(content);
+    return existing;
+  }
+  return folder.createFile(name, content, MimeType.PLAIN_TEXT);
+}
+
+function encodePath_(path) {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+
+function githubRequest_(method, repo, path, token, payload, ignoreErrors) {
+  const url = 'https://api.github.com/repos/' + repo + path;
+  const opts = {
+    method: method,
+    muteHttpExceptions: true,
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      'Accept': 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28'
+    }
+  };
+  if (payload !== null && payload !== undefined) {
+    opts.contentType = 'application/json';
+    opts.payload = JSON.stringify(payload);
+  }
+  const resp = UrlFetchApp.fetch(url, opts);
+  const code = resp.getResponseCode();
+  const txt = resp.getContentText();
+  if (code >= 200 && code < 300) {
+    return txt ? JSON.parse(txt) : {};
+  }
+  if (ignoreErrors) return null;
+  throw new Error('GitHub ' + method + ' ' + path + ' -> HTTP ' + code + ': ' + txt.slice(0, 300));
+}
+
+function escapeHtml_(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function sleep_(ms) {
+  Utilities.sleep(ms);
+}
+
+function formatDate_(d) {
+  return Utilities.formatDate(d, 'UTC', 'yyyy-MM-dd HH:mm') + ' UTC';
+}
 ```
-Wait — why `--prefix /tmp/mj`?!
-- Installing into `/tmp/mj` keeps the git working directory **100% clean** (`git status` doesn't get polluted with `node_modules/` or `package.json`, and `actions/checkout` + `delete_github_job` stay spotless!).
-- And then in `render.py`, we either call `/tmp/mj/node_modules/mathjax-full` (and if running outside that workflow where `/tmp/mj` doesn't exist, check `./node_modules` or fallback gracefully without crashing)!
 
-Let's design the **exact** Node helper + Python math extractor carefully so there are **zero** edge-case bugs!
+---
 
-### Designing the Math + Markdown pipeline in `render.py`:
+## 2. `inikashx-hub/AI-Studio-pdf-worker`
 
-Let's trace EVERY step carefully on real Gemini / AI Studio Markdown:
+### Complete File: `.github/workflows/squash-history.yml`
 
-1. **Step A: Fix missing-newline bullets (`:* `, `.* `, `).* `) BEFORE math extraction** — wait: should we fix missing-newline bullets BEFORE or AFTER protecting code & math?
-   **AFTER protecting fenced code blocks (` ```...``` `), inline code (`` `...` ``), and math (`$$...$$`, `$...$`)!** Why?
-   - Inside code blocks, `:* ` or `.* ` is code (`foo.* bar`), NOT a bullet!
-   - Inside math, `$S^2$:* Tracking` has `:* ` **right after** the closing `$` of `$S^2$` (now placeholder `@@MATH_5@@`), so `@@MATH_5@@:* Tracking` STILL triggers cleanly right after `@@MATH_5@@`!
-   - Let's verify that!
-     Look at the `.md` file:
-     - `Now, track only the coefficient of **$S$**:* $H = ...` → after math placeholder: `**@@MATH_0@@**:* @@MATH_1@@` → `:* ` is right outside `**...**`!
-     - `If equations involve terms like $\frac{S}{K}$, $S \times K$, or $S^2$:* Tracking...` → after math placeholder: `or @@MATH_2@@:* Tracking...` → `:* ` is right outside `@@MATH_2@@`!
-     - `$3S - 3S = 0$).* In such dense systems...` → after math placeholder: `@@MATH_3@@).* In such dense systems` → `).* ` is right outside `@@MATH_3@@`!
-     - `is **$6$**.* In $6S$` → after math placeholder: `is **@@MATH_4@@**.* In @@MATH_5@@` → `.* ` is right outside `**...**`!
-     - **Wait:** what if a line in `.md` is `statements:* **I.**`?
-       After `:* ` is replaced with `\n\n* ` (the first item in a list needs `\n\n* ` if previous line was a paragraph, and subsequent `.* ` items on the same line need `\n* `!), let's check CommonMark! In **CommonMark** (`MarkdownIt('commonmark')`): Look! In CommonMark, a list CAN interrupt a paragraph with a single `\n* ` (except empty list items or ordered lists starting != 1), **AND** using `\n\n* ` for the first break and `\n* ` for subsequent ones — OR just `\n* ` after a paragraph (wait: if `statements:\n* **I.**` is in CommonMark, let's check! Yes, in CommonMark `text\n* item` starts a `<ul>`, though if the previous line ended with `1.` or something, `\n\n* ` is ALWAYS safe after `:* ` or `.* ` — wait: if you put `\n\n* ` between `item1` and `item2`, CommonMark creates a *loose* list with `<p>` inside `<li>` and slightly larger spacing, whereas `\n* ` creates a *tight* list! So `\n\n* ` if the current line wasn't already a list item, or simply `\n* ` works in CommonMark when the item has non-empty content!). Wait: what if `Now, track only the coefficient of **$S$**:* $H = ...` is followed on the next line by `* $L = ...`? Look at the `.md` file:
-       ```markdown
-       Now, track only the coefficient of **$S$**:* $H = ...
-       * $L = ...
-       * $M = ...
-       ```
-       If `:* ` becomes `\n\n* `, then:
-       ```markdown
-       Now, track only the coefficient of **$S$**:
+```yaml
+name: Squash Git History
 
-       * $H = ...
-       * $L = ...
-       * $M = ...
-       ```
-       ALL THREE bullets (`$H`, `$L`, `$M`) join into ONE tight `<ul>` list!! AND what about:
-       ```markdown
-       In algebra, a **coefficient** is simply the number multiplied by a variable.* In $3S$, the coefficient of $S$ is **$3$**.* In $6S$, the coefficient of $S$ is **$6$**.* In $-3S$, the coefficient of $S$ is **$-3$**.
-       ```
-       If the FIRST replacement on a non-list line uses `\n\n* ` and subsequent ones on the same paragraph use `\n* `, then ALL THREE bullets (`In $3S$...`, `In $6S$...`, `In $-3S$...`) form ONE clean tight `<ul>` list!! Let's also check: what if a bullet line ALREADY starts with `* ` (like `* If Statement I was ... distinguish between them.* *What to do:*`)? Since the line ALREADY starts with `* `, splitting `.* ` with `\n* ` keeps both bullets in the SAME tight `<ul>` list!
+on:
+  schedule:
+    - cron: '30 21 * * 6'
+  workflow_dispatch:
 
-2. **Step B: How to extract `$...$` and `$$...$$` cleanly WITHOUT false positives on currency like `$50` or `$100`!**
-   THIS IS SUPER IMPORTANT! In Banking/Quant exams (like SBI Clerk Mains!), currency like `$50` and `$100` can appear in word problems (`He bought 2 shirts for $50 and sold them for $75`)! Let's make sure our LaTeX regex does **NOT** treat `$50 and sold them for $75` as a math block! Check standard Pandoc / KaTeX / MathJax `$...$` rules:
-   - **Code blocks & inline code first:** Protect ```` ```...``` ```` (fenced code) and `` `...` `` (inline code) first with placeholders so `$PATH` or `$variable` in code is NEVER treated as LaTeX!
-   - **Display math `$$...$$` (and `\[...\]`):**
-     `(?<!\\)\$\$(.+?)(?<!\\)\$\$` (`re.DOTALL`) — matches multi-line or single-line `$$...$$`. *(Wait: in the user's `.md` file, notice lines like `$$\text{Average} = S - 6$$ $$\text{Total} (L + M + H) = 3 \times (S - 6) = \mathbf{3S} - 18$$` have TWO `$$...$$` blocks on the same line! Using non-greedy `.+?` matches each separately! And if someone wrote `\[ ... \]`, we can support `(?<!\\)\\\[(.+?)(?<!\\)\\\]` too!)*
-   - **Inline math `$...$` (and `\(...\)`):**
-     What defines valid Pandoc/AI Studio inline math `$...$` vs currency `$50 ... $75`?
-     - Cannot span across blank lines (no `\n\n` inside `$...$`, and usually single-line `[^\n]+?`).
-     - Opening `$` must NOT be preceded by `\` (escaped `\$`) or `$` (`$$`), and must NOT be followed by whitespace (`$ 50` is currency, not math!).
-     - Closing `$` must NOT be preceded by whitespace (`50 $`), must NOT be preceded by `\` (`\$`), and must NOT be immediately followed by a digit (`$50$5` or `$50` followed by `0`). Wait: what about `$3S$`? `3` is inside, closing `$` is followed by punctuation `,`, `.`, `:`, space, `)`, etc., NOT a digit! What about `$50 and $75`? Opening `$` is followed by `5` and closing `$` is followed by `7`? Wait: in `$50 and $75`, the second `$` is followed by `7` (a digit!) AND preceded by a space (`and `)! Because the closing `$` of `$...$` cannot be preceded by a space (`and `) and cannot be followed by a digit (`75`), `$50 and $75` will **NOT** match as math!!
-     - Let's double check: what about `($3S$)` or `**$S$**` or `$3$:` or `$H - L = N - 10$`?
-       - `**$S$**`: opening `$` not preceded by `\`, followed by `S` (not space); closing `$` preceded by `S` (not space), followed by `*` (not digit) → **MATCHES!**
-       - `$3S$`: opening `$` followed by `3`, closing `$` preceded by `S`, followed by `,`/space → **MATCHES!**
-       - `**$3$**`: opening `$` followed by `3`, closing `$` preceded by `3`, followed by `*` → **MATCHES!**
-       - `$50 and $75`: at `$50 `, after `and ` there is a space before `$75` so `$75`'s `$` is preceded by space → NOT a closing `$`! Wait: what about `$50 to $75`? Same! What about `costs $50-$75`? Look: in `$50-$75`, `-` is before `$`, and `7` is after `$`! Adding `(?!\d)` after the closing `$` rejects `$50-$75` because `7` follows the closing `$`!
-       - What about `$$` empty? Rejected because inner content is non-empty (`[^\s$]` or `(?!\s)...(?<!\s)`).
-       - Let's check: single-character `$S$`!
-         If inline math is only 1 char (`$S$`, `$L$`, `$H$`, `$3$`): Pattern: `(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)` Wait: test that on `$S$`:
-         - `(?<!\\)\$` matches first `$`
-         - `(?!\s)` checks `S` is not whitespace
-         - `((?:\\\$|[^$\n])+?)` matches `S`
-         - `(?<!\s)(?<!\\)` checks `S` is not whitespace or `\`
-         - `\$` matches closing `$`
-         - `(?!\d)` checks char after closing `$` is not a digit!
-         Wait: what if inside `(?:\\\$|[^$\n])+?` there's `\text{a}` ending in `}`? Works! What if it's `$100` (only ONE `$` on the line)? No closing `$`, doesn't match! What if there are TWO currency amounts on one line like `between $50 and $100`? First `$` has no closing `$` before a non-digit because the second `$` is preceded by a space AND followed by `1`! Wait: what if someone writes `I paid $50, and he paid $100`? Still space before second `$` AND digit after second `$` -> doesn't match! What if someone writes `I paid $50 and got $100 back`? Same! What if someone writes `I paid $50. Also $100.`? Same! What if someone writes `$3$`, `$6$`, `$-3$`? Matches! What if someone writes `\$$50$` (an escaped dollar sign followed by math)? `(?<!\\)\$` skips `\$`! (And then in unescaping `\$` outside math, we can turn `\$` into `$`!) Wait: what if `math_expr` is `3S` vs `x \text{ is } 5`? What if a single line has `Price is $50 and tax is $5` where `50` has a typo `$50and$5`? Won't match because `5` is after `$`! Wait: what if `**$S$**` vs `$50 (or $100)`? Space before `$100` and `1` after `$100` -> won't match!
+concurrency:
+  group: ai-studio-pdf-renderer
+  cancel-in-progress: false
 
-3. **Step C: Wait — What happens when `**$S$**` or `**$\mathbf{3S}$**` is bolded in Markdown (`**$...$**`)?**
-   - In `Solving Math Questions Under 30s.md`, notice lines like `**$S$**` or `**$+3S$**` or `**$6S$**`!
-   - When we replace `$S$` with `@@MATH_0@@`, the Markdown becomes `**@@MATH_0@@**`!
-   - `MarkdownIt` turns `**@@MATH_0@@**` into `<strong>@@MATH_0@@</strong>`.
-   - Then `@@MATH_0@@` is replaced by `<span class="math-inline"><svg>...</svg></span>`.
-   - Notice: inside `<svg>`, MathJax paths have their own stroke/fill (`currentColor`), so inside `<strong>` it inherits `#0f172a`/`#1e293b` cleanly!
-   - Wait: what about **`**Find $H$:**`**?
-     It becomes `**Find @@MATH_0@@:**` → `<strong>Find <span class="math-inline"><svg>...</svg></span>:</strong>`! Looks completely natural!
+jobs:
+  squash:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-4. **Step D: Test EVERY LaTeX construct from `Solving Math Questions Under 30s.md` through MathJax v3 (`AllPackages`)!**
-   Let's check every single one in the user's `.md` file:
-   - `\text{Sum}(L + M + H) = 3(S - 6) = \mathbf{3S} - 18` → valid TeX!
-   - `H - L = N - 10 \implies L = H - (N - 10)` → `\implies` is in `ams` (included in `AllPackages`)!
-   - `\dots` → valid!
-   - `\times` → valid!
-   - `\frac{S}{K}` → valid!
-   - `S^2` → valid!
-   - `3S - 6K - N - 23` → valid!
-   - What if some future AI Studio chat has a weird broken LaTeX expression that throws a TeX error in MathJax?
-     In our tiny Node script, wrap `html.convert(...)` in `try { ... } catch (e) { ... }` per expression! If MathJax ever throws on a bizarre expression (or if `mathjax-full` isn't installed), return `null` so Python falls back cleanly to escaped HTML text instead of crashing the whole PDF build!
+      - name: Check for pending jobs before squashing
+        id: check
+        run: |
+          if ls jobs/*.json 1> /dev/null 2>&1; then
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pending=false" >> "$GITHUB_OUTPUT"
+          fi
 
-5. **Step E: Look closely at `CSS` and Math SVG sizing in WeasyPrint!**
-   Wait: MathJax v3 SVG generates `<svg style="vertical-align: -0.566ex;" xmlns="http://www.w3.org/2000/svg" width="12.345ex" height="2.123ex" viewBox="0 -750 5456 938" ...>`! Let's verify how WeasyPrint renders `<svg width="...ex" height="...ex" style="vertical-align: -0.566ex;">`:
-   - In CSS, `1ex` is roughly half of `1em` (`~0.5em`, i.e., `x-height`), matching MathJax's font-metric `ex` units!
-   - In `.math-display`, wrapping the `<svg>` in `<div class="math-display">...</div>` with:
-     ```css
-     .math-inline {
-       display: inline;
-       white-space: nowrap;
-     }
-     .math-inline svg {
-       display: inline;
-       overflow: visible;
-       max-width: 100%;
-     }
-     .math-display {
-       display: block;
-       text-align: center;
-       margin: 8px 0 10px;
-       overflow-x: visible;
-       break-inside: avoid;
-     }
-     .math-display svg {
-       display: inline-block;
-       max-width: 100%;
-       overflow: visible;
-     }
-     ```
-   - Wait: in `render.py` lines 55–56:
-     ```css
-     .diagram svg, img { max-width: 100%; max-height: 520px; height: auto; }
-     ```
-     Notice `.diagram svg` only matches `<svg>` inside `.diagram`, NOT `.math-inline svg` or `.math-display svg`! AND notice `overflow: visible;` ensures accents/superscripts aren't clipped at SVG bounding boxes in WeasyPrint!
-   - Wait: what if `math-display` is very wide? `max-width: 100%;` keeps it from overflowing the page width! (Though if `max-width: 100%` shrinks width without `height: auto`, wait: if an SVG has both `width="80ex"` and `height="3ex"` and gets constrained by `max-width: 100%`, `preserveAspectRatio="xMidYMid meet"` is standard in SVG so WeasyPrint scales proportionally inside the box, though setting `max-width: 100%;` on display math is safe.)
-   - Wait: what about `<mjx-container>` vs inner `<svg>`?
-     In our Node script, `adaptor.innerHTML(node)` returns the `<svg ...>...</svg>` directly (without needing `<mjx-container>` custom tags!). Wait: let's double-check whether `html.convert(texStr, { display: isDisplay })` returns `<mjx-container><svg>...</svg></mjx-container>` so `adaptor.innerHTML(node)` is `<svg ...>...</svg>`! YES! Look at result `1.2.2`: `const node = html.convert(tex, { display }); return adaptor.innerHTML(node);` returns `<svg ...>...</svg>` directly!
+      - name: Squash git history safely
+        if: steps.check.outputs.pending == 'false'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan temp-clean-main
+          git add -A
+          git commit -m "Squash git history [skip ci]"
+          git branch -D main
+          git branch -m main
+          git push --force-with-lease=main:${{ github.sha }} origin main
+```
 
-6. **Step F: Check `render.py` for how `@@MATH_0@@` interacts with `BeautifulSoup` and `<table>`!**
-   Look at `render.py` lines 75–116:
-   - `soup = BeautifulSoup(md.render(md_text), 'html.parser')`
-   - In `<table>`, `render.py` loops over `cell.find_all(string=True)` to replace `<br>` and measure `len(seg.strip())` for column widths!
-   - **Notice how nice our order is:**
-     If we keep `@@MATH_0@@` as placeholders during `md.render(...)` and `BeautifulSoup` table calculation, OR substitute `<span class="math-inline">...</span>` **after** `str(soup)` (Wait: if we replace `@@MATH_0@@` *after* `str(soup)`, then `len(seg.strip())` sees `"@@MATH_0@@"` (10 chars) instead of the raw `\mathbf{...}` string — which is actually much closer to the rendered width than 50 chars of LaTeX markup! Even better, we can estimate display width or replace `@@MATH_0@@` right after `str(soup)` so `BeautifulSoup` doesn't waste time parsing thousands of SVG `<path>` tags!).
-   - Wait: what if a placeholder string like `@@MATH_0@@` gets wrapped by `MarkdownIt` inside `<strong>`, `<td>`, `<li>`, `<p>`, `<h3>`?
-     **WAIT A SECOND — CHECK THIS EDGE CASE!!** Does `MarkdownIt('commonmark')` treat `@@MATH_0@@` as plain text, with NO special Markdown meaning?
-     - `@` has NO special meaning in CommonMark!
-     - `_` DOES have special meaning in CommonMark (`_0_` could become `<em>0</em>` if there are two underscores like `@@MATH_0@@ ... @@MATH_1@@`!!)!
-     **WHOA!! WHAT A CATCH!!** STOP AND TRACE WHAT WOULD HAPPEN IF PLACEHOLDERS WERE `@@MATH_0@@` AND A LINE HAD TWO FORMULAS: `Compare @@MATH_0@@ and @@MATH_1@@`!! In CommonMark, `_0@@ and @@MATH_` would turn into `<em>0@@ and @@MATH</em>`!! That would DESTROY both placeholders!! **THANK GOODNESS WE CAUGHT THAT!!** Use **ZERO underscores, asterisks, brackets, or punctuation** in placeholder tokens — use pure alphanumeric + Unicode private-use sentinel or `XMATHTOKEN0X` / `\uE000MATH0\uE001` (Private Use Area Unicode characters `\uE000` and `\uE001` + uppercase letters + digits: `\uE000M0\uE001`, `\uE000C0\uE001`)! Let's check:
-     - Can `\uE000M0\uE001` EVER collide with anything in CommonMark (`*`, `_`, `[`, `]`, `<`, `>`, `\`, `` ` ``, `$`)? **NEVER!**
-     - Can `\uE000M0\uE001` EVER be escaped by `html.escape` or `MarkdownIt`? **NEVER!**
-     - Can `\uE000M0\uE001` EVER appear naturally in a user's AI Studio chat? **Practically ZERO chance** (and even if it did, only our own generated index keys `0..N-1` are substituted)!
-     - Can `BeautifulSoup(..., 'html.parser')` preserve `\uE000M0\uE001` cleanly? **YES!**
+### Surgical Patches for `render.py` and `.github/workflows/build-pdfs.yml`
+*(Because the complete original code for `render.py` and `build-pdfs.yml` sits in pre-`p21` packs not included in your URL list, apply these exact blocks from `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 8/14–9/14]—or paste your current `render.py` and `build-pdfs.yml` and I will merge them in full.)*
 
-7. **Wait — ALSO check the `render.py` bullet fixer with `\uE000M0\uE001`!**
-   Let's trace `fix_inline_bullets(text)` on the exact `.md` file the user pasted! After code & math are replaced by `\uE000C0\uE001` and `\uE000M0\uE001`:
-   - Line in `.md`:
-     `Now, track only the coefficient of **$S$**:* $H = \text{Total} - (L + M) = \mathbf{+3S} + \dots$`
-     Becomes:
-     `Now, track only the coefficient of **\uE000M3\uE001**:* \uE000M4\uE001`
-   - When `fix_inline_bullets` sees `:* ` outside italics:
-     Does the line start with `* `? No. Is `in_italic` True? No. So `:* ` becomes `:\n\n* `!
-   - Next line:
-     `In algebra, a **coefficient** is simply the number multiplied by a variable.* In $3S$, the coefficient of $S$ is **$3$**.* In $6S$, the coefficient of $S$ is **$6$**.* In $-3S$, the coefficient of $S$ is **$-3$**.`
-     Becomes:
-     ```markdown
-     In algebra, a **coefficient** is simply the number multiplied by a variable.
+1. **`render.py` — Replace `delete_github_job` & add `18 MB` rollover guard:**
 
-     * In $3S$, the coefficient of $S$ is **$3$**.
-     * In $6S$, the coefficient of $S$ is **$6$**.
-     * In $-3S$, the coefficient of $S$ is **$-3$**.
-     ```
-   - Next line:
-     `* If Statement I was $(6S - 4K \dots)$ and Statement III was $(6S - 6K \dots)$, tracking only $S$ will not distinguish between them.* *What to do:* You would then need to track a second variable (e.g., track $K$ as well) or solve the full expression.`
-     Becomes:
-     ```markdown
-     * If Statement I was ... will not distinguish between them.
-     * *What to do:* You would then need to track a second variable (e.g., track $K$ as well) or solve the full expression.
-     ```
-     (And `*What to do:*` stays intact as italic *What to do:* because `in_italic` is True at `:*`!)
-   - Next line:
-     `### Method 2: Complete 30-Second Algebraic Solution`
-     `Let the three numbers in ascending order be:* Lowest $= L$`
-     Becomes:
-     ```markdown
-     Let the three numbers in ascending order be:
+```python
+MAX_UPLOAD_PDF_BYTES = 18 * 1024 * 1024  # Safe ceiling below Apps Script doPost RAM cap
 
-     * Lowest $= L$
-     * Middle $= M$
-     * Highest $= H$
-     ```
-   - Next line:
-     `Look at the given statements:* **I.** starts with $3S$ ❌`
-     Becomes:
-     ```markdown
-     Look at the given statements:
+def delete_github_job(job_path: str, sha: str, token: str, repo: str) -> None:
+    url = f"https://api.github.com/repos/{repo}/contents/{job_path}"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+    }
+    cur_sha = sha
+    for attempt in range(3):
+        resp = requests.delete(
+            url,
+            headers=headers,
+            json={"message": f"Clean processed job {job_path}", "sha": cur_sha},
+            timeout=30,
+        )
+        if resp.status_code in (200, 204, 404):
+            return
+        if resp.status_code in (409, 422, 500, 502, 503):
+            ref = requests.get(url, headers=headers, timeout=30)
+            if ref.status_code == 200:
+                cur_sha = ref.json().get("sha", cur_sha)
+            elif ref.status_code == 404:
+                return
+        print(f"[WARN] delete_github_job attempt {attempt+1} HTTP {resp.status_code}: {resp.text[:200]}")
+        time.sleep(1.5 * (attempt + 1))
+```
 
-     * **I.** starts with $3S$ ❌
-     * **II.** starts with $2S$ ❌
-     * **III.** starts with **$6S$** *(Only statement III is valid)*
-     ```
-   - **AND WAIT:** what about `$$\text{Average} = S - 6$$ $$\text{Total} (L + M + H) = 3 \times (S - 6) = \mathbf{3S} - 18$$` (two display math blocks on one line)?
-     In CSS, `.math-display` has `display: block;` so each `$$...$$` renders cleanly centered on its own line!
-   - **AND WAIT:** what about lines like `### 1. ...` or emoji `👉` / `❌` on Page 1–3?
-     Look at Page 1 & 2 of the PDF screenshot:
-     - On Page 1: `❌` rendered in color (`Noto Color Emoji`)!
-     - On Page 2: `👉` rendered in color!
-     - Look at `render.py` line 44:
-       `font-family: "Liberation Sans", "DejaVu Sans", "Noto Color Emoji", Arial, sans-serif;`
-       That already renders emojis nicely!
+In `main()`, right after merging `existing_pdf` + `new_pdf` when `mode == "append"`:
+
+```python
+if mode == "append" and merged_size_bytes > MAX_UPLOAD_PDF_BYTES:
+    print(f"[INFO] Merged PDF ({merged_size_bytes} bytes) exceeds 18MB limit; rolling over to new_part.")
+    mode = "new_part"
+    pdf_bytes_to_upload = new_part_bytes
+```
+
+2. **`.github/workflows/build-pdfs.yml` — Add `has_jobs` early-exit & `/tmp/apt-cache` permissions:**
+
+```yaml
+      - name: Check for pending jobs
+        id: jobs
+        run: |
+          if ls jobs/*.json 1> /dev/null 2>&1; then
+            echo "has_jobs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_jobs=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clean apt cache lock permissions
+        if: steps.jobs.outputs.has_jobs == 'true'
+        run: |
+          sudo rm -rf /tmp/apt-cache/partial /tmp/apt-cache/lock || true
+          sudo mkdir -p /tmp/apt-cache/partial
+          sudo chmod -R a+rX /tmp/apt-cache || true
+```
+
+*(Gate the subsequent `apt` / `pip` / `playwright` / `python render.py` steps with `if: steps.jobs.outputs.has_jobs == 'true'`.)*
+
+---
+
+## 3. `inikashx-hub/ai-kb` (Complete Files)
+
+### Complete File 1: `core/Mentor Profile.md`
+
+```markdown
+# Banking Exam Mentor Profile (SBI PO 2027)
+
+## Target Profile
+- **Primary Benchmark:** SBI PO (covers IBPS PO, IBPS Clerk, SBI Clerk, RRB PO/Clerk automatically)
+- **Target Prelims:** August 2027
+- **Target Mains:** September 2027
+- **Primary Mock Platforms:** Oliveboard, PracticeMock, Guidely, Smartkeeda
+- **Subjects:** Quantitative Aptitude & DI, Reasoning & Puzzles, English Language, General/Banking Awareness & Descriptive
+
+---
+
+## Coaching & Tracking Protocol (Paste into AI Studio System Instructions)
+1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
+2. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end of your response so the automated tracker captures it cleanly:
+   `[TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]`
+3. For mock scorecards, summarize Section-wise Score / Attempts / Accuracy / Percentile and emit `[TRACK | ...]` tags for the bottom 2 accuracy/speed drags.
+4. Keep formulas, approximation tricks, and puzzle conditions crisp so weekly distillation preserves every numerical edge case.
+```
+
+---
+
+### Complete File 2: `.github/scripts/distill.py`
+
+```python
+import hashlib
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+CHATS_DIR = Path("chats")
+DISTILLED_DIR = Path("distilled")
+TRACKER_DIR = Path("tracker")
+CORE_DIR = Path("core")
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("KB_BRANCH", "main")
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+
+# Pacing designed for 70-80 chats/day within Free Tier RPM/RPD limits
+PACK_MAX_CHATS = 5
+PACK_MAX_CHARS = 55000
+MAX_PER_CHAT_CHARS = 14000
+MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", "16"))
+RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "13.0"))
+
+DEFAULT_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
+
+PRELIMS_TARGET = date(2027, 8, 15)
+MAINS_TARGET = date(2027, 9, 20)
+
+TRACK_RE = re.compile(
+    r"\[TRACK\s*\|\s*Subject:\s*([^|\]]+)\|\s*Topic:\s*([^|\]]+)\|\s*Platform:\s*([^|\]]+)\|\s*Error:\s*([^|\]]+)\|\s*Action:\s*([^\]]+)\]",
+    re.IGNORECASE,
+)
+
+def sha1_text(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
+
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+def strip_fence(s: str) -> str:
+    s = s.strip()
+    s = re.sub(r"^```(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\n?```\s*$", "", s)
+    return s.strip()
+
+def trim_chat_text(text: str, limit: int = MAX_PER_CHAT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    head = int(limit * 0.55)
+    tail = limit - head - 80
+    return (
+        text[:head].rstrip()
+        + "\n\n[... middle turns trimmed for distillation budget ...]\n\n"
+        + text[-tail:].lstrip()
+    )
+
+def infer_subject(rel_path: str) -> str:
+    parts = Path(rel_path).parts
+    if len(parts) >= 3 and parts[0] == "chats":
+        return parts[1].lower()
+    return "miscellaneous"
+
+def discover_chat_files():
+    if not CHATS_DIR.exists():
+        return []
+    out = []
+    for p in CHATS_DIR.rglob("*"):
+        if not p.is_file():
+            continue
+        if p.name.lower() == "readme.md" or p.name.startswith("."):
+            continue
+        if p.suffix.lower() not in {".md", ".txt"}:
+            continue
+        rel = p.relative_to(Path(".")).as_posix()
+        txt = read_text_safe(p).strip()
+        if len(txt) < 40:
+            continue
+        st = p.stat()
+        out.append({
+            "rel_path": rel,
+            "path": p,
+            "subject": infer_subject(rel),
+            "title": p.stem,
+            "mtime": st.st_mtime,
+            "date": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%d"),
+            "text": txt,
+            "sha1": sha1_text(txt),
+        })
+    return out
+
+def parse_explicit_tracks(text: str):
+    hits = []
+    for m in TRACK_RE.finditer(text):
+        hits.append({
+            "subject": m.group(1).strip(),
+            "topic": m.group(2).strip(),
+            "platform": m.group(3).strip(),
+            "error": m.group(4).strip(),
+            "action": m.group(5).strip(),
+        })
+    return hits
+
+def extractive_fallback(item: dict) -> dict:
+    text = item["text"]
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(">")]
+    # Pull headings & bullet takeaways
+    bullets = []
+    for ln in lines:
+        if ln.startswith(("#", "-", "*", "1.", "2.", "3.")) and len(ln) > 12:
+            bullets.append(ln.lstrip("#*-0123456789. ").strip()[:220])
+        if len(bullets) >= 6:
+            break
+    if not bullets:
+        bullets = [ln[:220] for ln in lines[:4]]
+
+    summary = " ".join(bullets[:2])[:420]
+    if not summary:
+        summary = text[:320].replace("\n", " ")
+
+    # Lightweight keyword extraction
+    words = re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}", item["title"] + " " + summary)
+    stop = {"this", "that", "with", "from", "have", "what", "when", "where", "which", "your", "model", "user", "into", "about", "there", "these"}
+    concepts = []
+    for w in words:
+        wl = w.lower()
+        if wl not in stop and wl not in concepts:
+            concepts.append(wl)
+        if len(concepts) >= 8:
+            break
+
+    return {
+        "rel_path": item["rel_path"],
+        "summary": summary,
+        "key_facts": bullets[:5],
+        "concepts": concepts,
+        "mistakes": parse_explicit_tracks(text),
+        "mocks": [],
+        "model": "extractive",
+    }
+
+def call_gemini_pack(pack_items: list, models: list, api_key: str) -> tuple:
+    payload_blocks = []
+    for idx, it in enumerate(pack_items, 1):
+        trimmed = trim_chat_text(it["text"])
+        payload_blocks.append(
+            f"=== CHAT {idx} ===\n"
+            f"rel_path: {it['rel_path']}\n"
+            f"subject: {it['subject']}\n"
+            f"title: {it['title']}\n"
+            f"date: {it['date']}\n"
+            f"content:\n{trimmed}\n"
+        )
+
+    prompt = (
+        "You are distilling study & engineering chats for an SBI PO 2027 aspirant and developer.\n"
+        "Return a valid JSON object with a top-level key 'items' containing one object per chat.\n"
+        "Schema per item:\n"
+        "{\n"
+        '  "rel_path": "exact rel_path provided",\n'
+        '  "summary": "2-4 dense sentences capturing core goal, method, formulas/architecture, and conclusion",\n'
+        '  "key_facts": ["3 to 6 crisp, actionable bullets or formulas or code decisions"],\n'
+        '  "concepts": ["5 to 10 normalized lowercase topic tags/keywords for semantic linking"],\n'
+        '  "mistakes": [{"subject": "", "topic": "", "platform": "", "error": "", "action": ""}],\n'
+        '  "mocks": [{"platform": "", "exam": "", "score": "", "percentile": "", "weakest_area": ""}]\n'
+        "}\n"
+        "Preserve any explicit [TRACK | ...] items accurately inside 'mistakes'. Do not omit any chat.\n\n"
+        + "\n".join(payload_blocks)
+    )
+
+    body = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+        },
+    }).encode("utf-8")
+
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            cand = raw["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = json.loads(strip_fence(cand))
+            items = parsed.get("items", parsed if isinstance(parsed, list) else [])
+            if isinstance(items, list) and items:
+                return items, model
+        except urllib.error.HTTPError as e:
+            err_txt = e.read().decode("utf-8", errors="ignore")[:240]
+            print(f"[WARN] Model {model} HTTP {e.code}: {err_txt}")
+            if e.code in (400, 404, 429, 500, 503):
+                continue
+            break
+        except Exception as e:
+            print(f"[WARN] Model {model} failed: {e}")
+            continue
+
+    return None, "extractive"
+
+def load_journal() -> dict:
+    if JOURNAL_PATH.exists():
+        try:
+            data = json.loads(read_text_safe(JOURNAL_PATH))
+            if isinstance(data, dict):
+                data.setdefault("chats", {})
+                return data
+        except Exception:
+            pass
+    return {"version": 2, "updated_at": "", "chats": {}}
+
+def write_distilled_card(item: dict, rec: dict) -> str:
+    subj = item["subject"]
+    out_dir = DISTILLED_DIR / subj
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_file = out_dir / f"{item['path'].stem}.md"
+    rel_dist = out_file.relative_to(Path(".")).as_posix()
+    src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
+
+    lines = [
+        f"# {item['title']} (Distilled)",
+        "",
+        f"- **Subject:** `{subj}` | **Date:** {item['date']} | **Engine:** `{rec.get('model', 'extractive')}`",
+        f"- **Source:** `{item['rel_path']}` ([raw]({src_url}))",
+        f"- **Concepts:** {', '.join(rec.get('concepts', [])) or 'general'}",
+        "",
+        "## Summary",
+        rec.get("summary", "").strip(),
+        "",
+        "## Key Takeaways & Formulas",
+    ]
+    for kf in rec.get("key_facts", []):
+        lines.append(f"- {kf}")
+
+    mistakes = rec.get("mistakes", [])
+    if mistakes:
+        lines.extend(["", "## Mistakes & Drills"])
+        for m in mistakes:
+            lines.append(
+                f"- **{m.get('subject', subj)} / {m.get('topic', 'General')}** "
+                f"({m.get('platform', 'Self')} — {m.get('error', 'Review')}): {m.get('action', '')}"
+            )
+
+    mocks = rec.get("mocks", [])
+    if mocks:
+        lines.extend(["", "## Mock Snapshot"])
+        for mk in mocks:
+            lines.append(
+                f"- **{mk.get('platform', 'Mock')}** ({mk.get('exam', 'SBI PO')}): "
+                f"Score `{mk.get('score', '-')}` | Percentile `{mk.get('percentile', '-')}` | "
+                f"Focus: {mk.get('weakest_area', '-')}"
+            )
+
+    lines.append("")
+    out_file.write_text("\n".join(lines), encoding="utf-8")
+    return rel_dist
+
+def rebuild_core_trackers(journal: dict) -> None:
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+    chats = journal.get("chats", {})
+
+    all_mistakes = []
+    all_mocks = []
+    topic_counts = Counter()
+    error_counts = Counter()
+    by_subject = defaultdict(list)
+
+    for rel, rec in chats.items():
+        for m in rec.get("mistakes", []):
+            subj = (m.get("subject") or rec.get("subject") or "General").strip()
+            topic = (m.get("topic") or "General").strip()
+            err = (m.get("error") or "Review").strip()
+            plat = (m.get("platform") or "Self").strip()
+            act = (m.get("action") or "").strip()
+            entry = {
+                "date": rec.get("date", ""),
+                "subject": subj,
+                "topic": topic,
+                "platform": plat,
+                "error": err,
+                "action": act,
+                "source": rel,
+            }
+            all_mistakes.append(entry)
+            topic_counts[(subj, topic)] += 1
+            error_counts[err] += 1
+            by_subject[subj].append(entry)
+
+        for mk in rec.get("mocks", []):
+            all_mocks.append({
+                "date": rec.get("date", ""),
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+                "source": rel,
+            })
+
+    # 1. Weak Areas & Mistake Radar.md
+    radar = [
+        "# Weak Areas & Mistake Radar",
+        "",
+        f"> Auto-generated on `{date.today().isoformat()}` | Tracked Mistakes: **{len(all_mistakes)}**",
+        "",
+        "## Top Recurring Weak Topics",
+    ]
+    if topic_counts:
+        for (subj, topic), cnt in topic_counts.most_common(15):
+            radar.append(f"- **{subj} → {topic}** ({cnt}x)")
+    else:
+        radar.append("- No `[TRACK | ...]` or mock errors logged yet.")
+
+    radar.extend(["", "## Error Type Breakdown"])
+    if error_counts:
+        for err, cnt in error_counts.most_common(10):
+            radar.append(f"- **{err}:** {cnt}")
+    else:
+        radar.append("- Pending first tracked session.")
+
+    radar.extend(["", "## Recent Mistake Log & Action Drills"])
+    for e in sorted(all_mistakes, key=lambda x: x["date"], reverse=True)[:30]:
+        radar.append(
+            f"- `{e['date']}` **{e['subject']} / {e['topic']}** "
+            f"[{e['platform']} · {e['error']}]: {e['action']}"
+        )
+    (CORE_DIR / "Weak Areas & Mistake Radar.md").write_text("\n".join(radar) + "\n", encoding="utf-8")
+
+    # 2. Mock Scoreboard.md
+    sb = [
+        "# Mock Scoreboard (SBI PO 2027)",
+        "",
+```

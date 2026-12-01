@@ -1,555 +1,224 @@
-# Subject Pack: miscellaneous (Part 10/23)
+# Subject Pack: miscellaneous (Part 10/54)
 
 ## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 15-15** (`sim=0.80` | concepts: google apps script): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
-- [miscellaneous · Pack] **document · Section 7** (`sim=0.65`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
-- [core · Doc] **Preparation Timeline** (`sim=0.62`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 14-14** (`sim=0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **document · Section 12** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 1/14]
-
-# Optimizing Two-Step LLM Routing
-
-> **Model:** gemini-4-hydrogen | **Updated:** 2026-11-27 15:12 UTC
-
----
-
-## User
-
-Thinking of ways to get RAG like functionality in normal Google AI Studio instead of using API with the help of URL toggle and GitHub
-
----
-
-## Model
-
-You can get surprisingly close to a real RAG pipeline right inside the **Google AI Studio Playground** (no API keys, vector DBs, or custom servers) by treating **GitHub as your dynamic document store** and **URL context** as your retriever.
-
-However, simply pasting `https://github.com/user/repo` won't work like RAG—URL Context **does not crawl nested links or folders**. It only reads the exact URLs you give it (meaning a standard GitHub repo link only gives Gemini the landing page HTML and `README.md`).
-
-To make it behave like actual RAG, here are the best ways to architect **GitHub + URL Context** in normal Google AI Studio, ranked from simplest to most scalable.
-
----
-
-### First, Two Crucial Rules for GitHub + URL Context
-1. **Always use `raw.githubusercontent.com` (or GitHub Gist `/raw`), NOT `github.com/user/repo/blob/...`:**
-   Standard GitHub URLs return heavy HTML UI wrappers, navigation menus, and truncated previews. Raw URLs return pure Markdown, JSON, CSV, XML, or code—saving massive amounts of tokens and avoiding parsing errors.
-2. **Public repos only:**
-   URL Context can only fetch **publicly accessible URLs**. Do **not** put private/sensitive data in a public repo just to use this trick. (For private codebases, check **Method 4** below.)
-
----
-
-### Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best for < 20 Files / Medium KBs)
-URL Context allows up to **20 URLs per request** (up to **34 MB per URL**, though bounded by the model's context window). Instead of linking 200 tiny notes, bundle them into **5–15 logical files** in a public GitHub repo.
-
-1. **Organize your repo into topic files** (e.g., `docs/architecture.md`, `docs/api-spec.md`, `notes/decisions.md`).
-2. **Automate bundling (optional but huge time-saver):** Add a simple **GitHub Action** using a tool like **Repomix** (`repomix --split-output 1mb`) or a small Python script that merges folders into clean `.md` or `.xml` bundles on every `git push`.
-3. **Save a Template in Google AI Studio:**
-   * Turn **ON** the **URL context** toggle in the right-hand Tools sidebar.
-   * In **System Instructions**, paste your list of `https://raw.githubusercontent.com/<user>/<repo>/main/bundle-1.md` URLs along with a rule like:
-     > *"Use your URL context / browse tool to read the raw GitHub files listed below before answering. Only answer using facts found in those URLs, and cite the exact filename/URL for every claim."*
-   * **Save the prompt** in AI Studio. Whenever you open it, you have a live, synced chat over your GitHub repo—just edit and push to GitHub to update the "knowledge base."
-
----
-
-### Method 2: The `llms.txt` Two-Step "Router" (True Retrieval for Large Repos)
-If your repo has **hundreds of files** (way too big to stuff all at once into 20 URLs or a single turn's token budget), mimic a two-step RAG retriever using an index file—similar to how `llms.txt` works for developer docs.
-
-1. Create a lightweight **`llms.txt`** (or `manifest.json`) in your repo root containing **1–2 line descriptions + exact raw URLs** for every doc/chunk:
-   ```markdown
-   # Knowledge Base Index
-   - [Auth & OAuth Flows](https://raw.githubusercontent.com/you/kb/main/auth.md): JWT setup, refresh tokens, middleware.
-   - [Billing Webhook Spec](https://raw.githubusercontent.com/you/kb/main/billing.md): Stripe events, retry logic, DB schema.
-   ```
-   *(You can auto-generate this index via a GitHub Action whenever files change.)*
-2. Put **only** the `llms.txt` URL in your **System Instructions**, and instruct Gemini:
-   > *"On the first turn of a question, read `llms.txt`. Identify the 2–4 raw URLs most relevant to the user's question and list them explicitly. Do not guess answers before reading the target files."*
-3. **Two-turn retrieval:**
-   * **Turn 1:** You ask your question -> Gemini reads `llms.txt` and identifies the exact 3 URLs needed.
-   * **Turn 2:** Paste those 3 URLs (or tell it to fetch them if you copy-paste them in) -> Gemini reads only the relevant chunks and answers with zero context bloat.
-
----
-
-### Method 3: GitHub Pages + "Google Search Grounding" + "URL Context" (Zero-Manual-URL Search)
-Notice that Google AI Studio lets you toggle **both** **Grounding with Google Search** and **URL context** at the same time. Google explicitly recommends this pairing: *"Search for breadth, URL Context for depth."*
-
-If you publish your GitHub repo via **GitHub Pages** (`https://<username>.github.io/<repo>/`, e.g., with MkDocs or plain Markdown/HTML) and it gets indexed by Google:
-1. Enable **both** `Grounding with Google Search` and `URL context` in AI Studio.
-2. Put this in **System Instructions**:
-   > *"Before answering, always search `site:username.github.io/your-repo` using Google Search, then use the URL context / browse tool to read the full content of the top matching pages."*
-
-**Why this feels like real RAG:** Google Search acts as your free semantic/keyword retriever across unlimited pages, and URL Context reads the top matching pages in full before generating the answer. **Catch:** Newly pushed GitHub Pages edits aren't searchable until Google crawls/re-indexes them, so this works better for stable documentation than rapid minute-by-minute edits.
-
----
-
-### Method 4: Need Private Repos? Use AI Studio's Native GitHub Sync (or Upload Bundles)
-If your repo **cannot be public**:
-* **AI Studio Build Tab (Two-Way GitHub Sync):** In Google AI Studio's **Build** section, you can click `+` -> **Import from GitHub** to link a repository (and even sync changes back and forth) directly inside an AI Studio workspace without exposing raw public URLs.
-* **Playground Drag-and-Drop:** Run `npx repomix` locally (with `--split-output 1mb` if huge) to flatten your private repo into 1–3 clean text/XML files and drop them straight into a Playground chat. You lose the "auto-update via URL" benefit, but it keeps private code off the public internet.
-
----
-
-### Watch Out for These Gotchas
-* **Stale Cache Behavior:** URL Context uses a two-stage fetch—it checks Google's internal web index cache first, and only falls back to a live fetch if not cached. GitHub's `raw.githubusercontent.com` CDN also caches files for ~5 minutes. If you just pushed a fix and Gemini insists on old info, try appending a dummy query string like `?v=2` (or linking a specific commit SHA URL instead of `/main/`) to force a fresh fetch.
-* **Toggle Resetting:** In Google AI Studio Playground, double-check that **URL context** is actually toggled ON in the right sidebar when starting a new chat or duplicating prompts, as it defaults to OFF on fresh sessions.
-* **Verify Retrieval:** Turn on **Show Thoughts** (if available on your selected model) or ask Gemini to quote exact headings—if a URL silently fails to fetch (e.g., repo is private or URL has a typo), you want the model instructed to tell you *"URL fetch failed"* rather than hallucinating from memory.
-
----
-
-## User
-
-Compare method 1 and 2
-
----
-
-## Model
-
-Here is a side-by-side breakdown of **Method 1 (Sharded Bundles)** vs. **Method 2 (`llms.txt` Two-Step Router)** so you can pick the right architecture for your knowledge base.
-
-### At a Glance
-
-| Feature | Method 1: Sharded Bundles | Method 2: `llms.txt` Two-Step Router |
-| :--- | :--- | :--- |
-| **How it works** | Loads all bundled files upfront via System Instructions. | Loads only a tiny index (`llms.txt`) first, then fetches specific files in Turn 2. |
-| **User Experience** | **1-Turn (Instant):** Ask a question, get the answer immediately. | **2-Turn (Manual step):** Ask question → Gemini picks URLs → You paste/confirm them → Answer. |
-| **Max Knowledge Base Size** | **Medium:** Hard-capped at **20 URLs** and Gemini’s context window (~1M tokens total). | **Massive:** Virtually unlimited files in GitHub; only 2–5 relevant files enter context per question. |
-| **Latency & Token Usage** | **Slower / Heavy:** Re-processes massive documents even for tiny questions. | **Fast / Lightweight:** Context stays small and focused on just what’s needed. |
-| **Accuracy / Failure Mode** | **High Recall:** Never misses a file, but huge contexts can dilute attention on subtle details. | **Routing Risk:** If your `llms.txt` summaries are vague, Gemini might pick the wrong file. |
-| **Maintenance Effort** | Low–Medium (best with a GitHub Action that auto-merges files on push). | Medium (requires keeping `llms.txt` descriptions accurate as you add files). |
-
----
-
-### The 4 Biggest Trade-Offs
-
-#### 1. Friction vs. Scalability (The Core Trade-off)
-* **Method 1 feels like magic** once set up: you open your saved AI Studio prompt, type a question, and get an answer in one shot. However, it hits a brick wall if your repo grows past **20 files** (or ~500k–800k tokens across bundles, leaving room for chat history).
-* **Method 2 scales indefinitely**—your repo can have 500 separate Markdown files, PDFs, or code modules—but because Google AI Studio's URL Context tool doesn't recursively auto-crawl links found *inside* `llms.txt` in a single turn, **you** act as the middleman copying the 2–4 URLs Gemini asks for into Turn 2.
-
-#### 2. Context Pollution & Speed
-* **Method 1** dumps *everything* into the prompt. Even if you only ask about a single API error code, Gemini still has to read 400k tokens of unrelated HR docs, UI specs, and old meeting notes. That makes responses noticeably slower and can occasionally cause "needle-in-a-haystack" misses across multi-turn chats.
-* **Method 2** keeps
-
----
-
-## User
-
-How can we optimise the method 2 for accuracy and user experience?
-
----
-
-## Model
-
-Method 2 (`llms.txt` Two-Step Router) usually breaks down in two places:
-1. **Accuracy:** Gemini picks the wrong files from `llms.txt`, forgets a related dependency file, or guesses the answer in Turn 1 without waiting to read the actual docs.
-2. **UX:** Having to highlight and copy-paste multiple `raw.githubusercontent.com` links into Turn 2 gets tedious fast.
-
-You can solve both inside the normal Google AI Studio UI using the optimizations below.
-
----
-
-### Part 1: Optimizing Accuracy (Better Retrieval, Zero Hallucinations)
-
-#### 1. Turn `llms.txt` into a "Semantic Index" (Not Just Filenames)
-If `llms.txt` only has file names and vague 5-word summaries, the router will miss files whenever your question uses different terminology. Structure each entry like a mini search-index record:
-```markdown
-- URL: https://raw.githubusercontent.com/user/repo/a1b2c3d/docs/auth.md
-  Topic: Authentication, OAuth2, JWT & Session Middleware
-  Keywords/Symbols: verifyToken(), RefreshTokenError, RedisStore, HTTP 401/403
-  Answers: Login flows, token expiration, role-based access control (RBAC)
-  Related/Dependencies: docs/db-schema.md, config/security-env.md
-```
-* **Automate it:** Add a GitHub Action (`on: push`) with a short Python/Node script that parses every Markdown/code file’s `#` headings, exported symbols/functions, and tags to rebuild `llms.txt` automatically on every commit.
-
-#### 2. Use "Hybrid Chunking" Instead of 500 Micro-Files
-If your repo has 400 tiny files (e.g., 1–2 KB each), two bad things happen: `llms.txt` becomes huge and noisy, and retrieving only 3 tiny files often misses surrounding context.
-* **The Fix:** Have your GitHub Action bundle micro-files by feature/module into **30–60 medium-sized files** (e.g., ~20–100 KB each) and index *those* in `llms.txt`.
-* Now `llms.txt` stays super compact, and every URL Gemini fetches in Turn 2 brings complete, self-contained context.
-
-#### 3. Defeat Stale Caching with Commit-Pinned URLs
-Because URL Context checks Google's internal index cache before doing a live fetch (and GitHub's raw CDN caches `/main/` links for ~5 minutes), editing a file doesn't always show up immediately if the URL string stays identical.
-* **The Fix:** Have your GitHub Action write **commit-SHA URLs** inside `llms.txt`:
-  `https://raw.githubusercontent.com/<user>/<repo>/<COMMIT_SHA>/bundle-auth.md`
-* Every time a file changes, its URL in `llms.txt` changes. Google sees a brand-new URL, skips any stale index cache, and live-fetches your exact latest version. *(For `llms.txt` itself in System Instructions, you still point to `main/llms.txt`.)*
-
-#### 4. Enforce Strict Router & Grounding Rules
-* **Lower Temperature:** In AI Studio’s right sidebar, set **Temperature to `0.0`–`0.1`** so file selection and factual extraction stay deterministic.
-* **Forbid Early Guessing:** Explicitly ban Gemini from answering in Turn 1 from memory or from the 1-line summaries inside `llms.txt`.
-* **Always Fetch Dependencies (Top 3–5 URLs):** Tell Gemini to include any linked `Related/Dependencies` URLs (like schemas, config files, or shared types) alongside the primary match—up to the 20-URL per-request cap.
-* **Allow a Turn-3 Re-Route:** Instruct Gemini: *"If the fetched files don't fully answer the question, tell me which 1–2 additional URLs from `llms.txt` you need instead of guessing."*
-
----
-
-### Part 2: Optimizing UX (Removing the Copy-Paste Friction)
-
-#### 1. The "1-Click Copy Code Block" Trick
-The biggest annoyance in Method 2 is dragging your mouse to copy 4 separate URLs. In Google AI Studio, any Markdown fenced code block gets a **1-click Copy icon** in the corner.
-
-Instruct Gemini to output Turn 1's requested URLs inside a **single plain `text` code block** (no markdown `[link](url)` formatting, no bullets—just raw `https://...` URLs) *plus* your Turn 2 instruction right inside the same block:
-
-```text
-https://raw.githubusercontent.com/user/repo/a1b2c3d/docs/auth.md
-https://raw.githubusercontent.com/user/repo/a1b2c3d/docs/db-schema.md
-
-Read the full contents of every URL above via URL context and answer my previous question thoroughly with exact file/section citations.
-```
-* **Your workflow becomes:** Ask question → Click **Copy** on the code block → **Ctrl+V** → **Enter**. It cuts Turn 2 down to ~2 seconds.
-
-#### 2. The "80/20 Hot Cache" Hybrid (Makes Most Queries 1-Turn!)
-You get **20 URL slots per request**, and `llms.txt` only uses **1 slot**. Don't waste the other 19!
-* Put `llms.txt` **plus your 5–8 most frequently needed "core" files** (e.g., `README.md`, `architecture.md`, `api-overview.md`, `glossary.md`) directly into **System Instructions**.
-* Tell Gemini: *"If the pre-loaded Core URLs fully answer the question, answer immediately in Turn 1. ONLY output the code block requesting extra URLs from `llms.txt` when specialized files are needed."*
-* **Result:** ~70–80% of everyday questions answer instantly in **1 turn** (like Method 1), and deep/niche questions seamlessly invoke the **2-turn router** (like Method 2).
-
-#### 3. Stay in Topic Threads, Reset Between Topics
-* Once you paste URLs in Turn 2, their content remains in the conversation history for Turn 3, Turn 4, etc.—so follow-up questions on the same feature don't require re-pasting URLs.
-* When switching to a completely unrelated part of your repo, open a fresh chat from your **Saved Prompt Template** so old documents don't pollute the active context.
-
----
-
-### Copy-Paste System Instructions Template
-
-Save this in a Google AI Studio Prompt with **URL context** toggled **ON** and **Temperature = `0.1`**:
-
-```markdown
-You are a strict, retrieval-grounded assistant for my knowledge base.
-
-### Always-Loaded Core Sources (Read via URL context)
-- Index: https://raw.githubusercontent.com/<USER>/<REPO>/main/llms.txt
-- Core Overview: https://raw.githubusercontent.com/<USER>/<REPO>/main/docs/overview.md
-- Core Schema/Glossary: https://raw.githubusercontent.com/<USER>/<REPO>/main/docs/glossary.md
-
-### Workflow Rules
-1. Check the pre-loaded Core Sources first. If they completely and unambiguously answer the user's question, answer immediately and cite the exact file/URL.
-2. If the answer requires files listed in `llms.txt` that are NOT pre-loaded above:
-   - DO NOT answer or guess from `llms.txt` summaries or your own memory.
-   - Select the 2 to 5 most relevant URLs from `llms.txt` (including any listed dependency files).
-   - Output a brief 1-line note explaining why you need them, followed by a SINGLE fenced `text` code block containing ONLY the raw `https://...` URLs (one per line) and the instruction line below at the bottom of the block:
-     `Read every URL above via URL context and answer my question thoroughly with citations.`
-3. Once those URLs are provided in the next turn, read them completely before answering. If a URL fails to load or lacks the answer, state that explicitly and request any missing URLs from `llms.txt`.
-```
-
----
-
-## User
-
-Can we combine method 1 and method 2 to balance their respective weaknesses in one architecture?
-
----
-
-## Model
-
-Yes—in fact, combining them into a **"Tiered Hybrid" (Hot Bundles + Cold Router)** is the strongest no-API RAG architecture you can build in Google AI Studio.
-
-Instead of choosing between *"load everything upfront"* (Method 1) and *"load nothing until Turn 2"* (Method 2), you merge **both** ideas in two ways:
-1. **Tier 1 (Method 1 style):** Pre-load a few **Hot Bundles** directly in System Instructions for 1-turn speed.
-2. **Tier 2 (Method 2 + Method 1 style):** Don't index 500 tiny raw files in `llms.txt`—index **Cold Bundles** (sharded topic files) so even Turn-2 retrieval benefits from Method 1's bundling!
-
----
-
-### How the Hybrid Architecture Works
-
-```text
-                [ Google AI Studio System Instructions ]
-                ├── 1. llms.txt (Semantic index of Tier 2 Cold Bundles)
-                └── 2. 4–6 Tier 1 "Hot Bundles" (Core / Active / Recent docs)
-                                      │
-                             User asks question
-                                      │
-          ┌───────────────────────────┴───────────────────────────┐
-          ▼                                                       ▼
-   Answered by Hot Bundles?                              Needs deep/niche info?
-          │                                                       │
-          ▼                                                       ▼
-  [ 1-Turn Instant Answer ]                        [ Turn 1: Output 1-Click Copy
-   (Zero copy-paste UX)                              block with 2–4 Cold Bundle URLs ]
-                                                                  │
-                                                                  ▼
-                                                   [ Turn 2: Paste → Full Answer ]
-```
-
-#### Why This Cancels Out Both Methods' Weaknesses
-* **Fixes Method 2’s UX Friction:** Daily questions (core architecture, conventions, active sprint work, glossary) hit **Tier 1 Hot Bundles** and resolve in **1 turn**.
-* **Fixes Method 2’s Routing Misses:** Because **Tier 2** is *also* pre-bundled into ~20–50 medium topic chunks (instead of 500 tiny files), `llms.txt` stays short, sharp, and much harder for the router to misread.
-* **Fixes Method 1’s Context Bloat & 20-URL Cap:** Massive archives, legacy modules, logs, and deep reference docs stay out of context in **Tier 2** until actually needed—keeping answers fast and focused.
-
----
-
-### How to Set Up the GitHub Pipeline
-
-You only need one **GitHub Action** (`on: push`) that splits your repository into two tiers automatically:
-
-#### 1. Define What Goes into "Hot" vs. "Cold"
-Pick whichever rule fits your workflow best:
-* **By Folder / Tag:** Anything in `/core/` (or Markdown files with `tier: hot` in YAML frontmatter) merges into Tier 1. Everything else merges by directory into Tier 2 Cold Bundles.
-* **By Recency ("Active Working Set"):** Have your GitHub Action bundle **all files edited in the last 14–30 days** (`git log`) into `hot-recent.md`, plus permanent essentials into `hot-core.md`. *(This is huge for active projects—whatever you're actively working on is always 1-turn!)*.
-
-#### 2. Watch Your "20-URL Budget" Math
-Remember that Google AI Studio enforces a limit of **20 URLs per request**. Because System Instructions are sent with every turn, you must leave headroom for Turn 2:
-* `1 URL`: `llms.txt` (in System Instructions)
-* `4–6 URLs`: Tier 1 Hot Bundles (in System Instructions)
-* **Remaining headroom (`13–15 URLs`)**: Safely available for Turn 2 Cold Bundle fetches + any extra links you paste mid-chat.
-
-*(Avoid putting 15+ URLs into System Instructions, or you'll leave almost no room for Turn 2 retrieval.)*
-
-#### 3. Keep `llms.txt` Lean by Excluding Tier 1
-Inside `llms.txt`, **only index Tier 2 Cold Bundles** (and optionally note at the top: *"Core architecture, glossary, and recent changes are already pre-loaded in Tier 1"*). That prevents Gemini from wasting Turn 2 fetching a file it already has in System Instructions.
-
----
-
-### Power-User Upgrade: "Role-Sliced Prompts" on One Repo
-Because your GitHub Action already builds modular bundles, you can save **2 or 3 different AI Studio Prompt Templates** pointing to the *same* repository:
-* **Prompt A ("Backend Expert"):** Tier 1 = `hot-core.md` + `bundle-api.md` + `bundle-db.md` + `llms.txt`
-* **Prompt B ("Frontend Expert"):** Tier 1 = `hot-core.md` + `bundle-ui.md` + `bundle-state.md` + `llms.txt`
-
-Each prompt stays super light and instant for its primary domain, yet can still cross over into the other domain via `llms.txt` whenever needed.
-
----
-
-### Final Comparison
-
-| Dimension | Pure Method 1 | Pure Method 2 | Tiered Hybrid (1 + 2) |
-| :--- | :--- | :--- | :--- |
-| **Routine Questions** | 1 turn | 2 turns | **1 turn** (~80% of the time) |
-| **Deep / Niche Questions** | Fails past 20 URLs / context cap | 2 turns (risk of missing micro-files) | **2 turns** (high accuracy via bundled shards) |
-| **Context Speed** | Slow (everything loaded) | Fast | **Fast** (small hot core + lazy cold load) |
-| **Max Repo Size** | Medium | Unlimited | **Unlimited** |
-| **Maintenance** | 1 Action (Bundler) | 1 Action (Indexer) | **1 Action** (Does both in one pass) |
-
----
-
-## User
-
-Give me a step by step guide to set up GitHub essentials for the hybrid
-
----
-
-## Model
-
-Here is a complete, step-by-step guide to setting up the **GitHub backend** for the **Tiered Hybrid** architecture. Once configured, every `git push` automatically builds your **Tier 1 Hot Bundles**, **Tier 2 Cold Bundles**, and **`llms.txt` Semantic Index**—with zero external dependencies or API keys.
-
----
-
-### Step 1: Create a Public Repo with This Folder Structure
-URL Context requires publicly accessible URLs, so make sure the repository is **Public** (do not store secrets or private data).
-
-Create this folder layout:
-```text
-my-ai-kb/
-├── kb/                          # Put all your notes, docs, and code here
-│   ├── core/                    # Tier 1: Always pre-loaded (1-turn answers)
-│   │   ├── architecture.md
-│   │   └── glossary.md
-│   ├── backend/                 # Tier 2: Auto-bundled into cold-backend.<hash>.md
-│   │   ├── auth.md
-│   │   └── billing.md
-│   └── frontend/                # Tier 2: Auto-bundled into cold-frontend.<hash>.md
-│       └── state.md
-├── scripts/
-│   └── build_kb.py              # The builder script (Step 2)
-└── .github/
-    └── workflows/
-        └── build-kb.yml         # The GitHub Action (Step 3)
-```
-
-> **Tip for better routing accuracy:** You can optionally add simple YAML frontmatter to the top of any Markdown file to help `llms.txt` route questions accurately (or force a non-`core/` file into Tier 1):
-> ```markdown
-> ---
-> tier: hot          # Optional: promotes this file into hot-core.md
-> summary: Explains Stripe webhook verification and retry backoff rules.
-> keywords: stripe, webhook, 400, idempotency, signature
-> ---
-> ```
-
----
-
-### Step 2: Add the Builder Script (`scripts/build_kb.py`)
-This standard-library Python script does four critical things automatically:
-1. Bundles `kb/core/` (and any `tier: hot` file) into **`_ai_bundles/hot-core.md`**.
-2. Bundles any file modified in the **last 14 days** (`git log`) into **`_ai_bundles/hot-recent.md`**.
-3. Groups everything else by subfolder into **Tier 2 Cold Bundles** (splitting at ~180 KB per file so Turn 2 stays fast) using **content-hashed filenames** (`cold-backend.a1b2c3d4.md`) so neither GitHub’s CDN nor Google’s URL Context serves stale versions.
-4. Generates **`_ai_bundles/llms.txt`** by extracting file paths, frontmatter summaries/keywords, and Markdown `#` / `##` headings.
-
-Create **`scripts/build_kb.py`**:
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 10/31]
 
 ```python
-import hashlib
-import os
-import re
-import shutil
-import subprocess
-from pathlib import Path
+                        "part_label": part_label,
+                        "title": top_info["title"],
+                        "updated_date": top_info["updated_date"],
+                        "prompts": part_info["prompts"],
+                        "sections": [ch["title"]] if ch["num"] > 0 else part_info["sections"],
+                        "preview": part_info["preview"],
+                    }
+                    cold_groups.setdefault(group_key, []).append(item)
 
-KB_DIR = Path("kb")
-OUT_DIR = Path("_ai_bundles")
-COLD_DIR = OUT_DIR / "cold"
+                    add_pack_item(
+                        subj_slug, subj_slug, subj_label,
+                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
+                        item, top_info["title"],
+                    )
+                    if ch["num"] > 0:
+                        ch_pack = f"{book_prefix}{make_chapter_slug(ch['num'], ch['raw_name'])}"
+                        add_pack_item(
+                            ch_pack, subj_slug, subj_label,
+                            ch["title"], f"{rank}_{subj_slug}_01_{ch['num']:02d}",
+                            item, top_info["title"],
+                        )
+            else:
+                if len(parts) > 2:
+                    subj_slug, subj_label = normalize_subject(parts[1], "miscellaneous")
+                    rank = subject_rank_prefix(subj_slug)
+                    if len(parts) > 3:
+                        topic_slug = sanitize_slug(parts[2])
+                        sub_pack = f"{subj_slug}-{topic_slug}"
+                        sub_title = f"{subj_label}: {prettify_label(parts[2])}"
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
+                else:
+                    default_subj = "general-awareness" if root_dir.name == "kb" else "miscellaneous"
+                    subj_slug, subj_label = normalize_subject("", default_subj)
+                    rank = subject_rank_prefix(subj_slug)
+                    if body_bytes > MAX_PART_BYTES:
+                        sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
+                        sub_title = top_info["title"]
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
 
-ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
-MAX_COLD_BYTES = 180_000  # ~45k tokens max per Cold Bundle
-RECENT_DAYS = 14
+                body_parts = split_plain_large_body(body, MAX_PART_BYTES - 1500)
+                total_parts = len(body_parts)
+                for idx, part_body in enumerate(body_parts, start=1):
+                    part_label = f"[Part {idx}/{total_parts}]" if total_parts > 1 else ""
+                    part_info = extract_doc_info(path, part_body, fallback_title=top_info["title"])
+                    item = {
+                        "path": path,
+                        "body": part_body,
+                        "part_label": part_label,
+                        "title": top_info["title"],
+                        "updated_date": top_info["updated_date"],
+                        "prompts": part_info["prompts"],
+                        "sections": part_info["sections"],
+                        "preview": part_info["preview"],
+                    }
+                    cold_groups.setdefault(group_key, []).append(item)
 
-REPO = os.environ.get("GITHUB_REPOSITORY", "YOUR_USERNAME/YOUR_REPO")
-BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
-RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+                    add_pack_item(
+                        subj_slug, subj_slug, subj_label,
+                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
+                        item, top_info["title"],
+                    )
+                    if sub_pack:
+                        add_pack_item(
+                            sub_pack, subj_slug, subj_label,
+                            sub_title, sub_sort,
+                            item, top_info["title"],
+                        )
 
-def get_recent_files(days: int) -> set[Path]:
-    try:
-        out = subprocess.check_output(
-            ["git", "log", f"--since={days} days ago", "--name-only", "--pretty=format:", "--", str(KB_DIR)],
-            text=True,
-        )
-        return {Path(line.strip()) for line in out.splitlines() if line.strip()}
-    except Exception:
-        return set()
+    hot_core_urls = write_hot_core_bundles(hot_core_items)
 
-def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
-    if not match:
-        return {}, text
-    meta = {}
-    for line in match.group(1).splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            meta[k.strip().lower()] = v.strip()
-    return meta, text[match.end() :]
+    all_pack_sources = dict(auto_packs)
+    if hot_core_items:
+        all_pack_sources["core"] = hot_core_items
 
-def extract_headings(text: str, limit: int = 12) -> list[str]:
-    headings = re.findall(r"^#{1,2}\s+(.+)$", text, re.MULTILINE)
-    cleaned = [h.strip().replace("\n", " ") for h in headings]
-    return cleaned[:limit]
+    custom_packs: dict[str, list[dict]] = {}
+    if PACKS_CONFIG.exists():
+        cfg = json.loads(PACKS_CONFIG.read_text(encoding="utf-8"))
+        for custom_name, patterns in cfg.items():
+            matched_items = []
+            for src_name, src_items in sorted(all_pack_sources.items()):
+                if any(fnmatch(src_name, pat) for pat in patterns):
+                    matched_items.extend(src_items)
+            if matched_items:
+                cname = f"custom-{sanitize_slug(custom_name)}"
+                custom_packs[cname] = matched_items
+                register_pack_meta(cname, "custom", "Custom Combos", prettify_label(custom_name), f"90_custom_{cname}")
+                pack_meta[cname]["files"] = [f"Matched: {', '.join(patterns)}"]
 
-def format_file_block(rel_path: Path, body: str) -> str:
-    return f"\n\n---\n## FILE: `{rel_path.as_posix()}`\n\n{body.strip()}\n"
+    combined_packs = {**auto_packs, **custom_packs}
+    pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls = write_static_packs(combined_packs, pack_meta, graph)
 
-def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]:
-    chunks = []
-    current_blocks = []
-    current_meta = []
-    current_size = 0
+    inject_links_into_distilled(graph, doc_to_pack_urls)
+    semantic_clusters = write_semantic_bundles(graph, doc_to_pack_urls, journal)
+    doc_to_cold_urls = write_2level_llms_index(cold_groups, hot_core_urls, graph, doc_to_pack_urls, semantic_clusters)
 
-    for item in items:
-        block = format_file_block(item["path"], item["body"])
-        block_size = len(block.encode("utf-8"))
-        if current_blocks and (current_size + block_size > MAX_COLD_BYTES):
-            chunks.append((current_blocks, current_meta))
-            current_blocks, current_meta, current_size = [], [], 0
-        current_blocks.append(block)
-        current_meta.append(item)
-        current_size += block_size
-
-    if current_blocks:
-        chunks.append((current_blocks, current_meta))
-
-    written = []
-    for idx, (blocks, metas) in enumerate(chunks, start=1):
-        suffix = f"-part{idx}" if len(chunks) > 1 else ""
-        content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "".join(blocks)
-        short_hash = hashlib.md5(content.encode("utf-8")).hexdigest()[:8]
-        filename = f"cold-{group_name}{suffix}.{short_hash}.md"
-        (COLD_DIR / filename).write_text(content, encoding="utf-8")
-
-        all_headings = []
-        summaries = []
-        keywords = []
-        for m in metas:
-            all_headings.extend(m["headings"])
-            if m["summary"]:
-                summaries.append(m["summary"])
-            if m["keywords"]:
-                keywords.append(m["keywords"])
-
-        written.append(
-            {
-                "url": f"{RAW_BASE}/_ai_bundles/cold/{filename}",
-                "group": f"{group_name}{suffix}",
-                "files": [m["path"].as_posix() for m in metas],
-                "headings": all_headings[:15],
-                "summaries": summaries,
-                "keywords": keywords,
-            }
-        )
-    return written
-
-def main():
-    if not KB_DIR.exists():
-        raise SystemExit("Missing 'kb/' directory.")
-
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(COLD_DIR, ignore_errors=True)
-    COLD_DIR.mkdir(parents=True, exist_ok=True)
-
-    recent_paths = get_recent_files(RECENT_DAYS)
-    hot_core_blocks = []
-    hot_recent_blocks = []
-    cold_groups: dict[str, list[dict]] = {}
-
-    for path in sorted(KB_DIR.rglob("*")):
-        if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS:
-            continue
-
-        raw_text = path.read_text(encoding="utf-8", errors="ignore")
-        meta, body = parse_frontmatter(raw_text)
-        rel_from_kb = path.relative_to(KB_DIR)
-        top_folder = rel_from_kb.parts[0] if len(rel_from_kb.parts) > 1 else "general"
-
-        is_hot = (top_folder == "core") or (meta.get("tier") == "hot")
-        block = format_file_block(path, body)
-
-        if is_hot:
-            hot_core_blocks.append(block)
-        else:
-            if path in recent_paths:
-                hot_recent_blocks.append(block)
-
-            cold_groups.setdefault(top_folder, []).append(
-                {
-                    "path": path,
-                    "body": body,
-                    "headings": extract_headings(body),
-                    "summary": meta.get("summary", ""),
-                    "keywords": meta.get("keywords", ""),
-                }
-            )
-
-    # Write static Tier 1 Hot Bundles (never 404 even if empty)
-    core_text = (
-        "# Tier 1: Core Knowledge\n" + "".join(hot_core_blocks)
-        if hot_core_blocks
-        else "# Tier 1: Core Knowledge\nNo core files configured yet."
-    )
-    (OUT_DIR / "hot-core.md").write_text(core_text, encoding="utf-8")
-
-    recent_text = (
-        f"# Tier 1: Files Modified in Last {RECENT_DAYS} Days\n" + "".join(hot_recent_blocks)
-        if hot_recent_blocks
-        else f"# Tier 1: Recent Changes\nNo non-core files modified in the last {RECENT_DAYS} days."
-    )
+    recent_text = build_hot_recent_text(recent_docs, distilled_by_source, doc_to_pack_urls, doc_to_cold_urls)
     (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
 
-    # Write content-hashed Tier 2 Cold Bundles & build llms.txt
-    index_entries = []
-    for group_name, items in sorted(cold_groups.items()):
-        index_entries.extend(write_cold_chunks(group_name, items))
+    search_items = build_search_index(graph, doc_to_pack_urls, journal)
 
-    lines = [
-        "# Knowledge Base Index (Tier 2 Cold Bundles)",
-        "# Note: Core docs and recently modified files (last 14 days) are already pre-loaded in Tier 1.",
+    ordered_pack_names = sorted(pack_urls.keys(), key=lambda n: (pack_meta[n]["sort_key"], n))
+
+    pack_lines = [
+        "# 1-Turn Dynamic Packs (Grouped by Subject)",
+        "# Packs > 20 parts automatically use a 1-URL Topic Index so they fit AI Studio's URL Context cap.",
         "",
     ]
-    for entry in index_entries:
-        lines.append(f"- URL: {entry['url']}")
-        lines.append(f"  Topic Group: {entry['group']}")
-        lines.append(f"  Files: {', '.join(entry['files'])}")
-        if entry["summaries"]:
-            lines.append(f"  Summary: {' | '.join(entry['summaries'])}")
-        if entry["keywords"]:
-            lines.append(f"  Keywords: {', '.join(entry['keywords'])}")
-        if entry["headings"]:
-            lines.append(f"  Headings: {', '.join(entry['headings'])}")
-        lines.append("")
+    by_subject_lines: dict[str, list[str]] = {}
+    current_subject = None
 
-    (OUT_DIR / "llms.txt").write_text("\n".join(lines), encoding="utf-8")
-    print(f"Built {len(index_entries)} cold bundle(s) and updated Tier 1 + llms.txt.")
+    for pname in ordered_pack_names:
+        urls = pack_urls[pname]
+        idx_urls = pack_index_urls.get(pname, [])
+        meta_p = pack_meta[pname]
+        s_slug = meta_p["subject_slug"]
+        s_label = meta_p["subject_label"]
+
+        if s_label != current_subject:
+            pack_lines.append("# ========================================")
+            pack_lines.append(f"# SUBJECT: {s_label}")
+            pack_lines.append("# ========================================")
+            pack_lines.append("")
+            current_subject = s_label
+
+        if idx_urls:
+            block = [
+                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} Parts — Topic Index)",
+                *idx_urls,
+                "Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.",
+                "",
+            ]
+        else:
+            block = [
+                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} URLs)",
+                *urls,
+                "Read every URL above via URL context and answer my question with exact FILE citations.",
+                "",
+            ]
+
+        pack_lines.extend(block)
+        by_subject_lines.setdefault(
+            s_slug,
+            [f"# 1-Turn Packs — Subject: {s_label}", ""],
+        ).extend(block)
+
+    (OUT_DIR / "packs-list.txt").write_text("\n".join(pack_lines), encoding="utf-8")
+    for s_slug, s_lines in by_subject_lines.items():
+        (PACKS_DIR / f"list-{s_slug}.txt").write_text("\n".join(s_lines), encoding="utf-8")
+
+    seen_subj = {slug: label for slug, label in CORE_SUBJECTS}
+    for pname in ordered_pack_names:
+        m = pack_meta[pname]
+        if m["subject_slug"] not in seen_subj:
+            seen_subj[m["subject_slug"]] = m["subject_label"]
+
+    html_packs = []
+    for pname in ordered_pack_names:
+        m = pack_meta[pname]
+        files_preview = ", ".join(m["files"][:3]) + ("..." if len(m["files"]) > 3 else "")
+        html_packs.append(
+            {
+                "name": pname,
+                "title": m["title"],
+                "subject_slug": m["subject_slug"],
+                "subject_label": m["subject_label"],
+                "urls": pack_urls[pname],
+                "index_urls": pack_index_urls.get(pname, []),
+                "related_urls": pack_related_urls.get(pname, []),
+                "summary": files_preview,
+            }
+        )
+
+    html_payload = {
+        "repo": REPO,
+        "built": TODAY.isoformat(),
+        "quick": {
+            "llms": f"{RAW_BASE}/_ai_bundles/llms.txt",
+            "semantic": f"{RAW_BASE}/_ai_bundles/llms-semantic.txt",
+            "core": hot_core_urls[0],
+            "core_urls": hot_core_urls,
+            "recent": f"{RAW_BASE}/_ai_bundles/hot-recent.md",
+        },
+        "subjects": [{"slug": k, "label": v} for k, v in seen_subj.items()],
+        "packs": html_packs,
+        "semantic_clusters": semantic_clusters,
+        "search_items": search_items[:500],
+        "journey": build_journey_payload(journal),
+    }
+    html_text = build_one_tap_html(html_payload)
+    (OUT_DIR / "packs.html").write_text(html_text, encoding="utf-8")
+    Path("index.html").write_text(html_text, encoding="utf-8")
+    if not Path(".nojekyll").exists():
+        Path(".nojekyll").write_text("", encoding="utf-8")
+
+    print(
+        f"Built {len(pack_urls)} pack(s) across {len(seen_subj)} subject(s), "
+        f"{len(distilled_by_source)} distilled chat(s), {len(cold_groups)} cold group(s), "
+        f"{len(semantic_clusters)} semantic cluster(s), and {len(list(TOPICS_DIR.glob('*.txt')))} topic index(es)."
+    )
 
 if __name__ == "__main__":
     main()
@@ -557,12 +226,9 @@ if __name__ == "__main__":
 
 ---
 
-### Step 3: Add the GitHub Action (`.github/workflows/build-kb.yml`)
-Two subtle gotchas are handled here for you:
-1. **`fetch-depth: 0`**: Required so `git log` sees commit history for `hot-recent.md`.
-2. **`paths:` + `[skip ci]`**: Prevents the Action from triggering an infinite commit loop when it pushes `_ai_bundles/`.
+### Updated `.github/workflows/build-kb.yml` (Preserves `packs.json` Input Config)
 
-Create **`.github/workflows/build-kb.yml`**:
+*(Notice `packs.json` is watched under `on.push.paths` and **not** overwritten/staged by `git add`.)*
 
 ```yaml
 name: Build AI Knowledge Bundles
@@ -571,46 +237,622 @@ on:
   push:
     branches: ["main"]
     paths:
+      - "chats/**"
       - "kb/**"
-      - "scripts/build_kb.py"
+      - "core/**"
+      - "packs.json"
+      - ".github/scripts/**"
+      - ".github/workflows/build-kb.yml"
+  schedule:
+    - cron: "0 22 * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: build-ai-kb
+  cancel-in-progress: false
 
 jobs:
-  build-bundles:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository with history
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Build Hot/Cold bundles and llms.txt
-        run: python3 scripts/build_kb.py
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-      - name: Commit updated bundles
+      - name: Run packed distillation (distill.py)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+          DISTILL_MAX_CALLS: "16"
+          DISTILL_SLEEP_SEC: "13.0"
+        run: python .github/scripts/distill.py
+
+      - name: Build inter-URL semantic graph & synthesis (semantic.py)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ENABLE_CLUSTER_SYNTHESIS: "1"
+        run: python .github/scripts/semantic.py
+
+      - name: Build bundles, semantic packs & Pages UI (build-kb.py)
+        run: python .github/scripts/build-kb.py
+
+      - name: Commit generated KB artifacts
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add _ai_bundles/
-          if git diff --staged --quiet; then
-            echo "No bundle changes to commit."
+          git pull --rebase origin main || true
+          git add distilled/ tracker/ core/ _ai_bundles/ index.html llms.txt .nojekyll
+          if ! git diff --cached --quiet; then
+            git commit -m "Rebuild distilled, semantic links & KB bundles [skip ci]"
+            git push origin main
           else
-            git commit -m "chore: rebuild AI knowledge bundles [skip ci]"
-            git push
+            echo "No changes to commit."
           fi
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "."
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
 ```
 
 ---
 
-### Step 4: Verify Permissions & First Build
-1. On GitHub, go to **Settings → Actions → General → Workflow permissions** and ensure **Read and write permissions** is enabled (some accounts restrict write permissions by default even when set in YAML).
-2. Commit and push at least one file inside `kb/` (along with `build_kb.py` and `build-kb.yml`).
-3. Open the **Actions** tab and confirm **Build AI Knowledge Bundles** turns green.
-4. Check your repo root—you will now see `_ai_bundles/` containing `llms.txt`, `hot-core.md`, `hot-recent.md`, and `cold/cold-*.<hash>.md`.
+## User
+
+Can I delete this old javascript file?
 
 ---
 
-### Step 5: Connect Your 3 Static URLs to Google AI Studio
+## Model
+
+### Can you delete this old JavaScript file?
+* **Yes — if you have two `.gs` files in the same Google Apps Script project** (for example `Code.gs` + `Untitled.gs`), **you must keep only ONE `.gs` file and delete the duplicate**. Apps Script shares a single global namespace across all `.gs` files, so having two files with `const CONFIG`, `syncCleanMarkdown`, or `doPost` causes identifier collisions or silent function overrides.
+* **Do NOT delete its logic in favor of my previous `Untitled.gs` draft!** Just like your `build-kb.py`, this `11:06AM` script is actually newer and already contains important improvements we must keep:
+  1. Uses your live `ScriptProperties` keys (`last_scan_iso`, `last_pdf_dispatch_ts`, `last_kb_dispatch_ts`, `sync_state_file_id_v2`).
+  2. Has `collectCandidateFiles_()` (detects files moved **out** of `[KB]` folders and trashed files via `clearedKbIds` + `kbByFolder`), `drainAllKb` (`flushKbSyncNow()`), `oversize` skipping, and `doPostTs` concurrency protection in `saveSyncStatePatch_()`.
+* **The only 2 things missing in your `11:06AM` file are:**
+  1. The **CommonMark line-by-line fence parser** in `cleanTextArtifacts_()` (your `11:06AM` file still has `/```[\s\S]*?```/`, which breaks whenever exported code contains backtick regexes like in `distill.py`).
+  2. The **`stopPdfFloodAndRestoreBaseline()` + `baselineSettled` guard** (so legacy `md_sync_*` records without `p` don't flood Phase 2).
+
+---
+
+### Complete Merged `.gs` File (Your `11:06AM` Script + Both Fixes)
+
+*(Delete any duplicate `.gs` file in your Apps Script project, paste this into your single remaining `.gs` file, save, run `stopPdfFloodAndRestoreBaseline` once if any legacy PDFs are still un-settled, then **Deploy → Manage deployments → Edit → New version**.)*
+
+```javascript
+/**
+ * Syncs AI Studio chats -> Clean .md in Drive -> Batched Private PDFs + Selective Batched Public KB Sync (Choice A)
+ * Built directly on your 11:06AM Code.gs/render.py contract + CommonMark fence fix + baseline flood protection.
+ * Reads GITHUB_TOKEN, CALLBACK_SECRET, and optional AI_KB_TOKEN from Project Settings -> Script Properties.
+ */
+const CONFIG = {
+  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
+  MD_FOLDER_NAME: 'AI Studio Markdown',
+  PDF_FOLDER_NAME: 'AI Studio PDF',
+  STATE_FILE_NAME: '_sync_state.json',
+
+  // Private PDF Worker Repo
+  GITHUB_OWNER: 'inikashx-hub',
+  GITHUB_REPO: 'AI-Studio-pdf-worker',
+  GITHUB_BRANCH: 'main',
+
+  // Public Selective Knowledge Base Repo (Choice A)
+  KB_GITHUB_OWNER: 'inikashx-hub',
+  KB_GITHUB_REPO: 'ai-kb',
+  KB_GITHUB_BRANCH: 'main',
+  KB_FOLDER_NAME: 'KB',
+  KB_TAG_REGEX: /\[kb\]/i,
+  KB_CORE_TAG_REGEX: /\[core\]/i,
+  KB_IDLE_MINUTES: 15,
+  KB_BATCH_HOURS: 4,
+  KB_MAX_BATCH_FILES: 25,
+
+  INCLUDE_THOUGHTS: false,
+  INCLUDE_METADATA: true,
+  STATE_FILE_ID_KEY: 'sync_state_file_id_v2',
+  SCAN_STATE_KEY: 'last_scan_iso',
+  DISPATCH_STATE_KEY: 'last_pdf_dispatch_ts',
+  KB_DISPATCH_STATE_KEY: 'last_kb_dispatch_ts',
+
+  PDF_IDLE_MINUTES: 25,
+  PDF_BATCH_HOURS: 4,
+  PDF_MAX_JOBS_PER_RUN: 10,
+  MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024,
+  MAX_JSON_BYTES: 15 * 1024 * 1024
+};
+
+function getSecrets_() {
+  const props = PropertiesService.getScriptProperties();
+  const token = (props.getProperty('GITHUB_TOKEN') || '').trim();
+  const kbToken = (props.getProperty('AI_KB_TOKEN') || token).trim();
+  const secret = (props.getProperty('CALLBACK_SECRET') || '').trim();
+  if (!token || !secret) {
+    throw new Error('Missing GITHUB_TOKEN or CALLBACK_SECRET in Project Settings -> Script Properties.');
+  }
+  return { token, kbToken, secret };
+}
+
+function hashTurns_(turns) {
+  const raw = JSON.stringify(turns);
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
+  return digest.map(b => ('0' + ((b & 0xff).toString(16))).slice(-2)).join('');
+}
+
+function syncCleanMarkdown() {
+  syncCleanMarkdown_({ forcePdfFlush: false, forceKbFlush: false, drainAllKb: false });
+}
+
+function flushPendingPdfsNow() {
+  syncCleanMarkdown_({ forcePdfFlush: true, forceKbFlush: false, drainAllKb: false });
+}
+
+function flushKbSyncNow() {
+  syncCleanMarkdown_({ forcePdfFlush: false, forceKbFlush: true, drainAllKb: true });
+}
+
+function syncCleanMarkdown_(opts) {
+  const options = opts || {};
+  const forcePdfFlush = Boolean(options.forcePdfFlush);
+  const forceKbFlush = Boolean(options.forceKbFlush);
+  const drainAllKb = Boolean(options.drainAllKb);
+
+  const cache = CacheService.getScriptCache();
+  if (cache.get('gh_sync_running')) return;
+  cache.put('gh_sync_running', '1', 300);
+
+  const startTime = Date.now();
+  const fullScan = forcePdfFlush || forceKbFlush;
+
+  try {
+    const { token, kbToken } = getSecrets_();
+    const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
+    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
+    const rootId = DriveApp.getRootFolder().getId();
+    const props = PropertiesService.getScriptProperties();
+
+    const state = loadSyncState_(props, mdFolder);
+    const lastScanIso = props.getProperty(CONFIG.SCAN_STATE_KEY) || '';
+    const sinceIso = (!fullScan && lastScanIso)
+      ? new Date(Math.max(0, new Date(lastScanIso).getTime() - 5 * 60 * 1000)).toISOString()
+      : '';
+    const scanWindowEndIso = new Date().toISOString();
+
+    const sourceData = collectCandidateFiles_(mdFolder, pdfFolder, state, sinceIso, fullScan);
+    let patchedFiles = {};
+    let patchedCount = 0;
+    let mdCount = 0, queuedPdfCount = 0, kbSyncedCount = 0, paused = false;
+
+    // PHASE 1: Fast Markdown sync in Drive (0 GitHub minutes)
+    for (const item of sourceData.files) {
+      if (Date.now() - startTime > 120000) { paused = true; break; }
+      const file = item.file;
+      if (file.isTrashed()) continue;
+      if (file.getName() === CONFIG.STATE_FILE_NAME) continue;
+
+      const mime = file.getMimeType();
+      if (mime.startsWith('application/vnd.google-apps.') || mime.startsWith('image/') ||
+          mime.startsWith('video/') || mime.startsWith('audio/') || mime === 'application/pdf') continue;
+      if (/\.(pdf|png|jpe?g|gif|webp|mp4|mp3|wav|zip|tar|gz)$/i.test(file.getName())) continue;
+
+      const id = file.getId();
+      const updatedMs = file.getLastUpdated().getTime();
+      const prev = state.files[id] ? Object.assign({}, state.files[id]) : {};
+
+      const baseName = cleanName_(file.getName());
+      const kbInfo = resolveKbTarget_(file, baseName, rootId);
+      const targetKbPath = kbInfo.targetPath || '';
+      const kbByFolder = Boolean(kbInfo.byFolder);
+      const isPlainText = /\.(md|txt)$/i.test(file.getName());
+
+      const needsMd = !prev.oversize && (prev.t !== updatedMs || !prev.m);
+      const needsKbPathSync =
+        (targetKbPath !== (prev.kbTarget || '')) ||
+        (targetKbPath !== (prev.kbP || '')) ||
+        (kbByFolder !== Boolean(prev.kbByFolder));
+
+      if (!needsMd && !needsKbPathSync) continue;
+
+      if (isPlainText) {
+        if (targetKbPath) {
+          prev.t = updatedMs;
+          prev.m = id;
+          prev.isPlainText = true;
+          prev.kbTarget = targetKbPath;
+          prev.kbByFolder = kbByFolder;
+        } else {
+          delete prev.kbTarget;
+          prev.kbByFolder = false;
+        }
+        state.files[id] = prev;
+        patchedFiles[id] = prev;
+        patchedCount++;
+      } else {
+        if (needsMd) {
+          if (file.getSize() > CONFIG.MAX_JSON_BYTES) {
+            prev.t = updatedMs;
+            prev.oversize = true;
+            state.files[id] = prev;
+            patchedFiles[id] = prev;
+            patchedCount++;
+            continue;
+          }
+
+          let rawStr = file.getBlob().getDataAsString('UTF-8');
+          let data;
+          try { data = JSON.parse(rawStr); } catch (e) { rawStr = null; continue; }
+          rawStr = null;
+          if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) { data = null; continue; }
+
+          const chat = extractCleanChat_(data, file);
+          data = null;
+          const mdName = `${baseName}.md`;
+          let fullMdText = renderCleanMd_(chat);
+
+          let mdId = prev.m || null;
+          if (!mdId) {
+            const byName = mdFolder.getFilesByName(mdName);
+            while (byName.hasNext()) {
+              const ef = byName.next();
+              if (!ef.isTrashed()) { mdId = ef.getId(); break; }
+            }
+          }
+          let updated = false;
+          if (mdId && !prev.isPlainText) {
+            try {
+              const ex = DriveApp.getFileById(mdId);
+              if (!ex.isTrashed()) {
+                ex.setContent(fullMdText);
+                if (ex.getName() !== mdName) ex.setName(mdName);
+                updated = true;
+              }
+            } catch (e) {}
+          }
+          if (!updated) mdId = mdFolder.createFile(Utilities.newBlob(fullMdText, 'text/markdown', mdName)).getId();
+          fullMdText = null;
+
+          prev.t = updatedMs;
+          prev.m = mdId;
+          prev.isPlainText = false;
+          prev.oversize = false;
+          delete prev.baselineSettled;
+          mdCount++;
+        }
+
+        if (targetKbPath) prev.kbTarget = targetKbPath;
+        else delete prev.kbTarget;
+        prev.kbByFolder = kbByFolder;
+
+        state.files[id] = prev;
+        patchedFiles[id] = prev;
+        patchedCount++;
+      }
+
+      if (patchedCount >= 20) {
+        saveSyncStatePatch_(props, mdFolder, patchedFiles, null, startTime);
+        patchedFiles = {};
+        patchedCount = 0;
+      }
+    }
+
+    // Clear KB targets for files trashed or moved out of KB folders
+    for (const id of sourceData.clearedKbIds) {
+      if (!state.files[id]) continue;
+      const prev = Object.assign({}, state.files[id]);
+      delete prev.kbTarget;
+      prev.kbByFolder = false;
+      state.files[id] = prev;
+      patchedFiles[id] = prev;
+      patchedCount++;
+    }
+
+    if (patchedCount > 0 || sourceData.folderSignaturesDirty) {
+      saveSyncStatePatch_(
+        props,
+        mdFolder,
+        patchedFiles,
+        sourceData.folderSignaturesDirty ? sourceData.newFolderSignatures : null,
+        startTime
+      );
+    }
+
+    if (!paused && !fullScan) {
+      props.setProperty(CONFIG.SCAN_STATE_KEY, scanWindowEndIso);
+    }
+
+    // PHASE 2: Batched + Idle-Debounced Private PDF Queueing (Exact render.py schema)
+    const lastPdfMs = Number(props.getProperty(CONFIG.DISPATCH_STATE_KEY) || 0);
+    const canDispatchPdf = forcePdfFlush || (Date.now() - lastPdfMs >= CONFIG.PDF_BATCH_HOURS * 60 * 60 * 1000);
+    const pdfIdleMs = CONFIG.PDF_IDLE_MINUTES * 60 * 1000;
+
+    if (canDispatchPdf && !paused) {
+      const pdfPatches = {};
+      const candidates = [];
+
+      for (const id of Object.keys(state.files)) {
+        const prev = state.files[id];
+        if (!prev || !prev.t || prev.isPlainText || prev.oversize) continue;
+        if (prev.baselineSettled && prev.pt === prev.t) continue;
+        const jobInFlight = prev.qa && (Date.now() - prev.qa < 20 * 60 * 1000);
+        const needsPdf = (prev.pt !== prev.t || !prev.p) && !jobInFlight;
+        if (!needsPdf) continue;
+        if (!forcePdfFlush && (Date.now() - prev.t < pdfIdleMs)) continue;
+        candidates.push({ id, t: prev.t });
+      }
+      candidates.sort((a, b) => b.t - a.t);
+
+      for (const cand of candidates) {
+        if (queuedPdfCount >= CONFIG.PDF_MAX_JOBS_PER_RUN) break;
+        if (Date.now() - startTime > 190000) { paused = true; break; }
+
+        const id = cand.id;
+        const prev = Object.assign({}, state.files[id]);
+
+        let file;
+        try { file = DriveApp.getFileById(id); } catch (e) { continue; }
+        if (file.isTrashed() || file.getSize() > CONFIG.MAX_JSON_BYTES) continue;
+
+        const updatedMs = file.getLastUpdated().getTime();
+        if (!forcePdfFlush && (Date.now() - updatedMs < pdfIdleMs)) continue;
+
+        const baseName = cleanName_(file.getName());
+
+        // Self-heal missing prev.p if settled PDF already exists in AI Studio PDF folder
+        if (!prev.p && prev.pt === updatedMs) {
+          const exIt = pdfFolder.getFilesByName(`${baseName}.pdf`);
+          if (exIt.hasNext()) {
+            const ef = exIt.next();
+            if (!ef.isTrashed()) {
+              prev.p = ef.getId();
+              state.files[id] = prev;
+              pdfPatches[id] = prev;
+              continue;
+            }
+          }
+        }
+
+        let rawStr = file.getBlob().getDataAsString('UTF-8');
+        let data;
+        try { data = JSON.parse(rawStr); } catch (e) { rawStr = null; continue; }
+        rawStr = null;
+        if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) { data = null; continue; }
+
+        const chat = extractCleanChat_(data, file);
+        data = null;
+        const fullMdText = renderCleanMd_(chat);
+
+        const fullTc = chat.turns.length;
+        const fullTh = hashTurns_(chat.turns);
+        let mode = 'full', part = 1, partStartTc = 0, expectedTc = 0, existingPdfId = null;
+        let pdfName = `${baseName}.pdf`, turnsForPdf = chat.turns, jobMdText = fullMdText, skipQueue = false;
+
+        if (prev.p && typeof prev.tc === 'number' && prev.tc > 0 && prev.tc <= fullTc && prev.th) {
+          const prefixHash = hashTurns_(chat.turns.slice(0, prev.tc));
+          if (prefixHash === prev.th) {
+            try {
+              const existingPdf = DriveApp.getFileById(prev.p);
+              if (!existingPdf.isTrashed()) {
+                const curPart = prev.part || 1;
+                const curPdfName = curPart > 1 ? `${baseName} (Part ${curPart}).pdf` : `${baseName}.pdf`;
+                if (fullTc === prev.tc) {
+                  if (existingPdf.getName() !== curPdfName) existingPdf.setName(curPdfName);
+                  prev.pt = updatedMs;
+                  skipQueue = true;
+                } else if (existingPdf.getSize() < CONFIG.MAX_SINGLE_PDF_BYTES) {
+                  mode = 'append'; part = curPart; partStartTc = prev.partStartTc || 0;
+                  expectedTc = prev.tc; existingPdfId = prev.p; pdfName = curPdfName;
+                  turnsForPdf = chat.turns.slice(prev.tc);
+                  jobMdText = renderContinuationMd_(chat, turnsForPdf, prev.tc, fullTc, null);
+                } else {
+                  mode = 'new_part'; part = curPart + 1; partStartTc = prev.tc;
+                  expectedTc = prev.tc; existingPdfId = null; pdfName = `${baseName} (Part ${part}).pdf`;
+                  turnsForPdf = chat.turns.slice(prev.tc);
+                  jobMdText = renderContinuationMd_(chat, turnsForPdf, prev.tc, fullTc, part);
+                }
+              }
+            } catch (e) {}
+          }
+        }
+
+        if (!skipQueue) {
+          const assets = collectAssets_(turnsForPdf);
+          let jobPayload = {
+            sourceId: id, updatedMs, baseName, pdfName, mode, existingPdfId,
+            expectedTc, nextTc: fullTc, nextTh: fullTh, part, partStartTc,
+            mdText: jobMdText, assets
+          };
+          if (pushJobToGitHub_(`jobs/${id}.json`, jobPayload, token)) {
+            prev.qt = updatedMs;
+            prev.qa = Date.now();
+            queuedPdfCount++;
+          }
+          jobPayload = null;
+        }
+        state.files[id] = prev;
+        pdfPatches[id] = prev;
+      }
+
+      if (Object.keys(pdfPatches).length > 0) {
+        saveSyncStatePatch_(props, mdFolder, pdfPatches, null, startTime);
+      }
+
+      if (queuedPdfCount > 0) {
+        triggerGitHubWorkflow_(token);
+        if (!paused && candidates.length <= CONFIG.PDF_MAX_JOBS_PER_RUN) {
+          props.setProperty(CONFIG.DISPATCH_STATE_KEY, String(Date.now()));
+        }
+      }
+    }
+
+    // PHASE 3: Batched Selective Sync to Public ai-kb Repo (with 25-file cooldown fix)
+    const lastKbMs = Number(props.getProperty(CONFIG.KB_DISPATCH_STATE_KEY) || 0);
+    const canDispatchKb = forceKbFlush || (Date.now() - lastKbMs >= CONFIG.KB_BATCH_HOURS * 60 * 60 * 1000);
+    const kbIdleMs = CONFIG.KB_IDLE_MINUTES * 60 * 1000;
+    let kbTrackedCount = 0;
+
+    if (canDispatchKb && !paused) {
+      const dirtyIds = [];
+
+      for (const id of Object.keys(state.files)) {
+        const prev = state.files[id];
+        if (!prev || !prev.t || !prev.m) continue;
+        const targetPath = prev.kbTarget || null;
+        const oldPath = prev.kbP || null;
+        if (targetPath) kbTrackedCount++;
+        if (!targetPath && !oldPath) continue;
+        if (targetPath && prev.kbT === prev.t && oldPath === targetPath) continue;
+        if (!forceKbFlush && (Date.now() - prev.t < kbIdleMs)) continue;
+        dirtyIds.push(id);
+      }
+
+      let cursor = 0;
+      while (cursor < dirtyIds.length) {
+        if (Date.now() - startTime > 240000) { paused = true; break; }
+
+        const kbOps = [];
+        const pendingStateUpdates = [];
+
+        while (cursor < dirtyIds.length) {
+          const id = dirtyIds[cursor];
+          const prev = Object.assign({}, state.files[id]);
+          const targetPath = prev.kbTarget || null;
+          const oldPath = prev.kbP || null;
+          let srcFile;
+          try { srcFile = DriveApp.getFileById(id); } catch (e) { cursor++; continue; }
+
+          const opsForFile = [];
+          if (srcFile.isTrashed() || !targetPath) {
+            if (oldPath) {
+              opsForFile.push({ path: oldPath, content: null });
+              delete prev.kbP; delete prev.kbT; delete prev.kbTarget;
+              prev.kbByFolder = false;
+            }
+          } else {
+            const updatedMs = srcFile.getLastUpdated().getTime();
+            if (!forceKbFlush && (Date.now() - updatedMs < kbIdleMs)) { cursor++; continue; }
+            let mdText = '';
+            try {
+              const mdFile = DriveApp.getFileById(prev.m);
+              if (mdFile.isTrashed()) { cursor++; continue; }
+              mdText = mdFile.getBlob().getDataAsString('UTF-8');
+            } catch (e) { cursor++; continue; }
+
+            if (oldPath && oldPath !== targetPath) {
+              opsForFile.push({ path: oldPath, content: null });
+            }
+            opsForFile.push({ path: targetPath, content: mdText });
+            prev.kbP = targetPath;
+            prev.kbT = prev.t;
+          }
+
+          if (kbOps.length > 0 && kbOps.length + opsForFile.length > CONFIG.KB_MAX_BATCH_FILES) {
+            break;
+          }
+          for (const op of opsForFile) kbOps.push(op);
+          if (opsForFile.length > 0 || !targetPath) {
+            pendingStateUpdates.push({ id, prev });
+          }
+          cursor++;
+
+          if (kbOps.length >= CONFIG.KB_MAX_BATCH_FILES) break;
+        }
+
+        if (kbOps.length > 0) {
+          const pushed = pushBatchToGitHubRepo_(
+            CONFIG.KB_GITHUB_OWNER,
+            CONFIG.KB_GITHUB_REPO,
+            CONFIG.KB_GITHUB_BRANCH,
+            kbOps,
+            `sync: batch update ${kbOps.length} KB file(s) from Drive`,
+            kbToken
+          );
+          if (pushed) {
+            kbSyncedCount += pendingStateUpdates.length;
+            const kbPatches = {};
+            for (const item of pendingStateUpdates) {
+              state.files[item.id] = item.prev;
+              kbPatches[item.id] = item.prev;
+            }
+            saveSyncStatePatch_(props, mdFolder, kbPatches, null, startTime);
+          } else {
+            break;
+          }
+        } else if (pendingStateUpdates.length > 0) {
+          const kbPatches = {};
+          for (const item of pendingStateUpdates) {
+            state.files[item.id] = item.prev;
+            kbPatches[item.id] = item.prev;
+          }
+          saveSyncStatePatch_(props, mdFolder, kbPatches, null, startTime);
+        }
+
+        if (!drainAllKb) break;
+      }
+
+      const hasMoreKbPending = cursor < dirtyIds.length;
+      if (!hasMoreKbPending && !paused && kbSyncedCount > 0) {
+        props.setProperty(CONFIG.KB_DISPATCH_STATE_KEY, String(Date.now()));
+      }
+    }
+
+    console.log(paused
+      ? `Paused at time guard. Scanned: ${sourceData.files.length}, MD: ${mdCount}, KB tracked: ${kbTrackedCount}, PDF queued: ${queuedPdfCount}, ai-kb synced: ${kbSyncedCount}.`
+      : `Done! Scanned: ${sourceData.files.length}, MD: ${mdCount}, KB tracked: ${kbTrackedCount}, PDF queued: ${queuedPdfCount}, ai-kb synced: ${kbSyncedCount}`);
+  } finally {
+    cache.remove('gh_sync_running');
+  }
+}
+
+/* ===== Drive-Backed State (_sync_state.json) ===== */
+
+function getOrCreateStateFile_(props, mdFolder) {
+  const cachedId = props.getProperty(CONFIG.STATE_FILE_ID_KEY) || props.getProperty('gh_state_file_id');
+  if (cachedId) {
+    try {
+      const f = DriveApp.getFileById(cachedId);
+      if (!f.isTrashed()) {
+        props.setProperty(CONFIG.STATE_FILE_ID_KEY, f.getId());
+        return f;
+      }
+    } catch (e) {}
+  }
+  const iter = mdFolder.getFilesByName(CONFIG.STATE_FILE_NAME);
+  while (iter.hasNext()) {
+    const f = iter.next();
+    if (!f.isTrashed()) {
+      props.setProperty(CONFIG.STATE_FILE_ID_KEY, f.getId());
+      return f;
+    }
+  }
+  const created = mdFolder.createFile(
+    CONFIG.STATE_FILE_NAME,
+    JSON.stringify({ version: 2, migratedFromProps: true, folderSignatures: {}, files: {} }),
+    MimeType.PLAIN_TEXT
+  );
+  props.setProperty(CONFIG.STATE_FILE_ID_KEY, created.getId());
+  return created;
+}
+
+function loadSyncState_(props, mdFolder) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+```

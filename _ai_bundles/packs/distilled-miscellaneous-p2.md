@@ -1,4 +1,156 @@
-# Subject Pack: distilled-miscellaneous (Part 2/2)
+# Subject Pack: distilled-miscellaneous (Part 2/3)
+
+
+---
+## FILE: `distilled/miscellaneous/Optimizing Two-Step LLM Routing.md`
+
+# Optimizing Two-Step LLM Routing (Distilled)
+
+- **Subject:** `miscellaneous` | **Updated:** 2026-11-27 | **Engine:** `gemini-3.6-flash+partial` | **Segments:** 16
+- **Source:** `chats/Optimizing Two-Step LLM Routing.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Optimizing%20Two-Step%20LLM%20Routing.md))
+- **Concepts:** google apps script, drive chat syncing, github tree api batch commit, knowledge base publishing, pdf generation debouncing, markdown text sanitization, latex math stashing, folder tag resolution, google drive api, github git data api, markdown sync, state management, propertyservice, knowledge base, batch commits
+
+## Segment-by-Segment Notes
+
+### Turns 1-7 (`extractive`)
+First, Two Crucial Rules for GitHub + URL Context Always use `raw.githubusercontent.com` (or GitHub Gist `/raw`), NOT `github.com/user/repo/blob/...`:**
+
+- First, Two Crucial Rules for GitHub + URL Context
+- Always use `raw.githubusercontent.com` (or GitHub Gist `/raw`), NOT `github.com/user/repo/blob/...`:**
+- Public repos only:**
+- Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best for < 20 Files / Medium KBs)
+- Organize your repo into topic files** (e.g., `docs/architecture.md`, `docs/api-spec.md`, `notes/decisions.md`).
+
+### Turns 8-12 (`extractive`)
+The 2 Code Files (Exact Paths Required) `scripts/build_kb.py`** → The Python builder script.
+
+- The 2 Code Files (Exact Paths Required)
+- `scripts/build_kb.py`** → The Python builder script.
+- `.github/workflows/build-kb.yml`** → The GitHub Action workflow.
+- (GitHub Actions only detects workflows inside `.github/workflows/`, and that workflow specifically runs `scripts/build_kb.py`, so those folder names must match exactly.)*
+- Your Knowledge Files (`.md` and `.txt`)
+
+### Turns 13-17 (`extractive`)
+Your folder is named **`chats/`** at the root (instead of `kb/chats/`). Your Python file is at the root named **`build-kb.py`** (with a hyphen, instead of `scripts/build_kb.py`).
+
+- Your folder is named **`chats/`** at the root (instead of `kb/chats/`).
+- Your Python file is at the root named **`build-kb.py`** (with a hyphen, instead of `scripts/build_kb.py`).
+- Fix 1: Update `.github/workflows/build-kb.yml`
+- Open **`.github/workflows`** → tap **`build-kb.yml`** → tap the **pencil icon (✏️)** to edit.
+- Replace everything with this:
+
+### Turns 18-18 (`extractive`)
+Auto-Splits Giant Files (<65 KB Chunks):** Splits large books/compendiums like `document.md` cleanly at `#` / `##` chapter boundaries (ignoring `#` inside code blocks) so URL Context reads **100% of every fetched part**  Protects `hot-recent.md`:** Never dumps huge (>40 KB) compendiums into `hot-recent.md`, and caps `hot-recent.md` at 70 KB total (newest chats first) so Turn 1 stays fast and complete.
+
+- Auto-Splits Giant Files (<65 KB Chunks):** Splits large books/compendiums like `document.md` cleanly at `#` / `##` chapter boundaries (ignoring `#` inside code blocks) so URL Context reads **100% of every fetched part** 
+- Protects `hot-recent.md`:** Never dumps huge (>40 KB) compendiums into `hot-recent.md`, and caps `hot-recent.md` at 70 KB total (newest chats first) so Turn 1 stays fast and complete.
+- Dual-Mode Indexing (`Chats` vs. `Compendiums`):**
+- For **AI Studio chats** (`## User` / `## Model`): extracts **User Questions + `###` subheadings**.
+- For **Books / Compendiums** (like `document.md`): extracts **`#`, `##`, and `###` chapter titles** so `llms.txt` points straight to the exact chapter part.
+
+### Turns 19-20 (`extractive`)
+Untitled prompt Evidence Scope & Archive Structure
+
+- Untitled prompt
+- Evidence Scope & Archive Structure
+- `FILE: chats/document.md [Part 5/13]`** contains the tail of Chapter 2 (*Banking & Financial Awareness*, Q593–Q642), the entire Chapter 3 (*Indian Economy & Union Budget*, 156 Qs: Q1–Q156), and the start of Chapter 4 (*G
+- `FILE: chats/document.md [Part 6/13]`** contains Chapter 4 (*Government Schemes & Initiatives*) Q72–Q286 retrieved before browse snippet truncation.
+- `FILE: chats/document.md [Part 7/13]`** begins in Chapter 5 (*Appointments & Resignations*) and continues into Chapter 6 (*Awards & Honours*), confirming that Chapter 4 ends inside Part 6. *(Note: Chapter 4 Q20–Q71 in Pa
+
+### Turns 21-21 (`extractive`)
+Knowledge Base Index (Tier 2 Cold Bundles) Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.
+
+- Knowledge Base Index (Tier 2 Cold Bundles)
+- Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.
+- Part 1’s Table of Contents poisoned Parts 2–23:**
+- Body chapter headers didn't match the old regex:**
+- The Fix (3 Tweaks in `build-kb.py`)
+
+### Turns 22-23 (`extractive`)
+Knowledge Base Index (Tier 2 Cold Bundles) Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.
+
+- Knowledge Base Index (Tier 2 Cold Bundles)
+- Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.
+- Why `18. Countries...` still leaked onto Parts 2–23:**
+- Why body chapters didn't override it:**
+- (Good news: Thanks to the new `Preview:` lines, you can already see right in `llms.txt` that **all 342 questions of Chapter 4 live cleanly inside `Part 9`, `Part 10`, and `Part 11`**!)*
+
+### Turns 24-25 (`extractive`)
+Option 1: Static "Subject Packs" via URL Context *(Best if You Want Pure GitHub + URL Toggle)* Pack A (Schemes & Economy):** `schemes-1.md`, `schemes-2.md`, `schemes-3.md`, `economy.md`, `hot-recent.md`
+
+- Option 1: Static "Subject Packs" via URL Context *(Best if You Want Pure GitHub + URL Toggle)*
+- Pack A (Schemes & Economy):** `schemes-1.md`, `schemes-2.md`, `schemes-3.md`, `economy.md`, `hot-recent.md`
+- Pack B (Static GK, Days, Awards & Sports):** `days.md`, `awards-sports.md`, `static-gk.md`, `hot-recent.md`
+- Pack C (Banking & RBI):** `rbi.md`, `banking-1.md`, `banking-2.md`, `banking-3.md`, `hot-recent.md`
+- How 1-Turn works:**
+
+### Turns 26-30 (`extractive`)
+Auto-Packs by Folder & Chapter (Zero Hardcoding):** Any folder you create (e.g., `chats/quant/`, `chats/coding/`) automatically becomes its own pack (`quant-p1.md`, `coding-p1.md`).
+
+- Auto-Packs by Folder & Chapter (Zero Hardcoding):**
+- Any folder you create (e.g., `chats/quant/`, `chats/coding/`) automatically becomes its own pack (`quant-p1.md`, `coding-p1.md`).
+- Any multi-chapter book automatically creates **one pack per chapter** using its own TOC title (`ch04-government-schemes-p1..p3.md`, `ch13-important-days-p1.md`, etc.)—works on *any* subject or PDF you upload in the futur
+- Optional `packs.json` to Bundle Your Own Custom Packs:**
+- One Prompt Supports Both Modes:**
+
+### Turns 31-31 (`extractive`)
+Drive saves become instant again (tiny JSONs instead of multi-MB ones), and your AI Studio quota goes much further. Your private converter doesn't have to keep re-rendering a giant 150-page PDF every time you send one new prompt!
+
+- Drive saves become instant again (tiny JSONs instead of multi-MB ones), and your AI Studio quota goes much further.
+- Your private converter doesn't have to keep re-rendering a giant 150-page PDF every time you send one new prompt!
+- How to Cut Your Private Repo Compute by ~85–90%
+- Separate Fast `.md` Conversion from Heavy `.pdf` Rendering
+- `.md` conversion (`JSON → .md`)** is pure text parsing—converting 25 AI Studio JSONs in one Python batch takes **< 2 seconds** (or can even run directly inside Google Apps Script using `JSON.parse()` for **0 GitHub minut
+
+### Turns 32-32 (`gemini-3.6-flash`)
+This unit addresses key compute overhead and daily quota bottlenecks within a Google Apps Script to private GitHub Actions workflow designed for converting AI Studio chat sessions into Markdown and PDF format. The setup is patched by implementing dependency caching for apt, pip, and MathJax inside the GitHub Action workflow, reducing boot times by ~75%. Google Apps Script is optimized using a 25-minute idle debounce delay, a 4-hour batch trigger policy, incremental Drive search queries based on modified timestamps, and a manual PDF flush function.
+
+- Dependency caching for apt (/tmp/apt-cache), pip (~/.cache/pip), and MathJax (/tmp/mj/node_modules) cuts GitHub Action setup time by ~75%
+- PDF queueing is debounced until a chat has been idle for at least 25 minutes (PDF_IDLE_MINUTES: 25)
+- GitHub Actions workflow dispatch is batched to run at most once every 4 hours (PDF_BATCH_HOURS: 4), capping monthly usage between 180–250 minutes out of the 2,000-minute free limit
+- Incremental Drive folder scanning uses modifiedDate > sinceIso with a 5-minute safety overlap to reduce Apps Script execution to ~1–3 seconds per run
+- Apps Script ScriptProperties has a 500 KB total storage cap, capable of holding ~2,000 chat records at ~230 bytes per entry
+
+### Turns 33-36 (`gemini-3.6-flash`)
+Presents the complete Google Apps Script codebase for cleaning AI Studio prompts, rendering clean Markdown files, and queuing PDF generation jobs to GitHub Actions. Clarifies Apps Script deployment rules, noting that code updates execute immediately for time-based triggers without requiring Web App redeployment. Evaluates three KB sync architectures (Selective Sync, Auto-Distill, and Raw Sync) across storage growth, Git bloat, LLM turn compatibility, and API reliance.
+
+- Time-driven triggers and manual execution functions run the latest saved Apps Script code automatically without re-deploying the Web App URL.
+- Updating an Apps Script Web App without altering its endpoint URL requires selecting 'Manage Deployments' -> Edit (pencil icon) -> 'New version' -> Deploy.
+- Choice A (Selective Sync) limits growth to ~5–15 MB/month and preserves 1-Turn pack compatibility; Choice B (Auto-Distill) yields ~15x compression (~4.5 MB/month) but requires API calls; Choice C (Raw 50/day sync) expands at ~67.5 MB/month and risks severe Git bloat.
+
+### Turns 37-37 (`extractive`)
+How You Control What Goes to `ai-kb` Tag in filename:** Add **`[kb]`** anywhere in the chat title/filename (e.g., `Percentages Tricks [kb]`) → syncs to `chats/<your-subject-folder>/...` in `ai-kb` (the `[kb]` tag is automatically stripped from the GitHub fi
+
+- How You Control What Goes to `ai-kb`
+- Tag in filename:** Add **`[kb]`** anywhere in the chat title/filename (e.g., `Percentages Tricks [kb]`) → syncs to `chats/<your-subject-folder>/...` in `ai-kb` (the `[kb]` tag is automatically stripped from the GitHub fi
+- Core cheat sheets:** Add **`[core]`** in the filename (e.g., `Math Formulas [core]`) → syncs to `core/` in `ai-kb` (always loaded in Tier 1 `hot-core.md`).
+- Or use a `KB` folder:** Put files inside a folder named **`KB`** inside your AI Studio folder (e.g., `Google AI Studio/KB/Maths/...` or `Google AI Studio/KB/core/...`) → auto-syncs everything inside `KB/` without needing
+- Step 1: Give Apps Script Write Access to `ai-kb` (Important!)
+
+### Turns 38-38 (`extractive`)
+Step 1: Check Your Token Prefix in Apps Script In Google Apps Script, tap **Project Settings (⚙️ gear icon)** on the left.
+
+- Step 1: Check Your Token Prefix in Apps Script
+- In Google Apps Script, tap **Project Settings (⚙️ gear icon)** on the left.
+- Scroll down to **Script Properties** and look at `GITHUB_TOKEN`:
+- If it starts with **`ghp_`** *(Classic token)* → **You don’t need to change anything!** It already works on both repos.
+- If it starts with **`github_pat_`** *(Fine-grained token)* → Follow Step 2 below.
+
+### Turns 39-39 (`gemini-3.6-flash`)
+Debugged a Google Apps Script automation that processes Google AI Studio chats, generates clean Markdown files, queues PDFs for GitHub workflow rendering, and selectively syncs knowledge base content to a public GitHub repository. Addressed a Drive folder hierarchy bug where typing slashes in folder names created literal flat folder titles at root rather than nested paths. Updated Apps Script traversal logic (resolveKbTarget_) and implemented low-level Git Data API calls for batched commit tree creation.
+
+- Google Drive UI creates flat folder names containing literal slashes (e.g., 'Google AI Studio/KB/English') when users type path strings instead of creating nested subfolders.
+- Apps Script PropertiesService state map tracks file update timestamps (t), Markdown IDs (m), PDF IDs (p), turn counts (tc), and target GitHub KB paths (kbTarget).
+- Selective knowledge base publishing filters files by folder context or [kb] / [core] tags, routing outputs to core/ or chats/ directory structures in GitHub.
+- Batched commits to GitHub repositories without git CLI rely on GitHub Git Data API endpoint chain: fetch ref SHA -> get base tree SHA -> create blobs -> build tree -> create commit -> patch ref.
+
+### Turns 40-40 (`gemini-3.6-flash`)
+Complete Google Apps Script implementation for orchestrating AI Studio chat syncing to Markdown, PDF generation, and public Knowledge Base publishing. The script parses chat JSONs, sanitizes text while preserving math LaTeX and code blocks, and detects [kb] / [core] tags on both files and parent folder names (e.g., English[KB]). It manages dual GitHub repository integrations: queueing PDF build jobs to a private worker repository and executing batched Git tree commits to a public ai-kb repository.
+
+- Folder & File tagging: Detects [kb] and [core] tags on folder names (e.g., English[KB]) up to 6 levels deep in Drive hierarchy, mapping output paths to core/*.md or chats/*/*.md.
+- Dispatch Timing & Thresholds: Debounces PDF builds with 25-minute chat idle time and 4-hour batch intervals; debounces KB syncs with 15-minute idle time, 4-hour batch intervals, and max 25 files per commit payload.
+- Single PDF Size Threshold: Sets MAX_SINGLE_PDF_BYTES to 15 MB (15 * 1024 * 1024 bytes) before splitting chat PDFs into multi-part continuation documents.
+- Text & Artifact Cleaning: Uses placeholder stashing (\u0000CD_n\u0000 for code blocks, \u0000MT_n\u0000 for LaTeX math) during regex text sanitization to prevent corrupting code syntax or equations.
 
 
 ---
@@ -117,95 +269,3 @@ This unit compiles previous year General Awareness questions from 2019 to 2026 b
 - Defence platforms and ranges: Pralay missile range is 150 to 500 km; INS Vagir is Kalvari-class (Project 75), INS Imphal is 3rd Project 15B Visakhapatnam-class ship, INS Vela is 4th Scorpene-class submarine, INS Nistar is India's first indigenous Diving Support Vessel, and C-Dome is the naval version of Israel's Iron Dome.
 - Key military exercises: Zapad 9th edition (Russia and Belarus), Bright Star (Egypt), Surya Kiran (India-Nepal), LA PEROUSE (France-hosted), Nomadic Elephant (India-Mongolia), Yudh Abhyas and Vajra Prahar (India-US), Dustlik (India-Uzbekistan), Garuda (India-France), Pitch Black (India-Australia), Simbex (India-Singapore), Mitra Shakti (India-Sri Lanka), and Ekuverin (India-Maldives).
 - AI, rail, and tech acronyms: AADIVANI is MoTA's AI tribal language translator, Sayuj is STPI's startup AI platform, SARAH stands for Smart AI Resource Assistant for Health (WHO), KAVACH is deployed on 1,465 route km, RFID powers FASTag, and NavIC's C stands for Constellation.
-
-
----
-## FILE: `distilled/miscellaneous/document - Part 02.md`
-
-# document — Distilled Archive (Part 2/2)
-
-- **Subject:** `miscellaneous` | **Updated:** 2026-11-28 | **Source Segment:** `chats/document.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/document.md))
-
-### Section 13 (`gemini-4-hydrogen`)
-This segment compiles 2019 to 2026 banking and insurance General Awareness questions spanning Space & Defence technology (2019), Sports & Championships (159 questions), and Books, Authors & Obituaries (part 1, 46 questions). It details India's key defence and space milestones alongside major international sporting venues, championship winners, national sports awards, and athlete-sport associations. The literary section tracks recent Booker and International Booker Prize winners, RBI governor memoirs, and prominent national and international obituaries.
-
-- Science and defence takeaways include IDRBT developing India's model blockchain platform, ISRO's commercial arm NSIL and Gaganyaan mission, DRDO's Pinaka multi-barrel rocket launcher, Boeing CH-47F Chinooks, and NASA's Dragonfly (Titan) and PUNCH (Sun) missions.
-- Major upcoming and recent sports hosts include Ahmedabad (2030 centenary Commonwealth Games), Milano Cortina (2026 Winter Paralympics, March 6-15), Los Angeles (2028 Summer Olympics), and Brisbane (2032 Olympics, 3rd Australian host city).
-- Notable sporting records and winners include Dhiraj Bommadevara (2026 Archery World Cup Final gold), India defeating South Africa in Women's Cricket World Cup final, Curtis Campher (first man in professional cricket to take 5 wickets in 5 balls), Harmanpreet Singh (Major Dhyan Chand Khel Ratna 2024), Mirabai Chanu (48 kg gold at 2025 Commonwealth Weightlifting), and 800 gm minimum javelin weight.
-- Landmark literary awards include 'Heart Lamp' winning the 2025 International Booker Prize (first short story collection), Yael van der Wouden's 'The Safekeep' winning the 2024 Booker Prize, and Damon Galgut's 'The Promise' winning the 2021 Booker Prize.
-- Essential Indian banking and political books include 'Forks in the Road: My Days at RBI and Beyond' by C. Rangarajan, 'Overdraft: Saving the Indian Saver' by Urjit Patel, 'Pandemonium: The Great Indian Banking Tragedy' by Tamal Bandyopadhyay, 'A Nation in Making' by Surendranath Banerjee, and 'The Golden Road' by William Dalrymple.
-
-### Section 14 (`gemini-4-hydrogen`)
-This compilation covers General Awareness questions from 2019 to 2026 banking and insurance mains exams across three major themes: Books, Authors & Obituaries (2019), Important Days & Themes (77 questions), and International Organisations & Headquarters (part 1, 87 questions). It captures recurring static GK mappings such as global agency headquarters, UN observance dates, and landmark economic and biographical publications alongside recent current affairs updates through 2026. The segment also includes notable institutional groupings, development bank programs, and a dense miscellaneous 2019 current affairs block covering RBI digital payment panels, repo-linked deposits, and banking milestones.
-
-- Key international headquarters include UN Women (New York), IMO (London), WADA (Montreal), IOC (Lausanne), WTO and ITU (Geneva), FATF (Paris), BIS (Basel), UNFCCC (Bonn), Green Climate Fund (Incheon), UN-Habitat (Nairobi), WEF (Cologny/Davos), and IFSC (Gandhinagar).
-- Recent geopolitical and grouping updates highlight Indonesia becoming the 10th full member of BRICS in January 2025, the USA withdrawing from WHO in January 2025, ASEAN having 11 members, SCO having 10 permanent members, IORA having 23 members, and EAEU comprising Russia, Belarus, Kazakhstan, Kyrgyzstan, and Armenia.
-- Critical financial institution facts cover FSAP jointly conducted by the IMF and World Bank, IBRD established in 1944, IDA established in 1960 for interest-free loans to poorest nations, BRICS Bank formally called New Development Bank, and RBI's Nandan Nilekani committee on digital payments.
-- Important observance dates and themes include World Water Day (22 March), National Youth Day (12 January), Human Rights Day (10 December), Lokpal Diwas (16 January 2025), 18th Pravasi Bharatiya Divas 2025 theme ('Diaspora's contribution to a Viksit Bharat'), National Space Day (23 August 2024), and UN declaring 2025 as the International Year of Quantum Science and Technology.
-- High-frequency book-author pairs include 'The Third Pillar' by Raghuram Rajan, 'Planned Economy of India' by M. Visvesvaraya, 'The Argumentative Indian' by Amartya Sen, 'Lessons Life Taught Me Unknowingly' by Anupam Kher, and 'How to Avoid a Climate Disaster' by Bill Gates.
-
-### Section 15 (`gemini-3.6-flash`)
-This segment reviews bank mains exam questions from 2019 to 2026 across international organizations, Indian polity, constitutional provisions, and environmental geography. It details key governance structures, such as the 3 Union Territories with legislative assemblies and constitutional appointments by the President. Environment and geography topics cover national parks, tiger reserves, and Ramsar sites, alongside global economic agreements like the G7 global corporate tax minimum.
-
-- G7 Finance Ministers agreed on a 15% minimum global corporate tax rate for multinational companies.
-- Only 3 Union Territories in India have their own Legislative Assembly: Delhi, Puducherry, and Jammu & Kashmir.
-- Article 112 of the Indian Constitution refers to the Union Budget as the Annual Financial Statement (AFS).
-- An Electronic Voting Machine (EVM) has a maximum capacity to record 2,000 votes.
-- Sundarban Wetland is the largest Ramsar Site in India by area, while Kuno National Park hosted the first translocated cheetahs from Namibia under Project Cheetah.
-
-### Section 16 (`gemini-3.6-flash`)
-This section compiles general awareness and static GK exam questions from bank mains examinations between 2019 and 2026, focusing on geography, infrastructure, and art and culture. Key geography highlights include the Krem Puri sandstone cave in Meghalaya, the 19,300-foot high Umling La Pass, and Census 2011 data. Cultural coverage details UNESCO World Heritage additions such as Sarnath as India's 45th site, regional GI tags, traditional festivals, and historical architectural styles.
-
-- Umling La Pass in Ladakh, constructed by BRO, sits at an elevation of 19,300 feet.
-- Sarnath was designated as India's 45th UNESCO World Heritage Site.
-- According to the 2011 Census, the rural population of India stands at 833.1 million.
-- Shri Ram Janmbhoomi Mandir in Ayodhya was designed in the Nagara style of temple architecture.
-- The year 2021 marked the 50th anniversary of the signing of the Ramsar Convention.
-
-### Section 17 (`gemini-3.6-flash`)
-Compilation of general awareness and static GK questions from major banking mains exams spanning 2019 to 2021 (IBPS PO/Clerk/RRB, SBI PO/Clerk, RBI Assistant/Grade B, LIC, EPFO, and ESIC). Key topics covered include country capitals, currencies, national and international organizations, geographic statistics, sports figures, and historical milestones. Essential numerical and factual details include population stats, crop classifications, and institutional headquarters across India and globally.
-
-- Geographical & Demographic facts: 3rd most populated country is the USA; 2nd largest tea and tobacco producer is India; highest renewable water resource state is Brazil; 21 zeros exist in Kotipakoti.
-- Capitals & Currencies: Riga (Latvia), Reykjavík (Iceland), Budapest (Hungary), Tehran (Iran), Cairo (Egypt), Vientiane (Laos), Hanoi (Vietnam), Helsinki (Finland), Manila (Philippines), Freetown (Sierra Leone), Brasilia (Brazil); South Korea uses Won, Oman uses Omani Rial, UK uses Pound Sterling, Philippines uses Peso.
-- Institutional Locations: Serum Institute of India (Pune), Tropical Forest Research Institute (Jabalpur), Vikram Solar (Kolkata), Public Affairs Centre & Indian Institute of Astrophysics (Bengaluru), Indian Institute of Biotechnology (Hyderabad).
-- Historical & Electoral Milestones: First Indian woman governor was Sarojini Naidu; Doctrine of Lapse devised by Lord Dalhousie; highest Lok Sabha 2019 polling station was Tashigang, HP (15,256 ft); first US city to ban facial recognition was San Francisco.
-
-
----
-## FILE: `distilled/miscellaneous/document.md`
-
-# document (Distilled Master · 17 Segments)
-
-- **Subject:** `miscellaneous` | **Updated:** 2026-11-28 | **Engine:** `gemini-3.6-flash`
-- **Source:** `chats/document.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/document.md))
-- **Archive Parts:** 2 (`document - Part 01..02.md`)
-- **Concepts:** static gk, banking mains general awareness, country capitals, world currencies, national institutions, demographic statistics, geographical facts, historical milestones, ramsar sites, unesco heritage, indian geography, gi tags, temple architecture, census 2011, international organizations
-
-## Thread Overview & Latest Segments
-(17 segments) This section compiles general awareness and static GK exam questions from bank mains examinations between 2019 and 2026, focusing on geography, infrastructure, and art and culture. Key geography highlights include the Krem Puri sandstone cave in Meghalaya, the 19,300-foot high Umling La Pass, and Census 2011 data. Cultural coverage details UNESCO World Heritage additions such as Sarnath as India's 45th site, regional GI tags, traditional festivals, and historical architectural styles. Compilation of general awareness and static GK questions from major banking mains exams spanning 2019 to 2021 (IBPS PO/Clerk/RRB, SBI PO/Clerk, RB
-
-### Section 17 (`gemini-3.6-flash`)
-Compilation of general awareness and static GK questions from major banking mains exams spanning 2019 to 2021 (IBPS PO/Clerk/RRB, SBI PO/Clerk, RBI Assistant/Grade B, LIC, EPFO, and ESIC). Key topics covered include country capitals, currencies, national and international organizations, geographic statistics, sports figures, and historical milestones. Essential numerical and factual details include population stats, crop classifications, and institutional headquarters across India and globally.
-
-- Geographical & Demographic facts: 3rd most populated country is the USA; 2nd largest tea and tobacco producer is India; highest renewable water resource state is Brazil; 21 zeros exist in Kotipakoti.
-- Capitals & Currencies: Riga (Latvia), Reykjavík (Iceland), Budapest (Hungary), Tehran (Iran), Cairo (Egypt), Vientiane (Laos), Hanoi (Vietnam), Helsinki (Finland), Manila (Philippines), Freetown (Sierra Leone), Brasilia (Brazil); South Korea uses Won, Oman uses Omani Rial, UK uses Pound Sterling, Philippines uses Peso.
-- Institutional Locations: Serum Institute of India (Pune), Tropical Forest Research Institute (Jabalpur), Vikram Solar (Kolkata), Public Affairs Centre & Indian Institute of Astrophysics (Bengaluru), Indian Institute of Biotechnology (Hyderabad).
-- Historical & Electoral Milestones: First Indian woman governor was Sarojini Naidu; Doctrine of Lapse devised by Lord Dalhousie; highest Lok Sabha 2019 polling station was Tashigang, HP (15,256 ft); first US city to ban facial recognition was San Francisco.
-
-### Section 16 (`gemini-3.6-flash`)
-This section compiles general awareness and static GK exam questions from bank mains examinations between 2019 and 2026, focusing on geography, infrastructure, and art and culture. Key geography highlights include the Krem Puri sandstone cave in Meghalaya, the 19,300-foot high Umling La Pass, and Census 2011 data. Cultural coverage details UNESCO World Heritage additions such as Sarnath as India's 45th site, regional GI tags, traditional festivals, and historical architectural styles.
-
-- Umling La Pass in Ladakh, constructed by BRO, sits at an elevation of 19,300 feet.
-- Sarnath was designated as India's 45th UNESCO World Heritage Site.
-- According to the 2011 Census, the rural population of India stands at 833.1 million.
-- Shri Ram Janmbhoomi Mandir in Ayodhya was designed in the Nagara style of temple architecture.
-- The year 2021 marked the 50th anniversary of the signing of the Ramsar Convention.
-
-### Section 15 (`gemini-3.6-flash`)
-This segment reviews bank mains exam questions from 2019 to 2026 across international organizations, Indian polity, constitutional provisions, and environmental geography. It details key governance structures, such as the 3 Union Territories with legislative assemblies and constitutional appointments by the President. Environment and geography topics cover national parks, tiger reserves, and Ramsar sites, alongside global economic agreements like the G7 global corporate tax minimum.
-
-- G7 Finance Ministers agreed on a 15% minimum global corporate tax rate for multinational companies.
-- Only 3 Union Territories in India have their own Legislative Assembly: Delhi, Puducherry, and Jammu & Kashmir.
-- Article 112 of the Indian Constitution refers to the Union Budget as the Annual Financial Statement (AFS).
-- An Electronic Voting Machine (EVM) has a maximum capacity to record 2,000 votes.
-- Sundarban Wetland is the largest Ramsar Site in India by area, while Kuno National Park hosted the first translocated cheetahs from Namibia under Project Cheetah.

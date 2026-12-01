@@ -1,559 +1,650 @@
-# Subject Pack: miscellaneous (Part 1/23)
+# Subject Pack: miscellaneous (Part 1/54)
 
 ## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.80` | concepts: google apps script): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
-- [miscellaneous · Pack] **document · Section 3** (`sim=0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 14-14** (`sim=0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **document · Section 12** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 1/9]
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 1/31]
 
-# Fixing GitHub Actions Workflow Errors
+# AI Knowledge Bundle Index Retrieva[KB]l
 
-> **Model:** gemini-4-hydrogen | **Updated:** 2026-11-28 15:14 UTC
-
----
-
-## User
-
-I needed GitHub to run the jobs that are sent by Google apps script to convert and save Google AI Studio chats as publication-grade pdfs dynamically in Google drive But, GitHub showed error
-
----
-
-## Model
-
-The failure in your workflow run (`exit code 100`) is caused by an outdated Linux package name in your `build-pdfs.yml` file after a recent GitHub Actions runner update.
-
----
-
-### 1. Why it failed (`libgdk-pixbuf2.0-0` error)
-Your workflow uses `runs-on: ubuntu-latest`. Between October and November 2026, GitHub migrated `ubuntu-latest` from Ubuntu 24.04 to **Ubuntu 26.04**.
-
-* In Ubuntu 26.04, the legacy transitional package **`libgdk-pixbuf2.0-0`** was removed; the actual package name is **`libgdk-pixbuf-2.0-0`** (with a hyphen before `2.0-0`).
-* Additionally, modern **WeasyPrint** (v53+, including current releases installed via `pip`) no longer uses `libgdk-pixbuf` or Cairo at all. Its official Ubuntu system dependencies are simply:
-  ```bash
-  libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0
-  ```
-
-**How to fix line 24:** 
-In `.GitHub/workflows/build-pdfs.yml` (step `Install WeasyPrint dependencies and Emoji/Symbol fonts`), either:
-* **Remove `libgdk-pixbuf2.0-0`** (and make sure `libharfbuzz-subset0` is included), **or**
-* **Rename `libgdk-pixbuf2.0-0` to `libgdk-pixbuf-2.0-0`**.
-
-*(Alternatively, pinning `runs-on: ubuntu-24.04` temporarily avoids the Ubuntu 26.04 changes, though updating the package name is the better long-term fix.)*
-
----
-
-### 2. Fix the next step too (prevent a second error on `pip install`)
-Once `apt-get` succeeds, line 28 (`pip install -q weasyprint ...`) is very likely to fail on Ubuntu 24.04 / 26.04 with `error: externally-managed-environment` (PEP 668) because Ubuntu blocks bare `pip install` into system Python.
-
-Fix this by either adding `--break-system-packages` (safe inside a temporary GitHub Actions runner) or adding `actions/setup-python@v5` before that step:
-
-```yaml
-      - name: Install Python packages
-        run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests
-```
-
----
-
-### 3. Updated `build-pdfs.yml`
-*(Note: The right side of line 24 was cropped in your screenshot—if you had additional font packages there beyond Noto/Symbola, keep them in the `apt-get install` list below.)*
-
-```yaml
-name: Build AI Studio PDFs
-
-on:
-  workflow_dispatch:
-
-permissions:
-  contents: write
-
-concurrency:
-  group: ai-studio-pdf-renderer
-  cancel-in-progress: false
-
-jobs:
-  render:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install WeasyPrint dependencies and Emoji/Symbol fonts
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola
-          fc-cache -f
-
-      - name: Install Python packages
-        run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests
-
-      - name: Render PDFs and send back to Google Drive
-        env:
-          GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }}
-          GAS_SECRET: ${{ secrets.GAS_SECRET }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPO: ${{ github.repository }}
-        run: python3 render.py
-```
-
----
-
-### 4. Two quick things to double-check in your repo
-1. **Folder casing (`.GitHub` → `.github`):** In your screenshots, the folder is named `.GitHub/workflows`. Although run `#30` executed, GitHub Actions officially expects lowercase `.github/workflows`. Renaming `.GitHub` to `.github` prevents case-sensitivity issues on Linux runners and with GitHub API calls.
-2. **Repository Secrets & Trigger:** Since `on:` only lists `workflow_dispatch:`, pushing a file into `jobs/` alone won't start the job unless your Google Apps Script also calls GitHub's `dispatches` API endpoint (or you trigger it manually in the Actions tab). Also verify that `GAS_WEBHOOK_URL` and `GAS_SECRET` are added under **Settings → Secrets and variables → Actions**.
+> **Model:** gemini-4-hydrogen | **Updated:** 2026-12-01 07:17 UTC
 
 ---
 
 ## User
 
-But, all the re-runs are failed
+Read every URL above via URL context and answer my question with exact FILE citations. These URLs are arranged temporally from 21 to 37 for the project I am working on. What should we do next?
 
 ---
 
 ## Model
 
-In GitHub Actions, **clicking Re-run (`↻`) on a failed run (like `#30`) does NOT use your new edits** — it always re-runs using the **exact old commit and old `build-pdfs.yml`** from when that run originally started.
-
-### How to run your updated workflow properly
-Instead of clicking **Re-run** on `#30`:
-1. Open your repository on GitHub and tap the **Actions** tab (you may need to tap the `•••` or menu icon on mobile).
-2. Select **Build AI Studio PDFs**.
-3. Tap **Run workflow** → make sure branch **`main`** is selected → tap **Run workflow**.
-
-That will start a **brand-new run** (e.g. `#31`) using your updated `build-pdfs.yml`.
+### URL Context Status
+I read **16 of the 17 URLs** in full (`miscellaneous-p21.md` through `miscellaneous-p33.md`, plus `miscellaneous-p35.md` through `miscellaneous-p37.md`). 
+* **Gap (`miscellaneous-p34.md`):** `google:browse` returned an access error twice for `miscellaneous-p34.md` (`[3.2, 4.1]`), which sits between `[Part 10/14]` (`miscellaneous-p33.md`) and `[Part 12/14]` (`miscellaneous-p35.md`) of `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md`. Nothing below assumes unread content from `miscellaneous-p34.md`.
 
 ---
 
-### If a brand-new run (`#31`+) ALSO fails
-1. Check `.GitHub/workflows/build-pdfs.yml` on `main` to verify your edited file actually saved and committed.
-2. Open the new failed run, expand the **red `✕` step**, and share a screenshot (or paste the error lines) here so we can fix the exact error.
+### Where Your Project Stands (Parts 21 → 37)
+Across `p21`–`p37`, you added `[kb]`/`[core]` folder sync (`FILE: chats/Optimizing Two-Step LLM Routing.md` [Parts 12/14–14/14]), migrated Apps Script state to Drive's `_sync_state.json` and restored the `render.py`-compatible script (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 1/14–8/14]), reviewed `AI-Studio-pdf-worker` upgrades ([Parts 8/14–9/14]), and designed the **2-level `llms.txt` + Packed Distillation + SBI PO 2027 Journey & Mistake Tracker** for `ai-kb` ([Parts 9/14–14/14]).
+
+Here is **what to do next**, ordered so nothing breaks:
 
 ---
 
-## Model
-
-You're very close—you just tapped the **`•••`** button (**New workflow**), which is for creating a brand-new template file instead of running your existing one.
-
-Also, your screenshot still shows **`30 workflow runs`** (latest `#30` from **Nov 24, 18:19**), which confirms no new `#31` run has been started yet.
-
-### Step 1: Make sure your edit is saved first
-1. Go to the **Code** tab → **`.GitHub/workflows`** → **`build-pdfs.yml`**.
-2. Confirm you've replaced the `apt-get` and `pip install` lines with the fix from earlier and **committed the changes** to `main`.
-   *(If you haven't edited it yet, tap the **pencil icon (✏️)**, paste the updated YAML, and tap **Commit changes**.)*
-
----
-
-### Step 2: Start a brand-new run (`#31`) on Mobile
-Go back to the **Actions** screen (your first screenshot above), and **do not tap `•••` (New workflow)**. Instead, use either of these two ways to open your workflow:
-
-* **Option A (Sidebar icon):** Tap the **small square sidebar icon (`◧`) to the LEFT of "All workflows"**, then tap **`Build AI Studio PDFs`**.
-* **Option B (Easier shortcut):** Tap on run **`#30`**, then at the very top of the page tap **`← Build AI Studio PDFs`**.
-
-Once you are on the **`Build AI Studio PDFs`** page:
-1. Tap **`Run workflow`** (inside the blue/gray banner near the top).
-2. Make sure **`Branch: main`** is selected.
-3. Tap the green **`Run workflow`** button.
-
-After a few seconds, refresh the page and **`#31`** will appear at the top. If `#31` shows any new red error, open `#31` and share a screenshot of the failed step!
+### 1. Stabilize & Patch Google Apps Script (`Untitled.gs`) First
+1. **Confirm the PDF flood stop was run:**
+   * Importing the 232 legacy May-2026 `md_sync_*` keys (which had no `p`/`pt`) caused Phase 2 to queue 38 old chats before hitting the 190s time guard and blocking Phase 3 (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 8/14]).
+   * If you haven't already, run `stopPdfFloodAndRestoreBaseline()` once to settle legacy `md_sync_*` records (`rec.pt = rec.t`), cancel any unwanted 38-job workflow run in `AI-Studio-pdf-worker → Actions`, and confirm in **Executions** that `syncCleanMarkdown` returns to ~5–10s with `PDF queued: 0` and Phase 3 (`ai-kb synced`) running unblocked (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 8/14]).
+2. **Verify deployment & clean up temporary helpers:**
+   * Confirm **Deploy → Manage deployments** has a **New version** published for the `_sync_state.json`-aware `doPost(e)` (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 7/14]), and delete temporary functions (`inspectExistingState`, `checkStateAndPdfs`, `migrateLegacyPropsAndUnlockUI`, `stopPdfFloodAndRestoreBaseline`) once verified (`[Part 4/14, Part 8/14]`).
+3. **Fix the `cleanTextArtifacts_()` code-fence bug before syncing code-heavy chats:**
+   * In `FILE: chats/Optimizing Two-Step LLM Routing.md` [Part 13/14] and `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 8/14], `cleanTextArtifacts_()` uses `/```[\s\S]*?```|`[^`\n]+`/g` to stash fenced code blocks.
+   * When a chat contains triple backticks inside a code string (such as `re.sub(r"^```(?:json)?...", ...)` in `distill.py`), that regex ends the fence early and treats the rest of the code as prose—collapsing lines and stripping `()`, `[0]`/`[1]`, and `https://...` URLs (visible directly in `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 9/14–10/14, 12/14–14/14]).
+   * **Next fix:** Replace that regex in `cleanTextArtifacts_()` with a line-by-line fence parser (only opening/closing on lines starting with ```` ``` ````) so embedded regex/string backticks never break Markdown export.
+4. **Remaining deferred Apps Script polish (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 1/14]):**
+   * Batch Phase 2 PDF job pushes via Git Trees API (`1` commit per batch instead of `2N` commits) and add multi-part cleanup (`Part 1` trashing if an earlier-turn edit forces `mode = 'full'`).
 
 ---
 
-## Model
-
-That explains everything! Seeing **`No workflows found`** is because your folder is named **`.GitHub/workflows`** (with a capital **G** and **H** — likely from phone autocorrect).
-
-GitHub Actions is **strictly case-sensitive** and only discovers workflows inside an all-lowercase **`.github/workflows/`** directory.
-
----
-
-### Easiest way to fix it on Mobile (1 minute)
-
-1. Go to **Actions** → tap **`•••`** → **New workflow** (the screen you saw earlier).
-2. Tap **`set up a workflow yourself →`**. 
-   *(This automatically creates the exact lowercase `.github/workflows/` folder for you.)*
-3. Change the filename at the top from `main.yml` to **`build-pdfs.yml`**.
-4. Paste the corrected workflow below into the editor and tap **Commit changes…** → **Commit changes** (to `main`):
-
-```yaml
-name: Build AI Studio PDFs
-
-on:
-  workflow_dispatch:
-
-permissions:
-  contents: write
-
-concurrency:
-  group: ai-studio-pdf-renderer
-  cancel-in-progress: false
-
-jobs:
-  render:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install WeasyPrint dependencies and Emoji/Symbol fonts
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola
-          fc-cache -f
-
-      - name: Install Python packages
-        run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests
-
-      - name: Render PDFs and send back to Google Drive
-        env:
-          GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }}
-          GAS_SECRET: ${{ secrets.GAS_SECRET }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPO: ${{ github.repository }}
-        run: python3 render.py
-```
-
-5. **Clean up the old folder:** Go to **Code** → **`.GitHub/workflows`** → **`build-pdfs.yml`** → tap **`•••`** → **Delete file** → **Commit changes** (deleting the file removes the old `.GitHub` folder automatically).
+### 2. Apply Pending Hardening Edits in `inikashx-hub/AI-Studio-pdf-worker`
+Since you confirmed nothing changed in `AI-Studio-pdf-worker` since the prior day's setup (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 8/14]) and you already run `Squash Git History` weekly (`[Part 9/14]`):
+1. **Patch `render.py` (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 8/14–9/14]):**
+   * Add `409`/`422`/`5xx` SHA-refresh retry + error logging in `delete_github_job`.
+   * Add the `MAX_UPLOAD_PDF_BYTES = 18 * 1024 * 1024` rollover guard in `main()` so an image-heavy `append` safely rolls over to `new_part` instead of hitting Apps Script's `doPost` memory ceiling.
+2. **Patch `.github/workflows/build-pdfs.yml` (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 9/14]):**
+   * Add the `Check for pending jobs` (`has_jobs`) early-exit check and clean `/tmp/apt-cache/partial` + `/tmp/apt-cache/lock` permissions (`chmod -R a+rX`).
+3. **Harden your existing `Squash Git History` workflow (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 9/14]):**
+   * Skip creating `.github/workflows/prune-history.yml`.
+   * Add `concurrency: group: ai-studio-pdf-renderer` (`cancel-in-progress: false`) and replace `git push -f origin main` with `git push --force-with-lease=main:${{ github.sha }} origin main` so a weekly squash never collides with a live PDF run or overwrites a newly queued `jobs/*.json`.
 
 ---
 
-### Now run it!
-Go back to **Actions** → tap the left sidebar icon (`◧`) → you will now see **`Build AI Studio PDFs`** listed under **Workflows**! Tap it → **Run workflow** → **Run workflow**.
+### 3. Deploy the `ai-kb` Upgrade (2-Level Index + Distillation + SBI PO 2027 Tracker)
+Since your repo is still running the **original `build-kb.py`** (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 9/14]), execute the rollout from `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 12/14, 14/14]:
+1. **Add `GEMINI_API_KEY`** under `inikashx-hub/ai-kb` → **Settings → Secrets and variables → Actions** (`[Part 14/14]`).
+2. **Create `core/Mentor Profile.md`** (SBI PO Aug/Sep 2027 targets, Oliveboard/PracticeMock/Guidely/Smartkeeda platforms, and `[TRACK | ...]` coaching rule) (`[Part 12/14, Part 14/14]`).
+3. **Create `distill.py`** (5-chat packed batching + `13s` pacing for 70–80 chats/day, 5-model Free-Tier cascade `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → offline fallback, generating `distilled/`, `tracker/journal.json`, `core/Weak Areas & Mistake Radar.md`, `core/Mock Scoreboard.md`, and `core/Preparation Timeline.md`) (`[Part 12/14, Part 14/14]`).
+4. **Edit `build-kb.py` and `.github/workflows/build-kb.yml` in place** (adds 2-level `llms.txt` → `topics/llms-*.txt`, `distilled/` packs, `hot-recent.md` compact digest + inline summaries, `hot-core.md` >34 KB split, **Journey & Mistakes** tab in `index.html`, and runs `distill.py` before `build-kb.py`) (`[Part 12/14–14/14]`).
+   * **Important warning:** **Do not copy-paste `distill.py`, `build-kb.py`, or `build-kb.yml` from `miscellaneous-p35.md`–`p37.md`!** Because of the `cleanTextArtifacts_()` fence bug above, those archived exports have broken syntax: `RAW_BASE = f""` (URL stripped), `TODAY = date.today` (empty `()` stripped), `known_chapters` / `hits` / `previews` (missing `[0]`/`[1]`), `(0?|1\d|2)` (corrupted regex), and collapsed single-line blocks (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 12/14–14/14]). Copy from your original chat session or request fresh, uncorrupted copies of those 3 files before committing.
+5. **Run `Build AI Knowledge Bundles → Run workflow`** once to verify `distilled/`, `tracker/journal.json`, `_ai_bundles/topics/llms-*.txt`, and the **Journey & Mistakes** UI tab deploy cleanly (`[Part 14/14]`).
+6. **Optional cleanup:** Check whether you want to keep both `chats/Optimizing Two-Step LLM Routing.md` (`p21`–`p23`) and `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` (`p24`–`p37`), and consider creating a `Mock Score Log [core]` chat in Drive + pasting the `core/Mentor Profile.md` coaching protocol into your subject chats' System Instructions (`[Part 12/14, Part 14/14]`).
 
-*(This also fixes your Google Apps Script integration, because Apps Script's API dispatch call looks for `.github/workflows/build-pdfs.yml` too.)*
-
----
-
-## Model
-
-Great news: **your GitHub Actions workflow is now completely fixed!** 
-`Install WeasyPrint dependencies` and `Install Python packages` both passed (green checkmarks ✅), and `render.py` actually ran and found **`117 queued jobs`**.
-
-The new error is inside **`render.py` at line 163**:
-```python
-res_json = resp.json()
-requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
-```
-This means `render.py` made an HTTP request (almost certainly to your **Google Apps Script webhook** `GAS_WEBHOOK_URL`), and instead of returning JSON, the server returned either **an empty response** or **an HTML page** (such as a Google login or Apps Script error page).
-
----
-
-### Check these 4 things first (most common Google Apps Script causes)
-
-1. **Web App access must be "Anyone":** 
-   In Google Apps Script → **Deploy → Manage deployments**, make sure:
-   * **Execute as:** `Me`
-   * **Who has access:** **`Anyone`** *(if it's set to "Only myself", Google returns an HTML Sign-In page instead of JSON).*
-2. **Check `GAS_WEBHOOK_URL` in GitHub Secrets:** 
-   In GitHub → **Settings → Secrets and variables → Actions**, verify `GAS_WEBHOOK_URL` is the **`.../exec`** URL (not `/dev`), with no extra spaces or missing characters.
-3. **Check Apps Script "Executions" for crashes:** 
-   Open your Google Apps Script project → **Executions** (left menu) and look at the latest `doPost` run. If `doPost(e)` threw an error (for example, Drive permission error, missing folder ID, or bad payload), Google returns an HTML error page instead of JSON.
-4. **Make sure `doPost(e)` returns JSON:** 
-   Every return path in your Apps Script `doPost(e)` must return:
-   ```javascript
-   return ContentService
-     .createTextOutput(JSON.stringify({ ok: true }))
-     .setMimeType(ContentService.MimeType.JSON);
-   ```
-   *(If you edit Apps Script code, you must click **Deploy → Manage deployments → Edit (✏️) → Version: New version → Deploy** for the live `/exec` URL to update.)*
-
----
-
-### How to see the exact hidden message in 10 seconds
-If the 4 checks above look right, open **`render.py`** in GitHub, tap **Edit (✏️)**, and right **above line 163** (`res_json = resp.json()`), add two debug lines:
-
-```python
-print("Status:", resp.status_code, "Final URL:", resp.url)
-print("Response preview:", resp.text[:500])
-```
-
-Run the workflow again — the Actions log will print the exact HTTP status and Google response body. 
-*(You can also paste `render.py`—especially lines 120–171—here and I'll pinpoint the exact bug for you.)*
+If you'd like, tell me which step you want to execute first—I can immediately output **clean, syntax-verified, ready-to-paste code** for either **(A)** the `cleanTextArtifacts_()` line-fence patch in `Untitled.gs`, **(B)** `AI-Studio-pdf-worker` (`render.py` + `build-pdfs.yml` + `squash-history.yml`), or **(C)** the uncorrupted `distill.py` + `build-kb.py` + `build-kb.yml` for `ai-kb`.
 
 ---
 
 ## User
 
-App script gives .md files
+Before execution; Right now, our architecture processes intra URL content nicely. I need it to process inter URLs through semantic also.
 
 ---
 
 ## Model
 
-Got it — **that first part (Apps Script sending `.md` files into GitHub's `jobs/` folder) already worked**, which is why the log printed:
-> `Found 117 queued jobs.`
+Pausing before execution is the right call. Right now, `ai-kb` routes and bundles purely by **Drive folder and chronology** (`_ai_bundles/packs/<subject>-pN.md`, `_ai_bundles/topics/llms-<subject>.txt`, and `hot-recent.md` in `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 5/14, 12/14–14/14])—so each URL is an **intra-URL / intra-folder island**. That causes three blind spots:
+1. Large catch-all folders like `miscellaneous` (37 packs) mix unrelated topics (`Apps Script`, `PDF Worker`, `Distillation`, `SBI PO Strategy`) with no topic-level URL routing.
+2. Related discussions in different folders or dates (e.g., an Oliveboard DI error in `miscellaneous` vs. a ratio shortcut in `quant`, or `chats/Optimizing Two-Step LLM Routing.md` vs. `chats/miscellaneous/Optimizing Two-Step LLM Routing.md`) never link to one another.
+3. `distill.py` summarizes chats independently without synthesizing cross-chat patterns across URLs.
 
-The crash at **`render.py` line 163 (`res_json = resp.json()`)** is happening at the **next step** — when `render.py` makes an HTTP request (using Python's `requests` library) and receives **HTML or an empty reply instead of JSON**. Usually that's when `render.py` tries to send the finished PDF back to your Google Apps Script webhook (`GAS_WEBHOOK_URL`) so Drive can save it.
-
-### Two quick ways to pinpoint and fix it right now:
-
-1. **Share `render.py` (especially lines 120–171):** 
-   Open `render.py` in your repo and paste its contents (or screenshots of lines 120–171) here — along with your Google Apps Script code (especially `doPost`, if it has one). That will show us the exact URL and payload at line 163.
-
-2. **Check if your Apps Script Web App (`GAS_WEBHOOK_URL`) is actually set up to receive PDFs:** 
-   * If your Apps Script **only** pushes `.md` files to GitHub and doesn't yet have a **`doPost(e)`** function deployed as a **Web App** (with **"Who has access: Anyone"**), or if `GAS_WEBHOOK_URL` in GitHub Secrets points to the wrong/old URL, `resp.json()` will immediately fail with this exact `JSONDecodeError`.
-   * If you want to see the exact HTTP error in the GitHub log right away, add these 2 lines right above line 163 (`res_json = resp.json()`) in `render.py`:
-     ```python
-     print("Status:", resp.status_code, "URL:", resp.url)
-     print("Body:", resp.text[:500])
-     ```
+Because your KB is a **static GitHub Pages / `raw.githubusercontent.com` repo** queried via **AI Studio URL Context**, we can build **inter-URL semantic processing at build time** (in GitHub Actions) without needing a vector database and without draining your `~20 RPD` `gemini-4-hydrogen` generation quota.
 
 ---
 
-## Model
+### Proposed Inter-URL Semantic Architecture (4 Static Layers)
 
-Thanks — seeing `render.py` makes the exact failure point 100% clear.
+#### 1. Incremental Semantic Vectors (`tracker/embeddings.json`) — Separate Free-Tier Quota
+* **What gets embedded:** Only each file's **distilled summary + title + topic/error tags** (~150–250 tokens per chat) plus `core/*.md` and `kb/` chapter summaries—never raw multi-MB chat logs.
+* **Model & Quota:** Uses **`gemini-embedding-001`** (`outputDimensionality: 768` via Matryoshka scaling, `2,048` max input tokens) ``. Its Free Tier sits on a **separate quota pool** from text generation (`100 RPM`, `30,000 TPM`, `1,000 RPD`) ``. At **70–80 chats/day**, embedding distilled summaries uses ~15K tokens/day (~4 batched `batchEmbedContents` calls), and `content_sha1` caching means existing files cost **0 calls** on future runs.
+* **Zero-API Deterministic Fallback:** If `GEMINI_API_KEY` is absent or rate-limited, a pure-Python **TF-IDF + concept-tag cosine vector** fallback computes links locally with zero extra dependencies.
+* **Compact Storage:** Vectors are stored compactly (base64 `float16` or quantized `int8`—~1.5 KB/doc, so 1,000 docs ≈ ~1.5 MB) to avoid bloating git history.
 
-Your PDF rendering (`build_pdf_bytes`) **already succeeded**. The crash happens on **lines 152–163**, right when `render.py` tries to send the finished PDF back to your Google Apps Script webhook (`GAS_WEBHOOK_URL`):
+#### 2. Inter-URL Semantic Graph & In-File Backlinks (`tracker/semantic_graph.json`)
+* Every build computes cross-repo cosine similarity (boosted by shared `[TRACK]` topic/error tags and filtering out same-chat multi-part neighbors so `Part 12` doesn't waste slots pointing only to `Part 13`).
+* **Direct Inter-URL Injection into Files:** `build-kb.py` injects a compact `## 🔗 Semantically Related URLs` block at the top of every `_ai_bundles/packs/<subject>-pN.md` and `distilled/<subject>/<file>.md`, containing the exact `https://raw.githubusercontent.com/...` URLs and similarity reasons for its **top 5 cross-pack / cross-subject matches**.
+  * *Why this matters for URL Context:* Giving Gemini **any single URL** automatically exposes the exact semantic neighbor URLs it should fetch next or reference across folders.
+* **Cross-URL Duplicate / Evolution Flags:** Pairs with similarity `>= 0.90` across folders (such as `chats/Optimizing Two-Step LLM Routing.md` vs. `chats/miscellaneous/Optimizing Two-Step LLM Routing.md`) are flagged in `semantic_graph.json` and `llms-semantic.txt` so you don't burn context window on superseded copies.
 
-```python
-resp = requests.post(
-    GAS_WEBHOOK_URL,
-    json={
-        'secret': GAS_SECRET,
-        'sourceId': job['sourceId'],
-        'updatedMs': job['updatedMs'],
-        'pdfName': f"{job['baseName']}.pdf",
-        'pdfB64': pdf_b64
-    },
-    timeout=90
-)
-res_json = resp.json()   # <-- crashes here
-```
+#### 3. Cross-Folder Semantic Routing & Synthesis (`llms-semantic.txt` + `_ai_bundles/semantic/*.md`)
+* **Cluster across ALL folders:** Greedy/agglomerative cosine clustering groups semantically related URLs regardless of which Drive folder they came from (e.g., separating `miscellaneous-p1..p37` into distinct `Apps Script Sync`, `PDF Worker Hardening`, and `SBI PO Tracker` clusters).
+* **`_ai_bundles/llms-semantic.txt` (linked at the top of root `llms.txt`):** Acts as a **2nd routing axis** alongside `topics/llms-<subject>.txt`—when you paste `llms.txt`, Gemini can route by **meaning/concept** across folders instead of folder guesses.
+* **Virtual Semantic Packs (`_ai_bundles/semantic/<cluster-slug>.md`, `< 34 KB` each):** Each active cluster gets a compact semantic pack combining the distilled notes of its member chats + direct `raw.githubusercontent.com` URLs to the full source packs.
+* **Cross-URL Meta-Synthesis (`core/Semantic Synthesis.md`):** Optional **1 generation call per workflow run** over the top 3–5 active clusters with new chats synthesizes multi-chat trends (e.g., *"Across 6 DI chats in Quant + Oliveboard Mocks, errors shifted from ratio conversion to 2-step approximation"*).
 
-`render.py` expects Google Apps Script (`doPost`) to reply with JSON like `{"ok": true}`, but `GAS_WEBHOOK_URL` returned **HTML or an empty response instead of JSON**.
-
----
-
-### Step 1: Make `render.py` print Google's exact hidden error
-In **`render.py`**, tap **Edit (✏️)** and replace line **163** (`res_json = resp.json()`) with this (keep the same 8-space indentation):
-
-```python
-        try:
-            res_json = resp.json()
-        except Exception:
-            raise RuntimeError(
-                f"Non-JSON response for {fname} "
-                f"(status={resp.status_code}, url={resp.url}): {resp.text[:500]}"
-            )
-```
-
-Commit that and run the workflow again. Look at what the new error prints:
-* **URL starts with `accounts.google.com` or HTML mentions Sign-In:** In Google Apps Script → **Deploy → Manage deployments → Edit (✏️)**, set **Who has access** to **`Anyone`** (and deploy a **New version**).
-* **Body says `Script function not found: doPost`:** Your Apps Script deployment does not have a `doPost(e)` function deployed yet (or needs a **New version** deployment).
-* **Body says `Exception: ...`:** `doPost(e)` crashed inside Google Apps Script — check that error message (and Apps Script → **Executions**).
-* **Status `404` / `Page Not Found`:** Double-check your `GAS_WEBHOOK_URL` secret in GitHub (**Settings → Secrets and variables → Actions**) to verify it matches the exact **`.../exec`** deployment URL.
+#### 4. GitHub Pages UI (`index.html`) — Semantic Explorer & 1-Tap Cluster Bundles
+* Adds a **`🧠 Semantic Clusters`** view alongside `Packs`, `Distilled`, and `Journey & Mistakes`.
+* Every pack/distilled/mistake card shows its **Top-5 Semantically Related URLs** (across folders) with a **"Copy Semantic Bundle (Top-5 URLs)"** button for one-tap pasting into Google AI Studio.
+* Includes a **lightweight client-side search index** (`_ai_bundles/search-index.json`) in `index.html` so typing a concept/error instantly ranks matching URLs + their cross-linked neighbors directly in your browser.
 
 ---
 
-### Step 2: Paste your Google Apps Script code if you'd like me to check it
-If you paste your Apps Script code (or screenshot the new `Non-JSON response` error after running Step 1), I can tell you the exact fix on the Apps Script side too.
+### Clean Pipeline Execution Order (`build-kb.yml`)
+1. `distill.py` → Distills new/updated chats (`5 chats/call`, `<=16` calls) → updates `distilled/`, `tracker/journal.json`, and `core/` trackers.
+2. `semantic.py` *(new modular script)* → Incrementally embeds changed summaries (`gemini-embedding-001` `` + TF-IDF fallback) → updates `tracker/embeddings.json`, `tracker/semantic_graph.json`, and optional `core/Semantic Synthesis.md`.
+3. `build-kb.py` → Generates subject packs (now with `## 🔗 Semantically Related URLs` headers), `llms.txt` + `topics/llms-*.txt` + `llms-semantic.txt` + `_ai_bundles/semantic/*.md`, `hot-recent.md`, `search-index.json`, and the upgraded `index.html`.
 
 ---
 
-## Model
+### Two Quick Confirmations Before I Generate the Clean Files
+1. **Architecture layout:** Should I keep the semantic engine in its own clean **`semantic.py`** module (called between `distill.py` and `build-kb.py` in `build-kb.yml`) so each stage stays easy to debug? *(Recommended)*
+2. **Scope of synthesis:** Do you want the **1-call/run Cross-URL Synthesis (`core/Semantic Synthesis.md`)** enabled by default, or embeddings + cross-URL linking + semantic packs only (saving that 1 generation call/run)?
 
-That diagnostic line nailed it: **`status=401`** (Unauthorized) with a Google Sign-In HTML page (`<!DOCTYPE html>...`).
-
-This happens when Google Apps Script blocks GitHub Actions from accessing your webhook URL. There are two exact causes to check:
-
----
-
-### 1. Set "Who has access" to `Anyone` in Apps Script (most common)
-By default, Apps Script Web Apps are set to **`Only myself`** (or `Anyone with a Google account`), which rejects GitHub Actions with **`401`** because GitHub isn't signed into your Google account.
-
-1. Open your project at **`script.google.com`**.
-2. Click **Deploy → Manage deployments**.
-3. Click the **Edit (✏️)** icon on your Web App deployment.
-4. Set:
-   * **Execute as:** **`Me`**
-   * **Who has access:** **`Anyone`** *(not "Only myself" and not "Anyone with Google account")*
-5. Under **Version**, choose **New version** (if available) and click **Deploy**.
-
-*(Note: If you are using a work/school Google Workspace account and **`Anyone`** isn't listed, your admin blocks public Web Apps — you'll need to host the Apps Script on a personal `@gmail.com` account instead.)*
-
----
-
-### 2. Verify `GAS_WEBHOOK_URL` ends in `/exec` (not `/dev`)
-1. Copy the **Web app URL** shown in **Deploy → Manage deployments** — it must look like:
-   ```text
-   https://script.google.com/macros/s/AKfycb.../exec
-   ```
-   *(If your secret uses a test URL ending in **`/dev`**, Google always returns **`401`** to external requests.)*
-2. In your GitHub repository → **Settings → Secrets and variables → Actions** → update **`GAS_WEBHOOK_URL`** so it matches that exact **`.../exec`** URL (no extra spaces).
-
----
-
-Once those two are set, trigger **`Build AI Studio PDFs`** again in GitHub **Actions**. You should start seeing `Delivered: ....pdf` in the logs! (If it throws a new error, share the screenshot and we'll fix that too.)
-
----
-
-## Model
-
-**Awesome — it's working!** You can see lines 58–60 delivering finished PDFs (`RBI's Ways and Means Advances Explained.pdf`, `Foot Ulcer Image Generation.pdf`, `Solving Age Problems Using Shortcuts.pdf`, plus the ~50 jobs above them) straight into your Google Drive, and those completed jobs were automatically removed from `jobs/`.
-
-### Why it stopped at line 67 (`Lock timeout`)
-```text
-{'ok': False, 'error': 'Lock timeout: another process was holding the lock for too long.'}
-```
-This happened because your **scheduled Google Apps Script trigger** (scanning Drive for `.md` files and queuing jobs) started running at the **same time** `render.py` was calling `doPost` to save PDFs. Both scripts share Google Apps Script's `ScriptLock`, and the background trigger held the lock longer than `doPost`'s `waitLock(...)` timeout.
-
-Right now `render.py` gives up immediately if Apps Script says `Lock timeout` once.
-
----
-
-### Fix: Add automatic retry when Apps Script's lock is busy
-In **`render.py`**, replace lines **152–174** (from `resp = requests.post(` down to `print(f"Delivered: {job['baseName']}.pdf")`) with this retry-safe version (keep the same 8-space indentation inside `for fname in job_files:`):
-
-```python
-        import time
-
-        for attempt in range(1, 5):
-            try:
-                resp = requests.post(
-                    GAS_WEBHOOK_URL,
-                    json={
-                        'secret': GAS_SECRET,
-                        'sourceId': job['sourceId'],
-                        'updatedMs': job['updatedMs'],
-                        'pdfName': f"{job['baseName']}.pdf",
-                        'pdfB64': pdf_b64
-                    },
-                    timeout=90
-                )
-                try:
-                    res_json = resp.json()
-                except Exception:
-                    raise RuntimeError(
-                        f"Non-JSON response for {fname} "
-                        f"(status={resp.status_code}, url={resp.url}): {resp.text[:500]}"
-                    )
-
-                if res_json.get('ok'):
-                    break
-
-                err_msg = str(res_json.get('error', res_json))
-                if 'lock timeout' in err_msg.lower() and attempt < 4:
-                    wait_s = attempt * 15
-                    print(f"Lock busy for {fname}, retrying in {wait_s}s (attempt {attempt}/4)...")
-                    time.sleep(wait_s)
-                    continue
-                raise RuntimeError(f"Callback failed for {fname}: {res_json}")
-            except Exception as e:
-                if attempt < 4 and ('lock timeout' in str(e).lower() or 'timed out' in str(e).lower()):
-                    wait_s = attempt * 15
-                    print(f"Retrying {fname} in {wait_s}s (attempt {attempt}/4): {e}")
-                    time.sleep(wait_s)
-                    continue
-                raise
-
-        delete_github_job(f'jobs/{fname}')
-        print(f"Delivered: {job['baseName']}.pdf")
-```
-
-### What happens when you run it again
-1. The ~50+ PDFs that already printed `Delivered:` were **already deleted from `jobs/`**, so it won't redo them — it will pick up right where it stopped (`1SP_ZBHHEN3_TAwtgf5TZHeNK_3J3UTGX.json`).
-2. Whenever your Apps Script trigger temporarily holds the lock, `render.py` will pause (`15s`, `30s`, `45s`) until Apps Script finishes, then continue delivering the rest of the queue automatically.
-
-*(Optional long-term tip for Apps Script: if your background Drive-scanner trigger holds `LockService.getScriptLock()` across slow GitHub API uploads, changing the scanner so it only locks briefly when updating `PropertiesService`—instead of holding the lock during the whole scan—will stop it from blocking `doPost` in the first place.)*
+Once you confirm (or say "go ahead with recommended defaults"), I will output the **complete, uncorrupted, ready-to-commit files** for:
+* Apps Script `cleanTextArtifacts_()` fence-fix patch (`Untitled.gs`)
+* `AI-Studio-pdf-worker` patches (`render.py`, `build-pdfs.yml`, `squash-history.yml`)
+* `ai-kb` (`core/Mentor Profile.md`, `distill.py`, `semantic.py`, `build-kb.py`, `.github/workflows/build-kb.yml`).
 
 ---
 
 ## User
 
-Still, there are many errors appear in pdfs such as $, /etc
+Go ahead with the recommended defaults. But, give me complete code files.
 
 ---
 
 ## Model
 
-**search** weasyprint render latex math python markdown weasyprint mathml support OR svg math Let's check the search results on WeasyPrint MathML / LaTeX rendering! Look at `1.2.1` and `1.2.2`:
-- WeasyPrint **does NOT support MathML** natively (`1.2.1`, `1.2.2` — WeasyPrint does not have built-in MathML layout!).
-- Look at `1.2.4` and `1.1.3` (`matplotlib.mathtext` -> SVG, or `latex2svg` / `sympy` / Node KaTeX / `ziamath`!):
-  WAIT: let's check `ziamath` or `matplotlib` or `katex` (Node.js!) in GitHub Actions! WAIT A SECOND!! Remember the GitHub Actions runner (`ubuntu-latest`) ALREADY HAS **Node.js** preinstalled?! OR Python **`matplotlib` / `ziamath`**! Hold on—let's check `ziamath` vs `katex` vs `matplotlib` vs pure Python LaTeX-to-HTML! Let's run a quick search on `ziamath` and `katex` CLI in Python/WeasyPrint to know what's cleanest, fastest, and prettiest for publication-grade PDFs!I inspected all 5 pages of the PDF—great news that the pipeline works end-to-end now, and the layout/cards/tables look clean, **except for 3 clear formatting bugs** visible on Pages 1–4:
+Below are the **complete, ready-to-commit files** implementing the approved defaults across your stack:
 
-1. **Raw LaTeX code isn't rendered:** Formulas like `$$\text{Sum}(L + M + H) = 3(S - 6) = \mathbf{3S} - 18$$`, `\frac{S}{K}`, `\implies`, `\times`, and `\dots` print as plain text because WeasyPrint only renders HTML/CSS/SVG (not LaTeX or browser JavaScript like MathJax).
-2. **Corrupted `$` delimiters:** Single-letter variables got mangled — e.g. `$H$` became `$HS`, `$L$` became `$LS`, `$M$` became `$MS`, `$S$` became `$$$` or `$$S$$`, and `= $L$` became `$= L$`.
-3. **Broken Markdown `*` / bold / bullets:** Stray asterisks appear inline (like `statements:*`, `variable.*`, `be:*`), flipping bold formatting across whole sentences.
+* **Google Apps Script (`Untitled.gs`):** Full schema-compatible script from `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 7/14–8/14], with the **`cleanTextArtifacts_()` CommonMark fence-parser fix** so code blocks containing backtick regexes never corrupt exports again.
+* **`inikashx-hub/AI-Studio-pdf-worker`:** Complete `.github/workflows/squash-history.yml` (pasted in full in [Part 9/14]) plus the exact surgical patches for `render.py` and `.github/workflows/build-pdfs.yml` *(the full originals of those two files reside in pre-`p21` packs not included in your URL list, so I am not guessing unseen Playwright lines; paste those two if you want full merged files)*.
+* **`inikashx-hub/ai-kb`:** Complete `core/Mentor Profile.md`, `.github/scripts/distill.py`, `.github/scripts/semantic.py` (**new inter-URL semantic engine** using `gemini-embedding-001` + TF-IDF fallback, cross-folder clustering, duplicate detection, and 1-call `core/Semantic Synthesis.md`), `.github/scripts/build-kb.py` (with `## 🔗 Semantically Related URLs` headers in packs/distilled files, `llms-semantic.txt`, `_ai_bundles/semantic/*.md`, 2-level `llms.txt`, `hot-recent.md`, `search-index.json`, and 4-tab `index.html`), and `.github/workflows/build-kb.yml`.
 
 ---
 
-### Let's inspect the Markdown/HTML logic so we fix all 3 at once
+## 1. Google Apps Script — `Untitled.gs`
 
-The code that builds HTML from Markdown is in **lines 1–125 of `render.py`** (we only saw lines 123–171 earlier).
+*(Paste into your Apps Script project, save, run `syncCleanMarkdown` manually once to verify, and publish a **New version** under **Deploy → Manage deployments**.)*
 
-Please share:
-1. **Lines 1–125 of `render.py`** (paste the text or screenshots of lines 1–125).
-2. **A quick check on the source `.md` in Google Drive:** Open `"Solving Math Questions Under 30s"` (the `.md` file in Google Drive) and check whether lines like `Find $H$:` or `coefficients:*` look normal there (`**1. Find $H$:**`) or already have `$HS` / `:*`. 
-   *(That tells us immediately whether the corruption happens inside your Google Apps Script `.md` export or inside `render.py`.)*
+```javascript
+// --- CONFIGURATION ---
+const CONFIG = {
+  SOURCE_FOLDER_NAMES: ['Google AI Studio'],
+  PDF_FOLDER_NAME: 'AI Studio PDF',
+  KB_ROOT_FOLDER_NAME: 'KB',
+  GITHUB_REPO: 'inikashx-hub/AI-Studio-pdf-worker',
+  KB_GITHUB_REPO: 'inikashx-hub/ai-kb',
+  STATE_FILE_NAME: '_sync_state.json',
 
-Once I see lines 1–125 of `render.py`, I can update it to:
-* Fix the `$` and `*` parsing/escaping bug.
-* Properly render inline and block LaTeX math (`$...$` and `$$...$$`) into crisp vector SVG equations inside WeasyPrint (using a pure-Python renderer like **`ziamath`** with a clean Unicode fallback) so fractions, bold math, arrows, and symbols look like a real textbook.**search**
-ziamath weasyprint inline svg math katex npm weasyprint html pdf math Let's check `ziamath` + `katex`! Look at the search results:
-1. **`ziamath`** (`pip install ziamath`, uses `latex2mathml` + `ziafont` with built-in STIX Two Math font, pure Python, outputs inline `<svg>` paths directly into HTML, works natively in WeasyPrint with zero LaTeX/Node/browser required [1.1.1, 1.1.2, 1.1.3]!).
-   - Wait: how does `ziamath` handle `\mathbf{3S}`, `\text{Sum}`, `\implies`, `\dots`, `\frac{S}{K}`, `\times`? Let's verify quickly if `ziamath` supports `\text{...}`, `\mathbf{...}`, `\implies`, `\dots`!
-2. **Even better — `katex` (or `mathjax` Node package) in GitHub Actions!**
-   Wait: look at the second search (`katex npm weasyprint`) [2.1.1, 2.2.1]: Does WeasyPrint support KaTeX's HTML+CSS output? Careful! WeasyPrint has quirks with KaTeX's HTML/CSS baseline/fractions (especially `vertical-align` / negative margins / complex CSS rules in KaTeX CSS, see result `2.2.1` and classic WeasyPrint+KaTeX issues — MathJax **SVG** output via `mathjax-full` / `tex2svg` in Node.js OR `ziamath` SVG in Python gives **pixel-perfect vector `<svg>`** in WeasyPrint because WeasyPrint renders `<svg>` natively with zero CSS layout hacks!!). Wait — let's verify **`mathjax` / `tex-svg`** via Node.js vs **`ziamath`** in Python! Let's check `ziamath` LaTeX support AND `mathjax-full` / `mathjax` CLI on Ubuntu 26.04! Remember Node.js is ALREADY preinstalled on GitHub Actions `ubuntu-latest` (`node` + `npm` are built into every runner image)! Let's do one quick search to verify `ziamath`'s `\text`/`\mathbf`/`\implies` support vs `mathjax` Node SVG.**search** ziamath latex2mathml text mathbf implies dots mathjax-node OR mathjax-full convert tex to svg nodejs Let's inspect those results! Look at `1.2.1` (`ziamath` docs) and `2.1.2` (`mathjax-full` official Node API):
-- Look at `ziamath` (`1.2.1`!): `ziamath` uses `latex2mathml`, and look at `1.1.1`: `\implies` or certain LaTeX macros in `latex2mathml` can occasionally hit unsupported/quirky mappings (`\dots`, `\implies` -> `\Rightarrow`, `\mathbf` vs `\boldsymbol`, etc.), AND `ziamath` has limited CSS color/font-matching compared to MathJax.
-- NOW look at **`mathjax-full`** (`2.1.2`, official MathJax v3/v4 Node package, or `mathjax` npm package!) [2.1.2]:
-  **MathJax v3 (`mathjax-full` `tex -> svg`)** is literally the gold standard that **Google AI Studio itself uses in the browser** to render `$...$` and `$$...$$`!
-  - It handles **100% of LaTeX math macros** Gemini/AI Studio outputs: `\text{}`, `\mathbf{}`, `\frac{}{}`, `\implies`, `\dots`, `\times`, `\sqrt{}`, `\begin{aligned}...\end{aligned}`, `\boxed{}`, `\le`, `\ge`, matrices, colors, everything!
-  - Because it outputs **pure `<svg>`** (with `fontCache: 'none'`, so every SVG is completely self-contained with `<path>` elements — no external WOFF fonts or CSS hacks needed!), **WeasyPrint renders every inline and display equation with publication-grade typography and crisp vectors!**
+  MAX_EXECUTION_MS: 190 * 1000,   // ~3m10s soft guard (Apps Script cap is 6m)
+  MAX_JSON_BYTES: 18 * 1024 * 1024, // Skip >18MB raw files to prevent OOM
+  PDF_MAX_JOBS_PER_RUN: 10,
+  KB_MAX_BATCH_FILES: 25,
+  KB_BATCH_HOURS: 4,
+  FORCE_FULL_REPAIR_DAYS: 21,
+  CHECKPOINT_EVERY_FILES: 20,
 
-Wait — we STILL need to see **lines 1–125 of `render.py`** first before writing any code edit, because:
-1. Seeing the source `.md` file just proved the `.md` file has normal `**$S$**` and `**Find $H$:**`, whereas the PDF had `$$$` / `$$S$$` / `Find $HS:`!
-2. That means **either `render.py` (lines 1–125) OR Google Apps Script (when creating the `.json` job)** is corrupting `**$H$:**` → `Find $HS:` and `**$S$**` → `$$$` / `$$S$$`!
-3. And we also saw the `.md` file literally has `:*` and `.*` (missing newlines before bullet lists from AI Studio).
+  ALLOWED_SOURCE_EXTS: {
+    '.json': true,
+    '.md': true,
+    '.txt': true,
+    '.markdown': true
+  },
+  IGNORED_EXTENSIONS_REGEX: /\.(pdf|png|jpe?g|gif|webp|zip|rar|7z|mp3|mp4|wav|mov|epub|docx?|xlsx?|pptx?|exe|bin)$/i
+};
 
-Let's reply clearly and concisely right now:
-1. Tell them **what the `.md` file just proved**:
-   - **Finding 1 (Mangled `$HS`, `$$$`, `$$S$$`):** In your source `.md` file, those lines are actually clean (`**Find $H$:**`, `**$S$**`). So the `$` corruption is happening **either inside lines 1–125 of `render.py`** or inside **your Google Apps Script when converting `.md` → `.json`**.
-   - **Finding 2 (Stray `:*` and `.*`):** Those `:*` and `.*` characters (`statements:*`, `variable.*`, `be:*`) are literally inside the source `.md` file because AI Studio omitted newlines before `* ` bullet points. We can auto-fix those cleanly with a line-break rule in `render.py`!
-   - **Finding 3 (Raw `$...$` / `\frac` / `\mathbf`):** WeasyPrint can't run MathJax JS, so once we see lines 1–125 of `render.py`, we can upgrade `render.py` to render every `$...$` and `$$...$$` formula into crisp **vector SVG equations** (e.g., via MathJax SVG or Python `ziamath`)!
-2. **Next step:** Ask them to share **lines 1–125 of `render.py`** (and, if possible, a screenshot/snippet of the part of their **Google Apps Script** that builds the `.json` job from `.md` — or check one `.json` file in `jobs/` to see if `mdText` inside the `.json` already has `$HS` / `$$$`).
+const STATE_CACHE = {
+  fileId: null,
+  dirty: false
+};
 
-Everything is 100% grounded in what we directly observed in the PDF and the `.md` file! Let's write a clear, helpful response.Sharing the original `.md` file just revealed two huge clues:
+// --- PROPERTY & STATE HELPERS ---
+function ensureConfigProps_() {
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('GITHUB_BRANCH')) props.setProperty('GITHUB_BRANCH', 'main');
+  if (!props.getProperty('KB_GITHUB_BRANCH')) props.setProperty('KB_GITHUB_BRANCH', 'main');
+  if (!props.getProperty('KB_GITHUB_REPO')) props.setProperty('KB_GITHUB_REPO', CONFIG.KB_GITHUB_REPO);
+  if (!props.getProperty('GITHUB_REPO')) props.setProperty('GITHUB_REPO', CONFIG.GITHUB_REPO);
+}
 
-1. **The stray `:*` and `.*` (`statements:*`, `variable.*`, `be:*`) are already in the `.md` file itself** — AI Studio omitted the newline before those `* ` bullet points. We can automatically split those into clean bullet lists inside `render.py`.
-2. **The broken `$` signs (`$HS`, `$LS`, `$MS`, `$$$`, `$$S$$`) are NOT in the `.md` file!** 
-   In your `.md` file, they are clean (`**Find $H$:**`, `**$S$**`). That means something **between the `.md` file and WeasyPrint**—either inside **lines 1–125 of `render.py`** or inside **your Google Apps Script when packing the `.md` into a `.json` job**—is corrupting bold math like `**$H$**` and `**$S$**`.
+function getConfigValue_(key, fallback) {
+  const val = PropertiesService.getScriptProperties().getProperty(key);
+  return (val !== null && val !== undefined && String(val).trim() !== '') ? String(val).trim() : fallback;
+}
 
----
+function getAiKbToken_() {
+  return getConfigValue_('AI_KB_TOKEN', '') || getConfigValue_('GITHUB_TOKEN', '');
+}
 
-### What I need to fix all of it cleanly
-Please share:
-1. **Lines 1–125 of `render.py`** (screenshots or pasted text).
-2. *(Optional check)* Your **Google Apps Script** function that reads `.md` files and pushes `.json` to GitHub (or open any `.json` file in `jobs/` on GitHub to check whether `mdText` inside the `.json` still says `**$S$**` or already says `$$$` / `$HS`).
+function ensureSyncStateFile_() {
+  if (STATE_CACHE.fileId) {
+    try {
+      return DriveApp.getFileById(STATE_CACHE.fileId);
+    } catch (e) {
+      STATE_CACHE.fileId = null;
+    }
+  }
 
-Once I see lines 1–125 of `render.py`, I'll give you an updated `render.py` (and workflow update if needed) that:
-* Fixes the `$` / `**$S$**` corruption,
-* Repairs the missing-newline `:* ` and `.* ` bullets cleanly, and
-* Renders every `$...$` and `$$...$$` LaTeX formula (`\text{}`, `\mathbf{}`, `\frac{}{}`, `\implies`, `\dots`, etc.) as **crisp vector math equations** in the PDF instead of raw code!**search**
-"mathjax-full" liteAdaptor TeX SVG convert svg node.js weasyprint inline svg vertical-align mathjax Look at `1.2.1`, `1.2.2`, `1.2.5`, and `2.1.4`!! Let's check every detail from those docs:
-1. **`mathjax-full` Node.js API (`1.2.2`, `1.2.5`):**
-   ```js
-   const { mathjax } = require('mathjax-full/js/mathjax.js');
-   const { TeX } = require('mathjax-full/js/input/tex.js');
-   const { SVG } = require('mathjax-full/js/output/svg.js');
-   const { liteAdaptor } = require('mathjax-full/js/adaptors/liteAdaptor.js');
-   const { RegisterHTMLHandler } = require('mathjax-full/js/handlers/html.js');
-   const { AllPackages } = require('mathjax-full/js/input/tex/AllPackages.js');
-   ```
-   - `const adaptor = liteAdaptor();`
-   - `RegisterHTMLHandler(adaptor);`
-   - `const tex = new TeX({ packages: AllPackages });`
-   - `const svg = new SVG({ fontCache: 'none' });` *(Crucial! `fontCache: 'none'` embeds the exact `<path>` definitions inside each `<svg>` so WeasyPrint doesn't lose glyphs or require shared `<defs>` across `<svg>` elements!)* [1.2.2, 1.2.5]
-   - `const html = mathjax.document('', { InputJax: tex, OutputJax: svg });` [1.2.2, 1.2.5]
-   - `const node = html.convert(texStr, { display: isDisplay });` [1.2.2, 1.2.5]
-   - `adaptor.innerHTML(node)` gives `<svg style="vertical-align: -0.xxxex;" width="...ex" height="...ex" ...>...</svg>`! [1.2.2, 2.1.4]
-2. **WAIT — Check WeasyPrint compatibility with MathJax `<svg>`!**
-   Look at `2.1.4` (`GitHub Kozea/WeasyPrint#1773`) and `2.2.1`: In MathJax SVG output:
-   - MathJax sets `width="...ex" height="...ex"` and `style="vertical-align: -0.xxxex;"` on the `<svg>`, AND uses `stroke="currentColor" fill="currentColor"` (which WeasyPrint supports — or explicitly inherits `color`).
-   -Wait: look at `2.1.4` carefully! Let's check if WeasyPrint has ANY quirk with MathJax SVG `ex` units or `mjx-container`! Let's run one targeted search on `WeasyPrint MathJax SVG` (`Kozea/WeasyPrint#1773` or `mathjax svg weasyprint`).**search** "WeasyPrint" mathjax svg "ex" OR "vertical-align" OR "mjx-container" Look at `1.2.1` (`WeasyPrint#1773`!) and `1.2.3`:
-- In WeasyPrint, `<mjx-container>` can be styled cleanly as `display: inline-block;` (for inline math) or `display: block; text-align: center; margin: 8px 0;` (for display math `$$...$$`)!
-- Even more important: notice in our `render.py` right now:
-  ```css
+  const props = PropertiesService.getScriptProperties();
+  const savedId = props.getProperty('sync_state_file_id_v2') || props.getProperty('gh_state_file_id');
+  if (savedId) {
+    try {
+      const f = DriveApp.getFileById(savedId);
+      if (!f.isTrashed()) {
+        STATE_CACHE.fileId = f.getId();
+        props.setProperty('sync_state_file_id_v2', STATE_CACHE.fileId);
+        return f;
+      }
+    } catch (e) {}
+  }
+
+  const folder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
+  let file = findFileInFolder_(folder, CONFIG.STATE_FILE_NAME);
+  if (!file) {
+    const initial = {
+      version: 2,
+      last_scan_iso: '',
+      kb_last_sync_at: 0,
+      folder_signatures: {},
+      files: {}
+    };
+    file = folder.createFile(CONFIG.STATE_FILE_NAME, JSON.stringify(initial), MimeType.PLAIN_TEXT);
+  }
+  STATE_CACHE.fileId = file.getId();
+  props.setProperty('sync_state_file_id_v2', STATE_CACHE.fileId);
+  return file;
+}
+
+function loadSyncState_() {
+  const file = ensureSyncStateFile_();
+  try {
+    const raw = file.getBlob().getDataAsString('UTF-8');
+    if (raw && raw.trim()) {
+      const parsed = JSON.parse(raw);
+      return {
+        version: parsed.version || 2,
+        last_scan_iso: parsed.last_scan_iso || '',
+        kb_last_sync_at: Number(parsed.kb_last_sync_at || 0),
+        folder_signatures: parsed.folder_signatures || {},
+        files: parsed.files || {}
+      };
+    }
+  } catch (e) {
+    console.warn('Could not parse _sync_state.json, initializing fresh state: ' + e.message);
+  }
+  return {
+    version: 2,
+    last_scan_iso: '',
+    kb_last_sync_at: 0,
+    folder_signatures: {},
+    files: {}
+  };
+}
+
+function saveSyncState_(state) {
+  const file = ensureSyncStateFile_();
+  file.setContent(JSON.stringify(state));
+  STATE_CACHE.dirty = false;
+}
+
+// --- DRIVE DISCOVERY & SAFE READ ---
+function buildTargetFolderMap_() {
+  const map = {};
+  (CONFIG.SOURCE_FOLDER_NAMES || []).forEach(function(name) {
+    const folders = DriveApp.getFoldersByName(name);
+    while (folders.hasNext()) {
+      const f = folders.next();
+      if (!f.isTrashed()) map[f.getId()] = { folder: f, name: f.getName(), kind: 'source' };
+    }
+  });
+
+  const kbRoots = DriveApp.getFoldersByName(CONFIG.KB_ROOT_FOLDER_NAME);
+  while (kbRoots.hasNext()) {
+    const root = kbRoots.next();
+    if (!root.isTrashed()) collectFolderTree_(root, CONFIG.KB_ROOT_FOLDER_NAME, map, 'kb');
+  }
+
+  // Also capture top-level / nested [kb] or [core] tagged folders
+  const allFolders = DriveApp.getFolders();
+  while (allFolders.hasNext()) {
+    const f = allFolders.next();
+    if (f.isTrashed()) continue;
+    const fname = f.getName();
+    if (/\[(kb|core)\]/i.test(fname) && !map[f.getId()]) {
+      map[f.getId()] = { folder: f, name: fname, kind: 'tagged' };
+    }
+  }
+  return map;
+}
+
+function collectFolderTree_(folder, pathPrefix, map, kind) {
+  map[folder.getId()] = { folder: folder, name: pathPrefix, kind: kind };
+  const children = folder.getFolders();
+  while (children.hasNext()) {
+    const child = children.next();
+    if (!child.isTrashed()) {
+      collectFolderTree_(child, pathPrefix + '/' + child.getName(), map, kind);
+    }
+  }
+}
+
+function isAllowedSourceFile_(file) {
+  if (!file || file.isTrashed()) return false;
+  const name = file.getName() || '';
+  if (name.startsWith('.') || name === CONFIG.STATE_FILE_NAME) return false;
+  if (CONFIG.IGNORED_EXTENSIONS_REGEX.test(name)) return false;
+
+  const mime = (file.getMimeType() || '').toLowerCase();
+  if (mime === MimeType.GOOGLE_DOCS || mime === MimeType.GOOGLE_SHEETS || mime === MimeType.GOOGLE_SLIDES) {
+    return false;
+  }
+
+  const size = file.getSize();
+  if (size > CONFIG.MAX_JSON_BYTES) {
+    console.warn('Skipping oversized file (' + Math.round(size / (1024 * 1024)) + 'MB): ' + name);
+    return false;
+  }
+
+  const dotIdx = name.lastIndexOf('.');
+  if (dotIdx === -1) {
+    // Google AI Studio raw saves have no extension and are JSON
+    return mime.indexOf('json') !== -1 || mime.indexOf('text') !== -1 || mime === 'application/octet-stream' || mime === '';
+  }
+  const ext = name.slice(dotIdx).toLowerCase();
+  return !!CONFIG.ALLOWED_SOURCE_EXTS[ext];
+}
+
+function getFileContentSafe_(file) {
+  const size = file.getSize();
+  if (size > CONFIG.MAX_JSON_BYTES) return null;
+  try {
+    return file.getBlob().getDataAsString('UTF-8');
+  } catch (e) {
+    console.warn('Failed reading ' + file.getName() + ': ' + e.message);
+    return null;
+  }
+}
+
+// --- MAIN SYNC PIPELINE ---
+function syncCleanMarkdown() {
+  const startedAt = Date.now();
+  ensureConfigProps_();
+
+  const state = loadSyncState_();
+  const folderMap = buildTargetFolderMap_();
+  const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
+
+  const pdfRepo = getConfigValue_('GITHUB_REPO', CONFIG.GITHUB_REPO);
+  const pdfBranch = getConfigValue_('GITHUB_BRANCH', 'main');
+  const pdfToken = getConfigValue_('GITHUB_TOKEN', '');
+  const webAppUrl = getConfigValue_('WEB_APP_URL', '');
+
+  const kbRepo = getConfigValue_('KB_GITHUB_REPO', CONFIG.KB_GITHUB_REPO);
+  const kbBranch = getConfigValue_('KB_GITHUB_BRANCH', 'main');
+  const kbToken = getAiKbToken_();
+
+  const seenIds = {};
+  const changedFolderIds = {};
+  let scannedCount = 0;
+
+  // Detect folder additions/renames/modifications
+  Object.keys(folderMap).forEach(function(fid) {
+    const info = folderMap[fid];
+    const sig = info.name + '|' + info.folder.getLastUpdated().getTime();
+    if (state.folder_signatures[fid] !== sig) {
+      changedFolderIds[fid] = true;
+      state.folder_signatures[fid] = sig;
+      STATE_CACHE.dirty = true;
+    }
+  });
+
+  // Phase 1: Scan Drive folders & refresh state entries
+  const sinceIso = state.last_scan_iso || '';
+  const nowIso = new Date().toISOString();
+  const folderIds = Object.keys(folderMap);
+
+  for (let i = 0; i < folderIds.length; i++) {
+    if (Date.now() - startedAt > CONFIG.MAX_EXECUTION_MS) break;
+    const fid = folderIds[i];
+    const info = folderMap[fid];
+    const filesIter = info.folder.getFiles();
+
+    while (filesIter.hasNext()) {
+      if (Date.now() - startedAt > CONFIG.MAX_EXECUTION_MS) break;
+      const file = filesIter.next();
+      if (!isAllowedSourceFile_(file)) continue;
+
+      const id = file.getId();
+      seenIds[id] = true;
+      scannedCount++;
+
+      const mtime = file.getLastUpdated().getTime();
+      const rec = state.files[id];
+      const needsRefresh = !rec ||
+        Number(rec.m || 0) !== mtime ||
+        changedFolderIds[fid] ||
+        !rec.n;
+
+      if (needsRefresh || !sinceIso) {
+        processDriveFile_(file, info, state, pdfFolder);
+        STATE_CACHE.dirty = true;
+      } else if (!rec.kb && resolveKbTarget_(file, info, getAllKbTargetFolders_(folderMap))) {
+        // Folder path / tag updated for KB routing
+        processDriveFile_(file, info, state, pdfFolder);
+        STATE_CACHE.dirty = true;
+      }
+
+      if (STATE_CACHE.dirty && scannedCount % CONFIG.CHECKPOINT_EVERY_FILES === 0) {
+        saveSyncState_(state);
+      }
+    }
+  }
+
+  // Handle deleted / trashed Drive files for ai-kb cleanup
+  const kbDeleteQueue = [];
+  if (Date.now() - startedAt <= CONFIG.MAX_EXECUTION_MS) {
+    Object.keys(state.files).forEach(function(id) {
+      if (!seenIds[id]) {
+        try {
+          const f = DriveApp.getFileById(id);
+          if (!f.isTrashed()) {
+            // Check if still in a tracked folder
+            const parents = f.getParents();
+            let stillTracked = false;
+            while (parents.hasNext()) {
+              if (folderMap[parents.next().getId()]) stillTracked = true;
+            }
+            if (stillTracked) return;
+          }
+        } catch (e) {}
+
+        const oldRec = state.files[id];
+        if (oldRec && oldRec.kb && oldRec.kbPath) {
+          kbDeleteQueue.push({ id: id, path: oldRec.kbPath });
+        }
+        delete state.files[id];
+        STATE_CACHE.dirty = true;
+      }
+    });
+    state.last_scan_iso = nowIso;
+    STATE_CACHE.dirty = true;
+  }
+
+  if (STATE_CACHE.dirty) saveSyncState_(state);
+
+  // Phase 2: Queue PDF jobs for AI Studio JSON chats
+  let pdfQueued = 0;
+  if (pdfToken && webAppUrl) {
+    const pdfCandidates = [];
+    Object.keys(state.files).forEach(function(id) {
+      const rec = state.files[id];
+      if (!rec || rec.isPlainDoc) return;
+      if (!rec.t || Number(rec.t) <= 0) return;
+
+      const needsPdf = !rec.p || Number(rec.pt || 0) < Number(rec.t);
+      if (needsPdf) pdfCandidates.push({ id: id, rec: rec });
+    });
+
+    // Prioritize newest modified first
+    pdfCandidates.sort(function(a, b) { return (b.rec.m || 0) - (a.rec.m || 0); });
+
+    for (let i = 0; i < pdfCandidates.length && pdfQueued < CONFIG.PDF_MAX_JOBS_PER_RUN; i++) {
+      if (Date.now() - startedAt > CONFIG.MAX_EXECUTION_MS) break;
+      const item = pdfCandidates[i];
+      try {
+        const file = DriveApp.getFileById(item.id);
+        const raw = getFileContentSafe_(file);
+        if (!raw) continue;
+
+        const parsed = extractCleanChat_(raw);
+        if (!parsed || !parsed.turns || parsed.turns.length === 0) continue;
+
+        const rec = item.rec;
+        const jobOk = pushJobToGitHub_(
+          pdfRepo, pdfBranch, pdfToken,
+          file, parsed, rec, webAppUrl
+        );
+        if (jobOk) {
+          pdfQueued++;
+          rec.pt = rec.t;
+          STATE_CACHE.dirty = true;
+        }
+      } catch (e) {
+        console.warn('PDF queue failed for ' + item.id + ': ' + e.message);
+      }
+    }
+
+    if (pdfQueued > 0) {
+      triggerGitHubWorkflow_(pdfRepo, pdfBranch, pdfToken, 'build-pdfs.yml');
+      saveSyncState_(state);
+    }
+  }
+
+  // Phase 3: Batch sync [kb] / [core] files to inikashx-hub/ai-kb
+  let kbSynced = 0;
+  if (kbToken && Date.now() - startedAt <= CONFIG.MAX_EXECUTION_MS) {
+    const nowMs = Date.now();
+    const cooldownMs = CONFIG.KB_BATCH_HOURS * 3600 * 1000;
+    const kbTargets = getAllKbTargetFolders_(folderMap);
+    const kbCandidates = [];
+
+    Object.keys(state.files).forEach(function(id) {
+      const rec = state.files[id];
+      if (!rec || !rec.kb || !rec.kbPath) return;
+      if (!rec.kbSyncedM || Number(rec.kbSyncedM) < Number(rec.m || 0) || rec.kbSyncedPath !== rec.kbPath) {
+        kbCandidates.push({ id: id, rec: rec });
+      }
+    });
+
+    const hasPending = kbCandidates.length > 0 || kbDeleteQueue.length > 0;
+    const cooldownElapsed = (nowMs - Number(state.kb_last_sync_at || 0)) >= cooldownMs;
+    const highBacklog = kbCandidates.length >= 10;
+
+    if (hasPending && (cooldownElapsed || highBacklog || !state.kb_last_sync_at)) {
+      const batchAdds = [];
+      const batchDeletes = [];
+      const processedIds = [];
+
+      kbCandidates.sort(function(a, b) { return (b.rec.m || 0) - (a.rec.m || 0); });
+      const slice = kbCandidates.slice(0, CONFIG.KB_MAX_BATCH_FILES);
+
+      for (let i = 0; i < slice.length; i++) {
+        if (Date.now() - startedAt > CONFIG.MAX_EXECUTION_MS) break;
+        const item = slice[i];
+        try {
+          const file = DriveApp.getFileById(item.id);
+          const raw = getFileContentSafe_(file);
+          if (!raw) continue;
+
+          let mdOut = '';
+          if (item.rec.isPlainDoc) {
+            mdOut = cleanTextArtifacts_(raw);
+          } else {
+            const parsed = extractCleanChat_(raw);
+            if (!parsed || !parsed.turns.length) continue;
+            mdOut = formatChatMarkdown_(file.getName(), parsed, item.rec.m);
+          }
+
+          if (item.rec.kbSyncedPath && item.rec.kbSyncedPath !== item.rec.kbPath) {
+            batchDeletes.push(item.rec.kbSyncedPath);
+          }
+          batchAdds.push({ path: item.rec.kbPath, content: mdOut });
+          processedIds.push({ id: item.id, path: item.rec.kbPath, m: item.rec.m });
+        } catch (e) {
+          console.warn('KB prep error for ' + item.id + ': ' + e.message);
+        }
+      }
+
+      kbDeleteQueue.forEach(function(d) { batchDeletes.push(d.path); });
+
+      if (batchAdds.length > 0 || batchDeletes.length > 0) {
+        const ok = pushBatchToGitHubRepo_(
+          kbRepo, kbBranch, kbToken,
+          batchAdds, batchDeletes,
+          'Sync ' + batchAdds.length + ' updated, ' + batchDeletes.length + ' removed KB files'
+        );
+        if (ok) {
+          kbSynced = batchAdds.length;
+          processedIds.forEach(function(p) {
+            if (state.files[p.id]) {
+              state.files[p.id].kbSyncedM = p.m;
+              state.files[p.id].kbSyncedPath = p.path;
+            }
+          });
+          // Only advance cooldown timer when no backlog remains
+          if (kbCandidates.length <= CONFIG.KB_MAX_BATCH_FILES) {
+            state.kb_last_sync_at = nowMs;
+          }
+          saveSyncState_(state);
+        }
+      }
+    }
+  }
+
+  console.log(
+    'syncCleanMarkdown done in ' + Math.round((Date.now() - startedAt) / 1000) + 's' +
+    ' | scanned=' + scannedCount +
+    ' | pdfQueued=' + pdfQueued +
+    ' | kbSynced=' + kbSynced
+  );
+}
+
+function processDriveFile_(file, folderInfo, state, pdfFolder) {
+  const id = file.getId();
+  const name = file.getName();
+  const mtime = file.getLastUpdated().getTime();
+  const prev = state.files[id] || {};
+  const isPlain = /\.(md|txt|markdown)$/i.test(name);
+
+  let turnCount = Number(prev.t || 0);
+  let turnHashes = prev.h || [];
+
+  if (!isPlain && Number(prev.m || 0) !== mtime) {
+    const raw = getFileContentSafe_(file);
+    if (raw) {
+      const parsed = extractCleanChat_(raw);
+      if (parsed && parsed.turns) {
+        turnCount = parsed.turns.length;
+        turnHashes = hashTurns_(parsed.turns);
+      }
+    }
+  }
+
+  const kbTarget = resolveKbTarget_(file, folderInfo, null);
+  const rec = {
+    n: name,
+    m: mtime,
+    t: turnCount,
+    pt: Number(prev.pt || 0),
+    p: prev.p || '',
+    p2: prev.p2 || '',
+    h: turnHashes,
+    isPlainDoc: isPlain,
+    kb: !!kbTarget,
+    kbPath: kbTarget ? kbTarget.repoPath : '',
+    kbSyncedM: Number(prev.kbSyncedM || 0),
+    kbSyncedPath: prev.kbSyncedPath || ''
+  };
+  state.files[id] = rec;
+}
+
+// --- KB ROUTING ---
+function getAllKbTargetFolders_(folderMap) {
+  const out = {};
 ```

@@ -1,7 +1,12 @@
 # 1-Turn Packs — Subject: Miscellaneous
 
-## PACK: Miscellaneous (All) [miscellaneous] (23 Parts — Topic Index)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-index.md
+## PACK: Miscellaneous (All) [miscellaneous] (54 Parts — Topic Index)
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-index-p1.md
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-index-p2.md
+Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.
+
+## PACK: AI Knowledge Bundle Index Retrieva[KB]l [chat-ai-knowledge-bundle-index-retrieva-l] (31 Parts — Topic Index)
+https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-index.md
 Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.
 
 ## PACK: Fixing GitHub Actions Workflow Errors [chat-fixing-github-actions-workflow-error] (9 URLs)

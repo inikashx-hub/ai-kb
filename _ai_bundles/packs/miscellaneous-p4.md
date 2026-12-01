@@ -1,539 +1,810 @@
-# Subject Pack: miscellaneous (Part 4/23)
+# Subject Pack: miscellaneous (Part 4/54)
 
 ## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.80` | concepts: google apps script): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
-- [miscellaneous · Pack] **document · Section 3** (`sim=0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 14-14** (`sim=0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **document · Section 12** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 4/9]
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 4/31]
 
 ```python
-    job_files = sorted(f for f in os.listdir('jobs') if f.endswith('.json'))
-    print(f'Found {len(job_files)} queued jobs.')
+# --- KB COMPENDIUM CHAPTER SPLITTER (Preserved from original build-kb.py) ---
+def extract_toc_chapters(text: str) -> list:
+    toc_match = re.search(r"(?:^|\n)#{1,3}\s*Contents\b([\s\S]{0,8000})", text, re.IGNORECASE)
+    if not toc_match:
+        return []
+    block = toc_match.group(1)
+    pattern = re.compile(
+        r"\b(0?[1-9]|1\d|2[0-5])\.\s+([A-Z][A-Za-z0-9 &,'/\-\(\):]+?)(?=\s+(?:0?[1-9]|1\d|2[0-5])\.\s+|$)"
+    )
+    seen = set()
+    chapters = []
+    for m in pattern.finditer(block):
+        num = m.group(1).zfill(2)
+        name = re.sub(r"\s+", " ", m.group(2)).strip()
+        if num not in seen and len(name) >= 3:
+            seen.add(num)
+            chapters.append((num, name))
+    return chapters
 
-    for fname in job_files:
-        path = os.path.join('jobs', fname)
-        with open(path, 'r', encoding='utf-8') as f:
-            job = json.load(f)
+def split_markdown_by_chapters(text: str, stem: str) -> list:
+    if len(text) <= MAX_CHARS_PER_PACK:
+        return [(stem, text)]
 
-        pdf_bytes = build_pdf_bytes(job['mdText'], job.get('assets', []))
-        pdf_b64 = base64.b64encode(pdf_bytes).decode('ascii')
+    known_chapters = extract_toc_chapters(text)
+    heading_re = re.compile(r"(?m)^(#{1,3}\s+(?:Chapter\s+\d+.*|\d+\.\s+.*))$")
+    splits = list(heading_re.finditer(text))
 
-        for attempt in range(1, 5):
-            try:
-                resp = requests.post(
-                    GAS_WEBHOOK_URL,
-                    json={
-                        'secret': GAS_SECRET,
-                        'sourceId': job['sourceId'],
-                        'updatedMs': job['updatedMs'],
-                        'pdfName': f"{job['baseName']}.pdf",
-                        'pdfB64': pdf_b64
-                    },
-                    timeout=90
-                )
-                try:
-                    res_json = resp.json()
-                except Exception:
-                    raise RuntimeError(
-                        f"Non-JSON response for {fname} "
-                        f"(status={resp.status_code}, url={resp.url}): {resp.text[:500]}"
+    if len(splits) >= 2:
+        parts = []
+        if splits[0].start() > 200:
+            parts.append((f"{stem} - Intro", text[: splits[0].start()].strip()))
+        for idx, m in enumerate(splits):
+            start = m.start()
+            end = splits[idx + 1].start() if idx + 1 < len(splits) else len(text)
+            title = m.group(1).lstrip("#").strip()[:70]
+            chunk = text[start:end].strip()
+            if chunk:
+                parts.append((f"{stem} - {title}", chunk))
+        return parts
+
+    if known_chapters:
+        parts = []
+        cur_num = known_chapters[0][0]
+        cur_name = known_chapters[0][1]
+        parts.append((f"{stem} ({cur_num}-{cur_name[:30]})", text))
+        # Fall through to clean chunking below if still huge
+
+    # Clean paragraph-boundary chunking
+    chunks = []
+    pos = 0
+    part_num = 1
+    while pos < len(text):
+        end = min(len(text), pos + MAX_CHARS_PER_PACK - 1500)
+        if end < len(text):
+            nl = text.rfind("\n\n", pos + 2000, end)
+            if nl > pos:
+                end = nl
+        chunks.append((f"{stem} (Part {part_num})", text[pos:end].strip()))
+        pos = end
+        part_num += 1
+    return chunks
+
+# --- SOURCE DISCOVERY ---
+def discover_sources():
+    chat_records = []
+    core_records = []
+    kb_records = []
+
+    if CHATS_DIR.exists():
+        for p in sorted(CHATS_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in ALLOWED_EXTS:
+                continue
+            if p.name.lower() == "readme.md" or p.name.startswith("."):
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            parts = p.relative_to(CHATS_DIR).parts
+            subject = parts[0].lower() if len(parts) >= 2 else "miscellaneous"
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            rec = {
+                "doc_id": rel,
+                "subject": subject,
+                "title": human_title(p.stem),
+                "rel_path": rel,
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "date": git_last_commit_date(p),
+                "mtime": p.stat().st_mtime,
+                "content": txt,
+                "chars": len(txt),
+            }
+            if subject in CORE_SUBJECTS:
+                core_records.append(rec)
+            else:
+                chat_records.append(rec)
+
+    if CORE_DIR.exists():
+        for p in sorted(CORE_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in ALLOWED_EXTS:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            core_records.append({
+                "doc_id": rel,
+                "subject": "core",
+                "title": human_title(p.stem),
+                "rel_path": rel,
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "date": git_last_commit_date(p),
+                "mtime": p.stat().st_mtime,
+                "content": txt,
+                "chars": len(txt),
+            })
+
+    if KB_DIR.exists():
+        for p in sorted(KB_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in ALLOWED_EXTS:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            for idx, (ch_title, ch_txt) in enumerate(split_markdown_by_chapters(txt, p.stem), 1):
+                kb_records.append({
+                    "doc_id": rel,
+                    "virtual_id": f"{rel}#part{idx}",
+                    "subject": "kb",
+                    "title": human_title(ch_title),
+                    "rel_path": rel,
+                    "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                    "date": git_last_commit_date(p),
+                    "mtime": p.stat().st_mtime,
+                    "content": ch_txt,
+                    "chars": len(ch_txt),
+                })
+
+    return chat_records, core_records, kb_records
+
+# --- INJECT INTER-URL LINKS INTO DISTILLED FILES ---
+def inject_links_into_distilled(graph: dict, doc_to_pack_url: dict) -> None:
+    neighbors = graph.get("neighbors", {})
+    if not DISTILLED_DIR.exists():
+        return
+
+    for doc_id, doc_meta in graph.get("docs", {}).items():
+        dist_rel = doc_meta.get("distilled_rel")
+        if not dist_rel or not dist_rel.startswith("distilled/"):
+            continue
+        p = Path(dist_rel)
+        if not p.exists():
+            continue
+
+        raw = read_text_safe(p)
+        # Strip prior semantic block so repeated runs remain idempotent
+        clean = re.sub(
+            rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
+            "\n",
+            raw,
+        ).rstrip()
+
+        links = neighbors.get(doc_id, [])
+        if not links:
+            p.write_text(clean + "\n", encoding="utf-8")
+            continue
+
+        sec = [
+            "",
+            SEMANTIC_HEADER_START,
+            "## 🔗 Semantically Related URLs (Inter-URL Links)",
+        ]
+        for ln in links[:5]:
+            nid = ln["doc_id"]
+            pack_url = doc_to_pack_url.get(nid, "")
+            target_url = ln.get("target_url") or ln.get("raw_url")
+            shared = ", ".join(ln.get("shared_concepts", [])[:4])
+            reason = f" · shared: `{shared}`" if shared else ""
+            pack_str = f" | [Full Pack]({pack_url})" if pack_url else ""
+            sec.append(
+                f"- **[{ln['subject']}] {ln['title']}** (`sim={ln['score']:.2f}`{reason}) → "
+                f"[Summary/Doc]({target_url}){pack_str}"
+            )
+        sec.append(SEMANTIC_HEADER_END)
+        p.write_text(clean + "\n" + "\n".join(sec) + "\n", encoding="utf-8")
+
+# --- PACK BUILDER (2-PASS SO PACKS LINK TO INTER-PACK URLS) ---
+def pack_subject_records(all_records: list) -> tuple:
+    by_subject = defaultdict(list)
+    for r in all_records:
+        by_subject[r["subject"]].append(r)
+
+    planned_packs = {}
+    doc_to_pack_url = {}
+
+    for subject, recs in sorted(by_subject.items()):
+        # Sort chronologically (oldest -> newest) so part numbers stay append-friendly
+        recs_sorted = sorted(recs, key=lambda x: (x["date"], x["rel_path"]))
+        chunks = []
+        cur = []
+        cur_len = 0
+
+        for r in recs_sorted:
+            block_len = len(r["content"]) + 120
+            if cur and cur_len + block_len > MAX_CHARS_PER_PACK:
+                chunks.append(cur)
+                cur = []
+                cur_len = 0
+            cur.append(r)
+            cur_len += block_len
+        if cur:
+            chunks.append(cur)
+
+        total = len(chunks)
+        subj_packs = []
+        for idx, items in enumerate(chunks, 1):
+            fname = f"{slugify(subject)}-p{idx}.md"
+            pack_rel = f"_ai_bundles/packs/{fname}"
+            pack_url = f"{RAW_BASE}/{pack_rel}"
+            for it in items:
+                doc_to_pack_url[it["doc_id"]] = pack_url
+            subj_packs.append({
+                "subject": subject,
+                "part": idx,
+                "total": total,
+                "filename": fname,
+                "rel_path": pack_rel,
+                "url": pack_url,
+                "items": items,
+            })
+        planned_packs[subject] = subj_packs
+
+    return planned_packs, doc_to_pack_url
+
+def write_packs_with_semantic_links(planned_packs: dict, doc_to_pack_url: dict, graph: dict) -> dict:
+    PACKS_DIR.mkdir(parents=True, exist_ok=True)
+    neighbors = graph.get("neighbors", {})
+    docs_meta = graph.get("docs", {})
+    pack_metadata = {}
+
+    for subject, subj_packs in planned_packs.items():
+        pack_metadata[subject] = []
+        for pk in subj_packs:
+            # Aggregate top cross-pack / cross-doc semantic neighbors for this pack
+            agg = {}
+            pack_doc_ids = {it["doc_id"] for it in pk["items"]}
+            for it in pk["items"]:
+                for nb in neighbors.get(it["doc_id"], []):
+                    nid = nb["doc_id"]
+                    if nid in pack_doc_ids:
+                        continue
+                    target_pack_url = doc_to_pack_url.get(nid, "")
+                    dest_url = target_pack_url or nb.get("target_url") or nb.get("raw_url")
+                    if dest_url == pk["url"]:
+                        continue
+                    prev = agg.get(dest_url)
+                    if not prev or nb["score"] > prev["score"]:
+                        agg[dest_url] = {
+                            "url": dest_url,
+                            "subject": nb["subject"],
+                            "title": nb["title"],
+                            "score": nb["score"],
+                            "shared": nb.get("shared_concepts", [])[:3],
+                            "is_pack": bool(target_pack_url),
+                        }
+
+            top_cross_links = sorted(agg.values(), key=lambda x: x["score"], reverse=True)[:5]
+
+            out_lines = [
+                f"# Subject Pack: {subject} (Part {pk['part']}/{pk['total']})",
+                f"> Pack URL: {pk['url']}",
+                f"> Files included: {len(pk['items'])}",
+                "",
+            ]
+            if top_cross_links:
+                out_lines.append("## 🔗 Semantically Related Inter-URLs")
+                for ln in top_cross_links:
+                    kind = "Pack" if ln["is_pack"] else "Doc"
+                    shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
+                    out_lines.append(
+                        f"- [{ln['subject']} · {kind}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}"
                     )
-
-                if res_json.get('ok'):
-                    break
-
-                err_msg = str(res_json.get('error', res_json))
-                if 'lock timeout' in err_msg.lower() and attempt < 4:
-                    wait_s = attempt * 15
-                    print(f"Lock busy for {fname}, retrying in {wait_s}s (attempt {attempt}/4)...")
-                    time.sleep(wait_s)
-                    continue
-                raise RuntimeError(f"Callback failed for {fname}: {res_json}")
-            except Exception as e:
-                if attempt < 4 and ('lock timeout' in str(e).lower() or 'timed out' in str(e).lower()):
-                    wait_s = attempt * 15
-                    print(f"Retrying {fname} in {wait_s}s (attempt {attempt}/4): {e}")
-                    time.sleep(wait_s)
-                    continue
-                raise
-
-        delete_github_job(f'jobs/{fname}')
-        print(f"Delivered: {job['baseName']}.pdf")
-
-if __name__ == '__main__':
-    main()
-```
-
-*(Note: I left one unused `if False else md_text` line from drafting right above `# Stash fenced code blocks` — it works fine as-is, or you can remove that single line.)*
-
-Once you commit both edits and run the workflow, re-test **`Solving Math Questions Under 30s.md`** (and if you want to check why `$HS`/`$$S$$` happened in the first place, paste your Apps Script `.md` → `.json` code!).
-
----
-
-## User
-
-It found one queued job(the current chat). What about the past chats?
-
----
-
-## Model
-
-### Why `#43` only found 1 job (and where the past chats went)
-
-1. **Your earlier runs already processed them:** You are now on run **`#43`**. Between runs `#34` and `#42`, the previously queued ~117 jobs were already rendered, sent to Google Drive, and **deleted from GitHub's `jobs/` folder** (`delete_github_job`).
-2. **Apps Script skips already-delivered chats:** Based on the fields `render.py` sends back (`sourceId` and `updatedMs`), your Google Apps Script marks each chat as already rendered once the PDF is saved to Drive. So it only queues **new or updated** chats going forward — it will not automatically re-queue past chats unless their saved status is reset (or old PDFs/timestamps are cleared).
-
----
-
-### Important check *before* you re-render past chats
-
-Look closely at the steps in your **`#43`** screenshot:
-* `Checkout repository`
-* `Install WeasyPrint dependencies...`
-* `Install Python packages`
-* `Render PDFs and send back to Goo...`
-
-The **`Install MathJax for LaTeX equations`** step isn't in `build-pdfs.yml` yet! 
-Without that step in `.github/workflows/build-pdfs.yml`, `render.py` won't crash — it silently falls back to printing raw LaTeX inside monospace spans instead of vector math equations.
-
-1. Open **`Fixing GitHub Actions Workflow Errors.pdf`** in Google Drive to inspect how it rendered.
-2. Make sure you add the MathJax step to **`.github/workflows/build-pdfs.yml`** right after `Install Python packages`:
-   ```yaml
-      - name: Install MathJax for LaTeX equations
-        run: npm install --no-save --prefix /tmp/mj mathjax-full
-   ```
-
----
-
-### How to re-generate all past chats with the new renderer
-
-**Paste your Google Apps Script code here** (at `script.google.com`). Once I see how it tracks already-processed chats (e.g. `PropertiesService` vs Drive folder check), I will:
-1. Check whether anything in Apps Script caused the `$HS` / `$$S$$` mangling we saw earlier, and
-2. Give you the exact one-click reset/backfill step in Apps Script to re-queue all your past chats cleanly into Google Drive!
-
----
-
-## User
-
-/**
- * Syncs AI Studio chats -> Clean .md in Drive -> Private GitHub Actions -> PDFs via doPost
- * Reads GITHUB_TOKEN and CALLBACK_SECRET safely from Project Settings -> Script Properties.
- */ const CONFIG = { SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'], MD_FOLDER_NAME: 'AI Studio Markdown', PDF_FOLDER_NAME: 'AI Studio PDF',
-
-  GITHUB_OWNER: 'inikashx-hub', GITHUB_REPO: 'AI-Studio-pdf-worker', GITHUB_BRANCH: 'main',
-
-  INCLUDE_THOUGHTS: false, INCLUDE_METADATA: true, STATE_PREFIX: 'gh_sync_' };
-
-function getSecrets_ { const props = PropertiesService.getScriptProperties; const token = (props.getProperty('GITHUB_TOKEN') || '').trim; const secret = (props.getProperty('CALLBACK_SECRET') || '').trim; if (!token || !secret) { throw new Error('Missing GITHUB_TOKEN or CALLBACK_SECRET in Project Settings -> Script Properties.'); } return { token, secret }; }
-
-function syncCleanMarkdown { const lock = LockService.getScriptLock; if (!lock.tryLock(10000)) return;
-
-  const startTime = Date.now;
-
-  try { const { token } = getSecrets_; const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME); const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME); const visited = new Set([mdFolder.getId, pdfFolder.getId]);
-
-    const files = []; for (const f of getSourceFolders_) collectFiles_(f, visited, files);
-
-    const seen = new Set(files.map(f => f.getId)); try { const q = DriveApp.searchFiles('mimeType = "application/vnd.google-makersuite.prompt" and trashed = false'); while (q.hasNext) { const pf = q.next; if (!seen.has(pf.getId)) { seen.add(pf.getId); files.push(pf); } } } catch (e) {}
-
-    const props = PropertiesService.getScriptProperties; const stateMap = props.getProperties; let mdCount = 0, queuedCount = 0, paused = false;
-
-    for (const file of files) { if (Date.now - startTime > 220000) { paused = true; break; } if (file.isTrashed) continue; const mime = file.getMimeType; if (mime.startsWith('application/vnd.google-apps.') || mime.startsWith('image/') || mime.startsWith('video/') || mime.startsWith('audio/') || mime === 'application/pdf') continue;
-
-      const id = file.getId; const updatedMs = file.getLastUpdated.getTime; const key = CONFIG.STATE_PREFIX + id; let prev = {}; if (stateMap[key]) { try { prev = JSON.parse(stateMap[key]); } catch (e) {} }
-
-      const needsMd = prev.t !== updatedMs || !prev.m; const recentlyQueued = prev.qt === updatedMs && prev.qa && (Date.now - prev.qa < 15 * 60 * 1000); const needsPdf = (prev.pt !== updatedMs || !prev.p) && !recentlyQueued;
-
-      if (!needsMd && !needsPdf) continue; if (file.getSize > 15 * 1024 * 1024) continue;
-
-      let data; try { data = JSON.parse(file.getBlob.getDataAsString('UTF-8')); } catch (e) { continue; } if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) continue;
-
-      const chat = extractCleanChat_(data, file); const baseName = cleanName_(file.getName); const mdName = `${baseName}.md`; const mdText = renderCleanMd_(chat);
-
-      let mdId = prev.m || null; if (needsMd) { if (!mdId) { const byName = mdFolder.getFilesByName(mdName); while (byName.hasNext) { const ef = byName.next; if (!ef.isTrashed) { mdId = ef.getId; break; } } } let updated = false; if (mdId) { try { const ex = DriveApp.getFileById(mdId); if (!ex.isTrashed) { ex.setContent(mdText); if (ex.getName !== mdName) ex.setName(mdName); updated = true; } } catch (e) {} } if (!updated) mdId = mdFolder.createFile(Utilities.newBlob(mdText, 'text/markdown', mdName)).getId; prev.t = updatedMs; prev.m = mdId; mdCount++; }
-
-      if (needsPdf) { const assets = []; for (const turn of chat.turns) { for (const item of turn.items) { if (item.type === 'image_b64' && item.data && item.data.length < 7000000) { assets.push({ mimeType: item.mimeType || 'image/png', dataB64: item.data }); } else if (item.type === 'image_drive') { try { const blob = DriveApp.getFileById(item.fileId).getBlob; const bytes = blob.getBytes; if (bytes.length < 5 * 1024 * 1024) { assets.push({ mimeType: blob.getContentType || 'image/png', dataB64: Utilities.base64Encode(bytes) }); } } catch (e) {} } } }
-
-        const jobPayload = { sourceId: id, updatedMs, baseName, mdText, assets }; if (pushJobToGitHub_(`jobs/${id}.json`, jobPayload, token)) { prev.qt = updatedMs; prev.qa = Date.now; queuedCount++; } }
-
-      props.setProperty(key, JSON.stringify(prev)); }
-
-    if (queuedCount > 0) { triggerGitHubWorkflow_(token); }
-
-    console.log(paused ? `Paused at time guard. MD: ${mdCount}, Queued for PDF: ${queuedCount}. Run again to queue remaining.` : `Done! MD updated: ${mdCount}, Queued for GitHub PDF build: ${queuedCount}`); } finally { lock.releaseLock; } }
-
-function doPost(e) { try { const { secret } = getSecrets_; const payload = JSON.parse(e.postData.contents); if (!payload || payload.secret !== secret) { return jsonResponse_({ ok: false, error: 'Unauthorized' }); }
-
-    const lock = LockService.getScriptLock; lock.waitLock(20000); try { const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME); const props = PropertiesService.getScriptProperties; const key = CONFIG.STATE_PREFIX + payload.sourceId;
-
-      let prev = {}; const raw = props.getProperty(key); if (raw) { try { prev = JSON.parse(raw); } catch (err) {} }
-
-      if (prev.p) { try { const old = DriveApp.getFileById(prev.p); if (!old.isTrashed) old.setTrashed(true); } catch (err) {} } const dupes = pdfFolder.getFilesByName(payload.pdfName); while (dupes.hasNext) { const df = dupes.next; if (!df.isTrashed) df.setTrashed(true); }
-
-      const bytes = Utilities.base64Decode(payload.pdfB64); const blob = Utilities.newBlob(bytes, 'application/pdf', payload.pdfName); const created = pdfFolder.createFile(blob);
-
-      prev.p = created.getId; prev.pt = payload.updatedMs; delete prev.qa; props.setProperty(key, JSON.stringify(prev));
-
-      return jsonResponse_({ ok: true, pdfId: created.getId }); } finally { lock.releaseLock; } } catch (err) { return jsonResponse_({ ok: false, error: err.message }); } }
-
-function jsonResponse_(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
-
-function pushJobToGitHub_(path, obj, token) { const url = `https://api.github.com/repos/${CONFIG.GITHUB_OWNER}/${CONFIG.GITHUB_REPO}/contents/${path}`; const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' };
-
-  let sha = null; const getResp = UrlFetchApp.fetch(url, { method: 'get', headers, muteHttpExceptions: true }); if (getResp.getResponseCode === 200) { try { sha = JSON.parse(getResp.getContentText).sha; } catch (e) {} }
-
-  const body = { message: `Queue ${path}`, content: Utilities.base64Encode(JSON.stringify(obj), Utilities.Charset.UTF_8), branch: CONFIG.GITHUB_BRANCH }; if (sha) body.sha = sha;
-
-  const putResp = UrlFetchApp.fetch(url, { method: 'put', contentType: 'application/json', headers, payload: JSON.stringify(body), muteHttpExceptions: true }); const code = putResp.getResponseCode; if (code !== 200 && code !== 201) { console.error(`GitHub PUT failed (${code}): ${putResp.getContentText()}`); return false; } return true; }
-
-function triggerGitHubWorkflow_(token) { const url = `https://api.github.com/repos/${CONFIG.GITHUB_OWNER}/${CONFIG.GITHUB_REPO}/actions/workflows/build-pdfs.yml/dispatches`; const resp = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' }, payload: JSON.stringify({ ref: CONFIG.GITHUB_BRANCH }), muteHttpExceptions: true }); const code = resp.getResponseCode; if (code !== 204 && code !== 200) { console.error(`GitHub workflow trigger failed (${code}): ${resp.getContentText()}`); } }
-
-/* ===== Text Cleaning & Extraction ===== */
-
-function joinStreamText_(a, b) { if (!a) return b || ''; if (!b) return a; if (/\s$/.test(a) || /^\s/.test(b)) return a + b; if (/^[,.;:!?)}\]'"*]/.test(b) || /[(\[{\"'*-]$/.test(a)) return a + b; return a + ' ' + b; }
-
-function cleanTextArtifacts_(raw) { let text = String(raw || '').replace(/\r\n/g, '\n').replace(/\f/g, '\n'); if (((text.match(/^[ \t]*```/gm) || []).length % 2) === 1) text += '\n```';
-
-  const code = []; text = text.replace(/```[\s\S]*?```|`[^`\n]+`/g, m => { const tok = `\u0000CD_${code.length}\u0000`; code.push(m); return tok; });
-
-  text = text .replace(/!?\[([^\]]*)\]\((?:https?:\/\/|mailto:)[^)\s]+\)/gi, '$1') .replace(/<(?:https?:\/\/|mailto:)[^>\s]+>/gi, '') .replace(/\b(?:https?:\/\/|mailto:)[^\s)\]>"]+/gi, '') .replace(/]*】/g, '') .replace(/\[(?:cite_start|cite_end|cite:[^\]]*|source|citation needed)\]/gi, '') .replace(/\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]/g, '') .replace(/\(\s*\)/g, '') .replace(/\*\*([^\n*]+?)\*\*/g, (_, inner) => { const lead = (/^\s+/.exec(inner) || ['']), trail = (/\s+$/.exec(inner) || ['']), core = inner.trim; return core ? `${lead}**${core}**${trail}` : ''; }) .replace(/([.!?,:;])\s+\*(?=\s|$|[.,;:!?)])/g, '$1*') .replace(/([A-Za-z0-9.!?,:;])\s+\*(?=[.,;:!?)]|$)/g, '$1*') .replace(/^[ \t]*(?:[-=]{2,}[ \t]*)?Page[ \t]+\d+(?:[ \t]+of[ \t]+\d+)?(?:[ \t]*[-=]{2,})?[ \t]*$/gim, '') .replace(/([A-Za-z]{2,})-\n([A-Za-z]{2,})/g, '$1$2');
-
-  const lines = text.split('\n'), out = []; let tbl = []; const isSep = l => l.includes('|') && /^\|?\s*:?[-–—]{1,}:?\s*(\|\s*:?[-–—]{1,}:?\s*)+\|?$/.test(l.trim); const isStruct = l => { const t = l.trim; return !t || /^#{1,6}\s/.test(t) || /^[-*+]\s/.test(t) || /^\d+\.\s/.test(t) || /^>\s?/.test(t) || /^(-{3,}|\*{3,}|_{3,})$/.test(t) || /^\u0000CD_\d+\u0000$/.test(t); }; const flushTbl = => { if (!tbl.length) return; if (out.length && out[out.length - 1].trim !== '') out.push(''); const splitR = r => r.replace(/^\|/, '').replace(/(^|[^\\])\|$/, '$1').replace(/\\\|/g, '\u0000P\u0000') .split('|').map(c => c.replace(/\u0000P\u0000/g, '|').trim); const parsed = tbl.map(splitR); const cols = Math.max(...parsed.map(r => r.length)); tbl.forEach((rawRow, idx) => { const cells = parsed[idx].slice(0, cols); while (cells.length < cols) cells.push(''); if (isSep(rawRow)) { out.push('| ' + cells.map(c => (c.startsWith(':') && c.endsWith(':')) ? ':---:' : (c.startsWith(':') ? ':---' : (c.endsWith(':') ? '---:' : '---'))).join(' | ') + ' |'); } else { out.push('| ' + cells.map(c => c.replace(/\|/g, '\\|')).join(' | ') + ' |'); } }); out.push(''); tbl = []; };
-
-  for (let i = 0; i < lines.length; i++) { const line = lines[i], t = line.trim; const isTbl = /^\|.*\|$/.test(t) || (t.includes('|') && (tbl.length > 0 || (i + 1 < lines.length && isSep(lines[i + 1])))); if (isTbl) { tbl.push(t); continue; } flushTbl; if (out.length && !isStruct(line) && !isStruct(out[out.length - 1]) && !/ $/.test(out[out.length - 1])) { out[out.length - 1] = out[out.length - 1].replace(/\s+$/, '') + ' ' + t; } else { out.push(line); } } flushTbl;
-
-  return out.join('\n') .replace(/(\S) {2,}/g, '$1 ') .replace(/\u0000CD_(\d+)\u0000/g, (_, i) => code[Number(i)]) .replace(/\n{3,}/g, '\n\n') .trim; }
-
-function extractCleanChat_(data, file) { const title = file.getName.replace(/\.(json|prompt|txt)$/i, '') || 'Untitled prompt'; const model = data.runSettings?.model ? String(data.runSettings.model).replace(/^models\//, '') : 'unknown'; const updatedIso = file.getLastUpdated.toISOString; const rawSys = data.systemInstruction ? (typeof data.systemInstruction === 'string' ? data.systemInstruction : (data.systemInstruction.text || (data.systemInstruction.parts || []).map(p => p.text || '').join(''))) : ''; const systemInstruction = rawSys ? cleanTextArtifacts_(rawSys) : '';
-
-  const rawTurns = []; const appendItem = (role, item, joiner) => { const lastTurn = rawTurns[rawTurns.length - 1]; if (lastTurn && lastTurn.role === role) { const lastItem = lastTurn.items[lastTurn.items.length - 1]; if (lastItem && lastItem.type === item.type && (item.type === 'text' || item.type === 'thought')) { lastItem.text = joiner(lastItem.text, item.text); return; } lastTurn.items.push(item); } else { rawTurns.push({ role, items: [item] }); } };
-
-  const extractRawParts = (role, parts) => { for (const p of (parts || [])) { if (!p) continue; const th = Boolean(p.thought || p.isThought); if (th && !CONFIG.INCLUDE_THOUGHTS) continue; if (p.text) appendItem(role, { type: th ? 'thought' : 'text', text: String(p.text) }, (a, b) => a + b); else if (p.inlineData?.data && String(p.inlineData.mimeType || '').startsWith('image/')) { appendItem(role, { type: 'image_b64', mimeType: p.inlineData.mimeType, data: p.inlineData.data }, null); } else if (p.executableCode?.code) { appendItem(role, { type: 'text', text: `\n\`\`\`${(p.executableCode.language || 'python').toLowerCase()}\n${p.executableCode.code}\n\`\`\`\n` }, joinStreamText_); } else if (p.codeExecutionResult?.output) { appendItem(role, { type: 'text', text: `\n**Execution Output:**\n\`\`\`text\n${p.codeExecutionResult.output}\n\`\`\`\n` }, joinStreamText_); } } };
-
-  if (Array.isArray(data.chunkedPrompt?.chunks)) { for (const c of data.chunkedPrompt.chunks) { const role = String(c.role || '').toLowerCase === 'user' ? 'User' : (String(c.role || '').toLowerCase === 'model' ? 'Model' : 'Other'); if (Array.isArray(c.parts)) extractRawParts(role, c.parts); else { const th = Boolean(c.isThought || c.thought); if ((!th || CONFIG.INCLUDE_THOUGHTS) && c.text) appendItem(role, { type: th ? 'thought' : 'text', text: String(c.text) }, joinStreamText_); if (c.inlineImage?.data) appendItem(role, { type: 'image_b64', mimeType: c.inlineImage.mimeType || 'image/png', data: c.inlineImage.data }, null); if (c.driveImage?.id) appendItem(role, { type: 'image_drive', fileId: c.driveImage.id }, null); } } } else if (Array.isArray(data.contents)) { for (const c of data.contents) { extractRawParts(String(c.role || '').toLowerCase === 'user' ? 'User' : 'Model', c.parts); } }
-
-  const turns = []; for (const turn of rawTurns) { const cleanedItems = []; for (const item of turn.items) { if (item.type === 'text' || item.type === 'thought') { const clean = cleanTextArtifacts_(item.text); if (clean) cleanedItems.push({ type: item.type, text: clean }); } else cleanedItems.push(item); } if (cleanedItems.length) turns.push({ role: turn.role, items: cleanedItems }); } return { title, model, updatedIso, systemInstruction, turns }; }
-
-function renderCleanMd_(chat) { const lines = [`# ${chat.title}`, '']; if (CONFIG.INCLUDE_METADATA) { lines.push(`> **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', ''); } if (chat.systemInstruction) lines.push('## System Instructions', '', chat.systemInstruction, '', '---', ''); for (const turn of chat.turns) { const body = turn.items.filter(i => i.type === 'text' || i.type === 'thought') .map(i => i.type === 'thought' ? `<details>\n<summary>Thinking Process</summary>\n\n${i.text}\n\n</details>` : i.text) .join('\n\n'); if (body.trim) lines.push(`## ${turn.role}`, '', body, '', '---', ''); } return lines.join('\n').trim + '\n'; }
-
-function getSourceFolders_ { const out = []; for (const n of CONFIG.SOURCE_FOLDER_NAMES) { const it = DriveApp.getFoldersByName(n); while (it.hasNext) { const f = it.next; if (!f.isTrashed) out.push(f); } } return out; } function getOrCreateFolder_(name) { const it = DriveApp.getFoldersByName(name); while (it.hasNext) { const f = it.next; if (!f.isTrashed) return f; } return DriveApp.createFolder(name); } function collectFiles_(folder, visited, out) { const id = folder.getId; if (visited.has(id)) return; visited.add(id); const fi = folder.getFiles; while (fi.hasNext) out.push(fi.next); const si = folder.getFolders; while (si.hasNext) { const s = si.next; if (!s.isTrashed) collectFiles_(s, visited, out); } } function cleanName_(raw) { return raw.replace(/\.(json|prompt|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim || 'Untitled prompt'; }
-
----
-
-## Model
-
-Seeing your Apps Script just revealed the **root causes** of both the **`:*` / `.*` broken bullets** and the **`Lock timeout`** error!
-
-### 2 Bugs Found in Your Apps Script
-
-1. **Line 258 created every `:*` and `.*` error in your `.md` files:**
-   ```javascript
-   .replace(/([.!?,:;])\s+\*(?=\s|$|[.,;:!?)])/g, '$1*')
-   ```
-   Because `\s+` matches **newlines (`\n`)**, whenever a sentence ended with `:` or `.` before a bullet (`statements:\n* **I.**` or `variable.\n* In $3S$`), that line collapsed `:\n* ` into `:* ` and `.\n* ` into `.* `. *(Also, `cleanTextArtifacts_` ran regexes directly on `$...$` LaTeX instead of protecting math first like it protects `` `code` ``.)*
-
-2. **Why `Lock timeout` happened:**
-   `syncCleanMarkdown()` held `LockService.getScriptLock()` for up to **220 seconds** across the entire Drive scan + GitHub upload loop, starving `doPost(e)` (which only waits 20 seconds on the same `ScriptLock`).
-
----
-
-### How to fix Apps Script + re-render all past chats cleanly
-
-#### Step 1: Confirm GitHub has MathJax enabled *before* re-queuing
-Make sure **`.github/workflows/build-pdfs.yml`** includes the MathJax install step (right after `Install Python packages`), since run `#43` didn't show it yet:
-```yaml
-      - name: Install MathJax for LaTeX equations
-        run: npm install --no-save --prefix /tmp/mj mathjax-full
-```
-And make sure `render.py` uses the MathJax version we created above.
-
----
-
-#### Step 2: Update `syncCleanMarkdown`, `cleanTextArtifacts_`, and add `requeueAllPastChats()` in Apps Script
-
-1. **In `syncCleanMarkdown()`:** 
-   Replace the `ScriptLock` wrapper at the top/bottom with `CacheService` (so `syncCleanMarkdown` never overlaps with itself *and* never blocks `doPost`), and only lock briefly when saving `props`:
-
-   * At the top of `syncCleanMarkdown()`, replace:
-     ```javascript
-     const lock = LockService.getScriptLock();
-     if (!lock.tryLock(10000)) return;
-     ```
-     with:
-     ```javascript
-     const cache = CacheService.getScriptCache();
-     if (cache.get('gh_sync_running')) return;
-     cache.put('gh_sync_running', '1', 300);
-     ```
-   * Inside the loop, replace `props.setProperty(key, JSON.stringify(prev));` with:
-     ```javascript
-     const pLock = LockService.getScriptLock();
-     pLock.waitLock(10000);
-     try {
-       let latest = {};
-       const latestRaw = props.getProperty(key);
-       if (latestRaw) { try { latest = JSON.parse(latestRaw); } catch (e) {} }
-       props.setProperty(key, JSON.stringify(Object.assign({}, latest, prev)));
-     } finally {
-       pLock.releaseLock();
-     }
-     ```
-   * In `finally` at the end of `syncCleanMarkdown()`, replace `lock.releaseLock();` with:
-     ```javascript
-     cache.remove('gh_sync_running');
-     ```
-
-2. **Replace `cleanTextArtifacts_(raw)`** with this version (protects `$...$` / `$$...$$` math and stops gluing `\n* ` bullets):
-   ```javascript
-   function cleanTextArtifacts_(raw) {
-     let text = String(raw || '').replace(/\r\n/g, '\n').replace(/\f/g, '\n');
-     if (((text.match(/^[ \t]*```/gm) || []).length % 2) === 1) text += '\n```';
-
-     const code = [];
-     text = text.replace(/```[\s\S]*?```|`[^`\n]+`/g, m => {
-       const tok = `\u0000CD_${code.length}\u0000`;
-       code.push(m);
-       return tok;
-     });
-
-     const math = [];
-     const stashMath = m => {
-       const tok = `\u0000MT_${math.length}\u0000`;
-       math.push(m);
-       return tok;
-     };
-     text = text
-       .replace(/(?<!\\)\$\$[\s\S]+?(?<!\\)\$\$/g, stashMath)
-       .replace(/(?<!\\)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s)(?<!\\)\$(?!\d)/g, stashMath);
-
-     text = text
-       .replace(/!?\[([^\]]*)\]\((?:https?:\/\/|mailto:)[^)\s]+\)/gi, '$1')
-       .replace(/<(?:https?:\/\/|mailto:)[^>\s]+>/gi, '')
-       .replace(/\b(?:https?:\/\/|mailto:)[^\s)\]>"]+/gi, '')
-       .replace(/【[^】]*】/g, '')
-       .replace(/\[(?:cite_start|cite_end|cite:[^\]]*|source|citation needed)\]/gi, '')
-       .replace(/\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]/g, '')
-       .replace(/\(\s*\)/g, '')
-       .replace(/\*\*([^\n*]+?)\*\*/g, (_, inner) => {
-         const lead = (/^\s+/.exec(inner) || [''])[0], trail = (/\s+$/.exec(inner) || [''])[0], core = inner.trim();
-         return core ? `${lead}**${core}**${trail}` : '';
-       })
-       .replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
-       .replace(/([A-Za-z0-9.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
-       .replace(/^[ \t]*(?:[-=]{2,}[ \t]*)?Page[ \t]+\d+(?:[ \t]+of[ \t]+\d+)?(?:[ \t]*[-=]{2,})?[ \t]*$/gim, '')
-       .replace(/([A-Za-z]{2,})-\n([A-Za-z]{2,})/g, '$1$2');
-
-     const lines = text.split('\n'), out = [];
-     let tbl = [];
-     const isSep = l => l.includes('|') && /^\|?\s*:?[-–—]{1,}:?\s*(\|\s*:?[-–—]{1,}:?\s*)+\|?$/.test(l.trim());
-     const isStruct = l => {
-       const t = l.trim();
-       return !t || /^#{1,6}\s/.test(t) || /^[-*+]\s/.test(t) || /^\d+[.)]\s/.test(t) ||
-              /^>\s?/.test(t) || /^(-{3,}|\*{3,}|_{3,})$/.test(t) || /^\u0000(?:CD|MT)_\d+\u0000$/.test(t);
-     };
-     const flushTbl = () => {
-       if (!tbl.length) return;
-       if (out.length && out[out.length - 1].trim() !== '') out.push('');
-       const splitR = r => r.replace(/^\|/, '').replace(/(^|[^\\])\|$/, '$1').replace(/\\\|/g, '\u0000P\u0000')
-         .split('|').map(c => c.replace(/\u0000P\u0000/g, '|').trim());
-       const parsed = tbl.map(splitR);
-       const cols = Math.max(...parsed.map(r => r.length));
-       tbl.forEach((rawRow, idx) => {
-         const cells = parsed[idx].slice(0, cols);
-         while (cells.length < cols) cells.push('');
-         if (isSep(rawRow)) {
-           out.push('| ' + cells.map(c => (c.startsWith(':') && c.endsWith(':')) ? ':---:' : (c.startsWith(':') ? ':---' : (c.endsWith(':') ? '---:' : '---'))).join(' | ') + ' |');
-         } else {
-           out.push('| ' + cells.map(c => c.replace(/\|/g, '\\|')).join(' | ') + ' |');
-         }
-       });
-       out.push('');
-       tbl = [];
-     };
-
-     for (let i = 0; i < lines.length; i++) {
-       const line = lines[i], t = line.trim();
-       const isTbl = /^\|.*\|$/.test(t) || (t.includes('|') && (tbl.length > 0 || (i + 1 < lines.length && isSep(lines[i + 1]))));
-       if (isTbl) { tbl.push(t); continue; }
-       flushTbl();
-       if (out.length && !isStruct(line) && !isStruct(out[out.length - 1]) && !/  $/.test(out[out.length - 1])) {
-         out[out.length - 1] = out[out.length - 1].replace(/\s+$/, '') + ' ' + t;
-       } else {
-         out.push(line);
-       }
-     }
-     flushTbl();
-
-     return out.join('\n')
-       .replace(/(\S) {2,}/g, '$1 ')
-       .replace(/\u0000MT_(\d+)\u0000/g, (_, i) => math[Number(i)])
-       .replace(/\u0000CD_(\d+)\u0000/g, (_, i) => code[Number(i)])
-       .replace(/\n{3,}/g, '\n\n')
-       .trim();
-   }
-   ```
-
-3. **Add this function at the bottom of your Apps Script** to re-queue all past chats:
-   ```javascript
-   function requeueAllPastChats() {
-     const props = PropertiesService.getScriptProperties();
-     const all = props.getProperties();
-     let resetCount = 0;
-
-     for (const key of Object.keys(all)) {
-       if (!key.startsWith(CONFIG.STATE_PREFIX)) continue;
-       try {
-         const st = JSON.parse(all[key]);
-         // Keep st.m and st.p so Drive updates existing .md/.pdf files instead of duplicating
-         delete st.t;
-         delete st.pt;
-         delete st.qt;
-         delete st.qa;
-         props.setProperty(key, JSON.stringify(st));
-         resetCount++;
-       } catch (e) {}
-     }
-     console.log(`Reset ${resetCount} chat(s). Queuing batches now...`);
-     syncCleanMarkdown();
-   }
-   ```
-
----
-
-#### Step 3: Save, re-deploy, and run `requeueAllPastChats`
-1. **Save** (`Ctrl+S`) in Apps Script.
-2. Click **Deploy → Manage deployments → Edit (✏️) → Version: New version → Deploy** (so the live `doPost` Web App also uses the updated script).
-3. In the top toolbar dropdown, choose **`requeueAllPastChats`** and click **Run**.
-4. Check the execution log: if you have ~117 chats and it prints `"Paused at time guard... Run again to queue remaining"`, simply wait ~1 minute or run **`syncCleanMarkdown`** once more (or let your scheduled trigger finish queuing the remaining batch).
-
-Your existing `.md` files and `.pdf` files in Drive will be updated in place with crisp MathJax equations and clean bullet lists — with no duplicate files!
-
----
-
-## User
-
-Just give me a complete updated script instead of editing between the lines
-
----
-
-## Model
-
-Here is the complete, ready-to-paste **`Code.gs`** Google Apps Script with all functions intact, plus the fixes for broken `:*` / `.*` bullets, math protection, `Lock timeout` prevention, and `requeueAllPastChats()`:
-
-```javascript
-/**
- * Syncs AI Studio chats -> Clean .md in Drive -> Private GitHub Actions -> PDFs via doPost()
- * Reads GITHUB_TOKEN and CALLBACK_SECRET safely from Project Settings -> Script Properties.
- */
-const CONFIG = {
-  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
-  MD_FOLDER_NAME: 'AI Studio Markdown',
-  PDF_FOLDER_NAME: 'AI Studio PDF',
-
-  GITHUB_OWNER: 'inikashx-hub',
-  GITHUB_REPO: 'AI-Studio-pdf-worker',
-  GITHUB_BRANCH: 'main',
-
-  INCLUDE_THOUGHTS: false,
-  INCLUDE_METADATA: true,
-  STATE_PREFIX: 'gh_sync_'
-};
-
-function getSecrets_() {
-  const props = PropertiesService.getScriptProperties();
-  const token = (props.getProperty('GITHUB_TOKEN') || '').trim();
-  const secret = (props.getProperty('CALLBACK_SECRET') || '').trim();
-  if (!token || !secret) {
-    throw new Error('Missing GITHUB_TOKEN or CALLBACK_SECRET in Project Settings -> Script Properties.');
-  }
-  return { token, secret };
+                out_lines.append("")
+
+            for it in pk["items"]:
+                out_lines.append(f"---\nFILE: {it['rel_path']}\nDATE: {it['date']}\n---\n")
+                out_lines.append(it["content"].strip())
+                out_lines.append("")
+
+            full_text = "\n".join(out_lines).strip() + "\n"
+            (PACKS_DIR / pk["filename"]).write_text(full_text, encoding="utf-8")
+
+            pack_metadata[subject].append({
+                "part": pk["part"],
+                "total": pk["total"],
+                "filename": pk["filename"],
+                "rel_path": pk["rel_path"],
+                "url": pk["url"],
+                "chars": len(full_text),
+                "tokens_est": estimate_tokens(len(full_text)),
+                "titles": [it["title"] for it in pk["items"]],
+                "doc_ids": [it["doc_id"] for it in pk["items"]],
+                "related_urls": top_cross_links,
+            })
+
+    return pack_metadata
+
+# --- HOT CORE, HOT RECENT & 2-LEVEL INDEX ---
+def build_hot_core(core_records: list) -> list:
+    priority_names = {
+        "mentor profile": 0,
+        "weak areas & mistake radar": 1,
+        "mock scoreboard": 2,
+        "semantic synthesis": 3,
+        "preparation timeline": 4,
+    }
+    ordered = sorted(
+        core_records,
+        key=lambda r: (priority_names.get(r["title"].lower(), 99), r["title"]),
+    )
+
+    chunks = []
+    cur = []
+    cur_len = 0
+    for r in ordered:
+        block = f"---\nFILE: {r['rel_path']}\n---\n{r['content'].strip()}\n"
+        if cur and cur_len + len(block) > HOT_CORE_SPLIT_CHARS:
+            chunks.append(cur)
+            cur = []
+            cur_len = 0
+        cur.append(block)
+        cur_len += len(block)
+    if cur:
+        chunks.append(cur)
+
+    written = []
+    for idx, blocks in enumerate(chunks or [[]], 1):
+        fname = "hot-core.md" if idx == 1 else f"hot-core-p{idx}.md"
+        rel = f"_ai_bundles/{fname}"
+        header = f"# Hot Core Context (Part {idx}/{max(1, len(chunks))})\n\n"
+        content = header + ("\n".join(blocks) if blocks else "_No core files yet._\n")
+        (OUT_DIR / fname).write_text(content, encoding="utf-8")
+        written.append({"filename": fname, "rel_path": rel, "url": f"{RAW_BASE}/{rel}", "chars": len(content)})
+    return written
+
+def build_hot_recent(chat_records: list, journal: dict, doc_to_pack_url: dict) -> dict:
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)).strftime("%Y-%m-%d")
+    recent = [r for r in chat_records if r["date"] >= cutoff]
+    if not recent:
+        recent = sorted(chat_records, key=lambda x: (x["date"], x["mtime"]), reverse=True)[:15]
+    else:
+        recent.sort(key=lambda x: (x["date"], x["mtime"]), reverse=True)
+    recent = recent[:HOT_RECENT_MAX_CHATS]
+
+    chats_j = journal.get("chats", {})
+    lines = [
+        f"# Hot Recent Digest (Last {RECENT_DAYS} Days)",
+        f"> Generated `{date.today().isoformat()}` | Compact summaries + direct distilled & pack URLs.",
+        "",
+    ]
+    cur_len = sum(len(x) for x in lines)
+
+    for r in recent:
+        jrec = chats_j.get(r["rel_path"], {})
+        summary = (jrec.get("summary") or r["content"][:280].replace("\n", " ")).strip()
+        dist_rel = jrec.get("distilled_path", "")
+        dist_url = f"{RAW_BASE}/{urllib.parse.quote(dist_rel)}" if dist_rel else ""
+        pack_url = doc_to_pack_url.get(r["doc_id"], r["raw_url"])
+        concepts = ", ".join((jrec.get("concepts") or [])[:5])
+
+        entry = [
+            f"### [{r['subject']}] {r['title']} ({r['date']})",
+            f"- **Summary:** {summary[:380]}",
+        ]
+        if concepts:
+            entry.append(f"- **Concepts:** {concepts}")
+        links_str = f"[Full Pack]({pack_url})"
+        if dist_url:
+            links_str += f" | [Distilled]({dist_url})"
+        links_str += f" | [Raw]({r['raw_url']})"
+        entry.append(f"- **URLs:** {links_str}\n")
+
+        block = "\n".join(entry)
+        if cur_len + len(block) > HOT_RECENT_MAX_CHARS:
+            break
+        lines.append(block)
+        cur_len += len(block)
+
+    out_path = OUT_DIR / "hot-recent.md"
+    txt = "\n".join(lines)
+    out_path.write_text(txt, encoding="utf-8")
+    return {"rel_path": "_ai_bundles/hot-recent.md", "url": f"{RAW_BASE}/_ai_bundles/hot-recent.md", "chars": len(txt)}
+
+def build_topic_indexes(pack_metadata: dict, journal: dict) -> list:
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    chats_j = journal.get("chats", {})
+    topic_entries = []
+
+    for subject, packs in sorted(pack_metadata.items()):
+        fname = f"llms-{slugify(subject)}.txt"
+        rel = f"_ai_bundles/topics/{fname}"
+        lines = [
+            f"# Topic Index: {subject}",
+            f"> Total Packs: {len(packs)} | Total Tokens Est: {sum(p['tokens_est'] for p in packs):,}",
+            "",
+            "## Subject Packs (Full Transcripts)",
+        ]
+        for pk in packs:
+            titles_preview = "; ".join(pk["titles"][:5])
+            if len(pk["titles"]) > 5:
+                titles_preview += f" (+{len(pk['titles']) - 5} more)"
+            lines.append(f"- **Part {pk['part']}/{pk['total']}** (~{pk['tokens_est']:,} tok): {pk['url']}")
+            lines.append(f"  - Includes: {titles_preview}")
+
+        # Add compact distilled pointers for this subject
+        subj_distilled = [
+            (rel_p, rec)
+            for rel_p, rec in chats_j.items()
+            if rec.get("subject") == subject and rec.get("distilled_path")
+        ]
+        if subj_distilled:
+            subj_distilled.sort(key=lambda x: x[1].get("date", ""), reverse=True)
+            lines.extend(["", "## Distilled Notes (Compact)"])
+            for _, rec in subj_distilled[:40]:
+                durl = f"{RAW_BASE}/{urllib.parse.quote(rec['distilled_path'])}"
+                lines.append(f"- **{rec['title']}** ({rec.get('date', '')}): {durl}")
+
+        (TOPICS_DIR / fname).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        topic_entries.append({
+            "subject": subject,
+            "packs_count": len(packs),
+            "url": f"{RAW_BASE}/{rel}",
+            "rel_path": rel,
+        })
+    return topic_entries
+
+def build_semantic_bundles(graph: dict, doc_to_pack_url: dict, journal: dict) -> list:
+    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
+    docs_meta = graph.get("docs", {})
+    clusters = graph.get("clusters", [])
+    duplicates = graph.get("duplicates", [])
+    chats_j = journal.get("chats", {})
+
+    cluster_outputs = []
+    llms_sem_lines = [
+        "# Inter-URL Semantic Concept Index",
+        f"> Updated `{graph.get('updated_at', '')}` | Clusters across ALL folders: {len(clusters)}",
+        "> Use these URLs when a question spans multiple subjects or dates.",
+        "",
+        "## Semantic Concept Clusters",
+    ]
+
+    for cl in clusters:
+        slug = cl["slug"]
+        rel_pack = f"_ai_bundles/semantic/{slug}.md"
+        pack_url = f"{RAW_BASE}/{rel_pack}"
+
+        pack_lines = [
+            f"# Semantic Cluster: {cl['label']}",
+            f"> Cross-Folder Subjects: {', '.join(cl['subjects'])} | Docs: {cl['size']}",
+            f"> Core Concepts: {', '.join(cl['concepts'])}",
+            f"> Cluster URL: {pack_url}",
+            "",
+        ]
+        pack_urls_seen = set()
+        for did in cl["doc_ids"]:
+            dm = docs_meta.get(did, {})
+            jrec = chats_j.get(did, {})
+            summary = jrec.get("summary") or dm.get("summary", "")
+            facts = jrec.get("key_facts", [])[:4]
+            source_pack = doc_to_pack_url.get(did, "")
+            dist_url = dm.get("distilled_url") or dm.get("raw_url")
+
+            block = [
+                f"## [{dm.get('subject', 'general')}] {dm.get('title', did)}",
+                f"- **Summary:** {summary}",
+            ]
+            for f in facts:
+                block.append(f"  - {f}")
+            u_parts = [f"[Primary]({dist_url})"]
+            if source_pack:
+                u_parts.append(f"[Full Pack]({source_pack})")
+                pack_urls_seen.add(source_pack)
+            block.append(f"- **Links:** {' | '.join(u_parts)}\n")
+            block_txt = "\n".join(block)
+
+            if sum(len(x) for x in pack_lines) + len(block_txt) <= SEMANTIC_PACK_MAX_CHARS:
+                pack_lines.append(block_txt)
+
+        (SEMANTIC_DIR / f"{slug}.md").write_text("\n".join(pack_lines), encoding="utf-8")
+
+        llms_sem_lines.append(
+            f"- **{cl['label']}** ({cl['size']} docs | subjects: {', '.join(cl['subjects'])}): {pack_url}"
+        )
+        if pack_urls_seen:
+            llms_sem_lines.append(f"  - Source Packs: {', '.join(sorted(pack_urls_seen)[:4])}")
+
+        cluster_outputs.append({
+            "cluster_id": cl["cluster_id"],
+            "slug": slug,
+            "label": cl["label"],
+            "subjects": cl["subjects"],
+            "concepts": cl["concepts"],
+            "size": cl["size"],
+            "url": pack_url,
+            "doc_ids": cl["doc_ids"],
+            "source_pack_urls": sorted(pack_urls_seen),
+        })
+
+    if duplicates:
+        llms_sem_lines.extend(["", "## Cross-Folder Near-Duplicate Alerts (Avoid Double-Loading)"])
+        for dup in duplicates[:15]:
+            llms_sem_lines.append(f"- `{dup['a']}` <-> `{dup['b']}` (sim={dup['score']:.2f})")
+
+    (OUT_DIR / "llms-semantic.txt").write_text("\n".join(llms_sem_lines) + "\n", encoding="utf-8")
+    return cluster_outputs
+
+def build_root_llms_txt(hot_core_list: list, hot_recent_info: dict, topic_entries: list, semantic_clusters: list) -> None:
+    lines = [
+        f"# AI Knowledge Base Index ({REPO})",
+        f"> Pages UI: {PAGES_BASE}/",
+        "> Two-step routing: Fetch one index below first, then load the exact pack/semantic URL.",
+        "",
+        "## 1. Inter-URL Semantic Routing (Cross-Folder Concepts)",
+        f"- Semantic Cluster Map ({len(semantic_clusters)} cross-folder clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
+        "",
+        "## 2. Always-Load Core & Recent Context",
+    ]
+    for hc in hot_core_list:
+        lines.append(f"- Core ({hc['filename']}): {hc['url']}")
+    lines.append(f"- Recent 14-Day Digest: {hot_recent_info['url']}")
+
+    lines.extend(["", "## 3. Subject Topic Indexes"])
+    for tp in topic_entries:
+        lines.append(f"- **{tp['subject']}** ({tp['packs_count']} packs): {tp['url']}")
+
+    Path("llms.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+# --- SEARCH INDEX & JOURNEY PAYLOAD ---
+def build_search_index(graph: dict, doc_to_pack_url: dict, journal: dict) -> None:
+    docs_meta = graph.get("docs", {})
+    neighbors = graph.get("neighbors", {})
+    chats_j = journal.get("chats", {})
+
+    items = []
+    for doc_id, dm in docs_meta.items():
+        jrec = chats_j.get(doc_id, {})
+        nbs = []
+        for nb in neighbors.get(doc_id, [])[:5]:
+            nbs.append({
+                "title": nb["title"],
+                "subject": nb["subject"],
+                "score": nb["score"],
+                "url": doc_to_pack_url.get(nb["doc_id"]) or nb.get("target_url") or nb.get("raw_url"),
+            })
+        items.append({
+            "doc_id": doc_id,
+            "type": dm.get("doc_type", "chat"),
+            "subject": dm.get("subject", "miscellaneous"),
+            "title": dm.get("title", doc_id),
+            "date": dm.get("date", ""),
+            "concepts": dm.get("concepts", []),
+            "summary": jrec.get("summary") or dm.get("summary", ""),
+            "pack_url": doc_to_pack_url.get(doc_id, ""),
+            "distilled_url": dm.get("distilled_url", ""),
+            "raw_url": dm.get("raw_url", ""),
+            "related": nbs,
+        })
+
+    (OUT_DIR / "search-index.json").write_text(
+        json.dumps({"updated_at": date.today().isoformat(), "items": items}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+def build_journey_payload(journal: dict) -> dict:
+    chats = journal.get("chats", {})
+    mistakes = []
+    mocks = []
+    topic_counts = {}
+    error_counts = {}
+
+    for rel, rec in chats.items():
+        for m in rec.get("mistakes", []):
+            subj = (m.get("subject") or rec.get("subject") or "General").strip()
+            topic = (m.get("topic") or "General").strip()
+            err = (m.get("error") or "Review").strip()
+            mistakes.append({
+                "date": rec.get("date", ""),
+                "subject": subj,
+                "topic": topic,
+                "platform": m.get("platform", "Self"),
+                "error": err,
+                "action": m.get("action", ""),
+                "title": rec.get("title", rel),
+            })
+            key = f"{subj} -> {topic}"
+            topic_counts[key] = topic_counts.get(key, 0) + 1
+            error_counts[err] = error_counts.get(err, 0) + 1
+
+        for mk in rec.get("mocks", []):
+            mocks.append({
+                "date": rec.get("date", ""),
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+            })
+
+    today = date.today()
+    prelims_days = (date(2027, 8, 15) - today).days
+    mains_days = (date(2027, 9, 20) - today).days
+
+    return {
+        "prelims_days": prelims_days,
+        "mains_days": mains_days,
+        "total_distilled": len(chats),
+        "mistakes": sorted(mistakes, key=lambda x: x["date"], reverse=True),
+        "mocks": sorted(mocks, key=lambda x: x["date"], reverse=True),
+        "top_topics": sorted(topic_counts.items(), key=lambda x: x[1], reverse=True)[:12],
+        "error_breakdown": sorted(error_counts.items(), key=lambda x: x[1], reverse=True),
+    }
+
+# --- INTERACTIVE PAGES UI ---
+HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Knowledge Base — Semantic & SBI PO 2027</title>
+<style>
+  :root { --bg:#0b1020; --card:#131a2e; --border:#243052; --txt:#e8edf8; --muted:#95a3c4; --acc:#5aa9ff; --ok:#3dd68c; --warn:#f5b74f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt); line-height:1.5; }
+  header { padding:18px 20px; border-bottom:1px solid var(--border); background:#0f162b; }
+  h1 { margin:0 0 6px; font-size:1.3rem; }
+  .sub { color:var(--muted); font-size:0.9rem; }
+  .wrap { max-width:1160px; margin:0 auto; padding:18px 16px 48px; }
+  .nav { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
+  .tab { background:var(--card); border:1px solid var(--border); color:var(--txt); padding:9px 14px; border-radius:8px; cursor:pointer; font-weight:600; }
+  .tab.active { background:var(--acc); color:#071224; border-color:var(--acc); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:12px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h3 { margin:0 0 6px; font-size:1rem; }
+  .meta { font-size:0.82rem; color:var(--muted); margin-bottom:8px; }
+  .pill { display:inline-block; background:#1c2745; color:#b7ccf8; padding:2px 8px; border-radius:999px; font-size:0.75rem; margin:2px 4px 2px 0; }
+  .btn { background:#1d2b4e; color:var(--txt); border:1px solid #32477d; padding:6px 10px; border-radius:6px; cursor:pointer; font-size:0.82rem; margin:4px 6px 0 0; }
+  .btn:hover { border-color:var(--acc); color:var(--acc); }
+  .btn.primary { background:#15365e; border-color:var(--acc); color:#cfe6ff; }
+  input[type=search], select { width:100%; padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:#0f162b; color:var(--txt); margin-bottom:12px; font-size:0.95rem; }
+  .hidden { display:none; }
+  .rel-list { margin:8px 0 0; padding-left:16px; font-size:0.82rem; color:var(--muted); }
+  .rel-list a { color:var(--acc); text-decoration:none; }
+  table { width:100%; border-collapse:collapse; font-size:0.86rem; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--border); }
+  .toast { position:fixed; bottom:18px; right:18px; background:var(--ok); color:#062013; padding:10px 14px; border-radius:8px; font-weight:700; display:none; z-index:99; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap" style="padding:0;">
+    <h1>AI Knowledge Base — Inter-URL Semantic & SBI PO 2027</h1>
+    <div class="sub" id="statsLine">Loading KB metadata...</div>
+  </div>
+</header>
+<div class="wrap">
+  <div class="nav">
+    <button class="tab active" data-tab="quick">⚡ Quick & Search</button>
+    <button class="tab" data-tab="packs">📚 Subject Packs</button>
+    <button class="tab" data-tab="semantic">🧠 Semantic Clusters</button>
+    <button class="tab" data-tab="journey">🎯 Journey & Mistakes</button>
+  </div>
+
+  <section id="panel-quick">
+    <div class="grid" id="quickCards"></div>
+    <h2 style="margin:20px 0 10px;font-size:1.1rem;">🔎 Cross-Folder Semantic Search</h2>
+    <input type="search" id="searchInput" placeholder="Search concepts, formulas, mistakes, Oliveboard, Apps Script...">
+    <div class="grid" id="searchResults"></div>
+  </section>
+
+  <section id="panel-packs" class="hidden">
+    <select id="subjectFilter"></select>
+    <div class="grid" id="packCards"></div>
+  </section>
+
+  <section id="panel-semantic" class="hidden">
+    <input type="search" id="semanticFilter" placeholder="Filter semantic clusters by concept or subject...">
+    <div class="grid" id="semanticCards"></div>
+  </section>
+
+  <section id="panel-journey" class="hidden">
+    <div class="grid" id="journeyStats"></div>
+    <h2 style="margin:18px 0 8px;font-size:1.05rem;">Weak Topics Radar</h2>
+    <div class="card" id="weakTopicsBox"></div>
+    <h2 style="margin:18px 0 8px;font-size:1.05rem;">Recent Mistakes & Drills</h2>
+    <div class="card" style="overflow-x:auto;"><table id="mistakesTable"></table></div>
+    <h2 style="margin:18px 0 8px;font-size:1.05rem;">Mock Scoreboard</h2>
+    <div class="card" style="overflow-x:auto;"><table id="mocksTable"></table></div>
+  </section>
+</div>
+<div class="toast" id="toast">Copied!</div>
+
+<script>
+const KB = __DATA_JSON__;
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  setTimeout(() => { t.style.display = 'none'; }, 1600);
+}
+function copyText(txt, label) {
+  navigator.clipboard.writeText(txt).then(() => toast(label || 'Copied URL!'));
+}
+function esc(s) {
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
-function syncCleanMarkdown() {
-  const cache = CacheService.getScriptCache();
-  if (cache.get('gh_sync_running')) return;
-  cache.put('gh_sync_running', '1', 300);
+document.getElementById('statsLine').textContent =
+  `Updated ${KB.updated} | ${KB.total_packs} Packs | ${KB.semantic_clusters.length} Semantic Clusters | ${KB.journey.total_distilled} Distilled Chats | Prelims in ${KB.journey.prelims_days}d`;
 
-  const startTime = Date.now();
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const target = btn.dataset.tab;
+    ['quick','packs','semantic','journey'].forEach(p => {
+      document.getElementById('panel-' + p).classList.toggle('hidden', p !== target);
+    });
+  });
+});
 
-  try {
-    const { token } = getSecrets_();
-    const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
-    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
-    const visited = new Set([mdFolder.getId(), pdfFolder.getId()]);
+function renderQuick() {
+  const box = document.getElementById('quickCards');
+  box.innerHTML = KB.quick_links.map(q => `
+    <div class="card">
+      <h3>${esc(q.title)}</h3>
+      <div class="meta">${esc(q.desc)}</div>
+      <button class="btn primary" onclick="copyText('${esc(q.url)}','Copied ${esc(q.title)}')">Copy URL</button>
+      <a class="btn" href="${esc(q.url)}" target="_blank">Open Raw</a>
+    </div>
+  `).join('');
+}
 
-    const files = [];
-    for (const f of getSourceFolders_()) collectFiles_(f, visited, files);
+function renderSearch(query) {
+  const q = (query || '').trim().toLowerCase();
+  const resBox = document.getElementById('searchResults');
+  const terms = q ? q.split(/\s+/) : [];
+  let matches = KB.search_items.map(it => {
+    const hay = (it.title + ' ' + it.subject + ' ' + it.concepts.join(' ') + ' ' + it.summary).toLowerCase();
+    let score = 0;
+    if (!terms.length) score = 1;
+    else terms.forEach(t => { if (hay.includes(t)) score += (it.title.toLowerCase().includes(t) ? 3 : 1); });
+    return { it, score };
+  }).filter(x => x.score > 0);
+  matches.sort((a,b) => b.score - a.score);
 
-    const seen = new Set(files.map(f => f.getId()));
-    try {
-      const q = DriveApp.searchFiles('mimeType = "application/vnd.google-makersuite.prompt" and trashed = false');
-      while (q.hasNext()) {
-        const pf = q.next();
-        if (!seen.has(pf.getId())) { seen.add(pf.getId()); files.push(pf); }
+  resBox.innerHTML = matches.slice(0, 24).map(({it}) => {
+    const bundle = [it.pack_url || it.distilled_url || it.raw_url, ...it.related.map(r => r.url)].filter(Boolean);
+    const uniqBundle = [...new Set(bundle)].slice(0, 6).join('\\n');
+    const relHtml = it.related.slice(0, 3).map(r =>
+      `<li>[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (${r.score.toFixed(2)})</li>`
+    ).join('');
+    return `
+      <div class="card">
+        <h3>[${esc(it.subject)}] ${esc(it.title)}</h3>
+        <div class="meta">${esc(it.date)} · ${(it.concepts || []).slice(0,4).map(c => `<span class="pill">${esc(c)}</span>`).join('')}</div>
+        <div style="font-size:0.86rem;color:#c8d4f0;">${esc((it.summary || '').slice(0, 190))}</div>
+        ${relHtml ? `<ul class="rel-list">${relHtml}</ul>` : ''}
+        <div style="margin-top:8px;">
+          ${it.pack_url ? `<button class="btn" onclick="copyText('${esc(it.pack_url)}','Copied Pack URL')">Copy Pack</button>` : ''}
+          ${it.distilled_url ? `<button class="btn" onclick="copyText('${esc(it.distilled_url)}','Copied Distilled URL')">Copy Distilled</button>` : ''}
+          <button class="btn primary" onclick="copyText(${JSON.stringify(uniqBundle)},'Copied Doc + Related URLs')">Copy Semantic Bundle</button>
+        </div>
+      </div>
+    `;
+  }).join('') || '<div class="meta">No matching notes found.</div>';
+}
+
+function renderPacks() {
+  const sel = document.getElementById('subjectFilter');
+  const subjects = Object.keys(KB.packs_by_subject).sort();
+  sel.innerHTML = `<option value="__all">All Subjects (${subjects.length})</option>` +
+    subjects.map(s => `<option value="${esc(s)}">${esc(s)} (${KB.packs_by_subject[s].length} packs)</option>`).join('');
+
+  function draw() {
+    const chosen = sel.value;
+    const list = [];
+    subjects.forEach(s => {
+      if (chosen === '__all' || chosen === s) {
+        KB.packs_by_subject[s].forEach(p => list.push({ s, p }));
       }
-    } catch (e) {}
-
-    const props = PropertiesService.getScriptProperties();
-    const stateMap = props.getProperties();
-    let mdCount = 0, queuedCount = 0, paused = false;
-
-    for (const file of files) {
-      if (Date.now() - startTime > 220000) { paused = true; break; }
-      if (file.isTrashed()) continue;
-      const mime = file.getMimeType();
-      if (mime.startsWith('application/vnd.google-apps.') || mime.startsWith('image/') ||
-          mime.startsWith('video/') || mime.startsWith('audio/') || mime === 'application/pdf') continue;
-
-      const id = file.getId();
-      const updatedMs = file.getLastUpdated().getTime();
-      const key = CONFIG.STATE_PREFIX + id;
-      let prev = {};
-      if (stateMap[key]) { try { prev = JSON.parse(stateMap[key]); } catch (e) {} }
-
-      const needsMd = prev.t !== updatedMs || !prev.m;
-      const recentlyQueued = prev.qt === updatedMs && prev.qa && (Date.now() - prev.qa < 15 * 60 * 1000);
-      const needsPdf = (prev.pt !== updatedMs || !prev.p) && !recentlyQueued;
-
-      if (!needsMd && !needsPdf) continue;
-      if (file.getSize() > 15 * 1024 * 1024) continue;
-
-      let data;
-      try { data = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (e) { continue; }
-      if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) continue;
-
-      const chat = extractCleanChat_(data, file);
-      const baseName = cleanName_(file.getName());
-      const mdName = `${baseName}.md`;
-      const mdText = renderCleanMd_(chat);
-
-      let mdId = prev.m || null;
-      if (needsMd) {
-        if (!mdId) {
-          const byName = mdFolder.getFilesByName(mdName);
-          while (byName.hasNext()) {
-            const ef = byName.next();
-            if (!ef.isTrashed()) { mdId = ef.getId(); break; }
-          }
-        }
-        let updated = false;
-        if (mdId) {
-          try {
-            const ex = DriveApp.getFileById(mdId);
-            if (!ex.isTrashed()) {
-              ex.setContent(mdText);
-              if (ex.getName() !== mdName) ex.setName(mdName);
-              updated = true;
-            }
-          } catch (e) {}
-        }
-        if (!updated) mdId = mdFolder.createFile(Utilities.newBlob(mdText, 'text/markdown', mdName)).getId();
-        prev.t = updatedMs;
-        prev.m = mdId;
-        mdCount++;
-      }
-
-      if (needsPdf) {
+    });
+    document.getElementById('packCards').innerHTML = list.map(({s, p}) => {
+      const relUrls = (p.related_urls || []).map(r => r.url);
 ```

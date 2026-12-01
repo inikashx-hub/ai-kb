@@ -1,720 +1,828 @@
-# Subject Pack: miscellaneous (Part 8/23)
+# Subject Pack: miscellaneous (Part 8/54)
 
 ## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.80` | concepts: google apps script): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
-- [miscellaneous · Pack] **document · Section 3** (`sim=0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 14-14** (`sim=0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **document · Section 12** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---
-## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 8/9]
-
-- Wait: OR if you WANT continuous numbering `701, 702...`, even `render.py` can check `len(PdfReader(...).pages)`? No, checking the rendered text of `delta` in Python takes 1 line with `pypdf` (`PdfReader(io.BytesIO(delta_bytes)).pages[0].extract_text()`)? No, don't do double renders! Putting **`"Cont. (Turns X–Y) · Page " counter(page) " of " counter(pages)`** (or `"Continued · Page " counter(page) " of " counter(pages)`) in `@bottom-right` on appended pages is **100% consistent, zero off-by-one risk, and works with `"of " counter(pages)` cleanly for that update section**!!
-That's genuinely cleaner and more readable when skimming a 700-page PDF (`Page 700 of 700` → `Continued · Page 1 of 4` → `Continued · Page 2 of 4`)!
-
----
-
-### Let's Double-Check Every Line of `Code.gs`, `render.py`, and `build-pdfs.yml`
-
-#### Check `Code.gs` carefully:
-1. Helper `hashTurns_(turns)`:
-   ```javascript
-   function hashTurns_(turns) {
-     const raw = JSON.stringify(turns);
-     const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
-     return digest.map(b => ('0' + ((b & 0xff).toString(16))).slice(-2)).join('');
-   }
-   ```
-   Wait: check `(b & 0xff).toString(16)` in Apps Script! In Google Apps Script, `computeDigest` returns signed bytes `-128..127`, so `(b & 0xff).toString(16)` gives exact unsigned hex `00..ff`! Zero issues, deterministic across runs!
-
-2. Helper `renderTurnsMd_(chat, turns, opts)` (replaces/extends `renderCleanMd_`):
-   - For the `.md` file in Google Drive (`AI Studio Markdown`): STILL calls `renderFullMd_(chat)` so the Drive `.md` file is always the complete full conversation!
-   - For GitHub PDF job payload (`jobMdText`):
-     - If `mode === 'full'`: `renderFullMd_(chat)` (same as before!)
-     - If `mode === 'new_part'`: `renderContinuationMd_(chat, deltaTurns, startTurnIdx, part)` (with `# Title (Part N)` + `> Continued from Turn X | Model | Updated` + `deltaTurns`)
-     - If `mode === 'append'`: `renderContinuationMd_(chat, deltaTurns, startTurnIdx, null)` (with `> Continued (Turns X–Y) | Model | Updated` + `deltaTurns`)
-   - Wait: verify `startTurnIdx` is 1-based for display (`Turns ${startTurnIdx + 1}–${endTurnIdx}`)! If `prev.tc = 84` and `chat.turns.length = 88`, `Turns 85–88`! Nice!
-
-3. Decision logic in `syncCleanMarkdown()` for `needsPdf`:
-   Let's trace ALL cases when `needsPdf` is `true`!
-   - Remember:
-     ```javascript
-     const needsMd = prev.t !== updatedMs || !prev.m;
-     const jobInFlight = prev.qa && (Date.now() - prev.qa < 15 * 60 * 1000);
-     const needsPdf = (prev.pt !== updatedMs || !prev.p) && !jobInFlight;
-     ```
-   - Inside `if (needsPdf)`:
-     ```javascript
-     const fullTc = chat.turns.length;
-     const fullTh = hashTurns_(chat.turns);
-     let mode = 'full';
-     let part = 1;
-     let partStartTc = 0;
-     let expectedTc = 0;
-     let existingPdfId = null;
-     let targetPdfName = `${baseName}.pdf`;
-     let turnsForPdf = chat.turns;
-
-     if (prev.p && typeof prev.tc === 'number' && prev.tc > 0 && prev.tc <= fullTc && prev.th) {
-       const prefixHash = hashTurns_(chat.turns.slice(0, prev.tc));
-       if (prefixHash === prev.th) {
-         if (fullTc === prev.tc) {
-           // Only metadata/timestamp changed (no new turns in chat.turns) — skip or re-use
-           // Wait: what if file was renamed or metadata edited without adding turns?
-           // Safest: skip expensive PDF re-render if turns are 100% identical AND pdf still exists!
-         }
-       }
-     }
-     ```
-     **HOLD ON! CHECK THAT EDGE CASE!!** What if `fullTc === prev.tc` AND `prefixHash === prev.th`?! Suppose Google Drive touched `updatedMs` (or someone opened AI Studio without adding a turn, OR added an empty/thought-only turn when `INCLUDE_THOUGHTS: false`)!
-     - If `prev.p` still exists and isn't trashed, and `chat.turns` is **100% identical** (`fullTc === prev.tc && prefixHash === prev.th`), there are **ZERO new turns** to render!
-     - We can simply update `prev.pt = updatedMs` without wasting a GitHub Actions run!
-     - What if `fullTc > prev.tc` AND `prefixHash === prev.th`?
-       Check `existingFile = DriveApp.getFileById(prev.p)`:
-       - If `!existingFile.isTrashed()`:
-         - Check `existingFile.getSize()`:
-           - If `< 15 * 1024 * 1024` (under 15 MB):
-             - `mode = 'append'`!
-             - `part = prev.part || 1`
-             - `partStartTc = prev.partStartTc || 0`
-             - `expectedTc = prev.tc`
-             - `existingPdfId = prev.p`
-             - `targetPdfName = part > 1 ? `${baseName} (Part ${part}).pdf` : `${baseName}.pdf``
-             - `turnsForPdf = chat.turns.slice(prev.tc)`
-           - If `>= 15 * 1024 * 1024` (15 MB rollover!):
-             - `mode = 'new_part'`!
-             - `part = (prev.part || 1) + 1`
-             - `partStartTc = prev.tc`
-             - `expectedTc = prev.tc`
-             - `existingPdfId = null`
-             - `targetPdfName = `${baseName} (Part ${part}).pdf``
-             - `turnsForPdf = chat.turns.slice(prev.tc)`
-       - If `existingFile` WAS trashed / deleted by user:
-         - Fall back cleanly to `mode = 'full'` (`part = 1, partStartTc = 0, expectedTc = 0, turnsForPdf = chat.turns`)!
-     - What if `prefixHash !== prev.th` (user edited/deleted an earlier turn) OR `prev.tc` wasn't saved yet?
-       - `mode = 'full'` (`part = 1, partStartTc = 0, expectedTc = 0, turnsForPdf = chat.turns`)!
-
-   **WAIT — CHECK ONE DETAIL ON `doPost(e)` WHEN `mode === 'new_part'` vs `mode === 'append'` vs `mode === 'full'`!** Look at `doPost(e)` in their original script (lines 166–177):
-   ```javascript
-   if (prev.p) {
-     try {
-       const old = DriveApp.getFileById(prev.p);
-       if (!old.isTrashed()) old.setTrashed(true);
-     } catch (err) {}
-   }
-   const dupes = pdfFolder.getFilesByName(payload.pdfName);
-   while (dupes.hasNext()) {
-     const df = dupes.next();
-     if (!df.isTrashed()) df.setTrashed(true);
-   }
-   ```
-   **LOOK WHAT WOULD HAPPEN IF WE KEPT `if (prev.p) old.setTrashed(true)` WHEN `mode === 'new_part'`!!** IF `mode === 'new_part'` (rolling over to `Part 2` because `Part 1` exceeded 15 MB), `prev.p` IS `Part 1`! If `doPost` trashed `prev.p`, it would DELETE `Part 1`!! **WHAT A CATCH!!** Let's fix that cleanly:
-   - In `doPost(e)`:
-     - Only trash `prev.p` when `payload.mode !== 'new_part'`! (Wait: when `mode === 'new_part'`, we WANT to keep `Part 1` untouched in Drive, and only trash any pre-existing file named `payload.pdfName` i.e. `Part 2`!)
-     - And when `mode === 'full'`, also clean up any old `(Part 2)`, `(Part 3)`? Actually trashing `prev.p` and `dupes` (by `payload.pdfName`) handles normal replacement, and if `mode === 'full'` and `prev.part > 1`, trashing `prev.p` + `dupes` handles it cleanly too (or even better: `getFilesByName(payload.pdfName)` cleans up `Chat Name.pdf`, and `prev.p` cleans up the previous active file).
-     - And when `mode === 'append'`: check `if (typeof payload.expectedTc === 'number' && typeof prev.tc === 'number' && prev.tc !== payload.expectedTc)` → reject (`{ ok: false, error: 'Stale delta: expectedTc mismatch' }`) so out-of-order concurrent callbacks can NEVER duplicate turns!
-     - On success in `doPost(e)`, save:
-       ```javascript
-       prev.p = created.getId();
-       prev.pt = payload.updatedMs;
-       prev.tc = payload.nextTc;
-       prev.th = payload.nextTh;
-       prev.part = payload.part || 1;
-       prev.partStartTc = payload.partStartTc || 0;
-       delete prev.qa;
-       ```
-
-4. **Check `requeueAllPastChats()` with the new fields!**
-   In `requeueAllPastChats()`:
-   ```javascript
-   delete st.t;
-   delete st.pt;
-   delete st.qt;
-   delete st.qa;
-   delete st.tc;
-   delete st.th;
-   delete st.part;
-   delete st.partStartTc;
-   ```
-   Wait: should `requeueAllPastChats()` clear `tc`/`th`/`part`/`partStartTc`? **YES!** Because `requeueAllPastChats()` is explicitly for doing a fresh full reset of all past chats! Clearing `tc`/`th`/`part`/`partStartTc` ensures every chat gets a clean full render from Turn 0 and records its baseline `tc`/`th`! (And for normal day-to-day runs, you do NOT run `requeueAllPastChats()` — only `syncCleanMarkdown` runs!)
-
-5. **Check `render.py` with `mode == 'append'` vs `'full'` vs `'new_part'`:**
-   Let's trace `render.py` step by step:
-   - Read job JSON:
-     ```python
-     mode = job.get('mode', 'full')
-     is_continuation = mode in ('append', 'new_part')
-     footer_label = 'Continued · Page ' if is_continuation else 'Page '
-     delta_bytes = build_pdf_bytes(job['mdText'], job.get('assets', []), footer_label=footer_label)
-     ```
-   - If `mode == 'append'` and `job.get('existingPdfId')`:
-     1. Call `fetch_existing_pdf(job['existingPdfId'])` (with retry loop up to 4 attempts on timeout/network errors):
-        ```python
-        resp = requests.post(
-            GAS_WEBHOOK_URL,
-            json={'secret': GAS_SECRET, 'action': 'get_pdf', 'fileId': existing_pdf_id},
-            timeout=120
-        )
-        ```
-        Decode `base64.b64decode(res_json['pdfB64'])` → `old_bytes`.
-     2. Merge with `pypdf`:
-        ```python
-        writer = PdfWriter()
-        writer.append(io.BytesIO(old_bytes))
-        writer.append(io.BytesIO(delta_bytes))
-        buf = io.BytesIO()
-        writer.write(buf)
-        final_pdf_bytes = buf.getvalue()
-        ```
-     3. Backwards compatibility: if a job in `jobs/` was created by an *older* script (so `mode` isn't in `job`), `mode` defaults to `'full'`, `final_pdf_bytes = delta_bytes`, and everything works seamlessly!
-   - When sending final PDF back to `GAS_WEBHOOK_URL`:
-     ```python
-     json={
-         'secret': GAS_SECRET,
-         'mode': mode,
-         'sourceId': job['sourceId'],
-         'updatedMs': job['updatedMs'],
-         'pdfName': job.get('pdfName') or f"{job['baseName']}.pdf",
-         'pdfB64': pdf_b64,
-         'expectedTc': job.get('expectedTc', 0),
-         'nextTc': job.get('nextTc'),
-         'nextTh': job.get('nextTh'),
-         'part': job.get('part', 1),
-         'partStartTc': job.get('partStartTc', 0)
-     }
-     ```
-     (Notice `timeout=180` for `requests.post` so even larger merged PDFs never hit a 90s timeout!)
-   - Also keep the local `git rev-parse` `delete_github_job` fix so > 1 MB jobs always delete cleanly!
-
-6. **WAIT — CHECK ONE SUBTLE EDGE CASE IN `Code.gs`!**
-   Look at `Code.gs` lines 97–99 (`assets`): In the original `Code.gs`, `assets` looped over `chat.turns`. Now, for `turnsForPdf` (`chat.turns` in `full` mode, or `chat.turns.slice(prev.tc)` in `append`/`new_part` mode): We loop over **`turnsForPdf`** when collecting `assets`! Wait: what if `assets` has a `dataB64` image inside a new turn — does it render cleanly in `delta_bytes`? YES! And old images from previous turns are ALREADY baked into `old.pdf`, so they aren't re-uploaded or duplicated!
-
-7. **WAIT — CHECK ONE MORE EDGE CASE IN `Code.gs`!**
-   Look at `if (fullTc === prev.tc)` inside `needsPdf` when `prefixHash === prev.th`! Suppose `prev.p` exists and is NOT trashed, and `fullTc === prev.tc` and `prefixHash === prev.th`:
-   - That means `updatedMs` changed on Drive (e.g. file touched/renamed or thought added when `INCLUDE_THOUGHTS: false`), **but the visible turns are 100% unchanged**!
-   - If the user **renamed** the chat file in Drive (`file.getName()` changed, so `baseName` changed -> `targetPdfName !== existingFile.getName()`), we should handle that too!
-   - Look how easy:
-     ```javascript
-     if (fullTc === prev.tc) {
-       if (existingFile.getName() !== targetPdfName) existingFile.setName(targetPdfName);
-       prev.pt = updatedMs;
-       skipPdfQueue = true;
-     }
-     ```
-     So if the user just renamed the file in Drive, Apps Script renames the existing PDF in Drive **in 0.1 seconds without even calling GitHub Actions!**
-
-Let's review ALL THREE files one last time for syntax errors, missing imports, indentation, or missing edge cases:
-- `build-pdfs.yml`: includes `pypdf` and `mathjax-full@3` ✅
-- `render.py`: imports `io`, `PdfWriter` from `pypdf`, `fetch_existing_pdf`, `pypdf` merge, MathJax v3 SVG, `fix_inline_bullets`, `git rev-parse` `delete_github_job`, 4-attempt retry loop ✅
-- `Code.gs`: `hashTurns_`, `renderContinuationMd_`, `CacheService` sync lock + brief `ScriptLock` per key, `get_pdf` action in `doPost(e)`, `expectedTc` guard, `mode === 'new_part'` preserves `Part 1`, 15 MB rollover threshold, `requeueAllPastChats()` ✅
-
-Let's present the 3 complete, drop-in files cleanly with simple deployment steps!Here are all three complete, ready-to-paste files implementing **Option A** (incremental turn-only rendering + `pypdf` PDF merging [2.1.1], with automatic rollover to `(Part 2).pdf` if a single PDF ever exceeds 15 MB).
-
-### How it behaves on your 500k + 10k scenario
-* **First time a chat is processed (or if you edit an earlier message):** Full render, saving the turn count (`tc`) and SHA-256 prefix hash (`th`).
-* **Next 10k-token follow-up:** Apps Script verifies the first `tc` turns match `th`, then sends **only the new 10k turns** (`~40 KB`) to GitHub. GitHub renders only those new pages (~2–3s), fetches the existing PDF from Drive, stitches them together with `pypdf` (< 0.5s), and saves the updated single PDF back to Drive.
-* **Safety rollover:** If a single PDF ever crosses **15 MB**, it automatically preserves `Part 1` and starts `Chat Name (Part 2).pdf` so `doPost` never hits Apps Script's memory/upload cap.
-
----
-
-### 1. GitHub: `.github/workflows/build-pdfs.yml`
-
-```yaml
-name: Build AI Studio PDFs
-
-on:
-  workflow_dispatch:
-
-permissions:
-  contents: write
-
-concurrency:
-  group: ai-studio-pdf-renderer
-  cancel-in-progress: false
-
-jobs:
-  render:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install WeasyPrint dependencies and Emoji/Symbol fonts
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola
-          fc-cache -f
-
-      - name: Install Python packages
-        run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests pypdf
-
-      - name: Install MathJax for LaTeX equations
-        run: npm install --no-save --prefix /tmp/mj mathjax-full@3
-
-      - name: Render PDFs and send back to Google Drive
-        env:
-          GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }}
-          GAS_SECRET: ${{ secrets.GAS_SECRET }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPO: ${{ github.repository }}
-        run: python3 render.py
-```
-
----
-
-### 2. GitHub: `render.py`
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 8/31]
 
 ```python
-import os, io, re, json, base64, html, time, subprocess, requests
-from bs4 import BeautifulSoup, NavigableString
-from markdown_it import MarkdownIt
-from pygments import highlight
-from pygments.lexers import get_lexer_by_name, TextLexer
-from pygments.formatters import HtmlFormatter
-from pypdf import PdfWriter
-from weasyprint import HTML
+        stripped = ln.strip()
+        ln_bytes = utf8_len(ln)
 
-GAS_WEBHOOK_URL = os.environ['GAS_WEBHOOK_URL']
-GAS_SECRET = os.environ['GAS_SECRET']
-GITHUB_TOKEN = os.environ['GITHUB_TOKEN']
-GITHUB_REPO = os.environ['GITHUB_REPO']
-
-formatter = HtmlFormatter(noclasses=True, style='friendly')
-
-MJ_SCRIPT = r"""
-const { mathjax } = require('/tmp/mj/node_modules/mathjax-full/js/mathjax.js');
-const { TeX } = require('/tmp/mj/node_modules/mathjax-full/js/input/tex.js');
-const { SVG } = require('/tmp/mj/node_modules/mathjax-full/js/output/svg.js');
-const { liteAdaptor } = require('/tmp/mj/node_modules/mathjax-full/js/adaptors/liteAdaptor.js');
-const { RegisterHTMLHandler } = require('/tmp/mj/node_modules/mathjax-full/js/handlers/html.js');
-const { AllPackages } = require('/tmp/mj/node_modules/mathjax-full/js/input/tex/AllPackages.js');
-
-const adaptor = liteAdaptor();
-RegisterHTMLHandler(adaptor);
-const tex = new TeX({ packages: AllPackages });
-const svg = new SVG({ fontCache: 'none' });
-const doc = mathjax.document('', { InputJax: tex, OutputJax: svg });
-
-let input = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => { input += chunk; });
-process.stdin.on('end', () => {
-  const items = JSON.parse(input || '[]');
-  const out = items.map(({ expr, display }) => {
-    try {
-      const node = doc.convert(expr, { display: !!display });
-      return adaptor.innerHTML(node);
-    } catch (e) {
-      return null;
-    }
-  });
-  process.stdout.write(JSON.stringify(out));
-});
-"""
-
-def render_code(code, lang, attrs):
-    lang_clean = (lang or '').strip().lower()
-    if lang_clean == 'mermaid':
-        try:
-            b64 = base64.urlsafe_b64encode(code.strip().encode('utf-8')).decode('ascii').rstrip('=')
-            r = requests.get(f'https://mermaid.ink/svg/{b64}?bgColor=white', timeout=15)
-            if r.status_code == 200 and '<svg' in r.text:
-                return f'<div class="diagram">{r.text}</div>'
-        except Exception:
-            pass
-    try:
-        lexer = get_lexer_by_name(lang_clean) if lang_clean else TextLexer()
-    except Exception:
-        lexer = TextLexer()
-    highlighted = highlight(code, lexer, formatter)
-    badge = f'<div class="code-lang">{lang_clean.upper()}</div>' if lang_clean else ''
-    return f'<div class="code-card">{badge}{highlighted}</div>'
-
-md = MarkdownIt('commonmark', {'html': False, 'linkify': False, 'highlight': render_code}).enable(['table', 'strikethrough'])
-
-BASE_CSS = """
-body {
-  font-family: "Liberation Sans", "DejaVu Sans", "Noto Color Emoji", Arial, sans-serif;
-  font-size: 10pt; line-height: 1.55; color: #1e293b;
-}
-h1 { font-size: 17pt; color: #0f172a; border-bottom: 2px solid #2563eb; padding-bottom: 6px; margin: 0 0 10px; break-after: avoid; }
-h2 { font-size: 12pt; color: #1e40af; background: #eff6ff; padding: 4px 10px; border-radius: 5px; margin: 16px 0 8px; break-after: avoid; }
-h3, h4 { color: #0f172a; margin: 12px 0 5px; break-after: avoid; }
-p { margin: 0 0 8px; orphans: 3; widows: 3; }
-blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #94a3b8; background: #f8fafc; color: #475569; }
-hr { border: none; border-top: 1px solid #e2e8f0; margin: 12px 0; }
-ul, ol { margin: 4px 0 10px; padding-left: 20px; }
-li { margin-bottom: 3px; }
-code { font-family: "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace; font-size: 8.5pt; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; }
-.code-card { border: 1px solid #cbd5e1; border-radius: 6px; margin: 8px 0 12px; overflow: hidden; break-inside: avoid-page; }
-.code-lang { font-size: 7.5pt; font-weight: bold; background: #e2e8f0; color: #475569; padding: 2px 8px; }
-.code-card pre { margin: 0 !important; padding: 8px 10px !important; white-space: pre-wrap; word-break: break-word; font-size: 8pt; line-height: 1.4; }
-.diagram { text-align: center; margin: 10px 0; break-inside: avoid; }
-.diagram svg, img { max-width: 100%; max-height: 520px; height: auto; }
-.math-inline { display: inline; }
-.math-inline svg { display: inline; max-width: 100%; overflow: visible; color: inherit; }
-.math-display { display: block; text-align: center; margin: 8px 0 10px; break-inside: avoid; }
-.math-display svg { display: inline-block; max-width: 100%; overflow: visible; color: inherit; }
-.math-fallback { font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 9pt; background: #f8fafc; padding: 1px 4px; border-radius: 3px; }
-.wide-page { page: wide; }
-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 10px 0 14px; font-size: 8.8pt; line-height: 1.4; }
-table.compact-tbl { font-size: 7.8pt; line-height: 1.32; }
-thead { display: table-header-group; }
-tr { break-inside: avoid; }
-th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; overflow-wrap: break-word; word-wrap: break-word; }
-th { background: #e2e8f0; color: #0f172a; font-weight: bold; }
-tbody tr:nth-child(even) { background: #f8fafc; }
-"""
-
-def build_css(footer_prefix='Page '):
-    page_css = f"""
-@page {{
-  size: A4 portrait;
-  margin: 14mm 13mm;
-  @bottom-right {{ content: "{footer_prefix}" counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }}
-}}
-@page wide {{
-  size: A4 landscape;
-  margin: 11mm 12mm;
-  @bottom-right {{ content: "{footer_prefix}" counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }}
-}}
-"""
-    return page_css + BASE_CSS
-
-def fix_inline_bullets(text):
-    out_lines = []
-    for line in text.split('\n'):
-        if not line.strip():
-            out_lines.append(line)
+        if ln_bytes > budget:
+            if buf:
+                flush(add_context=True)
+            for piece in split_utf8_safe(ln, budget):
+                ctx = (context_prefix + "\n\n") if (chunks and context_prefix) else ""
+                if open_fence is not None:
+                    ctx += f"```{open_fence}\n"
+                chunk_text = (ctx + piece).strip()
+                if open_fence is not None:
+                    chunk_text += "\n```"
+                chunks.append(chunk_text)
             continue
-        m_lead = re.match(r'^(\s*(?:[-*+]|\d+[.)])\s+)', line)
-        pos = len(m_lead.group(1)) if m_lead else 0
-        is_list_line = bool(m_lead)
 
-        in_italic = False
-        res = [line[:pos]]
-        i = pos
-        n = len(line)
-        split_count = 0
+        if buf_bytes + ln_bytes > budget and buf:
+            flush(add_context=True)
 
-        while i < n:
-            if line[i] == '*':
-                j = i
-                while j < n and line[j] == '*':
-                    j += 1
-                if (j - i) == 1:
-                    prev_ch = line[i - 1] if i > pos else ''
-                    next_ch = line[i + 1] if i + 1 < n else ''
-                    if not in_italic and prev_ch in (':', '.', ')') and next_ch == ' ':
-                        res.append('\n\n* ' if (split_count == 0 and not is_list_line) else '\n* ')
-                        split_count += 1
-                        i += 2
-                        continue
-                    else:
-                        in_italic = not in_italic
-                res.append(line[i:j])
-                i = j
-                continue
-            res.append(line[i])
-            i += 1
-        out_lines.append(''.join(res))
-    return '\n'.join(out_lines)
+        buf.append(ln)
+        buf_bytes += ln_bytes
 
-def render_math_batch(math_items):
-    if not math_items:
-        return []
-    try:
-        proc = subprocess.run(
-            ['node', '-e', MJ_SCRIPT],
-            input=json.dumps(math_items),
-            text=True,
-            capture_output=True,
-            timeout=120
-        )
-        if proc.returncode == 0 and proc.stdout:
-            return json.loads(proc.stdout)
-        print(f"MathJax error (code={proc.returncode}): {proc.stderr[:400]}")
-    except Exception as e:
-        print(f"MathJax exception: {e}")
-    return [None] * len(math_items)
+        if stripped.startswith("```"):
+            if open_fence is None:
+                open_fence = stripped[3:].strip()
+            else:
+                open_fence = None
 
-def prepare_markdown_and_math(md_text):
-    code_store = []
+    if buf:
+        text_out = "".join(buf).strip()
+        if text_out:
+            chunks.append(text_out)
 
-    def stash_fenced(m):
-        token = f'\uE000C{len(code_store)}\uE001'
-        code_store.append(m.group(2))
-        return m.group(1) + token
+    return chunks or [body]
 
-    def stash_inline_code(m):
-        token = f'\uE000C{len(code_store)}\uE001'
-        code_store.append(m.group(0))
-        return token
+def split_compendium_by_chapters(
+    body: str, max_bytes: int, known_chapters: list[tuple[int, str]]
+) -> list[dict]:
+    sections: list[dict] = []
+    cur_lines: list[str] = []
+    cur_num, cur_title, cur_raw_name = 0, "Header / TOC", "header"
+    in_toc, seen_qa, in_fence = False, False, False
 
-    text = re.sub(r'(^|\n)([ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n[ \t]*\3[ \t]*(?=\n|$))', stash_fenced, md_text)
-    text = re.sub(r'(`+)([^\n]*?)\1', stash_inline_code, text)
+    for line in body.splitlines(keepends=True):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
 
-    math_items = []
+        low = line.lower()
+        if not in_fence:
+            if "included topic chapters" in low or "table of contents" in low:
+                in_toc = True
+            if "answer:" in low:
+                if not seen_qa and cur_num == 0 and known_chapters:
+                    cur_num = known_chapters[0][0]
+                    cur_raw_name = known_chapters[0][1]
+                    cur_title = f"{cur_num}. {cur_raw_name}"
+                in_toc = False
+                seen_qa = True
 
-    def stash_math(expr, display):
-        token = f'\uE000M{len(math_items)}\uE001'
-        math_items.append({'expr': expr.strip(), 'display': display})
-        return token
-
-    text = re.sub(r'(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$', lambda m: stash_math(m.group(1), True), text)
-    text = re.sub(r'(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]', lambda m: stash_math(m.group(1), True), text)
-    text = re.sub(r'(?<!\\)\\\((.+?)(?<!\\)\\\)', lambda m: stash_math(m.group(1), False), text)
-    text = re.sub(r'(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)', lambda m: stash_math(m.group(1), False), text)
-
-    text = fix_inline_bullets(text)
-
-    for idx, original_code in enumerate(code_store):
-        text = text.replace(f'\uE000C{idx}\uE001', original_code)
-
-    return text, math_items
-
-def build_pdf_bytes(md_text, assets, footer_prefix='Page '):
-    clean_md, math_items = prepare_markdown_and_math(md_text)
-    soup = BeautifulSoup(md.render(clean_md), 'html.parser')
-    for a in soup.find_all('a'):
-        a.unwrap()
-
-    for tbl in soup.find_all('table'):
-        for cell in tbl.find_all(['th', 'td']):
-            for txt_node in list(cell.find_all(string=True)):
-                if txt_node.parent and txt_node.parent.name in ('code', 'pre'):
-                    continue
-                val = str(txt_node)
-                if re.search(r'<br\s*/?>', val, re.I):
-                    parts = re.split(r'<br\s*/?>', val, flags=re.I)
-                    new_nodes = []
-                    for idx, part in enumerate(parts):
-                        if part:
-                            new_nodes.append(NavigableString(part))
-                        if idx < len(parts) - 1:
-                            new_nodes.append(soup.new_tag('br'))
-                    if new_nodes:
-                        txt_node.replace_with(*new_nodes)
-
-        rows = tbl.find_all('tr')
-        if rows:
-            col_count = max(len(r.find_all(['th', 'td'])) for r in rows)
-            if col_count > 0:
-                max_lens = [4] * col_count
-                for r in rows:
-                    for idx, cell in enumerate(r.find_all(['th', 'td'])):
-                        if idx < col_count:
-                            for seg in cell.get_text('\n').split('\n'):
-                                max_lens[idx] = max(max_lens[idx], len(seg.strip()))
-                weights = [max(8, min(45, l + 2)) for l in max_lens]
-                total_w = sum(weights)
-                colgroup = soup.new_tag('colgroup')
-                for w in weights:
-                    colgroup.append(soup.new_tag('col', style=f'width: {(w / total_w) * 100:.1f}%;'))
-                tbl.insert(0, colgroup)
-                if col_count >= 5:
-                    tbl['class'] = tbl.get('class', []) + ['compact-tbl']
-                    wrapper = soup.new_tag('div', attrs={'class': 'wide-page'})
-                    tbl.wrap(wrapper)
-
-    rendered_svgs = render_math_batch(math_items)
-    body_html = str(soup)
-    for idx, item in enumerate(math_items):
-        svg_markup = rendered_svgs[idx] if idx < len(rendered_svgs) else None
-        cls = 'math-display' if item['display'] else 'math-inline'
-        if svg_markup:
-            replacement = f'<span class="{cls}">{svg_markup}</span>'
-        else:
-            replacement = f'<span class="{cls} math-fallback">{html.escape(item["expr"])}</span>'
-        body_html = body_html.replace(f'\uE000M{idx}\uE001', replacement)
-
-    assets_html = ''
-    for asset in assets:
-        mime = asset.get('mimeType', 'image/png')
-        b64 = asset.get('dataB64', '')
-        if b64:
-            assets_html += f'<div class="diagram"><img src="data:{mime};base64,{b64}" /></div>'
-
-    css = build_css(footer_prefix)
-    full_html = f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>{css}</style></head><body>{body_html}{assets_html}</body></html>'
-    return HTML(string=full_html).write_pdf()
-
-def fetch_existing_pdf(file_id):
-    for attempt in range(1, 4):
-        try:
-            resp = requests.post(
-                GAS_WEBHOOK_URL,
-                json={'secret': GAS_SECRET, 'action': 'get_pdf', 'fileId': file_id},
-                timeout=120
-            )
-            try:
-                res_json = resp.json()
-            except Exception:
-                raise RuntimeError(
-                    f"Non-JSON get_pdf response (status={resp.status_code}): {resp.text[:400]}"
-                )
-            if not res_json.get('ok'):
-                raise RuntimeError(f"get_pdf failed for {file_id}: {res_json}")
-            return base64.b64decode(res_json['pdfB64'])
-        except Exception as e:
-            if attempt < 3 and 'timed out' in str(e).lower():
-                time.sleep(attempt * 10)
-                continue
-            raise
-
-def merge_pdfs(old_bytes, delta_bytes):
-    writer = PdfWriter()
-    writer.append(io.BytesIO(old_bytes))
-    writer.append(io.BytesIO(delta_bytes))
-    out = io.BytesIO()
-    writer.write(out)
-    return out.getvalue()
-
-def delete_github_job(rel_path):
-    sha = None
-    try:
-        p = subprocess.run(['git', 'rev-parse', f'HEAD:{rel_path}'], text=True, capture_output=True, timeout=10)
-        if p.returncode == 0:
-            sha = p.stdout.strip()
-    except Exception:
-        pass
-
-    url = f'https://api.github.com/repos/{GITHUB_REPO}/contents/{rel_path}'
-    headers = {'Authorization': f'Bearer {GITHUB_TOKEN}', 'Accept': 'application/vnd.github+json'}
-    if not sha:
-        r = requests.get(url, headers=headers, timeout=20)
-        if r.status_code == 200:
-            sha = r.json().get('sha')
-    if sha:
-        requests.delete(url, headers=headers, json={'message': f'Done {rel_path}', 'sha': sha}, timeout=20)
-
-def main():
-    if not os.path.isdir('jobs'):
-        print('No jobs directory found.')
-        return
-
-    job_files = sorted(f for f in os.listdir('jobs') if f.endswith('.json'))
-    print(f'Found {len(job_files)} queued jobs.')
-
-    for fname in job_files:
-        path = os.path.join('jobs', fname)
-        with open(path, 'r', encoding='utf-8') as f:
-            job = json.load(f)
-
-        mode = job.get('mode', 'full')
-        footer_prefix = 'Cont. · Page ' if mode in ('append', 'new_part') else 'Page '
-        delta_bytes = build_pdf_bytes(job['mdText'], job.get('assets', []), footer_prefix=footer_prefix)
-
-        if mode == 'append' and job.get('existingPdfId'):
-            old_bytes = fetch_existing_pdf(job['existingPdfId'])
-            final_pdf_bytes = merge_pdfs(old_bytes, delta_bytes)
-        else:
-            final_pdf_bytes = delta_bytes
-
-        pdf_b64 = base64.b64encode(final_pdf_bytes).decode('ascii')
-        pdf_name = job.get('pdfName') or f"{job['baseName']}.pdf"
-
-        for attempt in range(1, 5):
-            try:
-                resp = requests.post(
-                    GAS_WEBHOOK_URL,
-                    json={
-                        'secret': GAS_SECRET,
-                        'mode': mode,
-                        'sourceId': job['sourceId'],
-                        'updatedMs': job['updatedMs'],
-                        'pdfName': pdf_name,
-                        'pdfB64': pdf_b64,
-                        'expectedTc': job.get('expectedTc', 0),
-                        'nextTc': job.get('nextTc'),
-                        'nextTh': job.get('nextTh'),
-                        'part': job.get('part', 1),
-                        'partStartTc': job.get('partStartTc', 0)
-                    },
-                    timeout=180
-                )
-                try:
-                    res_json = resp.json()
-                except Exception:
-                    raise RuntimeError(
-                        f"Non-JSON response for {fname} "
-                        f"(status={resp.status_code}, url={resp.url}): {resp.text[:500]}"
+            ch_hit = match_known_chapter(line, known_chapters)
+            if ch_hit and (seen_qa or not in_toc):
+                if cur_lines:
+                    sections.append(
+                        {"num": cur_num, "title": cur_title, "raw_name": cur_raw_name, "text": "".join(cur_lines).strip()}
                     )
+                cur_num, cur_title, cur_raw_name = ch_hit
+                cur_lines = [line]
+                continue
 
-                if res_json.get('ok'):
+        cur_lines.append(line)
+
+    if cur_lines:
+        sections.append(
+            {"num": cur_num, "title": cur_title, "raw_name": cur_raw_name, "text": "".join(cur_lines).strip()}
+        )
+
+    chunks: list[dict] = []
+    for sec in sections:
+        text = sec["text"]
+        if not text:
+            continue
+        if utf8_len(text) <= max_bytes:
+            chunks.append(sec)
+            continue
+
+        ctx = f"## [Chapter Context: {sec['title']}]" if sec["num"] > 0 else ""
+        for piece in split_plain_large_body(text, max_bytes, context_prefix=ctx):
+            chunks.append({"num": sec["num"], "title": sec["title"], "raw_name": sec["raw_name"], "text": piece})
+
+    return chunks
+
+def make_preview(text: str) -> str:
+    clean_lines = [
+        strip_md_noise(ln)
+        for ln in text.splitlines()
+        if ln.strip() and not ln.strip().startswith("## [Chapter Context:") and not ln.strip().startswith("<!--")
+    ]
+    joined = " ".join(ln for ln in clean_lines if ln)
+    if len(joined) <= 200:
+        return joined
+    return f"{joined[:100]} ... {joined[-100:]}"
+
+def extract_doc_info(
+    path: Path, text: str, fallback_title: str = "", known_chapters: list[tuple[int, str]] | None = None
+) -> dict:
+    h1_match = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
+    title = h1_match.group(1).strip() if h1_match else (fallback_title or path.stem)
+
+    updated_date = None
+    upd_match = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", text)
+    if upd_match:
+        try:
+            updated_date = datetime.strptime(upd_match.group(1), "%Y-%m-%d").date()
+        except ValueError:
+            updated_date = None
+
+    is_chat = bool(re.search(r"^##\s+(User|Model)\s*$", text, re.MULTILINE))
+    prompts, sections = [], []
+
+    if is_chat:
+        raw_prompts = re.findall(
+            r"^##\s+User\s*\n+(.*?)(?=\n+---|\n+##\s+Model|\Z)",
+            text,
+            re.DOTALL | re.MULTILINE,
+        )
+        for p in raw_prompts[:4]:
+            compact = " ".join(p.split())
+            if compact:
+                prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
+
+        h3s = re.findall(r"^###\s+(.+)$", text, re.MULTILINE)
+        skip = {"conclusion", "summary", "summary checklist before applying:"}
+        sections = [h.strip()[:90] for h in h3s if h.strip().lower() not in skip][:8]
+    else:
+        seen = set()
+        for line in text.splitlines():
+            for ch in find_chapter_markers(line, known_chapters):
+                if ch not in seen:
+                    seen.add(ch)
+                    sections.append(ch)
+                    if len(sections) >= 12:
+                        break
+            if len(sections) >= 12:
+                break
+
+    return {
+        "title": title,
+        "updated_date": updated_date,
+        "prompts": prompts,
+        "sections": sections,
+        "preview": make_preview(text) if not is_chat else "",
+        "is_chat": is_chat,
+    }
+
+def format_file_block(rel_path: Path, body: str, part_label: str = "") -> str:
+    label = f" {part_label}" if part_label else ""
+    return f"\n\n---\n## FILE: `{rel_path.as_posix()}`{label}\n\n{body}\n"
+
+def aggregate_inter_urls(doc_ids: list[str], exclude_pack_url: str, graph: dict, doc_to_pack_urls: dict[str, list[str]]) -> list[dict]:
+    neighbors = graph.get("neighbors", {})
+    doc_set = set(doc_ids)
+    agg: dict[str, dict] = {}
+
+    for did in doc_ids:
+        for nb in neighbors.get(did, []):
+            nid = nb["doc_id"]
+            if nid in doc_set:
+                continue
+            pack_candidates = doc_to_pack_urls.get(nid, [])
+            dest_url = pack_candidates[0] if pack_candidates else (nb.get("target_url") or nb.get("raw_url"))
+            if not dest_url or dest_url == exclude_pack_url:
+                continue
+            prev = agg.get(dest_url)
+            if not prev or nb["score"] > prev["score"]:
+                agg[dest_url] = {
+                    "url": dest_url,
+                    "subject": nb.get("subject", "general"),
+                    "title": nb.get("title", nid),
+                    "score": nb["score"],
+                    "shared": nb.get("shared_concepts", [])[:3],
+                    "is_pack": bool(pack_candidates),
+                }
+    return sorted(agg.values(), key=lambda x: x["score"], reverse=True)[:5]
+
+def inject_links_into_distilled(graph: dict, doc_to_pack_urls: dict[str, list[str]]) -> None:
+    neighbors = graph.get("neighbors", {})
+    for doc_id, doc_meta in graph.get("docs", {}).items():
+        dist_rel = doc_meta.get("distilled_rel")
+        if not dist_rel or not dist_rel.startswith("distilled/"):
+            continue
+        p = Path(dist_rel)
+        if not p.exists():
+            continue
+
+        raw = p.read_text(encoding="utf-8", errors="ignore")
+        clean = re.sub(
+            rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
+            "\n",
+            raw,
+        ).rstrip()
+
+        links = neighbors.get(doc_id, [])
+        if not links:
+            p.write_text(clean + "\n", encoding="utf-8")
+            continue
+
+        sec = [
+            "",
+            SEMANTIC_HEADER_START,
+            "## 🔗 Semantically Related URLs (Inter-URL Links)",
+        ]
+        for ln in links[:5]:
+            nid = ln["doc_id"]
+            p_urls = doc_to_pack_urls.get(nid, [])
+            target_url = ln.get("target_url") or ln.get("raw_url")
+            shared = ", ".join(ln.get("shared_concepts", [])[:4])
+            reason = f" · shared: `{shared}`" if shared else ""
+            pack_str = f" | [Full Pack]({p_urls[0]})" if p_urls else ""
+            sec.append(
+                f"- **[{ln['subject']}] {ln['title']}** (`sim={ln['score']:.2f}`{reason}) → "
+                f"[Summary/Doc]({target_url}){pack_str}"
+            )
+        sec.append(SEMANTIC_HEADER_END)
+        p.write_text(clean + "\n" + "\n".join(sec) + "\n", encoding="utf-8")
+
+def write_hot_core_bundles(hot_core_items: list[dict]) -> list[str]:
+    if not hot_core_items:
+        (OUT_DIR / "hot-core.md").write_text(
+            "# Tier 1: Core Knowledge\nNo core files configured yet.\n",
+            encoding="utf-8",
+        )
+        return [f"{RAW_BASE}/_ai_bundles/hot-core.md"]
+
+    priority_names = {
+        "mentor profile": 0,
+        "weak areas & mistake radar": 1,
+        "mock scoreboard": 2,
+        "semantic synthesis": 3,
+        "preparation timeline": 4,
+    }
+    ordered = sorted(
+        hot_core_items,
+        key=lambda x: (priority_names.get(x.get("title", "").lower(), 50), x["path"].as_posix()),
+    )
+
+    chunks, current_blocks, current_size = [], [], 0
+    for item in ordered:
+        block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+        b_size = utf8_len(block)
+        if current_blocks and (current_size + b_size > MAX_PART_BYTES - 500):
+            chunks.append(current_blocks)
+            current_blocks, current_size = [], 0
+        current_blocks.append(block)
+        current_size += b_size
+    if current_blocks:
+        chunks.append(current_blocks)
+
+    urls: list[str] = []
+    total = len(chunks)
+    for idx, blocks in enumerate(chunks, start=1):
+        fname = "hot-core.md" if idx == 1 else f"hot-core-p{idx}.md"
+        header = f"# Tier 1: Core Knowledge (Part {idx}/{total})\n" if total > 1 else "# Tier 1: Core Knowledge\n"
+        (OUT_DIR / fname).write_text(header + "".join(blocks), encoding="utf-8")
+        urls.append(f"{RAW_BASE}/_ai_bundles/{fname}")
+    return urls
+
+def write_cold_chunks(
+    group_name: str, items: list[dict], graph: dict, doc_to_pack_urls: dict[str, list[str]]
+) -> tuple[list[dict], dict[str, list[str]]]:
+    chunks, current_blocks, current_meta, current_size = [], [], [], 0
+    for item in items:
+        block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+        block_size = utf8_len(block)
+        if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1500):
+            chunks.append((current_blocks, current_meta))
+            current_blocks, current_meta, current_size = [], [], 0
+        current_blocks.append(block)
+        current_meta.append(item)
+        current_size += block_size
+    if current_blocks:
+        chunks.append((current_blocks, current_meta))
+
+    written = []
+    doc_cold_map: dict[str, list[str]] = {}
+    for idx, (blocks, metas) in enumerate(chunks, start=1):
+        suffix = f"-part{idx}" if len(chunks) > 1 else ""
+        doc_ids = [m["path"].as_posix() for m in metas]
+        cross_links = aggregate_inter_urls(doc_ids, "", graph, doc_to_pack_urls)
+        link_lines = []
+        if cross_links:
+            link_lines.append("\n## 🔗 Semantically Related Inter-URLs")
+            for ln in cross_links:
+                shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
+                link_lines.append(f"- [{ln['subject']}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}")
+            link_lines.append("")
+
+        content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "\n".join(link_lines) + "".join(blocks)
+        short_hash = hashlib.md5(content.encode("utf-8")).hexdigest()[:8]
+        filename = f"cold-{group_name}{suffix}.{short_hash}.md"
+        (COLD_DIR / filename).write_text(content, encoding="utf-8")
+        url = f"{RAW_BASE}/_ai_bundles/cold/{filename}"
+
+        titles, prompts, sections, previews = [], [], [], []
+        per_doc_details = []
+        seen_rel = set()
+        for m in metas:
+            rel_str = m["path"].as_posix()
+            doc_cold_map.setdefault(rel_str, [])
+            if url not in doc_cold_map[rel_str]:
+                doc_cold_map[rel_str].append(url)
+
+            d = m["updated_date"].isoformat() if m.get("updated_date") else ""
+            lbl = f"{m.get('title', m['path'].stem)} {m.get('part_label', '')}".strip()
+            full_t = f"{lbl} ({d})" if d else lbl
+            if full_t not in titles:
+                titles.append(full_t)
+            prompts.extend(m.get("prompts", []))
+            sections.extend(m.get("sections", []))
+            if m.get("preview"):
+                previews.append(m["preview"])
+
+            if rel_str not in seen_rel:
+                seen_rel.add(rel_str)
+                per_doc_details.append({
+                    "title": full_t,
+                    "prompts": m.get("prompts", [])[:2],
+                    "sections": m.get("sections", [])[:4],
+                })
+
+        written.append(
+            {
+                "url": url,
+                "group": group_name,
+                "bundle_name": f"{group_name}{suffix}",
+                "kb_size": utf8_len(content) / 1024.0,
+                "titles": titles,
+                "prompts": list(dict.fromkeys(prompts))[:10],
+                "sections": list(dict.fromkeys(sections))[:12],
+                "preview": previews[0] if previews else "",
+                "per_doc_details": per_doc_details,
+            }
+        )
+    return written, doc_cold_map
+
+def write_semantic_bundles(
+    graph: dict, doc_to_pack_urls: dict[str, list[str]], journal: dict
+) -> list[dict]:
+    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
+    docs_meta = graph.get("docs", {})
+    clusters = graph.get("clusters", [])
+    duplicates = graph.get("duplicates", [])
+    chats_j = journal.get("chats", {})
+
+    cluster_outputs = []
+    llms_sem_lines = [
+        "# Inter-URL Semantic Concept Index",
+        f"> Updated `{graph.get('updated_at', TODAY.isoformat())}` | Cross-Folder Clusters: {len(clusters)}",
+        "> Use these URLs when a question spans multiple folders or dates.",
+        "",
+        "## Semantic Concept Clusters",
+    ]
+
+    for cl in clusters:
+        slug = cl["slug"]
+        rel_pack = f"_ai_bundles/semantic/{slug}.md"
+        pack_url = f"{RAW_BASE}/{rel_pack}"
+
+        pack_lines = [
+            f"# Semantic Cluster: {cl['label']}",
+            f"> Cross-Folder Subjects: {', '.join(cl['subjects'])} | Docs: {cl['size']}",
+            f"> Core Concepts: {', '.join(cl['concepts'])}",
+            f"> Cluster URL: {pack_url}",
+            "",
+        ]
+        source_packs_seen = set()
+        for did in cl["doc_ids"]:
+            dm = docs_meta.get(did, {})
+            jrec = chats_j.get(did, {})
+            summary = jrec.get("summary") or dm.get("summary", "")
+            facts = jrec.get("key_facts", [])[:4]
+            p_urls = doc_to_pack_urls.get(did, [])
+            dist_url = dm.get("distilled_url") or dm.get("raw_url")
+
+            block = [
+                f"## [{dm.get('subject', 'general')}] {dm.get('title', did)}",
+                f"- **Summary:** {summary}",
+            ]
+            for f in facts:
+                block.append(f"  - {f}")
+            u_parts = [f"[Primary]({dist_url})"]
+            if p_urls:
+                u_parts.append(f"[Full Pack]({p_urls[0]})")
+                source_packs_seen.add(p_urls[0])
+            block.append(f"- **Links:** {' | '.join(u_parts)}\n")
+            block_txt = "\n".join(block)
+
+            if utf8_len("\n".join(pack_lines) + block_txt) <= MAX_SEMANTIC_PACK_BYTES:
+                pack_lines.append(block_txt)
+
+        (SEMANTIC_DIR / f"{slug}.md").write_text("\n".join(pack_lines), encoding="utf-8")
+
+        llms_sem_lines.append(
+            f"- **{cl['label']}** ({cl['size']} docs | folders: {', '.join(cl['subjects'])}): {pack_url}"
+        )
+        if source_packs_seen:
+            llms_sem_lines.append(f"  - Source Packs: {', '.join(sorted(source_packs_seen)[:4])}")
+
+        cluster_outputs.append({
+            "cluster_id": cl["cluster_id"],
+            "slug": slug,
+            "label": cl["label"],
+            "subjects": cl["subjects"],
+            "concepts": cl["concepts"],
+            "size": cl["size"],
+            "url": pack_url,
+            "doc_ids": cl["doc_ids"],
+            "source_pack_urls": sorted(source_packs_seen),
+        })
+
+    if duplicates:
+        llms_sem_lines.extend(["", "## Cross-Folder Near-Duplicate Alerts (Avoid Double-Loading)"])
+        for dup in duplicates[:15]:
+            llms_sem_lines.append(f"- `{dup['a']}` <-> `{dup['b']}` (sim={dup['score']:.2f})")
+
+    (OUT_DIR / "llms-semantic.txt").write_text("\n".join(llms_sem_lines) + "\n", encoding="utf-8")
+    return cluster_outputs
+
+def write_2level_llms_index(
+    cold_groups: dict[str, list[dict]],
+    hot_core_urls: list[str],
+    graph: dict,
+    doc_to_pack_urls: dict[str, list[str]],
+    semantic_clusters: list[dict],
+) -> dict[str, list[str]]:
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    doc_to_cold_urls: dict[str, list[str]] = {}
+    master_group_blocks: list[str] = []
+
+    for group_name, items in sorted(cold_groups.items()):
+        entries, g_map = write_cold_chunks(group_name, items, graph, doc_to_pack_urls)
+        for rel_k, urls_v in g_map.items():
+            doc_to_cold_urls.setdefault(rel_k, [])
+            for u in urls_v:
+                if u not in doc_to_cold_urls[rel_k]:
+                    doc_to_cold_urls[rel_k].append(u)
+
+        entry_blocks = []
+        for ent in entries:
+            el = [f"- URL: {ent['url']} ({ent['kb_size']:.1f} KB)", f"  Topic Group: {ent['bundle_name']}"]
+            for doc_det in ent["per_doc_details"]:
+                el.append(f"  - File: {doc_det['title']}")
+                if doc_det["prompts"]:
+                    el.append(f"    Questions: {' | '.join(doc_det['prompts'])}")
+                if doc_det["sections"]:
+                    el.append(f"    Sections: {' | '.join(doc_det['sections'])}")
+            if ent["preview"]:
+                el.append(f"  Preview: {ent['preview']}")
+            el.append("")
+            entry_blocks.append("\n".join(el))
+
+        shards: list[list[str]] = []
+        cur, cur_size = [], 0
+        header_base = [
+            f"# Topic Cold Index: {group_name} ({len(entries)} cold bundle(s))",
+            "# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.",
+            "",
+        ]
+        header_bytes = utf8_len("\n".join(header_base)) + 16
+        for blk in entry_blocks:
+            b_size = utf8_len(blk) + 2
+            if cur and (header_bytes + cur_size + b_size > MAX_INDEX_BYTES):
+                shards.append(cur)
+                cur, cur_size = [], 0
+            cur.append(blk)
+            cur_size += b_size
+        if cur:
+            shards.append(cur)
+
+        topic_urls: list[str] = []
+        for s_idx, blks in enumerate(shards, start=1):
+            suffix = f"-p{s_idx}" if len(shards) > 1 else ""
+            fname = f"llms-{group_name}{suffix}.txt"
+            (TOPICS_DIR / fname).write_text("\n".join(header_base + blks), encoding="utf-8")
+            topic_urls.append(f"{RAW_BASE}/_ai_bundles/topics/{fname}")
+
+        sample_titles = []
+        for ent in entries:
+            for t in ent["titles"]:
+                base_t = re.sub(r"\s*\[Part \d+/\d+.*?\]", "", t)
+                if base_t not in sample_titles:
+                    sample_titles.append(base_t)
+                if len(sample_titles) >= 5:
                     break
+            if len(sample_titles) >= 5:
+                break
 
-                err_msg = str(res_json.get('error', res_json))
-                if 'lock timeout' in err_msg.lower() and attempt < 4:
-                    wait_s = attempt * 15
-                    print(f"Lock busy for {fname}, retrying in {wait_s}s (attempt {attempt}/4)...")
-                    time.sleep(wait_s)
-                    continue
-                raise RuntimeError(f"Callback failed for {fname}: {res_json}")
-            except Exception as e:
-                if attempt < 4 and ('lock timeout' in str(e).lower() or 'timed out' in str(e).lower()):
-                    wait_s = attempt * 15
-                    print(f"Retrying {fname} in {wait_s}s (attempt {attempt}/4): {e}")
-                    time.sleep(wait_s)
-                    continue
-                raise
+        g_lines = [
+            f"## Group: `{group_name}` ({len(entries)} cold bundle(s))",
+            f"- Topic Index: {' | '.join(topic_urls)}",
+        ]
+        if sample_titles:
+            g_lines.append(f"- Includes: {', '.join(sample_titles)}")
+        g_lines.append("")
+        master_group_blocks.append("\n".join(g_lines))
 
-        delete_github_job(f'jobs/{fname}')
-        print(f"Delivered ({mode}): {pdf_name}")
+    master_header = [
+        "# Knowledge Base Master Directory (2-Level + Semantic Index)",
+        f"# Inter-URL Semantic Map ({len(semantic_clusters)} clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
+        f"# Hot Core: {' | '.join(hot_core_urls)}",
+        f"# Hot Recent (14d Digest): {RAW_BASE}/_ai_bundles/hot-recent.md",
+        f"# 1-Turn Static Packs List: {RAW_BASE}/_ai_bundles/packs-list.txt",
+        "",
+        "## Routing Instructions",
+        "1. For cross-folder topics or concepts, pick Semantic Cluster URLs from `llms-semantic.txt`; otherwise pick matching Topic Index URL(s) (`llms-*.txt`) below.",
+        "2. In Turn 2, read that Topic Index or Semantic Cluster to load the exact 1 to 8 URLs.",
+        "",
+        f"## Tier 2 Topic Sub-Indexes ({len(cold_groups)} groups)",
+        "",
+    ]
 
-if __name__ == '__main__':
-    main()
-```
+    master_text = "\n".join(master_header + master_group_blocks)
+    if utf8_len(master_text) > MAX_INDEX_BYTES:
+        compact_blocks = [re.sub(r"\n- Includes:.*", "", b) for b in master_group_blocks]
+        master_text = "\n".join(master_header + compact_blocks)
 
----
+    (OUT_DIR / "llms.txt").write_text(master_text, encoding="utf-8")
+    Path("llms.txt").write_text(master_text, encoding="utf-8")
+    return doc_to_cold_urls
 
-### 3. Google Apps Script (`Code.gs`)
+def write_pack_topic_index(pack_name: str, pack_title: str, part_entries: list[dict]) -> list[str]:
+    entry_blocks = []
+    total = len(part_entries)
+    for idx, ent in enumerate(part_entries, start=1):
+        el = [
+            f"- URL: {ent['url']}",
+            f"  Part: {idx}/{total}",
+            f"  Files/Parts: {' | '.join(ent['titles'])}",
+        ]
+        if ent["prompts"]:
+            el.append(f"  User Questions: {' | '.join(ent['prompts'])}")
+        if ent["sections"]:
+            el.append(f"  Topics/Chapters: {' | '.join(ent['sections'])}")
+        if ent["preview"]:
+            el.append(f"  Preview: {ent['preview']}")
+        el.append("")
+        entry_blocks.append("\n".join(el))
 
-```javascript
-/**
- * Syncs AI Studio chats -> Clean .md in Drive -> Private GitHub Actions -> Incremental PDFs via doPost()
- * Reads GITHUB_TOKEN and CALLBACK_SECRET safely from Project Settings -> Script Properties.
- */
-const CONFIG = {
-  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
-  MD_FOLDER_NAME: 'AI Studio Markdown',
-  PDF_FOLDER_NAME: 'AI Studio PDF',
+    chunks, cur, cur_size = [], [], 0
+    for blk in entry_blocks:
+        b_size = utf8_len(blk)
+        if cur and (cur_size + b_size > MAX_INDEX_BYTES):
+            chunks.append(cur)
+            cur, cur_size = [], 0
+        cur.append(blk)
+        cur_size += b_size
+    if cur:
+        chunks.append(cur)
 
-  GITHUB_OWNER: 'inikashx-hub',
-  GITHUB_REPO: 'AI-Studio-pdf-worker',
-  GITHUB_BRANCH: 'main',
+    index_urls = []
+    for idx, blks in enumerate(chunks, start=1):
+        suffix = f"-p{idx}" if len(chunks) > 1 else ""
+        fname = f"{pack_name}-index{suffix}.md"
+        header = [
+            f"# Topic Index: {pack_title} ({total} Parts)",
+            f"# This pack has > {MAX_URLS_PER_PROMPT} parts. Output ONLY the 1 to 8 most relevant Part URLs below for the user's question.",
+            "",
+        ]
+        (PACKS_DIR / fname).write_text("\n".join(header + blks), encoding="utf-8")
+        index_urls.append(f"{RAW_BASE}/_ai_bundles/packs/{fname}")
+    return index_urls
 
-  INCLUDE_THOUGHTS: false,
-  INCLUDE_METADATA: true,
-  STATE_PREFIX: 'gh_sync_',
-  MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024
-};
+def write_static_packs(
+    pack_items: dict[str, list[dict]], pack_meta: dict[str, dict], graph: dict
+) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, list[str]], dict[str, list[dict]]]:
+    pack_urls: dict[str, list[str]] = {}
+    pack_index_urls: dict[str, list[str]] = {}
+    doc_to_pack_urls: dict[str, list[str]] = {}
+    pack_related_urls: dict[str, list[dict]] = {}
 
-function getSecrets_() {
-  const props = PropertiesService.getScriptProperties();
-  const token = (props.getProperty('GITHUB_TOKEN') || '').trim();
-  const secret = (props.getProperty('CALLBACK_SECRET') || '').trim();
-  if (!token || !secret) {
-    throw new Error('Missing GITHUB_TOKEN or CALLBACK_SECRET in Project Settings -> Script Properties.');
-  }
-  return { token, secret };
-}
+    # Pass 1: Plan chunk assignments & map every doc -> deterministic pack URLs
+    planned_chunks: dict[str, list[tuple[list[dict], list[dict], str, str]]] = {}
+    for pack_name, items in sorted(pack_items.items()):
+        chunks, current_blocks, current_meta, current_size = [], [], [], 0
+        for item in items:
+            block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+            block_size = utf8_len(block)
+            if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1400):
+                chunks.append((current_blocks, current_meta))
+                current_blocks, current_meta, current_size = [], [], 0
+            current_blocks.append(block)
+            current_meta.append(item)
+            current_size += block_size
+        if current_blocks:
+            chunks.append((current_blocks, current_meta))
 
-function hashTurns_(turns) {
-  const raw = JSON.stringify(turns);
-  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
-  return digest.map(b => ('0' + ((b & 0xff).toString(16))).slice(-2)).join('');
-}
+        urls = []
+        pack_entries = []
+        for idx, (blocks, metas) in enumerate(chunks, start=1):
+            filename = f"{pack_name}-p{idx}.md"
+            url = f"{RAW_BASE}/_ai_bundles/packs/{filename}"
+            urls.append(url)
+            pack_entries.append((blocks, metas, filename, url))
+            for m in metas:
+                rel_str = m["path"].as_posix()
+                doc_to_pack_urls.setdefault(rel_str, [])
+                if url not in doc_to_pack_urls[rel_str]:
+                    doc_to_pack_urls[rel_str].append(url)
 
-function syncCleanMarkdown() {
-  const cache = CacheService.getScriptCache();
-  if (cache.get('gh_sync_running')) return;
-  cache.put('gh_sync_running', '1', 300);
+        pack_urls[pack_name] = urls
+        planned_chunks[pack_name] = pack_entries
 
-  const startTime = Date.now();
+    # Pass 2: Inject Inter-URL semantic links into every pack & build topic indexes
+    for pack_name, pack_entries in planned_chunks.items():
+        part_entries = []
+        total = len(pack_entries)
+        agg_pack_links: dict[str, dict] = {}
 
-  try {
-    const { token } = getSecrets_();
-    const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
-    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
+        for idx, (blocks, metas, filename, url) in enumerate(pack_entries, start=1):
+            doc_ids = [m["path"].as_posix() for m in metas]
+            cross_links = aggregate_inter_urls(doc_ids, url, graph, doc_to_pack_urls)
+            for ln in cross_links:
+                prev = agg_pack_links.get(ln["url"])
+                if not prev or ln["score"] > prev["score"]:
+                    agg_pack_links[ln["url"]] = ln
+
+            link_lines = []
+            if cross_links:
+                link_lines.append("\n## 🔗 Semantically Related Inter-URLs")
+                for ln in cross_links:
+                    kind = "Pack" if ln["is_pack"] else "Doc"
+                    shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
+                    link_lines.append(
+                        f"- [{ln['subject']} · {kind}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}"
+                    )
+                link_lines.append("")
+
+            content = f"# Subject Pack: {pack_name} (Part {idx}/{total})\n" + "\n".join(link_lines) + "".join(blocks)
+            (PACKS_DIR / filename).write_text(content, encoding="utf-8")
+
+            titles, prompts, sections, previews = [], [], [], []
+            for m in metas:
+                d = m["updated_date"].isoformat() if m.get("updated_date") else ""
+                lbl = f"{m.get('title', m['path'].stem)} {m.get('part_label', '')}".strip()
+                full_t = f"{lbl} ({d})" if d else lbl
+                if full_t not in titles:
+                    titles.append(full_t)
+                prompts.extend(m.get("prompts", []))
+                sections.extend(m.get("sections", []))
+                if m.get("preview"):
+                    previews.append(m["preview"])
+
+            part_entries.append(
+                {
+                    "url": url,
+                    "titles": titles,
+                    "prompts": list(dict.fromkeys(prompts))[:6],
+                    "sections": list(dict.fromkeys(sections))[:8],
+                    "preview": previews[0] if previews else "",
+                }
+            )
+
+        pack_related_urls[pack_name] = sorted(agg_pack_links.values(), key=lambda x: x["score"], reverse=True)[:5]
+        if len(pack_urls[pack_name]) > MAX_URLS_PER_PROMPT:
+            pack_title = pack_meta.get(pack_name, {}).get("title", pack_name)
+            pack_index_urls[pack_name] = write_pack_topic_index(pack_name, pack_title, part_entries)
+        else:
+            pack_index_urls[pack_name] = []
+
+    return pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls
+
+def build_hot_recent_text(
+    recent_docs: list[dict],
+    distilled_by_source: dict[str, dict],
+    doc_to_pack_urls: dict[str, list[str]],
+    doc_to_cold_urls: dict[str, list[str]],
+) -> str:
+    if not recent_docs:
+        return f"# Tier 1: Recent Changes\nNo files updated in the last {RECENT_DAYS} days.\n"
+
+    recent_docs.sort(key=lambda x: (x["sort_d"], -x["body_bytes"]), reverse=True)
+
+    header = (
+        f"# Tier 1: Recent Distilled Summaries + Activity Digest (Last {RECENT_DAYS} Days)\n"
+        f"Covers {len(recent_docs)} recently updated file(s) with distilled takeaways and direct Pack/Cold links.\n\n"
+        "## Recent Activity Digest\n\n"
+    )
+    digest_blocks: list[str] = []
+    cur_bytes = utf8_len(header)
+
+    for doc in recent_docs:
+        rel_str = doc["path"].as_posix()
+        kb_sz = doc["body_bytes"] / 1024.0
+        d_str = doc["sort_d"].isoformat() if doc["sort_d"] != date.min else "recent"
+        packs = doc_to_pack_urls.get(rel_str, [])
+        colds = doc_to_cold_urls.get(rel_str, [])
+
+        lines = [f"- **{doc['title']}** (`{rel_str}`, {kb_sz:.1f} KB, Updated: {d_str})"]
+        if packs:
+            p_ref = packs[0] if len(packs) == 1 else f"{packs[0]} .. ({len(packs)} parts)"
+            lines.append(f"  - Pack: {p_ref}")
+        if colds:
+            c_ref = colds[0] if len(colds) == 1 else f"{colds[0]} .. ({len(colds)} bundles)"
+            lines.append(f"  - Cold: {c_ref}")
+        if doc["prompts"]:
+            lines.append(f"  - Prompts: {' | '.join(doc['prompts'][:2])}")
+        elif doc["sections"]:
+            lines.append(f"  - Sections: {', '.join(doc['sections'][:4])}")
+
+        blk = "\n".join(lines) + "\n"
+        if cur_bytes + utf8_len(blk) > MAX_RECENT_DIGEST_BYTES and digest_blocks:
+            digest_blocks.append(f"\n_...and {len(recent_docs) - len(digest_blocks)} more recent files (see `llms.txt`)._\n")
+            break
+        digest_blocks.append(blk)
+        cur_bytes += utf8_len(blk)
+
+    inline_blocks: list[str] = []
+    inline_header = "\n## Recent Distilled & Compact Notes (Full Inline)\n"
+    inline_bytes = utf8_len(inline_header)
+    for doc in recent_docs:
+        rel_str = doc["path"].as_posix()
+        dist = distilled_by_source.get(rel_str)
+        if dist and dist["body_bytes"] <= 10_000:
+            blk = format_file_block(dist["path"], dist["body"])
+        elif doc["body_bytes"] <= MAX_RECENT_FILE_BYTES:
+            blk = format_file_block(doc["path"], doc["body"])
+        else:
+            continue
+
+        b_size = utf8_len(blk)
+        if cur_bytes + inline_bytes + b_size > MAX_RECENT_TOTAL_BYTES:
+            break
+        inline_blocks.append(blk)
+        inline_bytes += b_size
+
+    out = [header + "".join(digest_blocks)]
+    if inline_blocks:
+        out.append(inline_header + "".join(inline_blocks))
+    return "".join(out)
+
+def build_search_index(graph: dict, doc_to_pack_urls: dict[str, list[str]], journal: dict) -> list[dict]:
+    docs_meta = graph.get("docs", {})
+    neighbors = graph.get("neighbors", {})
+    chats_j = journal.get("chats", {})
+
+    items = []
+    for doc_id, dm in docs_meta.items():
+        jrec = chats_j.get(doc_id, {})
+        nbs = []
+        for nb in neighbors.get(doc_id, [])[:5]:
+            p_urls = doc_to_pack_urls.get(nb["doc_id"], [])
+            nbs.append({
+                "title": nb["title"],
+                "subject": nb["subject"],
+                "score": nb["score"],
+                "url": p_urls[0] if p_urls else (nb.get("target_url") or nb.get("raw_url")),
+            })
+        p_urls = doc_to_pack_urls.get(doc_id, [])
+        items.append({
+            "doc_id": doc_id,
+            "type": dm.get("doc_type", "chat"),
+            "subject": dm.get("subject", "miscellaneous"),
+            "title": dm.get("title", doc_id),
+            "date": dm.get("date", ""),
+            "concepts": dm.get("concepts", []),
+            "summary": jrec.get("summary") or dm.get("summary", ""),
+            "pack_url": p_urls[0] if p_urls else "",
+            "distilled_url": dm.get("distilled_url", ""),
+            "raw_url": dm.get("raw_url", ""),
+            "related": nbs,
+        })
+
+    (OUT_DIR / "search-index.json").write_text(
+        json.dumps({"updated_at": TODAY.isoformat(), "items": items}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return items
+
+def build_journey_payload(journal: dict) -> dict:
+    chats = journal.get("chats", {})
+    mistakes = []
+    mocks = []
+    topic_counts: dict[str, int] = {}
+    error_counts: dict[str, int] = {}
+
+    for rel, rec in chats.items():
+        for m in rec.get("mistakes", []):
+            subj = (m.get("subject") or rec.get("subject") or "General").strip()
+            topic = (m.get("topic") or "General").strip()
+            err = (m.get("error") or "Review").strip()
+            mistakes.append({
+                "date": rec.get("date", ""),
+                "subject": subj,
+                "topic": topic,
+                "platform": m.get("platform", "Self"),
+                "error": err,
+                "action": m.get("action", ""),
+                "title": rec.get("title", rel),
+            })
+            key = f"{subj} -> {topic}"
+            topic_counts[key] = topic_counts.get(key, 0) + 1
+            error_counts[err] = error_counts.get(err, 0) + 1
+
+        for mk in rec.get("mocks", []):
+            mocks.append({
+                "date": rec.get("date", ""),
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+            })
+
+    prelims_days = (date(2027, 8, 15) - TODAY).days
 ```

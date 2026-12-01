@@ -74,6 +74,7 @@ Analysis of GitHub Actions workflow optimization using incremental rendering and
 
 <!-- SEMANTIC_LINKS_START -->
 ## 🔗 Semantically Related URLs (Inter-URL Links)
-- **[miscellaneous] Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.80` · shared: `google apps script`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/Optimizing%20Two-Step%20LLM%20Routing.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md)
-- **[miscellaneous] document · Section 3** (`sim=0.61`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/document.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md)
+- **[miscellaneous] Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.79` · shared: `google apps script`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/Optimizing%20Two-Step%20LLM%20Routing.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md)
+- **[miscellaneous] AI Knowledge Bundle Index Retrieva l · Turns 4-4** (`sim=0.75`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/AI%20Knowledge%20Bundle%20Index%20Retrieva%20l.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p1.md)
+- **[miscellaneous] document · Section 12** (`sim=0.61`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/document.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md)
 <!-- SEMANTIC_LINKS_END -->

@@ -8,11 +8,15 @@
 1. For cross-folder topics or concepts, pick Semantic Cluster URLs from `llms-semantic.txt`; otherwise pick matching Topic Index URL(s) (`llms-*.txt`) below.
 2. In Turn 2, read that Topic Index or Semantic Cluster to load the exact 1 to 8 URLs.
 
-## Tier 2 Topic Sub-Indexes (2 groups)
+## Tier 2 Topic Sub-Indexes (3 groups)
 
 ## Group: `chats-2026-11` (23 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-2026-11.txt
 - Includes: Fixing GitHub Actions Workflow Errors (2026-11-28), Optimizing Two-Step LLM Routing (2026-11-27)
+
+## Group: `chats-2026-12` (31 cold bundle(s))
+- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-2026-12.txt
+- Includes: AI Knowledge Bundle Index Retrieva[KB]l (2026-12-01)
 
 ## Group: `chats-general` (29 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-general.txt

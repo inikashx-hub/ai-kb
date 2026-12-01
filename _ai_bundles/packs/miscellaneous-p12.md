@@ -1,651 +1,850 @@
-# Subject Pack: miscellaneous (Part 12/23)
+# Subject Pack: miscellaneous (Part 12/54)
 
 ## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 15-15** (`sim=0.80` | concepts: google apps script): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
-- [miscellaneous · Pack] **document · Section 7** (`sim=0.65`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
-- [core · Doc] **Preparation Timeline** (`sim=0.62`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 14-14** (`sim=0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **document · Section 12** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 3/14]
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 12/31]
+
+*(Preserves your exact `build-and-pages` concurrency group, root script paths, `_site/` staging, and two-job `build-bundles` → `deploy-pages` deployment while adding `semantic.py`, `tracker/`, `core/`, `llms.txt`, and `3.11` Python setup.)*
 
 ```yaml
+name: Build AI Knowledge Bundles
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "chats/**"
+      - "core/**"
+      - "kb/**"
+      - "distilled/**"
+      - "packs.json"
+      - "distill.py"
+      - "semantic.py"
+      - "build-kb.py"
+      - ".github/workflows/build-kb.yml"
+  schedule:
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "build-and-pages"
+  cancel-in-progress: false
+
+jobs:
+  build-bundles:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Distill new/updated chats into distilled/ (packed 5-chat batches)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+          DISTILL_MAX_CALLS: "16"
+          DISTILL_SLEEP_SEC: "13.0"
+        run: python3 distill.py
+
+      - name: Build inter-URL semantic graph & synthesis (semantic.py)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ENABLE_CLUSTER_SYNTHESIS: "1"
+        run: python3 semantic.py
+
+      - name: Build Hot/Cold bundles, semantic packs, llms.txt & UI
+        run: |
+          python3 build-kb.py
+          if [ ! -f index.html ] && [ -f _ai_bundles/packs.html ]; then
+            cp _ai_bundles/packs.html index.html
+          fi
+          touch .nojekyll
+
+      - name: Commit updated distilled notes, semantic links & bundles
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add distilled/ tracker/ core/ _ai_bundles/ index.html llms.txt .nojekyll
           if git diff --staged --quiet; then
             echo "No bundle changes to commit."
           else
-            git commit -m "chore: rebuild AI knowledge bundles [skip ci]"
+            git commit -m "chore: distill, semantic link & rebuild AI knowledge bundles [skip ci]"
+            git pull --rebase origin main || true
             git push
           fi
+
+      - name: Stage static site for GitHub Pages
+        run: |
+          mkdir -p _site
+          cp index.html .nojekyll _site/
+          if [ -f llms.txt ]; then cp llms.txt _site/; fi
+          cp -r _ai_bundles _site/_ai_bundles
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy-pages:
+    needs: build-bundles
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
 ```
-3. Tap **Commit changes...**.
 
 ---
 
-### Fix 2: Update `build-kb.py` (So It Reads `chats/` Directly)
-1. Tap **`build-kb.py`** at the root of `ai-kb` → tap the **pencil icon (✏️)**.
-2. Replace everything with this updated version (it scans `chats/` and optional `core/` directly at the root):
+### Final Verified File Map Across Your Stack
+1. **Google Apps Script (1 `.gs` file only; delete duplicates):**
+   * `Untitled.gs` *(from my previous message — keeps `11:06AM` logic + CommonMark `cleanTextArtifacts_` fence fix + `stopPdfFloodAndRestoreBaseline` guard)* → Save & deploy **New version**.
+2. **`inikashx-hub/AI-Studio-pdf-worker`:**
+   * `render.py` *(complete merged file from my earlier message)*
+   * `.github/workflows/squash-history.yml` *(complete file)*
+   * `.github/workflows/build-pdfs.yml` *(apply the `has_jobs` + `/tmp/apt-cache` permission snippet)*
+3. **`inikashx-hub/ai-kb` (repo root scripts):**
+   * `core/Mentor Profile.md`
+   * `distill.py` *(at repo root)*
+   * `semantic.py` *(at repo root)*
+   * `build-kb.py` *(at repo root — the merged file preserving `packs.json`, `cold/`, `20`-part indexes + semantic & journey UI)*
+   * `.github/workflows/build-kb.yml` *(above)*
+   * Delete any unused old duplicate `.github/scripts/build-kb.py` if present.
+
+---
+
+## User
+
+How can I remove .GitHub and scripts now?
+
+---
+
+## Model
+
+**Important — do NOT remove `.github/` itself!** Your GitHub Actions workflow (`.github/workflows/build-kb.yml`) must stay inside `.github/workflows/`. You only want to remove the **`.github/scripts/`** subfolder.
+
+GitHub automatically removes a folder as soon as you delete every file inside it.
+
+---
+
+### Step 1: Check Before Deleting (Important Catch from Your Screenshot!)
+Your screenshot shows `.github/scripts/build-kb.py` was edited **24 minutes ago** (`~11:02 AM`), already has the **new merged imports** (`urllib.parse`, `defaultdict`, `fnmatch`), and is **`1823 lines / 75 KB`** (roughly double our ~1,000-line / ~40 KB merged script—likely pasted twice or edited there by mistake).
+
+Before deleting `.github/scripts/build-kb.py`:
+1. Check your **repo root `build-kb.py`** first—make sure you already saved the clean single copy (~1,000 lines) of the **new merged `build-kb.py`** at root `build-kb.py` (along with root `distill.py`, root `semantic.py`, `core/Mentor Profile.md`, and `.github/workflows/build-kb.yml`).
+2. *(Optional alternative)*: If root `build-kb.py` still has the old version and `.github/scripts/build-kb.py` was where you were pasting the new one, update root `build-kb.py` first before deleting `.github/scripts/build-kb.py`.
+
+---
+
+### Step 2: How to Remove `.github/scripts/` on GitHub Mobile
+1. In your screenshot on `.github/scripts/build-kb.py`, tap the **`...` (three dots)** button on the right side of the **`Code | Blame`** row.
+2. Tap **`Delete file`**.
+3. Tap **`Commit changes...`** → **`Commit changes`** (on `main`).
+4. Go back to `ai-kb / .github / scripts`—if any other file is still inside `scripts/` (e.g., an old `distill.py` or `semantic.py`), repeat **Delete file** for each file inside `scripts/`.
+5. As soon as the **last file** inside `.github/scripts/` is deleted, GitHub **automatically removes `.github/scripts/`**, leaving `.github/workflows/` intact.
+
+---
+
+## User
+
+Don't you see these files and their existing paths in your URLs? Why did you make me create a new script path and paste 3 files in the first place?
+
+---
+
+## Model
+
+You're right to call that out. That was my mistake, not a gap in your URLs—and I shouldn't have forced you to create `.github/scripts/` or re-paste files whose architectures were already visible in `p28`–`p31`.
+
+Here is the honest breakdown of what happened:
+
+1. **Why I told you to use `.github/scripts/` (my mistake):**
+   * In `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 7/14] (`miscellaneous-p30.md`), your workflow used `python .github/scripts/build-kb.py`.
+   * Later in [Parts 12/14–14/14] (`miscellaneous-p35.md`–`p37.md`), the commands switched to repo root (`python distill.py`, `python build-kb.py`).
+   * Instead of matching [Part 14/14]'s root paths or asking which layout you were currently running, I defaulted to `.github/scripts/` in Turn 3—which caused you to put `build-kb.py` into `.github/scripts/` and then have to remove `.github/scripts/`.
+
+2. **Why you ended up pasting `build-kb.py`, `Untitled.gs`, and `build-kb.yml` (my fault in Turn 3):**
+   * Even though `miscellaneous-p34.md` failed to fetch and the code blocks inside `p31`, `p33`, and `p35`–`p37` were corrupted by `cleanTextArtifacts_()`, **your real architectures were already clearly readable in `p28`–`p31`**:
+     * `p28`–`p30` clearly showed `packs.json` as an input config, `COLD_DIR`, `SUBJECT_ALIASES`, the `20`-URL Topic Index split, and `_site/` Pages staging.
+     * `p30`–`p31` clearly showed your real `Untitled.gs` contract (`CALLBACK_SECRET`, `mdText`, `assets`, `collectCandidateFiles_`, `saveSyncStatePatch_`, `drainAllKb`).
+   * In Turn 3, I repeated the same mistake you caught in `p30`: I generated simplified versions instead of preserving your exact `p28`–`p31` architecture—which is why pasting your live files caught `packs.json` getting overwritten, `COLD_DIR`/`_site/` getting dropped, and `WEB_APP_URL`/`turns` breaking `render.py`.
+
+3. **The only file that genuinely wasn't in `p21`–`p37` was `render.py`:**
+   * Only surgical snippets of `render.py` appeared in `p31`–`p32` (the full file was in pre-`p21` packs), and your `10:56AM` `build-kb.py` / root `build-kb.yml` also included `distilled/` edits made after `p30`–`p32`.
+
+All of the final files you now have (`render.py`, `Untitled.gs`, root `distill.py`, root `semantic.py`, root `build-kb.py`, and `.github/workflows/build-kb.yml`) are reconciled against your actual live schemas and paths. Once `.github/scripts/` is removed and `distill.py`, `semantic.py`, `build-kb.py`, `core/Mentor Profile.md`, and `.github/workflows/build-kb.yml` are committed in `ai-kb`, we're clean to run.
+
+---
+
+## User
+
+Give me the new completly updated files as name one by one: 1. Distilled.py
+
+---
+
+## Model
+
+**Exact filename (at repo root):** `distill.py` *(lowercase `distill.py`, matching `.github/workflows/build-kb.yml`)*.
+
+This final `distill.py` includes three important fixes over the earlier draft:
+* **True chronological sorting on GitHub Actions:** Reads `**Updated:** YYYY-MM-DD` from chat headers and falls back to `git log` commit timestamps (since `actions/checkout` resets filesystem `mtime` to build time).
+* **No filename collisions:** Preserves nested subfolder paths under `distilled/<subject>/...` and includes `<!-- source-path: ... -->` + `**Updated:**` so `build-kb.py` matches every distilled card cleanly.
+* **Smart cascade skipping:** Caches `404` / repeatedly rate-limited models within a run so remaining 5-chat batches step straight to working models without stalling.
+
+---
+
+### File 1 of 5: `distill.py`
 
 ```python
 import hashlib
+import json
 import os
 import re
-import shutil
 import subprocess
-from datetime import date, datetime
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import date, datetime, timezone
 from pathlib import Path
 
-OUT_DIR = Path("_ai_bundles")
-COLD_DIR = OUT_DIR / "cold"
-
-ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
-MAX_COLD_BYTES = 180_000  # ~45k tokens max per Cold Bundle
-RECENT_DAYS = 14
+CHATS_DIR = Path("chats")
+DISTILLED_DIR = Path("distilled")
+TRACKER_DIR = Path("tracker")
+CORE_DIR = Path("core")
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
-BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
-TODAY = date.today()
 
-def get_git_recent_files(days: int) -> set[Path]:
+# Pacing designed for 70-80 chats/day within Free Tier RPM/RPD limits
+PACK_MAX_CHATS = 5
+PACK_MAX_CHARS = 55_000
+MAX_PER_CHAT_CHARS = 14_000
+MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", os.environ.get("MAX_DISTILL_PER_RUN", "16")))
+RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "13.0"))
+
+DEFAULT_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
+
+PRELIMS_TARGET = date(2027, 8, 15)
+MAINS_TARGET = date(2027, 9, 20)
+
+TRACK_RE = re.compile(
+    r"\[TRACK\s*\|\s*Subject:\s*([^|\]]+)\|\s*Topic:\s*([^|\]]+)\|\s*Platform:\s*([^|\]]+)\|\s*Error:\s*([^|\]]+)\|\s*Action:\s*([^\]]+)\]",
+    re.IGNORECASE,
+)
+UPDATED_RE = re.compile(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?")
+
+def sha1_text(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
+
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+def strip_fence(s: str) -> str:
+    fence = "`" * 3
+    s = s.strip()
+    s = re.sub(rf"^{fence}(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
+    s = re.sub(rf"\n?{fence}\s*$", "", s)
+    return s.strip()
+
+def trim_chat_text(text: str, limit: int = MAX_PER_CHAT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    head = int(limit * 0.55)
+    tail = limit - head - 80
+    return (
+        text[:head].rstrip()
+        + "\n\n[... middle turns trimmed for distillation budget ...]\n\n"
+        + text[-tail:].lstrip()
+    )
+
+def get_git_commit_timestamps() -> dict[str, tuple[float, str]]:
+    """Map repo-relative file path -> (unix_ts, YYYY-MM-DD) from git log."""
+    result: dict[str, tuple[float, str]] = {}
     try:
         out = subprocess.check_output(
-            ["git", "log", f"--since={days} days ago", "--name-only", "--pretty=format:"],
+            ["git", "log", "--name-only", "--format=__TS__:%ct:%cs", "--", "chats/"],
             text=True,
+            stderr=subprocess.DEVNULL,
         )
-        return {Path(line.strip()) for line in out.splitlines() if line.strip()}
+        cur_ts = 0.0
+        cur_date = ""
+        for raw_ln in out.splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            if ln.startswith("__TS__:"):
+                parts = ln.split(":")
+                if len(parts) >= 3:
+                    try:
+                        cur_ts = float(parts[1])
+                        cur_date = parts[2]
+                    except ValueError:
+                        pass
+            elif ln not in result and cur_date:
+                result[ln] = (cur_ts, cur_date)
     except Exception:
-        return set()
+        pass
+    return result
 
-def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
-    if not match:
-        return {}, text
-    meta = {}
-    for line in match.group(1).splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            meta[k.strip().lower()] = v.strip()
-    return meta, text[match.end() :]
-
-def clean_chat_wrapper(text: str) -> str:
-    return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
-
-def extract_chat_info(path: Path, body: str) -> dict:
-    h1_match = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
-    title = h1_match.group(1).strip() if h1_match else path.stem
-
-    updated_date = None
-    upd_match = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", body)
-    if upd_match:
+def resolve_timestamp_and_date(text: str, rel_path: str, p: Path, git_dates: dict[str, tuple[float, str]]) -> tuple[float, str]:
+    m = UPDATED_RE.search(text[:2000])
+    if m:
+        d_str = m.group(1)
+        hm = m.group(2) or "00:00"
         try:
-            updated_date = datetime.strptime(upd_match.group(1), "%Y-%m-%d").date()
+            dt = datetime.strptime(f"{d_str} {hm}", "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+            return dt.timestamp(), d_str
         except ValueError:
-            updated_date = None
-
-    raw_prompts = re.findall(
-        r"^##\s+User\s*\n+(.*?)(?=\n+---|\n+##\s+Model|\Z)",
-        body,
-        re.DOTALL | re.MULTILINE,
-    )
-    prompts = []
-    for p in raw_prompts[:4]:
-        compact = " ".join(p.split())
-        if compact:
-            prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
-
-    h3s = re.findall(r"^###\s+(.+)$", body, re.MULTILINE)
-    skip = {"conclusion", "summary", "summary checklist before applying:"}
-    sections = [h.strip() for h in h3s if h.strip().lower() not in skip][:8]
-
-    return {
-        "title": title,
-        "updated_date": updated_date,
-        "prompts": prompts,
-        "sections": sections,
-    }
+            pass
+    if rel_path in git_dates:
+        return git_dates[rel_path]
+    st_m = p.stat().st_mtime
+    return st_m, datetime.fromtimestamp(st_m, tz=timezone.utc).strftime("%Y-%m-%d")
 
 def sanitize_slug(name: str) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower()
-    return slug or "general"
+    return re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower() or "miscellaneous"
 
-def format_file_block(rel_path: Path, body: str) -> str:
-    return f"\n\n---\n## FILE: `{rel_path.as_posix()}`\n\n{body}\n"
+def infer_subject(rel_path: str) -> str:
+    parts = Path(rel_path).parts
+    if len(parts) >= 3 and parts[0] == "chats":
+        return sanitize_slug(parts[1])
+    return "miscellaneous"
 
-def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]:
-    chunks = []
-    current_blocks, current_meta, current_size = [], [], 0
+def discover_chat_files() -> list[dict]:
+    if not CHATS_DIR.exists():
+        return []
+    git_dates = get_git_commit_timestamps()
+    out = []
+    for p in sorted(CHATS_DIR.rglob("*")):
+        if not p.is_file():
+            continue
+        if p.name.lower() == "readme.md" or p.name.startswith("."):
+            continue
+        if p.suffix.lower() not in {".md", ".txt"}:
+            continue
+        rel = p.relative_to(Path(".")).as_posix()
+        txt = read_text_safe(p).strip()
+        if len(txt) < 40:
+            continue
+        ts, d_str = resolve_timestamp_and_date(txt, rel, p, git_dates)
+        out.append({
+            "rel_path": rel,
+            "path": p,
+            "subject": infer_subject(rel),
+            "title": p.stem,
+            "mtime": ts,
+            "date": d_str,
+            "text": txt,
+            "sha1": sha1_text(txt),
+        })
+    return out
 
-    for item in items:
-        block = format_file_block(item["path"], item["body"])
-        block_size = len(block.encode("utf-8"))
-        if current_blocks and (current_size + block_size > MAX_COLD_BYTES):
-            chunks.append((current_blocks, current_meta))
-            current_blocks, current_meta, current_size = [], [], 0
-        current_blocks.append(block)
-        current_meta.append(item)
-        current_size += block_size
+def parse_explicit_tracks(text: str) -> list[dict]:
+    hits = []
+    for m in TRACK_RE.finditer(text):
+        hits.append({
+            "subject": m.group(1).strip(),
+            "topic": m.group(2).strip(),
+            "platform": m.group(3).strip(),
+            "error": m.group(4).strip(),
+            "action": m.group(5).strip(),
+        })
+    return hits
 
-    if current_blocks:
-        chunks.append((current_blocks, current_meta))
+def extractive_fallback(item: dict) -> dict:
+    text = item["text"]
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(">")]
+    bullets = []
+    for ln in lines:
+        if ln.startswith(("#", "-", "*", "1.", "2.", "3.")) and len(ln) > 12:
+            cleaned = ln.lstrip("#*-0123456789. ").strip()[:220]
+            if cleaned.lower() not in {"user", "model", "system instructions"}:
+                bullets.append(cleaned)
+        if len(bullets) >= 6:
+            break
+    if not bullets:
+        bullets = [ln[:220] for ln in lines[:4]]
 
-    written = []
-    for idx, (blocks, metas) in enumerate(chunks, start=1):
-        suffix = f"-part{idx}" if len(chunks) > 1 else ""
-        content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "".join(blocks)
-        short_hash = hashlib.md5(content.encode("utf-8")).hexdigest()[:8]
-        filename = f"cold-{group_name}{suffix}.{short_hash}.md"
-        (COLD_DIR / filename).write_text(content, encoding="utf-8")
+    summary = " ".join(bullets[:2])[:420]
+    if not summary:
+        summary = text[:320].replace("\n", " ")
 
-        titles, prompts, sections, summaries, keywords = [], [], [], [], []
-        for m in metas:
-            d = m["updated_date"].isoformat() if m["updated_date"] else ""
-            titles.append(f"{m['title']} ({d})" if d else m["title"])
-            prompts.extend(m["prompts"])
-            sections.extend(m["sections"])
-            if m["summary"]:
-                summaries.append(m["summary"])
-            if m["keywords"]:
-                keywords.append(m["keywords"])
+    words = re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}", item["title"] + " " + summary)
+    stop = {
+        "this", "that", "with", "from", "have", "what", "when", "where", "which",
+        "your", "model", "user", "into", "about", "there", "these", "would", "could",
+    }
+    concepts = []
+    for w in words:
+        wl = w.lower()
+        if wl not in stop and wl not in concepts:
+            concepts.append(wl)
+        if len(concepts) >= 8:
+            break
 
-        written.append(
-            {
-                "url": f"{RAW_BASE}/_ai_bundles/cold/{filename}",
-                "group": f"{group_name}{suffix}",
-                "titles": titles,
-                "prompts": prompts[:12],
-                "sections": sections[:15],
-                "summaries": summaries,
-                "keywords": keywords,
-            }
+    return {
+        "rel_path": item["rel_path"],
+        "summary": summary,
+        "key_facts": bullets[:5],
+        "concepts": concepts,
+        "mistakes": parse_explicit_tracks(text),
+        "mocks": [],
+        "model": "extractive",
+    }
+
+def call_gemini_pack(
+    pack_items: list[dict],
+    models: list[str],
+    api_key: str,
+    disabled_models: set[str],
+    rate_limited_counts: Counter,
+) -> tuple[list[dict] | None, str]:
+    payload_blocks = []
+    for idx, it in enumerate(pack_items, 1):
+        trimmed = trim_chat_text(it["text"])
+        payload_blocks.append(
+            f"=== CHAT {idx} ===\n"
+            f"rel_path: {it['rel_path']}\n"
+            f"subject: {it['subject']}\n"
+            f"title: {it['title']}\n"
+            f"date: {it['date']}\n"
+            f"content:\n{trimmed}\n"
         )
-    return written
 
-def main():
-    scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb")) if d.exists()]
-    if not scan_dirs:
-        raise SystemExit("Missing 'chats/' or 'core/' directory.")
+    prompt = (
+        "You are distilling study & engineering chats for an SBI PO 2027 aspirant and developer.\n"
+        "Return a valid JSON object with a top-level key 'items' containing one object per chat.\n"
+        "Schema per item:\n"
+        "{\n"
+        '  "rel_path": "exact rel_path provided",\n'
+        '  "summary": "2-4 dense sentences capturing core goal, method, formulas/architecture, and conclusion",\n'
+        '  "key_facts": ["3 to 6 crisp, actionable bullets or formulas or code decisions"],\n'
+        '  "concepts": ["5 to 10 normalized lowercase topic tags/keywords for semantic linking"],\n'
+        '  "mistakes": [{"subject": "", "topic": "", "platform": "", "error": "", "action": ""}],\n'
+        '  "mocks": [{"platform": "", "exam": "", "score": "", "percentile": "", "weakest_area": ""}]\n'
+        "}\n"
+        "Preserve any explicit [TRACK | ...] items accurately inside 'mistakes'. Do not omit any chat.\n\n"
+        + "\n".join(payload_blocks)
+    )
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(COLD_DIR, ignore_errors=True)
-    COLD_DIR.mkdir(parents=True, exist_ok=True)
+    body = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+        },
+    }).encode("utf-8")
 
-    git_recent = get_git_recent_files(RECENT_DAYS)
-    hot_core_blocks = []
-    hot_recent_blocks = []
-    cold_groups: dict[str, list[dict]] = {}
-
-    for root_dir in scan_dirs:
-        for path in sorted(root_dir.rglob("*")):
-            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS:
+    for model in models:
+        if model in disabled_models:
+            continue
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+        )
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            cand = raw["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = json.loads(strip_fence(cand))
+            items = parsed.get("items", parsed if isinstance(parsed, list) else [])
+            if isinstance(items, list) and items:
+                return items, model
+        except urllib.error.HTTPError as e:
+            err_txt = e.read().decode("utf-8", errors="ignore")[:240]
+            print(f"[WARN] Model {model} HTTP {e.code}: {err_txt}")
+            if e.code == 404:
+                disabled_models.add(model)
                 continue
+            if e.code == 429:
+                rate_limited_counts[model] += 1
+                if rate_limited_counts[model] >= 2:
+                    disabled_models.add(model)
+                continue
+            if e.code in (400, 500, 503):
+                continue
+            break
+        except Exception as e:
+            print(f"[WARN] Model {model} failed: {e}")
+            continue
 
-            raw_text = path.read_text(encoding="utf-8", errors="ignore")
-            meta, body = parse_frontmatter(raw_text)
-            body = clean_chat_wrapper(body)
-            info = extract_chat_info(path, body)
-            parts = path.parts
+    return None, "extractive"
 
-            is_hot = (
-                root_dir.name == "core"
-                or (root_dir.name == "kb" and len(parts) > 2 and parts[1] == "core")
-                or meta.get("tier") == "hot"
-            )
-            block = format_file_block(path, body)
+def load_journal() -> dict:
+    if JOURNAL_PATH.exists():
+        try:
+            data = json.loads(read_text_safe(JOURNAL_PATH))
+            if isinstance(data, dict):
+                data.setdefault("chats", {})
+                return data
+        except Exception:
+            pass
+    return {"version": 2, "updated_at": "", "chats": {}}
 
-            if is_hot:
-                hot_core_blocks.append(block)
-            else:
-                if info["updated_date"] is not None:
-                    is_recent = (TODAY - info["updated_date"]).days <= RECENT_DAYS
-                else:
-                    is_recent = path in git_recent
+def compute_distilled_path(item: dict) -> Path:
+    rel_under_chats = item["path"].relative_to(CHATS_DIR)
+    if len(rel_under_chats.parts) == 1:
+        return DISTILLED_DIR / "miscellaneous" / f"{rel_under_chats.stem}.md"
+    sub_rel = rel_under_chats.relative_to(rel_under_chats.parts[0]).with_suffix(".md")
+    return DISTILLED_DIR / item["subject"] / sub_rel
 
-                if is_recent:
-                    hot_recent_blocks.append(block)
-
-                if root_dir.name == "chats":
-                    if len(parts) > 2:
-                        group_key = sanitize_slug(parts[1])
-                    elif info["updated_date"] is not None:
-                        group_key = f"chats-{info['updated_date'].strftime('%Y-%m')}"
-                    else:
-                        group_key = "chats-general"
-                else:
-                    raw_sub = parts[1] if len(parts) > 2 else "general"
-                    group_key = sanitize_slug(raw_sub)
-                    if group_key == "chats" and info["updated_date"] is not None:
-                        group_key = f"chats-{info['updated_date'].strftime('%Y-%m')}"
-
-                cold_groups.setdefault(group_key, []).append(
-                    {
-                        "path": path,
-                        "body": body,
-                        "title": info["title"],
-                        "updated_date": info["updated_date"],
-                        "prompts": info["prompts"],
-                        "sections": info["sections"],
-                        "summary": meta.get("summary", ""),
-                        "keywords": meta.get("keywords", ""),
-                    }
-                )
-
-    core_text = (
-        "# Tier 1: Core Knowledge\n" + "".join(hot_core_blocks)
-        if hot_core_blocks
-        else "# Tier 1: Core Knowledge\nNo core files configured yet."
-    )
-    (OUT_DIR / "hot-core.md").write_text(core_text, encoding="utf-8")
-
-    recent_text = (
-        f"# Tier 1: Chats & Docs Updated in Last {RECENT_DAYS} Days\n" + "".join(hot_recent_blocks)
-        if hot_recent_blocks
-        else f"# Tier 1: Recent Changes\nNo chats or docs updated in the last {RECENT_DAYS} days."
-    )
-    (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
-
-    index_entries = []
-    for group_name, items in sorted(cold_groups.items()):
-        index_entries.extend(write_cold_chunks(group_name, items))
+def write_distilled_card(item: dict, rec: dict) -> str:
+    subj = item["subject"]
+    out_file = compute_distilled_path(item)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    rel_dist = out_file.relative_to(Path(".")).as_posix()
+    src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
 
     lines = [
-        "# Knowledge Base Index (Tier 2 Cold Bundles)",
-        "# Note: Core docs and chats updated in the last 14 days are already pre-loaded in Tier 1.",
+        f"<!-- source-path: {item['rel_path']} -->",
         "",
+        f"# {item['title']} (Distilled)",
+        "",
+        f"- **Subject:** `{subj}` | **Updated:** {item['date']} | **Engine:** `{rec.get('model', 'extractive')}`",
+        f"- **Source:** `{item['rel_path']}` ([raw]({src_url}))",
+        f"- **Concepts:** {', '.join(rec.get('concepts', [])) or 'general'}",
+        "",
+        "## Summary",
+        rec.get("summary", "").strip(),
+        "",
+        "## Key Takeaways & Formulas",
     ]
-    for entry in index_entries:
-        lines.append(f"- URL: {entry['url']}")
-        lines.append(f"  Topic Group: {entry['group']}")
-        lines.append(f"  Chats/Files: {' | '.join(entry['titles'])}")
-        if entry["prompts"]:
-            lines.append(f"  User Questions: {' | '.join(entry['prompts'])}")
-        if entry["sections"]:
-            lines.append(f"  Key Sections: {' | '.join(entry['sections'])}")
-        if entry["summaries"]:
-            lines.append(f"  Summary: {' | '.join(entry['summaries'])}")
-        if entry["keywords"]:
-            lines.append(f"  Keywords: {' | '.join(entry['keywords'])}")
-        lines.append("")
+    for kf in rec.get("key_facts", []):
+        lines.append(f"- {kf}")
 
-    (OUT_DIR / "llms.txt").write_text("\n".join(lines), encoding="utf-8")
-    print(f"Built {len(index_entries)} cold bundle(s) and updated Tier 1 + llms.txt.")
+    mistakes = rec.get("mistakes", [])
+    if mistakes:
+        lines.extend(["", "## Mistakes & Drills"])
+        for m in mistakes:
+            lines.append(
+                f"- **{m.get('subject', subj)} / {m.get('topic', 'General')}** "
+                f"({m.get('platform', 'Self')} — {m.get('error', 'Review')}): {m.get('action', '')}"
+            )
+
+    mocks = rec.get("mocks", [])
+    if mocks:
+        lines.extend(["", "## Mock Snapshot"])
+        for mk in mocks:
+            lines.append(
+                f"- **{mk.get('platform', 'Mock')}** ({mk.get('exam', 'SBI PO')}): "
+                f"Score `{mk.get('score', '-')}` | Percentile `{mk.get('percentile', '-')}` | "
+                f"Focus: {mk.get('weakest_area', '-')}"
+            )
+
+    lines.append("")
+    out_file.write_text("\n".join(lines), encoding="utf-8")
+    return rel_dist
+
+def rebuild_core_trackers(journal: dict) -> None:
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+    chats = journal.get("chats", {})
+
+    all_mistakes = []
+    all_mocks = []
+    topic_counts = Counter()
+    error_counts = Counter()
+
+    for rel, rec in chats.items():
+        for m in rec.get("mistakes", []):
+            subj = (m.get("subject") or rec.get("subject") or "General").strip()
+            topic = (m.get("topic") or "General").strip()
+            err = (m.get("error") or "Review").strip()
+            plat = (m.get("platform") or "Self").strip()
+            act = (m.get("action") or "").strip()
+            entry = {
+                "date": rec.get("date", ""),
+                "subject": subj,
+                "topic": topic,
+                "platform": plat,
+                "error": err,
+                "action": act,
+                "source": rel,
+            }
+            all_mistakes.append(entry)
+            topic_counts[(subj, topic)] += 1
+            error_counts[err] += 1
+
+        for mk in rec.get("mocks", []):
+            all_mocks.append({
+                "date": rec.get("date", ""),
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+                "source": rel,
+            })
+
+    # 1. Weak Areas & Mistake Radar.md
+    radar = [
+        "# Weak Areas & Mistake Radar",
+        "",
+        f"> Auto-generated on `{date.today().isoformat()}` | Tracked Mistakes: **{len(all_mistakes)}**",
+        "",
+        "## Top Recurring Weak Topics",
+    ]
+    if topic_counts:
+        for (subj, topic), cnt in topic_counts.most_common(15):
+            radar.append(f"- **{subj} → {topic}** ({cnt}x)")
+    else:
+        radar.append("- No `[TRACK | ...]` or mock errors logged yet.")
+
+    radar.extend(["", "## Error Type Breakdown"])
+    if error_counts:
+        for err, cnt in error_counts.most_common(10):
+            radar.append(f"- **{err}:** {cnt}")
+    else:
+        radar.append("- Pending first tracked session.")
+
+    radar.extend(["", "## Recent Mistake Log & Action Drills"])
+    for e in sorted(all_mistakes, key=lambda x: x["date"], reverse=True)[:30]:
+        radar.append(
+            f"- `{e['date']}` **{e['subject']} / {e['topic']}** "
+            f"[{e['platform']} · {e['error']}]: {e['action']}"
+        )
+    (CORE_DIR / "Weak Areas & Mistake Radar.md").write_text("\n".join(radar) + "\n", encoding="utf-8")
+
+    # 2. Mock Scoreboard.md
+    sb = [
+        "# Mock Scoreboard (SBI PO 2027)",
+        "",
+        f"> Updated `{date.today().isoformat()}` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda",
+        "",
+        "| Date | Platform | Exam | Score | Percentile | Weakest Area |",
+        "|---|---|---|---|---|---|",
+    ]
+    if all_mocks:
+        for mk in sorted(all_mocks, key=lambda x: x["date"], reverse=True)[:40]:
+            sb.append(
+                f"| {mk['date']} | {mk['platform']} | {mk['exam']} | "
+                f"{mk['score']} | {mk['percentile']} | {mk['weakest_area']} |"
+            )
+    else:
+        sb.append("| - | - | SBI PO | - | - | Log a scorecard in any chat to populate |")
+    (CORE_DIR / "Mock Scoreboard.md").write_text("\n".join(sb) + "\n", encoding="utf-8")
+
+    # 3. Preparation Timeline.md
+    today = date.today()
+    days_prelims = (PRELIMS_TARGET - today).days
+    days_mains = (MAINS_TARGET - today).days
+    phase = (
+        "Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI"
+        if days_prelims > 180
+        else ("Phase 2: Speed Drills & Sectional Mocks" if days_prelims > 60 else "Phase 3: Full-Length Prelims Sprint & Mistake Pruning")
+    )
+    tl = [
+        "# SBI PO 2027 Preparation Timeline",
+        "",
+        f"- **Current Date:** {today.isoformat()}",
+        f"- **Days to Prelims (~Aug 2027):** **{days_prelims} days**",
+        f"- **Days to Mains (~Sep 2027):** **{days_mains} days**",
+        f"- **Active Phase:** {phase}",
+        f"- **Total Distilled Chats:** {len(chats)}",
+        "",
+        "## Weekly Focus Priorities",
+        "- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.",
+        "- Review top 3 recurring items in `core/Weak Areas & Mistake Radar.md` before every weekend mock.",
+    ]
+    (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
+
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
+    models = env_models or DEFAULT_MODELS
+
+    journal = load_journal()
+    chats_map = journal["chats"]
+    discovered = discover_chat_files()
+    discovered_paths = {d["rel_path"] for d in discovered}
+
+    # Prune deleted chats from journal & distilled/
+    for old_rel in list(chats_map.keys()):
+        if old_rel not in discovered_paths:
+            old_dist = chats_map[old_rel].get("distilled_path")
+            if old_dist and Path(old_dist).exists():
+                Path(old_dist).unlink()
+            del chats_map[old_rel]
+
+    for d in sorted(DISTILLED_DIR.rglob("*"), reverse=True):
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+
+    to_process = []
+    for item in discovered:
+        prev = chats_map.get(item["rel_path"])
+        expected_dist = compute_distilled_path(item).as_posix()
+        is_new_or_changed = (
+            (not prev)
+            or (prev.get("sha1") != item["sha1"])
+            or (prev.get("distilled_path") != expected_dist)
+            or (not Path(expected_dist).exists())
+        )
+        is_upgradeable = bool(api_key and prev and prev.get("model") == "extractive")
+        if is_new_or_changed or is_upgradeable:
+            priority = 1 if is_new_or_changed else 0
+            to_process.append((priority, item["mtime"], item))
+
+    to_process.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    pending_items = [x[2] for x in to_process]
+
+    # Build packed batches (<= 5 chats and <= 55KB per call)
+    packs = []
+    cur_pack = []
+    cur_chars = 0
+    for it in pending_items:
+        sz = min(len(it["text"]), MAX_PER_CHAT_CHARS)
+        if cur_pack and (len(cur_pack) >= PACK_MAX_CHATS or cur_chars + sz > PACK_MAX_CHARS):
+            packs.append(cur_pack)
+            cur_pack = []
+            cur_chars = 0
+        cur_pack.append(it)
+        cur_chars += sz
+    if cur_pack:
+        packs.append(cur_pack)
+
+    api_calls = 0
+    processed_count = 0
+    disabled_models: set[str] = set()
+    rate_limited_counts: Counter = Counter()
+
+    for pack in packs:
+        llm_results = None
+        used_model = "extractive"
+        available_models = [m for m in models if m not in disabled_models]
+
+        if api_key and available_models and api_calls < MAX_CALLS_PER_RUN:
+            if api_calls > 0:
+                time.sleep(RPM_SLEEP_SEC)
+            llm_results, used_model = call_gemini_pack(
+                pack, models, api_key, disabled_models, rate_limited_counts
+            )
+            api_calls += 1
+
+        by_path = {}
+        by_title = {}
+        if llm_results:
+            for r in llm_results:
+                rp = str(r.get("rel_path", "")).strip()
+                if rp:
+                    by_path[rp] = r
+                    by_title[Path(rp).stem.lower()] = r
+
+        for item in pack:
+            r = by_path.get(item["rel_path"]) or by_title.get(item["title"].lower())
+            if r:
+                explicit = parse_explicit_tracks(item["text"])
+                existing_mistakes = r.get("mistakes") or []
+                seen_keys = {
+                    (str(m.get("topic", "")).lower(), str(m.get("error", "")).lower())
+                    for m in existing_mistakes
+                }
+                for ex in explicit:
+                    if (ex["topic"].lower(), ex["error"].lower()) not in seen_keys:
+                        existing_mistakes.append(ex)
+
+                rec = {
+                    "sha1": item["sha1"],
+                    "subject": item["subject"],
+                    "title": item["title"],
+                    "date": item["date"],
+                    "mtime": item["mtime"],
+                    "model": used_model,
+                    "summary": str(r.get("summary", "")).strip(),
+                    "key_facts": [str(k).strip() for k in (r.get("key_facts") or []) if str(k).strip()],
+                    "concepts": [str(c).strip().lower() for c in (r.get("concepts") or []) if str(c).strip()],
+                    "mistakes": existing_mistakes,
+                    "mocks": r.get("mocks") or [],
+                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            else:
+                fb = extractive_fallback(item)
+                rec = {
+                    "sha1": item["sha1"],
+                    "subject": item["subject"],
+                    "title": item["title"],
+                    "date": item["date"],
+                    "mtime": item["mtime"],
+                    "model": "extractive",
+                    "summary": fb["summary"],
+                    "key_facts": fb["key_facts"],
+                    "concepts": fb["concepts"],
+                    "mistakes": fb["mistakes"],
+                    "mocks": [],
+                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+
+            old_dist = (chats_map.get(item["rel_path"]) or {}).get("distilled_path")
+            new_dist = write_distilled_card(item, rec)
+            if old_dist and old_dist != new_dist and Path(old_dist).exists():
+                Path(old_dist).unlink()
+
+            rec["distilled_path"] = new_dist
+            chats_map[item["rel_path"]] = rec
+            processed_count += 1
+
+    journal["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    JOURNAL_PATH.write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
+    rebuild_core_trackers(journal)
+
+    print(
+        f"distill.py complete: discovered={len(discovered)}, processed={processed_count}, "
+        f"api_calls={api_calls}, total_journal={len(chats_map)}"
+    )
 
 if __name__ == "__main__":
     main()
 ```
-3. Tap **Commit changes...**.
 
----
-
-### Check That It Worked
-1. After committing `build-kb.py`, tap **`More ▾`** (top right, next to *Pull requests*) → **`Actions`**.
-2. Wait ~10–15 seconds for **Build AI Knowledge Bundles** to turn green ✅.
-3. Go back to **Code**—you’ll see a brand-new **`_ai_bundles/`** folder ready to connect to Google AI Studio!
+Say **`2`** (or **`Next`**) when you're ready for File 2: **`semantic.py`**.
 
 ---
 
 ## User
 
-I updated them
+2
 
 ---
 
 ## Model
 
-**Awesome—it worked!** Look at **`github-actions[bot] 1 minute ago`** and the new **`_ai_bundles`** folder on your screen. Your GitHub pipeline is completely live.
-
-Now all that's left is connecting it to **Google AI Studio**:
-
----
-
-### Step 1: Set Up Google AI Studio
-1. Open **Google AI Studio** → **Chat / Playground**.
-2. In the settings/tools panel:
-   * Turn **URL context** → **ON**
-   * Set **Temperature** → **`0.1`**
-3. Open **System Instructions** and paste this exact block (your `inikashx-hub/ai-kb` URLs are already filled in):
-
-```markdown
-You are a retrieval-grounded assistant for my knowledge base.
-
-### Always-Loaded Tier 1 Sources + Tier 2 Index (Read via URL context)
-- Tier 1 Core: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
-- Tier 1 Recent: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
-- Tier 2 Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms.txt
-
-### Rules
-1. First check Tier 1 Core and Tier 1 Recent. If they fully answer the user's question, answer immediately in this turn and cite the exact `FILE:` path.
-2. If the question requires files listed in `llms.txt` that are NOT in Tier 1:
-   - Do NOT guess or answer from `llms.txt` summaries alone.
-   - Pick the 1 to 4 most relevant Cold Bundle URLs from `llms.txt`.
-   - Output a 1-line note explaining why, followed by a SINGLE `text` code block containing ONLY the raw `https://...` URLs (one per line) and this final line inside the block:
-     `Read every URL above via URL context and answer my previous question with exact FILE citations.`
-3. Once provided in the next turn, read the Cold Bundles completely before answering.
-```
-
-4. **Save the prompt** in AI Studio so you never have to paste this again.
-
----
-
-### Step 2: Test It Right Now (2-Turn Test)
-Since your sample math chat (`2026-09-29`) is older than 14 days, it sits in **Tier 2 Cold**—which lets you test the full router immediately. Ask this in the chat box:
-
-> *"When should I be cautious about using the Coefficient Method for math questions?"*
-
-**What you should see:**
-1. **Turn 1:** Gemini checks `llms.txt` and gives you a **1-click Copy code block** containing your `cold-chats-2026-09.<hash>.md` URL.
-2. **Turn 2:** Tap **Copy** on that block → **Paste** → **Send** → Gemini reads the Cold Bundle and answers directly from your notes with the exact `FILE:` citation.
-
-*(Whenever you're ready to wire your **private repo's 15-minute pipeline** to auto-push new `.md` chats straight into `inikashx-hub/ai-kb/chats/`, just let me know and I'll give you that snippet too!)*
-
----
-
-## User
-
-There is no temperature toggle
-
----
-
-## Model
-
-That’s completely normal—**Google removed the Temperature slider on Gemini 3.6 Flash and newer models** (including **Gemini 3.8 Flash**, which I noticed you were using in your chat export).
-
-You don't need Temperature for this setup—the strict System Instructions already handle the grounding rules.
-
-### What to Set Instead (Tap the Tune/Sliders Icon at Top Right):
-1. **Tools → URL context:** Toggle **ON** *(this is the only required switch)*.
-2. **Thinking level** *(optional)*: Leave at default (or set higher for complex multi-file lookups, lower for faster 1-turn answers).
-
-Go ahead and run your **2-turn test**!
-
----
-
-## Model
-
-**It actually worked!** Look at your last two screenshots:
-* Gemini fetched both `hot-recent.md` and `llms.txt` directly from `raw.githubusercontent.com` (**Sources 1 & 2**).
-* It gave the exact answer (**342 questions**), cited `FILE: chats/document.md`, and even identified the exact Tier 2 Cold Bundle (`cold-chats-general-part2.8485172c.md`) if you want to drill deeper into Chapter 4.
-
-At the same time, your test just revealed **two super useful things** we can fix right away to make it smoother:
-
----
-
-### 1. Why Turn 1 Asked You to Paste the 3 URLs
-Look at Screenshot 2:
-> *"My URL browsing tool can only access URLs that appear in the **user prompt** ... and blocked fetching the Tier 1 / Tier 2 URLs listed only in the system instructions."*
-
-In the Google AI Studio Playground, **URL Context will not fetch URLs placed only in System Instructions**—they must appear in a **User message** at least once in the chat.
-
-#### The 1-Tap Fix (Eliminates That Extra Turn):
-1. **Pin those 3 URLs in your Android keyboard clipboard** (Gboard → Clipboard → Pin):
-   ```text
-   https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
-   https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
-   https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms.txt
-   ```
-2. Whenever you start a brand-new chat, tap that pinned snippet **+ type your question right below it in Turn 1**. Once they're in Turn 1, you never have to paste them again for follow-up turns in that chat!
-3. *(Optional)* In the top-right Settings (tune icon), turn **Grounding with Google Search OFF** and leave only **URL context ON**—that stops Gemini from wasting time trying to Google-search `inikashx-hub/ai-kb`.
-
-*(Also update Rule 2 in your System Instructions to remove `Always-Loaded Tier 1 Sources...` if you prefer keeping the 3 URLs in Turn 1—or leave it as a handy reminder.)*
-
----
-
-### 2. Why `hot-recent.md` Only Showed Chapter 1 of `chats/document.md`
-Look closely at Screenshot 5:
-* `chats/document.md` is a **massive** 3,246-question compendium. Because it didn't have an `**Updated:** YYYY-MM-DD` line, `git log` treated it as "new today" and put the whole giant file into `hot-recent.md`.
-* When a single fetched file gets very large, URL Context may only pull a partial window/excerpt (so it saw the Table of Contents + first 201 questions, rather than all 3,246!).
-
-**How to fix this for big compendiums:**
-* Keep `hot-recent.md` for **small/medium recent chats**, and split giant static compendiums (>150 KB) into smaller chapter files (or let `build-kb.py` automatically split any giant single `.md` file by heading into `<150 KB` Cold Bundle parts and skip huge >150 KB files from `hot-recent.md`).
-
-If you want me to add that **auto-splitter for giant `.md` files** to `build-kb.py` (so massive compendiums like `document.md` are split into readable chapter chunks inside `cold/` and never clog `hot-recent.md`), just say the word!
-
----
-
-## User
-
-How does our RAG perform against Claude, Chatgpt and NotebookLM?
-
----
-
-## Model
-
-Your custom **GitHub + Google AI Studio Tiered Hybrid** actually outperforms the free tiers of **ChatGPT**, **Claude**, and **NotebookLM (renamed Gemini Notebook)** on scale and automation—while trailing them slightly on zero-click convenience and giant-PDF search.
-
-Here is an honest, engineering-level comparison based on current platform limits and how your test just performed:
-
----
-
-### Side-by-Side Comparison
-
-| Feature | **Your GitHub + AI Studio Hybrid** | **NotebookLM (Gemini Notebook)** | **Claude Projects** | **ChatGPT Projects** |
-| :--- | :--- | :--- | :--- | :--- |
-| **Cost** | **$0 (Free)** | Free (Paid tiers for higher quotas) | Free (Paid required for RAG expansion) | Free (Paid required for >5 files) |
-| **File / Source Cap** | **Unlimited** (auto-sharded via `llms.txt`) | **50 sources**/notebook Free (up to 600 on Ultra) | **Unlimited count**, capped by context on Free (**10× with Paid RAG**) | **5 files** Free, **25** Plus, **40** Pro/Enterprise |
-| **Max Single File Size** | **34 MB** per URL *(but very huge files get excerpted)* | **500K words** / 200 MB per source | **30 MB** per file in Projects | **512 MB** / 2M tokens per file |
-| **Auto-Sync New Chats** | **Automatic** (rebuilds on every GitHub push) | Manual re-upload / manual Drive re-sync | Manual re-upload on Free | Manual re-upload (Drive links don't auto-sync) |
-| **Retrieval Type** | **Agentic Index Routing** (`llms.txt` → full Cold Bundle) | **Vector + Long Context** (chunk retrieval + inline quotes) | **Full Context** (Free) / **Auto-RAG** (Paid) | **Vector Chunk Retrieval** (top-K snippets) |
-| **Privacy** | **Public repo** required for URL Context | **Private** by default | **Private** by default | **Private** by default |
-| **UX Friction** | Medium (paste 3 URLs in Turn 1 + occasional Turn 2) | **Zero** (open & ask) | **Zero** (open & ask) | **Zero** (open & ask) |
-
----
-
-### Where Your Hybrid Setup Actually **Beats** Them
-
-1. **Unlimited, Auto-Updating History at $0:**
-   * **ChatGPT Projects (Free)** hits a brick wall at **5 files**.
-   * **NotebookLM (Free)** caps out at **50 sources per notebook**—if you drop in daily AI Studio chats, you fill it up in two months.
-   * **Claude (Free)** doesn't turn on RAG expansion; once your uploads fill the context window, you're stuck.
-   * **Your setup** has **no file cap** and automatically rolls the last 14 days into `hot-recent.md` and archives older chats into `llms.txt` whenever you push.
-2. **Whole-Conversation Reasoning (No "Missing Half" Bug):**
-   * Vector-chunk RAG (like **ChatGPT**) slices documents into small paragraphs and only retrieves the top matching chunks. On exam-prep or coding chats, that often grabs the formula *without* the *"When to be cautious"* section right below it.
-   * Your setup retrieves **whole topic/month bundles**, so Gemini reads the full conversation arc from start to finish—leading to much better reasoning and synthesis.
-3. **100% Transparent Debugging:**
-   * In Claude/ChatGPT RAG mode, retrieval is a black box—if it misses a document, you have no idea why.
-   * With your `llms.txt` setup, you can literally open `llms.txt` or inspect Gemini's Turn-1 selection to see *exact* titles, user prompts, and Cold Bundle URLs.
-
----
-
-### Where They Still **Beat** Your Setup
-
-1. **Searching Inside Massive Single Files (like your 3,246-question `document.md`):**
-   * As you saw in Screenshot 5, when one single file is enormous, URL Context may only read a portion/excerpt of it.
-   * **NotebookLM** and **ChatGPT** index giant 300-page PDFs into searchable chunks automatically, so asking *"Find every question about PM-KISAN from 2022 inside this 400-page compendium"* is more reliable there *(unless we auto-split large `.md` files into <100 KB chapter files in `build-kb.py`)*.
-2. **Zero-Friction Daily UX & Privacy:**
-   * You never have to pin/paste 3 URLs in Turn 1 or copy-paste a Cold Bundle URL in Turn 2, and everything stays private out of the box.
-3. **Dedicated Study Features (NotebookLM):**
-   * NotebookLM gives you clickable paragraph-level citations, Audio/Video Overviews, Mind Maps, and study quizzes—things AI Studio Playground doesn't try to do.
-
----
-
-### The Best Setup? Use Both for What They're Built For
-* **Use Your GitHub + AI Studio Hybrid** as your **living, auto-syncing brain** for all your ongoing AI Studio chats, shortcuts, coding notes, and daily Q&A (unlimited, $0, zero manual uploading).
-* **Use NotebookLM (Gemini Notebook)** for **massive, static reference books & compendiums** (like that 3,246-question Banking GA PDF/book), where you want deep keyword search across 400 pages, flashcards, and audio revision.
-
----
-
-## User
-
-Can we make our hybrid better?
-
----
-
-## Model
-
-Yes—looking at your screenshots, there are **5 concrete upgrades** that will make your hybrid dramatically faster, stop giant files from getting cut off, and eliminate manual uploading.
-
-Here are the highest-impact upgrades, ranked from #1 downward:
-
----
-
-### Upgrade 1: Auto-Split Giant Files (<60 KB Chunks) + Cap `hot-recent.md` *(Fixes What Happened to `document.md`)*
-In Screenshot 5, `chats/document.md` (3,246 questions) was so big that:
-1. It bloated `hot-recent.md`.
-2. URL Context only read the Table of Contents and the first 201 questions instead of the whole file.
-
-**The Fix in `build-kb.py`:**
-* **Never put huge (>40 KB) files into `hot-recent.md`**, and cap `hot-recent.md` at ~60 KB total (newest chats first). That guarantees Tier 1 is **always read 100% in full** on Turn 1.
-* **Auto-split any large file (>60 KB) at chapter headings (`#` / `##`)** into smaller Cold Bundle parts (`cold-compendium-part1.<hash>.md`, `part2`, etc.). Each part stays compact enough that Gemini reads **every single question inside a fetched chapter**, instead of an excerpt.
-
----
-
-### Upgrade 2: Smart Dual-Mode Indexing (`Chats` vs. `Books/Compendiums`)
-Right now, `build-kb.py` only extracts `###` headings (to avoid `## User` / `## Model`). That works great for AI Studio chats, **but** for reference books/compendiums like `document.md`, chapter titles are often `##` headings—so `llms.txt` misses them.
-
-**The Fix:**
-* If a file contains `## User` / `## Model` → index **User Questions + `###` headings**.
-* If it does **not** (a compendium or PDF-to-MD book) → index **`##` and `###` chapter titles** (e.g., `04. Government Schemes & Initiatives (342)`).
-* Result: `llms.txt` routes you straight to the exact chapter part of a 400-page book—often beating ChatGPT/NotebookLM because you get the **entire chapter intact**, not fragmented chunks.
-
----
-
-### Upgrade 3: Eliminate Wasted Web Search & Speed Up Turn 1
-In Screenshot 2, Gemini wasted time running a Google Web Search (`"Web search did not return any indexed pages for inikashx-hub/ai-kb"`).
-* **In AI Studio Settings (tune icon):** Turn **Grounding with Google Search → OFF** and keep only **URL context → ON**.
-* **In Turn 1:** Keep your 3 URLs pinned in Gboard Clipboard and paste **3 URLs + Question** together in Message 1 so you skip the "please paste the URLs" round-trip completely.
-
----
-
-### Upgrade 4: Connect Your Private Repo (True Zero-Touch Automation)
-Right now you uploaded `.md` files manually from mobile. Since your private repo already runs every 15 minutes to convert AI Studio chats to `.md`:
-* Add a **10-line cross-repo push step** at the end of your private GitHub Action (using a fine-grained PAT scoped only to `inikashx-hub/ai-kb`).
-* Add a simple filter (e.g., **skip chats with `[private]` in the title**, push everything else to `chats/`).
-* Your knowledge base will stay updated every 15 minutes with **zero manual work**.
-
----
-
-### Upgrade 5: Actually Use `core/` (1-Turn Instant Cheat Sheets)
-Right now `hot-core.md` is empty. Create a `core/` folder at the root of `ai-kb` and put 1–3 high-frequency master files there (e.g., `core/math-shortcuts-master.md`, `core/ga-important-dates.md`, `core/syllabus.md`). Anything in `core/` stays permanently loaded in Tier 1 for instant 1-turn answers.
-
----
-
-### Which Upgrade Should We Do First?
-* Say **"Upgrade the script"** and I’ll give you the drop-in **`build-kb.py`** with **#1 (60 KB auto-splitter + `hot-recent` size guard)** and **#2 (smart chat + book chapter indexing)** ready to paste.
-* Or say **"Connect private repo"** and I’ll give you the **10-line cross-repo auto-sync YAML step** for your 15-minute pipeline!
-
----
-
-## User
-
-Upgrade the script
-
----
-
-## Model
-
-Here is the upgraded **`build-kb.py`** with all three script improvements built in:
-
-1. **Auto-Splits Giant Files (<65 KB Chunks):** Splits large books/compendiums like `document.md` cleanly at `#` / `##` chapter boundaries (ignoring `#` inside code blocks) so URL Context reads **100% of every fetched part** without cutting off mid-book.
-2. **Protects `hot-recent.md`:** Never dumps huge (>40 KB) compendiums into `hot-recent.md`, and caps `hot-recent.md` at 70 KB total (newest chats first) so Turn 1 stays fast and complete.
-3. **Dual-Mode Indexing (`Chats` vs. `Compendiums`):**
-   * For **AI Studio chats** (`## User` / `## Model`): extracts **User Questions + `###` subheadings**.
-   * For **Books / Compendiums** (like `document.md`): extracts **`#`, `##`, and `###` chapter titles** so `llms.txt` points straight to the exact chapter part.
-
----
-
-### How to Apply It
-1. Open **`build-kb.py`** at the root of `inikashx-hub/ai-kb` → tap the **pencil icon (✏️)**.
-2. Select all and replace with this upgraded script:
-
-```python
-import hashlib
-import os
-import re
-import shutil
-import subprocess
-from datetime import date, datetime
-from pathlib import Path
-
-OUT_DIR = Path("_ai_bundles")
-COLD_DIR = OUT_DIR / "cold"
-
-ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
-MAX_COLD_BYTES = 65_000          # Small enough that URL Context reads 100% without truncation
-MAX_RECENT_FILE_BYTES = 40_000   # Huge compendiums go straight to Cold chunks, not hot-recent
-MAX_RECENT_TOTAL_BYTES = 70_000  # Keep hot-recent.md fast and lightweight
-RECENT_DAYS = 14
-
-REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
-BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
-RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
-TODAY = date.today()
-
-def get_git_recent_files(days: int) -> set[Path]:
-    try:
-        out = subprocess.check_output(
-            ["git", "log", f"--since={days} days ago", "--name-only", "--pretty=format:"],
-            text=True,
-        )
-        return {Path(line.strip()) for line in out.splitlines() if line.strip()}
-    except Exception:
-        return set()
-
-def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
-    if not match:
-        return {}, text
-    meta = {}
-    for line in match.group(1).splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            meta[k.strip().lower()] = v.strip()
-    return meta, text[match.end() :]
-
-def clean_chat_wrapper(text: str) -> str:
-    return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
-
-def split_by_heading_pattern(text: str, pattern: str) -> list[str]:
-    """Split markdown text on heading lines outside fenced code blocks."""
-    regex = re.compile(pattern)
-    sections, current = [], []
-    in_fence = False
-
-    for line in text.splitlines(keepends=True):
-        if line.lstrip().startswith("```"): in_fence = not in_fence if not in_fence and regex.match(line) and current: sections.append("".join(current).strip) current = [line] else: current.append(line)
-
-    if current: sections.append("".join(current).strip) return [s for s in sections if s]
-
-def split_large_body(body: str, max_bytes: int) -> list[str]: """Split huge files cleanly at chapters (H1/H2), then H3, then paragraphs.""" if len(body.encode("utf-8")) <= max_bytes: return [body]
-
-    pieces = [] for sec in split_by_heading_pattern(body, r"^#{1,2}\s+"): if len(sec.encode("utf-8")) <= max_bytes: pieces.append(sec) continue
-
-        for sub in split_by_heading_pattern(sec, r"^#{3}\s+"): if len(sub.encode("utf-8")) <= max_bytes: pieces.append(sub) continue
-
-            # Fallback: split oversized section by paragraph breaks
-            buf, buf_bytes = [], 0 for para in sub.split("\n\n"): p_bytes = len(para.encode("utf-8")) + 2 if buf and (buf_bytes + p_bytes > max_bytes): pieces.append("\n\n".join(buf).strip) buf, buf_bytes = [], 0 buf.append(para) buf_bytes += p_bytes if buf: pieces.append("\n\n".join(buf).strip)
-
-    # Merge adjacent small sections back up to max_bytes
-    merged, cur, cur_bytes = [], [], 0 for p in pieces: p_bytes = len(p.encode("utf-8")) + 2 if cur and (cur_bytes + p_bytes > max_bytes): merged.append("\n\n".join(cur)) cur, cur_bytes = [], 0 cur.append(p) cur_bytes += p_bytes if cur: merged.append("\n\n".join(cur))
-
-    return merged
-
-def extract_doc_info(path: Path, text: str, fallback_title: str = "") -> dict: h1_match = re.search(r"^#\s+(.+)$", text, re.MULTILINE) title = h1_match.group(1).strip if h1_match else (fallback_title or path.stem)
-
-    updated_date = None upd_match = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", text) if upd_match: try: updated_date = datetime.strptime(upd_match.group(1), "%Y-%m-%d").date except ValueError: updated_date = None
-
-    is_chat = bool(re.search(r"^##\s+(User|Model)\s*$", text, re.MULTILINE)) prompts = [] sections = []
-
-    if is_chat: raw_prompts = re.findall( r"^##\s+User\s*\n+(.*?)(?=\n+---|\n+##\s+Model|\Z)", text, re.DOTALL | re.MULTILINE, ) for p in raw_prompts[:4]: compact = " ".join(p.split) if compact: prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
-
-        h3s = re.findall(r"^###\s+(.+)$", text, re.MULTILINE) skip = {"conclusion", "summary", "summary checklist before applying:"} sections = [h.strip[:90] for h in h3s if h.strip.lower not in skip][:8] else:
-        # Non-chat compendium / notes: capture H1, H2, and H3 chapter headings
-        hs = re.findall(r"^#{1,3}\s+(.+)$", text, re.MULTILINE) skip = {"table of contents", "contents", "index"} seen = set for h in hs: clean_h = " ".join(h.split)[:90] if clean_h and clean_h.lower not in skip and clean_h not in seen: seen.add(clean_h) sections.append(clean_h) if len(sections) >= 12: break
-
-    return { "title": title, "updated_date": updated_date, "prompts": prompts, "sections": sections, }
-
-def sanitize_slug(name: str) -> str: slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower return slug or "general"
-
-def format_file_block(rel_path: Path, body: str, part_label: str = "") -> str: label = f" {part_label}" if part_label else "" return f"\n\n---\n## FILE: `{rel_path.as_posix()}`{label}\n\n{body}\n"
-
-def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]: chunks = [] current_blocks, current_meta, current_size = [], [], 0
-
-    for item in items: block = format_file_block(item["path"], item["body"], item.get("part_label", "")) block_size = len(block.encode("utf-8")) if current_blocks and (current_size + block_size > MAX_COLD_BYTES): chunks.append((current_blocks, current_meta)) current_blocks, current_meta, current_size = [], [], 0 current_blocks.append(block) current_meta.append(item) current_size += block_size
-
-    if current_blocks: chunks.append((current_blocks, current_meta))
-
-    written = [] for idx, (blocks, metas) in enumerate(chunks, start=1): suffix = f"-part{idx}" if len(chunks) > 1 else "" content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "".join(blocks) short_hash = hashlib.md5(content.encode("utf-8")).hexdigest[:8] filename = f"cold-{group_name}{suffix}.{short_hash}.md" (COLD_DIR / filename).write_text(content, encoding="utf-8")
-
-        titles, prompts, sections, summaries, keywords = [], [], [], [], [] seen_titles = set for m in metas: d = m["updated_date"].isoformat if m["updated_date"] else "" lbl = f"{m['title']} {m.get('part_label', '')}".strip full_t = f"{lbl} ({d})" if d else lbl if full_t not in seen_titles: seen_titles.add(full_t) titles.append(full_t) prompts.extend(m["prompts"]) sections.extend(m["sections"]) if m["summary"]: summaries.append(m["summary"]) if m["keywords"]: keywords.append(m["keywords"])
-
-        written.append( { "url": f"{RAW_BASE}/_ai_bundles/cold/{filename}", "group": f"{group_name}{suffix}", "titles": titles, "prompts": list(dict.fromkeys(prompts))[:10], "sections": list(dict.fromkeys(sections))[:16], "summaries": list(dict.fromkeys(summaries)), "keywords": list(dict.fromkeys(keywords)), } ) return written
-```
+**Exact filename (at repo root):** `semantic.py`

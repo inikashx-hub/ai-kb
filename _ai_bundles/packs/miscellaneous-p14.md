@@ -1,484 +1,216 @@
-# Subject Pack: miscellaneous (Part 14/23)
+# Subject Pack: miscellaneous (Part 14/54)
 
 ## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 15-15** (`sim=0.80` | concepts: google apps script): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
-- [miscellaneous · Pack] **document · Section 7** (`sim=0.65`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
-- [core · Doc] **Preparation Timeline** (`sim=0.62`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 14-14** (`sim=0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **document · Section 12** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 5/14]
-
-"prompts": prompts,
-        "sections": sections,
-    }
-
-def sanitize_slug(name: str) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower()
-    return slug or "general"
-
-def format_file_block(rel_path: Path, body: str, part_label: str = "") -> str:
-    label = f" {part_label}" if part_label else ""
-    return f"\n\n---\n## FILE: `{rel_path.as_posix()}`{label}\n\n{body}\n"
-
-def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]:
-    chunks = []
-    current_blocks, current_meta, current_size = [], [], 0
-
-    for item in items:
-        block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
-        block_size = len(block.encode("utf-8"))
-        if current_blocks and (current_size + block_size > MAX_COLD_BYTES):
-            chunks.append((current_blocks, current_meta))
-            current_blocks, current_meta, current_size = [], [], 0
-        current_blocks.append(block)
-        current_meta.append(item)
-        current_size += block_size
-
-    if current_blocks:
-        chunks.append((current_blocks, current_meta))
-
-    written = []
-    for idx, (blocks, metas) in enumerate(chunks, start=1):
-        suffix = f"-part{idx}" if len(chunks) > 1 else ""
-        content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "".join(blocks)
-        short_hash = hashlib.md5(content.encode("utf-8")).hexdigest()[:8]
-        filename = f"cold-{group_name}{suffix}.{short_hash}.md"
-        (COLD_DIR / filename).write_text(content, encoding="utf-8")
-
-        titles, prompts, sections, summaries, keywords = [], [], [], [], []
-        seen_titles = set()
-        for m in metas:
-            d = m["updated_date"].isoformat() if m["updated_date"] else ""
-            lbl = f"{m['title']} {m.get('part_label', '')}".strip()
-            full_t = f"{lbl} ({d})" if d else lbl
-            if full_t not in seen_titles:
-                seen_titles.add(full_t)
-                titles.append(full_t)
-            prompts.extend(m["prompts"])
-            sections.extend(m["sections"])
-            if m["summary"]:
-                summaries.append(m["summary"])
-            if m["keywords"]:
-                keywords.append(m["keywords"])
-
-        written.append(
-            {
-                "url": f"{RAW_BASE}/_ai_bundles/cold/{filename}",
-                "group": f"{group_name}{suffix}",
-                "titles": titles,
-                "prompts": list(dict.fromkeys(prompts))[:10],
-                "sections": list(dict.fromkeys(sections))[:16],
-                "summaries": list(dict.fromkeys(summaries)),
-                "keywords": list(dict.fromkeys(keywords)),
-            }
-        )
-    return written
-
-def main():
-    scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb")) if d.exists()]
-    if not scan_dirs:
-        raise SystemExit("Missing 'chats/' or 'core/' directory.")
-
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(COLD_DIR, ignore_errors=True)
-    COLD_DIR.mkdir(parents=True, exist_ok=True)
-
-    git_recent = get_git_recent_files(RECENT_DAYS)
-    hot_core_blocks = []
-    recent_candidates = []
-    cold_groups: dict[str, list[dict]] = {}
-
-    for root_dir in scan_dirs:
-        for path in sorted(root_dir.rglob("*")):
-            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS:
-                continue
-
-            raw_text = path.read_text(encoding="utf-8", errors="ignore")
-            meta, body = parse_frontmatter(raw_text)
-            body = clean_chat_wrapper(body)
-            top_info = extract_doc_info(path, body)
-            parts = path.parts
-
-            is_hot = (
-                root_dir.name == "core"
-                or (root_dir.name == "kb" and len(parts) > 2 and parts[1] == "core")
-                or meta.get("tier") == "hot"
-            )
-
-            if is_hot:
-                hot_core_blocks.append(format_file_block(path, body))
-                continue
-
-            body_bytes = len(body.encode("utf-8"))
-            if top_info["updated_date"] is not None:
-                is_recent = (TODAY - top_info["updated_date"]).days <= RECENT_DAYS
-                sort_d = top_info["updated_date"]
-            else:
-                is_recent = path in git_recent
-                sort_d = TODAY if is_recent else date.min
-
-            if is_recent and body_bytes <= MAX_RECENT_FILE_BYTES:
-                blk = format_file_block(path, body)
-                recent_candidates.append((sort_d, blk, len(blk.encode("utf-8"))))
-
-            if root_dir.name == "chats":
-                if len(parts) > 2:
-                    group_key = sanitize_slug(parts[1])
-                elif top_info["updated_date"] is not None:
-                    group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}"
-                else:
-                    group_key = "chats-general"
-            else:
-                raw_sub = parts[1] if len(parts) > 2 else "general"
-                group_key = sanitize_slug(raw_sub)
-                if group_key == "chats" and top_info["updated_date"] is not None:
-                    group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}"
-
-            body_parts = split_large_body(body, MAX_COLD_BYTES - 1500)
-            total_parts = len(body_parts)
-            for idx, part_body in enumerate(body_parts, start=1):
-                part_label = f"[Part {idx}/{total_parts}]" if total_parts > 1 else ""
-                part_info = extract_doc_info(path, part_body, fallback_title=top_info["title"])
-                cold_groups.setdefault(group_key, []).append(
-                    {
-                        "path": path,
-                        "body": part_body,
-                        "part_label": part_label,
-                        "title": top_info["title"],
-                        "updated_date": top_info["updated_date"],
-                        "prompts": part_info["prompts"],
-                        "sections": part_info["sections"],
-                        "summary": meta.get("summary", ""),
-                        "keywords": meta.get("keywords", ""),
-                    }
-                )
-
-    core_text = (
-        "# Tier 1: Core Knowledge\n" + "".join(hot_core_blocks)
-        if hot_core_blocks
-        else "# Tier 1: Core Knowledge\nNo core files configured yet."
-    )
-    (OUT_DIR / "hot-core.md").write_text(core_text, encoding="utf-8")
-
-    recent_candidates.sort(key=lambda x: x[0], reverse=True)
-    selected_recent, recent_bytes = [], 0
-    for _, blk, b_size in recent_candidates:
-        if selected_recent and (recent_bytes + b_size > MAX_RECENT_TOTAL_BYTES):
-            break
-        selected_recent.append(blk)
-        recent_bytes += b_size
-
-    recent_text = (
-        f"# Tier 1: Recent Compact Chats (Last {RECENT_DAYS} Days)\n" + "".join(selected_recent)
-        if selected_recent
-        else f"# Tier 1: Recent Changes\nNo compact chats updated in the last {RECENT_DAYS} days (large compendiums are indexed in llms.txt)."
-    )
-    (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
-
-    index_entries = []
-    for group_name, items in sorted(cold_groups.items()):
-        index_entries.extend(write_cold_chunks(group_name, items))
-
-    lines = [
-        "# Knowledge Base Index (Tier 2 Cold Bundles)",
-        "# Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.",
-        "",
-    ]
-    for entry in index_entries:
-        lines.append(f"- URL: {entry['url']}")
-        lines.append(f"  Topic Group: {entry['group']}")
-        lines.append(f"  Files/Parts: {' | '.join(entry['titles'])}")
-        if entry["prompts"]:
-            lines.append(f"  User Questions: {' | '.join(entry['prompts'])}")
-        if entry["sections"]:
-            lines.append(f"  Topics/Chapters: {' | '.join(entry['sections'])}")
-        if entry["summaries"]:
-            lines.append(f"  Summary: {' | '.join(entry['summaries'])}")
-        if entry["keywords"]:
-            lines.append(f"  Keywords: {' | '.join(entry['keywords'])}")
-        lines.append("")
-
-    (OUT_DIR / "llms.txt").write_text("\n".join(lines), encoding="utf-8")
-    print(f"Built {len(index_entries)} cold bundle(s) and updated Tier 1 + llms.txt.")
-
-if __name__ == "__main__":
-    main()
-```
-
----
-
-### Also Update Rule 2 in Your AI Studio System Instructions
-Right now your System Instructions cap Gemini at `1 to 4` Cold URLs. Since each Cold part is now **35 KB** (instead of 65 KB), change that phrase to:
-> *"Pick the **1 to 8** most relevant Cold Bundle URLs from `llms.txt`."*
-
-Once the Action finishes, re-ask the exact same question—you should see **direct 1-hop routing straight into Chapter 4** with **zero skipped questions (`Q1–Q342` all readable)**!
-
----
-
-## User
-
-It read 11 to 18 chapters rather than the scheme chapter
-
----
-
-## Model
-
-Two things likely caused that:
-1. When we halved the chunk size (`65 KB` → `35 KB`), the total number of parts roughly doubled—so **Chapter 4 shifted to different part numbers**, and our new `running_chapter` tracker may have picked up chapters `11–18` from the **Table of Contents** in Part 1 (or missed the heading style used in Chapter 4 of `document.md`).
-2. Or `raw.githubusercontent.com` served a cached `llms.txt` right after your commit.
-
-To fix it with 100% precision instead of guessing, could you paste the contents of **`_ai_bundles/llms.txt`** here? *(Open `_ai_bundles/llms.txt` in your GitHub repo → tap **Raw** → copy & paste it.)*
-
-Once I see what `Topics/Chapters` were written for each part in `llms.txt`, I can immediately fix the exact heading rule so Gemini goes straight to Chapter 4 on Turn 2.
-
----
-
-## User
-
-# Knowledge Base Index (Tier 2 Cold Bundles)
-# Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.
-
-- URL: 
-  Topic Group: chats-general-part1 Files/Parts: Knowledge Base | Banking & Insurance General Awareness Compendium [Part 1/23] Topics/Chapters: Knowledge Base | Banking & Insurance General Awareness Compendium | 11. Sports & Championships (159) 12. Books, Authors & Obituaries (74) | 13. Important Days & Themes (77) 14. International Organisations & HQ (146) | 15. Indian Polity & Constitution (75) 16. Geography, National Parks & Ramsar (148) | 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Static GK (237) | AffairsCloud Self Evaluation Archive · Topic-Wise Previous Year Questions (2019 - 2026) | Included Topic Chapters
-
-- URL: 
-  Topic Group: chats-general-part2 Files/Parts: Banking & Insurance General Awareness Compendium [Part 2/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part3 Files/Parts: Banking & Insurance General Awareness Compendium [Part 3/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part4 Files/Parts: Banking & Insurance General Awareness Compendium [Part 4/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part5 Files/Parts: Banking & Insurance General Awareness Compendium [Part 5/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part6 Files/Parts: Banking & Insurance General Awareness Compendium [Part 6/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part7 Files/Parts: Banking & Insurance General Awareness Compendium [Part 7/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part8 Files/Parts: Banking & Insurance General Awareness Compendium [Part 8/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part9 Files/Parts: Banking & Insurance General Awareness Compendium [Part 9/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part10 Files/Parts: Banking & Insurance General Awareness Compendium [Part 10/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part11 Files/Parts: Banking & Insurance General Awareness Compendium [Part 11/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part12 Files/Parts: Banking & Insurance General Awareness Compendium [Part 12/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part13 Files/Parts: Banking & Insurance General Awareness Compendium [Part 13/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part14 Files/Parts: Banking & Insurance General Awareness Compendium [Part 14/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part15 Files/Parts: Banking & Insurance General Awareness Compendium [Part 15/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part16 Files/Parts: Banking & Insurance General Awareness Compendium [Part 16/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part17 Files/Parts: Banking & Insurance General Awareness Compendium [Part 17/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part18 Files/Parts: Banking & Insurance General Awareness Compendium [Part 18/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part19 Files/Parts: Banking & Insurance General Awareness Compendium [Part 19/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part20 Files/Parts: Banking & Insurance General Awareness Compendium [Part 20/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part21 Files/Parts: Banking & Insurance General Awareness Compendium [Part 21/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part22 Files/Parts: Banking & Insurance General Awareness Compendium [Part 22/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL: 
-  Topic Group: chats-general-part23 Files/Parts: Banking & Insurance General Awareness Compendium [Part 23/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
----
-
-## Model
-
-Aha! Pasting `llms.txt` made the bug **immediately obvious**. Look at what happened:
-
-1. **Part 1’s Table of Contents poisoned Parts 2–23:**
-   In Part 1, the Table of Contents ended with `17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Static GK (237)`. Because our chapter tracker didn't ignore the Table of Contents, it set the active chapter to `17/18` right after the TOC.
-2. **Body chapter headers didn't match the old regex:**
-   Inside the actual chapters of `document.md`, the chapter titles (like `04. Government Schemes & Initiatives (342)`) had formatting around them (such as `### **` or extra symbols) that the old regex missed—so **`[Chapter Context: 17... 18...]` got stamped onto ALL 22 parts** (`Part 2` through `Part 23`)!
-
----
-
-### The Fix (3 Tweaks in `build-kb.py`)
-Replace **`build-kb.py`** with the version below. Here is what it fixes:
-1. **Ignores Table-of-Contents blocks** (`Included Topic Chapters` / lists of 4+ chapters together) so the TOC can never hijack `running_chapter`.
-2. **Reliably detects `NN. Chapter Name (Count)` everywhere** (even if wrapped in `###`, `**bold**`, `>`, or HTML tags, and without falsely matching numbered exam questions).
-3. **Adds a `Preview:` line (`Start` + `End` snippet)** for every part in `llms.txt` so Gemini can *always* see what is actually inside each of the 23 parts.
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 14/31]
 
 ```python
-import hashlib
-import os
-import re
-import shutil
-import subprocess
-from datetime import date, datetime
-from pathlib import Path
+        if len(clean) >= 6 and "answer:" not in low and "?" not in clean and " exam " not in low:
+            if num not in by_num or len(clean) > len(by_num[num]):
+                by_num[num] = clean
+    chapters = sorted(by_num.items())
+    return chapters if len(chapters) >= 3 else []
 
-OUT_DIR = Path("_ai_bundles")
-COLD_DIR = OUT_DIR / "cold"
+def match_known_chapter(line: str, known_chapters: list[tuple[int, str]]) -> tuple[int, str, str] | None:
+    cleaned = strip_md_noise(line)
+    if not cleaned or len(cleaned) > 130:
+        return None
+    low = cleaned.lower()
+    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
+        return None
 
-ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
-MAX_COLD_BYTES = 35_000          # Fits comfortably inside Playground's URL-context snippet limit
-MAX_RECENT_FILE_BYTES = 25_000   # Keep hot-recent.md small so it is never truncated
-MAX_RECENT_TOTAL_BYTES = 40_000
-RECENT_DAYS = 14
+    hits = []
+    for num, ch_name in known_chapters:
+        pat = rf"(?:^|\b)(?:0?{num}\.\s+)?{re.escape(ch_name)}(?:\s*\(\d+\)|\s*/\s*\d+\s*Qs.*)?(?=\s|$)"
+        if re.search(pat, cleaned, re.IGNORECASE):
+            hits.append((num, f"{num}. {ch_name}", ch_name))
+    return hits[0] if len(hits) == 1 else None
 
-REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
-BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
-RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
-TODAY = date.today()
-
-def get_git_recent_files(days: int) -> set[Path]:
-    try:
-        out = subprocess.check_output(
-            ["git", "log", f"--since={days} days ago", "--name-only", "--pretty=format:"],
-            text=True,
-        )
-        return {Path(line.strip()) for line in out.splitlines() if line.strip()}
-    except Exception:
-        return set()
-
-def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
-    if not match:
-        return {}, text
-    meta = {}
-    for line in match.group(1).splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            meta[k.strip().lower()] = v.strip()
-    return meta, text[match.end() :]
-
-def clean_chat_wrapper(text: str) -> str:
-    return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
-
-def strip_md_noise(line: str) -> str:
-    s = re.sub(r"<[^>]+>", " ", line)
-    s = re.sub(r"^[#>*`\-\s]+", "", s)
-    s = re.sub(r"[*`]+$", "", s)
-    return " ".join(s.replace("**", "").split())
-
-def find_chapter_markers(line: str) -> list[str]:
-    """Detect chapter titles like '04. Government Schemes & Initiatives (342)' or H1/H2 headers."""
+def find_chapter_markers(line: str, known_chapters: list[tuple[int, str]] | None = None) -> list[str]:
     cleaned = strip_md_noise(line)
     if not cleaned:
         return []
+    low = cleaned.lower()
+    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
+        return []
 
-    # 1. Explicit numbered chapter with question/item count: "04. Government Schemes & Initiatives (342)"
-    numbered = re.findall(r"\b(\d{2}\.\s+[^()\n]{3,70}\(\d+\))", cleaned)
+    numbered = re.findall(r"\b(\d{1,2}\.\s+[^()\n]{3,70}\(\d+\))", cleaned)
     if numbered:
         return [n.strip()[:90] for n in numbered]
 
-    # 2. Standard H1/H2 markdown headings (excluding generic labels)
+    if known_chapters:
+        m_known = match_known_chapter(line, known_chapters)
+        if m_known:
+            return [m_known[1]]
+
     m_h = re.match(r"^#{1,2}\s+(.+)$", line.strip())
     if m_h:
         txt = strip_md_noise(m_h.group(1))
         if txt and txt.lower() not in {"table of contents", "contents", "index", "user", "model"}:
             return [txt[:90]]
 
-    # 3. "Chapter 4: ..." style headings
-    m_ch = re.match(r"^(Chapter\s+\d+[:.\-\s].{3,75})$", cleaned, re.IGNORECASE)
-    if m_ch:
-        return [m_ch.group(1).strip()[:90]]
-
     return []
 
-def is_toc_block(text: str) -> bool:
-    low = text.lower()
-    if "included topic chapters" in low or "table of contents" in low:
-        return True
-    # A dense cluster of 4+ numbered chapter headers inside a short block is a TOC
-    chapters = re.findall(r"\b\d{2}\.\s+[^()\n]{3,70}\(\d+\)", text)
-    return len(chapters) >= 4 and len(text) < 4000
+def split_utf8_safe(text: str, max_bytes: int) -> list[str]:
+    raw = text.encode("utf-8")
+    out: list[str] = []
+    pos = 0
+    n = len(raw)
+    step = max(256, max_bytes)
+    while pos < n:
+        piece = raw[pos : pos + step].decode("utf-8", errors="ignore")
+        consumed = utf8_len(piece)
+        if consumed == 0:
+            pos += 1
+            continue
+        out.append(piece)
+        pos += consumed
+    return out
 
-def split_by_heading_pattern(text: str, pattern: str) -> list[str]:
-    regex = re.compile(pattern)
-    sections, current = [], []
-    in_fence = False
+def split_plain_large_body(body: str, max_bytes: int, context_prefix: str = "") -> list[str]:
+    if utf8_len(body) <= max_bytes and not context_prefix:
+        return [body]
 
-    for line in text.splitlines(keepends=True):
-        if line.lstrip().startswith("```"): in_fence = not in_fence if not in_fence and regex.match(line) and current: sections.append("".join(current).strip) current = [line] else: current.append(line)
+    budget = max(4_000, max_bytes - utf8_len(context_prefix) - 64)
+    chunks: list[str] = []
+    buf: list[str] = []
+    buf_bytes = 0
+    open_fence: str | None = None
 
-    if current: sections.append("".join(current).strip) return [s for s in sections if s]
+    def flush(add_context: bool):
+        nonlocal buf, buf_bytes
+        if not buf:
+            return
+        text_out = "".join(buf).strip()
+        if open_fence is not None:
+            text_out += f"\n{FENCE}"
+        if text_out:
+            chunks.append(text_out)
+        buf = []
+        buf_bytes = 0
+        if add_context:
+            prefix = ""
+            if context_prefix:
+                prefix += context_prefix + "\n\n"
+            if open_fence is not None:
+                prefix += f"{FENCE}{open_fence}\n"
+            if prefix:
+                buf.append(prefix)
+                buf_bytes = utf8_len(prefix)
 
-def split_large_body(body: str, max_bytes: int) -> list[str]: """Split huge files into <= max_bytes parts and carry forward active chapter headings.""" if len(body.encode("utf-8")) <= max_bytes: return [body]
+    for ln in body.splitlines(keepends=True):
+        stripped = ln.strip()
+        ln_bytes = utf8_len(ln)
 
-    pieces = []
-    # Also split right before numbered chapter headers like "04. Government Schemes (342)"
-    chapter_split_re = r"^(?:#{1,4}\s+|[*>\s]*\d{2}\.\s+[^\n]{3,70}\(\d+\))" for sec in split_by_heading_pattern(body, chapter_split_re): if len(sec.encode("utf-8")) <= max_bytes: pieces.append(sec) continue
+        if ln_bytes > budget:
+            if buf:
+                flush(add_context=True)
+            for piece in split_utf8_safe(ln, budget):
+                ctx = (context_prefix + "\n\n") if (chunks and context_prefix) else ""
+                if open_fence is not None:
+                    ctx += f"{FENCE}{open_fence}\n"
+                chunk_text = (ctx + piece).strip()
+                if open_fence is not None:
+                    chunk_text += f"\n{FENCE}"
+                chunks.append(chunk_text)
+            continue
 
-        for sub in split_by_heading_pattern(sec, r"^#{3}\s+"): if len(sub.encode("utf-8")) <= max_bytes: pieces.append(sub) continue
+        if buf_bytes + ln_bytes > budget and buf:
+            flush(add_context=True)
 
-            buf, buf_bytes = [], 0 for para in sub.split("\n\n"): p_bytes = len(para.encode("utf-8")) + 2 if buf and (buf_bytes + p_bytes > max_bytes): pieces.append("\n\n".join(buf).strip) buf, buf_bytes = [], 0 buf.append(para) buf_bytes += p_bytes if buf: pieces.append("\n\n".join(buf).strip)
+        buf.append(ln)
+        buf_bytes += ln_bytes
 
-    # Track active chapter heading across pieces (ignoring TOC blocks!)
-    tagged_pieces = [] running_chapter = None for p in pieces: tagged_pieces.append((p, running_chapter)) if is_toc_block(p): continue in_fence = False for line in p.splitlines: if line.lstrip.startswith("```"):
-                in_fence = not in_fence
-            if not in_fence:
-                chs = find_chapter_markers(line)
-                if chs:
-                    running_chapter = chs[-1]
+        if stripped.startswith(FENCE):
+            if open_fence is None:
+                open_fence = stripped[3:].strip()
+            else:
+                open_fence = None
 
-    # Merge small pieces up to max_bytes, prepending chapter context on continuation chunks
-    merged, cur, cur_bytes, chunk_chapter = [], [], 0, None
-    for p, start_chapter in tagged_pieces:
-        p_bytes = len(p.encode("utf-8")) + 2
-        if cur and (cur_bytes + p_bytes > max_bytes):
-            chunk_text = "\n\n".join(cur)
-            first_line = chunk_text.lstrip().splitlines()[0] if chunk_text.strip() else ""
-            if chunk_chapter and not find_chapter_markers(first_line):
-                chunk_text = f"## [Chapter Context: {chunk_chapter}]\n\n{chunk_text}"
-            merged.append(chunk_text)
-            cur, cur_bytes, chunk_chapter = [], 0, start_chapter
-        if not cur:
-            chunk_chapter = start_chapter
-        cur.append(p)
-        cur_bytes += p_bytes
+    if buf:
+        text_out = "".join(buf).strip()
+        if text_out:
+            chunks.append(text_out)
 
-    if cur:
-        chunk_text = "\n\n".join(cur)
-        first_line = chunk_text.lstrip().splitlines()[0] if chunk_text.strip() else ""
-        if chunk_chapter and not find_chapter_markers(first_line):
-            chunk_text = f"## [Chapter Context: {chunk_chapter}]\n\n{chunk_text}"
-        merged.append(chunk_text)
+    return chunks or [body]
 
-    return merged
+def split_compendium_by_chapters(
+    body: str, max_bytes: int, known_chapters: list[tuple[int, str]]
+) -> list[dict]:
+    sections: list[dict] = []
+    cur_lines: list[str] = []
+    cur_num, cur_title, cur_raw_name = 0, "Header / TOC", "header"
+    in_toc, seen_qa, in_fence = False, False, False
+
+    for line in body.splitlines(keepends=True):
+        if line.lstrip().startswith(FENCE):
+            in_fence = not in_fence
+
+        low = line.lower()
+        if not in_fence:
+            if "included topic chapters" in low or "table of contents" in low:
+                in_toc = True
+            if "answer:" in low:
+                if not seen_qa and cur_num == 0 and known_chapters:
+                    cur_num = known_chapters[0][0]
+                    cur_raw_name = known_chapters[0][1]
+                    cur_title = f"{cur_num}. {cur_raw_name}"
+                in_toc = False
+                seen_qa = True
+
+            ch_hit = match_known_chapter(line, known_chapters)
+            if ch_hit and (seen_qa or not in_toc):
+                if cur_lines:
+                    sections.append(
+                        {"num": cur_num, "title": cur_title, "raw_name": cur_raw_name, "text": "".join(cur_lines).strip()}
+                    )
+                cur_num, cur_title, cur_raw_name = ch_hit
+                cur_lines = [line]
+                continue
+
+        cur_lines.append(line)
+
+    if cur_lines:
+        sections.append(
+            {"num": cur_num, "title": cur_title, "raw_name": cur_raw_name, "text": "".join(cur_lines).strip()}
+        )
+
+    chunks: list[dict] = []
+    for sec in sections:
+        text = sec["text"]
+        if not text:
+            continue
+        if utf8_len(text) <= max_bytes:
+            chunks.append(sec)
+            continue
+
+        ctx = f"## [Chapter Context: {sec['title']}]" if sec["num"] > 0 else ""
+        for piece in split_plain_large_body(text, max_bytes, context_prefix=ctx):
+            chunks.append({"num": sec["num"], "title": sec["title"], "raw_name": sec["raw_name"], "text": piece})
+
+    return chunks
 
 def make_preview(text: str) -> str:
     clean_lines = [
         strip_md_noise(ln)
         for ln in text.splitlines()
-        if ln.strip() and not ln.strip().startswith("## [Chapter Context:")
+        if ln.strip() and not ln.strip().startswith("## [Chapter Context:") and not ln.strip().startswith("<!--")
     ]
     joined = " ".join(ln for ln in clean_lines if ln)
-    if len(joined) <= 220:
+    if len(joined) <= 200:
         return joined
-    return f"{joined[:110]} ... {joined[-110:]}"
+    return f"{joined[:100]} ... {joined[-100:]}"
 
-def extract_doc_info(path: Path, text: str, fallback_title: str = "") -> dict:
+def extract_doc_info(
+    path: Path, text: str, fallback_title: str = "", known_chapters: list[tuple[int, str]] | None = None
+) -> dict:
     h1_match = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
     title = h1_match.group(1).strip() if h1_match else (fallback_title or path.stem)
 
@@ -491,8 +223,7 @@ def extract_doc_info(path: Path, text: str, fallback_title: str = "") -> dict:
             updated_date = None
 
     is_chat = bool(re.search(r"^##\s+(User|Model)\s*$", text, re.MULTILINE))
-    prompts = []
-    sections = []
+    prompts, sections = [], []
 
     if is_chat:
         raw_prompts = re.findall(
@@ -511,23 +242,14 @@ def extract_doc_info(path: Path, text: str, fallback_title: str = "") -> dict:
     else:
         seen = set()
         for line in text.splitlines():
-            for ch in find_chapter_markers(line):
+            for ch in find_chapter_markers(line, known_chapters):
                 if ch not in seen:
                     seen.add(ch)
                     sections.append(ch)
-                    if len(sections) >= 15:
+                    if len(sections) >= 12:
                         break
-            if len(sections) >= 15:
+            if len(sections) >= 12:
                 break
-
-        if len(sections) < 15:
-            for h in re.findall(r"^###\s+(.+)$", text, re.MULTILINE):
-                clean_h = strip_md_noise(h)[:90]
-                if clean_h and clean_h not in seen:
-                    seen.add(clean_h)
-                    sections.append(clean_h)
-                    if len(sections) >= 15:
-                        break
 
     return {
         "title": title,
@@ -535,186 +257,586 @@ def extract_doc_info(path: Path, text: str, fallback_title: str = "") -> dict:
         "prompts": prompts,
         "sections": sections,
         "preview": make_preview(text) if not is_chat else "",
+        "is_chat": is_chat,
     }
-
-def sanitize_slug(name: str) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower()
-    return slug or "general"
 
 def format_file_block(rel_path: Path, body: str, part_label: str = "") -> str:
     label = f" {part_label}" if part_label else ""
     return f"\n\n---\n## FILE: `{rel_path.as_posix()}`{label}\n\n{body}\n"
 
-def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]:
-    chunks = []
-    current_blocks, current_meta, current_size = [], [], 0
+def aggregate_inter_urls(
+    doc_ids: list[str], exclude_pack_url: str, graph: dict, doc_to_pack_urls: dict[str, list[str]]
+) -> list[dict]:
+    neighbors = graph.get("neighbors", {})
+    doc_set = set(doc_ids)
+    agg: dict[str, dict] = {}
 
+    for did in doc_ids:
+        for nb in neighbors.get(did, []):
+            nid = nb["doc_id"]
+            if nid in doc_set:
+                continue
+            pack_candidates = doc_to_pack_urls.get(nid, [])
+            dest_url = pack_candidates[0] if pack_candidates else (nb.get("target_url") or nb.get("raw_url"))
+            if not dest_url or dest_url == exclude_pack_url:
+                continue
+            prev = agg.get(dest_url)
+            if not prev or nb["score"] > prev["score"]:
+                agg[dest_url] = {
+                    "url": dest_url,
+                    "subject": nb.get("subject", "general"),
+                    "title": nb.get("title", nid),
+                    "score": nb["score"],
+                    "shared": nb.get("shared_concepts", [])[:3],
+                    "is_pack": bool(pack_candidates),
+                }
+    return sorted(agg.values(), key=lambda x: x["score"], reverse=True)[:5]
+
+def inject_links_into_distilled(graph: dict, doc_to_pack_urls: dict[str, list[str]]) -> None:
+    neighbors = graph.get("neighbors", {})
+    for doc_id, doc_meta in graph.get("docs", {}).items():
+        dist_rel = doc_meta.get("distilled_rel")
+        if not dist_rel or not dist_rel.startswith("distilled/"):
+            continue
+        p = Path(dist_rel)
+        if not p.exists():
+            continue
+
+        raw = p.read_text(encoding="utf-8", errors="ignore")
+        clean = re.sub(
+            rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
+            "\n",
+            raw,
+        ).rstrip()
+
+        links = neighbors.get(doc_id, [])
+        if not links:
+            p.write_text(clean + "\n", encoding="utf-8")
+            continue
+
+        sec = [
+            "",
+            SEMANTIC_HEADER_START,
+            "## 🔗 Semantically Related URLs (Inter-URL Links)",
+        ]
+        for ln in links[:5]:
+            nid = ln["doc_id"]
+            p_urls = doc_to_pack_urls.get(nid, [])
+            target_url = ln.get("target_url") or ln.get("raw_url")
+            shared = ", ".join(ln.get("shared_concepts", [])[:4])
+            reason = f" · shared: `{shared}`" if shared else ""
+            pack_str = f" | [Full Pack]({p_urls[0]})" if p_urls else ""
+            sec.append(
+                f"- **[{ln['subject']}] {ln['title']}** (`sim={ln['score']:.2f}`{reason}) → "
+                f"[Summary/Doc]({target_url}){pack_str}"
+            )
+        sec.append(SEMANTIC_HEADER_END)
+        p.write_text(clean + "\n" + "\n".join(sec) + "\n", encoding="utf-8")
+
+def write_hot_core_bundles(hot_core_items: list[dict]) -> list[str]:
+    if not hot_core_items:
+        (OUT_DIR / "hot-core.md").write_text(
+            "# Tier 1: Core Knowledge\nNo core files configured yet.\n",
+            encoding="utf-8",
+        )
+        return [f"{RAW_BASE}/_ai_bundles/hot-core.md"]
+
+    priority_names = {
+        "mentor profile": 0,
+        "weak areas & mistake radar": 1,
+        "mock scoreboard": 2,
+        "semantic synthesis": 3,
+        "preparation timeline": 4,
+    }
+    ordered = sorted(
+        hot_core_items,
+        key=lambda x: (priority_names.get(x.get("title", "").lower(), 50), x["path"].as_posix()),
+    )
+
+    chunks, current_blocks, current_size = [], [], 0
+    for item in ordered:
+        block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+        b_size = utf8_len(block)
+        if current_blocks and (current_size + b_size > MAX_PART_BYTES - 500):
+            chunks.append(current_blocks)
+            current_blocks, current_size = [], 0
+        current_blocks.append(block)
+        current_size += b_size
+    if current_blocks:
+        chunks.append(current_blocks)
+
+    urls: list[str] = []
+    total = len(chunks)
+    for idx, blocks in enumerate(chunks, start=1):
+        fname = "hot-core.md" if idx == 1 else f"hot-core-p{idx}.md"
+        header = f"# Tier 1: Core Knowledge (Part {idx}/{total})\n" if total > 1 else "# Tier 1: Core Knowledge\n"
+        (OUT_DIR / fname).write_text(header + "".join(blocks), encoding="utf-8")
+        urls.append(f"{RAW_BASE}/_ai_bundles/{fname}")
+    return urls
+
+def write_cold_chunks(
+    group_name: str, items: list[dict], graph: dict, doc_to_pack_urls: dict[str, list[str]]
+) -> tuple[list[dict], dict[str, list[str]]]:
+    chunks, current_blocks, current_meta, current_size = [], [], [], 0
     for item in items:
         block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
-        block_size = len(block.encode("utf-8"))
-        if current_blocks and (current_size + block_size > MAX_COLD_BYTES):
+        block_size = utf8_len(block)
+        if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1500):
             chunks.append((current_blocks, current_meta))
             current_blocks, current_meta, current_size = [], [], 0
         current_blocks.append(block)
         current_meta.append(item)
         current_size += block_size
-
     if current_blocks:
         chunks.append((current_blocks, current_meta))
 
     written = []
+    doc_cold_map: dict[str, list[str]] = {}
     for idx, (blocks, metas) in enumerate(chunks, start=1):
         suffix = f"-part{idx}" if len(chunks) > 1 else ""
-        content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "".join(blocks)
+        doc_ids = [m["path"].as_posix() for m in metas]
+        cross_links = aggregate_inter_urls(doc_ids, "", graph, doc_to_pack_urls)
+        link_lines = []
+        if cross_links:
+            link_lines.append("\n## 🔗 Semantically Related Inter-URLs")
+            for ln in cross_links:
+                shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
+                link_lines.append(f"- [{ln['subject']}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}")
+            link_lines.append("")
+
+        content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "\n".join(link_lines) + "".join(blocks)
         short_hash = hashlib.md5(content.encode("utf-8")).hexdigest()[:8]
         filename = f"cold-{group_name}{suffix}.{short_hash}.md"
         (COLD_DIR / filename).write_text(content, encoding="utf-8")
+        url = f"{RAW_BASE}/_ai_bundles/cold/{filename}"
 
-        titles, prompts, sections, previews, summaries, keywords = [], [], [], [], [], []
-        seen_titles = set()
+        titles, prompts, sections, previews = [], [], [], []
+        per_doc_details = []
+        seen_rel = set()
         for m in metas:
-            d = m["updated_date"].isoformat() if m["updated_date"] else ""
-            lbl = f"{m['title']} {m.get('part_label', '')}".strip()
+            rel_str = m["path"].as_posix()
+            doc_cold_map.setdefault(rel_str, [])
+            if url not in doc_cold_map[rel_str]:
+                doc_cold_map[rel_str].append(url)
+
+            d = m["updated_date"].isoformat() if m.get("updated_date") else ""
+            lbl = f"{m.get('title', m['path'].stem)} {m.get('part_label', '')}".strip()
             full_t = f"{lbl} ({d})" if d else lbl
-            if full_t not in seen_titles:
-                seen_titles.add(full_t)
+            if full_t not in titles:
                 titles.append(full_t)
-            prompts.extend(m["prompts"])
-            sections.extend(m["sections"])
-            if m["preview"]:
+            prompts.extend(m.get("prompts", []))
+            sections.extend(m.get("sections", []))
+            if m.get("preview"):
                 previews.append(m["preview"])
-            if m["summary"]:
-                summaries.append(m["summary"])
-            if m["keywords"]:
-                keywords.append(m["keywords"])
+
+            if rel_str not in seen_rel:
+                seen_rel.add(rel_str)
+                per_doc_details.append({
+                    "title": full_t,
+                    "prompts": m.get("prompts", [])[:2],
+                    "sections": m.get("sections", [])[:4],
+                })
 
         written.append(
             {
-                "url": f"{RAW_BASE}/_ai_bundles/cold/{filename}",
-                "group": f"{group_name}{suffix}",
+                "url": url,
+                "group": group_name,
+                "bundle_name": f"{group_name}{suffix}",
+                "kb_size": utf8_len(content) / 1024.0,
                 "titles": titles,
                 "prompts": list(dict.fromkeys(prompts))[:10],
-                "sections": list(dict.fromkeys(sections))[:16],
+                "sections": list(dict.fromkeys(sections))[:12],
                 "preview": previews[0] if previews else "",
-                "summaries": list(dict.fromkeys(summaries)),
-                "keywords": list(dict.fromkeys(keywords)),
+                "per_doc_details": per_doc_details,
             }
         )
-    return written
+    return written, doc_cold_map
 
-def main():
-    scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb")) if d.exists()]
-    if not scan_dirs:
-        raise SystemExit("Missing 'chats/' or 'core/' directory.")
+def write_semantic_bundles(
+    graph: dict, doc_to_pack_urls: dict[str, list[str]], journal: dict
+) -> list[dict]:
+    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
+    docs_meta = graph.get("docs", {})
+    clusters = graph.get("clusters", [])
+    duplicates = graph.get("duplicates", [])
+    chats_j = journal.get("chats", {})
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(COLD_DIR, ignore_errors=True)
-    COLD_DIR.mkdir(parents=True, exist_ok=True)
+    cluster_outputs = []
+    llms_sem_lines = [
+        "# Inter-URL Semantic Concept Index",
+        f"> Updated `{graph.get('updated_at', TODAY.isoformat())}` | Cross-Folder Clusters: {len(clusters)}",
+        "> Use these URLs when a question spans multiple folders or dates.",
+        "",
+        "## Semantic Concept Clusters",
+    ]
 
-    git_recent = get_git_recent_files(RECENT_DAYS)
-    hot_core_blocks = []
-    recent_candidates = []
-    cold_groups: dict[str, list[dict]] = {}
+    for cl in clusters:
+        slug = cl["slug"]
+        rel_pack = f"_ai_bundles/semantic/{slug}.md"
+        pack_url = f"{RAW_BASE}/{rel_pack}"
 
-    for root_dir in scan_dirs:
-        for path in sorted(root_dir.rglob("*")):
-            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS:
-                continue
+        pack_lines = [
+            f"# Semantic Cluster: {cl['label']}",
+            f"> Cross-Folder Subjects: {', '.join(cl['subjects'])} | Docs: {cl['size']}",
+            f"> Core Concepts: {', '.join(cl['concepts'])}",
+            f"> Cluster URL: {pack_url}",
+            "",
+        ]
+        source_packs_seen = set()
+        for did in cl["doc_ids"]:
+            dm = docs_meta.get(did, {})
+            jrec = chats_j.get(did, {})
+            summary = jrec.get("summary") or dm.get("summary", "")
+            facts = jrec.get("key_facts", [])[:4]
+            p_urls = doc_to_pack_urls.get(did, [])
+            dist_url = dm.get("distilled_url") or dm.get("raw_url")
 
-            raw_text = path.read_text(encoding="utf-8", errors="ignore")
-            meta, body = parse_frontmatter(raw_text)
-            body = clean_chat_wrapper(body)
-            top_info = extract_doc_info(path, body)
-            parts = path.parts
+            block = [
+                f"## [{dm.get('subject', 'general')}] {dm.get('title', did)}",
+                f"- **Summary:** {summary}",
+            ]
+            for f in facts:
+                block.append(f"  - {f}")
+            u_parts = [f"[Primary]({dist_url})"]
+            if p_urls:
+                u_parts.append(f"[Full Pack]({p_urls[0]})")
+                source_packs_seen.add(p_urls[0])
+            block.append(f"- **Links:** {' | '.join(u_parts)}\n")
+            block_txt = "\n".join(block)
 
-            is_hot = (
-                root_dir.name == "core"
-                or (root_dir.name == "kb" and len(parts) > 2 and parts[1] == "core")
-                or meta.get("tier") == "hot"
-            )
+            if utf8_len("\n".join(pack_lines) + block_txt) <= MAX_SEMANTIC_PACK_BYTES:
+                pack_lines.append(block_txt)
 
-            if is_hot:
-                hot_core_blocks.append(format_file_block(path, body))
-                continue
+        (SEMANTIC_DIR / f"{slug}.md").write_text("\n".join(pack_lines), encoding="utf-8")
 
-            body_bytes = len(body.encode("utf-8"))
-            if top_info["updated_date"] is not None:
-                is_recent = (TODAY - top_info["updated_date"]).days <= RECENT_DAYS
-                sort_d = top_info["updated_date"]
-            else:
-                is_recent = path in git_recent
-                sort_d = TODAY if is_recent else date.min
+        llms_sem_lines.append(
+            f"- **{cl['label']}** ({cl['size']} docs | folders: {', '.join(cl['subjects'])}): {pack_url}"
+        )
+        if source_packs_seen:
+            llms_sem_lines.append(f"  - Source Packs: {', '.join(sorted(source_packs_seen)[:4])}")
 
-            if is_recent and body_bytes <= MAX_RECENT_FILE_BYTES:
-                blk = format_file_block(path, body)
-                recent_candidates.append((sort_d, blk, len(blk.encode("utf-8"))))
+        cluster_outputs.append({
+            "cluster_id": cl["cluster_id"],
+            "slug": slug,
+            "label": cl["label"],
+            "subjects": cl["subjects"],
+            "concepts": cl["concepts"],
+            "size": cl["size"],
+            "url": pack_url,
+            "doc_ids": cl["doc_ids"],
+            "source_pack_urls": sorted(source_packs_seen),
+        })
 
-            if root_dir.name == "chats":
-                if len(parts) > 2:
-                    group_key = sanitize_slug(parts[1])
-                elif top_info["updated_date"] is not None:
-                    group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}"
-                else:
-                    group_key = "chats-general"
-            else:
-                raw_sub = parts[1] if len(parts) > 2 else "general"
-                group_key = sanitize_slug(raw_sub)
-                if group_key == "chats" and top_info["updated_date"] is not None:
-                    group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}"
+    if duplicates:
+        llms_sem_lines.extend(["", "## Cross-Folder Near-Duplicate Alerts (Avoid Double-Loading)"])
+        for dup in duplicates[:15]:
+            llms_sem_lines.append(f"- `{dup['a']}` <-> `{dup['b']}` (sim={dup['score']:.2f})")
 
-            body_parts = split_large_body(body, MAX_COLD_BYTES - 1500)
-            total_parts = len(body_parts)
-            for idx, part_body in enumerate(body_parts, start=1):
-                part_label = f"[Part {idx}/{total_parts}]" if total_parts > 1 else ""
-                part_info = extract_doc_info(path, part_body, fallback_title=top_info["title"])
-                cold_groups.setdefault(group_key, []).append(
-                    {
-                        "path": path,
-                        "body": part_body,
-                        "part_label": part_label,
-                        "title": top_info["title"],
-                        "updated_date": top_info["updated_date"],
-                        "prompts": part_info["prompts"],
-                        "sections": part_info["sections"],
-                        "preview": part_info["preview"],
-                        "summary": meta.get("summary", ""),
-                        "keywords": meta.get("keywords", ""),
-                    }
-                )
+    (OUT_DIR / "llms-semantic.txt").write_text("\n".join(llms_sem_lines) + "\n", encoding="utf-8")
+    return cluster_outputs
 
-    core_text = (
-        "# Tier 1: Core Knowledge\n" + "".join(hot_core_blocks)
-        if hot_core_blocks
-        else "# Tier 1: Core Knowledge\nNo core files configured yet."
-    )
-    (OUT_DIR / "hot-core.md").write_text(core_text, encoding="utf-8")
+def write_2level_llms_index(
+    cold_groups: dict[str, list[dict]],
+    hot_core_urls: list[str],
+    graph: dict,
+    doc_to_pack_urls: dict[str, list[str]],
+    semantic_clusters: list[dict],
+) -> dict[str, list[str]]:
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    doc_to_cold_urls: dict[str, list[str]] = {}
+    master_group_blocks: list[str] = []
 
-    recent_candidates.sort(key=lambda x: x[0], reverse=True)
-    selected_recent, recent_bytes = [], 0
-    for _, blk, b_size in recent_candidates:
-        if selected_recent and (recent_bytes + b_size > MAX_RECENT_TOTAL_BYTES):
-            break
-        selected_recent.append(blk)
-        recent_bytes += b_size
-
-    recent_text = (
-        f"# Tier 1: Recent Compact Chats (Last {RECENT_DAYS} Days)\n" + "".join(selected_recent)
-        if selected_recent
-        else f"# Tier 1: Recent Changes\nNo compact chats updated in the last {RECENT_DAYS} days (large compendiums are indexed in llms.txt)."
-    )
-    (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
-
-    index_entries = []
     for group_name, items in sorted(cold_groups.items()):
-        index_entries.extend(write_cold_chunks(group_name, items))
+        entries, g_map = write_cold_chunks(group_name, items, graph, doc_to_pack_urls)
+        for rel_k, urls_v in g_map.items():
+            doc_to_cold_urls.setdefault(rel_k, [])
+            for u in urls_v:
+                if u not in doc_to_cold_urls[rel_k]:
+                    doc_to_cold_urls[rel_k].append(u)
 
-    lines = [
-        "# Knowledge Base Index (Tier 2 Cold Bundles)",
-        "# Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.",
+        entry_blocks = []
+        for ent in entries:
+            el = [f"- URL: {ent['url']} ({ent['kb_size']:.1f} KB)", f"  Topic Group: {ent['bundle_name']}"]
+            for doc_det in ent["per_doc_details"]:
+                el.append(f"  - File: {doc_det['title']}")
+                if doc_det["prompts"]:
+                    el.append(f"    Questions: {' | '.join(doc_det['prompts'])}")
+                if doc_det["sections"]:
+                    el.append(f"    Sections: {' | '.join(doc_det['sections'])}")
+            if ent["preview"]:
+                el.append(f"  Preview: {ent['preview']}")
+            el.append("")
+            entry_blocks.append("\n".join(el))
+
+        shards: list[list[str]] = []
+        cur, cur_size = [], 0
+        header_base = [
+            f"# Topic Cold Index: {group_name} ({len(entries)} cold bundle(s))",
+            "# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.",
+            "",
+        ]
+        header_bytes = utf8_len("\n".join(header_base)) + 16
+        for blk in entry_blocks:
+            b_size = utf8_len(blk) + 2
+            if cur and (header_bytes + cur_size + b_size > MAX_INDEX_BYTES):
+                shards.append(cur)
+                cur, cur_size = [], 0
+            cur.append(blk)
+            cur_size += b_size
+        if cur:
+            shards.append(cur)
+
+        topic_urls: list[str] = []
+        for s_idx, blks in enumerate(shards, start=1):
+            suffix = f"-p{s_idx}" if len(shards) > 1 else ""
+            fname = f"llms-{group_name}{suffix}.txt"
+            (TOPICS_DIR / fname).write_text("\n".join(header_base + blks), encoding="utf-8")
+            topic_urls.append(f"{RAW_BASE}/_ai_bundles/topics/{fname}")
+
+        sample_titles = []
+        for ent in entries:
+            for t in ent["titles"]:
+                base_t = re.sub(r"\s*\[Part \d+/\d+.*?\]", "", t)
+                if base_t not in sample_titles:
+                    sample_titles.append(base_t)
+                if len(sample_titles) >= 5:
+                    break
+            if len(sample_titles) >= 5:
+                break
+
+        g_lines = [
+            f"## Group: `{group_name}` ({len(entries)} cold bundle(s))",
+            f"- Topic Index: {' | '.join(topic_urls)}",
+        ]
+        if sample_titles:
+            g_lines.append(f"- Includes: {', '.join(sample_titles)}")
+        g_lines.append("")
+        master_group_blocks.append("\n".join(g_lines))
+
+    master_header = [
+        "# Knowledge Base Master Directory (2-Level + Semantic Index)",
+        f"# Inter-URL Semantic Map ({len(semantic_clusters)} clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
+        f"# Hot Core: {' | '.join(hot_core_urls)}",
+        f"# Hot Recent (14d Digest): {RAW_BASE}/_ai_bundles/hot-recent.md",
+        f"# 1-Turn Static Packs List: {RAW_BASE}/_ai_bundles/packs-list.txt",
+        "",
+        "## Routing Instructions",
+        "1. For cross-folder topics or concepts, pick Semantic Cluster URLs from `llms-semantic.txt`; otherwise pick matching Topic Index URL(s) (`llms-*.txt`) below.",
+        "2. In Turn 2, read that Topic Index or Semantic Cluster to load the exact 1 to 8 URLs.",
+        "",
+        f"## Tier 2 Topic Sub-Indexes ({len(cold_groups)} groups)",
         "",
     ]
-    for entry in index_entries:
-        lines.append(f"- URL: {entry['url']}")
-        lines.append(f"  Topic Group: {entry['group']}")
-        lines.append(f"  Files/Parts: {' | '.join(entry['titles'])}")
-        if entry["prompts"]:
+
+    master_text = "\n".join(master_header + master_group_blocks)
+    if utf8_len(master_text) > MAX_INDEX_BYTES:
+        compact_blocks = [re.sub(r"\n- Includes:.*", "", b) for b in master_group_blocks]
+        master_text = "\n".join(master_header + compact_blocks)
+
+    (OUT_DIR / "llms.txt").write_text(master_text, encoding="utf-8")
+    Path("llms.txt").write_text(master_text, encoding="utf-8")
+    return doc_to_cold_urls
+
+def write_pack_topic_index(pack_name: str, pack_title: str, part_entries: list[dict]) -> list[str]:
+    entry_blocks = []
+    total = len(part_entries)
+    for idx, ent in enumerate(part_entries, start=1):
+        el = [
+            f"- URL: {ent['url']}",
+            f"  Part: {idx}/{total}",
+            f"  Files/Parts: {' | '.join(ent['titles'])}",
+        ]
+        if ent["prompts"]:
+            el.append(f"  User Questions: {' | '.join(ent['prompts'])}")
+        if ent["sections"]:
+            el.append(f"  Topics/Chapters: {' | '.join(ent['sections'])}")
+        if ent["preview"]:
+            el.append(f"  Preview: {ent['preview']}")
+        el.append("")
+        entry_blocks.append("\n".join(el))
+
+    chunks, cur, cur_size = [], [], 0
+    for blk in entry_blocks:
+        b_size = utf8_len(blk)
+        if cur and (cur_size + b_size > MAX_INDEX_BYTES):
+            chunks.append(cur)
+            cur, cur_size = [], 0
+        cur.append(blk)
+        cur_size += b_size
+    if cur:
+        chunks.append(cur)
+
+    index_urls = []
+    for idx, blks in enumerate(chunks, start=1):
+        suffix = f"-p{idx}" if len(chunks) > 1 else ""
+        fname = f"{pack_name}-index{suffix}.md"
+        header = [
+            f"# Topic Index: {pack_title} ({total} Parts)",
+            f"# This pack has > {MAX_URLS_PER_PROMPT} parts. Output ONLY the 1 to 8 most relevant Part URLs below for the user's question.",
+            "",
+        ]
+        (PACKS_DIR / fname).write_text("\n".join(header + blks), encoding="utf-8")
+        index_urls.append(f"{RAW_BASE}/_ai_bundles/packs/{fname}")
+    return index_urls
+
+def write_static_packs(
+    pack_items: dict[str, list[dict]], pack_meta: dict[str, dict], graph: dict
+) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, list[str]], dict[str, list[dict]]]:
+    pack_urls: dict[str, list[str]] = {}
+    pack_index_urls: dict[str, list[str]] = {}
+    doc_to_pack_urls: dict[str, list[str]] = {}
+    pack_related_urls: dict[str, list[dict]] = {}
+
+    planned_chunks: dict[str, list[tuple[list[str], list[dict], str, str]]] = {}
+    for pack_name, items in sorted(pack_items.items()):
+        chunks, current_blocks, current_meta, current_size = [], [], [], 0
+        for item in items:
+            block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+            block_size = utf8_len(block)
+            if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1400):
+                chunks.append((current_blocks, current_meta))
+                current_blocks, current_meta, current_size = [], [], 0
+            current_blocks.append(block)
+            current_meta.append(item)
+            current_size += block_size
+        if current_blocks:
+            chunks.append((current_blocks, current_meta))
+
+        urls = []
+        pack_entries = []
+        for idx, (blocks, metas) in enumerate(chunks, start=1):
+            filename = f"{pack_name}-p{idx}.md"
+            url = f"{RAW_BASE}/_ai_bundles/packs/{filename}"
+            urls.append(url)
+            pack_entries.append((blocks, metas, filename, url))
+            for m in metas:
+                rel_str = m["path"].as_posix()
+                doc_to_pack_urls.setdefault(rel_str, [])
+                if url not in doc_to_pack_urls[rel_str]:
+                    doc_to_pack_urls[rel_str].append(url)
+
+        pack_urls[pack_name] = urls
+        planned_chunks[pack_name] = pack_entries
+
+    for pack_name, pack_entries in planned_chunks.items():
+        part_entries = []
+        total = len(pack_entries)
+        agg_pack_links: dict[str, dict] = {}
+
+        for idx, (blocks, metas, filename, url) in enumerate(pack_entries, start=1):
+            doc_ids = [m["path"].as_posix() for m in metas]
+            cross_links = aggregate_inter_urls(doc_ids, url, graph, doc_to_pack_urls)
+            for ln in cross_links:
+                prev = agg_pack_links.get(ln["url"])
+                if not prev or ln["score"] > prev["score"]:
+                    agg_pack_links[ln["url"]] = ln
+
+            link_lines = []
+            if cross_links:
+                link_lines.append("\n## 🔗 Semantically Related Inter-URLs")
+                for ln in cross_links:
+                    kind = "Pack" if ln["is_pack"] else "Doc"
+                    shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
+                    link_lines.append(
+                        f"- [{ln['subject']} · {kind}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}"
+                    )
+                link_lines.append("")
+
+            content = f"# Subject Pack: {pack_name} (Part {idx}/{total})\n" + "\n".join(link_lines) + "".join(blocks)
+            (PACKS_DIR / filename).write_text(content, encoding="utf-8")
+
+            titles, prompts, sections, previews = [], [], [], []
+            for m in metas:
+                d = m["updated_date"].isoformat() if m.get("updated_date") else ""
+                lbl = f"{m.get('title', m['path'].stem)} {m.get('part_label', '')}".strip()
+                full_t = f"{lbl} ({d})" if d else lbl
+                if full_t not in titles:
+                    titles.append(full_t)
+                prompts.extend(m.get("prompts", []))
+                sections.extend(m.get("sections", []))
+                if m.get("preview"):
+                    previews.append(m["preview"])
+
+            part_entries.append(
+                {
+                    "url": url,
+                    "titles": titles,
+                    "prompts": list(dict.fromkeys(prompts))[:6],
+                    "sections": list(dict.fromkeys(sections))[:8],
+                    "preview": previews[0] if previews else "",
+                }
+            )
+
+        pack_related_urls[pack_name] = sorted(agg_pack_links.values(), key=lambda x: x["score"], reverse=True)[:5]
+        if len(pack_urls[pack_name]) > MAX_URLS_PER_PROMPT:
+            pack_title = pack_meta.get(pack_name, {}).get("title", pack_name)
+            pack_index_urls[pack_name] = write_pack_topic_index(pack_name, pack_title, part_entries)
+        else:
+            pack_index_urls[pack_name] = []
+
+    return pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls
+
+def build_hot_recent_text(
+    recent_docs: list[dict],
+    distilled_by_source: dict[str, dict],
+    doc_to_pack_urls: dict[str, list[str]],
+    doc_to_cold_urls: dict[str, list[str]],
+) -> str:
+    if not recent_docs:
+        return f"# Tier 1: Recent Changes\nNo files updated in the last {RECENT_DAYS} days.\n"
+
+    recent_docs.sort(key=lambda x: (x["sort_d"], -x["body_bytes"]), reverse=True)
+
+    header = (
+        f"# Tier 1: Recent Distilled Summaries + Activity Digest (Last {RECENT_DAYS} Days)\n"
+        f"Covers {len(recent_docs)} recently updated file(s) with distilled takeaways and direct Pack/Cold links.\n\n"
+        "## Recent Activity Digest\n\n"
+    )
+    digest_blocks: list[str] = []
+    cur_bytes = utf8_len(header)
+
+    for doc in recent_docs:
+        rel_str = doc["path"].as_posix()
+        kb_sz = doc["body_bytes"] / 1024.0
+        d_str = doc["sort_d"].isoformat() if doc["sort_d"] != date.min else "recent"
+        packs = doc_to_pack_urls.get(rel_str, [])
+        colds = doc_to_cold_urls.get(rel_str, [])
+
+        lines = [f"- **{doc['title']}** (`{rel_str}`, {kb_sz:.1f} KB, Updated: {d_str})"]
+        if packs:
+            p_ref = packs[0] if len(packs) == 1 else f"{packs[0]} .. ({len(packs)} parts)"
+            lines.append(f"  - Pack: {p_ref}")
+        if colds:
+            c_ref = colds[0] if len(colds) == 1 else f"{colds[0]} .. ({len(colds)} bundles)"
+            lines.append(f"  - Cold: {c_ref}")
+        if doc["prompts"]:
+            lines.append(f"  - Prompts: {' | '.join(doc['prompts'][:2])}")
+        elif doc["sections"]:
+            lines.append(f"  - Sections: {', '.join(doc['sections'][:4])}")
+
+        blk = "\n".join(lines) + "\n"
+        if cur_bytes + utf8_len(blk) > MAX_RECENT_DIGEST_BYTES and digest_blocks:
+            digest_blocks.append(f"\n_...and {len(recent_docs) - len(digest_blocks)} more recent files (see `llms.txt`)._\n")
+            break
+        digest_blocks.append(blk)
+        cur_bytes += utf8_len(blk)
+
+    inline_blocks: list[str] = []
+    inline_header = "\n## Recent Distilled & Compact Notes (Full Inline)\n"
+    inline_bytes = utf8_len(inline_header)
+    for doc in recent_docs:
+        rel_str = doc["path"].as_posix()
+        dist = distilled_by_source.get(rel_str)
+        if dist and dist["body_bytes"] <= 10_000:
+            blk = format_file_block(dist["path"], dist["body"])
+        elif doc["body_bytes"] <= MAX_RECENT_FILE_BYTES:
+            blk = format_file_block(doc["path"], doc["body"])
+        else:
+            continue
+
+        b_size = utf8_len(blk)
+        if cur_bytes + inline_bytes + b_size > MAX_RECENT_TOTAL_BYTES:
+            break
+        inline_blocks.append(blk)
+        inline_bytes += b_size
+```

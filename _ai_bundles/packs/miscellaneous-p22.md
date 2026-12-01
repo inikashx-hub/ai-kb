@@ -1,832 +1,758 @@
-# Subject Pack: miscellaneous (Part 22/23)
+# Subject Pack: miscellaneous (Part 22/54)
 
 ## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 15-15** (`sim=0.80` | concepts: google apps script): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
-- [miscellaneous · Pack] **document · Section 7** (`sim=0.65`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
-- [core · Doc] **Preparation Timeline** (`sim=0.62`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors · Turns 14-14** (`sim=0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **document · Section 12** (`sim=0.66`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 13/14]
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 22/31]
 
-```javascript
-  const relFolders = inKbFolder ? chain.slice(kbIdx + 1) : chain;
-  const cleanFile = baseName
-    .replace(/\s*\[(kb|core)\]\s*/gi, ' ')
-    .replace(/[#?%\\/:*|"<>]/g, '_')
-    .replace(/\s+/g, ' ')
-    .trim() || 'Untitled';
+* If your `GEMINI_API_KEY` was also used by another AI Studio app/preview or local script, move interactive testing to its own project so automated CI/CD gets the full `20 RPD` ``.
+* Once your initial historical backlog clears, **70–80 chats/day at 10 chats/call = only 7–8 calls/day**, which fits comfortably inside a single `20 RPD` `gemini-4-hydrogen` project.
 
-  if (isCoreTag || (relFolders.length > 0 && relFolders[0].toLowerCase() === 'core')) {
-    return `core/${cleanFile}.md`;
-  }
-  if (relFolders.length > 0) {
-    const folderPath = relFolders.map(sanitizePathSlug_).join('/');
-    return `chats/${folderPath}/${cleanFile}.md`;
-  }
-  return `chats/${cleanFile}.md`;
-}
-
-function pushBatchToGitHubRepo_(owner, repo, branch, ops, commitMessage, token) {
-  const baseApi = `https://api.github.com/repos/${owner}/${repo}`;
-  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' };
-
-  const refResp = UrlFetchApp.fetch(`${baseApi}/git/ref/heads/${branch}`, { method: 'get', headers, muteHttpExceptions: true });
-  if (refResp.getResponseCode() !== 200) {
-    console.error(`KB ref fetch failed (${refResp.getResponseCode()}): ${refResp.getContentText()}`);
-    return false;
-  }
-  const headSha = JSON.parse(refResp.getContentText()).object.sha;
-
-  const commitResp = UrlFetchApp.fetch(`${baseApi}/git/commits/${headSha}`, { method: 'get', headers, muteHttpExceptions: true });
-  if (commitResp.getResponseCode() !== 200) {
-    console.error(`KB commit fetch failed (${commitResp.getResponseCode()}): ${commitResp.getContentText()}`);
-    return false;
-  }
-  const baseTreeSha = JSON.parse(commitResp.getContentText()).tree.sha;
-
-  const treeEntries = [];
-  for (const op of ops) {
-    if (op.content === null) {
-      const chk = UrlFetchApp.fetch(`${baseApi}/contents/${encodeURI(op.path)}?ref=${branch}`, {
-        method: 'get', headers, muteHttpExceptions: true
-      });
-      if (chk.getResponseCode() === 200) {
-        treeEntries.push({ path: op.path, mode: '100644', type: 'blob', sha: null });
-      }
-      continue;
-    }
-    const blobResp = UrlFetchApp.fetch(`${baseApi}/git/blobs`, {
-      method: 'post', contentType: 'application/json', headers,
-      payload: JSON.stringify({ content: op.content, encoding: 'utf-8' }), muteHttpExceptions: true
-    });
-    if (blobResp.getResponseCode() !== 201) {
-      console.error(`KB blob failed (${blobResp.getResponseCode()}): ${blobResp.getContentText()}`);
-      return false;
-    }
-    const blobSha = JSON.parse(blobResp.getContentText()).sha;
-    treeEntries.push({ path: op.path, mode: '100644', type: 'blob', sha: blobSha });
-  }
-
-  if (treeEntries.length === 0) return true;
-
-  const treeResp = UrlFetchApp.fetch(`${baseApi}/git/trees`, {
-    method: 'post', contentType: 'application/json', headers,
-    payload: JSON.stringify({ base_tree: baseTreeSha, tree: treeEntries }), muteHttpExceptions: true
-  });
-  if (treeResp.getResponseCode() !== 201) {
-    console.error(`KB tree failed (${treeResp.getResponseCode()}): ${treeResp.getContentText()}`);
-    return false;
-  }
-  const newTreeSha = JSON.parse(treeResp.getContentText()).sha;
-
-  const newCommitResp = UrlFetchApp.fetch(`${baseApi}/git/commits`, {
-    method: 'post', contentType: 'application/json', headers,
-    payload: JSON.stringify({ message: commitMessage, tree: newTreeSha, parents: [headSha] }), muteHttpExceptions: true
-  });
-  if (newCommitResp.getResponseCode() !== 201) {
-    console.error(`KB commit create failed (${newCommitResp.getResponseCode()}): ${newCommitResp.getContentText()}`);
-    return false;
-  }
-  const newCommitSha = JSON.parse(newCommitResp.getContentText()).sha;
-
-  const patchResp = UrlFetchApp.fetch(`${baseApi}/git/refs/heads/${branch}`, {
-    method: 'patch', contentType: 'application/json', headers,
-    payload: JSON.stringify({ sha: newCommitSha }), muteHttpExceptions: true
-  });
-  if (patchResp.getResponseCode() !== 200) {
-    console.error(`KB ref update failed (${patchResp.getResponseCode()}): ${patchResp.getContentText()}`);
-    return false;
-  }
-  return true;
-}
-
-function collectAssets_(turns) {
-  const assets = [];
-  for (const turn of turns) {
-    for (const item of turn.items) {
-      if (item.type === 'image_b64' && item.data && item.data.length < 7000000) {
-        assets.push({ mimeType: item.mimeType || 'image/png', dataB64: item.data });
-      } else if (item.type === 'image_drive') {
-        try {
-          const blob = DriveApp.getFileById(item.fileId).getBlob();
-          const bytes = blob.getBytes();
-          if (bytes.length < 5 * 1024 * 1024) {
-            assets.push({ mimeType: blob.getContentType() || 'image/png', dataB64: Utilities.base64Encode(bytes) });
-          }
-        } catch (e) {}
-      }
-    }
-  }
-  return assets;
-}
-
-function requeueAllPastChats() {
-  const props = PropertiesService.getScriptProperties();
-  props.deleteProperty(CONFIG.SCAN_STATE_KEY);
-  props.deleteProperty(CONFIG.DISPATCH_STATE_KEY);
-  props.deleteProperty(CONFIG.KB_DISPATCH_STATE_KEY);
-  const all = props.getProperties();
-  let resetCount = 0;
-
-  for (const key of Object.keys(all)) {
-    if (!key.startsWith(CONFIG.STATE_PREFIX)) continue;
-    try {
-      const st = JSON.parse(all[key]);
-      delete st.t; delete st.pt; delete st.qt; delete st.qa;
-      delete st.tc; delete st.th; delete st.part; delete st.partStartTc;
-      delete st.kbT; delete st.kbP; delete st.kbTarget;
-      props.setProperty(key, JSON.stringify(st));
-      resetCount++;
-    } catch (e) {}
-  }
-  console.log(`Reset ${resetCount} chat(s). Running full sync...`);
-  syncCleanMarkdown_(true, true);
-}
-
-function doPost(e) {
-  try {
-    const { secret } = getSecrets_();
-    const payload = JSON.parse(e.postData.contents);
-    if (!payload || payload.secret !== secret) {
-      return jsonResponse_({ ok: false, error: 'Unauthorized' });
-    }
-
-    if (payload.action === 'get_pdf') {
-      const existing = DriveApp.getFileById(payload.fileId);
-      if (existing.isTrashed()) {
-        return jsonResponse_({ ok: false, error: 'Existing PDF is trashed' });
-      }
-      const bytes = existing.getBlob().getBytes();
-      return jsonResponse_({ ok: true, pdfB64: Utilities.base64Encode(bytes) });
-    }
-
-    const lock = LockService.getScriptLock();
-    lock.waitLock(30000);
-    try {
-      const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
-      const props = PropertiesService.getScriptProperties();
-      const key = CONFIG.STATE_PREFIX + payload.sourceId;
-
-      let prev = {};
-      const raw = props.getProperty(key);
-      if (raw) { try { prev = JSON.parse(raw); } catch (err) {} }
-
-      if (payload.mode === 'append' && typeof payload.expectedTc === 'number' &&
-          typeof prev.tc === 'number' && prev.tc !== payload.expectedTc) {
-        return jsonResponse_({ ok: false, error: 'Stale delta: expectedTc mismatch' });
-      }
-
-      if (prev.p && payload.mode !== 'new_part') {
-        try {
-          const old = DriveApp.getFileById(prev.p);
-          if (!old.isTrashed()) old.setTrashed(true);
-        } catch (err) {}
-      }
-      const dupes = pdfFolder.getFilesByName(payload.pdfName);
-      while (dupes.hasNext()) {
-        const df = dupes.next();
-        if (!df.isTrashed()) df.setTrashed(true);
-      }
-
-      const bytes = Utilities.base64Decode(payload.pdfB64);
-      const blob = Utilities.newBlob(bytes, 'application/pdf', payload.pdfName);
-      const created = pdfFolder.createFile(blob);
-
-      prev.p = created.getId();
-      prev.pt = payload.updatedMs;
-      if (typeof payload.nextTc === 'number') prev.tc = payload.nextTc;
-      if (payload.nextTh) prev.th = payload.nextTh;
-      prev.part = payload.part || 1;
-      prev.partStartTc = payload.partStartTc || 0;
-      delete prev.qa;
-      props.setProperty(key, JSON.stringify(prev));
-
-      return jsonResponse_({ ok: true, pdfId: created.getId() });
-    } finally {
-      lock.releaseLock();
-    }
-  } catch (err) {
-    return jsonResponse_({ ok: false, error: err.message });
-  }
-}
-
-function jsonResponse_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
-}
-
-function pushJobToGitHub_(path, obj, token) {
-  const url = `https://api.github.com/repos/${CONFIG.GITHUB_OWNER}/${CONFIG.GITHUB_REPO}/contents/${path}`;
-  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' };
-
-  let sha = null;
-  const getResp = UrlFetchApp.fetch(url, { method: 'get', headers, muteHttpExceptions: true });
-  if (getResp.getResponseCode() === 200) {
-    try { sha = JSON.parse(getResp.getContentText()).sha; } catch (e) {}
-  }
-
-  const body = {
-    message: `Queue ${path}`,
-    content: Utilities.base64Encode(JSON.stringify(obj), Utilities.Charset.UTF_8),
-    branch: CONFIG.GITHUB_BRANCH
-  };
-  if (sha) body.sha = sha;
-
-  const putResp = UrlFetchApp.fetch(url, {
-    method: 'put', contentType: 'application/json', headers,
-    payload: JSON.stringify(body), muteHttpExceptions: true
-  });
-  const code = putResp.getResponseCode();
-  if (code !== 200 && code !== 201) {
-    console.error(`GitHub PUT failed (${code}): ${putResp.getContentText()}`);
-    return false;
-  }
-  return true;
-}
-
-function triggerGitHubWorkflow_(token) {
-  const url = `https://api.github.com/repos/${CONFIG.GITHUB_OWNER}/${CONFIG.GITHUB_REPO}/actions/workflows/build-pdfs.yml/dispatches`;
-  const resp = UrlFetchApp.fetch(url, {
-    method: 'post', contentType: 'application/json',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-    payload: JSON.stringify({ ref: CONFIG.GITHUB_BRANCH }), muteHttpExceptions: true
-  });
-  const code = resp.getResponseCode();
-  if (code !== 204 && code !== 200) {
-    console.error(`GitHub workflow trigger failed (${code}): ${resp.getContentText()}`);
-  }
-}
-
-/* ===== Text Cleaning & Extraction ===== */
-
-function joinStreamText_(a, b) {
-  if (!a) return b || '';
-  if (!b) return a;
-  if (/\s$/.test(a) || /^\s/.test(b)) return a + b;
-  if (/^[,.;:!?)}\]'"*]/.test(b) || /[(\[{\"'*-]$/.test(a)) return a + b;
-  return a + ' ' + b;
-}
-
-function cleanTextArtifacts_(raw) {
-  let text = String(raw || '').replace(/\r\n/g, '\n').replace(/\f/g, '\n');
-  if (((text.match(/^[ \t]*```/gm) || []).length % 2) === 1) text += '\n```';
-
-  const code = [];
-  text = text.replace(/```[\s\S]*?```|`[^`\n]+`/g, m => {
-    const tok = `\u0000CD_${code.length}\u0000`;
-    code.push(m);
-    return tok;
-  });
-
-  const math = [];
-  const stashMath = m => {
-    const tok = `\u0000MT_${math.length}\u0000`;
-    math.push(m);
-    return tok;
-  };
-  text = text
-    .replace(/(?<!\\)\$\$[\s\S]+?(?<!\\)\$\$/g, stashMath)
-    .replace(/(?<!\\)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s)(?<!\\)\$(?!\d)/g, stashMath);
-
-  text = text
-    .replace(/!?\[([^\]]*)\]\((?:https?:\/\/|mailto:)[^)\s]+\)/gi, '$1')
-    .replace(/<(?:https?:\/\/|mailto:)[^>\s]+>/gi, '')
-    .replace(/\b(?:https?:\/\/|mailto:)[^\s)\]>"]+/gi, '')
-    .replace(/【[^】]*】/g, '')
-    .replace(/\[(?:cite_start|cite_end|cite:[^\]]*|source|citation needed)\]/gi, '')
-    .replace(/\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]/g, '')
-    .replace(/\(\s*\)/g, '')
-    .replace(/\*\*([^\n*]+?)\*\*/g, (_, inner) => {
-      const lead = (/^\s+/.exec(inner) || [''])[0], trail = (/\s+$/.exec(inner) || [''])[0], core = inner.trim();
-      return core ? `${lead}**${core}**${trail}` : '';
-    })
-    .replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
-    .replace(/([A-Za-z0-9.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
-    .replace(/^[ \t]*(?:[-=]{2,}[ \t]*)?Page[ \t]+\d+(?:[ \t]+of[ \t]+\d+)?(?:[ \t]*[-=]{2,})?[ \t]*$/gim, '')
-    .replace(/([A-Za-z]{2,})-\n([A-Za-z]{2,})/g, '$1$2');
-
-  const lines = text.split('\n'), out = [];
-  let tbl = [];
-  const isSep = l => l.includes('|') && /^\|?\s*:?[-–—]{1,}:?\s*(\|\s*:?[-–—]{1,}:?\s*)+\|?$/.test(l.trim());
-  const isStruct = l => {
-    const t = l.trim();
-    return !t || /^#{1,6}\s/.test(t) || /^[-*+]\s/.test(t) || /^\d+[.)]\s/.test(t) ||
-           /^>\s?/.test(t) || /^(-{3,}|\*{3,}|_{3,})$/.test(t) || /^\u0000(?:CD|MT)_\d+\u0000$/.test(t);
-  };
-  const flushTbl = () => {
-    if (!tbl.length) return;
-    if (out.length && out[out.length - 1].trim() !== '') out.push('');
-    const splitR = r => r.replace(/^\|/, '').replace(/(^|[^\\])\|$/, '$1').replace(/\\\|/g, '\u0000P\u0000')
-      .split('|').map(c => c.replace(/\u0000P\u0000/g, '|').trim());
-    const parsed = tbl.map(splitR);
-    const cols = Math.max(...parsed.map(r => r.length));
-    tbl.forEach((rawRow, idx) => {
-      const cells = parsed[idx].slice(0, cols);
-      while (cells.length < cols) cells.push('');
-      if (isSep(rawRow)) {
-        out.push('| ' + cells.map(c => (c.startsWith(':') && c.endsWith(':')) ? ':---:' : (c.startsWith(':') ? ':---' : (c.endsWith(':') ? '---:' : '---'))).join(' | ') + ' |');
-      } else {
-        out.push('| ' + cells.map(c => c.replace(/\|/g, '\\|')).join(' | ') + ' |');
-      }
-    });
-    out.push('');
-    tbl = [];
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i], t = line.trim();
-    const isTbl = /^\|.*\|$/.test(t) || (t.includes('|') && (tbl.length > 0 || (i + 1 < lines.length && isSep(lines[i + 1]))));
-    if (isTbl) { tbl.push(t); continue; }
-    flushTbl();
-    if (out.length && !isStruct(line) && !isStruct(out[out.length - 1]) && !/  $/.test(out[out.length - 1])) {
-      out[out.length - 1] = out[out.length - 1].replace(/\s+$/, '') + ' ' + t;
-    } else {
-      out.push(line);
-    }
-  }
-  flushTbl();
-
-  return out.join('\n')
-    .replace(/(\S) {2,}/g, '$1 ')
-    .replace(/\u0000MT_(\d+)\u0000/g, (_, i) => math[Number(i)])
-    .replace(/\u0000CD_(\d+)\u0000/g, (_, i) => code[Number(i)])
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-function extractCleanChat_(data, file) {
-  const title = file.getName().replace(/\.(json|prompt|txt)$/i, '') || 'Untitled prompt';
-  const model = data.runSettings?.model ? String(data.runSettings.model).replace(/^models\//, '') : 'unknown';
-  const updatedIso = file.getLastUpdated().toISOString();
-  const rawSys = data.systemInstruction
-    ? (typeof data.systemInstruction === 'string'
-        ? data.systemInstruction
-        : (data.systemInstruction.text || (data.systemInstruction.parts || []).map(p => p.text || '').join('')))
-    : '';
-  const systemInstruction = rawSys ? cleanTextArtifacts_(rawSys) : '';
-
-  const rawTurns = [];
-  const appendItem = (role, item, joiner) => {
-    const lastTurn = rawTurns[rawTurns.length - 1];
-    if (lastTurn && lastTurn.role === role) {
-      const lastItem = lastTurn.items[lastTurn.items.length - 1];
-      if (lastItem && lastItem.type === item.type && (item.type === 'text' || item.type === 'thought')) {
-        lastItem.text = joiner(lastItem.text, item.text);
-        return;
-      }
-      lastTurn.items.push(item);
-    } else {
-      rawTurns.push({ role, items: [item] });
-    }
-  };
-
-  const extractRawParts = (role, parts) => {
-    for (const p of (parts || [])) {
-      if (!p) continue;
-      const th = Boolean(p.thought || p.isThought);
-      if (th && !CONFIG.INCLUDE_THOUGHTS) continue;
-      if (p.text) appendItem(role, { type: th ? 'thought' : 'text', text: String(p.text) }, (a, b) => a + b);
-      else if (p.inlineData?.data && String(p.inlineData.mimeType || '').startsWith('image/')) {
-        appendItem(role, { type: 'image_b64', mimeType: p.inlineData.mimeType, data: p.inlineData.data }, null);
-      } else if (p.executableCode?.code) {
-        appendItem(role, { type: 'text', text: `\n\`\`\`${(p.executableCode.language || 'python').toLowerCase()}\n${p.executableCode.code}\n\`\`\`\n` }, joinStreamText_);
-      } else if (p.codeExecutionResult?.output) {
-        appendItem(role, { type: 'text', text: `\n**Execution Output:**\n\`\`\`text\n${p.codeExecutionResult.output}\n\`\`\`\n` }, joinStreamText_);
-      }
-    }
-  };
-
-  if (Array.isArray(data.chunkedPrompt?.chunks)) {
-    for (const c of data.chunkedPrompt.chunks) {
-      const role = String(c.role || '').toLowerCase() === 'user' ? 'User' : (String(c.role || '').toLowerCase() === 'model' ? 'Model' : 'Other');
-      if (Array.isArray(c.parts)) extractRawParts(role, c.parts);
-      else {
-        const th = Boolean(c.isThought || c.thought);
-        if ((!th || CONFIG.INCLUDE_THOUGHTS) && c.text) appendItem(role, { type: th ? 'thought' : 'text', text: String(c.text) }, joinStreamText_);
-        if (c.inlineImage?.data) appendItem(role, { type: 'image_b64', mimeType: c.inlineImage.mimeType || 'image/png', data: c.inlineImage.data }, null);
-        if (c.driveImage?.id) appendItem(role, { type: 'image_drive', fileId: c.driveImage.id }, null);
-      }
-    }
-  } else if (Array.isArray(data.contents)) {
-    for (const c of data.contents) {
-      extractRawParts(String(c.role || '').toLowerCase() === 'user' ? 'User' : 'Model', c.parts);
-    }
-  }
-
-  const turns = [];
-  for (const turn of rawTurns) {
-    const cleanedItems = [];
-    for (const item of turn.items) {
-      if (item.type === 'text' || item.type === 'thought') {
-        const clean = cleanTextArtifacts_(item.text);
-        if (clean) cleanedItems.push({ type: item.type, text: clean });
-      } else cleanedItems.push(item);
-    }
-    if (cleanedItems.length) turns.push({ role: turn.role, items: cleanedItems });
-  }
-  return { title, model, updatedIso, systemInstruction, turns };
-}
-
-function formatTurnsMd_(turns) {
-  const lines = [];
-  for (const turn of turns) {
-    const body = turn.items.filter(i => i.type === 'text' || i.type === 'thought')
-      .map(i => i.type === 'thought' ? `<details>\n<summary>Thinking Process</summary>\n\n${i.text}\n\n</details>` : i.text)
-      .join('\n\n');
-    if (body.trim()) lines.push(`## ${turn.role}`, '', body, '', '---', '');
-  }
-  return lines;
-}
-
-function renderCleanMd_(chat) {
-  const lines = [`# ${chat.title}`, ''];
-  if (CONFIG.INCLUDE_METADATA) {
-    lines.push(`> **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', '');
-  }
-  if (chat.systemInstruction) lines.push('## System Instructions', '', chat.systemInstruction, '', '---', '');
-  lines.push(...formatTurnsMd_(chat.turns));
-  return lines.join('\n').trim() + '\n';
-}
-
-function renderContinuationMd_(chat, turns, startIdx, endIdx, partNum) {
-  const lines = [];
-  if (partNum) {
-    lines.push(`# ${chat.title} (Part ${partNum})`, '');
-  }
-  const rangeLabel = `Turns ${startIdx + 1}–${endIdx}`;
-  if (CONFIG.INCLUDE_METADATA) {
-    lines.push(`> **Continuation (${rangeLabel})** | **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', '');
-  } else {
-    lines.push(`> **Continuation (${rangeLabel})**`, '', '---', '');
-  }
-  lines.push(...formatTurnsMd_(turns));
-  return lines.join('\n').trim() + '\n';
-}
-
-function getSourceFolders_() {
-  const out = [];
-  const targets = [...CONFIG.SOURCE_FOLDER_NAMES, CONFIG.KB_FOLDER_NAME];
-  for (const n of targets) {
-    const it = DriveApp.getFoldersByName(n);
-    while (it.hasNext()) { const f = it.next(); if (!f.isTrashed()) out.push(f); }
-  }
-  // Also catch Drive folders containing "/KB" in their name
-  const q = DriveApp.searchFolders(`title contains "/${CONFIG.KB_FOLDER_NAME}" and trashed = false`);
-  while (q.hasNext()) { const f = q.next(); if (!f.isTrashed()) out.push(f); }
-  return out;
-}
-
-function getOrCreateFolder_(name) {
-  const it = DriveApp.getFoldersByName(name);
-  while (it.hasNext()) { const f = it.next(); if (!f.isTrashed()) return f; }
-  return DriveApp.createFolder(name);
-}
-
-function collectFiles_(folder, visited, out, sinceIso) {
-  const id = folder.getId();
-  if (visited.has(id)) return;
-  visited.add(id);
-  const fi = sinceIso
-    ? folder.searchFiles(`trashed = false and modifiedDate > "${sinceIso}"`)
-    : folder.getFiles();
-  while (fi.hasNext()) out.push(fi.next());
-  const si = folder.getFolders();
-  while (si.hasNext()) {
-    const s = si.next();
-    if (!s.isTrashed()) collectFiles_(s, visited, out, sinceIso);
-  }
-}
-
-function cleanName_(raw) {
-  return raw.replace(/\.(json|prompt|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'Untitled prompt';
-}
+#### 2. Strictly Flagship-Only Auto-Upgrade Queue (Zero Quality Compromise, `$0`)
+Because you don't want Flash-Lite summaries on your notes, change **one line** in `.github/workflows/build-kb.yml`:
+```yaml
+GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash"
 ```
+With `distill.py` already prioritizing **newest chats first** and flagging `"model": "extractive"` as `is_upgradeable`:
+1. Today's newest chats distill immediately via `gemini-4-hydrogen` → `3.8-flash` → `3.6-flash` (**`60 RPD` = up to `600` chats/day** across those 3 non-lite models on a single key).
+2. Any older backlog beyond today's `60` calls gets a temporary `extractive` placeholder so `build-kb.py` and `semantic.py` still succeed.
+3. After the next **1:30 PM IST** reset, `distill.py` **automatically re-distills** those `extractive` placeholders using `gemini-4-hydrogen`—meaning zero permanent low-quality summaries.
 
-Save and run **`flushKbSyncNow`** once more—check the **`Scanned:`**, **`KB tracked:`**, and **`ai-kb synced:`** numbers in the Execution log!
+#### 3. Upgrade Just This One Project to Paid Tier 1 (Only Real Way to Remove `20 RPD`)
+* Linking a billing account in Google AI Studio upgrades your project to **Tier 1 immediately** `` ``.
+* You lose the `20 RPD` wall, unlock the `3M`-token Batch API queue ``, and your chat data is no longer used to improve Google products `` ``.
+* At **70–80 chats/day** (~`250K` input + `30K` output tokens/day), `gemini-4-hydrogen` (`$1.50` / `$7.50` per `1M` tokens ``) works out to roughly **~$0.60/day** (with a hard monthly spend cap configurable inside AI Studio ``).
 
 ---
 
 ## User
 
-Still no
+Can we include Latest Gemini audio models to get audio overviews?. I am also weak in initiating conversation. It will be very helpful for interview preparation if I have a separate toggle for it in page to practice and track my progress
 
 ---
 
 ## Model
 
-Aha—I see **`English[KB]`** right there in your Drive screenshot!
+**Yes — cleanly, for `$0`, and without touching your `gemini-4-hydrogen` distillation quota.**
 
-That actually makes a great workflow (putting `[KB]` on a **folder** name instead of renaming every file inside it), **and** it explains why `KB tracked: 0` happened: our script was only checking `[kb]` on **filenames**, not on **folder names** like `English[KB]`.
-
-I updated the script so **`[kb]` / `[core]` works on BOTH folder names (like `English[KB]`, `Maths[KB]`, `Formulas[core]`) AND file names**, plus it even handles plain `.md`/`.txt` files if you drop any into a `[KB]` folder.
+Google's late-2026 audio lineup separates cleanly into **two models** for your two goals:
 
 ---
 
-### Replace Your Code in `Untitled 2.gs` with This Complete Version
+### 1. Audio Overviews (`gemini-3.8-flash-tts` + `gemini-3.8-flash-lite-tts`)
+Google's newest speech generation models (`gemini-3.8-flash-tts` and `gemini-3.8-flash-lite-tts`, #1 and #2 on Hume AI's quality index) support **2-speaker podcast dialogue** (`Kore` + `Charon` via `multiSpeakerVoiceConfig`) with turn-level emotion/pacing (`speechMetadata.style`) and vocal tags `` `` ``.
 
-```javascript
-/**
- * Syncs AI Studio chats -> Clean .md in Drive -> Batched Private PDFs + Selective Batched Public KB Sync (Choice A)
- * Supports [kb] / [core] on BOTH folder names (e.g. "English[KB]") and file names, OR a folder named "KB".
- * Reads GITHUB_TOKEN, CALLBACK_SECRET, and optional AI_KB_TOKEN from Project Settings -> Script Properties.
- */
-const CONFIG = {
-  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
-  MD_FOLDER_NAME: 'AI Studio Markdown',
-  PDF_FOLDER_NAME: 'AI Studio PDF',
+* **Separate Free-Tier Quota:** Both models sit on their own Free-Tier allowance (**`3 RPM` / `10,000 TPM` / `10 RPD` per model = `20 RPD` combined**) `` `` `` ``—meaning generating audio uses **0 calls** from your `gemini-4-hydrogen` (`20 RPD`) or `gemini-embedding-001` (`1,000 RPD`) quotas.
+* **Two Guardrails We Must Build In (from Nov 2026 docs & developer tests):**
+  1. **Keep each overview ~2–3.5 minutes (~400–500 words):** Forum tests on `gemini-3.8-flash-tts` show single continuous clips past ~4:30 can degrade ``, so capping scripts at ~3 minutes (or stitching 2 shorter turns) guarantees crisp playback.
+  2. **Compress `WAV` → `MP3` in GitHub Actions:** Unary `generateContent` returns `24 kHz 16-bit mono WAV` (`~2.9 MB/min`) `` ``. Running `ffmpeg` inside `build-kb.yml` shrinks a 3-minute briefing from **`~8.6 MB` down to `~1.1 MB` `.mp3`**, and a rolling 7-day cap inside `_ai_bundles/audio/` keeps your repo lightweight.
+* **Daily Audio Overviews Generated (`audio.py`, runs once/day):**
+  1. **`daily-briefing.mp3`:** 2-speaker NotebookLM-style podcast reviewing your `Due Today` spaced-repetition mistakes, `Semantic Synthesis.md`, and top `distilled/` takeaways for commute listening.
+  2. **`interview-drill.mp3`:** Spoken SBI PO panelist / Group Exercise scenarios + banking current-affairs talking points so you practice responding to a real voice.
 
-  // Private PDF Worker Repo
-  GITHUB_OWNER: 'inikashx-hub',
-  GITHUB_REPO: 'AI-Studio-pdf-worker',
-  GITHUB_BRANCH: 'main',
+---
 
-  // Public Selective Knowledge Base Repo (Choice A)
-  KB_GITHUB_OWNER: 'inikashx-hub',
-  KB_GITHUB_REPO: 'ai-kb',
-  KB_GITHUB_BRANCH: 'main',
-  KB_FOLDER_NAME: 'KB',
-  KB_TAG_REGEX: /\[kb\]/i,
-  KB_CORE_TAG_REGEX: /\[core\]/i,
-  KB_IDLE_MINUTES: 15,        // Wait 15 min idle before pushing to ai-kb
-  KB_BATCH_HOURS: 4,          // Push batched commit to ai-kb at most every 4 hours
-  KB_MAX_BATCH_FILES: 25,
+### 2. Dedicated **Conversation Initiation & Interview Practice** Toggle (`index.html`)
+To keep `ai-kb` secure (never exposing your `GEMINI_API_KEY` inside public GitHub Pages HTML), the new **`🎙️ Audio & Interview`** tab works in **two layers**:
 
-  INCLUDE_THOUGHTS: false,
-  INCLUDE_METADATA: true,
-  STATE_PREFIX: 'gh_sync_',
-  SCAN_STATE_KEY: 'gh_last_scan_ms',
-  DISPATCH_STATE_KEY: 'gh_last_pdf_dispatch_ms',
-  KB_DISPATCH_STATE_KEY: 'gh_last_kb_dispatch_ms',
+#### A. Dedicated Toggle: `🗣️ Initiation Mode` vs `🎯 Full Interview & Audio`
+When you switch on the **`Initiation Mode`** toggle, the page focuses specifically on overcoming the **"first 5 seconds"** freeze:
+* **3-2-1 Speak-First Timer + Mic Recorder:** Plays a prompt (text or pre-generated `gemini-3.8-flash-tts` audio cue), runs a 3-second countdown, records your spoken opening (`MediaRecorder`), and measures **reaction delay** (how quickly you started speaking) + **speaking duration**.
+* **Realistic Initiation Scenarios (built-in + daily refreshed from your `GA` / `chats/`):**
+  * *SBI PO Group Exercise (GE) — Opening as Speaker #1* (using `P-R-E-P`: Point → Reason → Example → Point)
+  * *SBI PO Personal Interview — Entry, "Tell me about yourself", & bridging awkward gaps*
+  * *Casual / Peer / Senior Networking Small Talk* (using `O-B-Q`: Observation → Bridge → Open Question)
+  * *Handling an unfamiliar banking/RBI topic gracefully* (buying thinking time + pivoting cleanly)
+* **Hide/Peek Opener Frameworks:** Optional 1-line starter scaffolding that you can hide once you feel confident.
 
-  PDF_IDLE_MINUTES: 25,       // Only build PDF after chat has been idle for 25 min
-  PDF_BATCH_HOURS: 4,         // Trigger GitHub PDF batch at most every 4 hours (max 6x/day)
-  MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024
-};
+#### B. Optional Live Voice AI Coach (`Gemini 3.8 Live` / `3.8 Flash` via Browser `localStorage`)
+* You can optionally paste your personal API key into a **"Browser-Only AI Coach"** box (saved *only* in your phone's browser `localStorage`—never committed to Git).
+* When enabled, your browser streams mic audio/text to **`gemini-3.8-live`** (bidirectional WebSocket audio dialogue with sub-second response & natural interruption handling `` `` ``) or evaluates your recorded audio clip via `gemini-3.8-flash`—scoring your **Opener Hook**, **Filler Words**, **Confidence**, and **Natural Follow-up Question**, and replying in character so you keep the conversation going past turn 1!
+* Works **100% offline/without an API key** too using the pre-generated `gemini-3.8-flash-tts` audio prompts, timer, playback, and self-rating.
 
-function getSecrets_() {
-  const props = PropertiesService.getScriptProperties();
-  const token = (props.getProperty('GITHUB_TOKEN') || '').trim();
-  const kbToken = (props.getProperty('AI_KB_TOKEN') || token).trim();
-  const secret = (props.getProperty('CALLBACK_SECRET') || '').trim();
-  if (!token || !secret) {
-    throw new Error('Missing GITHUB_TOKEN or CALLBACK_SECRET in Project Settings -> Script Properties.');
-  }
-  return { token, kbToken, secret };
+#### C. Progress Tracking (Both Instant & Git-Persisted)
+* **Instant Tracking (Browser `localStorage`):** Daily initiation streak, average start-latency (goal: `< 3s`), scenario confidence scores (`1–5`), audio playback listen log, and JSON export/backup.
+* **Long-Term KB Sync (1-Tap `[INTERVIEW_TRACK]` Export):** One button copies your session summary as a `[TRACK | Subject: Interview | Topic: Initiation - GE Opener | ...]` log so pasting into AI Studio or `KB/interview[KB]` merges your speaking progress directly into `core/Weak Areas & Mistake Radar.md` and `Journey & Mistakes`.
+
+---
+
+### Clean Integration Into Your Pipeline (`build-kb.yml`)
+1. `distill.py` → Updates `distilled/`, `journal.json`, `Weak Areas & Mistake Radar.md`
+2. `semantic.py` → Updates `semantic_graph.json` & `Semantic Synthesis.md`
+3. **`audio.py` *(new, runs max 1x/day or manual dispatch)*** → Generates `2` short scripts + calls `gemini-3.8-flash-tts` (with `gemini-3.8-flash-lite-tts` fallback, `21s` pacing) → `ffmpeg` encodes to `_ai_bundles/audio/*.mp3` + writes `_ai_bundles/audio/manifest.json`
+4. `build-kb.py` → Adds the **`🎙️ Audio & Interview`** tab (with the **`🗣️ Initiation Mode`** toggle + audio overview player + progress tracker) to `index.html`
+
+Say **"Go ahead"** (and whether you want **Browser-Only Live Key Coaching** included inside the UI alongside offline mode) and I will generate the complete **`audio.py`**, updated **`build-kb.py`**, and updated **`.github/workflows/build-kb.yml`**.
+
+---
+
+## User
+
+Go ahead with browser-only toggle included
+
+---
+
+## Model
+
+Here are the **complete updated files** adding **Daily Gemini Audio Overviews (`gemini-3.8-flash-tts` + `gemini-3.8-flash-lite-tts`)** and the **`🎙️ Audio & Interview` tab** with a dedicated **`🗣️ Initiation Mode` toggle**, **Browser-Only Live AI Coach (`localStorage` key, `gemini-3.8-flash` audio evaluation + `gemini-3.8-live` WebSocket voice roleplay)**, and **local + `[TRACK]`-exportable progress tracking**.
+
+### What Was Verified Against Late-Nov 2026 Docs Before Writing Code
+* **Audio Overview Quota Isolation (`audio.py`):** Runs max **1x/day** (2 tracks: ~2–2.5 min each to avoid long-clip voice drift/degradation) using `gemini-3.8-flash-tts` → `gemini-3.8-flash-lite-tts` (`3 RPM / 10 RPD` separate quota, `24s` sleep), and compresses `24 kHz WAV` → `64 kbps MP3` via `ffmpeg` with 7-day rolling retention so your repo stays small `` ``.
+* **Android Firefox + Chrome Compatible Mic Stack (`build-kb.py`):** Detects `audio/webm` vs `audio/ogg` dynamically for `MediaRecorder`, measures real **acoustic start latency** (`0.1s` precision via `AnalyserNode`), resamples mic audio cleanly to `16 kHz` PCM for **`gemini-3.8-live`** WebSocket (`clientContent` turn mode for 20/20 reliability) ``, and keeps your API key strictly inside browser `localStorage` (never committed to Git).
+
+---
+
+### File 1 of 3 (New at repo root): `audio.py`
+
+```python
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import wave
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+OUT_AUDIO_DIR = Path("_ai_bundles") / "audio"
+TRACKER_DIR = Path("tracker")
+CORE_DIR = Path("core")
+DISTILLED_DIR = Path("distilled")
+
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+AUDIO_MANIFEST_TRACKER = TRACKER_DIR / "audio_manifest.json"
+AUDIO_MANIFEST_OUT = OUT_AUDIO_DIR / "manifest.json"
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+
+SCRIPT_MODELS = [
+    m.strip()
+    for m in os.environ.get(
+        "GEMINI_AUDIO_SCRIPT_MODELS",
+        "gemini-3.8-flash,gemini-4-hydrogen,gemini-3.6-flash,gemini-3.5-flash-lite",
+    ).split(",")
+    if m.strip()
+]
+TTS_MODELS = [
+    m.strip()
+    for m in os.environ.get(
+        "GEMINI_TTS_MODELS",
+        "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts",
+    ).split(",")
+    if m.strip()
+]
+
+# Free Tier TTS is 3 RPM / 10,000 TPM / 10 RPD per model -> >=22s spacing
+TTS_SLEEP_SEC = float(os.environ.get("TTS_SLEEP_SEC", "23.0"))
+RETENTION_DAYS = 7
+
+SCRIPT_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "title": {"type": "STRING"},
+        "focus_topics": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "turns": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "speaker": {"type": "STRING"},
+                    "style": {"type": "STRING"},
+                    "text": {"type": "STRING"},
+                },
+                "required": ["speaker", "style", "text"],
+            },
+        },
+    },
+    "required": ["title", "focus_topics", "turns"],
 }
 
-function hashTurns_(turns) {
-  const raw = JSON.stringify(turns);
-  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
-  return digest.map(b => ('0' + ((b & 0xff).toString(16))).slice(-2)).join('');
-}
+def read_text_safe(p: Path, limit: int = 8000) -> str:
+    if not p.exists():
+        return ""
+    return p.read_text(encoding="utf-8", errors="ignore")[:limit]
 
-function syncCleanMarkdown() {
-  syncCleanMarkdown_(false, false);
-}
+def strip_fence(s: str) -> str:
+    fence = "`" * 3
+    s = s.strip()
+    s = re.sub(rf"^{fence}(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
+    s = re.sub(rf"\n?{fence}\s*$", "", s)
+    return s.strip()
 
-// Run manually anytime you want pending PDFs built immediately
-function flushPendingPdfsNow() {
-  syncCleanMarkdown_(true, false);
-}
+def load_json_safe(p: Path, default):
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            pass
+    return default
 
-// Run manually anytime you want [kb] / [core] chats pushed to ai-kb immediately
-function flushKbSyncNow() {
-  syncCleanMarkdown_(false, true);
-}
+def gather_context_for_audio() -> tuple[str, str]:
+    radar = read_text_safe(CORE_DIR / "Weak Areas & Mistake Radar.md", 3500)
+    synth = read_text_safe(CORE_DIR / "Semantic Synthesis.md", 3000)
+    mocks = read_text_safe(CORE_DIR / "Mock Scoreboard.md", 2000)
+    timeline = read_text_safe(CORE_DIR / "Preparation Timeline.md", 1200)
 
-function syncCleanMarkdown_(forcePdfFlush, forceKbFlush) {
-  const cache = CacheService.getScriptCache();
-  if (cache.get('gh_sync_running')) return;
-  cache.put('gh_sync_running', '1', 300);
+    journal = load_json_safe(JOURNAL_PATH, {"chats": {}})
+    chats = sorted(
+        journal.get("chats", {}).values(),
+        key=lambda c: (c.get("date", ""), c.get("mtime", 0)),
+        reverse=True,
+    )
 
-  const startTime = Date.now();
-  const fullScan = forcePdfFlush || forceKbFlush;
+    recent_notes = []
+    ga_notes = []
+    for c in chats[:18]:
+        line = f"- [{c.get('subject', 'misc')}] {c.get('title', '')}: {c.get('summary', '')[:260]}"
+        if len(recent_notes) < 8:
+            recent_notes.append(line)
+        subj = (c.get("subject") or "").lower()
+        if any(k in subj for k in ("general", "ga", "gk", "bank", "english", "current")) and len(ga_notes) < 6:
+            ga_notes.append(line)
 
-  try {
-    const { token, kbToken } = getSecrets_();
-    const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
-    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
-    const rootId = DriveApp.getRootFolder().getId();
-    const visited = new Set([mdFolder.getId(), pdfFolder.getId()]);
+    study_ctx = (
+        f"{timeline}\n\n{radar}\n\n{synth}\n\n"
+        f"Recent Distilled Notes:\n" + ("\n".join(recent_notes) or "- None yet.")
+    )
+    interview_ctx = (
+        f"{timeline}\n\n{mocks}\n\n{radar}\n\n"
+        f"Recent GA/Banking/Communication Notes:\n" + ("\n".join(ga_notes or recent_notes[:5]) or "- General SBI PO prep.")
+    )
+    return study_ctx[:14000], interview_ctx[:12000]
 
-    const props = PropertiesService.getScriptProperties();
-    const lastScanMs = Number(props.getProperty(CONFIG.SCAN_STATE_KEY) || 0);
-    const sinceIso = (!fullScan && lastScanMs > 0)
-      ? new Date(lastScanMs - 5 * 60 * 1000).toISOString()
-      : '';
+def generate_dialogue_script(
+    kind: str,
+    context_text: str,
+    speaker_a: str,
+    speaker_b: str,
+    api_key: str,
+) -> dict | None:
+    if kind == "briefing":
+        goal = (
+            f"Write an energetic, high-signal 2-speaker study podcast script between '{speaker_a}' (curious peer/host) "
+            f"and '{speaker_b}' (sharp SBI PO 2027 mentor) summarizing the user's Due Today mistakes, "
+            "recurring weak areas, semantic patterns, and recent takeaways."
+        )
+    else:
+        goal = (
+            f"Write a practical 2-speaker SBI PO Interview & Conversation Initiation audio drill between "
+            f"'{speaker_a}' (interviewer/panelist) and '{speaker_b}' (communication coach). "
+            "Include 2 realistic conversation-opening/Group Exercise prompts where the listener should pause and speak first, "
+            "followed by crisp model 2-sentence openers using O-B-Q or P-R-E-P frameworks and 2 banking/current-affairs talking points."
+        )
 
-    const files = [];
-    for (const f of getSourceFolders_()) collectFiles_(f, visited, files, sinceIso);
+    prompt = (
+        f"{goal}\n\n"
+        "Strict constraints:\n"
+        f"- Exactly 10 to 12 alternating turns total (~300 to 380 words total, ~2 minutes spoken).\n"
+        f"- speaker MUST be strictly '{speaker_a}' or '{speaker_b}'.\n"
+        "- style should be 2-4 words (e.g. 'warm and upbeat', 'calm and analytical').\n"
+        "- Avoid markdown bullets, URLs, or symbols in spoken text; write natural spoken phrasing.\n\n"
+        f"CONTEXT:\n{context_text}"
+    )
 
-    const seen = new Set(files.map(f => f.getId()));
-    try {
-      const baseQ = 'mimeType = "application/vnd.google-makersuite.prompt" and trashed = false';
-      const fullQ = sinceIso ? `${baseQ} and modifiedDate > "${sinceIso}"` : baseQ;
-      const q = DriveApp.searchFiles(fullQ);
-      while (q.hasNext()) {
-        const pf = q.next();
-        if (!seen.has(pf.getId())) { seen.add(pf.getId()); files.push(pf); }
-      }
-    } catch (e) {}
+    body = json.dumps({
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": SCRIPT_SCHEMA,
+        },
+    }).encode("utf-8")
 
-    const stateMap = props.getProperties();
-    let mdCount = 0, queuedPdfCount = 0, kbSyncedCount = 0, paused = false;
+    for model in SCRIPT_MODELS:
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+        )
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            cands = raw.get("candidates") or []
+            parts = (cands[0].get("content") or {}).get("parts") if cands else []
+            txt = (parts[0].get("text") or "") if parts else ""
+            if not txt:
+                continue
+            parsed = json.loads(strip_fence(txt))
+            turns = parsed.get("turns") or []
+            if turns:
+                clean_turns = []
+                for idx, t in enumerate(turns[:12]):
+                    sp = str(t.get("speaker", "")).strip()
+                    if sp not in (speaker_a, speaker_b):
+                        sp = speaker_a if idx % 2 == 0 else speaker_b
+                    clean_turns.append({
+                        "speaker": sp,
+                        "style": str(t.get("style", "clear and conversational")).strip()[:40],
+                        "text": str(t.get("text", "")).strip()[:420],
+                    })
+                parsed["turns"] = [t for t in clean_turns if t["text"]]
+                parsed["script_model"] = model
+                return parsed
+        except urllib.error.HTTPError as e:
+            print(f"[WARN] Audio script model {model} HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')[:180]}")
+            continue
+        except Exception as e:
+            print(f"[WARN] Audio script model {model} failed: {e}")
+            continue
+    return None
 
-    // PHASE 1: Fast Markdown sync in Drive (0 GitHub minutes)
-    for (const file of files) {
-      if (Date.now() - startTime > 120000) { paused = true; break; }
-      if (file.isTrashed()) continue;
-      const mime = file.getMimeType();
-      if (mime.startsWith('application/vnd.google-apps.') || mime.startsWith('image/') ||
-          mime.startsWith('video/') || mime.startsWith('audio/') || mime === 'application/pdf') continue;
-      if (file.getSize() > 15 * 1024 * 1024) continue;
-
-      const id = file.getId();
-      const updatedMs = file.getLastUpdated().getTime();
-      const key = CONFIG.STATE_PREFIX + id;
-      let prev = {};
-      if (stateMap[key]) { try { prev = JSON.parse(stateMap[key]); } catch (e) {} }
-
-      const targetKbPath = resolveKbTarget_(file, cleanName_(file.getName()), rootId);
-      const needsMd = prev.t !== updatedMs || !prev.m;
-      const needsKbPathSync = (targetKbPath || '') !== (prev.kbTarget || '') || (targetKbPath || '') !== (prev.kbP || '');
-      if (!needsMd && !needsKbPathSync) continue;
-
-      if (needsMd) {
-        let data = null;
-        try { data = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (e) {}
-
-        if (data && (data.chunkedPrompt || data.contents || data.runSettings)) {
-          const chat = extractCleanChat_(data, file);
-          const baseName = cleanName_(file.getName());
-          const mdName = `${baseName}.md`;
-          const fullMdText = renderCleanMd_(chat);
-
-          let mdId = prev.m || null;
-          if (!mdId) {
-            const byName = mdFolder.getFilesByName(mdName);
-            while (byName.hasNext()) {
-              const ef = byName.next();
-              if (!ef.isTrashed()) { mdId = ef.getId(); break; }
-            }
-          }
-          let updated = false;
-          if (mdId) {
-            try {
-              const ex = DriveApp.getFileById(mdId);
-              if (!ex.isTrashed()) {
-                ex.setContent(fullMdText);
-                if (ex.getName() !== mdName) ex.setName(mdName);
-                updated = true;
-              }
-            } catch (e) {}
-          }
-          if (!updated) mdId = mdFolder.createFile(Utilities.newBlob(fullMdText, 'text/markdown', mdName)).getId();
-
-          prev.t = updatedMs;
-          prev.m = mdId;
-          mdCount++;
-        } else if (targetKbPath && /\.(md|txt)$/i.test(file.getName())) {
-          // Also allow direct .md / .txt files placed inside [KB] / KB folders
-          prev.t = updatedMs;
-          prev.m = id;
-          prev.isPlainText = true;
-        } else {
-          continue;
+def synthesize_multispeaker_wav(
+    turns: list[dict],
+    speaker_a: str,
+    voice_a: str,
+    speaker_b: str,
+    voice_b: str,
+    api_key: str,
+) -> tuple[bytes | None, str]:
+    parts = [
+        {
+            "text": t["text"],
+            "speechMetadata": {
+                "speaker": t["speaker"],
+                "style": t.get("style") or "natural and clear",
+            },
         }
-      }
+        for t in turns
+        if t.get("text")
+    ]
+    if not parts:
+        return None, ""
 
-      if (targetKbPath) prev.kbTarget = targetKbPath;
-      else delete prev.kbTarget;
-
-      saveStateKey_(props, stateMap, key, prev);
-    }
-
-    if (!paused) {
-      props.setProperty(CONFIG.SCAN_STATE_KEY, String(startTime));
-    }
-
-    // PHASE 2: Batched + Idle-Debounced Private PDF Queueing
-    const lastPdfMs = Number(props.getProperty(CONFIG.DISPATCH_STATE_KEY) || 0);
-    const canDispatchPdf = forcePdfFlush || (Date.now() - lastPdfMs >= CONFIG.PDF_BATCH_HOURS * 60 * 60 * 1000);
-    const pdfIdleMs = CONFIG.PDF_IDLE_MINUTES * 60 * 1000;
-
-    if (canDispatchPdf && !paused) {
-      for (const key of Object.keys(stateMap)) {
-        if (!key.startsWith(CONFIG.STATE_PREFIX)) continue;
-        if (Date.now() - startTime > 190000) { paused = true; break; }
-
-        let prev = {};
-        try { prev = JSON.parse(stateMap[key]); } catch (e) { continue; }
-        if (!prev.t || prev.isPlainText) continue;
-
-        const jobInFlight = prev.qa && (Date.now() - prev.qa < 20 * 60 * 1000);
-        const needsPdf = (prev.pt !== prev.t || !prev.p) && !jobInFlight;
-        if (!needsPdf) continue;
-        if (!forcePdfFlush && (Date.now() - prev.t < pdfIdleMs)) continue;
-
-        const id = key.slice(CONFIG.STATE_PREFIX.length);
-        let file;
-        try { file = DriveApp.getFileById(id); } catch (e) { continue; }
-        if (file.isTrashed() || file.getSize() > 15 * 1024 * 1024) continue;
-
-        const updatedMs = file.getLastUpdated().getTime();
-        if (!forcePdfFlush && (Date.now() - updatedMs < pdfIdleMs)) continue;
-
-        let data;
-        try { data = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (e) { continue; }
-        if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) continue;
-
-        const chat = extractCleanChat_(data, file);
-        const baseName = cleanName_(file.getName());
-        const fullMdText = renderCleanMd_(chat);
-
-        const fullTc = chat.turns.length;
-        const fullTh = hashTurns_(chat.turns);
-        let mode = 'full', part = 1, partStartTc = 0, expectedTc = 0, existingPdfId = null;
-        let pdfName = `${baseName}.pdf`, turnsForPdf = chat.turns, jobMdText = fullMdText, skipQueue = false;
-
-        if (prev.p && typeof prev.tc === 'number' && prev.tc > 0 && prev.tc <= fullTc && prev.th) {
-          const prefixHash = hashTurns_(chat.turns.slice(0, prev.tc));
-          if (prefixHash === prev.th) {
-            try {
-              const existingPdf = DriveApp.getFileById(prev.p);
-              if (!existingPdf.isTrashed()) {
-                const curPart = prev.part || 1;
-                const curPdfName = curPart > 1 ? `${baseName} (Part ${curPart}).pdf` : `${baseName}.pdf`;
-                if (fullTc === prev.tc) {
-                  if (existingPdf.getName() !== curPdfName) existingPdf.setName(curPdfName);
-                  prev.pt = updatedMs;
-                  skipQueue = true;
-                } else if (existingPdf.getSize() < CONFIG.MAX_SINGLE_PDF_BYTES) {
-                  mode = 'append'; part = curPart; partStartTc = prev.partStartTc || 0;
-                  expectedTc = prev.tc; existingPdfId = prev.p; pdfName = curPdfName;
-                  turnsForPdf = chat.turns.slice(prev.tc);
-                  jobMdText = renderContinuationMd_(chat, turnsForPdf, prev.tc, fullTc, null);
-                } else {
-                  mode = 'new_part'; part = curPart + 1; partStartTc = prev.tc;
-                  expectedTc = prev.tc; existingPdfId = null; pdfName = `${baseName} (Part ${part}).pdf`;
-                  turnsForPdf = chat.turns.slice(prev.tc);
-                  jobMdText = renderContinuationMd_(chat, turnsForPdf, prev.tc, fullTc, part);
+    payload = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "multiSpeakerVoiceConfig": {
+                    "speakerVoiceConfigs": [
+                        {"speaker": speaker_a, "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_a}}},
+                        {"speaker": speaker_b, "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_b}}},
+                    ]
                 }
-              }
-            } catch (e) {}
-          }
-        }
-
-        if (!skipQueue) {
-          const assets = collectAssets_(turnsForPdf);
-          const jobPayload = {
-            sourceId: id, updatedMs, baseName, pdfName, mode, existingPdfId,
-            expectedTc, nextTc: fullTc, nextTh: fullTh, part, partStartTc,
-            mdText: jobMdText, assets
-          };
-          if (pushJobToGitHub_(`jobs/${id}.json`, jobPayload, token)) {
-            prev.qt = updatedMs;
-            prev.qa = Date.now();
-            queuedPdfCount++;
-          }
-        }
-        saveStateKey_(props, stateMap, key, prev);
-      }
-
-      if (queuedPdfCount > 0) {
-        triggerGitHubWorkflow_(token);
-        if (!paused) props.setProperty(CONFIG.DISPATCH_STATE_KEY, String(Date.now()));
-      }
+            },
+        },
     }
+    body = json.dumps(payload).encode("utf-8")
 
-    // PHASE 3: Batched Selective Sync to Public ai-kb Repo
-    const lastKbMs = Number(props.getProperty(CONFIG.KB_DISPATCH_STATE_KEY) || 0);
-    const canDispatchKb = forceKbFlush || (Date.now() - lastKbMs >= CONFIG.KB_BATCH_HOURS * 60 * 60 * 1000);
-    const kbIdleMs = CONFIG.KB_IDLE_MINUTES * 60 * 1000;
-    let kbTrackedCount = 0;
+    for model in TTS_MODELS:
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+        )
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=150) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            cands = raw.get("candidates") or []
+            cparts = (cands[0].get("content") or {}).get("parts") if cands else []
+            for p in cparts:
+                inline = p.get("inlineData") or {}
+                b64 = inline.get("data")
+                if b64:
+                    audio_bytes = base64.b64decode(b64)
+                    # Wrap raw PCM L16 with a 24kHz mono WAV header if needed
+                    if not audio_bytes.startswith(b"RIFF"):
+                        import io
+                        buf = io.BytesIO()
+                        with wave.open(buf, "wb") as wf:
+                            wf.setnchannels(1)
+                            wf.setsampwidth(2)
+                            wf.setframerate(24000)
+                            wf.writeframes(audio_bytes)
+                        audio_bytes = buf.getvalue()
+                    return audio_bytes, model
+        except urllib.error.HTTPError as e:
+            print(f"[WARN] TTS model {model} HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')[:220]}")
+            continue
+        except Exception as e:
+            print(f"[WARN] TTS model {model} failed: {e}")
+            continue
+    return None, ""
 
-    if (canDispatchKb && !paused) {
-      const kbOps = [];
-      const pendingStateUpdates = [];
+def save_compressed_audio(wav_bytes: bytes, out_stem: Path) -> Path:
+    wav_path = out_stem.with_suffix(".wav")
+    mp3_path = out_stem.with_suffix(".mp3")
+    wav_path.write_bytes(wav_bytes)
 
-      for (const key of Object.keys(stateMap)) {
-        if (!key.startsWith(CONFIG.STATE_PREFIX)) continue;
-        if (kbOps.length >= CONFIG.KB_MAX_BATCH_FILES) break;
-        if (Date.now() - startTime > 240000) { paused = true; break; }
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        try:
+            proc = subprocess.run(
+                [ffmpeg_bin, "-y", "-i", str(wav_path), "-ac", "1", "-ar", "24000", "-b:a", "64k", str(mp3_path)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            if proc.returncode == 0 and mp3_path.exists() and mp3_path.stat().st_size > 1000:
+                wav_path.unlink(missing_ok=True)
+                return mp3_path
+        except Exception as e:
+            print(f"[WARN] ffmpeg compression fallback to WAV: {e}")
+    return wav_path
 
-        let prev = {};
-        try { prev = JSON.parse(stateMap[key]); } catch (e) { continue; }
-        if (!prev.t || !prev.m) continue;
+def prune_old_audio(manifest: dict) -> None:
+    cutoff = (date.today() - timedelta(days=RETENTION_DAYS)).isoformat()
+    kept_tracks = []
+    active_files = set()
+    for tr in manifest.get("tracks", []):
+        if tr.get("date", "") >= cutoff:
+            fpath = Path(tr.get("rel_path", ""))
+            if fpath.exists():
+                kept_tracks.append(tr)
+                active_files.add(fpath.name)
+    for f in OUT_AUDIO_DIR.glob("*"):
+        if f.name == "manifest.json":
+            continue
+        if f.name not in active_files:
+            f.unlink(missing_ok=True)
+    manifest["tracks"] = kept_tracks
 
-        const targetPath = prev.kbTarget || null;
-        const oldPath = prev.kbP || null;
-        if (targetPath) kbTrackedCount++;
-        if (!targetPath && !oldPath) continue;
-        if (targetPath && prev.kbT === prev.t && oldPath === targetPath) continue;
-        if (!forceKbFlush && (Date.now() - prev.t < kbIdleMs)) continue;
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    OUT_AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
-        const id = key.slice(CONFIG.STATE_PREFIX.length);
-        let srcFile;
-        try { srcFile = DriveApp.getFileById(id); } catch (e) { continue; }
+    today_str = date.today().isoformat()
+    force_audio = os.environ.get("FORCE_AUDIO", "0").strip() == "1"
+    enabled = os.environ.get("ENABLE_AUDIO_OVERVIEWS", "1").strip() == "1"
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
-        if (srcFile.isTrashed() || !targetPath) {
-          if (oldPath) {
+    manifest = load_json_safe(
+        AUDIO_MANIFEST_TRACKER,
+        {"last_generated_date": "", "tracks": []},
+    )
+
+    if not enabled or not api_key:
+        print("audio.py: skipped (disabled or missing GEMINI_API_KEY).")
+        prune_old_audio(manifest)
+        AUDIO_MANIFEST_OUT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+        return
+
+    # Only generate once per UTC day unless manually forced via workflow_dispatch
+    already_today = manifest.get("last_generated_date") == today_str and any(
+        t.get("date") == today_str and Path(t.get("rel_path", "")).exists()
+        for t in manifest.get("tracks", [])
+    )
+    if already_today and not force_audio:
+        print(f"audio.py: already generated audio for {today_str}; reusing cached tracks.")
+        prune_old_audio(manifest)
+        AUDIO_MANIFEST_OUT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+        return
+
+    study_ctx, interview_ctx = gather_context_for_audio()
+    specs = [
+        {
+            "kind": "briefing",
+            "slug": f"daily-briefing-{today_str}",
+            "label": "Daily Study & Mistake Briefing",
+            "ctx": study_ctx,
+            "speaker_a": "Host",
+            "voice_a": "Kore",
+            "speaker_b": "Mentor",
+            "voice_b": "Charon",
+        },
+        {
+            "kind": "interview",
+            "slug": f"interview-drill-{today_str}",
+            "label": "SBI PO Initiation & Interview Drill",
+            "ctx": interview_ctx,
+            "speaker_a": "Panelist",
+            "voice_a": "Charon",
+            "speaker_b": "Coach",
+            "voice_b": "Kore",
+        },
+    ]
+
+    generated_any = False
+    for idx, sp in enumerate(specs):
+        script = generate_dialogue_script(
+            sp["kind"], sp["ctx"], sp["speaker_a"], sp["speaker_b"], api_key
+        )
+        if not script or not script.get("turns"):
+            continue
+
+        if idx > 0 and generated_any:
+            time.sleep(TTS_SLEEP_SEC)
+
+        wav_bytes, tts_model = synthesize_multispeaker_wav(
+            script["turns"],
+            sp["speaker_a"],
+            sp["voice_a"],
+            sp["speaker_b"],
+            sp["voice_b"],
+            api_key,
+        )
+        if not wav_bytes:
+            continue
+
+        saved_path = save_compressed_audio(wav_bytes, OUT_AUDIO_DIR / sp["slug"])
+        rel_path = saved_path.as_posix()
+        # Replace same-day entry if forced regeneration
+        manifest["tracks"] = [
+            t for t in manifest.get("tracks", []) if t.get("rel_path") != rel_path
+        ]
+        manifest["tracks"].insert(
+            0,
+            {
+                "id": sp["slug"],
+                "kind": sp["kind"],
+                "label": sp["label"],
+                "title": script.get("title") or sp["label"],
+                "date": today_str,
+                "topics": script.get("focus_topics", [])[:6],
+                "script_model": script.get("script_model", ""),
+                "tts_model": tts_model,
+                "rel_path": rel_path,
+                "pages_path": rel_path,
+                "raw_url": f"{RAW_BASE}/{rel_path}",
+                "transcript": [f"{t['speaker']}: {t['text']}" for t in script["turns"]],
+                "size_kb": round(saved_path.stat().st_size / 1024.0, 1),
+            },
+        )
+        generated_any = True
+
+    if generated_any:
+        manifest["last_generated_date"] = today_str
+        manifest["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    prune_old_audio(manifest)
+    AUDIO_MANIFEST_TRACKER.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    AUDIO_MANIFEST_OUT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"audio.py complete: active_tracks={len(manifest.get('tracks', []))}, generated_today={generated_any}")
+
+if __name__ == "__main__":
+    main()
+```
+
+---
+
+### File 2 of 3 (Updated at repo root): `build-kb.py`
+
+*(Includes everything from your previous working `build-kb.py` + `🎙️ Audio & Interview` tab with **Audio Overviews Player**, **`🗣️ Initiation Mode` Toggle**, **3-2-1 Acoustic Speech-Latency Timer**, **Browser-Only Live Key Coaching (`gemini-3.8-flash` & `gemini-3.8-live`)**, and **Progress Tracker + `[TRACK]` Exporter**.)*
+
+```python
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import urllib.parse
+from collections import defaultdict
+from datetime import date, datetime
+from fnmatch import fnmatch
+from pathlib import Path
+
+OUT_DIR = Path("_ai_bundles")
+COLD_DIR = OUT_DIR / "cold"
+TOPICS_DIR = OUT_DIR / "topics"
+PACKS_DIR = OUT_DIR / "packs"
+SEMANTIC_DIR = OUT_DIR / "semantic"
+AUDIO_DIR = OUT_DIR / "audio"
+TRACKER_DIR = Path("tracker")
+PACKS_CONFIG = Path("packs.json")
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
+AUDIO_MANIFEST_PATH = AUDIO_DIR / "manifest.json"
+AUDIO_MANIFEST_TRACKER = TRACKER_DIR / "audio_manifest.json"
+
+ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
+MAX_PART_BYTES = 35_000          # Fits inside Playground's URL-context browse limit
+MAX_INDEX_BYTES = 30_000         # Safe ceiling for llms.txt & llms-<group>.txt shards
+MAX_SEMANTIC_PACK_BYTES = 32_000
+MAX_URLS_PER_PROMPT = 20         # Google AI Studio URL Context cap per prompt
+MAX_RECENT_FILE_BYTES = 25_000
+MAX_RECENT_TOTAL_BYTES = 34_000
+MAX_RECENT_DIGEST_BYTES = 24_000
+RECENT_DAYS = 14
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+TODAY = date.today()
+
+FENCE = "`" * 3
+SEMANTIC_HEADER_START = "<!-- SEMANTIC_LINKS_START -->"
+SEMANTIC_HEADER_END = "<!-- SEMANTIC_LINKS_END -->"
+
+CORE_SUBJECTS = [
+    ("distilled", "Distilled"),
+    ("maths", "Maths"),
+    ("reasoning", "Reasoning"),
+    ("english", "English"),
+    ("general-awareness", "General Awareness"),
+    ("miscellaneous", "Miscellaneous"),
+]
+SUBJECT_RANK = {slug: f"{idx:02d}" for idx, (slug, _) in enumerate(CORE_SUBJECTS)}
+SUBJECT_ALIASES = {
+    "distilled": ("distilled", "Distilled"),
+    "maths": ("maths", "Maths"),
+    "math": ("maths", "Maths"),
+    "quant": ("maths", "Maths"),
+    "quantitative-aptitude": ("maths", "Maths"),
+    "reasoning": ("reasoning", "Reasoning"),
+    "logical-reasoning": ("reasoning", "Reasoning"),
+    "english": ("english", "English"),
+    "general-awareness": ("general-awareness", "General Awareness"),
+    "ga": ("general-awareness", "General Awareness"),
+    "banking-ga": ("general-awareness", "General Awareness"),
+    "gk": ("general-awareness", "General Awareness"),
+    "books": ("general-awareness", "General Awareness"),
+    "miscellaneous": ("miscellaneous", "Miscellaneous"),
+    "misc": ("miscellaneous", "Miscellaneous"),
+    "study-chats": ("miscellaneous", "Miscellaneous"),
+    "general": ("miscellaneous", "Miscellaneous"),
+}
+
+def utf8_len(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+def load_json_safe(p: Path, default):
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            pass
+    return default
+
+def get_git_recent_dates(days: int) -> dict[Path, date]:
+    recent_map: dict[Path, date] = {}
+    try:
+        out = subprocess.check_output(
+            ["git", "log", f"--since={days} days ago", "--name-only", "--format=__DATE__:%cs"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        cur_date = TODAY
+        for raw_line in out.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("__DATE__:"):
+                try:
+                    cur_date = datetime.strptime(line[9:], "%Y-%m-%d").date()
+                except ValueError:
+                    cur_date = TODAY
+            else:
+                p = Path(line)
+                if p not in recent_map:
+                    recent_map[p] = cur_date
+    except Exception:
+        pass
+    return recent_map
+
+def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
+    if not match:
+        return {}, text
+    meta = {}
+    for line in match.group(1).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            meta[k.strip().lower()] = v.strip()
+    return meta, text[match.end() :]
+
+def clean_chat_wrapper(text: str) -> str:
+    return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
+
+def strip_md_noise(line: str) -> str:
+    s = re.sub(r"<[^>]+>", " ", line)
+    s = re.sub(r"^[#>*`\-\s]+", "", s)
+    s = re.sub(r"[*`]+$", "", s)
+    return " ".join(s.replace("**", "").split())
+
+def sanitize_slug(name: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower()
+    return slug or "general"
+
+def prettify_label(name: str) -> str:
+    s = re.sub(r"[-_]+", " ", str(name or "")).strip()
+    return " ".join(
+        w.upper() if w.lower() in {"kb", "ga", "rbi", "ai", "pdf", "hq"} else w.capitalize()
+        for w in s.split()
+    ) or "General"
+
+def normalize_subject(raw_name: str, default_slug: str = "miscellaneous") -> tuple[str, str]:
+    slug = sanitize_slug(raw_name) if raw_name else default_slug
+    if slug in SUBJECT_ALIASES:
+        return SUBJECT_ALIASES[slug]
+    return slug, prettify_label(raw_name or default_slug)
+
+def subject_rank_prefix(subj_slug: str) -> str:
+    return SUBJECT_RANK.get(subj_slug, "50")
+
+def make_chapter_slug(num: int, title: str) -> str:
+    body_slug = sanitize_slug(title)[:32].strip("-")
+    return f"ch{num:02d}-{body_slug}" if body_slug else f"ch{num:02d}"
+
+def extract_toc_chapters(body: str) -> list[tuple[int, str]]:
+    head = body[:25_000]
+    raw = re.findall(
+        r"\b(0?[1-9]|1\d|2[0-5])\.\s+([A-Z][A-Za-z0-9&,'/\-\s]{4,60}?)(?=\s*\(\d+\)|\s+\d{1,2}\.\s+[A-Z]|\n|$)",
+        head,
+    )
+    by_num: dict[int, str] = {}
+    for num_str, title_str in raw:
+        num = int(num_str)
+        clean = " ".join(title_str.split()).strip(" .:-")
+        low = clean.lower()
+        if len(clean) >= 6 and "answer:" not in low and "?" not in clean and " exam " not in low:
+            if num not in by_num or len(clean) > len(by_num[num]):
+                by_num[num] = clean
+    chapters = sorted(by_num.items())
+    return chapters if len(chapters) >= 3 else []
+
+def match_known_chapter(line: str, known_chapters: list[tuple[int, str]]) -> tuple[int, str, str] | None:
+    cleaned = strip_md_noise(line)
+    if not cleaned or len(cleaned) > 130:
+        return None
+    low = cleaned.lower()
+    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
+        return None
+
+    hits = []
+    for num, ch_name in known_chapters:
+        pat = rf"(?:^|\b)(?:0?{num}\.\s+)?{re.escape(ch_name)}(?:\s*\(\d+\)|\s*/\s*\d+\s*Qs.*)?(?=\s|$)"
+        if re.search(pat, cleaned, re.IGNORECASE):
+            hits.append((num, f"{num}. {ch_name}", ch_name))
+    return hits[0] if len(hits) == 1 else None
+
+def find_chapter_markers(line: str, known_chapters: list[tuple[int, str]] | None = None) -> list[str]:
+    cleaned = strip_md_noise(line)
+    if not cleaned:
+        return []
+    low = cleaned.lower()
+    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
+        return []
+
+    numbered = re.findall(r"\b(\d{1,2}\.\s+[^()\n]{3,70}\(\d+\))", cleaned)
+    if numbered:
+        return [n.strip()[:90] for n in numbered]
+
+    if known_chapters:
+        m_known = match_known_chapter(line, known_chapters)
+        if m_known:
+            return [m_known[1]]
+
+    m_h = re.match(r"^#{1,2}\s+(.+)$", line.strip())
+    if m_h:
+        txt = strip_md_noise(m_h.group(1))
+        if txt and txt.lower() not in {"table of contents", "contents", "index", "user", "model"}:
+            return [txt[:90]]
+
+    return []
 ```

@@ -1,11 +1,11 @@
 # Inter-URL Semantic Concept Index
-> Updated `2026-12-01T04:31:53Z` | Cross-Folder Clusters: 4
+> Updated `2026-12-01T09:11:13Z` | Cross-Folder Clusters: 4
 > Use these URLs when a question spans multiple folders or dates.
 
 ## Semantic Concept Clusters
+- **Google Apps Script / ${Sc.Title} / <Exact Topic>** (3 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/google-apps-script-sc-title-exact-topic.md
+  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p1.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
 - **Preparation / Timeline / Mock** (2 docs | folders: core): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/preparation-timeline-mock.md
-- **Google Apps Script / Git History Bloat / Git Rev Parse** (2 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/google-apps-script-git-history-bloat-git-rev-parse.md
-  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
 - **Weak / Areas / Mistake** (1 docs | folders: core): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/weak-areas-mistake.md
-- **Banking Mains General Awareness / Census 2011 / Constitutional Provisions** (1 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/banking-mains-general-awareness-census-2011-constitutional-provisions.md
+- **Census 2011 / Constitutional Articles / Countries And Capitals** (1 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/census-2011-constitutional-articles-countries-and-capitals.md
   - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md

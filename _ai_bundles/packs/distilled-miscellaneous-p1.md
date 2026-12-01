@@ -1,4 +1,194 @@
-# Subject Pack: distilled-miscellaneous (Part 1/2)
+# Subject Pack: distilled-miscellaneous (Part 1/3)
+
+
+---
+## FILE: `distilled/miscellaneous/AI Knowledge Bundle Index Retrieva l.md`
+
+# AI Knowledge Bundle Index Retrieva l (Distilled)
+
+- **Subject:** `miscellaneous` | **Updated:** 2026-12-01 | **Engine:** `gemini-3.6-flash+partial` | **Segments:** 20
+- **Source:** `chats/AI Knowledge Bundle Index Retrieva l.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/AI%20Knowledge%20Bundle%20Index%20Retrieva%20l.md))
+- **Concepts:** github actions, distill.py, build-kb.yml, git conflicts, gemini-embedding-2, rate limiting, rpd quota, batch processing, semantic.py, vector cache, audio briefing, github pages, validation, knowledge, bundle
+
+## Segment-by-Segment Notes
+
+### Turns 1-2 (`gemini-4-hydrogen`)
+Audited project state across temporal packs miscellaneous-p21 through p37 (noting p34 failed google:browse twice) and sequenced stabilization steps for Untitled.gs, AI-Studio-pdf-worker, and ai-kb before rollout. Diagnosed a cleanTextArtifacts_() regex bug where embedded triple backticks inside code strings terminate fences prematurely and corrupt exports in p35-p37, warning against copying those broken scripts. Designed a 4-layer static inter-URL semantic architecture (semantic.py) inserted between distill.py and build-kb.py to link related files across Drive folders without a vector database.
+
+- Importing 232 legacy md_sync_* keys lacking p/pt fields caused Phase 2 to queue 38 old PDFs, hitting the 190s Apps Script timeout and blocking Phase 3 until settled via stopPdfFloodAndRestoreBaseline().
+- cleanTextArtifacts_() regex-based fence stashing breaks on embedded triple backticks in distill.py code strings, collapsing lines and stripping (), [0]/[1], and URLs; it requires a line-by-line fence parser.
+- AI-Studio-pdf-worker hardening adds 409/422/5xx SHA-refresh retries and MAX_UPLOAD_PDF_BYTES=18MB rollover in render.py, has_jobs early exit and /tmp/apt-cache permissions in build-pdfs.yml, and concurrency plus --force-with-lease in squash-history.yml.
+- semantic.py embeds 150-250 token distilled summaries via gemini-embedding-001 (outputDimensionality=768, 2048 max input tokens, separate 100 RPM / 30000 TPM / 1000 RPD quota) cached by content_sha1 as ~1.5KB float16/int8 vectors in tracker/embeddings.json with TF-IDF fallback.
+- tracker/semantic_graph.json powers top-5 cross-folder Semantically Related URLs headers, >=0.90 duplicate flagging, <34KB _ai_bundles/semantic/*.md virtual packs, llms-semantic.txt, and an optional 1-call/run core/Semantic Synthesis.md.
+
+### Turns 3-3 (`gemini-4-hydrogen`)
+Delivered complete, ready-to-commit implementation files for the approved inter-URL semantic and KB sync defaults across Google Apps Script and GitHub Actions. Provided Untitled.gs with Drive _sync_state.json persistence, 190s execution guards, Phase 2 PDF job queuing, Phase 3 Git Trees API batching to inikashx-hub/ai-kb, and a CommonMark fence-parser fix for cleanTextArtifacts_(). Included the complete ai-kb build pipeline (build-kb.py with 4-tab index.html UI, search-index.json, llms-semantic.txt, and build-kb.yml orchestrating distill.py, semantic.py, and build-kb.py) alongside surgical patches for AI-Studio-pdf-worker.
+
+- Untitled.gs enforces MAX_EXECUTION_MS=190000, MAX_JSON_BYTES=18MB, PDF_MAX_JOBS_PER_RUN=10, KB_MAX_BATCH_FILES=25, KB_BATCH_HOURS=4, and checkpoints _sync_state.json every 20 files.
+- Phase 3 KB sync batches adds and deletes into a single Git Trees commit and bypasses the 4-hour cooldown when pending backlog reaches at least 10 files.
+- build-kb.yml runs daily at 22:00 UTC or on chats/kb/core pushes, executing distill.py (DISTILL_MAX_CALLS=16, DISTILL_SLEEP_SEC=13.0 across 5 Gemini models) before semantic.py (ENABLE_CLUSTER_SYNTHESIS=1) and build-kb.py.
+- build-kb.py generates llms.txt, _ai_bundles/llms-semantic.txt, _ai_bundles/semantic/*.md, hot-core.md, hot-recent.md, search-index.json, packs.json, and a 4-tab GitHub Pages UI (Quick & Search, Subject Packs, Semantic Clusters, Journey & Mistakes) plus .nojekyll.
+- Unseen render.py and build-pdfs.yml files in AI-Studio-pdf-worker were not guessed; only surgical patches and squash-history.yml were provided.
+
+### Turns 4-4 (`gemini-4-hydrogen`)
+Review of the live AI-Studio-pdf-worker render.py pipeline uncovered a schema mismatch against earlier drafts, showing that jobs/*.json must supply mdText, assets, baseName, pdfName, updatedMs, nextTc, nextTh, part, and partStartTc while calling GAS doPost with secret and action get_pdf. The aligned architecture pairs render.py (WeasyPrint, MarkdownIt, MathJax SVG via Node, Mermaid.ink, Pygments, and pypdf merging) with a rebuilt Untitled.gs Apps Script backend using _sync_state.json and LockService atomic updates. Key safeguards include an 18 MB upload ceiling in render.py for part rollover, a 5 MB per-image attachment cap, stale-delta expectedTc validation, baseline flood protection, and a line-by-line CommonMark fence-safe text cleaner.
+
+- Schema alignment: render.py expects jobs/<id>.json fields mdText, assets, baseName, pdfName, updatedMs, nextTc, nextTh, part, and partStartTc, and posts callbacks to GAS_WEBHOOK_URL with secret, mode, expectedTc, and action get_pdf.
+- PDF rendering & sizing limits: MAX_UPLOAD_PDF_BYTES is capped at 18 * 1024 * 1024 (18 MB) below the Apps Script doPost RAM ceiling, Drive image assets are filtered below 5 * 1024 * 1024 (5 MB), and tables with >= 5 columns get compact-tbl styling on landscape wide-page.
+- Retry & concurrency thresholds: MathJax node subprocess uses a 120s timeout; get_pdf retries up to 3 times with attempt * 10s backoff; final GAS callback retries up to 4 times with attempt * 15s backoff on lock timeout; LockService uses waitLock(30000).
+- Stale-delta & rollover protection: doPost rejects append updates when payload.expectedTc !== prev.tc and trashes prior/duplicate PDFs unless mode === new_part.
+- Flood & reset utilities: stopPdfFloodAndRestoreBaseline() sets rec.pt = rec.t and baselineSettled = true on legacy records so incremental sync does not re-render old chats, while requeueAllPastChats() clears state timestamps/counters for a full resync.
+- CommonMark fence-safe cleaning: cleanTextArtifacts_() parses code fences line-by-line (auto-closing unclosed fences), stashes math blocks before stripping URLs/citations/page headers, and normalizes Markdown table delimiters.
+
+### Turns 5-5 (`extractive`)
+Can you delete that `build-kb.py` file? If it's a duplicate copy** (e.g., an old `./build-kb.py` at repo root while your workflow runs `.github/scripts/build-kb.py`), yes—keep only one at `.github/scripts/build-kb.py`.
+
+- Can you delete that `build-kb.py` file?
+- If it's a duplicate copy** (e.g., an old `./build-kb.py` at repo root while your workflow runs `.github/scripts/build-kb.py`), yes—keep only one at `.github/scripts/build-kb.py`.
+- Do NOT delete its logic or overwrite it directly with my earlier `build-kb.py` draft!** The file you just pasted is **more advanced** than the earlier `p28` version and already has critical features you must keep:
+- `packs.json` is an input config** for `custom-*` combo packs (my earlier draft would have overwritten `packs.json` as an output!).
+- `_ai_bundles/cold/cold-*.{hash}.md`** cache-busted bundles + **2-level `_ai_bundles/llms.txt` → `_ai_bundles/topics/llms-*.txt`** routing.
+
+### Turns 6-6 (`extractive`)
+Can you delete this old JavaScript file? Yes — if you have two `.gs` files in the same Google Apps Script project** (for example `Code.gs` + `Untitled.gs`), **you must keep only ONE `.gs` file and delete the duplicate**. Apps Script shares a single global names
+
+- Can you delete this old JavaScript file?
+- Yes — if you have two `.gs` files in the same Google Apps Script project** (for example `Code.gs` + `Untitled.gs`), **you must keep only ONE `.gs` file and delete the duplicate**. Apps Script shares a single global names
+- Do NOT delete its logic in favor of my previous `Untitled.gs` draft!** Just like your `build-kb.py`, this `11:06AM` script is actually newer and already contains important improvements we must keep:
+- Uses your live `ScriptProperties` keys (`last_scan_iso`, `last_pdf_dispatch_ts`, `last_kb_dispatch_ts`, `sync_state_file_id_v2`).
+- Has `collectCandidateFiles_()` (detects files moved **out** of `[KB]` folders and trashed files via `clearedKbIds` + `kbByFolder`), `drainAllKb` (`flushKbSyncNow()`), `oversize` skipping, and `doPostTs` concurrency prote
+
+### Turns 7-10 (`gemini-3.6-flash`)
+Upgraded the repository layout and .github/workflows/build-kb.yml workflow to execute root-level scripts distill.py, semantic.py, and build-kb.py within Python 3.11. Addressed directory cleanup by demonstrating how to delete files inside .github/scripts/ without removing .github/workflows/. Provided the full distill.py script which handles 5-chat batching, Gemini model cascades with extractive fallbacks, and automatic generation of SBI PO core trackers.
+
+- Keep distill.py, semantic.py, and build-kb.py at repo root to match GitHub Actions steps and avoid script path errors.
+- distill.py packs up to 5 chats or 55,000 characters per API call with a 13.0-second rate limit sleep between calls.
+- Chronological sorting reads Updated: YYYY-MM-DD headers or fallback git log commit timestamps because GitHub checkout resets file modification times.
+- Generates core markdown trackers including Weak Areas & Mistake Radar.md, Mock Scoreboard.md, and Preparation Timeline.md automatically from journal data.
+
+### Turns 11-11 (`extractive`)
+Exact filename (at repo root):** `semantic.py` File 2 of 5: `semantic.py`
+
+- Exact filename (at repo root):** `semantic.py`
+- File 2 of 5: `semantic.py`
+- Distilled chats (primary semantic units for chats/)
+- Any un-distilled raw chat files (fallback)
+- Core docs (excluding Semantic Synthesis itself to avoid self-feedback loop)
+
+### Turns 12-12 (`extractive`)
+Exact filename (at repo root):** `build-kb.py` `<!-- source-path: ... -->` space-safe matching:** Captures paths containing spaces (such as `chats/miscellaneous/Optimizing Two-Step LLM Routing.md`) and strips old `SEMANTIC_LINKS` blocks before packing `distilled/` su
+
+- Exact filename (at repo root):** `build-kb.py`
+- `<!-- source-path: ... -->` space-safe matching:** Captures paths containing spaces (such as `chats/miscellaneous/Optimizing Two-Step LLM Routing.md`) and strips old `SEMANTIC_LINKS` blocks before packing `distilled/` su
+- XSS/quote-safe copy buttons:** Replaces inline `JSON.stringify(...)` inside `onclick` attributes in Semantic Clusters & Search cards with index-based JS lookups so apostrophes or special characters in chat titles never b
+- File 3 of 5: `build-kb.py`
+- bg: #0b1020; --card: #141b2d; --card2: #1b243b; --border: #283454;
+
+### Turns 13-13 (`extractive`)
+Why it happened Is it harmless?** Yes—your actual Python code in `build-kb.py` is untouched, and run **#41** is running normally.
+
+- Why it happened
+- Is it harmless?** Yes—your actual Python code in `build-kb.py` is untouched, and run **#41** is running normally.
+- How to avoid it next time:** Type a quick manual title (e.g. `Update build-kb.py`) in the commit summary box instead of tapping the Copilot commit-message generator on large pastes.
+- One Thing to Check Right Below It (Run `#40` ❌)
+- Wait 1–2 minutes for **Run `#41`** (`In progress`) to finish.
+
+### Turns 14-14 (`extractive`)
+Why it froze Updated `build-kb.py` (Complete Fixed File)
+
+- Why it froze
+- Updated `build-kb.py` (Complete Fixed File)
+- (Replace `build-kb.py` at repo root with this file and commit—Pages will rebuild automatically.)*
+- bg: #0b1020; --card: #141b2d; --card2: #1b243b; --border: #283454;
+- text: #eef2ff; --muted: #94a3b8; --accent: #3b82f6; --ok: #10b981; --warn: #f59e0b;
+- **Drill [Quant / <Exact Topic> · <Conceptual/Calculation/Time-Trap/Reading/Guessing>]:** <Specific 1-line drill>
+
+### Turns 15-18 (`extractive`)
+(Transparency note: I don't have live web search enabled in this turn, so references to Claude Projects, ChatGPT Projects, and NotebookLM reflect their established architectures through early 2026—exact per-plan file/sou Side-by-Side Architecture Comparison
+
+- (Transparency note: I don't have live web search enabled in this turn, so references to Claude Projects, ChatGPT Projects, and NotebookLM reflect their established architectures through early 2026—exact per-plan file/sou
+- Side-by-Side Architecture Comparison
+- Where Your Hybrid Architecture Wins Decisively
+- Closed-loop memory at high volume (70–80 chats/day):**
+- Transparent, non-lossy routing for huge KBs:**
+
+### Turns 19-19 (`extractive`)
+Key Upgrades Applied % Flagship Quality Inside `20 RPD` (`distill.py`):** Raises packing to `10` chats / `110 KB` (`~27K` tokens) at `15s` pacing—cutting 70–80 chats/day to **7–8 calls/day** inside **`gemini-4-hydrogen`'s `20 RPD`** (`~600`
+
+- Key Upgrades Applied
+- % Flagship Quality Inside `20 RPD` (`distill.py`):** Raises packing to `10` chats / `110 KB` (`~27K` tokens) at `15s` pacing—cutting 70–80 chats/day to **7–8 calls/day** inside **`gemini-4-hydrogen`'s `20 RPD`** (`~600` 
+- Gemini 4 Hydrogen REST API Compliance (`distill.py` & `semantic.py`):** Removes deprecated `temperature` (fixed on Gemini 4 & 3.8 Flash) ``, locks JSON output with formal `responseSchema` ``, uses `systemInstruction`, an
+- Canonical SBI PO 2027 Taxonomy + Revision Queue (`distill.py`):** Normalizes topic names across `Quant`, `Reasoning`, `English`, and `GA` so `core/Weak Areas & Mistake Radar.md` aggregates accurately and surfaces a **`🔥 
+- Updated File 1: `distill.py`
+
+### Turns 20-21 (`gemini-3.6-flash`)
+This turn addresses Gemini API rate limit constraints and designs an audio interview preparation pipeline for SBI PO aspirants. It details why key rotation violates Google ToS and fails to increase per-project quota limits, offering multi-model fallback chains and paid tier upgrades as compliant solutions. Additionally, it outlines zero-cost daily audio briefings via dedicated TTS API quotas and a browser-based conversation initiation framework using standard communication models.
+
+- Gemini API rate limits (RPM, TPM, RPD) are enforced per Google Cloud project, rendering multi-key rotation ineffective and non-compliant under Google ToS Section 2(d).
+- Free-tier RPD quotas reset daily at midnight Pacific Time (1:30 PM IST).
+- Model fallback chain (gemini-4-hydrogen -> 3.8-flash -> 3.6-flash) provides up to 60 RPD using temporary re-distillable extractive placeholders.
+- Gemini TTS models operate on dedicated quotas (20 RPD combined), allowing daily 2-speaker audio generation without consuming text distillation allowances.
+- Conversation initiation drills utilize PREP (Point-Reason-Example-Point) for Group Exercises and OBQ (Observation-Bridge-Open Question) for personal interviews.
+
+### Turns 22-22 (`gemini-3.6-flash`)
+This turn implements automated daily multi-speaker TTS Audio Overviews and a browser-only interview initiation coach within the AI Knowledge Bundle system. Using script files audio.py and build-kb.py alongside GitHub Actions, the system generates study briefings and initiation drills using gemini-3.8-flash-tts and gemini-3.8-flash-lite-tts, compressing 24 kHz WAV files into 64 kbps MP3s with a 7-day rolling retention window. It also adds an Audio & Interview interface with dynamic audio sampling, acoustic latency measurement, and optional gemini-3.8-live WebSocket integration via local browser storage.
+
+- TTS quota isolation executes max 1x/day using gemini-3.8-flash-tts and gemini-3.8-flash-lite-tts with 23s sleep intervals to adhere to 3 RPM / 10 RPD limits.
+- Audio compression converts 24 kHz WAV to 64 kbps MP3 via ffmpeg with a 7-day rolling retention policy.
+- Browser-only AI coach stores API keys strictly in localStorage and streams mic audio via gemini-3.8-live WebSockets.
+- Mic recorder measures acoustic start latency at 0.1s precision and resamples audio to 16 kHz PCM for live evaluation.
+- Syntax error fix: Remove stray Markdown code fences (```python and ```) at the absolute top and bottom of audio.py.
+
+### Turns 23-31 (`extractive`)
+Timeline of Bottlenecks (Earliest → Latest) Weeks 1–4: Gemini Free Tier `20 RPD` & Private PDF Worker Minutes**
+
+- Timeline of Bottlenecks (Earliest → Latest)
+- Weeks 1–4: Gemini Free Tier `20 RPD` & Private PDF Worker Minutes**
+- Gemini API (`20 RPD` on `4-hydrogen` / `3.8-flash` / `3.6-flash`):** Already handled for daily runs (`7–8 calls/day` at 10 chats/call), unless you fire multiple manual `workflow_dispatch` runs in one day.
+- Private `AI-Studio-pdf-worker` (`2,000` Linux minutes / `$12` compute/month on GitHub Free):** Standard Actions runners are unlimited only on **public** repos; **private** repos cap at `2,000` Linux min/month (then block
+- Risk:* If all 70–80 chats/day queue PDFs across 4–6 batches/day (~150 runs/mo × ~3–5 min/run), you sit at ~450–750 min/mo normally—but a full `requeueAllPastChats()` or uncached `apt`/`WeasyPrint` rebuild can burn throug
+
+### Turns 32-32 (`extractive`)
+What Changed for 1M-Token Threads Zero Middle-Turn Data Loss (`split_chat_into_segments`):** Chats over `28 KB` split forward along `## User` turn boundaries into `~42 KB` (`~10.5K`-token) segments (`Turns 1–18`, `Turns 19–36`, ...)—or clean heading/para
+
+- What Changed for 1M-Token Threads
+- Zero Middle-Turn Data Loss (`split_chat_into_segments`):** Chats over `28 KB` split forward along `## User` turn boundaries into `~42 KB` (`~10.5K`-token) segments (`Turns 1–18`, `Turns 19–36`, ...)—or clean heading/para
+- True Incremental Tail Distillation:** Each segment is cached by its own `sha1` inside `tracker/journal.json["chats"][path]["segments"]`. When you append new turns to a 1M-token thread today, **all unchanged earlier segme
+- Zero-Cost Migration of Existing Small Chats:** Existing cached chats (`<= 28 KB`) automatically upgrade to the segmented format in `journal.json` without re-calling Gemini, while previously truncated mega-chats automatic
+- Complete Upgraded File: `distill.py`
+
+### Turns 33-33 (`extractive`)
+Upgrading to `gemini-embedding-2` (from `gemini-embedding-001`) Better accuracy on your mix of notes:** Jumps from `76.0` → **`84.0`** on MTEB Code (Apps Script/Python/CI threads) and `68.4` → **`69.9`** on Multilingual text, with a **`8,192`-token** context window (4x larger than `0
+
+- Upgrading to `gemini-embedding-2` (from `gemini-embedding-001`)
+- Better accuracy on your mix of notes:** Jumps from `76.0` → **`84.0`** on MTEB Code (Apps Script/Python/CI threads) and `68.4` → **`69.9`** on Multilingual text, with a **`8,192`-token** context window (4x larger than `0
+- Free Tier & Dimensions:** Available on the Free Tier (**`1,000 RPD`**) `` ``, with built-in Matryoshka auto-normalization at **`768`**, `1536`, or `3072` dimensions ``. (`768` hits `67.99` vs `68.17` at `1536` on MTEB—**
+- Future Multimodal Bonus:** Text, PNG/JPEG DI screenshots, MP3 briefings (`<=180s`), and PDFs (`<=6 pages`) share **one unified vector space** if you ever want cross-modal search later ``.
+- Three Breaking Changes We Must Handle in `semantic.py`
+
+### Turns 34-34 (`extractive`)
+What Changed in `semantic.py` Switched to `gemini-embedding-2` (`768` dims, `8,192`-token context):**
+
+- What Changed in `semantic.py`
+- Switched to `gemini-embedding-2` (`768` dims, `8,192`-token context):**
+- Drops `taskType` and prepends Google's documented inline prefix **`task: clustering | query: ...`** `` ``.
+- Automatically wipes any old `gemini-embedding-001` vectors in `tracker/embeddings.json` once so incompatible vector spaces never mix `` ``.
+- Segment-Level Vectors for 1M-Token Threads:** Reads `segments[]` from your upgraded `distill.py` (`journal.json` v3) so each `~42 KB` turn segment is embedded & cached individually by `sha1` (`0` re-embedding on unchange
+
+### Turns 35-35 (`gemini-3.6-flash`)
+Verification steps for validating automated GitHub Actions workflow runs after deploying index retrieval and script updates. Outlines expected log signatures for vector cache resets in semantic.py, segment-delta execution in distill.py, and audio generation via Gemini TTS. Confirms workflow for appending [KB] tags to drive files to trigger study bundle updates.
+
+- semantic.py triggers a clean vector cache reset when switching embedding specs (gemini-embedding-001:768 to gemini-embedding-2:768).
+- distill.py processes new segment deltas without re-running existing small chats (0 wasted API calls).
+- Deploy-pages step delivers refreshed MP3 audio briefings to the GitHub Pages Audio & Interview section.
+
+### Turns 36-36 (`gemini-3.6-flash`)
+This update resolves GitHub Actions Step 10 deployment failures and Python script execution errors within the AI Knowledge Bundle pipeline. Workflow configuration `build-kb.yml` is updated to perform clean git resets against origin/main to eliminate rename and content merge conflicts during automated commits. Additionally, `distill.py` is patched to handle full 429 quota error strings without truncation and reduces batch sizing to 6 units or 75 KB to prevent read timeouts on Gemini Flash API calls.
+
+- Git merge conflict exit code 128 resolved by replacing git pull --rebase with git fetch origin main and git reset --hard origin/main.
+- distill.py batch limits dropped to PACK_MAX_UNITS = 6 and PACK_MAX_CHARS = 75_000 to remain within 180s HTTP timeout window.
+- Error string truncation fixed (err_txt[:320]) to ensure is_daily_quota_error() detects PerDay RPD limit resets accurately.
+- Free-tier 20 RPD Gemini quota resets daily at 1:30 PM IST.
 
 
 ---
@@ -75,126 +265,3 @@ Analysis of GitHub Actions workflow optimization using incremental rendering and
 - GitHub Actions execution savings: On 500k-token chats, execution minutes drop by 75%–90% per update (~0.7 min vs 2.5–9 min), maintaining monthly consumption around 150–250 mins (~8%–12% of 2,000 free mins).
 - Rendering & Git bloat efficiency: MathJax/WeasyPrint render time is reduced by ~95%+, and Git history commit size drops by ~98% (50x–100x less bloat, pushing ~40–60 KB JSON instead of 2.5–6 MB).
 - PDF rollover safety: Implements a 15 MB PDF size rollover threshold to split multi-part PDFs and prevent Apps Script Drive blob and memory overhead failures.
-
-
----
-## FILE: `distilled/miscellaneous/Optimizing Two-Step LLM Routing.md`
-
-# Optimizing Two-Step LLM Routing (Distilled)
-
-- **Subject:** `miscellaneous` | **Updated:** 2026-11-27 | **Engine:** `gemini-3.6-flash+partial` | **Segments:** 13
-- **Source:** `chats/Optimizing Two-Step LLM Routing.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Optimizing%20Two-Step%20LLM%20Routing.md))
-- **Concepts:** google apps script, drive chat syncing, github tree api batch commit, knowledge base publishing, pdf generation debouncing, markdown text sanitization, latex math stashing, folder tag resolution, google drive api, github git data api, markdown sync, state management, propertyservice, knowledge base, batch commits
-
-## Segment-by-Segment Notes
-
-### Turns 1-9 (`extractive`)
-First, Two Crucial Rules for GitHub + URL Context Always use `raw.githubusercontent.com` (or GitHub Gist `/raw`), NOT `github.com/user/repo/blob/...`:**
-
-- First, Two Crucial Rules for GitHub + URL Context
-- Always use `raw.githubusercontent.com` (or GitHub Gist `/raw`), NOT `github.com/user/repo/blob/...`:**
-- Public repos only:**
-- Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best for < 20 Files / Medium KBs)
-- Organize your repo into topic files** (e.g., `docs/architecture.md`, `docs/api-spec.md`, `notes/decisions.md`).
-
-### Turns 10-14 (`extractive`)
-Google Docs natively supports **File → Download → Markdown (.md)** AND (as of Oct 2026!) Google Drive / Docs natively opens and edits `.md` files directly in Markdown Mode without converting them! In Google AI Studio, you *can* attach files from Google Drive manually per prompt—**however**, that's static attachment per chat (not dynamic RAG across dozens of folders, and doesn't auto-sync when files are edited afte
-
-- Google Docs natively supports **File → Download → Markdown (.md)** AND (as of Oct 2026!) Google Drive / Docs natively opens and edits `.md` files directly in Markdown Mode without converting them!
-- In Google AI Studio, you *can* attach files from Google Drive manually per prompt—**however**, that's static attachment per chat (not dynamic RAG across dozens of folders, and doesn't auto-sync when files are edited afte
-- Quickest Option (Manual Upload from Android/Desktop — 2 Minutes, Zero Extra Setup):**
-- If your Drive files are `.md` or `.txt`:**
-- Go to `inikashx-hub/ai-kb` → navigate into `kb/core/` (or create `kb/<topic>/` with a tiny placeholder file first so the folder exists) → tap **Add file → Upload files**.
-
-### Turns 15-18 (`extractive`)
-What to Set Instead (Tap the Tune/Sliders Icon at Top Right): Tools → URL context:** Toggle **ON** *(this is the only required switch)*.
-
-- What to Set Instead (Tap the Tune/Sliders Icon at Top Right):
-- Tools → URL context:** Toggle **ON** *(this is the only required switch)*.
-- Thinking level** *(optional)*: Leave at default (or set higher for complex multi-file lookups, lower for faster 1-turn answers).
-- It actually worked!** Look at your last two screenshots:
-- Gemini fetched both `hot-recent.md` and `llms.txt` directly from `raw.githubusercontent.com` (**Sources 1 & 2**).
-
-### Turns 19-20 (`extractive`)
-Untitled prompt Evidence Scope & Archive Structure
-
-- Untitled prompt
-- Evidence Scope & Archive Structure
-- `FILE: chats/document.md [Part 5/13]`** contains the tail of Chapter 2 (*Banking & Financial Awareness*, Q593–Q642), the entire Chapter 3 (*Indian Economy & Union Budget*, 156 Qs: Q1–Q156), and the start of Chapter 4 (*G
-- `FILE: chats/document.md [Part 6/13]`** contains Chapter 4 (*Government Schemes & Initiatives*) Q72–Q286 retrieved before browse snippet truncation.
-- `FILE: chats/document.md [Part 7/13]`** begins in Chapter 5 (*Appointments & Resignations*) and continues into Chapter 6 (*Awards & Honours*), confirming that Chapter 4 ends inside Part 6. *(Note: Chapter 4 Q20–Q71 in Pa
-
-### Turns 21-21 (`extractive`)
-Knowledge Base Index (Tier 2 Cold Bundles) Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.
-
-- Knowledge Base Index (Tier 2 Cold Bundles)
-- Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.
-- Part 1’s Table of Contents poisoned Parts 2–23:**
-- Body chapter headers didn't match the old regex:**
-- The Fix (3 Tweaks in `build-kb.py`)
-
-### Turns 22-24 (`extractive`)
-Knowledge Base Index (Tier 2 Cold Bundles) Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.
-
-- Knowledge Base Index (Tier 2 Cold Bundles)
-- Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.
-- Why `18. Countries...` still leaked onto Parts 2–23:**
-- Why body chapters didn't override it:**
-- (Good news: Thanks to the new `Preview:` lines, you can already see right in `llms.txt` that **all 342 questions of Chapter 4 live cleanly inside `Part 9`, `Part 10`, and `Part 11`**!)*
-
-### Turns 25-26 (`gemini-3.6-flash`)
-This unit details updates to build-kb.py to support automated and flexible static 1-turn Subject Packs constrained to <=35 KB per file for Google AI Studio URL context. The script parses table-of-contents structures from multi-chapter compendiums to construct topic-specific packs (such as ch04-government-schemes) and standalone chat bundles. It also introduces user-controlled wildcard matching via packs.json, generating a ready-to-use URL cheat sheet at _ai_bundles/packs-list.txt alongside unified System Instructions.
-
-- MAX_PART_BYTES is enforced at 35,000 bytes to match AI Studio Playground's URL-context browse truncation ceiling
-- Multi-chapter compendiums are auto-split by TOC regex pattern detection into chapter sub-packs (e.g., ch01-rbi-monetary-policy)
-- Optional packs.json file allows wildcard string matching (e.g., ch04-*, core) to construct user-defined dynamic packs
-- _ai_bundles/packs-list.txt compiles single-turn copy-paste URL blocks capped at <= 20 URLs per prompt
-- System instructions are unified to handle both 1-turn prompt queries with direct pack URLs and 2-turn fallback discovery using llms.txt
-
-### Turns 27-31 (`gemini-3.6-flash`)
-This unit provides instructions for configuring custom subject packs via a packs.json file in the ai-kb repository root and details strategies to prevent hitting platform compute and storage limits. At a generation volume of 50 long chats per day (10,000 tokens each), pipelines risk exceeding private GitHub Actions runner minutes, Google Apps Script daily runtime caps, and AI Studio prompt limits. Recommended solutions include pre-filtering or distilling raw chats into compact Markdown cheat sheets, batching CI/CD pushes, and organizing content into small subfolders to keep pack sizes manageable.
-
-- Generating 50 chats/day at 10k tokens each yields ~500k tokens/day (~2.25 MB/day of text), totaling ~67.5 MB/month and 1,500 files/month
-- Private GitHub Actions repos have a free limit of 2,000 Linux minutes/month, where every job execution rounds up to the nearest minute
-- Google Apps Script consumer limits cap execution runtime at 90 minutes/day total and 6 minutes per execution
-- AI Studio Playground enforces a maximum 20-URL limit per request and a ~35–40 KB browse truncation ceiling on index files
-- Individual pack sizes should be kept under ~250 KB (~7 URLs max), transitioning to a 2-level index (llms-<topic>.txt) once llms.txt nears 30 KB
-
-### Turns 32-32 (`gemini-3.6-flash`)
-This unit addresses key compute overhead and daily quota bottlenecks within a Google Apps Script to private GitHub Actions workflow designed for converting AI Studio chat sessions into Markdown and PDF format. The setup is patched by implementing dependency caching for apt, pip, and MathJax inside the GitHub Action workflow, reducing boot times by ~75%. Google Apps Script is optimized using a 25-minute idle debounce delay, a 4-hour batch trigger policy, incremental Drive search queries based on modified timestamps, and a manual PDF flush function.
-
-- Dependency caching for apt (/tmp/apt-cache), pip (~/.cache/pip), and MathJax (/tmp/mj/node_modules) cuts GitHub Action setup time by ~75%
-- PDF queueing is debounced until a chat has been idle for at least 25 minutes (PDF_IDLE_MINUTES: 25)
-- GitHub Actions workflow dispatch is batched to run at most once every 4 hours (PDF_BATCH_HOURS: 4), capping monthly usage between 180–250 minutes out of the 2,000-minute free limit
-- Incremental Drive folder scanning uses modifiedDate > sinceIso with a 5-minute safety overlap to reduce Apps Script execution to ~1–3 seconds per run
-- Apps Script ScriptProperties has a 500 KB total storage cap, capable of holding ~2,000 chat records at ~230 bytes per entry
-
-### Turns 33-36 (`gemini-3.6-flash`)
-Presents the complete Google Apps Script codebase for cleaning AI Studio prompts, rendering clean Markdown files, and queuing PDF generation jobs to GitHub Actions. Clarifies Apps Script deployment rules, noting that code updates execute immediately for time-based triggers without requiring Web App redeployment. Evaluates three KB sync architectures (Selective Sync, Auto-Distill, and Raw Sync) across storage growth, Git bloat, LLM turn compatibility, and API reliance.
-
-- Time-driven triggers and manual execution functions run the latest saved Apps Script code automatically without re-deploying the Web App URL.
-- Updating an Apps Script Web App without altering its endpoint URL requires selecting 'Manage Deployments' -> Edit (pencil icon) -> 'New version' -> Deploy.
-- Choice A (Selective Sync) limits growth to ~5–15 MB/month and preserves 1-Turn pack compatibility; Choice B (Auto-Distill) yields ~15x compression (~4.5 MB/month) but requires API calls; Choice C (Raw 50/day sync) expands at ~67.5 MB/month and risks severe Git bloat.
-
-### Turns 37-38 (`gemini-3.6-flash`)
-Implemented Choice A (Selective Sync) in Google Apps Script to handle a volume of 50 chats per day by writing private Markdown and PDFs to Google Drive while pushing only designated study chats to the public `ai-kb` GitHub repo. Selective routing relies on `[kb]` or `[core]` filename tags or placement inside a designated `KB/` Drive folder, executing single batched Git commits every 4 hours. The segment also covers troubleshooting GitHub Fine-Grained Personal Access Tokens versus Classic PATs when granting repository write permissions.
-
-- Selective sync routes chats via `[kb]` (to `chats/<subject>/...`), `[core]` (to `core/` for Tier 1 `hot-core.md`), or by storing them in a `KB/` subfolder.
-- Apps Script executes private Drive Markdown syncs on a 15-minute trigger and debounces public KB commits after 15 minutes of idle time at most every 4 hours.
-- Classic GitHub tokens starting with `ghp_` work across repositories automatically, whereas fine-grained tokens (`github_pat_`) require explicit `Contents: Read and write` permissions for `ai-kb` or dedicated `AI_KB_TOKEN` configuration.
-
-### Turns 39-39 (`gemini-3.6-flash`)
-Debugged a Google Apps Script automation that processes Google AI Studio chats, generates clean Markdown files, queues PDFs for GitHub workflow rendering, and selectively syncs knowledge base content to a public GitHub repository. Addressed a Drive folder hierarchy bug where typing slashes in folder names created literal flat folder titles at root rather than nested paths. Updated Apps Script traversal logic (resolveKbTarget_) and implemented low-level Git Data API calls for batched commit tree creation.
-
-- Google Drive UI creates flat folder names containing literal slashes (e.g., 'Google AI Studio/KB/English') when users type path strings instead of creating nested subfolders.
-- Apps Script PropertiesService state map tracks file update timestamps (t), Markdown IDs (m), PDF IDs (p), turn counts (tc), and target GitHub KB paths (kbTarget).
-- Selective knowledge base publishing filters files by folder context or [kb] / [core] tags, routing outputs to core/ or chats/ directory structures in GitHub.
-- Batched commits to GitHub repositories without git CLI rely on GitHub Git Data API endpoint chain: fetch ref SHA -> get base tree SHA -> create blobs -> build tree -> create commit -> patch ref.
-
-### Turns 40-40 (`gemini-3.6-flash`)
-Complete Google Apps Script implementation for orchestrating AI Studio chat syncing to Markdown, PDF generation, and public Knowledge Base publishing. The script parses chat JSONs, sanitizes text while preserving math LaTeX and code blocks, and detects [kb] / [core] tags on both files and parent folder names (e.g., English[KB]). It manages dual GitHub repository integrations: queueing PDF build jobs to a private worker repository and executing batched Git tree commits to a public ai-kb repository.
-
-- Folder & File tagging: Detects [kb] and [core] tags on folder names (e.g., English[KB]) up to 6 levels deep in Drive hierarchy, mapping output paths to core/*.md or chats/*/*.md.
-- Dispatch Timing & Thresholds: Debounces PDF builds with 25-minute chat idle time and 4-hour batch intervals; debounces KB syncs with 15-minute idle time, 4-hour batch intervals, and max 25 files per commit payload.
-- Single PDF Size Threshold: Sets MAX_SINGLE_PDF_BYTES to 15 MB (15 * 1024 * 1024 bytes) before splitting chat PDFs into multi-part continuation documents.
-- Text & Artifact Cleaning: Uses placeholder stashing (\u0000CD_n\u0000 for code blocks, \u0000MT_n\u0000 for LaTeX math) during regex text sanitization to prevent corrupting code syntax or equations.
