@@ -25,6 +25,12 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
 BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
 
+EXCLUDED_SUBJECTS = {
+    s.strip().lower()
+    for s in os.environ.get("AUDIO_EXCLUDE_SUBJECTS", "miscellaneous,misc,study-chats,general").split(",")
+    if s.strip()
+}
+
 SCRIPT_MODELS = [
     m.strip()
     for m in os.environ.get(
@@ -42,7 +48,6 @@ TTS_MODELS = [
     if m.strip()
 ]
 
-# Free Tier TTS is 3 RPM / 10,000 TPM / 10 RPD per model -> >=23s spacing
 TTS_SLEEP_SEC = float(os.environ.get("TTS_SLEEP_SEC", "23.0"))
 RETENTION_DAYS = 7
 
@@ -102,21 +107,25 @@ def gather_context_for_audio() -> tuple[str, str]:
 
     recent_notes = []
     ga_notes = []
-    for c in chats[:18]:
-        line = f"- [{c.get('subject', 'misc')}] {c.get('title', '')}: {c.get('summary', '')[:260]}"
+    for c in chats:
+        subj = (c.get("subject") or "miscellaneous").strip().lower()
+        if subj in EXCLUDED_SUBJECTS:
+            continue
+        line = f"- [{subj}] {c.get('title', '')}: {c.get('summary', '')[:260]}"
         if len(recent_notes) < 8:
             recent_notes.append(line)
-        subj = (c.get("subject") or "").lower()
         if any(k in subj for k in ("general", "ga", "gk", "bank", "english", "current")) and len(ga_notes) < 6:
             ga_notes.append(line)
+        if len(recent_notes) >= 8 and len(ga_notes) >= 6:
+            break
 
     study_ctx = (
         f"{timeline}\n\n{radar}\n\n{synth}\n\n"
-        f"Recent Distilled Notes:\n" + ("\n".join(recent_notes) or "- None yet.")
+        f"Recent Study Distilled Notes:\n" + ("\n".join(recent_notes) or "- Core SBI PO study baseline.")
     )
     interview_ctx = (
         f"{timeline}\n\n{mocks}\n\n{radar}\n\n"
-        f"Recent GA/Banking/Communication Notes:\n" + ("\n".join(ga_notes or recent_notes[:5]) or "- General SBI PO prep.")
+        f"Recent GA/Banking/English Notes:\n" + ("\n".join(ga_notes or recent_notes[:5]) or "- General SBI PO interview & GE prep.")
     )
     return study_ctx[:14000], interview_ctx[:12000]
 
@@ -129,9 +138,9 @@ def generate_dialogue_script(
 ) -> dict | None:
     if kind == "briefing":
         goal = (
-            f"Write an energetic, high-signal 2-speaker study podcast script between '{speaker_a}' (curious peer/host) "
-            f"and '{speaker_b}' (sharp SBI PO 2027 mentor) summarizing the user's Due Today mistakes, "
-            "recurring weak areas, semantic patterns, and recent takeaways."
+            f"Write an energetic, high-signal 2-speaker SBI PO 2027 study podcast script between '{speaker_a}' (curious peer/host) "
+            f"and '{speaker_b}' (sharp SBI PO mentor) summarizing the user's Due Today mistakes, "
+            "recurring weak topics across Quant/Reasoning/English/GA, semantic study insights, and recent takeaways."
         )
     else:
         goal = (
