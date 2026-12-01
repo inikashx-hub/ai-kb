@@ -1,11 +1,11 @@
 # Subject Pack: ch04-government-schemes-initiatives (Part 2/3)
 
 ## 🔗 Semantically Related Inter-URLs
-- [core · Doc] **Preparation Timeline** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core · Doc] **Mock Scoreboard** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing** (`sim=0.65`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
-- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
-- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors** (`sim=0.63`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
+- [core · Doc] **Preparation Timeline** (`sim=0.65`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
+- [core · Doc] **Mock Scoreboard** (`sim=0.65`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing** (`sim=0.63`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
+- [core · Doc] **Weak Areas & Mistake Radar** (`sim=0.62`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
+- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors** (`sim=0.62`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
 
 
 ---

@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "updated_at": "2026-12-01T03:17:56Z",
+  "version": 3,
+  "updated_at": "2026-12-01T04:01:24Z",
   "chats": {
     "chats/document.md": {
       "sha1": "03e0c5670cc4310c8f0144cbce7d44bc00b87f54",
@@ -8,27 +8,526 @@
       "title": "document",
       "date": "2026-11-28",
       "mtime": 1795903911.0,
-      "model": "gemini-3.5-flash-lite",
-      "summary": "Compiled a comprehensive AffairsCloud Self Evaluation Archive covering Topic-Wise Previous Year Questions from 2019 to 2026. Collated 3,246 questions across 18 thematic topics including RBI & Monetary Policy, Banking Awareness, and Government Schemes to prepare for banking and insurance exams.",
+      "model": "gemini-3.6-flash",
+      "summary": "(17 segments) This section compiles general awareness and static GK exam questions from bank mains examinations between 2019 and 2026, focusing on geography, infrastructure, and art and culture. Key geography highlights include the Krem Puri sandstone cave in Meghalaya, the 19,300-foot high Umling La Pass, and Census 2011 data. Cultural coverage details UNESCO World Heritage additions such as Sarnath as India's 45th site, regional GI tags, traditional festivals, and historical architectural styles. Compilation of general awareness and static GK questions from major banking mains exams spanning 2019 to 2021 (IBPS PO/Clerk/RRB, SBI PO/Clerk, RB",
       "key_facts": [
-        "Total Collated PYQs: 3,246 questions across 64 distinct exam papers.",
-        "Span: 2019 to 2026 across 18 thematic categories.",
-        "Key focus chapters: RBI & Monetary Policy (224 Qs), Banking & Financial Awareness (642 Qs).",
-        "Provides precise exam provenances for rigorous retrospective analysis."
+        "Geographical & Demographic facts: 3rd most populated country is the USA; 2nd largest tea and tobacco producer is India; highest renewable water resource state is Brazil; 21 zeros exist in Kotipakoti.",
+        "Capitals & Currencies: Riga (Latvia), Reykjavík (Iceland), Budapest (Hungary), Tehran (Iran), Cairo (Egypt), Vientiane (Laos), Hanoi (Vietnam), Helsinki (Finland), Manila (Philippines), Freetown (Sierra Leone), Brasilia (Brazil); South Korea uses Won, Oman uses Omani Rial, UK uses Pound Sterling, Philippines uses Peso.",
+        "Institutional Locations: Serum Institute of India (Pune), Tropical Forest Research Institute (Jabalpur), Vikram Solar (Kolkata), Public Affairs Centre & Indian Institute of Astrophysics (Bengaluru), Indian Institute of Biotechnology (Hyderabad).",
+        "Historical & Electoral Milestones: First Indian woman governor was Sarojini Naidu; Doctrine of Lapse devised by Lord Dalhousie; highest Lok Sabha 2019 polling station was Tashigang, HP (15,256 ft); first US city to ban facial recognition was San Francisco.",
+        "Umling La Pass in Ladakh, constructed by BRO, sits at an elevation of 19,300 feet.",
+        "Sarnath was designated as India's 45th UNESCO World Heritage Site.",
+        "According to the 2011 Census, the rural population of India stands at 833.1 million.",
+        "Shri Ram Janmbhoomi Mandir in Ayodhya was designed in the Nagara style of temple architecture."
       ],
       "concepts": [
-        "general awareness",
-        "banking awareness",
-        "rbi & monetary policy",
-        "previous year questions",
-        "affairscloud",
-        "sbi po",
-        "ibps po"
+        "static gk",
+        "banking mains general awareness",
+        "country capitals",
+        "world currencies",
+        "national institutions",
+        "demographic statistics",
+        "geographical facts",
+        "historical milestones",
+        "ramsar sites",
+        "unesco heritage",
+        "indian geography",
+        "gi tags",
+        "temple architecture",
+        "census 2011",
+        "international organizations",
+        "indian polity",
+        "constitutional provisions",
+        "national parks",
+        "evm specifications",
+        "global tax policy"
       ],
       "mistakes": [],
       "mocks": [],
-      "distilled_at": "2026-11-30T06:25:48Z",
-      "distilled_path": "distilled/miscellaneous/document.md"
+      "segments": [
+        {
+          "idx": 1,
+          "turn_range": "Section 1",
+          "sha1": "ef30f51bcfd35097161e3e7f56b1974c5dc004ab",
+          "model": "gemini-3.6-flash",
+          "summary": "This section presents compiled exam questions focusing on RBI operations, monetary policy tools, regulatory frameworks, and financial directives from 2019 to 2026. It details key parameters governing liquidity management, priority sector lending quotas, central bank digital initiatives, and bank penalty mechanisms. Operational details such as account maintenance rules, remittance caps, and money market instrument structures are thoroughly outlined.",
+          "key_facts": [
+            "Under the Currency Distribution and Exchange Scheme (CDES), banks receive an incentive of Rs 65 per bag for coin distribution.",
+            "Urban Co-operative Banks have an overall Priority Sector Lending (PSL) target of 60%, while Small Finance Banks must achieve 75%.",
+            "Statutory Liquidity Ratio (SLR) must be maintained by banks on a daily basis, with a statutory maximum ceiling of 40%.",
+            "The Liberalised Remittance Scheme (LRS) allows resident individuals to remit up to USD 250,000 per financial year.",
+            "The minimum maturity period for a Certificate of Deposit (CD) issued by commercial banks in India is 7 days."
+          ],
+          "concepts": [
+            "cdes coin incentive",
+            "e-kuber deaf",
+            "priority sector lending",
+            "statutory liquidity ratio",
+            "certificate of deposit",
+            "liberalised remittance scheme",
+            "rebit",
+            "standing deposit facility",
+            "bulk deposit threshold",
+            "udgam portal"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:57:03Z"
+        },
+        {
+          "idx": 2,
+          "turn_range": "Section 2",
+          "sha1": "e79470d598052f663f088f56991ab0101abc91b9",
+          "model": "gemini-3.6-flash",
+          "summary": "This section collates banking and financial awareness previous year questions spanning exam papers from 2019 to 2026. It covers regulatory exposure limits, RBI Act provisions, digital payment parameters, and structural bank metrics. Key highlights include NEFT operating parameters, payment instrument rules, and financial inclusion program definitions.",
+          "key_facts": [
+            "NEFT operates 24x7 in 48 half-hourly daily batches; Tier-III to VI PoS cash withdrawal limit is Rs 2,000 per day.",
+            "Urban Co-operative Bank exposure limits are revised to 10% (single borrower) and 25% (group) of Tier-I capital.",
+            "RTGS Unique Transaction Reference (UTR) numbers consist of 22 characters, and BHIM UPI operates in 20 languages.",
+            "Individual Sovereign Gold Bond (SGB) subscription limits range from a minimum of 1 gram to a maximum of 4 kg.",
+            "The minimum equity capital required for setting up a Small Finance Bank (SFB) under the 'on tap' regime is Rs 200 crore."
+          ],
+          "concepts": [
+            "neft batches",
+            "pos withdrawal limit",
+            "ucb exposure limits",
+            "ppi kyc",
+            "rtgs utr length",
+            "sgb subscription limits",
+            "basel iii lcr",
+            "on-tap sfb license",
+            "crar requirement",
+            "rbi act section 42"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:57:03Z"
+        },
+        {
+          "idx": 3,
+          "turn_range": "Section 3",
+          "sha1": "d6f778aa15d7c77e71def25854117dc722bb7ca4",
+          "model": "gemini-3.6-flash",
+          "summary": "Unit 2 compiles recent financial regulations, policy updates, and banking exam questions from 2022 to 2024. Critical regulatory thresholds include the Debt Recovery Tribunal (DRT) limit set at Rs 20 Lakhs, e-way bill generation threshold at Rs 50,000, and a minimum Net Owned Fund (NOF) requirement of Rs 10 crore for NBFCs by March 2027. Key digital banking milestones feature Peru becoming the first South American nation to adopt UPI, HDFC Bank issuing India's first Electronic Bank Guarantee with NeSL, and voice-based payments via Hello UPI. Institutional actions include LIC increasing its Bank of Maharashtra stake to 7.10% through a QIP and DICGC launching the Daava Soochak portal to track claims without any time limit for DEA fund refunds.",
+          "key_facts": [
+            "A savings or current account turns inoperative if no customer-induced transactions occur for 24 months (2 years).",
+            "Asset Reconstruction Companies (ARCs) must hold a minimum Net Owned Fund (NOF) of Rs 1000 crore to act as Resolution Applicants under the Insolvency and Bankruptcy Code (IBC).",
+            "Foreign Reinsurance Branches (FRBs) had their minimum capital requirements reduced from Rs 100 crore to Rs 50 crore.",
+            "Under amended Prevention of Money Laundering (PMLA) rules, any individual/entity holding a 10% shareholding threshold is considered a beneficial owner.",
+            "Standard transaction limits include Rs 5,000 per transaction for NFC payments, Rs 10,000 for UPI ATM withdrawals, and Rs 50,000 per transaction for walk-in remittances to Nepal."
+          ],
+          "concepts": [
+            "drt limit",
+            "inoperative account",
+            "hello upi",
+            "electronic bank guarantee",
+            "daava soochak",
+            "pmla",
+            "e-way bill",
+            "nbfc-ul",
+            "social stock exchange",
+            "reinsurance"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:56:20Z"
+        },
+        {
+          "idx": 4,
+          "turn_range": "Section 4",
+          "sha1": "87c9c658d945007ea78a24180d63e2be89cf6c27",
+          "model": "gemini-3.6-flash",
+          "summary": "Unit 1 synthesizes historical General Awareness and Banking Awareness questions from previous years' IBPS PO, RRB, SBI PO, and RBI Assistant Mains exams spanning 2020 to 2022. Key regulatory highlights include DICGC deposit insurance extending up to Rs 5 lakhs (covering 50.9% of total assessable bank deposits), SFBs needing a 15% minimum Capital Adequacy Ratio (CAR), and SEBI's USD 7 billion cap on mutual funds foreign investment. Key institutional developments include IndusInd Bank becoming the first Indian bank to offer cross-border remittances over UPI and Shivalik Mercantile Co-operative Bank transiting into an SFB. Standard operational rules detailed include the 3-month validity for demand drafts, 6-year partial withdrawal timeline for PPF accounts, and Rs 50/g discount on SGB digital applications.",
+          "key_facts": [
+            "IndusInd Bank became the 1st Indian bank to go live on UPI for cross-border payments and NRI remittances.",
+            "Small Finance Banks (SFBs) must maintain a minimum Capital Adequacy Ratio (CAR) of 15%, while New Umbrella Entities (NUE) require Rs 500 crore paid-up capital and Rs 300 crore net worth.",
+            "Public Provident Fund (PPF) permits partial withdrawals starting from 6 years, with a minimum required annual deposit of Rs 500.",
+            "Under corporate governance rules, eligible companies must spend at least 2% of their average net profits over the last 3 years on CSR.",
+            "The Advisory Board for Banking Frauds (ABBF), set up by the CVC and chaired by T M Bhasin, examines banking frauds exceeding Rs 50 crore."
+          ],
+          "concepts": [
+            "tokenization",
+            "ccps",
+            "iccw",
+            "narcl",
+            "sovereign gold bond",
+            "capital adequacy ratio",
+            "dicgc",
+            "demand draft",
+            "pml",
+            "ombudsman scheme"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:56:20Z"
+        },
+        {
+          "idx": 5,
+          "turn_range": "Section 5",
+          "sha1": "27ca701857060b517f0c2f479a615e33b93be597",
+          "model": "gemini-3.6-flash",
+          "summary": "This collection covers memory-based questions from 2019-2026 banking and insurance exams focusing on financial product terminology, regulatory mechanisms, legal frameworks, and digital banking platforms. Key structural details covered include public sector bank mergers, ownership breakdowns for Regional Rural Banks, insurance actuarial metrics like Human Life Value (HLV), and transaction identifiers like CVV, MMID, and IFSC codes. Macroeconomic indicators such as GDP definitions, WPI/CPI indices, and national accounts publication norms are also cataloged.",
+          "key_facts": [
+            "Regional Rural Banks (RRBs) are co-owned in a 50:15:35 shareholding ratio by the Central Government, State Government, and Sponsor Bank respectively.",
+            "The standard validity period of a cheque is 3 months from the date of issue.",
+            "Commercial Paper in global financial markets is an unsecured promissory note with a maximum maturity of 270 days.",
+            "Small Finance Banks and Bharat Bill Payment Operating Units (BBPOUs) require a minimum capital/net worth threshold of Rs. 100 crore.",
+            "Under section 80C of the Income Tax Act, the maximum aggregate tax deduction limit for eligible investments is Rs. 1.5 lakh.",
+            "Negotiable instruments allow 3 grace days when calculating the due date of a bill of exchange."
+          ],
+          "concepts": [
+            "rrb shareholding",
+            "bank mergers",
+            "insurance terminology",
+            "ulip",
+            "cheque validity",
+            "commercial paper",
+            "ifsc code",
+            "section 80c"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:55:09Z"
+        },
+        {
+          "idx": 6,
+          "turn_range": "Section 6",
+          "sha1": "76d37dd26846446aebab71182ad614768b814742",
+          "model": "gemini-3.6-flash",
+          "summary": "This segment compiles historical exam questions from 2019 through 2026 focusing on the Indian Economy, Union Budget allocations, taxation, export statistics, and key flagship government schemes. It details critical metrics and guidelines for social welfare and infrastructure programs including PMMY, DAY-NRLM, SMILE, PMJJBY, and PM SVANidhi. The compilation also highlights sector-specific policies such as FDI limits, Sarfaesi threshold revisions, and agricultural pricing structures.",
+          "key_facts": [
+            "Spices Board of India operates under the Ministry of Commerce and Industry.",
+            "Under DAY-NRLM, the minimum number of members permitted in a Self-Help Group (SHG) in remote/tribal areas is 5 members.",
+            "PMJJBY entry age limit is 18 to 50 years with an annual premium of Rs. 436.",
+            "Under Budget 2021, the minimum loan size for debt recovery under the SARFAESI Act 2002 was reduced from Rs. 50 lakhs to Rs. 20 lakhs.",
+            "The approved FDI limit for the Defence sector under approved routes was raised to 74%.",
+            "The 11-digit IFSC code reserves its 5th character as '0' (zero) for future use."
+          ],
+          "concepts": [
+            "union budget",
+            "gst council",
+            "pmmy",
+            "day-nrlm",
+            "pmjjby",
+            "sarfaesi act",
+            "fdi limits",
+            "export statistics"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:55:09Z"
+        },
+        {
+          "idx": 7,
+          "turn_range": "Section 7",
+          "sha1": "1f3a49510a7f86d4dff956524e8c1d8e2e2d28d9",
+          "model": "gemini-3.6-flash",
+          "summary": "This segment detailed government welfare initiatives, infrastructure targets, and key policy parameters asked in major bank examinations from 2021 to 2024. Key topics covered include funding limits for startup funds, financial outlays for PLI schemes, and scheme operational durations. It highlights parameters of flagship programs like PMAY-G, National Quantum Mission, and PM-JANMAN alongside MSME support frameworks.",
+          "key_facts": [
+            "PMAY-G implementation for FY 2024-2029 has an outlay of Rs 3,06,137 crore, including a state share of Rs 1 Lakh crore.",
+            "Navratna status allows IREDA to invest up to Rs 1,000 crore without prior GoI approval, while Fund of Funds for Startups (FFS) was approved with Rs 10,000 crore corpus.",
+            "National Quantum Mission is launched for an 8-year duration, and PRITHVI scheme spans 2021 to 2026.",
+            "Mahila Samman Savings Certificate (MSSC) allows partial withdrawals up to 40% of the eligible balance.",
+            "Stand-Up India Scheme loans are repayable over 7 years with a maximum moratorium period of 18 months."
+          ],
+          "concepts": [
+            "pmay-g",
+            "ireda",
+            "fund of funds for startups",
+            "national quantum mission",
+            "pli scheme",
+            "mahila samman savings certificate",
+            "stand-up india",
+            "mgnrega"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:51:38Z"
+        },
+        {
+          "idx": 8,
+          "turn_range": "Section 8",
+          "sha1": "e49120692383a9b14ad152bc41cdf31679dc809c",
+          "model": "gemini-3.6-flash",
+          "summary": "This segment compiles memory-based questions on central government schemes and major leadership appointments from bank mains exams between 2019 and 2026. Key scheme data includes financial targets, age limits, and organizational managers, such as PMJDY financial inclusion parameters and Agriculture Infrastructure Fund allocations. It also tracks historical and recent appointments across regulatory bodies, international agencies, financial institutions, and central ministries.",
+          "key_facts": [
+            "Spectrum auction in Dec 2020 was approved for Rs 3,92,332.70 crore offering a total of 2251.25 MHz.",
+            "Agriculture Infrastructure Fund has a financial outlay of Rs 1 Lakh crore for the duration of FY 2020 to 2029.",
+            "Pradhan Mantri Laghu Vyapari Maan-Dhan Yojana offers Rs 3,000 monthly pension for age group 18-40 years with GST turnover limit up to Rs 1.5 crore.",
+            "Under PMJDY, one woman per SHG is eligible for an overdraft limit of Rs 5,000, while general PMJDY accounts offer an overdraft up to Rs 10,000.",
+            "Key 2025-2026 appointments: Shaji K.V. (NABARD Chairman), Pralhad Joshi (MNRE Minister), R. Doraiswamy (LIC MD & CEO), and Ravneet Kaur (CCI Chair)."
+          ],
+          "concepts": [
+            "pmjdy",
+            "agriculture infrastructure fund",
+            "pm-kusum",
+            "national education policy",
+            "appointments",
+            "union cabinet",
+            "pension schemes",
+            "financial inclusion"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:51:38Z"
+        },
+        {
+          "idx": 9,
+          "turn_range": "Section 9",
+          "sha1": "7e7e549f6e77d3dc3c10d3090e08935c4f7aecd9",
+          "model": "gemini-3.6-flash",
+          "summary": "This section consolidates high-frequency exam questions spanning 2019 to 2026 covering key administrative appointments, civilian and domain-specific awards, and major international summits. High-profile national and international developments include the 72nd National Film Awards hosted in Ekta Nagar, Gujarat, and key Nobel Prize milestones across physics, chemistry, literature, and economics. International event venues and themes are detailed, such as the 17th BRICS Summit in Rio de Janeiro, COP 28 in the UAE, COP 29 in Azerbaijan, and the WEF 2025 theme 'Collaboration for the Intelligent Age'.",
+          "key_facts": [
+            "The 72nd National Film Awards were presented in Ekta Nagar, Gujarat, with 'Article 370' among the winning films.",
+            "Nobel Prizes are awarded across six categories (excluding Mathematics), including attosecond science (Physics 2023) and Lithium-Ion battery development (Chemistry 2019).",
+            "Booker Prize awards a prize money of £50,000, while Vigyan Ratna represents the lifetime achievement category of Rashtriya Vigyan Puraskar.",
+            "Rio de Janeiro, Brazil hosted the 17th BRICS Summit (2025), while France hosted the inaugural International Space Summit 2026.",
+            "WEF 55th Annual Meeting (2025) in Switzerland centered on the theme 'Collaboration for the Intelligent Age'."
+          ],
+          "concepts": [
+            "national film awards",
+            "nobel prize categories",
+            "brics summit",
+            "booker prize",
+            "cop climate summit",
+            "world economic forum",
+            "constitutional appointments",
+            "rashtriya vigyan puraskar",
+            "international space summit"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:47:50Z"
+        },
+        {
+          "idx": 10,
+          "turn_range": "Section 10",
+          "sha1": "b4f9864da756adbcb183b90556fb84646ff90462",
+          "model": "gemini-3.6-flash",
+          "summary": "A comprehensive compilation of competitive examination questions spanning 2019 to 2026 focusing on global and national summits, economic outlooks, and multi-sectoral indices. Key details highlight international events such as G20 hostings (Japan 2019, Saudi Arabia 2020, India 2022) and UN/WEF conferences alongside domestic urban rankings like Swachh Vayu Survekshan (Lucknow ranked 1st in 2026 for >10L population). Additionally, major economic indicators and index rankings are documented, including India's 38th rank in the WIPO Global Innovation Index 2025, NABARD NAFIS rural household average income of Rs 12,698, and IMF's 3.0% global growth projection for 2026.",
+          "key_facts": [
+            "Lucknow secured 1st rank in Swachh Vayu Survekshan 2026 for cities with population above 10 lakh.",
+            "IMF July 2026 WEO projected global economic growth rate at 3.0%, while S&P upgraded India's credit rating to BBB in August 2025.",
+            "According to WIPO's Global Innovation Index 2025, India ranked 38th globally; NABARD's NAFIS reported average monthly rural household income of Rs 12,698 in FY22-23.",
+            "India ranked 2nd globally in the supply of seafarers under the BIMCO-ICS Seafarer Workforce Report 2026.",
+            "Global Peace Index 2025 named Iceland as the most peaceful country, while USA ranked 1st in Network Readiness Index 2024."
+          ],
+          "concepts": [
+            "swachh vayu survekshan",
+            "global innovation index",
+            "world economic outlook",
+            "logistics performance index",
+            "human development index",
+            "g20 summit",
+            "sustainable development goals",
+            "nafis rural income",
+            "global peace index"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:47:50Z"
+        },
+        {
+          "idx": 11,
+          "turn_range": "Section 11",
+          "sha1": "3b4a923b250d1368a519d954b6861b4abbb62f05",
+          "model": "gemini-4-hydrogen",
+          "summary": "This unit spans three General Awareness sections across 2019–2026 banking mains exams: the conclusion of 2019 Global Reports and Indices, the complete 135-question MoUs, Partnerships, and Acquisitions archive, and the opening 2026 Science, Technology, and Defence questions. It tracks major bank stake acquisitions, multilateral development loans, fintech and UPI global tie-ups, and corporate mergers alongside sovereign and international infrastructure agreements. Notable 2026 updates include RBI's 9.99% stake approval for LIC in ICICI Bank, NIPL's UPI expansion to Uzbekistan, and ISRO-CNES collaboration on TRISHNA.",
+          "key_facts": [
+            "Banking stake acquisitions and mergers: RBI approved LIC to acquire up to 9.99% in ICICI Bank (Sept 2026) and SBIFML up to 9.99% in IndusInd Bank; PNB amalgamated with OBC and United Bank of India; LVB merged with Indiabulls Housing Finance; IndusInd Bank merged with BFIL; and RXIL was formed as a SIDBI-NSE JV on Feb 25, 2016.",
+            "Multilateral and EV financing deals: World Bank and SIDBI launched a USD 1 billion default guarantee fund for 2/3-wheeler EVs alongside a USD 300 million NITI Aayog EV risk-sharing instrument; ADB signed a USD 350 million SMILE logistics loan and USD 451 million (TN CKIC) / USD 200 million (Maharashtra roads) loans; IFC extended USD 500 million each to Axis Bank (blue finance) and HDFC Bank (SHG microloans).",
+            "2025-2026 banking and fintech MoUs: PNB launched LUXURA Metal and Parakram Credit Cards with the Indian Army and partnered with BHASHINI; BoB tied up with Mizuho Bank for M&A financing; NIPL partnered with Uzbekistan (Aug 2026) and Universal Postal Union (July 2025) for UPI; and India-EU Marine Plastic Agreement totals Rs. 391 crore.",
+            "Corporate M&A and investments: Tata Steel merged 7 metal companies and committed GBP 1.2 billion at Port Talbot; HSBC AMC acquired 100% of L&T Investment Management for USD 425 million; Manipal Hospitals acquired Columbia Asia for Rs. 2,100 crore; ArcelorMittal Nippon Steel committed Rs. 60,000 crore at Hazira; and CCI approved the Zee-BEPL-Sony merger.",
+            "2019 indices and 2026 science/infra highlights: India ranked 141/163 in Global Peace Index 2019 (Iceland 1st) and 78th in Global Corruption Index 2019, while HDFC Bank topped Forbes World's Best Bank survey; in 2026, GRSE built ORV Sagar Manthan, South Central Railway achieved 100% electrification, Prasar Bharati launched WAVES OTT, and New Pamban Bridge is India's first vertical lift sea bridge."
+          ],
+          "concepts": [
+            "bank mergers and acquisitions",
+            "rbi stake approvals",
+            "multilateral development loans",
+            "upi global expansion",
+            "corporate mous",
+            "trade agreements",
+            "global indices and reports",
+            "ev financing partnerships",
+            "green and blue finance",
+            "infrastructure collaborations"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:47:04Z"
+        },
+        {
+          "idx": 12,
+          "turn_range": "Section 12",
+          "sha1": "08ee89fdb0150c3f81ebb9df6a73ba7ebfe865e5",
+          "model": "gemini-4-hydrogen",
+          "summary": "This unit compiles previous year General Awareness questions from 2019 to 2026 banking and insurance mains examinations covering Science, Technology, Space Missions, Infrastructure, and Defence. It spans ISRO and global space milestones, indigenous naval and missile platforms, bilateral and multilateral military exercises, and emerging AI, digital, and clean-energy initiatives. Key focus areas include exact orbital altitudes, project costs, missile ranges, ship classes, and institutional partnerships frequently tested in SBI PO, IBPS PO, RBI, and LIC exams.",
+          "key_facts": [
+            "Space benchmarks: Union Cabinet approved ISRO's Third Launch Pad at SDSC Sriharikota at Rs. 3984.86 crore; Orbital Venus Mission is targeted for 2028; Gaganyaan targets 400 km orbit, SSLV-D2 targeted 450 km circular orbit, XPoSaT was PSLV-C58's 60th mission (260 tons), Aditya-L1 stays 16 days in Earth-bound orbit, and JWST sits 1.5 million km from Earth.",
+            "Ocean and domestic tech milestones: Matsya 6000 is India's first crewed deep-sea submersible (3 humans), BRO built the world's highest motorable road at Mig La Pass (Oct 2025), Bhashini targets 22 Indian languages, BHISHM Cubes treat up to 200 emergency patients, and KLI submarine cable links Kochi to 11 Lakshadweep islands.",
+            "Defence platforms and ranges: Pralay missile range is 150 to 500 km; INS Vagir is Kalvari-class (Project 75), INS Imphal is 3rd Project 15B Visakhapatnam-class ship, INS Vela is 4th Scorpene-class submarine, INS Nistar is India's first indigenous Diving Support Vessel, and C-Dome is the naval version of Israel's Iron Dome.",
+            "Key military exercises: Zapad 9th edition (Russia and Belarus), Bright Star (Egypt), Surya Kiran (India-Nepal), LA PEROUSE (France-hosted), Nomadic Elephant (India-Mongolia), Yudh Abhyas and Vajra Prahar (India-US), Dustlik (India-Uzbekistan), Garuda (India-France), Pitch Black (India-Australia), Simbex (India-Singapore), Mitra Shakti (India-Sri Lanka), and Ekuverin (India-Maldives).",
+            "AI, rail, and tech acronyms: AADIVANI is MoTA's AI tribal language translator, Sayuj is STPI's startup AI platform, SARAH stands for Smart AI Resource Assistant for Health (WHO), KAVACH is deployed on 1,465 route km, RFID powers FASTag, and NavIC's C stands for Constellation."
+          ],
+          "concepts": [
+            "isro space missions",
+            "military exercises",
+            "indian navy vessels",
+            "defence technology",
+            "artificial intelligence platforms",
+            "missile systems",
+            "railway infrastructure",
+            "static gk acronyms",
+            "quantum and supercomputing",
+            "clean energy innovations"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:47:04Z"
+        },
+        {
+          "idx": 13,
+          "turn_range": "Section 13",
+          "sha1": "a4a5370f866b82aad4a698f80af964ea2434fa11",
+          "model": "gemini-4-hydrogen",
+          "summary": "This segment compiles 2019 to 2026 banking and insurance General Awareness questions spanning Space & Defence technology (2019), Sports & Championships (159 questions), and Books, Authors & Obituaries (part 1, 46 questions). It details India's key defence and space milestones alongside major international sporting venues, championship winners, national sports awards, and athlete-sport associations. The literary section tracks recent Booker and International Booker Prize winners, RBI governor memoirs, and prominent national and international obituaries.",
+          "key_facts": [
+            "Science and defence takeaways include IDRBT developing India's model blockchain platform, ISRO's commercial arm NSIL and Gaganyaan mission, DRDO's Pinaka multi-barrel rocket launcher, Boeing CH-47F Chinooks, and NASA's Dragonfly (Titan) and PUNCH (Sun) missions.",
+            "Major upcoming and recent sports hosts include Ahmedabad (2030 centenary Commonwealth Games), Milano Cortina (2026 Winter Paralympics, March 6-15), Los Angeles (2028 Summer Olympics), and Brisbane (2032 Olympics, 3rd Australian host city).",
+            "Notable sporting records and winners include Dhiraj Bommadevara (2026 Archery World Cup Final gold), India defeating South Africa in Women's Cricket World Cup final, Curtis Campher (first man in professional cricket to take 5 wickets in 5 balls), Harmanpreet Singh (Major Dhyan Chand Khel Ratna 2024), Mirabai Chanu (48 kg gold at 2025 Commonwealth Weightlifting), and 800 gm minimum javelin weight.",
+            "Landmark literary awards include 'Heart Lamp' winning the 2025 International Booker Prize (first short story collection), Yael van der Wouden's 'The Safekeep' winning the 2024 Booker Prize, and Damon Galgut's 'The Promise' winning the 2021 Booker Prize.",
+            "Essential Indian banking and political books include 'Forks in the Road: My Days at RBI and Beyond' by C. Rangarajan, 'Overdraft: Saving the Indian Saver' by Urjit Patel, 'Pandemonium: The Great Indian Banking Tragedy' by Tamal Bandyopadhyay, 'A Nation in Making' by Surendranath Banerjee, and 'The Golden Road' by William Dalrymple."
+          ],
+          "concepts": [
+            "sports championships",
+            "olympic host cities",
+            "cricket records",
+            "booker prize winners",
+            "space and defence tech",
+            "isro and drdo",
+            "banking memoirs",
+            "sports sponsorships",
+            "obituaries",
+            "athlete associations"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:45:57Z"
+        },
+        {
+          "idx": 14,
+          "turn_range": "Section 14",
+          "sha1": "3a3eb3604b14d7a3be5bd9d7acf24c307f90a385",
+          "model": "gemini-4-hydrogen",
+          "summary": "This compilation covers General Awareness questions from 2019 to 2026 banking and insurance mains exams across three major themes: Books, Authors & Obituaries (2019), Important Days & Themes (77 questions), and International Organisations & Headquarters (part 1, 87 questions). It captures recurring static GK mappings such as global agency headquarters, UN observance dates, and landmark economic and biographical publications alongside recent current affairs updates through 2026. The segment also includes notable institutional groupings, development bank programs, and a dense miscellaneous 2019 current affairs block covering RBI digital payment panels, repo-linked deposits, and banking milestones.",
+          "key_facts": [
+            "Key international headquarters include UN Women (New York), IMO (London), WADA (Montreal), IOC (Lausanne), WTO and ITU (Geneva), FATF (Paris), BIS (Basel), UNFCCC (Bonn), Green Climate Fund (Incheon), UN-Habitat (Nairobi), WEF (Cologny/Davos), and IFSC (Gandhinagar).",
+            "Recent geopolitical and grouping updates highlight Indonesia becoming the 10th full member of BRICS in January 2025, the USA withdrawing from WHO in January 2025, ASEAN having 11 members, SCO having 10 permanent members, IORA having 23 members, and EAEU comprising Russia, Belarus, Kazakhstan, Kyrgyzstan, and Armenia.",
+            "Critical financial institution facts cover FSAP jointly conducted by the IMF and World Bank, IBRD established in 1944, IDA established in 1960 for interest-free loans to poorest nations, BRICS Bank formally called New Development Bank, and RBI's Nandan Nilekani committee on digital payments.",
+            "Important observance dates and themes include World Water Day (22 March), National Youth Day (12 January), Human Rights Day (10 December), Lokpal Diwas (16 January 2025), 18th Pravasi Bharatiya Divas 2025 theme ('Diaspora's contribution to a Viksit Bharat'), National Space Day (23 August 2024), and UN declaring 2025 as the International Year of Quantum Science and Technology.",
+            "High-frequency book-author pairs include 'The Third Pillar' by Raghuram Rajan, 'Planned Economy of India' by M. Visvesvaraya, 'The Argumentative Indian' by Amartya Sen, 'Lessons Life Taught Me Unknowingly' by Anupam Kher, and 'How to Avoid a Climate Disaster' by Bill Gates."
+          ],
+          "concepts": [
+            "international headquarters",
+            "un observances",
+            "brics membership",
+            "world bank and imf",
+            "important days and themes",
+            "static banking gk",
+            "books and authors",
+            "obituaries",
+            "regional groupings",
+            "fatf and bis"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:45:57Z"
+        },
+        {
+          "idx": 15,
+          "turn_range": "Section 15",
+          "sha1": "0dba08710f978cfe04f680969872787116da83af",
+          "model": "gemini-3.6-flash",
+          "summary": "This segment reviews bank mains exam questions from 2019 to 2026 across international organizations, Indian polity, constitutional provisions, and environmental geography. It details key governance structures, such as the 3 Union Territories with legislative assemblies and constitutional appointments by the President. Environment and geography topics cover national parks, tiger reserves, and Ramsar sites, alongside global economic agreements like the G7 global corporate tax minimum.",
+          "key_facts": [
+            "G7 Finance Ministers agreed on a 15% minimum global corporate tax rate for multinational companies.",
+            "Only 3 Union Territories in India have their own Legislative Assembly: Delhi, Puducherry, and Jammu & Kashmir.",
+            "Article 112 of the Indian Constitution refers to the Union Budget as the Annual Financial Statement (AFS).",
+            "An Electronic Voting Machine (EVM) has a maximum capacity to record 2,000 votes.",
+            "Sundarban Wetland is the largest Ramsar Site in India by area, while Kuno National Park hosted the first translocated cheetahs from Namibia under Project Cheetah."
+          ],
+          "concepts": [
+            "international organizations",
+            "indian polity",
+            "constitutional provisions",
+            "ramsar sites",
+            "national parks",
+            "evm specifications",
+            "global tax policy"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:45:23Z"
+        },
+        {
+          "idx": 16,
+          "turn_range": "Section 16",
+          "sha1": "97e1ca35226b2476f4bfe07f5456dfcbd7b258eb",
+          "model": "gemini-3.6-flash",
+          "summary": "This section compiles general awareness and static GK exam questions from bank mains examinations between 2019 and 2026, focusing on geography, infrastructure, and art and culture. Key geography highlights include the Krem Puri sandstone cave in Meghalaya, the 19,300-foot high Umling La Pass, and Census 2011 data. Cultural coverage details UNESCO World Heritage additions such as Sarnath as India's 45th site, regional GI tags, traditional festivals, and historical architectural styles.",
+          "key_facts": [
+            "Umling La Pass in Ladakh, constructed by BRO, sits at an elevation of 19,300 feet.",
+            "Sarnath was designated as India's 45th UNESCO World Heritage Site.",
+            "According to the 2011 Census, the rural population of India stands at 833.1 million.",
+            "Shri Ram Janmbhoomi Mandir in Ayodhya was designed in the Nagara style of temple architecture.",
+            "The year 2021 marked the 50th anniversary of the signing of the Ramsar Convention."
+          ],
+          "concepts": [
+            "ramsar sites",
+            "unesco heritage",
+            "static gk",
+            "indian geography",
+            "gi tags",
+            "temple architecture",
+            "census 2011"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:45:23Z"
+        },
+        {
+          "idx": 17,
+          "turn_range": "Section 17",
+          "sha1": "0565d6dcea9a553fde2c8c0b58c65355af88ba22",
+          "model": "gemini-3.6-flash",
+          "summary": "Compilation of general awareness and static GK questions from major banking mains exams spanning 2019 to 2021 (IBPS PO/Clerk/RRB, SBI PO/Clerk, RBI Assistant/Grade B, LIC, EPFO, and ESIC). Key topics covered include country capitals, currencies, national and international organizations, geographic statistics, sports figures, and historical milestones. Essential numerical and factual details include population stats, crop classifications, and institutional headquarters across India and globally.",
+          "key_facts": [
+            "Geographical & Demographic facts: 3rd most populated country is the USA; 2nd largest tea and tobacco producer is India; highest renewable water resource state is Brazil; 21 zeros exist in Kotipakoti.",
+            "Capitals & Currencies: Riga (Latvia), Reykjavík (Iceland), Budapest (Hungary), Tehran (Iran), Cairo (Egypt), Vientiane (Laos), Hanoi (Vietnam), Helsinki (Finland), Manila (Philippines), Freetown (Sierra Leone), Brasilia (Brazil); South Korea uses Won, Oman uses Omani Rial, UK uses Pound Sterling, Philippines uses Peso.",
+            "Institutional Locations: Serum Institute of India (Pune), Tropical Forest Research Institute (Jabalpur), Vikram Solar (Kolkata), Public Affairs Centre & Indian Institute of Astrophysics (Bengaluru), Indian Institute of Biotechnology (Hyderabad).",
+            "Historical & Electoral Milestones: First Indian woman governor was Sarojini Naidu; Doctrine of Lapse devised by Lord Dalhousie; highest Lok Sabha 2019 polling station was Tashigang, HP (15,256 ft); first US city to ban facial recognition was San Francisco."
+          ],
+          "concepts": [
+            "static gk",
+            "banking mains general awareness",
+            "country capitals",
+            "world currencies",
+            "national institutions",
+            "demographic statistics",
+            "geographical facts",
+            "historical milestones"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:43:58Z"
+        }
+      ],
+      "distilled_at": "2026-12-01T04:01:24Z",
+      "distilled_path": "distilled/miscellaneous/document.md",
+      "part_paths": [
+        "distilled/miscellaneous/document - Part 01.md",
+        "distilled/miscellaneous/document - Part 02.md"
+      ]
     },
     "chats/Fixing GitHub Actions Workflow Errors.md": {
       "sha1": "1bbddf6293d988d2d850b30d80e251aa7ca70f95",
@@ -36,26 +535,254 @@
       "title": "Fixing GitHub Actions Workflow Errors",
       "date": "2026-11-28",
       "mtime": 1795878840.0,
-      "model": "gemini-3.5-flash-lite",
-      "summary": "Resolved GitHub Actions build failures caused by runner updates from Ubuntu 24.04 to 26.04 which removed legacy packages like `libgdk-pixbuf2.0-0`. Optimized the PDF building workflow and implemented incremental updates with `pypdf` to drastically reduce GitHub minutes and Git history bloat.",
+      "model": "gemini-3.6-flash",
+      "summary": "(8 segments) Unit 1 presents the complete drop-in implementation of Option A for incremental PDF rendering and stitching. Google Apps Script tracks turn count (tc) and a SHA-256 prefix hash (th) to queue only new delta turns to GitHub Actions when earlier turns are untouched. render.py compiles the delta markdown into PDF bytes using WeasyPrint and MathJax v3, retrieves the base PDF from Google Drive via a get_pdf webhook, and merges them using pypdf. If the existing PDF exceeds 15 MB, it automatically rolls over to a new (Part N).pdf file while preserving previous parts. Analysis of GitHub Actions workflow optimization using incremental rend",
       "key_facts": [
-        "Updated Ubuntu package dependencies to `libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0`.",
-        "Fixed pip installation errors on modern Ubuntu versions by adding `--break-system-packages`.",
-        "Option A Incremental Updates: Reduced render time by ~95% and Git commit sizes by ~98% on large chat sessions.",
-        "Ensured workflow directory follows strict case sensitivity (`.github/workflows/`)."
+        "Apps Script consumer limits: 90 min/day trigger runtime limit, 20,000 URL Fetch calls/day, 6 min script runtime execution limit, and 50 MB UrlFetchApp payload cap.",
+        "GitHub Actions execution savings: On 500k-token chats, execution minutes drop by 75%–90% per update (~0.7 min vs 2.5–9 min), maintaining monthly consumption around 150–250 mins (~8%–12% of 2,000 free mins).",
+        "Rendering & Git bloat efficiency: MathJax/WeasyPrint render time is reduced by ~95%+, and Git history commit size drops by ~98% (50x–100x less bloat, pushing ~40–60 KB JSON instead of 2.5–6 MB).",
+        "PDF rollover safety: Implements a 15 MB PDF size rollover threshold to split multi-part PDFs and prevent Apps Script Drive blob and memory overhead failures.",
+        "Incremental delta rendering uses pypdf.PdfWriter to append newly rendered delta pages to the existing PDF fetched from Google Drive via get_pdf webhook.",
+        "Google Apps Script stores tc (turn count) and th (SHA-256 turn prefix hash via Utilities.computeDigest) to verify prompt integrity before delta slicing (chat.turns.slice(prev.tc)).",
+        "PDF file size threshold set to 15 MB (15 * 1024 * 1024 bytes); crossing it triggers mode = 'new_part' to roll over to (Part 2).pdf without trashing Part 1.",
+        "doPost(e) includes an expectedTc guard to reject stale out-of-order delta callbacks and handle Drive file renames without re-queuing GitHub workflows."
       ],
       "concepts": [
-        "github actions",
-        "weasyprint",
-        "ci/cd optimization",
+        "github actions free tier",
         "incremental pdf rendering",
-        "ubuntu-latest",
-        "git bloat reduction"
+        "google apps script limits",
+        "urlfetchapp quotas",
+        "pypdf merging",
+        "git history bloat",
+        "weasyprint render optimization",
+        "mathjax pdf processing",
+        "incremental rendering",
+        "pypdf",
+        "pdf merging",
+        "google apps script",
+        "sha-256 hashing",
+        "weasyprint",
+        "size threshold",
+        "rollover",
+        "github api limits",
+        "payload size limits",
+        "git rev-parse",
+        "v8 heap limits"
       ],
       "mistakes": [],
       "mocks": [],
-      "distilled_at": "2026-11-30T06:25:48Z",
-      "distilled_path": "distilled/miscellaneous/Fixing GitHub Actions Workflow Errors.md"
+      "segments": [
+        {
+          "idx": 1,
+          "turn_range": "Turns 1-3",
+          "sha1": "7422e564d890ae714f9baaafb4e796a1abfbff54",
+          "model": "gemini-3.6-flash",
+          "summary": "Resolved CI/CD pipeline failures in a GitHub Actions workflow building PDFs from Google AI Studio chats pushed via Google Apps Script. Fixed package resolution errors on Ubuntu 26.04 runners by updating WeasyPrint system dependencies and adding --break-system-packages for Python pip. Corrected repository directory casing to .github/workflows and resolved Google Apps Script HTTP 401 errors by configuring Web App access to 'Anyone' and adding exponential backoff retries for script lock timeouts.",
+          "key_facts": [
+            "Ubuntu 26.04 runner update removed libgdk-pixbuf2.0-0 in favor of libgdk-pixbuf-2.0-0, while modern WeasyPrint only requires libpango-1.0-0, libharfbuzz0b, libpangoft2-1.0-0, and libharfbuzz-subset0.",
+            "GitHub Actions runners enforce case sensitivity, failing to detect workflows stored in .GitHub/workflows instead of .github/workflows.",
+            "Google Apps Script Web App webhooks called from external runners return 401 HTML login pages unless 'Who has access' is explicitly set to 'Anyone' and the URL ends with /exec.",
+            "Handling concurrency between background Drive scanning and webhook callbacks requires implementing a 4-attempt exponential delay retry loop for lock timeout errors in render.py."
+          ],
+          "concepts": [
+            "github actions",
+            "ubuntu 26.04",
+            "weasyprint",
+            "google apps script",
+            "webhooks",
+            "pep 668",
+            "lock timeout",
+            "http 401"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:59:38Z"
+        },
+        {
+          "idx": 2,
+          "turn_range": "Turns 4-4",
+          "sha1": "facfe3fa8d2817d90a065b38c214758c6995a986",
+          "model": "gemini-3.6-flash",
+          "summary": "Investigated formatting and math rendering issues in a WeasyPrint PDF generation pipeline where LaTeX formulas appeared as raw code or got corrupted during Markdown conversion. Diagnosed the root cause as CommonMark stripping formatting inside LaTeX blocks and Google AI Studio exporting missing newlines before bullet items. Implemented a MathJax v3 SVG rendering pipeline using Node.js (mathjax-full) integrated into Python's render.py alongside a regex-based inline bullet restoration state machine.",
+          "key_facts": [
+            "WeasyPrint does not natively render MathML or browser JS (MathJax), requiring pre-rendering of LaTeX math ($...$, $$...$$) into vector SVG paths.",
+            "Using mathjax-full with fontCache: 'none' generates self-contained <svg> elements with inline paths that render without external fonts or CSS hacks in WeasyPrint.",
+            "MarkdownIt CommonMark parser corrupts LaTeX formulas (eating _, *, \\) if math tokens are not stashed into placeholders before Markdown rendering.",
+            "AI Studio exports often omit newlines before bullet items (creating :* or .* artifacts), which can be repaired using an inline state-machine checking italic context."
+          ],
+          "concepts": [
+            "weasyprint",
+            "mathjax",
+            "svg math",
+            "markdown-it",
+            "latex rendering",
+            "github actions",
+            "python",
+            "node.js"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:59:38Z"
+        },
+        {
+          "idx": 3,
+          "turn_range": "Turns 5-6",
+          "sha1": "d5f098d9889c2c58191f5215c8909e548acc60d0",
+          "model": "gemini-3.6-flash",
+          "summary": "This turn investigates workflow queue behavior, identifying why past chats were not re-processed and isolating two critical bugs in Google Apps Script. It reveals how regex pattern matching on `\\s+` collapsed sentence endings into broken bullets (`:*` and `.*`), and how continuous 220-second ScriptLocks starved `doPost` calls. A dedicated `requeueAllPastChats()` function is introduced to reset state timestamps without creating duplicate files in Drive.",
+          "key_facts": [
+            "JavaScript regex `\\s+` matches newlines (`\\n`), which inadvertently merged sentence-ending punctuation with list bullet stars.",
+            "Long-running global script locks in `syncCleanMarkdown()` cause timeout errors in webhook entry points (`doPost()`).",
+            "Clearing state timestamps (`st.t`, `st.pt`, `st.qt`, `st.qa`) while retaining file IDs (`st.m`, `st.p`) enables in-place backfilling without duplicate files.",
+            "An execution guard of 220 seconds breaks large chat migration batches cleanly across 15-minute scheduled triggers."
+          ],
+          "concepts": [
+            "regex",
+            "scriptlock",
+            "google apps script",
+            "properties-service",
+            "webhooks",
+            "queue management",
+            "automated backfill",
+            "github api"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:59:08Z"
+        },
+        {
+          "idx": 4,
+          "turn_range": "Turns 7-8",
+          "sha1": "54ff75eadf5392614a8f95f82dd432f0cd2bf871",
+          "model": "gemini-3.6-flash",
+          "summary": "This segment provides a complete Google Apps Script (`Code.gs`) implementation to synchronize AI Studio chats to Markdown in Drive and trigger PDF generation on GitHub Actions. It addresses execution lock issues where `requeueAllPastChats()` skips runs due to active cache locks (`gh_sync_running`). It also fixes MathJax LaTeX equation fallbacks by explicitly pinning `mathjax-full@3` in npm to avoid breaking path structure changes introduced in v4.",
+          "key_facts": [
+            "Pinning `mathjax-full@3` prevents breaking path changes (`js/` to `cjs/`) present in MathJax v4 releases.",
+            "Apps Script relies on `CacheService` (`gh_sync_running`, 300s timeout) to prevent duplicate concurrent executions of `syncCleanMarkdown`.",
+            "Math formulas encapsulated in `$...$` and `$$...$$` are stashed prior to regex cleanup to prevent syntax mangling.",
+            "`LockService.getScriptLock().waitLock(10000)` is isolated to script property updates to prevent blocking incoming webhook `doPost` requests."
+          ],
+          "concepts": [
+            "google apps script",
+            "mathjax",
+            "weasyprint",
+            "driveapi",
+            "regex",
+            "concurrency",
+            "cache-service",
+            "error handling"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:59:08Z"
+        },
+        {
+          "idx": 5,
+          "turn_range": "Turns 9-10",
+          "sha1": "ace4975b6d2f62a919facd4cb26e68c5e2fd8870",
+          "model": "gemini-3.6-flash",
+          "summary": "This discussion provides the full YAML configuration and Python render engine script for an automated AI Studio PDF rendering workflow using GitHub Actions and MathJax. It diagnoses the HTTP 422 error caused by placing workflow files outside the `.github/workflows/` directory or using incorrect indentation. Additionally, it breaks down GitHub Free tier constraints, showing how 2,000 monthly Linux runner minutes easily cover the workload without incurring cost.",
+          "key_facts": [
+            "GitHub Free tier private repositories include 2,000 Actions minutes/month (ubuntu-latest multiplier is 1x) and 500 MB of storage with a default $0 spending limit.",
+            "Workflow files must be stored in exact lowercase path `.github/workflows/build-pdfs.yml` for GitHub Actions to parse `workflow_dispatch` triggers.",
+            "REST API rate limits permit 1,000 requests/hour for automatic GITHUB_TOKEN and 5,000 requests/hour for Personal Access Tokens.",
+            "Individual job execution limit is 6 hours (360 minutes), while `build-pdfs.yml` enforces a 30-minute timeout and single-job concurrency control."
+          ],
+          "concepts": [
+            "github actions",
+            "workflow_dispatch",
+            "rate limits",
+            "weasyprint",
+            "mathjax",
+            "python",
+            "yaml",
+            "automation"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:59:08Z"
+        },
+        {
+          "idx": 6,
+          "turn_range": "Turns 11-13",
+          "sha1": "34f2e1129e37072b6f5c2014ea79038c0c57acd9",
+          "model": "gemini-3.6-flash",
+          "summary": "Unit 2 analyzes resource and API bottlenecks when processing long session chats (500k+ tokens) with small incremental updates in GitHub Actions and Google Apps Script. It reveals a critical GitHub REST API limitation where GET /contents/{path} fails with 403 too_large for files over 1 MB, causing job deletion scripts to fail silently unless SHA is retrieved via git rev-parse HEAD:{path}. It evaluates runner hardware specs (4 vCPUs, 16 GB RAM), Apps Script UrlFetchApp 50 MB payload caps, V8 heap memory constraints (20-35 MB PDF limit), and WeasyPrint's super-linear performance degradation on 500+ page PDFs. Finally, it outlines Option A (pypdf merging) and Option B (separate continuation files) as solutions to eliminate full re-renders of massive sessions.",
+          "key_facts": [
+            "GitHub Contents API GET /contents/{path} returns 403 too_large for files > 1 MB; using git rev-parse HEAD:{path} locally retrieves the SHA for job deletion without size limits.",
+            "Standard GitHub-hosted Linux runners provide 4 vCPUs, 16 GB RAM, and 14 GB SSD storage.",
+            "Google Apps Script UrlFetchApp has a 50 MB payload cap, while doPost V8 heap limits crash around 20-35 MB when handling base64-encoded PDFs.",
+            "WeasyPrint exhibits super-linear performance degradation on large documents spanning 500-1000+ pages."
+          ],
+          "concepts": [
+            "github api limits",
+            "payload size limits",
+            "git rev-parse",
+            "v8 heap limits",
+            "weasyprint performance",
+            "incremental updates",
+            "long session chats"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:57:41Z"
+        },
+        {
+          "idx": 7,
+          "turn_range": "Turns 14-14",
+          "sha1": "f74f519c5b0ea10720934a887ede03d0f588e41e",
+          "model": "gemini-3.6-flash",
+          "summary": "Unit 1 presents the complete drop-in implementation of Option A for incremental PDF rendering and stitching. Google Apps Script tracks turn count (tc) and a SHA-256 prefix hash (th) to queue only new delta turns to GitHub Actions when earlier turns are untouched. render.py compiles the delta markdown into PDF bytes using WeasyPrint and MathJax v3, retrieves the base PDF from Google Drive via a get_pdf webhook, and merges them using pypdf. If the existing PDF exceeds 15 MB, it automatically rolls over to a new (Part N).pdf file while preserving previous parts.",
+          "key_facts": [
+            "Incremental delta rendering uses pypdf.PdfWriter to append newly rendered delta pages to the existing PDF fetched from Google Drive via get_pdf webhook.",
+            "Google Apps Script stores tc (turn count) and th (SHA-256 turn prefix hash via Utilities.computeDigest) to verify prompt integrity before delta slicing (chat.turns.slice(prev.tc)).",
+            "PDF file size threshold set to 15 MB (15 * 1024 * 1024 bytes); crossing it triggers mode = 'new_part' to roll over to (Part 2).pdf without trashing Part 1.",
+            "doPost(e) includes an expectedTc guard to reject stale out-of-order delta callbacks and handle Drive file renames without re-queuing GitHub workflows."
+          ],
+          "concepts": [
+            "incremental rendering",
+            "pypdf",
+            "pdf merging",
+            "google apps script",
+            "sha-256 hashing",
+            "weasyprint",
+            "size threshold",
+            "rollover"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:57:41Z"
+        },
+        {
+          "idx": 8,
+          "turn_range": "Turns 15-15",
+          "sha1": "21c8ef277df9baa0b4c440010b393da50a50fb38",
+          "model": "gemini-3.6-flash",
+          "summary": "Analysis of GitHub Actions workflow optimization using incremental rendering and pypdf merging (Option A) for converting large LLM chat sessions into PDFs. On a 500k-token session with 10k new tokens, rendering time drops by ~95%+ (from 2–8+ minutes down to 2–4 seconds), reducing total runner execution time to ~40–45 seconds (~0.7 min including boot). Additionally, commit payloads shrink by ~98% (from ~2.5–6+ MB to ~40–60 KB JSON), protecting Apps Script payload caps (50 MB) and avoiding repository bloat.",
+          "key_facts": [
+            "Apps Script consumer limits: 90 min/day trigger runtime limit, 20,000 URL Fetch calls/day, 6 min script runtime execution limit, and 50 MB UrlFetchApp payload cap.",
+            "GitHub Actions execution savings: On 500k-token chats, execution minutes drop by 75%–90% per update (~0.7 min vs 2.5–9 min), maintaining monthly consumption around 150–250 mins (~8%–12% of 2,000 free mins).",
+            "Rendering & Git bloat efficiency: MathJax/WeasyPrint render time is reduced by ~95%+, and Git history commit size drops by ~98% (50x–100x less bloat, pushing ~40–60 KB JSON instead of 2.5–6 MB).",
+            "PDF rollover safety: Implements a 15 MB PDF size rollover threshold to split multi-part PDFs and prevent Apps Script Drive blob and memory overhead failures."
+          ],
+          "concepts": [
+            "github actions free tier",
+            "incremental pdf rendering",
+            "google apps script limits",
+            "urlfetchapp quotas",
+            "pypdf merging",
+            "git history bloat",
+            "weasyprint render optimization",
+            "mathjax pdf processing"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:43:58Z"
+        }
+      ],
+      "distilled_at": "2026-12-01T04:01:24Z",
+      "distilled_path": "distilled/miscellaneous/Fixing GitHub Actions Workflow Errors.md",
+      "part_paths": []
     },
     "chats/Optimizing Two-Step LLM Routing.md": {
       "sha1": "909bb04931041f1319e4459b1f7eb990252abde3",
@@ -63,28 +790,393 @@
       "title": "Optimizing Two-Step LLM Routing",
       "date": "2026-11-27",
       "mtime": 1795792320.0,
-      "model": "gemini-3.6-flash",
-      "summary": "Architects RAG-like capabilities within Google AI Studio Playground using GitHub as a document store and native URL Context without vector databases. Outlines four methods including sharded bundles, an llms.txt two-step router, GitHub Pages search grounding, and private repo sync. Addresses CDN caching gotchas and includes Google Apps Script code for automated GitHub repository syncing.",
+      "model": "gemini-3.6-flash+partial",
+      "summary": "(13 segments) Debugged a Google Apps Script automation that processes Google AI Studio chats, generates clean Markdown files, queues PDFs for GitHub workflow rendering, and selectively syncs knowledge base content to a public GitHub repository. Addressed a Drive folder hierarchy bug where typing slashes in folder names created literal flat folder titles at root rather than nested paths. Updated Apps Script traversal logic (resolveKbTarget_) and implemented low-level Git Data API calls for batched commit tree creation. Complete Google Apps Script implementation for orchestrating AI Studio chat syncing to Markdown, PDF generation, and public Kn",
       "key_facts": [
-        "Use raw.githubusercontent.com or raw Gists instead of GitHub blob URLs to prevent token waste from HTML UI wrappers.",
-        "URL Context supports up to 20 raw URLs per request with individual files up to 34 MB within model context bounds.",
-        "Bypass 5-minute CDN caching or stale web index data by appending query strings like ?v=2 or referencing specific commit SHAs.",
-        "Bundle repos into clean 1 MB files using repomix --split-output 1mb for straightforward drag-and-drop or sharded prompts."
+        "Folder & File tagging: Detects [kb] and [core] tags on folder names (e.g., English[KB]) up to 6 levels deep in Drive hierarchy, mapping output paths to core/*.md or chats/*/*.md.",
+        "Dispatch Timing & Thresholds: Debounces PDF builds with 25-minute chat idle time and 4-hour batch intervals; debounces KB syncs with 15-minute idle time, 4-hour batch intervals, and max 25 files per commit payload.",
+        "Single PDF Size Threshold: Sets MAX_SINGLE_PDF_BYTES to 15 MB (15 * 1024 * 1024 bytes) before splitting chat PDFs into multi-part continuation documents.",
+        "Text & Artifact Cleaning: Uses placeholder stashing (\\u0000CD_n\\u0000 for code blocks, \\u0000MT_n\\u0000 for LaTeX math) during regex text sanitization to prevent corrupting code syntax or equations.",
+        "Google Drive UI creates flat folder names containing literal slashes (e.g., 'Google AI Studio/KB/English') when users type path strings instead of creating nested subfolders.",
+        "Apps Script PropertiesService state map tracks file update timestamps (t), Markdown IDs (m), PDF IDs (p), turn counts (tc), and target GitHub KB paths (kbTarget).",
+        "Selective knowledge base publishing filters files by folder context or [kb] / [core] tags, routing outputs to core/ or chats/ directory structures in GitHub.",
+        "Batched commits to GitHub repositories without git CLI rely on GitHub Git Data API endpoint chain: fetch ref SHA -> get base tree SHA -> create blobs -> build tree -> create commit -> patch ref."
       ],
       "concepts": [
-        "rag",
-        "llm routing",
-        "google ai studio",
-        "url context",
-        "github raw",
-        "llms.txt",
-        "repomix",
-        "google apps script"
+        "google apps script",
+        "drive chat syncing",
+        "github tree api batch commit",
+        "knowledge base publishing",
+        "pdf generation debouncing",
+        "markdown text sanitization",
+        "latex math stashing",
+        "folder tag resolution",
+        "google drive api",
+        "github git data api",
+        "markdown sync",
+        "state management",
+        "propertyservice",
+        "knowledge base",
+        "batch commits",
+        "apps script",
+        "selective sync",
+        "ai-kb",
+        "github actions",
+        "github pat"
       ],
       "mistakes": [],
       "mocks": [],
-      "distilled_at": "2026-12-01T03:17:56Z",
-      "distilled_path": "distilled/miscellaneous/Optimizing Two-Step LLM Routing.md"
+      "segments": [
+        {
+          "idx": 1,
+          "turn_range": "Turns 1-9",
+          "sha1": "74b73684fcd252a408a02d865820e6cc06050448",
+          "model": "extractive",
+          "summary": "First, Two Crucial Rules for GitHub + URL Context Always use `raw.githubusercontent.com` (or GitHub Gist `/raw`), NOT `github.com/user/repo/blob/...`:**",
+          "key_facts": [
+            "First, Two Crucial Rules for GitHub + URL Context",
+            "Always use `raw.githubusercontent.com` (or GitHub Gist `/raw`), NOT `github.com/user/repo/blob/...`:**",
+            "Public repos only:**",
+            "Method 1: The \"Saved Prompt + Sharded Bundles\" Setup (Best for < 20 Files / Medium KBs)",
+            "Organize your repo into topic files** (e.g., `docs/architecture.md`, `docs/api-spec.md`, `notes/decisions.md`)."
+          ],
+          "concepts": [
+            "optimizing",
+            "two-step",
+            "routing",
+            "first",
+            "crucial",
+            "rules",
+            "github",
+            "context"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T04:01:24Z"
+        },
+        {
+          "idx": 2,
+          "turn_range": "Turns 10-14",
+          "sha1": "c784f4d45aaf38fe0ff4cef7938ab46c4b0dfaf1",
+          "model": "extractive",
+          "summary": "Google Docs natively supports **File → Download → Markdown (.md)** AND (as of Oct 2026!) Google Drive / Docs natively opens and edits `.md` files directly in Markdown Mode without converting them! In Google AI Studio, you *can* attach files from Google Drive manually per prompt—**however**, that's static attachment per chat (not dynamic RAG across dozens of folders, and doesn't auto-sync when files are edited afte",
+          "key_facts": [
+            "Google Docs natively supports **File → Download → Markdown (.md)** AND (as of Oct 2026!) Google Drive / Docs natively opens and edits `.md` files directly in Markdown Mode without converting them!",
+            "In Google AI Studio, you *can* attach files from Google Drive manually per prompt—**however**, that's static attachment per chat (not dynamic RAG across dozens of folders, and doesn't auto-sync when files are edited afte",
+            "Quickest Option (Manual Upload from Android/Desktop — 2 Minutes, Zero Extra Setup):**",
+            "If your Drive files are `.md` or `.txt`:**",
+            "Go to `inikashx-hub/ai-kb` → navigate into `kb/core/` (or create `kb/<topic>/` with a tiny placeholder file first so the folder exists) → tap **Add file → Upload files**."
+          ],
+          "concepts": [
+            "optimizing",
+            "two-step",
+            "routing",
+            "google",
+            "docs",
+            "natively",
+            "supports",
+            "file"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T04:01:24Z"
+        },
+        {
+          "idx": 3,
+          "turn_range": "Turns 15-18",
+          "sha1": "915002a17bc46ddfc5346df30926761ae0d84f9e",
+          "model": "extractive",
+          "summary": "What to Set Instead (Tap the Tune/Sliders Icon at Top Right): Tools → URL context:** Toggle **ON** *(this is the only required switch)*.",
+          "key_facts": [
+            "What to Set Instead (Tap the Tune/Sliders Icon at Top Right):",
+            "Tools → URL context:** Toggle **ON** *(this is the only required switch)*.",
+            "Thinking level** *(optional)*: Leave at default (or set higher for complex multi-file lookups, lower for faster 1-turn answers).",
+            "It actually worked!** Look at your last two screenshots:",
+            "Gemini fetched both `hot-recent.md` and `llms.txt` directly from `raw.githubusercontent.com` (**Sources 1 & 2**)."
+          ],
+          "concepts": [
+            "optimizing",
+            "two-step",
+            "routing",
+            "instead",
+            "tune",
+            "sliders",
+            "icon",
+            "right"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T04:01:24Z"
+        },
+        {
+          "idx": 4,
+          "turn_range": "Turns 19-20",
+          "sha1": "91db0c8b583575c2f9af2b9f860a511a4ca425f1",
+          "model": "extractive",
+          "summary": "Untitled prompt Evidence Scope & Archive Structure",
+          "key_facts": [
+            "Untitled prompt",
+            "Evidence Scope & Archive Structure",
+            "`FILE: chats/document.md [Part 5/13]`** contains the tail of Chapter 2 (*Banking & Financial Awareness*, Q593–Q642), the entire Chapter 3 (*Indian Economy & Union Budget*, 156 Qs: Q1–Q156), and the start of Chapter 4 (*G",
+            "`FILE: chats/document.md [Part 6/13]`** contains Chapter 4 (*Government Schemes & Initiatives*) Q72–Q286 retrieved before browse snippet truncation.",
+            "`FILE: chats/document.md [Part 7/13]`** begins in Chapter 5 (*Appointments & Resignations*) and continues into Chapter 6 (*Awards & Honours*), confirming that Chapter 4 ends inside Part 6. *(Note: Chapter 4 Q20–Q71 in Pa"
+          ],
+          "concepts": [
+            "optimizing",
+            "two-step",
+            "routing",
+            "untitled",
+            "prompt",
+            "evidence",
+            "scope",
+            "archive"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T04:01:24Z"
+        },
+        {
+          "idx": 5,
+          "turn_range": "Turns 21-21",
+          "sha1": "2152ef02790702ade9ba518566a20bf5aadffbe9",
+          "model": "extractive",
+          "summary": "Knowledge Base Index (Tier 2 Cold Bundles) Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.",
+          "key_facts": [
+            "Knowledge Base Index (Tier 2 Cold Bundles)",
+            "Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.",
+            "Part 1’s Table of Contents poisoned Parts 2–23:**",
+            "Body chapter headers didn't match the old regex:**",
+            "The Fix (3 Tweaks in `build-kb.py`)"
+          ],
+          "concepts": [
+            "optimizing",
+            "two-step",
+            "routing",
+            "knowledge",
+            "base",
+            "index",
+            "tier",
+            "cold"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T04:01:24Z"
+        },
+        {
+          "idx": 6,
+          "turn_range": "Turns 22-24",
+          "sha1": "8a5b08fd170f44a23e68749f6572c7ab74e0313c",
+          "model": "extractive",
+          "summary": "Knowledge Base Index (Tier 2 Cold Bundles) Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.",
+          "key_facts": [
+            "Knowledge Base Index (Tier 2 Cold Bundles)",
+            "Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.",
+            "Why `18. Countries...` still leaked onto Parts 2–23:**",
+            "Why body chapters didn't override it:**",
+            "(Good news: Thanks to the new `Preview:` lines, you can already see right in `llms.txt` that **all 342 questions of Chapter 4 live cleanly inside `Part 9`, `Part 10`, and `Part 11`**!)*"
+          ],
+          "concepts": [
+            "optimizing",
+            "two-step",
+            "routing",
+            "knowledge",
+            "base",
+            "index",
+            "tier",
+            "cold"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T04:01:24Z"
+        },
+        {
+          "idx": 7,
+          "turn_range": "Turns 25-26",
+          "sha1": "cfccb74805a323448c0be2dffd176cf8a862b38a",
+          "model": "gemini-3.6-flash",
+          "summary": "This unit details updates to build-kb.py to support automated and flexible static 1-turn Subject Packs constrained to <=35 KB per file for Google AI Studio URL context. The script parses table-of-contents structures from multi-chapter compendiums to construct topic-specific packs (such as ch04-government-schemes) and standalone chat bundles. It also introduces user-controlled wildcard matching via packs.json, generating a ready-to-use URL cheat sheet at _ai_bundles/packs-list.txt alongside unified System Instructions.",
+          "key_facts": [
+            "MAX_PART_BYTES is enforced at 35,000 bytes to match AI Studio Playground's URL-context browse truncation ceiling",
+            "Multi-chapter compendiums are auto-split by TOC regex pattern detection into chapter sub-packs (e.g., ch01-rbi-monetary-policy)",
+            "Optional packs.json file allows wildcard string matching (e.g., ch04-*, core) to construct user-defined dynamic packs",
+            "_ai_bundles/packs-list.txt compiles single-turn copy-paste URL blocks capped at <= 20 URLs per prompt",
+            "System instructions are unified to handle both 1-turn prompt queries with direct pack URLs and 2-turn fallback discovery using llms.txt"
+          ],
+          "concepts": [
+            "build-kb.py",
+            "subject packs",
+            "url context",
+            "packs-list.txt",
+            "packs.json",
+            "compendium splitting",
+            "system instructions",
+            "retrieval grounding"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T04:00:53Z"
+        },
+        {
+          "idx": 8,
+          "turn_range": "Turns 27-31",
+          "sha1": "ecc7b0025722a6e041c8fb1f8072ef8be4870e30",
+          "model": "gemini-3.6-flash",
+          "summary": "This unit provides instructions for configuring custom subject packs via a packs.json file in the ai-kb repository root and details strategies to prevent hitting platform compute and storage limits. At a generation volume of 50 long chats per day (10,000 tokens each), pipelines risk exceeding private GitHub Actions runner minutes, Google Apps Script daily runtime caps, and AI Studio prompt limits. Recommended solutions include pre-filtering or distilling raw chats into compact Markdown cheat sheets, batching CI/CD pushes, and organizing content into small subfolders to keep pack sizes manageable.",
+          "key_facts": [
+            "Generating 50 chats/day at 10k tokens each yields ~500k tokens/day (~2.25 MB/day of text), totaling ~67.5 MB/month and 1,500 files/month",
+            "Private GitHub Actions repos have a free limit of 2,000 Linux minutes/month, where every job execution rounds up to the nearest minute",
+            "Google Apps Script consumer limits cap execution runtime at 90 minutes/day total and 6 minutes per execution",
+            "AI Studio Playground enforces a maximum 20-URL limit per request and a ~35–40 KB browse truncation ceiling on index files",
+            "Individual pack sizes should be kept under ~250 KB (~7 URLs max), transitioning to a 2-level index (llms-<topic>.txt) once llms.txt nears 30 KB"
+          ],
+          "concepts": [
+            "packs.json",
+            "llms.txt",
+            "context window optimization",
+            "github compute limits",
+            "google apps script quotas",
+            "chat distillation",
+            "rag scalability",
+            "notebooklm"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T04:00:53Z"
+        },
+        {
+          "idx": 9,
+          "turn_range": "Turns 32-32",
+          "sha1": "7c2a063536d02b6e9829211640fe446b6647b501",
+          "model": "gemini-3.6-flash",
+          "summary": "This unit addresses key compute overhead and daily quota bottlenecks within a Google Apps Script to private GitHub Actions workflow designed for converting AI Studio chat sessions into Markdown and PDF format. The setup is patched by implementing dependency caching for apt, pip, and MathJax inside the GitHub Action workflow, reducing boot times by ~75%. Google Apps Script is optimized using a 25-minute idle debounce delay, a 4-hour batch trigger policy, incremental Drive search queries based on modified timestamps, and a manual PDF flush function.",
+          "key_facts": [
+            "Dependency caching for apt (/tmp/apt-cache), pip (~/.cache/pip), and MathJax (/tmp/mj/node_modules) cuts GitHub Action setup time by ~75%",
+            "PDF queueing is debounced until a chat has been idle for at least 25 minutes (PDF_IDLE_MINUTES: 25)",
+            "GitHub Actions workflow dispatch is batched to run at most once every 4 hours (PDF_BATCH_HOURS: 4), capping monthly usage between 180–250 minutes out of the 2,000-minute free limit",
+            "Incremental Drive folder scanning uses modifiedDate > sinceIso with a 5-minute safety overlap to reduce Apps Script execution to ~1–3 seconds per run",
+            "Apps Script ScriptProperties has a 500 KB total storage cap, capable of holding ~2,000 chat records at ~230 bytes per entry"
+          ],
+          "concepts": [
+            "apps script",
+            "github actions",
+            "pdf rendering",
+            "weasyprint",
+            "mathjax",
+            "dependency caching",
+            "idle debounce",
+            "incremental scanning",
+            "batch processing"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T04:00:53Z"
+        },
+        {
+          "idx": 10,
+          "turn_range": "Turns 33-36",
+          "sha1": "d8255bb5cc32f64736e6b703cff25323dd64e988",
+          "model": "gemini-3.6-flash",
+          "summary": "Presents the complete Google Apps Script codebase for cleaning AI Studio prompts, rendering clean Markdown files, and queuing PDF generation jobs to GitHub Actions. Clarifies Apps Script deployment rules, noting that code updates execute immediately for time-based triggers without requiring Web App redeployment. Evaluates three KB sync architectures (Selective Sync, Auto-Distill, and Raw Sync) across storage growth, Git bloat, LLM turn compatibility, and API reliance.",
+          "key_facts": [
+            "Time-driven triggers and manual execution functions run the latest saved Apps Script code automatically without re-deploying the Web App URL.",
+            "Updating an Apps Script Web App without altering its endpoint URL requires selecting 'Manage Deployments' -> Edit (pencil icon) -> 'New version' -> Deploy.",
+            "Choice A (Selective Sync) limits growth to ~5–15 MB/month and preserves 1-Turn pack compatibility; Choice B (Auto-Distill) yields ~15x compression (~4.5 MB/month) but requires API calls; Choice C (Raw 50/day sync) expands at ~67.5 MB/month and risks severe Git bloat."
+          ],
+          "concepts": [
+            "apps script",
+            "dopost",
+            "github actions",
+            "selective sync",
+            "auto-distill",
+            "raw sync",
+            "rag architecture",
+            "llms.txt"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T04:00:21Z"
+        },
+        {
+          "idx": 11,
+          "turn_range": "Turns 37-38",
+          "sha1": "09ebca223c7adc411f97e6556635f8b34909a110",
+          "model": "gemini-3.6-flash",
+          "summary": "Implemented Choice A (Selective Sync) in Google Apps Script to handle a volume of 50 chats per day by writing private Markdown and PDFs to Google Drive while pushing only designated study chats to the public `ai-kb` GitHub repo. Selective routing relies on `[kb]` or `[core]` filename tags or placement inside a designated `KB/` Drive folder, executing single batched Git commits every 4 hours. The segment also covers troubleshooting GitHub Fine-Grained Personal Access Tokens versus Classic PATs when granting repository write permissions.",
+          "key_facts": [
+            "Selective sync routes chats via `[kb]` (to `chats/<subject>/...`), `[core]` (to `core/` for Tier 1 `hot-core.md`), or by storing them in a `KB/` subfolder.",
+            "Apps Script executes private Drive Markdown syncs on a 15-minute trigger and debounces public KB commits after 15 minutes of idle time at most every 4 hours.",
+            "Classic GitHub tokens starting with `ghp_` work across repositories automatically, whereas fine-grained tokens (`github_pat_`) require explicit `Contents: Read and write` permissions for `ai-kb` or dedicated `AI_KB_TOKEN` configuration."
+          ],
+          "concepts": [
+            "apps script",
+            "selective sync",
+            "ai-kb",
+            "github actions",
+            "github pat",
+            "google drive",
+            "batch commit",
+            "idle debounce"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T04:00:21Z"
+        },
+        {
+          "idx": 12,
+          "turn_range": "Turns 39-39",
+          "sha1": "419f75858a8273bbd8e8bc83a360e9d6166e57f4",
+          "model": "gemini-3.6-flash",
+          "summary": "Debugged a Google Apps Script automation that processes Google AI Studio chats, generates clean Markdown files, queues PDFs for GitHub workflow rendering, and selectively syncs knowledge base content to a public GitHub repository. Addressed a Drive folder hierarchy bug where typing slashes in folder names created literal flat folder titles at root rather than nested paths. Updated Apps Script traversal logic (resolveKbTarget_) and implemented low-level Git Data API calls for batched commit tree creation.",
+          "key_facts": [
+            "Google Drive UI creates flat folder names containing literal slashes (e.g., 'Google AI Studio/KB/English') when users type path strings instead of creating nested subfolders.",
+            "Apps Script PropertiesService state map tracks file update timestamps (t), Markdown IDs (m), PDF IDs (p), turn counts (tc), and target GitHub KB paths (kbTarget).",
+            "Selective knowledge base publishing filters files by folder context or [kb] / [core] tags, routing outputs to core/ or chats/ directory structures in GitHub.",
+            "Batched commits to GitHub repositories without git CLI rely on GitHub Git Data API endpoint chain: fetch ref SHA -> get base tree SHA -> create blobs -> build tree -> create commit -> patch ref."
+          ],
+          "concepts": [
+            "google apps script",
+            "google drive api",
+            "github git data api",
+            "markdown sync",
+            "state management",
+            "propertyservice",
+            "knowledge base",
+            "batch commits"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:59:38Z"
+        },
+        {
+          "idx": 13,
+          "turn_range": "Turns 40-40",
+          "sha1": "d0e4af486f301c4b5fa4794183a8e1aefd8fc2fe",
+          "model": "gemini-3.6-flash",
+          "summary": "Complete Google Apps Script implementation for orchestrating AI Studio chat syncing to Markdown, PDF generation, and public Knowledge Base publishing. The script parses chat JSONs, sanitizes text while preserving math LaTeX and code blocks, and detects [kb] / [core] tags on both files and parent folder names (e.g., English[KB]). It manages dual GitHub repository integrations: queueing PDF build jobs to a private worker repository and executing batched Git tree commits to a public ai-kb repository.",
+          "key_facts": [
+            "Folder & File tagging: Detects [kb] and [core] tags on folder names (e.g., English[KB]) up to 6 levels deep in Drive hierarchy, mapping output paths to core/*.md or chats/*/*.md.",
+            "Dispatch Timing & Thresholds: Debounces PDF builds with 25-minute chat idle time and 4-hour batch intervals; debounces KB syncs with 15-minute idle time, 4-hour batch intervals, and max 25 files per commit payload.",
+            "Single PDF Size Threshold: Sets MAX_SINGLE_PDF_BYTES to 15 MB (15 * 1024 * 1024 bytes) before splitting chat PDFs into multi-part continuation documents.",
+            "Text & Artifact Cleaning: Uses placeholder stashing (\\u0000CD_n\\u0000 for code blocks, \\u0000MT_n\\u0000 for LaTeX math) during regex text sanitization to prevent corrupting code syntax or equations."
+          ],
+          "concepts": [
+            "google apps script",
+            "drive chat syncing",
+            "github tree api batch commit",
+            "knowledge base publishing",
+            "pdf generation debouncing",
+            "markdown text sanitization",
+            "latex math stashing",
+            "folder tag resolution"
+          ],
+          "mistakes": [],
+          "mocks": [],
+          "distilled_at": "2026-12-01T03:43:58Z"
+        }
+      ],
+      "distilled_at": "2026-12-01T04:01:24Z",
+      "distilled_path": "distilled/miscellaneous/Optimizing Two-Step LLM Routing.md",
+      "part_paths": []
     }
   }
 }

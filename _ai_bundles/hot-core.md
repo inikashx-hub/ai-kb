@@ -53,18 +53,16 @@
 
 # Cross-URL Semantic Synthesis
 
-> Updated `2026-12-01 03:17 UTC` | Engine: `gemini-3.6-flash` | Clusters Synthesized: 2
+> Updated `2026-12-01 04:01 UTC` | Engine: `gemini-3.5-flash-lite` | Clusters Synthesized: 2
 
 ## Weak / Areas / Mistake
 
-* **Common Thread**: Groundwork and tracking infrastructure setup as of December 1, 2026, preparing for Phase 1 of the SBI PO 2027 timeline (~257 days to Prelims, ~293 days to Mains). The focus is on structuring trackers (Mistake Radar, Mock Scoreboard, Timeline) prior to heavy mock iteration.
-* **Recurring Bottlenecks / Architectural Decisions**: Cold-start operational latency—scaffolding and tracking tools (covering Oliveboard, PracticeMock, Guidely, and Smartkeeda) are fully defined architectural components, but currently contain zero active mistake entries or logged mock scores.
-* **Concrete Next Action**: Take and log a baseline SBI PO Prelims mock test on one chosen platform to populate the Mock Scoreboard and seed the initial data into the Mistake Radar.
+* **Common Thread:** The aspirant is in the early foundation stage (Phase 1, ~257 days to Prelims) with systems initialized for tracking errors, mock scores across major platforms (Oliveboard, PracticeMock, Guidely, Smartkeeda), and timeline milestones, though performance data logging is currently empty.
+* **Recurring Bottlenecks / Mistakes:** Lack of active empirical data input (0 tracked mistakes logged, empty mock scoreboards). Risk of remaining in a passive "foundation" loop without aggressive diagnostic testing to populate the weak-area radar.
+* **Concrete Next Action:** Log the baseline scores and granular sectional mistakes from the first full-length diagnostic mock by the end of this week to populate the spaced-revision radar.
 
----
+## Google Apps Script / Git History Bloat / Git Rev Parse
 
-## Affairscloud / Banking Awareness / General Awareness
-
-* **Common Thread**: Integrating massive General Awareness study archives (3,246 AffairsCloud PYQs from 2019–2026 across 18 banking themes) with self-hosted technical build pipelines (GitHub Actions, custom PDF generators, and lightweight LLM routing).
-* **Recurring Bottlenecks / Architectural Decisions**: Bypassing heavyweight infrastructure costs (avoiding vector databases in favor of GitHub as a document store with AI Studio URL Context) while resolving CI/CD brittle points (runner OS migration breaks like missing `libgdk-pixbuf` libraries during automated PDF compilation).
-* **Concrete Next Action**: Deploy the `llms.txt` two-step routing manifest in the repository to enable fast, zero-vector-DB querying across the 18 thematic banking topics.
+* **Common Thread:** Automation pipelines leveraging Google Apps Script to process AI chat transcripts, manage incremental PDF rendering, handle SHA-256 state tracking (`tc`, `th`), and sync documentation to GitHub repositories via automated workflows.
+* **Recurring Bottlenecks / Mistakes:** Managing repository bloat and synchronization errors during frequent programmatic commits, particularly when handling incremental delta updates and PDF rendering queues from external scripts.
+* **Concrete Next Action:** Implement a scheduled Git history pruning script or shallow-clone retention policy within the GitHub Actions workflow to prevent payload bloat from automated PDF and Markdown syncs.
