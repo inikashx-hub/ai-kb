@@ -21,12 +21,15 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
 BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
 
-# Pack 10 chats (~27K input tokens) at 15s pacing -> 70-80 chats/day in 7-8 calls/day!
-PACK_MAX_CHATS = 10
+# Turn-segment delta settings for 1M-token threads + packed short chats
+SEGMENT_TRIGGER_CHARS = 28_000
+SEGMENT_TARGET_CHARS = 42_000
+MAX_UNIT_CHARS = 48_000
+PACK_MAX_UNITS = 8
 PACK_MAX_CHARS = 110_000
-MAX_PER_CHAT_CHARS = 14_000
 MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", os.environ.get("MAX_DISTILL_PER_RUN", "16")))
 RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "15.0"))
+MEGA_DISTILLED_SPLIT_CHARS = 22_000
 
 DEFAULT_MODELS = [
     "gemini-4-hydrogen",
@@ -92,10 +95,11 @@ CANONICAL_TOPICS = {
 }
 
 SYSTEM_INSTRUCTION = (
-    "You are distilling study & engineering chats for an SBI PO 2027 aspirant and builder.\n"
+    "You are distilling study & engineering chats (or turn segments of long 1M-token threads) "
+    "for an SBI PO 2027 aspirant and builder.\n"
     "Follow these strict rules:\n"
     "1. Preserve every numerical edge case, shortcut, formula, and engineering decision accurately.\n"
-    "2. Never omit any chat provided in the batch; match each output item's rel_path verbatim.\n"
+    "2. Never omit any unit provided in the batch; echo each unit's exact unit_id verbatim.\n"
     "3. Extract any explicit [TRACK | ...] tags and mock scorecards into 'mistakes' and 'mocks'.\n"
     "4. For banking subjects, normalize 'mistakes[].subject' to one of Quant, Reasoning, English, GA "
     "and normalize 'mistakes[].topic' to the closest canonical topic below:\n"
@@ -110,7 +114,7 @@ RESPONSE_SCHEMA = {
             "items": {
                 "type": "OBJECT",
                 "properties": {
-                    "rel_path": {"type": "STRING"},
+                    "unit_id": {"type": "STRING"},
                     "summary": {"type": "STRING"},
                     "key_facts": {"type": "ARRAY", "items": {"type": "STRING"}},
                     "concepts": {"type": "ARRAY", "items": {"type": "STRING"}},
@@ -143,7 +147,7 @@ RESPONSE_SCHEMA = {
                         },
                     },
                 },
-                "required": ["rel_path", "summary", "key_facts", "concepts", "mistakes", "mocks"],
+                "required": ["unit_id", "summary", "key_facts", "concepts", "mistakes", "mocks"],
             },
         }
     },
@@ -167,14 +171,14 @@ def strip_fence(s: str) -> str:
     return s.strip()
 
 
-def trim_chat_text(text: str, limit: int = MAX_PER_CHAT_CHARS) -> str:
+def trim_unit_text(text: str, limit: int = MAX_UNIT_CHARS) -> str:
     if len(text) <= limit:
         return text
     head = int(limit * 0.55)
     tail = limit - head - 80
     return (
         text[:head].rstrip()
-        + "\n\n[... middle turns trimmed for distillation budget ...]\n\n"
+        + "\n\n[... oversized single turn middle trimmed for batch budget ...]\n\n"
         + text[-tail:].lstrip()
     )
 
@@ -198,7 +202,6 @@ def canonicalize_subject_and_topic(raw_subj: str, raw_topic: str) -> tuple[str, 
         for canon in CANONICAL_TOPICS[subj]:
             if canon.lower() == t_low:
                 return subj, canon
-        # Token overlap match to prevent fragmentation
         t_words = set(re.findall(r"[a-z0-9]+", t_low))
         best_canon, best_hits = None, 0
         for canon in CANONICAL_TOPICS[subj]:
@@ -300,6 +303,103 @@ def discover_chat_files() -> list[dict]:
     return out
 
 
+def split_chat_into_segments(rel_path: str, text: str) -> list[dict]:
+    """
+    Split >28KB chats forward along `## User` turn boundaries into ~42KB stable segments.
+    Because segmentation packs forward from Turn 1, appending turns at the end of a
+    1M-token thread never invalidates earlier segments' SHA1 hashes.
+    """
+    if len(text) <= SEGMENT_TRIGGER_CHARS:
+        return [{
+            "idx": 1,
+            "unit_id": rel_path,
+            "turn_range": "Full",
+            "text": text,
+            "sha1": sha1_text(text),
+        }]
+
+    user_matches = list(re.finditer(r"(?m)^##\s+User\b", text))
+    if len(user_matches) >= 2:
+        # Build atomic turn-pair blocks: each starts at `## User` up to the next `## User`
+        blocks = []
+        for idx, m in enumerate(user_matches):
+            start = m.start()
+            end = user_matches[idx + 1].start() if idx + 1 < len(user_matches) else len(text)
+            blk = text[start:end].strip()
+            if blk:
+                blocks.append((idx + 1, blk))
+
+        segments = []
+        cur_blocks = []
+        cur_chars = 0
+        start_turn = blocks[0][0] if blocks else 1
+
+        for turn_num, blk in blocks:
+            blk_len = len(blk)
+            if cur_blocks and cur_chars + blk_len > SEGMENT_TARGET_CHARS:
+                seg_txt = "\n\n".join(cur_blocks)
+                seg_idx = len(segments) + 1
+                end_turn = turn_num - 1
+                segments.append({
+                    "idx": seg_idx,
+                    "unit_id": f"{rel_path}#seg{seg_idx:03d}",
+                    "turn_range": f"Turns {start_turn}-{end_turn}",
+                    "text": seg_txt,
+                    "sha1": sha1_text(seg_txt),
+                })
+                cur_blocks = []
+                cur_chars = 0
+                start_turn = turn_num
+
+            cur_blocks.append(blk)
+            cur_chars += blk_len
+
+        if cur_blocks:
+            seg_txt = "\n\n".join(cur_blocks)
+            seg_idx = len(segments) + 1
+            end_turn = blocks[-1][0]
+            segments.append({
+                "idx": seg_idx,
+                "unit_id": f"{rel_path}#seg{seg_idx:03d}",
+                "turn_range": f"Turns {start_turn}-{end_turn}",
+                "text": seg_txt,
+                "sha1": sha1_text(seg_txt),
+            })
+
+        if len(segments) == 1:
+            segments[0]["unit_id"] = rel_path
+            segments[0]["turn_range"] = "Full"
+        return segments
+
+    # Fallback for large non-chat plain text/markdown docs: split at paragraph boundaries
+    segments = []
+    pos = 0
+    n = len(text)
+    seg_idx = 1
+    while pos < n:
+        end = min(n, pos + SEGMENT_TARGET_CHARS)
+        if end < n:
+            nl = text.rfind("\n\n", pos + 10000, end)
+            if nl > pos:
+                end = nl
+        piece = text[pos:end].strip()
+        if piece:
+            segments.append({
+                "idx": seg_idx,
+                "unit_id": f"{rel_path}#seg{seg_idx:03d}",
+                "turn_range": f"Section {seg_idx}",
+                "text": piece,
+                "sha1": sha1_text(piece),
+            })
+            seg_idx += 1
+        pos = end if end > pos else pos + SEGMENT_TARGET_CHARS
+
+    if len(segments) == 1:
+        segments[0]["unit_id"] = rel_path
+        segments[0]["turn_range"] = "Full"
+    return segments
+
+
 def parse_explicit_tracks(text: str) -> list[dict]:
     hits = []
     for m in TRACK_RE.finditer(text):
@@ -314,8 +414,8 @@ def parse_explicit_tracks(text: str) -> list[dict]:
     return hits
 
 
-def extractive_fallback(item: dict) -> dict:
-    text = item["text"]
+def extractive_fallback(unit: dict) -> dict:
+    text = unit["text"]
     lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(">")]
     bullets = []
     for ln in lines:
@@ -330,7 +430,7 @@ def extractive_fallback(item: dict) -> dict:
 
     summary = " ".join(bullets[:2])[:420] or text[:320].replace("\n", " ")
 
-    words = re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}", item["title"] + " " + summary)
+    words = re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}", unit["title"] + " " + summary)
     stop = {
         "this", "that", "with", "from", "have", "what", "when", "where", "which",
         "your", "model", "user", "into", "about", "there", "these", "would", "could",
@@ -344,7 +444,7 @@ def extractive_fallback(item: dict) -> dict:
             break
 
     return {
-        "rel_path": item["rel_path"],
+        "unit_id": unit["unit_id"],
         "summary": summary,
         "key_facts": bullets[:5],
         "concepts": concepts,
@@ -360,32 +460,31 @@ def is_daily_quota_error(err_txt: str) -> bool:
 
 
 def call_gemini_pack(
-    pack_items: list[dict],
+    pack_units: list[dict],
     models: list[str],
     api_key: str,
     disabled_models: set[str],
     rpm_limited_counts: Counter,
 ) -> tuple[list[dict] | None, str]:
     payload_blocks = []
-    for idx, it in enumerate(pack_items, 1):
-        trimmed = trim_chat_text(it["text"])
+    for idx, u in enumerate(pack_units, 1):
+        trimmed = trim_unit_text(u["text"])
         payload_blocks.append(
-            f"=== CHAT {idx} ===\n"
-            f"rel_path: {it['rel_path']}\n"
-            f"subject: {it['subject']}\n"
-            f"title: {it['title']}\n"
-            f"date: {it['date']}\n"
+            f"=== UNIT {idx} ===\n"
+            f"unit_id: {u['unit_id']}\n"
+            f"subject: {u['subject']}\n"
+            f"title: {u['title']} ({u['turn_range']})\n"
+            f"date: {u['date']}\n"
             f"content:\n{trimmed}\n"
         )
 
     prompt = (
-        f"Distill all {len(pack_items)} chats below into the JSON schema.\n"
+        f"Distill all {len(pack_units)} units below into the JSON schema.\n"
         "For each item: summary (2-4 dense sentences), key_facts (3-6 concrete takeaways/formulas/decisions), "
         "concepts (5-10 lowercase keywords), mistakes, and mocks.\n\n"
         + "\n".join(payload_blocks)
     )
 
-    # Omit sampling parameters (temperature/topP/topK) for Gemini 4 & 3.8 Flash compatibility
     body = json.dumps({
         "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -459,10 +558,10 @@ def load_journal() -> dict:
                 return data
         except Exception:
             pass
-    return {"version": 2, "updated_at": "", "chats": {}}
+    return {"version": 3, "updated_at": "", "chats": {}}
 
 
-def compute_distilled_path(item: dict) -> Path:
+def compute_distilled_base_path(item: dict) -> Path:
     rel_under_chats = item["path"].relative_to(CHATS_DIR)
     if len(rel_under_chats.parts) == 1:
         return DISTILLED_DIR / "miscellaneous" / f"{rel_under_chats.stem}.md"
@@ -470,52 +569,131 @@ def compute_distilled_path(item: dict) -> Path:
     return DISTILLED_DIR / item["subject"] / sub_rel
 
 
-def write_distilled_card(item: dict, rec: dict) -> str:
-    subj = item["subject"]
-    out_file = compute_distilled_path(item)
-    out_file.parent.mkdir(parents=True, exist_ok=True)
-    rel_dist = out_file.relative_to(Path(".")).as_posix()
-    src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
+def render_segment_markdown(seg: dict, subj: str) -> str:
+    out = [f"### {seg['turn_range']} (`{seg['model']}`)", seg.get("summary", "").strip(), ""]
+    for kf in seg.get("key_facts", []):
+        out.append(f"- {kf}")
+    for m in seg.get("mistakes", []):
+        out.append(
+            f"- **Drill [{m.get('subject', subj)} / {m.get('topic', 'General')} · {m.get('error', 'Review')}]:** {m.get('action', '')}"
+        )
+    for mk in seg.get("mocks", []):
+        out.append(
+            f"- **Mock [{mk.get('platform', 'Mock')}]:** Score `{mk.get('score', '-')}` | %ile `{mk.get('percentile', '-')}`"
+        )
+    out.append("")
+    return "\n".join(out)
 
-    lines = [
+
+def write_distilled_cards(item: dict, chat_rec: dict, old_part_paths: list[str]) -> tuple[str, list[str]]:
+    """
+    For single/small chats, writes 1 compact distilled/<subj>/<stem>.md.
+    For multi-segment 1M-token threads >22KB distilled, splits detailed history into
+    <stem> - Part NN.md (<=20KB each) and writes <stem>.md as a <9.5KB executive + latest-turns card
+    so build-kb.py embeds it cleanly in hot-recent.md.
+    """
+    subj = item["subject"]
+    main_file = compute_distilled_base_path(item)
+    main_file.parent.mkdir(parents=True, exist_ok=True)
+    src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
+    segs = chat_rec.get("segments", [])
+
+    # Unlink stale part files before regenerating
+    for op in old_part_paths:
+        p_op = Path(op)
+        if p_op.exists():
+            p_op.unlink()
+
+    part_blocks = [render_segment_markdown(s, subj) for s in segs]
+    body_combined = "\n".join(part_blocks)
+    created_parts: list[str] = []
+
+    if len(segs) == 1 or len(body_combined) <= MEGA_DISTILLED_SPLIT_CHARS:
+        lines = [
+            f"<!-- source-path: {item['rel_path']} -->",
+            "",
+            f"# {item['title']} (Distilled)",
+            "",
+            f"- **Subject:** `{subj}` | **Updated:** {item['date']} | **Engine:** `{chat_rec.get('model', 'extractive')}` | **Segments:** {len(segs)}",
+            f"- **Source:** `{item['rel_path']}` ([raw]({src_url}))",
+            f"- **Concepts:** {', '.join(chat_rec.get('concepts', [])[:15]) or 'general'}",
+            "",
+        ]
+        if len(segs) == 1:
+            lines.extend(["## Summary", chat_rec.get("summary", "").strip(), "", "## Key Takeaways & Formulas"])
+            for kf in chat_rec.get("key_facts", []):
+                lines.append(f"- {kf}")
+            if chat_rec.get("mistakes"):
+                lines.extend(["", "## Mistakes & Drills"])
+                for m in chat_rec["mistakes"]:
+                    lines.append(
+                        f"- **{m.get('subject', subj)} / {m.get('topic', 'General')}** "
+                        f"({m.get('platform', 'Self')} — {m.get('error', 'Review')}): {m.get('action', '')}"
+                    )
+            if chat_rec.get("mocks"):
+                lines.extend(["", "## Mock Snapshot"])
+                for mk in chat_rec["mocks"]:
+                    lines.append(
+                        f"- **{mk.get('platform', 'Mock')}** ({mk.get('exam', 'SBI PO')}): "
+                        f"Score `{mk.get('score', '-')}` | Percentile `{mk.get('percentile', '-')}` | "
+                        f"Focus: {mk.get('weakest_area', '-')}"
+                    )
+        else:
+            lines.extend(["## Segment-by-Segment Notes", "", body_combined.strip()])
+
+        main_file.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+        return main_file.as_posix(), created_parts
+
+    # Mega 1M-token thread: chunk segment notes into <=20KB distilled part files
+    part_chunks = []
+    cur_buf = []
+    cur_len = 0
+    for blk in part_blocks:
+        if cur_buf and cur_len + len(blk) > 19_000:
+            part_chunks.append(cur_buf)
+            cur_buf = []
+            cur_len = 0
+        cur_buf.append(blk)
+        cur_len += len(blk)
+    if cur_buf:
+        part_chunks.append(cur_buf)
+
+    for idx, chunk_blks in enumerate(part_chunks, 1):
+        part_file = main_file.with_name(f"{main_file.stem} - Part {idx:02d}.md")
+        p_lines = [
+            f"<!-- source-segment: {item['rel_path']} -->",
+            "",
+            f"# {item['title']} — Distilled Archive (Part {idx}/{len(part_chunks)})",
+            "",
+            f"- **Subject:** `{subj}` | **Updated:** {item['date']} | **Source Segment:** `{item['rel_path']}` ([raw]({src_url}))",
+            "",
+            *chunk_blks,
+        ]
+        part_file.write_text("\n".join(p_lines).strip() + "\n", encoding="utf-8")
+        created_parts.append(part_file.as_posix())
+
+    # Compact <=9.5KB executive + latest-segments card for hot-recent.md & primary semantic target
+    latest_blks = part_blocks[-3:][::-1]
+    exec_lines = [
         f"<!-- source-path: {item['rel_path']} -->",
         "",
-        f"# {item['title']} (Distilled)",
+        f"# {item['title']} (Distilled Master · {len(segs)} Segments)",
         "",
-        f"- **Subject:** `{subj}` | **Updated:** {item['date']} | **Engine:** `{rec.get('model', 'extractive')}`",
+        f"- **Subject:** `{subj}` | **Updated:** {item['date']} | **Engine:** `{chat_rec.get('model', 'extractive')}`",
         f"- **Source:** `{item['rel_path']}` ([raw]({src_url}))",
-        f"- **Concepts:** {', '.join(rec.get('concepts', [])) or 'general'}",
+        f"- **Archive Parts:** {len(created_parts)} (`{main_file.stem} - Part 01..{len(created_parts):02d}.md`)",
+        f"- **Concepts:** {', '.join(chat_rec.get('concepts', [])[:15]) or 'general'}",
         "",
-        "## Summary",
-        rec.get("summary", "").strip(),
+        "## Thread Overview & Latest Segments",
+        chat_rec.get("summary", "").strip(),
         "",
-        "## Key Takeaways & Formulas",
+        *latest_blks,
     ]
-    for kf in rec.get("key_facts", []):
-        lines.append(f"- {kf}")
-
-    mistakes = rec.get("mistakes", [])
-    if mistakes:
-        lines.extend(["", "## Mistakes & Drills"])
-        for m in mistakes:
-            lines.append(
-                f"- **{m.get('subject', subj)} / {m.get('topic', 'General')}** "
-                f"({m.get('platform', 'Self')} — {m.get('error', 'Review')}): {m.get('action', '')}"
-            )
-
-    mocks = rec.get("mocks", [])
-    if mocks:
-        lines.extend(["", "## Mock Snapshot"])
-        for mk in mocks:
-            lines.append(
-                f"- **{mk.get('platform', 'Mock')}** ({mk.get('exam', 'SBI PO')}): "
-                f"Score `{mk.get('score', '-')}` | Percentile `{mk.get('percentile', '-')}` | "
-                f"Focus: {mk.get('weakest_area', '-')}"
-            )
-
-    lines.append("")
-    out_file.write_text("\n".join(lines), encoding="utf-8")
-    return rel_dist
+    exec_txt = "\n".join(exec_lines).strip()
+    if len(exec_txt) > 9500:
+        exec_txt = exec_txt[:9400].rstrip() + "\n"
+    main_file.write_text(exec_txt + "\n", encoding="utf-8")
+    return main_file.as_posix(), created_parts
 
 
 def rebuild_core_trackers(journal: dict) -> None:
@@ -566,7 +744,6 @@ def rebuild_core_trackers(journal: dict) -> None:
                 "source": rel,
             })
 
-    # Spaced-repetition due queue (1d, 3d, 7d, 14d, 21d intervals)
     due_today = []
     for (subj, topic), info in latest_topic_action.items():
         try:
@@ -613,7 +790,6 @@ def rebuild_core_trackers(journal: dict) -> None:
         )
     (CORE_DIR / "Weak Areas & Mistake Radar.md").write_text("\n".join(radar) + "\n", encoding="utf-8")
 
-    # 2. Mock Scoreboard.md
     sb = [
         "# Mock Scoreboard (SBI PO 2027)",
         "",
@@ -632,7 +808,6 @@ def rebuild_core_trackers(journal: dict) -> None:
         sb.append("| - | - | SBI PO | - | - | Log a scorecard in any chat to populate |")
     (CORE_DIR / "Mock Scoreboard.md").write_text("\n".join(sb) + "\n", encoding="utf-8")
 
-    # 3. Preparation Timeline.md
     days_prelims = (PRELIMS_TARGET - today).days
     days_mains = (MAINS_TARGET - today).days
     phase = (
@@ -656,6 +831,106 @@ def rebuild_core_trackers(journal: dict) -> None:
     (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
 
 
+def migrate_legacy_entry(prev: dict | None, item: dict, segments: list[dict]) -> dict[str, dict]:
+    """Build sha1 -> cached segment dict from prior journal entry without wasting API calls."""
+    cached_by_sha: dict[str, dict] = {}
+    if not prev:
+        return cached_by_sha
+    if isinstance(prev.get("segments"), list):
+        for s in prev["segments"]:
+            if s.get("sha1"):
+                cached_by_sha[s["sha1"]] = s
+    elif len(segments) == 1 and prev.get("sha1") == segments[0]["sha1"]:
+        # Legacy 1-segment chat matches cleanly -> migrate in-memory at 0 API cost
+        cached_by_sha[segments[0]["sha1"]] = {
+            "idx": 1,
+            "turn_range": "Full",
+            "sha1": segments[0]["sha1"],
+            "model": prev.get("model", "extractive"),
+            "summary": prev.get("summary", ""),
+            "key_facts": prev.get("key_facts", []),
+            "concepts": prev.get("concepts", []),
+            "mistakes": prev.get("mistakes", []),
+            "mocks": prev.get("mocks", []),
+            "distilled_at": prev.get("distilled_at", ""),
+        }
+    return cached_by_sha
+
+
+def merge_chat_segments(item: dict, seg_records: list[dict]) -> dict:
+    concepts = []
+    seen_c = set()
+    key_facts = []
+    seen_kf = set()
+    mistakes = []
+    seen_m = set()
+    mocks = []
+    seen_mk = set()
+    models_used = Counter()
+
+    # Prefer newest segments first for top-level overview & key facts
+    for s in reversed(seg_records):
+        models_used[s.get("model", "extractive")] += 1
+        for c in s.get("concepts", []):
+            cl = str(c).strip().lower()
+            if cl and cl not in seen_c:
+                seen_c.add(cl)
+                concepts.append(cl)
+        for kf in s.get("key_facts", []):
+            kfs = str(kf).strip()
+            if kfs and kfs not in seen_kf:
+                seen_kf.add(kfs)
+                key_facts.append(kfs)
+        for m in s.get("mistakes", []):
+            mk_key = (m.get("subject", "").lower(), m.get("topic", "").lower(), m.get("error", "").lower(), m.get("action", "").lower())
+            if mk_key not in seen_m:
+                seen_m.add(mk_key)
+                mistakes.append(m)
+        for mk in s.get("mocks", []):
+            m_key = (mk.get("platform", ""), mk.get("exam", ""), mk.get("score", ""))
+            if m_key not in seen_mk:
+                seen_mk.add(m_key)
+                mocks.append(mk)
+
+    # Also ensure explicit [TRACK] tags across full file text are never missed
+    for ex in parse_explicit_tracks(item["text"]):
+        mk_key = (ex["subject"].lower(), ex["topic"].lower(), ex["error"].lower(), ex["action"].lower())
+        if mk_key not in seen_m:
+            seen_m.add(mk_key)
+            mistakes.append(ex)
+
+    if len(seg_records) == 1:
+        summary = seg_records[0].get("summary", "")
+    else:
+        latest_summaries = [s.get("summary", "").strip() for s in seg_records[-2:] if s.get("summary")]
+        summary = f"({len(seg_records)} segments) " + " ".join(latest_summaries)
+        summary = summary[:650].strip()
+
+    non_ext = [m for m in models_used if m != "extractive"]
+    if models_used.get("extractive", 0) == len(seg_records):
+        overall_model = "extractive"
+    elif models_used.get("extractive", 0) > 0:
+        overall_model = f"{non_ext[0]}+partial"
+    else:
+        overall_model = models_used.most_common(1)[0][0]
+
+    return {
+        "sha1": item["sha1"],
+        "subject": item["subject"],
+        "title": item["title"],
+        "date": item["date"],
+        "mtime": item["mtime"],
+        "model": overall_model,
+        "summary": summary,
+        "key_facts": key_facts[:8],
+        "concepts": concepts[:20],
+        "mistakes": mistakes,
+        "mocks": mocks,
+        "segments": seg_records,
+        "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
 def main() -> None:
     TRACKER_DIR.mkdir(parents=True, exist_ok=True)
     DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
@@ -670,53 +945,80 @@ def main() -> None:
     discovered = discover_chat_files()
     discovered_paths = {d["rel_path"] for d in discovered}
 
+    # Prune deleted chats & their part archives
     for old_rel in list(chats_map.keys()):
         if old_rel not in discovered_paths:
-            old_dist = chats_map[old_rel].get("distilled_path")
-            if old_dist and Path(old_dist).exists():
-                Path(old_dist).unlink()
+            old_rec = chats_map[old_rel]
+            for p_str in [old_rec.get("distilled_path")] + list(old_rec.get("part_paths") or []):
+                if p_str and Path(p_str).exists():
+                    Path(p_str).unlink()
             del chats_map[old_rel]
 
     for d in sorted(DISTILLED_DIR.rglob("*"), reverse=True):
         if d.is_dir() and not any(d.iterdir()):
             d.rmdir()
 
-    to_process = []
-    for item in discovered:
-        prev = chats_map.get(item["rel_path"])
-        expected_dist = compute_distilled_path(item).as_posix()
-        is_new_or_changed = (
-            (not prev)
-            or (prev.get("sha1") != item["sha1"])
-            or (prev.get("distilled_path") != expected_dist)
-            or (not Path(expected_dist).exists())
-        )
-        is_upgradeable = bool(api_key and prev and prev.get("model") == "extractive")
-        if is_new_or_changed or is_upgradeable:
-            priority = 1 if is_new_or_changed else 0
-            to_process.append((priority, item["mtime"], item))
+    pending_units = []
+    chat_segments_plan: dict[str, tuple[dict, list[dict], dict[str, dict]]] = {}
 
-    to_process.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    pending_items = [x[2] for x in to_process]
+    for item in discovered:
+        rel = item["rel_path"]
+        prev = chats_map.get(rel)
+        segments = split_chat_into_segments(rel, item["text"])
+        cached_by_sha = migrate_legacy_entry(prev, item, segments)
+
+        expected_main = compute_distilled_base_path(item).as_posix()
+        files_missing = not Path(expected_main).exists()
+        need_any_write = files_missing or (not prev) or (prev.get("sha1") != item["sha1"]) or (prev.get("distilled_path") != expected_main)
+
+        chat_segments_plan[rel] = (item, segments, cached_by_sha, need_any_write)
+
+        for seg in segments:
+            hit = cached_by_sha.get(seg["sha1"])
+            is_new = hit is None
+            is_upgrade = bool(api_key and hit and hit.get("model") == "extractive")
+            if is_new or is_upgrade:
+                # Prioritize new/tail segments of newest chats first
+                priority = 2 if (is_new and seg["idx"] == len(segments)) else (1 if is_new else 0)
+                pending_units.append((
+                    priority,
+                    item["mtime"],
+                    seg["idx"],
+                    {
+                        "unit_id": seg["unit_id"],
+                        "rel_path": rel,
+                        "seg_idx": seg["idx"],
+                        "turn_range": seg["turn_range"],
+                        "subject": item["subject"],
+                        "title": item["title"],
+                        "date": item["date"],
+                        "text": seg["text"],
+                        "sha1": seg["sha1"],
+                    },
+                ))
+
+    pending_units.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+    ordered_units = [x[3] for x in pending_units]
 
     packs = []
     cur_pack = []
     cur_chars = 0
-    for it in pending_items:
-        sz = min(len(it["text"]), MAX_PER_CHAT_CHARS)
-        if cur_pack and (len(cur_pack) >= PACK_MAX_CHATS or cur_chars + sz > PACK_MAX_CHARS):
+    for u in ordered_units:
+        sz = min(len(u["text"]), MAX_UNIT_CHARS)
+        if cur_pack and (len(cur_pack) >= PACK_MAX_UNITS or cur_chars + sz > PACK_MAX_CHARS):
             packs.append(cur_pack)
             cur_pack = []
             cur_chars = 0
-        cur_pack.append(it)
+        cur_pack.append(u)
         cur_chars += sz
     if cur_pack:
         packs.append(cur_pack)
 
     api_calls = 0
-    processed_count = 0
+    units_processed = 0
     disabled_models: set[str] = set()
     rpm_limited_counts: Counter = Counter()
+    new_seg_results: dict[str, dict[str, dict]] = {}  # rel -> {seg_sha1: seg_rec}
 
     for pack in packs:
         llm_results = None
@@ -731,31 +1033,28 @@ def main() -> None:
             )
             api_calls += 1
 
-        by_path = {}
-        by_title = {}
+        by_unit_id = {}
         if llm_results:
             for r in llm_results:
-                rp = str(r.get("rel_path", "")).strip()
-                if rp:
-                    by_path[rp] = r
-                    by_title[Path(rp).stem.lower()] = r
+                uid = str(r.get("unit_id", "")).strip()
+                if uid:
+                    by_unit_id[uid] = r
 
-        for item in pack:
-            r = by_path.get(item["rel_path"]) or by_title.get(item["title"].lower())
+        for u in pack:
+            r = by_unit_id.get(u["unit_id"])
             if r:
-                raw_mistakes = r.get("mistakes") or []
-                normalized_mistakes = []
-                seen_keys = set()
-                for m in raw_mistakes:
+                norm_mistakes = []
+                seen_k = set()
+                for m in (r.get("mistakes") or []):
                     subj, topic = canonicalize_subject_and_topic(
-                        str(m.get("subject") or item["subject"]),
+                        str(m.get("subject") or u["subject"]),
                         str(m.get("topic") or "General"),
                     )
                     err = str(m.get("error") or "Review").strip()
                     key = (subj.lower(), topic.lower(), err.lower())
-                    if key not in seen_keys:
-                        seen_keys.add(key)
-                        normalized_mistakes.append({
+                    if key not in seen_k:
+                        seen_k.add(key)
+                        norm_mistakes.append({
                             "subject": subj,
                             "topic": topic,
                             "platform": str(m.get("platform") or "Self").strip(),
@@ -763,34 +1062,24 @@ def main() -> None:
                             "action": str(m.get("action") or "").strip(),
                         })
 
-                for ex in parse_explicit_tracks(item["text"]):
-                    key = (ex["subject"].lower(), ex["topic"].lower(), ex["error"].lower())
-                    if key not in seen_keys:
-                        seen_keys.add(key)
-                        normalized_mistakes.append(ex)
-
-                rec = {
-                    "sha1": item["sha1"],
-                    "subject": item["subject"],
-                    "title": item["title"],
-                    "date": item["date"],
-                    "mtime": item["mtime"],
+                seg_rec = {
+                    "idx": u["seg_idx"],
+                    "turn_range": u["turn_range"],
+                    "sha1": u["sha1"],
                     "model": used_model,
                     "summary": str(r.get("summary", "")).strip(),
                     "key_facts": [str(k).strip() for k in (r.get("key_facts") or []) if str(k).strip()],
                     "concepts": [str(c).strip().lower() for c in (r.get("concepts") or []) if str(c).strip()],
-                    "mistakes": normalized_mistakes,
+                    "mistakes": norm_mistakes,
                     "mocks": r.get("mocks") or [],
                     "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 }
             else:
-                fb = extractive_fallback(item)
-                rec = {
-                    "sha1": item["sha1"],
-                    "subject": item["subject"],
-                    "title": item["title"],
-                    "date": item["date"],
-                    "mtime": item["mtime"],
+                fb = extractive_fallback(u)
+                seg_rec = {
+                    "idx": u["seg_idx"],
+                    "turn_range": u["turn_range"],
+                    "sha1": u["sha1"],
                     "model": "extractive",
                     "summary": fb["summary"],
                     "key_facts": fb["key_facts"],
@@ -800,21 +1089,68 @@ def main() -> None:
                     "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 }
 
-            old_dist = (chats_map.get(item["rel_path"]) or {}).get("distilled_path")
-            new_dist = write_distilled_card(item, rec)
-            if old_dist and old_dist != new_dist and Path(old_dist).exists():
-                Path(old_dist).unlink()
+            new_seg_results.setdefault(u["rel_path"], {})[u["sha1"]] = seg_rec
+            units_processed += 1
 
-            rec["distilled_path"] = new_dist
-            chats_map[item["rel_path"]] = rec
-            processed_count += 1
+    # Assemble updated chat records & write distilled cards for modified/new chats
+    chats_written = 0
+    for rel, (item, segments, cached_by_sha, need_any_write) in chat_segments_plan.items():
+        updated_map = new_seg_results.get(rel, {})
+        if not updated_map and not need_any_write:
+            # Ensure migrated segments field stays stored even on untouched chats
+            if chats_map.get(rel) and not chats_map[rel].get("segments"):
+                chats_map[rel]["segments"] = list(cached_by_sha.values())
+            continue
 
+        merged_segs = []
+        for seg in segments:
+            s_rec = updated_map.get(seg["sha1"]) or cached_by_sha.get(seg["sha1"])
+            if not s_rec:
+                fb = extractive_fallback({
+                    "unit_id": seg["unit_id"],
+                    "title": item["title"],
+                    "text": seg["text"],
+                })
+                s_rec = {
+                    "idx": seg["idx"],
+                    "turn_range": seg["turn_range"],
+                    "sha1": seg["sha1"],
+                    "model": "extractive",
+                    "summary": fb["summary"],
+                    "key_facts": fb["key_facts"],
+                    "concepts": fb["concepts"],
+                    "mistakes": fb["mistakes"],
+                    "mocks": [],
+                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            else:
+                s_rec = dict(s_rec)
+                s_rec["idx"] = seg["idx"]
+                s_rec["turn_range"] = seg["turn_range"]
+            merged_segs.append(s_rec)
+
+        prev_rec = chats_map.get(rel) or {}
+        old_dist_path = prev_rec.get("distilled_path")
+        old_parts = list(prev_rec.get("part_paths") or [])
+
+        chat_rec = merge_chat_segments(item, merged_segs)
+        main_path, part_paths = write_distilled_cards(item, chat_rec, old_parts)
+        if old_dist_path and old_dist_path != main_path and Path(old_dist_path).exists():
+            Path(old_dist_path).unlink()
+
+        chat_rec["distilled_path"] = main_path
+        chat_rec["part_paths"] = part_paths
+        chats_map[rel] = chat_rec
+        chats_written += 1
+
+    journal["version"] = 3
     journal["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     JOURNAL_PATH.write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
     rebuild_core_trackers(journal)
 
     print(
-        f"distill.py complete: discovered={len(discovered)}, processed={processed_count}, "
+        f"distill.py complete: chats={len(discovered)}, pending_segments={len(ordered_units)}, "
+        f"segments_processed={units_processed}, chats_written={chats_written}, "
         f"api_calls={api_calls}, total_journal={len(chats_map)}"
     )
 
