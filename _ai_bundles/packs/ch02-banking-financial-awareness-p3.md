@@ -1,9 +1,5 @@
 # Subject Pack: ch02-banking-financial-awareness (Part 3/5)
 
-## 🔗 Semantically Related Inter-URLs
-- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core · Doc] **Mock Scoreboard** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 5/30 — 2. Banking & Financial Awareness]

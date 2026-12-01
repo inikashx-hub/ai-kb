@@ -3,12 +3,15 @@
   "embed_model": "gemini-embedding-2",
   "embed_dims": 768,
   "numpy_accelerated": true,
-  "updated_at": "2026-12-01T15:48:46Z",
-  "synthesis_hash": "abd27978ace2882e984d5b76de620097918b605a",
-  "doc_count": 7,
-  "embed_unit_count": 7,
-  "gemini_embedded_units": 7,
-  "embed_api_batches": 1,
+  "excluded_subjects": [
+    "miscellaneous"
+  ],
+  "updated_at": "2026-12-01T15:51:11Z",
+  "synthesis_hash": "41d2c315bf2bf7456aa0351975d7fe163b580bfd",
+  "doc_count": 3,
+  "embed_unit_count": 3,
+  "gemini_embedded_units": 3,
+  "embed_api_batches": 0,
   "clusters": [
     {
       "cluster_id": "c001",
@@ -31,50 +34,6 @@
     },
     {
       "cluster_id": "c002",
-      "slug": "optimizing-two-step-llm",
-      "label": "Optimizing / Two Step / Llm",
-      "subjects": [
-        "miscellaneous"
-      ],
-      "concepts": [
-        "optimizing",
-        "two-step",
-        "llm",
-        "routing",
-        "knowledge",
-        "bundle",
-        "index",
-        "retrieva"
-      ],
-      "doc_ids": [
-        "chats/Optimizing Two-Step LLM Routing.md",
-        "chats/AI Knowledge Bundle Index Retrieva l.md"
-      ],
-      "size": 2
-    },
-    {
-      "cluster_id": "c004",
-      "slug": "document-fixing-github",
-      "label": "Document / Fixing / Github",
-      "subjects": [
-        "miscellaneous"
-      ],
-      "concepts": [
-        "document",
-        "fixing",
-        "github",
-        "actions",
-        "workflow",
-        "errors"
-      ],
-      "doc_ids": [
-        "chats/document.md",
-        "chats/Fixing GitHub Actions Workflow Errors.md"
-      ],
-      "size": 2
-    },
-    {
-      "cluster_id": "c003",
       "slug": "weak-areas-mistake",
       "label": "Weak / Areas / Mistake",
       "subjects": [
@@ -94,131 +53,13 @@
   ],
   "duplicates": [],
   "neighbors": {
-    "chats/AI Knowledge Bundle Index Retrieva l.md": [
-      {
-        "doc_id": "chats/Optimizing Two-Step LLM Routing.md",
-        "doc_type": "chat",
-        "subject": "miscellaneous",
-        "title": "Optimizing Two-Step LLM Routing",
-        "score": 0.7278,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Optimizing%20Two-Step%20LLM%20Routing.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Optimizing%20Two-Step%20LLM%20Routing.md",
-        "mode": "gemini2+hybrid"
-      },
-      {
-        "doc_id": "chats/Fixing GitHub Actions Workflow Errors.md",
-        "doc_type": "chat",
-        "subject": "miscellaneous",
-        "title": "Fixing GitHub Actions Workflow Errors",
-        "score": 0.6822,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Fixing%20GitHub%20Actions%20Workflow%20Errors.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Fixing%20GitHub%20Actions%20Workflow%20Errors.md",
-        "mode": "gemini2+hybrid"
-      },
-      {
-        "doc_id": "core/Preparation Timeline.md",
-        "doc_type": "core",
-        "subject": "core",
-        "title": "Preparation Timeline",
-        "score": 0.6353,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
-        "mode": "gemini2+hybrid"
-      },
-      {
-        "doc_id": "core/Weak Areas & Mistake Radar.md",
-        "doc_type": "core",
-        "subject": "core",
-        "title": "Weak Areas & Mistake Radar",
-        "score": 0.6126,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
-        "mode": "gemini2+hybrid"
-      }
-    ],
-    "chats/Fixing GitHub Actions Workflow Errors.md": [
-      {
-        "doc_id": "chats/AI Knowledge Bundle Index Retrieva l.md",
-        "doc_type": "chat",
-        "subject": "miscellaneous",
-        "title": "AI Knowledge Bundle Index Retrieva l",
-        "score": 0.6822,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/AI%20Knowledge%20Bundle%20Index%20Retrieva%20l.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/AI%20Knowledge%20Bundle%20Index%20Retrieva%20l.md",
-        "mode": "gemini2+hybrid"
-      },
-      {
-        "doc_id": "chats/Optimizing Two-Step LLM Routing.md",
-        "doc_type": "chat",
-        "subject": "miscellaneous",
-        "title": "Optimizing Two-Step LLM Routing",
-        "score": 0.6668,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Optimizing%20Two-Step%20LLM%20Routing.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Optimizing%20Two-Step%20LLM%20Routing.md",
-        "mode": "gemini2+hybrid"
-      }
-    ],
-    "chats/Optimizing Two-Step LLM Routing.md": [
-      {
-        "doc_id": "chats/AI Knowledge Bundle Index Retrieva l.md",
-        "doc_type": "chat",
-        "subject": "miscellaneous",
-        "title": "AI Knowledge Bundle Index Retrieva l",
-        "score": 0.7278,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/AI%20Knowledge%20Bundle%20Index%20Retrieva%20l.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/AI%20Knowledge%20Bundle%20Index%20Retrieva%20l.md",
-        "mode": "gemini2+hybrid"
-      },
-      {
-        "doc_id": "chats/Fixing GitHub Actions Workflow Errors.md",
-        "doc_type": "chat",
-        "subject": "miscellaneous",
-        "title": "Fixing GitHub Actions Workflow Errors",
-        "score": 0.6668,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Fixing%20GitHub%20Actions%20Workflow%20Errors.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Fixing%20GitHub%20Actions%20Workflow%20Errors.md",
-        "mode": "gemini2+hybrid"
-      }
-    ],
-    "chats/document.md": [
-      {
-        "doc_id": "core/Preparation Timeline.md",
-        "doc_type": "core",
-        "subject": "core",
-        "title": "Preparation Timeline",
-        "score": 0.6391,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
-        "mode": "gemini2+hybrid"
-      },
-      {
-        "doc_id": "core/Mock Scoreboard.md",
-        "doc_type": "core",
-        "subject": "core",
-        "title": "Mock Scoreboard",
-        "score": 0.6359,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
-        "mode": "gemini2+hybrid"
-      }
-    ],
     "core/Mock Scoreboard.md": [
       {
         "doc_id": "core/Preparation Timeline.md",
         "doc_type": "core",
         "subject": "core",
         "title": "Preparation Timeline",
-        "score": 0.7409,
+        "score": 0.7399,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
@@ -229,21 +70,10 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Weak Areas & Mistake Radar",
-        "score": 0.6604,
+        "score": 0.659,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
-        "mode": "gemini2+hybrid"
-      },
-      {
-        "doc_id": "chats/document.md",
-        "doc_type": "chat",
-        "subject": "miscellaneous",
-        "title": "document",
-        "score": 0.6359,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/document.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/document.md",
         "mode": "gemini2+hybrid"
       }
     ],
@@ -253,7 +83,7 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Mock Scoreboard",
-        "score": 0.7409,
+        "score": 0.7399,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
@@ -264,32 +94,10 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Weak Areas & Mistake Radar",
-        "score": 0.6714,
+        "score": 0.6698,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
-        "mode": "gemini2+hybrid"
-      },
-      {
-        "doc_id": "chats/document.md",
-        "doc_type": "chat",
-        "subject": "miscellaneous",
-        "title": "document",
-        "score": 0.6391,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/document.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/document.md",
-        "mode": "gemini2+hybrid"
-      },
-      {
-        "doc_id": "chats/AI Knowledge Bundle Index Retrieva l.md",
-        "doc_type": "chat",
-        "subject": "miscellaneous",
-        "title": "AI Knowledge Bundle Index Retrieva l",
-        "score": 0.6353,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/AI%20Knowledge%20Bundle%20Index%20Retrieva%20l.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/AI%20Knowledge%20Bundle%20Index%20Retrieva%20l.md",
         "mode": "gemini2+hybrid"
       }
     ],
@@ -299,7 +107,7 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Preparation Timeline",
-        "score": 0.6714,
+        "score": 0.6698,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
@@ -310,88 +118,15 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Mock Scoreboard",
-        "score": 0.6604,
+        "score": 0.659,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
-        "mode": "gemini2+hybrid"
-      },
-      {
-        "doc_id": "chats/AI Knowledge Bundle Index Retrieva l.md",
-        "doc_type": "chat",
-        "subject": "miscellaneous",
-        "title": "AI Knowledge Bundle Index Retrieva l",
-        "score": 0.6126,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/AI%20Knowledge%20Bundle%20Index%20Retrieva%20l.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/AI%20Knowledge%20Bundle%20Index%20Retrieva%20l.md",
         "mode": "gemini2+hybrid"
       }
     ]
   },
   "docs": {
-    "chats/AI Knowledge Bundle Index Retrieva l.md": {
-      "doc_type": "chat",
-      "subject": "miscellaneous",
-      "title": "AI Knowledge Bundle Index Retrieva l",
-      "date": "",
-      "distilled_rel": "",
-      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/AI%20Knowledge%20Bundle%20Index%20Retrieva%20l.md",
-      "distilled_url": "",
-      "concepts": [
-        "knowledge",
-        "bundle",
-        "index",
-        "retrieva"
-      ],
-      "summary": "# AI Knowledge Bundle Index Retrieva[KB]l  > **Model:** gemini-4-hydrogen | **Updated:** 2026-12-01 07:17 UTC  ---  ## User  Read every URL above via URL context and answer my question with exact FILE citations. These URLs are arranged temporally from 21 to 37"
-    },
-    "chats/Fixing GitHub Actions Workflow Errors.md": {
-      "doc_type": "chat",
-      "subject": "miscellaneous",
-      "title": "Fixing GitHub Actions Workflow Errors",
-      "date": "",
-      "distilled_rel": "",
-      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Fixing%20GitHub%20Actions%20Workflow%20Errors.md",
-      "distilled_url": "",
-      "concepts": [
-        "fixing",
-        "github",
-        "actions",
-        "workflow",
-        "errors"
-      ],
-      "summary": "# Fixing GitHub Actions Workflow Errors  > **Model:** gemini-4-hydrogen | **Updated:** 2026-11-28 15:14 UTC  ---  ## User  I needed GitHub to run the jobs that are sent by Google apps script to convert and save Google AI Studio chats as publication-grade pdfs "
-    },
-    "chats/Optimizing Two-Step LLM Routing.md": {
-      "doc_type": "chat",
-      "subject": "miscellaneous",
-      "title": "Optimizing Two-Step LLM Routing",
-      "date": "",
-      "distilled_rel": "",
-      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/Optimizing%20Two-Step%20LLM%20Routing.md",
-      "distilled_url": "",
-      "concepts": [
-        "optimizing",
-        "two-step",
-        "llm",
-        "routing"
-      ],
-      "summary": "# Optimizing Two-Step LLM Routing  > **Model:** gemini-4-hydrogen | **Updated:** 2026-11-27 15:12 UTC  ---  ## User  Thinking of ways to get RAG like functionality in normal Google AI Studio instead of using API with the help of URL toggle and GitHub  ---  ## "
-    },
-    "chats/document.md": {
-      "doc_type": "chat",
-      "subject": "miscellaneous",
-      "title": "document",
-      "date": "",
-      "distilled_rel": "",
-      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/document.md",
-      "distilled_url": "",
-      "concepts": [
-        "document"
-      ],
-      "summary": "**AFFAIRSCLOUD SELF EVALUATION ARCHIVE**  # Banking & Insurance General Awareness Compendium  ### AffairsCloud Self Evaluation Archive · Topic-Wise Previous Year Questions (2019 - 2026)  | Total Collated Questions | **3246** | | --- | ---: | | Thematic Topics "
-    },
     "core/Mock Scoreboard.md": {
       "doc_type": "core",
       "subject": "core",

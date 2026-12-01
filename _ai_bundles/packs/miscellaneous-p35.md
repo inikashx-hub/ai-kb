@@ -1,9 +1,5 @@
 # Subject Pack: miscellaneous (Part 35/54)
 
-## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **AI Knowledge Bundle Index Retrieva l** (`sim=0.68`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p1.md
-- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
-
 
 ---
 ## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 4/9]

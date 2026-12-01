@@ -1,9 +1,5 @@
 # Subject Pack: chat-optimizing-two-step-llm-routing (Part 2/14)
 
-## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **AI Knowledge Bundle Index Retrieva l** (`sim=0.73`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p1.md
-- [miscellaneous · Pack] **Fixing GitHub Actions Workflow Errors** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
-
 
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 2/14]

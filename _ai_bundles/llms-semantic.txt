@@ -1,11 +1,7 @@
 # Inter-URL Semantic Concept Index
-> Updated `2026-12-01T15:48:46Z` | Cross-Folder Clusters: 4
+> Updated `2026-12-01T15:51:11Z` | Cross-Folder Clusters: 2
 > Use these URLs when a question spans multiple folders or dates.
 
 ## Semantic Concept Clusters
 - **Preparation / Timeline / Mock** (2 docs | folders: core): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/preparation-timeline-mock.md
-- **Optimizing / Two Step / Llm** (2 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/optimizing-two-step-llm.md
-  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p1.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
-- **Document / Fixing / Github** (2 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-fixing-github.md
-  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
 - **Weak / Areas / Mistake** (1 docs | folders: core): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/weak-areas-mistake.md

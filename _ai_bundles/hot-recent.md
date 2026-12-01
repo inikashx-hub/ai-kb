@@ -9,27 +9,27 @@ Covers 9 recently updated file(s) with distilled takeaways and direct Pack/Cold 
   - Sections: Weak Areas & Mistake Radar, 🔥 Due Today for Spaced Revision, Top Recurring Weak Topics, Error Type Breakdown
 - **SBI PO 2027 Preparation Timeline** (`core/Preparation Timeline.md`, 0.5 KB, Updated: 2026-12-01)
   - Sections: SBI PO 2027 Preparation Timeline, Weekly Focus Priorities
-- **Cross-URL Semantic Synthesis** (`core/Semantic Synthesis.md`, 3.0 KB, Updated: 2026-12-01)
-  - Sections: Cross-URL Semantic Synthesis, Preparation / Timeline / Mock (`preparation-timeline-mock`), Optimizing / Two Step / Llm (`optimizing-two-step-llm`), Document / Fixing / Github (`document-fixing-github`)
+- **Cross-URL Semantic Synthesis (Study Subjects)** (`core/Semantic Synthesis.md`, 1.1 KB, Updated: 2026-12-01)
+  - Sections: Cross-URL Semantic Synthesis (Study Subjects), CLUSTER: Preparation / Timeline / Mock
 - **AI Knowledge Bundle Index Retrieva[KB]l** (`chats/AI Knowledge Bundle Index Retrieva l.md`, 1010.0 KB, Updated: 2026-12-01)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p1.md .. (62 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-12-part1.e77c62cb.md .. (31 bundles)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-12-part1.759e52b5.md .. (31 bundles)
   - Prompts: Read every URL above via URL context and answer my question with exact FILE citations. These URLs are arranged... | Before execution; Right now, our architecture processes intra URL content nicely. I need it to process inter U...
 - **Knowledge Base** (`chats/README.md`, 0.0 KB, Updated: 2026-11-28)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p54.md
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.1454413d.md
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.aaa3bba0.md
   - Sections: Knowledge Base
 - **Fixing GitHub Actions Workflow Errors** (`chats/Fixing GitHub Actions Workflow Errors.md`, 289.7 KB, Updated: 2026-11-28)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md .. (18 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part1.dde5f4a3.md .. (9 bundles)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part1.696469d3.md .. (9 bundles)
   - Prompts: I needed GitHub to run the jobs that are sent by Google apps script to convert and save Google AI Studio chats... | But, all the re-runs are failed
 - **Banking & Insurance General Awareness Compendium** (`chats/document.md`, 692.7 KB, Updated: 2026-11-28)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md .. (59 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.1454413d.md .. (29 bundles)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.aaa3bba0.md .. (29 bundles)
   - Sections: Banking & Insurance General Awareness Compendium, 1. RBI & Monetary Policy (224), 02. Banking & Financial Awareness (642), 3. Indian Economy & Union Budget (156)
 - **Optimizing Two-Step LLM Routing** (`chats/Optimizing Two-Step LLM Routing.md`, 447.5 KB, Updated: 2026-11-27)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md .. (28 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part10.401970ad.md .. (14 bundles)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part10.28d8068d.md .. (14 bundles)
   - Prompts: Thinking of ways to get RAG like functionality in normal Google AI Studio instead of using API with the help o... | Compare method 1 and 2
 
 ## Recent Distilled & Compact Notes (Full Inline)
@@ -85,31 +85,20 @@ Covers 9 recently updated file(s) with distilled takeaways and direct Pack/Cold 
 ---
 ## FILE: `core/Semantic Synthesis.md`
 
-# Cross-URL Semantic Synthesis
+# Cross-URL Semantic Synthesis (Study Subjects)
 
-> Updated `2026-12-01 15:48 UTC` | Engine: `gemini-4-hydrogen` | Clusters Synthesized: 3
+> Updated `2026-12-01 15:51 UTC` | Engine: `gemini-3.5-flash-lite` | Clusters Synthesized: 1
 
-## Preparation / Timeline / Mock (`preparation-timeline-mock`)
+## CLUSTER: Preparation / Timeline / Mock
 
-1. **Common thread across folders/dates:** Both `core` files were updated on `2026-12-01` to establish the baseline tracking system for SBI PO 2027—pairing a macro countdown (257 days to Prelims, 293 days to Mains; Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI) with a multi-platform Mock Scoreboard (Oliveboard, PracticeMock, Guidely, Smartkeeda).
-2. **Recurring bottlenecks/mistakes or architectural decisions:** The tracking architecture is fully scaffolded across four test platforms, but the scoreboard still only contains a placeholder row (`Log a sc...`). Without initial scores logged, Phase 1 study priorities lack empirical baseline data on weak areas.
-3. **One concrete next action:** Attempt one baseline SBI PO mock on any of the four listed platforms and populate the first full row in the Mock Scoreboard (`Date`, `Platform`, `Score`, `Percentile`, and `Weakest Area`).
+1. **Common Concept Thread Across Subjects/Dates:** 
+   The integration of an extended Phase 1 foundation phase (~257 days to Prelims) directly dictates the tracking metrics on the Mock Scoreboard, ensuring that early conceptual deep-dives into Mains-level puzzles and Data Interpretation (DI) systematically inform platform-based test performance across Oliveboard, PracticeMock, Guidely, and Smartkeeda.
 
----
+2. **Recurring Bottlenecks or Mistakes:** 
+   Treating mock analysis as a passive score-logging exercise rather than a diagnostic tool to isolate structural weaknesses in high-weightage areas (such as advanced DI and analytical puzzles) during the early foundation timeline.
 
-## Optimizing / Two Step / Llm (`optimizing-two-step-llm`)
-
-1. **Common thread across folders/dates:** Spanning `2026-11-27` to `2026-12-01` in `miscellaneous` using `gemini-4-hydrogen`, both chats focus on engineering a no-API, RAG-like retrieval workflow inside standard Google AI Studio via the URL context toggle.
-2. **Recurring bottlenecks/mistakes or architectural decisions:** You made an architectural decision to avoid API-based RAG by combining two-step LLM routing with temporally ordered Knowledge Bundle URLs and strict `FILE` citation prompts. The main bottleneck to guard against is retrieval accuracy and context limits when forcing the model to read every URL via URL context before answering.
-3. **One concrete next action:** Run a benchmark query against a small batch of temporally arranged bundle URLs in Google AI Studio to verify that two-step routing retrieves the right source and outputs exact `FILE` citations reliably.
-
----
-
-## Document / Fixing / Github (`document-fixing-github`)
-
-1. **Common thread across folders/dates:** Both `miscellaneous` items support your underlying knowledge assets and automation pipeline—pairing a static, high-volume Banking & Insurance GA compendium (3,246 topic-wise PYQs from 2019–2026 via AffairsCloud) with a `2026-11-28` automation build connecting Google Apps Script, GitHub Actions, and Google AI Studio exports.
-2. **Recurring bottlenecks/mistakes or architectural decisions:** You chose a Google Apps Script → GitHub Actions pipeline to automatically convert and publish AI Studio chats (the publishing backbone needed for your URL-context RAG setup), but GitHub Actions workflow errors have been blocking reliable execution; meanwhile, large archives like the 3,246-question compendium require clean structuring to remain usable.
-3. **One concrete next action:** Trigger one test dispatch from Google Apps Script to your fixed GitHub Actions workflow and confirm that a sample Google AI Studio chat converts and saves cleanly without job errors.
+3. **Concrete Study Drill:** 
+   **The 3:1 Error-Log Isolation Drill:** For every full-length mock attempted, spend three hours isolating, re-solving, and categorizing every missed question by root cause (conceptual gap vs. time mismanagement) before attempting the next sectional test.
 
 
 ---

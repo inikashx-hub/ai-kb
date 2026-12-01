@@ -1,9 +1,5 @@
 # Subject Pack: ch08-reports-indices-rankings (Part 1/2)
 
-## 🔗 Semantically Related Inter-URLs
-- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core · Doc] **Mock Scoreboard** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 16/30 — 8. Reports, Indices & Rankings]

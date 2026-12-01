@@ -1,9 +1,5 @@
 # Subject Pack: ch17-art-culture-heritage (Part 1/1)
 
-## 🔗 Semantically Related Inter-URLs
-- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core · Doc] **Mock Scoreboard** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 28/30 — 17. Art, Culture & Heritage]

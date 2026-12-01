@@ -1,9 +1,5 @@
 # Subject Pack: ch03-indian-economy-union-budget (Part 2/2)
 
-## 🔗 Semantically Related Inter-URLs
-- [core · Doc] **Preparation Timeline** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core · Doc] **Mock Scoreboard** (`sim=0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 9/30 — 3. Indian Economy & Union Budget]
