@@ -9,23 +9,23 @@ Covers 8 recently updated file(s) with distilled takeaways and direct Pack/Cold 
   - Sections: Weak Areas & Mistake Radar, 🔥 Due Today for Spaced Revision, Top Recurring Weak Topics, Error Type Breakdown
 - **SBI PO 2027 Preparation Timeline** (`core/Preparation Timeline.md`, 0.5 KB, Updated: 2026-12-01)
   - Sections: SBI PO 2027 Preparation Timeline, Weekly Focus Priorities
-- **Cross-URL Semantic Synthesis** (`core/Semantic Synthesis.md`, 1.6 KB, Updated: 2026-12-01)
-  - Sections: Cross-URL Semantic Synthesis, Weak / Areas / Mistake, Google Apps Script / Git History Bloat / Git Rev Parse
+- **Cross-URL Semantic Synthesis** (`core/Semantic Synthesis.md`, 1.9 KB, Updated: 2026-12-01)
+  - Sections: Cross-URL Semantic Synthesis, Preparation / Timeline / Mock, Google Apps Script / Git History Bloat / Git Rev Parse
 - **Knowledge Base** (`chats/README.md`, 0.0 KB, Updated: 2026-11-28)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p23.md
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.c6f5b68a.md
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.f852b78f.md
   - Sections: Knowledge Base
 - **Fixing GitHub Actions Workflow Errors** (`chats/Fixing GitHub Actions Workflow Errors.md`, 289.7 KB, Updated: 2026-11-28)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md .. (18 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part1.66ab37e7.md .. (9 bundles)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part1.dfa03082.md .. (9 bundles)
   - Prompts: I needed GitHub to run the jobs that are sent by Google apps script to convert and save Google AI Studio chats... | But, all the re-runs are failed
 - **Banking & Insurance General Awareness Compendium** (`chats/document.md`, 692.7 KB, Updated: 2026-11-28)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md .. (59 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.c6f5b68a.md .. (29 bundles)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-general-part1.f852b78f.md .. (29 bundles)
   - Sections: Banking & Insurance General Awareness Compendium, 1. RBI & Monetary Policy (224), 02. Banking & Financial Awareness (642), 3. Indian Economy & Union Budget (156)
 - **Optimizing Two-Step LLM Routing** (`chats/Optimizing Two-Step LLM Routing.md`, 447.5 KB, Updated: 2026-11-27)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md .. (28 parts)
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part10.ff4602d6.md .. (14 bundles)
+  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/cold-chats-2026-11-part10.b10de096.md .. (14 bundles)
   - Prompts: Thinking of ways to get RAG like functionality in normal Google AI Studio instead of using API with the help o... | Compare method 1 and 2
 
 ## Recent Distilled & Compact Notes (Full Inline)
@@ -83,19 +83,25 @@ Covers 8 recently updated file(s) with distilled takeaways and direct Pack/Cold 
 
 # Cross-URL Semantic Synthesis
 
-> Updated `2026-12-01 04:01 UTC` | Engine: `gemini-3.5-flash-lite` | Clusters Synthesized: 2
+> Updated `2026-12-01 04:30 UTC` | Engine: `gemini-3.6-flash` | Clusters Synthesized: 2
 
-## Weak / Areas / Mistake
+## Preparation / Timeline / Mock
 
-* **Common Thread:** The aspirant is in the early foundation stage (Phase 1, ~257 days to Prelims) with systems initialized for tracking errors, mock scores across major platforms (Oliveboard, PracticeMock, Guidely, Smartkeeda), and timeline milestones, though performance data logging is currently empty.
-* **Recurring Bottlenecks / Mistakes:** Lack of active empirical data input (0 tracked mistakes logged, empty mock scoreboards). Risk of remaining in a passive "foundation" loop without aggressive diagnostic testing to populate the weak-area radar.
-* **Concrete Next Action:** Log the baseline scores and granular sectional mistakes from the first full-length diagnostic mock by the end of this week to populate the spaced-revision radar.
+* **Common Thread**: A structured, metrics-driven approach to long-term SBI PO 2027 preparation, pairing timeline-based phase management (Phase 1: Foundation, Mains-level Puzzles/DI) with cross-platform mock telemetry (Oliveboard, PracticeMock, Guidely, Smartkeeda).
+* **Recurring Bottlenecks / Architectural Decisions**: 
+  * *Decision*: standardizing performance tracking via percentiles rather than raw scores to normalize for varying difficulty scales across different mock vendors.
+  * *Bottleneck*: Risk of passive score tracking without an immediate feedback loop to convert identified "Weakest Areas" directly into Phase 1 study session inputs.
+* **Concrete Next Action**: Execute and log a baseline Prelims mock on two distinct platforms to establish percentile variance and pinpoint the primary high-yield weak area for immediate drill work.
+
+---
 
 ## Google Apps Script / Git History Bloat / Git Rev Parse
 
-* **Common Thread:** Automation pipelines leveraging Google Apps Script to process AI chat transcripts, manage incremental PDF rendering, handle SHA-256 state tracking (`tc`, `th`), and sync documentation to GitHub repositories via automated workflows.
-* **Recurring Bottlenecks / Mistakes:** Managing repository bloat and synchronization errors during frequent programmatic commits, particularly when handling incremental delta updates and PDF rendering queues from external scripts.
-* **Concrete Next Action:** Implement a scheduled Git history pruning script or shallow-clone retention policy within the GitHub Actions workflow to prevent payload bloat from automated PDF and Markdown syncs.
+* **Common Thread**: Engineering an automated system that bridges Google AI Studio chat outputs to a public GitHub knowledge repository by using Google Apps Script as an orchestrator and GitHub Actions as a rendering/build engine.
+* **Recurring Bottlenecks / Architectural Decisions**:
+  * *Decision*: Decoupling state tracking (lightweight `tc` turn count and `th` SHA-256 delta hashes in GAS) from processing execution (deleting/rendering PDF artifacts in GitHub Actions) to avoid expensive re-runs.
+  * *Bottleneck*: Synchronization errors and build bloat when queueing delta runs to GitHub Actions, requiring tight error handling around hash state evaluation and branch revision checks.
+* **Concrete Next Action**: Implement explicit error handling and state rollback in Google Apps Script to prevent workflow triggers if the SHA-256 hash validation fails prior to dispatching the GitHub Actions payload.
 
 
 ---

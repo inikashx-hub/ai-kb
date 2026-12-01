@@ -74,9 +74,6 @@ Analysis of GitHub Actions workflow optimization using incremental rendering and
 
 <!-- SEMANTIC_LINKS_START -->
 ## 🔗 Semantically Related URLs (Inter-URL Links)
-- **[miscellaneous] Optimizing Two-Step LLM Routing** (`sim=0.78` · shared: `google apps script`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/Optimizing%20Two-Step%20LLM%20Routing.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md)
-- **[core] Weak Areas & Mistake Radar** (`sim=0.63`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md)
-- **[core] Mock Scoreboard** (`sim=0.62`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md)
-- **[core] Preparation Timeline** (`sim=0.62`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md)
-- **[miscellaneous] document** (`sim=0.62`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/document.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md)
+- **[miscellaneous] Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.80` · shared: `google apps script`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/Optimizing%20Two-Step%20LLM%20Routing.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md)
+- **[miscellaneous] document · Section 3** (`sim=0.61`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/document.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md)
 <!-- SEMANTIC_LINKS_END -->
