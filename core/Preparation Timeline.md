@@ -4,7 +4,7 @@
 - **Days to Prelims (~Aug 2027):** **257 days**
 - **Days to Mains (~Sep 2027):** **293 days**
 - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI
-- **Total Distilled Chats:** 4
+- **Total Study Distilled Chats:** 0
 
 ## Weekly Focus Priorities
 - Clear `Due Today for Spaced Revision` drills before starting new mock tests.

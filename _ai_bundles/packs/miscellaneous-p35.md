@@ -1,9 +1,8 @@
 # Subject Pack: miscellaneous (Part 35/54)
 
 ## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing · Turns 32-32** (`sim=0.79` | concepts: google apps script): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
-- [miscellaneous · Pack] **AI Knowledge Bundle Index Retrieva l · Turns 4-4** (`sim=0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p1.md
-- [miscellaneous · Pack] **document · Section 12** (`sim=0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
+- [miscellaneous · Pack] **AI Knowledge Bundle Index Retrieva l** (`sim=0.68`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p1.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
 
 
 ---

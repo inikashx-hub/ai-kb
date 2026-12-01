@@ -4,7 +4,7 @@
 > Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/preparation-timeline-mock.md
 
 ## [core] Preparation Timeline
-- **Summary:** # SBI PO 2027 Preparation Timeline  - **Current Date:** 2026-12-01 - **Days to Prelims (~Aug 2027):** **257 days** - **Days to Mains (~Sep 2027):** **293 days** - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI - **Total Distilled
+- **Summary:** # SBI PO 2027 Preparation Timeline  - **Current Date:** 2026-12-01 - **Days to Prelims (~Aug 2027):** **257 days** - **Days to Mains (~Sep 2027):** **293 days** - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI - **Total Study Dis
 - **Links:** [Primary](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md)
 
 ## [core] Mock Scoreboard

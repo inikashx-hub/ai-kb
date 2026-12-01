@@ -5,17 +5,13 @@
 # SUBJECT: Distilled
 # ========================================
 
-## PACK: Distilled (All) [distilled-all] (4 URLs)
+## PACK: Distilled (All) [distilled-all] (2 URLs)
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-all-p1.md
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-all-p2.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-all-p3.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-all-p4.md
 Read every URL above via URL context and answer my question with exact FILE citations.
 
-## PACK: Distilled: Miscellaneous [distilled-miscellaneous] (3 URLs)
+## PACK: Distilled: Miscellaneous [distilled-miscellaneous] (1 URLs)
 https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-miscellaneous-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-miscellaneous-p2.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-miscellaneous-p3.md
 Read every URL above via URL context and answer my question with exact FILE citations.
 
 # ========================================
