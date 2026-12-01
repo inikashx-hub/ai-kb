@@ -1,8 +1,7 @@
 # Subject Pack: chat-fixing-github-actions-workflow-error (Part 3/9)
 
 ## 🔗 Semantically Related Inter-URLs
-- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing** (`sim=0.71` | concepts: github actions): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p24.md
-- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing** (`sim=0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
+- [miscellaneous · Pack] **Optimizing Two-Step LLM Routing** (`sim=0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
 - [miscellaneous · Pack] **document** (`sim=0.63`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
 
 

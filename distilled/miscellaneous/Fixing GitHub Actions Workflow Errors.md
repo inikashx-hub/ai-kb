@@ -17,7 +17,6 @@ Resolved GitHub Actions build failures caused by runner updates from Ubuntu 24.0
 
 <!-- SEMANTIC_LINKS_START -->
 ## 🔗 Semantically Related URLs (Inter-URL Links)
-- **[miscellaneous] Optimizing Two-Step LLM Routing** (`sim=0.71` · shared: `github actions`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/Optimizing%20Two-Step%20LLM%20Routing.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p24.md)
-- **[miscellaneous] Optimizing Two-Step LLM Routing** (`sim=0.67`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/Optimizing%20Two-Step%20LLM%20Routing.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md)
+- **[miscellaneous] Optimizing Two-Step LLM Routing** (`sim=0.69`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/Optimizing%20Two-Step%20LLM%20Routing.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md)
 - **[miscellaneous] document** (`sim=0.63`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/document.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md)
 <!-- SEMANTIC_LINKS_END -->

@@ -1,43 +1,7 @@
 {
   "version": 2,
-  "updated_at": "2026-11-30T23:04:36Z",
+  "updated_at": "2026-12-01T03:17:56Z",
   "chats": {
-    "chats/miscellaneous/Optimizing Two-Step LLM Routing.md": {
-      "sha1": "fe0f9f4f563ca8c07328fc50d90404913b9af1aa",
-      "subject": "miscellaneous",
-      "title": "Optimizing Two-Step LLM Routing",
-      "date": "2026-11-30",
-      "mtime": 1796003580.0,
-      "model": "gemini-3.5-flash-lite",
-      "summary": "Explored optimization strategies for a two-step LLM routing system, focusing on storage limits, RAG scaling, and build efficiencies. Outlined upgrades for migrating state from ScriptProperties to Drive JSON, organizing KB indices, and implementing an automated Banking Exam Mentor telemetry tracker for SBI PO 2027.",
-      "key_facts": [
-        "ScriptProperties has a hard 500 KB limit, requiring migration of chat state to a Drive JSON file (_sync_state.json).",
-        "A 2-level index (llms.txt -> llms-<topic>.txt) prevents URL context truncation past 35-40 KB.",
-        "Set up core memory files (`core/Mentor Profile.md`, `core/Weak Areas & Mistake Radar.md`) for instant context injection.",
-        "Daily Routine: Use GitHub Pages UI to copy core/recent prompts, log mock scorecards, and review weak areas."
-      ],
-      "concepts": [
-        "llm routing",
-        "rag scaling",
-        "apps script",
-        "banking exam mentor",
-        "sbi po 2027",
-        "github actions",
-        "telemetry tracking"
-      ],
-      "mistakes": [],
-      "mocks": [
-        {
-          "platform": "Oliveboard, PracticeMock, Guidely, Smartkeeda",
-          "exam": "SBI PO 2027",
-          "score": "",
-          "percentile": "",
-          "weakest_area": "Identified via Mistake Radar and Topic Tracker"
-        }
-      ],
-      "distilled_at": "2026-11-30T06:25:48Z",
-      "distilled_path": "distilled/miscellaneous/Optimizing Two-Step LLM Routing.md"
-    },
     "chats/document.md": {
       "sha1": "03e0c5670cc4310c8f0144cbce7d44bc00b87f54",
       "subject": "miscellaneous",
@@ -93,63 +57,33 @@
       "distilled_at": "2026-11-30T06:25:48Z",
       "distilled_path": "distilled/miscellaneous/Fixing GitHub Actions Workflow Errors.md"
     },
-    "chats/english/Adjectives.md": {
-      "sha1": "b7a20c6055b772b3970cbc2c0e18788056a73cc3",
-      "subject": "english",
-      "title": "Adjectives",
-      "date": "2026-11-28",
-      "mtime": 1795824000.0,
-      "model": "gemini-3.5-flash-lite",
-      "summary": "This chat analyzes common grammatical errors in English adjective usage, focusing on syntax, morphology, and semantics. It details rules regarding degrees of comparison, participial adjectives, quantifiers, and prepositional collocations to improve formal writing.",
-      "key_facts": [
-        "Never combine -er/-est endings with more/most (double comparatives).",
-        "Use comparative for 2 items and superlative for 3 or more.",
-        "Adjectives modify nouns/pronouns; adverbs modify verbs, adjectives, and other adverbs.",
-        "Latin comparatives ending in -ior (e.g., senior, inferior) take 'to' instead of 'than'.",
-        "Compound adjectives before a noun require hyphens, but never hyphenate after -ly adverbs."
-      ],
-      "concepts": [
-        "adjectives",
-        "comparatives",
-        "superlatives",
-        "syntax",
-        "morphology",
-        "quantifiers",
-        "participles",
-        "grammar"
-      ],
-      "mistakes": [],
-      "mocks": [],
-      "distilled_at": "2026-11-30T06:27:12Z",
-      "distilled_path": "distilled/english/Adjectives.md"
-    },
     "chats/Optimizing Two-Step LLM Routing.md": {
       "sha1": "909bb04931041f1319e4459b1f7eb990252abde3",
       "subject": "miscellaneous",
       "title": "Optimizing Two-Step LLM Routing",
       "date": "2026-11-27",
       "mtime": 1795792320.0,
-      "model": "gemini-3.5-flash-lite",
-      "summary": "This chat explores architectures for implementing Retrieval-Augmented Generation (RAG) inside Google AI Studio without external vector databases, using GitHub and URL contexts. It compares sharded bundles and llms.txt two-step routing methods to optimize token usage and context relevance.",
+      "model": "gemini-3.6-flash",
+      "summary": "Architects RAG-like capabilities within Google AI Studio Playground using GitHub as a document store and native URL Context without vector databases. Outlines four methods including sharded bundles, an llms.txt two-step router, GitHub Pages search grounding, and private repo sync. Addresses CDN caching gotchas and includes Google Apps Script code for automated GitHub repository syncing.",
       "key_facts": [
-        "Use raw.githubusercontent.com URLs to bypass HTML UI wrappers and feed clean markdown directly.",
-        "Method 1 uses sharded bundle files linked via system instructions for knowledge bases under 20 files.",
-        "Method 2 uses an llms.txt index file as a two-step router to scale retrieval across large repositories.",
-        "URL context checks Google's internal web index cache first; append query strings like ?v=2 to force fresh fetches.",
-        "Combine Google Search Grounding with URL context for broad web search plus deep URL reading."
+        "Use raw.githubusercontent.com or raw Gists instead of GitHub blob URLs to prevent token waste from HTML UI wrappers.",
+        "URL Context supports up to 20 raw URLs per request with individual files up to 34 MB within model context bounds.",
+        "Bypass 5-minute CDN caching or stale web index data by appending query strings like ?v=2 or referencing specific commit SHAs.",
+        "Bundle repos into clean 1 MB files using repomix --split-output 1mb for straightforward drag-and-drop or sharded prompts."
       ],
       "concepts": [
         "rag",
         "llm routing",
         "google ai studio",
-        "github",
+        "url context",
+        "github raw",
         "llms.txt",
-        "prompt engineering",
-        "context window"
+        "repomix",
+        "google apps script"
       ],
       "mistakes": [],
       "mocks": [],
-      "distilled_at": "2026-11-30T06:27:12Z",
+      "distilled_at": "2026-12-01T03:17:56Z",
       "distilled_path": "distilled/miscellaneous/Optimizing Two-Step LLM Routing.md"
     }
   }

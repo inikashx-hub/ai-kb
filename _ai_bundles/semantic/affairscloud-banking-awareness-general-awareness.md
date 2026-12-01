@@ -1,5 +1,5 @@
 # Semantic Cluster: Affairscloud / Banking Awareness / General Awareness
-> Cross-Folder Subjects: miscellaneous | Docs: 2
+> Cross-Folder Subjects: miscellaneous | Docs: 3
 > Core Concepts: affairscloud, banking awareness, general awareness, ibps po, previous year questions, rbi & monetary policy, sbi po, ci/cd optimization
 > Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/affairscloud-banking-awareness-general-awareness.md
 
@@ -18,3 +18,11 @@
   - Option A Incremental Updates: Reduced render time by ~95% and Git commit sizes by ~98% on large chat sessions.
   - Ensured workflow directory follows strict case sensitivity (`.github/workflows/`).
 - **Links:** [Primary](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/Fixing%20GitHub%20Actions%20Workflow%20Errors.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md)
+
+## [miscellaneous] Optimizing Two-Step LLM Routing
+- **Summary:** Architects RAG-like capabilities within Google AI Studio Playground using GitHub as a document store and native URL Context without vector databases. Outlines four methods including sharded bundles, an llms.txt two-step router, GitHub Pages search grounding, and private repo sync. Addresses CDN caching gotchas and includes Google Apps Script code for automated GitHub repository syncing.
+  - Use raw.githubusercontent.com or raw Gists instead of GitHub blob URLs to prevent token waste from HTML UI wrappers.
+  - URL Context supports up to 20 raw URLs per request with individual files up to 34 MB within model context bounds.
+  - Bypass 5-minute CDN caching or stale web index data by appending query strings like ?v=2 or referencing specific commit SHAs.
+  - Bundle repos into clean 1 MB files using repomix --split-output 1mb for straightforward drag-and-drop or sharded prompts.
+- **Links:** [Primary](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/miscellaneous/Optimizing%20Two-Step%20LLM%20Routing.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md)

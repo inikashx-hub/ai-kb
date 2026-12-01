@@ -1,25 +1,17 @@
 # Cross-URL Semantic Synthesis
 
-> Updated `2026-11-30 10:15 UTC` | Engine: `gemini-3.5-flash-lite` | Clusters Synthesized: 3
+> Updated `2026-12-01 03:17 UTC` | Engine: `gemini-3.6-flash` | Clusters Synthesized: 2
 
 ## Weak / Areas / Mistake
 
-* **Common Thread:** The aspirant is systematically tracking early-phase foundation metrics (~258 days to Prelims as of late 2026), setting up multi-platform mock scoreboards (Oliveboard, PracticeMock, Guidely, Smartkeeda), and maintaining a zero-tracked-mistakes baseline for spaced repetition drills.
-* **Recurring Bottlenecks / Architectural Decisions:** While the timeline framework is well-established (Phase 1: Foundation & Mains-level Puzzles/DI), the zero-count on tracked mistakes indicates a cold-start problem or a lack of granular logging for daily error patterns from early mock attempts.
-* **Concrete Next Action:** Populate the Mistake Radar immediately following the next full-length mock to activate active-recall spaced repetition loops.
-
----
-
-## Llm Routing / Apps Script / Banking Exam Mentor
-
-* **Common Thread:** Building and scaling a custom technical ecosystem (Google AI Studio, Apps Script, GitHub integration, and `llm.txt` routing) to support banking exam preparation without relying on heavy external vector databases.
-* **Recurring Bottlenecks / Architectural Decisions:** Hitting storage limitations with Google's `ScriptProperties` and transitioning state management to structured JSON stored on Drive or GitHub, alongside optimizing two-step RAG routing strategies.
-* **Concrete Next Action:** Finalize the migration of state management from `ScriptProperties` to Drive JSON to prevent execution limits during automated mentor prompts.
+* **Common Thread**: Groundwork and tracking infrastructure setup as of December 1, 2026, preparing for Phase 1 of the SBI PO 2027 timeline (~257 days to Prelims, ~293 days to Mains). The focus is on structuring trackers (Mistake Radar, Mock Scoreboard, Timeline) prior to heavy mock iteration.
+* **Recurring Bottlenecks / Architectural Decisions**: Cold-start operational latency—scaffolding and tracking tools (covering Oliveboard, PracticeMock, Guidely, and Smartkeeda) are fully defined architectural components, but currently contain zero active mistake entries or logged mock scores.
+* **Concrete Next Action**: Take and log a baseline SBI PO Prelims mock test on one chosen platform to populate the Mock Scoreboard and seed the initial data into the Mistake Radar.
 
 ---
 
 ## Affairscloud / Banking Awareness / General Awareness
 
-* **Common Thread:** Managing large-scale General Awareness datasets (3,246 PYQs from 2019–2026 across 18 thematic topics) while automating the underlying technical infrastructure (GitHub Actions, PDF builders, and incremental updates).
-* **Recurring Bottlenecks / Architectural Decisions:** CI/CD pipeline breakage caused by runner-environment upgrades (Ubuntu runner shifts breaking legacy dependencies like `libgdk-pixbuf2.0-0`), countered by modularizing build workflows using lightweight tools like `pypdf`.
-* **Concrete Next Action:** Lock the runner environment version explicitly in the GitHub Actions YAML configuration to prevent future Ubuntu dependency depreciation breaks.
+* **Common Thread**: Integrating massive General Awareness study archives (3,246 AffairsCloud PYQs from 2019–2026 across 18 banking themes) with self-hosted technical build pipelines (GitHub Actions, custom PDF generators, and lightweight LLM routing).
+* **Recurring Bottlenecks / Architectural Decisions**: Bypassing heavyweight infrastructure costs (avoiding vector databases in favor of GitHub as a document store with AI Studio URL Context) while resolving CI/CD brittle points (runner OS migration breaks like missing `libgdk-pixbuf` libraries during automated PDF compilation).
+* **Concrete Next Action**: Deploy the `llms.txt` two-step routing manifest in the repository to enable fast, zero-vector-DB querying across the 18 thematic banking topics.
