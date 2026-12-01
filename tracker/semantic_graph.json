@@ -3,12 +3,12 @@
   "embed_model": "gemini-embedding-2",
   "embed_dims": 768,
   "numpy_accelerated": true,
-  "updated_at": "2026-12-01T09:11:13Z",
+  "updated_at": "2026-12-01T09:14:52Z",
   "synthesis_hash": "f47dd3ed725e0aed585f19875f8fc61c2185c888",
   "doc_count": 7,
   "embed_unit_count": 66,
   "gemini_embedded_units": 66,
-  "embed_api_batches": 4,
+  "embed_api_batches": 0,
   "clusters": [
     {
       "cluster_id": "c002",
