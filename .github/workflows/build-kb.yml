@@ -41,6 +41,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Sync to latest origin/main tip
+        run: |
+          git fetch origin main
+          git reset --hard origin/main
+
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -90,13 +95,24 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            echo "origin/main advanced during run; re-applying outputs onto latest main without conflicts..."
+            rm -rf /tmp/kb_stage && mkdir -p /tmp/kb_stage
+            cp -r distilled tracker core /tmp/kb_stage/ 2>/dev/null || true
+            if [ -d _ai_bundles/audio ]; then cp -r _ai_bundles/audio /tmp/kb_stage/audio; fi
+            git reset --hard origin/main
+            cp -r /tmp/kb_stage/distilled /tmp/kb_stage/tracker /tmp/kb_stage/core . 2>/dev/null || true
+            if [ -d /tmp/kb_stage/audio ]; then mkdir -p _ai_bundles && cp -r /tmp/kb_stage/audio _ai_bundles/audio; fi
+            python3 build-kb.py
+            touch .nojekyll
+          fi
           git add distilled/ tracker/ core/ _ai_bundles/ index.html llms.txt .nojekyll
           if git diff --staged --quiet; then
             echo "No bundle changes to commit."
           else
             git commit -m "chore: segment distill, gemini-embedding-2, audio & KB bundles [skip ci]"
-            git pull --rebase origin main || true
-            git push
+            git push origin main
           fi
 
       - name: Stage static site for GitHub Pages
