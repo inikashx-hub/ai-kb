@@ -21,12 +21,12 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
 BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
 
-# Turn-segment delta settings for 1M-token threads + packed short chats
+# Turn-segment delta settings (6 units / 75KB keeps sync requests well under 180s timeout)
 SEGMENT_TRIGGER_CHARS = 28_000
-SEGMENT_TARGET_CHARS = 42_000
-MAX_UNIT_CHARS = 48_000
-PACK_MAX_UNITS = 8
-PACK_MAX_CHARS = 110_000
+SEGMENT_TARGET_CHARS = 38_000
+MAX_UNIT_CHARS = 42_000
+PACK_MAX_UNITS = 6
+PACK_MAX_CHARS = 75_000
 MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", os.environ.get("MAX_DISTILL_PER_RUN", "16")))
 RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "15.0"))
 MEGA_DISTILLED_SPLIT_CHARS = 22_000
@@ -304,11 +304,6 @@ def discover_chat_files() -> list[dict]:
 
 
 def split_chat_into_segments(rel_path: str, text: str) -> list[dict]:
-    """
-    Split >28KB chats forward along `## User` turn boundaries into ~42KB stable segments.
-    Because segmentation packs forward from Turn 1, appending turns at the end of a
-    1M-token thread never invalidates earlier segments' SHA1 hashes.
-    """
     if len(text) <= SEGMENT_TRIGGER_CHARS:
         return [{
             "idx": 1,
@@ -320,7 +315,6 @@ def split_chat_into_segments(rel_path: str, text: str) -> list[dict]:
 
     user_matches = list(re.finditer(r"(?m)^##\s+User\b", text))
     if len(user_matches) >= 2:
-        # Build atomic turn-pair blocks: each starts at `## User` up to the next `## User`
         blocks = []
         for idx, m in enumerate(user_matches):
             start = m.start()
@@ -371,7 +365,6 @@ def split_chat_into_segments(rel_path: str, text: str) -> list[dict]:
             segments[0]["turn_range"] = "Full"
         return segments
 
-    # Fallback for large non-chat plain text/markdown docs: split at paragraph boundaries
     segments = []
     pos = 0
     n = len(text)
@@ -454,9 +447,15 @@ def extractive_fallback(unit: dict) -> dict:
     }
 
 
-def is_daily_quota_error(err_txt: str) -> bool:
-    low = err_txt.lower()
-    return any(tok in low for tok in ("perday", "generaterequestsperday", "rpd", "daily"))
+def is_daily_quota_error(full_err_txt: str) -> bool:
+    low = full_err_txt.lower()
+    return any(tok in low for tok in (
+        "perday",
+        "generaterequestsperday",
+        "free_tier_requests",
+        "rpd",
+        "daily",
+    ))
 
 
 def call_gemini_pack(
@@ -510,7 +509,7 @@ def call_gemini_pack(
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=120) as resp:
+                with urllib.request.urlopen(req, timeout=180) as resp:
                     raw = json.loads(resp.read().decode("utf-8"))
                 cands = raw.get("candidates") or []
                 parts = (cands[0].get("content") or {}).get("parts") if cands else []
@@ -523,13 +522,14 @@ def call_gemini_pack(
                     return items, model
                 break
             except urllib.error.HTTPError as e:
-                err_txt = e.read().decode("utf-8", errors="ignore")[:320]
-                print(f"[WARN] Model {model} HTTP {e.code}: {err_txt}")
+                full_err = e.read().decode("utf-8", errors="ignore")
+                print(f"[WARN] Model {model} HTTP {e.code}: {full_err[:420]}")
                 if e.code == 404:
                     disabled_models.add(model)
                     break
                 if e.code == 429:
-                    if is_daily_quota_error(err_txt):
+                    if is_daily_quota_error(full_err):
+                        print(f"[INFO] Disabling {model} for remainder of run (daily quota reached).")
                         disabled_models.add(model)
                         break
                     rpm_limited_counts[model] += 1
@@ -586,19 +586,12 @@ def render_segment_markdown(seg: dict, subj: str) -> str:
 
 
 def write_distilled_cards(item: dict, chat_rec: dict, old_part_paths: list[str]) -> tuple[str, list[str]]:
-    """
-    For single/small chats, writes 1 compact distilled/<subj>/<stem>.md.
-    For multi-segment 1M-token threads >22KB distilled, splits detailed history into
-    <stem> - Part NN.md (<=20KB each) and writes <stem>.md as a <9.5KB executive + latest-turns card
-    so build-kb.py embeds it cleanly in hot-recent.md.
-    """
     subj = item["subject"]
     main_file = compute_distilled_base_path(item)
     main_file.parent.mkdir(parents=True, exist_ok=True)
     src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
     segs = chat_rec.get("segments", [])
 
-    # Unlink stale part files before regenerating
     for op in old_part_paths:
         p_op = Path(op)
         if p_op.exists():
@@ -644,7 +637,6 @@ def write_distilled_cards(item: dict, chat_rec: dict, old_part_paths: list[str])
         main_file.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
         return main_file.as_posix(), created_parts
 
-    # Mega 1M-token thread: chunk segment notes into <=20KB distilled part files
     part_chunks = []
     cur_buf = []
     cur_len = 0
@@ -672,7 +664,6 @@ def write_distilled_cards(item: dict, chat_rec: dict, old_part_paths: list[str])
         part_file.write_text("\n".join(p_lines).strip() + "\n", encoding="utf-8")
         created_parts.append(part_file.as_posix())
 
-    # Compact <=9.5KB executive + latest-segments card for hot-recent.md & primary semantic target
     latest_blks = part_blocks[-3:][::-1]
     exec_lines = [
         f"<!-- source-path: {item['rel_path']} -->",
@@ -832,7 +823,6 @@ def rebuild_core_trackers(journal: dict) -> None:
 
 
 def migrate_legacy_entry(prev: dict | None, item: dict, segments: list[dict]) -> dict[str, dict]:
-    """Build sha1 -> cached segment dict from prior journal entry without wasting API calls."""
     cached_by_sha: dict[str, dict] = {}
     if not prev:
         return cached_by_sha
@@ -841,7 +831,6 @@ def migrate_legacy_entry(prev: dict | None, item: dict, segments: list[dict]) ->
             if s.get("sha1"):
                 cached_by_sha[s["sha1"]] = s
     elif len(segments) == 1 and prev.get("sha1") == segments[0]["sha1"]:
-        # Legacy 1-segment chat matches cleanly -> migrate in-memory at 0 API cost
         cached_by_sha[segments[0]["sha1"]] = {
             "idx": 1,
             "turn_range": "Full",
@@ -868,7 +857,6 @@ def merge_chat_segments(item: dict, seg_records: list[dict]) -> dict:
     seen_mk = set()
     models_used = Counter()
 
-    # Prefer newest segments first for top-level overview & key facts
     for s in reversed(seg_records):
         models_used[s.get("model", "extractive")] += 1
         for c in s.get("concepts", []):
@@ -892,7 +880,6 @@ def merge_chat_segments(item: dict, seg_records: list[dict]) -> dict:
                 seen_mk.add(m_key)
                 mocks.append(mk)
 
-    # Also ensure explicit [TRACK] tags across full file text are never missed
     for ex in parse_explicit_tracks(item["text"]):
         mk_key = (ex["subject"].lower(), ex["topic"].lower(), ex["error"].lower(), ex["action"].lower())
         if mk_key not in seen_m:
@@ -945,7 +932,6 @@ def main() -> None:
     discovered = discover_chat_files()
     discovered_paths = {d["rel_path"] for d in discovered}
 
-    # Prune deleted chats & their part archives
     for old_rel in list(chats_map.keys()):
         if old_rel not in discovered_paths:
             old_rec = chats_map[old_rel]
@@ -959,7 +945,7 @@ def main() -> None:
             d.rmdir()
 
     pending_units = []
-    chat_segments_plan: dict[str, tuple[dict, list[dict], dict[str, dict]]] = {}
+    chat_segments_plan: dict[str, tuple[dict, list[dict], dict[str, dict], bool]] = {}
 
     for item in discovered:
         rel = item["rel_path"]
@@ -978,7 +964,6 @@ def main() -> None:
             is_new = hit is None
             is_upgrade = bool(api_key and hit and hit.get("model") == "extractive")
             if is_new or is_upgrade:
-                # Prioritize new/tail segments of newest chats first
                 priority = 2 if (is_new and seg["idx"] == len(segments)) else (1 if is_new else 0)
                 pending_units.append((
                     priority,
@@ -1018,7 +1003,7 @@ def main() -> None:
     units_processed = 0
     disabled_models: set[str] = set()
     rpm_limited_counts: Counter = Counter()
-    new_seg_results: dict[str, dict[str, dict]] = {}  # rel -> {seg_sha1: seg_rec}
+    new_seg_results: dict[str, dict[str, dict]] = {}
 
     for pack in packs:
         llm_results = None
@@ -1092,12 +1077,10 @@ def main() -> None:
             new_seg_results.setdefault(u["rel_path"], {})[u["sha1"]] = seg_rec
             units_processed += 1
 
-    # Assemble updated chat records & write distilled cards for modified/new chats
     chats_written = 0
     for rel, (item, segments, cached_by_sha, need_any_write) in chat_segments_plan.items():
         updated_map = new_seg_results.get(rel, {})
         if not updated_map and not need_any_write:
-            # Ensure migrated segments field stays stored even on untouched chats
             if chats_map.get(rel) and not chats_map[rel].get("segments"):
                 chats_map[rel]["segments"] = list(cached_by_sha.values())
             continue
