@@ -54,10 +54,15 @@ jobs:
       - name: Install Python dependencies (numpy)
         run: python3 -m pip install --no-cache-dir numpy
 
-      - name: Ensure ffmpeg is available for MP3 compression
+      - name: Ensure ffmpeg is available when audio needs generating
         run: |
-          if ! command -v ffmpeg >/dev/null 2>&1; then
-            sudo apt-get update && sudo apt-get install -y ffmpeg
+          TODAY=$(date -u +%F)
+          if [ "${{ inputs.force_audio }}" = "true" ] || ! ls _ai_bundles/audio/*"$TODAY"*.mp3 >/dev/null 2>&1; then
+            if ! command -v ffmpeg >/dev/null 2>&1; then
+              sudo apt-get update && sudo apt-get install -y ffmpeg
+            fi
+          else
+            echo "Today's MP3s already cached; skipping ffmpeg install."
           fi
 
       - name: Distill new/updated chats into distilled/ (segment-delta batches)
@@ -97,13 +102,24 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin main
           if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
-            echo "origin/main advanced during run; re-applying outputs onto latest main without conflicts..."
+            echo "origin/main advanced during run; re-applying outputs onto latest main cleanly..."
             rm -rf /tmp/kb_stage && mkdir -p /tmp/kb_stage
             cp -r distilled tracker core /tmp/kb_stage/ 2>/dev/null || true
             if [ -d _ai_bundles/audio ]; then cp -r _ai_bundles/audio /tmp/kb_stage/audio; fi
             git reset --hard origin/main
-            cp -r /tmp/kb_stage/distilled /tmp/kb_stage/tracker /tmp/kb_stage/core . 2>/dev/null || true
-            if [ -d /tmp/kb_stage/audio ]; then mkdir -p _ai_bundles && cp -r /tmp/kb_stage/audio _ai_bundles/audio; fi
+            if [ -d /tmp/kb_stage/distilled ]; then rm -rf distilled && cp -r /tmp/kb_stage/distilled distilled; fi
+            if [ -d /tmp/kb_stage/tracker ]; then rm -rf tracker && cp -r /tmp/kb_stage/tracker tracker; fi
+            if [ -d /tmp/kb_stage/core ]; then
+              mkdir -p core
+              for f in "Weak Areas & Mistake Radar.md" "Mock Scoreboard.md" "Preparation Timeline.md" "Semantic Synthesis.md"; do
+                if [ -f "/tmp/kb_stage/core/$f" ]; then cp "/tmp/kb_stage/core/$f" "core/$f"; fi
+              done
+            fi
+            if [ -d /tmp/kb_stage/audio ]; then
+              rm -rf _ai_bundles/audio
+              mkdir -p _ai_bundles
+              cp -r /tmp/kb_stage/audio _ai_bundles/audio
+            fi
             python3 build-kb.py
             touch .nojekyll
           fi
@@ -117,7 +133,7 @@ jobs:
 
       - name: Stage static site for GitHub Pages
         run: |
-          mkdir -p _site
+          rm -rf _site && mkdir -p _site
           cp index.html .nojekyll _site/
           if [ -f llms.txt ]; then cp llms.txt _site/; fi
           cp -r _ai_bundles _site/_ai_bundles
