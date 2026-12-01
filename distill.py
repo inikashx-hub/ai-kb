@@ -21,6 +21,12 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
 BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
 
+EXCLUDED_SUBJECTS = {
+    s.strip().lower()
+    for s in os.environ.get("DISTILL_EXCLUDE_SUBJECTS", "miscellaneous,misc,study-chats,general").split(",")
+    if s.strip()
+}
+
 # Turn-segment delta settings (6 units / 75KB keeps sync requests well under 180s timeout)
 SEGMENT_TRIGGER_CHARS = 28_000
 SEGMENT_TARGET_CHARS = 38_000
@@ -95,13 +101,13 @@ CANONICAL_TOPICS = {
 }
 
 SYSTEM_INSTRUCTION = (
-    "You are distilling study & engineering chats (or turn segments of long 1M-token threads) "
-    "for an SBI PO 2027 aspirant and builder.\n"
+    "You are distilling study chats (or turn segments of long 1M-token threads) "
+    "for an SBI PO 2027 aspirant.\n"
     "Follow these strict rules:\n"
-    "1. Preserve every numerical edge case, shortcut, formula, and engineering decision accurately.\n"
+    "1. Preserve every numerical edge case, shortcut, formula, and concept nuance accurately.\n"
     "2. Never omit any unit provided in the batch; echo each unit's exact unit_id verbatim.\n"
     "3. Extract any explicit [TRACK | ...] tags and mock scorecards into 'mistakes' and 'mocks'.\n"
-    "4. For banking subjects, normalize 'mistakes[].subject' to one of Quant, Reasoning, English, GA "
+    "4. Normalize 'mistakes[].subject' to one of Quant, Reasoning, English, GA "
     "and normalize 'mistakes[].topic' to the closest canonical topic below:\n"
     + "\n".join(f"   - {subj}: {', '.join(topics)}" for subj, topics in CANONICAL_TOPICS.items())
 )
@@ -154,14 +160,11 @@ RESPONSE_SCHEMA = {
     "required": ["items"],
 }
 
-
 def sha1_text(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
 
-
 def read_text_safe(p: Path) -> str:
     return p.read_text(encoding="utf-8", errors="ignore")
-
 
 def strip_fence(s: str) -> str:
     fence = "`" * 3
@@ -169,7 +172,6 @@ def strip_fence(s: str) -> str:
     s = re.sub(rf"^{fence}(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
     s = re.sub(rf"\n?{fence}\s*$", "", s)
     return s.strip()
-
 
 def trim_unit_text(text: str, limit: int = MAX_UNIT_CHARS) -> str:
     if len(text) <= limit:
@@ -181,7 +183,6 @@ def trim_unit_text(text: str, limit: int = MAX_UNIT_CHARS) -> str:
         + "\n\n[... oversized single turn middle trimmed for batch budget ...]\n\n"
         + text[-tail:].lstrip()
     )
-
 
 def canonicalize_subject_and_topic(raw_subj: str, raw_topic: str) -> tuple[str, str]:
     s_low = (raw_subj or "").strip().lower()
@@ -214,7 +215,6 @@ def canonicalize_subject_and_topic(raw_subj: str, raw_topic: str) -> tuple[str, 
             return subj, best_canon
     return subj, t_clean
 
-
 def get_git_commit_timestamps() -> dict[str, tuple[float, str]]:
     result: dict[str, tuple[float, str]] = {}
     try:
@@ -243,7 +243,6 @@ def get_git_commit_timestamps() -> dict[str, tuple[float, str]]:
         pass
     return result
 
-
 def resolve_timestamp_and_date(
     text: str, rel_path: str, p: Path, git_dates: dict[str, tuple[float, str]]
 ) -> tuple[float, str]:
@@ -261,17 +260,14 @@ def resolve_timestamp_and_date(
     st_m = p.stat().st_mtime
     return st_m, datetime.fromtimestamp(st_m, tz=timezone.utc).strftime("%Y-%m-%d")
 
-
 def sanitize_slug(name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower() or "miscellaneous"
-
 
 def infer_subject(rel_path: str) -> str:
     parts = Path(rel_path).parts
     if len(parts) >= 3 and parts[0] == "chats":
         return sanitize_slug(parts[1])
     return "miscellaneous"
-
 
 def discover_chat_files() -> list[dict]:
     if not CHATS_DIR.exists():
@@ -286,6 +282,9 @@ def discover_chat_files() -> list[dict]:
         if p.suffix.lower() not in {".md", ".txt"}:
             continue
         rel = p.relative_to(Path(".")).as_posix()
+        subj = infer_subject(rel)
+        if subj in EXCLUDED_SUBJECTS:
+            continue
         txt = read_text_safe(p).strip()
         if len(txt) < 40:
             continue
@@ -293,7 +292,7 @@ def discover_chat_files() -> list[dict]:
         out.append({
             "rel_path": rel,
             "path": p,
-            "subject": infer_subject(rel),
+            "subject": subj,
             "title": p.stem,
             "mtime": ts,
             "date": d_str,
@@ -301,7 +300,6 @@ def discover_chat_files() -> list[dict]:
             "sha1": sha1_text(txt),
         })
     return out
-
 
 def split_chat_into_segments(rel_path: str, text: str) -> list[dict]:
     if len(text) <= SEGMENT_TRIGGER_CHARS:
@@ -392,7 +390,6 @@ def split_chat_into_segments(rel_path: str, text: str) -> list[dict]:
         segments[0]["turn_range"] = "Full"
     return segments
 
-
 def parse_explicit_tracks(text: str) -> list[dict]:
     hits = []
     for m in TRACK_RE.finditer(text):
@@ -405,7 +402,6 @@ def parse_explicit_tracks(text: str) -> list[dict]:
             "action": m.group(5).strip(),
         })
     return hits
-
 
 def extractive_fallback(unit: dict) -> dict:
     text = unit["text"]
@@ -446,7 +442,6 @@ def extractive_fallback(unit: dict) -> dict:
         "model": "extractive",
     }
 
-
 def is_daily_quota_error(full_err_txt: str) -> bool:
     low = full_err_txt.lower()
     return any(tok in low for tok in (
@@ -456,7 +451,6 @@ def is_daily_quota_error(full_err_txt: str) -> bool:
         "rpd",
         "daily",
     ))
-
 
 def call_gemini_pack(
     pack_units: list[dict],
@@ -479,7 +473,7 @@ def call_gemini_pack(
 
     prompt = (
         f"Distill all {len(pack_units)} units below into the JSON schema.\n"
-        "For each item: summary (2-4 dense sentences), key_facts (3-6 concrete takeaways/formulas/decisions), "
+        "For each item: summary (2-4 dense sentences), key_facts (3-6 concrete takeaways/formulas/shortcuts), "
         "concepts (5-10 lowercase keywords), mistakes, and mocks.\n\n"
         + "\n".join(payload_blocks)
     )
@@ -548,7 +542,6 @@ def call_gemini_pack(
 
     return None, "extractive"
 
-
 def load_journal() -> dict:
     if JOURNAL_PATH.exists():
         try:
@@ -560,14 +553,12 @@ def load_journal() -> dict:
             pass
     return {"version": 3, "updated_at": "", "chats": {}}
 
-
 def compute_distilled_base_path(item: dict) -> Path:
     rel_under_chats = item["path"].relative_to(CHATS_DIR)
     if len(rel_under_chats.parts) == 1:
-        return DISTILLED_DIR / "miscellaneous" / f"{rel_under_chats.stem}.md"
+        return DISTILLED_DIR / item["subject"] / f"{rel_under_chats.stem}.md"
     sub_rel = rel_under_chats.relative_to(rel_under_chats.parts[0]).with_suffix(".md")
     return DISTILLED_DIR / item["subject"] / sub_rel
-
 
 def render_segment_markdown(seg: dict, subj: str) -> str:
     out = [f"### {seg['turn_range']} (`{seg['model']}`)", seg.get("summary", "").strip(), ""]
@@ -583,7 +574,6 @@ def render_segment_markdown(seg: dict, subj: str) -> str:
         )
     out.append("")
     return "\n".join(out)
-
 
 def write_distilled_cards(item: dict, chat_rec: dict, old_part_paths: list[str]) -> tuple[str, list[str]]:
     subj = item["subject"]
@@ -685,7 +675,6 @@ def write_distilled_cards(item: dict, chat_rec: dict, old_part_paths: list[str])
         exec_txt = exec_txt[:9400].rstrip() + "\n"
     main_file.write_text(exec_txt + "\n", encoding="utf-8")
     return main_file.as_posix(), created_parts
-
 
 def rebuild_core_trackers(journal: dict) -> None:
     CORE_DIR.mkdir(parents=True, exist_ok=True)
@@ -813,14 +802,13 @@ def rebuild_core_trackers(journal: dict) -> None:
         f"- **Days to Prelims (~Aug 2027):** **{days_prelims} days**",
         f"- **Days to Mains (~Sep 2027):** **{days_mains} days**",
         f"- **Active Phase:** {phase}",
-        f"- **Total Distilled Chats:** {len(chats)}",
+        f"- **Total Study Distilled Chats:** {len(chats)}",
         "",
         "## Weekly Focus Priorities",
         "- Clear `Due Today for Spaced Revision` drills before starting new mock tests.",
         "- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.",
     ]
     (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
-
 
 def migrate_legacy_entry(prev: dict | None, item: dict, segments: list[dict]) -> dict[str, dict]:
     cached_by_sha: dict[str, dict] = {}
@@ -844,7 +832,6 @@ def migrate_legacy_entry(prev: dict | None, item: dict, segments: list[dict]) ->
             "distilled_at": prev.get("distilled_at", ""),
         }
     return cached_by_sha
-
 
 def merge_chat_segments(item: dict, seg_records: list[dict]) -> dict:
     concepts = []
@@ -917,7 +904,6 @@ def merge_chat_segments(item: dict, seg_records: list[dict]) -> dict:
         "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
-
 def main() -> None:
     TRACKER_DIR.mkdir(parents=True, exist_ok=True)
     DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
@@ -932,6 +918,7 @@ def main() -> None:
     discovered = discover_chat_files()
     discovered_paths = {d["rel_path"] for d in discovered}
 
+    # Prune deleted OR newly excluded (miscellaneous) chats & distilled cards
     for old_rel in list(chats_map.keys()):
         if old_rel not in discovered_paths:
             old_rec = chats_map[old_rel]
@@ -1132,11 +1119,10 @@ def main() -> None:
     rebuild_core_trackers(journal)
 
     print(
-        f"distill.py complete: chats={len(discovered)}, pending_segments={len(ordered_units)}, "
+        f"distill.py complete: study_chats={len(discovered)}, pending_segments={len(ordered_units)}, "
         f"segments_processed={units_processed}, chats_written={chats_written}, "
         f"api_calls={api_calls}, total_journal={len(chats_map)}"
     )
-
 
 if __name__ == "__main__":
     main()
