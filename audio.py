@@ -1,5 +1,5 @@
 import base64
-import hashlib
+import io
 import json
 import os
 import re
@@ -16,7 +16,6 @@ from pathlib import Path
 OUT_AUDIO_DIR = Path("_ai_bundles") / "audio"
 TRACKER_DIR = Path("tracker")
 CORE_DIR = Path("core")
-DISTILLED_DIR = Path("distilled")
 
 JOURNAL_PATH = TRACKER_DIR / "journal.json"
 AUDIO_MANIFEST_TRACKER = TRACKER_DIR / "audio_manifest.json"
@@ -43,7 +42,7 @@ TTS_MODELS = [
     if m.strip()
 ]
 
-# Free Tier TTS is 3 RPM / 10,000 TPM / 10 RPD per model -> >=22s spacing
+# Free Tier TTS is 3 RPM / 10,000 TPM / 10 RPD per model -> >=23s spacing
 TTS_SLEEP_SEC = float(os.environ.get("TTS_SLEEP_SEC", "23.0"))
 RETENTION_DAYS = 7
 
@@ -68,12 +67,10 @@ SCRIPT_SCHEMA = {
     "required": ["title", "focus_topics", "turns"],
 }
 
-
 def read_text_safe(p: Path, limit: int = 8000) -> str:
     if not p.exists():
         return ""
     return p.read_text(encoding="utf-8", errors="ignore")[:limit]
-
 
 def strip_fence(s: str) -> str:
     fence = "`" * 3
@@ -82,7 +79,6 @@ def strip_fence(s: str) -> str:
     s = re.sub(rf"\n?{fence}\s*$", "", s)
     return s.strip()
 
-
 def load_json_safe(p: Path, default):
     if p.exists():
         try:
@@ -90,7 +86,6 @@ def load_json_safe(p: Path, default):
         except Exception:
             pass
     return default
-
 
 def gather_context_for_audio() -> tuple[str, str]:
     radar = read_text_safe(CORE_DIR / "Weak Areas & Mistake Radar.md", 3500)
@@ -124,7 +119,6 @@ def gather_context_for_audio() -> tuple[str, str]:
         f"Recent GA/Banking/Communication Notes:\n" + ("\n".join(ga_notes or recent_notes[:5]) or "- General SBI PO prep.")
     )
     return study_ctx[:14000], interview_ctx[:12000]
-
 
 def generate_dialogue_script(
     kind: str,
@@ -203,7 +197,6 @@ def generate_dialogue_script(
             continue
     return None
 
-
 def synthesize_multispeaker_wav(
     turns: list[dict],
     speaker_a: str,
@@ -258,9 +251,7 @@ def synthesize_multispeaker_wav(
                 b64 = inline.get("data")
                 if b64:
                     audio_bytes = base64.b64decode(b64)
-                    # Wrap raw PCM L16 with a 24kHz mono WAV header if needed
                     if not audio_bytes.startswith(b"RIFF"):
-                        import io
                         buf = io.BytesIO()
                         with wave.open(buf, "wb") as wf:
                             wf.setnchannels(1)
@@ -276,7 +267,6 @@ def synthesize_multispeaker_wav(
             print(f"[WARN] TTS model {model} failed: {e}")
             continue
     return None, ""
-
 
 def save_compressed_audio(wav_bytes: bytes, out_stem: Path) -> Path:
     wav_path = out_stem.with_suffix(".wav")
@@ -299,7 +289,6 @@ def save_compressed_audio(wav_bytes: bytes, out_stem: Path) -> Path:
             print(f"[WARN] ffmpeg compression fallback to WAV: {e}")
     return wav_path
 
-
 def prune_old_audio(manifest: dict) -> None:
     cutoff = (date.today() - timedelta(days=RETENTION_DAYS)).isoformat()
     kept_tracks = []
@@ -307,16 +296,17 @@ def prune_old_audio(manifest: dict) -> None:
     for tr in manifest.get("tracks", []):
         if tr.get("date", "") >= cutoff:
             fpath = Path(tr.get("rel_path", ""))
-            if fpath.exists():
+            if fpath.is_file():
                 kept_tracks.append(tr)
                 active_files.add(fpath.name)
     for f in OUT_AUDIO_DIR.glob("*"):
         if f.name == "manifest.json":
             continue
-        if f.name not in active_files:
+        if f.is_dir():
+            shutil.rmtree(f, ignore_errors=True)
+        elif f.name not in active_files:
             f.unlink(missing_ok=True)
     manifest["tracks"] = kept_tracks
-
 
 def main() -> None:
     TRACKER_DIR.mkdir(parents=True, exist_ok=True)
@@ -338,9 +328,8 @@ def main() -> None:
         AUDIO_MANIFEST_OUT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
         return
 
-    # Only generate once per UTC day unless manually forced via workflow_dispatch
     already_today = manifest.get("last_generated_date") == today_str and any(
-        t.get("date") == today_str and Path(t.get("rel_path", "")).exists()
+        t.get("date") == today_str and Path(t.get("rel_path", "")).is_file()
         for t in manifest.get("tracks", [])
     )
     if already_today and not force_audio:
@@ -397,7 +386,6 @@ def main() -> None:
 
         saved_path = save_compressed_audio(wav_bytes, OUT_AUDIO_DIR / sp["slug"])
         rel_path = saved_path.as_posix()
-        # Replace same-day entry if forced regeneration
         manifest["tracks"] = [
             t for t in manifest.get("tracks", []) if t.get("rel_path") != rel_path
         ]
@@ -429,7 +417,6 @@ def main() -> None:
     AUDIO_MANIFEST_TRACKER.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     AUDIO_MANIFEST_OUT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"audio.py complete: active_tracks={len(manifest.get('tracks', []))}, generated_today={generated_any}")
-
 
 if __name__ == "__main__":
     main()
