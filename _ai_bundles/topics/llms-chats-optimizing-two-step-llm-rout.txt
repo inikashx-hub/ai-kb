@@ -1,0 +1,15 @@
+# Topic Cold Index: chats-optimizing-two-step-llm-rout (2 cold bundle(s), 350 KB/URL, Oldest-First)
+# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part1.md (333.3 KB)
+  Topic Group: chats-optimizing-two-step-llm-rout-part1
+  - File: Optimizing Two-Step LLM Routing [Part 1/5 · Header / TOC] (2026-11-27)
+    Questions: Thinking of ways to get RAG like functionality in normal Google AI Studio instead of using API with the help o... | Compare method 1 and 2
+    Sections: Optimizing Two-Step LLM Routing | First, Two Crucial Rules for GitHub + URL Context | Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best for < 20 Files / Medium KBs) | Method 2: The `llms.txt` Two-Step "Router" (True Retrieval for Large Repos)
+  Preview: 3. Defeat Stale Caching with Commit-Pinned URLs Because URL Context checks Google's internal index c ... latest version. *(For `llms.txt` itself in System Instructions, you still point to `main/llms.txt`.)
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part2.md (114.0 KB)
+  Topic Group: chats-optimizing-two-step-llm-rout-part2
+  - File: Optimizing Two-Step LLM Routing [Part 5/5 · 4. Enforce Strict Router & Grounding Rules] (2026-11-27)
+    Questions: Choice A | I don't know how to edit the token
+    Sections: [Chapter Context: 4. Enforce Strict Router & Grounding Rules] | How You Control What Goes to `ai-kb` | Step 1: Give Apps Script Write Access to `ai-kb` (Important!) | Step 2: Replace Your Google Apps Script with This Complete Code

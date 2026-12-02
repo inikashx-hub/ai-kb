@@ -6,7 +6,7 @@
 
 # Weak Areas & Mistake Radar
 
-> Auto-generated on `2026-12-01` | Tracked Mistakes: **0**
+> Auto-generated on `2026-12-02` | Tracked Mistakes: **0**
 
 ## 🔥 Due Today for Spaced Revision
 - No interval drills due today; focus on top recurring weak topics below.
@@ -25,7 +25,7 @@
 
 # Mock Scoreboard (SBI PO 2027)
 
-> Updated `2026-12-01` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
+> Updated `2026-12-02` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
 
 | Date | Platform | Exam | Score | Percentile | Weakest Area |
 |---|---|---|---|---|---|
@@ -37,9 +37,9 @@
 
 # SBI PO 2027 Preparation Timeline
 
-- **Current Date:** 2026-12-01
-- **Days to Prelims (~Aug 2027):** **257 days**
-- **Days to Mains (~Sep 2027):** **293 days**
+- **Current Date:** 2026-12-02
+- **Days to Prelims (~Aug 2027):** **256 days**
+- **Days to Mains (~Sep 2027):** **292 days**
 - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI
 - **Total Study Distilled Chats:** 0
 
@@ -53,15 +53,10 @@
 
 # Cross-URL Semantic Synthesis (Study Subjects)
 
-> Updated `2026-12-01 15:51 UTC` | Engine: `gemini-3.5-flash-lite` | Clusters Synthesized: 1
+> Updated `2026-12-02 03:48 UTC` | Engine: `gemini-3.6-flash` | Clusters Synthesized: 1
 
-## CLUSTER: Preparation / Timeline / Mock
+## Preparation / Timeline / Mock
 
-1. **Common Concept Thread Across Subjects/Dates:** 
-   The integration of an extended Phase 1 foundation phase (~257 days to Prelims) directly dictates the tracking metrics on the Mock Scoreboard, ensuring that early conceptual deep-dives into Mains-level puzzles and Data Interpretation (DI) systematically inform platform-based test performance across Oliveboard, PracticeMock, Guidely, and Smartkeeda.
-
-2. **Recurring Bottlenecks or Mistakes:** 
-   Treating mock analysis as a passive score-logging exercise rather than a diagnostic tool to isolate structural weaknesses in high-weightage areas (such as advanced DI and analytical puzzles) during the early foundation timeline.
-
-3. **Concrete Study Drill:** 
-   **The 3:1 Error-Log Isolation Drill:** For every full-length mock attempted, spend three hours isolating, re-solving, and categorizing every missed question by root cause (conceptual gap vs. time mismanagement) before attempting the next sectional test.
+* **(1) Common Concept Thread:** Establishing an early dual-track focus—building high-speed foundational accuracy for Prelims while simultaneously tackling complex Mains-level Puzzles and Data Interpretation (DI) across the 250+ day runway, paired with systematic multi-platform mock tracking (Oliveboard, PracticeMock, Guidely, Smartkeeda).
+* **(2) Recurring Bottlenecks or Mistakes:** Failing to consistently maintain the mock telemetry log (leaving scores and percentiles unrecorded) and neglecting post-mock error classification (confusing speed bottlenecks with conceptual gaps during early phase preparation).
+* **(3) Concrete Study Drill:** **Mock Post-Mortem & Telemetry Drill** — Within 2 hours of completing any full-length or sectional mock, spend 45 minutes categorizing every lost mark into a mandatory 3-bucket log: *Conceptual Gap*, *Execution Error*, or *Time Limit Penalty*. Assign the top 2 identified weak sub-topics directly to the upcoming week's revision schedule before taking the next test.

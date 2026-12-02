@@ -1,149 +1,91 @@
-# 1-Turn Dynamic Packs (Grouped by Subject)
-# Packs > 20 parts automatically use a 1-URL Topic Index so they fit AI Studio's URL Context cap.
+# Static Pack Manifest (inikashx-hub/ai-kb) · 350 KB/URL · Oldest-First
 
-# ========================================
-# SUBJECT: Distilled
-# ========================================
+## distilled-all (All Distilled Knowledge (All Subjects) | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p1.md
 
-## PACK: Distilled (All) [distilled-all] (2 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-all-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-all-p2.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## distilled-miscellaneous (Distilled — Miscellaneous | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous-p1.md
 
-## PACK: Distilled: Miscellaneous [distilled-miscellaneous] (1 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-miscellaneous-p1.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## miscellaneous (Miscellaneous (All · Oldest-First) | 9 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p2.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p3.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p4.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p5.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p6.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p7.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p8.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p9.md
 
-# ========================================
-# SUBJECT: General Awareness
-# ========================================
+## chat-ai-knowledge-bundle-index-retrieva-l (Miscellaneous -> AI Knowledge Bundle Index Retrieva[KB]l | 4 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p2.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p3.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p4.md
 
-## PACK: General Awareness (All) [general-awareness] (29 Parts — Topic Index)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-index.md
-Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.
+## document-ch01-rbi-monetary-policy (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 1. RBI & Monetary Policy | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch01-rbi-monetary-policy-p1.md
 
-## PACK: 1. RBI & Monetary Policy [ch01-rbi-monetary-policy] (2 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p2.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch02-banking-financial-awareness (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 2. Banking & Financial Awareness | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p1.md
 
-## PACK: 2. Banking & Financial Awareness [ch02-banking-financial-awareness] (5 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch02-banking-financial-awareness-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch02-banking-financial-awareness-p2.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch02-banking-financial-awareness-p3.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch02-banking-financial-awareness-p4.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch02-banking-financial-awareness-p5.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch03-indian-economy-union-budget (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 3. Indian Economy & Union Budget | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch03-indian-economy-union-budget-p1.md
 
-## PACK: 3. Indian Economy & Union Budget [ch03-indian-economy-union-budget] (2 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch03-indian-economy-union-budget-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch03-indian-economy-union-budget-p2.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch04-government-schemes-initiatives (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 4. Government Schemes & Initiatives | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch04-government-schemes-initiatives-p1.md
 
-## PACK: 4. Government Schemes & Initiatives [ch04-government-schemes-initiatives] (3 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch04-government-schemes-initiatives-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch04-government-schemes-initiatives-p2.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch04-government-schemes-initiatives-p3.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch05-appointments-resignations (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 5. Appointments & Resignations | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch05-appointments-resignations-p1.md
 
-## PACK: 5. Appointments & Resignations [ch05-appointments-resignations] (1 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch05-appointments-resignations-p1.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch06-awards-honours (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 6. Awards & Honours | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch06-awards-honours-p1.md
 
-## PACK: 6. Awards & Honours [ch06-awards-honours] (1 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch06-awards-honours-p1.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch07-summits-conferences-events (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 7. Summits, Conferences & Events | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch07-summits-conferences-events-p1.md
 
-## PACK: 7. Summits, Conferences & Events [ch07-summits-conferences-events] (1 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch07-summits-conferences-events-p1.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch08-reports-indices-rankings (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 8. Reports, Indices & Rankings | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch08-reports-indices-rankings-p1.md
 
-## PACK: 8. Reports, Indices & Rankings [ch08-reports-indices-rankings] (2 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch08-reports-indices-rankings-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch08-reports-indices-rankings-p2.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch09-mous-partnerships-acquisitions (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 9. MoUs, Partnerships & Acquisitions | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch09-mous-partnerships-acquisitions-p1.md
 
-## PACK: 9. MoUs, Partnerships & Acquisitions [ch09-mous-partnerships-acquisitions] (2 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch09-mous-partnerships-acquisitions-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch09-mous-partnerships-acquisitions-p2.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch10-science-technology-defence (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 10. Science, Technology & Defence | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch10-science-technology-defence-p1.md
 
-## PACK: 10. Science, Technology & Defence [ch10-science-technology-defence] (2 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch10-science-technology-defence-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch10-science-technology-defence-p2.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch11-sports-championships (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 11. Sports & Championships | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch11-sports-championships-p1.md
 
-## PACK: 11. Sports & Championships [ch11-sports-championships] (1 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch11-sports-championships-p1.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch12-books-authors-obituaries (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 12. Books, Authors & Obituaries | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch12-books-authors-obituaries-p1.md
 
-## PACK: 12. Books, Authors & Obituaries [ch12-books-authors-obituaries] (1 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch12-books-authors-obituaries-p1.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch13-important-days-themes (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 13. Important Days & Themes | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch13-important-days-themes-p1.md
 
-## PACK: 13. Important Days & Themes [ch13-important-days-themes] (1 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch13-important-days-themes-p1.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch14-international-organisations-hq (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 14. International Organisations & HQ | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch14-international-organisations-hq-p1.md
 
-## PACK: 14. International Organisations & HQ [ch14-international-organisations-hq] (1 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch14-international-organisations-hq-p1.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch15-indian-polity-constitution (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 15. Indian Polity & Constitution | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch15-indian-polity-constitution-p1.md
 
-## PACK: 15. Indian Polity & Constitution [ch15-indian-polity-constitution] (1 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch15-indian-polity-constitution-p1.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch16-geography-national-parks-ramsar (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 16. Geography, National Parks & Ramsar | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch16-geography-national-parks-ramsar-p1.md
 
-## PACK: 16. Geography, National Parks & Ramsar [ch16-geography-national-parks-ramsar] (1 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch16-geography-national-parks-ramsar-p1.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch17-art-culture-heritage (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 17. Art, Culture & Heritage | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch17-art-culture-heritage-p1.md
 
-## PACK: 17. Art, Culture & Heritage [ch17-art-culture-heritage] (1 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch17-art-culture-heritage-p1.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## document-ch18-countries-capitals-general-stati (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 18. Countries, Capitals & General Static GK | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch18-countries-capitals-general-stati-p1.md
 
-## PACK: 18. Countries, Capitals & General Static GK [ch18-countries-capitals-general-stati] (2 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch18-countries-capitals-general-stati-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch18-countries-capitals-general-stati-p2.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## optimizing-two-ch00-toc (Miscellaneous -> Optimizing Two-Step LLM Routing -> Table of Contents | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch00-toc-p1.md
 
-# ========================================
-# SUBJECT: Miscellaneous
-# ========================================
+## optimizing-two-ch02-context-pollution-speed (Miscellaneous -> Optimizing Two-Step LLM Routing -> 2. Context Pollution & Speed | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch02-context-pollution-speed-p1.md
 
-## PACK: Miscellaneous (All) [miscellaneous] (54 Parts — Topic Index)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-index-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-index-p2.md
-Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.
+## optimizing-two-ch03-defeat-stale-caching-with-commit (Miscellaneous -> Optimizing Two-Step LLM Routing -> 3. Defeat Stale Caching with Commit-Pinned URLs | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch03-defeat-stale-caching-with-commit-p1.md
 
-## PACK: AI Knowledge Bundle Index Retrieva[KB]l [chat-ai-knowledge-bundle-index-retrieva-l] (31 Parts — Topic Index)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-index.md
-Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.
-
-## PACK: Fixing GitHub Actions Workflow Errors [chat-fixing-github-actions-workflow-error] (9 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p2.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p3.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p4.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p5.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p6.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p7.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p8.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p9.md
-Read every URL above via URL context and answer my question with exact FILE citations.
-
-## PACK: Optimizing Two-Step LLM Routing [chat-optimizing-two-step-llm-routing] (14 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p2.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p3.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p4.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p5.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p6.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p7.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p8.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p9.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p10.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p11.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p12.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p13.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p14.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## optimizing-two-ch04-enforce-strict-router-grounding (Miscellaneous -> Optimizing Two-Step LLM Routing -> 4. Enforce Strict Router & Grounding Rules | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch04-enforce-strict-router-grounding-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch04-enforce-strict-router-grounding-p2.md

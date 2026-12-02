@@ -1,6 +1,66 @@
 {
-  "last_generated_date": "2026-12-01",
+  "last_generated_date": "2026-12-02",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-02",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Interview and GE Conversation Initiation Drill",
+      "date": "2026-12-02",
+      "topics": [
+        "Conversation Initiation Frameworks",
+        "Central Bank Digital Currency in Rural Banking",
+        "Artificial Intelligence and Fraud Prevention in Public Sector Banks"
+      ],
+      "script_model": "gemini-3.6-flash",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-02.mp3",
+      "pages_path": "_ai_bundles/audio/interview-drill-2026-12-02.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-12-02.mp3",
+      "transcript": [
+        "Coach: Welcome to today's SBI PO audio drill on mastering conversation initiation. In Group Exercises and panel interviews, opening strongly with structured frameworks like O-B-Q or P-R-E-P sets an authoritative tone immediately.",
+        "Panelist: Let us begin with our first Group Exercise prompt. Should India prioritize the Central Bank Digital Currency over traditional physical cash in rural banking branches?",
+        "Coach: Pause the audio now and formulate your two sentence opening. Here is a model opener using the Observation-Bridge-Question framework: While physical cash remains dominant in rural areas, the Central Bank Digital Currency significantly reduces currency printing and logistics costs. How can we gradually build digital literacy so rural citizens transition smoothly without feeling left behind?",
+        "Panelist: That opener successfully highlighted our first banking talking point, which is balancing digital rupee adoption with last-mile offline functionality in rural areas.",
+        "Coach: Exactly, linking macro banking trends with practical ground realities shows deep domain awareness to the panel. Now let us tackle our second scenario.",
+        "Panelist: Here is the second prompt for your personal interview or group discussion. Is rapid Artificial Intelligence deployment in public sector banks a threat to employee job security or an essential tool for fraud prevention?",
+        "Coach: Pause here and state your opening response using the Point-Reason-Example-Point framework. A strong two sentence response sounds like this: Artificial Intelligence in public sector banks is a vital booster for fraud detection rather than an employee replacement tool. By automating routine credit checks and flagging suspicious transactions, AI empowers bank officers to focus on high value customer relationships.",
+        "Panelist: This anchors our second banking talking point, highlighting how technology enhances risk management and customer trust while retaining essential human oversight in public sector banking.",
+        "Coach: Notice how both model openers delivered a sharp thesis within two concise sentences without rambling or using fillers. Practice delivering these frameworks smoothly to build natural confidence before your interview.",
+        "Panelist: Keep refining your initiation skills and structural delivery every day. You are well on your way to cracking the State Bank of India PO interview."
+      ],
+      "size_kb": 1114.7
+    },
+    {
+      "id": "daily-briefing-2026-12-02",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Baseline Strategy and Mock Telemetry Blueprint",
+      "date": "2026-12-02",
+      "topics": [
+        "Dual-Track Prelims and Mains Preparation",
+        "Mock Telemetry and Score Tracking",
+        "Three-Bucket Error Classification Drill"
+      ],
+      "script_model": "gemini-3.6-flash",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-02.mp3",
+      "pages_path": "_ai_bundles/audio/daily-briefing-2026-12-02.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-12-02.mp3",
+      "transcript": [
+        "Host: Welcome back, everyone! We are sitting at two hundred fifty-six days out from SBI PO Prelims, and today we have a completely clean slate on our dashboard. Mentor, how do we make the most of Phase One?",
+        "Mentor: This phase is all about the dual-track strategy. You need to build high-speed foundational accuracy for Prelims while simultaneously tackling complex Mains-level Puzzles and Data Interpretation every single day.",
+        "Host: That balance is crucial! Looking at our tracking radar right now, there are zero recorded mistakes and no spaced revisions due today. Is this clean slate an advantage or a potential trap?",
+        "Mentor: It becomes a trap if you drop your analytical rigor. A huge failure point for aspirants early on is taking mocks without recording score telemetry, leaving themselves blind to whether errors stem from speed or concepts.",
+        "Host: That makes total sense. So how do we properly diagnose our performance across platforms like PracticeMock or Guidely to make sure we learn from every test?",
+        "Mentor: You need to enforce the three-bucket post-mortem drill. Within two hours of finishing any mock, dedicate forty-five minutes to sorting every lost mark into Conceptual Gap, Execution Error, or Time Limit Penalty.",
+        "Host: I love that breakdown! Once we have grouped our lost marks into those three categories, how do we turn that data into daily action?",
+        "Mentor: Take the top two weak sub-topics identified from those buckets and immediately assign them to your upcoming week's revision timetable. You must do this before touching your next mock test.",
+        "Host: Fantastic advice. So our core focus right now is daily mixed DI, Mains puzzles, editorial reading, and setting up clean mock telemetry logs.",
+        "Mentor: Spot on. Build these disciplined tracking habits while you have the runway, and you will maintain high precision all the way to Mains!"
+      ],
+      "size_kb": 839.5
+    },
     {
       "id": "interview-drill-2026-12-01",
       "kind": "interview",
@@ -124,5 +184,5 @@
       "size_kb": 848.7
     }
   ],
-  "updated_at": "2026-12-01T03:24:13Z"
+  "updated_at": "2026-12-02T03:54:54Z"
 }

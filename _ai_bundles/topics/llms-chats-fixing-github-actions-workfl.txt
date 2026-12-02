@@ -1,0 +1,8 @@
+# Topic Cold Index: chats-fixing-github-actions-workfl (1 cold bundle(s), 350 KB/URL, Oldest-First)
+# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl.md (289.3 KB)
+  Topic Group: chats-fixing-github-actions-workfl
+  - File: Fixing GitHub Actions Workflow Errors (2026-11-28)
+    Questions: I needed GitHub to run the jobs that are sent by Google apps script to convert and save Google AI Studio chats... | But, all the re-runs are failed
+    Sections: Fixing GitHub Actions Workflow Errors | 1. Why it failed (`libgdk-pixbuf2.0-0` error) | 2. Fix the next step too (prevent a second error on `pip install`) | 3. Updated `build-pdfs.yml`

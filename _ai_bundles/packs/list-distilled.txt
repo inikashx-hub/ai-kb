@@ -1,10 +1,7 @@
-# 1-Turn Packs — Subject: Distilled
+# Subject Pack List: distilled (350 KB · Oldest-First)
 
-## PACK: Distilled (All) [distilled-all] (2 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-all-p1.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-all-p2.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## distilled-all (All Distilled Knowledge (All Subjects) | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p1.md
 
-## PACK: Distilled: Miscellaneous [distilled-miscellaneous] (1 URLs)
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-miscellaneous-p1.md
-Read every URL above via URL context and answer my question with exact FILE citations.
+## distilled-miscellaneous (Distilled — Miscellaneous | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous-p1.md

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-  <title>AI KB — Packs, Semantic, Audio & SBI PO Interview</title>
+  <title>AI KB — Packs (350 KB · Oldest-First), Semantic, Audio & SBI PO Interview</title>
   <style>
     :root {
       --bg: #0b1020; --card: #141b2d; --card2: #1b243b; --border: #283454;
@@ -106,7 +106,7 @@
 </head>
 <body>
   <div class="wrap">
-    <h1>AI KB — Packs, Semantic, Audio & SBI PO Interview</h1>
+    <h1>AI KB — Packs, Semantic, Audio &amp; SBI PO Interview</h1>
     <div class="sub" id="subInfo"></div>
     <div class="quick" id="quickBar"></div>
 
@@ -114,8 +114,8 @@
       <button class="mode-btn active" data-mode="packs">📚 Subject Packs</button>
       <button class="mode-btn" data-mode="semantic">🧠 Semantic Clusters</button>
       <button class="mode-btn" data-mode="search">🔎 Semantic Search</button>
-      <button class="mode-btn" data-mode="journey">🎯 Journey & Mistakes</button>
-      <button class="mode-btn" data-mode="audio">🎙️ Audio & Interview</button>
+      <button class="mode-btn" data-mode="journey">🎯 Journey &amp; Mistakes</button>
+      <button class="mode-btn" data-mode="audio">🎙️ Audio &amp; Interview</button>
     </div>
 
     <section id="view-packs">
@@ -138,14 +138,13 @@
       <div class="stats-grid" id="journeyStats"></div>
       <div class="section-title">Top Recurring Weak Topics</div>
       <div class="card" id="weakTopicsBox"></div>
-      <div class="section-title">Recent Mistakes & Drills</div>
+      <div class="section-title">Recent Mistakes &amp; Drills</div>
       <div class="card" style="overflow-x:auto;"><table id="mistakesTable"></table></div>
       <div class="section-title">Mock Scoreboard</div>
       <div class="card" style="overflow-x:auto;"><table id="mocksTable"></table></div>
     </section>
 
     <section id="view-audio" class="hidden">
-      <!-- Dedicated Conversation Initiation Toggle -->
       <div class="toggle-pill">
         <div>
           <div class="title">🗣️ Conversation Initiation Mode</div>
@@ -157,7 +156,6 @@
         </label>
       </div>
 
-      <!-- Browser-Only Live AI Coach Toggle -->
       <div class="toggle-pill">
         <div>
           <div class="title">🤖 Browser-Only Live AI Coach (Local API Key)</div>
@@ -186,10 +184,8 @@
         </div>
       </div>
 
-      <!-- Practice & Progress Stats -->
       <div class="stats-grid" id="speakingStats"></div>
 
-      <!-- Practice Studio Card -->
       <div class="card">
         <div class="row">
           <div>
@@ -220,136 +216,140 @@
 
         <div class="coach-box hidden" id="aiFeedbackBox"></div>
 
-        <!-- Self Rating & Logging -->
         <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
           <div class="meta">Log Confidence (updates streak &amp; avg start delay):</div>
           <div class="parts" style="margin-top:6px;">
             <button class="part-btn" onclick="logPracticeScore(1)">1 (Froze)</button>
             <button class="part-btn" onclick="logPracticeScore(2)">2 (Hesitated)</button>
-            <button class="part-btn" onclick="logPracticeScore(3)">3 (Okay)</button>
+            <button class="part-btn" onclick="logPracticeScore(3)">3 (Started OK)</button>
             <button class="part-btn" onclick="logPracticeScore(4)">4 (Smooth)</button>
-            <button class="part-btn good-btn" onclick="logPracticeScore(5)">5 (Confident!)</button>
-            <button id="exportTrackBtn">Copy [TRACK] Log for AI Studio</button>
+            <button class="part-btn" onclick="logPracticeScore(5)">5 (Natural)</button>
+            <button class="batch-btn" id="copySpeakingTrackBtn">📋 Copy [TRACK] Log</button>
           </div>
         </div>
       </div>
 
-      <!-- Pre-generated Audio Overviews -->
-      <div class="section-title">🎧 Daily Gemini Audio Overviews (TTS)</div>
+      <div class="section-title">Daily Gemini Audio Overviews (Zero-Quota Listening)</div>
       <div id="audioTracksRoot"></div>
-
-      <!-- Recent Practice History -->
-      <div class="section-title">📈 Speaking &amp; Initiation Progress Log</div>
-      <div class="card" style="overflow-x:auto;"><table id="speakingLogTable"></table></div>
     </section>
   </div>
 
   <div class="bar" id="mixBar">
-    <div class="bar-info" id="mixInfo"></div>
+    <div class="bar-info" id="mixInfo">0 URLs selected</div>
     <div class="btns">
-      <button id="mixClearBtn">Clear</button>
-      <button class="copy-btn" id="mixCopyBtn">Copy Mix</button>
+      <button onclick="clearMix()">Clear</button>
+      <button class="copy-btn" id="copyMixBtn" onclick="copyMix()">Copy Mix</button>
     </div>
   </div>
 
-  <script id="kb-data" type="application/json">{"repo": "inikashx-hub/ai-kb", "built": "2026-12-01", "quick": {"llms": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms.txt", "semantic": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt", "core": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md", "core_urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md"], "recent": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md"}, "subjects": [{"slug": "distilled", "label": "Distilled"}, {"slug": "maths", "label": "Maths"}, {"slug": "reasoning", "label": "Reasoning"}, {"slug": "english", "label": "English"}, {"slug": "general-awareness", "label": "General Awareness"}, {"slug": "miscellaneous", "label": "Miscellaneous"}], "packs": [{"name": "distilled-all", "title": "Distilled (All)", "subject_slug": "distilled", "subject_label": "Distilled", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-all-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-all-p2.md"], "index_urls": [], "related_urls": [], "summary": "Fixing GitHub Actions Workflow Errors (Distilled), Optimizing Two-Step LLM Routing (Distilled), Knowledge Base (Distilled)..."}, {"name": "distilled-miscellaneous", "title": "Distilled: Miscellaneous", "subject_slug": "distilled", "subject_label": "Distilled", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled-miscellaneous-p1.md"], "index_urls": [], "related_urls": [], "summary": "document — Distilled Archive (Part 1/2), document — Distilled Archive (Part 2/2)"}, {"name": "general-awareness", "title": "General Awareness (All)", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p2.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p3.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p4.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p5.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p6.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p7.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p8.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p9.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p10.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p11.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p12.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p13.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p14.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p15.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p16.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p17.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p18.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p19.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p20.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p21.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p22.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p23.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p24.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p25.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p26.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p27.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p28.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-p29.md"], "index_urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness-index.md"], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch01-rbi-monetary-policy", "title": "1. RBI & Monetary Policy", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch01-rbi-monetary-policy-p2.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch02-banking-financial-awareness", "title": "2. Banking & Financial Awareness", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch02-banking-financial-awareness-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch02-banking-financial-awareness-p2.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch02-banking-financial-awareness-p3.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch02-banking-financial-awareness-p4.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch02-banking-financial-awareness-p5.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch03-indian-economy-union-budget", "title": "3. Indian Economy & Union Budget", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch03-indian-economy-union-budget-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch03-indian-economy-union-budget-p2.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch04-government-schemes-initiatives", "title": "4. Government Schemes & Initiatives", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch04-government-schemes-initiatives-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch04-government-schemes-initiatives-p2.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch04-government-schemes-initiatives-p3.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch05-appointments-resignations", "title": "5. Appointments & Resignations", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch05-appointments-resignations-p1.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch06-awards-honours", "title": "6. Awards & Honours", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch06-awards-honours-p1.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch07-summits-conferences-events", "title": "7. Summits, Conferences & Events", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch07-summits-conferences-events-p1.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch08-reports-indices-rankings", "title": "8. Reports, Indices & Rankings", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch08-reports-indices-rankings-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch08-reports-indices-rankings-p2.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch09-mous-partnerships-acquisitions", "title": "9. MoUs, Partnerships & Acquisitions", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch09-mous-partnerships-acquisitions-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch09-mous-partnerships-acquisitions-p2.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch10-science-technology-defence", "title": "10. Science, Technology & Defence", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch10-science-technology-defence-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch10-science-technology-defence-p2.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch11-sports-championships", "title": "11. Sports & Championships", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch11-sports-championships-p1.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch12-books-authors-obituaries", "title": "12. Books, Authors & Obituaries", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch12-books-authors-obituaries-p1.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch13-important-days-themes", "title": "13. Important Days & Themes", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch13-important-days-themes-p1.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch14-international-organisations-hq", "title": "14. International Organisations & HQ", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch14-international-organisations-hq-p1.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch15-indian-polity-constitution", "title": "15. Indian Polity & Constitution", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch15-indian-polity-constitution-p1.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch16-geography-national-parks-ramsar", "title": "16. Geography, National Parks & Ramsar", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch16-geography-national-parks-ramsar-p1.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch17-art-culture-heritage", "title": "17. Art, Culture & Heritage", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch17-art-culture-heritage-p1.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "ch18-countries-capitals-general-stati", "title": "18. Countries, Capitals & General Static GK", "subject_slug": "general-awareness", "subject_label": "General Awareness", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch18-countries-capitals-general-stati-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/ch18-countries-capitals-general-stati-p2.md"], "index_urls": [], "related_urls": [], "summary": "Banking & Insurance General Awareness Compendium"}, {"name": "miscellaneous", "title": "Miscellaneous (All)", "subject_slug": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p2.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p3.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p4.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p5.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p6.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p7.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p8.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p9.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p10.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p11.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p12.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p13.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p14.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p15.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p16.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p17.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p18.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p19.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p20.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p21.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p22.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p23.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p24.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p25.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p26.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p27.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p28.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p29.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p30.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p31.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p32.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p33.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p34.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p35.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p36.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p37.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p38.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p39.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p40.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p41.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p42.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p43.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p44.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p45.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p46.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p47.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p48.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p49.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p50.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p51.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p52.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p53.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-p54.md"], "index_urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-index-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous-index-p2.md"], "related_urls": [], "summary": "AI Knowledge Bundle Index Retrieva[KB]l, Fixing GitHub Actions Workflow Errors, Optimizing Two-Step LLM Routing..."}, {"name": "chat-ai-knowledge-bundle-index-retrieva-l", "title": "AI Knowledge Bundle Index Retrieva[KB]l", "subject_slug": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p2.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p3.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p4.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p5.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p6.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p7.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p8.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p9.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p10.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p11.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p12.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p13.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p14.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p15.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p16.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p17.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p18.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p19.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p20.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p21.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p22.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p23.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p24.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p25.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p26.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p27.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p28.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p29.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p30.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-p31.md"], "index_urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-ai-knowledge-bundle-index-retrieva-l-index.md"], "related_urls": [], "summary": "AI Knowledge Bundle Index Retrieva[KB]l"}, {"name": "chat-fixing-github-actions-workflow-error", "title": "Fixing GitHub Actions Workflow Errors", "subject_slug": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p2.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p3.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p4.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p5.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p6.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p7.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p8.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-fixing-github-actions-workflow-error-p9.md"], "index_urls": [], "related_urls": [], "summary": "Fixing GitHub Actions Workflow Errors"}, {"name": "chat-optimizing-two-step-llm-routing", "title": "Optimizing Two-Step LLM Routing", "subject_slug": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p2.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p3.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p4.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p5.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p6.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p7.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p8.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p9.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p10.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p11.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p12.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p13.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/chat-optimizing-two-step-llm-routing-p14.md"], "index_urls": [], "related_urls": [], "summary": "Optimizing Two-Step LLM Routing"}], "semantic_clusters": [{"cluster_id": "c001", "slug": "preparation-timeline-mock", "label": "Preparation / Timeline / Mock", "subjects": ["core"], "concepts": ["preparation", "timeline", "mock", "scoreboard"], "size": 2, "url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/preparation-timeline-mock.md", "doc_ids": ["core/Preparation Timeline.md", "core/Mock Scoreboard.md"], "source_pack_urls": []}, {"cluster_id": "c002", "slug": "weak-areas-mistake", "label": "Weak / Areas / Mistake", "subjects": ["core"], "concepts": ["weak", "areas", "mistake", "radar"], "size": 1, "url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/weak-areas-mistake.md", "doc_ids": ["core/Weak Areas & Mistake Radar.md"], "source_pack_urls": []}], "search_items": [{"doc_id": "core/Mock Scoreboard.md", "type": "core", "subject": "core", "title": "Mock Scoreboard", "date": "", "concepts": ["mock", "scoreboard"], "summary": "# Mock Scoreboard (SBI PO 2027)  > Updated `2026-12-01` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda  | Date | Platform | Exam | Score | Percentile | Weakest Area | |---|---|---|---|---|---| | - | - | SBI PO | - | - | Log a scorecard in any chat ", "pack_url": "", "distilled_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md", "related": [{"title": "Preparation Timeline", "subject": "core", "score": 0.7399, "url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md"}, {"title": "Weak Areas & Mistake Radar", "subject": "core", "score": 0.659, "url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md"}]}, {"doc_id": "core/Preparation Timeline.md", "type": "core", "subject": "core", "title": "Preparation Timeline", "date": "", "concepts": ["preparation", "timeline"], "summary": "# SBI PO 2027 Preparation Timeline  - **Current Date:** 2026-12-01 - **Days to Prelims (~Aug 2027):** **257 days** - **Days to Mains (~Sep 2027):** **293 days** - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI - **Total Study Dis", "pack_url": "", "distilled_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md", "related": [{"title": "Mock Scoreboard", "subject": "core", "score": 0.7399, "url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md"}, {"title": "Weak Areas & Mistake Radar", "subject": "core", "score": 0.6698, "url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md"}]}, {"doc_id": "core/Weak Areas & Mistake Radar.md", "type": "core", "subject": "core", "title": "Weak Areas & Mistake Radar", "date": "", "concepts": ["weak", "areas", "mistake", "radar"], "summary": "# Weak Areas & Mistake Radar  > Auto-generated on `2026-12-01` | Tracked Mistakes: **0**  ## 🔥 Due Today for Spaced Revision - No interval drills due today; focus on top recurring weak topics below.  ## Top Recurring Weak Topics - No `[TRACK | ...]` or mock er", "pack_url": "", "distilled_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md", "related": [{"title": "Preparation Timeline", "subject": "core", "score": 0.6698, "url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md"}, {"title": "Mock Scoreboard", "subject": "core", "score": 0.659, "url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md"}]}], "journey": {"prelims_days": 257, "mains_days": 293, "total_distilled": 0, "mistakes": [], "mocks": [], "top_topics": [], "error_breakdown": []}, "audio_manifest": {"last_generated_date": "2026-12-01", "tracks": [{"id": "interview-drill-2026-12-01", "kind": "interview", "label": "SBI PO Initiation & Interview Drill", "title": "SBI PO Interview and Group Exercise Conversation Initiation Drill", "date": "2026-12-01", "topics": ["Group Exercise Openers", "O-B-Q and P-R-E-P Frameworks", "Financial Inclusion and RBI Policy"], "script_model": "gemini-3.6-flash", "tts_model": "gemini-3.8-flash-tts", "rel_path": "_ai_bundles/audio/interview-drill-2026-12-01.mp3", "pages_path": "_ai_bundles/audio/interview-drill-2026-12-01.mp3", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-12-01.mp3", "transcript": ["Panelist: Welcome candidate. Let us start with your first Group Exercise prompt. The topic is: Should public sector banks prioritize aggressive financial inclusion over profitability? Pause the audio now and practice your opening statement.", "Coach: Here is a model two-sentence opener using the Observation Benefit Question framework. While public sector banks have successfully expanded rural access through Pradhan Mantri Jan Dhan Yojana, balancing this with commercial profitability remains essential for capital adequacy. How can digital banking infrastructure bridge this gap effectively without burdening balance sheets? Notice how this brings in monetary policy ", "Panelist: Excellent transition. Now let us move to your second Group Exercise prompt: Central Bank Digital Currencies will completely replace physical cash in India within five years. Pause the audio here and deliver your opening line.", "Coach: Here is a strong opening using the Point Reason Example Point framework. I believe Central Bank Digital Currencies will complement rather than immediately replace cash, because internet penetration and digital literacy vary across semi-urban regions. For instance, the e-Rupee pilot demonstrates smooth wholesale adoption, yet retail adoption requires gradual infrastructure readiness. Therefore, a hybrid currency model", "Panelist: That was well structured. Now, suppose the interview panel asks you how recent RBI monetary policy shifts impact bank liquidity and lending rates. How would you initiate that response?", "Coach: Use a direct summary first. You can state that RBI repo rate adjustments directly influence marginal cost of funds based lending rates, affecting borrower demand and bank net interest margins. Then highlight how liquidity adjustment facility operations help banks manage daily operational cash flows.", "Panelist: Good depth. What if the panel asks about your strategy to handle non-performing assets in agricultural loans?", "Coach: Frame your answer around pre-sanction credit assessment and post-disbursement monitoring. Mention leveraging self-help groups and fintech data analytics for early warning signals before accounts turn stressed.", "Panelist: That demonstrates practical banking awareness and strong communication structure. Candidates who speak with clear frameworks always stand out during Group Exercises and personal interviews.", "Coach: Exactly. Practice pausing at each prompt, applying O-B-Q or P-R-E-P, and integrating key banking topics like digital currency and financial inclusion. Keep rehearsing daily to build effortless confidence for your SBI PO interview."], "size_kb": 1247.1}, {"id": "daily-briefing-2026-12-01", "kind": "briefing", "label": "Daily Study & Mistake Briefing", "title": "SBI PO 2027 Phase One Kickoff and Baseline Strategy", "date": "2026-12-01", "topics": ["SBI PO Timeline and Baseline Mock", "General Awareness PYQ Archive", "Daily Study Routine and Spaced Revision"], "script_model": "gemini-3.6-flash", "tts_model": "gemini-3.8-flash-tts", "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-01.mp3", "pages_path": "_ai_bundles/audio/daily-briefing-2026-12-01.mp3", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-12-01.mp3", "transcript": ["Host: Welcome back to another study sync! We are sitting at two hundred fifty-seven days until SBI PO Prelims, and today's dashboard looks clean. No mistakes due today, but mentor, what should our top priority be right now?", "Mentor: Right now, it is all about overcoming that cold start latency. We have a pristine tracking system set up, but zero logged mistakes. Step one is taking a baseline Prelims mock test to seed our mistake radar with real data.", "Host: Got it, so we need that initial baseline data to start tracking recurring errors! Beyond the first mock, how should we structure our daily study routines in Phase One?", "Mentor: Maintain a solid daily mix of Quant Data Interpretation and Mains level puzzles alongside editorial reading. Make sure to complete spaced revision drills before starting any new practice tests.", "Host: That makes total sense. I also saw we compiled a massive General Awareness archive with over three thousand previous year questions. How do we tackle that huge topic list?", "Mentor: We categorized three thousand two hundred forty-six questions across eighteen core banking themes, from RBI policy to government schemes. Use the lean routing structure to query specific topics without getting overwhelmed.", "Host: Brilliant strategy! And on the technical revision side, we recently streamlined our workflow builds and PDF generation. What is the key takeaway there?", "Mentor: Keep your study architecture lightweight and cost-effective. Resolving pipeline updates and implementing smart routing lets you access study archives instantly without unnecessary complexity.", "Host: So the immediate game plan is simple: take that baseline mock, log the weak spots, and stick to our daily practice blend.", "Mentor: Exactly. Build the data engine first, execute the daily foundation work, and let the spaced revision system guide your gains all the way to Prelims."], "size_kb": 829.2}, {"id": "interview-drill-2026-11-30", "kind": "interview", "label": "SBI PO Initiation & Interview Drill", "title": "SBI PO 2027 Interview and Group Exercise Initiation Drill", "date": "2026-11-30", "topics": ["PREP and OBQ Openers", "Deposit Mobilization vs Credit Growth", "AI and RBI Digital Lending Norms", "Formal Adjective Precision"], "script_model": "gemini-4-hydrogen", "tts_model": "gemini-3.8-flash-tts", "rel_path": "_ai_bundles/audio/interview-drill-2026-11-30.mp3", "pages_path": "_ai_bundles/audio/interview-drill-2026-11-30.mp3", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-11-30.mp3", "transcript": ["Coach: Welcome to your SBI PO 2027 conversation drill. Today we focus on starting strong in group exercises and interviews with clear, grammatical English.", "Panelist: Let us begin with your first prompt. Imagine your group is discussing how public sector banks can boost low cost deposits. Pause this audio now and speak your opening lines first.", "Coach: Great effort. Here is a crisp two sentence model using the Point Reason Example Point framework. Strengthening current and savings accounts is vital because stable retail deposits lower funding costs for banks. For instance, tailored digital onboarding attracts younger earners, making deposit growth both sustainable and profitable.", "Panelist: Notice the accurate comparative adjectives and clean structure. Your first banking talking point here is deposit mobilization versus credit growth, as banks must fund expanding loan books without relying on expensive bulk deposits.", "Coach: Now let us practice an interview conversation opener using Observation, Bridge, and Question. Listen carefully to the scenario, pause, and take the lead before hearing our model.", "Panelist: Your panel brings up artificial intelligence in branch operations, and there is a brief silence. Pause now and initiate the dialogue with a thoughtful two sentence response.", "Coach: Here is a sharp two sentence Observation Bridge Question opener. Automated screening makes credit underwriting noticeably faster, yet empathetic human judgment remains essential for complex small business loans. How should branches balance rapid digital processing with personalized relationship banking for local entrepreneurs?", "Panelist: That question invites strong discussion. Your second current affairs talking point is pairing artificial intelligence efficiency with Reserve Bank digital lending guidelines and strict customer data protection.", "Coach: Pay attention to adjective precision in formal speech too. Say noticeably faster instead of more fast, and use automated screening rather than automating screening so your delivery sounds polished.", "Panelist: Consistent spoken practice alongside your daily quantitative and puzzle foundation builds genuine executive presence. Keep refining these two sentence openers every week as you prepare for SBI PO 2027."], "size_kb": 1089.6}, {"id": "daily-briefing-2026-11-30", "kind": "briefing", "label": "Daily Study & Mistake Briefing", "title": "SBI PO 2027 Strategy and Infrastructure Briefing", "date": "2026-11-30", "topics": ["Spaced Repetition Cold Start", "Quant DI and Mains Puzzles", "GA Automation Pipeline", "LLM Architecture Migration"], "script_model": "gemini-3.6-flash", "tts_model": "gemini-3.8-flash-tts", "rel_path": "_ai_bundles/audio/daily-briefing-2026-11-30.mp3", "pages_path": "_ai_bundles/audio/daily-briefing-2026-11-30.mp3", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-11-30.mp3", "transcript": ["Host: Welcome back to the briefing! We are two hundred fifty eight days out from SBI PO Prelims, and the foundation phase is moving fast. Mentor, how are we looking on today's mistake radar?", "Mentor: Right now, our mistake count shows zero, but that is actually a classic cold start issue. We need to complete a full length mock immediately and populate the radar so our spaced repetition engine can actually work.", "Host: Got it, so logging those error patterns is priority number one! Meanwhile, what is our daily practice focus looking like while we build up that error log?", "Mentor: We are holding the line on daily mixed Quant Data Interpretation, Mains level Puzzles, and editorial reading drills, while also tightening up English grammar rules on adjective syntax and participial forms.", "Host: Nice! On the technical side, I noticed some huge moves in automating our General Awareness stack with over three thousand past year questions. What was the fix there?", "Mentor: We fixed a GitHub Actions build failure by switching to lightweight PDF tools and locking the runner environment. That keeps our massive banking awareness evaluation dataset updating smoothly without broken dependencies.", "Host: And what about our AI study mentor backend? I saw we hit storage limits with basic script properties.", "Mentor: Exactly. We are migrating our state management over to structured JSON files on Google Drive. That keeps our two step retrieval system light, fast, and completely scalable without needing heavy external databases.", "Host: That is a serious setup! So to wrap up, the immediate game plan is logging real mock errors, executing daily DI puzzles, and finishing that state migration.", "Mentor: Spot on. Clear your daily priorities, log every single slip up, and keep building that depth. With nearly three hundred days to Mains, steady execution wins the game!"], "size_kb": 848.7}], "updated_at": "2026-12-01T03:24:13Z"}, "interview_scenarios": [{"id": "ge-first-speaker", "category": "SBI PO Group Exercise", "title": "Be Speaker #1 in Group Exercise (GE)", "framework": "P-R-E-P: Point (1 crisp stance) -> Reason (why) -> Example (banking/economy) -> Point (invite group)", "prompt": "Topic: 'Should public sector banks prioritize rural financial inclusion over short-term profitability?' Open the table as Speaker #1 in 30 seconds.", "sample_opener": "Good morning everyone. To kick things off, I believe profitability and financial inclusion are complementary rather than mutually exclusive—sustainable branch economics enables deeper rural credit over time. Let's evaluate both operational cost and digital onboarding models."}, {"id": "panel-intro", "category": "SBI PO Personal Interview", "title": "Panel Entry & Bio Icebreaker", "framework": "Past -> Present -> Future + Hook (give the panel 1 strong curiosity hook to ask next)", "prompt": "Good morning, please have a seat. Tell us briefly about yourself and why you are shifting into banking as a Probationary Officer.", "sample_opener": "Good morning Sir, good morning Ma'am. I'm from [City] with a background in [Field], and over the past year I've built systematic problem-solving habits around quantitative analysis and banking awareness—which drew me to SBI PO's blend of credit judgment and frontline leadership."}, {"id": "casual-small-talk", "category": "Conversation Initiation", "title": "Break the Ice With a Peer or Senior", "framework": "O-B-Q: Observation (shared setting) -> Bridge (brief personal note) -> Open Question (how/what)", "prompt": "You are waiting outside a seminar or mock-test center next to someone reviewing notes. Start a natural 2-sentence conversation without feeling awkward.", "sample_opener": "Hey, I noticed you're working through PracticeMock Mains puzzles—their floor-based sets have been brutal lately. How are you pacing yourself on the 2-variable ones?"}, {"id": "unfamiliar-rbi", "category": "SBI PO Personal Interview", "title": "Bridge an Unfamiliar Banking / RBI Question", "framework": "Acknowledge Honestly -> Anchor Known Principle -> Ask/Frame Constructively", "prompt": "Panelist asks: 'What is your view on the RBI's recent liquidity framework changes and NBFC co-lending norms?' Open smoothly even if you only recall the broad concept.", "sample_opener": "Thank you for that question, Sir. While I don't want to guess exact circular numbers from memory, from a risk-management lens the RBI's priority is balancing credit flow through NBFC co-lending with stronger capital and liquidity buffers across banks."}]}</script>
+  <script id="kb-data" type="application/json">{"repo": "inikashx-hub/ai-kb", "built": "2026-12-02", "max_urls": 20, "quick": {"core_plus_recent": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md"], "llms": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms.txt", "llms_semantic": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt", "llms_mentor": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p1.md"}, "subjects": [{"slug": "distilled", "label": "Distilled"}, {"slug": "maths", "label": "Maths"}, {"slug": "reasoning", "label": "Reasoning"}, {"slug": "english", "label": "English"}, {"slug": "general-awareness", "label": "General Awareness"}, {"slug": "miscellaneous", "label": "Miscellaneous"}], "packs": [{"name": "distilled-all", "title": "All Distilled Knowledge (All Subjects)", "kind": "distilled", "subject": "distilled", "subject_label": "Distilled", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p1.md"], "index_urls": [], "related": [], "kb": 42.7646484375, "files": ["distilled/Fixing GitHub Actions Workflow Errors.md", "distilled/Optimizing Two-Step LLM Routing.md", "distilled/README.md", "distilled/document.md", "distilled/miscellaneous/document - Part 01.md", "distilled/miscellaneous/document - Part 02.md"]}, {"name": "distilled-miscellaneous", "title": "Distilled — Miscellaneous", "kind": "distilled", "subject": "distilled", "subject_label": "Distilled", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous-p1.md"], "index_urls": [], "related": [], "kb": 42.7646484375, "files": ["distilled/Fixing GitHub Actions Workflow Errors.md", "distilled/Optimizing Two-Step LLM Routing.md", "distilled/README.md", "distilled/document.md", "distilled/miscellaneous/document - Part 01.md", "distilled/miscellaneous/document - Part 02.md"]}, {"name": "miscellaneous", "title": "Miscellaneous (All · Oldest-First)", "kind": "subject", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p2.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p3.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p4.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p5.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p6.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p7.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p8.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p9.md"], "index_urls": [], "related": [], "kb": 2437.5810546875, "files": ["chats/AI Knowledge Bundle Index Retrieva l.md", "chats/Fixing GitHub Actions Workflow Errors.md", "chats/Optimizing Two-Step LLM Routing.md", "chats/document.md"]}, {"name": "chat-ai-knowledge-bundle-index-retrieva-l", "title": "Miscellaneous -> AI Knowledge Bundle Index Retrieva[KB]l", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p2.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p3.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p4.md"], "index_urls": [], "related": [], "kb": 1009.2080078125, "files": ["chats/AI Knowledge Bundle Index Retrieva l.md"]}, {"name": "document-ch01-rbi-monetary-policy", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 1. RBI & Monetary Policy", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch01-rbi-monetary-policy-p1.md"], "index_urls": [], "related": [], "kb": 60.044921875, "files": ["chats/document.md"]}, {"name": "document-ch02-banking-financial-awareness", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 2. Banking & Financial Awareness", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p1.md"], "index_urls": [], "related": [], "kb": 138.283203125, "files": ["chats/document.md"]}, {"name": "document-ch03-indian-economy-union-budget", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 3. Indian Economy & Union Budget", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch03-indian-economy-union-budget-p1.md"], "index_urls": [], "related": [], "kb": 33.21484375, "files": ["chats/document.md"]}, {"name": "document-ch04-government-schemes-initiatives", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 4. Government Schemes & Initiatives", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch04-government-schemes-initiatives-p1.md"], "index_urls": [], "related": [], "kb": 79.1943359375, "files": ["chats/document.md"]}, {"name": "document-ch05-appointments-resignations", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 5. Appointments & Resignations", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch05-appointments-resignations-p1.md"], "index_urls": [], "related": [], "kb": 26.783203125, "files": ["chats/document.md"]}, {"name": "document-ch06-awards-honours", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 6. Awards & Honours", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch06-awards-honours-p1.md"], "index_urls": [], "related": [], "kb": 28.6591796875, "files": ["chats/document.md"]}, {"name": "document-ch07-summits-conferences-events", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 7. Summits, Conferences & Events", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch07-summits-conferences-events-p1.md"], "index_urls": [], "related": [], "kb": 17.41015625, "files": ["chats/document.md"]}, {"name": "document-ch08-reports-indices-rankings", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 8. Reports, Indices & Rankings", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch08-reports-indices-rankings-p1.md"], "index_urls": [], "related": [], "kb": 37.4599609375, "files": ["chats/document.md"]}, {"name": "document-ch09-mous-partnerships-acquisitions", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 9. MoUs, Partnerships & Acquisitions", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch09-mous-partnerships-acquisitions-p1.md"], "index_urls": [], "related": [], "kb": 33.7548828125, "files": ["chats/document.md"]}, {"name": "document-ch10-science-technology-defence", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 10. Science, Technology & Defence", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch10-science-technology-defence-p1.md"], "index_urls": [], "related": [], "kb": 46.3984375, "files": ["chats/document.md"]}, {"name": "document-ch11-sports-championships", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 11. Sports & Championships", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch11-sports-championships-p1.md"], "index_urls": [], "related": [], "kb": 30.7001953125, "files": ["chats/document.md"]}, {"name": "document-ch12-books-authors-obituaries", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 12. Books, Authors & Obituaries", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch12-books-authors-obituaries-p1.md"], "index_urls": [], "related": [], "kb": 13.8408203125, "files": ["chats/document.md"]}, {"name": "document-ch13-important-days-themes", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 13. Important Days & Themes", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch13-important-days-themes-p1.md"], "index_urls": [], "related": [], "kb": 18.0751953125, "files": ["chats/document.md"]}, {"name": "document-ch14-international-organisations-hq", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 14. International Organisations & HQ", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch14-international-organisations-hq-p1.md"], "index_urls": [], "related": [], "kb": 29.716796875, "files": ["chats/document.md"]}, {"name": "document-ch15-indian-polity-constitution", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 15. Indian Polity & Constitution", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch15-indian-polity-constitution-p1.md"], "index_urls": [], "related": [], "kb": 15.4375, "files": ["chats/document.md"]}, {"name": "document-ch16-geography-national-parks-ramsar", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 16. Geography, National Parks & Ramsar", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch16-geography-national-parks-ramsar-p1.md"], "index_urls": [], "related": [], "kb": 26.791015625, "files": ["chats/document.md"]}, {"name": "document-ch17-art-culture-heritage", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 17. Art, Culture & Heritage", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch17-art-culture-heritage-p1.md"], "index_urls": [], "related": [], "kb": 17.0322265625, "files": ["chats/document.md"]}, {"name": "document-ch18-countries-capitals-general-stati", "title": "Miscellaneous -> Banking & Insurance General Awareness Compendium -> 18. Countries, Capitals & General Static GK", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch18-countries-capitals-general-stati-p1.md"], "index_urls": [], "related": [], "kb": 39.8271484375, "files": ["chats/document.md"]}, {"name": "optimizing-two-ch00-toc", "title": "Miscellaneous -> Optimizing Two-Step LLM Routing -> Table of Contents", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch00-toc-p1.md"], "index_urls": [], "related": [], "kb": 9.1201171875, "files": ["chats/Optimizing Two-Step LLM Routing.md"]}, {"name": "optimizing-two-ch02-context-pollution-speed", "title": "Miscellaneous -> Optimizing Two-Step LLM Routing -> 2. Context Pollution & Speed", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch02-context-pollution-speed-p1.md"], "index_urls": [], "related": [], "kb": 2.314453125, "files": ["chats/Optimizing Two-Step LLM Routing.md"]}, {"name": "optimizing-two-ch03-defeat-stale-caching-with-commit", "title": "Miscellaneous -> Optimizing Two-Step LLM Routing -> 3. Defeat Stale Caching with Commit-Pinned URLs", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch03-defeat-stale-caching-with-commit-p1.md"], "index_urls": [], "related": [], "kb": 0.6767578125, "files": ["chats/Optimizing Two-Step LLM Routing.md"]}, {"name": "optimizing-two-ch04-enforce-strict-router-grounding", "title": "Miscellaneous -> Optimizing Two-Step LLM Routing -> 4. Enforce Strict Router & Grounding Rules", "kind": "subtopic", "subject": "miscellaneous", "subject_label": "Miscellaneous", "urls": ["https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch04-enforce-strict-router-grounding-p1.md", "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch04-enforce-strict-router-grounding-p2.md"], "index_urls": [], "related": [], "kb": 434.4814453125, "files": ["chats/Optimizing Two-Step LLM Routing.md"]}], "semantic_clusters": [{"cluster_id": "c001", "slug": "preparation-timeline-mock", "label": "Preparation / Timeline / Mock", "subjects": ["core"], "concepts": ["preparation", "timeline", "mock", "scoreboard"], "size": 2, "url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/preparation-timeline-mock.md", "doc_ids": ["core/Preparation Timeline.md", "core/Mock Scoreboard.md"], "source_pack_urls": []}, {"cluster_id": "c002", "slug": "weak-areas-mistake", "label": "Weak / Areas / Mistake", "subjects": ["core"], "concepts": ["weak", "areas", "mistake", "radar"], "size": 1, "url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/weak-areas-mistake.md", "doc_ids": ["core/Weak Areas & Mistake Radar.md"], "source_pack_urls": []}], "journey": {"prelims_days": 256, "mains_days": 292, "total_distilled": 0, "mistakes": [], "mocks": [], "top_topics": [], "error_breakdown": []}, "audio": {"last_generated_date": "2026-12-02", "tracks": [{"id": "interview-drill-2026-12-02", "kind": "interview", "label": "SBI PO Initiation & Interview Drill", "title": "SBI PO Interview and GE Conversation Initiation Drill", "date": "2026-12-02", "topics": ["Conversation Initiation Frameworks", "Central Bank Digital Currency in Rural Banking", "Artificial Intelligence and Fraud Prevention in Public Sector Banks"], "script_model": "gemini-3.6-flash", "tts_model": "gemini-3.8-flash-tts", "rel_path": "_ai_bundles/audio/interview-drill-2026-12-02.mp3", "pages_path": "_ai_bundles/audio/interview-drill-2026-12-02.mp3", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-12-02.mp3", "transcript": ["Coach: Welcome to today's SBI PO audio drill on mastering conversation initiation. In Group Exercises and panel interviews, opening strongly with structured frameworks like O-B-Q or P-R-E-P sets an authoritative tone immediately.", "Panelist: Let us begin with our first Group Exercise prompt. Should India prioritize the Central Bank Digital Currency over traditional physical cash in rural banking branches?", "Coach: Pause the audio now and formulate your two sentence opening. Here is a model opener using the Observation-Bridge-Question framework: While physical cash remains dominant in rural areas, the Central Bank Digital Currency significantly reduces currency printing and logistics costs. How can we gradually build digital literacy so rural citizens transition smoothly without feeling left behind?", "Panelist: That opener successfully highlighted our first banking talking point, which is balancing digital rupee adoption with last-mile offline functionality in rural areas.", "Coach: Exactly, linking macro banking trends with practical ground realities shows deep domain awareness to the panel. Now let us tackle our second scenario.", "Panelist: Here is the second prompt for your personal interview or group discussion. Is rapid Artificial Intelligence deployment in public sector banks a threat to employee job security or an essential tool for fraud prevention?", "Coach: Pause here and state your opening response using the Point-Reason-Example-Point framework. A strong two sentence response sounds like this: Artificial Intelligence in public sector banks is a vital booster for fraud detection rather than an employee replacement tool. By automating routine credit checks and flagging suspicious transactions, AI empowers bank officers to focus on high value customer relationships.", "Panelist: This anchors our second banking talking point, highlighting how technology enhances risk management and customer trust while retaining essential human oversight in public sector banking.", "Coach: Notice how both model openers delivered a sharp thesis within two concise sentences without rambling or using fillers. Practice delivering these frameworks smoothly to build natural confidence before your interview.", "Panelist: Keep refining your initiation skills and structural delivery every day. You are well on your way to cracking the State Bank of India PO interview."], "size_kb": 1114.7}, {"id": "daily-briefing-2026-12-02", "kind": "briefing", "label": "Daily Study & Mistake Briefing", "title": "SBI PO 2027 Baseline Strategy and Mock Telemetry Blueprint", "date": "2026-12-02", "topics": ["Dual-Track Prelims and Mains Preparation", "Mock Telemetry and Score Tracking", "Three-Bucket Error Classification Drill"], "script_model": "gemini-3.6-flash", "tts_model": "gemini-3.8-flash-tts", "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-02.mp3", "pages_path": "_ai_bundles/audio/daily-briefing-2026-12-02.mp3", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-12-02.mp3", "transcript": ["Host: Welcome back, everyone! We are sitting at two hundred fifty-six days out from SBI PO Prelims, and today we have a completely clean slate on our dashboard. Mentor, how do we make the most of Phase One?", "Mentor: This phase is all about the dual-track strategy. You need to build high-speed foundational accuracy for Prelims while simultaneously tackling complex Mains-level Puzzles and Data Interpretation every single day.", "Host: That balance is crucial! Looking at our tracking radar right now, there are zero recorded mistakes and no spaced revisions due today. Is this clean slate an advantage or a potential trap?", "Mentor: It becomes a trap if you drop your analytical rigor. A huge failure point for aspirants early on is taking mocks without recording score telemetry, leaving themselves blind to whether errors stem from speed or concepts.", "Host: That makes total sense. So how do we properly diagnose our performance across platforms like PracticeMock or Guidely to make sure we learn from every test?", "Mentor: You need to enforce the three-bucket post-mortem drill. Within two hours of finishing any mock, dedicate forty-five minutes to sorting every lost mark into Conceptual Gap, Execution Error, or Time Limit Penalty.", "Host: I love that breakdown! Once we have grouped our lost marks into those three categories, how do we turn that data into daily action?", "Mentor: Take the top two weak sub-topics identified from those buckets and immediately assign them to your upcoming week's revision timetable. You must do this before touching your next mock test.", "Host: Fantastic advice. So our core focus right now is daily mixed DI, Mains puzzles, editorial reading, and setting up clean mock telemetry logs.", "Mentor: Spot on. Build these disciplined tracking habits while you have the runway, and you will maintain high precision all the way to Mains!"], "size_kb": 839.5}, {"id": "interview-drill-2026-12-01", "kind": "interview", "label": "SBI PO Initiation & Interview Drill", "title": "SBI PO Interview and Group Exercise Conversation Initiation Drill", "date": "2026-12-01", "topics": ["Group Exercise Openers", "O-B-Q and P-R-E-P Frameworks", "Financial Inclusion and RBI Policy"], "script_model": "gemini-3.6-flash", "tts_model": "gemini-3.8-flash-tts", "rel_path": "_ai_bundles/audio/interview-drill-2026-12-01.mp3", "pages_path": "_ai_bundles/audio/interview-drill-2026-12-01.mp3", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-12-01.mp3", "transcript": ["Panelist: Welcome candidate. Let us start with your first Group Exercise prompt. The topic is: Should public sector banks prioritize aggressive financial inclusion over profitability? Pause the audio now and practice your opening statement.", "Coach: Here is a model two-sentence opener using the Observation Benefit Question framework. While public sector banks have successfully expanded rural access through Pradhan Mantri Jan Dhan Yojana, balancing this with commercial profitability remains essential for capital adequacy. How can digital banking infrastructure bridge this gap effectively without burdening balance sheets? Notice how this brings in monetary policy ", "Panelist: Excellent transition. Now let us move to your second Group Exercise prompt: Central Bank Digital Currencies will completely replace physical cash in India within five years. Pause the audio here and deliver your opening line.", "Coach: Here is a strong opening using the Point Reason Example Point framework. I believe Central Bank Digital Currencies will complement rather than immediately replace cash, because internet penetration and digital literacy vary across semi-urban regions. For instance, the e-Rupee pilot demonstrates smooth wholesale adoption, yet retail adoption requires gradual infrastructure readiness. Therefore, a hybrid currency model", "Panelist: That was well structured. Now, suppose the interview panel asks you how recent RBI monetary policy shifts impact bank liquidity and lending rates. How would you initiate that response?", "Coach: Use a direct summary first. You can state that RBI repo rate adjustments directly influence marginal cost of funds based lending rates, affecting borrower demand and bank net interest margins. Then highlight how liquidity adjustment facility operations help banks manage daily operational cash flows.", "Panelist: Good depth. What if the panel asks about your strategy to handle non-performing assets in agricultural loans?", "Coach: Frame your answer around pre-sanction credit assessment and post-disbursement monitoring. Mention leveraging self-help groups and fintech data analytics for early warning signals before accounts turn stressed.", "Panelist: That demonstrates practical banking awareness and strong communication structure. Candidates who speak with clear frameworks always stand out during Group Exercises and personal interviews.", "Coach: Exactly. Practice pausing at each prompt, applying O-B-Q or P-R-E-P, and integrating key banking topics like digital currency and financial inclusion. Keep rehearsing daily to build effortless confidence for your SBI PO interview."], "size_kb": 1247.1}, {"id": "daily-briefing-2026-12-01", "kind": "briefing", "label": "Daily Study & Mistake Briefing", "title": "SBI PO 2027 Phase One Kickoff and Baseline Strategy", "date": "2026-12-01", "topics": ["SBI PO Timeline and Baseline Mock", "General Awareness PYQ Archive", "Daily Study Routine and Spaced Revision"], "script_model": "gemini-3.6-flash", "tts_model": "gemini-3.8-flash-tts", "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-01.mp3", "pages_path": "_ai_bundles/audio/daily-briefing-2026-12-01.mp3", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-12-01.mp3", "transcript": ["Host: Welcome back to another study sync! We are sitting at two hundred fifty-seven days until SBI PO Prelims, and today's dashboard looks clean. No mistakes due today, but mentor, what should our top priority be right now?", "Mentor: Right now, it is all about overcoming that cold start latency. We have a pristine tracking system set up, but zero logged mistakes. Step one is taking a baseline Prelims mock test to seed our mistake radar with real data.", "Host: Got it, so we need that initial baseline data to start tracking recurring errors! Beyond the first mock, how should we structure our daily study routines in Phase One?", "Mentor: Maintain a solid daily mix of Quant Data Interpretation and Mains level puzzles alongside editorial reading. Make sure to complete spaced revision drills before starting any new practice tests.", "Host: That makes total sense. I also saw we compiled a massive General Awareness archive with over three thousand previous year questions. How do we tackle that huge topic list?", "Mentor: We categorized three thousand two hundred forty-six questions across eighteen core banking themes, from RBI policy to government schemes. Use the lean routing structure to query specific topics without getting overwhelmed.", "Host: Brilliant strategy! And on the technical revision side, we recently streamlined our workflow builds and PDF generation. What is the key takeaway there?", "Mentor: Keep your study architecture lightweight and cost-effective. Resolving pipeline updates and implementing smart routing lets you access study archives instantly without unnecessary complexity.", "Host: So the immediate game plan is simple: take that baseline mock, log the weak spots, and stick to our daily practice blend.", "Mentor: Exactly. Build the data engine first, execute the daily foundation work, and let the spaced revision system guide your gains all the way to Prelims."], "size_kb": 829.2}, {"id": "interview-drill-2026-11-30", "kind": "interview", "label": "SBI PO Initiation & Interview Drill", "title": "SBI PO 2027 Interview and Group Exercise Initiation Drill", "date": "2026-11-30", "topics": ["PREP and OBQ Openers", "Deposit Mobilization vs Credit Growth", "AI and RBI Digital Lending Norms", "Formal Adjective Precision"], "script_model": "gemini-4-hydrogen", "tts_model": "gemini-3.8-flash-tts", "rel_path": "_ai_bundles/audio/interview-drill-2026-11-30.mp3", "pages_path": "_ai_bundles/audio/interview-drill-2026-11-30.mp3", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-11-30.mp3", "transcript": ["Coach: Welcome to your SBI PO 2027 conversation drill. Today we focus on starting strong in group exercises and interviews with clear, grammatical English.", "Panelist: Let us begin with your first prompt. Imagine your group is discussing how public sector banks can boost low cost deposits. Pause this audio now and speak your opening lines first.", "Coach: Great effort. Here is a crisp two sentence model using the Point Reason Example Point framework. Strengthening current and savings accounts is vital because stable retail deposits lower funding costs for banks. For instance, tailored digital onboarding attracts younger earners, making deposit growth both sustainable and profitable.", "Panelist: Notice the accurate comparative adjectives and clean structure. Your first banking talking point here is deposit mobilization versus credit growth, as banks must fund expanding loan books without relying on expensive bulk deposits.", "Coach: Now let us practice an interview conversation opener using Observation, Bridge, and Question. Listen carefully to the scenario, pause, and take the lead before hearing our model.", "Panelist: Your panel brings up artificial intelligence in branch operations, and there is a brief silence. Pause now and initiate the dialogue with a thoughtful two sentence response.", "Coach: Here is a sharp two sentence Observation Bridge Question opener. Automated screening makes credit underwriting noticeably faster, yet empathetic human judgment remains essential for complex small business loans. How should branches balance rapid digital processing with personalized relationship banking for local entrepreneurs?", "Panelist: That question invites strong discussion. Your second current affairs talking point is pairing artificial intelligence efficiency with Reserve Bank digital lending guidelines and strict customer data protection.", "Coach: Pay attention to adjective precision in formal speech too. Say noticeably faster instead of more fast, and use automated screening rather than automating screening so your delivery sounds polished.", "Panelist: Consistent spoken practice alongside your daily quantitative and puzzle foundation builds genuine executive presence. Keep refining these two sentence openers every week as you prepare for SBI PO 2027."], "size_kb": 1089.6}, {"id": "daily-briefing-2026-11-30", "kind": "briefing", "label": "Daily Study & Mistake Briefing", "title": "SBI PO 2027 Strategy and Infrastructure Briefing", "date": "2026-11-30", "topics": ["Spaced Repetition Cold Start", "Quant DI and Mains Puzzles", "GA Automation Pipeline", "LLM Architecture Migration"], "script_model": "gemini-3.6-flash", "tts_model": "gemini-3.8-flash-tts", "rel_path": "_ai_bundles/audio/daily-briefing-2026-11-30.mp3", "pages_path": "_ai_bundles/audio/daily-briefing-2026-11-30.mp3", "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-11-30.mp3", "transcript": ["Host: Welcome back to the briefing! We are two hundred fifty eight days out from SBI PO Prelims, and the foundation phase is moving fast. Mentor, how are we looking on today's mistake radar?", "Mentor: Right now, our mistake count shows zero, but that is actually a classic cold start issue. We need to complete a full length mock immediately and populate the radar so our spaced repetition engine can actually work.", "Host: Got it, so logging those error patterns is priority number one! Meanwhile, what is our daily practice focus looking like while we build up that error log?", "Mentor: We are holding the line on daily mixed Quant Data Interpretation, Mains level Puzzles, and editorial reading drills, while also tightening up English grammar rules on adjective syntax and participial forms.", "Host: Nice! On the technical side, I noticed some huge moves in automating our General Awareness stack with over three thousand past year questions. What was the fix there?", "Mentor: We fixed a GitHub Actions build failure by switching to lightweight PDF tools and locking the runner environment. That keeps our massive banking awareness evaluation dataset updating smoothly without broken dependencies.", "Host: And what about our AI study mentor backend? I saw we hit storage limits with basic script properties.", "Mentor: Exactly. We are migrating our state management over to structured JSON files on Google Drive. That keeps our two step retrieval system light, fast, and completely scalable without needing heavy external databases.", "Host: That is a serious setup! So to wrap up, the immediate game plan is logging real mock errors, executing daily DI puzzles, and finishing that state migration.", "Mentor: Spot on. Clear your daily priorities, log every single slip up, and keep building that depth. With nearly three hundred days to Mains, steady execution wins the game!"], "size_kb": 848.7}], "updated_at": "2026-12-02T03:54:54Z"}, "interview_scenarios": [{"id": "ge-first-speaker", "category": "SBI PO Group Exercise", "title": "Be Speaker #1 in Group Exercise (GE)", "framework": "P-R-E-P: Point (1 crisp stance) -> Reason (why) -> Example (banking/economy) -> Point (invite group)", "prompt": "Topic: 'Should public sector banks prioritize rural financial inclusion over short-term profitability?' Open the table as Speaker #1 in 30 seconds.", "sample_opener": "Good morning everyone. To kick things off, I believe profitability and financial inclusion are complementary rather than mutually exclusive—sustainable branch economics enables deeper rural credit over time. Let's evaluate both operational cost and digital onboarding models."}, {"id": "panel-intro", "category": "SBI PO Personal Interview", "title": "Panel Entry & Bio Icebreaker", "framework": "Past -> Present -> Future + Hook (give the panel 1 strong curiosity hook to ask next)", "prompt": "Good morning, please have a seat. Tell us briefly about yourself and why you are shifting into banking as a Probationary Officer.", "sample_opener": "Good morning Sir, good morning Ma'am. I'm from [City] with a background in [Field], and over the past year I've built systematic problem-solving habits around quantitative analysis and banking awareness—which drew me to SBI PO's blend of credit judgment and frontline leadership."}, {"id": "casual-small-talk", "category": "Conversation Initiation", "title": "Break the Ice With a Peer or Senior", "framework": "O-B-Q: Observation (shared setting) -> Bridge (brief personal note) -> Open Question (how/what)", "prompt": "You are waiting outside a seminar or mock-test center next to someone reviewing notes. Start a natural 2-sentence conversation without feeling awkward.", "sample_opener": "Hey, I noticed you're working through PracticeMock Mains puzzles—their floor-based sets have been brutal lately. How are you pacing yourself on the 2-variable ones?"}, {"id": "unfamiliar-rbi", "category": "SBI PO Personal Interview", "title": "Bridge an Unfamiliar Banking / RBI Question", "framework": "Acknowledge Honestly -> Anchor Known Principle -> Ask/Frame Constructively", "prompt": "Panelist asks: 'What is your view on the RBI's recent liquidity framework changes and NBFC co-lending norms?' Open smoothly even if you only recall the broad concept.", "sample_opener": "Thank you for that question, Sir. While I don't want to guess exact circular numbers from memory, from a risk-management lens the RBI's priority is balancing credit flow through NBFC co-lending with stronger capital and liquidity buffers across banks."}]}</script>
   <script>
-    const DATA = JSON.parse(document.getElementById('kb-data').textContent);
+    const DATA = JSON.parse(document.getElementById("kb-data").textContent);
+    const MAX_URLS = DATA.max_urls || 20;
     const PROMPT_LINE = "Read every URL above via URL context and answer my question with exact FILE citations.";
-    const DISCOVERY_LINE = "Read the Master Knowledge Base Index via URL context and output only the matching Semantic Cluster, Topic Index (`llms-*.txt`), or Cold Bundle URLs for my question.";
     const TOPIC_INDEX_LINE = "Read the Topic Index above via URL context and output a single text code block with ONLY the 1 to 8 most relevant Part URLs for my question, followed by:\n" + PROMPT_LINE;
+
     let activeSubject = "all";
-    const selected = new Set();
-    let visibleClusters = [];
-    let visibleSearchItems = [];
+    let activeQuery = "";
+    let activeSemQuery = "";
+    let activeDocQuery = "";
+    let searchItems = null;
+    const selectedPacks = new Set();
+
+    const SPEAK_LOGS_KEY = "ai_kb_speaking_logs_v1";
+    const BROWSER_KEY_STORE = "ai_kb_browser_gemini_key";
+    const LIVE_TOGGLE_STORE = "ai_kb_live_coach_enabled";
+    const INIT_TOGGLE_STORE = "ai_kb_initiation_mode";
+    let scenarioIdx = 0;
+    let mediaRec = null;
+    let recChunks = [];
+    let lastAudioBlob = null;
+    let lastAudioMime = "audio/webm";
+    let audioCtx = null;
+    let meterRaf = null;
+    let speechStartMs = 0;
+    let firstVoiceMs = null;
+    let lastStartDelaySec = null;
+    let lastDurationSec = 0;
+    let liveWs = null;
+    let liveReplyParts = [];
+    let liveMicRec = null;
+    let liveMicChunks = [];
+
+    document.getElementById("subInfo").textContent =
+      `${DATA.repo} • ${DATA.packs.length} pack(s) (350 KB · Oldest-First) • ${(DATA.semantic_clusters || []).length} clusters • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
 
     function esc(s) {
-      return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     }
 
-    function copyText(text, btn, labelAfter) {
-      const done = () => {
-        if (!btn) return;
-        const orig = btn.textContent;
-        btn.textContent = labelAfter || "Copied!";
-        btn.classList.add("copied", "ok");
-        setTimeout(() => { btn.textContent = orig; btn.classList.remove("copied", "ok"); }, 1400);
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
-      } else {
-        fallbackCopy(text, done);
+    async function copyText(txt, btn) {
+      try {
+        await navigator.clipboard.writeText(txt);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      if (btn) {
+        const prev = btn.textContent;
+        btn.classList.add("copied");
+        btn.textContent = "Copied ✓";
+        setTimeout(() => { btn.classList.remove("copied"); btn.textContent = prev; }, 1400);
       }
     }
 
-    function fallbackCopy(text, done) {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand("copy"); } catch (e) {}
-      document.body.removeChild(ta);
-      done();
-    }
-
-    function effectiveUrls(p) {
-      return (p.index_urls && p.index_urls.length > 0) ? p.index_urls : p.urls;
-    }
-
-    function updateMixBar() {
-      const bar = document.getElementById("mixBar");
-      const info = document.getElementById("mixInfo");
-      if (selected.size === 0) { bar.classList.remove("show"); return; }
-      let totalUrls = 0;
-      DATA.packs.forEach(p => { if (selected.has(p.name)) totalUrls += effectiveUrls(p).length; });
-      bar.classList.add("show");
-      info.textContent = `Selected: ${selected.size} pack(s) • ${totalUrls} / 20 URLs`;
-      info.classList.toggle("over", totalUrls > 20);
-    }
-
     document.querySelectorAll(".mode-btn").forEach(btn => {
-      btn.addEventListener("click", () => {
+      btn.onclick = async () => {
         document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
         btn.classList.add("active");
         const mode = btn.dataset.mode;
         ["packs", "semantic", "search", "journey", "audio"].forEach(m => {
           document.getElementById("view-" + m).classList.toggle("hidden", m !== mode);
         });
-      });
+        if (mode === "search" && !searchItems) {
+          try {
+            const resp = await fetch("_ai_bundles/search-index.json");
+            const payload = await resp.json();
+            searchItems = payload.items || [];
+          } catch { searchItems = []; }
+          renderDocSearch();
+        }
+        if (mode === "audio") initAudioAndSpeakingUI();
+      };
     });
 
     function renderQuick() {
-      document.getElementById("subInfo").textContent =
-        `${DATA.repo} • ${DATA.packs.length} pack(s) • ${(DATA.semantic_clusters || []).length} semantic clusters • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
-      const qb = document.getElementById("quickBar");
-      const coreJoined = (DATA.quick.core_urls && DATA.quick.core_urls.length) ? DATA.quick.core_urls.join("\n") : DATA.quick.core;
+      const root = document.getElementById("quickBar");
+      root.innerHTML = "";
       const items = [
-        { label: "Copy llms.txt (2-Level)", text: DATA.quick.llms + "\n" + DISCOVERY_LINE },
-        { label: "Copy llms-semantic.txt", text: DATA.quick.semantic + "\n" + DISCOVERY_LINE },
-        { label: "Copy Core + Recent", text: coreJoined + "\n" + DATA.quick.recent + "\n" + PROMPT_LINE },
-        { label: "Copy Core Only", text: coreJoined + "\n" + PROMPT_LINE }
+        { label: "⚡ Copy Core + Recent", cls: "chip ok", fn: b => copyText(DATA.quick.core_plus_recent.join("\n") + "\n\n" + PROMPT_LINE, b) },
+        { label: "🧠 Copy Semantic Map", cls: "chip", fn: b => copyText(DATA.quick.llms_semantic + "\n\n" + PROMPT_LINE, b) },
+        { label: "📚 Copy Master llms.txt", cls: "chip", fn: b => copyText(DATA.quick.llms + "\n\n" + PROMPT_LINE, b) },
+        { label: "🎯 Copy Mentor Pack", cls: "chip", fn: b => copyText(DATA.quick.llms_mentor + "\n\n" + PROMPT_LINE, b) }
       ];
       items.forEach(it => {
-        const b = document.createElement("button");
-        b.className = "chip";
-        b.textContent = it.label;
-        b.onclick = () => copyText(it.text, b, "Copied!");
-        qb.appendChild(b);
+        const btn = document.createElement("button");
+        btn.className = it.cls;
+        btn.textContent = it.label;
+        btn.onclick = () => it.fn(btn);
+        root.appendChild(btn);
       });
     }
 
     function renderTabs() {
       const tabs = document.getElementById("subjectTabs");
       tabs.innerHTML = "";
-      const counts = {};
-      DATA.packs.forEach(p => { counts[p.subject_slug] = (counts[p.subject_slug] || 0) + 1; });
-      const all = [{ slug: "all", label: `All (${DATA.packs.length})` }, ...DATA.subjects.map(s => ({
-        slug: s.slug,
-        label: `${s.label} (${counts[s.slug] || 0})`
-      }))];
-      all.forEach(s => {
+      const allBtn = document.createElement("button");
+      allBtn.className = "chip" + (activeSubject === "all" ? " active" : "");
+      allBtn.textContent = "All";
+      allBtn.onclick = () => { activeSubject = "all"; renderTabs(); renderList(); };
+      tabs.appendChild(allBtn);
+
+      DATA.subjects.forEach(s => {
         const b = document.createElement("button");
         b.className = "chip" + (activeSubject === s.slug ? " active" : "");
         b.textContent = s.label;
@@ -358,855 +358,658 @@
       });
     }
 
-    function renderList() {
-      const q = document.getElementById("searchBox").value.trim().toLowerCase();
-      const root = document.getElementById("listRoot");
-      root.innerHTML = "";
+    function buildCard(pack) {
+      const card = document.createElement("div");
+      const overLimit = pack.urls.length > MAX_URLS;
+      const hasIndex = pack.index_urls && pack.index_urls.length > 0;
+      const isSel = selectedPacks.has(pack.name);
+      card.className = "card" + (isSel ? " selected" : "");
 
-      const filtered = DATA.packs.filter(p => {
-        if (activeSubject !== "all" && p.subject_slug !== activeSubject) return false;
-        if (!q) return true;
-        return (p.title + " " + p.name + " " + p.subject_label + " " + p.summary).toLowerCase().includes(q);
-      });
+      const row = document.createElement("div");
+      row.className = "row";
+      const left = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "title";
+      title.textContent = pack.title;
 
-      const groups = new Map();
-      filtered.forEach(p => {
-        if (!groups.has(p.subject_label)) groups.set(p.subject_label, []);
-        groups.get(p.subject_label).push(p);
-      });
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const badge = `<span class="badge">${pack.subject_label}</span>`;
+      const idxBadge = (overLimit && hasIndex) ? `<span class="badge idx">Index: ${pack.index_urls.length} URL</span>` : "";
+      meta.innerHTML = `${badge}${idxBadge}${pack.urls.length} URL(s) • ${pack.kb.toFixed(1)} KB • ${pack.files.length} file(s)`;
+      left.appendChild(title);
+      left.appendChild(meta);
 
-      if (groups.size === 0) {
-        const empty = document.createElement("div");
-        empty.className = "card meta";
-        const subjObj = DATA.subjects.find(s => s.slug === activeSubject);
-        empty.textContent = (activeSubject !== "all" && subjObj && !q)
-          ? `No files synced for ${subjObj.label} yet. Create a "${subjObj.label}[KB]" folder in Google AI Studio (Drive) and run flushKbSyncNow.`
-          : "No matching packs found.";
-        root.appendChild(empty);
-        return;
+      const btns = document.createElement("div");
+      btns.className = "btns";
+
+      if (overLimit && hasIndex) {
+        const idxBtn = document.createElement("button");
+        idxBtn.className = "copy-btn idx-btn";
+        idxBtn.textContent = "Copy Index";
+        idxBtn.onclick = () => copyText(pack.index_urls.join("\n") + "\n\n" + TOPIC_INDEX_LINE, idxBtn);
+        btns.appendChild(idxBtn);
+      } else {
+        const copyBtn = document.createElement("button");
+        copyBtn.className = "copy-btn";
+        copyBtn.textContent = "Copy";
+        copyBtn.onclick = () => copyText(pack.urls.join("\n") + "\n\n" + PROMPT_LINE, copyBtn);
+        btns.appendChild(copyBtn);
       }
 
-      groups.forEach((packs, subjLabel) => {
+      if (pack.related && pack.related.length > 0) {
+        const linkBtn = document.createElement("button");
+        linkBtn.title = "Copy pack + top semantic cross-folder links";
+        linkBtn.textContent = "+Links";
+        linkBtn.onclick = () => {
+          const combined = Array.from(new Set([...pack.urls.slice(0, 15), ...pack.related.map(r => r.url)])).slice(0, MAX_URLS);
+          copyText(combined.join("\n") + "\n\n" + PROMPT_LINE, linkBtn);
+        };
+        btns.appendChild(linkBtn);
+      }
+
+      const selBtn = document.createElement("button");
+      selBtn.className = "sel-btn" + (isSel ? " on" : "");
+      selBtn.textContent = isSel ? "✓ Added" : "+";
+      selBtn.onclick = () => {
+        if (selectedPacks.has(pack.name)) selectedPacks.delete(pack.name);
+        else selectedPacks.add(pack.name);
+        renderList();
+        updateMixBar();
+      };
+      btns.appendChild(selBtn);
+
+      row.appendChild(left);
+      row.appendChild(btns);
+      card.appendChild(row);
+
+      if (pack.urls.length > 1 || (pack.related && pack.related.length)) {
+        const det = document.createElement("details");
+        if (overLimit) det.open = true;
+        const sum = document.createElement("summary");
+        sum.textContent = overLimit
+          ? `Parts (${pack.urls.length} URLs — use Copy Index or copy 20-URL batch)`
+          : `Parts (${pack.urls.length} URLs) & Semantic Links`;
+        det.appendChild(sum);
+
+        if (overLimit) {
+          const batchWrap = document.createElement("div");
+          batchWrap.className = "parts";
+          for (let start = 0; start < pack.urls.length; start += MAX_URLS) {
+            const slice = pack.urls.slice(start, start + MAX_URLS);
+            const b = document.createElement("button");
+            b.className = "batch-btn";
+            b.textContent = `Batch P${start + 1}–P${start + slice.length}`;
+            b.onclick = () => copyText(slice.join("\n") + "\n\n" + PROMPT_LINE, b);
+            batchWrap.appendChild(b);
+          }
+          det.appendChild(batchWrap);
+        }
+
+        if (pack.urls.length > 1) {
+          const partsDiv = document.createElement("div");
+          partsDiv.className = "parts";
+          pack.urls.forEach((u, i) => {
+            const pb = document.createElement("button");
+            pb.className = "part-btn";
+            pb.textContent = `P${i + 1}`;
+            pb.onclick = () => copyText(u + "\n\n" + PROMPT_LINE, pb);
+            partsDiv.appendChild(pb);
+          });
+          det.appendChild(partsDiv);
+        }
+
+        if (pack.related && pack.related.length) {
+          const ul = document.createElement("ul");
+          ul.className = "rel-list";
+          pack.related.forEach(r => {
+            const li = document.createElement("li");
+            li.innerHTML = `🔗 [${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (sim ${r.score.toFixed(2)})`;
+            ul.appendChild(li);
+          });
+          det.appendChild(ul);
+        }
+        card.appendChild(det);
+      }
+      return card;
+    }
+
+    function renderList() {
+      const root = document.getElementById("listRoot");
+      root.innerHTML = "";
+      const q = activeQuery.trim().toLowerCase();
+      const filtered = DATA.packs.filter(p => {
+        if (activeSubject !== "all" && p.subject !== activeSubject) return false;
+        if (!q) return true;
+        return p.title.toLowerCase().includes(q) || p.subject_label.toLowerCase().includes(q) ||
+          p.files.some(f => f.toLowerCase().includes(q));
+      });
+      if (!filtered.length) {
+        root.innerHTML = `<div class="card"><div class="meta">No matching packs found.</div></div>`;
+        return;
+      }
+      const sections = [
+        ["distilled", "Distilled Knowledge"],
+        ["subject", "Subject Packs (350 KB · Oldest-First)"],
+        ["subtopic", "Topic, Chapter & Mega-Chat Packs"],
+        ["custom", "Custom Combos (packs.json)"]
+      ];
+      sections.forEach(([kind, heading]) => {
+        const items = filtered.filter(p => p.kind === kind);
+        if (!items.length) return;
         const h = document.createElement("div");
         h.className = "section-title";
-        h.textContent = `${subjLabel} (${packs.length})`;
+        h.textContent = `${heading} (${items.length})`;
         root.appendChild(h);
-
-        packs.forEach(p => {
-          const isLarge = p.index_urls && p.index_urls.length > 0;
-          const card = document.createElement("div");
-          card.className = "card" + (selected.has(p.name) ? " selected" : "");
-
-          const row = document.createElement("div");
-          row.className = "row";
-
-          const left = document.createElement("div");
-          const title = document.createElement("div");
-          title.className = "title";
-          title.textContent = p.title;
-          left.appendChild(title);
-
-          const meta = document.createElement("div");
-          meta.className = "meta";
-          const badge = document.createElement("span");
-          badge.className = "badge" + (isLarge ? " idx" : "");
-          badge.textContent = isLarge
-            ? `${p.urls.length} parts • Topic Index (${p.index_urls.length} URL)`
-            : `${p.urls.length} URL${p.urls.length > 1 ? "s" : ""}`;
-          meta.appendChild(badge);
-          const sumSpan = document.createElement("span");
-          sumSpan.textContent = p.summary;
-          meta.appendChild(sumSpan);
-          left.appendChild(meta);
-
-          const btns = document.createElement("div");
-          btns.className = "btns";
-
-          const selBtn = document.createElement("button");
-          selBtn.className = "sel-btn" + (selected.has(p.name) ? " on" : "");
-          selBtn.textContent = selected.has(p.name) ? "✓" : "+";
-          selBtn.onclick = () => {
-            if (selected.has(p.name)) selected.delete(p.name); else selected.add(p.name);
-            updateMixBar();
-            renderList();
-          };
-
-          const copyBtn = document.createElement("button");
-          copyBtn.className = "copy-btn" + (isLarge ? " idx-btn" : "");
-          copyBtn.textContent = isLarge ? "Copy Index" : "Copy";
-          copyBtn.onclick = () => {
-            const txt = isLarge
-              ? (p.index_urls.join("\n") + "\n" + TOPIC_INDEX_LINE)
-              : (p.urls.join("\n") + "\n" + PROMPT_LINE);
-            copyText(txt, copyBtn, "Copied!");
-          };
-
-          btns.appendChild(selBtn);
-          btns.appendChild(copyBtn);
-
-          const rels = p.related_urls || [];
-          if (!isLarge && rels.length > 0 && p.urls.length + rels.length <= 20) {
-            const relBtn = document.createElement("button");
-            relBtn.textContent = "+Links";
-            relBtn.title = "Copy Pack URLs + Top Inter-URL Semantic Neighbors";
-            relBtn.onclick = () => {
-              const allU = [...new Set([...p.urls, ...rels.map(r => r.url)])].slice(0, 20);
-              copyText(allU.join("\n") + "\n" + PROMPT_LINE, relBtn, "Copied!");
-            };
-            btns.appendChild(relBtn);
-          }
-
-          row.appendChild(left);
-          row.appendChild(btns);
-          card.appendChild(row);
-
-          if (p.urls.length > 1 || rels.length > 0) {
-            const det = document.createElement("details");
-            const sum = document.createElement("summary");
-            sum.textContent = isLarge
-              ? `20-URL batches, parts & ${rels.length} semantic link(s)`
-              : `Parts (${p.urls.length}) & ${rels.length} semantic link(s)`;
-            det.appendChild(sum);
-
-            if (isLarge) {
-              const batchDiv = document.createElement("div");
-              batchDiv.className = "parts";
-              for (let start = 0; start < p.urls.length; start += 20) {
-                const end = Math.min(start + 20, p.urls.length);
-                const slice = p.urls.slice(start, end);
-                const bb = document.createElement("button");
-                bb.className = "batch-btn";
-                bb.textContent = `Batch P${start + 1}–P${end}`;
-                bb.onclick = () => copyText(slice.join("\n") + "\n" + PROMPT_LINE, bb, "Copied!");
-                batchDiv.appendChild(bb);
-              }
-              det.appendChild(batchDiv);
-            }
-
-            if (p.urls.length > 1) {
-              const partsDiv = document.createElement("div");
-              partsDiv.className = "parts";
-              p.urls.forEach((u, idx) => {
-                const pb = document.createElement("button");
-                pb.className = "part-btn";
-                pb.textContent = `P${idx + 1}`;
-                pb.onclick = () => copyText(u + "\n" + PROMPT_LINE, pb, "✓");
-                partsDiv.appendChild(pb);
-              });
-              det.appendChild(partsDiv);
-            }
-
-            if (rels.length > 0) {
-              const ul = document.createElement("ul");
-              ul.className = "rel-list";
-              rels.forEach(r => {
-                const li = document.createElement("li");
-                li.innerHTML = `[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (sim=${Number(r.score).toFixed(2)})`;
-                ul.appendChild(li);
-              });
-              det.appendChild(ul);
-            }
-            card.appendChild(det);
-          }
-
-          root.appendChild(card);
-        });
+        items.forEach(p => root.appendChild(buildCard(p)));
       });
     }
 
-    function copySemanticCluster(idx, btn) {
-      const c = visibleClusters[idx];
-      if (!c) return;
-      copyText(c.url + "\n" + PROMPT_LINE, btn, "Copied!");
-    }
-
-    function copySemanticBundle(idx, btn) {
-      const c = visibleClusters[idx];
-      if (!c) return;
-      const bundle = [...new Set([c.url, ...(c.source_pack_urls || []).slice(0, 5)])].slice(0, 20);
-      copyText(bundle.join("\n") + "\n" + PROMPT_LINE, btn, "Copied!");
-    }
-
-    function copySearchBundle(idx, btn) {
-      const it = visibleSearchItems[idx];
-      if (!it) return;
-      const primary = it.pack_url || it.distilled_url || it.raw_url;
-      const bundle = [...new Set([primary, ...(it.related || []).map(r => r.url)].filter(Boolean))].slice(0, 8);
-      copyText(bundle.join("\n") + "\n" + PROMPT_LINE, btn, "Copied!");
-    }
-
-    function renderSemanticClusters() {
-      const q = document.getElementById("semanticSearchBox").value.trim().toLowerCase();
+    function renderSemantic() {
       const root = document.getElementById("semanticRoot");
-      visibleClusters = (DATA.semantic_clusters || []).filter(c => {
+      root.innerHTML = "";
+      const q = activeSemQuery.trim().toLowerCase();
+      const clusters = (DATA.semantic_clusters || []).filter(c => {
         if (!q) return true;
-        return (c.label + " " + c.subjects.join(" ") + " " + c.concepts.join(" ")).toLowerCase().includes(q);
+        return c.label.toLowerCase().includes(q) ||
+          c.subjects.join(" ").toLowerCase().includes(q) ||
+          c.concepts.join(" ").toLowerCase().includes(q);
       });
-      root.innerHTML = visibleClusters.map((c, idx) => `
-        <div class="card">
+      if (!clusters.length) {
+        root.innerHTML = `<div class="card"><div class="meta">No semantic clusters match yet.</div></div>`;
+        return;
+      }
+      clusters.forEach(c => {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
           <div class="row">
             <div>
               <div class="title">${esc(c.label)}</div>
-              <div class="meta">${c.size} linked docs • Folders: ${esc(c.subjects.join(", "))}</div>
-              <div class="meta">${c.concepts.slice(0, 6).map(x => `<span class="badge">${esc(x)}</span>`).join("")}</div>
+              <div class="meta"><span class="badge">${c.size} docs</span> Folders: ${esc(c.subjects.join(", "))}<br>Concepts: ${esc(c.concepts.slice(0, 6).join(", "))}</div>
             </div>
             <div class="btns">
-              <button class="copy-btn" onclick="copySemanticCluster(${idx}, this)">Copy Cluster</button>
-              <button onclick="copySemanticBundle(${idx}, this)">+Source Packs</button>
+              <button class="copy-btn">Copy Cluster</button>
+              <button class="idx-btn copy-btn">Copy Cluster+Sources</button>
             </div>
-          </div>
-        </div>
-      `).join("") || '<div class="card meta">No semantic clusters built yet. Run workflow once to generate.</div>';
+          </div>`;
+        const btns = card.querySelectorAll("button");
+        btns[0].onclick = () => copyText(c.url + "\n\n" + PROMPT_LINE, btns[0]);
+        btns[1].onclick = () => {
+          const all = [c.url, ...(c.source_pack_urls || [])].slice(0, MAX_URLS);
+          copyText(all.join("\n") + "\n\n" + PROMPT_LINE, btns[1]);
+        };
+        root.appendChild(card);
+      });
     }
 
     function renderDocSearch() {
-      const q = document.getElementById("docSearchBox").value.trim().toLowerCase();
       const root = document.getElementById("docSearchRoot");
-      const terms = q ? q.split(/\s+/) : [];
-      const scored = (DATA.search_items || []).map(it => {
-        const hay = (it.title + " " + it.subject + " " + (it.concepts || []).join(" ") + " " + (it.summary || "")).toLowerCase();
-        let score = 0;
-        if (!terms.length) score = 1;
-        else terms.forEach(t => { if (hay.includes(t)) score += (it.title.toLowerCase().includes(t) ? 3 : 1); });
-        return { it, score };
-      }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 30);
-
-      visibleSearchItems = scored.map(x => x.it);
-      root.innerHTML = visibleSearchItems.map((it, idx) => {
-        const rels = (it.related || []).slice(0, 3).map(r =>
-          `<li>[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (${Number(r.score).toFixed(2)})</li>`
-        ).join("");
-        return `
-          <div class="card">
-            <div class="row">
-              <div>
-                <div class="title">[${esc(it.subject)}] ${esc(it.title)}</div>
-                <div class="meta">${esc(it.date)} • ${(it.concepts || []).slice(0, 5).map(c => `<span class="badge">${esc(c)}</span>`).join("")}</div>
-                <div class="meta">${esc((it.summary || "").slice(0, 190))}</div>
-                ${rels ? `<ul class="rel-list">${rels}</ul>` : ""}
-              </div>
-              <div class="btns">
-                <button class="copy-btn" onclick="copySearchBundle(${idx}, this)">Copy + Related</button>
-              </div>
+      root.innerHTML = "";
+      if (!searchItems) return;
+      const q = activeDocQuery.trim().toLowerCase();
+      const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      const scored = [];
+      searchItems.forEach(it => {
+        const hay = `${it.title} ${it.subject} ${(it.concepts || []).join(" ")} ${it.summary}`.toLowerCase();
+        if (!tokens.length) scored.push({ sc: 1, it });
+        else {
+          let hits = 0;
+          tokens.forEach(t => { if (hay.includes(t)) hits++; });
+          if (hits > 0) scored.push({ sc: hits, it });
+        }
+      });
+      scored.sort((a, b) => b.sc - a.sc || (b.it.date || "").localeCompare(a.it.date || ""));
+      if (!scored.length) {
+        root.innerHTML = `<div class="card"><div class="meta">No documents matched.</div></div>`;
+        return;
+      }
+      scored.slice(0, 30).forEach(({ it }) => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const target = it.distilled_url || it.pack_url || it.raw_url;
+        card.innerHTML = `
+          <div class="row">
+            <div>
+              <div class="title">${esc(it.title)}</div>
+              <div class="meta"><span class="badge">${esc(it.subject)}</span>${esc(it.date)} • ${esc((it.concepts || []).slice(0, 5).join(", "))}</div>
+              <div class="meta">${esc((it.summary || "").slice(0, 200))}</div>
             </div>
-          </div>
-        `;
-      }).join("") || '<div class="card meta">No matching notes found.</div>';
+            <div class="btns">
+              <button class="copy-btn">Copy</button>
+              <button class="idx-btn copy-btn">+Related</button>
+            </div>
+          </div>`;
+        const btns = card.querySelectorAll("button");
+        btns[0].onclick = () => copyText(target + "\n\n" + PROMPT_LINE, btns[0]);
+        btns[1].onclick = () => {
+          const urls = Array.from(new Set([target, ...(it.related || []).map(r => r.url)])).slice(0, MAX_URLS);
+          copyText(urls.join("\n") + "\n\n" + PROMPT_LINE, btns[1]);
+        };
+        root.appendChild(card);
+      });
     }
 
     function renderJourney() {
-      const j = DATA.journey || { prelims_days: 0, mains_days: 0, total_distilled: 0, mistakes: [], mocks: [], top_topics: [] };
+      const j = DATA.journey;
       document.getElementById("journeyStats").innerHTML = `
-        <div class="card"><div class="meta">SBI PO Prelims (Aug 2027)</div><div class="stat-num" style="color:#60a5fa;">${j.prelims_days}d</div></div>
-        <div class="card"><div class="meta">SBI PO Mains (Sep 2027)</div><div class="stat-num" style="color:var(--warn);">${j.mains_days}d</div></div>
-        <div class="card"><div class="meta">Distilled Chats</div><div class="stat-num" style="color:var(--ok);">${j.total_distilled}</div></div>
-        <div class="card"><div class="meta">Tracked Mistakes</div><div class="stat-num">${j.mistakes.length}</div></div>
-      `;
-      document.getElementById("weakTopicsBox").innerHTML = j.top_topics.length
-        ? j.top_topics.map(([k, v]) => `<span class="badge">${esc(k)} (${v}x)</span>`).join("")
-        : '<span class="meta">No [TRACK] items logged yet.</span>';
+        <div class="card"><div class="meta">SBI PO Prelims (~Aug 2027)</div><div class="stat-num">${j.prelims_days}d</div></div>
+        <div class="card"><div class="meta">SBI PO Mains (~Sep 2027)</div><div class="stat-num">${j.mains_days}d</div></div>
+        <div class="card"><div class="meta">Distilled Chats</div><div class="stat-num">${j.total_distilled}</div></div>
+        <div class="card"><div class="meta">Tracked Mistakes</div><div class="stat-num">${j.mistakes.length}</div></div>`;
 
-      document.getElementById("mistakesTable").innerHTML =
-        "<tr><th>Date</th><th>Subject / Topic</th><th>Platform</th><th>Error</th><th>Drill</th></tr>" +
-        (j.mistakes.slice(0, 40).map(m =>
-          `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> / ${esc(m.topic)}</td><td>${esc(m.platform)}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
-        ).join("") || '<tr><td colspan="5" class="meta">None yet.</td></tr>');
+      const wt = document.getElementById("weakTopicsBox");
+      wt.innerHTML = j.top_topics.length
+        ? j.top_topics.map(([k, v]) => `<span class="badge">${esc(k)} (${v}x)</span>`).join(" ")
+        : `<div class="meta">No [TRACK | ...] or mock errors logged yet.</div>`;
 
-      document.getElementById("mocksTable").innerHTML =
-        "<tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>Percentile</th><th>Weakest</th></tr>" +
-        (j.mocks.slice(0, 30).map(m =>
+      const mt = document.getElementById("mistakesTable");
+      mt.innerHTML = "<tr><th>Date</th><th>Subject / Topic</th><th>Error</th><th>Drill</th></tr>" +
+        (j.mistakes.length ? j.mistakes.slice(0, 40).map(m =>
+          `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> · ${esc(m.topic)}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
+        ).join("") : "<tr><td colspan='4' class='meta'>Pending first tracked mistake.</td></tr>");
+
+      const mkt = document.getElementById("mocksTable");
+      mkt.innerHTML = "<tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>%ile</th><th>Weakest</th></tr>" +
+        (j.mocks.length ? j.mocks.slice(0, 30).map(m =>
           `<tr><td>${esc(m.date)}</td><td>${esc(m.platform)}</td><td>${esc(m.exam)}</td><td>${esc(m.score)}</td><td>${esc(m.percentile)}</td><td>${esc(m.weakest_area)}</td></tr>`
-        ).join("") || '<tr><td colspan="6" class="meta">No mock scorecards logged yet.</td></tr>');
+        ).join("") : "<tr><td colspan='6' class='meta'>No mock scorecards logged yet.</td></tr>");
     }
 
-    /* ===== AUDIO OVERVIEWS & CONVERSATION INITIATION PRACTICE ===== */
-    const LS_KEY_API = "ai_kb_browser_gemini_key";
-    const LS_KEY_LOGS = "ai_kb_speaking_logs_v1";
-    const LS_KEY_INIT = "ai_kb_initiation_mode_v1";
-    const LS_KEY_LIVE_ON = "ai_kb_live_coach_on_v1";
-
-    let curScenarioIdx = 0;
-    let mediaRecorder = null;
-    let recordedChunks = [];
-    let recordedBlob = null;
-    let recordedMime = "";
-    let recStream = null;
-    let meterCtx = null;
-    let meterTimer = null;
-    let recStartedAt = 0;
-    let speechLatencySec = null;
-    let lastDurationSec = 0;
-
-    // Live WebSocket state
-    let liveWs = null;
-    let liveAudioCtx = null;
-    let livePlayTime = 0;
-    let liveTurnChunks = [];
-    let liveProcessor = null;
-    let liveTurnRecording = false;
-    let liveInputRate = 16000;
-
-    function getSpeakingLogs() {
-      try { return JSON.parse(localStorage.getItem(LS_KEY_LOGS) || "[]"); }
-      catch (e) { return []; }
+    function getSpeakLogs() {
+      try { return JSON.parse(localStorage.getItem(SPEAK_LOGS_KEY) || "[]"); } catch { return []; }
     }
 
-    function saveSpeakingLogs(arr) {
-      localStorage.setItem(LS_KEY_LOGS, JSON.stringify(arr.slice(0, 200)));
+    function saveSpeakLogs(logs) {
+      localStorage.setItem(SPEAK_LOGS_KEY, JSON.stringify(logs.slice(0, 200)));
     }
 
-    function computeStreak(logs) {
-      const days = new Set(logs.map(l => (l.ts || "").slice(0, 10)).filter(Boolean));
-      let streak = 0;
-      const d = new Date();
-      for (let i = 0; i < 60; i++) {
-        const iso = d.toISOString().slice(0, 10);
-        if (days.has(iso)) streak++;
-        else if (i > 0) break;
-        d.setDate(d.getDate() - 1);
-      }
-      return streak;
-    }
-
-    function getActiveScenarios() {
-      const all = DATA.interview_scenarios || [];
-      const initOnly = document.getElementById("initiationToggle").checked;
-      if (!initOnly) return all;
-      const filtered = all.filter(s => s.id === "ge-first-speaker" || s.id === "panel-intro" || s.id === "casual-small-talk" || s.id === "unfamiliar-rbi");
-      return filtered.length ? filtered : all;
+    function renderSpeakingStats() {
+      const logs = getSpeakLogs();
+      const delays = logs.map(l => l.delay).filter(d => typeof d === "number");
+      const avgDelay = delays.length ? (delays.reduce((a, b) => a + b, 0) / delays.length).toFixed(1) + "s" : "-";
+      const avgScore = logs.length ? (logs.reduce((a, b) => a + (b.score || 0), 0) / logs.length).toFixed(1) + "/5" : "-";
+      const days = new Set(logs.map(l => l.date));
+      document.getElementById("speakingStats").innerHTML = `
+        <div class="card"><div class="meta">Drills Logged</div><div class="stat-num">${logs.length}</div></div>
+        <div class="card"><div class="meta">Active Days</div><div class="stat-num">${days.size}</div></div>
+        <div class="card"><div class="meta">Avg Start Delay</div><div class="stat-num">${avgDelay}</div></div>
+        <div class="card"><div class="meta">Avg Confidence</div><div class="stat-num">${avgScore}</div></div>`;
     }
 
     function renderScenario() {
-      const list = getActiveScenarios();
+      const list = DATA.interview_scenarios || [];
       if (!list.length) return;
-      curScenarioIdx = curScenarioIdx % list.length;
-      const sc = list[curScenarioIdx];
-      const initOnly = document.getElementById("initiationToggle").checked;
-      document.getElementById("scenarioTitle").textContent = (initOnly ? "🗣️ Opener Drill: " : "🎯 Interview Q: ") + sc.title;
-      document.getElementById("scenarioCat").textContent = sc.category;
+      const sc = list[scenarioIdx % list.length];
+      const initMode = document.getElementById("initiationToggle").checked;
+      document.getElementById("scenarioTitle").textContent = sc.title;
+      document.getElementById("scenarioCat").textContent = sc.category + (initMode ? " • Focus: First 5s Initiation" : " • Full Answer");
       document.getElementById("scenarioPrompt").textContent = sc.prompt;
       document.getElementById("scenarioHintBox").innerHTML =
-        `<div><b>Framework:</b> ${esc(sc.framework)}</div>` +
-        `<div style="margin-top:6px;"><b>Model Opener:</b> ${esc(sc.sample_opener)}</div>`;
+        `<b>Framework:</b> ${esc(sc.framework)}<br><br><b>Model 2-Sentence Opener:</b> ${esc(sc.sample_opener)}`;
+    }
+
+    function refreshLiveCoachVisibility() {
+      const enabled = document.getElementById("liveCoachToggle").checked;
+      localStorage.setItem(LIVE_TOGGLE_STORE, enabled ? "1" : "0");
+      document.getElementById("liveKeyCard").classList.toggle("hidden", !enabled);
+      const hasKey = !!(localStorage.getItem(BROWSER_KEY_STORE) || "").trim();
+      document.getElementById("aiAnalyzeBtn").classList.toggle("hidden", !(enabled && hasKey && lastAudioBlob));
+      document.getElementById("liveConnectBtn").classList.toggle("hidden", !(enabled && hasKey));
+      document.getElementById("keyStatusMsg").textContent = hasKey
+        ? "Key saved locally in this browser (never pushed to GitHub)."
+        : "Paste your Gemini API key above to enable Browser-Only Live AI Coach.";
     }
 
     function renderAudioTracks() {
       const root = document.getElementById("audioTracksRoot");
-      const tracks = (DATA.audio_manifest && DATA.audio_manifest.tracks) || [];
+      const tracks = (DATA.audio && DATA.audio.tracks) || [];
       if (!tracks.length) {
-        root.innerHTML = '<div class="card meta">No audio overviews generated yet. Run the workflow once with GEMINI_API_KEY set to synthesize today\'s 2-speaker MP3 briefings.</div>';
+        root.innerHTML = `<div class="card"><div class="meta">No Gemini Audio Overviews generated yet. Run the GitHub workflow to build today's MP3 briefings.</div></div>`;
         return;
       }
-      root.innerHTML = tracks.map(tr => {
-        const src = tr.pages_path || tr.raw_url;
-        const lines = (tr.transcript || []).map(l => `<div>${esc(l)}</div>`).join("");
-        return `
-          <div class="card">
-            <div class="row">
-              <div>
-                <div class="title">${esc(tr.title || tr.label)}</div>
-                <div class="meta">${esc(tr.date)} • ${esc(tr.tts_model || "gemini-3.8-flash-tts")} • ${esc(tr.size_kb || "")} KB</div>
-                <div class="meta">${(tr.topics || []).map(t => `<span class="badge">${esc(t)}</span>`).join("")}</div>
-              </div>
-              <div class="btns">
-                <a class="part-btn" style="text-decoration:none;color:#93c5fd;" href="${esc(src)}" target="_blank">Download</a>
-              </div>
-            </div>
-            <audio controls preload="none" src="${esc(src)}"></audio>
-            ${lines ? `<details><summary>Show 2-Speaker Transcript</summary><div class="meta" style="margin-top:6px;">${lines}</div></details>` : ""}
-          </div>
-        `;
-      }).join("");
-    }
-
-    function renderSpeakingStatsAndTable() {
-      const logs = getSpeakingLogs();
-      const streak = computeStreak(logs);
-      const lats = logs.map(l => l.latency).filter(v => typeof v === "number" && v >= 0);
-      const avgLat = lats.length ? (lats.reduce((a, b) => a + b, 0) / lats.length).toFixed(1) + "s" : "-";
-      const avgConf = logs.length ? (logs.reduce((a, b) => a + (b.score || 3), 0) / logs.length).toFixed(1) + "/5" : "-";
-      const initCount = logs.filter(l => l.mode === "initiation").length;
-
-      document.getElementById("speakingStats").innerHTML = `
-        <div class="card"><div class="meta">Daily Streak</div><div class="stat-num" style="color:var(--ok);">${streak}d</div></div>
-        <div class="card"><div class="meta">Initiation Drills</div><div class="stat-num" style="color:#60a5fa;">${initCount}</div></div>
-        <div class="card"><div class="meta">Avg Start Delay</div><div class="stat-num" style="color:var(--warn);">${avgLat}</div></div>
-        <div class="card"><div class="meta">Avg Confidence</div><div class="stat-num">${avgConf}</div></div>
-      `;
-
-      document.getElementById("speakingLogTable").innerHTML =
-        "<tr><th>Date</th><th>Mode</th><th>Scenario</th><th>Start Delay</th><th>Duration</th><th>Conf</th></tr>" +
-        (logs.slice(0, 25).map(l =>
-          `<tr><td>${esc((l.ts || "").slice(0, 10))}</td><td>${esc(l.mode)}</td><td>${esc(l.title)}</td><td>${l.latency !== null && l.latency !== undefined ? l.latency + "s" : "-"}</td><td>${l.duration || 0}s</td><td>${l.score}/5</td></tr>`
-        ).join("") || '<tr><td colspan="6" class="meta">No practice sessions logged yet.</td></tr>');
-    }
-
-    function updateCoachModeUI() {
-      const liveOn = document.getElementById("liveCoachToggle").checked;
-      localStorage.setItem(LS_KEY_LIVE_ON, liveOn ? "1" : "0");
-      document.getElementById("liveKeyCard").classList.toggle("hidden", !liveOn);
-      const savedKey = (localStorage.getItem(LS_KEY_API) || "").trim();
-      document.getElementById("liveConnectBtn").classList.toggle("hidden", !(liveOn && savedKey));
-      if (recordedBlob && liveOn && savedKey) {
-        document.getElementById("aiAnalyzeBtn").classList.remove("hidden");
-      } else {
-        document.getElementById("aiAnalyzeBtn").classList.add("hidden");
-      }
-      document.getElementById("keyStatusMsg").textContent = savedKey
-        ? "Key saved locally in browser (ready for Gemini 3.8 Flash scoring & Live voice)."
-        : "No key saved. Local timer + playback + TTS audio overviews still work fully offline.";
-    }
-
-    function pickRecorderMime() {
-      if (typeof MediaRecorder === "undefined") return "";
-      const cands = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/webm", "audio/mp4"];
-      for (const c of cands) {
-        try { if (MediaRecorder.isTypeSupported(c)) return c; } catch (e) {}
-      }
-      return "";
-    }
-
-    async function beginLocalRecording() {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        document.getElementById("drillTimerLine").textContent = "Microphone API unavailable in this browser context.";
-        return;
-      }
-      const startBtn = document.getElementById("startDrillBtn");
-      const stopBtn = document.getElementById("stopDrillBtn");
-      const timerLine = document.getElementById("drillTimerLine");
-      startBtn.disabled = true;
-
-      for (let n = 3; n >= 1; n--) {
-        timerLine.textContent = `Speak as soon as beep/GO appears... ${n}`;
-        await new Promise(r => setTimeout(r, 750));
-      }
-
-      try {
-        recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        recordedMime = pickRecorderMime();
-        mediaRecorder = recordedMime ? new MediaRecorder(recStream, { mimeType: recordedMime }) : new MediaRecorder(recStream);
-        recordedChunks = [];
-        recordedBlob = null;
-        speechLatencySec = null;
-        recStartedAt = Date.now();
-
-        mediaRecorder.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data); };
-        mediaRecorder.onstop = () => {
-          lastDurationSec = Math.max(1, Math.round((Date.now() - recStartedAt) / 1000));
-          const mimeOut = (recordedMime || mediaRecorder.mimeType || "audio/webm").split(";")[0];
-          recordedBlob = new Blob(recordedChunks, { type: mimeOut });
-          const pb = document.getElementById("userPlayback");
-          pb.src = URL.createObjectURL(recordedBlob);
-          pb.classList.remove("hidden");
-          const latTxt = speechLatencySec !== null ? `Started in ${speechLatencySec}s` : "Low mic level";
-          timerLine.textContent = `Recorded ${lastDurationSec}s (${latTxt}). Play back or rate below!`;
-          updateCoachModeUI();
-          stopMicMeter();
-        };
-
-        // Acoustic voice-onset detector via AnalyserNode
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) {
-          meterCtx = new AudioCtx();
-          const src = meterCtx.createMediaStreamSource(recStream);
-          const analyser = meterCtx.createAnalyser();
-          analyser.fftSize = 512;
-          src.connect(analyser);
-          const dataArr = new Uint8Array(analyser.fftSize);
-          let hotTicks = 0;
-
-          meterTimer = setInterval(() => {
-            analyser.getByteTimeDomainData(dataArr);
-            let sum = 0;
-            for (let i = 0; i < dataArr.length; i++) {
-              const v = (dataArr[i] - 128) / 128;
-              sum += v * v;
-            }
-            const rms = Math.sqrt(sum / dataArr.length);
-            document.getElementById("micMeter").style.width = Math.min(100, Math.round(rms * 350)) + "%";
-            if (speechLatencySec === null && rms > 0.025) {
-              hotTicks++;
-              if (hotTicks >= 2) {
-                speechLatencySec = Number(((Date.now() - recStartedAt) / 1000).toFixed(1));
-              }
-            } else if (rms <= 0.025) {
-              hotTicks = 0;
-            }
-            const elapsed = Math.round((Date.now() - recStartedAt) / 1000);
-            const initMode = document.getElementById("initiationToggle").checked;
-            const latStr = speechLatencySec !== null ? `Voice detected at ${speechLatencySec}s` : "Speak now!";
-            timerLine.textContent = `GO! Recording ${elapsed}s${initMode ? "/30s target" : ""} • ${latStr}`;
-          }, 80);
-        }
-
-        mediaRecorder.start(250);
-        startBtn.classList.add("hidden");
-        stopBtn.classList.remove("hidden");
-      } catch (err) {
-        timerLine.textContent = "Mic error: " + err.message;
-      } finally {
-        startBtn.disabled = false;
-      }
-    }
-
-    function stopMicMeter() {
-      if (meterTimer) { clearInterval(meterTimer); meterTimer = null; }
-      if (meterCtx) { try { meterCtx.close(); } catch (e) {} meterCtx = null; }
-      if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
-      document.getElementById("micMeter").style.width = "0%";
-      document.getElementById("startDrillBtn").classList.remove("hidden");
-      document.getElementById("stopDrillBtn").classList.add("hidden");
-    }
-
-    function stopLocalRecording() {
-      if (mediaRecorder && mediaRecorder.state !== "inactive") {
-        mediaRecorder.stop();
-      } else {
-        stopMicMeter();
-      }
-    }
-
-    function blobToBase64(blob) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const res = String(reader.result || "");
-          resolve(res.split(",")[1] || "");
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
+      root.innerHTML = "";
+      tracks.forEach(tr => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const src = tr.pages_path || tr.rel_path || tr.raw_url;
+        const txLines = (tr.transcript || []).map(l => `<div>${esc(l)}</div>`).join("");
+        card.innerHTML = `
+          <div class="title">${esc(tr.title || tr.label)}</div>
+          <div class="meta"><span class="badge">${esc(tr.date)}</span>${esc(tr.label)} • ${esc(tr.tts_model || "gemini-tts")} • ${esc(tr.size_kb)} KB</div>
+          <audio controls preload="none" src="${esc(src)}"></audio>
+          ${txLines ? `<details><summary>Show Dialogue Transcript (${(tr.transcript || []).length} turns)</summary><div class="meta" style="margin-top:6px;">${txLines}</div></details>` : ""}`;
+        root.appendChild(card);
       });
     }
 
-    async function analyzeRecordedWithGemini() {
-      const apiKey = (localStorage.getItem(LS_KEY_API) || "").trim();
-      if (!apiKey || !recordedBlob) return;
-      const box = document.getElementById("aiFeedbackBox");
-      box.classList.remove("hidden");
-      box.innerHTML = "Analyzing your spoken initiation with <code>gemini-3.8-flash</code>...";
+    let audioUIInited = false;
+    function initAudioAndSpeakingUI() {
+      if (audioUIInited) return;
+      audioUIInited = true;
 
-      const sc = getActiveScenarios()[curScenarioIdx] || {};
-      const initMode = document.getElementById("initiationToggle").checked;
-      const audioB64 = await blobToBase64(recordedBlob);
-      const mimeType = (recordedBlob.type || "audio/webm").split(";")[0];
-
-      const prompt =
-        `You are an SBI PO interview & conversation initiation coach.\n` +
-        `Scenario: ${sc.prompt || ""}\n` +
-        `Mode: ${initMode ? "Conversation Initiation (first 5-30 seconds)" : "Full Interview Answer"}\n` +
-        `Measured mic onset delay: ${speechLatencySec !== null ? speechLatencySec + "s" : "unknown"}\n` +
-        `Evaluate the user's spoken audio and return JSON with keys:\n` +
-        `transcript, opener_score (1-10), confidence_score (1-10), filler_words (array), ` +
-        `feedback (concise actionable critique), better_opener (ideal 2-sentence opener), partner_reply (in-character response + follow-up question).`;
-
-      try {
-        const resp = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{
-                role: "user",
-                parts: [
-                  { text: prompt },
-                  { inlineData: { mimeType: mimeType, data: audioB64 } }
-                ]
-              }],
-              generationConfig: { responseMimeType: "application/json" }
-            })
-          }
-        );
-        const raw = await resp.json();
-        if (!resp.ok) throw new Error((raw.error && raw.error.message) || resp.statusText);
-        const txt = raw.candidates[0].content.parts[0].text;
-        const fb = JSON.parse(txt);
-        box.innerHTML =
-          `<div><b>Opener Score:</b> ${esc(fb.opener_score)}/10 • <b>Confidence:</b> ${esc(fb.confidence_score)}/10</div>` +
-          `<div class="meta" style="margin-top:4px;"><b>Transcript:</b> "${esc(fb.transcript)}"</div>` +
-          `<div style="margin-top:6px;"><b>Fillers:</b> ${esc((fb.filler_words || []).join(", ") || "None detected")}</div>` +
-          `<div style="margin-top:6px;"><b>Coaching:</b> ${esc(fb.feedback)}</div>` +
-          `<div style="margin-top:6px;"><b>Stronger Opener:</b> ${esc(fb.better_opener)}</div>` +
-          `<div style="margin-top:6px;color:#93c5fd;"><b>Partner Reply:</b> ${esc(fb.partner_reply)}</div>`;
-
-        if (fb.partner_reply && window.speechSynthesis) {
-          const u = new SpeechSynthesisUtterance(fb.partner_reply);
-          u.rate = 1.02;
-          window.speechSynthesis.speak(u);
-        }
-      } catch (err) {
-        box.innerHTML = `<span style="color:#fca5a5;">Coach error: ${esc(err.message)}</span>`;
-      }
-    }
-
-    /* ===== GEMINI 3.8 LIVE WEBSOCKET ROLEPLAY (Turn-Based clientContent, Browser-Only) ===== */
-    function downsampleFloat32ToInt16(floatArr, inRate, outRate) {
-      if (inRate === outRate) {
-        const out = new Int16Array(floatArr.length);
-        for (let i = 0; i < floatArr.length; i++) {
-          const s = Math.max(-1, Math.min(1, floatArr[i]));
-          out[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-        }
-        return out;
-      }
-      const ratio = inRate / outRate;
-      const newLen = Math.round(floatArr.length / ratio);
-      const out = new Int16Array(newLen);
-      for (let i = 0; i < newLen; i++) {
-        const pos = i * ratio;
-        const idx = Math.floor(pos);
-        const frac = pos - idx;
-        const a = floatArr[idx] || 0;
-        const b = floatArr[Math.min(floatArr.length - 1, idx + 1)] || a;
-        const s = Math.max(-1, Math.min(1, a + (b - a) * frac));
-        out[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-      }
-      return out;
-    }
-
-    function bytesToBase64(bytes) {
-      let bin = "";
-      const step = 8192;
-      for (let i = 0; i < bytes.length; i += step) {
-        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
-      }
-      return btoa(bin);
-    }
-
-    function playPcm24kBase64(b64) {
-      if (!liveAudioCtx) return;
-      const bin = atob(b64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const pcm16 = new Int16Array(bytes.buffer);
-      const f32 = new Float32Array(pcm16.length);
-      for (let i = 0; i < pcm16.length; i++) f32[i] = pcm16[i] / 32768.0;
-      const buf = liveAudioCtx.createBuffer(1, f32.length, 24000);
-      buf.getChannelData(0).set(f32);
-      const src = liveAudioCtx.createBufferSource();
-      src.buffer = buf;
-      src.connect(liveAudioCtx.destination);
-      const now = liveAudioCtx.currentTime;
-      if (livePlayTime < now) livePlayTime = now;
-      src.start(livePlayTime);
-      livePlayTime += buf.duration;
-    }
-
-    async function connectLiveRoleplay() {
-      const apiKey = (localStorage.getItem(LS_KEY_API) || "").trim();
-      if (!apiKey) return;
-      const model = document.getElementById("liveModelSelect").value || "gemini-3.8-live";
-      const sc = getActiveScenarios()[curScenarioIdx] || {};
-      const initMode = document.getElementById("initiationToggle").checked;
-      const box = document.getElementById("aiFeedbackBox");
-      box.classList.remove("hidden");
-      box.innerHTML = `Connecting to <code>${esc(model)}</code>...`;
-
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      liveAudioCtx = new AudioCtx();
-      await liveAudioCtx.resume();
-      liveInputRate = liveAudioCtx.sampleRate || 48000;
-      livePlayTime = 0;
-
-      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
-      liveWs = new WebSocket(wsUrl);
-
-      liveWs.onopen = () => {
-        const sys =
-          `You are roleplaying a realistic conversation partner / SBI PO interviewer for: "${sc.prompt || "General conversation"}". ` +
-          `${initMode ? "Let the user initiate first! Reply warmly and concisely (2-3 sentences), give brief encouragement if they hesitated, and ask one natural open-ended follow-up so they practice continuing." : "Conduct a crisp SBI PO interview turn."}`;
-        liveWs.send(JSON.stringify({
-          setup: {
-            model: "models/" + model,
-            generationConfig: { responseModalities: ["AUDIO"] },
-            systemInstruction: { parts: [{ text: sys }] },
-            outputAudioTranscription: {}
-          }
-        }));
-      };
-
-      liveWs.onmessage = async ev => {
-        const rawText = ev.data instanceof Blob ? await ev.data.text() : ev.data;
-        let msg = {};
-        try { msg = JSON.parse(rawText); } catch (e) { return; }
-        if (msg.setupComplete) {
-          box.innerHTML = `<b>Connected to ${esc(model)}!</b> Tap <b>Record &amp; Send Turn</b> to speak first.`;
-          document.getElementById("liveConnectBtn").classList.add("hidden");
-          document.getElementById("liveSendTurnBtn").classList.remove("hidden");
-          document.getElementById("liveDisconnectBtn").classList.remove("hidden");
-          return;
-        }
-        const scObj = msg.serverContent;
-        if (!scObj) return;
-        if (scObj.outputTranscription && scObj.outputTranscription.text) {
-          box.innerHTML += `<span>${esc(scObj.outputTranscription.text)}</span>`;
-        }
-        const parts = (scObj.modelTurn && scObj.modelTurn.parts) || [];
-        parts.forEach(p => {
-          if (p.inlineData && p.inlineData.data) playPcm24kBase64(p.inlineData.data);
-        });
-        if (scObj.turnComplete) {
-          box.innerHTML += "<hr style='border-color:#283454;'>";
-        }
-      };
-
-      liveWs.onerror = () => {
-        box.innerHTML += `<div style="color:#fca5a5;">Live WebSocket error. Check key/model permissions.</div>`;
-      };
-      liveWs.onclose = () => disconnectLiveRoleplay();
-    }
-
-    async function toggleLiveSpeakTurn() {
-      const btn = document.getElementById("liveSendTurnBtn");
-      const box = document.getElementById("aiFeedbackBox");
-      if (!liveTurnRecording) {
-        try {
-          recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          const src = liveAudioCtx.createMediaStreamSource(recStream);
-          liveProcessor = liveAudioCtx.createScriptProcessor(4096, 1, 1);
-          liveTurnChunks = [];
-          liveProcessor.onaudioprocess = e => {
-            liveTurnChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-          };
-          src.connect(liveProcessor);
-          liveProcessor.connect(liveAudioCtx.destination);
-          liveTurnRecording = true;
-          btn.textContent = "📤 Tap to Send Spoken Turn";
-        } catch (err) {
-          box.innerHTML += `<div style="color:#fca5a5;">Mic error: ${esc(err.message)}</div>`;
-        }
-      } else {
-        liveTurnRecording = false;
-        btn.textContent = "🎙️ Record & Send Turn";
-        if (liveProcessor) { try { liveProcessor.disconnect(); } catch (e) {} liveProcessor = null; }
-        if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
-
-        const totalLen = liveTurnChunks.reduce((a, b) => a + b.length, 0);
-        const merged = new Float32Array(totalLen);
-        let offset = 0;
-        liveTurnChunks.forEach(c => { merged.set(c, offset); offset += c.length; });
-        const pcm16 = downsampleFloat32ToInt16(merged, liveInputRate, 16000);
-        const b64 = bytesToBase64(new Uint8Array(pcm16.buffer));
-        if (liveWs && liveWs.readyState === 1 && b64) {
-          box.innerHTML += `<div class="meta"><i>[You spoke ${Math.round(totalLen / liveInputRate)}s]</i></div><div><b>Partner:</b> </div>`;
-          liveWs.send(JSON.stringify({
-            clientContent: {
-              turns: [{ role: "user", parts: [{ inlineData: { mimeType: "audio/pcm;rate=16000", data: b64 } }] }],
-              turnComplete: true
-            }
-          }));
-        }
-      }
-    }
-
-    function disconnectLiveRoleplay() {
-      liveTurnRecording = false;
-      if (liveProcessor) { try { liveProcessor.disconnect(); } catch (e) {} liveProcessor = null; }
-      if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
-      if (liveWs) { try { liveWs.close(); } catch (e) {} liveWs = null; }
-      if (liveAudioCtx) { try { liveAudioCtx.close(); } catch (e) {} liveAudioCtx = null; }
-      document.getElementById("liveSendTurnBtn").classList.add("hidden");
-      document.getElementById("liveSendTurnBtn").textContent = "🎙️ Record & Send Turn";
-      document.getElementById("liveDisconnectBtn").classList.add("hidden");
-      updateCoachModeUI();
-    }
-
-    function logPracticeScore(score) {
-      const sc = getActiveScenarios()[curScenarioIdx] || { title: "Drill" };
-      const initMode = document.getElementById("initiationToggle").checked;
-      const logs = getSpeakingLogs();
-      logs.unshift({
-        ts: new Date().toISOString(),
-        mode: initMode ? "initiation" : "interview",
-        title: sc.title,
-        latency: speechLatencySec,
-        duration: lastDurationSec,
-        score: score
-      });
-      saveSpeakingLogs(logs);
-      renderSpeakingStatsAndTable();
-      document.getElementById("drillTimerLine").textContent = `Logged ${score}/5! Streak updated.`;
-    }
-
-    function initAudioAndInterview() {
-      const initEl = document.getElementById("initiationToggle");
-      const liveEl = document.getElementById("liveCoachToggle");
-      initEl.checked = localStorage.getItem(LS_KEY_INIT) !== "0";
-      liveEl.checked = localStorage.getItem(LS_KEY_LIVE_ON) === "1";
-
-      initEl.addEventListener("change", () => {
-        localStorage.setItem(LS_KEY_INIT, initEl.checked ? "1" : "0");
-        curScenarioIdx = 0;
+      const initToggle = document.getElementById("initiationToggle");
+      initToggle.checked = localStorage.getItem(INIT_TOGGLE_STORE) !== "0";
+      initToggle.onchange = () => {
+        localStorage.setItem(INIT_TOGGLE_STORE, initToggle.checked ? "1" : "0");
         renderScenario();
-      });
-      liveEl.addEventListener("change", updateCoachModeUI);
+      };
+
+      const liveToggle = document.getElementById("liveCoachToggle");
+      liveToggle.checked = localStorage.getItem(LIVE_TOGGLE_STORE) === "1";
+      liveToggle.onchange = refreshLiveCoachVisibility;
+
+      const savedKey = localStorage.getItem(BROWSER_KEY_STORE) || "";
+      if (savedKey) document.getElementById("browserApiKey").value = savedKey;
 
       document.getElementById("saveBrowserKeyBtn").onclick = () => {
-        const val = document.getElementById("browserApiKey").value.trim();
-        if (val) localStorage.setItem(LS_KEY_API, val);
-        document.getElementById("browserApiKey").value = "";
-        updateCoachModeUI();
+        const k = document.getElementById("browserApiKey").value.trim();
+        if (k) localStorage.setItem(BROWSER_KEY_STORE, k);
+        refreshLiveCoachVisibility();
       };
       document.getElementById("clearBrowserKeyBtn").onclick = () => {
-        localStorage.removeItem(LS_KEY_API);
-        disconnectLiveRoleplay();
-        updateCoachModeUI();
+        localStorage.removeItem(BROWSER_KEY_STORE);
+        document.getElementById("browserApiKey").value = "";
+        refreshLiveCoachVisibility();
       };
+
       document.getElementById("nextScenarioBtn").onclick = () => {
-        curScenarioIdx++;
+        scenarioIdx++;
         renderScenario();
+        document.getElementById("aiFeedbackBox").classList.add("hidden");
       };
       document.getElementById("toggleHintBtn").onclick = () => {
         document.getElementById("scenarioHintBox").classList.toggle("hidden");
       };
-      document.getElementById("startDrillBtn").onclick = beginLocalRecording;
-      document.getElementById("stopDrillBtn").onclick = stopLocalRecording;
-      document.getElementById("aiAnalyzeBtn").onclick = analyzeRecordedWithGemini;
-      document.getElementById("liveConnectBtn").onclick = connectLiveRoleplay;
-      document.getElementById("liveSendTurnBtn").onclick = toggleLiveSpeakTurn;
-      document.getElementById("liveDisconnectBtn").onclick = disconnectLiveRoleplay;
-      document.getElementById("exportTrackBtn").onclick = () => {
-        const sc = getActiveScenarios()[curScenarioIdx] || { title: "Initiation Drill" };
-        const logs = getSpeakingLogs();
-        const latest = logs[0] || { score: 3, latency: speechLatencySec };
-        const tag = `[TRACK | Subject: Interview | Topic: ${sc.title} | Platform: Self | Error: ${latest.score <= 2 ? "Time-Trap" : "Fluency-Practice"} | Action: Practice 30s opener daily (start delay ${latest.latency ?? "-"}s, confidence ${latest.score}/5)]`;
-        copyText(tag, document.getElementById("exportTrackBtn"), "Copied [TRACK]!");
+      document.getElementById("copySpeakingTrackBtn").onclick = () => {
+        const logs = getSpeakLogs();
+        const latest = logs[0] || { topic: "Conversation Initiation", score: 3, delay: 2.0 };
+        const txt = `[TRACK | Subject: Interview & Communication | Topic: ${latest.topic || "Initiation"} | Platform: Self-Drill | Error: Delay ${latest.delay ?? "-"}s, Score ${latest.score}/5 | Action: Practice 30s speak-first opener daily]`;
+        copyText(txt, document.getElementById("copySpeakingTrackBtn"));
       };
 
+      document.getElementById("startDrillBtn").onclick = startSpeakingDrill;
+      document.getElementById("stopDrillBtn").onclick = stopSpeakingDrill;
+      document.getElementById("aiAnalyzeBtn").onclick = analyzeWithGemini38;
+      document.getElementById("liveConnectBtn").onclick = startLiveSession;
+      document.getElementById("liveSendTurnBtn").onclick = recordAndSendLiveTurn;
+      document.getElementById("liveDisconnectBtn").onclick = closeLiveSession;
+
       renderScenario();
+      renderSpeakingStats();
       renderAudioTracks();
-      renderSpeakingStatsAndTable();
-      updateCoachModeUI();
+      refreshLiveCoachVisibility();
     }
 
-    document.getElementById("searchBox").addEventListener("input", renderList);
-    document.getElementById("semanticSearchBox").addEventListener("input", renderSemanticClusters);
-    document.getElementById("docSearchBox").addEventListener("input", renderDocSearch);
-    document.getElementById("mixClearBtn").onclick = () => { selected.clear(); updateMixBar(); renderList(); };
-    document.getElementById("mixCopyBtn").onclick = () => {
-      const urls = [];
-      let hasIndex = false;
-      DATA.packs.forEach(p => {
-        if (selected.has(p.name)) {
-          if (p.index_urls && p.index_urls.length > 0) hasIndex = true;
-          urls.push(...effectiveUrls(p));
-        }
+    async function startSpeakingDrill() {
+      const timerLine = document.getElementById("drillTimerLine");
+      const startBtn = document.getElementById("startDrillBtn");
+      const stopBtn = document.getElementById("stopDrillBtn");
+      startBtn.disabled = true;
+
+      for (const n of ["3...", "2...", "1...", "SPEAK NOW!"]) {
+        timerLine.textContent = n;
+        if (n !== "SPEAK NOW!") await new Promise(r => setTimeout(r, 650));
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recChunks = [];
+        lastAudioMime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
+        mediaRec = new MediaRecorder(stream, { mimeType: lastAudioMime });
+        mediaRec.ondataavailable = e => { if (e.data.size > 0) recChunks.push(e.data); };
+        mediaRec.onstop = () => {
+          stream.getTracks().forEach(t => t.stop());
+          if (meterRaf) cancelAnimationFrame(meterRaf);
+          document.getElementById("micMeter").style.width = "0%";
+          lastDurationSec = Number(((Date.now() - speechStartMs) / 1000).toFixed(1));
+          lastAudioBlob = new Blob(recChunks, { type: lastAudioMime });
+          const pb = document.getElementById("userPlayback");
+          pb.src = URL.createObjectURL(lastAudioBlob);
+          pb.classList.remove("hidden");
+          const delayTxt = lastStartDelaySec !== null ? `${lastStartDelaySec}s start delay` : "no voice onset detected";
+          timerLine.textContent = `Recorded ${lastDurationSec}s (${delayTxt}). Listen back or log score.`;
+          startBtn.disabled = false;
+          startBtn.classList.remove("hidden");
+          stopBtn.classList.add("hidden");
+          refreshLiveCoachVisibility();
+        };
+
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        src.connect(analyser);
+        const buf = new Uint8Array(analyser.frequencyBinCount);
+
+        speechStartMs = Date.now();
+        firstVoiceMs = null;
+        lastStartDelaySec = null;
+        mediaRec.start();
+        startBtn.classList.add("hidden");
+        stopBtn.classList.remove("hidden");
+
+        const tick = () => {
+          analyser.getByteTimeDomainData(buf);
+          let peak = 0;
+          for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i] - 128));
+          const pct = Math.min(100, Math.round((peak / 45) * 100));
+          document.getElementById("micMeter").style.width = pct + "%";
+          if (firstVoiceMs === null && peak > 11) {
+            firstVoiceMs = Date.now();
+            lastStartDelaySec = Number(((firstVoiceMs - speechStartMs) / 1000).toFixed(2));
+          }
+          const elapsed = ((Date.now() - speechStartMs) / 1000).toFixed(1);
+          timerLine.textContent = `Recording ${elapsed}s` + (lastStartDelaySec !== null ? ` • Voice onset: ${lastStartDelaySec}s` : " • Waiting for first word...");
+          meterRaf = requestAnimationFrame(tick);
+        };
+        tick();
+      } catch (err) {
+        timerLine.textContent = "Microphone error: " + err.message;
+        startBtn.disabled = false;
+      }
+    }
+
+    function stopSpeakingDrill() {
+      if (mediaRec && mediaRec.state !== "inactive") mediaRec.stop();
+    }
+
+    window.logPracticeScore = function(score) {
+      const list = DATA.interview_scenarios || [];
+      const sc = list[scenarioIdx % Math.max(1, list.length)] || { title: "Initiation Drill" };
+      const logs = getSpeakLogs();
+      logs.unshift({
+        date: new Date().toISOString().slice(0, 10),
+        topic: sc.title,
+        score: score,
+        delay: lastStartDelaySec,
+        duration: lastDurationSec
       });
-      const suffix = hasIndex ? TOPIC_INDEX_LINE : PROMPT_LINE;
-      copyText([...new Set(urls)].join("\n") + "\n" + suffix, document.getElementById("mixCopyBtn"), "Copied!");
+      saveSpeakLogs(logs);
+      renderSpeakingStats();
+      document.getElementById("drillTimerLine").textContent = `Logged confidence ${score}/5!`;
     };
 
-    try {
-      renderQuick();
-      renderTabs();
-      renderList();
-      renderSemanticClusters();
-      renderDocSearch();
-      renderJourney();
-      initAudioAndInterview();
-    } catch (err) {
-      document.getElementById("subInfo").textContent = "Render error: " + err.message;
+    async function blobToBase64(blob) {
+      const ab = await blob.arrayBuffer();
+      let bin = "";
+      const bytes = new Uint8Array(ab);
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
     }
+
+    async function analyzeWithGemini38() {
+      const key = (localStorage.getItem(BROWSER_KEY_STORE) || "").trim();
+      if (!key || !lastAudioBlob) return;
+      const box = document.getElementById("aiFeedbackBox");
+      box.classList.remove("hidden");
+      box.textContent = "Analyzing speaking clarity & initiation with gemini-3.8-flash...";
+      const list = DATA.interview_scenarios || [];
+      const sc = list[scenarioIdx % list.length];
+      try {
+        const b64 = await blobToBase64(lastAudioBlob);
+        const prompt = `Evaluate this SBI PO candidate's spoken opener for: "${sc.prompt}". Measured start delay: ${lastStartDelaySec ?? "unknown"}s. Give crisp feedback on: (1) Hesitation/filler words in first 5s, (2) Structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
+        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(key)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: lastAudioMime, data: b64 } }] }]
+          })
+        });
+        const data = await resp.json();
+        const txt = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || JSON.stringify(data);
+        box.textContent = txt;
+      } catch (err) {
+        box.textContent = "Analysis failed: " + err.message;
+      }
+    }
+
+    function playPcm24k(chunksB64) {
+      const rawChunks = chunksB64.map(b => Uint8Array.from(atob(b), c => c.charCodeAt(0)));
+      const totalLen = rawChunks.reduce((a, b) => a + b.length, 0);
+      const pcm = new Uint8Array(totalLen);
+      let off = 0;
+      rawChunks.forEach(c => { pcm.set(c, off); off += c.length; });
+      const wav = new ArrayBuffer(44 + totalLen);
+      const v = new DataView(wav);
+      const wStr = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+      wStr(0, "RIFF"); v.setUint32(4, 36 + totalLen, true); wStr(8, "WAVE"); wStr(12, "fmt ");
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 24000, true); v.setUint32(28, 48000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+      wStr(36, "data"); v.setUint32(40, totalLen, true);
+      new Uint8Array(wav, 44).set(pcm);
+      const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+      new Audio(url).play().catch(() => {});
+    }
+
+    function startLiveSession() {
+      const key = (localStorage.getItem(BROWSER_KEY_STORE) || "").trim();
+      if (!key) return;
+      const model = document.getElementById("liveModelSelect").value;
+      const box = document.getElementById("aiFeedbackBox");
+      box.classList.remove("hidden");
+      box.textContent = `Connecting to ${model} Live API...`;
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(key)}`;
+      liveWs = new WebSocket(wsUrl);
+      liveReplyParts = [];
+
+      liveWs.onopen = () => {
+        const list = DATA.interview_scenarios || [];
+        const sc = list[scenarioIdx % list.length];
+        liveWs.send(JSON.stringify({
+          setup: {
+            model: `models/${model}`,
+            generationConfig: { responseModalities: ["AUDIO"] },
+            systemInstruction: { parts: [{ text: `You are an SBI PO Interview panelist & communication coach. Prompt the candidate briefly to speak first on: ${sc.prompt}. Give 2-sentence encouraging corrections after they speak.` }] }
+          }
+        }));
+        box.textContent = "Live connected! Tap 'Record & Send Turn' and speak first.";
+        document.getElementById("liveConnectBtn").classList.add("hidden");
+        document.getElementById("liveSendTurnBtn").classList.remove("hidden");
+        document.getElementById("liveDisconnectBtn").classList.remove("hidden");
+      };
+
+      liveWs.onmessage = async ev => {
+        const msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
+        const parts = msg.serverContent?.modelTurn?.parts || [];
+        for (const p of parts) {
+          if (p.inlineData?.data) liveReplyParts.push(p.inlineData.data);
+          if (p.text) box.textContent += "\n" + p.text;
+        }
+        if (msg.serverContent?.turnComplete && liveReplyParts.length) {
+          playPcm24k(liveReplyParts);
+          liveReplyParts = [];
+        }
+      };
+
+      liveWs.onerror = () => { box.textContent = "Live WebSocket error (check API key or model availability)."; };
+      liveWs.onclose = () => closeLiveSession();
+    }
+
+    async function recordAndSendLiveTurn() {
+      const btn = document.getElementById("liveSendTurnBtn");
+      if (liveMicRec && liveMicRec.state === "recording") {
+        liveMicRec.stop();
+        btn.textContent = "🎙️ Record & Send Turn";
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      liveMicChunks = [];
+      const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      src.connect(proc);
+      proc.connect(ctx.destination);
+      proc.onaudioprocess = e => {
+        const f32 = e.inputBuffer.getChannelData(0);
+        const i16 = new Int16Array(f32.length);
+        for (let i = 0; i < f32.length; i++) i16[i] = Math.max(-32768, Math.min(32767, f32[i] * 32767));
+        liveMicChunks.push(new Uint8Array(i16.buffer));
+      };
+      liveMicRec = {
+        state: "recording",
+        stop: async () => {
+          liveMicRec.state = "stopped";
+          proc.disconnect(); src.disconnect(); stream.getTracks().forEach(t => t.stop()); ctx.close();
+          const total = liveMicChunks.reduce((a, b) => a + b.length, 0);
+          const merged = new Uint8Array(total);
+          let off = 0; liveMicChunks.forEach(c => { merged.set(c, off); off += c.length; });
+          const b64 = await blobToBase64(new Blob([merged]));
+          if (liveWs && liveWs.readyState === WebSocket.OPEN) {
+            liveWs.send(JSON.stringify({
+              realtimeInput: { mediaChunks: [{ mimeType: "audio/pcm;rate=16000", data: b64 }] }
+            }));
+            liveWs.send(JSON.stringify({ clientContent: { turnComplete: true } }));
+          }
+        }
+      };
+      btn.textContent = "⏹ Send Spoken Turn";
+    }
+
+    function closeLiveSession() {
+      if (liveWs) { try { liveWs.close(); } catch {} liveWs = null; }
+      document.getElementById("liveSendTurnBtn").classList.add("hidden");
+      document.getElementById("liveDisconnectBtn").classList.add("hidden");
+      refreshLiveCoachVisibility();
+    }
+
+    function getSelectedUrls() {
+      const urls = [];
+      DATA.packs.forEach(p => {
+        if (!selectedPacks.has(p.name)) return;
+        if (p.urls.length > MAX_URLS && p.index_urls && p.index_urls.length) urls.push(...p.index_urls);
+        else urls.push(...p.urls);
+      });
+      return Array.from(new Set(urls));
+    }
+
+    function updateMixBar() {
+      const bar = document.getElementById("mixBar");
+      const info = document.getElementById("mixInfo");
+      const urls = getSelectedUrls();
+      if (!selectedPacks.size) { bar.classList.remove("show"); return; }
+      bar.classList.add("show");
+      info.className = "bar-info" + (urls.length > MAX_URLS ? " over" : "");
+      info.textContent = urls.length > MAX_URLS
+        ? `${urls.length} URLs (over ${MAX_URLS}-URL limit!)`
+        : `${selectedPacks.size} pack(s) • ${urls.length} / ${MAX_URLS} URLs`;
+    }
+
+    function clearMix() { selectedPacks.clear(); renderList(); updateMixBar(); }
+    function copyMix() {
+      const urls = getSelectedUrls();
+      if (urls.length) copyText(urls.join("\n") + "\n\n" + PROMPT_LINE, document.getElementById("copyMixBtn"));
+    }
+
+    document.getElementById("searchBox").addEventListener("input", e => { activeQuery = e.target.value; renderList(); });
+    document.getElementById("semanticSearchBox").addEventListener("input", e => { activeSemQuery = e.target.value; renderSemantic(); });
+    document.getElementById("docSearchBox").addEventListener("input", e => { activeDocQuery = e.target.value; renderDocSearch(); });
+
+    renderQuick();
+    renderTabs();
+    renderList();
+    renderSemantic();
+    renderJourney();
   </script>
 </body>
 </html>

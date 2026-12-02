@@ -1,0 +1,26 @@
+# Topic Cold Index: chats-ai-knowledge-bundle-index-re (4 cold bundle(s), 350 KB/URL, Oldest-First)
+# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part1.md (305.2 KB)
+  Topic Group: chats-ai-knowledge-bundle-index-re-part1
+  - File: AI Knowledge Bundle Index Retrieva[KB]l [Part 1/4] (2026-12-01)
+    Questions: Read every URL above via URL context and answer my question with exact FILE citations. These URLs are arranged... | Before execution; Right now, our architecture processes intra URL content nicely. I need it to process inter U...
+    Sections: AI Knowledge Bundle Index Retrieva[KB]l | URL Context Status | Where Your Project Stands (Parts 21 → 37) | 1. Stabilize & Patch Google Apps Script (`Untitled.gs`) First
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part2.md (316.0 KB)
+  Topic Group: chats-ai-knowledge-bundle-index-re-part2
+  - File: AI Knowledge Bundle Index Retrieva[KB]l [Part 2/4] (2026-12-01)
+    Questions: Can I delete this old javascript file? | name: Build AI Knowledge Bundles on: push: branches: ["main"] paths: - "chats/**" - "core/**" - "kb/**" - "dis...
+    Sections: Can you delete this old JavaScript file? | Complete Merged `.gs` File (Your `11:06AM` Script + Both Fixes) | Complete Updated `.github/workflows/build-kb.yml` | Final Verified File Map Across Your Stack
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part3.md (339.0 KB)
+  Topic Group: chats-ai-knowledge-bundle-index-re-part3
+  - File: AI Knowledge Bundle Index Retrieva[KB]l [Part 3/4] (2026-12-01)
+    Questions: Go ahead | Gemini 4 hydrogen quota has ran out for today. Is there any any workaround to link another API key to reposito...
+    Sections: Key Upgrades Applied | Updated File 1: `distill.py` | Updated File 2: `semantic.py` | Next Step
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part4.md (49.6 KB)
+  Topic Group: chats-ai-knowledge-bundle-index-re-part4
+  - File: AI Knowledge Bundle Index Retrieva[KB]l [Part 4/4] (2026-12-01)
+    Questions: ?
+    Sections: What's Happening in Your Screenshot | Fix 1 of 2: Complete `.github/workflows/build-kb.yml` (Zero-Conflict Git Sync) | Fix 2 of 2: Complete `distill.py` (Full `429` Error Parsing + `75 KB` Timeout-Safe Batches
