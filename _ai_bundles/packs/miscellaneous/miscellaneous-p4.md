@@ -1,35 +1,9 @@
-# Subject Pack: miscellaneous (Part 4/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 4/72 · Oldest-First)
 
 
 ---
 ## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 4/13]
 
-Let's trace `preprocess_markdown(md_text)` line by line:
-1. Imports at top:
-   ```python
-   import os, re, json, base64, html, time, subprocess, requests
-   ```
-   (`html` for `html.escape` in fallback; `time` at top so `main()` doesn't even need `import time`; `subprocess` for `node`.)
-2. Extract **fenced code blocks** (```` ```...``` ```` or `~~~...~~~`) and **inline code** (`` `...` ``) FIRST!
-   - Replace each with `\uE000C{i}\uE001`.
-   - Wait: watch out for fenced code blocks with 4 backticks or indentation—using `re.compile(r'(^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2[ \t]*(?=\n|$)')` and inline `` (`+)([^\n]*?)\1 `` works cleanly!
-3. Extract **math blocks** (`$$...$$`, `\[...\]`, `\( ... \)`, `$...$`)!
-   - Wait: what if `$$...$$` is written on multiple lines, or two `$$...$$` on one line?
-     `re.compile(r'(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$')` (and `(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]`) handles both!
-   - Inline math:
-     `re.compile(r'(?<!\\)\\\((.+?)(?<!\\)\\\)')`
-     and `re.compile(r'(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)')` *(Wait: let's double check one case in the user's `.md`! Look at Page 2 of `.md`:
-     `constants like $-10$, $+1$, $-17$, etc.`
-     - `$-10$`: after opening `$` is `-` (not space), before closing `$` is `0` (not space), after closing `$` is `,` (not digit) → **MATCHES!**
-     - `$+1$`: **MATCHES!**
-     - `$-17$`: **MATCHES!**
-     - `**$3$**`, `**$6$**`, `**$-3$**`: **MATCHES!**
-     - `What about $100 and $200?`: opening `$` has `1`, before second `$` is a space (`and `) AND after second `$` is `2` (digit!) → **IGNORED (kept as currency)!**
-     - What if someone writes `$50-$100`? First `$` has `5`, second `$` has `1` (digit!) after it → `(?!\d)` rejects it → **IGNORED (kept as currency)!**
-     - Wait: what if someone writes `I earned $50 and saved $50.`? Same, space before `$50.` AND `5` after `$` → **IGNORED!**
-     - Wait: what if someone writes `between $10 and $20,`? Same!
-     - Wait: what if someone writes `a $5` (only one `$`)? No second `$` → **IGNORED!**)*
-   - Also: replace escaped `\$` (outside math/code) with `$`? Wait: if someone wrote `\$50`, `MarkdownIt('commonmark')` ALREADY unescapes `\$` → `$`! So we don't even need to manually touch `\$`!
 4. Run `fix_inline_bullets(text)` on the math-and-code-protected text!
    Let's trace `fix_inline_bullets(text)` carefully on every line:
    ```python
@@ -520,3 +494,38 @@ if __name__ == '__main__':
 *(Note: I left one unused `if False else md_text` line from drafting right above `# Stash fenced code blocks` — it works fine as-is, or you can remove that single line.)*
 
 Once you commit both edits and run the workflow, re-test **`Solving Math Questions Under 30s.md`** (and if you want to check why `$HS`/`$$S$$` happened in the first place, paste your Apps Script `.md` → `.json` code!).
+
+## User
+
+It found one queued job(the current chat). What about the past chats?
+
+## Model
+
+### Why `#43` only found 1 job (and where the past chats went)
+
+1. **Your earlier runs already processed them:** You are now on run **`#43`**. Between runs `#34` and `#42`, the previously queued ~117 jobs were already rendered, sent to Google Drive, and **deleted from GitHub's `jobs/` folder** (`delete_github_job`).
+2. **Apps Script skips already-delivered chats:** Based on the fields `render.py` sends back (`sourceId` and `updatedMs`), your Google Apps Script marks each chat as already rendered once the PDF is saved to Drive. So it only queues **new or updated** chats going forward — it will not automatically re-queue past chats unless their saved status is reset (or old PDFs/timestamps are cleared).
+
+### Important check *before* you re-render past chats
+
+Look closely at the steps in your **`#43`** screenshot:
+* `Checkout repository`
+* `Install WeasyPrint dependencies...`
+* `Install Python packages`
+* `Render PDFs and send back to Goo...`
+
+The **`Install MathJax for LaTeX equations`** step isn't in `build-pdfs.yml` yet!
+Without that step in `.github/workflows/build-pdfs.yml`, `render.py` won't crash — it silently falls back to printing raw LaTeX inside monospace spans instead of vector math equations.
+
+1. Open **`Fixing GitHub Actions Workflow Errors.pdf`** in Google Drive to inspect how it rendered.
+2. Make sure you add the MathJax step to **`.github/workflows/build-pdfs.yml`** right after `Install Python packages`:
+   ```yaml
+      - name: Install MathJax for LaTeX equations
+        run: npm install --no-save --prefix /tmp/mj mathjax-full
+   ```
+
+### How to re-generate all past chats with the new renderer
+
+**Paste your Google Apps Script code here** (at `script.google.com`). Once I see how it tracks already-processed chats (e.g. `PropertiesService` vs Drive folder check), I will:
+1. Check whether anything in Apps Script caused the `$HS` / `$$S$$` mangling we saw earlier, and
+2. Give you the exact one-click reset/backfill step in Apps Script to re-queue all your past chats cleanly into Google Drive!

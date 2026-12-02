@@ -2,7 +2,605 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 4/25]
+## FILE: `chats/document.md` [Part 4/34 · 2. Banking & Financial Awareness]
+
+2. **Banking & Financial Awareness** **642 Qs**
+
+**Years Covered:** 2026 (22) · 2025 (54) · 2024 (73) · 2023 (95) · 2022 (67) · 2021 (108) · 2020 (65) · 2019 (158) **Key Sub-Topics:** Quiz Reference · Bank Mergers · Insurance Products · Small Savings Schemes · Small Finance Banks · Bank Headquarters
+
+**2026 Examinations**
+
+1. **Which of the following public sector banks does not sponsor any Regional Rural Bank (RRB) in India?**
+
+**Answer:** Central Bank of India (CBI)
+
+IBPS PO Mains Exam 2026 · 2026 · RRB Sponsorship · Static Banking & Finance
+
+2. **Tax Deducted at Source (TDS) is applicable to which of the following types of payments under the Income Tax framework?**
+
+**Answer:** Salary, dividend, interest and rent
+
+IBPS PO Mains Exam 2026 · 2026 · Income Tax · Static Banking & Finance
+
+3. **Which type of online scam, highlighted by the Indian Cyber Crime Coordination Centre (I4C) in its advisory, involves fraudsters posing as police, Central Bureau of Investigation (CBI), Reserve Bank of India (RBI) or other government officials and using fear or intimidation to extort money from victims?**
+
+**Answer:** Digital Arrest Scam
+
+IBPS PO Mains Exam 2026 · 2026 · Cyber Security · Current Affairs
+
+4. **Which of the following Indian currency denominations ceased to be legal tender following the demonetisation announced by the Government of India(GoI)?**
+
+**Answer:** Rs. 1000
+
+IBPS PO Mains Exam 2026 · 2026 · Currency History · Static Banking & Finance
+
+5. **Which of the following Central Public Sector Enterprises (CPSEs), upgraded from Category-I Miniratna status, is a Navratna company under the Ministry of Petroleum and Natural Gas (MoPNG)?**
+
+**Answer:** ONGC Videsh Limited (OVL)
+
+IBPS PO Mains Exam 2026 · 2026 · PSU Classification · Static Banking & Finance
+
+6. **Which organisation maintains the Central KYC Records Registry (CKYCR) in India?**
+
+**Answer:** Central Registry of Securitisation Asset Reconstruction and Security Interest of India (CERSAI)
+
+IBPS PO Mains Exam 2026 · 2026 · KYC Norms · Static Banking & Finance
+
+7. **The headquarters of Indian Bank is located in which city?**
+
+**Answer:** Chennai
+
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Bank Headquarters · Static Banking & Finance
+
+8. **As per government norms, what is the minimum number of members required to form a Self-** **Help Group (SHG) in a remote/tribal area?**
+
+**Answer:** Not provided in source
+
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · SHG Guidelines · Static Banking & Finance
+
+9. **In DRDA, A stands for?**
+
+**Answer:** Agency (District Rural Development Agency)
+
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Rural Development Schemes · Static Banking & Finance
+
+10. **How many digits are there in the Universal Account Number (UAN) of EPFO?**
+
+**Answer:** 12
+
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · EPFO Services · Static Banking & Finance
+
+11. **How many characters are there in the Unique Transaction Reference (UTR) number generated for a Real Time Gross Settlement (RTGS) transaction?**
+
+**Answer:** 22
+
+SBI PO Mains Exam 2026 · 2026 · Payment Systems RTGS · Static Banking & Finance
+
+12. **In how many languages is the Bharat Interface for Money (BHIM) Unified Payments Interface (UPI) application available?**
+
+**Answer:** 20
+
+SBI PO Mains Exam 2026 · 2026 · Digital Payments UPI · Current Affairs
+
+13. **The Liquidity Coverage Ratio (LCR), designed to ensure banks maintain sufficient high-quality liquid assets to meet short-term liquidity needs, was introduced under which Basel norms?**
+
+**Answer:** Basel III
+
+SBI PO Mains Exam 2026 · 2026 · Basel III Norms · Static Banking & Finance
+
+14. **In ESG, a framework used to assess an organisation's sustainability and responsible business practices, what does 'G' stand for?**
+
+**Answer:** Governance
+
+SBI PO Mains Exam 2026 · 2026 · Sustainable Finance ESG · Static Banking & Finance
+
+15. **Mitsui Bank, which later became part of Sumitomo Mitsui Banking Corporation (SMBC), originated in which country?**
+
+**Answer:** Japan
+
+SBI PO Mains Exam 2026 · 2026 · International Banking History · Static Banking & Finance
+
+16. **When did the State Bank of India (SBI) come into existence following the transformation of the Imperial Bank of India?**
+
+**Answer:** 1955
+
+SBI PO Mains Exam 2026 · 2026 · Indian Banking History · Static Banking & Finance
+
+17. **India's first Artificial Intelligence (AI)-powered "phygital" banking branch, launched by Slice Small Finance Bank (Slice SFB), is located in which state?**
+
+**Answer:** Assam
+
+SBI PO Mains Exam 2026 · 2026 · Digital Banking Innovations · Current Affairs
+
+18. **39 .Name the Artificial Intelligence (AI)-powered grievance redressal platform launched by the Pension Fund Regulatory and Development Authority (PFRDA) for pension scheme subscribers?**
+
+**Answer:** Pension Sahayak
+
+SBI PO Mains Exam 2026 · 2026 · Pension Sector Initiatives · Current Affairs
+
+19. **What happened to the banking sector when the non performing asset(NPA) declined in India?**
+
+**Answer:** Asset quality and bank profitability increase
+
+SBI PO Mains Exam 2026 · 2026 · Non-Performing Assets · Static Banking & Finance
+
+20. **How many countries in India's Unified payment interface(UPI) live and operate globally?**
+
+**Answer:** 11 countries
+
+SBI PO Mains Exam 2026 · 2026 · UPI Global Expansion · Current Affairs
+
+21. **Where is the headquarters of the Insurance Information Bureau of India (IIB), established by the Insurance Regulatory and Development Authority of India (IRDAI), located?**
+
+**Answer:** Hyderabad, Telangana
+
+SBI PO Mains Exam 2026 · 2026 · Insurance Regulatory Bodies · Static Banking & Finance
+
+22. **Where is the global headquarters of the multinational banking and financial services company BNP Paribas situated?**
+
+**Answer:** France
+
+SBI PO Mains Exam 2026 · 2026 · Global Bank Headquarters · Static Banking & Finance
+
+**2025 Examinations**
+
+23. **Short Term Loan Duration in Gold monetisation Scheme?**
+
+**Answer:** 1-3 years
+
+IBPS Clerk Mains Exam 2025 · 2025 · Gold Monetisation Scheme · Static Banking & Finance
+
+24. **Which bank became the first major Indian bank to join the Partnership for Carbon Accounting Financials (PCAF) in September 2024?**
+
+**Answer:** Union Bank of India
+
+IBPS Clerk Mains Exam 2025 · 2025 · Green Banking Initiatives · Current Affairs
+
+25. **The Employees' Provident Fund Organisation (EPFO) has enhanced the auto-settlement limit for advance claims from 1 lakh to \_\_\_\_\_.**
+
+**Answer:** 5 lakh
+
+IBPS Clerk Mains Exam 2025 · 2025 · EPFO Regulations · Current Affairs
+
+26. **Which stock exchange did SEBI permit to exit, leading to the withdrawal of its recognition as per the notification dated December 26, 2024?**
+
+**Answer:** Indian Commodity Exchange Limited
+
+IBPS Clerk Mains Exam 2025 · 2025 · Stock Market Regulation · Current Affairs
+
+27. **From which year was the National Pension System (NPS) made available to all citizens on a voluntary basis?**
+
+**Answer:** 2009
+
+IBPS Clerk Mains Exam 2025 · 2025 · Pension Schemes · Static Banking & Finance
+
+28. **National Household Income Survey... 'H' stands for in NHIS ?**
+
+**Answer:** Household
+
+IBPS Clerk Mains Exam 2025 · 2025 · Financial Terminology · Static Banking & Finance
+
+29. **Which one is not included in Financial inclusion?**
+
+**Answer:** make in india
+
+IBPS Clerk Mains Exam 2025 · 2025 · Financial Inclusion · Static Banking & Finance
+
+30. **Which of the following is the oldest mutual fund established in India in 1963?**
+
+**Answer:** Unit Trust of India (UTI)
+
+IBPS Clerk Mains Exam 2025 · 2025 · Mutual Funds History · Static Banking & Finance
+
+31. **Which organization launched the Self-Help Group (SHG) Bank Linkage Programme (SBLP) in India?**
+
+**Answer:** NABARD
+
+IBPS Clerk Mains Exam 2025 · 2025 · SHG Linkage Programme · Static Banking & Finance
+
+32. **The SCORES Portal, an online platform launched by \_\_\_\_\_\_\_**
+
+**Answer:** SEBI
+
+IBPS Clerk Mains Exam 2025 · 2025 · Investor Grievance Portals · Static Banking & Finance
+
+33. **Sovereign Gold Bond Scheme - Who issues it and what is its purpose?**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2025 · 2025 · Government Securities · Static Banking & Finance
+
+34. **Which bank is not eligible to issue Kisan credit cards?**
+
+**Answer:** Payment Bank
+
+IBPS PO Mains Exam 2025 · 2025 · Banking Instruments · Static Banking & Finance
+
+35. **Which institution operates the Aadhaar Enabled Payment System (AePS), for which the RBI issued final guidelines in June 2025 to streamline onboarding and enhance fraud risk management for Touchpoint Operators (ATOs)?**
+
+**Answer:** NPCI
+
+IBPS PO Mains Exam 2025 · 2025 · Payment Systems · Current Affairs
+
+36. **What is QIP (Qualified Institutional Placement)?**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2025 · 2025 · Capital Markets · Static Banking & Finance
+
+37. **Which type of deposits are not insured by DICGC (Deposit Insurance and Credit Guarantee Corporation)?**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2025 · 2025 · Deposit Insurance · Static Banking & Finance
+
+38. **What are the committees under the Lead bank scheme?**
+
+**Answer:** Content - Not Covered
+
+IBPS PO Mains Exam 2025 · 2025 · Lead Bank Scheme · Static Banking & Finance
+
+39. **What is the limit of transactions in a Small Account as per RBI norms**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2025 · 2025 · Account Regulations · Static Banking & Finance
+
+40. **The Head Office of the Central Bank of India is located in?**
+
+**Answer:** Mumbai, Maharashtra
+
+RRB PO Mains Exam 2025 · 2025 · Bank HQs · Static Banking & Finance
+
+41. **As per Directorate General of Civil Aviation (DGCA) guidelines, what is the compensation amount that an airline must pay in case of a passenger's death during a flight?**
+
+**Answer:** Rs.20 lakh
+
+RRB PO Mains Exam 2025 · 2025 · Aviation Regulations · Current Affairs
+
+42. **Which of the following countries currently accepts UPI (Unified Payments Interface) for Indian tourists?**
+
+**Answer:** All the above (UAE, Singapore, France, Mauritius, Bhutan, Nepal, Sri Lanka and Qatar)
+
+RRB PO Mains Exam 2025 · 2025 · Digital Payment Systems · Current Affairs
+
+43. **Which company is currently leading in terms of UPI transactions in India?**
+
+**Answer:** Phonepe
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · UPI Market Share · Current Affairs
+
+44. **How much capital infusion was released by the Department of Financial Services (DFS) to IFCI Limited in January 2025 for FY 2024-25?**
+
+**Answer:** Rs.500 crore
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · IFCI Capital Infusion · Current Affairs
+
+45. **What is the maximum contribution allowed in the NPS Vatsalya scheme?**
+
+**Answer:** No limit (Minimum -Rs 1,000 to Maximum no limit)
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · NPS Contribution Limits · Static Banking & Finance
+
+46. **Micro & Small Enterprises: Credit guarantee cover increased from Rs.5 crore to Rs.10 crore, expected to provide \_\_\_\_\_\_\_in additional credit over the next 5 years.**
+
+**Answer:** Rs.1.5 lakh crore
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Credit Guarantee Cover · Current Affairs
+
+47. **How many RBI-regulated TReDS platforms are in India?**
+
+**Answer:** 5 (KredX, RXIL, Invoicemart, M1xchange & C2treds)
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · TReDS Platforms · Static Banking & Finance
+
+48. **Which of the following RRBs is sponsored by SBI?**
+
+**Answer:** Madhyanchal Gramin Bank
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · RRB Sponsorship · Static Banking & Finance
+
+49. **The Indian government holds what percent stake in the Small Industries Development Bank of India (SIDBI)?**
+
+**Answer:** 20.85%
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · SIDBI Ownership Structure · Static Banking & Finance
+
+50. **Most of the post office Small Savings Schemes are allowed deductions benefits under 'Section 80C' of the 'Income Tax Act, 1961'.**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Small Savings Schemes · Static Banking & Finance
+
+51. **What is the minimum sum assured under 'LIC Saral Jeevan Bima'?**
+
+**Answer:** 5 Lakh
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Insurance Products · Static Banking & Finance
+
+52. **As per Section 49 of the Indian Standards Rules, 2018, if a consumer buys hallmarked gold jewellery that is found to be less pure than stated, they are entitled to compensation. The compensation will be how much the difference amount calculated on the purity shortfall and the weight of the article.**
+
+**Answer:** Twice
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Consumer Rights/Gold · Static Banking & Finance
+
+53. **Which country is the Largest importer of Indian spices?**
+
+**Answer:** China
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Import Export Trends · Current Affairs
+
+54. **Which of the following countries are correctly matched with their respective Stock Market Indexes?**
+
+**Answer:** like NIFTY & India, NASDAQ & US.
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Global Stock Indices · Static GK
+
+55. **under Kisan Credit Card who is eligible for R.2lakh loan limit (Fisheries, Lac culture, silk, sericulture)**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Kisan Credit Card · Static Banking & Finance
+
+56. **Covered in Static Banking Awareness Course**
+
+**Answer:** Chapter Banking Innovation
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Banking Innovation · Static Banking & Finance
+
+57. **Under the Senior Citizens' Saving Scheme, the tenure can be extended by \_\_\_\_\_\_ before its maturity period.**
+
+**Answer:** 3 Years
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Saving Schemes · Static Banking & Finance
+
+58. **Central Depository Services Limited (CDSL) initially promoted by \_\_\_\_\_\_**
+
+**Answer:** BSE limited
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Financial Market Infrastructure · Static Banking & Finance
+
+59. **The Consumer Protection Act, 2019 provides for a \_\_\_\_\_\_ quasi-judicial machinery at District, State, and National levels for consumer dispute redressal.**
+
+**Answer:** three tier
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Consumer Protection · Static Banking & Finance
+
+60. **Lock-in-period of Equity Linked Saving Scheme (ELSS)**
+
+**Answer:** 3 years
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Investment Schemes · Static Banking & Finance
+
+61. **In July 2025, the NPCI International Payments Limited (NIPL) announced the inclusion of 13 additional Indian banks into the Unified Payment Interface (UPI)-PayNow, a payment linkage between India and which country?**
+
+**Answer:** Singapore.
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Digital Payment Systems · Current Affairs
+
+62. **An income tax return must be e-verified within how many days?**
+
+**Answer:** 30 days.
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Income Tax Rules · Static Banking & Finance
+
+63. **Under the financial literacy initiatives launched in March 2025 by the RBI and NCFE, the Centre for Financial Literacy (CFL) camp targets people in which age group?**
+
+**Answer:** 18-60 years
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Financial Literacy · Current Affairs
+
+64. **Which organisation unveiled "Dharohar" a digital knowledge repository, on January 26, 2025?**
+
+**Answer:** SEBI.
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Market Regulation · Current Affairs
+
+65. **Which Indian currency note is not in circulation following demonetization?**
+
+**Answer:** Rs.1000 .
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Indian Currency · Static Banking & Finance
+
+66. **Which country became the first in the world to sign a licensing agreement with India's NPCI International Payments Limited (NIPL) to adopt UPI technology?**
+
+**Answer:** Namibia
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Digital Payment Adoption · Current Affairs
+
+67. **Under the new amendments to banking laws approved by the Union Cabinet, the maximum number of nominees allowed for a Fixed Deposit (FD) account has been set to \_\_\_\_.**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Nomination Rules · Static Banking & Finance
+
+68. **As per the Reserve Bank of India's circular dated March 28, 2025, the maximum fee a customer may be charged per ATM transaction beyond the free usage limit, effective from May 1, 2025, is \_\_\_\_\_\_\_\_.**
+
+**Answer:** Rs.23
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · ATM Transaction Charges · Static Banking & Finance
+
+69. **Certificate of Deposit Minimum Tenure?**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Money Market Instruments · Static Banking & Finance
+
+70. **Which of the following is not Priority Sector Lending?**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · PSL Guidelines · Static Banking & Finance
+
+71. **RBI develops novel tool to tackle digital fraud?**
+
+**Answer:** MuleHunter.AI
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Cyber Fraud Prevention · Current Affairs
+
+72. **Gold monetisation scheme was discontinued?**
+
+**Answer:** MLTGD
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Gold Schemes · Static Banking & Finance
+
+73. **BHIM 3.0 launched with enhanced digital payment features?**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Digital Payment Systems · Current Affairs
+
+74. **IDPMS is an online tool set up by the Reserve Bank of India (RBI) to make it easier to manage and monitor import transactions for businesses in India. P Stands for?**
+
+**Answer:** Processing
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Trade Finance Tools · Static Banking & Finance
+
+75. **Iso 20022 First Launched By India For Transaction?**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Payment Messaging Standards · Static Banking & Finance
+
+76. **Local area banks paid up capital?**
+
+**Answer:** 5cr
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Capital Requirements · Static Banking & Finance
+
+**2024 Examinations**
+
+77. **The National Payments Corporation of India (NPCI) has incorporated NBSL as a wholly owned subsidiary. What does B stand for?**
+
+**Answer:** BHIM (NBSL - NPCI BHIM Services Limited)
+
+IBPS Clerk Mains Exam 2024 · 2024 · NPCI Subsidiaries · Current Affairs
+
+78. **IRDAI Retains the 'D-SIIs' status for Which of the Insurance Company?**
+
+**Answer:** LIC, GIC Re and New India Assurance Company
+
+IBPS Clerk Mains Exam 2024 · 2024 · Insurance Regulation · Current Affairs
+
+79. **How many core promoter banks form the consortium that owns NPCI?**
+
+**Answer:** 10
+
+IBPS Clerk Mains Exam 2024 · 2024 · NPCI Structure · Static Banking & Finance
+
+80. **Micro, Small, and Medium Enterprises Development Act of 2006, the MSMEs are classified based on investment in plant, machinery, or equipment, and turnover: Micro-enterprise are Investment \_\_\_\_\_\_\_\_\_ and Turnover Rs 5 crore?**
+
+**Answer:** Rs 1 crore
+
+IBPS Clerk Mains Exam 2024 · 2024 · MSME Classification · Static Banking & Finance
+
+81. **SEBI has instructed BSE to pay a differential regulatory fee for the past periods with applicable interest of \_\_\_\_\_\_ per annum?**
+
+**Answer:** 15%
+
+IBPS Clerk Mains Exam 2024 · 2024 · SEBI Regulations · Current Affairs
+
+82. **RBI directs deposit taking HFCs to maintain \_\_\_\_\_\_\_\_\_ in liquid assets by January 1, 2025?**
+
+**Answer:** 14%
+
+IBPS Clerk Mains Exam 2024 · 2024 · HFC Liquidity Norms · Current Affairs
+
+83. **Question related to Senior Citizen saving account?**
+
+**Answer:** Not provided in source
+
+IBPS Clerk Mains Exam 2024 · 2024 · Small Savings Schemes · Static Banking & Finance
+
+84. **Mutual fund related term KIM, SID, free look period, STP, Exit load?**
+
+**Answer:** Not provided in source
+
+IBPS Clerk Mains Exam 2024 · 2024 · Mutual Fund Terms · Static Banking & Finance
+
+85. **Which Organisation will issue certificates for Migrant workers for the social security scheme?**
+
+**Answer:** EPFO
+
+IBPS Clerk Mains Exam 2024 · 2024 · Social Security Schemes · Current Affairs
+
+86. **What is the maximum limit for UPI123 Pay and UPI Lite Wallet?**
+
+**Answer:** Rs. 10,000 per transaction for UPI123 Pay, Rs. 5,000 for UPI Lite Wallet.
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Digital Payment Limits · Static Banking & Finance
+
+87. **Which small finance bank recently merged with North East Small Finance Bank?**
+
+**Answer:** Slice
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Bank Mergers · Current Affairs
+
+88. **Which bank recently opened a branch in Singapore?**
+
+**Answer:** ICICI Bank
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · International Banking · Current Affairs
+
+89. **Question related to the Finance ministry reveals, PSB's have recorded 26% growth in net profit 1st half of FY25(H1 FY25)?**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · PSB Performance · Current Affairs
+
+90. **Which Australian university has opened a campus in GIFT City?**
+
+**Answer:** Australia's University of Wollongong
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Foreign Universities · Current Affairs
+
+91. **What is the minimum net-owned fund requirement for an NBFC?**
+
+**Answer:** 10 Crore
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · NBFC Norms · Static Banking & Finance
+
+92. **What is the investment limit for F&O (Futures and Options) according to SEBI?**
+
+**Answer:** Rs. 7,500 crore or 15% of the total open interest, whichever is higher.
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Market Regulations · Static Banking & Finance
+
+93. **What is the CET Tier and CAR (capital adequacy ratio) required for Urban Cooperative Banks (UCBs)?**
+
+**Answer:** 9%
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Cooperative Bank Norms · Static Banking & Finance
+
+94. **Promoters of 'National centre for Financial Education'-RBI,SEBI,IRDAI,PFRDA**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Financial Education · Static Banking & Finance
+
+95. **What is the maximum financial assistance that can be provided by banks at a concessional rate of interest of 4% per annum to weaker sections of the community under 'Differential rate of interest(DRI) scheme?**
+
+**Answer:** -Rs 15,000
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Loan Schemes · Static Banking & Finance
+
+96. **As per revised norms,RBI reduced ceiling on quantum of public deposits that deposit -taking Housing Finance company(HFC) can hold to \_\_\_\_\_\_ its net owned fund?**
+
+**Answer:** 1.5 Times
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Housing Finance Norms · Static Banking & Finance
+
+97. **As of March 31,2024,the National strategy for Financial Inclusion (NSFI) 2019-2024 has achieved the goal of providing banking access to every village within a 5 Kms radius.**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Financial Inclusion · Static Banking & Finance
+
+98. **Reserve Bank of India (RBI) has joined Project Nexus, an initiative to enable instant cross-** **border payments. Which of the following countries is not a founding member of the group?**
+
+**Answer:** UAE
+
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Cross-border Payments · Current Affairs
 
 99. **LIC announced that it has raised its shareholding in Bank of Maharashtra from 4.05 per cent to \_\_\_\_\_\_\_ following a Qualified Institutional Placement (QIP)?**
 
@@ -129,629 +727,3 @@ IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Inoperative Accounts Rule
 **Answer:** Small Finance Bank
 
 IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Universal Banking Licensing · Static Banking & Finance
-
-120. **Statement Based Question related to Alternative Investment Fund?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · AIF Investment Rules · Static Banking & Finance
-
-121. **Who issues surety bonds in India to provide financial guarantees in contracts and projects?**
-
-**Answer:** Insurance company
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Surety Bond Issuance · Static Banking & Finance
-
-122. **TReDS (Trade Receivables Discounting System) is not applicable to?**
-
-**Answer:** GST
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Trade Receivables System · Static Banking & Finance
-
-123. **Which of the following Private Sector Banks is not a lead Bank under RBI?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Lead Bank Scheme · Static Banking & Finance
-
-124. **Which abbreviation is related to banking but not related to loans?**
-
-**Answer:** CVV
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Card Security Codes · Static Banking & Finance
-
-125. **Content - Covered, Static banking Awareness Course**
-
-**Answer:** Acts & Committees
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Acts and Committees · Static Banking & Finance
-
-126. **Match the Correct pair:**
-
-**Answer:** Number of RRB -43, Public sector bank - 12, Local Area Bank-2, Small Finance Bank- 12
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Banking Structure · Static Banking & Finance
-
-127. **Regional Rural Banks (RRBs) located in which of the following Union Territory (UTs)**
-
-**Answer:** Puducherry, Lakshadweep, J&K, Ladak, Daman & Diu
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Regional Rural Banks · Static Banking & Finance
-
-128. **How many unicorns are in 2021 and 2022?**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Startup Unicorns · Current Affairs
-
-129. **Eway Bill should be generated when the value exceeds\_\_\_\_\_\_\_\_\_.- Rs.**
-
-**Answer:** 50,000
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · E-way Bill Threshold · Static Banking & Finance
-
-130. **An account becomes inoperative after \_\_\_\_\_\_ (years).**
-
-**Answer:** 2 years
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Account Classification · Static Banking & Finance
-
-131. **REC Limited issues inaugural Yen Denominated Green Bonds aggregating to JPY 61.1 Billion for how many years?**
-
-**Answer:** 5-year
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Green Bond Issuance · Current Affairs
-
-132. **How many housing finance companies are added to the upper layer of Non-Banking Financial Companies (NBFCs)?**
-
-**Answer:** 15
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · NBFC Regulatory Layers · Current Affairs
-
-133. **Question about Participants on the Trade Receivables Discounting System (TReDS) platform.**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · TReDS Platform · Static Banking & Finance
-
-134. **Unsubstantiated claims terms like environmentally friendly, eco used by advertising standards council called ?**
-
-**Answer:** Greenwashing
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Marketing Ethics · Static Banking & Finance
-
-135. **State Bank of India (SBI) had raised Rs. \_\_\_\_\_\_\_\_ through its second Basel III compliant Additional Tier 1 bond issuance for the current financial year.**
-
-**Answer:** 5,000 crore
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Basel III Bonds · Current Affairs
-
-136. **The transaction limit for UPI payments for Retail Direct Scheme and IPO subscriptions is upto Rs \_\_\_\_\_\_\_\_.- 5 lakh**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · UPI Transaction Limits · Static Banking & Finance
-
-137. **Which of the following are the Domestic Systemically Important Insurers (D-SIIs)?**
-
-**Answer:** Life Insurance Corporation of India (LIC), General Insurance Corporation of India Limited (GIC Re), and New India Assurance
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · D-SIIs Classification · Static Banking & Finance
-
-138. **Which Bank has applied to the Monetary Authority of Singapore for a banking licence?**
-
-**Answer:** HDFC Bank
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Foreign Banking Licence · Current Affairs
-
-139. **Which of the following is not regulated by SEBI?**
-
-**Answer:** Clearing Corporation of India Limited
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · SEBI Regulations · Static Banking & Finance
-
-140. **Presence of Indian banks increased in overseas through \_\_\_\_\_\_\_\_.- Subsidiaries route/** **Branches and etc**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Overseas Banking · Static Banking & Finance
-
-141. **SBI raised 600 million dollars via 5-year senior unsecured fixed rate notes from which branch?**
-
-**Answer:** London
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · International Bond Issuance · Current Affairs
-
-142. **Name the Voice-based UPI payments that allow users to make UPI payments using their voice commands.**
-
-**Answer:** Hello UPI
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · UPI Technology · Current Affairs
-
-143. **Mudra loan can not be extended by which type of banks?**
-
-**Answer:** RRB / Payment Bank/ Local Area Bank / NBFC / Foreign Banks
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Mudra Loan Eligibility · Static Banking & Finance
-
-144. **Content - Covered, Static Banking Awareness Course**
-
-**Answer:** Banking Sector Acts in India Part 1
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Banking Sector Acts · Static Banking & Finance
-
-145. **Unified Payments Interface (UPI) transactions hit a record with \_\_\_\_\_\_ in December 2023.- Rs.18 lakh crore**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · UPI Transaction Trends · Current Affairs
-
-146. **Question related to Depository definition**
-
-**Answer:** Content - Covered, Static Banking Awareness Course - Financial market in India
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Financial Markets · Static Banking & Finance
-
-147. **What is the Limit of Debt Recovery Tribunal (DRT)?**
-
-**Answer:** Rs 20 lakhs
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Debt Recovery Laws · Static Banking & Finance
-
-148. **Which of the following payments banks are listed on both NSE & BSE?**
-
-**Answer:** Fino Payments Banks
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Payment Banks · Current Affairs
-
-149. **Question related to CCI probes DHL, FedEx, UPS does allegedly violate antitrust laws & price collusion.**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Competition Law · Current Affairs
-
-**2023 Examinations**
-
-150. **Name the app that has launched by YES Bank in collaboration with customer feedback.- iris**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Banking Apps · Current Affairs
-
-151. **SBI - electoral bonds is issued in the form of**
-
-**Answer:** Promissory Note
-
-IBPS Clerk Mains Exam 2023 · 2023 · Electoral Bonds · Static Banking & Finance
-
-152. **check truncation systems are located at?**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Cheque Truncation System · Static Banking & Finance
-
-153. **Question related to the star (\*) symbol on the number panel of the banknote.**
-
-**Answer:** Daily Quiz- August 1, 2023, Q21
-
-IBPS Clerk Mains Exam 2023 · 2023 · Banknote Features · Static Banking & Finance
-
-154. **Which company has the largest number of white label ATMs in India?**
-
-**Answer:** India1
-
-IBPS Clerk Mains Exam 2023 · 2023 · White Label ATMs · Static Banking & Finance
-
-155. **Which of the following denominations of coins to commemorate G20?**
-
-**Answer:** Rs75, Rs100
-
-IBPS Clerk Mains Exam 2023 · 2023 · Commemorative Coins · Current Affairs
-
-156. **T+3 timeline fixed by which organization?**
-
-**Answer:** Securities and Exchange Board of India (SEBI)
-
-IBPS Clerk Mains Exam 2023 · 2023 · Stock Market Settlement · Current Affairs
-
-157. **Number of credit information companies (CIC) operating in India**
-
-**Answer:** Four
-
-IBPS Clerk Mains Exam 2023 · 2023 · Credit Bureau Operations · Static Banking & Finance
-
-158. **Insurance Regulatory and Development Authority of India (IRDAI) has committed to**
-
-**Answer:** enable 'Insurance for Everyone' - 2047
-
-IBPS Clerk Mains Exam 2023 · 2023 · Insurance Regulatory Goals · Current Affairs
-
-159. **Which organization has asked banks to display its logo?**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Banking Regulations · Current Affairs
-
-160. **How many tiers in urban cooperative banks**
-
-**Answer:** 4 tiers
-
-IBPS Clerk Mains Exam 2023 · 2023 · Cooperative Bank Structure · Static Banking & Finance
-
-161. **Total no. of Debts Recovery Appellate Tribunals (DRAT's)**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Debt Recovery Tribunals · Static Banking & Finance
-
-162. **The Demand deposit is not authorised by \_\_\_\_\_\_\_\_- Co-operative Urban Bank , Non-Bank Financial Company (NBFC), Payment bank.**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Deposit Authorization · Static Banking & Finance
-
-163. **Which company has introduced Pincode on India's Open Network for Digital Commerce (ONDC) Platform?**
-
-**Answer:** Phonepe
-
-IBPS PO Mains Exam 2023 · 2023 · Digital Commerce · Current Affairs
-
-164. **Which of the following companies are Top 2 Stock Brokers?**
-
-**Answer:** Zeroda angel and grow
-
-IBPS PO Mains Exam 2023 · 2023 · Stock Market Brokers · Current Affairs
-
-165. **Regulator of Public General insurance companies**
-
-**Answer:** IRDAI
-
-IBPS PO Mains Exam 2023 · 2023 · Insurance Regulation · Static Banking & Finance
-
-166. **Type of issues are made in the Primary Market.Public/Right/Bonus.**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2023 · 2023 · Primary Market Issues · Static Banking & Finance
-
-167. **What is the Theme of EASE 5.0?**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2023 · 2023 · EASE Reforms Agenda · Current Affairs
-
-168. **BIS official application which provide authenticity of HallMark?**
-
-**Answer:** BIS Care
-
-IBPS PO Mains Exam 2023 · 2023 · BIS Services · Current Affairs
-
-169. **Which of the following are Shareholders in a tokenization transaction?**
-
-**Answer:** Merchant/Card Issuer/Customer/Account Aggregator
-
-IBPS PO Mains Exam 2023 · 2023 · Tokenization Process · Static Banking & Finance
-
-170. **Which of the following is Not the DPI ecosystem of India?**
-
-**Answer:** Aadhar/ Digilocker/E kuber/ UPI-E kuber
-
-IBPS PO Mains Exam 2023 · 2023 · Digital Public Infrastructure · Static Banking & Finance
-
-171. **Which of the following launched India's first Number less credit card?**
-
-**Answer:** Axis Bank and Fibe Partner
-
-IBPS PO Mains Exam 2023 · 2023 · Credit Card Innovation · Current Affairs
-
-172. **Which is PSU/PSE?**
-
-**Answer:** IOCL/ONGC/NTPC/HAL
-
-IBPS PO Mains Exam 2023 · 2023 · Public Sector Enterprises · Static GK
-
-173. **Which of the following foreign banks have branches in india?**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Foreign Banks · Static Banking & Finance
-
-174. **Which of the following is the Maharatna company?**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Maharatna Companies · Static Banking & Finance
-
-175. **Which of the following is a general Insurance company under IRDAI?**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Insurance Companies · Static Banking & Finance
-
-176. **Zudio is the brand of which company?**
-
-**Answer:** Tata Group
-
-IBPS RRB OA 2023 · 2023 · Corporate Brands · Current Affairs
-
-177. **What is the Abbreviation of PACS?**
-
-**Answer:** -Primary Agriculture Cooperative Credit Societies
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Banking Terms · Static Banking & Finance
-
-178. **Question about the products of National Payments Corporation of India (NPCI)?**
-
-**Answer:** a) IMPS b)NACH c)e-rupi d)Rupay
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Digital Payments · Static Banking & Finance
-
-179. **What is the Abbreviation of ESG?**
-
-**Answer:** Environmental, Social and Governance
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Banking Terms · Static Banking & Finance
-
-180. **Which of the following Department has recently launched Rural Postal Life Insurance (RPLI)?**
-
-**Answer:** Department of Post, Ministry of Communications
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Insurance Sector · Current Affairs
-
-181. **Which of the following is a payment bank?**
-
-**Answer:** NSDL
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Types of Banks · Static Banking & Finance
-
-182. **SEBI asked investors to link their Permanent Account Number (PAN) with Aadhaar number by\_\_\_\_\_\_\_\_\_\_\_- 31 March 2023**
-
-**Answer:** Not provided in source
-
-LIC AAO mains exam 2023 · 2023 · PAN-Aadhaar Linking · Current Affairs
-
-183. **According to the 'Endorsements Know-hows!' for social-media influencers guidelines, the Central Consumer Protection Authority (CCPA) can impose a penalty of up to \_\_\_\_\_\_\_\_\_ on manufacturers, advertisers and endorsers and for repeated offences.**
-
-**Answer:** 10 lakh to 50 lakh
-
-LIC AAO mains exam 2023 · 2023 · Consumer Protection Guidelines · Current Affairs
-
-184. **Which company is the Most valuable Company?**
-
-**Answer:** Apple
-
-LIC AAO mains exam 2023 · 2023 · Market Valuation · Current Affairs
-
-185. **Which other precious metals are covered by the Bureau of Indian Standards (BIS) recently except Gold?**
-
-**Answer:** Not provided in source
-
-LIC AAO mains exam 2023 · 2023 · BIS Quality Standards · Current Affairs
-
-186. **Question based on updates rules for foreign donations via NEFT, RTGS**
-
-**Answer:** Not provided in source
-
-LIC ADO Mains Examination 2023 · 2023 · NEFT RTGS Regulations · Static Banking & Finance
-
-187. **Which of the following is not a stock broking company?**
-
-**Answer:** ACKO
-
-LIC ADO Mains Examination 2023 · 2023 · Financial Institutions · Static Banking & Finance
-
-188. **In which city, the Indian Oil Corporation will build a petrochemical plant with the investment of Rs 61,077 crore?**
-
-**Answer:** Paradip, Odisha
-
-LIC ADO Mains Examination 2023 · 2023 · Corporate Investment · Current Affairs
-
-189. **What does the "C" in " National Strategy for Financial Education (NFSE) - 5C approach" not represent?**
-
-**Answer:** (5C- Content; Capacity; Community; Communication; and Collaboration)
-
-LIC ADO Mains Examination 2023 · 2023 · Financial Literacy · Static Banking & Finance
-
-190. **Who is the biggest shareholder of IndiaFirst Life Insurance Company (IndiaFirst Life), besides Bank of Baroda?**
-
-**Answer:** Warburg Pincus (26%) and Union Bank of India (9%)
-
-LIC ADO Mains Examination 2023 · 2023 · Insurance Ownership · Static Banking & Finance
-
-191. **Which company owns the Surf Excel company?**
-
-**Answer:** Hindustan Unilever Limited (HUL)
-
-LIC ADO Mains Examination 2023 · 2023 · Corporate Acquisitions · Static Banking & Finance
-
-192. **Bank of India issues \_\_\_\_\_\_\_\_\_worth 4500 crore AT the face value of 44.91 crore equity shares at an issue price of Rs. 100.20 per equity share. (options: QIP, GDR, RIGHTS)**
-
-**Answer:** Not provided in source
-
-RBI Assistant MAINS Exam 2023 · 2023 · Capital Raising Mechanism · Static Banking & Finance
-
-193. **What is the limit of Near Field Communication (NFC) per transaction?**
-
-**Answer:** Rs5000
-
-RBI Assistant MAINS Exam 2023 · 2023 · Payment System Limits · Static Banking & Finance
-
-194. **What is the limit of UPI ATM withdrawal?**
-
-**Answer:** Rs10000
-
-RBI Assistant MAINS Exam 2023 · 2023 · UPI ATM Limits · Static Banking & Finance
-
-195. **Which among the following is Not a All India Financial Institutions (AIFI)?**
-
-**Answer:** ECGC (NHB, EXIM, NABARD, SIDBI, NaBFID)
-
-RBI Assistant MAINS Exam 2023 · 2023 · Financial Institution Structure · Static Banking & Finance
-
-196. **Which non-profit organisation became the first entity to list on the social stock exchanges (SSE) through issuance of Zero Coupon Zero Principal Instruments?**
-
-**Answer:** SGBS Unnati Foundation (SUF)
-
-RBI Assistant MAINS Exam 2023 · 2023 · Social Stock Exchange · Current Affairs
-
-197. **A minimum of \_\_\_\_\_\_\_of the total assets of an IFC-NBFC (Non Banking Financial Company) should be deployed in infrastructure loans.- 75%**
-
-**Answer:** Not provided in source
-
-RBI Assistant MAINS Exam 2023 · 2023 · NBFC Asset Rules · Static Banking & Finance
-
-198. **Statement type question related to Cross-Border Payments.**
-
-**Answer:** Not provided in source
-
-RBI Assistant MAINS Exam 2023 · 2023 · Cross Border Payments · Current Affairs
-
-199. **Which of the following NBFC comes in the Base Layer of UCB.**
-
-**Answer:** a) Account Aggregator
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · NBFC Regulatory Layers · Static Banking & Finance
-
-200. **How many scheduled commercial banks are presently listed in the National Stock Exchange?**
-
-**Answer:** -12
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · NSE Listed Banks · Current Affairs
-
-201. **Phone calls pretending to be from bank/ telecom service providers in order to lure customers into sharing confidential details in the pretext of KYC update, what is the name of Fraud?**
-
-**Answer:** Vishing
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Cyber Fraud Awareness · Static Banking & Finance
-
-202. **RBI lifted restrictions on \_\_\_\_\_\_\_\_\_\_\_ for recovery operations via third party collection agents.- Mahindra & Mahindra Financial Services Limited**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · RBI Regulatory Action · Current Affairs
-
-203. **Which bank is the sponsor of NARCL?**
-
-**Answer:** Canara Bank
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · NARCL Sponsorship · Current Affairs
-
-204. **To generate e-invoice in B2B, how much turnover is required?**
-
-**Answer:** -10cr
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · E-invoice Turnover Limit · Static Banking & Finance
-
-205. **Exim Bank has given LoC to Uzbekistan. What are the conditions in LoC?**
-
-**Answer:** a) support to government b) social infrastructure and other development project
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Exim Bank LoC Terms · Current Affairs
-
-206. **Zero MDR (Merchant Discount Rate) apply for Rupay Credit card upto \_\_\_\_\_\_ on UPI?**
-
-**Answer:** Rs 2000
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · UPI Merchant Rates · Current Affairs
-
-207. **Which bank has partnered with 'Petersburg Social Commercial Bank (PSCB) for undertaking businesses with Russia?**
-
-**Answer:** Yes Bank
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Bank International Partnership · Current Affairs
-
-208. **Name the latest Small Finance Bank that has commenced operations by RBI?**
-
-**Answer:** Unity Small Finance Bank
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Small Finance Banks · Current Affairs
-
-209. **The Guideline on Digital Lending to Protect Borrowers has issued by the RBI cover the following regulated entities**
-
-**Answer:** All Commercial Banks, Primary (Urban) Co-operative Banks, State Co-operative Banks, District Central Co-operative Banks; and Non-Banking Financial Companies (including Housing Finance Companies)
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Digital Lending Guidelines · Current Affairs
-
-210. **The Securities and Exchange Board of India (SEBI) cancelled the certificate of registration of \_\_\_\_\_\_\_\_\_ and directed it to wind up operations in 6 months.- Brickwork Ratings**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · SEBI Regulatory Action · Current Affairs
-
-211. **In Bharat Bond ETFs, what does E stands for?**
-
-**Answer:** Exchange
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Bharat Bond ETF Terms · Static Banking & Finance
-
-212. **SBI has decided to accept Rs 4,000 crore at a coupon rate of 7.57 per cent payable annually for a tenor of \_\_\_\_\_\_\_ years with a call option after 10 years.- 15 years**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Bank Bond Issuance · Current Affairs
-
-213. **How many Regional Rural Banks are sponsored by SBI?**
-
-**Answer:** 14
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · SBI RRB Sponsorship · Static Banking & Finance
-
-214. **How many NBFCs are identified as upper-layer NBFCs (NBFC-UL) under the Scale Based Regulation (SBR): A Revised Regulatory Framework for NBFCs?**
-
-**Answer:** -16
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · NBFC Regulation · Static Banking & Finance
-
-215. **In FY22, Rural Electrification Corporation (REC) Ltd made its highest ever net profit of Rs 10,046 crores and reached a net worth of \_\_\_\_\_\_\_\_, owing to its cost-effective resource management and strong financial policies.- Rs 50,986 crores**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Financial Performance · Current Affairs
-
-216. **The Existing NBFCs to achieve Net Owned Fund (NoF) of \_\_\_\_\_\_\_ by March 2027.**
-
-**Answer:** Rs 10 crore
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · NBFC Capital Norms · Static Banking & Finance
-
-217. **Question related to National Asset Reconstruction Company Ltd (NARCL)**
-
-**Answer:** (i)the Union Cabinet approved a government guarantee of up to Rs 30,600 crore to back SRs for 5 years that will be issued by NARCL.
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · NARCL Operations · Static Banking & Finance
-
-218. **The Sahyadri Farmer Producer Company (FPC) launched India's first private agri mandi (market) for grapes in \_\_\_\_\_\_\_\_\_\_\_. -Nashik**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2023 · 2023 · Agri infrastructure development · Current Affairs
-
-219. **The State Bank of India (SBI) raised Rs 9,718 crore through its 2nd infrastructure bond issuance at a coupon rate of 7.70% per annum for the \_\_\_\_\_\_\_\_\_\_ bond. -15-year**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2023 · 2023 · Infrastructure bond issuance · Current Affairs
-
-220. **How many credit rating agencies are there in india?**
-
-**Answer:** -6
-
-SBI PO Mains Exam 2023 · 2023 · Credit rating agencies · Static Banking & Finance
-
-221. **Which bank is the largest public shareholder in the YES bank?**
-
-**Answer:** State Bank of India (SBI)
-
-SBI PO Mains Exam 2023 · 2023 · Bank shareholding patterns · Current Affairs
-
-222. **Which bank doesn't have a share in UTI Asset Management Company?**
-
-**Answer:** Canara Bank
-
-SBI PO Mains Exam 2023 · 2023 · Asset Management Companies · Current Affairs
-
-223. **India's first ETF was listed in which year?**
-
-**Answer:** 2002
-
-SBI PO Mains Exam 2023 · 2023 · ETF market history · Static Banking & Finance

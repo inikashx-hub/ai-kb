@@ -5,6 +5,544 @@
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 23/40]
 
 ```python
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { text-align: left; padding: 7px; border-bottom: 1px solid var(--border); }
+    .bar {
+      position: fixed; left: 0; right: 0; bottom: 0; background: #0f172a;
+      border-top: 1px solid var(--border); padding: 10px 12px; display: none;
+      align-items: center; justify-content: space-between; gap: 10px; z-index: 20;
+    }
+    .bar.show { display: flex; }
+    .bar-info { font-size: 0.84rem; }
+    .bar-info.over { color: #fca5a5; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>AI KB — 1-Tap Subject Packs & Inter-URL Semantic</h1>
+    <div class="sub" id="subInfo"></div>
+    <div class="quick" id="quickBar"></div>
+
+    <div class="mode-nav">
+      <button class="mode-btn active" data-mode="packs">📚 Subject Packs</button>
+      <button class="mode-btn" data-mode="semantic">🧠 Semantic Clusters</button>
+      <button class="mode-btn" data-mode="search">🔎 Semantic Search</button>
+      <button class="mode-btn" data-mode="journey">🎯 Journey & Mistakes</button>
+    </div>
+
+    <section id="view-packs">
+      <input class="search" id="searchBox" type="search" placeholder="Search subject, chapter, or chat..." />
+      <div class="tabs" id="subjectTabs"></div>
+      <div id="listRoot"></div>
+    </section>
+
+    <section id="view-semantic" class="hidden">
+      <input class="search" id="semanticSearchBox" type="search" placeholder="Filter cross-folder semantic clusters..." />
+      <div id="semanticRoot"></div>
+    </section>
+
+    <section id="view-search" class="hidden">
+      <input class="search" id="docSearchBox" type="search" placeholder="Search concepts, formulas, Oliveboard, Apps Script across all folders..." />
+      <div id="docSearchRoot"></div>
+    </section>
+
+    <section id="view-journey" class="hidden">
+      <div class="stats-grid" id="journeyStats"></div>
+      <div class="section-title">Top Recurring Weak Topics</div>
+      <div class="card" id="weakTopicsBox"></div>
+      <div class="section-title">Recent Mistakes & Drills</div>
+      <div class="card" style="overflow-x:auto;"><table id="mistakesTable"></table></div>
+      <div class="section-title">Mock Scoreboard</div>
+      <div class="card" style="overflow-x:auto;"><table id="mocksTable"></table></div>
+    </section>
+  </div>
+
+  <div class="bar" id="mixBar">
+    <div class="bar-info" id="mixInfo"></div>
+    <div class="btns">
+      <button id="mixClearBtn">Clear</button>
+      <button class="copy-btn" id="mixCopyBtn">Copy Mix</button>
+    </div>
+  </div>
+
+  <script id="kb-data" type="application/json">__DATA_JSON__</script>
+  <script>
+    const DATA = JSON.parse(document.getElementById('kb-data').textContent);
+    const PROMPT_LINE = "Read every URL above via URL context and answer my question with exact FILE citations.";
+    const DISCOVERY_LINE = "Read the Master Knowledge Base Index via URL context and output only the matching Semantic Cluster, Topic Index (`llms-*.txt`), or Cold Bundle URLs for my question.";
+    const TOPIC_INDEX_LINE = "Read the Topic Index above via URL context and output a single text code block with ONLY the 1 to 8 most relevant Part URLs for my question, followed by:\n" + PROMPT_LINE;
+    let activeSubject = "all";
+    const selected = new Set();
+    let visibleClusters = [];
+    let visibleSearchItems = [];
+
+    function esc(s) {
+      return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+    }
+
+    function copyText(text, btn, labelAfter) {
+      const done = () => {
+        if (!btn) return;
+        const orig = btn.textContent;
+        btn.textContent = labelAfter || "Copied!";
+        btn.classList.add("copied", "ok");
+        setTimeout(() => { btn.textContent = orig; btn.classList.remove("copied", "ok"); }, 1400);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+      } else {
+        fallbackCopy(text, done);
+      }
+    }
+
+    function fallbackCopy(text, done) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(ta);
+      done();
+    }
+
+    function effectiveUrls(p) {
+      return (p.index_urls && p.index_urls.length > 0) ? p.index_urls : p.urls;
+    }
+
+    function updateMixBar() {
+      const bar = document.getElementById("mixBar");
+      const info = document.getElementById("mixInfo");
+      if (selected.size === 0) { bar.classList.remove("show"); return; }
+      let totalUrls = 0;
+      DATA.packs.forEach(p => { if (selected.has(p.name)) totalUrls += effectiveUrls(p).length; });
+      bar.classList.add("show");
+      info.textContent = `Selected: ${selected.size} pack(s) • ${totalUrls} / 20 URLs`;
+      info.classList.toggle("over", totalUrls > 20);
+    }
+
+    document.querySelectorAll(".mode-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        const mode = btn.dataset.mode;
+        ["packs", "semantic", "search", "journey"].forEach(m => {
+          document.getElementById("view-" + m).classList.toggle("hidden", m !== mode);
+        });
+      });
+    });
+
+    function renderQuick() {
+      document.getElementById("subInfo").textContent =
+        `${DATA.repo} • ${DATA.packs.length} pack(s) • ${(DATA.semantic_clusters || []).length} semantic clusters • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
+      const qb = document.getElementById("quickBar");
+      const coreJoined = (DATA.quick.core_urls && DATA.quick.core_urls.length) ? DATA.quick.core_urls.join("\n") : DATA.quick.core;
+      const items = [
+        { label: "Copy llms.txt (2-Level)", text: DATA.quick.llms + "\n" + DISCOVERY_LINE },
+        { label: "Copy llms-semantic.txt", text: DATA.quick.semantic + "\n" + DISCOVERY_LINE },
+        { label: "Copy Core + Recent", text: coreJoined + "\n" + DATA.quick.recent + "\n" + PROMPT_LINE },
+        { label: "Copy Core Only", text: coreJoined + "\n" + PROMPT_LINE }
+      ];
+      items.forEach(it => {
+        const b = document.createElement("button");
+        b.className = "chip";
+        b.textContent = it.label;
+        b.onclick = () => copyText(it.text, b, "Copied!");
+        qb.appendChild(b);
+      });
+    }
+
+    function renderTabs() {
+      const tabs = document.getElementById("subjectTabs");
+      tabs.innerHTML = "";
+      const counts = {};
+      DATA.packs.forEach(p => { counts[p.subject_slug] = (counts[p.subject_slug] || 0) + 1; });
+      const all = [{ slug: "all", label: `All (${DATA.packs.length})` }, ...DATA.subjects.map(s => ({
+        slug: s.slug,
+        label: `${s.label} (${counts[s.slug] || 0})`
+      }))];
+      all.forEach(s => {
+        const b = document.createElement("button");
+        b.className = "chip" + (activeSubject === s.slug ? " active" : "");
+        b.textContent = s.label;
+        b.onclick = () => { activeSubject = s.slug; renderTabs(); renderList(); };
+        tabs.appendChild(b);
+      });
+    }
+
+    function renderList() {
+      const q = document.getElementById("searchBox").value.trim().toLowerCase();
+      const root = document.getElementById("listRoot");
+      root.innerHTML = "";
+
+      const filtered = DATA.packs.filter(p => {
+        if (activeSubject !== "all" && p.subject_slug !== activeSubject) return false;
+        if (!q) return true;
+        return (p.title + " " + p.name + " " + p.subject_label + " " + p.summary).toLowerCase().includes(q);
+      });
+
+      const groups = new Map();
+      filtered.forEach(p => {
+        if (!groups.has(p.subject_label)) groups.set(p.subject_label, []);
+        groups.get(p.subject_label).push(p);
+      });
+
+      if (groups.size === 0) {
+        const empty = document.createElement("div");
+        empty.className = "card meta";
+        const subjObj = DATA.subjects.find(s => s.slug === activeSubject);
+        empty.textContent = (activeSubject !== "all" && subjObj && !q)
+          ? `No files synced for ${subjObj.label} yet. Create a "${subjObj.label}[KB]" folder in Google AI Studio (Drive) and run flushKbSyncNow.`
+          : "No matching packs found.";
+        root.appendChild(empty);
+        return;
+      }
+
+      groups.forEach((packs, subjLabel) => {
+        const h = document.createElement("div");
+        h.className = "section-title";
+        h.textContent = `${subjLabel} (${packs.length})`;
+        root.appendChild(h);
+
+        packs.forEach(p => {
+          const isLarge = p.index_urls && p.index_urls.length > 0;
+          const card = document.createElement("div");
+          card.className = "card" + (selected.has(p.name) ? " selected" : "");
+
+          const row = document.createElement("div");
+          row.className = "row";
+
+          const left = document.createElement("div");
+          const title = document.createElement("div");
+          title.className = "title";
+          title.textContent = p.title;
+          left.appendChild(title);
+
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const badge = document.createElement("span");
+          badge.className = "badge" + (isLarge ? " idx" : "");
+          badge.textContent = isLarge
+            ? `${p.urls.length} parts • Topic Index (${p.index_urls.length} URL)`
+            : `${p.urls.length} URL${p.urls.length > 1 ? "s" : ""}`;
+          meta.appendChild(badge);
+          const sumSpan = document.createElement("span");
+          sumSpan.textContent = p.summary;
+          meta.appendChild(sumSpan);
+          left.appendChild(meta);
+
+          const btns = document.createElement("div");
+          btns.className = "btns";
+
+          const selBtn = document.createElement("button");
+          selBtn.className = "sel-btn" + (selected.has(p.name) ? " on" : "");
+          selBtn.textContent = selected.has(p.name) ? "✓" : "+";
+          selBtn.onclick = () => {
+            if (selected.has(p.name)) selected.delete(p.name); else selected.add(p.name);
+            updateMixBar();
+            renderList();
+          };
+
+          const copyBtn = document.createElement("button");
+          copyBtn.className = "copy-btn" + (isLarge ? " idx-btn" : "");
+          copyBtn.textContent = isLarge ? "Copy Index" : "Copy";
+          copyBtn.onclick = () => {
+            const txt = isLarge
+              ? (p.index_urls.join("\n") + "\n" + TOPIC_INDEX_LINE)
+              : (p.urls.join("\n") + "\n" + PROMPT_LINE);
+            copyText(txt, copyBtn, "Copied!");
+          };
+
+          btns.appendChild(selBtn);
+          btns.appendChild(copyBtn);
+
+          const rels = p.related_urls || [];
+          if (!isLarge && rels.length > 0 && p.urls.length + rels.length <= 20) {
+            const relBtn = document.createElement("button");
+            relBtn.textContent = "+Links";
+            relBtn.title = "Copy Pack URLs + Top Inter-URL Semantic Neighbors";
+            relBtn.onclick = () => {
+              const allU = [...new Set([...p.urls, ...rels.map(r => r.url)])].slice(0, 20);
+              copyText(allU.join("\n") + "\n" + PROMPT_LINE, relBtn, "Copied!");
+            };
+            btns.appendChild(relBtn);
+          }
+
+          row.appendChild(left);
+          row.appendChild(btns);
+          card.appendChild(row);
+
+          if (p.urls.length > 1 || rels.length > 0) {
+            const det = document.createElement("details");
+            const sum = document.createElement("summary");
+            sum.textContent = isLarge
+              ? `20-URL batches, parts & ${rels.length} semantic link(s)`
+              : `Parts (${p.urls.length}) & ${rels.length} semantic link(s)`;
+            det.appendChild(sum);
+
+            if (isLarge) {
+              const batchDiv = document.createElement("div");
+              batchDiv.className = "parts";
+              for (let start = 0; start < p.urls.length; start += 20) {
+                const end = Math.min(start + 20, p.urls.length);
+                const slice = p.urls.slice(start, end);
+                const bb = document.createElement("button");
+                bb.className = "batch-btn";
+                bb.textContent = `Batch P${start + 1}–P${end}`;
+                bb.onclick = () => copyText(slice.join("\n") + "\n" + PROMPT_LINE, bb, "Copied!");
+                batchDiv.appendChild(bb);
+              }
+              det.appendChild(batchDiv);
+            }
+
+            if (p.urls.length > 1) {
+              const partsDiv = document.createElement("div");
+              partsDiv.className = "parts";
+              p.urls.forEach((u, idx) => {
+                const pb = document.createElement("button");
+                pb.className = "part-btn";
+                pb.textContent = `P${idx + 1}`;
+                pb.onclick = () => copyText(u + "\n" + PROMPT_LINE, pb, "✓");
+                partsDiv.appendChild(pb);
+              });
+              det.appendChild(partsDiv);
+            }
+
+            if (rels.length > 0) {
+              const ul = document.createElement("ul");
+              ul.className = "rel-list";
+              rels.forEach(r => {
+                const li = document.createElement("li");
+                li.innerHTML = `[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (sim=${Number(r.score).toFixed(2)})`;
+                ul.appendChild(li);
+              });
+              det.appendChild(ul);
+            }
+            card.appendChild(det);
+          }
+
+          root.appendChild(card);
+        });
+      });
+    }
+
+    function copySemanticCluster(idx, btn) {
+      const c = visibleClusters[idx];
+      if (!c) return;
+      copyText(c.url + "\n" + PROMPT_LINE, btn, "Copied!");
+    }
+
+    function copySemanticBundle(idx, btn) {
+      const c = visibleClusters[idx];
+      if (!c) return;
+      const bundle = [...new Set([c.url, ...(c.source_pack_urls || []).slice(0, 5)])].slice(0, 20);
+      copyText(bundle.join("\n") + "\n" + PROMPT_LINE, btn, "Copied!");
+    }
+
+    function copySearchBundle(idx, btn) {
+      const it = visibleSearchItems[idx];
+      if (!it) return;
+      const primary = it.pack_url || it.distilled_url || it.raw_url;
+      const bundle = [...new Set([primary, ...(it.related || []).map(r => r.url)].filter(Boolean))].slice(0, 8);
+      copyText(bundle.join("\n") + "\n" + PROMPT_LINE, btn, "Copied!");
+    }
+
+    function renderSemanticClusters() {
+      const q = document.getElementById("semanticSearchBox").value.trim().toLowerCase();
+      const root = document.getElementById("semanticRoot");
+      visibleClusters = (DATA.semantic_clusters || []).filter(c => {
+        if (!q) return true;
+        return (c.label + " " + c.subjects.join(" ") + " " + c.concepts.join(" ")).toLowerCase().includes(q);
+      });
+      root.innerHTML = visibleClusters.map((c, idx) => `
+        <div class="card">
+          <div class="row">
+            <div>
+              <div class="title">${esc(c.label)}</div>
+              <div class="meta">${c.size} linked docs • Folders: ${esc(c.subjects.join(", "))}</div>
+              <div class="meta">${c.concepts.slice(0, 6).map(x => `<span class="badge">${esc(x)}</span>`).join("")}</div>
+            </div>
+            <div class="btns">
+              <button class="copy-btn" onclick="copySemanticCluster(${idx}, this)">Copy Cluster</button>
+              <button onclick="copySemanticBundle(${idx}, this)">+Source Packs</button>
+            </div>
+          </div>
+        </div>
+      `).join("") || '<div class="card meta">No semantic clusters built yet. Run workflow once to generate.</div>';
+    }
+
+    function renderDocSearch() {
+      const q = document.getElementById("docSearchBox").value.trim().toLowerCase();
+      const root = document.getElementById("docSearchRoot");
+      const terms = q ? q.split(/\s+/) : [];
+      const scored = (DATA.search_items || []).map(it => {
+        const hay = (it.title + " " + it.subject + " " + (it.concepts || []).join(" ") + " " + (it.summary || "")).toLowerCase();
+        let score = 0;
+        if (!terms.length) score = 1;
+        else terms.forEach(t => { if (hay.includes(t)) score += (it.title.toLowerCase().includes(t) ? 3 : 1); });
+        return { it, score };
+      }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 30);
+
+      visibleSearchItems = scored.map(x => x.it);
+      root.innerHTML = visibleSearchItems.map((it, idx) => {
+        const rels = (it.related || []).slice(0, 3).map(r =>
+          `<li>[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (${Number(r.score).toFixed(2)})</li>`
+        ).join("");
+        return `
+          <div class="card">
+            <div class="row">
+              <div>
+                <div class="title">[${esc(it.subject)}] ${esc(it.title)}</div>
+                <div class="meta">${esc(it.date)} • ${(it.concepts || []).slice(0, 5).map(c => `<span class="badge">${esc(c)}</span>`).join("")}</div>
+                <div class="meta">${esc((it.summary || "").slice(0, 190))}</div>
+                ${rels ? `<ul class="rel-list">${rels}</ul>` : ""}
+              </div>
+              <div class="btns">
+                <button class="copy-btn" onclick="copySearchBundle(${idx}, this)">Copy + Related</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("") || '<div class="card meta">No matching notes found.</div>';
+    }
+
+    function renderJourney() {
+      const j = DATA.journey || { prelims_days: 0, mains_days: 0, total_distilled: 0, mistakes: [], mocks: [], top_topics: [] };
+      document.getElementById("journeyStats").innerHTML = `
+        <div class="card"><div class="meta">SBI PO Prelims (Aug 2027)</div><div class="stat-num" style="color:#60a5fa;">${j.prelims_days}d</div></div>
+        <div class="card"><div class="meta">SBI PO Mains (Sep 2027)</div><div class="stat-num" style="color:var(--warn);">${j.mains_days}d</div></div>
+        <div class="card"><div class="meta">Distilled Chats</div><div class="stat-num" style="color:var(--ok);">${j.total_distilled}</div></div>
+        <div class="card"><div class="meta">Tracked Mistakes</div><div class="stat-num">${j.mistakes.length}</div></div>
+      `;
+      document.getElementById("weakTopicsBox").innerHTML = j.top_topics.length
+        ? j.top_topics.map(([k, v]) => `<span class="badge">${esc(k)} (${v}x)</span>`).join("")
+        : '<span class="meta">No [TRACK] items logged yet.</span>';
+
+      document.getElementById("mistakesTable").innerHTML =
+        "<tr><th>Date</th><th>Subject / Topic</th><th>Platform</th><th>Error</th><th>Drill</th></tr>" +
+        (j.mistakes.slice(0, 40).map(m =>
+          `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> / ${esc(m.topic)}</td><td>${esc(m.platform)}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
+        ).join("") || '<tr><td colspan="5" class="meta">None yet.</td></tr>');
+
+      document.getElementById("mocksTable").innerHTML =
+        "<tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>Percentile</th><th>Weakest</th></tr>" +
+        (j.mocks.slice(0, 30).map(m =>
+          `<tr><td>${esc(m.date)}</td><td>${esc(m.platform)}</td><td>${esc(m.exam)}</td><td>${esc(m.score)}</td><td>${esc(m.percentile)}</td><td>${esc(m.weakest_area)}</td></tr>`
+        ).join("") || '<tr><td colspan="6" class="meta">No mock scorecards logged yet.</td></tr>');
+    }
+
+    document.getElementById("searchBox").addEventListener("input", renderList);
+    document.getElementById("semanticSearchBox").addEventListener("input", renderSemanticClusters);
+    document.getElementById("docSearchBox").addEventListener("input", renderDocSearch);
+    document.getElementById("mixClearBtn").onclick = () => { selected.clear(); updateMixBar(); renderList(); };
+    document.getElementById("mixCopyBtn").onclick = () => {
+      const urls = [];
+      let hasIndex = false;
+      DATA.packs.forEach(p => {
+        if (selected.has(p.name)) {
+          if (p.index_urls && p.index_urls.length > 0) hasIndex = true;
+          urls.push(...effectiveUrls(p));
+        }
+      });
+      const suffix = hasIndex ? TOPIC_INDEX_LINE : PROMPT_LINE;
+      copyText([...new Set(urls)].join("\n") + "\n" + suffix, document.getElementById("mixCopyBtn"), "Copied!");
+    };
+
+    try {
+      renderQuick();
+      renderTabs();
+      renderList();
+      renderSemanticClusters();
+      renderDocSearch();
+      renderJourney();
+    } catch (err) {
+      document.getElementById("subInfo").textContent = "Render error: " + err.message;
+    }
+  </script>
+</body>
+</html>
+"""
+
+def build_one_tap_html(data_payload: dict) -> str:
+    safe_json = json.dumps(data_payload, ensure_ascii=False).replace("</", "<\\/")
+    return HTML_TEMPLATE.replace("__DATA_JSON__", safe_json)
+
+def main():
+    scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb"), Path("distilled")) if d.exists()]
+    if not scan_dirs:
+        raise SystemExit("Missing 'chats/' or 'core/' directory.")
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(COLD_DIR, ignore_errors=True)
+    shutil.rmtree(TOPICS_DIR, ignore_errors=True)
+    shutil.rmtree(PACKS_DIR, ignore_errors=True)
+    shutil.rmtree(SEMANTIC_DIR, ignore_errors=True)
+    COLD_DIR.mkdir(parents=True, exist_ok=True)
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    PACKS_DIR.mkdir(parents=True, exist_ok=True)
+    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
+
+    journal = load_json_safe(JOURNAL_PATH, {"chats": {}})
+    graph = load_json_safe(GRAPH_PATH, {"clusters": [], "duplicates": [], "neighbors": {}, "docs": {}})
+
+    git_recent_dates = get_git_recent_dates(RECENT_DAYS)
+    hot_core_items = []
+    recent_docs = []
+    distilled_by_source: dict[str, dict] = {}
+    cold_groups: dict[str, list[dict]] = {}
+    auto_packs: dict[str, list[dict]] = {}
+    pack_meta: dict[str, dict] = {}
+
+    def register_pack_meta(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str):
+        if pname not in pack_meta:
+            pack_meta[pname] = {
+                "subject_slug": subj_slug,
+                "subject_label": subj_label,
+                "title": title,
+                "sort_key": sort_key,
+                "files": [],
+            }
+
+    def add_pack_item(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str, item: dict, source_title: str):
+        register_pack_meta(pname, subj_slug, subj_label, title, sort_key)
+        if source_title and source_title not in pack_meta[pname]["files"]:
+            pack_meta[pname]["files"].append(source_title)
+        auto_packs.setdefault(pname, []).append(item)
+
+    root_kb_books = [
+        p for d in (Path("kb"),) if d.exists()
+        for p in d.iterdir()
+        if p.is_file() and p.suffix.lower() in ALLOWED_EXTS
+    ]
+    multi_root_kb_books = len(root_kb_books) > 1
+
+    distilled_to_source = {
+        rec.get("distilled_path"): rel_p
+        for rel_p, rec in journal.get("chats", {}).items()
+        if rec.get("distilled_path")
+    }
+
+    for root_dir in scan_dirs:
+        for path in sorted(root_dir.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS:
+                continue
+
+            raw_text = path.read_text(encoding="utf-8", errors="ignore")
+            meta, body = parse_frontmatter(raw_text)
+            body = clean_chat_wrapper(body)
+            parts = path.parts
+
+            if root_dir.name == "distilled":
+                m_src = re.search(r"<!--\s*source-path:\s*(.+?)\s*-->", raw_text)
+                m_src_line = re.search(r"-\s*\*\*Source:\*\*\s*`([^`]+)`", raw_text)
+                rel_dist = path.as_posix()
+                src_rel = (
+                    m_src.group(1).strip() if m_src
+                    else (m_src_line.group(1).strip() if m_src_line
+                          else distilled_to_source.get(rel_dist, f"chats/{path.relative_to(root_dir).as_posix()}"))
+                )
+                clean_body = re.sub(
                     rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
                     "\n",
                     body,
@@ -104,299 +642,4 @@
                 rank = subject_rank_prefix(subj_slug)
                 ch_chunks = split_compendium_by_chapters(body, MAX_PART_BYTES - 1500, known_chapters)
                 total_parts = len(ch_chunks)
-                for idx, ch in enumerate(ch_chunks, start=1):
-                    part_label = f"[Part {idx}/{total_parts} — {ch['title']}]"
-                    part_info = extract_doc_info(
-                        path, ch["text"], fallback_title=top_info["title"], known_chapters=known_chapters
-                    )
-                    item = {
-                        "path": path,
-                        "body": ch["text"],
-                        "part_label": part_label,
-                        "title": top_info["title"],
-                        "updated_date": top_info["updated_date"],
-                        "prompts": part_info["prompts"],
-                        "sections": [ch["title"]] if ch["num"] > 0 else part_info["sections"],
-                        "preview": part_info["preview"],
-                    }
-                    cold_groups.setdefault(group_key, []).append(item)
-
-                    add_pack_item(
-                        subj_slug, subj_slug, subj_label,
-                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
-                        item, top_info["title"],
-                    )
-                    if ch["num"] > 0:
-                        ch_pack = f"{book_prefix}{make_chapter_slug(ch['num'], ch['raw_name'])}"
-                        add_pack_item(
-                            ch_pack, subj_slug, subj_label,
-                            ch["title"], f"{rank}_{subj_slug}_01_{ch['num']:02d}",
-                            item, top_info["title"],
-                        )
-            else:
-                if len(parts) > 2:
-                    subj_slug, subj_label = normalize_subject(parts[1], "miscellaneous")
-                    rank = subject_rank_prefix(subj_slug)
-                    if len(parts) > 3:
-                        topic_slug = sanitize_slug(parts[2])
-                        sub_pack = f"{subj_slug}-{topic_slug}"
-                        sub_title = f"{subj_label}: {prettify_label(parts[2])}"
-                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
-                    else:
-                        sub_pack = None
-                        sub_title = None
-                        sub_sort = None
-                else:
-                    default_subj = "general-awareness" if root_dir.name == "kb" else "miscellaneous"
-                    subj_slug, subj_label = normalize_subject("", default_subj)
-                    rank = subject_rank_prefix(subj_slug)
-                    if body_bytes > MAX_PART_BYTES:
-                        sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
-                        sub_title = top_info["title"]
-                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
-                    else:
-                        sub_pack = None
-                        sub_title = None
-                        sub_sort = None
-
-                body_parts = split_plain_large_body(body, MAX_PART_BYTES - 1500)
-                total_parts = len(body_parts)
-                for idx, part_body in enumerate(body_parts, start=1):
-                    part_label = f"[Part {idx}/{total_parts}]" if total_parts > 1 else ""
-                    part_info = extract_doc_info(path, part_body, fallback_title=top_info["title"])
-                    item = {
-                        "path": path,
-                        "body": part_body,
-                        "part_label": part_label,
-                        "title": top_info["title"],
-                        "updated_date": top_info["updated_date"],
-                        "prompts": part_info["prompts"],
-                        "sections": part_info["sections"],
-                        "preview": part_info["preview"],
-                    }
-                    cold_groups.setdefault(group_key, []).append(item)
-
-                    add_pack_item(
-                        subj_slug, subj_slug, subj_label,
-                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
-                        item, top_info["title"],
-                    )
-                    if sub_pack:
-                        add_pack_item(
-                            sub_pack, subj_slug, subj_label,
-                            sub_title, sub_sort,
-                            item, top_info["title"],
-                        )
-
-    hot_core_urls = write_hot_core_bundles(hot_core_items)
-
-    all_pack_sources = dict(auto_packs)
-    if hot_core_items:
-        all_pack_sources["core"] = hot_core_items
-
-    custom_packs: dict[str, list[dict]] = {}
-    if PACKS_CONFIG.exists():
-        cfg = json.loads(PACKS_CONFIG.read_text(encoding="utf-8"))
-        for custom_name, patterns in cfg.items():
-            matched_items = []
-            for src_name, src_items in sorted(all_pack_sources.items()):
-                if any(fnmatch(src_name, pat) for pat in patterns):
-                    matched_items.extend(src_items)
-            if matched_items:
-                cname = f"custom-{sanitize_slug(custom_name)}"
-                custom_packs[cname] = matched_items
-                register_pack_meta(cname, "custom", "Custom Combos", prettify_label(custom_name), f"90_custom_{cname}")
-                pack_meta[cname]["files"] = [f"Matched: {', '.join(patterns)}"]
-
-    combined_packs = {**auto_packs, **custom_packs}
-    pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls = write_static_packs(combined_packs, pack_meta, graph)
-
-    inject_links_into_distilled(graph, doc_to_pack_urls)
-    semantic_clusters = write_semantic_bundles(graph, doc_to_pack_urls, journal)
-    doc_to_cold_urls = write_2level_llms_index(cold_groups, hot_core_urls, graph, doc_to_pack_urls, semantic_clusters)
-
-    recent_text = build_hot_recent_text(recent_docs, distilled_by_source, doc_to_pack_urls, doc_to_cold_urls)
-    (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
-
-    search_items = build_search_index(graph, doc_to_pack_urls, journal)
-
-    ordered_pack_names = sorted(pack_urls.keys(), key=lambda n: (pack_meta[n]["sort_key"], n))
-
-    pack_lines = [
-        "# 1-Turn Dynamic Packs (Grouped by Subject)",
-        "# Packs > 20 parts automatically use a 1-URL Topic Index so they fit AI Studio's URL Context cap.",
-        "",
-    ]
-    by_subject_lines: dict[str, list[str]] = {}
-    current_subject = None
-
-    for pname in ordered_pack_names:
-        urls = pack_urls[pname]
-        idx_urls = pack_index_urls.get(pname, [])
-        meta_p = pack_meta[pname]
-        s_slug = meta_p["subject_slug"]
-        s_label = meta_p["subject_label"]
-
-        if s_label != current_subject:
-            pack_lines.append("# ========================================")
-            pack_lines.append(f"# SUBJECT: {s_label}")
-            pack_lines.append("# ========================================")
-            pack_lines.append("")
-            current_subject = s_label
-
-        if idx_urls:
-            block = [
-                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} Parts — Topic Index)",
-                *idx_urls,
-                "Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.",
-                "",
-            ]
-        else:
-            block = [
-                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} URLs)",
-                *urls,
-                "Read every URL above via URL context and answer my question with exact FILE citations.",
-                "",
-            ]
-
-        pack_lines.extend(block)
-        by_subject_lines.setdefault(
-            s_slug,
-            [f"# 1-Turn Packs — Subject: {s_label}", ""],
-        ).extend(block)
-
-    (OUT_DIR / "packs-list.txt").write_text("\n".join(pack_lines), encoding="utf-8")
-    for s_slug, s_lines in by_subject_lines.items():
-        (PACKS_DIR / f"list-{s_slug}.txt").write_text("\n".join(s_lines), encoding="utf-8")
-
-    seen_subj = {slug: label for slug, label in CORE_SUBJECTS}
-    for pname in ordered_pack_names:
-        m = pack_meta[pname]
-        if m["subject_slug"] not in seen_subj:
-            seen_subj[m["subject_slug"]] = m["subject_label"]
-
-    html_packs = []
-    for pname in ordered_pack_names:
-        m = pack_meta[pname]
-        files_preview = ", ".join(m["files"][:3]) + ("..." if len(m["files"]) > 3 else "")
-        html_packs.append(
-            {
-                "name": pname,
-                "title": m["title"],
-                "subject_slug": m["subject_slug"],
-                "subject_label": m["subject_label"],
-                "urls": pack_urls[pname],
-                "index_urls": pack_index_urls.get(pname, []),
-                "related_urls": pack_related_urls.get(pname, []),
-                "summary": files_preview,
-            }
-        )
-
-    html_payload = {
-        "repo": REPO,
-        "built": TODAY.isoformat(),
-        "quick": {
-            "llms": f"{RAW_BASE}/_ai_bundles/llms.txt",
-            "semantic": f"{RAW_BASE}/_ai_bundles/llms-semantic.txt",
-            "core": hot_core_urls[0],
-            "core_urls": hot_core_urls,
-            "recent": f"{RAW_BASE}/_ai_bundles/hot-recent.md",
-        },
-        "subjects": [{"slug": k, "label": v} for k, v in seen_subj.items()],
-        "packs": html_packs,
-        "semantic_clusters": semantic_clusters,
-        "search_items": search_items[:500],
-        "journey": build_journey_payload(journal),
-    }
-    html_text = build_one_tap_html(html_payload)
-    (OUT_DIR / "packs.html").write_text(html_text, encoding="utf-8")
-    Path("index.html").write_text(html_text, encoding="utf-8")
-    if not Path(".nojekyll").exists():
-        Path(".nojekyll").write_text("", encoding="utf-8")
-
-    print(
-        f"Built {len(pack_urls)} pack(s) across {len(seen_subj)} subject(s), "
-        f"{len(distilled_by_source)} distilled chat(s), {len(cold_groups)} cold group(s), "
-        f"{len(semantic_clusters)} semantic cluster(s), and {len(list(TOPICS_DIR.glob('*.txt')))} topic index(es)."
-    )
-
-if __name__ == "__main__":
-    main()
 ```
-
-### File 5 of 5 (Optional / Final File): `core/Mentor Profile.md`
-
-*(Create this file if not already in `core/`, and paste its coaching protocol into your Google AI Studio subject chats' System Instructions.)*
-
-```markdown
-# Banking Exam Mentor Profile (SBI PO 2027)
-
-## Target Profile
-- **Primary Benchmark:** SBI PO (covers IBPS PO, IBPS Clerk, SBI Clerk, RRB PO/Clerk automatically)
-- **Target Prelims:** August 2027
-- **Target Mains:** September 2027
-- **Primary Mock Platforms:** Oliveboard, PracticeMock, Guidely, Smartkeeda
-- **Subjects:** Quantitative Aptitude & DI, Reasoning & Puzzles, English Language, General/Banking Awareness & Descriptive
-
----
-
-## Coaching & Tracking Protocol (Paste into AI Studio System Instructions)
-1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
-2. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end of your response so the automated tracker captures it cleanly:
-   `[TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]`
-3. For mock scorecards, summarize Section-wise Score / Attempts / Accuracy / Percentile and emit `[TRACK | ...]` tags for the bottom 2 accuracy/speed drags.
-4. Keep formulas, approximation tricks, and puzzle conditions crisp so weekly distillation preserves every numerical edge case.
-```
-
-## User
-
-Compare our hybrid architecture with Claude, Chatgpt, NotebookLM project feature right now
-
-## Model
-
-Here is an honest, architecture-level comparison between your custom hybrid stack (**Drive + Apps Script + `AI-Studio-pdf-worker` + `ai-kb` (`distill.py` → `semantic.py` → `build-kb.py`) + GitHub Pages + AI Studio URL Context**) and the native project workspaces in **Claude**, **ChatGPT**, and **NotebookLM**.
-
-*(Transparency note: I don't have live web search enabled in this turn, so references to Claude Projects, ChatGPT Projects, and NotebookLM reflect their established architectures through early 2026—exact per-plan file/source caps may have shifted slightly since, though the structural trade-offs hold.)*
-
-### 1. Side-by-Side Architecture Comparison
-
-| Dimension | Your Hybrid Architecture | Claude Projects | ChatGPT Projects | Google NotebookLM |
-| --- | --- | --- | --- | --- |
-| **Ingestion at 70–80 chats/day** | **Fully automated.** Drive chats auto-convert to clean `.md`, PDFs, and packed distilled cards. | Manual upload / copy-paste of exports into Project Knowledge. | Manual upload; chats stay inside the project without auto-distilling. | Manual import (Docs/PDFs/URLs); no auto-sync from AI Studio chats. |
-| **How Retrieval Works** | **Deterministic + Semantic 2-Level Routing.** `llms.txt` / `llms-semantic.txt` / 1-Tap UI lets you load exact `<35 KB` packs or semantic clusters. | Prompt-cached full context (for small KBs) or automatic RAG when KB overflows context. | Opaque chunked vector RAG + search (you don't control exact chunks loaded). | Source-grounded RAG over the active notebook's sources. |
-| **Inter-Topic / Cross-Folder Linking** | **Built-in (`semantic.py`).** Links across folders, flags near-duplicates (`>=0.90`), builds `semantic/*.md` packs + `Semantic Synthesis.md`. | **Siloed per Project.** Projects don't semantically link or deduplicate across projects. | **Siloed per Project** (plus light account-level memory). | **Siloed per Notebook.** Notebook A cannot link to or cluster with Notebook B. |
-| **Domain Automation (SBI PO 2027)** | **Custom pipeline.** Parses `[TRACK]` tags & mocks into `Mistake Radar`, `Mock Scoreboard`, `Timeline`, and UI dashboard. | Static instructions only; doesn't mutate structured trackers across chats. | Static instructions + memory; no automated multi-chat mistake radar. | Study guides/FAQs per source set, no custom scorecards or `[TRACK]` pipeline. |
-| **Large Books / Compendiums (`kb/`)** | **Chapter-aware splitting** (`extract_toc_chapters`, `>20`-part Topic Index) avoids truncation. | Auto-RAG chunks large PDFs; exact chapter boundaries aren't guaranteed. | Auto-RAG chunks PDFs; prone to missing specific tables/questions in huge docs. | Handles large PDFs well inside a single notebook up to source limits. |
-| **Output & Ownership** | **100% yours.** Plain Markdown in Git + math/Mermaid PDFs in Drive. Portable to *any* LLM. | Locked inside Anthropic UI unless manually exported. | Locked inside OpenAI UI unless manually exported. | Locked inside Google NotebookLM unless manually copied out. |
-| **Privacy** | **Mixed:** Drive + `AI-Studio-pdf-worker` are private; **`ai-kb` must be public** for unauthenticated `raw` URL Context. | **Private by default.** | **Private by default.** | **Private by default.** |
-| **Latency & UX Friction** | **Higher friction:** 4h batch sync + copy-pasting URLs from Pages UI / 2-step `llms.txt`. | **Zero friction:** Ask directly in one turn. | **Zero friction:** Ask directly in one turn. | **Zero friction** inside a single notebook. |
-| **Cost** | **~$0/month** (GitHub Free + Drive + Gemini Free Tier, subject to `20 RPD` / `500 RPD` caps). | Paid subscription (~$20+/mo) for serious daily usage & high limits. | Paid subscription (~$20+/mo) for full Project limits. | Free tier generous; Plus tier paid for higher source/audio caps. |
-
-### 2. Where Your Hybrid Architecture Wins Decisively
-1. **Closed-loop memory at high volume (70–80 chats/day):**
-   Claude, ChatGPT, and NotebookLM treat chats as *consumers* of a static knowledge base—your chats rarely become structured, deduplicated, compacted knowledge automatically. Your pipeline turns every daily chat into a **distilled card → semantic cluster → updated Weak Areas Radar / Mock Scoreboard**, which feeds right back into `hot-core.md` for tomorrow's chats.
-2. **Transparent, non-lossy routing for huge KBs:**
-   In ChatGPT/Claude Projects, once your files outgrow the context window, opaque vector RAG decides which fragments the model sees—often dropping a crucial formula or mis-retrieving across 500 pages of a GA compendium. Your **chapter-split packs + Topic Index + `llms-semantic.txt` + `hot-core.md`** let you see *exactly* what the model is reading (`with exact FILE citations`).
-3. **Cross-folder synthesis + duplicate control:**
-   With `semantic.py`, saving something into `miscellaneous` instead of `maths` no longer strands it. Virtual semantic packs (`_ai_bundles/semantic/*.md`) and near-duplicate alerts solve a problem none of the three consumer Project UIs handle natively.
-4. **Print-ready archival (`AI-Studio-pdf-worker`):**
-   None of the native platforms incrementally append math-typeset (`MathJax`), Mermaid-rendered (`WeasyPrint`) PDFs into Google Drive folders automatically.
-
-### 3. Where Claude, ChatGPT, and NotebookLM Still Beat Your Hybrid
-1. **Zero-click UX & real-time indexing:**
-   In Claude/ChatGPT/NotebookLM, you upload a file once and ask immediately. Your system has a **sync/build delay** (Apps Script 4h batching + GitHub Actions run) and requires tapping **GitHub Pages (`index.html`) → Copy → Paste into AI Studio**.
-2. **Privacy by default:**
-   Because AI Studio's URL Context needs public `raw.githubusercontent.com` URLs without auth headers, **`ai-kb` is public**. Never tag personal/sensitive files `[kb]` or `[core]`—keep those in Drive or inside private Claude/ChatGPT/NotebookLM workspaces.
-3. **Maintenance burden & API quota babysitting:**
-   You are maintaining Apps Script, a PDF worker repo, and a KB builder repo—meaning you occasionally have to debug things like `cleanTextArtifacts_` fence bugs, `20 RPD` Free-Tier caps, or JS syntax errors in `index.html`. Native apps handle all infrastructure invisibly.
-4. **Specialized native tools:**
-   * **NotebookLM** is unbeatable for **Audio Overviews (podcast-style revision)** and clickable inline source citations over a curated set of 10–30 PDFs/articles.
-   * **ChatGPT Projects** excel at running **Python Code Interpreter** directly on uploaded Excel/CSV files inside the chat.
-   * **Claude Projects** excel at **Artifacts** and low-hallucination reasoning over pinned coding/writing specs with prompt caching.
-
-### 4. Practical Verdict: Use Your Hybrid as the "Factory," Not Just the Chat UI
-Because your pipeline outputs **clean, pre-distilled `<35 KB` files (`hot-core.md`, `hot-recent.md`, `_ai_bundles/semantic/*.md`, and `core/Weak Areas & Mistake Radar.md`)**, you don't even have to choose exclusively:
-
-* **Daily Driver (70–80 chats/day + SBI PO Tracking):** **Google AI Studio + your Hybrid KB** — unbeatable for volume, zero cost, automated `[TRACK]` extraction, and cross-URL semantic linking.
-* **Commute / Passive Revision:** Drop `hot-core.md` + your top 3–5 `_ai_bundles/semantic/*.md` files into a **NotebookLM** notebook once a week to generate Audio Overviews and Q&A drills over your own distilled weak areas.
-* **Private / Heavy Coding or Spreadsheet Work:** Keep sensitive data out of `[kb]` and run it in a private **Claude/ChatGPT** workspace (or local Markdown).

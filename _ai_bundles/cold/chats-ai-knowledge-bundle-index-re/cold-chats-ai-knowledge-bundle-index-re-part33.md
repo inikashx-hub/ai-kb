@@ -5,50 +5,6 @@
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 33/40]
 
 ```python
-                        "path": path,
-                        "body": ch["text"],
-                        "part_label": part_label,
-                        "title": top_info["title"],
-                        "updated_date": top_info["updated_date"],
-                        "prompts": part_info["prompts"],
-                        "sections": [ch["title"]] if ch["num"] > 0 else part_info["sections"],
-                        "preview": part_info["preview"],
-                    }
-                    cold_groups.setdefault(group_key, []).append(item)
-
-                    add_pack_item(
-                        subj_slug, subj_slug, subj_label,
-                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
-                        item, top_info["title"],
-                    )
-                    if ch["num"] > 0:
-                        ch_pack = f"{book_prefix}{make_chapter_slug(ch['num'], ch['raw_name'])}"
-                        add_pack_item(
-                            ch_pack, subj_slug, subj_label,
-                            ch["title"], f"{rank}_{subj_slug}_01_{ch['num']:02d}",
-                            item, top_info["title"],
-                        )
-            else:
-                if len(parts) > 2:
-                    subj_slug, subj_label = normalize_subject(parts[1], "miscellaneous")
-                    rank = subject_rank_prefix(subj_slug)
-                    if len(parts) > 3:
-                        topic_slug = sanitize_slug(parts[2])
-                        sub_pack = f"{subj_slug}-{topic_slug}"
-                        sub_title = f"{subj_label}: {prettify_label(parts[2])}"
-                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
-                    else:
-                        sub_pack = None
-                        sub_title = None
-                        sub_sort = None
-                else:
-                    default_subj = "general-awareness" if root_dir.name == "kb" else "miscellaneous"
-                    subj_slug, subj_label = normalize_subject("", default_subj)
-                    rank = subject_rank_prefix(subj_slug)
-                    if body_bytes > MAX_PART_BYTES:
-                        sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
-                        sub_title = top_info["title"]
-                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
                     else:
                         sub_pack = None
                         sub_title = None
@@ -447,3 +403,49 @@ Does numpy compromise quality?
 ### The Only Trade-Off
 * `numpy` is an external package (not Python stdlib), so `.github/workflows/build-kb.yml` just adds `pip install numpy` (~2 seconds on `ubuntu-latest`).
 * You don't need to rush switching today—your current pure-Python `semantic.py` works fine right now and only needs the `numpy` upgrade once your repo approaches **~1,000–1,500+ documents**.
+
+## User
+
+How can I use my dashboard page effectively?
+
+## Model
+
+Your dashboard is live and clean (`26 packs`, `4 semantic clusters`, `258d` to Prelims). Here is the fastest daily workflow for getting the most out of every button and tab on that screen:
+
+### 1. The 4 Top Quick Buttons (Start Any AI Studio Chat in 1 Tap)
+* **Daily Study / Mock Review (`Copy Core + Recent`):** Your default opener. Loads `hot-core.md` (Mentor Profile, `Due Today` spaced-repetition queue, Mistake Radar, Mock Scoreboard, Semantic Synthesis) + `hot-recent.md` (last 14 days' summaries). Paste into Turn 1 when starting a Maths, Reasoning, English, or mock-analysis session.
+* **Quick Question (`Copy Core Only`):** Use when you only want your profile + mistake radar without the 14-day recent digest.
+* **Search Across Everything (`Copy llms.txt (2-Level)`):** Starts a 2-turn discovery loop—AI reads the master index first, picks the right Topic Index (`llms-*.txt`) or Semantic Cluster, and then loads only the `1–8` exact packs needed.
+* **Unsure Which Folder (`Copy llms-semantic.txt`):** Best when a topic spans multiple folders (or landed in `miscellaneous`)—routes by concept clusters and flags duplicate files.
+
+### 2. How to Use Each of the 5 Tabs
+
+#### `📚 Subject Packs` (Deep Study & Exact Reference)
+* **Fastest overview (`Distilled` cards):** Copy **`Distilled (All)`** or **`Distilled: English`** (`1 URL`) whenever you want high-density summaries of multiple chats without burning context on raw transcripts.
+* **Cross-linked deep dive (`+Links` button):** On smaller packs (`<= 20` URLs), tapping **`+Links`** copies that pack **plus** its top semantically related cross-folder packs in one tap.
+* **Huge packs (`> 20` URLs):** The button automatically switches to **`Copy Index`** so you stay under AI Studio's 20-URL cap (or expand the card → **`Batch P1–P20`** to step through manually).
+* **Custom Mix (`+` button):** Tap **`+`** on 2–3 packs across different subjects; the bottom bar tracks **`X / 20 URLs`** so you never overshoot before tapping **`Copy Mix`**.
+
+#### `🧠 Semantic Clusters` (Cross-Folder Thinking)
+* Groups related notes across folders into `4` (and growing) unified concept packs (`<= 32 KB` each).
+* Tap **`Copy Cluster`** for a crisp combined digest, or **`+Source Packs`** to bundle the cluster digest alongside its full source packs.
+
+#### `🔎 Semantic Search` (Find Any Specific Concept or Error)
+* Search `"adjectives"`, `"Oliveboard"`, `"ratio"`, `"doPost"`, etc., across all indexed files.
+* Tap **`Copy + Related`** on any result to grab that document along with its top semantic neighbor URLs across folders.
+
+#### `🎯 Journey & Mistakes` (Your SBI PO 2027 Tracker)
+* Check your **`258d` Prelims / Mains countdown**, recurring weak topics, and Oliveboard / PracticeMock / Guidely / Smartkeeda scores.
+* **Routine:** Before a practice block, check your top weak topics here → tap **`Copy Core + Recent`** → paste into AI Studio and ask: *"Give me a 10-question timed Mains drill targeting my `Due Today` and top Mistake Radar topics."*
+
+#### `🎙️ Audio & Interview` (Daily 5-Minute Speaking + Commute Audio)
+* **Commute listening:** Play the daily **2-speaker MP3 briefings** (`Daily Study & Mistake Briefing` & `SBI PO Initiation & Interview Drill`) directly on your phone.
+* **Fix conversation initiation freeze (5 min/day):**
+  1. Leave **`🗣️ Conversation Initiation Mode`** ON.
+  2. Tap **`▶ 3-2-1 Start Speaking`** and try to start talking before **`2.0s`** (track your **Avg Start Delay** dropping over time).
+  3. Peek **`Show Framework`** (`O-B-Q` or `P-R-E-P`) only if stuck, then tap **`1–5`** confidence to keep your **Daily Streak** alive.
+  4. Toggle **`🤖 Browser-Only Live AI Coach`** ON whenever you want `gemini-3.8-flash` feedback on filler words/openers or `gemini-3.8-live` voice roleplay (your key stays only in browser `localStorage`), and tap **`Copy [TRACK] Log`** occasionally to save speaking stats into a KB chat.
+
+### Two Quick Setup Habits to Light Up `Maths (0)` & `Reasoning (0)`
+1. **Tag/folder chats in Drive:** Move or save key study chats under **`Google AI Studio/KB/Maths`**, **`Reasoning`**, **`English`**, and **`General Awareness`** (or put `[kb]` on important files) so those `0` tabs populate automatically.
+2. **Keep `core/Mentor Profile.md` in System Instructions:** That `[TRACK | ...]` tag rule is what feeds **`🎯 Journey & Mistakes`**, **`Due Today`**, and your **Daily Audio Briefing** automatically.

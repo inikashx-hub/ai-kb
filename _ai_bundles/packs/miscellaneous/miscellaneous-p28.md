@@ -1,24 +1,8 @@
-# Subject Pack: miscellaneous (Part 28/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 28/72 · Oldest-First)
 
 
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 15/19]
-
-## User
-
-Should I update version in apps script?
-
-## Model
-
-**No—you don't need to update the deployment version for this change**, and here is why:
-
-* **Time-driven triggers (`syncCleanMarkdown`) and manual runs (`flushPendingPdfsNow`)** always execute your latest saved code automatically as soon as you hit Save.
-* **Your Web App deployment (`doPost`)** only runs the pinned deployment version—**but we didn't change a single line of `doPost`**, `getSecrets_`, or `PDF_FOLDER_NAME`, so your existing `GAS_WEBHOOK_URL` will keep working identically as-is.
-
-### If You Still Want to Sync the Version (Optional)
-Just watch out for one classic Apps Script trap so you don't break your GitHub Secret:
-* **Do NOT click `Deploy → New deployment`** (that generates a brand-new URL and breaks `GAS_WEBHOOK_URL` in GitHub).
-* Instead, go to **`Deploy → Manage deployments → Edit (pencil icon ✏️) → Version: New version → Deploy`**. That updates your code version while keeping the **exact same Web App URL** [1.1.1, 1.1.2].
 
 ## User
 
@@ -570,4 +554,44 @@ function pushBatchToGitHubRepo_(owner, repo, branch, ops, commitMessage, token) 
       console.error(`KB blob failed (${blobResp.getResponseCode()}): ${blobResp.getContentText()}`);
       return false;
     }
+    const blobSha = JSON.parse(blobResp.getContentText()).sha;
+    treeEntries.push({ path: op.path, mode: '100644', type: 'blob', sha: blobSha });
+  }
+
+  if (treeEntries.length === 0) return true;
+
+  const treeResp = UrlFetchApp.fetch(`${baseApi}/git/trees`, {
+    method: 'post', contentType: 'application/json', headers,
+    payload: JSON.stringify({ base_tree: baseTreeSha, tree: treeEntries }), muteHttpExceptions: true
+  });
+  if (treeResp.getResponseCode() !== 201) {
+    console.error(`KB tree failed (${treeResp.getResponseCode()}): ${treeResp.getContentText()}`);
+    return false;
+  }
+  const newTreeSha = JSON.parse(treeResp.getContentText()).sha;
+
+  const newCommitResp = UrlFetchApp.fetch(`${baseApi}/git/commits`, {
+    method: 'post', contentType: 'application/json', headers,
+    payload: JSON.stringify({ message: commitMessage, tree: newTreeSha, parents: [headSha] }), muteHttpExceptions: true
+  });
+  if (newCommitResp.getResponseCode() !== 201) {
+    console.error(`KB commit create failed (${newCommitResp.getResponseCode()}): ${newCommitResp.getContentText()}`);
+    return false;
+  }
+  const newCommitSha = JSON.parse(newCommitResp.getContentText()).sha;
+
+  const patchResp = UrlFetchApp.fetch(`${baseApi}/git/refs/heads/${branch}`, {
+    method: 'patch', contentType: 'application/json', headers,
+    payload: JSON.stringify({ sha: newCommitSha }), muteHttpExceptions: true
+  });
+  if (patchResp.getResponseCode() !== 200) {
+    console.error(`KB ref update failed (${patchResp.getResponseCode()}): ${patchResp.getContentText()}`);
+    return false;
+  }
+  return true;
+}
+
+function collectAssets_(turns) {
+  const assets = [];
+  for (const turn of turns) {
 ```

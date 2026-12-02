@@ -2,842 +2,646 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 13/25]
+## FILE: `chats/document.md` [Part 13/34 · 4. Government Schemes & Initiatives]
 
-**Answer:** International Chamber of Commerce (ICC) - India
+## [Chapter Context: 4. Government Schemes & Initiatives]
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Chamber of Commerce · Covered in AC
+237. **Which of the following is true about the MGNREGA scheme?**
 
-112. **Chief Economic Advisor to PM**
+**Answer:** 100 days
 
-**Answer:** Krishnamurthy Subramanian
+IBPS RRB PO Mains Exam · 2021 · Employment Guarantee Scheme · Current Static GK
 
-IDBI Assistant Manager Exam 2019 · 2019 · Government Appointments · Covered in AC
+238. **Under the aegis of Pradhan Mantri Mudra Yojana (PMMY), what is the loan financing limit in 'Tarun' category?**
 
-113. **The 23rd Chief Election Commissioner (CEC) of India**
+**Answer:** -Above 5 lakh and upto 10 lakh
 
-**Answer:** Sunil Arora
+IBPS RRB PO Mains Exam · 2021 · Mudra Loan Categories · Static Banking & Finance
 
-IDBI Assistant Manager Exam 2019 · 2019 · Constitutional Bodies · Covered in AC
+239. **As per the 'Policy on School Bag 2020' School bags should not be more than\_\_\_\_\_\_ of the body weight of students across classes I to X ?**
 
-114. **The first woman vice-chancellor of Jamia Millia Islamia University (JMI).**
+**Answer:** 10%
 
-**Answer:** Najma Akhtar
+IBPS RRB PO Mains Exam · 2021 · Education Policy Guidelines · Current Affairs
 
-IDBI Assistant Manager Exam 2019 · 2019 · University Heads · Covered in AC
+240. **What is the loan amount for 'PSB Loans in 59 minutes' scheme to meet the growing need of micro and small enterprises?**
 
-115. **Who governed the Financial Stability and Development Council (FSDC) meeting which was held on June 2019?**
+**Answer:** Rs. 1 Lakh to Rs. 5 Crore
 
-**Answer:** Nirmala Sitharaman
+IBPS RRB PO Mains Exam · 2021 · MSME Credit Schemes · Static Banking & Finance
 
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · FSDC Appointments · Covered in AC
+241. **Under the scheme of Pradhan Mantri Matsya Sampada Yojana(PMMSY) how much amount has been set to achieve the target of double fisheries exports by FY 2020-25?**
 
-116. **The current finance minister of India**
+**Answer:** 1,00,000 Crores
 
-**Answer:** Nirmala Sitharaman
+IBPS RRB PO Mains Exam · 2021 · Fisheries Development Scheme · Current Affairs
 
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Cabinet Ministers · Covered in AC
+242. **What does 'P' represent in 'TOPS' - a sports promotion scheme by the Ministry of Youth Affairs & Sports?**
 
-117. **The governor of West Bengal**
+**Answer:** Podium (Target Olympic Podium Scheme (TOPS))
 
-**Answer:** Jagdeep Dhankhar
+SBI Clerk Mains Exam · Shift 1 · 2021 · Sports Promotion Scheme · Current Affairs
 
-LIC HFL Assistant Exam 2019 · 2019 · State Governors · Covered in AC
+243. **What is the maximum overdraft facility available for bank accounts opened under Pradhan Mantri Jan Dhan Yojana?**
 
-118. **Who is the present Chairman of LIC**
+**Answer:** Rs. 10,000
 
-**Answer:** MR Kumar.
+SBI Clerk Mains Exam · Shift 1 · 2021 · Financial Inclusion Scheme · Static Banking & Finance
 
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · LIC Leadership · Covered in AC
+244. **Fragrance & Flavour Development Centre (FFDC) comes under the administrative control of which Ministry?**
 
-119. **Who is the CEO of True caller?**
+**Answer:** Ministry of MSME
 
-**Answer:** Alan Mamedi.
+SBI Clerk Mains Exam · Shift 1 · 2021 · Ministry Administrative Control · Static GK
 
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Corporate Leadership · Current Affairs
+245. **NIRVIK Scheme or Niryat Rin Vikas Yojana is related to which sector?**
 
-120. **Who is the External Affairs Minister of India**
+**Answer:** Exports
 
-**Answer:** Subrahmanyam Jaishankar.
+SBI Clerk Mains Exam · Shift 1 · 2021 · Export Promotion · Current Affairs
 
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Cabinet Ministers · Covered in AC
+246. **Which is the 1st Indian City to provide 24\*7 drinking water supply?**
 
-121. **Chairman of NGT**
+**Answer:** Puri
 
-**Answer:** A.K.Goel
+SBI Clerk Mains Exam · Shift 1 · 2021 · Urban Infrastructure · Current Affairs
 
-NIACL AO Mains Exam 2019 · 2019 · Constitutional/Statutory Heads · Covered in AC
+247. **What is the maximum corpus allocated for the 'Agriculture Infrastructure Fund (AIF)' scheme?**
 
-122. **Chief Information Commissioner of India**
+**Answer:** Rs. 1 lakh crore
 
-**Answer:** Sudhir Bhargava
+SBI Clerk Mains Exam · Shift 2 · 2021 · Agricultural Funding · Current Affairs
 
-NIACL AO Mains Exam 2019 · 2019 · Central Government Appointments · Covered in AC
+248. **How many different pension plans are available under Atal Pension Yojana?**
 
-123. **Women and Child Development Minister**
+**Answer:** 5 plans (Rs 1000, 2000, 3000, 4000 & 5000)
 
-**Answer:** Maneka Gandhi
+SBI Clerk Mains Exam · Shift 2 · 2021 · Pension Plans · Static Banking & Finance
 
-NIACL AO Mains Exam 2019 · 2019 · Cabinet Ministers · Covered in AC
+249. **What is the duration of PLI schemes announced by the Central government?**
 
-124. **Lalji Tandon is an Indian politician serving as the 22nd current Governor of?**
+**Answer:** 5 years
 
-**Answer:** Madhya Pradesh
+SBI Clerk Mains Exam · Shift 2 · 2021 · PLI Scheme Duration · Current Affairs
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Political Appointments · Current Affairs
+250. **Government proposed to implement \_\_\_\_\_\_ model, after the success of the Indian Hockey team in the Tokyo Olympics.**
 
-125. **Who is the first Lieutenant Governor of the union territory of Ladakh?**
+**Answer:** Odisha
 
-**Answer:** Radha Krishna Mathur
+SBI Clerk Mains Exam · Shift 2 · 2021 · Sports Infrastructure Model · Current Affairs
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Government Appointments · Current Affairs
+251. **Which of the following schemes by UGC is related to e-learning?**
 
-126. **Edgar Lungu is the current president of which country?**
+**Answer:** SWAYAM
 
-**Answer:** Zambia
+SBI Clerk Mains Exam · Shift 2 · 2021 · Education Initiatives · Current Affairs
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · World Leaders · Current Affairs
+252. **\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_ is National Mission for Financial Inclusion to ensure access to financial services, namely, Banking/ Savings & Deposit Accounts, Remittance, Credit, Insurance, Pension in an affordable manner.**
 
-127. **Who is the present Prime Minister of Malaysia?**
+**Answer:** Pradhan Mantri Jan-Dhan Yojana (PMJDY)
 
-**Answer:** Mahathir Bin Mohama
+SBI Clerk Mains Exam · Shift 2 · 2021 · Financial Inclusion Scheme · Static Banking & Finance
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · World Leaders · Current Affairs
+253. **Name the mobile app launched by the Central Government for the 'One Nation One Ration Card' Scheme.**
 
-128. **Ram Vilas Paswan is the Minister of Environment, Forest and Climate Change and Minister of Information and Broadcasting of India. The Constituency of Minister Ram Vilas Paswan is**
+**Answer:** Mera Ration app
 
-**Answer:** Bihar
+SBI Clerk Mains Exam · Shift 2 · 2021 · Digital Governance · Current Affairs
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Minister Constituency · Current Affairs
+254. **On December 16, Union Cabinet has approved the proposal to conduct spectrum auction worth Rs.**
 
-129. **Jagdeepdhankar is the present governor of**
+**Answer:** 3,92,332.70 crore to offer a total of\_\_\_\_\_\_\_\_\_\_\_\_\_(Megahertz)- 2251.25 MHz
 
-**Answer:** West Bengal
+SBI PO Mains Exam · 2021 · Spectrum Auction · Current Affairs
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · State Governor · Current Affairs
+255. **Under the Modified scheme of producing ethanol from feed stocks such as Sugarcane , cereals etc ,what percentage of interest subvention to be provided for five years ?**
 
-130. **Myntra appoints which pair as first brand ambassadors**
+**Answer:** 6% per annum
 
-**Answer:** Virat Kohli, Anushka Sharma
+SBI PO Mains Exam · 2021 · Ethanol Scheme · Current Affairs
 
-Repco Bank Clerk Exam 2019 · 2019 · Brand Ambassadors · Covered in AC
+256. **The foundation stone of 6 light house projects was laid by PM Modi in 6 states, the project which is related to?**
 
-131. **The new World Bank President**
+**Answer:** Housing
 
-**Answer:** David Malpass
+SBI PO Mains Exam · 2021 · Light House Project · Current Affairs
 
-Repco Bank Clerk Exam 2019 · 2019 · International Appointments · Covered in AC
-
-132. **The new coach of Indian Football team**
-
-**Answer:** Igor Stimac
-
-Repco Bank Clerk Exam 2019 · 2019 · Sports Coaching · Covered in AC
-
-133. **Japan's New emperor**
-
-**Answer:** Naruhito
-
-Repco Bank Clerk Exam 2019 · 2019 · Global Leaders · Covered in AC
-
-134. **Anshula Kant MD and CFO of**
-
-**Answer:** World Bank
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Global Appointments · Covered in AC
-
-135. **MD of National Housing Finance**
-
-**Answer:** Sarada Kumar Hota
-
-SBI PO Mains Exam 2019 · 2019 · Bank Executive Appointments · Covered in AC
-
-136. **Additional Director of Yes Bank**
-
-**Answer:** R. Gandhi
-
-SBI PO Mains Exam 2019 · 2019 · Bank Board Appointments · Covered in AC
-
-137. **The Chief of the Naval Staff**
-
-**Answer:** Karambir Singh
-
-SIB Clerk Exam 2019 · Shift 2 · 2019 · Defence Appointments · Covered in AC
-
-138. **The youngest deputy governor post-economic liberalization**
-
-**Answer:** Viral Acharya
-
-SIB PO Exam 2019 · 2019 · RBI Deputy Governor · Current Affairs
-
-139. **Chief Economic Adviser to the Government of India**
-
-**Answer:** Krishnamurthy Subramanian
-
-SIB PO Exam 2019 · 2019 · Economic Advisor Appointment · Covered in AC
-
-6. **Awards & Honours** **134 Qs**
-
-**Years Covered:** 2026 (7) · 2025 (8) · 2024 (14) · 2023 (18) · 2022 (16) · 2021 (7) · 2020 (2) · 2019 (62) **Key Sub-Topics:** Film Awards · Literary Awards · Sports Awards · Padma Awards · Nobel Prize · Nobel Prize Categories
-
-**2026 Examinations**
-
-1. **Where were the 72nd National Film Awards presented in September 2026, marking a major shift from the traditional venue in New Delhi?**
-
-**Answer:** Ekta Nagar, Gujarat
-
-IBPS PO Mains Exam 2026 · 2026 · Film Awards · Current Affairs
-
-2. **Ustad Bismillah Khan Yuva Puraskar is associated with which field?**
-
-**Answer:** All the above (Music, Dance, theatre and allied performing arts)
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Performing Arts Awards · Current Static GK
-
-3. **Which of the following personalities has not been awarded the Dadasaheb Phalke Award?**
-
-**Answer:** M. R. Radha (Rajinikanth, Vinod Khanna, M. R. Radha)
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Film Awards · Static GK
-
-4. **Which film won an award at the 72nd National Film Awards?**
-
-**Answer:** Article 370
-
-SBI PO Mains Exam 2026 · 2026 · National Film Awards · Current Affairs
-
-5. **Which of the following is a gallantry award in India?**
-
-**Answer:** Kirthi Chakra
-
-SBI PO Mains Exam 2026 · 2026 · Gallantry Awards · Static GK
-
-6. **Which bank became the first Southeast Asian bank to be named the "World's Best Corporate Bank" at the 2026 Global Bank Awards by Global Finance magazine?**
-
-**Answer:** DBS Bank
-
-SBI PO Mains Exam 2026 · 2026 · Banking Sector Awards · Current Affairs
-
-7. **Which of the following field the nobel price is not given?**
-
-**Answer:** Mathematics
-
-SBI PO Mains Exam 2026 · 2026 · Nobel Prize Categories · Static GK
-
-**2025 Examinations**
-
-8. **Which among the following are correct about Padma Awards?**
-
-**Answer:** i.Not awarded posthumously
-
-IBPS PO Mains Exam 2025 · 2025 · Civilian Awards · Static GK
-
-9. **Which category of the Rashtriya Vigyan prishkar is awarded for lifetime achievement in any field of science and technology?**
-
-**Answer:** Vigyan Ratna
-
-RRB PO Mains Exam 2025 · 2025 · Science Awards · Current Affairs
-
-10. **Which of the following won the Best Motion Picture - Drama at the 82nd Golden Globe Awards?**
-
-**Answer:** The Brutalist
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Golden Globe Awards · Current Affairs
-
-11. **Which of the following won the "2024 Pulitzer Prize" in Fiction category under Books, Drama and Music in May 2024 -"Night Watch" by Jayne Anne Phillips**
+257. **Related to features of PMVVY - Pradhan Mantri Matru Vandana Yojana ?**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Pulitzer Prize · Current Affairs
+SBI PO Mains Exam · 2021 · PMVVY Details · Current Affairs
 
-12. **Shraddha Sinha was awarded Padma Vibhushan in 2025 in the field of \_\_\_\_\_\_.**
+258. **The duration of the government launched Agriculture Infrastructure Fund scheme will be from?**
 
-**Answer:** Arts
+**Answer:** -FY 2020 to 2029
 
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Padma Awards · Current Affairs
+SBI PO Mains Exam · 2021 · Agriculture Infrastructure · Current Affairs
 
-13. **Which of the following did not received Nobel Prize (as of Oct 2025)**
+259. **PM Modi launched the Central Sector Scheme (CSS) of financing facilities under the Agriculture Infrastructure Fund worth of ?**
 
-**Answer:** Satyajit Ray
+**Answer:** 1 Lakh crore
 
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Nobel Prize Winners · Static GK
-
-14. **Which of the following fields has not been awarded a Nobel Prize?**
-
-**Answer:** Maths
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Nobel Prize Categories · Static GK
-
-15. **Question related to Book: Bal puraskar award**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Government Awards · Current Affairs
-
-**2024 Examinations**
-
-16. **70th National Film awards: which of the following has won a golden lotus award?**
-
-**Answer:** Sooraj R. Barjatya
-
-IBPS Clerk Mains Exam 2024 · 2024 · National Film Awards · Current Affairs
-
-17. **National Award for e-Governance 2024 Categories?**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2024 · 2024 · E-Governance Awards · Current Affairs
-
-18. **What is the prize money for the Booker Prize?**
-
-**Answer:** 50,000 Pound
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Literature Awards · Current Static GK
-
-19. **Who is the director of the Oscar entry film "Lapata Ladies" from India?**
-
-**Answer:** Kiran Rao
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Cinema Awards · Current Affairs
-
-20. **Which company has recently (in April' 24) conferred the Outstanding Public Sector Undertaking (PSU) of the Year award at the All India Management Association (AIMA) Managing India Awards ceremony?**
-
-**Answer:** HAL
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Corporate Sector Awards · Current Affairs
-
-21. **Jeevan Rakhsha Padak statement questions?**
-
-**Answer:** Content- https://affairscloud.com/75th-republic-day-of-india-january-26-2024/
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Jeevan Raksha Padak · Current Affairs
-
-22. **Nobel prize winner Peter Higgs won the oldest scientific prize for his work on the theory of which of the following?**
-
-**Answer:** God's Particle
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Nobel Prize Achievement · Current Affairs
-
-23. **Ms. Rezwana Choudhary Bannya Bangladeshi Women, was awarded Padma Awards for which field?**
-
-**Answer:** Art
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Padma Awards Recipient · Current Affairs
-
-24. **Who won the Best Actor award at the 96th Academy award 2024?**
-
-**Answer:** Cillian Murphy
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Academy Award Actor · Current Affairs
-
-25. **Which airport received the skytrax award 2024 for best airport staff in India and SouthAsia?**
-
-**Answer:** Hyderabad
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Airport Service Excellence · Current Affairs
-
-26. **Who won the AIFF Best Men's Player Award in 2024?**
-
-**Answer:** Lallianzuala Chhangte
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Football Player Award · Current Affairs
-
-27. **Nobel prize-winning British Physicist Peter Higgs won the world's oldest scientific prize, the Royal Society's Copley Medal for his work \_\_\_\_\_\_\_\_\_?**
-
-**Answer:** The god particle
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Scientific Achievement Award · Current Affairs
-
-28. **Which of the following are Winners of Rashtriya Khel Protsahan Puruskar 2023?**
-
-**Answer:** Jain Deemed to be University, (Bengaluru, Karnataka) & Odisha Mining Corporate Limited
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Sports Promotion Awards · Current Affairs
-
-29. **Which of the following states won the Swachh Survekshan (Cleanliness Survey) Awards 2023 under the Best Performing State category?**
-
-**Answer:** Madhya Pradesh (2nd) & Chhattisgarh (3rd)
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Swachh Survekshan · Current Affairs
-
-**2023 Examinations**
-
-30. **Indian-origin scientist Joyeeta Gupta honoured with NWO Spinoza Prize 2023 for which field?**
-
-**Answer:** Climate Change field
-
-IBPS PO Mains Exam 2023 · 2023 · Scientific Awards · Current Affairs
-
-31. **Pradhan Mantri Rashtriya Bal Puraskar award is given to which field?**
-
-**Answer:** Sports, Innovation.
-
-IBPS RRB OA 2023 · 2023 · Bal Puraskar · Current Affairs
-
-32. **Georgi Gospodinov and translator Angela Rodel won the International Booker Prize 2023 for the dark comic novel titled "Time Shelter", originally written in \_\_\_\_\_\_\_ (and translated into English) won the International Booker Prize.- Bulgarian**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · International Booker Prize · Current Affairs
-
-33. **International Film Festival of India (IFFI) Awards organized by**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Film Festival Awards · Current Affairs
-
-34. **Which of the following films won the Oscar Award?**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Oscar Awards · Current Affairs
-
-35. **Question related to Padma Shri awardee**
-
-**Answer:** Not provided in source
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Padma Awards · Current Affairs
-
-36. **To how many people, Padma Vibhushan Awards 2023 have been conferred?**
-
-**Answer:** -6
-
-LIC AAO mains exam 2023 · 2023 · Padma Awards 2023 · Current Affairs
-
-37. **Which country established the Abel Prize?**
-
-**Answer:** -Norway
-
-LIC ADO Mains Examination 2023 · 2023 · International Awards · Current Static GK
-
-38. **Which of the following personalities related to ICC Hall of Fame 2023?**
-
-**Answer:** -Virender Sehwag, Diana Edulji and Aravinda de Silva
-
-RBI Assistant MAINS Exam 2023 · 2023 · Cricket Hall Fame · Current Affairs
-
-39. **In which year Waheeda Rehman received the Padma Shri and Padma Bhushan awards?**
-
-**Answer:** Padma Shri (1972) and Padma Bhushan (Art) in 2011
-
-RBI Assistant MAINS Exam 2023 · 2023 · Padma Award History · Current Static GK
-
-40. **Who among the following has won the Chemistry Nobel Prizes award?**
-
-**Answer:** (Carolyn R Bertozzi, Morten Meldal, K Barry Sharpless, David MacMillan)- I, II, and III follows
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Nobel Chemistry Prize · Current Affairs
-
-41. **Ales Bialiatski of\_\_\_\_\_\_\_ , the Russian human rights organisation 'Memorial', and the Ukrainian human rights organisation 'Center for Civil Liberties' has won the 'Nobel Peace Prize 2022'- Belarus**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Nobel Peace Prize · Current Affairs
-
-42. **Ben S. Bernanke from the USA has won the Sveriges Riksbank Prize in Economic Sciences in Memory of Alfred Nobel 2022. He is the former chairman of which organisation?**
-
-**Answer:** Federal Reserve System
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Economics Nobel Prize · Current Affairs
-
-43. **Which university has won the Maulana Abul Kalam Azad (MAKA) Trophy 2022?**
-
-**Answer:** Guru Nanak Dev University
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Sports Awards · Current Affairs
-
-44. **Anton Zeilinger from \_\_\_\_\_\_\_ and John clauser from \_\_\_\_\_\_\_ has won the Nobel Prize in Physics 2022 along with Alain Aspect from France.**
-
-**Answer:** Austria and USA respectively
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Nobel Prize · Current Affairs
-
-45. **The French author Annie Ernaux became \_\_\_\_\_\_\_\_\_ woman awarded the Nobel literature prize in Literature for 2022.- 17th**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Nobel Literature · Current Affairs
-
-46. **Khalid Jawed's book "The Paradise of Food", translated by Baran Farooqi, won the 2022 JCB Prize for Literature. The Paradise of food book is initially written in which language?**
-
-**Answer:** Urdu (Nov)
-
-SBI PO Mains Exam 2023 · 2023 · Literary prize details · Current Affairs
-
-47. **The 2023 Nobel Prize in Physics has been awarded for the contributions to attosecond science.**
-
-**Answer:** Few tenths of attoseconds are transpired into how many Quintillions?- (10 18)
-
-SBI PO MAINS Exam 2023 · 2023 · Nobel Physics Prize · Current Affairs
-
-**2022 Examinations**
-
-48. **Name the movie that won the best picture at 94th academy awards (Oscar Award 2022)- CODA**
-
-**Answer:** Not provided in source
-
-ESIC UDC Mains Exam 2022 · 2022 · Film Awards · Current Affairs
-
-49. **Who becomes first para-athlete to receive Padma Bhushan in 2022?**
-
-**Answer:** Devendra Jhajharia
-
-ESIC UDC Mains Exam 2022 · 2022 · Padma Awards · Current Affairs
-
-50. **In Dadasaheb Phalke International Film Festival (DPIFF) Awards 2022, \_\_\_\_\_ won the Film of the Year.**
-
-**Answer:** Pushpa: The Rise
-
-ESIC UDC Mains Exam 2022 · 2022 · Film Awards · Current Affairs
-
-51. **The 125-year-old Swami Sivananda received the Padma Shri award 2022 in \_\_\_\_\_\_ field.**
-
-**Answer:** Yoga (Others)
-
-ESIC UDC Mains Exam 2022 · 2022 · Padma Awards · Current Affairs
-
-52. **Maryna Viazovska (ukraine) got \_\_\_\_\_\_ medal was honoured by the Nobel Prize for mathematics?**
-
-**Answer:** Field Medal
-
-IBPS CLERK Mains Exam 2022 · 2022 · Fields Medal Mathematics · Current Affairs
-
-53. **Ben S. Bernanke, Douglas W. Diamond & Philip H. Dybvig received the 2022 Nobel Prizes for?**
-
-**Answer:** Research on banks and financial crises
-
-IBPS PO Mains Exam 2022 · 2022 · Nobel Prizes · Current Affairs
-
-54. **Name the Online Payment company that has won the 'Startup of the year' at the 6th the Economic Times (ET) Startup Awards 2022?**
-
-**Answer:** Razorpay
-
-IBPS PO Mains Exam 2022 · 2022 · Startup Awards · Current Affairs
-
-55. **Name the personality who was conferred with the Royal Gold Medal in 2022 for Architecture.-** **Balkrishna Vithaldas Doshi**
-
-**Answer:** Not provided in source
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Architecture Gold Medal · Current Affairs
-
-56. **Which of the following organisation is Among 6 Winners of the WHO Director-General's Global Health Leaders Award 2022 for their "crucial role" towards healthcare in rural areas?**
-
-**Answer:** ASHA workers
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · WHO Health Award · Current Affairs
-
-57. **Which of the following options are related to the Nobel Prize award category?**
-
-**Answer:** Economics
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Nobel Prize Categories · Static GK
-
-58. **Which ministry won the Best Central Ministries/Departments in 73rd Republic Day parade 2022 on 26th January 2022?**
-
-**Answer:** Ministry of Education (MoE) and Ministry of Civil Aviation (MoCA)
-
-RBI Assistant Mains Exam 2022 · 2022 · Republic Day Awards · Current Affairs
-
-59. **Name the singer who recently (in March'22) conferred with the Padma Shri award under Art category in 2022.- Sonu Nigam**
-
-**Answer:** Not provided in source
-
-RBI Assistant Mains Exam 2022 · 2022 · Padma Shri Award · Current Affairs
-
-60. **In Dadasaheb Phalke International Film Festival (DPIFF) Awards 2022, \_\_\_\_\_ won the Best Film. -Shershaah**
-
-**Answer:** Not provided in source
-
-RBI Assistant Mains Exam 2022 · 2022 · Film Festival Awards · Current Affairs
-
-61. **During the \_\_\_\_ edition of Miss Universe competition India's Harnaaz Sandhu was crowned as 2021's Miss Universe -70th**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2022 · 2022 · Miss Universe · Current Affairs
-
-62. **Indian architect Balkrishna Doshi was awarded with the 2022 Royal Gold Medal, which is annually awarded by which country?**
-
-**Answer:** -Britain
-
-SBI PO Mains Exam 2022 · 2022 · Royal Gold Medal · Current Affairs
-
-63. **Elon musk was named as 2021's 'Person of the Year' by Which Magazine?**
-
-**Answer:** -Time
-
-SBI PO Mains Exam 2022 · 2022 · Time Person of Year · Current Affairs
-
-**2021 Examinations**
-
-64. **PATA GRAND AWARD 2020 HUMAN BY NATURE Bagged by which state?**
-
-**Answer:** KERALA
-
-IBPS RRB Clerk Mains Exam · 2021 · PATA Grand Award · Current Affairs
-
-65. **Who is the Young Mathematician Ramanujan prize 2020 winner?**
-
-**Answer:** Caraulina Arajuho
-
-IBPS RRB Clerk Mains Exam · 2021 · Ramanujan Prize winner · Current Affairs
-
-66. **Which International Airport from India won the 2020's Airport Council International (ACI) Director General's 'Roll of Excellence' honour for Quality of Service?**
-
-**Answer:** Cochin International Airport
-
-IBPS RRB PO Mains Exam · 2021 · Airport service quality award · Current Affairs
-
-67. **When did Kailash Satyarthi receive the Nobel Peace Prize?**
-
-**Answer:** 2014
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Nobel Prize History · Static GK
-
-68. **2020's Nobel Peace Prize was awarded to \_\_\_\_\_\_\_\_\_\_\_.**
-
-**Answer:** UN World Food Programme
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Nobel Prize Winners · Current Affairs
-
-69. **Payal Kapadiya won the Oeil d'or (Golden Eye) award for best documentary at \_\_\_\_\_\_\_\_\_\_\_\_ Cannes Film Festival**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Film Festival Awards · Current Affairs
-
-70. **Who was named as the 'Sportswoman of the Year' in the 2021 Laureus World Sports Award?**
-
-**Answer:** Naomi Osaka
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Sports Awards · Current Affairs
+SBI PO Mains Exam · 2021 · Agriculture Infra Fund · Current Affairs
 
 **2020 Examinations**
 
-71. **Who is the awardee of the Nobel prize for literature 2019?**
+260. **By which year India will achieve target of 175GW renewable energy generation?**
 
-**Answer:** Peter Handke.
+**Answer:** 2022.
 
-IBPS Clerk Mains Exam 2020 · 2020 · Nobel Prize Literature · Current Affairs
+IBPS Clerk Mains Exam 2020 · 2020 · Renewable energy target · Current Affairs
 
-72. **To whom the 2020 Nobel Prize in Physics was awarded for the discovery of black hole formation?**
+261. **The Pradhan mantri Kisan Samman Nidhi Yojana provides RS.2000 to farmers in how many monthly installments?**
 
-**Answer:** Roger Penrose
+**Answer:** 3 monthly installments in 4 quarters.
 
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Nobel Prize · Current Affairs
+IBPS Clerk Mains Exam 2020 · 2020 · PM Kisan payout · Current Affairs
+
+262. **What is the maximum limit in kishore category of PM mudra Yojana?**
+
+**Answer:** Maximum limit: Rs. 5 Lakh.
+
+IBPS Clerk Mains Exam 2020 · 2020 · PM Mudra limit · Static Banking & Finance
+
+263. **CLCSS Scheme is to facilitate technology up-gradation in MSEs by providing an upfront capital subsidy of \_\_\_\_\_\_.**
+
+**Answer:** up to Rs 1 crore.
+
+IBPS Clerk Mains Exam 2020 · 2020 · CLCSS scheme subsidy · Static Banking & Finance
+
+264. **To how many sub sectors, CLCSS provides investment for technology upgradation in MSME**
+
+**Answer:** 51 sub sectors
+
+IBPS Clerk Mains Exam 2020 · 2020 · CLCSS sub-sectors · Static Banking & Finance
+
+265. **Cabinet approves Rs 1810 crore Investment Proposal of 210 MW Luhri Stage-I Hydro Power Project is located at?**
+
+**Answer:** Himachal Pradesh
+
+RBI Assistant Mains 2020 · 2020 · Infrastructure Projects · Current Affairs
+
+266. **Target of Pradhan Mantri Kisan Urja Suraksha Utthan Mahabhiyan (PM-Kusum) scheme**
+
+**Answer:** 20 Lakhs Farmers
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · PM Kusum Targets · Current Affairs
+
+267. **Mission Karmayogi scheme is launched for?**
+
+**Answer:** Civil Services reform
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Civil Service Reform · Current Affairs
+
+268. **The government will facilitate doubling of milk processing capacity by which year?**
+
+**Answer:** 2025
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Agricultural Targets · Current Affairs
+
+269. **Allocation of bharat net programme, will link 100,000 gram panchayat?**
+
+**Answer:** 6000 cr
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Telecom Infrastructure · Current Affairs
+
+270. **Name the Next Generation Startup Challenge Contest to further boost startups and software products with special focus on Tier-II towns of India?**
+
+**Answer:** Chunauti
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Startup Initiatives · Current Affairs
+
+271. **Union Cabinet has approved implementation of Strengthening Teaching-Learning and Results for States (STARS) project to Strengthen?**
+
+**Answer:** For Improving School Education Systems
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Education Scheme · Current Affairs
+
+272. **AMRUT (Atal Mission for Rejuvenation and Urban Transformation) scheme was launched for?**
+
+**Answer:** Piped water supply to households in urban areas
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Urban Development · Current Affairs
 
 **2019 Examinations**
 
-73. **Which has entered prestigious World Architecture News Awards 2019 in the mixed-use category**
+273. **Food delivery apps to have a hygiene rating in which state**
 
-**Answer:** World's tallest idol Statue of Unity
+**Answer:** Punjab
 
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Architecture Awards · Current Affairs
+CWC Junior Superintendent Mains Exam 2019 · 2019 · State Initiatives · Covered in AC
 
-74. **Who have been picked for the coveted Global Leadership Awards 2019 by business advocacy group USIBC?**
+274. **Which committee submits the Draft National Educational Policy to the Human Resource Development Ministry?**
 
-**Answer:** Google's Chief Executive Officer (CEO) Sundar Pichai and Nasdaq President Adena Friedman
+**Answer:** K. Kasturirangan committee
 
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Leadership Awards · Covered in AC
+CWC Junior Superintendent Mains Exam 2019 · 2019 · Education Policy · Covered in AC
 
-75. **The total number of Indians who won the Spelling Bee competition 2019**
+275. **The maiden of agriculture export policy was announced by which state government?**
 
-**Answer:** Six
+**Answer:** Uttar Pradesh
 
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Competition Winners · Covered in AC
+EPFO Assistant Mains Exam 2019 · 2019 · State Agriculture Policies · Current Affairs
 
-76. **The Vaccine Hero Award 2019 was received by?**
+276. **What is the age limit of Pradhan Mantri Laghu Vyapari Maan Dhan Yojana?**
 
-**Answer:** Sheikh Hasina, Prime Minister of Bangladesh
+**Answer:** 18-40 years
 
-EPFO Assistant Mains Exam 2019 · 2019 · Global Awards · Current Affairs
+EPFO Assistant Mains Exam 2019 · 2019 · Pension Schemes · Current Affairs
 
-77. **The MP Birla Memorial Award 2019 for his contributions to the world of cosmology was received by?**
+277. **The pension fund to be managed as an equal amount under Pradhan mantra Kisan yojana by which organization?**
 
-**Answer:** Thanu Padmanabhan
+**Answer:** Life Insurance Corporation (LIC)
 
-EPFO Assistant Mains Exam 2019 · 2019 · Science Awards · Current Affairs
+EPFO Assistant Mains Exam 2019 · 2019 · Insurance Managed Funds · Current Affairs
 
-78. **The national award for best Hindi movie was won by which movie?**
+278. **The Ministry of Statistics and Programme Implementation (MOSPI) has started conducting the 7th Economic Census (EC) for the year 2019 that commenced in which state?**
 
-**Answer:** Andhadhun
+**Answer:** Tripura
 
-EPFO Assistant Mains Exam 2019 · 2019 · Film Awards · Current Affairs
+EPFO SSA Mains Exam 2019 · 2019 · Census & Surveys · Current Affairs
 
-79. **The platinum award for 'Best Green Strategy for a Data Center' has won by which company?**
+279. **Which state has become 1st Indian state to implement biofuel policy?**
 
-**Answer:** Infosys
+**Answer:** Rajasthan
 
-EPFO Assistant Mains Exam 2019 · 2019 · Corporate Awards · Current Affairs
+EPFO SSA Mains Exam 2019 · 2019 · State Policies · Current Affairs
 
-80. **Name the Indian writer, who was awarded with the Asian version of the Nobel Prize, 2019 Ramon Magsaysay Award for "harnessing journalism to give voice to the voiceless"?**
+280. **Which state became the first state to unveiled bio-fencing to protect the mangroves from waste?**
 
-**Answer:** Ravish Kumar
+**Answer:** Mumbai, Maharashtra
 
-EPFO SSA Mains Exam 2019 · 2019 · International Awards · Current Affairs
+EPFO SSA Mains Exam 2019 · 2019 · Environment Schemes · Current Affairs
 
-81. **Who has been selected for the Dada Saheb Phalke award for the year 2018 for his contribution to the Indian film industry?**
+281. **The Ministry of New and Renewable Energy denounced a report that may miss the renewable energy target by 42 percent, and asserted that the clean solar power capacity by 2022 will exceed the goal of how much gigawatts?**
 
-**Answer:** Amitabh Bachchan
+**Answer:** 175 GW
 
-EPFO SSA Mains Exam 2019 · 2019 · Film Awards · Current Affairs
+EPFO SSA Mains Exam 2019 · 2019 · Renewable Energy · Current Affairs
 
-82. **Which state wins the Most Film Friendly Award at 66th National Film Awards 2018?**
+282. **The National Institution for Transforming India (NITI) Aayog, was formed on**
 
-**Answer:** Uttarakhand
+**Answer:** January 1, 2015
 
-EPFO SSA Mains Exam 2019 · 2019 · National Awards · Current Affairs
+ESIC UDC Mains Exam 2019 · 2019 · NITI Aayog · Covered in AC
 
-83. **Who won the Dada Saheb Phalke Excellence Award 2019?**
+283. **The inventor of Zero Budget Natural Farming (ZBNF)**
 
-**Answer:** Janhvi Kapoor
+**Answer:** Subhash Palekar
 
-ESIC UDC Mains Exam 2019 · 2019 · Film Awards · Current Affairs
+ESIC UDC Mains Exam 2019 · 2019 · Agriculture Innovations · Static GK
 
-84. **Who among the following was posthumously awarded the Bharat Ratna India's highest civilian award, in 2019?**
+284. **Which color number plated named by GOI for Electric Vehicles**
 
-**Answer:** Bhupen Hazarika
+**Answer:** Green
 
-ESIC UDC Mains Exam 2019 · 2019 · National Civilian Awards · Covered in AC
+ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Electric Vehicle Policy · Covered in AC
 
-85. **Which country honored President Ram Nath Kovind with the highest civilian award?**
+285. **The first tree ambulance launched in**
 
-**Answer:** Croatia
+**Answer:** Chennai
 
-ESIC UDC Mains Exam 2019 · 2019 · International State Honours · Covered in AC
+ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Civic Innovation Project · Covered in AC
 
-86. **The winner of annual 'Political and Public Life Award' in the United Kingdom**
+286. **Union Jal Shakti Minister, Shri Gajendra Singh Shekhawat, announced the commencement of the Jal Shakti Abhiyan**
 
-**Answer:** Shatrughan Sinha
+**Answer:** a campaign for water conservation and water security.
 
-ESIC UDC Mains Exam 2019 · 2019 · Global Awards · Covered in AC
+FCI Mains Exam 2019 · 2019 · Water Conservation · Covered in AC
 
-87. **Who gets Russia's Highest Civilian Award 'Order of St Andrew the Apostle'- PM Modi**
+287. **The Chairman of the Committee for Draft National Education Policy**
 
-**Answer:** Not provided in source
+**Answer:** Dr. K. Kasturirangan
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · International Civilian Award · Covered in AC
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Education Policy · Covered in AC
 
-88. **CEAT Awards-2019, who named as International Woman Cricketer of the Year**
+288. **Which plan is exclusively designed for female lives having Aadhaar Card?**
 
-**Answer:** Smriti Mandhana
+**Answer:** LIC's Aadhaar Shila Plan
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Sports Award Recipient · Covered in AC
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · LIC Products · Static Banking & Finance
 
-89. **Miss India-2019**
+289. **The brand ambassador of Eat right movement launched by FSSAI is**
 
-**Answer:** Suman Rao
+**Answer:** Rajkummar Rao
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Beauty Pageant Winner · Covered in AC
+IBPS Clerk Mains Exam 2019 · 2019 · Brand Ambassador · Current Affairs
 
-90. **Who has been chosen for the 'Yashwantrao Chavan National Award 2018'**
+290. **India to cut 30-35% of carbon emission by which year?**
 
-**Answer:** Former RBI Governor Raghuram Rajan
+**Answer:** 2030
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · National Award Recipient · Covered in AC
+IBPS Clerk Mains Exam 2019 · 2019 · Climate Targets · Static GK
 
-91. **Who has been honoured by World Book of Records London for being one of the most viewed stand-up comedians**
+291. **Jan Dhan Darshak" app launched by**
 
-**Answer:** Kapil Sharma
+**Answer:** Ministry of Finance
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Entertainment Award · Covered in AC
+IBPS Clerk Mains Exam 2019 · 2019 · Financial Apps · Covered in AC
 
-92. **Bal Sahitya Puraskar for the English Language**
+292. **Which is the first central government healthcare center to have a robotic surgery facility?**
 
-**Answer:** Tanuj Solanki
+**Answer:** Safdarjung Hospital
 
-FCI Mains Exam 2019 · 2019 · Literary Awards · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · Healthcare Infrastructure · Current Affairs
 
-93. **Who has received Padma Bhusan 2019 for sports?**
+293. **Which state has become the first state in the country to get the law on contract farming?**
 
-**Answer:** Bachendri Pal
+**Answer:** Tamil Nadu
 
-FCI Mains Exam 2019 · 2019 · National Awards · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · State Level Reforms · Current Affairs
 
-94. **Prime Minister Narendra Modi was conferred with the highest civilian award, the Order of the Distinguished Rule of Izzudeen of**
+294. **Which state government has launched the ABADHA scheme?**
 
-**Answer:** Maldives
+**Answer:** Odisha
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · International Civilian Awards · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · State Government Schemes · Current Affairs
 
-95. **The Golden Globe Award for Best Film**
+295. **President Ram Nath Kovind has been launched Global Alumni Endowment Fund to which institute?**
 
-**Answer:** Green Book
+**Answer:** IIT Delhi
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Film Awards · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · Educational Initiatives · Current Affairs
 
-96. **The winner of the golden Man Booker Prize 2018**
+296. **Indian Railways' which zone conducted 'Operation Dhanush' against ticket touts involved in e-** **ticketing?**
 
-**Answer:** The English Patient by Michael Ondaatje.
+**Answer:** Central Railway zone
 
-IBPS Clerk Mains Exam 2019 · 2019 · Literary Awards · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · Railway Operations · Current Affairs
 
-97. **Which bank bagged the Rajbhasha Kirti award 2017-18?**
+297. **UGC STRIDE scheme is related to**
 
-**Answer:** -Punjab National Bank
+**Answer:** Research
 
-IBPS Clerk Mains Exam 2019 · 2019 · Banking Awards · Covered in AC
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Educational Scheme · Covered in AC
 
-98. **Which organization presented the Mother Teresa Memorial Award 2019 for social justice?**
+298. **FSSAI plans compulsory display of which color-coding for packed food with high fat, sugar, salt content**
 
-**Answer:** Harmony Foundation
+**Answer:** RED colour-coding
 
-IBPS PO Main Exam 2019 · 2019 · Social Welfare Awards · Current Affairs
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Food Safety Norms · Covered in AC
 
-99. **Who has been awarded the Vyas Samman for 'Jitane Log Utane Prem' poem?**
+299. **The Swachh Survekshan 2019, the fourth edition of the annual cleanliness survey of Urban India was launched by**
 
-**Answer:** Liladhar Jagudi
+**Answer:** Ministry of Housing and Urban Affairs(MoHUA)
 
-IBPS PO Main Exam 2019 · 2019 · Literary Awards · Current Affairs
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Cleanliness Survey · Covered in AC
 
-100. **Who has become the first Indian to win the Italian Golden Sand Art Award, 2019?**
+300. **India's first Aqua Mega Food Park commissioned in**
 
-**Answer:** Sudarsan Pattnaik from Odisha
+**Answer:** Andhra Pradesh
 
-IBPS PO Main Exam 2019 · 2019 · Arts & Culture Awards · Current Affairs
+IBPS RRB PO Mains Exam 2019 · 2019 · Mega Food Parks · Covered in AC
 
-101. **The winner of 2019 Ramon Magsaysay Award**
+301. **Electric Vehicles to get which color Number Plates In India**
 
-**Answer:** Ravish Kumar
+**Answer:** Green
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · International Award · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · EV Policies · Covered in AC
 
-102. **The total number of Padma Bhushan and Padma Vibhusan Awardees in 2019**
+302. **The full form of SHREYAS is**
 
-**Answer:** 18
+**Answer:** Scheme for Higher Education Youth in Apprenticeship and Skills
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Padma Awards Statistics · Covered in AC
+IDBI Assistant Manager Exam 2019 · 2019 · Educational Schemes · Covered in AC
 
-103. **The first Indian woman scientist to be elected Royal Society Fellow in 360 years**
+303. **Indian Government has a policy of helping farmers get remunerative prices through**
 
-**Answer:** Gagandeep Kang
+**Answer:** Minimum Support Price (MSP)
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Scientific Recognition · Covered in AC
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Agricultural Price Policy · Current Affairs
 
-104. **Rajiv Gandhi Khel Ratna Award 2018 winner**
+304. **Under which scheme farmers can avail a short-term crop loan up to Rs 3 lakhs at a subsidized interest rate of 7 percent?**
 
-**Answer:** Virat Kohli
+**Answer:** Interest Subvention Scheme
 
-IDBI Assistant Manager Exam 2019 · 2019 · Sports Awards · Covered in AC
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Interest Subvention · Covered in AC
 
-105. **Glenfiddich's Emerging Artist of the Year 2019**
+305. **Financial Inclusion program launched by govt of India in which more than 12 crore bank accounts were opened is called?**
 
-**Answer:** Raju Baraiya
+**Answer:** . PMJDY (Pradhan Mantri Jan Dhan Yojana)
 
-IDBI Assistant Manager Exam 2019 · 2019 · Artistic Awards · Current Affairs
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Financial Inclusion · Covered in AC
 
-106. **Indian Winners of 2018 Ramon Magsaysay Award**
+306. **Who launched Micro Bachat Yojana?**
 
-**Answer:** Bharat Vatwani and Sonam Wangchuk
+**Answer:** LIC
 
-IDBI Assistant Manager Exam 2019 · 2019 · Magsaysay Award · Covered in AC
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Insurance Schemes · Covered in AC
 
-107. **Who was conferred with Knight of the Order of Arts and Letters (Chevalier dans l'Ordre des Arts et des Lettres)?**
+307. **GOI formulated its forest policy for the first time in which of the following year?**
 
-**Answer:** Kalki Koechlin
+**Answer:** 1952
 
-IDBI Assistant Manager Exam 2019 · 2019 · Cultural Awards · Covered in AC
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Environmental Policy · Static GK
 
-108. **Man Booker International Prize 2019: Jokha Alharthi wins for Celestial Bodies is related to which country**
+308. **'Hawa Ane De' is a campaign launched by which ministry**
 
-**Answer:** Oman
+**Answer:** Ministry of Environment, Forest and Climate Change
+
+LIC AAO Mains Exam 2019 · 2019 · Environmental Campaigns · Covered in AC
+
+309. **'Golden Card' Permanent Residency Scheme is launched by**
+
+**Answer:** The United Arab Emirates (UAE). Covered in AC
+
+LIC AAO Mains Exam 2019 · 2019 · Visa and Residency · Current Affairs
+
+310. **The Committee for Draft National Education Policy**
+
+**Answer:** Dr K. Kasturirangan
+
+LIC AAO Mains Exam 2019 · 2019 · Committees and Policies · Covered in AC
+
+311. **Haryana Chief Minister Manohar Lal Khattar has invited which country to be the partner country for this year's 'Gita Jayanti Mahotsav'**
+
+**Answer:** Nepal
+
+LIC HFL Assistant Exam 2019 · 2019 · State Events · Covered in AC
+
+312. **One Nation-one Ration Card scheme implemented on a pilot basis in four states**
+
+**Answer:** Gujarat, Maharashtra, Telangana, and Andhra Pradesh
+
+LIC HFL Assistant Exam 2019 · 2019 · Public Welfare · Covered in AC
+
+313. **What is the limit for GST turnover to enroll for Pradhan Mantri Laghu Vyapari Maan-Dhan Yojana (PMLVMDY). Under this scheme, all shopkeepers, retail traders, and self-employed persons are assured a minimum monthly pension of Rs. 3,000/- month after attaining the age of 60 years?**
+
+**Answer:** 1.5 crore
+
+LIC HFL Assistant Exam 2019 · 2019 · Pension Scheme · Covered in AC
+
+314. **Paisa scheme platform launched by which bank**
+
+**Answer:** Allahabad Bank.
+
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Banking Linked Schemes · Covered in AC
+
+315. **'S' in Kusum Scheme stands for**
+
+**Answer:** Suraksha.
+
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Scheme Abbreviations · Covered in AC
+
+316. **"Per drop more crop" under which scheme**
+
+**Answer:** Pradhan Mantri Krishi Sinchayee Yojana.
+
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Agricultural Schemes · Covered in AC
+
+317. **The state which is set to become the first state in India to roll out Universal Basic Income**
+
+**Answer:** Sikkim
+
+NIACL AO Mains Exam 2019 · 2019 · State Government Schemes · Covered in AC
+
+318. **Pradhan Mantri Vaya Vandana Yojana: Minimum Entry Age**
+
+**Answer:** 60 years
+
+NIACL AO Mains Exam 2019 · 2019 · Social Security Schemes · Covered in AC
+
+319. **Which state launches 'One Family, One Job' scheme**
+
+**Answer:** Sikkim
+
+NIACL AO Mains Exam 2019 · 2019 · State Welfare Schemes · Covered in AC
+
+320. **Which ministry launched the Pradhan Mantri innovative learning program called "Dhruv"?**
+
+**Answer:** Human resource development ministry (HRD)
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Learning Program · Current Affairs
+
+321. **Damanganga-Pinjal river linking project will fulfill water needs till 2060 in-?**
+
+**Answer:** , Mumbai, Maharashtra.
+
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · River Projects · Covered in AC
+
+322. **Which state government would set up a first-of-its-kind elephant rehabilitation centre at an outlay of Rs 105 crore?**
+
+**Answer:** Kerala
+
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · State Welfare · Covered in AC
+
+323. **The Stand Up India Scheme has been extended up to \_\_\_\_**
+
+**Answer:** 2025
+
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Startup Schemes · Covered in AC
+
+324. **One woman in every Self Help Group(SHG) with a Jan Dhan Bank Account to get an overdraft of**
+
+**Answer:** Rs.5,000
+
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Financial Inclusion · Covered in AC
+
+325. **According to the National annual rural sanitation survey 2018-19, what % of households in rural India accessed toilets**
+
+**Answer:** 93%
+
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Sanitation Data · Current Affairs
+
+326. **The government has allocated loans up to Rs 350 crore for 2019-20 for \_\_\_\_ interest subvention to GST-registered MSMEs on fresh and or on incremental loans under the interest subvention scheme for MSMEs.**
+
+**Answer:** 2%
+
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · MSME Support · Covered in AC
+
+327. **A new scheme, to promote processing in the fisheries and allocated an estimated Rs 3,737 crore for the newly carved out Ministry of Fisheries, Animal Husbandry, and Dairying is**
+
+**Answer:** PMMSY
+
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Fisheries Sector · Covered in AC
+
+328. **One woman in every Self Help Group(SHG) will be made eligible for a loan up to\_\_\_\_ under the MUDRA scheme**
+
+**Answer:** Rs 1 lakh
+
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Mudra Loans · Covered in AC
+
+329. **Under Solar Charkha Mission, the Government will disburse subsidy of Rs 550 crore to thousands of artisans, generating employment in rural areas. It will cover 50 clusters across the country including in the Northeast and each cluster will employ 400 to 2,000 artisans. The Solar Charkha Mission is launched by which of the following ministry?**
+
+**Answer:** the Ministry of Micro Small & Medium Enterprises
+
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · MSME Support · Covered in AC
+
+330. **Which of the following has launched STRIDE scheme aimed at strengthening research culture and innovation in universities**
+
+**Answer:** UGC
+
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Education Research · Covered in AC
+
+331. **Under the Pradhan Mantri Laghu Vyapari Maan-Dhan Yojana scheme, pension benefits will be extended to 3 crore retail traders and shopkeepers whose annual turnover is less than**
+
+**Answer:** Rs. 1.5 crore.
+
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Pension Schemes · Covered in AC
+
+332. **Pradhan Mantri Matru Vandana Yojana**
+
+**Answer:** PMMVY is a maternity benefit program offered by the government of India under which a cash incentive of \_\_\_\_ in three installments is provided to pregnant women and lactating mothers.- Rs.5000
+
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Maternity Benefits · Current Affairs
+
+333. **The government will set up a \_\_\_\_\_\_\_ to fund, coordinate and promote research in the country**
+
+**Answer:** National Research Foundation (NRF)
+
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Research Funding · Current Affairs
+
+334. **Which state has launched the Mukhyamantri Yuva Swabhiman Yojana to provide employment for youth**
+
+**Answer:** Madhya Pradesh
+
+SBI PO Mains Exam 2019 · 2019 · State Welfare Schemes · Covered in AC
+
+335. **Which company has launched Project 'Sangam' To Boost India's Swachh Bharat Mission?**
+
+**Answer:** Microsoft
+
+SBI PO Mains Exam 2019 · 2019 · Corporate Social Responsibility · Covered in AC
+
+336. **Which state has launched a major water conservation scheme Jalamrutha?**
+
+**Answer:** Karnataka
+
+SBI PO Mains Exam 2019 · 2019 · Water Conservation Schemes · Covered in AC
+
+337. **Which insurance company has announced the launch of 'Wings', a specially designed mentorship program to empower the female workforce?**
+
+**Answer:** Aviva Life Insurance
+
+SBI PO Mains Exam 2019 · 2019 · Insurance Sector Initiatives · Covered in AC
+
+338. **In EQuIP, I stands for**
+
+**Answer:** Industrial (Enhancing the Quality of Industrial Policies) -
+
+SIB Clerk Exam 2019 · Shift 1 · 2019 · Industrial Policy · Current Affairs
+
+339. **Which state government has fixed the weight of school bags for classes 1 to 10 and made it clear that no bag should weigh than 10% of the children's average body weight?**
+
+**Answer:** Karnataka
+
+SIB Clerk Exam 2019 · Shift 1 · 2019 · Education Policy · Covered in AC
+
+340. **Which government has launched Pink Sarathi vehicles for women's safety**
+
+**Answer:** Karnataka
+
+SIB Clerk Exam 2019 · Shift 2 · 2019 · Women Safety Schemes · Covered in AC
+
+341. **Which state gets world's largest lift irrigation project?**
+
+**Answer:** Telangana
+
+SIB PO Exam 2019 · 2019 · Infrastructure Projects · Covered in AC
+
+342. **An \_\_\_\_\_ can avail business loan from INR 1 Lacs to INR 5 Crore through www.psbloansin59minutes.com.**
+
+**Answer:** MSME
+
+SIB PO Exam 2019 · 2019 · MSME Loan Portals · Covered in AC

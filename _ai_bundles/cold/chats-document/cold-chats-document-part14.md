@@ -2,826 +2,858 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 14/25]
+## FILE: `chats/document.md` [Part 14/34 · 5. Appointments & Resignations]
 
-LIC AAO Mains Exam 2019 · 2019 · Literary Awards · Covered in AC
+5. **Appointments & Resignations** **139 Qs**
 
-109. **Paani film (Marathi) won the best film on Environment conservation at National Film Awards recently which was produced by Priyanka Chopra. Who is the director of the film ?**
-
-**Answer:** -Adinath Kothare
-
-LIC HFL Assistant Exam 2019 · 2019 · Film Awards · Covered in AC
-
-110. **Which honors Pullela Gopichand with an honorary doctorate?**
-
-**Answer:** IIT Kanpur
-
-LIC HFL Assistant Exam 2019 · 2019 · Academic Honours · Covered in AC
-
-111. **Which hockey player conferred with Mohun Bagan Ratna Award 2019?**
-
-**Answer:** Keshav Dutt
-
-LIC HFL Assistant Exam 2019 · 2019 · Sports Awards · Covered in AC
-
-112. **Which company has been conferred with the 'Non-Life Insurer of The Year Award 2019 by the Assocham**
-
-**Answer:** Bharti AXA General.
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Insurance Sector Awards · Covered in AC
-
-113. **Name the Best actor in Cannes 2019**
-
-**Answer:** Antonio Banderas.
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · International Film Awards · Covered in AC
-
-114. **Man Booker Prize Winner for "Celestial Bodies"**
-
-**Answer:** Jokha Alharthi.
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Literary Awards · Covered in AC
-
-115. **Oscar Award for the Best film**
-
-**Answer:** Green Book
-
-NIACL AO Mains Exam 2019 · 2019 · Cinema Awards · Covered in AC
-
-116. **The Nobel Prize in Chemistry 2019 rewards the development of the-?**
-
-**Answer:** Lithium-Ion Battery Creators (John B. Goodenough, M. Stanley Whittingham, and Akira Yoshino share the 2019 Nobel Prize in Chemistry)
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Nobel Prize · Current Affairs
-
-117. **Michael Mayor and James Peebles have shared the 2019 Nobel Prize in which subject?**
-
-**Answer:** Physics
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Nobel Prize · Current Affairs
-
-118. **The courage in journalism award is a prize awarded by?**
-
-**Answer:** International women's media foundation
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Journalism Awards · Current Affairs
-
-119. **Who has recently won the "Peter Mackler Award" which was given for courageous journalism?**
-
-**Answer:** Paolo Borrometi (Italian Journalist)
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Journalism Awards · Current Affairs
-
-120. **Who is the winner of the PCA Award 2019?**
-
-**Answer:** Ben Stokes
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Sports Awards · Current Affairs
-
-121. **Name the books that won the 2019 Booker Prize?**
-
-**Answer:** The Testaments and Girl, Woman, Other
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Booker Prize · Current Affairs
-
-122. **Peter Handke win 2019 Nobel Prize in Literature belongs to which Country?**
-
-**Answer:** Austria
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Nobel Prize Winner · Current Affairs
-
-123. **Who won the "European golden shoe" award of the year?**
-
-**Answer:** Lionel Messi
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Football Award · Current Affairs
-
-124. **Gloria church which recently won the "UNESCO award" is located in**
-
-**Answer:** Mumbai
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · UNESCO Award · Current Affairs
-
-125. **Ethiopian Prime Minister Abiy Ahmed was announced as the winner of the Nobel peace prize for the year 2019 because of his efforts which ended two decades of hostility with a longtime enemy?**
-
-**Answer:** Eritrea
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Nobel Peace Prize · Current Affairs
-
-126. **Indian sports honors are an initiative by Sanjay Goenka, chairman, RP-SG group and ViratKohli. who was awarded the lifetime achievement award for the year 2019?**
-
-**Answer:** Legendary Athlete Milkha Singh
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Lifetime Achievement · Current Affairs
-
-127. **Who along with AyushmanKhurana won the best actor award in recently concluded "national film award"?**
-
-**Answer:** Vicky Kaushal
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Film Award · Current Affairs
-
-128. **Nobel prize for medicine was won by William G. Kaelin, Gregg L. Semenza, peter J. Ratcliffe for the reasons of?**
-
-**Answer:** For their discoveries of how cells sense and adapt to oxygen availability
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Nobel Medicine · Current Affairs
-
-129. **Who bagged the International Cricketer and Batsman of the Year award during the CEAT Cricket Rating (CCR) International awards 2019.**
-
-**Answer:** Virat Kohli
-
-SBI PO Mains Exam 2019 · 2019 · Cricket Awards · Covered in AC
-
-130. **Who became the world's first woman to cross the Atlantic Ocean solo in a Light Sports Aircraft (LSA)?**
-
-**Answer:** Captain Aarohi Pandit, a 23-year-old pilot from Mumbai.
-
-SBI PO Mains Exam 2019 · 2019 · Record-Breaking Achievements · Covered in AC
-
-131. **Railway's 'Plan Bee' Using Amplified Version Of Honey Bee Buzz To Keep Elephants Away From Tracks Wins Innovation Award. Which Railways had come up with this innovative solution to keep the elephants away from the railway tracks?**
-
-**Answer:** The Northeast Frontier Railways (NFR)
-
-SBI PO Mains Exam 2019 · 2019 · Innovation Awards · Covered in AC
-
-132. **Who was felicitated with the 54th Jnanpith Award for his "outstanding contribution to the enrichment of Indian Literature in English**
-
-**Answer:** Author Amitav Ghosh
-
-SIB Clerk Exam 2019 · Shift 1 · 2019 · Literary Awards · Covered in AC
-
-133. **Who among the following honored with VK Krishna Menon Award?**
-
-**Answer:** GD Robert Govender
-
-SIB PO Exam 2019 · 2019 · Prestigious Personal Awards · Covered in AC
-
-134. **Who receives 'Compassionate Kid Award' from PETA?**
-
-**Answer:** Derek C Lalchhanhima
-
-SIB PO Exam 2019 · 2019 · PETA Awards · Covered in AC
-
-7. **Summits, Conferences & Events** **88 Qs**
-
-**Years Covered:** 2026 (2) · 2025 (6) · 2024 (6) · 2023 (8) · 2022 (5) · 2021 (3) · 2020 (4) · 2019 (54) **Key Sub-Topics:** International Summits · BRICS Summit · Global Summits · International Summit · G20 Summits · G20 Summit Venue
+**Years Covered:** 2026 (5) · 2025 (11) · 2024 (5) · 2023 (9) · 2022 (24) · 2021 (11) · 2020 (11) · 2019 (63) **Key Sub-Topics:** Union Cabinet Ministers · Government Appointments · Political Appointments · International Appointments · World Leaders · Corporate Leadership
 
 **2026 Examinations**
 
-1. **Which country hosted the inaugural International Space Summit 2026, held in September 2026 to strengthen global cooperation in space exploration, innovation and security?**
+1. **Who is the present Chairman of NABARD?**
 
-**Answer:** France
+**Answer:** Shaji K.V.
 
-IBPS PO Mains Exam 2026 · 2026 · International Summit · Current Affairs
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · NABARD Chairman · Current Affairs
 
-2. **In which city was the 17th BRICS Summit, held under the theme "Strengthening Global South Cooperation for More Inclusive and Sustainable Governance", organised in 2025?**
+2. **Which actor was serving as the Brand Ambassador of the "Incredible India" campaign?**
 
-**Answer:** Rio de Janeiro, Brazil
+**Answer:** Amitabh Bachchan
 
-SBI PO Mains Exam 2026 · 2026 · BRICS Summit · Current Affairs
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Brand Ambassadors · Current Affairs
+
+3. **Who is the current Union Minister of New and Renewable Energy (MNRE)?**
+
+**Answer:** Pralhad Joshi
+
+SBI PO Mains Exam 2026 · 2026 · Union Cabinet Ministers · Current Affairs
+
+4. **Who is the current Managing Director (MD) and Chief Executive Officer (CEO) of the Life Insurance Corporation of India (LIC)?**
+
+**Answer:** R. Doraiswamy
+
+SBI PO Mains Exam 2026 · 2026 · Insurance Sector Appointments · Current Affairs
+
+5. **Who has been appointed as the Executive Director (ED) at the World Bank Group, representing India, Bangladesh, Bhutan and Sri Lanka?**
+
+**Answer:** Neelkanth Mishra
+
+SBI PO Mains Exam 2026 · 2026 · International Org Appointments · Current Affairs
 
 **2025 Examinations**
 
-3. **World Green Economy Summit 2025 held in \_\_\_\_\_?**
+6. **Chandrapuram Ponnusamy (C.P.) Radhakrishnan, sworn in as the 15th Vice President of India on September 12, 2025, was the former Governor of which state?**
 
-**Answer:** Dubai
+**Answer:** Maharashtra
 
-RRB PO Mains Exam 2025 · 2025 · Global Summits · Current Affairs
+IBPS PO Mains Exam 2025 · 2025 · Political Appointments · Current Affairs
 
-4. **Maritime week 2025 held in which state?**
+7. **Who was appointed as the Chair of the World Intellectual Property Organization (WIPO) Advisory Board of Judges for the 2025-2027 term?**
 
-**Answer:** Mumbai, Maharashtra
+**Answer:** Prathiba Maninder (M). Singh
 
-RRB PO Mains Exam 2025 · 2025 · Maritime Events · Current Affairs
+RRB PO Mains Exam 2025 · 2025 · International Appointments · Current Affairs
 
-5. **What is the theme of the 55th Annual Meeting of the World Economic Forum held in Switzerland in January 2025?**
+8. **Who is the Chairman of the Competition Commission of India (CCI)?**
 
-**Answer:** "Collaboration for the Intelligent Age"
+**Answer:** Ravneet Kaur
 
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · WEF Annual Meeting · Current Affairs
+RRB PO Mains Exam 2025 · 2025 · Regulatory Bodies Chiefs · Current Affairs
 
-6. **The G20 summit in 2025 is held in \_\_\_\_\_\_\_\_.- South Africa.**
+9. **Who is the current rural development minister?**
 
-**Answer:** Not provided in source
+**Answer:** Shivraj Singh Chouhan
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · G20 Summits · Current Affairs
+RRB PO Mains Exam 2025 · 2025 · Union Cabinet Ministers · Current Affairs
 
-7. **Which country was elected as the Chairman of the Executive Board of the Asia-Pacific Institute for Broadcasting Development (AIBD) during its 23rd General Conference held in Thailand in August 2025?**
+10. **Who has been recently (in January '25) appointed as Director General of Directorate General of Civil Aviation (DGCA)?**
 
-**Answer:** India
+**Answer:** Faiz Ahmed Kidwai
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · International Conferences · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · DGCA Appointment · Current Affairs
 
-8. **Where was the 89th General Meeting of the International Electrotechnical Commission (IEC) held in September 2025?**
+11. **Bahadur Singh Sagoo, elected as the new President of the Athletics Federation of India (AFI) in January 2025, is associated with which sport?**
 
-**Answer:** NEW DELHI
+**Answer:** Shot Put
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Global Meetings · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Sports Federation · Current Affairs
+
+12. **Mark Carney elected as Prime Minister of which country?**
+
+**Answer:** Canada
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · World Leaders · Current Affairs
+
+13. **Who is the Ministry of State for Jal Shakti**
+
+**Answer:** RaJ Bhushan Choudhary and V. Somanna
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Union Ministers · Current Affairs
+
+14. **Who is the current Chief Minister of Odisha?**
+
+**Answer:** Mohan Charan Majhi
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Chief Ministers · Current Affairs
+
+15. **\_\_\_\_\_\_\_ has been appointed as the Director of the All India Institute of Ayurveda?**
+
+**Answer:** Pradeep Kumar Prajapat
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Head of Institutions · Current Affairs
+
+16. **In March 2025, the Government of India (GoI) set up an Inter-Ministerial-Industry Committee on Fintech (IMICF), which will be chaired by whom?**
+
+**Answer:** Nagaraju Maddirala
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Government Committee Appointments · Current Affairs
 
 **2024 Examinations**
 
-9. **ICC annual conference 2024 held at which place?**
+17. **Partha Pratim Sengupta has been appointed as the Managing Director and Chief Executive Officer of Bandhan Bank, previously he held the same position in which of the following banks?**
 
-**Answer:** Colombo, Sri Lanka
+**Answer:** Indian Overseas Bank
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · International Cricket Conference · Current Affairs
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Banking Appointments · Current Affairs
 
-10. **Where is 1st Nuclear Energy Summit 2024 held**
+18. **Who has been re-elected unanimously as the IOC from India at the 142nd IOC session in Paris?**
 
-**Answer:** Brussels, Belgium
+**Answer:** Nita Ambani
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Nuclear Energy Summit · Current Affairs
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Sports Appointments · Current Affairs
 
-11. **Which Exercise that tackles key global issues in geopolitics and geo-economics by fostering cross-sectoral discussions among heads of state, ministers?**
+19. **Pavel Durov, founder and Chief Executive Officer(CEO) of '\_\_\_\_\_\_\_ was arrested in Paris, France.**
 
-**Answer:** Raisina Dialogue
+**Answer:** Telegram
 
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Global Geopolitical Summit · Current Affairs
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Tech CEO Arrest · Current Affairs
 
-12. **Which country will host the G20 Summit in 2025?**
+20. **Who took charge as Registrar general and census commissioner of India**
 
-**Answer:** Not provided in source
+**Answer:** Shri Mritunjay Kumar Narayan
 
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · G20 Summit Hosting · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Census Commissioner Appointment · Current Affairs
 
-13. **Which of the following personalities does not head the G20 sherpa?**
+21. **GoI has constituted Dr Arvind Panagariya as Chairman of 16th Finance Commission of India .**
 
-**Answer:** Girish Chandra Murmu
+**Answer:** Dr Arvind Panagariya is \_\_\_\_\_\_\_\_. Former vice chairman NITI Aayog
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · G20 Sherpa · Current Affairs
-
-14. **Davos Summit is also known as \_\_\_\_\_\_\_\_\_\_.- World Economic Forum**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · WEF Davos · Static GK
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Finance Commission · Current Affairs
 
 **2023 Examinations**
 
-15. **The 3rd global initiative led by India Involvement after ISA, CDRI**
+22. **Who is the current Managing Director (MD) and Chief Executive Officer (CEO) of HDFC Bank?**
 
-**Answer:** Biofuels Alliance
+**Answer:** Sashidhar Jagdishan
 
-IBPS PO Mains Exam 2023 · 2023 · Global Alliances · Current Affairs
+IBPS RRB OA 2023 · 2023 · Bank MD & CEO · Current Affairs
 
-16. **Question related to COP 26**
+23. **Question related to the Ambassador of India with a different country?**
+
+**Answer:** Doraiswami- for United Kingdom
+
+IBPS RRB OA 2023 · 2023 · Diplomatic Appointments · Current Affairs
+
+24. **Who is the current chairman of Vedanta Group?**
+
+**Answer:** -Anil Agarwal
+
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Corporate Leadership · Current Affairs
+
+25. **Which of the following international companies is/are led by an Indian Origin CEO?**
+
+**Answer:** a) Alphabet b) IBM c) Adobe d) Starbucks
+
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Global CEOs · Current Affairs
+
+26. **Ajay Banga has been nominated by US President Joe Biden to head the World Bank.**
+
+**Answer:** Ajay Banga was the CEO of which company?- Mastercard
+
+LIC AAO mains exam 2023 · 2023 · International Appointments · Current Affairs
+
+27. **Who is currently serving as the G20 Sherpa?**
+
+**Answer:** Amitabh Kant
+
+LIC ADO Mains Examination 2023 · 2023 · Government Appointments · Current Affairs
+
+28. **In PM CARES Fun, Rajiv Mehrishi, Anand Shah & \_\_\_\_\_\_\_ was nominated as a member of the Advisory Board?**
+
+**Answer:** Sudha Murthy
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · PM CARES Board · Current Affairs
+
+29. **R Gandhi has been appointed as the chairman of YES Bank for the \_\_\_\_\_\_\_ years- 3 years**
 
 **Answer:** Not provided in source
 
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Climate Conferences · Current Affairs
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Bank Chairman Appointment · Current Affairs
 
-17. **Which country will host the 28th Conference of the Parties (COP 28) of the United Nations Framework Convention on Climate Change (UNFCCC)?**
+30. **Who was appointed as the Chair of Business 20 (B20)?**
 
-**Answer:** United Arab Emirates (UAE)
+**Answer:** N Chandrasekaran
 
-LIC AAO mains exam 2023 · 2023 · Climate Change Conference · Current Affairs
-
-18. **Which country will host the 15th BRICS summit in August 2023?**
-
-**Answer:** South Africa
-
-LIC AAO mains exam 2023 · 2023 · BRICS Summit · Current Affairs
-
-19. **In November, India held the 2+2 ministerial dialogues with which countries?**
-
-**Answer:** United States & Australia
-
-RBI Assistant MAINS Exam 2023 · 2023 · Ministerial Dialogue · Current Affairs
-
-20. **Which country will host the COP29?**
-
-**Answer:** Azerbaijan
-
-RBI Assistant MAINS Exam 2023 · 2023 · Climate Change Summit · Current Affairs
-
-21. **Who chaired the 14th BRICS Summit in Beijing, China on June, 2022?**
-
-**Answer:** Chinese President Xi Jinping
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · BRICS Summit Chair · Current Affairs
-
-22. **Who is the Chief Guest of 21st World Congress of Accountants (WCOA) in November 2022?**
-
-**Answer:** -Om Birla, Speaker of Lok Sabha
-
-SBI PO Mains Exam 2023 · 2023 · Professional congress event · Current Affairs
+SBI PO Mains Exam 2023 · 2023 · B20 Chairperson · Current Affairs
 
 **2022 Examinations**
 
-23. **In which city the '48th G7 summit 2022' was held?**
-
-**Answer:** Bavarian Alps, Germany
-
-IBPS CLERK Mains Exam 2022 · 2022 · G7 Summit Venue · Current Affairs
-
-24. **Which city is the Cultural & Tourism Capital city of the Shanghai Cooperation Organization (SCO)?**
-
-**Answer:** -Varanasi, Uttar Pradesh
-
-IBPS PO Mains Exam 2022 · 2022 · International Summits · Current Affairs
-
-25. **The 14th edition of World Spice Congress (WSC) will be held at \_\_\_\_\_\_\_ in February 2023**
-
-**Answer:** Navi Mumbai, Maharashtra.
-
-IBPS PO Mains Exam 2022 · 2022 · Global Events · Current Affairs
-
-26. **Question abouts 38th Meeting of Ministerial Level Joint Rivers Commission of India and Bangladesh at New Delhi.**
+31. **In Feb'22, \_\_\_\_\_\_\_\_\_ became the 1st Woman to be appointed as the chairman of the Securities and Exchange Board of India (SEBI) for the period of 3years. -Madhabi Puri Buch**
 
 **Answer:** Not provided in source
 
-IBPS RRB PO Mains Exam 2022 · 2022 · Bilateral River Commissions · Current Affairs
+ESIC UDC Mains Exam 2022 · 2022 · Regulatory Appointments · Current Affairs
 
-27. **Where was the 13th Asia-Europe Meeting (ASEM) Summit held?**
+32. **Amitabh Kant was appointed as India's new\_\_\_\_\_\_\_\_\_for the Group of Twenty (G20)?**
 
-**Answer:** -Phnom Penh, Cambodia
+**Answer:** Sherpa
 
-SBI PO Mains Exam 2022 · 2022 · ASEM Summit Venue · Current Affairs
+IBPS CLERK Mains Exam 2022 · 2022 · G20 Sherpa Appointment · Current Affairs
+
+33. **When did Shinzo Abe become Prime Minister (PM) for the first time?**
+
+**Answer:** 26 September 2006
+
+IBPS CLERK Mains Exam 2022 · 2022 · Political History · Current Static GK
+
+34. **Ruchir Sharma resigned from the position of Chief Global Strategist of which investment company?**
+
+**Answer:** -Morgan Stanley Investment Management
+
+IBPS CLERK Mains Exam 2022 · 2022 · Corporate Leaders · Current Affairs
+
+35. **Following Liz Truss's short period resignation, Rishi Sunak was appointed as the \_\_\_\_\_\_ Prime Minister (PM) of the United Kingdom (UK). -57th**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2022 · 2022 · Global Leaders · Current Affairs
+
+36. **Who recently became the Chairperson of IN-SPACe?**
+
+**Answer:** -Pawan Kumar Goenka
+
+IBPS PO Mains Exam 2022 · 2022 · IN-SPACe Chair · Current Affairs
+
+37. **Centre Constitutes Delimitation Commission headed by. -Ranjana Prakash Desai**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2022 · 2022 · Commission Head · Current Affairs
+
+38. **Hindustan Unilever Limited's Chairman Sanjiv Mehta recently got appointed as the President of which organisation?**
+
+**Answer:** -FICCI
+
+IBPS PO Mains Exam 2022 · 2022 · Chamber of Commerce · Current Affairs
+
+39. **Manoj Chandrashekhar Pande was appointed as the 29th chief of which organisation?**
+
+**Answer:** Chief of Army Staff of India
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · Army Chief Appointment · Current Affairs
+
+40. **Who was appointed as the 23rd Prime Minister (PM) of Pakistan?**
+
+**Answer:** Mian Mohammad Shehbaz Sharif
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · Pakistan PM Appointment · Current Affairs
+
+41. **Who was appointed as the 22nd Lieutenant Governor (LG) of the National Capital Territory of Delhi (NCT-Delhi)?**
+
+**Answer:** Vinai Kumar Saxena
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · Delhi LG Appointment · Current Affairs
+
+42. **Who was the 'Chief Economic Advisor' (CEA) for the Ministry of Finance?**
+
+**Answer:** V. Anantha Nageswaran
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · Chief Economic Advisor · Current Affairs
+
+43. **Name the personality who was appointed as the Foreign Secretary of India.-Vinay Mohan Kwatra**
+
+**Answer:** Not provided in source
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · Foreign Secretary · Current Affairs
+
+44. **Name the personality who took charge as the Indian Envoy to Ukraine.-Harsh Kumar Jain**
+
+**Answer:** Not provided in source
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · Diplomatic Appointment · Current Affairs
+
+45. **Who was appointed as the Chairman of the board of directors of Reliance Jio Infocomm Ltd?**
+
+**Answer:** Akash Ambani
+
+IBPS RRB PO Mains Exam 2022 · 2022 · Corporate Leadership · Current Affairs
+
+46. **Who is the chief executive officer (CEO) of Infosys?**
+
+**Answer:** -Salil Parekh
+
+IBPS RRB PO Mains Exam 2022 · 2022 · Corporate Leadership · Current Affairs
+
+47. **Who is the Founder of Zomato?**
+
+**Answer:** Deepinder Goyal
+
+IBPS RRB PO Mains Exam 2022 · 2022 · Corporate Founders · Current Static GK
+
+48. **\_\_\_\_\_\_\_ Became the first woman combat aviator to join the Indian Army Aviation Corps as a helicopter pilot. -Abhilasha Barak (Haryana)**
+
+**Answer:** Not provided in source
+
+IBPS RRB PO Mains Exam 2022 · 2022 · Defence Appointments · Current Affairs
+
+49. **Who was elected (in March'22) as the Director-General of the International Labour Organization" with effect from October 2022?**
+
+**Answer:** Gilbert Houngbo
+
+RBI Assistant Mains Exam 2022 · 2022 · ILO Leadership Election · Current Affairs
+
+50. **In March 2022, Indian Army launched the chair of excellence in memory of \_\_\_\_\_\_\_ at the United Service Institution of India (USI).**
+
+**Answer:** Bipin Rawat
+
+RBI Assistant Mains Exam 2022 · 2022 · Army Chair Excellence · Current Affairs
+
+51. **Match the following Companies with their respective CEOs:**
+
+**Answer:** (Here all are Correctly matched)
+
+SBI PO Mains Exam 2022 · 2022 · Company CEO List · Current Affairs
+
+52. **ii. Alphabet**
+
+**Answer:** Sundar Pichai
+
+SBI PO Mains Exam 2022 · 2022 · Alphabet CEO · Current Affairs
+
+53. **iii. Microsoft**
+
+**Answer:** Satya Nadella
+
+SBI PO Mains Exam 2022 · 2022 · Microsoft CEO · Current Affairs
+
+54. **v. Micron Technology**
+
+**Answer:** Sanjay Mehrotra
+
+SBI PO Mains Exam 2022 · 2022 · Micron CEO · Current Affairs
 
 **2021 Examinations**
 
-28. **51st IFFI held in Goa. Who was the head of the jury?**
+55. **R S Sharma appointed as the CEO of National Health Authority who succeeds?**
 
-**Answer:** Pablo cesar
+**Answer:** Indu Bhushan
 
-IBPS PO Mains Exam · 2021 · Film Festival Jury · Current Affairs
+IBPS Clerk Mains Exam · 2021 · Government Appointments · Current Affairs
 
-29. **The G-20 summit will be hosted by India in which year?**
+56. **Who is the CEO of Twitter?**
 
-**Answer:** 2023
+**Answer:** Jack Dorsey
 
-IBPS RRB Clerk Mains Exam · 2021 · G-20 summit host · Current Affairs
+IBPS Clerk Mains Exam · 2021 · Corporate Leaders · Current Affairs
 
-30. **What is the theme of the 15th G20 (Group of Twenty) leaders Summit held by Saudi Arabia on November 21-22 2020?**
+57. **Name of the Indian American US Air force Colonel selected as the commander of the space X screw 3 mission to the International space station by NASA and the European space agency.?**
 
-**Answer:** Realizing Opportunities of the 21st Century For All
+**Answer:** Raja Chari
 
-IBPS RRB PO Mains Exam · 2021 · G20 Summit Theme · Current Affairs
+IBPS PO Mains Exam · 2021 · Space Mission Leadership · Current Affairs
+
+58. **Industrialist 'Shiv Nadar' is related to which organization?**
+
+**Answer:** HCL
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Industrialist Affiliations · Static GK
+
+59. **Name the airline company that was launched by stock market investor 'Rakesh Jhunjhunwala'.**
+
+**Answer:** Akasa
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Aviation Industry · Current Affairs
+
+60. **In May 2021, N Rangaswamy became the Chief Minister of Puducherry for the \_\_\_\_ time.**
+
+**Answer:** 4th
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Political Appointments · Current Affairs
+
+61. **Who is the Chairman of the Economic Advisory Council to the Prime Minister (EAC-PM)?**
+
+**Answer:** Bibek Debroy
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Economic Advisory Council · Current Affairs
+
+62. **Who is the Chief Statistician of India (CSI)?**
+
+**Answer:** GP Samanta
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Statistical Authority · Current Affairs
+
+63. **Who is the MD & CEO of ICICI Bank?**
+
+**Answer:** Sandeep Bakshi
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Bank Leadership · Current Affairs
+
+64. **Narinder Batra was appointed as the President of which organisation?**
+
+**Answer:** International Hockey Federation
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Sports Federations · Current Affairs
+
+65. **Who is the 1st women chairperson of SAIL (Steel Authority of India Limited)?**
+
+**Answer:** Soma Mondal
+
+SBI PO Mains Exam · 2021 · SAIL Chairperson · Current Affairs
 
 **2020 Examinations**
 
-31. **107th indian science Congress was held in which city?**
+66. **Vijay Kumar Iyer appointed as liquidator of which payments bank?**
 
-**Answer:** Bengaluru, Karnataka.
+**Answer:** Aditya Birla idea payments bank.
 
-IBPS Clerk Mains Exam 2020 · 2020 · Indian Science Congress · Current Affairs
+IBPS Clerk Mains Exam 2020 · 2020 · Liquidator appointment · Current Affairs
 
-32. **What was the theme of Delhi book fair 2020?**
+67. **Hemant Soren has been appointed as the chief minister of which state?**
 
-**Answer:** Gandhi: the writers' writer.
+**Answer:** Jharkhand.
 
-IBPS Clerk Mains Exam 2020 · 2020 · Delhi book fair · Current Affairs
+IBPS Clerk Mains Exam 2020 · 2020 · CM appointment · Current Affairs
 
-33. **India - U.S. 2+2 Ministerial Dialogue is represented by ministries in the form of ?**
+68. **Who is the CEO of HDFC (Housing Development Finance Corporation) ?**
 
-**Answer:** Ministry of External Affairs, Defence Ministry.
+**Answer:** Sashidhar Jagdishan
 
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Diplomatic Dialogue Format · Current Affairs
+RBI Assistant Mains 2020 · 2020 · Banking Leadership · Current Affairs
 
-34. **The inauguration of new buildings of Rani Lakshmi Bai Central Agricultural University held at?**
+69. **Who is the chairman of TRAI?**
 
-**Answer:** Jhansi, Uttar Pradesh
+**Answer:** P D Vaghela
 
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Inauguration Events · Current Affairs
+SBI Clerk Mains 2020 · Shift 1 · 2020 · TRAI Chairman Appointment · Current Affairs
+
+70. **Who is currently the Chairperson of the Parliamentary Standing Committee of Finance?**
+
+**Answer:** Sri Jayanth Sinha
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Committee Chairperson · Current Affairs
+
+71. **Who is the Prime Minister (PM) of Japan?**
+
+**Answer:** Yoshihide Suga
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Prime Minister Appointment · Current Affairs
+
+72. **Who was appointed as Chairman of the National Institute of Public Finance and Policy?**
+
+**Answer:** Urjit Patel
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · New Appointments · Current Affairs
+
+73. **Who is the founder and executive chairman of India's leading online travel company, MakeMyTrip Limited?**
+
+**Answer:** Deep Kalra
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Corporate Leaders · Current Affairs
+
+74. **Who is the first chairman of the National Medical Commission?**
+
+**Answer:** Suresh Chandra Sharma
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · New Appointments · Current Affairs
+
+75. **Who is the MD & CEO of Bank of Baroda?**
+
+**Answer:** Sanjiv Chadha
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Bank CEOs · Current Affairs
+
+76. **Who is the head of the Internal Working Group to review extant ownership guidelines and corporate structure for Indian private sector banks?**
+
+**Answer:** Prasanna Kumar Mohanty
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Committee Heads · Current Affairs
 
 **2019 Examinations**
 
-35. **G-20 Finance Ministers and central bank governors meeting was held in**
+77. **Arif Mohammad Khanis a former cabinet minister in the union of India and is currently serving as the Governor of?**
 
-**Answer:** Fukuoka, Japan
+**Answer:** Kerala
 
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Global Summits · Covered in AC
+EPFO Assistant Mains Exam 2019 · 2019 · State Governors · Current Affairs
 
-36. **The UN Climate Action Summit 2019 was held in which city?**
+78. **Name the Mongolian president, who has visited India recently?**
 
-**Answer:** New York, USA
+**Answer:** Khaltmaagiin Battulga
 
-EPFO Assistant Mains Exam 2019 · 2019 · Climate Summits · Current Affairs
+EPFO Assistant Mains Exam 2019 · 2019 · Foreign Dignitaries · Current Affairs
 
-37. **India International Science Festival (IISF) was held in which place**
+79. **Name the MD of the State Bank Of India (SBI) who has been appointed as managing director (MD)and Chief financial officer (CFO) of the World Bank (WB)?**
 
-**Answer:** Kolkata, West Bengal
+**Answer:** Anshula Kant
 
-EPFO Assistant Mains Exam 2019 · 2019 · Science Festivals · Current Affairs
+EPFO SSA Mains Exam 2019 · 2019 · International Appointments · Current Affairs
 
-38. **The 64th Commonwealth Parliamentary Conference (CPC) for 2019 was held in?**
+80. **The Minister of Micro, Small and Medium Enterprises(MSME) is**
 
-**Answer:** Kampala, Uganda
+**Answer:** Nitin Jairam Gadkari
 
-EPFO Assistant Mains Exam 2019 · 2019 · Parliamentary Conferences · Current Affairs
+ESIC UDC Mains Exam 2019 · 2019 · Union Cabinet Ministers · Covered in AC
 
-39. **The Commonwealth Finance Ministers Meeting was held in which place?**
+81. **The Minister of Consumer Affairs, Food and Public Distribution is**
 
-**Answer:** Washington D.C, US
+**Answer:** Ram Vilas Paswan.
 
-EPFO Assistant Mains Exam 2019 · 2019 · Finance Ministers Meetings · Current Affairs
+ESIC UDC Mains Exam 2019 · 2019 · Union Cabinet Ministers · Covered in AC
 
-40. **The Prime Minister of India Shri Narendra Modi and the President of the People's Republic of China Mr Xi Jinping held their Second Informal Summit in**
+82. **The Minister of Labour and Employment is**
 
-**Answer:** Chennai, Tamil Nadu
+**Answer:** Santosh Gangwar
 
-EPFO Assistant Mains Exam 2019 · 2019 · Diplomatic Summits · Current Affairs
+ESIC UDC Mains Exam 2019 · 2019 · Union Cabinet Ministers · Covered in AC
 
-41. **Prime Minister, Narendra Modi inaugurated the Gandhi peace garden at the UN headquarters in which place?**
+83. **The Prime Minister of the United Kingdom is**
 
-**Answer:** New York
+**Answer:** Boris Johnson
 
-EPFO Assistant Mains Exam 2019 · 2019 · UN Events · Current Affairs
+ESIC UDC Mains Exam 2019 · 2019 · World Leaders · Current Affairs
 
-42. **The 5thEastern Economic Forum (EEF)Summit was held in which place?**
+84. **The first woman to head the Indian National Science Academy (INSA)**
 
-**Answer:** Vladivostok, Russia
+**Answer:** Chandrima Shaha
 
-EPFO SSA Mains Exam 2019 · 2019 · International Summits · Current Affairs
+ESIC UDC Mains Exam 2019 · 2019 · Leadership Appointments · Covered in AC
 
-43. **The 22nd National Conference on e-Governance Summit was held in which place?**
+85. **Who is the new Finance & Corporate Affairs Minister**
 
-**Answer:** Shillong, Meghalaya
+**Answer:** Mrs. Nirmala Sitharaman
 
-EPFO SSA Mains Exam 2019 · 2019 · National Conferences · Current Affairs
+ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Cabinet Minister Appointment · Covered in AC
 
-44. **Prime Minister Narendra Modi inaugurated the Gandhi Solar Park in which city?**
+86. **Who is the present Finance Minister**
 
-**Answer:** New York
+**Answer:** Mrs. Nirmala Sitharaman
 
-EPFO SSA Mains Exam 2019 · 2019 · International Events · Current Affairs
+ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Minister Appointment · Covered in AC
 
-45. **The India Economic Summit of the World Economic Forum (WEF) was held in which city?**
+87. **New CM of Andhra Pradesh**
 
-**Answer:** NewDelhi
+**Answer:** Jaganmohan Reddy
 
-EPFO SSA Mains Exam 2019 · 2019 · Global Summits · Current Affairs
+ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · State CM Appointment · Covered in AC
 
-46. **The United Nations(UN) climate change summit 2019 venue in which city?**
+88. **Who has been named as the goodwill ambassador of the Indian team for the Street Child Cricket World Cup**
 
-**Answer:** New York
+**Answer:** Mithali Raj
 
-EPFO SSA Mains Exam 2019 · 2019 · UN Summits · Current Affairs
+ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Goodwill Ambassador · Covered in AC
 
-47. **The Venue of G20 summit 2019**
+89. **Supreme Court appoints BCCI's first ombudsman, former judge**
 
-**Answer:** Osaka, Japan
+**Answer:** DK Jain
 
-ESIC UDC Mains Exam 2019 · 2019 · G20 Summit · Covered in AC
+ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Legal Official Appointment · Covered in AC
 
-48. **PM. Modi attended G-20 2019 summit at**
+90. **The new President of Federation of Indian Export Organisations(FIEO)**
 
-**Answer:** Osaka, Japan
+**Answer:** Sharad Kumar Saraf
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · G20 Summit Details · Covered in AC
+FCI Mains Exam 2019 · 2019 · Organizational Appointments · Covered in AC
 
-49. **G-20 summit 2020 will host by**
+91. **Who has been reappointed as the National Security Adviser (NSA)?**
 
-**Answer:** Saudi Arabia
+**Answer:** Ajit Doval
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · G20 Summit Venue · Covered in AC
+FCI Mains Exam 2019 · 2019 · Government Appointments · Covered in AC
 
-50. **First-ever India International Cooperatives Trade Fair (IICTF) was held in**
+92. **New Leader Of Rajya Sabha**
 
-**Answer:** New Delhi (India) Covered in AC
+**Answer:** Union Minister Thawar Chand Gehlot
 
-FCI Mains Exam 2019 · 2019 · Trade Fairs · Current Affairs
+FCI Mains Exam 2019 · 2019 · Political Appointments · Covered in AC
 
-51. **The Chief Guest of 2019 Republic Day parade**
+93. **Who gets Cabinet rank recently?**
 
-**Answer:** South African President Cyril Ramaphosa
+**Answer:** Ajith Doval(National Security Advisor)
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Republic Day Guests · Covered in AC
+FCI Mains Exam 2019 · 2019 · Government Appointments · Covered in AC
 
-52. **The location of 2019 Pravasi Bharatiya Divas**
+94. **Indian Navy chief**
 
-**Answer:** Varanasi
+**Answer:** Karambir Singh
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Pravasi Bharatiya Divas · Covered in AC
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Naval Chief · Covered in AC
 
-53. **The 2019 G20 summit**
+95. **The first Lokpal of India or anti-corruption watchdog is**
 
-**Answer:** Japan
+**Answer:** Justice Pinaki Chandra Ghose
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · G20 Summits · Covered in AC
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Lokpal Appointments · Covered in AC
 
-54. **2019 BRICS summit**
+96. **Which of the following options is wrong?**
 
-**Answer:** Brazil
+**Answer:** \[Finance Minister - Piyush Goyal\](Correct Options - Amit Shah - Home Minister, Rajnath Singh - Defence Minister, Thawar Chand Gehlot - Minister of Social Justice and Empowerment)
 
-IBPS Clerk Mains Exam 2019 · 2019 · International Summit · Covered in AC
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Cabinet Ministers · Covered in AC
 
-55. **Venue of academy awards 2019**
+97. **Arunachal Pradesh CM**
 
-**Answer:** L.A, US
+**Answer:** Pema Khandu
 
-IBPS Clerk Mains Exam 2019 · 2019 · Global Event · Current Affairs
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · State CMs · Covered in AC
 
-56. **Department of Industrial Policy and Promotion (DIPP) hosts conference on Global Digital Content Market (GDCM) in which city?**
+98. **Executive Director for UN Women**
 
-**Answer:** -NewDelhi
+**Answer:** Anita Bhatia
 
-IBPS Clerk Mains Exam 2019 · 2019 · Policy Conference · Covered in AC
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · International Bodies · Covered in AC
 
-57. **2019 United Nations Climate Change Conference (COP25) is scheduled to hold in which country?**
+99. **The chairman of Indian Banking Association(IBA)**
 
-**Answer:** Madrid, Spain
+**Answer:** Sunil Mehta
 
-IBPS PO Main Exam 2019 · 2019 · International Climate Summits · Current Affairs
+IBPS Clerk Mains Exam 2019 · 2019 · Banking Head · Covered in AC
 
-58. **The venue of BRICS informal summit 2019**
+100. **The chairman of HDFC Bank**
 
-**Answer:** Osaka, Japan
+**Answer:** Deepak Parekh
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · BRICS Summit · Covered in AC
+IBPS Clerk Mains Exam 2019 · 2019 · Banking Head · Covered in AC
 
-59. **Dr. Subrahmanyam Jaishankar, External Affairs Minister of India visited which country to participate in the 10th Mekong-Ganga Cooperation Ministerial Meeting (10th MGC MM)**
+101. **Who has been appointed as the 47th Chief Justice of India (CJI) of India?**
 
-**Answer:** Thailand
+**Answer:** Sharad Arvind Bobde
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Ministerial Meeting · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · Judiciary Appointments · Current Affairs
 
-60. **The Venue of 2020 G-20 Summit**
+102. **Karnam Sekar has been appointed as the chairman of Indian Overseas Bank and he was the former MD and CEO of which bank?**
 
-**Answer:** Riyadh, Saudi Arabia
+**Answer:** Dena Bank
 
-IBPS RRB PO Mains Exam 2019 · 2019 · G20 Summit Venue · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · Banking Leadership · Current Affairs
 
-61. **International Convention on World Homoeopathy Day held in**
+103. **Who is the Chairman of the high-level panel to suggest possible structures and regulations for creating 'social stock exchanges' formed by SEBI?**
 
-**Answer:** New Delhi
+**Answer:** Ishaat Husain
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Health Conventions · Covered in AC
+IBPS PO Main Exam 2019 · 2019 · High Level Committees · Current Affairs
 
-62. **11th BRICS summit 2019 venue**
+104. **Minister of Information & Broadcasting**
 
-**Answer:** Brazil
+**Answer:** Prakash Javadekar
 
-IDBI Assistant Manager Exam 2019 · 2019 · BRICS Summit Venue · Covered in AC
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Union Minister · Covered in AC
 
-63. **Which country will host G20 Summit In 2022?**
+105. **Chairman of SEBI**
 
-**Answer:** India
+**Answer:** Ajay Tyagi
 
-IDBI Assistant Manager Exam 2019 · 2019 · G20 Summit Host · Covered in AC
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Regulatory Chairman · Covered in AC
 
-64. **SCO summit 2019 was held in**
+106. **Who has become the first-ever woman to be appointed to the ICC International Panel of Match Referees**
 
-**Answer:** Kyrgyzstan
+**Answer:** GS Lakshmi
 
-LIC AAO Mains Exam 2019 · 2019 · International Summits · Covered in AC
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Sports Official · Covered in AC
 
-65. **President Ramnath Kovind recently visited which 3 African countries recently?**
+107. **The present HRD Minister of India**
 
-**Answer:** Benin, Gambia, and Guinea.
+**Answer:** Ramesh Pokhriyal
 
-LIC HFL Assistant Exam 2019 · 2019 · Presidential Visits · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · Union Cabinet Ministers · Covered in AC
 
-66. **The Venue of 11th BRICS summit 2019 is**
+108. **Who among the following appointed as first lady Vice-Chancellor of Jamia Millia Islamia (JMI)?**
 
-**Answer:** Brasília, Brazil
+**Answer:** Najma Akhtar
 
-LIC HFL Assistant Exam 2019 · 2019 · BRICS Summit · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · Institutional Appointments · Covered in AC
 
-67. **The venue of UNICEF South Asian Parliamentarian Conference on Children Right's Convention**
+109. **The chairperson of NGT(National Green Tribunal)**
 
-**Answer:** Colombo, Sri Lanka
+**Answer:** Adarsh Kumar Goel
 
-LIC HFL Assistant Exam 2019 · 2019 · International Conference · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · Statutory Body Heads · Covered in AC
 
-68. **The 8th Regional Comprehensive Economic Partnership (RCEP) Intersessional Ministerial Meeting held in**
+110. **The incumbent president of the World Bank**
 
-**Answer:** Beijing, China.
+**Answer:** David R. Malpass
 
-LIC HFL Assistant Exam 2019 · 2019 · RCEP Meeting · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · International Leadership · Covered in AC
 
-69. **The chief guest at India's 70th Republic Day**
+111. **Vikramjit Singh Sahney is the president of**
 
-**Answer:** South African President(Cyril Ramaphosa)
+**Answer:** International Chamber of Commerce (ICC) - India
 
-NIACL AO Mains Exam 2019 · 2019 · Republic Day Guest · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · Chamber of Commerce · Covered in AC
 
-70. **World Economic Forum Meeting in the Year 2020 will be held in which city?**
+112. **Chief Economic Advisor to PM**
 
-**Answer:** Davos, Switzerland
+**Answer:** Krishnamurthy Subramanian
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · International Summits · Current Affairs
+IDBI Assistant Manager Exam 2019 · 2019 · Government Appointments · Covered in AC
 
-71. **In which city, Defence minister Rajnath Singh has attended the meeting of the Council of Heads of Government (CHG) of Shanghai Cooperation Organisation (SCO)?**
+113. **The 23rd Chief Election Commissioner (CEC) of India**
 
-**Answer:** Tashkent, Uzbekistan
+**Answer:** Sunil Arora
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · International Meetings · Current Affairs
+IDBI Assistant Manager Exam 2019 · 2019 · Constitutional Bodies · Covered in AC
 
-72. **The venue of Next G20 Summit 2020?**
+114. **The first woman vice-chancellor of Jamia Millia Islamia University (JMI).**
 
-**Answer:** Riyadh, Saudi Arabia
+**Answer:** Najma Akhtar
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · International Summits · Current Affairs
+IDBI Assistant Manager Exam 2019 · 2019 · University Heads · Covered in AC
 
-73. **Which country takes the presidency of the UN convention to combat desertification presidency from China for Next 2 years?**
+115. **Who governed the Financial Stability and Development Council (FSDC) meeting which was held on June 2019?**
 
-**Answer:** India
+**Answer:** Nirmala Sitharaman
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · International Leadership · Current Affairs
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · FSDC Appointments · Covered in AC
 
-74. **The venue of the 5th World Parliament of Science Religion & Philosophy?**
+116. **The current finance minister of India**
 
-**Answer:** Pune
+**Answer:** Nirmala Sitharaman
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Educational Conferences · Current Affairs
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Cabinet Ministers · Covered in AC
 
-75. **Where is the Venue of 7th WHEF?**
+117. **The governor of West Bengal**
 
-**Answer:** Mumbai (WHEF- World Hindu Economic Forum)
+**Answer:** Jagdeep Dhankhar
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Economic Forums · Current Affairs
+LIC HFL Assistant Exam 2019 · 2019 · State Governors · Covered in AC
 
-76. **National youth parliament festival 2019 was held in**
+118. **Who is the present Chairman of LIC**
 
-**Answer:** New Delhi
+**Answer:** MR Kumar.
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Youth Programs · Current Affairs
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · LIC Leadership · Covered in AC
 
-77. **The BRICS Culture Ministers' meeting held in**
+119. **Who is the CEO of True caller?**
 
-**Answer:** Curitiba, Brazil
+**Answer:** Alan Mamedi.
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · BRICS Meeting · Current Affairs
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Corporate Leadership · Current Affairs
 
-78. **The G7 meet for the year 2020 will be held in which country**
+120. **Who is the External Affairs Minister of India**
 
-**Answer:** the USA
+**Answer:** Subrahmanyam Jaishankar.
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · G7 Meet · Current Affairs
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Cabinet Ministers · Covered in AC
 
-79. **The first-ever "India International Cooperatives Trade Fair" was held recently in which city?**
+121. **Chairman of NGT**
 
-**Answer:** New Delhi
+**Answer:** A.K.Goel
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Trade Fair · Current Affairs
+NIACL AO Mains Exam 2019 · 2019 · Constitutional/Statutory Heads · Covered in AC
 
-80. **The annual Startup India Venture Capital Summit**
+122. **Chief Information Commissioner of India**
 
-**Answer:** Goa
+**Answer:** Sudhir Bhargava
 
-Repco Bank Clerk Exam 2019 · 2019 · Entrepreneurship Summits · Covered in AC
+NIACL AO Mains Exam 2019 · 2019 · Central Government Appointments · Covered in AC
 
-81. **20 days Course in "Film Criticism & the Art of Review" at New Delhi**
+123. **Women and Child Development Minister**
 
-**Answer:** Indian Institute of Mass Communication (IIMC), New Delhi, in association with Film and Television Institute of India (FTII), Pune
+**Answer:** Maneka Gandhi
 
-Repco Bank Clerk Exam 2019 · 2019 · Educational Programs · Current Affairs
+NIACL AO Mains Exam 2019 · 2019 · Cabinet Ministers · Covered in AC
 
-82. **The 19th summit of Shanghai Cooperation Organisation (SCO 2019) held in**
+124. **Lalji Tandon is an Indian politician serving as the 22nd current Governor of?**
 
-**Answer:** Bishkek, Kyrgyzstan
+**Answer:** Madhya Pradesh
 
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · International Summits · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Political Appointments · Current Affairs
 
-83. **The International Cooperative Trade fair will be held in**
+125. **Who is the first Lieutenant Governor of the union territory of Ladakh?**
 
-**Answer:** 2019 (It will be held in New Delhi from 11th till 13th October 2019)
+**Answer:** Radha Krishna Mathur
 
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Cooperative Trade · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Government Appointments · Current Affairs
 
-84. **Which of the following Union Minister attended the G20 Ministerial Meeting on Trade and Digital Economy**
+126. **Edgar Lungu is the current president of which country?**
 
-**Answer:** Piyush Goyal (Minister of Railways and Commerce & Industry)
+**Answer:** Zambia
 
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · G20 Meetings · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · World Leaders · Current Affairs
 
-85. **The venue of BRICS Summit 2019**
+127. **Who is the present Prime Minister of Malaysia?**
 
-**Answer:** Brazil
+**Answer:** Mahathir Bin Mohama
 
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · International Summits · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · World Leaders · Current Affairs
 
-86. **During an official visit to India, which of the following country's Foreign Minister Sheikh Abdullah met with the External Affairs Minister, Dr. S Jaishankar**
+128. **Ram Vilas Paswan is the Minister of Environment, Forest and Climate Change and Minister of Information and Broadcasting of India. The Constituency of Minister Ram Vilas Paswan is**
 
-**Answer:** UAE
+**Answer:** Bihar
 
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Diplomatic Visits · Current Affairs
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Minister Constituency · Current Affairs
 
-87. **G20 Finance Ministers and Central Bank Governors Meeting held in**
+129. **Jagdeepdhankar is the present governor of**
 
-**Answer:** Japan
+**Answer:** West Bengal
 
-SBI PO Mains Exam 2019 · 2019 · G20 Meetings · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · State Governor · Current Affairs
 
-88. **Which state to host 10th National Science Film Festival of India in 2020**
+130. **Myntra appoints which pair as first brand ambassadors**
 
-**Answer:** Tripura
+**Answer:** Virat Kohli, Anushka Sharma
 
-SIB Clerk Exam 2019 · Shift 1 · 2019 · Film Festivals · Covered in AC
+Repco Bank Clerk Exam 2019 · 2019 · Brand Ambassadors · Covered in AC
 
-8. **Reports, Indices & Rankings** **166 Qs**
+131. **The new World Bank President**
 
-**Years Covered:** 2026 (6) · 2025 (24) · 2024 (15) · 2023 (24) · 2022 (24) · 2021 (22) · 2020 (13) · 2019 (38) **Key Sub-Topics:** Human Development Index · Brand Valuation · Global Economic Reports · Global Innovation Index · Educational Rankings · Liveability Index
+**Answer:** David Malpass
 
-**2026 Examinations**
+Repco Bank Clerk Exam 2019 · 2019 · International Appointments · Covered in AC
 
-1. **Which city secured the 1st rank in the category of cities with a population above 10 lakh in the Swachh Vayu Sarvekshan 2026?**
+132. **The new coach of Indian Football team**
 
-**Answer:** Lucknow
+**Answer:** Igor Stimac
 
-IBPS PO Mains Exam 2026 · 2026 · Environmental Index · Current Affairs
+Repco Bank Clerk Exam 2019 · 2019 · Sports Coaching · Covered in AC
 
-2. **According to the International Monetary Fund (IMF) July 2026 World Economic Outlook (WEO) Update, what is the projected global economic growth rate for 2026?**
+133. **Japan's New emperor**
 
-**Answer:** 3.0%
+**Answer:** Naruhito
 
-IBPS PO Mains Exam 2026 · 2026 · Global Economy · Current Affairs
+Repco Bank Clerk Exam 2019 · 2019 · Global Leaders · Covered in AC
 
-3. **National Water Informatics centre has been set up by which year?**
-
-**Answer:** Not provided in source
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Government Institutions · Current Static GK
-
-4. **Which international organisation publishes the Global Economic Prospects (GEP) report, which provides analysis and forecasts of global economic growth?**
+134. **Anshula Kant MD and CFO of**
 
 **Answer:** World Bank
 
-SBI PO Mains Exam 2026 · 2026 · Global Economic Reports · Static GK
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Global Appointments · Covered in AC
 
-5. **20.According to the Sustainable Development Report 2026, which of the following countries is not among the top five in the SDG Index?**
+135. **MD of National Housing Finance**
 
-**Answer:** Austria
+**Answer:** Sarada Kumar Hota
 
-SBI PO Mains Exam 2026 · 2026 · SDG Index Rankings · Current Affairs
+SBI PO Mains Exam 2019 · 2019 · Bank Executive Appointments · Covered in AC
 
-6. **What position does India hold globally in the supply of seafarers, according to the BIMCO-ICS Seafarer Workforce Report 2026?**
+136. **Additional Director of Yes Bank**
 
-**Answer:** 2nd
+**Answer:** R. Gandhi
 
-SBI PO Mains Exam 2026 · 2026 · Maritime Workforce Rankings · Current Affairs
+SBI PO Mains Exam 2019 · 2019 · Bank Board Appointments · Covered in AC
 
-**2025 Examinations**
+137. **The Chief of the Naval Staff**
 
-7. **To which rating did S&P Global Ratings upgrade India's credit rating in August 2025?**
+**Answer:** Karambir Singh
 
-**Answer:** BBB
+SIB Clerk Exam 2019 · Shift 2 · 2019 · Defence Appointments · Covered in AC
 
-IBPS PO Mains Exam 2025 · 2025 · Sovereign Credit Rating · Current Affairs
+138. **The youngest deputy governor post-economic liberalization**
 
-8. **Swachh vayu Survekshan 2024-2025 - Which city did not rank first?**
+**Answer:** Viral Acharya
 
-**Answer:** Not provided in source
+SIB PO Exam 2019 · 2019 · RBI Deputy Governor · Current Affairs
 
-IBPS PO Mains Exam 2025 · 2025 · Environment Rankings · Current Affairs
+139. **Chief Economic Adviser to the Government of India**
 
-9. **Who released the "Growing Retail Digital Payments: The value of Interoperability" report in 2025**
+**Answer:** Krishnamurthy Subramanian
 
-**Answer:** IMF
-
-IBPS PO Mains Exam 2025 · 2025 · Digital Payment Reports · Current Affairs
-
-10. **\_\_\_\_\_\_ of the United Nations (UN) released a report titled "Global Forest Resource Assessment (GFRA) 2025". As per the report, India ranks 9th globally**
-
-**Answer:** Food and Agriculture Organization
-
-RRB PO Mains Exam 2025 · 2025 · Forestry Reports · Current Affairs
-
-11. **As per NABARD's NAFIS report, what was the average monthly income of rural households in FY22-23?**
-
-**Answer:** Rs 12,698
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · NABARD Rural Report · Current Affairs
-
-12. **Which country was ranked 1st globally in the Network Readiness Index (NRI) 2024?**
-
-**Answer:** United States of America
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Network Readiness Index · Current Affairs
-
-13. **Which Indian states achieved the 7 Sustainable Development Goals (SDG)?**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · SDG State Performance · Current Affairs
-
-14. **Smart city top 5 in the world**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Smart City Ranking · Current Affairs
-
-15. **Which of the following is not among the four key pillars used to assess logistics performance in the LEADS 2024 report?**
-
-**Answer:** 4 key pillars (Logistics Infrastructure, Logistic Services, Operating & Regulatory Environment and Sustainable Logistics) Content- https://affairscloud.com/union-minister-piyush-goyal-releases-6th-leads- report-13-states-uts-listed-among-achievers/
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · LEADS Report Pillars · Current Affairs
-
-16. **Which cities were added in the Million Plus Cities (\> 10 Lakh population) category of the 9th edition of "Swachh Survekshan"?**
-
-**Answer:** Navi Mumbai, Indore & Surat
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Swachh Survekshan Cities · Current Affairs
-
-17. **Which organisation developed the "Global Forest Watch" report?**
-
-**Answer:** World Resources Institute
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Global Forest Watch · Current Affairs
-
-18. **Name the only Indian city on the "Global Power City Index 2024"**
-
-**Answer:** Mumbai (48th)
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Global Power Index · Current Affairs
+SIB PO Exam 2019 · 2019 · Economic Advisor Appointment · Covered in AC

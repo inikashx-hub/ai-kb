@@ -1,821 +1,775 @@
-# Subject Pack: miscellaneous (Part 50/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 50/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 18/25]
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Space Mission Details · Current Affairs
-
-73. **The National Aeronautics and Space Administration (NASA) has launched a Psyche Spacecraft Psyche mission to a unique metal-rich asteroid orbiting the Sun between \_\_\_\_\_\_\_\_(Planets).- Mars and Jupiter**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2023 · 2023 · Space Missions · Current Affairs
-
-74. **The construction of India's First 3D-Printed Post Office Building was carried out by \_\_\_\_\_\_\_\_\_ with technological support from\_\_\_\_\_\_\_\_\_\_.**
-
-**Answer:** L&T and IIT Madras
-
-IBPS PO Mains Exam 2023 · 2023 · Innovative Infrastructure · Current Affairs
-
-75. **Which country use the Iron Dome defence system?**
-
-**Answer:** Israel
-
-IBPS PO Mains Exam 2023 · 2023 · Defence Systems · Current Static GK
-
-76. **Which company has introduced generative AI to search in India, Japan?**
-
-**Answer:** Google
-
-IBPS PO Mains Exam 2023 · 2023 · Generative AI · Current Affairs
-
-77. **Which of the following is/are the moon mission?**
-
-**Answer:** Luna25, Chandrayaan - 3
-
-IBPS RRB OA 2023 · 2023 · Moon Missions · Current Affairs
-
-78. **Question related to National Quantum Mission**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Quantum Mission · Current Affairs
-
-79. **The Kavach System, which was introduced by Indian Railways, is a/an?**
-
-**Answer:** Automatic Train Protection System
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Railway Technology · Current Affairs
-
-80. **Which of the following is the Use of Chat GPT?**
-
-**Answer:** For Better Productivity
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Artificial Intelligence · Current Affairs
-
-81. **Name of the Space Mission which aims to demonstrate Human Spaceflight capability by launching a three-member crew onto an orbit of 400 km.- Gaganyaan Mission**
-
-**Answer:** Not provided in source
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Space Missions · Current Affairs
-
-82. **Indian Space Research Organisation (ISRO) launched the 2nd edition of the Small Satellite Launch Vehicle (SSLV-D2) from the first launch pad of Satish Dhawan Space Centre (SDSC) at Sriharikota, Andhra Pradesh.**
-
-**Answer:** SSLV-D2 is intended to inject EOS-07, Janus-1 and AzaadiSAT-2 satellites into \_\_\_\_\_\_\_\_\_ circular orbit. 450-km
-
-LIC AAO mains exam 2023 · 2023 · ISRO Space Launch · Current Affairs
-
-83. **The rare C/2022 E3 (ZTF) comet is visible to the naked eye in \_\_\_\_\_\_\_ color.- Green**
-
-**Answer:** Not provided in source
-
-LIC AAO mains exam 2023 · 2023 · Astronomical Event · Current Affairs
-
-84. **Which company developed the World's 1st intranasal COVID-19 vaccine, 'iNCOVACC' in collaboration with Biotechnology Industry Research Assistance (BIRAC)?**
-
-**Answer:** Bharat Biotech International Limited
-
-LIC AAO mains exam 2023 · 2023 · COVID-19 Vaccine Development · Current Affairs
-
-85. **In the new Naval Ensign "Nishaan", the Indian National flag is placed on \_\_\_\_\_\_\_\_\_\_.-Left upper canton**
-
-**Answer:** Not provided in source
-
-LIC AAO mains exam 2023 · 2023 · Naval Ensign Symbolism · Current Affairs
-
-86. **Indian Space Research Organization's (ISRO) successfully launched 'LVM3-M3 OneWeb India-2 Mission' in Earth's orbit from \_\_\_\_\_\_\_.**
-
-**Answer:** Sriharikota, Andhra Pradesh
-
-LIC ADO Mains Examination 2023 · 2023 · Space Missions · Current Affairs
-
-87. **Statement type Question related to Bharat Ncap**
-
-**Answer:** Not provided in source
-
-RBI Assistant MAINS Exam 2023 · 2023 · Automobile Safety Norms · Current Affairs
-
-88. **Question about which is not the defence PSU?**
-
-**Answer:** Options- BHEL,BEL,BDL,Mishra Dhatu Nigam Limited
-
-RBI Assistant MAINS Exam 2023 · 2023 · Public Sector Units · Static GK
-
-89. **Who launched the AI Model 'Gemini'?**
-
-**Answer:** Google
-
-RBI Assistant MAINS Exam 2023 · 2023 · AI Tech Model · Current Affairs
-
-90. **In CAPTCHA - P stands for ?**
-
-**Answer:** Public
-
-RBI Assistant MAINS Exam 2023 · 2023 · Cybersecurity Terminology · Static GK
-
-91. **Which institute developed black pepper?**
-
-**Answer:** IISR Kozhikode
-
-RBI Assistant MAINS Exam 2023 · 2023 · Agricultural Innovation · Current Affairs
-
-92. **In NavIC, what does C stand for?**
-
-**Answer:** Constellation
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · NavIC Acronym · Static GK
-
-93. **Russian woman Anna Kikina, travelled from a SpaceX flight along with 2 astronauts to ISS, at what altitude it orbits the Earth?**
-
-**Answer:** -408 km
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · ISS Orbital Altitude · Current Static GK
-
-94. **Name the Indian Naval Ship (INS) submarine that was recently (in July 22) decommissioned by the Indian Navy (IN) after serving for about 35 years in Visakhapatnam, Andhra Pradesh.- INS Sindhudhvaj**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Naval Ship Decommissioning · Current Affairs
-
-95. **Name India's first indigenous human passenger pilotless drone with the range of 25 kms launched by Prime Minister Narendra Modi in July 2022.- Varuna**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Drone Technology Launch · Current Affairs
-
-96. **Which company's iPhone manufacturing facility was inaugurated at Chengalpattu, Chennai?**
-
-**Answer:** Pegatron
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Manufacturing Units · Current Affairs
-
-97. **Indian Naval Ship (INS) Vagir of "Project 75" is which class of submarine?**
-
-**Answer:** Kalvari class
-
-SBI PO Mains Exam 2023 · 2023 · Naval submarine classification · Current Affairs
-
-98. **ChatGPT chatbot launched by OpenAI, What is the Full form of ChatGPT?**
-
-**Answer:** Chat Generative Pre-Trained Transformer
-
-SBI PO Mains Exam 2023 · 2023 · AI chatbot terminologies · Current Affairs
-
-99. **Which institute has recently (in Dec '22) launched the first electric formula racing car 'RF23'?**
-
-**Answer:** IIT Madras
-
-SBI PO Mains Exam 2023 · 2023 · Educational tech innovation · Current Affairs
-
-100. **Name the 3rd ship in the Project 15B or Visakhapatnam class of the Indian Navy. -INS-Imphal**
-
-**Answer:** Not provided in source
-
-SBI PO MAINS Exam 2023 · 2023 · Project 15B Ship · Current Affairs
-
-101. **Name the feature that has been launched by the Whatsapp business to book tickets and cabs etc.**
-
-**Answer:** a. Whatsapp Blink
-
-SBI PO MAINS Exam 2023 · 2023 · WhatsApp Business Features · Current Affairs
-
-**2022 Examinations**
-
-102. **The 3rd Edition of Exercise Dustlik (Ex-Dustlik)-2022, a joint training exercise between India and \_\_\_\_\_\_?**
-
-**Answer:** Uzbekistan
-
-ESIC UDC Mains Exam 2022 · 2022 · Military Exercises · Current Affairs
-
-103. **In Which city India's first Artificial Intelligence & Robotics Technology Park (ARTPARK) was launched?**
-
-**Answer:** Bengaluru, Karnataka.
-
-ESIC UDC Mains Exam 2022 · 2022 · Tech Infrastructure · Current Affairs
-
-104. **Which institute inaugurated (in March'22) the Petascale Supercomputer "PARAM Shakti" under the National Supercomputing Mission (NSM)?**
-
-**Answer:** IIT- Kharagpur
-
-ESIC UDC Mains Exam 2022 · 2022 · Supercomputing Mission · Current Affairs
-
-105. **Which city became India's first city to get a "Steel Slag" road?**
-
-**Answer:** Surat, Gujarat
-
-ESIC UDC Mains Exam 2022 · 2022 · Infrastructure Development · Current Affairs
-
-106. **Which country recently (in March '22) developed the "Relativistic Klystron Amplifier (RKA)" to destroy/Jam satellites in space?**
-
-**Answer:** China
-
-ESIC UDC Mains Exam 2022 · 2022 · Space Technology · Current Affairs
-
-107. **What is the abbreviation of "O" in FLOPS?**
-
-**Answer:** Operations
-
-IBPS CLERK Mains Exam 2022 · 2022 · Computer Terminology · Static GK
-
-108. **The Large Hadron Collider is the world's largest and highest-energy particle collider, is located in which country?**
-
-**Answer:** Switzerland
-
-IBPS CLERK Mains Exam 2022 · 2022 · Global Infrastructure · Static GK
-
-109. **The Indian Council of Medical Research (ICMR) announced the plans to train 100 \_\_\_\_\_\_\_\_ in a year to fight vector-borne diseases.**
-
-**Answer:** Entomologists
-
-IBPS CLERK Mains Exam 2022 · 2022 · Medical Research Training · Current Affairs
-
-110. **Which technology Network used in Crypto?**
-
-**Answer:** Decentralisation
-
-IBPS CLERK Mains Exam 2022 · 2022 · Crypto Network Technology · Static GK
-
-111. **Which Company built the First P15B Indigenous Stealth Guided Destroyer 'Visakhapatnam' that recently got inducted to the Indian Navy?**
-
-**Answer:** Mazagon Dock Shipbuilders Ltd
-
-IBPS CLERK Mains Exam 2022 · 2022 · Defence Infrastructure · Current Affairs
-
-112. **The Indian Navy commissioned INS Vela, the 4th \_\_\_\_\_\_\_ Submarine, at Mumbai. -Scorpene-** **class**
-
-**Answer:** Not provided in source
-
-IBPS CLERK Mains Exam 2022 · 2022 · Naval Commissioning · Current Affairs
-
-113. **PM Narendra Modi laid the foundation stone of C-295 Transport Aircraft Manufacturing Facility in Vadodara, Gujarat will be manufactured by \_\_\_\_\_\_\_\_.- Tata Advanced Systems Ltd**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · Aerospace Manufacturing · Current Affairs
-
-114. **The Genetic Engineering Appraisal Committee (GEAC) granted environmental clearance for which indigenously developed Genetically Modified (GM) food crop?**
-
-**Answer:** Mustard
-
-IBPS PO Mains Exam 2022 · 2022 · Agricultural Biotech · Current Affairs
-
-115. **In December 2021, James Webb Space Telescope, which was launched using an Ariane-5 rocket, reached its final destination of \_\_\_\_\_\_\_ away from Earth.**
-
-**Answer:** 15,00,000 kms (1.5 million Kms)
-
-IBPS PO Mains Exam 2022 · 2022 · Space Mission · Current Affairs
-
-116. **What is the Operational range of the Pralay Missile by DRDO?**
-
-**Answer:** -150 to 500 kms
-
-IBPS PO Mains Exam 2022 · 2022 · Missile Systems · Current Affairs
-
-117. **Which of the following application was launched for Health data sharing?**
-
-**Answer:** ABHA application
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Health Applications · Current Affairs
-
-118. **In which country, India's First & Asia's Largest International Liquid-Mirror Telescope (ILMT) was commissioned?**
-
-**Answer:** Uttarakhand
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Astronomy Research · Current Affairs
-
-119. **In which state India's 1st and largest Semiconductor Fabrication Plant is located?**
-
-**Answer:** -Karnataka
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Semiconductor Manufacturing · Current Affairs
-
-120. **WHO assigns Greek letters to COVID-19 variants, What is the Greek Numeric Value assigned for 'Omicron' variant?**
-
-**Answer:** -15th
-
-SBI PO Mains Exam 2022 · 2022 · COVID-19 Variants · Current Affairs
-
-121. **Who is the Comet C/2021 A1 that recently (in Dec'21) made its closest visit to the Earth was popularly known as?**
-
-**Answer:** -Comet Leonard
-
-SBI PO Mains Exam 2022 · 2022 · Comet Leonard · Current Affairs
-
-**2021 Examinations**
-
-122. **Which of the following technologies is used in the FASTag Toll collection System?**
-
-**Answer:** RFID(Radio-frequency identification)
-
-IBPS Clerk Mains Exam · 2021 · Payment Technology · Static Banking & Finance
-
-123. **What is the name of India's 1st Indigenous pistol developed by DRDO's Armament Research & Development Establishment (ARDE)?**
-
-**Answer:** ASMI
-
-IBPS Clerk Mains Exam · 2021 · Indigenous Weaponry · Current Affairs
-
-124. **Which country is planning to set-up a Nuclear reactor on the moon by 2026?**
-
-**Answer:** USA
-
-IBPS Clerk Mains Exam · 2021 · Space Missions · Current Affairs
-
-125. **Question related to CNG Tractor**
-
-**Answer:** Content - https://affairscloud.com/nitin-gadkari-launched-indias-1st-diesel-converted-cng-tractor/
-
-IBPS Clerk Mains Exam · 2021 · Green Energy Tech · Current Affairs
-
-126. **Which country developed a satellite made of wood, ready to be launched in 2023?**
-
-**Answer:** Japan
-
-IBPS PO Mains Exam · 2021 · Space Innovation · Current Affairs
-
-127. **UAE's space mission to Mars 'HOPE Probe Mission' was launched from which country?**
-
-**Answer:** Japan
-
-IBPS RRB Clerk Mains Exam · 2021 · Mars Mission Space · Current Affairs
-
-128. **Name the set of publishing and subscription tools launched by 'Facebook' to promote independent writers.**
-
-**Answer:** Bulletin
-
-IBPS RRB Clerk Mains Exam · 2021 · Tech Product Launches · Current Affairs
-
-129. **GoI issued an order to bring digital or online Media including OTT under the Ministry of I&B, What is the full form of OTT?**
-
-**Answer:** Over The Top
-
-IBPS RRB Clerk Mains Exam · 2021 · OTT full form · Current Affairs
-
-130. **Prime Minister Narendra Modi launched India's First Seaplane service in which district of Gujarat?**
-
-**Answer:** Kevadia
-
-IBPS RRB Clerk Mains Exam · 2021 · Seaplane service launch · Current Affairs
-
-131. **Name the Technology that uses the Internet for Storing & managing data on remote servers ?**
-
-**Answer:** Cloud computing
-
-IBPS RRB PO Mains Exam · 2021 · Cloud computing basics · Static GK
-
-132. **What are the 2 Railway projects inaugurated by PM Narendra Modi virtually for the Eastern Dedicated Freight Corridor (EDFC)?**
-
-**Answer:** New Bhaupur-New Khurja section
-
-IBPS RRB PO Mains Exam · 2021 · Railway Infrastructure Project · Current Affairs
-
-133. **Which Indian Institute of Technology has developed a virtual classroom system (a classroom-** **to-home teaching setup) named 'Mobile Masterjee'?**
-
-**Answer:** IIT Kanpur
-
-IBPS RRB PO Mains Exam · 2021 · Educational Innovation · Current Affairs
-
-134. **What is the name of the operation launched by Indian Navy on Pakistan's port city of Karachi during the 1971 Indo-Pak war?**
-
-**Answer:** Operation Trident
-
-IBPS RRB PO Mains Exam · 2021 · Naval Operations History · Static GK
-
-135. **Which technology is used in the arogya setu app to track the COVID-19 infection ?**
-
-**Answer:** Bluetooth and GPS services
-
-IBPS RRB PO Mains Exam · 2021 · Digital App Technology · Current Affairs
-
-136. **'Ganymede', the largest moon in our Solar System, is a natural satellite of which planet?**
-
-**Answer:** Jupiter
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Space Science · Static GK
-
-137. **Name the space mission that is set to be launched by NASA (in Oct'21) to probe Jupiter's Trojan asteroids. 'Lucy' mission**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Space Mission · Current Affairs
-
-138. **Name the Organization that released the AI tool**
-
-**Answer:** 'SUPACE'. Supreme Court
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · AI Judicial Tool · Current Affairs
-
-139. **Chemical Scientist Ramesh Raliya invented the World's 1st Nano Urea, which was officially introduced to market by \_\_\_\_\_\_\_\_\_\_\_\_\_ IFFCO**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Agricultural Innovation · Current Affairs
-
-140. **Which Country created the new world record for the World's fastest Internet speed at 319 Terabytes per second (Tbps)?**
-
-**Answer:** Japan
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Internet Speed Record · Current Affairs
-
-141. **The FAME II Scheme was launched by the government to provide support to EV for replacing the traditional ICE vehicles. What does 'C' stand for in ICE?**
-
-**Answer:** Internal Combustion Engine
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · EV Technology · Current Affairs
-
-142. **Which is India's 1st fully electrified Railway Zone?**
-
-**Answer:** West Central Railways
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Railway Electrification · Current Affairs
-
-143. **China developed the World's fastest Maglev \_\_\_\_\_\_\_\_ Train**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Rail Technology · Current Affairs
-
-144. **Which two countries have done wind tunnel tests before India?**
-
-**Answer:** US and Russia
-
-SBI PO Mains Exam · 2021 · Wind Tunnel Tech · Current Affairs
-
-145. **Where is Dr. APJ Abdul Kalam Missile Complex located, in which India's first advanced Hypersonic Wind Tunnel (HWT) test facility was inaugurated?**
-
-**Answer:** Hyderabad
-
-SBI PO Mains Exam · 2021 · Missile Complex Location · Current Affairs
-
-**2020 Examinations**
-
-146. **Which organisation will build 5 young scientist laboratories?**
-
-**Answer:** DRDO.
-
-IBPS Clerk Mains Exam 2020 · 2020 · DRDO Lab setup · Current Affairs
-
-147. **Exercise tiger triumph was conducted between India and which country?**
-
-**Answer:** USA.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Military exercise · Current Affairs
-
-148. **Training to astronauts for the gaganyaan mission will be provided in which country?**
-
-**Answer:** Russia.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Gaganyaan mission · Current Affairs
-
-149. **The govt plans to launch new rocket launch pad in which Indian state?**
-
-**Answer:** Tamil nadu.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Rocket launch pad · Current Affairs
-
-150. **Which organisation has put 450 of its patents for free access to industries for commercial exploitation?**
-
-**Answer:** DRDO.
-
-IBPS Clerk Mains Exam 2020 · 2020 · DRDO patent access · Current Affairs
-
-151. **The Indian Coast Guard ship CGS C-452, designed and built by?**
-
-**Answer:** Larsen & Toubro Limited
-
-RBI Assistant Mains 2020 · 2020 · Indian Coast Guard · Current Affairs
-
-152. **Which is the Navy aircraft carrier decommissioned recently?**
-
-**Answer:** INS Viraat
-
-RBI Assistant Mains 2020 · 2020 · Naval Vessels · Current Affairs
-
-153. **Malabar Naval exercise 2020 Phase- I is conducted in?**
-
-**Answer:** Bay of Bengal
-
-RBI Assistant Mains 2020 · 2020 · Naval Exercises · Current Affairs
-
-154. **Which organisation handed over the last of the Five AH-64E Apache attack helicopters to the Indian Air Force (IAF)?**
-
-**Answer:** Boeing
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Defence Deals · Current Affairs
-
-155. **What is the abbreviation of AI?**
-
-**Answer:** Artificial intelligence (AI)
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Tech Terminology · Static GK
-
-**2019 Examinations**
-
-156. **Two-week-long mega air exercise, Garuda carry out between**
-
-**Answer:** India and France
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Military Exercises · Covered in AC
-
-157. **Which becomes India's first metro to receive power from waste-to-energy**
-
-**Answer:** Delhi Metro
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Energy Initiatives · Covered in AC
-
-158. **and India as a Permanent Partners in which exercise?**
-
-**Answer:** Malabar Exercise
-
-EPFO Assistant Mains Exam 2019 · 2019 · Military Exercises · Current Affairs
-
-159. **Which country unveils 'Bavar 373' Long-range air defense system launching 12 missiles to a range of up to 250km?**
-
-**Answer:** Iran
-
-EPFO SSA Mains Exam 2019 · 2019 · Defence Tech · Current Affairs
-
-160. **Which country carried out a series of large scale multinational military exercise with China, India and Pakistan 'TSENTR-2019' as a part of shanghai cooperation organization (SCO) in the military drill?**
-
-**Answer:** Russia
-
-EPFO SSA Mains Exam 2019 · 2019 · Military Exercises · Current Affairs
-
-161. **India's first atomic power plant located in**
-
-**Answer:** Maharashtra
-
-ESIC UDC Mains Exam 2019 · 2019 · Power Plants · Covered in AC
-
-162. **Mission Sakthi is a Project of DRDO with**
-
-**Answer:** ISRO
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Defence Space Mission · Covered in AC
-
-163. **To avoid rain accident due to visual constrain Indian Railway has launched which system?**
-
-**Answer:** Tri-Netra
-
-FCI Mains Exam 2019 · 2019 · Technology Initiatives · Covered in AC
-
-164. **Light Combat Aircraft developed by HAL which was launched recently**
-
-**Answer:** Tejas
-
-IBPS Clerk Mains Exam 2019 · 2019 · Defence Technology · Covered in AC
-
-165. **India - Australia air exercise**
-
-**Answer:** Pitch Black
-
-IBPS Clerk Mains Exam 2019 · 2019 · Military Exercise · Covered in AC
-
-166. **Which institute has created the first-ever 'Indian brain atlas'(IBA) in collaboration with the Department of Imaging Sciences and Interventional Radiology, Sree Chitra Tirunal Institute for Medical Sciences and Technology (SCTIMST)?**
-
-**Answer:** (IIIT-H) International Institute of Information Technology Hyderabad
-
-IBPS PO Main Exam 2019 · 2019 · Scientific Research · Current Affairs
-
-167. **OPERATION SUNRISE**
-
-**Answer:** 2, a three-week-long joint coordinated operation carried out by armies of India and Myanmar
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Joint Military Exercise · Covered in AC
-
-168. **NASA plans to send a drone to Saturn's biggest moon, Titan named**
-
-**Answer:** Dragonfly
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Space Mission · Covered in AC
-
-169. **Which space agency launched the first manned mission to land on the Moon, Apollo 11**
-
-**Answer:** NASA
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Space History · Covered in AC
-
-170. **Indian Navy's Service Selection Board Inaugurated at**
-
-**Answer:** Kolkata
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Defence Infrastructure · Covered in AC
-
-171. **Which company becomes 'first' Indian shipyard to deliver 100 warships**
-
-**Answer:** GRSE(Garden Reach Ship Builders and Engineers Ltd)
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Defence Production · Covered in AC
-
-172. **Which Chinese app was banned in April by high Court in India?**
-
-**Answer:** Tik Tok
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Digital Regulations · Current Affairs
-
-173. **Akademik Lomonosov, the world's first floating nuclear power plant (FNPP) located in**
-
-**Answer:** Russia.
-
-IDBI Assistant Manager Exam 2019 · 2019 · Nuclear Energy · Covered in AC
-
-174. **Which has become the 1,600th station in India to have fast and free public Wi-Fi access?**
-
-**Answer:** Santacruz railway station on the Mumbai suburban network
-
-IDBI Assistant Manager Exam 2019 · 2019 · Railway Technology · Covered in AC
-
-175. **Who becomes First Woman To Co-Pilot Indigenously Built Tejas Fighter Jet?**
-
-**Answer:** PV Sindhu
-
-IDBI Assistant Manager Exam 2019 · 2019 · Aviation Milestones · Covered in AC
-
-176. **Two Indian Navy warships took part in Chinese international fleet**
-
-**Answer:** The destroyer INS Kolkata and tanker INS Shakti.
-
-IDBI Assistant Manager Exam 2019 · 2019 · Naval Exercises · Covered in AC
-
-177. **Indian Navy launches guided missile destroyer**
-
-**Answer:** INS Imphal
-
-IDBI Assistant Manager Exam 2019 · 2019 · Naval Vessels · Covered in AC
-
-178. **The Simbex exercise was held between**
-
-**Answer:** Indian Navy and the Republic of Singapore Navy
-
-LIC AAO Mains Exam 2019 · 2019 · Military Exercises · Covered in AC
-
-179. **The Indian Navy's first full-fledged Services Selection Board (SSB) is launched in**
-
-**Answer:** Kolkata
-
-LIC AAO Mains Exam 2019 · 2019 · Defence Infrastructure · Covered in AC
-
-180. **India's first block chain district in**
-
-**Answer:** Hyderabad, Telangana
-
-LIC AAO Mains Exam 2019 · 2019 · Emerging Technologies · Covered in AC
-
-181. **Shaheen-II, surface-to-surface ballistic missile is launched by**
-
-**Answer:** Pakistan
-
-LIC AAO Mains Exam 2019 · 2019 · Missile Systems · Covered in AC
-
-182. **NewSpace India Limited (NSIL)**
-
-**Answer:** The commercial arm of Indian Space Research Organisation (ISRO).
-
-LIC AAO Mains Exam 2019 · 2019 · Space Agencies · Covered in AC
-
-183. **The first ever metro project in India to receive power generated from a waste-to-energy plant**
-
-**Answer:** Delhi Metro
-
-LIC AAO Mains Exam 2019 · 2019 · Green Energy Initiatives · Covered in AC
-
-184. **What is the name of Chandrayaan 2 lander?**
-
-**Answer:** Vikram
-
-LIC HFL Assistant Exam 2019 · 2019 · Space Mission · Covered in AC
-
-185. **Vice-President M Venkaiah Naidu dedicated the country's longest electrified rail tunnel between Cherlopalli and Rapuru in**
-
-**Answer:** Andhra Pradesh
-
-LIC HFL Assistant Exam 2019 · 2019 · Infrastructure Projects · Covered in AC
-
-186. **Which of the following airport gets India's tallest ATC tower?**
-
-**Answer:** Indira Gandhi International Airport, Delhi
-
-LIC HFL Assistant Exam 2019 · 2019 · Aviation Infrastructure · Covered in AC
-
-187. **Country's First 3-D Smart Traffic Signal Designed by**
-
-**Answer:** Students of Chitkara University, Chandigarh
-
-LIC HFL Assistant Exam 2019 · 2019 · Innovation · Covered in AC
-
-188. **India's first Hyperloop project will come up in**
-
-**Answer:** Maharashtra
-
-LIC HFL Assistant Exam 2019 · 2019 · Transport Projects · Covered in AC
-
-189. **The second edition of the India-Myanmar bilateral army exercise, IMBEX 2018-19, commenced in**
-
-**Answer:** Chandigarh.
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Bilateral Military Exercises · Covered in AC
-
-190. **Joint Military Exercise between India & SriLanka is known as**
-
-**Answer:** Mitra Shakti
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Bilateral Military Exercises · Covered in AC
-
-191. **India-Maldives joint military exercise 'Ex EKUVERIN**
-
-**Answer:** 2019' culminated with an impressive closing ceremony held in- Pune
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Military Exercises · Current Affairs
-
-192. **Which of the following organization has launched the "Project Netra"?**
-
-**Answer:** ISRO (Network for space object Tracking and Analysis)
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Space Projects · Current Affairs
-
-193. **The unpiloted H-2B Rocket, the world's biggest transport spaceship has been into space by which country?**
-
-**Answer:** Japan
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Space Missions · Current Affairs
-
-194. **Recently, INS Khanderi was commissioned into the Indian Navy at which Port?**
-
-**Answer:** Mazagaon Docks, Mumbai
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Naval Commissioning · Current Affairs
-
-195. **What is the name of the exercise which India has conducted near China border in eastern Ladakh?**
-
-**Answer:** Chang Thang
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Military Exercises · Current Affairs
-
-196. **Who is the manufacturer of Apache Helicopter?**
-
-**Answer:** Boeing
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Defence Procurement · Current Affairs
-
-197. **Indian Army's biggest mountain combat exercise 'Him Vijay' was conducted in which of the following states**
-
-**Answer:** Arunachal Pradesh
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Military Exercises · Current Affairs
-
-198. **Which exercise recently has been conducted between India-US?**
-
-**Answer:** Vajra Prahar
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Military Exercise · Current Affairs
-
-199. **Where is the exercise "ShinyuuMaitri" between India and Japan held?**
-
-**Answer:** West Bengal.
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Military Exercise · Current Affairs
-
-200. **Which country tested an unarmed intercontinental ballistic missile Minuteman III?**
-
-**Answer:** USA
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Missile Testing · Current Affairs
-
-201. **Which country has recently launched a new remote sensing satellite Gaofen-10?**
-
-**Answer:** China
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Satellite Launch · Current Affairs
-
-202. **World's first artificial intelligence university has been opened in which country?**
-
-**Answer:** Abu Dhabi, UAE
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · AI University · Current Affairs
-
-203. **Which airline has become the first in the world to use a taxi boat on A320 aircraft with passengers on board?**
-
-**Answer:** Air India
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Aviation Tech · Current Affairs
-
-204. **The first woman to fly Hawk jet is from**
-
-**Answer:** India
-
-Repco Bank Clerk Exam 2019 · 2019 · Aviation Milestones · Covered in AC
-
-205. **The Indian Navy launched fourth Stealth Scorpene-Class submarine**
-
-**Answer:** 'INS Vela' at state-owned Mazagon Dock Shipbuilders Limited (MDL) in Mumbai, Maharashtra.
-
-Repco Bank Clerk Exam 2019 · 2019 · Naval Assets · Covered in AC
-
-206. **Indian Army constructs the longest cable suspension bridge on Indus river to link villages in Leh**
-
-**Answer:** Maitri Bridge
-
-Repco Bank Clerk Exam 2019 · 2019 · Military Infrastructure · Covered in AC
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 18/40]
+
+```python
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+
+    journal = {"chats": {}}
+    if JOURNAL_PATH.exists():
+        try:
+            journal = json.loads(read_text_safe(JOURNAL_PATH))
+        except Exception:
+            pass
+
+    docs = collect_documents(journal)
+    doc_map = {d["doc_id"]: d for d in docs}
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    emb_cache = load_embeddings_cache()
+    dense_vecs, embed_batches = refresh_embeddings(docs, emb_cache, api_key)
+    EMBEDDINGS_PATH.write_text(json.dumps(emb_cache, ensure_ascii=False), encoding="utf-8")
+
+    tfidf_vecs = build_tfidf_vectors(docs)
+
+    mostly_dense = bool(docs) and (len(dense_vecs) >= len(docs) * 0.7)
+    min_threshold = 0.62 if mostly_dense else 0.18
+    neighbors = {}
+    duplicates = []
+    seen_dup_pairs = set()
+
+    for d1 in docs:
+        scored = []
+        same_stem_kept = 0
+        for d2 in docs:
+            if d1["doc_id"] == d2["doc_id"]:
+                continue
+            sim, shared, mode = pair_similarity(d1, d2, dense_vecs, tfidf_vecs)
+
+            if sim >= DUPLICATE_THRESHOLD and d1["subject"] != d2["subject"]:
+                pair_key = tuple(sorted([d1["doc_id"], d2["doc_id"]]))
+                if pair_key not in seen_dup_pairs:
+                    seen_dup_pairs.add(pair_key)
+                    duplicates.append({
+                        "a": d1["doc_id"],
+                        "b": d2["doc_id"],
+                        "score": sim,
+                        "shared_concepts": shared[:5],
+                    })
+
+            if sim < min_threshold:
+                continue
+
+            is_same_stem = bool(
+                d1["stem_norm"] and d1["stem_norm"] == d2["stem_norm"] and d1["subject"] == d2["subject"]
+            )
+            if is_same_stem and same_stem_kept >= 1:
+                continue
+            if is_same_stem:
+                same_stem_kept += 1
+
+            cross_bonus = 0.02 if d1["subject"] != d2["subject"] else 0.0
+            scored.append((sim + cross_bonus, sim, d2, shared, mode))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        top_links = []
+        for _, raw_sim, d2, shared, mode in scored[:5]:
+            top_links.append({
+                "doc_id": d2["doc_id"],
+                "doc_type": d2["doc_type"],
+                "subject": d2["subject"],
+                "title": d2["title"],
+                "score": raw_sim,
+                "shared_concepts": shared[:5],
+                "target_url": d2["distilled_url"] or d2["raw_url"],
+                "raw_url": d2["raw_url"],
+                "mode": mode,
+            })
+        neighbors[d1["doc_id"]] = top_links
+
+    clusters = cluster_documents(docs, dense_vecs, tfidf_vecs)
+    synth_md = synthesize_clusters(clusters, doc_map, api_key)
+    SYNTHESIS_PATH.write_text(synth_md, encoding="utf-8")
+
+    graph = {
+        "version": 1,
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "doc_count": len(docs),
+        "gemini_embedded_count": len(dense_vecs),
+        "embed_api_batches": embed_batches,
+        "clusters": clusters,
+        "duplicates": sorted(duplicates, key=lambda x: x["score"], reverse=True)[:30],
+        "neighbors": neighbors,
+        "docs": {
+            d["doc_id"]: {
+                "doc_type": d["doc_type"],
+                "subject": d["subject"],
+                "title": d["title"],
+                "date": d["date"],
+                "distilled_rel": d["distilled_rel"],
+                "raw_url": d["raw_url"],
+                "distilled_url": d["distilled_url"],
+                "concepts": d["concepts"],
+                "summary": d["summary"][:280],
+            }
+            for d in docs
+        },
+    }
+    GRAPH_PATH.write_text(json.dumps(graph, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    print(
+        f"semantic.py complete: docs={len(docs)}, gemini_vecs={len(dense_vecs)}, "
+        f"embed_batches={embed_batches}, clusters={len(clusters)}, duplicates={len(duplicates)}"
+    )
+
+if __name__ == "__main__":
+    main()
+```
+
+Say **`3`** (or **`Next`**) when you're ready for File 3: **`build-kb.py`**.
+
+## User
+
+3
+
+## Model
+
+**Exact filename (at repo root):** `build-kb.py`
+
+This updated `build-kb.py` preserves 100% of your existing features (`packs.json` custom combos, `COLD_DIR`, `20`-part Topic Indexes, `SUBJECT_ALIASES`, `extract_toc_chapters`, `split_compendium_by_chapters`, fence-safe `split_plain_large_body`, `packs-list.txt`, `list-{subject}.txt`, `_ai_bundles/packs.html` + root `index.html`, and the `+` Mix Bar), and adds two key fixes on top of the previous draft:
+* **`<!-- source-path: ... -->` space-safe matching:** Captures paths containing spaces (such as `chats/miscellaneous/Optimizing Two-Step LLM Routing.md`) and strips old `SEMANTIC_LINKS` blocks before packing `distilled/` summaries into `hot-recent.md`.
+* **XSS/quote-safe copy buttons:** Replaces inline `JSON.stringify(...)` inside `onclick` attributes in Semantic Clusters & Search cards with index-based JS lookups so apostrophes or special characters in chat titles never break buttons.
+
+### File 3 of 5: `build-kb.py`
+
+```python
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import urllib.parse
+from collections import defaultdict
+from datetime import date, datetime
+from fnmatch import fnmatch
+from pathlib import Path
+
+OUT_DIR = Path("_ai_bundles")
+COLD_DIR = OUT_DIR / "cold"
+TOPICS_DIR = OUT_DIR / "topics"
+PACKS_DIR = OUT_DIR / "packs"
+SEMANTIC_DIR = OUT_DIR / "semantic"
+TRACKER_DIR = Path("tracker")
+PACKS_CONFIG = Path("packs.json")
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
+
+ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
+MAX_PART_BYTES = 35_000          # Fits inside Playground's URL-context browse limit
+MAX_INDEX_BYTES = 30_000         # Safe ceiling for llms.txt & llms-<group>.txt shards
+MAX_SEMANTIC_PACK_BYTES = 32_000
+MAX_URLS_PER_PROMPT = 20         # Google AI Studio URL Context cap per prompt
+MAX_RECENT_FILE_BYTES = 25_000
+MAX_RECENT_TOTAL_BYTES = 34_000
+MAX_RECENT_DIGEST_BYTES = 24_000
+RECENT_DAYS = 14
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+TODAY = date.today()
+
+FENCE = "`" * 3
+SEMANTIC_HEADER_START = "<!-- SEMANTIC_LINKS_START -->"
+SEMANTIC_HEADER_END = "<!-- SEMANTIC_LINKS_END -->"
+
+CORE_SUBJECTS = [
+    ("distilled", "Distilled"),
+    ("maths", "Maths"),
+    ("reasoning", "Reasoning"),
+    ("english", "English"),
+    ("general-awareness", "General Awareness"),
+    ("miscellaneous", "Miscellaneous"),
+]
+SUBJECT_RANK = {slug: f"{idx:02d}" for idx, (slug, _) in enumerate(CORE_SUBJECTS)}
+SUBJECT_ALIASES = {
+    "distilled": ("distilled", "Distilled"),
+    "maths": ("maths", "Maths"),
+    "math": ("maths", "Maths"),
+    "quant": ("maths", "Maths"),
+    "quantitative-aptitude": ("maths", "Maths"),
+    "reasoning": ("reasoning", "Reasoning"),
+    "logical-reasoning": ("reasoning", "Reasoning"),
+    "english": ("english", "English"),
+    "general-awareness": ("general-awareness", "General Awareness"),
+    "ga": ("general-awareness", "General Awareness"),
+    "banking-ga": ("general-awareness", "General Awareness"),
+    "gk": ("general-awareness", "General Awareness"),
+    "books": ("general-awareness", "General Awareness"),
+    "miscellaneous": ("miscellaneous", "Miscellaneous"),
+    "misc": ("miscellaneous", "Miscellaneous"),
+    "study-chats": ("miscellaneous", "Miscellaneous"),
+    "general": ("miscellaneous", "Miscellaneous"),
+}
+
+def utf8_len(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+def load_json_safe(p: Path, default):
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            pass
+    return default
+
+def get_git_recent_dates(days: int) -> dict[Path, date]:
+    recent_map: dict[Path, date] = {}
+    try:
+        out = subprocess.check_output(
+            ["git", "log", f"--since={days} days ago", "--name-only", "--format=__DATE__:%cs"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        cur_date = TODAY
+        for raw_line in out.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("__DATE__:"):
+                try:
+                    cur_date = datetime.strptime(line[9:], "%Y-%m-%d").date()
+                except ValueError:
+                    cur_date = TODAY
+            else:
+                p = Path(line)
+                if p not in recent_map:
+                    recent_map[p] = cur_date
+    except Exception:
+        pass
+    return recent_map
+
+def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
+    if not match:
+        return {}, text
+    meta = {}
+    for line in match.group(1).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            meta[k.strip().lower()] = v.strip()
+    return meta, text[match.end() :]
+
+def clean_chat_wrapper(text: str) -> str:
+    return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
+
+def strip_md_noise(line: str) -> str:
+    s = re.sub(r"<[^>]+>", " ", line)
+    s = re.sub(r"^[#>*`\-\s]+", "", s)
+    s = re.sub(r"[*`]+$", "", s)
+    return " ".join(s.replace("**", "").split())
+
+def sanitize_slug(name: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower()
+    return slug or "general"
+
+def prettify_label(name: str) -> str:
+    s = re.sub(r"[-_]+", " ", str(name or "")).strip()
+    return " ".join(
+        w.upper() if w.lower() in {"kb", "ga", "rbi", "ai", "pdf", "hq"} else w.capitalize()
+        for w in s.split()
+    ) or "General"
+
+def normalize_subject(raw_name: str, default_slug: str = "miscellaneous") -> tuple[str, str]:
+    slug = sanitize_slug(raw_name) if raw_name else default_slug
+    if slug in SUBJECT_ALIASES:
+        return SUBJECT_ALIASES[slug]
+    return slug, prettify_label(raw_name or default_slug)
+
+def subject_rank_prefix(subj_slug: str) -> str:
+    return SUBJECT_RANK.get(subj_slug, "50")
+
+def make_chapter_slug(num: int, title: str) -> str:
+    body_slug = sanitize_slug(title)[:32].strip("-")
+    return f"ch{num:02d}-{body_slug}" if body_slug else f"ch{num:02d}"
+
+def extract_toc_chapters(body: str) -> list[tuple[int, str]]:
+    head = body[:25_000]
+    raw = re.findall(
+        r"\b(0?[1-9]|1\d|2[0-5])\.\s+([A-Z][A-Za-z0-9&,'/\-\s]{4,60}?)(?=\s*\(\d+\)|\s+\d{1,2}\.\s+[A-Z]|\n|$)",
+        head,
+    )
+    by_num: dict[int, str] = {}
+    for num_str, title_str in raw:
+        num = int(num_str)
+        clean = " ".join(title_str.split()).strip(" .:-")
+        low = clean.lower()
+        if len(clean) >= 6 and "answer:" not in low and "?" not in clean and " exam " not in low:
+            if num not in by_num or len(clean) > len(by_num[num]):
+                by_num[num] = clean
+    chapters = sorted(by_num.items())
+    return chapters if len(chapters) >= 3 else []
+
+def match_known_chapter(line: str, known_chapters: list[tuple[int, str]]) -> tuple[int, str, str] | None:
+    cleaned = strip_md_noise(line)
+    if not cleaned or len(cleaned) > 130:
+        return None
+    low = cleaned.lower()
+    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
+        return None
+
+    hits = []
+    for num, ch_name in known_chapters:
+        pat = rf"(?:^|\b)(?:0?{num}\.\s+)?{re.escape(ch_name)}(?:\s*\(\d+\)|\s*/\s*\d+\s*Qs.*)?(?=\s|$)"
+        if re.search(pat, cleaned, re.IGNORECASE):
+            hits.append((num, f"{num}. {ch_name}", ch_name))
+    return hits[0] if len(hits) == 1 else None
+
+def find_chapter_markers(line: str, known_chapters: list[tuple[int, str]] | None = None) -> list[str]:
+    cleaned = strip_md_noise(line)
+    if not cleaned:
+        return []
+    low = cleaned.lower()
+    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
+        return []
+
+    numbered = re.findall(r"\b(\d{1,2}\.\s+[^()\n]{3,70}\(\d+\))", cleaned)
+    if numbered:
+        return [n.strip()[:90] for n in numbered]
+
+    if known_chapters:
+        m_known = match_known_chapter(line, known_chapters)
+        if m_known:
+            return [m_known[1]]
+
+    m_h = re.match(r"^#{1,2}\s+(.+)$", line.strip())
+    if m_h:
+        txt = strip_md_noise(m_h.group(1))
+        if txt and txt.lower() not in {"table of contents", "contents", "index", "user", "model"}:
+            return [txt[:90]]
+
+    return []
+
+def split_utf8_safe(text: str, max_bytes: int) -> list[str]:
+    raw = text.encode("utf-8")
+    out: list[str] = []
+    pos = 0
+    n = len(raw)
+    step = max(256, max_bytes)
+    while pos < n:
+        piece = raw[pos : pos + step].decode("utf-8", errors="ignore")
+        consumed = utf8_len(piece)
+        if consumed == 0:
+            pos += 1
+            continue
+        out.append(piece)
+        pos += consumed
+    return out
+
+def split_plain_large_body(body: str, max_bytes: int, context_prefix: str = "") -> list[str]:
+    if utf8_len(body) <= max_bytes and not context_prefix:
+        return [body]
+
+    budget = max(4_000, max_bytes - utf8_len(context_prefix) - 64)
+    chunks: list[str] = []
+    buf: list[str] = []
+    buf_bytes = 0
+    open_fence: str | None = None
+
+    def flush(add_context: bool):
+        nonlocal buf, buf_bytes
+        if not buf:
+            return
+        text_out = "".join(buf).strip()
+        if open_fence is not None:
+            text_out += f"\n{FENCE}"
+        if text_out:
+            chunks.append(text_out)
+        buf = []
+        buf_bytes = 0
+        if add_context:
+            prefix = ""
+            if context_prefix:
+                prefix += context_prefix + "\n\n"
+            if open_fence is not None:
+                prefix += f"{FENCE}{open_fence}\n"
+            if prefix:
+                buf.append(prefix)
+                buf_bytes = utf8_len(prefix)
+
+    for ln in body.splitlines(keepends=True):
+        stripped = ln.strip()
+        ln_bytes = utf8_len(ln)
+
+        if ln_bytes > budget:
+            if buf:
+                flush(add_context=True)
+            for piece in split_utf8_safe(ln, budget):
+                ctx = (context_prefix + "\n\n") if (chunks and context_prefix) else ""
+                if open_fence is not None:
+                    ctx += f"{FENCE}{open_fence}\n"
+                chunk_text = (ctx + piece).strip()
+                if open_fence is not None:
+                    chunk_text += f"\n{FENCE}"
+                chunks.append(chunk_text)
+            continue
+
+        if buf_bytes + ln_bytes > budget and buf:
+            flush(add_context=True)
+
+        buf.append(ln)
+        buf_bytes += ln_bytes
+
+        if stripped.startswith(FENCE):
+            if open_fence is None:
+                open_fence = stripped[3:].strip()
+            else:
+                open_fence = None
+
+    if buf:
+        text_out = "".join(buf).strip()
+        if text_out:
+            chunks.append(text_out)
+
+    return chunks or [body]
+
+def split_compendium_by_chapters(
+    body: str, max_bytes: int, known_chapters: list[tuple[int, str]]
+) -> list[dict]:
+    sections: list[dict] = []
+    cur_lines: list[str] = []
+    cur_num, cur_title, cur_raw_name = 0, "Header / TOC", "header"
+    in_toc, seen_qa, in_fence = False, False, False
+
+    for line in body.splitlines(keepends=True):
+        if line.lstrip().startswith(FENCE):
+            in_fence = not in_fence
+
+        low = line.lower()
+        if not in_fence:
+            if "included topic chapters" in low or "table of contents" in low:
+                in_toc = True
+            if "answer:" in low:
+                if not seen_qa and cur_num == 0 and known_chapters:
+                    cur_num = known_chapters[0][0]
+                    cur_raw_name = known_chapters[0][1]
+                    cur_title = f"{cur_num}. {cur_raw_name}"
+                in_toc = False
+                seen_qa = True
+
+            ch_hit = match_known_chapter(line, known_chapters)
+            if ch_hit and (seen_qa or not in_toc):
+                if cur_lines:
+                    sections.append(
+                        {"num": cur_num, "title": cur_title, "raw_name": cur_raw_name, "text": "".join(cur_lines).strip()}
+                    )
+                cur_num, cur_title, cur_raw_name = ch_hit
+                cur_lines = [line]
+                continue
+
+        cur_lines.append(line)
+
+    if cur_lines:
+        sections.append(
+            {"num": cur_num, "title": cur_title, "raw_name": cur_raw_name, "text": "".join(cur_lines).strip()}
+        )
+
+    chunks: list[dict] = []
+    for sec in sections:
+        text = sec["text"]
+        if not text:
+            continue
+        if utf8_len(text) <= max_bytes:
+            chunks.append(sec)
+            continue
+
+        ctx = f"## [Chapter Context: {sec['title']}]" if sec["num"] > 0 else ""
+        for piece in split_plain_large_body(text, max_bytes, context_prefix=ctx):
+            chunks.append({"num": sec["num"], "title": sec["title"], "raw_name": sec["raw_name"], "text": piece})
+
+    return chunks
+
+def make_preview(text: str) -> str:
+    clean_lines = [
+        strip_md_noise(ln)
+        for ln in text.splitlines()
+        if ln.strip() and not ln.strip().startswith("## [Chapter Context:") and not ln.strip().startswith("<!--")
+    ]
+    joined = " ".join(ln for ln in clean_lines if ln)
+    if len(joined) <= 200:
+        return joined
+    return f"{joined[:100]} ... {joined[-100:]}"
+
+def extract_doc_info(
+    path: Path, text: str, fallback_title: str = "", known_chapters: list[tuple[int, str]] | None = None
+) -> dict:
+    h1_match = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
+    title = h1_match.group(1).strip() if h1_match else (fallback_title or path.stem)
+
+    updated_date = None
+    upd_match = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", text)
+    if upd_match:
+        try:
+            updated_date = datetime.strptime(upd_match.group(1), "%Y-%m-%d").date()
+        except ValueError:
+            updated_date = None
+
+    is_chat = bool(re.search(r"^##\s+(User|Model)\s*$", text, re.MULTILINE))
+    prompts, sections = [], []
+
+    if is_chat:
+        raw_prompts = re.findall(
+            r"^##\s+User\s*\n+(.*?)(?=\n+---|\n+##\s+Model|\Z)",
+            text,
+            re.DOTALL | re.MULTILINE,
+        )
+        for p in raw_prompts[:4]:
+            compact = " ".join(p.split())
+            if compact:
+                prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
+
+        h3s = re.findall(r"^###\s+(.+)$", text, re.MULTILINE)
+        skip = {"conclusion", "summary", "summary checklist before applying:"}
+        sections = [h.strip()[:90] for h in h3s if h.strip().lower() not in skip][:8]
+    else:
+        seen = set()
+        for line in text.splitlines():
+            for ch in find_chapter_markers(line, known_chapters):
+                if ch not in seen:
+                    seen.add(ch)
+                    sections.append(ch)
+                    if len(sections) >= 12:
+                        break
+            if len(sections) >= 12:
+                break
+
+    return {
+        "title": title,
+        "updated_date": updated_date,
+        "prompts": prompts,
+        "sections": sections,
+        "preview": make_preview(text) if not is_chat else "",
+        "is_chat": is_chat,
+    }
+
+def format_file_block(rel_path: Path, body: str, part_label: str = "") -> str:
+    label = f" {part_label}" if part_label else ""
+    return f"\n\n---\n## FILE: `{rel_path.as_posix()}`{label}\n\n{body}\n"
+
+def aggregate_inter_urls(
+    doc_ids: list[str], exclude_pack_url: str, graph: dict, doc_to_pack_urls: dict[str, list[str]]
+) -> list[dict]:
+    neighbors = graph.get("neighbors", {})
+    doc_set = set(doc_ids)
+    agg: dict[str, dict] = {}
+
+    for did in doc_ids:
+        for nb in neighbors.get(did, []):
+            nid = nb["doc_id"]
+            if nid in doc_set:
+                continue
+            pack_candidates = doc_to_pack_urls.get(nid, [])
+            dest_url = pack_candidates[0] if pack_candidates else (nb.get("target_url") or nb.get("raw_url"))
+            if not dest_url or dest_url == exclude_pack_url:
+                continue
+            prev = agg.get(dest_url)
+            if not prev or nb["score"] > prev["score"]:
+                agg[dest_url] = {
+                    "url": dest_url,
+                    "subject": nb.get("subject", "general"),
+                    "title": nb.get("title", nid),
+                    "score": nb["score"],
+                    "shared": nb.get("shared_concepts", [])[:3],
+                    "is_pack": bool(pack_candidates),
+                }
+    return sorted(agg.values(), key=lambda x: x["score"], reverse=True)[:5]
+
+def inject_links_into_distilled(graph: dict, doc_to_pack_urls: dict[str, list[str]]) -> None:
+    neighbors = graph.get("neighbors", {})
+    for doc_id, doc_meta in graph.get("docs", {}).items():
+        dist_rel = doc_meta.get("distilled_rel")
+        if not dist_rel or not dist_rel.startswith("distilled/"):
+            continue
+        p = Path(dist_rel)
+        if not p.exists():
+            continue
+
+        raw = p.read_text(encoding="utf-8", errors="ignore")
+        clean = re.sub(
+            rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
+            "\n",
+            raw,
+        ).rstrip()
+
+        links = neighbors.get(doc_id, [])
+        if not links:
+            p.write_text(clean + "\n", encoding="utf-8")
+            continue
+
+        sec = [
+            "",
+            SEMANTIC_HEADER_START,
+            "## 🔗 Semantically Related URLs (Inter-URL Links)",
+        ]
+        for ln in links[:5]:
+            nid = ln["doc_id"]
+            p_urls = doc_to_pack_urls.get(nid, [])
+            target_url = ln.get("target_url") or ln.get("raw_url")
+            shared = ", ".join(ln.get("shared_concepts", [])[:4])
+            reason = f" · shared: `{shared}`" if shared else ""
+            pack_str = f" | [Full Pack]({p_urls[0]})" if p_urls else ""
+            sec.append(
+                f"- **[{ln['subject']}] {ln['title']}** (`sim={ln['score']:.2f}`{reason}) → "
+                f"[Summary/Doc]({target_url}){pack_str}"
+            )
+        sec.append(SEMANTIC_HEADER_END)
+        p.write_text(clean + "\n" + "\n".join(sec) + "\n", encoding="utf-8")
+
+def write_hot_core_bundles(hot_core_items: list[dict]) -> list[str]:
+    if not hot_core_items:
+        (OUT_DIR / "hot-core.md").write_text(
+            "# Tier 1: Core Knowledge\nNo core files configured yet.\n",
+            encoding="utf-8",
+        )
+        return [f"{RAW_BASE}/_ai_bundles/hot-core.md"]
+
+    priority_names = {
+        "mentor profile": 0,
+        "weak areas & mistake radar": 1,
+        "mock scoreboard": 2,
+        "semantic synthesis": 3,
+        "preparation timeline": 4,
+    }
+    ordered = sorted(
+        hot_core_items,
+        key=lambda x: (priority_names.get(x.get("title", "").lower(), 50), x["path"].as_posix()),
+    )
+
+    chunks, current_blocks, current_size = [], [], 0
+    for item in ordered:
+        block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+        b_size = utf8_len(block)
+        if current_blocks and (current_size + b_size > MAX_PART_BYTES - 500):
+            chunks.append(current_blocks)
+            current_blocks, current_size = [], 0
+        current_blocks.append(block)
+        current_size += b_size
+    if current_blocks:
+        chunks.append(current_blocks)
+
+    urls: list[str] = []
+    total = len(chunks)
+    for idx, blocks in enumerate(chunks, start=1):
+        fname = "hot-core.md" if idx == 1 else f"hot-core-p{idx}.md"
+        header = f"# Tier 1: Core Knowledge (Part {idx}/{total})\n" if total > 1 else "# Tier 1: Core Knowledge\n"
+        (OUT_DIR / fname).write_text(header + "".join(blocks), encoding="utf-8")
+        urls.append(f"{RAW_BASE}/_ai_bundles/{fname}")
+    return urls
+
+def write_cold_chunks(
+    group_name: str, items: list[dict], graph: dict, doc_to_pack_urls: dict[str, list[str]]
+) -> tuple[list[dict], dict[str, list[str]]]:
+    chunks, current_blocks, current_meta, current_size = [], [], [], 0
+    for item in items:
+        block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+        block_size = utf8_len(block)
+        if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1500):
+            chunks.append((current_blocks, current_meta))
+            current_blocks, current_meta, current_size = [], [], 0
+        current_blocks.append(block)
+        current_meta.append(item)
+        current_size += block_size
+    if current_blocks:
+        chunks.append((current_blocks, current_meta))
+
+    written = []
+    doc_cold_map: dict[str, list[str]] = {}
+    for idx, (blocks, metas) in enumerate(chunks, start=1):
+        suffix = f"-part{idx}" if len(chunks) > 1 else ""
+        doc_ids = [m["path"].as_posix() for m in metas]
+        cross_links = aggregate_inter_urls(doc_ids, "", graph, doc_to_pack_urls)
+        link_lines = []
+        if cross_links:
+            link_lines.append("\n## 🔗 Semantically Related Inter-URLs")
+            for ln in cross_links:
+                shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
+                link_lines.append(f"- [{ln['subject']}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}")
+            link_lines.append("")
+
+        content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "\n".join(link_lines) + "".join(blocks)
+        short_hash = hashlib.md5(content.encode("utf-8")).hexdigest()[:8]
+        filename = f"cold-{group_name}{suffix}.{short_hash}.md"
+        (COLD_DIR / filename).write_text(content, encoding="utf-8")
+        url = f"{RAW_BASE}/_ai_bundles/cold/{filename}"
+
+        titles, prompts, sections, previews = [], [], [], []
+        per_doc_details = []
+        seen_rel = set()
+        for m in metas:
+            rel_str = m["path"].as_posix()
+            doc_cold_map.setdefault(rel_str, [])
+            if url not in doc_cold_map[rel_str]:
+                doc_cold_map[rel_str].append(url)
+
+            d = m["updated_date"].isoformat() if m.get("updated_date") else ""
+            lbl = f"{m.get('title', m['path'].stem)} {m.get('part_label', '')}".strip()
+            full_t = f"{lbl} ({d})" if d else lbl
+            if full_t not in titles:
+                titles.append(full_t)
+            prompts.extend(m.get("prompts", []))
+            sections.extend(m.get("sections", []))
+            if m.get("preview"):
+                previews.append(m["preview"])
+
+            if rel_str not in seen_rel:
+                seen_rel.add(rel_str)
+                per_doc_details.append({
+                    "title": full_t,
+                    "prompts": m.get("prompts", [])[:2],
+                    "sections": m.get("sections", [])[:4],
+                })
+
+        written.append(
+            {
+                "url": url,
+                "group": group_name,
+                "bundle_name": f"{group_name}{suffix}",
+                "kb_size": utf8_len(content) / 1024.0,
+                "titles": titles,
+                "prompts": list(dict.fromkeys(prompts))[:10],
+                "sections": list(dict.fromkeys(sections))[:12],
+                "preview": previews[0] if previews else "",
+                "per_doc_details": per_doc_details,
+            }
+        )
+    return written, doc_cold_map
+
+def write_semantic_bundles(
+    graph: dict, doc_to_pack_urls: dict[str, list[str]], journal: dict
+) -> list[dict]:
+    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
+    docs_meta = graph.get("docs", {})
+    clusters = graph.get("clusters", [])
+    duplicates = graph.get("duplicates", [])
+    chats_j = journal.get("chats", {})
+
+    cluster_outputs = []
+    llms_sem_lines = [
+        "# Inter-URL Semantic Concept Index",
+        f"> Updated `{graph.get('updated_at', TODAY.isoformat())}` | Cross-Folder Clusters: {len(clusters)}",
+        "> Use these URLs when a question spans multiple folders or dates.",
+        "",
+        "## Semantic Concept Clusters",
+    ]
+
+    for cl in clusters:
+        slug = cl["slug"]
+        rel_pack = f"_ai_bundles/semantic/{slug}.md"
+        pack_url = f"{RAW_BASE}/{rel_pack}"
+
+        pack_lines = [
+            f"# Semantic Cluster: {cl['label']}",
+            f"> Cross-Folder Subjects: {', '.join(cl['subjects'])} | Docs: {cl['size']}",
+            f"> Core Concepts: {', '.join(cl['concepts'])}",
+            f"> Cluster URL: {pack_url}",
+            "",
+        ]
+        source_packs_seen = set()
+        for did in cl["doc_ids"]:
+            dm = docs_meta.get(did, {})
+            jrec = chats_j.get(did, {})
+            summary = jrec.get("summary") or dm.get("summary", "")
+```

@@ -5,21 +5,6 @@
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 36/40]
 
 ```python
-        for mk in rec.get("mocks", []):
-            all_mocks.append({
-                "date": d_str,
-                "platform": mk.get("platform", "Mock"),
-                "exam": mk.get("exam", "SBI PO"),
-                "score": mk.get("score", "-"),
-                "percentile": mk.get("percentile", "-"),
-                "weakest_area": mk.get("weakest_area", "-"),
-                "source": rel,
-            })
-
-    due_today = []
-    for (subj, topic), info in latest_topic_action.items():
-        try:
-            d_obj = datetime.strptime(info["date"], "%Y-%m-%d").date()
             age = (today - d_obj).days
         except Exception:
             age = 1

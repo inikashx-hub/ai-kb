@@ -5,36 +5,6 @@
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 4/40]
 
 ```python
-                    "mistakes": existing_mistakes,
-                    "mocks": r.get("mocks") or [],
-                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                }
-            else:
-                fb = extractive_fallback(item)
-                rec = {
-                    "sha1": item["sha1"],
-                    "subject": item["subject"],
-                    "title": item["title"],
-                    "date": item["date"],
-                    "mtime": item["mtime"],
-                    "model": "extractive",
-                    "summary": fb["summary"],
-                    "key_facts": fb["key_facts"],
-                    "concepts": fb["concepts"],
-                    "mistakes": fb["mistakes"],
-                    "mocks": [],
-                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                }
-
-            rec["distilled_path"] = write_distilled_card(item, rec)
-            chats_map[item["rel_path"]] = rec
-            processed_count += 1
-
-    journal["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    JOURNAL_PATH.write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
-    rebuild_core_trackers(journal)
-
-    print(
         f"distill.py complete: discovered={len(discovered)}, processed={processed_count}, "
         f"api_calls={api_calls}, total_journal={len(chats_map)}"
     )

@@ -1,414 +1,640 @@
-# Subject Pack: miscellaneous (Part 64/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 64/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 7/40]
-
-## User
-
-import os, io, re, json, base64, html, time, subprocess, requests from bs4 import BeautifulSoup, NavigableString from markdown_it import MarkdownIt from pygments import highlight from pygments.lexers import get_lexer_by_name, TextLexer from pygments.formatters import HtmlFormatter from pypdf import PdfWriter from weasyprint import HTML
-
-GAS_WEBHOOK_URL = os.environ['GAS_WEBHOOK_URL'] GAS_SECRET = os.environ['GAS_SECRET'] GITHUB_TOKEN = os.environ['GITHUB_TOKEN'] GITHUB_REPO = os.environ['GITHUB_REPO']
-
-formatter = HtmlFormatter(noclasses=True, style='friendly')
-
-MJ_SCRIPT = r""" const { mathjax } = require('/tmp/mj/node_modules/mathjax-full/js/mathjax.js'); const { TeX } = require('/tmp/mj/node_modules/mathjax-full/js/input/tex.js'); const { SVG } = require('/tmp/mj/node_modules/mathjax-full/js/output/svg.js'); const { liteAdaptor } = require('/tmp/mj/node_modules/mathjax-full/js/adaptors/liteAdaptor.js'); const { RegisterHTMLHandler } = require('/tmp/mj/node_modules/mathjax-full/js/handlers/html.js'); const { AllPackages } = require('/tmp/mj/node_modules/mathjax-full/js/input/tex/AllPackages.js');
-
-const adaptor = liteAdaptor; RegisterHTMLHandler(adaptor); const tex = new TeX({ packages: AllPackages }); const svg = new SVG({ fontCache: 'none' }); const doc = mathjax.document('', { InputJax: tex, OutputJax: svg });
-
-let input = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', chunk => { input += chunk; }); process.stdin.on('end', => { const items = JSON.parse(input || '[]'); const out = items.map(({ expr, display }) => { try { const node = doc.convert(expr, { display: !!display }); return adaptor.innerHTML(node); } catch (e) { return null; } }); process.stdout.write(JSON.stringify(out)); }); """
-
-def render_code(code, lang, attrs): lang_clean = (lang or '').strip.lower if lang_clean == 'mermaid': try: b64 = base64.urlsafe_b64encode(code.strip.encode('utf-8')).decode('ascii').rstrip('=') r = requests.get(f' timeout=15) if r.status_code == 200 and '<svg' in r.text: return f'<div class="diagram">{r.text}</div>' except Exception: pass try: lexer = get_lexer_by_name(lang_clean) if lang_clean else TextLexer except Exception: lexer = TextLexer highlighted = highlight(code, lexer, formatter) badge = f'<div class="code-lang">{lang_clean.upper}</div>' if lang_clean else '' return f'<div class="code-card">{badge}{highlighted}</div>'
-
-md = MarkdownIt('commonmark', {'html': False, 'linkify': False, 'highlight': render_code}).enable(['table', 'strikethrough'])
-
-BASE_CSS = """ body { font-family: "Liberation Sans", "DejaVu Sans", "Noto Color Emoji", Arial, sans-serif; font-size: 10pt; line-height: 1.55; color: #1e293b; } h1 { font-size: 17pt; color: #0f172a; border-bottom: 2px solid #2563eb; padding-bottom: 6px; margin: 0 0 10px; break-after: avoid; } h2 { font-size: 12pt; color: #1e40af; background: #eff6ff; padding: 4px 10px; border-radius: 5px; margin: 16px 0 8px; break-after: avoid; } h3, h4 { color: #0f172a; margin: 12px 0 5px; break-after: avoid; } p { margin: 0 0 8px; orphans: 3; widows: 3; } blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #94a3b8; background: #f8fafc; color: #475569; } hr { border: none; border-top: 1px solid #e2e8f0; margin: 12px 0; } ul, ol { margin: 4px 0 10px; padding-left: 20px; } li { margin-bottom: 3px; } code { font-family: "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace; font-size: 8.5pt; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; } .code-card { border: 1px solid #cbd5e1; border-radius: 6px; margin: 8px 0 12px; overflow: hidden; break-inside: avoid-page; } .code-lang { font-size: 7.5pt; font-weight: bold; background: #e2e8f0; color: #475569; padding: 2px 8px; } .code-card pre { margin: 0 !important; padding: 8px 10px !important; white-space: pre-wrap; word-break: break-word; font-size: 8pt; line-height: 1.4; } .diagram { text-align: center; margin: 10px 0; break-inside: avoid; } .diagram svg, img { max-width: 100%; max-height: 520px; height: auto; } .math-inline { display: inline; } .math-inline svg { display: inline; max-width: 100%; overflow: visible; color: inherit; } .math-display { display: block; text-align: center; margin: 8px 0 10px; break-inside: avoid; } .math-display svg { display: inline-block; max-width: 100%; overflow: visible; color: inherit; } .math-fallback { font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 9pt; background: #f8fafc; padding: 1px 4px; border-radius: 3px; } .wide-page { page: wide; } table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 10px 0 14px; font-size: 8.8pt; line-height: 1.4; } table.compact-tbl { font-size: 7.8pt; line-height: 1.32; } thead { display: table-header-group; } tr { break-inside: avoid; } th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; overflow-wrap: break-word; word-wrap: break-word; } th { background: #e2e8f0; color: #0f172a; font-weight: bold; } tbody tr:nth-child(even) { background: #f8fafc; } """
-
-def build_css(footer_prefix='Page '): page_css = f""" @page {{ size: A4 portrait; margin: 14mm 13mm; @bottom-right {{ content: "{footer_prefix}" counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }} }} @page wide {{ size: A4 landscape; margin: 11mm 12mm; @bottom-right {{ content: "{footer_prefix}" counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }} }} """ return page_css + BASE_CSS
-
-def fix_inline_bullets(text): out_lines = [] for line in text.split('\n'): if not line.strip: out_lines.append(line) continue m_lead = re.match(r'^(\s*(?:[-*+]|\d+[.)])\s+)', line) pos = len(m_lead.group(1)) if m_lead else 0 is_list_line = bool(m_lead)
-
-        in_italic = False res = [line[:pos]] i = pos n = len(line) split_count = 0
-
-        while i < n: if line[i] == '*': j = i while j < n and line[j] == '*': j += 1 if (j - i) == 1: prev_ch = line[i - 1] if i > pos else '' next_ch = line[i + 1] if i + 1 < n else '' if not in_italic and prev_ch in (':', '.', ')') and next_ch == ' ': res.append('\n\n* ' if (split_count == 0 and not is_list_line) else '\n* ') split_count += 1 i += 2 continue else: in_italic = not in_italic res.append(line[i:j]) i = j continue res.append(line[i]) i += 1 out_lines.append(''.join(res)) return '\n'.join(out_lines)
-
-def render_math_batch(math_items): if not math_items: return [] try: proc = subprocess.run( ['node', '-e', MJ_SCRIPT], input=json.dumps(math_items), text=True, capture_output=True, timeout=120 ) if proc.returncode == 0 and proc.stdout: return json.loads(proc.stdout) print(f"MathJax error (code={proc.returncode}): {proc.stderr[:400]}") except Exception as e: print(f"MathJax exception: {e}") return [None] * len(math_items)
-
-def prepare_markdown_and_math(md_text): code_store = []
-
-    def stash_fenced(m): token = f'\uE000C{len(code_store)}\uE001' code_store.append(m.group(2)) return m.group(1) + token
-
-    def stash_inline_code(m): token = f'\uE000C{len(code_store)}\uE001' code_store.append(m.group(0)) return token
-
-    text = re.sub(r'(^|\n)([ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n[ \t]*\3[ \t]*(?=\n|$))', stash_fenced, md_text) text = re.sub(r'(`+)([^\n]*?)\1', stash_inline_code, text)
-
-    math_items = []
-
-    def stash_math(expr, display): token = f'\uE000M{len(math_items)}\uE001' math_items.append({'expr': expr.strip, 'display': display}) return token
-
-    text = re.sub(r'(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$', lambda m: stash_math(m.group(1), True), text) text = re.sub(r'(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]', lambda m: stash_math(m.group(1), True), text) text = re.sub(r'(?<!\\)\\\((.+?)(?<!\\)\\\)', lambda m: stash_math(m.group(1), False), text) text = re.sub(r'(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)', lambda m: stash_math(m.group(1), False), text)
-
-    text = fix_inline_bullets(text)
-
-    for idx, original_code in enumerate(code_store): text = text.replace(f'\uE000C{idx}\uE001', original_code)
-
-    return text, math_items
-
-def build_pdf_bytes(md_text, assets, footer_prefix='Page '): clean_md, math_items = prepare_markdown_and_math(md_text) soup = BeautifulSoup(md.render(clean_md), 'html.parser') for a in soup.find_all('a'): a.unwrap
-
-    for tbl in soup.find_all('table'): for cell in tbl.find_all(['th', 'td']): for txt_node in list(cell.find_all(string=True)): if txt_node.parent and txt_node.parent.name in ('code', 'pre'): continue val = str(txt_node) if re.search(r'<br\s*/?>', val, re.I): parts = re.split(r'<br\s*/?>', val, flags=re.I) new_nodes = [] for idx, part in enumerate(parts): if part: new_nodes.append(NavigableString(part)) if idx < len(parts) - 1: new_nodes.append(soup.new_tag('br')) if new_nodes: txt_node.replace_with(*new_nodes)
-
-        rows = tbl.find_all('tr') if rows: col_count = max(len(r.find_all(['th', 'td'])) for r in rows) if col_count > 0: max_lens = * col_count for r in rows: for idx, cell in enumerate(r.find_all(['th', 'td'])): if idx < col_count: for seg in cell.get_text('\n').split('\n'): max_lens[idx] = max(max_lens[idx], len(seg.strip)) weights = [max(8, min(45, l + 2)) for l in max_lens] total_w = sum(weights) colgroup = soup.new_tag('colgroup') for w in weights: colgroup.append(soup.new_tag('col', style=f'width: {(w / total_w) * 100:.1f}%;')) tbl.insert(0, colgroup) if col_count >= 5: tbl['class'] = tbl.get('class', []) + ['compact-tbl'] wrapper = soup.new_tag('div', attrs={'class': 'wide-page'}) tbl.wrap(wrapper)
-
-    rendered_svgs = render_math_batch(math_items) body_html = str(soup) for idx, item in enumerate(math_items): svg_markup = rendered_svgs[idx] if idx < len(rendered_svgs) else None cls = 'math-display' if item['display'] else 'math-inline' if svg_markup: replacement = f'<span class="{cls}">{svg_markup}</span>' else: replacement = f'<span class="{cls} math-fallback">{html.escape(item["expr"])}</span>' body_html = body_html.replace(f'\uE000M{idx}\uE001', replacement)
-
-    assets_html = '' for asset in assets: mime = asset.get('mimeType', 'image/png') b64 = asset.get('dataB64', '') if b64: assets_html += f'<div class="diagram"><img src="data:{mime};base64,{b64}" /></div>'
-
-    css = build_css(footer_prefix) full_html = f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>{css}</style></head><body>{body_html}{assets_html}</body></html>' return HTML(string=full_html).write_pdf
-
-def fetch_existing_pdf(file_id): for attempt in range(1, 4): try: resp = requests.post( GAS_WEBHOOK_URL, json={'secret': GAS_SECRET, 'action': 'get_pdf', 'fileId': file_id}, timeout=120 ) try: res_json = resp.json except Exception: raise RuntimeError( f"Non-JSON get_pdf response (status={resp.status_code}): {resp.text[:400]}" ) if not res_json.get('ok'): raise RuntimeError(f"get_pdf failed for {file_id}: {res_json}") return base64.b64decode(res_json['pdfB64']) except Exception as e: if attempt < 3 and 'timed out' in str(e).lower: time.sleep(attempt * 10) continue raise
-
-def merge_pdfs(old_bytes, delta_bytes): writer = PdfWriter writer.append(io.BytesIO(old_bytes)) writer.append(io.BytesIO(delta_bytes)) out = io.BytesIO writer.write(out) return out.getvalue
-
-def delete_github_job(rel_path): sha = None try: p = subprocess.run(['git', 'rev-parse', f'HEAD:{rel_path}'], text=True, capture_output=True, timeout=10) if p.returncode == 0: sha = p.stdout.strip except Exception: pass
-
-    url = f' headers = {'Authorization': f'Bearer {GITHUB_TOKEN}', 'Accept': 'application/vnd.github+json'} if not sha: r = requests.get(url, headers=headers, timeout=20) if r.status_code == 200: sha = r.json.get('sha') if sha: requests.delete(url, headers=headers, json={'message': f'Done {rel_path}', 'sha': sha}, timeout=20)
-
-def main: if not os.path.isdir('jobs'): print('No jobs directory found.') return
-
-    job_files = sorted(f for f in os.listdir('jobs') if f.endswith('.json')) print(f'Found {len(job_files)} queued jobs.')
-
-    for fname in job_files: path = os.path.join('jobs', fname) with open(path, 'r', encoding='utf-8') as f: job = json.load(f)
-
-        mode = job.get('mode', 'full') footer_prefix = 'Cont. · Page ' if mode in ('append', 'new_part') else 'Page ' delta_bytes = build_pdf_bytes(job['mdText'], job.get('assets', []), footer_prefix=footer_prefix)
-
-        if mode == 'append' and job.get('existingPdfId'): old_bytes = fetch_existing_pdf(job['existingPdfId']) final_pdf_bytes = merge_pdfs(old_bytes, delta_bytes) else: final_pdf_bytes = delta_bytes
-
-        pdf_b64 = base64.b64encode(final_pdf_bytes).decode('ascii') pdf_name = job.get('pdfName') or f"{job['baseName']}.pdf"
-
-        for attempt in range(1, 5): try: resp = requests.post( GAS_WEBHOOK_URL, json={ 'secret': GAS_SECRET, 'mode': mode, 'sourceId': job['sourceId'], 'updatedMs': job['updatedMs'], 'pdfName': pdf_name, 'pdfB64': pdf_b64, 'expectedTc': job.get('expectedTc', 0), 'nextTc': job.get('nextTc'), 'nextTh': job.get('nextTh'), 'part': job.get('part', 1), 'partStartTc': job.get('partStartTc', 0) }, timeout=180 ) try: res_json = resp.json except Exception: raise RuntimeError( f"Non-JSON response for {fname} " f"(status={resp.status_code}, url={resp.url}): {resp.text[:500]}" )
-
-                if res_json.get('ok'): break
-
-                err_msg = str(res_json.get('error', res_json)) if 'lock timeout' in err_msg.lower and attempt < 4: wait_s = attempt * 15 print(f"Lock busy for {fname}, retrying in {wait_s}s (attempt {attempt}/4)...") time.sleep(wait_s) continue raise RuntimeError(f"Callback failed for {fname}: {res_json}") except Exception as e: if attempt < 4 and ('lock timeout' in str(e).lower or 'timed out' in str(e).lower): wait_s = attempt * 15 print(f"Retrying {fname} in {wait_s}s (attempt {attempt}/4): {e}") time.sleep(wait_s) continue raise
-
-        delete_github_job(f'jobs/{fname}') print(f"Delivered ({mode}): {pdf_name}")
-
-if __name__ == '__main__': main
-
-## Model
-
-Thank you for pasting your live **`render.py`**—that caught a critical schema mismatch before execution. Your `render.py` expects `jobs/<id>.json` with `mdText`, `assets`, `baseName`, `pdfName`, `updatedMs`, `nextTc`, `nextTh`, `part`, `partStartTc`, and calls `doPost(e)` with `secret` (`CALLBACK_SECRET`), `action: 'get_pdf'`, and `pdfName` (not the simplified `turns` / `WEB_APP_URL` schema from `p30`–`p31`).
-
-Below are **both complete, schema-aligned files**:
-1. **Complete `render.py`** (`inikashx-hub/AI-Studio-pdf-worker`) — merged directly into your exact script with the `18 MB` `new_part` rollover guard and `delete_github_job` retry/SHA refresh.
-2. **Complete `Untitled.gs`** (Google Apps Script) — rebuilt on your exact `p21`–`p23` + `render.py` webhook/job schema, migrated to `_sync_state.json` with `LockService` atomic merges, OOM file filters, folder move/rename detection, `25`-file cooldown fix, anti-flood baseline protection, and the **CommonMark line-by-line `cleanTextArtifacts_()` fence parser fix**.
-
-*(Note: Because `render.py` works with your existing `.github/workflows/build-pdfs.yml` and `ai-kb` files from my previous message (`Mentor Profile.md`, `distill.py`, `semantic.py`, `build-kb.py`, `build-kb.yml`), those 5 `ai-kb` files and `squash-history.yml` remain ready as provided—and if you'd like to paste `build-pdfs.yml`, I'll return that merged in full too.)*
-
-## 1. `inikashx-hub/AI-Studio-pdf-worker` — Complete `render.py`
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 32/40]
 
 ```python
-import os, io, re, json, base64, html, time, subprocess, requests
-from bs4 import BeautifulSoup, NavigableString
-from markdown_it import MarkdownIt
-from pygments import highlight
-from pygments.lexers import get_lexer_by_name, TextLexer
-from pygments.formatters import HtmlFormatter
-from pypdf import PdfWriter
-from weasyprint import HTML
+          let hotTicks = 0;
 
-GAS_WEBHOOK_URL = os.environ['GAS_WEBHOOK_URL']
-GAS_SECRET = os.environ['GAS_SECRET']
-GITHUB_TOKEN = os.environ['GITHUB_TOKEN']
-GITHUB_REPO = os.environ['GITHUB_REPO']
+          meterTimer = setInterval(() => {
+            analyser.getByteTimeDomainData(dataArr);
+            let sum = 0;
+            for (let i = 0; i < dataArr.length; i++) {
+              const v = (dataArr[i] - 128) / 128;
+              sum += v * v;
+            }
+            const rms = Math.sqrt(sum / dataArr.length);
+            document.getElementById("micMeter").style.width = Math.min(100, Math.round(rms * 350)) + "%";
+            if (speechLatencySec === null && rms > 0.025) {
+              hotTicks++;
+              if (hotTicks >= 2) {
+                speechLatencySec = Number(((Date.now() - recStartedAt) / 1000).toFixed(1));
+              }
+            } else if (rms <= 0.025) {
+              hotTicks = 0;
+            }
+            const elapsed = Math.round((Date.now() - recStartedAt) / 1000);
+            const initMode = document.getElementById("initiationToggle").checked;
+            const latStr = speechLatencySec !== null ? `Voice detected at ${speechLatencySec}s` : "Speak now!";
+            timerLine.textContent = `GO! Recording ${elapsed}s${initMode ? "/30s target" : ""} • ${latStr}`;
+          }, 80);
+        }
 
-MAX_UPLOAD_PDF_BYTES = 18 * 1024 * 1024  # Safe ceiling below Apps Script doPost RAM cap
-
-formatter = HtmlFormatter(noclasses=True, style='friendly')
-
-MJ_SCRIPT = r"""
-const { mathjax } = require('/tmp/mj/node_modules/mathjax-full/js/mathjax.js');
-const { TeX } = require('/tmp/mj/node_modules/mathjax-full/js/input/tex.js');
-const { SVG } = require('/tmp/mj/node_modules/mathjax-full/js/output/svg.js');
-const { liteAdaptor } = require('/tmp/mj/node_modules/mathjax-full/js/adaptors/liteAdaptor.js');
-const { RegisterHTMLHandler } = require('/tmp/mj/node_modules/mathjax-full/js/handlers/html.js');
-const { AllPackages } = require('/tmp/mj/node_modules/mathjax-full/js/input/tex/AllPackages.js');
-
-const adaptor = liteAdaptor();
-RegisterHTMLHandler(adaptor);
-const tex = new TeX({ packages: AllPackages });
-const svg = new SVG({ fontCache: 'none' });
-const doc = mathjax.document('', { InputJax: tex, OutputJax: svg });
-
-let input = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => { input += chunk; });
-process.stdin.on('end', () => {
-  const items = JSON.parse(input || '[]');
-  const out = items.map(({ expr, display }) => {
-    try {
-      const node = doc.convert(expr, { display: !!display });
-      return adaptor.innerHTML(node);
-    } catch (e) {
-      return null;
+        mediaRecorder.start(250);
+        startBtn.classList.add("hidden");
+        stopBtn.classList.remove("hidden");
+      } catch (err) {
+        timerLine.textContent = "Mic error: " + err.message;
+      } finally {
+        startBtn.disabled = false;
+      }
     }
-  });
-  process.stdout.write(JSON.stringify(out));
-});
+
+    function stopMicMeter() {
+      if (meterTimer) { clearInterval(meterTimer); meterTimer = null; }
+      if (meterCtx) { try { meterCtx.close(); } catch (e) {} meterCtx = null; }
+      if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
+      document.getElementById("micMeter").style.width = "0%";
+      document.getElementById("startDrillBtn").classList.remove("hidden");
+      document.getElementById("stopDrillBtn").classList.add("hidden");
+    }
+
+    function stopLocalRecording() {
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+      } else {
+        stopMicMeter();
+      }
+    }
+
+    function blobToBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const res = String(reader.result || "");
+          resolve(res.split(",")[1] || "");
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function analyzeRecordedWithGemini() {
+      const apiKey = (localStorage.getItem(LS_KEY_API) || "").trim();
+      if (!apiKey || !recordedBlob) return;
+      const box = document.getElementById("aiFeedbackBox");
+      box.classList.remove("hidden");
+      box.innerHTML = "Analyzing your spoken initiation with <code>gemini-3.8-flash</code>...";
+
+      const sc = getActiveScenarios()[curScenarioIdx] || {};
+      const initMode = document.getElementById("initiationToggle").checked;
+      const audioB64 = await blobToBase64(recordedBlob);
+      const mimeType = (recordedBlob.type || "audio/webm").split(";")[0];
+
+      const prompt =
+        `You are an SBI PO interview & conversation initiation coach.\n` +
+        `Scenario: ${sc.prompt || ""}\n` +
+        `Mode: ${initMode ? "Conversation Initiation (first 5-30 seconds)" : "Full Interview Answer"}\n` +
+        `Measured mic onset delay: ${speechLatencySec !== null ? speechLatencySec + "s" : "unknown"}\n` +
+        `Evaluate the user's spoken audio and return JSON with keys:\n` +
+        `transcript, opener_score (1-10), confidence_score (1-10), filler_words (array), ` +
+        `feedback (concise actionable critique), better_opener (ideal 2-sentence opener), partner_reply (in-character response + follow-up question).`;
+
+      try {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{
+                role: "user",
+                parts: [
+                  { text: prompt },
+                  { inlineData: { mimeType: mimeType, data: audioB64 } }
+                ]
+              }],
+              generationConfig: { responseMimeType: "application/json" }
+            })
+          }
+        );
+        const raw = await resp.json();
+        if (!resp.ok) throw new Error((raw.error && raw.error.message) || resp.statusText);
+        const txt = raw.candidates[0].content.parts[0].text;
+        const fb = JSON.parse(txt);
+        box.innerHTML =
+          `<div><b>Opener Score:</b> ${esc(fb.opener_score)}/10 • <b>Confidence:</b> ${esc(fb.confidence_score)}/10</div>` +
+          `<div class="meta" style="margin-top:4px;"><b>Transcript:</b> "${esc(fb.transcript)}"</div>` +
+          `<div style="margin-top:6px;"><b>Fillers:</b> ${esc((fb.filler_words || []).join(", ") || "None detected")}</div>` +
+          `<div style="margin-top:6px;"><b>Coaching:</b> ${esc(fb.feedback)}</div>` +
+          `<div style="margin-top:6px;"><b>Stronger Opener:</b> ${esc(fb.better_opener)}</div>` +
+          `<div style="margin-top:6px;color:#93c5fd;"><b>Partner Reply:</b> ${esc(fb.partner_reply)}</div>`;
+
+        if (fb.partner_reply && window.speechSynthesis) {
+          const u = new SpeechSynthesisUtterance(fb.partner_reply);
+          u.rate = 1.02;
+          window.speechSynthesis.speak(u);
+        }
+      } catch (err) {
+        box.innerHTML = `<span style="color:#fca5a5;">Coach error: ${esc(err.message)}</span>`;
+      }
+    }
+
+    /* ===== GEMINI 3.8 LIVE WEBSOCKET ROLEPLAY (Turn-Based clientContent, Browser-Only) ===== */
+    function downsampleFloat32ToInt16(floatArr, inRate, outRate) {
+      if (inRate === outRate) {
+        const out = new Int16Array(floatArr.length);
+        for (let i = 0; i < floatArr.length; i++) {
+          const s = Math.max(-1, Math.min(1, floatArr[i]));
+          out[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+        }
+        return out;
+      }
+      const ratio = inRate / outRate;
+      const newLen = Math.round(floatArr.length / ratio);
+      const out = new Int16Array(newLen);
+      for (let i = 0; i < newLen; i++) {
+        const pos = i * ratio;
+        const idx = Math.floor(pos);
+        const frac = pos - idx;
+        const a = floatArr[idx] || 0;
+        const b = floatArr[Math.min(floatArr.length - 1, idx + 1)] || a;
+        const s = Math.max(-1, Math.min(1, a + (b - a) * frac));
+        out[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+      }
+      return out;
+    }
+
+    function bytesToBase64(bytes) {
+      let bin = "";
+      const step = 8192;
+      for (let i = 0; i < bytes.length; i += step) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+      }
+      return btoa(bin);
+    }
+
+    function playPcm24kBase64(b64) {
+      if (!liveAudioCtx) return;
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const pcm16 = new Int16Array(bytes.buffer);
+      const f32 = new Float32Array(pcm16.length);
+      for (let i = 0; i < pcm16.length; i++) f32[i] = pcm16[i] / 32768.0;
+      const buf = liveAudioCtx.createBuffer(1, f32.length, 24000);
+      buf.getChannelData(0).set(f32);
+      const src = liveAudioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(liveAudioCtx.destination);
+      const now = liveAudioCtx.currentTime;
+      if (livePlayTime < now) livePlayTime = now;
+      src.start(livePlayTime);
+      livePlayTime += buf.duration;
+    }
+
+    async function connectLiveRoleplay() {
+      const apiKey = (localStorage.getItem(LS_KEY_API) || "").trim();
+      if (!apiKey) return;
+      const model = document.getElementById("liveModelSelect").value || "gemini-3.8-live";
+      const sc = getActiveScenarios()[curScenarioIdx] || {};
+      const initMode = document.getElementById("initiationToggle").checked;
+      const box = document.getElementById("aiFeedbackBox");
+      box.classList.remove("hidden");
+      box.innerHTML = `Connecting to <code>${esc(model)}</code>...`;
+
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      liveAudioCtx = new AudioCtx();
+      await liveAudioCtx.resume();
+      liveInputRate = liveAudioCtx.sampleRate || 48000;
+      livePlayTime = 0;
+
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
+      liveWs = new WebSocket(wsUrl);
+
+      liveWs.onopen = () => {
+        const sys =
+          `You are roleplaying a realistic conversation partner / SBI PO interviewer for: "${sc.prompt || "General conversation"}". ` +
+          `${initMode ? "Let the user initiate first! Reply warmly and concisely (2-3 sentences), give brief encouragement if they hesitated, and ask one natural open-ended follow-up so they practice continuing." : "Conduct a crisp SBI PO interview turn."}`;
+        liveWs.send(JSON.stringify({
+          setup: {
+            model: "models/" + model,
+            generationConfig: { responseModalities: ["AUDIO"] },
+            systemInstruction: { parts: [{ text: sys }] },
+            outputAudioTranscription: {}
+          }
+        }));
+      };
+
+      liveWs.onmessage = async ev => {
+        const rawText = ev.data instanceof Blob ? await ev.data.text() : ev.data;
+        let msg = {};
+        try { msg = JSON.parse(rawText); } catch (e) { return; }
+        if (msg.setupComplete) {
+          box.innerHTML = `<b>Connected to ${esc(model)}!</b> Tap <b>Record &amp; Send Turn</b> to speak first.`;
+          document.getElementById("liveConnectBtn").classList.add("hidden");
+          document.getElementById("liveSendTurnBtn").classList.remove("hidden");
+          document.getElementById("liveDisconnectBtn").classList.remove("hidden");
+          return;
+        }
+        const scObj = msg.serverContent;
+        if (!scObj) return;
+        if (scObj.outputTranscription && scObj.outputTranscription.text) {
+          box.innerHTML += `<span>${esc(scObj.outputTranscription.text)}</span>`;
+        }
+        const parts = (scObj.modelTurn && scObj.modelTurn.parts) || [];
+        parts.forEach(p => {
+          if (p.inlineData && p.inlineData.data) playPcm24kBase64(p.inlineData.data);
+        });
+        if (scObj.turnComplete) {
+          box.innerHTML += "<hr style='border-color:#283454;'>";
+        }
+      };
+
+      liveWs.onerror = () => {
+        box.innerHTML += `<div style="color:#fca5a5;">Live WebSocket error. Check key/model permissions.</div>`;
+      };
+      liveWs.onclose = () => disconnectLiveRoleplay();
+    }
+
+    async function toggleLiveSpeakTurn() {
+      const btn = document.getElementById("liveSendTurnBtn");
+      const box = document.getElementById("aiFeedbackBox");
+      if (!liveTurnRecording) {
+        try {
+          recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const src = liveAudioCtx.createMediaStreamSource(recStream);
+          liveProcessor = liveAudioCtx.createScriptProcessor(4096, 1, 1);
+          liveTurnChunks = [];
+          liveProcessor.onaudioprocess = e => {
+            liveTurnChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+          };
+          src.connect(liveProcessor);
+          liveProcessor.connect(liveAudioCtx.destination);
+          liveTurnRecording = true;
+          btn.textContent = "📤 Tap to Send Spoken Turn";
+        } catch (err) {
+          box.innerHTML += `<div style="color:#fca5a5;">Mic error: ${esc(err.message)}</div>`;
+        }
+      } else {
+        liveTurnRecording = false;
+        btn.textContent = "🎙️ Record & Send Turn";
+        if (liveProcessor) { try { liveProcessor.disconnect(); } catch (e) {} liveProcessor = null; }
+        if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
+
+        const totalLen = liveTurnChunks.reduce((a, b) => a + b.length, 0);
+        const merged = new Float32Array(totalLen);
+        let offset = 0;
+        liveTurnChunks.forEach(c => { merged.set(c, offset); offset += c.length; });
+        const pcm16 = downsampleFloat32ToInt16(merged, liveInputRate, 16000);
+        const b64 = bytesToBase64(new Uint8Array(pcm16.buffer));
+        if (liveWs && liveWs.readyState === 1 && b64) {
+          box.innerHTML += `<div class="meta"><i>[You spoke ${Math.round(totalLen / liveInputRate)}s]</i></div><div><b>Partner:</b> </div>`;
+          liveWs.send(JSON.stringify({
+            clientContent: {
+              turns: [{ role: "user", parts: [{ inlineData: { mimeType: "audio/pcm;rate=16000", data: b64 } }] }],
+              turnComplete: true
+            }
+          }));
+        }
+      }
+    }
+
+    function disconnectLiveRoleplay() {
+      liveTurnRecording = false;
+      if (liveProcessor) { try { liveProcessor.disconnect(); } catch (e) {} liveProcessor = null; }
+      if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
+      if (liveWs) { try { liveWs.close(); } catch (e) {} liveWs = null; }
+      if (liveAudioCtx) { try { liveAudioCtx.close(); } catch (e) {} liveAudioCtx = null; }
+      document.getElementById("liveSendTurnBtn").classList.add("hidden");
+      document.getElementById("liveSendTurnBtn").textContent = "🎙️ Record & Send Turn";
+      document.getElementById("liveDisconnectBtn").classList.add("hidden");
+      updateCoachModeUI();
+    }
+
+    function logPracticeScore(score) {
+      const sc = getActiveScenarios()[curScenarioIdx] || { title: "Drill" };
+      const initMode = document.getElementById("initiationToggle").checked;
+      const logs = getSpeakingLogs();
+      logs.unshift({
+        ts: new Date().toISOString(),
+        mode: initMode ? "initiation" : "interview",
+        title: sc.title,
+        latency: speechLatencySec,
+        duration: lastDurationSec,
+        score: score
+      });
+      saveSpeakingLogs(logs);
+      renderSpeakingStatsAndTable();
+      document.getElementById("drillTimerLine").textContent = `Logged ${score}/5! Streak updated.`;
+    }
+
+    function initAudioAndInterview() {
+      const initEl = document.getElementById("initiationToggle");
+      const liveEl = document.getElementById("liveCoachToggle");
+      initEl.checked = localStorage.getItem(LS_KEY_INIT) !== "0";
+      liveEl.checked = localStorage.getItem(LS_KEY_LIVE_ON) === "1";
+
+      initEl.addEventListener("change", () => {
+        localStorage.setItem(LS_KEY_INIT, initEl.checked ? "1" : "0");
+        curScenarioIdx = 0;
+        renderScenario();
+      });
+      liveEl.addEventListener("change", updateCoachModeUI);
+
+      document.getElementById("saveBrowserKeyBtn").onclick = () => {
+        const val = document.getElementById("browserApiKey").value.trim();
+        if (val) localStorage.setItem(LS_KEY_API, val);
+        document.getElementById("browserApiKey").value = "";
+        updateCoachModeUI();
+      };
+      document.getElementById("clearBrowserKeyBtn").onclick = () => {
+        localStorage.removeItem(LS_KEY_API);
+        disconnectLiveRoleplay();
+        updateCoachModeUI();
+      };
+      document.getElementById("nextScenarioBtn").onclick = () => {
+        curScenarioIdx++;
+        renderScenario();
+      };
+      document.getElementById("toggleHintBtn").onclick = () => {
+        document.getElementById("scenarioHintBox").classList.toggle("hidden");
+      };
+      document.getElementById("startDrillBtn").onclick = beginLocalRecording;
+      document.getElementById("stopDrillBtn").onclick = stopLocalRecording;
+      document.getElementById("aiAnalyzeBtn").onclick = analyzeRecordedWithGemini;
+      document.getElementById("liveConnectBtn").onclick = connectLiveRoleplay;
+      document.getElementById("liveSendTurnBtn").onclick = toggleLiveSpeakTurn;
+      document.getElementById("liveDisconnectBtn").onclick = disconnectLiveRoleplay;
+      document.getElementById("exportTrackBtn").onclick = () => {
+        const sc = getActiveScenarios()[curScenarioIdx] || { title: "Initiation Drill" };
+        const logs = getSpeakingLogs();
+        const latest = logs[0] || { score: 3, latency: speechLatencySec };
+        const tag = `[TRACK | Subject: Interview | Topic: ${sc.title} | Platform: Self | Error: ${latest.score <= 2 ? "Time-Trap" : "Fluency-Practice"} | Action: Practice 30s opener daily (start delay ${latest.latency ?? "-"}s, confidence ${latest.score}/5)]`;
+        copyText(tag, document.getElementById("exportTrackBtn"), "Copied [TRACK]!");
+      };
+
+      renderScenario();
+      renderAudioTracks();
+      renderSpeakingStatsAndTable();
+      updateCoachModeUI();
+    }
+
+    document.getElementById("searchBox").addEventListener("input", renderList);
+    document.getElementById("semanticSearchBox").addEventListener("input", renderSemanticClusters);
+    document.getElementById("docSearchBox").addEventListener("input", renderDocSearch);
+    document.getElementById("mixClearBtn").onclick = () => { selected.clear(); updateMixBar(); renderList(); };
+    document.getElementById("mixCopyBtn").onclick = () => {
+      const urls = [];
+      let hasIndex = false;
+      DATA.packs.forEach(p => {
+        if (selected.has(p.name)) {
+          if (p.index_urls && p.index_urls.length > 0) hasIndex = true;
+          urls.push(...effectiveUrls(p));
+        }
+      });
+      const suffix = hasIndex ? TOPIC_INDEX_LINE : PROMPT_LINE;
+      copyText([...new Set(urls)].join("\n") + "\n" + suffix, document.getElementById("mixCopyBtn"), "Copied!");
+    };
+
+    try {
+      renderQuick();
+      renderTabs();
+      renderList();
+      renderSemanticClusters();
+      renderDocSearch();
+      renderJourney();
+      initAudioAndInterview();
+    } catch (err) {
+      document.getElementById("subInfo").textContent = "Render error: " + err.message;
+    }
+  </script>
+</body>
+</html>
 """
 
-def render_code(code, lang, attrs):
-    lang_clean = (lang or '').strip().lower()
-    if lang_clean == 'mermaid':
-        try:
-            b64 = base64.urlsafe_b64encode(code.strip().encode('utf-8')).decode('ascii').rstrip('=')
-            r = requests.get(f'https://mermaid.ink/svg/{b64}?bgColor=white', timeout=15)
-            if r.status_code == 200 and '<svg' in r.text:
-                return f'<div class="diagram">{r.text}</div>'
-        except Exception:
-            pass
-    try:
-        lexer = get_lexer_by_name(lang_clean) if lang_clean else TextLexer()
-    except Exception:
-        lexer = TextLexer()
-    highlighted = highlight(code, lexer, formatter)
-    badge = f'<div class="code-lang">{lang_clean.upper()}</div>' if lang_clean else ''
-    return f'<div class="code-card">{badge}{highlighted}</div>'
+def build_one_tap_html(data_payload: dict) -> str:
+    safe_json = json.dumps(data_payload, ensure_ascii=False).replace("</", "<\\/")
+    return HTML_TEMPLATE.replace("__DATA_JSON__", safe_json)
 
-md = MarkdownIt('commonmark', {'html': False, 'linkify': False, 'highlight': render_code}).enable(['table', 'strikethrough'])
+def main():
+    scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb"), Path("distilled")) if d.exists()]
+    if not scan_dirs:
+        raise SystemExit("Missing 'chats/' or 'core/' directory.")
 
-BASE_CSS = """
-body {
-  font-family: "Liberation Sans", "DejaVu Sans", "Noto Color Emoji", Arial, sans-serif;
-  font-size: 10pt; line-height: 1.55; color: #1e293b;
-}
-h1 { font-size: 17pt; color: #0f172a; border-bottom: 2px solid #2563eb; padding-bottom: 6px; margin: 0 0 10px; break-after: avoid; }
-h2 { font-size: 12pt; color: #1e40af; background: #eff6ff; padding: 4px 10px; border-radius: 5px; margin: 16px 0 8px; break-after: avoid; }
-h3, h4 { color: #0f172a; margin: 12px 0 5px; break-after: avoid; }
-p { margin: 0 0 8px; orphans: 3; widows: 3; }
-blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #94a3b8; background: #f8fafc; color: #475569; }
-hr { border: none; border-top: 1px solid #e2e8f0; margin: 12px 0; }
-ul, ol { margin: 4px 0 10px; padding-left: 20px; }
-li { margin-bottom: 3px; }
-code { font-family: "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace; font-size: 8.5pt; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; }
-.code-card { border: 1px solid #cbd5e1; border-radius: 6px; margin: 8px 0 12px; overflow: hidden; break-inside: avoid-page; }
-.code-lang { font-size: 7.5pt; font-weight: bold; background: #e2e8f0; color: #475569; padding: 2px 8px; }
-.code-card pre { margin: 0 !important; padding: 8px 10px !important; white-space: pre-wrap; word-break: break-word; font-size: 8pt; line-height: 1.4; }
-.diagram { text-align: center; margin: 10px 0; break-inside: avoid; }
-.diagram svg, img { max-width: 100%; max-height: 520px; height: auto; }
-.math-inline { display: inline; }
-.math-inline svg { display: inline; max-width: 100%; overflow: visible; color: inherit; }
-.math-display { display: block; text-align: center; margin: 8px 0 10px; break-inside: avoid; }
-.math-display svg { display: inline-block; max-width: 100%; overflow: visible; color: inherit; }
-.math-fallback { font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 9pt; background: #f8fafc; padding: 1px 4px; border-radius: 3px; }
-.wide-page { page: wide; }
-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 10px 0 14px; font-size: 8.8pt; line-height: 1.4; }
-table.compact-tbl { font-size: 7.8pt; line-height: 1.32; }
-thead { display: table-header-group; }
-tr { break-inside: avoid; }
-th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; overflow-wrap: break-word; word-wrap: break-word; }
-th { background: #e2e8f0; color: #0f172a; font-weight: bold; }
-tbody tr:nth-child(even) { background: #f8fafc; }
-"""
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(COLD_DIR, ignore_errors=True)
+    shutil.rmtree(TOPICS_DIR, ignore_errors=True)
+    shutil.rmtree(PACKS_DIR, ignore_errors=True)
+    shutil.rmtree(SEMANTIC_DIR, ignore_errors=True)
+    COLD_DIR.mkdir(parents=True, exist_ok=True)
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    PACKS_DIR.mkdir(parents=True, exist_ok=True)
+    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
+    AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
-def build_css(footer_prefix='Page '):
-    page_css = f"""
-@page {{
-  size: A4 portrait;
-  margin: 14mm 13mm;
-  @bottom-right {{ content: "{footer_prefix}" counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }}
-}}
-@page wide {{
-  size: A4 landscape;
-  margin: 11mm 12mm;
-  @bottom-right {{ content: "{footer_prefix}" counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }}
-}}
-"""
-    return page_css + BASE_CSS
+    journal = load_json_safe(JOURNAL_PATH, {"chats": {}})
+    graph = load_json_safe(GRAPH_PATH, {"clusters": [], "duplicates": [], "neighbors": {}, "docs": {}})
+    audio_manifest = load_json_safe(
+        AUDIO_MANIFEST_PATH,
+        load_json_safe(AUDIO_MANIFEST_TRACKER, {"last_generated_date": "", "tracks": []}),
+    )
 
-def fix_inline_bullets(text):
-    out_lines = []
-    for line in text.split('\n'):
-        if not line.strip():
-            out_lines.append(line)
-            continue
-        m_lead = re.match(r'^(\s*(?:[-*+]|\d+[.)])\s+)', line)
-        pos = len(m_lead.group(1)) if m_lead else 0
-        is_list_line = bool(m_lead)
+    git_recent_dates = get_git_recent_dates(RECENT_DAYS)
+    hot_core_items = []
+    recent_docs = []
+    distilled_by_source: dict[str, dict] = {}
+    cold_groups: dict[str, list[dict]] = {}
+    auto_packs: dict[str, list[dict]] = {}
+    pack_meta: dict[str, dict] = {}
 
-        in_italic = False
-        res = [line[:pos]]
-        i = pos
-        n = len(line)
-        split_count = 0
+    def register_pack_meta(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str):
+        if pname not in pack_meta:
+            pack_meta[pname] = {
+                "subject_slug": subj_slug,
+                "subject_label": subj_label,
+                "title": title,
+                "sort_key": sort_key,
+                "files": [],
+            }
 
-        while i < n:
-            if line[i] == '*':
-                j = i
-                while j < n and line[j] == '*':
-                    j += 1
-                if (j - i) == 1:
-                    prev_ch = line[i - 1] if i > pos else ''
-                    next_ch = line[i + 1] if i + 1 < n else ''
-                    if not in_italic and prev_ch in (':', '.', ')') and next_ch == ' ':
-                        res.append('\n\n* ' if (split_count == 0 and not is_list_line) else '\n* ')
-                        split_count += 1
-                        i += 2
-                        continue
-                    else:
-                        in_italic = not in_italic
-                res.append(line[i:j])
-                i = j
+    def add_pack_item(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str, item: dict, source_title: str):
+        register_pack_meta(pname, subj_slug, subj_label, title, sort_key)
+        if source_title and source_title not in pack_meta[pname]["files"]:
+            pack_meta[pname]["files"].append(source_title)
+        auto_packs.setdefault(pname, []).append(item)
+
+    root_kb_books = [
+        p for d in (Path("kb"),) if d.exists()
+        for p in d.iterdir()
+        if p.is_file() and p.suffix.lower() in ALLOWED_EXTS
+    ]
+    multi_root_kb_books = len(root_kb_books) > 1
+
+    distilled_to_source = {
+        rec.get("distilled_path"): rel_p
+        for rel_p, rec in journal.get("chats", {}).items()
+        if rec.get("distilled_path")
+    }
+
+    for root_dir in scan_dirs:
+        for path in sorted(root_dir.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS:
                 continue
-            res.append(line[i])
-            i += 1
-        out_lines.append(''.join(res))
-    return '\n'.join(out_lines)
 
-def render_math_batch(math_items):
-    if not math_items:
-        return []
-    try:
-        proc = subprocess.run(
-            ['node', '-e', MJ_SCRIPT],
-            input=json.dumps(math_items),
-            text=True,
-            capture_output=True,
-            timeout=120
-        )
-        if proc.returncode == 0 and proc.stdout:
-            return json.loads(proc.stdout)
-        print(f"MathJax error (code={proc.returncode}): {proc.stderr[:400]}")
-    except Exception as e:
-        print(f"MathJax exception: {e}")
-    return [None] * len(math_items)
+            raw_text = path.read_text(encoding="utf-8", errors="ignore")
+            meta, body = parse_frontmatter(raw_text)
+            body = clean_chat_wrapper(body)
+            parts = path.parts
 
-def prepare_markdown_and_math(md_text):
-    code_store = []
-
-    def stash_fenced(m):
-        token = f'\uE000C{len(code_store)}\uE001'
-        code_store.append(m.group(2))
-        return m.group(1) + token
-
-    def stash_inline_code(m):
-        token = f'\uE000C{len(code_store)}\uE001'
-        code_store.append(m.group(0))
-        return token
-
-    text = re.sub(r'(^|\n)([ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n[ \t]*\3[ \t]*(?=\n|$))', stash_fenced, md_text)
-    text = re.sub(r'(`+)([^\n]*?)\1', stash_inline_code, text)
-
-    math_items = []
-
-    def stash_math(expr, display):
-        token = f'\uE000M{len(math_items)}\uE001'
-        math_items.append({'expr': expr.strip(), 'display': display})
-        return token
-
-    text = re.sub(r'(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$', lambda m: stash_math(m.group(1), True), text)
-    text = re.sub(r'(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]', lambda m: stash_math(m.group(1), True), text)
-    text = re.sub(r'(?<!\\)\\\((.+?)(?<!\\)\\\)', lambda m: stash_math(m.group(1), False), text)
-    text = re.sub(r'(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)', lambda m: stash_math(m.group(1), False), text)
-
-    text = fix_inline_bullets(text)
-
-    for idx, original_code in enumerate(code_store):
-        text = text.replace(f'\uE000C{idx}\uE001', original_code)
-
-    return text, math_items
-
-def build_pdf_bytes(md_text, assets, footer_prefix='Page '):
-    clean_md, math_items = prepare_markdown_and_math(md_text)
-    soup = BeautifulSoup(md.render(clean_md), 'html.parser')
-    for a in soup.find_all('a'):
-        a.unwrap()
-
-    for tbl in soup.find_all('table'):
-        for cell in tbl.find_all(['th', 'td']):
-            for txt_node in list(cell.find_all(string=True)):
-                if txt_node.parent and txt_node.parent.name in ('code', 'pre'):
-                    continue
-                val = str(txt_node)
-                if re.search(r'<br\s*/?>', val, re.I):
-                    parts = re.split(r'<br\s*/?>', val, flags=re.I)
-                    new_nodes = []
-                    for idx, part in enumerate(parts):
-                        if part:
-                            new_nodes.append(NavigableString(part))
-                        if idx < len(parts) - 1:
-                            new_nodes.append(soup.new_tag('br'))
-                    if new_nodes:
-                        txt_node.replace_with(*new_nodes)
-
-        rows = tbl.find_all('tr')
-        if rows:
-            col_count = max(len(r.find_all(['th', 'td'])) for r in rows)
-            if col_count > 0:
-                max_lens = [4] * col_count
-                for r in rows:
-                    for idx, cell in enumerate(r.find_all(['th', 'td'])):
-                        if idx < col_count:
-                            for seg in cell.get_text('\n').split('\n'):
-                                max_lens[idx] = max(max_lens[idx], len(seg.strip()))
-                weights = [max(8, min(45, l + 2)) for l in max_lens]
-                total_w = sum(weights)
-                colgroup = soup.new_tag('colgroup')
-                for w in weights:
-                    colgroup.append(soup.new_tag('col', style=f'width: {(w / total_w) * 100:.1f}%;'))
-                tbl.insert(0, colgroup)
-                if col_count >= 5:
-                    tbl['class'] = tbl.get('class', []) + ['compact-tbl']
-                    wrapper = soup.new_tag('div', attrs={'class': 'wide-page'})
-                    tbl.wrap(wrapper)
-
-    rendered_svgs = render_math_batch(math_items)
-    body_html = str(soup)
-    for idx, item in enumerate(math_items):
-        svg_markup = rendered_svgs[idx] if idx < len(rendered_svgs) else None
-        cls = 'math-display' if item['display'] else 'math-inline'
-        if svg_markup:
-            replacement = f'<span class="{cls}">{svg_markup}</span>'
-        else:
-            replacement = f'<span class="{cls} math-fallback">{html.escape(item["expr"])}</span>'
-        body_html = body_html.replace(f'\uE000M{idx}\uE001', replacement)
-
-    assets_html = ''
-    for asset in assets:
-        mime = asset.get('mimeType', 'image/png')
-        b64 = asset.get('dataB64', '')
-        if b64:
-            assets_html += f'<div class="diagram"><img src="data:{mime};base64,{b64}" /></div>'
-
-    css = build_css(footer_prefix)
-    full_html = f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>{css}</style></head><body>{body_html}{assets_html}</body></html>'
-    return HTML(string=full_html).write_pdf()
-
-def fetch_existing_pdf(file_id):
-    for attempt in range(1, 4):
-        try:
-            resp = requests.post(
-                GAS_WEBHOOK_URL,
-                json={'secret': GAS_SECRET, 'action': 'get_pdf', 'fileId': file_id},
-                timeout=120
-            )
-            try:
-                res_json = resp.json()
-            except Exception:
-                raise RuntimeError(
-                    f"Non-JSON get_pdf response (status={resp.status_code}): {resp.text[:400]}"
+            if root_dir.name == "distilled":
+                m_src = re.search(r"<!--\s*source-path:\s*(.+?)\s*-->", raw_text)
+                m_src_line = re.search(r"-\s*\*\*Source:\*\*\s*`([^`]+)`", raw_text)
+                rel_dist = path.as_posix()
+                src_rel = (
+                    m_src.group(1).strip() if m_src
+                    else (m_src_line.group(1).strip() if m_src_line
+                          else distilled_to_source.get(rel_dist, f"chats/{path.relative_to(root_dir).as_posix()}"))
                 )
-            if not res_json.get('ok'):
-                raise RuntimeError(f"get_pdf failed for {file_id}: {res_json}")
-            return base64.b64decode(res_json['pdfB64'])
-        except Exception as e:
-            if attempt < 3 and 'timed out' in str(e).lower():
-                time.sleep(attempt * 10)
+                clean_body = re.sub(
+                    rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
+                    "\n",
+                    body,
+                )
+                clean_body = re.sub(r"^(?:<!--.*?-->\s*\n)+", "", clean_body, flags=re.MULTILINE).strip()
+                info = extract_doc_info(path, clean_body)
+                distilled_by_source[src_rel] = {
+                    "path": path,
+                    "body": clean_body,
+                    "body_bytes": utf8_len(clean_body),
+                    "title": info["title"],
+                }
+                item = {
+                    "path": path,
+                    "body": clean_body,
+                    "part_label": "",
+                    "title": info["title"],
+                    "updated_date": info["updated_date"],
+                    "prompts": info["prompts"],
+                    "sections": info["sections"],
+                    "preview": info["preview"],
+                }
+                add_pack_item("distilled-all", "distilled", "Distilled", "Distilled (All)", "00_distilled_00", item, info["title"])
+                if len(parts) > 2:
+                    sub_slug, sub_label = normalize_subject(parts[1], "miscellaneous")
+                    pname = f"distilled-{sub_slug}"
+                    add_pack_item(pname, "distilled", "Distilled", f"Distilled: {sub_label}", f"00_distilled_01_{sub_slug}", item, info["title"])
                 continue
-            raise
 
-def merge_pdfs(old_bytes, delta_bytes):
-    writer = PdfWriter()
-    writer.append(io.BytesIO(old_bytes))
+            is_chat_doc = bool(re.search(r"^##\s+(User|Model)\s*$", body, re.MULTILINE))
+            known_chapters = [] if is_chat_doc else extract_toc_chapters(body)
+            top_info = extract_doc_info(path, body, known_chapters=known_chapters)
+
+            is_hot = (
+                root_dir.name == "core"
+                or (root_dir.name == "kb" and len(parts) > 2 and parts[1] == "core")
+                or meta.get("tier") == "hot"
+            )
+
+            body_bytes = utf8_len(body)
+            if top_info["updated_date"] is not None:
+                is_recent = (TODAY - top_info["updated_date"]).days <= RECENT_DAYS
+                sort_d = top_info["updated_date"]
+            elif path in git_recent_dates:
+                is_recent = True
+                sort_d = git_recent_dates[path]
+            else:
+                is_recent = False
+                sort_d = date.min
+
+            if is_recent:
+                recent_docs.append({
+                    "path": path,
+                    "title": top_info["title"],
+                    "body": body,
+                    "body_bytes": body_bytes,
+                    "sort_d": sort_d,
+                    "prompts": top_info["prompts"],
+                    "sections": top_info["sections"],
+                })
+
+            if is_hot:
+                for idx, part_body in enumerate(split_plain_large_body(body, MAX_PART_BYTES - 1500), start=1):
+                    hot_core_items.append(
+                        {
+                            "path": path,
+                            "body": part_body,
+                            "part_label": f"[Part {idx}]" if idx > 1 else "",
+                            "title": top_info["title"],
+                            "updated_date": top_info["updated_date"],
+                            "prompts": top_info["prompts"],
+                            "sections": top_info["sections"],
+                            "preview": top_info["preview"],
+                        }
+                    )
+                continue
+
+            if root_dir.name == "chats":
+                if len(parts) > 2:
+                    group_key = sanitize_slug(parts[1])
+                elif top_info["updated_date"] is not None:
+                    group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}"
+                else:
+                    group_key = "chats-general"
+            else:
+                raw_sub = parts[1] if len(parts) > 2 else "general"
+                group_key = sanitize_slug(raw_sub)
+
+            if known_chapters and body_bytes > MAX_PART_BYTES:
+                if len(parts) > 2:
+                    subj_slug, subj_label = normalize_subject(parts[1], "general-awareness")
+                    book_prefix = "" if subj_slug == "general-awareness" and not multi_root_kb_books else f"{subj_slug}-"
+                else:
+                    subj_slug, subj_label = normalize_subject("general-awareness", "general-awareness")
+                    book_prefix = f"{sanitize_slug(path.stem)[:16]}-" if multi_root_kb_books else ""
+
+                rank = subject_rank_prefix(subj_slug)
+                ch_chunks = split_compendium_by_chapters(body, MAX_PART_BYTES - 1500, known_chapters)
+                total_parts = len(ch_chunks)
+                for idx, ch in enumerate(ch_chunks, start=1):
+                    part_label = f"[Part {idx}/{total_parts} — {ch['title']}]"
+                    part_info = extract_doc_info(
+                        path, ch["text"], fallback_title=top_info["title"], known_chapters=known_chapters
+                    )
+                    item = {
+                        "path": path,
+                        "body": ch["text"],
+                        "part_label": part_label,
+                        "title": top_info["title"],
+                        "updated_date": top_info["updated_date"],
+                        "prompts": part_info["prompts"],
+                        "sections": [ch["title"]] if ch["num"] > 0 else part_info["sections"],
+                        "preview": part_info["preview"],
+                    }
+                    cold_groups.setdefault(group_key, []).append(item)
+
+                    add_pack_item(
+                        subj_slug, subj_slug, subj_label,
+                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
+                        item, top_info["title"],
+                    )
+                    if ch["num"] > 0:
+                        ch_pack = f"{book_prefix}{make_chapter_slug(ch['num'], ch['raw_name'])}"
+                        add_pack_item(
+                            ch_pack, subj_slug, subj_label,
+                            ch["title"], f"{rank}_{subj_slug}_01_{ch['num']:02d}",
+                            item, top_info["title"],
+                        )
+            else:
+                if len(parts) > 2:
+                    subj_slug, subj_label = normalize_subject(parts[1], "miscellaneous")
+                    rank = subject_rank_prefix(subj_slug)
+                    if len(parts) > 3:
+                        topic_slug = sanitize_slug(parts[2])
+                        sub_pack = f"{subj_slug}-{topic_slug}"
+                        sub_title = f"{subj_label}: {prettify_label(parts[2])}"
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
+                else:
+                    default_subj = "general-awareness" if root_dir.name == "kb" else "miscellaneous"
+                    subj_slug, subj_label = normalize_subject("", default_subj)
+                    rank = subject_rank_prefix(subj_slug)
+                    if body_bytes > MAX_PART_BYTES:
+                        sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
+                        sub_title = top_info["title"]
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
 ```

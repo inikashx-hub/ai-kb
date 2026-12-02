@@ -5,41 +5,6 @@
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 32/40]
 
 ```python
-        await new Promise(r => setTimeout(r, 750));
-      }
-
-      try {
-        recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        recordedMime = pickRecorderMime();
-        mediaRecorder = recordedMime ? new MediaRecorder(recStream, { mimeType: recordedMime }) : new MediaRecorder(recStream);
-        recordedChunks = [];
-        recordedBlob = null;
-        speechLatencySec = null;
-        recStartedAt = Date.now();
-
-        mediaRecorder.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data); };
-        mediaRecorder.onstop = () => {
-          lastDurationSec = Math.max(1, Math.round((Date.now() - recStartedAt) / 1000));
-          const mimeOut = (recordedMime || mediaRecorder.mimeType || "audio/webm").split(";")[0];
-          recordedBlob = new Blob(recordedChunks, { type: mimeOut });
-          const pb = document.getElementById("userPlayback");
-          pb.src = URL.createObjectURL(recordedBlob);
-          pb.classList.remove("hidden");
-          const latTxt = speechLatencySec !== null ? `Started in ${speechLatencySec}s` : "Low mic level";
-          timerLine.textContent = `Recorded ${lastDurationSec}s (${latTxt}). Play back or rate below!`;
-          updateCoachModeUI();
-          stopMicMeter();
-        };
-
-        // Acoustic voice-onset detector via AnalyserNode
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) {
-          meterCtx = new AudioCtx();
-          const src = meterCtx.createMediaStreamSource(recStream);
-          const analyser = meterCtx.createAnalyser();
-          analyser.fftSize = 512;
-          src.connect(analyser);
-          const dataArr = new Uint8Array(analyser.fftSize);
           let hotTicks = 0;
 
           meterTimer = setInterval(() => {
@@ -628,4 +593,48 @@ def main():
                         path, ch["text"], fallback_title=top_info["title"], known_chapters=known_chapters
                     )
                     item = {
+                        "path": path,
+                        "body": ch["text"],
+                        "part_label": part_label,
+                        "title": top_info["title"],
+                        "updated_date": top_info["updated_date"],
+                        "prompts": part_info["prompts"],
+                        "sections": [ch["title"]] if ch["num"] > 0 else part_info["sections"],
+                        "preview": part_info["preview"],
+                    }
+                    cold_groups.setdefault(group_key, []).append(item)
+
+                    add_pack_item(
+                        subj_slug, subj_slug, subj_label,
+                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
+                        item, top_info["title"],
+                    )
+                    if ch["num"] > 0:
+                        ch_pack = f"{book_prefix}{make_chapter_slug(ch['num'], ch['raw_name'])}"
+                        add_pack_item(
+                            ch_pack, subj_slug, subj_label,
+                            ch["title"], f"{rank}_{subj_slug}_01_{ch['num']:02d}",
+                            item, top_info["title"],
+                        )
+            else:
+                if len(parts) > 2:
+                    subj_slug, subj_label = normalize_subject(parts[1], "miscellaneous")
+                    rank = subject_rank_prefix(subj_slug)
+                    if len(parts) > 3:
+                        topic_slug = sanitize_slug(parts[2])
+                        sub_pack = f"{subj_slug}-{topic_slug}"
+                        sub_title = f"{subj_label}: {prettify_label(parts[2])}"
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
+                else:
+                    default_subj = "general-awareness" if root_dir.name == "kb" else "miscellaneous"
+                    subj_slug, subj_label = normalize_subject("", default_subj)
+                    rank = subject_rank_prefix(subj_slug)
+                    if body_bytes > MAX_PART_BYTES:
+                        sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
+                        sub_title = top_info["title"]
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
 ```

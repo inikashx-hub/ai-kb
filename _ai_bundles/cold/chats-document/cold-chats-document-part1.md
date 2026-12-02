@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 1/25]
+## FILE: `chats/document.md` [Part 1/34 · 1. RBI & Monetary Policy]
 
 **AFFAIRSCLOUD SELF EVALUATION ARCHIVE**
 
@@ -743,3 +743,15 @@ SBI PO MAINS Exam 2023 · 2023 · Term Deposit Rules · Static Banking & Finance
 SBI PO MAINS Exam 2023 · 2023 · Bank Penalties · Current Affairs
 
 103. **The RBI has asked which type of banks to ensure the presence of at least two Whole Time Directors (WTDs),including the Managing Director and Chief Executive Officer (MD & CEO), on their boards?**
+
+**Answer:** Private banks and wholly owned subsidiaries of foreign banks
+
+SBI PO MAINS Exam 2023 · 2023 · Bank Board Governance · Static Banking & Finance
+
+104. **Statement Question based RBI tokenization.**
+
+**Answer:** Not provided in source
+
+SBI PO MAINS Exam 2023 · 2023 · Card Tokenization · Static Banking & Finance
+
+**2022 Examinations**

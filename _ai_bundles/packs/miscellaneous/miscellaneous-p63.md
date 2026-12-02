@@ -1,410 +1,615 @@
-# Subject Pack: miscellaneous (Part 63/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 63/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 6/40]
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 31/40]
 
 ```python
-  .btn { background:#1d2b4e; color:var(--txt); border:1px solid #32477d; padding:6px 10px; border-radius:6px; cursor:pointer; font-size:0.82rem; margin:4px 6px 0 0; }
-  .btn:hover { border-color:var(--acc); color:var(--acc); }
-  .btn.primary { background:#15365e; border-color:var(--acc); color:#cfe6ff; }
-  input[type=search], select { width:100%; padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:#0f162b; color:var(--txt); margin-bottom:12px; font-size:0.95rem; }
-  .hidden { display:none; }
-  .rel-list { margin:8px 0 0; padding-left:16px; font-size:0.82rem; color:var(--muted); }
-  .rel-list a { color:var(--acc); text-decoration:none; }
-  table { width:100%; border-collapse:collapse; font-size:0.86rem; }
-  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--border); }
-  .toast { position:fixed; bottom:18px; right:18px; background:var(--ok); color:#062013; padding:10px 14px; border-radius:8px; font-weight:700; display:none; z-index:99; }
-</style>
-</head>
-<body>
-<header>
-  <div class="wrap" style="padding:0;">
-    <h1>AI Knowledge Base — Inter-URL Semantic & SBI PO 2027</h1>
-    <div class="sub" id="statsLine">Loading KB metadata...</div>
-  </div>
-</header>
-<div class="wrap">
-  <div class="nav">
-    <button class="tab active" data-tab="quick">⚡ Quick & Search</button>
-    <button class="tab" data-tab="packs">📚 Subject Packs</button>
-    <button class="tab" data-tab="semantic">🧠 Semantic Clusters</button>
-    <button class="tab" data-tab="journey">🎯 Journey & Mistakes</button>
-  </div>
-
-  <section id="panel-quick">
-    <div class="grid" id="quickCards"></div>
-    <h2 style="margin:20px 0 10px;font-size:1.1rem;">🔎 Cross-Folder Semantic Search</h2>
-    <input type="search" id="searchInput" placeholder="Search concepts, formulas, mistakes, Oliveboard, Apps Script...">
-    <div class="grid" id="searchResults"></div>
-  </section>
-
-  <section id="panel-packs" class="hidden">
-    <select id="subjectFilter"></select>
-    <div class="grid" id="packCards"></div>
-  </section>
-
-  <section id="panel-semantic" class="hidden">
-    <input type="search" id="semanticFilter" placeholder="Filter semantic clusters by concept or subject...">
-    <div class="grid" id="semanticCards"></div>
-  </section>
-
-  <section id="panel-journey" class="hidden">
-    <div class="grid" id="journeyStats"></div>
-    <h2 style="margin:18px 0 8px;font-size:1.05rem;">Weak Topics Radar</h2>
-    <div class="card" id="weakTopicsBox"></div>
-    <h2 style="margin:18px 0 8px;font-size:1.05rem;">Recent Mistakes & Drills</h2>
-    <div class="card" style="overflow-x:auto;"><table id="mistakesTable"></table></div>
-    <h2 style="margin:18px 0 8px;font-size:1.05rem;">Mock Scoreboard</h2>
-    <div class="card" style="overflow-x:auto;"><table id="mocksTable"></table></div>
-  </section>
-</div>
-<div class="toast" id="toast">Copied!</div>
-
-<script>
-const KB = __DATA_JSON__;
-
-function toast(msg) {
-  const t = document.getElementById('toast');
-  t.textContent = msg;
-  t.style.display = 'block';
-  setTimeout(() => { t.style.display = 'none'; }, 1600);
-}
-function copyText(txt, label) {
-  navigator.clipboard.writeText(txt).then(() => toast(label || 'Copied URL!'));
-}
-function esc(s) {
-  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-}
-
-document.getElementById('statsLine').textContent =
-  `Updated ${KB.updated} | ${KB.total_packs} Packs | ${KB.semantic_clusters.length} Semantic Clusters | ${KB.journey.total_distilled} Distilled Chats | Prelims in ${KB.journey.prelims_days}d`;
-
-document.querySelectorAll('.tab').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    const target = btn.dataset.tab;
-    ['quick','packs','semantic','journey'].forEach(p => {
-      document.getElementById('panel-' + p).classList.toggle('hidden', p !== target);
-    });
-  });
-});
-
-function renderQuick() {
-  const box = document.getElementById('quickCards');
-  box.innerHTML = KB.quick_links.map(q => `
-    <div class="card">
-      <h3>${esc(q.title)}</h3>
-      <div class="meta">${esc(q.desc)}</div>
-      <button class="btn primary" onclick="copyText('${esc(q.url)}','Copied ${esc(q.title)}')">Copy URL</button>
-      <a class="btn" href="${esc(q.url)}" target="_blank">Open Raw</a>
-    </div>
-  `).join('');
-}
-
-function renderSearch(query) {
-  const q = (query || '').trim().toLowerCase();
-  const resBox = document.getElementById('searchResults');
-  const terms = q ? q.split(/\s+/) : [];
-  let matches = KB.search_items.map(it => {
-    const hay = (it.title + ' ' + it.subject + ' ' + it.concepts.join(' ') + ' ' + it.summary).toLowerCase();
-    let score = 0;
-    if (!terms.length) score = 1;
-    else terms.forEach(t => { if (hay.includes(t)) score += (it.title.toLowerCase().includes(t) ? 3 : 1); });
-    return { it, score };
-  }).filter(x => x.score > 0);
-  matches.sort((a,b) => b.score - a.score);
-
-  resBox.innerHTML = matches.slice(0, 24).map(({it}) => {
-    const bundle = [it.pack_url || it.distilled_url || it.raw_url, ...it.related.map(r => r.url)].filter(Boolean);
-    const uniqBundle = [...new Set(bundle)].slice(0, 6).join('\\n');
-    const relHtml = it.related.slice(0, 3).map(r =>
-      `<li>[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (${r.score.toFixed(2)})</li>`
-    ).join('');
-    return `
-      <div class="card">
-        <h3>[${esc(it.subject)}] ${esc(it.title)}</h3>
-        <div class="meta">${esc(it.date)} · ${(it.concepts || []).slice(0,4).map(c => `<span class="pill">${esc(c)}</span>`).join('')}</div>
-        <div style="font-size:0.86rem;color:#c8d4f0;">${esc((it.summary || '').slice(0, 190))}</div>
-        ${relHtml ? `<ul class="rel-list">${relHtml}</ul>` : ''}
-        <div style="margin-top:8px;">
-          ${it.pack_url ? `<button class="btn" onclick="copyText('${esc(it.pack_url)}','Copied Pack URL')">Copy Pack</button>` : ''}
-          ${it.distilled_url ? `<button class="btn" onclick="copyText('${esc(it.distilled_url)}','Copied Distilled URL')">Copy Distilled</button>` : ''}
-          <button class="btn primary" onclick="copyText(${JSON.stringify(uniqBundle)},'Copied Doc + Related URLs')">Copy Semantic Bundle</button>
+            <button class="copy-btn" id="startDrillBtn">▶ 3-2-1 Start Speaking</button>
+            <button class="rec-btn hidden" id="stopDrillBtn">⏹ Stop Recording</button>
+            <button class="good-btn hidden" id="aiAnalyzeBtn">🤖 Get Gemini 3.8 Feedback</button>
+            <button class="idx-btn copy-btn hidden" id="liveConnectBtn">📞 Start Live Roleplay</button>
+            <button class="rec-btn hidden" id="liveSendTurnBtn">🎙️ Record &amp; Send Turn</button>
+            <button class="hidden" id="liveDisconnectBtn">End Call</button>
+          </div>
+          <div class="meter-wrap"><div class="meter-fill" id="micMeter"></div></div>
+          <div class="meta" id="drillTimerLine">Ready. Tap Start Speaking (or toggle Browser-Only Live AI Coach above).</div>
+          <audio id="userPlayback" controls class="hidden"></audio>
         </div>
-      </div>
-    `;
-  }).join('') || '<div class="meta">No matching notes found.</div>';
-}
 
-function renderPacks() {
-  const sel = document.getElementById('subjectFilter');
-  const subjects = Object.keys(KB.packs_by_subject).sort();
-  sel.innerHTML = `<option value="__all">All Subjects (${subjects.length})</option>` +
-    subjects.map(s => `<option value="${esc(s)}">${esc(s)} (${KB.packs_by_subject[s].length} packs)</option>`).join('');
+        <div class="coach-box hidden" id="aiFeedbackBox"></div>
 
-  function draw() {
-    const chosen = sel.value;
-    const list = [];
-    subjects.forEach(s => {
-      if (chosen === '__all' || chosen === s) {
-        KB.packs_by_subject[s].forEach(p => list.push({ s, p }));
-      }
-    });
-    document.getElementById('packCards').innerHTML = list.map(({s, p}) => {
-      const relUrls = (p.related_urls || []).map(r => r.url);
-      const bundle = [p.url, ...relUrls].slice(0, 6).join('\\n');
-      const relList = (p.related_urls || []).slice(0, 3).map(r =>
-        `<li>[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (${r.score.toFixed(2)})</li>`
-      ).join('');
-      return `
-        <div class="card">
-          <h3>${esc(s)} — Part ${p.part}/${p.total}</h3>
-          <div class="meta">~${p.tokens_est.toLocaleString()} tokens · ${p.titles.length} files</div>
-          <div style="font-size:0.83rem;color:#c8d4f0;">${esc(p.titles.slice(0,4).join(' · '))}</div>
-          ${relList ? `<ul class="rel-list">${relList}</ul>` : ''}
-          <div style="margin-top:8px;">
-            <button class="btn" onclick="copyText('${esc(p.url)}','Copied Pack URL')">Copy Pack URL</button>
-            <button class="btn primary" onclick="copyText(${JSON.stringify(bundle)},'Copied Pack + Inter-URL Links')">Copy + Related URLs</button>
+        <!-- Self Rating & Logging -->
+        <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
+          <div class="meta">Log Confidence (updates streak &amp; avg start delay):</div>
+          <div class="parts" style="margin-top:6px;">
+            <button class="part-btn" onclick="logPracticeScore(1)">1 (Froze)</button>
+            <button class="part-btn" onclick="logPracticeScore(2)">2 (Hesitated)</button>
+            <button class="part-btn" onclick="logPracticeScore(3)">3 (Okay)</button>
+            <button class="part-btn" onclick="logPracticeScore(4)">4 (Smooth)</button>
+            <button class="part-btn good-btn" onclick="logPracticeScore(5)">5 (Confident!)</button>
+            <button id="exportTrackBtn">Copy [TRACK] Log for AI Studio</button>
           </div>
         </div>
-      `;
-    }).join('');
-  }
-  sel.onchange = draw;
-  draw();
-}
-
-function renderSemantic(filter) {
-  const q = (filter || '').trim().toLowerCase();
-  const list = KB.semantic_clusters.filter(c => {
-    if (!q) return true;
-    return (c.label + ' ' + c.subjects.join(' ') + ' ' + c.concepts.join(' ')).toLowerCase().includes(q);
-  });
-  document.getElementById('semanticCards').innerHTML = list.map(c => {
-    const bundle = [c.url, ...(c.source_pack_urls || []).slice(0, 4)].join('\\n');
-    return `
-      <div class="card">
-        <h3>${esc(c.label)}</h3>
-        <div class="meta">${c.size} linked docs · Folders: ${esc(c.subjects.join(', '))}</div>
-        <div>${c.concepts.slice(0,6).map(x => `<span class="pill">${esc(x)}</span>`).join('')}</div>
-        <div style="margin-top:10px;">
-          <button class="btn" onclick="copyText('${esc(c.url)}','Copied Cluster URL')">Copy Cluster URL</button>
-          <button class="btn primary" onclick="copyText(${JSON.stringify(bundle)},'Copied Cluster + Source Packs')">Copy Cluster + Packs</button>
-          <a class="btn" href="${esc(c.url)}" target="_blank">View</a>
-        </div>
       </div>
-    `;
-  }).join('') || '<div class="meta">No clusters match filter.</div>';
-}
 
-function renderJourney() {
-  const j = KB.journey;
-  document.getElementById('journeyStats').innerHTML = `
-    <div class="card"><h3>SBI PO Prelims (Aug 2027)</h3><div style="font-size:1.6rem;font-weight:700;color:var(--acc);">${j.prelims_days} days</div></div>
-    <div class="card"><h3>SBI PO Mains (Sep 2027)</h3><div style="font-size:1.6rem;font-weight:700;color:var(--warn);">${j.mains_days} days</div></div>
-    <div class="card"><h3>Distilled Chats</h3><div style="font-size:1.6rem;font-weight:700;color:var(--ok);">${j.total_distilled}</div></div>
-    <div class="card"><h3>Tracked Mistakes</h3><div style="font-size:1.6rem;font-weight:700;">${j.mistakes.length}</div></div>
-  `;
-  document.getElementById('weakTopicsBox').innerHTML = j.top_topics.length
-    ? j.top_topics.map(([k, v]) => `<span class="pill">${esc(k)} (${v}x)</span>`).join('')
-    : '<span class="meta">No [TRACK] mistakes logged yet.</span>';
+      <!-- Pre-generated Audio Overviews -->
+      <div class="section-title">🎧 Daily Gemini Audio Overviews (TTS)</div>
+      <div id="audioTracksRoot"></div>
 
-  document.getElementById('mistakesTable').innerHTML = `
-    <tr><th>Date</th><th>Subject / Topic</th><th>Platform</th><th>Error</th><th>Drill</th></tr>` +
-    (j.mistakes.slice(0, 40).map(m =>
-      `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> / ${esc(m.topic)}</td><td>${esc(m.platform)}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
-    ).join('') || '<tr><td colspan="5" class="meta">None yet.</td></tr>');
+      <!-- Recent Practice History -->
+      <div class="section-title">📈 Speaking &amp; Initiation Progress Log</div>
+      <div class="card" style="overflow-x:auto;"><table id="speakingLogTable"></table></div>
+    </section>
+  </div>
 
-  document.getElementById('mocksTable').innerHTML = `
-    <tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>Percentile</th><th>Weakest</th></tr>` +
-    (j.mocks.slice(0, 30).map(m =>
-      `<tr><td>${esc(m.date)}</td><td>${esc(m.platform)}</td><td>${esc(m.exam)}</td><td>${esc(m.score)}</td><td>${esc(m.percentile)}</td><td>${esc(m.weakest_area)}</td></tr>`
-    ).join('') || '<tr><td colspan="6" class="meta">No mock scorecards logged yet.</td></tr>');
-}
+  <div class="bar" id="mixBar">
+    <div class="bar-info" id="mixInfo"></div>
+    <div class="btns">
+      <button id="mixClearBtn">Clear</button>
+      <button class="copy-btn" id="mixCopyBtn">Copy Mix</button>
+    </div>
+  </div>
 
-renderQuick();
-renderSearch('');
-renderPacks();
-renderSemantic('');
-renderJourney();
-document.getElementById('searchInput').addEventListener('input', e => renderSearch(e.target.value));
-document.getElementById('semanticFilter').addEventListener('input', e => renderSemantic(e.target.value));
-</script>
-</body>
-</html>
-"""
+  <script id="kb-data" type="application/json">__DATA_JSON__</script>
+  <script>
+    const DATA = JSON.parse(document.getElementById('kb-data').textContent);
+    const PROMPT_LINE = "Read every URL above via URL context and answer my question with exact FILE citations.";
+    const DISCOVERY_LINE = "Read the Master Knowledge Base Index via URL context and output only the matching Semantic Cluster, Topic Index (`llms-*.txt`), or Cold Bundle URLs for my question.";
+    const TOPIC_INDEX_LINE = "Read the Topic Index above via URL context and output a single text code block with ONLY the 1 to 8 most relevant Part URLs for my question, followed by:\n" + PROMPT_LINE;
+    let activeSubject = "all";
+    const selected = new Set();
+    let visibleClusters = [];
+    let visibleSearchItems = [];
 
-def main() -> None:
-    if OUT_DIR.exists():
-        shutil.rmtree(OUT_DIR)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-
-    journal = load_json_safe(JOURNAL_PATH, {"chats": {}})
-    graph = load_json_safe(GRAPH_PATH, {"clusters": [], "duplicates": [], "neighbors": {}, "docs": {}})
-
-    chat_records, core_records, kb_records = discover_sources()
-    all_pack_sources = chat_records + kb_records
-
-    planned_packs, doc_to_pack_url = pack_subject_records(all_pack_sources)
-    inject_links_into_distilled(graph, doc_to_pack_url)
-    pack_metadata = write_packs_with_semantic_links(planned_packs, doc_to_pack_url, graph)
-
-    hot_core_list = build_hot_core(core_records)
-    hot_recent_info = build_hot_recent(chat_records, journal, doc_to_pack_url)
-    topic_entries = build_topic_indexes(pack_metadata, journal)
-    semantic_clusters = build_semantic_bundles(graph, doc_to_pack_url, journal)
-    build_root_llms_txt(hot_core_list, hot_recent_info, topic_entries, semantic_clusters)
-    build_search_index(graph, doc_to_pack_url, journal)
-
-    packs_json_payload = {
-        "updated": date.today().isoformat(),
-        "repo": REPO,
-        "llms_txt": f"{RAW_BASE}/llms.txt",
-        "llms_semantic": f"{RAW_BASE}/_ai_bundles/llms-semantic.txt",
-        "hot_core": hot_core_list,
-        "hot_recent": hot_recent_info,
-        "topics": topic_entries,
-        "semantic_clusters": semantic_clusters,
-        "packs_by_subject": pack_metadata,
+    function esc(s) {
+      return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
     }
-    Path("packs.json").write_text(json.dumps(packs_json_payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    search_data = load_json_safe(OUT_DIR / "search-index.json", {"items": []})
-    quick_links = [
-        {
-            "title": "llms.txt (Master 2-Level + Semantic Index)",
-            "desc": "Always paste this first when starting an AI Studio routing session.",
-            "url": f"{RAW_BASE}/llms.txt",
-        },
-        {
-            "title": "llms-semantic.txt (Inter-URL Concept Map)",
-            "desc": "Routes across folders by semantic topic and highlights near-duplicates.",
-            "url": f"{RAW_BASE}/_ai_bundles/llms-semantic.txt",
-        },
-        {
-            "title": "hot-core.md (Mentor, Mistakes, Semantic Synthesis)",
-            "desc": "Core profile, SBI PO tracker, and cross-URL synthesis.",
-            "url": hot_core_list[0]["url"] if hot_core_list else f"{RAW_BASE}/_ai_bundles/hot-core.md",
-        },
-        {
-            "title": "hot-recent.md (14-Day Distilled Digest)",
-            "desc": "Compact summaries + direct URLs to latest packs and distilled notes.",
-            "url": hot_recent_info["url"],
-        },
-    ]
-
-    ui_payload = {
-        "updated": date.today().isoformat(),
-        "total_packs": sum(len(v) for v in pack_metadata.values()),
-        "quick_links": quick_links,
-        "packs_by_subject": pack_metadata,
-        "semantic_clusters": semantic_clusters,
-        "search_items": search_data.get("items", [])[:500],
-        "journey": build_journey_payload(journal),
+    function copyText(text, btn, labelAfter) {
+      const done = () => {
+        if (!btn) return;
+        const orig = btn.textContent;
+        btn.textContent = labelAfter || "Copied!";
+        btn.classList.add("copied", "ok");
+        setTimeout(() => { btn.textContent = orig; btn.classList.remove("copied", "ok"); }, 1400);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+      } else {
+        fallbackCopy(text, done);
+      }
     }
-    safe_json = json.dumps(ui_payload, ensure_ascii=False).replace("</", "<\\/")
-    html_out = HTML_TEMPLATE.replace("__DATA_JSON__", safe_json)
 
-    Path("index.html").write_text(html_out, encoding="utf-8")
-    Path("packs.html").write_text(html_out, encoding="utf-8")
-    Path(".nojekyll").write_text("", encoding="utf-8")
+    function fallbackCopy(text, done) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(ta);
+      done();
+    }
 
-    print(
-        f"build-kb.py complete: subjects={len(pack_metadata)}, packs={ui_payload['total_packs']}, "
-        f"semantic_clusters={len(semantic_clusters)}"
-    )
+    function effectiveUrls(p) {
+      return (p.index_urls && p.index_urls.length > 0) ? p.index_urls : p.urls;
+    }
 
-if __name__ == "__main__":
-    main()
+    function updateMixBar() {
+      const bar = document.getElementById("mixBar");
+      const info = document.getElementById("mixInfo");
+      if (selected.size === 0) { bar.classList.remove("show"); return; }
+      let totalUrls = 0;
+      DATA.packs.forEach(p => { if (selected.has(p.name)) totalUrls += effectiveUrls(p).length; });
+      bar.classList.add("show");
+      info.textContent = `Selected: ${selected.size} pack(s) • ${totalUrls} / 20 URLs`;
+      info.classList.toggle("over", totalUrls > 20);
+    }
+
+    document.querySelectorAll(".mode-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        const mode = btn.dataset.mode;
+        ["packs", "semantic", "search", "journey", "audio"].forEach(m => {
+          document.getElementById("view-" + m).classList.toggle("hidden", m !== mode);
+        });
+      });
+    });
+
+    function renderQuick() {
+      document.getElementById("subInfo").textContent =
+        `${DATA.repo} • ${DATA.packs.length} pack(s) • ${(DATA.semantic_clusters || []).length} semantic clusters • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
+      const qb = document.getElementById("quickBar");
+      const coreJoined = (DATA.quick.core_urls && DATA.quick.core_urls.length) ? DATA.quick.core_urls.join("\n") : DATA.quick.core;
+      const items = [
+        { label: "Copy llms.txt (2-Level)", text: DATA.quick.llms + "\n" + DISCOVERY_LINE },
+        { label: "Copy llms-semantic.txt", text: DATA.quick.semantic + "\n" + DISCOVERY_LINE },
+        { label: "Copy Core + Recent", text: coreJoined + "\n" + DATA.quick.recent + "\n" + PROMPT_LINE },
+        { label: "Copy Core Only", text: coreJoined + "\n" + PROMPT_LINE }
+      ];
+      items.forEach(it => {
+        const b = document.createElement("button");
+        b.className = "chip";
+        b.textContent = it.label;
+        b.onclick = () => copyText(it.text, b, "Copied!");
+        qb.appendChild(b);
+      });
+    }
+
+    function renderTabs() {
+      const tabs = document.getElementById("subjectTabs");
+      tabs.innerHTML = "";
+      const counts = {};
+      DATA.packs.forEach(p => { counts[p.subject_slug] = (counts[p.subject_slug] || 0) + 1; });
+      const all = [{ slug: "all", label: `All (${DATA.packs.length})` }, ...DATA.subjects.map(s => ({
+        slug: s.slug,
+        label: `${s.label} (${counts[s.slug] || 0})`
+      }))];
+      all.forEach(s => {
+        const b = document.createElement("button");
+        b.className = "chip" + (activeSubject === s.slug ? " active" : "");
+        b.textContent = s.label;
+        b.onclick = () => { activeSubject = s.slug; renderTabs(); renderList(); };
+        tabs.appendChild(b);
+      });
+    }
+
+    function renderList() {
+      const q = document.getElementById("searchBox").value.trim().toLowerCase();
+      const root = document.getElementById("listRoot");
+      root.innerHTML = "";
+
+      const filtered = DATA.packs.filter(p => {
+        if (activeSubject !== "all" && p.subject_slug !== activeSubject) return false;
+        if (!q) return true;
+        return (p.title + " " + p.name + " " + p.subject_label + " " + p.summary).toLowerCase().includes(q);
+      });
+
+      const groups = new Map();
+      filtered.forEach(p => {
+        if (!groups.has(p.subject_label)) groups.set(p.subject_label, []);
+        groups.get(p.subject_label).push(p);
+      });
+
+      if (groups.size === 0) {
+        const empty = document.createElement("div");
+        empty.className = "card meta";
+        const subjObj = DATA.subjects.find(s => s.slug === activeSubject);
+        empty.textContent = (activeSubject !== "all" && subjObj && !q)
+          ? `No files synced for ${subjObj.label} yet. Create a "${subjObj.label}[KB]" folder in Google AI Studio (Drive) and run flushKbSyncNow.`
+          : "No matching packs found.";
+        root.appendChild(empty);
+        return;
+      }
+
+      groups.forEach((packs, subjLabel) => {
+        const h = document.createElement("div");
+        h.className = "section-title";
+        h.textContent = `${subjLabel} (${packs.length})`;
+        root.appendChild(h);
+
+        packs.forEach(p => {
+          const isLarge = p.index_urls && p.index_urls.length > 0;
+          const card = document.createElement("div");
+          card.className = "card" + (selected.has(p.name) ? " selected" : "");
+
+          const row = document.createElement("div");
+          row.className = "row";
+
+          const left = document.createElement("div");
+          const title = document.createElement("div");
+          title.className = "title";
+          title.textContent = p.title;
+          left.appendChild(title);
+
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const badge = document.createElement("span");
+          badge.className = "badge" + (isLarge ? " idx" : "");
+          badge.textContent = isLarge
+            ? `${p.urls.length} parts • Topic Index (${p.index_urls.length} URL)`
+            : `${p.urls.length} URL${p.urls.length > 1 ? "s" : ""}`;
+          meta.appendChild(badge);
+          const sumSpan = document.createElement("span");
+          sumSpan.textContent = p.summary;
+          meta.appendChild(sumSpan);
+          left.appendChild(meta);
+
+          const btns = document.createElement("div");
+          btns.className = "btns";
+
+          const selBtn = document.createElement("button");
+          selBtn.className = "sel-btn" + (selected.has(p.name) ? " on" : "");
+          selBtn.textContent = selected.has(p.name) ? "✓" : "+";
+          selBtn.onclick = () => {
+            if (selected.has(p.name)) selected.delete(p.name); else selected.add(p.name);
+            updateMixBar();
+            renderList();
+          };
+
+          const copyBtn = document.createElement("button");
+          copyBtn.className = "copy-btn" + (isLarge ? " idx-btn" : "");
+          copyBtn.textContent = isLarge ? "Copy Index" : "Copy";
+          copyBtn.onclick = () => {
+            const txt = isLarge
+              ? (p.index_urls.join("\n") + "\n" + TOPIC_INDEX_LINE)
+              : (p.urls.join("\n") + "\n" + PROMPT_LINE);
+            copyText(txt, copyBtn, "Copied!");
+          };
+
+          btns.appendChild(selBtn);
+          btns.appendChild(copyBtn);
+
+          const rels = p.related_urls || [];
+          if (!isLarge && rels.length > 0 && p.urls.length + rels.length <= 20) {
+            const relBtn = document.createElement("button");
+            relBtn.textContent = "+Links";
+            relBtn.title = "Copy Pack URLs + Top Inter-URL Semantic Neighbors";
+            relBtn.onclick = () => {
+              const allU = [...new Set([...p.urls, ...rels.map(r => r.url)])].slice(0, 20);
+              copyText(allU.join("\n") + "\n" + PROMPT_LINE, relBtn, "Copied!");
+            };
+            btns.appendChild(relBtn);
+          }
+
+          row.appendChild(left);
+          row.appendChild(btns);
+          card.appendChild(row);
+
+          if (p.urls.length > 1 || rels.length > 0) {
+            const det = document.createElement("details");
+            const sum = document.createElement("summary");
+            sum.textContent = isLarge
+              ? `20-URL batches, parts & ${rels.length} semantic link(s)`
+              : `Parts (${p.urls.length}) & ${rels.length} semantic link(s)`;
+            det.appendChild(sum);
+
+            if (isLarge) {
+              const batchDiv = document.createElement("div");
+              batchDiv.className = "parts";
+              for (let start = 0; start < p.urls.length; start += 20) {
+                const end = Math.min(start + 20, p.urls.length);
+                const slice = p.urls.slice(start, end);
+                const bb = document.createElement("button");
+                bb.className = "batch-btn";
+                bb.textContent = `Batch P${start + 1}–P${end}`;
+                bb.onclick = () => copyText(slice.join("\n") + "\n" + PROMPT_LINE, bb, "Copied!");
+                batchDiv.appendChild(bb);
+              }
+              det.appendChild(batchDiv);
+            }
+
+            if (p.urls.length > 1) {
+              const partsDiv = document.createElement("div");
+              partsDiv.className = "parts";
+              p.urls.forEach((u, idx) => {
+                const pb = document.createElement("button");
+                pb.className = "part-btn";
+                pb.textContent = `P${idx + 1}`;
+                pb.onclick = () => copyText(u + "\n" + PROMPT_LINE, pb, "✓");
+                partsDiv.appendChild(pb);
+              });
+              det.appendChild(partsDiv);
+            }
+
+            if (rels.length > 0) {
+              const ul = document.createElement("ul");
+              ul.className = "rel-list";
+              rels.forEach(r => {
+                const li = document.createElement("li");
+                li.innerHTML = `[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (sim=${Number(r.score).toFixed(2)})`;
+                ul.appendChild(li);
+              });
+              det.appendChild(ul);
+            }
+            card.appendChild(det);
+          }
+
+          root.appendChild(card);
+        });
+      });
+    }
+
+    function copySemanticCluster(idx, btn) {
+      const c = visibleClusters[idx];
+      if (!c) return;
+      copyText(c.url + "\n" + PROMPT_LINE, btn, "Copied!");
+    }
+
+    function copySemanticBundle(idx, btn) {
+      const c = visibleClusters[idx];
+      if (!c) return;
+      const bundle = [...new Set([c.url, ...(c.source_pack_urls || []).slice(0, 5)])].slice(0, 20);
+      copyText(bundle.join("\n") + "\n" + PROMPT_LINE, btn, "Copied!");
+    }
+
+    function copySearchBundle(idx, btn) {
+      const it = visibleSearchItems[idx];
+      if (!it) return;
+      const primary = it.pack_url || it.distilled_url || it.raw_url;
+      const bundle = [...new Set([primary, ...(it.related || []).map(r => r.url)].filter(Boolean))].slice(0, 8);
+      copyText(bundle.join("\n") + "\n" + PROMPT_LINE, btn, "Copied!");
+    }
+
+    function renderSemanticClusters() {
+      const q = document.getElementById("semanticSearchBox").value.trim().toLowerCase();
+      const root = document.getElementById("semanticRoot");
+      visibleClusters = (DATA.semantic_clusters || []).filter(c => {
+        if (!q) return true;
+        return (c.label + " " + c.subjects.join(" ") + " " + c.concepts.join(" ")).toLowerCase().includes(q);
+      });
+      root.innerHTML = visibleClusters.map((c, idx) => `
+        <div class="card">
+          <div class="row">
+            <div>
+              <div class="title">${esc(c.label)}</div>
+              <div class="meta">${c.size} linked docs • Folders: ${esc(c.subjects.join(", "))}</div>
+              <div class="meta">${c.concepts.slice(0, 6).map(x => `<span class="badge">${esc(x)}</span>`).join("")}</div>
+            </div>
+            <div class="btns">
+              <button class="copy-btn" onclick="copySemanticCluster(${idx}, this)">Copy Cluster</button>
+              <button onclick="copySemanticBundle(${idx}, this)">+Source Packs</button>
+            </div>
+          </div>
+        </div>
+      `).join("") || '<div class="card meta">No semantic clusters built yet. Run workflow once to generate.</div>';
+    }
+
+    function renderDocSearch() {
+      const q = document.getElementById("docSearchBox").value.trim().toLowerCase();
+      const root = document.getElementById("docSearchRoot");
+      const terms = q ? q.split(/\s+/) : [];
+      const scored = (DATA.search_items || []).map(it => {
+        const hay = (it.title + " " + it.subject + " " + (it.concepts || []).join(" ") + " " + (it.summary || "")).toLowerCase();
+        let score = 0;
+        if (!terms.length) score = 1;
+        else terms.forEach(t => { if (hay.includes(t)) score += (it.title.toLowerCase().includes(t) ? 3 : 1); });
+        return { it, score };
+      }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 30);
+
+      visibleSearchItems = scored.map(x => x.it);
+      root.innerHTML = visibleSearchItems.map((it, idx) => {
+        const rels = (it.related || []).slice(0, 3).map(r =>
+          `<li>[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (${Number(r.score).toFixed(2)})</li>`
+        ).join("");
+        return `
+          <div class="card">
+            <div class="row">
+              <div>
+                <div class="title">[${esc(it.subject)}] ${esc(it.title)}</div>
+                <div class="meta">${esc(it.date)} • ${(it.concepts || []).slice(0, 5).map(c => `<span class="badge">${esc(c)}</span>`).join("")}</div>
+                <div class="meta">${esc((it.summary || "").slice(0, 190))}</div>
+                ${rels ? `<ul class="rel-list">${rels}</ul>` : ""}
+              </div>
+              <div class="btns">
+                <button class="copy-btn" onclick="copySearchBundle(${idx}, this)">Copy + Related</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("") || '<div class="card meta">No matching notes found.</div>';
+    }
+
+    function renderJourney() {
+      const j = DATA.journey || { prelims_days: 0, mains_days: 0, total_distilled: 0, mistakes: [], mocks: [], top_topics: [] };
+      document.getElementById("journeyStats").innerHTML = `
+        <div class="card"><div class="meta">SBI PO Prelims (Aug 2027)</div><div class="stat-num" style="color:#60a5fa;">${j.prelims_days}d</div></div>
+        <div class="card"><div class="meta">SBI PO Mains (Sep 2027)</div><div class="stat-num" style="color:var(--warn);">${j.mains_days}d</div></div>
+        <div class="card"><div class="meta">Distilled Chats</div><div class="stat-num" style="color:var(--ok);">${j.total_distilled}</div></div>
+        <div class="card"><div class="meta">Tracked Mistakes</div><div class="stat-num">${j.mistakes.length}</div></div>
+      `;
+      document.getElementById("weakTopicsBox").innerHTML = j.top_topics.length
+        ? j.top_topics.map(([k, v]) => `<span class="badge">${esc(k)} (${v}x)</span>`).join("")
+        : '<span class="meta">No [TRACK] items logged yet.</span>';
+
+      document.getElementById("mistakesTable").innerHTML =
+        "<tr><th>Date</th><th>Subject / Topic</th><th>Platform</th><th>Error</th><th>Drill</th></tr>" +
+        (j.mistakes.slice(0, 40).map(m =>
+          `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> / ${esc(m.topic)}</td><td>${esc(m.platform)}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
+        ).join("") || '<tr><td colspan="5" class="meta">None yet.</td></tr>');
+
+      document.getElementById("mocksTable").innerHTML =
+        "<tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>Percentile</th><th>Weakest</th></tr>" +
+        (j.mocks.slice(0, 30).map(m =>
+          `<tr><td>${esc(m.date)}</td><td>${esc(m.platform)}</td><td>${esc(m.exam)}</td><td>${esc(m.score)}</td><td>${esc(m.percentile)}</td><td>${esc(m.weakest_area)}</td></tr>`
+        ).join("") || '<tr><td colspan="6" class="meta">No mock scorecards logged yet.</td></tr>');
+    }
+
+    /* ===== AUDIO OVERVIEWS & CONVERSATION INITIATION PRACTICE ===== */
+    const LS_KEY_API = "ai_kb_browser_gemini_key";
+    const LS_KEY_LOGS = "ai_kb_speaking_logs_v1";
+    const LS_KEY_INIT = "ai_kb_initiation_mode_v1";
+    const LS_KEY_LIVE_ON = "ai_kb_live_coach_on_v1";
+
+    let curScenarioIdx = 0;
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let recordedBlob = null;
+    let recordedMime = "";
+    let recStream = null;
+    let meterCtx = null;
+    let meterTimer = null;
+    let recStartedAt = 0;
+    let speechLatencySec = null;
+    let lastDurationSec = 0;
+
+    // Live WebSocket state
+    let liveWs = null;
+    let liveAudioCtx = null;
+    let livePlayTime = 0;
+    let liveTurnChunks = [];
+    let liveProcessor = null;
+    let liveTurnRecording = false;
+    let liveInputRate = 16000;
+
+    function getSpeakingLogs() {
+      try { return JSON.parse(localStorage.getItem(LS_KEY_LOGS) || "[]"); }
+      catch (e) { return []; }
+    }
+
+    function saveSpeakingLogs(arr) {
+      localStorage.setItem(LS_KEY_LOGS, JSON.stringify(arr.slice(0, 200)));
+    }
+
+    function computeStreak(logs) {
+      const days = new Set(logs.map(l => (l.ts || "").slice(0, 10)).filter(Boolean));
+      let streak = 0;
+      const d = new Date();
+      for (let i = 0; i < 60; i++) {
+        const iso = d.toISOString().slice(0, 10);
+        if (days.has(iso)) streak++;
+        else if (i > 0) break;
+        d.setDate(d.getDate() - 1);
+      }
+      return streak;
+    }
+
+    function getActiveScenarios() {
+      const all = DATA.interview_scenarios || [];
+      const initOnly = document.getElementById("initiationToggle").checked;
+      if (!initOnly) return all;
+      const filtered = all.filter(s => s.id === "ge-first-speaker" || s.id === "panel-intro" || s.id === "casual-small-talk" || s.id === "unfamiliar-rbi");
+      return filtered.length ? filtered : all;
+    }
+
+    function renderScenario() {
+      const list = getActiveScenarios();
+      if (!list.length) return;
+      curScenarioIdx = curScenarioIdx % list.length;
+      const sc = list[curScenarioIdx];
+      const initOnly = document.getElementById("initiationToggle").checked;
+      document.getElementById("scenarioTitle").textContent = (initOnly ? "🗣️ Opener Drill: " : "🎯 Interview Q: ") + sc.title;
+      document.getElementById("scenarioCat").textContent = sc.category;
+      document.getElementById("scenarioPrompt").textContent = sc.prompt;
+      document.getElementById("scenarioHintBox").innerHTML =
+        `<div><b>Framework:</b> ${esc(sc.framework)}</div>` +
+        `<div style="margin-top:6px;"><b>Model Opener:</b> ${esc(sc.sample_opener)}</div>`;
+    }
+
+    function renderAudioTracks() {
+      const root = document.getElementById("audioTracksRoot");
+      const tracks = (DATA.audio_manifest && DATA.audio_manifest.tracks) || [];
+      if (!tracks.length) {
+        root.innerHTML = '<div class="card meta">No audio overviews generated yet. Run the workflow once with GEMINI_API_KEY set to synthesize today\'s 2-speaker MP3 briefings.</div>';
+        return;
+      }
+      root.innerHTML = tracks.map(tr => {
+        const src = tr.pages_path || tr.raw_url;
+        const lines = (tr.transcript || []).map(l => `<div>${esc(l)}</div>`).join("");
+        return `
+          <div class="card">
+            <div class="row">
+              <div>
+                <div class="title">${esc(tr.title || tr.label)}</div>
+                <div class="meta">${esc(tr.date)} • ${esc(tr.tts_model || "gemini-3.8-flash-tts")} • ${esc(tr.size_kb || "")} KB</div>
+                <div class="meta">${(tr.topics || []).map(t => `<span class="badge">${esc(t)}</span>`).join("")}</div>
+              </div>
+              <div class="btns">
+                <a class="part-btn" style="text-decoration:none;color:#93c5fd;" href="${esc(src)}" target="_blank">Download</a>
+              </div>
+            </div>
+            <audio controls preload="none" src="${esc(src)}"></audio>
+            ${lines ? `<details><summary>Show 2-Speaker Transcript</summary><div class="meta" style="margin-top:6px;">${lines}</div></details>` : ""}
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderSpeakingStatsAndTable() {
+      const logs = getSpeakingLogs();
+      const streak = computeStreak(logs);
+      const lats = logs.map(l => l.latency).filter(v => typeof v === "number" && v >= 0);
+      const avgLat = lats.length ? (lats.reduce((a, b) => a + b, 0) / lats.length).toFixed(1) + "s" : "-";
+      const avgConf = logs.length ? (logs.reduce((a, b) => a + (b.score || 3), 0) / logs.length).toFixed(1) + "/5" : "-";
+      const initCount = logs.filter(l => l.mode === "initiation").length;
+
+      document.getElementById("speakingStats").innerHTML = `
+        <div class="card"><div class="meta">Daily Streak</div><div class="stat-num" style="color:var(--ok);">${streak}d</div></div>
+        <div class="card"><div class="meta">Initiation Drills</div><div class="stat-num" style="color:#60a5fa;">${initCount}</div></div>
+        <div class="card"><div class="meta">Avg Start Delay</div><div class="stat-num" style="color:var(--warn);">${avgLat}</div></div>
+        <div class="card"><div class="meta">Avg Confidence</div><div class="stat-num">${avgConf}</div></div>
+      `;
+
+      document.getElementById("speakingLogTable").innerHTML =
+        "<tr><th>Date</th><th>Mode</th><th>Scenario</th><th>Start Delay</th><th>Duration</th><th>Conf</th></tr>" +
+        (logs.slice(0, 25).map(l =>
+          `<tr><td>${esc((l.ts || "").slice(0, 10))}</td><td>${esc(l.mode)}</td><td>${esc(l.title)}</td><td>${l.latency !== null && l.latency !== undefined ? l.latency + "s" : "-"}</td><td>${l.duration || 0}s</td><td>${l.score}/5</td></tr>`
+        ).join("") || '<tr><td colspan="6" class="meta">No practice sessions logged yet.</td></tr>');
+    }
+
+    function updateCoachModeUI() {
+      const liveOn = document.getElementById("liveCoachToggle").checked;
+      localStorage.setItem(LS_KEY_LIVE_ON, liveOn ? "1" : "0");
+      document.getElementById("liveKeyCard").classList.toggle("hidden", !liveOn);
+      const savedKey = (localStorage.getItem(LS_KEY_API) || "").trim();
+      document.getElementById("liveConnectBtn").classList.toggle("hidden", !(liveOn && savedKey));
+      if (recordedBlob && liveOn && savedKey) {
+        document.getElementById("aiAnalyzeBtn").classList.remove("hidden");
+      } else {
+        document.getElementById("aiAnalyzeBtn").classList.add("hidden");
+      }
+      document.getElementById("keyStatusMsg").textContent = savedKey
+        ? "Key saved locally in browser (ready for Gemini 3.8 Flash scoring & Live voice)."
+        : "No key saved. Local timer + playback + TTS audio overviews still work fully offline.";
+    }
+
+    function pickRecorderMime() {
+      if (typeof MediaRecorder === "undefined") return "";
+      const cands = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/webm", "audio/mp4"];
+      for (const c of cands) {
+        try { if (MediaRecorder.isTypeSupported(c)) return c; } catch (e) {}
+      }
+      return "";
+    }
+
+    async function beginLocalRecording() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        document.getElementById("drillTimerLine").textContent = "Microphone API unavailable in this browser context.";
+        return;
+      }
+      const startBtn = document.getElementById("startDrillBtn");
+      const stopBtn = document.getElementById("stopDrillBtn");
+      const timerLine = document.getElementById("drillTimerLine");
+      startBtn.disabled = true;
+
+      for (let n = 3; n >= 1; n--) {
+        timerLine.textContent = `Speak as soon as beep/GO appears... ${n}`;
+        await new Promise(r => setTimeout(r, 750));
+      }
+
+      try {
+        recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recordedMime = pickRecorderMime();
+        mediaRecorder = recordedMime ? new MediaRecorder(recStream, { mimeType: recordedMime }) : new MediaRecorder(recStream);
+        recordedChunks = [];
+        recordedBlob = null;
+        speechLatencySec = null;
+        recStartedAt = Date.now();
+
+        mediaRecorder.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data); };
+        mediaRecorder.onstop = () => {
+          lastDurationSec = Math.max(1, Math.round((Date.now() - recStartedAt) / 1000));
+          const mimeOut = (recordedMime || mediaRecorder.mimeType || "audio/webm").split(";")[0];
+          recordedBlob = new Blob(recordedChunks, { type: mimeOut });
+          const pb = document.getElementById("userPlayback");
+          pb.src = URL.createObjectURL(recordedBlob);
+          pb.classList.remove("hidden");
+          const latTxt = speechLatencySec !== null ? `Started in ${speechLatencySec}s` : "Low mic level";
+          timerLine.textContent = `Recorded ${lastDurationSec}s (${latTxt}). Play back or rate below!`;
+          updateCoachModeUI();
+          stopMicMeter();
+        };
+
+        // Acoustic voice-onset detector via AnalyserNode
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          meterCtx = new AudioCtx();
+          const src = meterCtx.createMediaStreamSource(recStream);
+          const analyser = meterCtx.createAnalyser();
+          analyser.fftSize = 512;
+          src.connect(analyser);
+          const dataArr = new Uint8Array(analyser.fftSize);
 ```
-
-### Complete File 5: `.github/workflows/build-kb.yml`
-
-```yaml
-name: Build AI Knowledge Bundles
-
-on:
-  push:
-    branches: ["main"]
-    paths:
-      - "chats/**"
-      - "kb/**"
-      - "core/**"
-      - ".github/scripts/**"
-      - ".github/workflows/build-kb.yml"
-  schedule:
-    - cron: "0 22 * * *"
-  workflow_dispatch:
-
-permissions:
-  contents: write
-  pages: write
-  id-token: write
-
-concurrency:
-  group: build-ai-kb
-  cancel-in-progress: false
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Run packed distillation (distill.py)
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
-          DISTILL_MAX_CALLS: "16"
-          DISTILL_SLEEP_SEC: "13.0"
-        run: python .github/scripts/distill.py
-
-      - name: Build inter-URL semantic graph & synthesis (semantic.py)
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ENABLE_CLUSTER_SYNTHESIS: "1"
-        run: python .github/scripts/semantic.py
-
-      - name: Build bundles, semantic packs & Pages UI (build-kb.py)
-        run: python .github/scripts/build-kb.py
-
-      - name: Commit generated KB artifacts
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase origin main || true
-          git add distilled/ tracker/ core/ _ai_bundles/ index.html packs.html packs.json llms.txt .nojekyll
-          if ! git diff --cached --quiet; then
-            git commit -m "Rebuild distilled, semantic links & KB bundles [skip ci]"
-            git push origin main
-          else
-            echo "No changes to commit."
-          fi
-
-      - name: Setup GitHub Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: "."
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
-```
-
-### Execution Checklist
-1. **Apps Script:** Replace your script with **`Untitled.gs`** above, save, run `syncCleanMarkdown` once (and confirm `stopPdfFloodAndRestoreBaseline()` was already settled if needed), then **Deploy → Manage deployments → Edit → New version**.
-2. **`AI-Studio-pdf-worker`:** Commit `.github/workflows/squash-history.yml` and apply the two surgical blocks to `render.py` and `.github/workflows/build-pdfs.yml` (or paste your current `render.py` + `build-pdfs.yml` here for full merged versions).
-3. **`ai-kb`:** Add `GEMINI_API_KEY` in **Settings → Secrets and variables → Actions**, commit `core/Mentor Profile.md`, `.github/scripts/distill.py`, `.github/scripts/semantic.py`, `.github/scripts/build-kb.py`, and `.github/workflows/build-kb.yml`, then manually run **Build AI Knowledge Bundles → Run workflow** once to populate `distilled/`, `tracker/embeddings.json`, `tracker/semantic_graph.json`, `_ai_bundles/llms-semantic.txt`, and the upgraded **GitHub Pages UI**.

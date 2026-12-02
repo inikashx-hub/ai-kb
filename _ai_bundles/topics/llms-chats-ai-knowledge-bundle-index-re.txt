@@ -1,4 +1,4 @@
-# Topic Cold Index: chats-ai-knowledge-bundle-index-re (40 cold bundle(s), 350 KB/URL, Oldest-First)
+# Topic Cold Index: chats-ai-knowledge-bundle-index-re (40 cold bundle(s), <=30 KB/URL, Oldest-First)
 # Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part1.md (15.5 KB)
@@ -7,220 +7,221 @@
     Questions: Read every URL above via URL context and answer my question with exact FILE citations. These URLs are arranged... | Before execution; Right now, our architecture processes intra URL content nicely. I need it to process inter U...
     Sections: AI Knowledge Bundle Index Retrieva[KB]l | URL Context Status | Where Your Project Stands (Parts 21 → 37) | 1. Stabilize & Patch Google Apps Script (`Untitled.gs`) First
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part2.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part2.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part2
   - File: AI Knowledge Bundle Index Retrieval [Part 2/40] (2026-12-01)
     Questions: Go ahead with the recommended defaults. But, give me complete code files.
+    Sections: 1. Google Apps Script — `Untitled.gs
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part3.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part3.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part3
   - File: AI Knowledge Bundle Index Retrieval [Part 3/40] (2026-12-01)
-    Sections: 2. `inikashx-hub/AI-Studio-pdf-worker | Complete File: `.github/workflows/squash-history.yml` | Surgical Patches for `render.py` and `.github/workflows/build-pdfs.yml` | 3. `inikashx-hub/ai-kb` (Complete Files)
-  Preview: javascript if (!(marker.charAt(0) === '`' && info.indexOf('`') !== -1)) { inFence = true; fenceChar  ... strip()], "concepts": [str(c).strip().lower() for c in (r.get("concepts") or []) if str(c).strip()],
+    Sections: 2. `inikashx-hub/AI-Studio-pdf-worker | Complete File: `.github/workflows/squash-history.yml | Surgical Patches for `render.py` and `.github/workflows/build-pdfs.yml | 3. `inikashx-hub/ai-kb` (Complete Files)
+  Preview: javascript } if (inFence && fenceBuf.length > 0) { codeBlocks.push(fenceBuf.join('\n')); rebuilt.pus ... umps(journal, indent=2, ensure_ascii=False), encoding="utf-8") rebuild_core_trackers(journal) print(
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part4.md (25.0 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part4.md (23.7 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part4
   - File: AI Knowledge Bundle Index Retrieval [Part 4/40] (2026-12-01)
-    Sections: Complete File 3: `.github/scripts/semantic.py` | Complete File 4: `.github/scripts/build-kb.py`
-  Preview: python "mistakes": existing_mistakes, "mocks": r.get("mocks") or [], "distilled_at": datetime.now(ti ... {len(duplicates)}" ) if __name__ == "__main__": main() Complete File 4: `.github/scripts/build-kb.py
+    Sections: Complete File 3: `.github/scripts/semantic.py | Complete File 4: `.github/scripts/build-kb.py
+  Preview: python f"distill.py complete: discovered={len(discovered)}, processed={processed_count}, " f"api_cal ... {len(duplicates)}" ) if __name__ == "__main__": main() Complete File 4: `.github/scripts/build-kb.py
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part5.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part5.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part5
   - File: AI Knowledge Bundle Index Retrieval [Part 5/40] (2026-12-01)
-  Preview: python import json import os import re import shutil import subprocess import urllib.parse from coll ... 745; color:#b7ccf8; padding:2px 8px; border-radius:999px; font-size:0.75rem; margin:2px 4px 2px 0; }
+  Preview: python import json import os import re import shutil import subprocess import urllib.parse from coll ... play:none; } .rel-list { margin:8px 0 0; padding-left:16px; font-size:0.82rem; color:var(--muted); }
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part6.md (18.1 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part6.md (17.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part6
   - File: AI Knowledge Bundle Index Retrieval [Part 6/40] (2026-12-01)
-    Sections: Complete File 5: `.github/workflows/build-kb.yml` | Execution Checklist
-  Preview: python .btn { background:#1d2b4e; color:var(--txt); border:1px solid #32477d; padding:6px 10px; bord ... `, `tracker/semantic_graph.json`, `_ai_bundles/llms-semantic.txt`, and the upgraded GitHub Pages UI.
+    Sections: Complete File 5: `.github/workflows/build-kb.yml | Execution Checklist
+  Preview: python .rel-list a { color:var(--acc); text-decoration:none; } table { width:100%; border-collapse:c ... `, `tracker/semantic_graph.json`, `_ai_bundles/llms-semantic.txt`, and the upgraded GitHub Pages UI.
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part7.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part7.md (15.0 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part7
   - File: AI Knowledge Bundle Index Retrieval [Part 7/40] (2026-12-01)
     Questions: import os, io, re, json, base64, html, time, subprocess, requests from bs4 import BeautifulSoup, NavigableStri...
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part8.md (27.8 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part8.md (18.3 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part8
   - File: AI Knowledge Bundle Index Retrieval [Part 8/40] (2026-12-01)
-    Sections: 2. Google Apps Script — Complete `Untitled.gs` (100% Aligned with `render.py` + `_sync_sta
-  Preview: python writer.append(io.BytesIO(delta_bytes)) out = io.BytesIO() writer.write(out) return out.getval ... , { method: 'get', headers, muteHttpExceptions: true }); if (commitResp.getResponseCode() !== 200) {
+    Sections: 1. `inikashx-hub/AI-Studio-pdf-worker` — Complete `render.py
+  Preview: 1. `inikashx-hub/AI-Studio-pdf-worker` — Complete `render.py python import os, io, re, json, base64, ... thub_job(f'jobs/{fname}') print(f"Delivered ({mode}): {pdf_name}") if __name__ == '__main__': main()
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part9.md (21.4 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part9.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part9
   - File: AI Knowledge Bundle Index Retrieval [Part 9/40] (2026-12-01)
-  Preview: javascript console.error(`KB commit fetch failed (${commitResp.getResponseCode()}): ${commitResp.get ... storeBaseline()` run yet, tap `stopPdfFloodAndRestoreBaseline` once before letting the trigger run.)
+    Sections: 2. Google Apps Script — Complete `Untitled.gs` (100% Aligned with `render.py` + `_sync_sta
+  Preview: 2. Google Apps Script — Complete `Untitled.gs` (100% Aligned with `render.py` + `_sync_state.json`)  ... rCreateFolder_(CONFIG.MD_FOLDER_NAME); const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part10.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part10.md (15.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part10
   - File: AI Knowledge Bundle Index Retrieval [Part 10/40] (2026-12-01)
-    Questions: Can I delete this old build-kb file?
-    Sections: Can you delete that `build-kb.py` file? | Complete Merged `.github/scripts/build-kb.py`
+  Preview: javascript const stateFile = getOrCreateStateFile_(props, mdFolder); const state = readState_(stateF ... storeBaseline()` run yet, tap `stopPdfFloodAndRestoreBaseline` once before letting the trigger run.)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part11.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part11.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part11
   - File: AI Knowledge Bundle Index Retrieval [Part 11/40] (2026-12-01)
-  Preview: python el.append(f" Sections: {' | '.join(doc_det['sections'])}") if ent["preview"]: el.append(f" Pr ... ); empty.className = "card meta"; const subjObj = DATA.subjects.find(s => s.slug === activeSubject);
+    Questions: Can I delete this old build-kb file?
+    Sections: Can you delete that `build-kb.py` file? | Complete Merged `.github/scripts/build-kb.py
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part12.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part12.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part12
   - File: AI Knowledge Bundle Index Retrieval [Part 12/40] (2026-12-01)
-  Preview: python empty.textContent = (activeSubject !== "all" && subjObj && !q) ? `No files synced for ${subjO ... else "") html_packs.append( { "name": pname, "title": m["title"], "subject_slug": m["subject_slug"],
+  Preview: python header_bytes = utf8_len("\n".join(header_base)) + 16 for blk in entry_blocks: b_size = utf8_l ... "; title.textContent = p.title; left.appendChild(title); const meta = document.createElement("div");
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part13.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part13.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part13
   - File: AI Knowledge Bundle Index Retrieval [Part 13/40] (2026-12-01)
-    Questions: Can I delete this old javascript file?
-    Sections: Updated `.github/workflows/build-kb.yml` (Preserves `packs.json` Input Config) | Can you delete this old JavaScript file? | Complete Merged `.gs` File (Your `11:06AM` Script + Both Fixes)
+    Sections: Updated `.github/workflows/build-kb.yml` (Preserves `packs.json` Input Config)
+  Preview: python meta.className = "meta"; const badge = document.createElement("span"); badge.className = "bad ... fig) (Notice `packs.json` is watched under `on.push.paths` and not overwritten/staged by `git add`.)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part14.md (27.3 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part14.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part14
   - File: AI Knowledge Bundle Index Retrieval [Part 14/40] (2026-12-01)
-  Preview: javascript if (!s.isTrashed()) walk(s, isKbFolder, fid); } } for (const rootFolder of getSourceFolde ... aw.replace(/\.(json|prompt|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'Untitled prompt'; }
+    Questions: Can I delete this old javascript file?
+    Sections: Can you delete this old JavaScript file? | Complete Merged `.gs` File (Your `11:06AM` Script + Both Fixes)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part15.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part15.md (24.9 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part15
   - File: AI Knowledge Bundle Index Retrieval [Part 15/40] (2026-12-01)
-    Questions: name: Build AI Knowledge Bundles on: push: branches: ["main"] paths: - "chats/**" - "core/**" - "kb/**" - "dis... | How can I remove .GitHub and scripts now?
-    Sections: Complete Updated `.github/workflows/build-kb.yml` | Final Verified File Map Across Your Stack | Step 1: Check Before Deleting (Important Catch from Your Screenshot!) | Step 2: How to Remove `.github/scripts/` on GitHub Mobile
+  Preview: javascript if (f.isTrashed()) { clearedKbIds.push(id); } else { const name = f.getName(); if (CONFIG ... aw.replace(/\.(json|prompt|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'Untitled prompt'; }
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part16.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part16.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part16
   - File: AI Knowledge Bundle Index Retrieval [Part 16/40] (2026-12-01)
-    Questions: 2
-    Sections: File 2 of 5: `semantic.py`
+    Questions: name: Build AI Knowledge Bundles on: push: branches: ["main"] paths: - "chats/**" - "core/**" - "kb/**" - "dis... | How can I remove .GitHub and scripts now?
+    Sections: Complete Updated `.github/workflows/build-kb.yml | Final Verified File Map Across Your Stack | Step 1: Check Before Deleting (Important Catch from Your Screenshot!) | Step 2: How to Remove `.github/scripts/` on GitHub Mobile
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part17.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part17.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part17
   - File: AI Knowledge Bundle Index Retrieval [Part 17/40] (2026-12-01)
-    Questions: 3
-    Sections: File 3 of 5: `build-kb.py`
+    Questions: 2
+    Sections: File 2 of 5: `semantic.py
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part18.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part18.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part18
   - File: AI Knowledge Bundle Index Retrieval [Part 18/40] (2026-12-01)
-  Preview: python "group": group_name, "bundle_name": f"{group_name}{suffix}", "kb_size": utf8_len(content) / 1 ... const selected = new Set(); let visibleClusters = []; let visibleSearchItems = []; function esc(s) {
+    Questions: 3
+    Sections: File 3 of 5: `build-kb.py
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part19.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part19.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part19
   - File: AI Knowledge Bundle Index Retrieval [Part 19/40] (2026-12-01)
-  Preview: python return String(s || "").replace(/&/g,"&amp;").replace(/ /g,"&gt;").replace(/"/g,"&quot;"); } f ... RT_BYTES - 1500) total_parts = len(body_parts) for idx, part_body in enumerate(body_parts, start=1):
+  Preview: python facts = jrec.get("key_facts", [])[:4] p_urls = doc_to_pack_urls.get(did, []) dist_url = dm.ge ... lusters.length} semantic clusters • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part20.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part20.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part20
   - File: AI Knowledge Bundle Index Retrieval [Part 20/40] (2026-12-01)
-    Questions: Why does GitHub copilot prints hello to goodbye? | I can't click page tabs
-    Sections: Why it happened | One Thing to Check Right Below It (Run `#40` ❌) | What Your Rate Limits Screenshot Shows | File 4 of 5: `.github/workflows/build-kb.yml`
+  Preview: python const qb = document.getElementById("quickBar"); const coreJoined = (DATA.quick.core_urls && D ... ed_pack_names = sorted(pack_urls.keys(), key=lambda n: (pack_meta[n]["sort_key"], n)) pack_lines = [
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part21.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part21.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part21
   - File: AI Knowledge Bundle Index Retrieval [Part 21/40] (2026-12-01)
-  Preview: python return f"\n\n---\n## FILE: `{rel_path.as_posix()}`{label}\n\n{body}\n" def aggregate_inter_ur ... r_breakdown": sorted(error_counts.items(), key=lambda x: x[1], reverse=True), } HTML_TEMPLATE = r"""
+    Questions: Why does GitHub copilot prints hello to goodbye? | I can't click page tabs
+    Sections: Why it happened | One Thing to Check Right Below It (Run `#40` ❌) | What Your Rate Limits Screenshot Shows | File 4 of 5: `.github/workflows/build-kb.yml
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part22.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part22.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part22
   - File: AI Knowledge Bundle Index Retrieval [Part 22/40] (2026-12-01)
-  Preview: python AI KB — 1-Tap Packs, Semantic & SBI PO 2027 :root { bg: #0b1020; --card: #141b2d; --card2: #1 ... ed_to_source.get(rel_dist, f"chats/{path.relative_to(root_dir).as_posix()}")) ) clean_body = re.sub(
+  Preview: python chunks, current_blocks, current_size = [], [], 0 for item in ordered: block = format_file_blo ... ap: 8px; margin-bottom: 12px; } .stat-num { font-size: 1.45rem; font-weight: 700; margin-top: 4px; }
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part23.md (23.5 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part23.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part23
   - File: AI Knowledge Bundle Index Retrieval [Part 23/40] (2026-12-01)
-    Questions: Compare our hybrid architecture with Claude, Chatgpt, NotebookLM project feature right now
-    Sections: File 5 of 5 (Optional / Final File): `core/Mentor Profile.md` | 1. Side-by-Side Architecture Comparison | 2. Where Your Hybrid Architecture Wins Decisively | 3. Where Claude, ChatGPT, and NotebookLM Still Beat Your Hybrid
+  Preview: python table { width: 100%; border-collapse: collapse; font-size: 0.82rem; } th, td { text-align: le ... lit_compendium_by_chapters(body, MAX_PART_BYTES - 1500, known_chapters) total_parts = len(ch_chunks)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part24.md (19.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part24.md (27.2 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part24
   - File: AI Knowledge Bundle Index Retrieval [Part 24/40] (2026-12-01)
-    Questions: I have enabled Google search toggle on. Read Claude, Chatgpt, NotebookLM and Skills feature docs as of 30th No... | Comprehensive analysis of the ways to make our hybrid even better
-    Sections: 1. Official Feature Snapshot (as of Nov 30, 2026) | 2. What Changed vs. Your Hybrid Architecture? | 3. Two Practical Takeaways for Your Project Today | Tier 1 — Immediate High-ROI Upgrades (Minimal Code, Zero New Infra)
+    Questions: Compare our hybrid architecture with Claude, Chatgpt, NotebookLM project feature right now | I have enabled Google search toggle on. Read Claude, Chatgpt, NotebookLM and Skills feature docs as of 30th No...
+    Sections: File 5 of 5 (Optional / Final File): `core/Mentor Profile.md | 1. Side-by-Side Architecture Comparison | 2. Where Your Hybrid Architecture Wins Decisively | 3. Where Claude, ChatGPT, and NotebookLM Still Beat Your Hybrid
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part25.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part25.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part25
   - File: AI Knowledge Bundle Index Retrieval [Part 25/40] (2026-12-01)
-    Questions: Go ahead
-    Sections: Key Upgrades Applied | Updated File 1: `distill.py`
+    Questions: Comprehensive analysis of the ways to make our hybrid even better | First. I don't want to compromise on quality. Doesn't Gemini 4 hydrogen support implicit caching?
+    Sections: Tier 1 — Immediate High-ROI Upgrades (Minimal Code, Zero New Infra) | Tier 2 — Architecture & Workflow Smoothness | Tier 3 — Ecosystem & Next-Gen Upgrades (Late-2026 Capabilities) | Recommended Order to Tackle Next (After Confirming Today's Build Runs Cleanly)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part26.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part26.md (14.9 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part26
   - File: AI Knowledge Bundle Index Retrieval [Part 26/40] (2026-12-01)
-    Sections: Updated File 2: `semantic.py`
-  Preview: python if llm_results: for r in llm_results: rp = str(r.get("rel_path", "")).strip() if rp: by_path[ ... meout=90) as resp: raw = json.loads(resp.read().decode("utf-8")) cands = raw.get("candidates") or []
+    Sections: Updated File 2: `semantic.py
+  Preview: python if e.code in (400, 500, 503): break return None, "extractive" except Exception as e: print(f" ... s}, total_journal={len(chats_map)}" ) if __name__ == "__main__": main() Updated File 2: `semantic.py
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part27.md (16.7 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part27.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part27
   - File: AI Knowledge Bundle Index Retrieval [Part 27/40] (2026-12-01)
-    Questions: Gemini 4 hydrogen quota has ran out for today. Is there any any workaround to link another API key to reposito... | Can we include Latest Gemini audio models to get audio overviews?. I am also weak in initiating conversation. ...
-    Sections: Next Step | 3 Compliant Ways to Handle This Without Compromising Quality | 1. Audio Overviews (`gemini-3.8-flash-tts` + `gemini-3.8-flash-lite-tts`) | 2. Dedicated **Conversation Initiation & Interview Practice** Toggle (`index.html`)
+  Preview: python import base64 import hashlib import json import math import os import re import struct import ... red[:5], "target_url": d2["distilled_url"] or d2["raw_url"], "raw_url": d2["raw_url"], "mode": mode,
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part28.md (16.2 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part28.md (28.3 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part28
   - File: AI Knowledge Bundle Index Retrieval [Part 28/40] (2026-12-01)
-    Sections: File 2 of 3 (Updated at repo root): `build-kb.py`
-  Preview: python import base64 import hashlib import json import os import re import shutil import subprocess  ... e Key Coaching (`gemini-3.8-flash` & `gemini-3.8-live`), and Progress Tracker + `[TRACK]` Exporter.)
+    Questions: Gemini 4 hydrogen quota has ran out for today. Is there any any workaround to link another API key to reposito... | Can we include Latest Gemini audio models to get audio overviews?. I am also weak in initiating conversation. ...
+    Sections: Next Step | 3 Compliant Ways to Handle This Without Compromising Quality | 1. Audio Overviews (`gemini-3.8-flash-tts` + `gemini-3.8-flash-lite-tts`) | 2. Dedicated Conversation Initiation & Interview Practice Toggle (`index.html`)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part29.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part29.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part29
   - File: AI Knowledge Bundle Index Retrieval [Part 29/40] (2026-12-01)
-  Preview: python import hashlib import json import os import re import shutil import subprocess import urllib. ... n(header_base + blks), encoding="utf-8") topic_urls.append(f"{RAW_BASE}/_ai_bundles/topics/{fname}")
+  Preview: python import hashlib import json import os import re import shutil import subprocess import urllib. ... }` ({len(entries)} cold bundle(s))", f"- Topic Index: {' | '.join(topic_urls)}", ] if sample_titles:
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part30.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part30.md (28.4 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part30
   - File: AI Knowledge Bundle Index Retrieval [Part 30/40] (2026-12-01)
-  Preview: python sample_titles = [] for ent in entries: for t in ent["titles"]: base_t = re.sub(r"\s*\[Part \d ... rowser's localStorage . Direct calls go from your browser to Google API. Save Key Locally Forget Key
+  Preview: python g_lines.append(f"- Includes: {', '.join(sample_titles)}") g_lines.append("") master_group_blo ...  gemini-3.8-live Live Voice: gemini-3.1-flash-live-preview Practice Drill Next Prompt Show Framework
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part31.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part31.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part31
   - File: AI Knowledge Bundle Index Retrieval [Part 31/40] (2026-12-01)
-  Preview: python Live Voice: gemini-3.8-live Live Voice: gemini-3.1-flash-live-preview Practice Drill Next Pro ... ; for (let n = 3; n >= 1; n--) { timerLine.textContent = `Speak as soon as beep/GO appears... ${n}`;
+  Preview: python ▶ 3-2-1 Start Speaking ⏹ Stop Recording 🤖 Get Gemini 3.8 Feedback 📞 Start Live Roleplay 🎙️ Re ... (); analyser.fftSize = 512; src.connect(analyser); const dataArr = new Uint8Array(analyser.fftSize);
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part32.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part32.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part32
   - File: AI Knowledge Bundle Index Retrieval [Part 32/40] (2026-12-01)
-  Preview: python await new Promise(r => setTimeout(r, 750)); } try { recStream = await navigator.mediaDevices. ... c_info( path, ch["text"], fallback_title=top_info["title"], known_chapters=known_chapters ) item = {
+  Preview: python let hotTicks = 0; meterTimer = setInterval(() => { analyser.getByteTimeDomainData(dataArr); l ... _slug(path.stem)[:36]}" sub_title = top_info["title"] sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part33.md (23.8 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part33.md (26.0 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part33
   - File: AI Knowledge Bundle Index Retrieval [Part 33/40] (2026-12-01)
     Questions: Do you hit any compute/storage limitations in the future? | Isn't our semantic.py fine-tuned per subject?
-    Sections: File 3 of 3 (Updated): `.github/workflows/build-kb.yml` | Quick Setup Note | Fix (10 seconds on GitHub Mobile) | Timeline of Bottlenecks (Earliest → Latest)
+    Sections: File 3 of 3 (Updated): `.github/workflows/build-kb.yml | Quick Setup Note | Fix (10 seconds on GitHub Mobile) | Timeline of Bottlenecks (Earliest → Latest)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part34.md (24.2 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part34.md (19.8 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part34
   - File: AI Knowledge Bundle Index Retrieval [Part 34/40] (2026-12-01)
-    Questions: How can I use my dashboard page effectively? | How can I manage appending [KB] to Google drive folders to optimise GitHub pushes given the compute and storag...
-    Sections: 1. The 4 Top Quick Buttons (Start Any AI Studio Chat in 1 Tap) | 2. How to Use Each of the 5 Tabs | Two Quick Setup Habits to Light Up `Maths (0)` & `Reasoning (0)` | 1. Don't Put `[KB]` on Your Main `Google AI Studio/` Folder
+    Questions: How can I manage appending [KB] to Google drive folders to optimise GitHub pushes given the compute and storag... | GitHub file directory constraints
+    Sections: 1. Don't Put `[KB]` on Your Main `Google AI Studio/` Folder | 2. Only Promote High-Signal Chats (~15–25/day, Not All 80) | 3. Keep `KB/` Folders Flat (1 Level Deep) Unless Necessary | 4. Batch Moves & Never Tag Active Chats Mid-Session
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part35.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part35.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part35
   - File: AI Knowledge Bundle Index Retrieval [Part 35/40] (2026-12-01)
     Questions: Upgrade distill.py first
-    Sections: What Changed for 1M-Token Threads | Complete Upgraded File: `distill.py`
+    Sections: What Changed for 1M-Token Threads | Complete Upgraded File: `distill.py
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part36.md (21.0 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part36.md (20.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part36
   - File: AI Knowledge Bundle Index Retrieval [Part 36/40] (2026-12-01)
     Questions: Before upgrading semantic.py. Let us think of including the latest embeddings model and numpy
-    Sections: 1. Upgrading to `gemini-embedding-2` (from `gemini-embedding-001`) | 2. Adding `numpy` (Vectorizing the Full Hybrid Score) | Confirm 2 Quick Defaults Before I Write `semantic.py` + `build-kb.yml`
+    Sections: 1. Upgrading to `gemini-embedding-2` (from `gemini-embedding-001`) | 2. Adding `numpy` (Vectorizing the Full Hybrid Score) | Confirm 2 Quick Defaults Before I Write `semantic.py` + `build-kb.yml
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part37.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part37.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part37
   - File: AI Knowledge Bundle Index Retrieval [Part 37/40] (2026-12-01)
     Questions: Go ahead
-    Sections: What Changed in `semantic.py` | Updated File 1: `semantic.py`
+    Sections: What Changed in `semantic.py | Updated File 1: `semantic.py
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part38.md (15.8 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part38.md (15.2 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part38
   - File: AI Knowledge Bundle Index Retrieval [Part 38/40] (2026-12-01)
     Questions: Done
-    Sections: Updated File 2: `.github/workflows/build-kb.yml`
+    Sections: Updated File 2: `.github/workflows/build-kb.yml
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part39.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part39.md (28.5 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part39
   - File: AI Knowledge Bundle Index Retrieval [Part 39/40] (2026-12-01)
     Questions: ?
     Sections: What's Happening in Your Screenshot | Fix 1 of 2: Complete `.github/workflows/build-kb.yml` (Zero-Conflict Git Sync) | Fix 2 of 2: Complete `distill.py` (Full `429` Error Parsing + `75 KB` Timeout-Safe Batches
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part40.md (21.8 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-ai-knowledge-bundle-index-re/cold-chats-ai-knowledge-bundle-index-re-part40.md (21.3 KB)
   Topic Group: chats-ai-knowledge-bundle-index-re-part40
   - File: AI Knowledge Bundle Index Retrieval [Part 40/40] (2026-12-01)
-  Preview: python p_op.unlink() part_blocks = [render_segment_markdown(s, subj) for s in segs] body_combined =  ... ten}, " f"api_calls={api_calls}, total_journal={len(chats_map)}" ) if __name__ == "__main__": main()
+  Preview: python f"- Source: `{item['rel_path']}` ([raw]({src_url}))", f"- Concepts: {', '.join(chat_rec.get(' ... ten}, " f"api_calls={api_calls}, total_journal={len(chats_map)}" ) if __name__ == "__main__": main()

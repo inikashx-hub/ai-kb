@@ -1,943 +1,361 @@
-# Subject Pack: miscellaneous (Part 56/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 56/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 24/25]
-
-8. **The historic city of Florence, renowned for its Renaissance art and architecture, is located in which country?**
-
-**Answer:** Italy
-
-SBI PO Mains Exam 2026 · 2026 · World Geography Cities · Static GK
-
-9. **Which site became India's 45th United Nations Educational, Scientific and Cultural Organization (UNESCO) World Heritage Site?**
-
-**Answer:** Sarnath
-
-SBI PO Mains Exam 2026 · 2026 · UNESCO Heritage Sites · Current Affairs
-
-10. **Where is the Dhamek stupa located?**
-
-**Answer:** Sarnath, Uttar Pradesh
-
-SBI PO Mains Exam 2026 · 2026 · Indian Heritage Monuments · Static GK
-
-**2025 Examinations**
-
-11. **Pochamapalli Ikat received the GI tag, located in which state?**
-
-**Answer:** Telangana
-
-IBPS Clerk Mains Exam 2025 · 2025 · GI Tags · Static GK
-
-12. **Name the composer behind the metahuman band Secret Mountain collaborating with Google Cloud.**
-
-**Answer:** A.R. Rahman
-
-RRB PO Mains Exam 2025 · 2025 · Music and Art · Current Affairs
-
-13. **Bidriware, a traditional metal handicraft recognised with a Geographical Indication (GI) tag, belongs to which Indian state?**
-
-**Answer:** Karnataka
-
-RRB PO Mains Exam 2025 · 2025 · GI Tags · Static GK
-
-14. **Which state is associated with the Kasuti embroidery GI Tagged handicraft product?**
-
-**Answer:** Karnataka
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · GI Tagged Product · Static GK
-
-15. **India's 1st glass bridge in the sea (77m long) was inaugurated in \_\_\_\_\_\_\_\_ in December 2024.- Kanyakumari, Tamil Nadu**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Infrastructure Projects · Current Affairs
-
-16. **Patola GI tag**
-
-**Answer:** Gujarat
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · GI Tags · Current Affairs
-
-17. **Which initiative was introduced by India to preserve, digitise, and promote the country's manuscript heritage?**
-
-**Answer:** Gyaan Bharatam.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Manuscript Preservation · Current Affairs
-
-18. **Manuscripts of Bhagavad Gita, Natyashastra inscribed on UNESCO's Memory of the World Register, India's Total now stands at?**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · UNESCO Heritage · Current Affairs
-
-**2024 Examinations**
-
-19. **In which state is the Karthumbi umbrella, a handmade umbrella made by tribal women, produced?**
-
-**Answer:** Kerala
-
-IBPS Clerk Mains Exam 2024 · 2024 · Tribal Handicrafts · Current Affairs
-
-20. **Kalappoottu or Maramadi is a bull race conducted in the villages of which state?**
-
-**Answer:** Kerala
-
-IBPS Clerk Mains Exam 2024 · 2024 · Traditional Festivals · Static GK
-
-21. **In which state the festival of Medaram Jathara is celebrated?**
-
-**Answer:** Festival-state associations- Telangana, Jathara
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · State Festival Mapping · Current Static GK
-
-22. **The 'Tattvabodhini Sabha' was established by?**
-
-**Answer:** Debendranath Tagore
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Social Reform Movements · Static GK
-
-23. **State and its folk dance are the correct pair. Bidesia**
-
-**Answer:** Bihar
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Folk Dance Origins · Static GK
-
-24. **Rajasthan - Bundi festival, Goa**
-
-**Answer:** Serendipity festival, Meghalaya - Cherry Blossom Festival. Find which of the states and its festival is matched correctly.
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Festival-State Mapping · Static GK
-
-25. **Statement Questions related to GI Tag?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · GI Tag Regulations · Current Static GK
-
-26. **Shri Ram Janmbhoomi Mandir (temple) Ayodhya Temple architecture style is \_\_\_\_\_\_\_\_\_\_\_\_\_.**
-
-**Answer:** Nagara style
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Temple Architecture Style · Static GK
-
-27. **Which of the following are not classical languages?**
-
-**Answer:** Option: Tamil, Malayalam, Bengali, Sanskrit, Odia- Bengali
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Classical Languages · Static GK
-
-**2023 Examinations**
-
-28. **Along with cotton, which of the following materials is not used to make the Indian National Flag?**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · National Flag Specifications · Static GK
-
-29. **Mana Village Women use pen and brush for which kind of writing?**
-
-**Answer:** Bhojpatra Calligraphy
-
-IBPS Clerk Mains Exam 2023 · 2023 · Traditional Writing · Static GK
-
-30. **Name the UNESCO 42nd World Heritage Site.- Sacred Ensembles of the Hoysalas (Karnataka)**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2023 · 2023 · UNESCO World Heritage · Current Affairs
-
-31. **Longpi Pottery of which state?**
-
-**Answer:** Manipur
-
-IBPS PO Mains Exam 2023 · 2023 · State Handicrafts · Static GK
-
-32. **Which state tableau won the 3rd prize in the Republic Day (R-Day) Parade 2023?**
-
-**Answer:** Uttar Pradesh
-
-LIC AAO mains exam 2023 · 2023 · Republic Day Parade · Current Affairs
-
-33. **Union Minister of Home Affairs Amit Shah inaugurated a 122 feet tall statue of a polo player at a cost of Rs 39 crore in which state?**
-
-**Answer:** Manipur
-
-LIC AAO mains exam 2023 · 2023 · Statue Inauguration · Current Affairs
-
-34. **Name the GI Tag product comes from Kishtwar district of Jammu and Kashmir (J &K)- Saffron**
-
-**Answer:** Not provided in source
-
-RBI Assistant MAINS Exam 2023 · 2023 · GI Tag Product · Current Static GK
-
-35. **In 2018 everyone is a hero in which language ?**
-
-**Answer:** Malayalam
-
-RBI Assistant MAINS Exam 2023 · 2023 · Regional Cinema · Current Static GK
-
-36. **The Kumbhalgarh, Great Wall of India belongs to which State?**
-
-**Answer:** Rajasthan
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Heritage Site Location · Static GK
-
-37. **Since 2004, starting with the 35th edition, the International Film Festival of India has become globally competitive and moved to its permanent venue in Goa.**
-
-**Answer:** What is the prize money along with citation given for golden peacock award?- Rs.40 lakh
-
-SBI PO MAINS Exam 2023 · 2023 · IFFI Awards · Static GK
-
-**2022 Examinations**
-
-38. **Who formed the East India association?**
-
-**Answer:** Dadabhai Naoroji
-
-ESIC UDC Mains Exam 2022 · 2022 · Historical Organisations · Static GK
-
-39. **Who was the founder of IIM Ahmedabad?**
-
-**Answer:** Vikram Sarabhai
-
-ESIC UDC Mains Exam 2022 · 2022 · Educational Founders · Static GK
-
-40. **Who proposed the Wardha system to provide education for all?**
-
-**Answer:** Mahatma Gandhi
-
-ESIC UDC Mains Exam 2022 · 2022 · Historical Education Reformers · Static GK
-
-41. **Khuda Bakhsh Oriental Library is located in which Indian State?**
-
-**Answer:** -Bihar
-
-IBPS CLERK Mains Exam 2022 · 2022 · Libraries & Culture · Static GK
-
-42. **In which beach in Odisha, the International Sand Art festival is celebrated?**
-
-**Answer:** Chandrabhaga Beach in Konark (Puri district)
-
-IBPS PO Mains Exam 2022 · 2022 · Festivals · Static GK
-
-43. **In December 2021, Archaeological Survey of India (ASI) acquired 84 acres of land covering the historic monument 'Bibi-ka-Maqbara', referred to as the replica of Taj Mahal. In which state the monument is located?**
-
-**Answer:** -Maharashtra
-
-IBPS PO Mains Exam 2022 · 2022 · Historical Monuments · Current Affairs
-
-44. **'Tansen Samaroh', a Classical Music Festival, is annually held in which city?**
-
-**Answer:** -Gwalior
-
-IBPS PO Mains Exam 2022 · 2022 · Music Festivals · Static GK
-
-45. **Former Vice President of Indian M. Venkaiah Naidu launched the statue of the \_\_\_\_\_\_\_\_former chief minister of Tamil Nadu?**
-
-**Answer:** M. Karunanidhi
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Statue Inauguration · Current Affairs
-
-46. **In Which state Dhanu Jatra or Dhanu Yatra was celebrated?**
-
-**Answer:** Odisha
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Traditional Festivals · Static GK
-
-**2021 Examinations**
-
-47. **Which is Bollywood actor Irfan khan's 1st international movie?**
-
-**Answer:** The warrior
-
-IBPS Clerk Mains Exam · 2021 · Cinema History · Static GK
-
-48. **Which state annually celebrates the Adivasi mela, to promote tribal life & culture?**
-
-**Answer:** Odisha
-
-IBPS Clerk Mains Exam · 2021 · Tribal Festivals · Static GK
-
-49. **Ustad Rais Khan was an exponent of which musical instrument?**
-
-**Answer:** Sitar
-
-IBPS Clerk Mains Exam · 2021 · Classical Music · Static GK
-
-50. **Where is 'Nehru Memorial Museum and Library' located?**
-
-**Answer:** New Delhi
-
-IBPS RRB Clerk Mains Exam · 2021 · Museums and Libraries · Static GK
-
-51. **Ankor Vat Temple is situated in Which country?**
-
-**Answer:** cambodia
-
-IBPS RRB Clerk Mains Exam · 2021 · Angkor Wat location · Static GK
-
-52. **Hornbill festival is celebrated in which State recently?**
-
-**Answer:** Nagaland
-
-IBPS RRB Clerk Mains Exam · 2021 · Hornbill festival state · Current Affairs
-
-53. **India starts exporting GI-certified \_\_\_\_\_\_\_\_\_\_\_\_ to Dubai?**
-
-**Answer:** Jalgaon banana
-
-IBPS RRB PO Mains Exam · 2021 · GI tagged exports · Current Affairs
-
-54. **Where is the traditional 'Hemis Festival' annually celebrated?**
-
-**Answer:** Ladakh
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Regional Festivals · Current Static GK
-
-55. **Goa Carnival is annually held in which month?**
-
-**Answer:** February
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · State Festivals · Static GK
-
-56. **"Marakkar: Lion of the Arabian Sea" movie belongs to which language?**
-
-**Answer:** Malayalam
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Cinema Awards · Current Affairs
-
-57. **Which architect designed the parliament house which is also called as British Sansad Bhawan?**
-
-**Answer:** Edwin Lutyens and Herbert Baker
-
-SBI PO Mains Exam · 2021 · Parliament Architecture · Static GK
-
-**2020 Examinations**
-
-58. **Konark dance festival occuring in the month of December is celebrated in which Indian state?**
-
-**Answer:** Odisha.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Konark dance festival · Static GK
-
-59. **Which was the first world heritage indian city inducted in 2017?**
-
-**Answer:** Ahmedabad, Gujarat.
-
-IBPS Clerk Mains Exam 2020 · 2020 · World heritage city · Static GK
-
-60. **The Indian Museum is located in?**
-
-**Answer:** Kolkata
-
-RBI Assistant Mains 2020 · 2020 · Indian Museums · Static GK
-
-61. **Garba/Dandiya is a popular folk dance of which state?**
-
-**Answer:** Gujarat
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Folk Dances · Static GK
-
-**2019 Examinations**
-
-62. **India's first Dinosaur museum inaugurated in**
-
-**Answer:** Gujarat
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Museums · Covered in AC
-
-63. **The seven-foot-tall statue of Lord Ram will be built in**
-
-**Answer:** Ayodhya, Uttar Pradesh
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Statues and Monuments · Current Affairs
-
-64. **Which of the following city got UNESCO World Heritage tag?**
-
-**Answer:** Jaipur
-
-ESIC UDC Mains Exam 2019 · 2019 · UNESCO Heritage Sites · Covered in AC
-
-65. **Which railway station renamed after M.G.Ramachandran**
-
-**Answer:** Chennai Central
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Railway Station Renaming · Covered in AC
-
-66. **Hawa Mahal located in**
-
-**Answer:** Jaipur, Rajasthan
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Famous Monument Location · Static GK
-
-67. **Who among the following is a Santoor Player?**
-
-**Answer:** Shiv Kumar Sharma, Rahul Sharma, Bhajan Sopori, Tarun Bhattacharya, Abhay Sapori - Bhajan Sopori
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Classical Musician Identification · Covered in AC
-
-68. **Anniversary of Jallanwallah Bagh Massacre celebrated on April 13th?**
-
-**Answer:** 100th
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Historical Event Anniversary · Covered in AC
-
-69. **Who among the following is a Sarod Player?**
-
-**Answer:** Amjad Ali Khan
-
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Classical Musician Identification · Covered in AC
-
-70. **Which movement was a forest conservation movement in India in the 1970s?**
-
-**Answer:** Chiko Movement
-
-IBPS Clerk Mains Exam 2019 · 2019 · Historical Movements · Static GK
-
-71. **Hyderabad was designated as the member of the UNESCO Creative Cities Network (UCCN) in the field of ?**
-
-**Answer:** -
-
-IBPS PO Main Exam 2019 · 2019 · UNESCO Creative Cities · Current Affairs
-
-72. **Fugdi is a folk dance of**
-
-**Answer:** Goa
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · State Folk Dance · Covered in AC
-
-73. **Hemis Festival is one of the biggest and the most famous religious festivals of**
-
-**Answer:** Leh Ladakh
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Religious Festival · Static GK
-
-74. **Puthandu festival celebrated in which state**
-
-**Answer:** Tamil Nadu
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Regional Festivals · Covered in AC
-
-75. **Elephanta Caves Festival was held in**
-
-**Answer:** Mumbai, Maharashtra
-
-LIC AAO Mains Exam 2019 · 2019 · Cultural Festivals · Covered in AC
-
-76. **The National Museum of Indian Cinema is located in**
-
-**Answer:** Mumbai.
-
-LIC AAO Mains Exam 2019 · 2019 · Museums · Covered in AC
-
-77. **Which stadium was renamed as Arun Jaitley stadium?**
-
-**Answer:** Feroz Shah Kotla stadium.
-
-LIC HFL Assistant Exam 2019 · 2019 · Sports Landmarks · Covered in AC
-
-78. **Bagurumba is a folk dance of**
-
-**Answer:** Assam
-
-LIC HFL Assistant Exam 2019 · 2019 · Folk Dance · Covered in AC
-
-79. **Who is the director of the Movie Gully Boy**
-
-**Answer:** Zoya Akhtar
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Cinema Awards · Current Affairs
-
-80. **UNESCO will translate and publish an anthology of his writings into major languages of the world to commemorate the 550th anniversary of?**
-
-**Answer:** Guru Nanak Devji
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Historical Commemoration · Current Affairs
-
-81. **Which state of India celebrates the Shirui lily festival?**
-
-**Answer:** Manipur
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · State Festival · Current Static GK
-
-82. **The "Buddhist circuit tour" is a brilliantly planned itinerary that takes you to the most famous Buddhist pilgrimage sites in the country?**
-
-**Answer:** Nepal
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Buddhist Circuit · Current Static GK
-
-83. **Bali Yatra, one of the biggest trade fairs is related to which state**
-
-**Answer:** Odisha
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · State Trade Fair · Current Static GK
-
-84. **Kuchipudi classical dance belongs to**
-
-**Answer:** Andhra Pradesh
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Classical Dance · Static GK
-
-85. **India's First Film Museum opened in**
-
-**Answer:** Mumbai
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Museums · Covered in AC
-
-86. **Which city was recently declared the World Heritage site in India**
-
-**Answer:** Jaipur(Pink City)
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · World Heritage · Covered in AC
-
-87. **Hemis Festival is celebrated every year on the birth anniversary of Guru Padamsambhav in which of the following state**
-
-**Answer:** J & K
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · State Festivals · Covered in AC
-
-88. **Which city named in the Unesco World Heritage Site, second Indian city in the list?**
-
-**Answer:** Jaipur
-
-SBI PO Mains Exam 2019 · 2019 · UNESCO Heritage Cities · Covered in AC
-
-18. **Countries, Capitals & General Static GK** **237 Qs**
-
-**Years Covered:** 2026 (1) · 2025 (11) · 2024 (6) · 2023 (19) · 2022 (13) · 2021 (66) · 2020 (66) · 2019 (55) **Key Sub-Topics:** Capitals, Currencies & Static GK · World Capitals · Country Capital · Research Institutes · Capital Cities · State Capitals
-
-**2026 Examinations**
-
-1. **Gangtok is the capital of which Indian state?**
-
-**Answer:** Sikkim
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · State Capitals · Static GK
-
-**2025 Examinations**
-
-2. **Keir Starmer, who visited India on 8-9 October 2025, is the Prime Minister of which country?**
-
-**Answer:** United Kingdom
-
-IBPS Clerk Mains Exam 2025 · 2025 · International Leaders · Current Affairs
-
-3. **Sanae Takaichi Becomes 1st Female Prime Minister of Which Country?**
-
-**Answer:** Japan
-
-RRB PO Mains Exam 2025 · 2025 · World Leaders · Current Affairs
-
-4. **Which of the following countries' flag is not in Quadrilateral shape?**
-
-**Answer:** Nepal
-
-RRB PO Mains Exam 2025 · 2025 · National Symbols · Static GK
-
-5. **Kohima Capital Which State?**
-
-**Answer:** Nagaland
-
-RRB PO Mains Exam 2025 · 2025 · State Capitals · Static GK
-
-6. **How many Postal Circles does India Post have for civilian services?**
-
-**Answer:** 23
-
-RRB PO Mains Exam 2025 · 2025 · Postal Organization · Static GK
-
-7. **In which year did the International Astronomical Union (IAU) reclassify Pluto as a dwarf planet, thereby removing its status as the ninth planet of the solar system?**
-
-**Answer:** 2006
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Space History · Static GK
-
-8. **Which country introduced the world's first national cryptocurrency tourism?**
-
-**Answer:** Bhutan
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · World First Initiatives · Current Affairs
-
-9. **Osamu Suzuki, former chairman of Suzuki Motors, belongs to which country?**
-
-**Answer:** Japan.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Global Personalities · Current Static GK
-
-10. **Where is the headquarters of Prasar Bharati located?**
-
-**Answer:** New Delhi.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · National Headquarters · Static GK
-
-11. **Which country is the largest share of migrants from India for blue collar jobs?**
-
-**Answer:** UAE
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Global Migration Patterns · Current Affairs
-
-12. **Producing Tea Countries In 2024..**
-
-**Answer:** All Of Above (Kenya, India,China)
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Global Commodity Output · Current Affairs
-
-**2024 Examinations**
-
-13. **Animal Welfare board of India headquarter**
-
-**Answer:** Ballabgarh, Haryana
-
-IBPS Clerk Mains Exam 2024 · 2024 · Statutory Body HQ · Static GK
-
-14. **Important events that were in news like Telegram CEO arrest and 80th anniversary of D-Day and the Battle of Normandy**
-
-**Answer:** Assurance:
-
-IBPS PO Mains Exam 2024 · 2024 · International Current Events · Current Affairs
-
-15. **Veteran & world leaders recently gathered in Normandy,located in which country-France**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Geographical Location · Current Static GK
-
-16. **What is the most used app in India?**
-
-**Answer:** WhatsApp (based on recent surveys)
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Digital Trends · Current Static GK
-
-17. **Which Indian city is also known as the Diamond city?**
-
-**Answer:** Surat
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Indian City Nicknames · Static GK
-
-18. **In which country, 'Cape Horn', a rocky headland, is located?**
-
-**Answer:** Chile
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Geography Static GK · Static GK
-
-**2023 Examinations**
-
-19. **J. Robert Oppenheimer is the father of the \_\_\_\_\_\_\_.- Atomic Bomb**
-
-**Answer:** Daily Quiz- July 18, 2023, Q17
-
-IBPS Clerk Mains Exam 2023 · 2023 · Historical Figures · Static GK
-
-20. **What is the currency of the United Arab Emirates?**
-
-**Answer:** United Arab Emirates Dirham
-
-IBPS Clerk Mains Exam 2023 · 2023 · Currency & Capital · Static GK
-
-21. **The Nobel Peace Prize is Awarded in?**
-
-**Answer:** Oslo, Norway
-
-IBPS PO Mains Exam 2023 · 2023 · Nobel Prize Venue · Static GK
-
-22. **Who is the current Home Minister of India?**
-
-**Answer:** Amit Shah
-
-IBPS RRB OA 2023 · 2023 · Union Ministers · Current Static GK
-
-23. **Which of the following is the highest-valued currency in comparison to the Indian rupee?**
-
-**Answer:** Pound
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Global Currencies · Static GK
-
-24. **Guyana officially called?**
-
-**Answer:** Cooperative republic of Guyana
-
-LIC AAO mains exam 2023 · 2023 · Country Nomenclature · Current Static GK
-
-25. **Company Alibaba is based in which country?**
-
-**Answer:** China
-
-LIC ADO Mains Examination 2023 · 2023 · Country Origins · Current Static GK
-
-26. **Question related to top 5 most populated countries?**
-
-**Answer:** Not provided in source
-
-LIC ADO Mains Examination 2023 · 2023 · Global Demographics · Static GK
-
-27. **In which year, the Press Council of India (PCI) was established?**
-
-**Answer:** 1966
-
-RBI Assistant MAINS Exam 2023 · 2023 · Establishment Year · Static GK
-
-28. **Which country's based company is Holcim Ltd?**
-
-**Answer:** Switzerland
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Company Headquarters · Static GK
-
-29. **Which country is the Largest Cement producer?**
-
-**Answer:** China
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Cement Production Leader · Static GK
-
-30. **Which state of India has the highest urban population as per Census 2011?**
-
-**Answer:** Maharashtra
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Census 2011 · Static GK
-
-31. **As per the Census 2011, \_\_\_\_\_\_ is the smallest minority group in India ?**
-
-**Answer:** -Parsi
-
-SBI PO Mains Exam 2023 · 2023 · Census data analysis · Static GK
-
-32. **Lafarge, \_\_\_\_\_\_\_\_ based cement maker pleaded guilty to a U.S. charge related to payments to terrorists by the United States.**
-
-**Answer:** France
-
-SBI PO Mains Exam 2023 · 2023 · Global corporate news · Current Affairs
-
-33. **Which of the following countries are announced Visa Free in October/November 2023?**
-
-**Answer:** Thailand, Sri Lanka
-
-SBI PO MAINS Exam 2023 · 2023 · Visa Policy · Current Affairs
-
-34. **Two balls in the Mastercard logo were in which colour?**
-
-**Answer:** Red and Orange
-
-SBI PO MAINS Exam 2023 · 2023 · Logo Symbolism · Static GK
-
-35. **The central pollution board categorises the air quality into good (green), satisfactory (light green), Poor(orange), Very poor( red), Severe( Dark red).**
-
-**Answer:** What is the AQI range for poor?
-
-SBI PO MAINS Exam 2023 · 2023 · AQI Standards · Static GK
-
-36. **Which Arab-Israeli War is known as the Yom Kippur War?**
-
-**Answer:** Fourth
-
-SBI PO MAINS Exam 2023 · 2023 · Yom Kippur War · Static GK
-
-37. **India has recently launched the International Big Cat Alliance(IBCA) with the aim of conserving seven major big cat species on Earth.**
-
-**Answer:** Which among the following is not included in the big cat?- Caracal
-
-SBI PO MAINS Exam 2023 · 2023 · Big Cat Conservation · Current Static GK
-
-**2022 Examinations**
-
-38. **Ashleigh Barty belongs to which country?**
-
-**Answer:** Australia
-
-ESIC UDC Mains Exam 2022 · 2022 · Sports Personalities · Current Static GK
-
-39. **Who is the President of Ukraine?**
-
-**Answer:** Volodymyr Zelenskyy
-
-ESIC UDC Mains Exam 2022 · 2022 · International Leaders · Current Affairs
-
-40. **In which country the "Museum of the Future" is located- Dubai, United Arab Emirates**
-
-**Answer:** Not provided in source
-
-ESIC UDC Mains Exam 2022 · 2022 · World Landmarks · Current Affairs
-
-41. **The Week, Indian magazine, was published by Which organisation?**
-
-**Answer:** Manorama
-
-IBPS CLERK Mains Exam 2022 · 2022 · Media Publications · Static GK
-
-42. **Added in Excluded News July 2022**
-
-**Answer:** https://docs.google.com/spreadsheets/d/1FDodDtf6phngf6EPVtMVFRZxMILLeHgsKiOz-jLqFds/ edit#gid=0
-
-IBPS CLERK Mains Exam 2022 · 2022 · Capitals, Currencies & Static GK
-
-43. **Which is the third-largest continent in the World by Land Area?**
-
-**Answer:** -North America
-
-IBPS CLERK Mains Exam 2022 · 2022 · World Geography · Static GK
-
-44. **The Wildlife Institute of India is located in which city of Uttarakhand?**
-
-**Answer:** -Dehradun
-
-IBPS CLERK Mains Exam 2022 · 2022 · Static GK · Static GK
-
-45. **Which is the Largest Rubber producing State of India?**
-
-**Answer:** -Kerala
-
-IBPS CLERK Mains Exam 2022 · 2022 · Agriculture Data · Static GK
-
-46. **Which Scalar Quantity is denoted in the Isobaric lines used in Weather Maps?**
-
-**Answer:** Pressure
-
-IBPS CLERK Mains Exam 2022 · 2022 · General Science · Static GK
-
-47. **H-1b Visa approval rate in FY21 reached its highest mark in a decade.**
-
-**Answer:** Name the country that issues the H-1b Visas. -US
-
-IBPS PO Mains Exam 2022 · 2022 · Visa Systems · Current Static GK
-
-48. **Name the united States's president who served for two times consecutively?**
-
-**Answer:** Barack Obama-
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · US Political History · Current Static GK
-
-49. **Which of the following is 'not' the governor-general of India?**
-
-**Answer:** Allan Octavane Hume
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Indian History · Static GK
-
-50. **Which country is the largest producer of wheat?**
-
-**Answer:** China
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Agriculture Production · Static GK
-
-**2021 Examinations**
-
-51. **Bhawana Kanth became the 1st Indian Female Fighter Jet pilot to be part of the Republic day parade. She hails from which state?**
-
-**Answer:** Bihar
-
-IBPS Clerk Mains Exam · 2021 · Famous Personalities · Current Affairs
-
-52. **Which organization is setting up the World's Largest Zoo in Gujarat?**
-
-**Answer:** Reliance Industries Ltd (RIL)
-
-IBPS Clerk Mains Exam · 2021 · Infrastructure Development · Current Affairs
-
-53. **Which country is famous for its unique type of Street dining culture, known as "Hawker Culture"?**
-
-**Answer:** Singapore
-
-IBPS Clerk Mains Exam · 2021 · Global Culture · Current Static GK
-
-54. **General Awareness Questions: 40 Collected**
-
-**Answer:** 35 Covered - Level: Easy
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-55. **Quiz - https://affairscloud.com/current-affairs-quiz-9-december-2020/**
-
-**Answer:** Q13
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-56. **Quiz - https://affairscloud.com/current-affairs-quiz-1-december-2020/**
-
-**Answer:** Q13
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-57. **Quiz - https://affairscloud.com/current-affairs-quiz-31-december-2020/**
-
-**Answer:** Q15
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-58. **Quiz - https://affairscloud.com/current-affairs-quiz-8-december-2020/**
-
-**Answer:** Q11
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-59. **SBI to launch SBI rupay JCB platinum contactless debit card JCB International is from which country?**
-
-**Answer:** Japan
-
-IBPS PO Mains Exam · 2021 · International Entities · Current Static GK
-
-60. **Quiz - https://affairscloud.com/current-affairs-quiz-16-december-2020/**
-
-**Answer:** Q7
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-61. **Quiz - Jan 10 & 11 Quiz**
-
-**Answer:** Q17
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-62. **Quiz - https://affairscloud.com/current-affairs-quiz-18-november-2020/**
-
-**Answer:** Q12
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-63. **Quiz - https://affairscloud.com/current-affairs-quiz-13-june-2020/**
-
-**Answer:** Q18
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-64. **Quiz - https://affairscloud.com/current-affairs-quiz-17-december-2020/**
-
-**Answer:** Q27
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-65. **Quiz - https://affairscloud.com/current-affairs-quiz-8-january-2021/**
-
-**Answer:** Q5
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-66. **Quiz - https://affairscloud.com/current-affairs-quiz-12-november-2020/**
-
-**Answer:** Q6
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-67. **Quiz - https://affairscloud.com/current-affairs-quiz-6-january-2021/**
-
-**Answer:** Q3
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-68. **Quiz - https://affairscloud.com/current-affairs-quiz-25-november-2020/**
-
-**Answer:** Q6
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-69. **Quiz - https://affairscloud.com/current-affairs-quiz-9-september-2020/**
-
-**Answer:** Q7
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-70. **Quiz - https://affairscloud.com/current-affairs-quiz-11-december-2020/**
-
-**Answer:** Q8
-
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-71. **SBM is from which country?**
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 24/40]
+
+```python
+                for idx, ch in enumerate(ch_chunks, start=1):
+                    part_label = f"[Part {idx}/{total_parts} — {ch['title']}]"
+                    part_info = extract_doc_info(
+                        path, ch["text"], fallback_title=top_info["title"], known_chapters=known_chapters
+                    )
+                    item = {
+                        "path": path,
+                        "body": ch["text"],
+                        "part_label": part_label,
+                        "title": top_info["title"],
+                        "updated_date": top_info["updated_date"],
+                        "prompts": part_info["prompts"],
+                        "sections": [ch["title"]] if ch["num"] > 0 else part_info["sections"],
+                        "preview": part_info["preview"],
+                    }
+                    cold_groups.setdefault(group_key, []).append(item)
+
+                    add_pack_item(
+                        subj_slug, subj_slug, subj_label,
+                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
+                        item, top_info["title"],
+                    )
+                    if ch["num"] > 0:
+                        ch_pack = f"{book_prefix}{make_chapter_slug(ch['num'], ch['raw_name'])}"
+                        add_pack_item(
+                            ch_pack, subj_slug, subj_label,
+                            ch["title"], f"{rank}_{subj_slug}_01_{ch['num']:02d}",
+                            item, top_info["title"],
+                        )
+            else:
+                if len(parts) > 2:
+                    subj_slug, subj_label = normalize_subject(parts[1], "miscellaneous")
+                    rank = subject_rank_prefix(subj_slug)
+                    if len(parts) > 3:
+                        topic_slug = sanitize_slug(parts[2])
+                        sub_pack = f"{subj_slug}-{topic_slug}"
+                        sub_title = f"{subj_label}: {prettify_label(parts[2])}"
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
+                else:
+                    default_subj = "general-awareness" if root_dir.name == "kb" else "miscellaneous"
+                    subj_slug, subj_label = normalize_subject("", default_subj)
+                    rank = subject_rank_prefix(subj_slug)
+                    if body_bytes > MAX_PART_BYTES:
+                        sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
+                        sub_title = top_info["title"]
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
+
+                body_parts = split_plain_large_body(body, MAX_PART_BYTES - 1500)
+                total_parts = len(body_parts)
+                for idx, part_body in enumerate(body_parts, start=1):
+                    part_label = f"[Part {idx}/{total_parts}]" if total_parts > 1 else ""
+                    part_info = extract_doc_info(path, part_body, fallback_title=top_info["title"])
+                    item = {
+                        "path": path,
+                        "body": part_body,
+                        "part_label": part_label,
+                        "title": top_info["title"],
+                        "updated_date": top_info["updated_date"],
+                        "prompts": part_info["prompts"],
+                        "sections": part_info["sections"],
+                        "preview": part_info["preview"],
+                    }
+                    cold_groups.setdefault(group_key, []).append(item)
+
+                    add_pack_item(
+                        subj_slug, subj_slug, subj_label,
+                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
+                        item, top_info["title"],
+                    )
+                    if sub_pack:
+                        add_pack_item(
+                            sub_pack, subj_slug, subj_label,
+                            sub_title, sub_sort,
+                            item, top_info["title"],
+                        )
+
+    hot_core_urls = write_hot_core_bundles(hot_core_items)
+
+    all_pack_sources = dict(auto_packs)
+    if hot_core_items:
+        all_pack_sources["core"] = hot_core_items
+
+    custom_packs: dict[str, list[dict]] = {}
+    if PACKS_CONFIG.exists():
+        cfg = json.loads(PACKS_CONFIG.read_text(encoding="utf-8"))
+        for custom_name, patterns in cfg.items():
+            matched_items = []
+            for src_name, src_items in sorted(all_pack_sources.items()):
+                if any(fnmatch(src_name, pat) for pat in patterns):
+                    matched_items.extend(src_items)
+            if matched_items:
+                cname = f"custom-{sanitize_slug(custom_name)}"
+                custom_packs[cname] = matched_items
+                register_pack_meta(cname, "custom", "Custom Combos", prettify_label(custom_name), f"90_custom_{cname}")
+                pack_meta[cname]["files"] = [f"Matched: {', '.join(patterns)}"]
+
+    combined_packs = {**auto_packs, **custom_packs}
+    pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls = write_static_packs(combined_packs, pack_meta, graph)
+
+    inject_links_into_distilled(graph, doc_to_pack_urls)
+    semantic_clusters = write_semantic_bundles(graph, doc_to_pack_urls, journal)
+    doc_to_cold_urls = write_2level_llms_index(cold_groups, hot_core_urls, graph, doc_to_pack_urls, semantic_clusters)
+
+    recent_text = build_hot_recent_text(recent_docs, distilled_by_source, doc_to_pack_urls, doc_to_cold_urls)
+    (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
+
+    search_items = build_search_index(graph, doc_to_pack_urls, journal)
+
+    ordered_pack_names = sorted(pack_urls.keys(), key=lambda n: (pack_meta[n]["sort_key"], n))
+
+    pack_lines = [
+        "# 1-Turn Dynamic Packs (Grouped by Subject)",
+        "# Packs > 20 parts automatically use a 1-URL Topic Index so they fit AI Studio's URL Context cap.",
+        "",
+    ]
+    by_subject_lines: dict[str, list[str]] = {}
+    current_subject = None
+
+    for pname in ordered_pack_names:
+        urls = pack_urls[pname]
+        idx_urls = pack_index_urls.get(pname, [])
+        meta_p = pack_meta[pname]
+        s_slug = meta_p["subject_slug"]
+        s_label = meta_p["subject_label"]
+
+        if s_label != current_subject:
+            pack_lines.append("# ========================================")
+            pack_lines.append(f"# SUBJECT: {s_label}")
+            pack_lines.append("# ========================================")
+            pack_lines.append("")
+            current_subject = s_label
+
+        if idx_urls:
+            block = [
+                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} Parts — Topic Index)",
+                *idx_urls,
+                "Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.",
+                "",
+            ]
+        else:
+            block = [
+                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} URLs)",
+                *urls,
+                "Read every URL above via URL context and answer my question with exact FILE citations.",
+                "",
+            ]
+
+        pack_lines.extend(block)
+        by_subject_lines.setdefault(
+            s_slug,
+            [f"# 1-Turn Packs — Subject: {s_label}", ""],
+        ).extend(block)
+
+    (OUT_DIR / "packs-list.txt").write_text("\n".join(pack_lines), encoding="utf-8")
+    for s_slug, s_lines in by_subject_lines.items():
+        (PACKS_DIR / f"list-{s_slug}.txt").write_text("\n".join(s_lines), encoding="utf-8")
+
+    seen_subj = {slug: label for slug, label in CORE_SUBJECTS}
+    for pname in ordered_pack_names:
+        m = pack_meta[pname]
+        if m["subject_slug"] not in seen_subj:
+            seen_subj[m["subject_slug"]] = m["subject_label"]
+
+    html_packs = []
+    for pname in ordered_pack_names:
+        m = pack_meta[pname]
+        files_preview = ", ".join(m["files"][:3]) + ("..." if len(m["files"]) > 3 else "")
+        html_packs.append(
+            {
+                "name": pname,
+                "title": m["title"],
+                "subject_slug": m["subject_slug"],
+                "subject_label": m["subject_label"],
+                "urls": pack_urls[pname],
+                "index_urls": pack_index_urls.get(pname, []),
+                "related_urls": pack_related_urls.get(pname, []),
+                "summary": files_preview,
+            }
+        )
+
+    html_payload = {
+        "repo": REPO,
+        "built": TODAY.isoformat(),
+        "quick": {
+            "llms": f"{RAW_BASE}/_ai_bundles/llms.txt",
+            "semantic": f"{RAW_BASE}/_ai_bundles/llms-semantic.txt",
+            "core": hot_core_urls[0],
+            "core_urls": hot_core_urls,
+            "recent": f"{RAW_BASE}/_ai_bundles/hot-recent.md",
+        },
+        "subjects": [{"slug": k, "label": v} for k, v in seen_subj.items()],
+        "packs": html_packs,
+        "semantic_clusters": semantic_clusters,
+        "search_items": search_items[:500],
+        "journey": build_journey_payload(journal),
+    }
+    html_text = build_one_tap_html(html_payload)
+    (OUT_DIR / "packs.html").write_text(html_text, encoding="utf-8")
+    Path("index.html").write_text(html_text, encoding="utf-8")
+    if not Path(".nojekyll").exists():
+        Path(".nojekyll").write_text("", encoding="utf-8")
+
+    print(
+        f"Built {len(pack_urls)} pack(s) across {len(seen_subj)} subject(s), "
+        f"{len(distilled_by_source)} distilled chat(s), {len(cold_groups)} cold group(s), "
+        f"{len(semantic_clusters)} semantic cluster(s), and {len(list(TOPICS_DIR.glob('*.txt')))} topic index(es)."
+    )
+
+if __name__ == "__main__":
+    main()
+```
+
+### File 5 of 5 (Optional / Final File): `core/Mentor Profile.md`
+
+*(Create this file if not already in `core/`, and paste its coaching protocol into your Google AI Studio subject chats' System Instructions.)*
+
+```markdown
+# Banking Exam Mentor Profile (SBI PO 2027)
+
+## Target Profile
+- **Primary Benchmark:** SBI PO (covers IBPS PO, IBPS Clerk, SBI Clerk, RRB PO/Clerk automatically)
+- **Target Prelims:** August 2027
+- **Target Mains:** September 2027
+- **Primary Mock Platforms:** Oliveboard, PracticeMock, Guidely, Smartkeeda
+- **Subjects:** Quantitative Aptitude & DI, Reasoning & Puzzles, English Language, General/Banking Awareness & Descriptive
+
+---
+
+## Coaching & Tracking Protocol (Paste into AI Studio System Instructions)
+1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
+2. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end of your response so the automated tracker captures it cleanly:
+   `[TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]`
+3. For mock scorecards, summarize Section-wise Score / Attempts / Accuracy / Percentile and emit `[TRACK | ...]` tags for the bottom 2 accuracy/speed drags.
+4. Keep formulas, approximation tricks, and puzzle conditions crisp so weekly distillation preserves every numerical edge case.
+```
+
+## User
+
+Compare our hybrid architecture with Claude, Chatgpt, NotebookLM project feature right now
+
+## Model
+
+Here is an honest, architecture-level comparison between your custom hybrid stack (**Drive + Apps Script + `AI-Studio-pdf-worker` + `ai-kb` (`distill.py` → `semantic.py` → `build-kb.py`) + GitHub Pages + AI Studio URL Context**) and the native project workspaces in **Claude**, **ChatGPT**, and **NotebookLM**.
+
+*(Transparency note: I don't have live web search enabled in this turn, so references to Claude Projects, ChatGPT Projects, and NotebookLM reflect their established architectures through early 2026—exact per-plan file/source caps may have shifted slightly since, though the structural trade-offs hold.)*
+
+### 1. Side-by-Side Architecture Comparison
+
+| Dimension | Your Hybrid Architecture | Claude Projects | ChatGPT Projects | Google NotebookLM |
+| --- | --- | --- | --- | --- |
+| **Ingestion at 70–80 chats/day** | **Fully automated.** Drive chats auto-convert to clean `.md`, PDFs, and packed distilled cards. | Manual upload / copy-paste of exports into Project Knowledge. | Manual upload; chats stay inside the project without auto-distilling. | Manual import (Docs/PDFs/URLs); no auto-sync from AI Studio chats. |
+| **How Retrieval Works** | **Deterministic + Semantic 2-Level Routing.** `llms.txt` / `llms-semantic.txt` / 1-Tap UI lets you load exact `<35 KB` packs or semantic clusters. | Prompt-cached full context (for small KBs) or automatic RAG when KB overflows context. | Opaque chunked vector RAG + search (you don't control exact chunks loaded). | Source-grounded RAG over the active notebook's sources. |
+| **Inter-Topic / Cross-Folder Linking** | **Built-in (`semantic.py`).** Links across folders, flags near-duplicates (`>=0.90`), builds `semantic/*.md` packs + `Semantic Synthesis.md`. | **Siloed per Project.** Projects don't semantically link or deduplicate across projects. | **Siloed per Project** (plus light account-level memory). | **Siloed per Notebook.** Notebook A cannot link to or cluster with Notebook B. |
+| **Domain Automation (SBI PO 2027)** | **Custom pipeline.** Parses `[TRACK]` tags & mocks into `Mistake Radar`, `Mock Scoreboard`, `Timeline`, and UI dashboard. | Static instructions only; doesn't mutate structured trackers across chats. | Static instructions + memory; no automated multi-chat mistake radar. | Study guides/FAQs per source set, no custom scorecards or `[TRACK]` pipeline. |
+| **Large Books / Compendiums (`kb/`)** | **Chapter-aware splitting** (`extract_toc_chapters`, `>20`-part Topic Index) avoids truncation. | Auto-RAG chunks large PDFs; exact chapter boundaries aren't guaranteed. | Auto-RAG chunks PDFs; prone to missing specific tables/questions in huge docs. | Handles large PDFs well inside a single notebook up to source limits. |
+| **Output & Ownership** | **100% yours.** Plain Markdown in Git + math/Mermaid PDFs in Drive. Portable to *any* LLM. | Locked inside Anthropic UI unless manually exported. | Locked inside OpenAI UI unless manually exported. | Locked inside Google NotebookLM unless manually copied out. |
+| **Privacy** | **Mixed:** Drive + `AI-Studio-pdf-worker` are private; **`ai-kb` must be public** for unauthenticated `raw` URL Context. | **Private by default.** | **Private by default.** | **Private by default.** |
+| **Latency & UX Friction** | **Higher friction:** 4h batch sync + copy-pasting URLs from Pages UI / 2-step `llms.txt`. | **Zero friction:** Ask directly in one turn. | **Zero friction:** Ask directly in one turn. | **Zero friction** inside a single notebook. |
+| **Cost** | **~$0/month** (GitHub Free + Drive + Gemini Free Tier, subject to `20 RPD` / `500 RPD` caps). | Paid subscription (~$20+/mo) for serious daily usage & high limits. | Paid subscription (~$20+/mo) for full Project limits. | Free tier generous; Plus tier paid for higher source/audio caps. |
+
+### 2. Where Your Hybrid Architecture Wins Decisively
+1. **Closed-loop memory at high volume (70–80 chats/day):**
+   Claude, ChatGPT, and NotebookLM treat chats as *consumers* of a static knowledge base—your chats rarely become structured, deduplicated, compacted knowledge automatically. Your pipeline turns every daily chat into a **distilled card → semantic cluster → updated Weak Areas Radar / Mock Scoreboard**, which feeds right back into `hot-core.md` for tomorrow's chats.
+2. **Transparent, non-lossy routing for huge KBs:**
+   In ChatGPT/Claude Projects, once your files outgrow the context window, opaque vector RAG decides which fragments the model sees—often dropping a crucial formula or mis-retrieving across 500 pages of a GA compendium. Your **chapter-split packs + Topic Index + `llms-semantic.txt` + `hot-core.md`** let you see *exactly* what the model is reading (`with exact FILE citations`).
+3. **Cross-folder synthesis + duplicate control:**
+   With `semantic.py`, saving something into `miscellaneous` instead of `maths` no longer strands it. Virtual semantic packs (`_ai_bundles/semantic/*.md`) and near-duplicate alerts solve a problem none of the three consumer Project UIs handle natively.
+4. **Print-ready archival (`AI-Studio-pdf-worker`):**
+   None of the native platforms incrementally append math-typeset (`MathJax`), Mermaid-rendered (`WeasyPrint`) PDFs into Google Drive folders automatically.
+
+### 3. Where Claude, ChatGPT, and NotebookLM Still Beat Your Hybrid
+1. **Zero-click UX & real-time indexing:**
+   In Claude/ChatGPT/NotebookLM, you upload a file once and ask immediately. Your system has a **sync/build delay** (Apps Script 4h batching + GitHub Actions run) and requires tapping **GitHub Pages (`index.html`) → Copy → Paste into AI Studio**.
+2. **Privacy by default:**
+   Because AI Studio's URL Context needs public `raw.githubusercontent.com` URLs without auth headers, **`ai-kb` is public**. Never tag personal/sensitive files `[kb]` or `[core]`—keep those in Drive or inside private Claude/ChatGPT/NotebookLM workspaces.
+3. **Maintenance burden & API quota babysitting:**
+   You are maintaining Apps Script, a PDF worker repo, and a KB builder repo—meaning you occasionally have to debug things like `cleanTextArtifacts_` fence bugs, `20 RPD` Free-Tier caps, or JS syntax errors in `index.html`. Native apps handle all infrastructure invisibly.
+4. **Specialized native tools:**
+   * **NotebookLM** is unbeatable for **Audio Overviews (podcast-style revision)** and clickable inline source citations over a curated set of 10–30 PDFs/articles.
+   * **ChatGPT Projects** excel at running **Python Code Interpreter** directly on uploaded Excel/CSV files inside the chat.
+   * **Claude Projects** excel at **Artifacts** and low-hallucination reasoning over pinned coding/writing specs with prompt caching.
+
+### 4. Practical Verdict: Use Your Hybrid as the "Factory," Not Just the Chat UI
+Because your pipeline outputs **clean, pre-distilled `<35 KB` files (`hot-core.md`, `hot-recent.md`, `_ai_bundles/semantic/*.md`, and `core/Weak Areas & Mistake Radar.md`)**, you don't even have to choose exclusively:
+
+* **Daily Driver (70–80 chats/day + SBI PO Tracking):** **Google AI Studio + your Hybrid KB** — unbeatable for volume, zero cost, automated `[TRACK]` extraction, and cross-URL semantic linking.
+* **Commute / Passive Revision:** Drop `hot-core.md` + your top 3–5 `_ai_bundles/semantic/*.md` files into a **NotebookLM** notebook once a week to generate Audio Overviews and Q&A drills over your own distilled weak areas.
+* **Private / Heavy Coding or Spreadsheet Work:** Keep sensitive data out of `[kb]` and run it in a private **Claude/ChatGPT** workspace (or local Markdown).
+
+## User
+
+I have enabled Google search toggle on. Read Claude, Chatgpt, NotebookLM and Skills feature docs as of 30th November 2026
+
+## Model
+
+Here is the **verified comparison as of November 30, 2026**, pulled directly from the official Anthropic, OpenAI, and Google documentation—including two major late-2026 shifts (**NotebookLM → Gemini Notebook**, and all three vendors adopting the open **`SKILL.md` Agent Skills** standard).
+
+### 1. Official Feature Snapshot (as of Nov 30, 2026)
+
+#### A. **Claude Projects** *(Claude Help Center, updated Oct–Nov 2026)*
+* **Two versions live (`What are projects?`, Oct 30, 2026):**
+  * **Classic Projects:** Free accounts get up to **5 projects** (in-context only) ``. Paid plans (`Pro`, `Max`, `Ultra`, `Team`, `Enterprise`) get **`1M` token context windows** on Opus 5.5/5, Sonnet 5.5/5, Haiku 5.5, and Fable 5.2/5.1 (`30 MB`/file) ``, plus **automatic RAG mode expanding project capacity up to 10x** when files exceed the context window ``.
+  * **New Projects Beta (`claude.ai/code` & Desktop Code tab):** One continuous project conversation where Claude spawns **parallel cloud threads** sharing project files, repos, instructions, memory, and a **Library** of uploaded + Claude-generated files ``.
+* **Sync & Sharing:** Google Docs stay in sync automatically; GitHub repos sync manually via **Sync now** ``. Sharing is Team/Enterprise only ``.
+
+#### B. **ChatGPT Projects & Space** *(OpenAI Help Center, updated Nov 27–29, 2026)*
+* **Hard File Caps (`Projects in ChatGPT`, updated Nov 29, 2026):** Unlimited projects, but uploaded files remain strictly capped at **5** (Free), **25** (Go / Plus), and **40 files/project** (Pro / Business / Enterprise / Edu), max 10 uploaded at once ``.
+* **New Project Features:**
+  * **Sharing on ALL plans** (Free: 5 collaborators, Go/Plus: 10, Pro/Business/Enterprise/Edu: 100) ``.
+  * **Save chat responses directly:** *"Add to project sources"* turns any chat reply into a reusable project source ``.
+  * **App links & Memory:** Supports Google Drive & Slack links separately from the file cap—**but the Google Drive app does NOT pre-sync in advance for retrieval** ``. Memory can toggle between *Default* and *Project-only* ``.
+  * **Space (Nov 29, 2026):** Replaces Library on Pro/Business/Enterprise (rolling out to Plus) with editable multi-page collaborative docs & slides alongside Projects ``.
+
+#### C. **Google NotebookLM → Now `Gemini Notebook`** *(Google Help, Nov 2026)*
+* **Rebrand & Integration:** Google is officially renaming NotebookLM to **Gemini Notebook** `` and integrated it directly into **Gemini Apps** (`@Gemini Notebook` + sidebar Notebooks + Study Notebooks) ``.
+* **Plan Caps (`Learn about Gemini Notebook's plans`):**
+  * **Free:** `100` notebooks, **`50` sources/notebook** (`500` notes sources) ``
+  * **AI Plus:** `200` notebooks, **`100` sources/notebook** ``
+  * **AI Pro:** `500` notebooks, **`300` sources/notebook** (`500` notes) ``
+  * **AI Ultra (20 TB / 30 TB):** `500` notebooks, **`500` / `600` sources/notebook** (`600` notes) `` *(200 MB / 500K words per source)* ``.
+* **Studio & Quotas:** Generates **Audio Overviews, Video Overviews, Mind Maps, Flashcards, Quizzes, Infographics, Slide Decks, Reports, and Sites**, plus **Connected Apps** (`Web` toggle) ``. Since Sept 2026, fixed daily counts were replaced by **compute-based limits resetting every 5 hours** (with a weekly cap and a *"Generate later"* web queue) ``.
+
+#### D. **Skills (`SKILL.md` Open Standard across Anthropic, OpenAI & Google)**
+All three vendors converged on the open Markdown **`SKILL.md`** format (`agentskills.io`) ``—folders containing YAML `name` + `description`, Markdown instructions, and optional `scripts/` / `references/` / `assets/` ``:
+* **Claude Skills (`Oct 30, 2026`):** Available on **all plans (including Free)** in `claude.ai`, Claude Code (`~/.claude/skills/`), and API ``. Uses **3-stage progressive disclosure** (`~100` tokens metadata always loaded → `<5K` tokens `SKILL.md` via bash when triggered → scripts/refs loaded only when needed, script code never enters context) ``. Does **not** auto-sync between `claude.ai`, API, and Claude Code ``.
+* **ChatGPT & Codex Skills (`Nov 27, 2026`):** Available to ChatGPT **Business, Enterprise, Healthcare, and Edu** (plus standalone in ChatGPT Desktop, Codex CLI, and IDE extension; bundled inside universal **Plugins** across web/mobile) ``. Triggered via `@` in ChatGPT or `$` in Codex (`@skill-creator` / `$skill-creator`) ``. Does not auto-sync between Codex and ChatGPT ``.
+* **Google Gemini Skills (`Nov 9, 2026`):** Google is **retiring Gemini Gems** (moved to Settings Nov 17, 2026; forced migration starts no sooner than March 2027 Business / June 2027 Education) ``. Gemini Skills work inline in any Gemini app or Workspace app (`Gmail`, `Docs`, `Slides`, `Drive`, `Chat`) via `/` or `@`, and **multiple skills can be stacked in one prompt** ``. Note: Gemini app skills don't sync to Workspace yet ``, and Google AI Studio developers are still requesting native Skills/MCP support inside AI Studio ``.
+
+### 2. What Changed vs. Your Hybrid Architecture?
+
+| Capability | Your Hybrid (`ai-kb` + Drive + PDF Worker) | Claude (`Projects` + `Skills`) | ChatGPT (`Projects` + `Space` + `Skills`) | Google (`Gemini Notebook` + `Gemini Skills`) |
+| --- | --- | --- | --- | --- |
+| **Auto-ingest 70–80 AI Studio chats/day** | **Yes (Automated)** `[distill.py]` | **No** (manual upload; Drive syncs Docs only) `` | **No** (Drive links don't pre-sync; 5/25/40 file cap) `` | **No** (manual source import; 50 Free / 300 Pro cap) `` | | |
+| **Inter-URL / Cross-Project Linking** | **Yes (`semantic.py`)** — clusters across all folders + duplicate flags | **No** (RAG stays inside one project) `` | **No** (account memory only; shared projects siloed) `` | **No** (cross-notebook search is a hard gap) `` | | |
+| **Structured Coaching Tracker (`[TRACK]` → Radar/Scoreboard)** | **Yes (Automated)** (`journal.json` + Pages dashboard) | **No** (Skills execute tasks in sandboxes ``, don't maintain cross-chat Git trackers) | **No** (*"Add to project sources"* is manual per reply) `` | **No** (generates static Study Guides/Quizzes/Flashcards per notebook) `` | | |
+| **Progressive Disclosure Pattern** | **Yes (for Knowledge):** `llms.txt` → `llms-semantic.txt` → `<35 KB` packs | **Yes (for Procedures):** 3-stage `SKILL.md` (`~100` tok startup) `` | **Yes (for Procedures):** `SKILL.md` progressive disclosure `` | **Yes (for Procedures):** `/` or `@` inline `SKILL.md` stacking `` | | |
+| **Parallel / Visual / Study UX** | Clean GitHub Pages UI + Drive PDFs | Beta parallel cloud threads (`Claude Code`) `` + Artifacts `` | Canvas, `GPT-Live` Voice in Projects, `Space` pages `` | Audio/Video Overviews, Mind Maps, Flashcards, Quizzes `` | | |
+| **Cost for Heavy Daily Scale** | **~$0/mo** (Gemini Free Tier + GitHub/Drive) | Paid (`Pro`/`Max`/`Ultra`) needed for RAG & `1M` context `` | Paid needed beyond 5 files / heavy GPT-6 usage `` | Free (`50` sources, 5h compute cap); Pro/Ultra paid `` | | |
+
+### 3. Two Practical Takeaways for Your Project Today
+1. **Your Knowledge Pipeline Still Has No Native Equivalent:** Even as of Nov 30, 2026, **Claude Projects**, **ChatGPT Projects**, **Gemini Notebook**, and **Skills** still treat knowledge bases as **upload-and-query** (or isolated workspaces)—none of them automatically ingest 70–80 daily chats, pack-distill them on free-tier limits, build a cross-folder semantic cluster graph, and regenerate an SBI PO Mistake Radar & Mock Scoreboard.
+2. **You Can Turn `core/Mentor Profile.md` Into a Portable `SKILL.md`:**
+   Because **Claude**, **ChatGPT/Codex**, and the **Gemini App** all now use the exact same **`SKILL.md` open standard** ``—and Anthropic specifically frames it as *"Projects say 'here's what you need to know,' Skills say 'here's how to do things'"* ``—you can add a lightweight `skills/sbi-po-mentor/SKILL.md` in `ai-kb` (with your `[TRACK | ...]` protocol and `llms.txt` / `llms-semantic.txt` 2-step routing rules).
+   * In the **Gemini App**, you can invoke it inline via `/sbi-po-mentor` alongside any other skill ``.
+   * In **Claude** or **ChatGPT/Codex**, the same `SKILL.md` file works without rewriting ``.
+   * In **Google AI Studio** (where native `SKILL.md` isn't live yet ``), you keep pasting `core/Mentor Profile.md` into System Instructions as usual.

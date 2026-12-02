@@ -735,4 +735,20 @@ def rebuild_core_trackers(journal: dict) -> None:
             prev_t = latest_topic_action.get((subj, topic))
             if not prev_t or d_str >= prev_t["date"]:
                 latest_topic_action[(subj, topic)] = entry
+
+        for mk in rec.get("mocks", []):
+            all_mocks.append({
+                "date": d_str,
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+                "source": rel,
+            })
+
+    due_today = []
+    for (subj, topic), info in latest_topic_action.items():
+        try:
+            d_obj = datetime.strptime(info["date"], "%Y-%m-%d").date()
 ```

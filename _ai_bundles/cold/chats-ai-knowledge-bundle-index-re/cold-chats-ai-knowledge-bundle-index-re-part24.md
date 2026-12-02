@@ -4,6 +4,304 @@
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 24/40]
 
+```python
+                for idx, ch in enumerate(ch_chunks, start=1):
+                    part_label = f"[Part {idx}/{total_parts} — {ch['title']}]"
+                    part_info = extract_doc_info(
+                        path, ch["text"], fallback_title=top_info["title"], known_chapters=known_chapters
+                    )
+                    item = {
+                        "path": path,
+                        "body": ch["text"],
+                        "part_label": part_label,
+                        "title": top_info["title"],
+                        "updated_date": top_info["updated_date"],
+                        "prompts": part_info["prompts"],
+                        "sections": [ch["title"]] if ch["num"] > 0 else part_info["sections"],
+                        "preview": part_info["preview"],
+                    }
+                    cold_groups.setdefault(group_key, []).append(item)
+
+                    add_pack_item(
+                        subj_slug, subj_slug, subj_label,
+                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
+                        item, top_info["title"],
+                    )
+                    if ch["num"] > 0:
+                        ch_pack = f"{book_prefix}{make_chapter_slug(ch['num'], ch['raw_name'])}"
+                        add_pack_item(
+                            ch_pack, subj_slug, subj_label,
+                            ch["title"], f"{rank}_{subj_slug}_01_{ch['num']:02d}",
+                            item, top_info["title"],
+                        )
+            else:
+                if len(parts) > 2:
+                    subj_slug, subj_label = normalize_subject(parts[1], "miscellaneous")
+                    rank = subject_rank_prefix(subj_slug)
+                    if len(parts) > 3:
+                        topic_slug = sanitize_slug(parts[2])
+                        sub_pack = f"{subj_slug}-{topic_slug}"
+                        sub_title = f"{subj_label}: {prettify_label(parts[2])}"
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
+                else:
+                    default_subj = "general-awareness" if root_dir.name == "kb" else "miscellaneous"
+                    subj_slug, subj_label = normalize_subject("", default_subj)
+                    rank = subject_rank_prefix(subj_slug)
+                    if body_bytes > MAX_PART_BYTES:
+                        sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
+                        sub_title = top_info["title"]
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
+
+                body_parts = split_plain_large_body(body, MAX_PART_BYTES - 1500)
+                total_parts = len(body_parts)
+                for idx, part_body in enumerate(body_parts, start=1):
+                    part_label = f"[Part {idx}/{total_parts}]" if total_parts > 1 else ""
+                    part_info = extract_doc_info(path, part_body, fallback_title=top_info["title"])
+                    item = {
+                        "path": path,
+                        "body": part_body,
+                        "part_label": part_label,
+                        "title": top_info["title"],
+                        "updated_date": top_info["updated_date"],
+                        "prompts": part_info["prompts"],
+                        "sections": part_info["sections"],
+                        "preview": part_info["preview"],
+                    }
+                    cold_groups.setdefault(group_key, []).append(item)
+
+                    add_pack_item(
+                        subj_slug, subj_slug, subj_label,
+                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
+                        item, top_info["title"],
+                    )
+                    if sub_pack:
+                        add_pack_item(
+                            sub_pack, subj_slug, subj_label,
+                            sub_title, sub_sort,
+                            item, top_info["title"],
+                        )
+
+    hot_core_urls = write_hot_core_bundles(hot_core_items)
+
+    all_pack_sources = dict(auto_packs)
+    if hot_core_items:
+        all_pack_sources["core"] = hot_core_items
+
+    custom_packs: dict[str, list[dict]] = {}
+    if PACKS_CONFIG.exists():
+        cfg = json.loads(PACKS_CONFIG.read_text(encoding="utf-8"))
+        for custom_name, patterns in cfg.items():
+            matched_items = []
+            for src_name, src_items in sorted(all_pack_sources.items()):
+                if any(fnmatch(src_name, pat) for pat in patterns):
+                    matched_items.extend(src_items)
+            if matched_items:
+                cname = f"custom-{sanitize_slug(custom_name)}"
+                custom_packs[cname] = matched_items
+                register_pack_meta(cname, "custom", "Custom Combos", prettify_label(custom_name), f"90_custom_{cname}")
+                pack_meta[cname]["files"] = [f"Matched: {', '.join(patterns)}"]
+
+    combined_packs = {**auto_packs, **custom_packs}
+    pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls = write_static_packs(combined_packs, pack_meta, graph)
+
+    inject_links_into_distilled(graph, doc_to_pack_urls)
+    semantic_clusters = write_semantic_bundles(graph, doc_to_pack_urls, journal)
+    doc_to_cold_urls = write_2level_llms_index(cold_groups, hot_core_urls, graph, doc_to_pack_urls, semantic_clusters)
+
+    recent_text = build_hot_recent_text(recent_docs, distilled_by_source, doc_to_pack_urls, doc_to_cold_urls)
+    (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
+
+    search_items = build_search_index(graph, doc_to_pack_urls, journal)
+
+    ordered_pack_names = sorted(pack_urls.keys(), key=lambda n: (pack_meta[n]["sort_key"], n))
+
+    pack_lines = [
+        "# 1-Turn Dynamic Packs (Grouped by Subject)",
+        "# Packs > 20 parts automatically use a 1-URL Topic Index so they fit AI Studio's URL Context cap.",
+        "",
+    ]
+    by_subject_lines: dict[str, list[str]] = {}
+    current_subject = None
+
+    for pname in ordered_pack_names:
+        urls = pack_urls[pname]
+        idx_urls = pack_index_urls.get(pname, [])
+        meta_p = pack_meta[pname]
+        s_slug = meta_p["subject_slug"]
+        s_label = meta_p["subject_label"]
+
+        if s_label != current_subject:
+            pack_lines.append("# ========================================")
+            pack_lines.append(f"# SUBJECT: {s_label}")
+            pack_lines.append("# ========================================")
+            pack_lines.append("")
+            current_subject = s_label
+
+        if idx_urls:
+            block = [
+                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} Parts — Topic Index)",
+                *idx_urls,
+                "Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.",
+                "",
+            ]
+        else:
+            block = [
+                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} URLs)",
+                *urls,
+                "Read every URL above via URL context and answer my question with exact FILE citations.",
+                "",
+            ]
+
+        pack_lines.extend(block)
+        by_subject_lines.setdefault(
+            s_slug,
+            [f"# 1-Turn Packs — Subject: {s_label}", ""],
+        ).extend(block)
+
+    (OUT_DIR / "packs-list.txt").write_text("\n".join(pack_lines), encoding="utf-8")
+    for s_slug, s_lines in by_subject_lines.items():
+        (PACKS_DIR / f"list-{s_slug}.txt").write_text("\n".join(s_lines), encoding="utf-8")
+
+    seen_subj = {slug: label for slug, label in CORE_SUBJECTS}
+    for pname in ordered_pack_names:
+        m = pack_meta[pname]
+        if m["subject_slug"] not in seen_subj:
+            seen_subj[m["subject_slug"]] = m["subject_label"]
+
+    html_packs = []
+    for pname in ordered_pack_names:
+        m = pack_meta[pname]
+        files_preview = ", ".join(m["files"][:3]) + ("..." if len(m["files"]) > 3 else "")
+        html_packs.append(
+            {
+                "name": pname,
+                "title": m["title"],
+                "subject_slug": m["subject_slug"],
+                "subject_label": m["subject_label"],
+                "urls": pack_urls[pname],
+                "index_urls": pack_index_urls.get(pname, []),
+                "related_urls": pack_related_urls.get(pname, []),
+                "summary": files_preview,
+            }
+        )
+
+    html_payload = {
+        "repo": REPO,
+        "built": TODAY.isoformat(),
+        "quick": {
+            "llms": f"{RAW_BASE}/_ai_bundles/llms.txt",
+            "semantic": f"{RAW_BASE}/_ai_bundles/llms-semantic.txt",
+            "core": hot_core_urls[0],
+            "core_urls": hot_core_urls,
+            "recent": f"{RAW_BASE}/_ai_bundles/hot-recent.md",
+        },
+        "subjects": [{"slug": k, "label": v} for k, v in seen_subj.items()],
+        "packs": html_packs,
+        "semantic_clusters": semantic_clusters,
+        "search_items": search_items[:500],
+        "journey": build_journey_payload(journal),
+    }
+    html_text = build_one_tap_html(html_payload)
+    (OUT_DIR / "packs.html").write_text(html_text, encoding="utf-8")
+    Path("index.html").write_text(html_text, encoding="utf-8")
+    if not Path(".nojekyll").exists():
+        Path(".nojekyll").write_text("", encoding="utf-8")
+
+    print(
+        f"Built {len(pack_urls)} pack(s) across {len(seen_subj)} subject(s), "
+        f"{len(distilled_by_source)} distilled chat(s), {len(cold_groups)} cold group(s), "
+        f"{len(semantic_clusters)} semantic cluster(s), and {len(list(TOPICS_DIR.glob('*.txt')))} topic index(es)."
+    )
+
+if __name__ == "__main__":
+    main()
+```
+
+### File 5 of 5 (Optional / Final File): `core/Mentor Profile.md`
+
+*(Create this file if not already in `core/`, and paste its coaching protocol into your Google AI Studio subject chats' System Instructions.)*
+
+```markdown
+# Banking Exam Mentor Profile (SBI PO 2027)
+
+## Target Profile
+- **Primary Benchmark:** SBI PO (covers IBPS PO, IBPS Clerk, SBI Clerk, RRB PO/Clerk automatically)
+- **Target Prelims:** August 2027
+- **Target Mains:** September 2027
+- **Primary Mock Platforms:** Oliveboard, PracticeMock, Guidely, Smartkeeda
+- **Subjects:** Quantitative Aptitude & DI, Reasoning & Puzzles, English Language, General/Banking Awareness & Descriptive
+
+---
+
+## Coaching & Tracking Protocol (Paste into AI Studio System Instructions)
+1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
+2. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end of your response so the automated tracker captures it cleanly:
+   `[TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]`
+3. For mock scorecards, summarize Section-wise Score / Attempts / Accuracy / Percentile and emit `[TRACK | ...]` tags for the bottom 2 accuracy/speed drags.
+4. Keep formulas, approximation tricks, and puzzle conditions crisp so weekly distillation preserves every numerical edge case.
+```
+
+## User
+
+Compare our hybrid architecture with Claude, Chatgpt, NotebookLM project feature right now
+
+## Model
+
+Here is an honest, architecture-level comparison between your custom hybrid stack (**Drive + Apps Script + `AI-Studio-pdf-worker` + `ai-kb` (`distill.py` → `semantic.py` → `build-kb.py`) + GitHub Pages + AI Studio URL Context**) and the native project workspaces in **Claude**, **ChatGPT**, and **NotebookLM**.
+
+*(Transparency note: I don't have live web search enabled in this turn, so references to Claude Projects, ChatGPT Projects, and NotebookLM reflect their established architectures through early 2026—exact per-plan file/source caps may have shifted slightly since, though the structural trade-offs hold.)*
+
+### 1. Side-by-Side Architecture Comparison
+
+| Dimension | Your Hybrid Architecture | Claude Projects | ChatGPT Projects | Google NotebookLM |
+| --- | --- | --- | --- | --- |
+| **Ingestion at 70–80 chats/day** | **Fully automated.** Drive chats auto-convert to clean `.md`, PDFs, and packed distilled cards. | Manual upload / copy-paste of exports into Project Knowledge. | Manual upload; chats stay inside the project without auto-distilling. | Manual import (Docs/PDFs/URLs); no auto-sync from AI Studio chats. |
+| **How Retrieval Works** | **Deterministic + Semantic 2-Level Routing.** `llms.txt` / `llms-semantic.txt` / 1-Tap UI lets you load exact `<35 KB` packs or semantic clusters. | Prompt-cached full context (for small KBs) or automatic RAG when KB overflows context. | Opaque chunked vector RAG + search (you don't control exact chunks loaded). | Source-grounded RAG over the active notebook's sources. |
+| **Inter-Topic / Cross-Folder Linking** | **Built-in (`semantic.py`).** Links across folders, flags near-duplicates (`>=0.90`), builds `semantic/*.md` packs + `Semantic Synthesis.md`. | **Siloed per Project.** Projects don't semantically link or deduplicate across projects. | **Siloed per Project** (plus light account-level memory). | **Siloed per Notebook.** Notebook A cannot link to or cluster with Notebook B. |
+| **Domain Automation (SBI PO 2027)** | **Custom pipeline.** Parses `[TRACK]` tags & mocks into `Mistake Radar`, `Mock Scoreboard`, `Timeline`, and UI dashboard. | Static instructions only; doesn't mutate structured trackers across chats. | Static instructions + memory; no automated multi-chat mistake radar. | Study guides/FAQs per source set, no custom scorecards or `[TRACK]` pipeline. |
+| **Large Books / Compendiums (`kb/`)** | **Chapter-aware splitting** (`extract_toc_chapters`, `>20`-part Topic Index) avoids truncation. | Auto-RAG chunks large PDFs; exact chapter boundaries aren't guaranteed. | Auto-RAG chunks PDFs; prone to missing specific tables/questions in huge docs. | Handles large PDFs well inside a single notebook up to source limits. |
+| **Output & Ownership** | **100% yours.** Plain Markdown in Git + math/Mermaid PDFs in Drive. Portable to *any* LLM. | Locked inside Anthropic UI unless manually exported. | Locked inside OpenAI UI unless manually exported. | Locked inside Google NotebookLM unless manually copied out. |
+| **Privacy** | **Mixed:** Drive + `AI-Studio-pdf-worker` are private; **`ai-kb` must be public** for unauthenticated `raw` URL Context. | **Private by default.** | **Private by default.** | **Private by default.** |
+| **Latency & UX Friction** | **Higher friction:** 4h batch sync + copy-pasting URLs from Pages UI / 2-step `llms.txt`. | **Zero friction:** Ask directly in one turn. | **Zero friction:** Ask directly in one turn. | **Zero friction** inside a single notebook. |
+| **Cost** | **~$0/month** (GitHub Free + Drive + Gemini Free Tier, subject to `20 RPD` / `500 RPD` caps). | Paid subscription (~$20+/mo) for serious daily usage & high limits. | Paid subscription (~$20+/mo) for full Project limits. | Free tier generous; Plus tier paid for higher source/audio caps. |
+
+### 2. Where Your Hybrid Architecture Wins Decisively
+1. **Closed-loop memory at high volume (70–80 chats/day):**
+   Claude, ChatGPT, and NotebookLM treat chats as *consumers* of a static knowledge base—your chats rarely become structured, deduplicated, compacted knowledge automatically. Your pipeline turns every daily chat into a **distilled card → semantic cluster → updated Weak Areas Radar / Mock Scoreboard**, which feeds right back into `hot-core.md` for tomorrow's chats.
+2. **Transparent, non-lossy routing for huge KBs:**
+   In ChatGPT/Claude Projects, once your files outgrow the context window, opaque vector RAG decides which fragments the model sees—often dropping a crucial formula or mis-retrieving across 500 pages of a GA compendium. Your **chapter-split packs + Topic Index + `llms-semantic.txt` + `hot-core.md`** let you see *exactly* what the model is reading (`with exact FILE citations`).
+3. **Cross-folder synthesis + duplicate control:**
+   With `semantic.py`, saving something into `miscellaneous` instead of `maths` no longer strands it. Virtual semantic packs (`_ai_bundles/semantic/*.md`) and near-duplicate alerts solve a problem none of the three consumer Project UIs handle natively.
+4. **Print-ready archival (`AI-Studio-pdf-worker`):**
+   None of the native platforms incrementally append math-typeset (`MathJax`), Mermaid-rendered (`WeasyPrint`) PDFs into Google Drive folders automatically.
+
+### 3. Where Claude, ChatGPT, and NotebookLM Still Beat Your Hybrid
+1. **Zero-click UX & real-time indexing:**
+   In Claude/ChatGPT/NotebookLM, you upload a file once and ask immediately. Your system has a **sync/build delay** (Apps Script 4h batching + GitHub Actions run) and requires tapping **GitHub Pages (`index.html`) → Copy → Paste into AI Studio**.
+2. **Privacy by default:**
+   Because AI Studio's URL Context needs public `raw.githubusercontent.com` URLs without auth headers, **`ai-kb` is public**. Never tag personal/sensitive files `[kb]` or `[core]`—keep those in Drive or inside private Claude/ChatGPT/NotebookLM workspaces.
+3. **Maintenance burden & API quota babysitting:**
+   You are maintaining Apps Script, a PDF worker repo, and a KB builder repo—meaning you occasionally have to debug things like `cleanTextArtifacts_` fence bugs, `20 RPD` Free-Tier caps, or JS syntax errors in `index.html`. Native apps handle all infrastructure invisibly.
+4. **Specialized native tools:**
+   * **NotebookLM** is unbeatable for **Audio Overviews (podcast-style revision)** and clickable inline source citations over a curated set of 10–30 PDFs/articles.
+   * **ChatGPT Projects** excel at running **Python Code Interpreter** directly on uploaded Excel/CSV files inside the chat.
+   * **Claude Projects** excel at **Artifacts** and low-hallucination reasoning over pinned coding/writing specs with prompt caching.
+
+### 4. Practical Verdict: Use Your Hybrid as the "Factory," Not Just the Chat UI
+Because your pipeline outputs **clean, pre-distilled `<35 KB` files (`hot-core.md`, `hot-recent.md`, `_ai_bundles/semantic/*.md`, and `core/Weak Areas & Mistake Radar.md`)**, you don't even have to choose exclusively:
+
+* **Daily Driver (70–80 chats/day + SBI PO Tracking):** **Google AI Studio + your Hybrid KB** — unbeatable for volume, zero cost, automated `[TRACK]` extraction, and cross-URL semantic linking.
+* **Commute / Passive Revision:** Drop `hot-core.md` + your top 3–5 `_ai_bundles/semantic/*.md` files into a **NotebookLM** notebook once a week to generate Audio Overviews and Q&A drills over your own distilled weak areas.
+* **Private / Heavy Coding or Spreadsheet Work:** Keep sensitive data out of `[kb]` and run it in a private **Claude/ChatGPT** workspace (or local Markdown).
+
 ## User
 
 I have enabled Google search toggle on. Read Claude, Chatgpt, NotebookLM and Skills feature docs as of 30th November 2026
@@ -61,105 +359,3 @@ All three vendors converged on the open Markdown **`SKILL.md`** format (`agentsk
    * In the **Gemini App**, you can invoke it inline via `/sbi-po-mentor` alongside any other skill ``.
    * In **Claude** or **ChatGPT/Codex**, the same `SKILL.md` file works without rewriting ``.
    * In **Google AI Studio** (where native `SKILL.md` isn't live yet ``), you keep pasting `core/Mentor Profile.md` into System Instructions as usual.
-
-## User
-
-Comprehensive analysis of the ways to make our hybrid even better
-
-## Model
-
-Looking across your full stack (`Untitled.gs` → `render.py` → `distill.py` → `semantic.py` → `build-kb.py` → `index.html`) and the live November 2026 ecosystem, here are the highest-leverage ways to make your hybrid faster, smarter, quota-proof, and more effective for **SBI PO 2027**.
-
-### Tier 1 — Immediate High-ROI Upgrades (Minimal Code, Zero New Infra)
-
-#### 1. Make `distill.py` Quota-Proof Using Your Actual Free-Tier Profile
-Your AI Studio screenshot showed `20 RPD` caps on flagship models while `Flash-Lite` had **`500 RPD`** (`15 RPM`, `250K TPM`) `` and **`Gemma 4`** sits in the **`10K+ RPD`** (`14,400 RPD`, `30 RPM`, `16K` per-call ceiling) `` `` tier:
-* **Fail-fast on daily `429`s:** Parse the `429` error body for `PerDay` / `GenerateRequestsPerDay` and disable that model for the rest of the run on the **1st** `429` (saving wasted retries).
-* **Tiered Model Routing:** Reserve `gemini-4-hydrogen` / `3.8-flash` (`20 RPD`) for `Semantic Synthesis` and mock scorecards, route routine 5-chat batches through `gemini-3.5-flash-lite` / `3.1-flash-lite` (`500 RPD`) ``, and add a **single-chat `gemma-4` (`<= 12 KB` prompt)** safety net right before `extractive` fallback so even a 500-chat backfill never degrades to offline regex extraction `` ``.
-* **Free Context Caching on `3.8 Flash`:** `Gemini 3.8 Flash` includes free context caching on the Free Tier ``—if you ever pass a large fixed rubric or reference syllabus across multiple calls in a run, caching avoids re-counting those input tokens.
-
-#### 2. Canonical SBI PO Taxonomy (Stops Mistake Radar Fragmentation)
-Right now the LLM can label the same weak spot `"DI Ratio"`, `"Ratio & Proportion"`, or `"Data Interpretation - Ratios"`, splitting frequency counts in `Weak Areas & Mistake Radar.md`.
-* **Upgrade:** Put a fixed **15–20 topic canonical list** per subject (`Quant`, `Reasoning`, `English`, `GA`) inside both `core/Mentor Profile.md` and `distill.py`'s JSON prompt, forcing normalized `topic` strings so recurring traps aggregate cleanly.
-
-#### 3. Spaced Repetition + 1-Tap "Quiz Me" in `Journey & Mistakes`
-Right now `Weak Areas & Mistake Radar.md` is a passive log.
-* **Upgrade:** Track `review_count` and `next_review_date` (e.g., `1d → 3d → 7d → 21d` intervals) per mistake inside `tracker/journal.json`. Surface a **`🔥 Due Today for Revision`** block in `hot-core.md` and a **"Copy Today's Revision Quiz Prompt"** button inside `index.html`—one tap opens AI Studio with your due mistakes + a prompt to generate a 10-question timed drill from Oliveboard/SBI PO Mains patterns.
-
-#### 4. Chapter-Granular Semantic Embeddings (`kb/` Compendiums & Long Chats)
-Right now `semantic.py` computes **one** `768`-dim vector for an entire `kb/` book (`MAX_EMBED_TEXT_CHARS = 1800`) or multi-part chat.
-* **Upgrade:** Embed each `split_compendium_by_chapters` section (`ch01`..`ch25`) individually so `semantic_graph.json`, `llms-semantic.txt`, and `## 🔗 Semantically Related Inter-URLs` link straight to the **exact chapter pack** (`ch08-banking-awareness-p1.md`) instead of the generic book record.
-
-### Tier 2 — Architecture & Workflow Smoothness
-
-#### 5. Eliminate the 4-Hour Sync Wait When Needed (`1-Tap Manual Trigger`)
-Currently you wait up to 4 hours (`KB_BATCH_HOURS: 4`) or open the Apps Script editor on mobile to run `flushKbSyncNow()`.
-* **Upgrade:** Add an `action: 'flush_kb'` branch to `doPost(e)` (or a `CALLBACK_SECRET`-protected `doGet(e)` / Android HTTP Shortcut) and a discreet **"Sync Drive → GitHub"** action in your personal shortcut app so Drive changes hit `ai-kb` on demand in ~15 seconds.
-
-#### 6. Batch Phase 2 PDF Jobs + Multi-Part Orphan Cleanup (`Untitled.gs`)
-* **1-Commit PDF Batching:** Phase 2 currently sends `2` GitHub API calls + `1` commit per job (`10` jobs = `10` commits). Reusing `pushBatchToGitHubRepo_()` for `jobs/*.json` turns `10` queued PDFs into **1 single Git Tree commit**.
-* **Multi-Part Reset Cleanup:** Track `partIds: [id1, id2, ...]` in `_sync_state.json`. If an earlier-turn edit forces a `mode = 'full'` rebuild on a 2-part chat, trash **all** prior part PDFs instead of leaving `Part 1` orphaned in `AI Studio PDF`.
-
-#### 7. Upgrade `index.html` Search to Client-Side BM25 + Clickable Concept Graph
-* **Upgrade:** Replace substring `.includes(t)` scoring in `renderDocSearch()` with a ~40-line **BM25 + concept-tag boost** scorer, and make every `<span class="badge">` concept pill clickable so tapping `oliveboard` or `dopost` filters matching docs and builds a multi-URL semantic bundle in one tap.
-
-#### 8. Capture DI Charts & Puzzle Diagrams Inside `ai-kb` (Not Just PDFs)
-Currently `Untitled.gs` sends embedded images (`inlineData` / `driveImage`) only to `render.py` (for PDFs) and drops them from `ai-kb` Markdown—meaning **Data Interpretation graphs, pie charts, and seating screenshots** are invisible to `distill.py` and `semantic.py`.
-* **Upgrade:** During `extractCleanChat_` (or a lightweight `gemini-3.5-flash-lite` vision caption step on image attachments), insert a compact **`> [Chart/Image Description]: ...`** block into the `.md` export so DI tables/charts become searchable, distillable, and semantically linked.
-
-### Tier 3 — Ecosystem & Next-Gen Upgrades (Late-2026 Capabilities)
-
-#### 9. Package Your Protocols as a Portable `SKILL.md` (`agentskills.io`)
-Since Claude, ChatGPT/Codex, Gemini App, and Gemini CLI all share the **`SKILL.md` open standard** ``:
-* Add `skills/sbi-po-mentor/SKILL.md` (with `references/taxonomy.md` and `references/routing.md` ``) in your repo.
-* Invoke it inline with `/sbi-po-mentor` inside the **Gemini App** (even stacked alongside another skill), or reuse the exact same folder in **Claude** / **Codex** / **Gemini CLI** without copy-pasting System Instructions.
-
-#### 10. Auto-Generate a Weekly `Gemini Notebook` Bridge Bundle
-* Have `build-kb.py` emit one weekly merged file: `_ai_bundles/weekly-study-digest.md` (combining `hot-core.md`, `core/Semantic Synthesis.md`, and the last 7 days of `distilled/`).
-* Drop that **1 file** into **Gemini Notebook** (formerly NotebookLM) every Sunday to generate **Audio Overviews (commute revision), Flashcards, Quizzes, and Mind Maps** over your own week's mistakes while using only 1 of your 50 free source slots.
-
-#### 11. Two Paths If You Ever Need `ai-kb` to Be **Private**
-Right now `ai-kb` must be public because AI Studio's URL Context tool cannot pass GitHub auth tokens:
-* **Option A (Keep URL Context, Make Repo Private):** Put a tiny **Cloudflare Worker** or **Cloud Run** endpoint (Cloud Run free tier gives 2M requests/month ``) in front of a **private** `ai-kb` repo using an unguessable secret path prefix (`>/_ai_bundles/llms.txt`) that injects your GitHub PAT server-side.
-* **Option B (Multimodal Managed RAG via Gemini File Search + MCP):** If you ever build a private frontend or query from Gemini CLI / Claude Code / Codex, push your `distilled/` + `kb/` + DI chart images into a **Gemini File Search Store** (`gemini-embedding-2`, free storage and free query-time embeddings—you only pay initial indexing tokens `` ``) or expose your Drive/GitHub data directly via Google's official **Workspace MCP server** (recommended by Google ahead of the Feb 1, 2027 REST agent quota cap) `` ``.
-
-### Recommended Order to Tackle Next (After Confirming Today's Build Runs Cleanly)
-1. **First:** Add **canonical topic taxonomy + fail-fast `429` + `gemma-4` fallback** in `distill.py` (protects daily quota & fixes Mistake Radar accuracy).
-2. **Second:** Add **Spaced Repetition (`Due Today`) + 1-Tap Revision Quiz** in `distill.py` / `build-kb.py`.
-3. **Third:** Add **Chapter-level embeddings** (`semantic.py`) + **`weekly-study-digest.md`** (`build-kb.py`) + **`skills/sbi-po-mentor/SKILL.md`**.
-4. **Optional later:** Private proxy / File Search Store (`gemini-embedding-2`) if you ever want sensitive notes indexed too.
-
-## User
-
-First. I don't want to compromise on quality. Doesn't Gemini 4 hydrogen support implicit caching?
-
-## Model
-
-Yes — **`gemini-4-hydrogen` supports implicit caching**, and only implicit caching (`explicit` `cachedContents` / `caches.create` returns an error on Gemini 4) `` ``.
-
-However, **implicit caching will NOT solve your `20 RPD` limit**, for three specific reasons in Google's November 2026 specs:
-
-1. **Implicit caching never reduces `RPD`:** Every `generateContent` call still counts as `1` request against your **`20 RPD`** Free-Tier limit (and `cachedContentTokenCount` is still included inside `promptTokenCount`) `` `` ``.
-2. **Minimum `4,096`-token prefix + no hit guarantee:** On Gemini 4 Hydrogen, implicit caching only activates when the **start** of consecutive requests shares a byte-identical prefix of at least **`4,096` tokens** (~3,000 words) `` ``. Even then, Google documents no hit guarantee, and late-November developer tests on `gemini-4-hydrogen` show independent single-turn requests frequently return `cachedContentTokenCount = 0` `` ``.
-3. **`Batch API` doesn't bypass Free Tier `20 RPD`:** Although Hydrogen supports the Batch API (`3M` enqueued tokens), Google limits Batch API to the **Paid Tier** `` ``.
-
-### How to Keep 100% Flagship Quality (`gemini-4-hydrogen`) on the Free Tier
-You do **not** need to drop to Flash-Lite for daily distillation. Look at the numbers from your AI Studio screenshot:
-
-1. **Pack 10 chats per call instead of 5 (Uses Hydrogen's `1M` context, zero quality loss):**
-   * Currently `distill.py` packs at most `5` chats (`~14K` tokens) per call—just ~1.4% of Hydrogen's `1,048,576`-token window ``.
-   * Raising `PACK_MAX_CHATS = 10` and `PACK_MAX_CHARS = 110_000` (`~27K` input tokens, `15s` pacing = `~108K` TPM < `250K` TPM cap) cuts **70–80 chats/day down to `7–8` API calls/day**.
-   * **`7–8` calls/day fits completely inside `gemini-4-hydrogen`'s `20 RPD` limit**—and across your top 3 full-quality models (`gemini-4-hydrogen` + `3.8-flash` + `3.6-flash` = **`60 RPD`**), you get **~600 chats/day at full flagship quality** before `flash-lite` would ever be touched.
-
-2. **Fix 2 Gemini 4 Hydrogen API quirks in `distill.py` (from Google's Nov 2026 migration guide):**
-   * **Remove `"temperature": 0.2` for Gemini 4:** Hydrogen runs at fixed sampling parameters (`temperature: 1.0`, `topP: 0.95`, `topK: 64`) and ignores custom values `` ``.
-   * **Add explicit `responseSchema`:** Hydrogen strictly prefers formal Structured Outputs (`responseSchema`) over raw JSON prompting ``, eliminating missed fields when packing 10 chats at once.
-
-3. **Skip redundant `Semantic Synthesis` calls + `PerDay` `429` fast-fail:**
-   * Cache a `cluster_hash` in `tracker/semantic_graph.json` so `semantic.py` only spends `1` `gemini-4-hydrogen` call on `core/Semantic Synthesis.md` when clusters actually change (instead of every 4-hour Drive sync).
-   * Fail fast on the **1st** `PerDay` `429` so a maxed-out model immediately hands off to `gemini-3.8-flash` → `gemini-3.6-flash` (`20 RPD` each).
-
-4. **(Bonus if you still want implicit cache hits for speed/Paid Tier):**
-   * Placing a fixed **`>4,096`-token `systemInstruction`** (your full SBI PO canonical topic taxonomy + scoring rules + 3–4 full-text few-shot distillation examples) at the front of every `distill.py` call satisfies Hydrogen's `4,096`-token minimum prefix `` and tightens output quality at the exact same time.
-
-If you'd like, I can patch those exact improvements (`PACK_MAX_CHATS = 10`, `responseSchema`, `PerDay` `429` fast-fail, no `temperature` on Gemini 4, canonical SBI PO taxonomy, and `cluster_hash` caching in `semantic.py`) into `distill.py` and `semantic.py` right now.

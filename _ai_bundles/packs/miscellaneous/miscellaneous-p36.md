@@ -1,757 +1,640 @@
-# Subject Pack: miscellaneous (Part 36/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 36/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 4/25]
-
-99. **LIC announced that it has raised its shareholding in Bank of Maharashtra from 4.05 per cent to \_\_\_\_\_\_\_ following a Qualified Institutional Placement (QIP)?**
-
-**Answer:** 7.10 per cent
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Banking Equity · Current Affairs
-
-100. **Bank of Baroda sold its \_\_\_\_\_\_\_\_\_ operations to Bank Dhofar as part of a strategy to rationalize its foreign operations?**
-
-**Answer:** Oman
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Overseas Banking · Current Affairs
-
-101. **Which of the following has introduced Daava Soochak, an online tool for depositors to track their claim status?**
-
-**Answer:** DICGC
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Deposit Insurance · Static Banking & Finance
-
-102. **Tokenisation is a security measure wherein your existing card details get replaced with a unique code referred to as a token, By which of the method tokens can be generated?**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Digital Security · Static Banking & Finance
-
-103. **What is the IPO launched in November 2024?**
-
-**Answer:** Niva Pupa
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Capital Markets · Current Affairs
-
-104. **How much compensation is given for mental harassment under the Ombudsman scheme?**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Ombudsman Scheme · Static Banking & Finance
-
-105. **Which of the following is add-on for Insurance?**
-
-**Answer:** Riders
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Insurance Products · Static Banking & Finance
-
-106. **Custodian under NPS?**
-
-**Answer:** 5 years
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Pension Schemes · Static Banking & Finance
-
-107. **Question related to CERSAI (Central Registry of Securitisation Asset Reconstruction and Security Interest of India)?**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Asset Registry · Static Banking & Finance
-
-108. **Monetary limit for filing cases in DRT?**
-
-**Answer:** 20 Lakhs
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Debt Recovery · Static Banking & Finance
-
-109. **MLI (CGS-1) of CGTMSE**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Credit Guarantee · Static Banking & Finance
-
-110. **Which digital payments platform launched its UPI infrastructure, known as the UPI switch, in collaboration with Airtel Payments Bank in January 2024?**
-
-**Answer:** Razorpay
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Digital Payment Platforms · Current Affairs
-
-111. **Recently in April 2024, IRDA has changed the age gap for buying health insurance policies. What will be the maximum age limit for new insurance policies?**
-
-**Answer:** 65 years
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Insurance Regulations · Current Affairs
-
-112. **Self-Help Groups (SHGs) are informal groups that work together to address common issues. Which of the following are sources of funds for SHGs?**
-
-**Answer:** Sources of SHG: 1.Member savings, interest income, Funds from federation, Bank loan
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Microfinance/SHG Funds · Static Banking & Finance
-
-113. **Which of the following statements about the Public Provident Fund (PPF) is incorrect?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Small Savings Schemes · Static Banking & Finance
-
-114. **NABARD Partners with Reserve Bank Innovation Hub to Fast-Track Digital Agri Lending, According to the agreement, NABARD will integrate its electronic Kisan Credit Card (e-KCC), .The integration will help\_\_\_\_\_\_\_?**
-
-**Answer:** District & State cooperative banks, RRB
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Agri-Digital Lending · Current Affairs
-
-115. **What is the time limit to claim the refund from DEA (Depositor Education and Awareness)**
-
-**Answer:** No limit
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Depositor Education Policy · Static Banking & Finance
-
-116. **Question related to IRDAI regulation 2024 on Life Insurance products which will be implemented on 30th September 2024**
-
-**Answer:** Not provided in source
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Insurance Regulation 2024 · Current Affairs
-
-117. **\_\_\_\_\_\_\_\_\_\_ became the First South American Country to Adopt UPI?**
-
-**Answer:** Peru
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · International UPI Expansion · Current Affairs
-
-118. **A savings/ current account will be treated as inoperative if there are no customer induced transactions for?**
-
-**Answer:** 24 months.
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Inoperative Accounts Rule · Static Banking & Finance
-
-119. **Which Banks Are Allowed to Become Universal Banks?**
-
-**Answer:** Small Finance Bank
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Universal Banking Licensing · Static Banking & Finance
-
-120. **Statement Based Question related to Alternative Investment Fund?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · AIF Investment Rules · Static Banking & Finance
-
-121. **Who issues surety bonds in India to provide financial guarantees in contracts and projects?**
-
-**Answer:** Insurance company
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Surety Bond Issuance · Static Banking & Finance
-
-122. **TReDS (Trade Receivables Discounting System) is not applicable to?**
-
-**Answer:** GST
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Trade Receivables System · Static Banking & Finance
-
-123. **Which of the following Private Sector Banks is not a lead Bank under RBI?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Lead Bank Scheme · Static Banking & Finance
-
-124. **Which abbreviation is related to banking but not related to loans?**
-
-**Answer:** CVV
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Card Security Codes · Static Banking & Finance
-
-125. **Content - Covered, Static banking Awareness Course**
-
-**Answer:** Acts & Committees
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Acts and Committees · Static Banking & Finance
-
-126. **Match the Correct pair:**
-
-**Answer:** Number of RRB -43, Public sector bank - 12, Local Area Bank-2, Small Finance Bank- 12
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Banking Structure · Static Banking & Finance
-
-127. **Regional Rural Banks (RRBs) located in which of the following Union Territory (UTs)**
-
-**Answer:** Puducherry, Lakshadweep, J&K, Ladak, Daman & Diu
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Regional Rural Banks · Static Banking & Finance
-
-128. **How many unicorns are in 2021 and 2022?**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Startup Unicorns · Current Affairs
-
-129. **Eway Bill should be generated when the value exceeds\_\_\_\_\_\_\_\_\_.- Rs.**
-
-**Answer:** 50,000
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · E-way Bill Threshold · Static Banking & Finance
-
-130. **An account becomes inoperative after \_\_\_\_\_\_ (years).**
-
-**Answer:** 2 years
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Account Classification · Static Banking & Finance
-
-131. **REC Limited issues inaugural Yen Denominated Green Bonds aggregating to JPY 61.1 Billion for how many years?**
-
-**Answer:** 5-year
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Green Bond Issuance · Current Affairs
-
-132. **How many housing finance companies are added to the upper layer of Non-Banking Financial Companies (NBFCs)?**
-
-**Answer:** 15
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · NBFC Regulatory Layers · Current Affairs
-
-133. **Question about Participants on the Trade Receivables Discounting System (TReDS) platform.**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · TReDS Platform · Static Banking & Finance
-
-134. **Unsubstantiated claims terms like environmentally friendly, eco used by advertising standards council called ?**
-
-**Answer:** Greenwashing
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Marketing Ethics · Static Banking & Finance
-
-135. **State Bank of India (SBI) had raised Rs. \_\_\_\_\_\_\_\_ through its second Basel III compliant Additional Tier 1 bond issuance for the current financial year.**
-
-**Answer:** 5,000 crore
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Basel III Bonds · Current Affairs
-
-136. **The transaction limit for UPI payments for Retail Direct Scheme and IPO subscriptions is upto Rs \_\_\_\_\_\_\_\_.- 5 lakh**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · UPI Transaction Limits · Static Banking & Finance
-
-137. **Which of the following are the Domestic Systemically Important Insurers (D-SIIs)?**
-
-**Answer:** Life Insurance Corporation of India (LIC), General Insurance Corporation of India Limited (GIC Re), and New India Assurance
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · D-SIIs Classification · Static Banking & Finance
-
-138. **Which Bank has applied to the Monetary Authority of Singapore for a banking licence?**
-
-**Answer:** HDFC Bank
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Foreign Banking Licence · Current Affairs
-
-139. **Which of the following is not regulated by SEBI?**
-
-**Answer:** Clearing Corporation of India Limited
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · SEBI Regulations · Static Banking & Finance
-
-140. **Presence of Indian banks increased in overseas through \_\_\_\_\_\_\_\_.- Subsidiaries route/** **Branches and etc**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Overseas Banking · Static Banking & Finance
-
-141. **SBI raised 600 million dollars via 5-year senior unsecured fixed rate notes from which branch?**
-
-**Answer:** London
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · International Bond Issuance · Current Affairs
-
-142. **Name the Voice-based UPI payments that allow users to make UPI payments using their voice commands.**
-
-**Answer:** Hello UPI
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · UPI Technology · Current Affairs
-
-143. **Mudra loan can not be extended by which type of banks?**
-
-**Answer:** RRB / Payment Bank/ Local Area Bank / NBFC / Foreign Banks
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Mudra Loan Eligibility · Static Banking & Finance
-
-144. **Content - Covered, Static Banking Awareness Course**
-
-**Answer:** Banking Sector Acts in India Part 1
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Banking Sector Acts · Static Banking & Finance
-
-145. **Unified Payments Interface (UPI) transactions hit a record with \_\_\_\_\_\_ in December 2023.- Rs.18 lakh crore**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · UPI Transaction Trends · Current Affairs
-
-146. **Question related to Depository definition**
-
-**Answer:** Content - Covered, Static Banking Awareness Course - Financial market in India
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Financial Markets · Static Banking & Finance
-
-147. **What is the Limit of Debt Recovery Tribunal (DRT)?**
-
-**Answer:** Rs 20 lakhs
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Debt Recovery Laws · Static Banking & Finance
-
-148. **Which of the following payments banks are listed on both NSE & BSE?**
-
-**Answer:** Fino Payments Banks
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Payment Banks · Current Affairs
-
-149. **Question related to CCI probes DHL, FedEx, UPS does allegedly violate antitrust laws & price collusion.**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Competition Law · Current Affairs
-
-**2023 Examinations**
-
-150. **Name the app that has launched by YES Bank in collaboration with customer feedback.- iris**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Banking Apps · Current Affairs
-
-151. **SBI - electoral bonds is issued in the form of**
-
-**Answer:** Promissory Note
-
-IBPS Clerk Mains Exam 2023 · 2023 · Electoral Bonds · Static Banking & Finance
-
-152. **check truncation systems are located at?**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Cheque Truncation System · Static Banking & Finance
-
-153. **Question related to the star (\*) symbol on the number panel of the banknote.**
-
-**Answer:** Daily Quiz- August 1, 2023, Q21
-
-IBPS Clerk Mains Exam 2023 · 2023 · Banknote Features · Static Banking & Finance
-
-154. **Which company has the largest number of white label ATMs in India?**
-
-**Answer:** India1
-
-IBPS Clerk Mains Exam 2023 · 2023 · White Label ATMs · Static Banking & Finance
-
-155. **Which of the following denominations of coins to commemorate G20?**
-
-**Answer:** Rs75, Rs100
-
-IBPS Clerk Mains Exam 2023 · 2023 · Commemorative Coins · Current Affairs
-
-156. **T+3 timeline fixed by which organization?**
-
-**Answer:** Securities and Exchange Board of India (SEBI)
-
-IBPS Clerk Mains Exam 2023 · 2023 · Stock Market Settlement · Current Affairs
-
-157. **Number of credit information companies (CIC) operating in India**
-
-**Answer:** Four
-
-IBPS Clerk Mains Exam 2023 · 2023 · Credit Bureau Operations · Static Banking & Finance
-
-158. **Insurance Regulatory and Development Authority of India (IRDAI) has committed to**
-
-**Answer:** enable 'Insurance for Everyone' - 2047
-
-IBPS Clerk Mains Exam 2023 · 2023 · Insurance Regulatory Goals · Current Affairs
-
-159. **Which organization has asked banks to display its logo?**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Banking Regulations · Current Affairs
-
-160. **How many tiers in urban cooperative banks**
-
-**Answer:** 4 tiers
-
-IBPS Clerk Mains Exam 2023 · 2023 · Cooperative Bank Structure · Static Banking & Finance
-
-161. **Total no. of Debts Recovery Appellate Tribunals (DRAT's)**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Debt Recovery Tribunals · Static Banking & Finance
-
-162. **The Demand deposit is not authorised by \_\_\_\_\_\_\_\_- Co-operative Urban Bank , Non-Bank Financial Company (NBFC), Payment bank.**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Deposit Authorization · Static Banking & Finance
-
-163. **Which company has introduced Pincode on India's Open Network for Digital Commerce (ONDC) Platform?**
-
-**Answer:** Phonepe
-
-IBPS PO Mains Exam 2023 · 2023 · Digital Commerce · Current Affairs
-
-164. **Which of the following companies are Top 2 Stock Brokers?**
-
-**Answer:** Zeroda angel and grow
-
-IBPS PO Mains Exam 2023 · 2023 · Stock Market Brokers · Current Affairs
-
-165. **Regulator of Public General insurance companies**
-
-**Answer:** IRDAI
-
-IBPS PO Mains Exam 2023 · 2023 · Insurance Regulation · Static Banking & Finance
-
-166. **Type of issues are made in the Primary Market.Public/Right/Bonus.**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2023 · 2023 · Primary Market Issues · Static Banking & Finance
-
-167. **What is the Theme of EASE 5.0?**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2023 · 2023 · EASE Reforms Agenda · Current Affairs
-
-168. **BIS official application which provide authenticity of HallMark?**
-
-**Answer:** BIS Care
-
-IBPS PO Mains Exam 2023 · 2023 · BIS Services · Current Affairs
-
-169. **Which of the following are Shareholders in a tokenization transaction?**
-
-**Answer:** Merchant/Card Issuer/Customer/Account Aggregator
-
-IBPS PO Mains Exam 2023 · 2023 · Tokenization Process · Static Banking & Finance
-
-170. **Which of the following is Not the DPI ecosystem of India?**
-
-**Answer:** Aadhar/ Digilocker/E kuber/ UPI-E kuber
-
-IBPS PO Mains Exam 2023 · 2023 · Digital Public Infrastructure · Static Banking & Finance
-
-171. **Which of the following launched India's first Number less credit card?**
-
-**Answer:** Axis Bank and Fibe Partner
-
-IBPS PO Mains Exam 2023 · 2023 · Credit Card Innovation · Current Affairs
-
-172. **Which is PSU/PSE?**
-
-**Answer:** IOCL/ONGC/NTPC/HAL
-
-IBPS PO Mains Exam 2023 · 2023 · Public Sector Enterprises · Static GK
-
-173. **Which of the following foreign banks have branches in india?**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Foreign Banks · Static Banking & Finance
-
-174. **Which of the following is the Maharatna company?**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Maharatna Companies · Static Banking & Finance
-
-175. **Which of the following is a general Insurance company under IRDAI?**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Insurance Companies · Static Banking & Finance
-
-176. **Zudio is the brand of which company?**
-
-**Answer:** Tata Group
-
-IBPS RRB OA 2023 · 2023 · Corporate Brands · Current Affairs
-
-177. **What is the Abbreviation of PACS?**
-
-**Answer:** -Primary Agriculture Cooperative Credit Societies
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Banking Terms · Static Banking & Finance
-
-178. **Question about the products of National Payments Corporation of India (NPCI)?**
-
-**Answer:** a) IMPS b)NACH c)e-rupi d)Rupay
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Digital Payments · Static Banking & Finance
-
-179. **What is the Abbreviation of ESG?**
-
-**Answer:** Environmental, Social and Governance
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Banking Terms · Static Banking & Finance
-
-180. **Which of the following Department has recently launched Rural Postal Life Insurance (RPLI)?**
-
-**Answer:** Department of Post, Ministry of Communications
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Insurance Sector · Current Affairs
-
-181. **Which of the following is a payment bank?**
-
-**Answer:** NSDL
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Types of Banks · Static Banking & Finance
-
-182. **SEBI asked investors to link their Permanent Account Number (PAN) with Aadhaar number by\_\_\_\_\_\_\_\_\_\_\_- 31 March 2023**
-
-**Answer:** Not provided in source
-
-LIC AAO mains exam 2023 · 2023 · PAN-Aadhaar Linking · Current Affairs
-
-183. **According to the 'Endorsements Know-hows!' for social-media influencers guidelines, the Central Consumer Protection Authority (CCPA) can impose a penalty of up to \_\_\_\_\_\_\_\_\_ on manufacturers, advertisers and endorsers and for repeated offences.**
-
-**Answer:** 10 lakh to 50 lakh
-
-LIC AAO mains exam 2023 · 2023 · Consumer Protection Guidelines · Current Affairs
-
-184. **Which company is the Most valuable Company?**
-
-**Answer:** Apple
-
-LIC AAO mains exam 2023 · 2023 · Market Valuation · Current Affairs
-
-185. **Which other precious metals are covered by the Bureau of Indian Standards (BIS) recently except Gold?**
-
-**Answer:** Not provided in source
-
-LIC AAO mains exam 2023 · 2023 · BIS Quality Standards · Current Affairs
-
-186. **Question based on updates rules for foreign donations via NEFT, RTGS**
-
-**Answer:** Not provided in source
-
-LIC ADO Mains Examination 2023 · 2023 · NEFT RTGS Regulations · Static Banking & Finance
-
-187. **Which of the following is not a stock broking company?**
-
-**Answer:** ACKO
-
-LIC ADO Mains Examination 2023 · 2023 · Financial Institutions · Static Banking & Finance
-
-188. **In which city, the Indian Oil Corporation will build a petrochemical plant with the investment of Rs 61,077 crore?**
-
-**Answer:** Paradip, Odisha
-
-LIC ADO Mains Examination 2023 · 2023 · Corporate Investment · Current Affairs
-
-189. **What does the "C" in " National Strategy for Financial Education (NFSE) - 5C approach" not represent?**
-
-**Answer:** (5C- Content; Capacity; Community; Communication; and Collaboration)
-
-LIC ADO Mains Examination 2023 · 2023 · Financial Literacy · Static Banking & Finance
-
-190. **Who is the biggest shareholder of IndiaFirst Life Insurance Company (IndiaFirst Life), besides Bank of Baroda?**
-
-**Answer:** Warburg Pincus (26%) and Union Bank of India (9%)
-
-LIC ADO Mains Examination 2023 · 2023 · Insurance Ownership · Static Banking & Finance
-
-191. **Which company owns the Surf Excel company?**
-
-**Answer:** Hindustan Unilever Limited (HUL)
-
-LIC ADO Mains Examination 2023 · 2023 · Corporate Acquisitions · Static Banking & Finance
-
-192. **Bank of India issues \_\_\_\_\_\_\_\_\_worth 4500 crore AT the face value of 44.91 crore equity shares at an issue price of Rs. 100.20 per equity share. (options: QIP, GDR, RIGHTS)**
-
-**Answer:** Not provided in source
-
-RBI Assistant MAINS Exam 2023 · 2023 · Capital Raising Mechanism · Static Banking & Finance
-
-193. **What is the limit of Near Field Communication (NFC) per transaction?**
-
-**Answer:** Rs5000
-
-RBI Assistant MAINS Exam 2023 · 2023 · Payment System Limits · Static Banking & Finance
-
-194. **What is the limit of UPI ATM withdrawal?**
-
-**Answer:** Rs10000
-
-RBI Assistant MAINS Exam 2023 · 2023 · UPI ATM Limits · Static Banking & Finance
-
-195. **Which among the following is Not a All India Financial Institutions (AIFI)?**
-
-**Answer:** ECGC (NHB, EXIM, NABARD, SIDBI, NaBFID)
-
-RBI Assistant MAINS Exam 2023 · 2023 · Financial Institution Structure · Static Banking & Finance
-
-196. **Which non-profit organisation became the first entity to list on the social stock exchanges (SSE) through issuance of Zero Coupon Zero Principal Instruments?**
-
-**Answer:** SGBS Unnati Foundation (SUF)
-
-RBI Assistant MAINS Exam 2023 · 2023 · Social Stock Exchange · Current Affairs
-
-197. **A minimum of \_\_\_\_\_\_\_of the total assets of an IFC-NBFC (Non Banking Financial Company) should be deployed in infrastructure loans.- 75%**
-
-**Answer:** Not provided in source
-
-RBI Assistant MAINS Exam 2023 · 2023 · NBFC Asset Rules · Static Banking & Finance
-
-198. **Statement type question related to Cross-Border Payments.**
-
-**Answer:** Not provided in source
-
-RBI Assistant MAINS Exam 2023 · 2023 · Cross Border Payments · Current Affairs
-
-199. **Which of the following NBFC comes in the Base Layer of UCB.**
-
-**Answer:** a) Account Aggregator
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · NBFC Regulatory Layers · Static Banking & Finance
-
-200. **How many scheduled commercial banks are presently listed in the National Stock Exchange?**
-
-**Answer:** -12
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · NSE Listed Banks · Current Affairs
-
-201. **Phone calls pretending to be from bank/ telecom service providers in order to lure customers into sharing confidential details in the pretext of KYC update, what is the name of Fraud?**
-
-**Answer:** Vishing
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Cyber Fraud Awareness · Static Banking & Finance
-
-202. **RBI lifted restrictions on \_\_\_\_\_\_\_\_\_\_\_ for recovery operations via third party collection agents.- Mahindra & Mahindra Financial Services Limited**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · RBI Regulatory Action · Current Affairs
-
-203. **Which bank is the sponsor of NARCL?**
-
-**Answer:** Canara Bank
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · NARCL Sponsorship · Current Affairs
-
-204. **To generate e-invoice in B2B, how much turnover is required?**
-
-**Answer:** -10cr
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · E-invoice Turnover Limit · Static Banking & Finance
-
-205. **Exim Bank has given LoC to Uzbekistan. What are the conditions in LoC?**
-
-**Answer:** a) support to government b) social infrastructure and other development project
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Exim Bank LoC Terms · Current Affairs
-
-206. **Zero MDR (Merchant Discount Rate) apply for Rupay Credit card upto \_\_\_\_\_\_ on UPI?**
-
-**Answer:** Rs 2000
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · UPI Merchant Rates · Current Affairs
-
-207. **Which bank has partnered with 'Petersburg Social Commercial Bank (PSCB) for undertaking businesses with Russia?**
-
-**Answer:** Yes Bank
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Bank International Partnership · Current Affairs
-
-208. **Name the latest Small Finance Bank that has commenced operations by RBI?**
-
-**Answer:** Unity Small Finance Bank
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Small Finance Banks · Current Affairs
-
-209. **The Guideline on Digital Lending to Protect Borrowers has issued by the RBI cover the following regulated entities**
-
-**Answer:** All Commercial Banks, Primary (Urban) Co-operative Banks, State Co-operative Banks, District Central Co-operative Banks; and Non-Banking Financial Companies (including Housing Finance Companies)
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Digital Lending Guidelines · Current Affairs
-
-210. **The Securities and Exchange Board of India (SEBI) cancelled the certificate of registration of \_\_\_\_\_\_\_\_\_ and directed it to wind up operations in 6 months.- Brickwork Ratings**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · SEBI Regulatory Action · Current Affairs
-
-211. **In Bharat Bond ETFs, what does E stands for?**
-
-**Answer:** Exchange
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Bharat Bond ETF Terms · Static Banking & Finance
-
-212. **SBI has decided to accept Rs 4,000 crore at a coupon rate of 7.57 per cent payable annually for a tenor of \_\_\_\_\_\_\_ years with a call option after 10 years.- 15 years**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Bank Bond Issuance · Current Affairs
-
-213. **How many Regional Rural Banks are sponsored by SBI?**
-
-**Answer:** 14
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · SBI RRB Sponsorship · Static Banking & Finance
-
-214. **How many NBFCs are identified as upper-layer NBFCs (NBFC-UL) under the Scale Based Regulation (SBR): A Revised Regulatory Framework for NBFCs?**
-
-**Answer:** -16
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · NBFC Regulation · Static Banking & Finance
-
-215. **In FY22, Rural Electrification Corporation (REC) Ltd made its highest ever net profit of Rs 10,046 crores and reached a net worth of \_\_\_\_\_\_\_\_, owing to its cost-effective resource management and strong financial policies.- Rs 50,986 crores**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Financial Performance · Current Affairs
-
-216. **The Existing NBFCs to achieve Net Owned Fund (NoF) of \_\_\_\_\_\_\_ by March 2027.**
-
-**Answer:** Rs 10 crore
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · NBFC Capital Norms · Static Banking & Finance
-
-217. **Question related to National Asset Reconstruction Company Ltd (NARCL)**
-
-**Answer:** (i)the Union Cabinet approved a government guarantee of up to Rs 30,600 crore to back SRs for 5 years that will be issued by NARCL.
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · NARCL Operations · Static Banking & Finance
-
-218. **The Sahyadri Farmer Producer Company (FPC) launched India's first private agri mandi (market) for grapes in \_\_\_\_\_\_\_\_\_\_\_. -Nashik**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2023 · 2023 · Agri infrastructure development · Current Affairs
-
-219. **The State Bank of India (SBI) raised Rs 9,718 crore through its 2nd infrastructure bond issuance at a coupon rate of 7.70% per annum for the \_\_\_\_\_\_\_\_\_\_ bond. -15-year**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2023 · 2023 · Infrastructure bond issuance · Current Affairs
-
-220. **How many credit rating agencies are there in india?**
-
-**Answer:** -6
-
-SBI PO Mains Exam 2023 · 2023 · Credit rating agencies · Static Banking & Finance
-
-221. **Which bank is the largest public shareholder in the YES bank?**
-
-**Answer:** State Bank of India (SBI)
-
-SBI PO Mains Exam 2023 · 2023 · Bank shareholding patterns · Current Affairs
-
-222. **Which bank doesn't have a share in UTI Asset Management Company?**
-
-**Answer:** Canara Bank
-
-SBI PO Mains Exam 2023 · 2023 · Asset Management Companies · Current Affairs
-
-223. **India's first ETF was listed in which year?**
-
-**Answer:** 2002
-
-SBI PO Mains Exam 2023 · 2023 · ETF market history · Static Banking & Finance
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 4/40]
+
+```python
+        f"distill.py complete: discovered={len(discovered)}, processed={processed_count}, "
+        f"api_calls={api_calls}, total_journal={len(chats_map)}"
+    )
+
+if __name__ == "__main__":
+    main()
+```
+
+### Complete File 3: `.github/scripts/semantic.py`
+
+```python
+import base64
+import hashlib
+import json
+import math
+import os
+import re
+import struct
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+CHATS_DIR = Path("chats")
+DISTILLED_DIR = Path("distilled")
+KB_DIR = Path("kb")
+CORE_DIR = Path("core")
+TRACKER_DIR = Path("tracker")
+
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+EMBEDDINGS_PATH = TRACKER_DIR / "embeddings.json"
+GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
+SYNTHESIS_PATH = CORE_DIR / "Semantic Synthesis.md"
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("KB_BRANCH", "main")
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+
+EMBED_MODEL = "gemini-embedding-001"
+EMBED_DIMS = 768
+EMBED_BATCH_SIZE = 20
+EMBED_SLEEP_SEC = 1.0
+MAX_EMBED_TEXT_CHARS = 1800  # ~450 tokens max -> well inside 30,000 TPM limit
+DUPLICATE_THRESHOLD = 0.90
+
+DEFAULT_SYNTH_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+]
+
+STOPWORDS = {
+    "this", "that", "with", "from", "have", "what", "when", "where", "which",
+    "your", "will", "into", "about", "there", "these", "those", "their", "then",
+    "than", "some", "such", "also", "only", "more", "most", "very", "just",
+    "like", "been", "were", "they", "them", "here", "each", "file", "part",
+    "chat", "distilled", "summary", "takeaways", "model", "user", "using",
+}
+
+def sha1_text(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
+
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+def strip_fence(s: str) -> str:
+    s = s.strip()
+    s = re.sub(r"^```(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\n?```\s*$", "", s)
+    return s.strip()
+
+def encode_f16_b64(vec: list) -> str:
+    norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+    unit = [max(-65500.0, min(65500.0, float(v) / norm)) for v in vec]
+    raw = struct.pack(f"<{len(unit)}e", *unit)
+    return base64.b64encode(raw).decode("ascii")
+
+def decode_f16_b64(b64: str) -> list:
+    raw = base64.b64decode(b64.encode("ascii"))
+    n = len(raw) // 2
+    return list(struct.unpack(f"<{n}e", raw))
+
+def cosine_dense(a: list, b: list) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if (na > 0 and nb > 0) else 0.0
+
+def tokenize(text: str) -> list:
+    tokens = re.findall(r"[a-z0-9][a-z0-9_-]{2,}", text.lower())
+    return [t for t in tokens if t not in STOPWORDS]
+
+def normalize_stem(rel_path: str) -> str:
+    stem = Path(rel_path).stem.lower()
+    stem = re.sub(r"[\s_-]*\(?(?:part|p)\s*\d+(?:\s*of\s*\d+)?\)?$", "", stem).strip()
+    return stem
+
+def collect_documents(journal: dict) -> list:
+    docs = []
+    chats_journal = journal.get("chats", {})
+
+    # 1. Distilled chats (primary semantic units for chats/)
+    seen_chat_sources = set()
+    for chat_rel, rec in chats_journal.items():
+        dist_rel = rec.get("distilled_path", "")
+        if not dist_rel or not Path(dist_rel).exists():
+            continue
+        seen_chat_sources.add(chat_rel)
+        concepts = rec.get("concepts") or []
+        facts = " | ".join(rec.get("key_facts") or [])
+        mistakes = " ".join(
+            f"{m.get('subject', '')} {m.get('topic', '')} {m.get('error', '')} {m.get('action', '')}"
+            for m in (rec.get("mistakes") or [])
+        )
+        embed_text = (
+            f"Subject: {rec.get('subject', 'miscellaneous')}\n"
+            f"Title: {rec.get('title', '')}\n"
+            f"Concepts: {', '.join(concepts)}\n"
+            f"Summary: {rec.get('summary', '')}\n"
+            f"Facts: {facts}\n"
+            f"Mistakes: {mistakes}"
+        )[:MAX_EMBED_TEXT_CHARS]
+
+        docs.append({
+            "doc_id": chat_rel,
+            "doc_type": "chat",
+            "subject": rec.get("subject", "miscellaneous"),
+            "title": rec.get("title", Path(chat_rel).stem),
+            "date": rec.get("date", ""),
+            "source_rel": chat_rel,
+            "distilled_rel": dist_rel,
+            "raw_url": f"{RAW_BASE}/{urllib.parse.quote(chat_rel)}",
+            "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(dist_rel)}",
+            "concepts": sorted(set(concepts)),
+            "summary": rec.get("summary", ""),
+            "embed_text": embed_text,
+            "sha1": sha1_text(embed_text),
+            "stem_norm": normalize_stem(chat_rel),
+        })
+
+    # 2. Any un-distilled raw chat files (fallback)
+    if CHATS_DIR.exists():
+        for p in CHATS_DIR.rglob("*"):
+            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"} or p.name.lower() == "readme.md":
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            if rel in seen_chat_sources:
+                continue
+            txt = read_text_safe(p)[:MAX_EMBED_TEXT_CHARS]
+            parts = p.relative_to(CHATS_DIR).parts
+            subj = parts[0].lower() if len(parts) >= 2 else "miscellaneous"
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "chat",
+                "subject": subj,
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": "",
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": "",
+                "concepts": tokenize(p.stem)[:6],
+                "summary": txt[:260].replace("\n", " "),
+                "embed_text": f"Title: {p.stem}\nSubject: {subj}\n{txt}"[:MAX_EMBED_TEXT_CHARS],
+                "sha1": sha1_text(txt),
+                "stem_norm": normalize_stem(rel),
+            })
+
+    # 3. Core docs (excluding Semantic Synthesis itself to avoid self-feedback loop)
+    if CORE_DIR.exists():
+        for p in sorted(CORE_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            if p.name == SYNTHESIS_PATH.name:
+                continue
+            txt = read_text_safe(p)
+            embed_text = f"Core Document: {p.stem}\n{txt}"[:MAX_EMBED_TEXT_CHARS]
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "core",
+                "subject": "core",
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": rel,
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "concepts": tokenize(p.stem)[:6],
+                "summary": txt[:260].replace("\n", " "),
+                "embed_text": embed_text,
+                "sha1": sha1_text(embed_text),
+                "stem_norm": normalize_stem(rel),
+            })
+
+    # 4. KB compendiums
+    if KB_DIR.exists():
+        for p in sorted(KB_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p)
+            headings = [ln.strip() for ln in txt.splitlines() if ln.strip().startswith("#")][:40]
+            head_block = "\n".join(headings) if headings else txt[:1200]
+            embed_text = f"Reference Book: {p.stem}\nOutline:\n{head_block}\n{txt[:700]}"[:MAX_EMBED_TEXT_CHARS]
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "kb",
+                "subject": "kb",
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": "",
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": "",
+                "concepts": tokenize(p.stem + " " + head_block)[:8],
+                "summary": head_block[:260].replace("\n", " "),
+                "embed_text": embed_text,
+                "sha1": sha1_text(embed_text),
+                "stem_norm": normalize_stem(rel),
+            })
+
+    return docs
+
+def load_embeddings_cache() -> dict:
+    if EMBEDDINGS_PATH.exists():
+        try:
+            data = json.loads(read_text_safe(EMBEDDINGS_PATH))
+            if isinstance(data, dict):
+                data.setdefault("items", {})
+                return data
+        except Exception:
+            pass
+    return {"model": EMBED_MODEL, "dims": EMBED_DIMS, "items": {}}
+
+def batch_embed_gemini(texts: list, api_key: str) -> list:
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{EMBED_MODEL}:batchEmbedContents?key={urllib.parse.quote(api_key)}"
+    )
+    requests_payload = [
+        {
+            "model": f"models/{EMBED_MODEL}",
+            "content": {"parts": [{"text": t}]},
+            "taskType": "SEMANTIC_SIMILARITY",
+            "outputDimensionality": EMBED_DIMS,
+        }
+        for t in texts
+    ]
+    body = json.dumps({"requests": requests_payload}).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+    embs = raw.get("embeddings", [])
+    return [e.get("values", []) for e in embs]
+
+def refresh_embeddings(docs: list, cache: dict, api_key: str) -> tuple:
+    items = cache.get("items", {})
+    active_ids = {d["doc_id"] for d in docs}
+    for k in list(items.keys()):
+        if k not in active_ids:
+            del items[k]
+
+    need_api = []
+    for d in docs:
+        prev = items.get(d["doc_id"])
+        if not prev or prev.get("sha1") != d["sha1"] or not prev.get("vec_f16"):
+            need_api.append(d)
+
+    api_batches = 0
+    if api_key and need_api:
+        for i in range(0, len(need_api), EMBED_BATCH_SIZE):
+            batch = need_api[i : i + EMBED_BATCH_SIZE]
+            if api_batches > 0:
+                time.sleep(EMBED_SLEEP_SEC)
+            try:
+                vecs = batch_embed_gemini([b["embed_text"] for b in batch], api_key)
+                api_batches += 1
+                if len(vecs) == len(batch):
+                    for doc, vec in zip(batch, vecs):
+                        if vec:
+                            items[doc["doc_id"]] = {
+                                "sha1": doc["sha1"],
+                                "vec_f16": encode_f16_b64(vec),
+                            }
+            except urllib.error.HTTPError as e:
+                print(f"[WARN] Embedding API HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')[:200]}")
+                break
+            except Exception as e:
+                print(f"[WARN] Embedding API failed: {e}")
+                break
+
+    dense_vecs = {}
+    for d in docs:
+        rec = items.get(d["doc_id"])
+        if rec and rec.get("sha1") == d["sha1"] and rec.get("vec_f16"):
+            try:
+                dense_vecs[d["doc_id"]] = decode_f16_b64(rec["vec_f16"])
+            except Exception:
+                pass
+
+    cache["model"] = EMBED_MODEL
+    cache["dims"] = EMBED_DIMS
+    cache["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cache["items"] = items
+    return dense_vecs, api_batches
+
+def build_tfidf_vectors(docs: list) -> dict:
+    n_docs = max(1, len(docs))
+    doc_tokens = {}
+    df = Counter()
+    for d in docs:
+        toks = tokenize(d["embed_text"] + " " + " ".join(d["concepts"] * 2))
+        tf = Counter(toks)
+        doc_tokens[d["doc_id"]] = tf
+        for term in tf:
+            df[term] += 1
+
+    vecs = {}
+    for d in docs:
+        tf = doc_tokens[d["doc_id"]]
+        total = sum(tf.values()) or 1
+        w = {}
+        for term, cnt in tf.items():
+            idf = math.log((1.0 + n_docs) / (1.0 + df[term])) + 1.0
+            w[term] = (cnt / total) * idf
+        norm = math.sqrt(sum(v * v for v in w.values())) or 1.0
+        vecs[d["doc_id"]] = {t: val / norm for t, val in w.items()}
+    return vecs
+
+def cosine_sparse(a: dict, b: dict) -> float:
+    if not a or not b:
+        return 0.0
+    if len(a) > len(b):
+        a, b = b, a
+    return sum(val * b.get(k, 0.0) for k, val in a.items())
+
+def jaccard_concepts(a: list, b: list) -> float:
+    sa, sb = set(a), set(b)
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / len(sa | sb)
+
+def pair_similarity(d1: dict, d2: dict, dense_vecs: dict, tfidf_vecs: dict) -> tuple:
+    id1, id2 = d1["doc_id"], d2["doc_id"]
+    tf_sim = cosine_sparse(tfidf_vecs.get(id1, {}), tfidf_vecs.get(id2, {}))
+    tag_sim = jaccard_concepts(d1["concepts"], d2["concepts"])
+    shared = sorted(set(d1["concepts"]) & set(d2["concepts"]))
+
+    v1, v2 = dense_vecs.get(id1), dense_vecs.get(id2)
+    if v1 and v2:
+        gem_sim = max(0.0, cosine_dense(v1, v2))
+        score = min(1.0, 0.80 * gem_sim + 0.12 * tf_sim + 0.08 * tag_sim)
+        return round(score, 4), shared, "gemini+hybrid"
+    else:
+        score = min(1.0, 0.85 * tf_sim + 0.15 * tag_sim)
+        return round(score, 4), shared, "tfidf"
+
+def cluster_documents(docs: list, dense_vecs: dict, tfidf_vecs: dict) -> list:
+    # Greedy semantic clustering across all folders/subjects
+    # Prefer clustering chat & core knowledge units
+    candidates = sorted(docs, key=lambda d: (d["doc_type"] != "chat", d["date"], d["doc_id"]), reverse=True)
+    clusters = []
+    max_cluster_size = 12
+    sim_threshold = 0.72 if len(dense_vecs) >= len(docs) * 0.7 else 0.24
+
+    for d in candidates:
+        best_idx = -1
+        best_sim = 0.0
+        for idx, cl in enumerate(clusters):
+            if len(cl["members"]) >= max_cluster_size:
+                continue
+            anchor = cl["anchor"]
+            sim, _, _ = pair_similarity(d, anchor, dense_vecs, tfidf_vecs)
+            # Also check mean against first 3 members
+            if len(cl["members"]) > 1:
+                sims = [pair_similarity(d, m, dense_vecs, tfidf_vecs)[0] for m in cl["members"][:3]]
+                sim = sum(sims) / len(sims)
+            if sim >= sim_threshold and sim > best_sim:
+                best_sim = sim
+                best_idx = idx
+
+        if best_idx >= 0:
+            clusters[best_idx]["members"].append(d)
+        else:
+            clusters.append({"anchor": d, "members": [d]})
+
+    # Separate clusters (>=2 docs) vs small leftovers -> merge singletons by subject fallback
+    final_clusters = []
+    singletons = []
+    for cl in clusters:
+        if len(cl["members"]) >= 2:
+            final_clusters.append(cl["members"])
+        else:
+            singletons.extend(cl["members"])
+
+    if singletons:
+        by_subj = defaultdict(list)
+        for s in singletons:
+            by_subj[s["subject"]].append(s)
+        for subj, members in by_subj.items():
+            for i in range(0, len(members), max_cluster_size):
+                final_clusters.append(members[i : i + max_cluster_size])
+
+    labeled = []
+    used_slugs = set()
+    for idx, members in enumerate(final_clusters, 1):
+        concept_counts = Counter()
+        subjects = Counter()
+        for m in members:
+            subjects[m["subject"]] += 1
+            for c in m["concepts"]:
+                concept_counts[c] += 1
+
+        top_terms = [w for w, _ in concept_counts.most_common(3)]
+        if not top_terms:
+            top_terms = tokenize(members[0]["title"])[:3] or [members[0]["subject"]]
+        label = " / ".join(t.replace("-", " ").title() for t in top_terms)
+        base_slug = re.sub(r"[^a-z0-9]+", "-", "-".join(top_terms).lower()).strip("-") or f"cluster-{idx}"
+        slug = base_slug
+        n = 2
+        while slug in used_slugs:
+            slug = f"{base_slug}-{n}"
+            n += 1
+        used_slugs.add(slug)
+
+        labeled.append({
+            "cluster_id": f"c{idx:03d}",
+            "slug": slug,
+            "label": label,
+            "subjects": sorted(subjects.keys()),
+            "concepts": [w for w, _ in concept_counts.most_common(8)],
+            "doc_ids": [m["doc_id"] for m in members],
+            "size": len(members),
+        })
+
+    labeled.sort(key=lambda c: c["size"], reverse=True)
+    return labeled
+
+def synthesize_clusters(clusters: list, doc_map: dict, api_key: str) -> str:
+    enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
+    active = [c for c in clusters if c["size"] >= 2][:4]
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+    if not active:
+        return (
+            "# Cross-URL Semantic Synthesis\n\n"
+            f"> Updated `{now_str}` — Waiting for 2+ semantically connected chats to form active clusters.\n"
+        )
+
+    if enabled and api_key:
+        blocks = []
+        for cl in active:
+            member_notes = []
+            for did in cl["doc_ids"][:8]:
+                d = doc_map[did]
+                member_notes.append(f"- [{d['subject']}] {d['title']}: {d['summary'][:240]}")
+            blocks.append(
+                f"CLUSTER: {cl['label']} (slug: {cl['slug']}, subjects: {', '.join(cl['subjects'])})\n"
+                + "\n".join(member_notes)
+            )
+
+        prompt = (
+            "You are synthesizing cross-chat patterns for an SBI PO 2027 aspirant and builder.\n"
+            "For each semantic cluster below, write concise cross-URL insights: "
+            "(1) common thread uniting these chats across folders/dates, "
+            "(2) recurring gaps/mistakes or technical decisions, and "
+            "(3) one concrete next action.\n"
+            "Format cleanly in Markdown with ## headings per cluster.\n\n"
+            + "\n\n".join(blocks)
+        )
+        body = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.25},
+        }).encode("utf-8")
+
+        for model in DEFAULT_SYNTH_MODELS:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=75) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                txt = raw["candidates"][0]["content"]["parts"][0]["text"].strip()
+                if txt:
+                    return (
+                        "# Cross-URL Semantic Synthesis\n\n"
+                        f"> Updated `{now_str}` | Engine: `{model}` | Clusters Synthesized: {len(active)}\n\n"
+                        + txt
+                        + "\n"
+                    )
+            except Exception as e:
+                print(f"[WARN] Synthesis model {model} failed: {e}")
+                continue
+
+    # Deterministic fallback summary
+    lines = [
+        "# Cross-URL Semantic Synthesis",
+        "",
+        f"> Updated `{now_str}` | Deterministic Semantic Summary | Active Clusters: {len(active)}",
+        "",
+    ]
+    for cl in active:
+        lines.append(f"## {cl['label']}")
+        lines.append(f"- **Cross-Folder Scope:** {', '.join(cl['subjects'])} ({cl['size']} linked docs)")
+        lines.append(f"- **Core Concepts:** {', '.join(cl['concepts'][:6])}")
+        for did in cl["doc_ids"][:5]:
+            d = doc_map[did]
+            lines.append(f"  - `{d['doc_id']}` — {d['summary'][:160]}")
+        lines.append("")
+    return "\n".join(lines)
+
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+
+    journal = {"chats": {}}
+    if JOURNAL_PATH.exists():
+        try:
+            journal = json.loads(read_text_safe(JOURNAL_PATH))
+        except Exception:
+            pass
+
+    docs = collect_documents(journal)
+    doc_map = {d["doc_id"]: d for d in docs}
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    emb_cache = load_embeddings_cache()
+    dense_vecs, embed_batches = refresh_embeddings(docs, emb_cache, api_key)
+    EMBEDDINGS_PATH.write_text(json.dumps(emb_cache, ensure_ascii=False), encoding="utf-8")
+
+    tfidf_vecs = build_tfidf_vectors(docs)
+
+    min_threshold = 0.62 if len(dense_vecs) >= len(docs) * 0.7 else 0.18
+    neighbors = {}
+    duplicates = []
+    seen_dup_pairs = set()
+
+    for d1 in docs:
+        scored = []
+        same_stem_kept = 0
+        for d2 in docs:
+            if d1["doc_id"] == d2["doc_id"]:
+                continue
+            sim, shared, mode = pair_similarity(d1, d2, dense_vecs, tfidf_vecs)
+
+            # Flag cross-folder / distinct-file near duplicates
+            if sim >= DUPLICATE_THRESHOLD and d1["subject"] != d2["subject"]:
+                pair_key = tuple(sorted([d1["doc_id"], d2["doc_id"]]))
+                if pair_key not in seen_dup_pairs:
+                    seen_dup_pairs.add(pair_key)
+                    duplicates.append({
+                        "a": d1["doc_id"],
+                        "b": d2["doc_id"],
+                        "score": sim,
+                        "shared_concepts": shared[:5],
+                    })
+
+            if sim < min_threshold:
+                continue
+
+            is_same_stem = (d1["stem_norm"] and d1["stem_norm"] == d2["stem_norm"] and d1["subject"] == d2["subject"])
+            if is_same_stem and same_stem_kept >= 1:
+                continue
+            if is_same_stem:
+                same_stem_kept += 1
+
+            cross_bonus = 0.02 if d1["subject"] != d2["subject"] else 0.0
+            scored.append((sim + cross_bonus, sim, d2, shared, mode))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        top_links = []
+        for _, raw_sim, d2, shared, mode in scored[:5]:
+            top_links.append({
+                "doc_id": d2["doc_id"],
+                "doc_type": d2["doc_type"],
+                "subject": d2["subject"],
+                "title": d2["title"],
+                "score": raw_sim,
+                "shared_concepts": shared[:5],
+                "target_url": d2["distilled_url"] or d2["raw_url"],
+                "raw_url": d2["raw_url"],
+                "mode": mode,
+            })
+        neighbors[d1["doc_id"]] = top_links
+
+    clusters = cluster_documents(docs, dense_vecs, tfidf_vecs)
+    synth_md = synthesize_clusters(clusters, doc_map, api_key)
+    SYNTHESIS_PATH.write_text(synth_md, encoding="utf-8")
+
+    graph = {
+        "version": 1,
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "doc_count": len(docs),
+        "gemini_embedded_count": len(dense_vecs),
+        "embed_api_batches": embed_batches,
+        "clusters": clusters,
+        "duplicates": sorted(duplicates, key=lambda x: x["score"], reverse=True)[:30],
+        "neighbors": neighbors,
+        "docs": {
+            d["doc_id"]: {
+                "doc_type": d["doc_type"],
+                "subject": d["subject"],
+                "title": d["title"],
+                "date": d["date"],
+                "distilled_rel": d["distilled_rel"],
+                "raw_url": d["raw_url"],
+                "distilled_url": d["distilled_url"],
+                "concepts": d["concepts"],
+                "summary": d["summary"][:280],
+            }
+            for d in docs
+        },
+    }
+    GRAPH_PATH.write_text(json.dumps(graph, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    print(
+        f"semantic.py complete: docs={len(docs)}, gemini_vecs={len(dense_vecs)}, "
+        f"embed_batches={embed_batches}, clusters={len(clusters)}, duplicates={len(duplicates)}"
+    )
+
+if __name__ == "__main__":
+    main()
+```
+
+### Complete File 4: `.github/scripts/build-kb.py`

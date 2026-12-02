@@ -1,869 +1,656 @@
-# Subject Pack: miscellaneous (Part 51/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 51/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 19/25]
-
-207. **Which of the following space agency is to send Dragonfly drone to explore Titan, Saturn's largest moon?**
-
-**Answer:** NASA
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Space Missions · Covered in AC
-
-208. **Which organization developed a model blockchain platform in India?**
-
-**Answer:** -IDRBT, (Institute for Development and Research in Banking Technology)
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Blockchain Technology · Current Affairs
-
-209. **NASA's PUNCH mission for the purpose of**
-
-**Answer:** a New Mission to Study the Sun
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Space Missions · Covered in AC
-
-210. **Which of the following space agency has successfully launched its Soyuz-2.1a carrier rocket with a hydrometeorological satellite and 32 small satellites?**
-
-**Answer:** Russia
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Space Launches · Covered in AC
-
-211. **India has signed Rs.200 crore deal with \_\_\_\_\_\_ for acquiring Strum Ataka anti-tank missile**
-
-**Answer:** Russia
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Defence Deals · Covered in AC
-
-212. **CH-47F (I) Chinooks arrived for the Indian Air Force (IAF) at Mundra port in Gujarat. They are manufactured by**
-
-**Answer:** Boeing
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Defence Procurement · Covered in AC
-
-213. **Pinaka is a multiple rocket launcher produced in India and developed by the**
-
-**Answer:** Defence Research and Development Organisation(DRDO) for the Indian Army.
-
-SBI PO Mains Exam 2019 · 2019 · Missile Defense Systems · Covered in AC
-
-214. **The commercial arm of Indian Space Research Organisation (ISRO)**
-
-**Answer:** New Space India Limited (NSIL)
-
-SBI PO Mains Exam 2019 · 2019 · Space Agency Arms · Covered in AC
-
-215. **Which mission aims to send Indians to space by December 2021: ISRO**
-
-**Answer:** Gaganyaan mission
-
-SIB Clerk Exam 2019 · Shift 1 · 2019 · Space Exploration · Covered in AC
-
-216. **Which has become the first-ever metro project in the country to generate and receive power from a waste-to-energy plant?**
-
-**Answer:** Delhi Metro
-
-SIB Clerk Exam 2019 · Shift 1 · 2019 · Infrastructure Technology · Covered in AC
-
-11. **Sports & Championships** **159 Qs**
-
-**Years Covered:** 2026 (6) · 2025 (18) · 2024 (10) · 2023 (19) · 2022 (12) · 2021 (22) · 2020 (9) · 2019 (63) **Key Sub-Topics:** Cricket Tournaments · Sports Personalities · Hockey Tournaments · Olympic Games · Cricket Records · FIFA World Cup
-
-**2026 Examinations**
-
-1. **Who among the following Indian archers won the men's recurve gold medal at the Hyundai Archery World Cup Final 2026 held in Saltillo, Mexico, becoming only the second Indian to win an individual recurve title at the World Cup Final?**
-
-**Answer:** Dhiraj Bommadevara
-
-IBPS PO Mains Exam 2026 · 2026 · Archery · Current Affairs
-
-2. **Which country was defeated by India in the Women's World Cup cricket final?**
-
-**Answer:** South Africa
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Women's Cricket · Current Affairs
-
-3. **Which sport is associated with the Irani Cup?**
-
-**Answer:** Cricket
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Domestic Cricket · Static GK
-
-4. **Which of the following tournaments is NOT associated with Indian domestic competitions?**
-
-**Answer:** Indian Street Premier League
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Tournament Trivia · Static GK
-
-5. **Which city will host the 2030 Commonwealth Games, marking the centenary edition of the Games?**
-
-**Answer:** Ahmedabad, Gujarat
-
-SBI PO Mains Exam 2026 · 2026 · Commonwealth Games · Current Affairs
-
-6. **How many medals did India win at the 22nd Asian U20 Athletics Championships 2026 held in Hong Kong, China?**
-
-**Answer:** 19 Medals
-
-SBI PO Mains Exam 2026 · 2026 · Athletics Championships · Current Affairs
-
-**2025 Examinations**
-
-7. **What was India's final ranking at the World Para Athletics Championships 2025 after winning 22 medals?**
-
-**Answer:** 10th
-
-IBPS Clerk Mains Exam 2025 · 2025 · Athletics Rankings · Current Affairs
-
-8. **The Sultan of Johor Cup 2025 is associated with which sport?**
-
-**Answer:** Hockey
-
-IBPS Clerk Mains Exam 2025 · 2025 · Hockey Tournaments · Current Affairs
-
-9. **Who holds the record for scoring the most goals in international football?**
-
-**Answer:** Cristiano Ronaldo
-
-IBPS Clerk Mains Exam 2025 · 2025 · Football Records · Current Static GK
-
-10. **When and where will the 2026 Winter Olympics Paralympic Winter Games be held?**
-
-**Answer:** March 6-15, 2026 Milano Cortina, Italy
-
-IBPS PO Mains Exam 2025 · 2025 · Olympic Games · Current Affairs
-
-11. **At the 30th Commonwealth Weightlifting Championships 2025, in which weight category did Mirabai Chanu win the gold medal?**
-
-**Answer:** 48 kg
-
-RRB PO Mains Exam 2025 · 2025 · Weightlifting Championships · Current Affairs
-
-12. **Which team is a part of Indian Street Premier League (ISPL) T10 Season 2 in 2025?**
-
-**Answer:** Majhi Mumbai
-
-RRB PO Mains Exam 2025 · 2025 · Cricket Leagues · Current Affairs
-
-13. **Which hockey sports personality has won the Major Dhyan Chand Khel Ratna award 2024?**
-
-**Answer:** Harmanpreet Singh
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Major Dhyan Chand · Current Affairs
-
-14. **Pick the correctly Matched ICC Men's T20 world cup winner with respective year?**
-
-**Answer:** England - 2022
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · ICC World Cup · Current Affairs
-
-15. **Who was recently (in December '24) granted honorary membership of the Melbourne Cricket Club (MCC), one of the oldest and most respected sporting institutions in Australia?**
-
-**Answer:** Sachin Tendulkar
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · MCC Membership · Current Affairs
-
-16. **Which Indian state won the 78th Santosh Trophy 2024 by defeating Kerala in the final match held at the GMC Balayogi Stadium in Hyderabad, Telangana, on December 31, 2024?**
-
-**Answer:** West Bengal
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Santosh Trophy · Current Affairs
-
-17. **How much annual funding did the Odisha government commit to sponsor the Indian national kho kho team from January 2025 to December 2027?**
-
-**Answer:** Rs.5 crore
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Kho Kho Sponsorship · Current Affairs
-
-18. **Which country's women team won the 1st edition of "Kho Kho World Cup 2025?**
-
-**Answer:** Indian Women's & Men's teams
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Kho Kho World Cup · Current Affairs
-
-19. **Who became the first man in professional cricket to take five wickets in five balls?**
-
-**Answer:** Curtis Campher
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Cricket Records · Current Affairs
-
-20. **16th Asian Shooting Championship in 25m Standard Pistol: \_\_\_\_\_\_\_ won his first international individual gold?**
-
-**Answer:** Gurpreet Singh
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Shooting Championships · Current Affairs
-
-21. **Which country is the host of the International Shooting Sport Federation (ISSF) World Cup?**
-
-**Answer:** India
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · World Cup Hosting · Current Affairs
-
-22. **The Dhyan Chand Trophy is associated with which sport?**
-
-**Answer:** Hockey.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Sports Trophies · Static GK
-
-23. **Who won the US Open Men's Singles title in 2025?**
-
-**Answer:** Carlos Alcaraz.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Tennis Championships · Current Affairs
-
-24. **Which country hosted the 11th edition of the Women's Hockey Asia Cup 2025 at the Gongshu Canal Sports Park?**
-
-**Answer:** china
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Hockey Tournaments · Current Affairs
-
-**2024 Examinations**
-
-25. **Match the sportsperson according to game Paris Olympics 2024?**
-
-**Answer:** Aman Sherawat
-
-IBPS Clerk Mains Exam 2024 · 2024 · Paris Olympics 2024 · Current Affairs
-
-26. **Women's Asian Hockey champions trophy 2024-held at \_\_\_\_\_\_?**
-
-**Answer:** Raigar, Bihar
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Hockey Tournaments · Current Affairs
-
-27. **Which of the following signs up as title sponsor for Ultimate Table Tennis 2024?**
-
-**Answer:** Indian Oil
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Sports Sponsorships · Current Affairs
-
-28. **The Indian women's team won the gold medal at the Badminton Asia Team Championship 2024, held in \_\_\_\_\_\_\_\_\_\_ in February 2024?**
-
-**Answer:** Malaysia
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Badminton Asia Championship · Current Affairs
-
-29. **IPL 2024 franchise Twenty20(T20) cricket league annually held in India, organized by the BCCI. Which of the following team players are correctly matched with their team?**
-
-**Answer:** Ruturaj Gaikwad - CSK
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · IPL Team Rosters · Current Affairs
-
-30. **45th FIDE chess olympiad 2024 was held at Budapest. Which of the following titles are awarded by FIDE to the players?**
-
-**Answer:** GM, IM & Candidate Master
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Chess Federation Titles · Static GK
-
-31. **Who was the winner of the 2024 Laureus World Sports Awards for Men?**
-
-**Answer:** Novak Djokovic
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Global Sports Award · Current Affairs
-
-32. **Ayhika Mukherjee is associated with which sports?**
-
-**Answer:** Table Tennis
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Sportsperson Association · Current Static GK
-
-33. **Which of the following teams was defeated by the Netherlands in the ICC Cricket World Cup 2023?**
-
-**Answer:** South Africa
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · World Cup Results · Current Affairs
-
-34. **Franz Beckenbauer, Former German football player and manager, who captained the West Germany national team which won the FIFA World Cup in\_\_\_\_\_\_\_\_\_\_.-1974**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · FIFA History · Static GK
-
-**2023 Examinations**
-
-35. **Which of the following Indian Premier League (IPL) teams is successful in both franchise brands?**
-
-**Answer:** Chennai Super Kings
-
-IBPS Clerk Mains Exam 2023 · 2023 · IPL Franchise Business · Current Affairs
-
-36. **New sports are added in Los Angeles (Summer Olympics) 2028, Which of the following is not?**
-
-**Answer:** Billards
-
-IBPS PO Mains Exam 2023 · 2023 · Olympic Games · Current Affairs
-
-37. **Name the company that has been named as the official sponsor of the Indian Contingent for the 19th Asian Games 2022.**
-
-**Answer:** Amul
-
-IBPS PO Mains Exam 2023 · 2023 · Asian Games Sponsorship · Current Affairs
-
-38. **Match Question related to Sportperson.**
-
-**Answer:** Chess - Praggnanandhaa, Kidambi Srikanth - Badminton, Sumit Nagal - tennis
-
-IBPS RRB OA 2023 · 2023 · Sports Personalities · Current Affairs
-
-39. **Which country won the FIFA Women's World Cup 2023?**
-
-**Answer:** Spain
-
-IBPS RRB OA 2023 · 2023 · FIFA World Cup · Current Affairs
-
-40. **Name the personality from India who won a bronze in the men's high jump T64 event in the World Para Athletics Championships 2023.**
-
-**Answer:** Praveen Kumar
-
-IBPS RRB OA 2023 · 2023 · Para Athletics · Current Affairs
-
-41. **India won 1st Women's U-19 T20 World Cup 2023 by defeating which country?**
-
-**Answer:** England
-
-LIC AAO mains exam 2023 · 2023 · Cricket World Cup · Current Affairs
-
-42. **Which bank sponsored the 5th edition of the Khelo India Youth Games (KIYG) in 2022?**
-
-**Answer:** State Bank of India (SBI)
-
-LIC AAO mains exam 2023 · 2023 · Khelo India Games · Current Affairs
-
-43. **Who is the title sponsor of Women's Premier League(WPL) 2023?**
-
-**Answer:** TATA group
-
-LIC ADO Mains Examination 2023 · 2023 · Tournament Sponsorship · Current Affairs
-
-44. **New Zealand cricket team defeated England By \_\_\_\_\_ Run In Wellington Test match in February 2023.- 1**
-
-**Answer:** Not provided in source
-
-LIC ADO Mains Examination 2023 · 2023 · Cricket Results · Current Affairs
-
-45. **Hangzhou ASIAN games held in \_\_\_\_\_\_ part of china.- Northeastern**
-
-**Answer:** Not provided in source
-
-RBI Assistant MAINS Exam 2023 · 2023 · Asian Games Venue · Current Static GK
-
-46. **Which company is the sponsor of the Indian Super League 2022-23?**
-
-**Answer:** Hero
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · ISL Sponsorship · Current Affairs
-
-47. **Eluid Kipchoge won Olympic Marathon twice in \_\_\_\_\_\_\_, 2020 summer Olympic?**
-
-**Answer:** 2016
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Athletics Milestones · Current Affairs
-
-48. **Which Australian city will host the 2026 Commonwealth Games?**
-
-**Answer:** -Victoria
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Commonwealth Games Host · Current Affairs
-
-49. **Roger Federer played his final Association of Tennis Professionals (ATP) match at Laver Cup 2022 held at \_\_\_\_\_\_ in September 2022.- London**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Tennis Career Events · Current Affairs
-
-50. **Which of the following companies are the official sponsors of the 2022 FIFA World Cup**
-
-**Answer:** ?- Byju's
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · World Cup Sponsorship · Current Affairs
-
-51. **How many gold medals won by Achanta Sharad Kamal in the Commonwealth Games 2022?**
-
-**Answer:** 3
-
-SBI PO Mains Exam 2023 · 2023 · Commonwealth Games results · Current Affairs
-
-52. **Who is the First female paddler to reach Asian Cup Table Tennis Championship- Manika Batra**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2023 · 2023 · Table tennis achievements · Current Affairs
-
-53. **Gulam Abbas Moontasir related to which sports?**
-
-**Answer:** Basketball
-
-SBI PO Mains Exam 2023 · 2023 · Famous athletes profile · Static GK
-
-**2022 Examinations**
-
-54. **Which country hosted ICC Women's World Cup 2022?**
-
-**Answer:** New Zealand
-
-ESIC UDC Mains Exam 2022 · 2022 · International Tournaments · Current Affairs
-
-55. **Canada was recently (in March'22) qualified for the 2022 FIFA world Cup after how many years?**
-
-**Answer:** 36
-
-ESIC UDC Mains Exam 2022 · 2022 · FIFA World Cup · Current Affairs
-
-56. **Novak Djokovic won the 2022 Gentlemen's Singles title against Nick Kyrgios, to win his \_\_\_\_\_\_\_\_ Grand Slam. -21**
-
-**Answer:** Not provided in source
-
-IBPS CLERK Mains Exam 2022 · 2022 · Grand Slam Tennis · Current Affairs
-
-57. **US Open 2022 Runner Up Casper Ruud belongs to which country?**
-
-**Answer:** Norway
-
-IBPS PO Mains Exam 2022 · 2022 · Tennis Championships · Current Affairs
-
-58. **India won the 32nd edition of Badminton World Federation (BWF) Thomas Cup 2022 by defeating which country?**
-
-**Answer:** Indonesia
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Badminton Thomas Cup · Current Affairs
-
-59. **Which city will host the 2028 Summer Olympics?**
-
-**Answer:** Los Angeles
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Olympics Host City · Current Affairs
-
-60. **India won the bronze medal by defeating Japan in the 2022 Hero Men's Hockey Asia Cup held in \_\_\_\_\_\_\_. -Jakarta,Indonesia**
-
-**Answer:** Not provided in source
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Hockey Asia Cup · Current Affairs
-
-61. **Which of the following personalities represented India at the World athletics championship 2022?**
-
-**Answer:** Options like Neeraj Chopra, Eldhose Paul, Avinash Sable and etc
-
-IBPS RRB PO Mains Exam 2022 · 2022 · World Athletics Participation · Current Affairs
-
-62. **P V Sindhu won (in March'22) the gold medal in the women's singles at the YONEX Swiss Open 2022 badminton tournament by defeating whom?**
-
-**Answer:** Busanan Ongbamrungphan from Thailand
-
-RBI Assistant Mains Exam 2022 · 2022 · Badminton Tournament Win · Current Affairs
-
-63. **The Term Chinaman is associated with \_\_\_\_\_\_ sport. -Cricket**
-
-**Answer:** Not provided in source
-
-RBI Assistant Mains Exam 2022 · 2022 · Sports Terminology · Static GK
-
-64. **Neeraj Chopra became the 3rd Indian to be nominated for the Laureus World Sports Awards 2022. Name the two other Indians who are nominated for the Laureus World Sports Awards before?**
-
-**Answer:** Vinesh Phogat & Sachin Tendulkar
-
-RBI Assistant Mains Exam 2022 · 2022 · Laureus Award Nominations · Current Affairs
-
-65. **Who won 2021's FIDE World Chess Championship?**
-
-**Answer:** -Magnus Carlsen
-
-SBI PO Mains Exam 2022 · 2022 · Chess Championship · Current Affairs
-
-**2021 Examinations**
-
-66. **Who won the Silver medal in the 57 Kg category at the Individual World Cup 2020 that was held at Belgrade, Serbia?**
-
-**Answer:** Anshu Malik
-
-IBPS Clerk Mains Exam · 2021 · Wrestling Championship · Current Affairs
-
-67. **"The hand of God" was a phrase used by the Argentine footballer Diego Maradona to describe a goal that he scored during the Argentina vs \_\_\_\_\_\_.**
-
-**Answer:** England
-
-IBPS Clerk Mains Exam · 2021 · Football History · Static GK
-
-68. **Who was named as the ICC Men's T20I Cricketer of the Decade?**
-
-**Answer:** Rashid Khan
-
-IBPS Clerk Mains Exam · 2021 · Cricket Awards · Current Affairs
-
-69. **Venue of Australian open 2021 to be held in February?**
-
-**Answer:** Melbourne
-
-IBPS PO Mains Exam · 2021 · Tennis Tournament Venue · Current Affairs
-
-70. **Who has become India's 67th grandmaster by winning a tournament in Italy?**
-
-**Answer:** Leon Mendonca
-
-IBPS PO Mains Exam · 2021 · Chess Grandmaster · Current Affairs
-
-71. **2nd edition of khelo India winter games started in which state/UT?**
-
-**Answer:** Jammu & Kashmir
-
-IBPS PO Mains Exam · 2021 · Winter Games · Current Affairs
-
-72. **Winner of ATP Finals- Danil Medvedev**
-
-**Answer:** Content - https://affairscloud.com/2020-atp-finals-overview/
-
-IBPS PO Mains Exam · 2021 · Tennis Winners · Current Affairs
-
-73. **Name the Indian-American who recently became the Youngest ever Chess GrandMaster.**
-
-**Answer:** Abhimanyu Mishra
-
-IBPS RRB Clerk Mains Exam · 2021 · Chess Grandmaster News · Current Affairs
-
-74. **What is the Swimming Style of Maana Patel, the 1st Indian Female Swimmer at Olympics?**
-
-**Answer:** Backstroke
-
-IBPS RRB Clerk Mains Exam · 2021 · Olympic Swimmers · Current Affairs
-
-75. **Milkha Singh represented India in the 1960 Olympic games that was held in which city?**
-
-**Answer:** Rome
-
-IBPS RRB Clerk Mains Exam · 2021 · Olympic Games History · Static GK
-
-76. **Which International Football Team is nicknamed 'Azzurri'?**
-
-**Answer:** Italy
-
-IBPS RRB PO Mains Exam · 2021 · International football teams · Current Static GK
-
-77. **Who won a hat-trick of Gold Medals in the 2021 Archery World Cup Stage-3?**
-
-**Answer:** Deepika Kumari
-
-IBPS RRB PO Mains Exam · 2021 · Archery world cup · Current Affairs
-
-78. **Who is the captain of England 2019 Cricket World Cup?**
-
-**Answer:** Eoin Morgan
-
-IBPS RRB PO Mains Exam · 2021 · Cricket World Cup · Current Affairs
-
-79. **Identify the term that was newly added to 'Faster, Higher, Stronger'**
-
-**Answer:** the motto of the Olympic Games in 2021. Together (Motto: Faster, Higher, Stronger - Together)
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Olympic Motto · Current Affairs
-
-80. **Which State is the Official sponsor of the Indian National Hockey Team?**
-
-**Answer:** Odisha
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Team Sponsorship · Current Affairs
-
-81. **After winning Bronze in the Tokyo Olympics, PV Sindhu became the 1st Woman & 2nd Indian to win 2 Olympic medals. Who was the 1st Indian to win 2 Olympic medals?**
-
-**Answer:** Sushil Kumar
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Olympic Achievement · Current Affairs
-
-82. **What is the minimum weight of a Javelin?**
-
-**Answer:** 800 gm
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Javelin Specifications · Static GK
-
-83. **Who won Gold in the Men's 100 m event in the 2020 Tokyo Olympics?**
-
-**Answer:** Lamont Marcell Jacobs
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Olympic Results · Current Affairs
-
-84. **Thomas Bach, the President of the International Olympic Committee, is a former Olympic Gold medalist from which sport?**
-
-**Answer:** Fencing
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Olympic Officials · Current Affairs
-
-85. **Brisbane is set to host the 2032 Olympic games, thereby becoming the \_\_\_ city in Australia to host an Olympic game.**
-
-**Answer:** 3rd
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Olympic Hosting · Current Affairs
-
-86. **Men's Badminton Gold Medalist in the 2020 Olympic games, 'Viktor Axelsen' belongs to which country?**
-
-**Answer:** Denmark
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Olympic Medalists · Current Affairs
-
-87. **Who becomes the first women's umpire in men's ODI?**
-
-**Answer:** Claire Polosak
-
-SBI PO Mains Exam · 2021 · Cricket Umpire History · Current Affairs
-
-**2020 Examinations**
-
-88. **Recently who won the rapid chess championship?**
-
-**Answer:** Koneru Humpy.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Rapid Chess Championship · Current Affairs
-
-89. **Recently sports personality Seema was banned by national anti doping agency. She is associated with which sports?**
-
-**Answer:** weightlifting.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Doping ban · Current Affairs
-
-90. **Top batsman in ICC test batting rankings in December 2019?**
-
-**Answer:** Virat Kohli.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Cricket ranking · Current Affairs
-
-91. **Lewis Hamilton represents which company?**
-
-**Answer:** Mercedes
-
-RBI Assistant Mains 2020 · 2020 · Formula One Racing · Current Affairs
-
-92. **Rajat Bhatia who announced retirement recently, belongs to which field?**
-
-**Answer:** Cricket
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Cricketer Retirement · Current Affairs
-
-93. **A forthcoming international multi-sport event summer Olympics 2024 is scheduled to take place in?**
-
-**Answer:** Paris
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Olympic Games Venue · Current Static GK
-
-94. **In which year, Rafael Nadal won the first french Open, recently who won French Open 2020?**
-
-**Answer:** 2005
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Tennis Records · Current Affairs
-
-95. **Who is the World's Number 1 Chess Player?**
-
-**Answer:** Magnus Carlsen
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Chess News · Current Affairs
-
-96. **What is the edition of IPL held in South Africa ?**
-
-**Answer:** 2009 (IPL 2)
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · IPL History · Static GK
-
-**2019 Examinations**
-
-97. **Prize amount was received by the runner-up in the Indian Premier League (IPL) 2019**
-
-**Answer:** Rs 12.5 crore.
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Cricket Tournaments · Covered in AC
-
-98. **Which sport is excluded from the 2022 Commonwealth Games**
-
-**Answer:** Shooting
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Commonwealth Games · Covered in AC
-
-99. **Total how many matches would be played in the 2019 Cricket World Cup tournament?**
-
-**Answer:** 48
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Cricket World Cup · Current Affairs
-
-100. **The World Wrestling Championships 2019 was held in which place?**
-
-**Answer:** Kazakhstan
-
-EPFO Assistant Mains Exam 2019 · 2019 · Wrestling Championships · Current Affairs
-
-101. **The Senior Women's National Football Championship was held in which state?**
-
-**Answer:** Arunachal Pradesh
-
-EPFO Assistant Mains Exam 2019 · 2019 · Football Tournaments · Current Affairs
-
-102. **Chirag Shetty, he belongs to which sports?**
-
-**Answer:** Badminton
-
-EPFO SSA Mains Exam 2019 · 2019 · Sports Personalities · Current Affairs
-
-103. **The Venue of the Winter Olympics in 2022 is**
-
-**Answer:** Beijing, China
-
-ESIC UDC Mains Exam 2019 · 2019 · Olympic Games · Current Affairs
-
-104. **The Venue of ICC T20 World Cup 2020**
-
-**Answer:** Australia
-
-ESIC UDC Mains Exam 2019 · 2019 · Cricket Tournaments · Current Affairs
-
-105. **Who has become sixth Indian cricketer to be included in the ICC Hall of Fame?**
-
-**Answer:** Sachin Tendulkar
-
-ESIC UDC Mains Exam 2019 · 2019 · Cricket Awards · Covered in AC
-
-106. **The winner of 2018 FIFA World Cup**
-
-**Answer:** France
-
-ESIC UDC Mains Exam 2019 · 2019 · FIFA World Cup · Covered in AC
-
-107. **Rohan Bopanna related to**
-
-**Answer:** Tennis
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Player Sport Mapping · Covered in AC
-
-108. **India's Hockey team coach**
-
-**Answer:** Graham Reid, Australia
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · National Team Coach · Covered in AC
-
-109. **Neeraj Chopra related to**
-
-**Answer:** Javelin Thrower
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Athlete Sport Mapping · Covered in AC
-
-110. **Santosh Trophy related to**
-
-**Answer:** Football
-
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Trophy Sport Mapping · Covered in AC
-
-111. **The Indian women's rugby team scripted history by registering their first-ever international 15s victory. India beat \_\_\_\_\_\_\_\_ in the Asia Rugby Women's Championship Division 1.**
-
-**Answer:** Singapore
-
-FCI Mains Exam 2019 · 2019 · Rugby Tournament · Covered in AC
-
-112. **Indian women's hockey team captain**
-
-**Answer:** Rani Rampal
-
-FCI Mains Exam 2019 · 2019 · Sports Personalities · Covered in AC
-
-113. **Which two teams played qualifier match for ICC men's cricket WorldCup?**
-
-**Answer:** Afghanistan & West Indies
-
-FCI Mains Exam 2019 · 2019 · Cricket Tournaments · Current Affairs
-
-114. **Who among the following is the fastest Indian bowler to reach 100 ODI wickets?**
-
-**Answer:** Mohammed Shami
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Cricket Records · Covered in AC
-
-115. **Australian Open women's winner 2019**
-
-**Answer:** Naomi Osaka
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Tennis Grand Slams · Covered in AC
-
-116. **2023 Asian Cup Football Tournament**
-
-**Answer:** China
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Football Tournaments · Covered in AC
-
-117. **FIFA U20 World Cup Winner**
-
-**Answer:** Ukraine
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · FIFA Tournaments · Current Affairs
-
-118. **Aaron James Finch is associated with**
-
-**Answer:** Cricket
-
-IBPS Clerk Mains Exam 2019 · 2019 · Athlete Sport Association · Current Static GK
-
-119. **Khelo India games were held in**
-
-**Answer:** Pune, Maharashtra
-
-IBPS Clerk Mains Exam 2019 · 2019 · National Sports Event · Covered in AC
-
-120. **ICC women's world cup T20 2018**
-
-**Answer:** West Indies
-
-IBPS Clerk Mains Exam 2019 · 2019 · Cricket Tournament · Covered in AC
-
-121. **Which actor unveiled the ICC World Cup 2020 trophies for the men's and women's tournament at the Melbourne Cricket Ground (MCG)?**
-
-**Answer:** Kareena Kapoor
-
-IBPS PO Main Exam 2019 · 2019 · Cricket Tournaments · Current Affairs
-
-122. **UEFA champions league 2019 won by**
-
-**Answer:** Liverpool FC
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Football Tournament · Covered in AC
-
-123. **The winner of Wimbledon 2019 men's singles**
-
-**Answer:** Novak Djokovic
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Tennis Tournament · Covered in AC
-
-124. **Aarohi Pandit became the world's first woman to cross which Ocean solo in a Light Sports Aircraft (LSA)**
-
-**Answer:** The Atlantic Ocean
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Aviation Achievement · Covered in AC
-
-125. **Who among the following persons is related to the shooting?**
-
-**Answer:** Jaspal Rana
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Athletes and Sports · Covered in AC
-
-126. **Winner of 2018 World Chess Championship**
-
-**Answer:** Magnus Carlsen
-
-IDBI Assistant Manager Exam 2019 · 2019 · Chess Tournament · Covered in AC
-
-127. **Rahi Sarnobat is related to**
-
-**Answer:** Shooting
-
-LIC AAO Mains Exam 2019 · 2019 · Sports Personalities · Covered in AC
-
-128. **The venue of Asian Cup Football tournament 2023**
-
-**Answer:** China.
-
-LIC AAO Mains Exam 2019 · 2019 · Tournament Venues · Covered in AC
-
-129. **The Winner of the US Open men's singles**
-
-**Answer:** Rafael Nadal
-
-LIC HFL Assistant Exam 2019 · 2019 · Tennis Results · Covered in AC
-
-130. **Srihari Nataraj is related to**
-
-**Answer:** Swimming
-
-LIC HFL Assistant Exam 2019 · 2019 · Athlete Profile · Covered in AC
-
-131. **The winner of Ranji Trophy**
-
-**Answer:** Vidarbha
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 19/40]
+
+```python
+            facts = jrec.get("key_facts", [])[:4]
+            p_urls = doc_to_pack_urls.get(did, [])
+            dist_url = dm.get("distilled_url") or dm.get("raw_url")
+
+            block = [
+                f"## [{dm.get('subject', 'general')}] {dm.get('title', did)}",
+                f"- **Summary:** {summary}",
+            ]
+            for f in facts:
+                block.append(f"  - {f}")
+            u_parts = [f"[Primary]({dist_url})"]
+            if p_urls:
+                u_parts.append(f"[Full Pack]({p_urls[0]})")
+                source_packs_seen.add(p_urls[0])
+            block.append(f"- **Links:** {' | '.join(u_parts)}\n")
+            block_txt = "\n".join(block)
+
+            if utf8_len("\n".join(pack_lines) + block_txt) <= MAX_SEMANTIC_PACK_BYTES:
+                pack_lines.append(block_txt)
+
+        (SEMANTIC_DIR / f"{slug}.md").write_text("\n".join(pack_lines), encoding="utf-8")
+
+        llms_sem_lines.append(
+            f"- **{cl['label']}** ({cl['size']} docs | folders: {', '.join(cl['subjects'])}): {pack_url}"
+        )
+        if source_packs_seen:
+            llms_sem_lines.append(f"  - Source Packs: {', '.join(sorted(source_packs_seen)[:4])}")
+
+        cluster_outputs.append({
+            "cluster_id": cl["cluster_id"],
+            "slug": slug,
+            "label": cl["label"],
+            "subjects": cl["subjects"],
+            "concepts": cl["concepts"],
+            "size": cl["size"],
+            "url": pack_url,
+            "doc_ids": cl["doc_ids"],
+            "source_pack_urls": sorted(source_packs_seen),
+        })
+
+    if duplicates:
+        llms_sem_lines.extend(["", "## Cross-Folder Near-Duplicate Alerts (Avoid Double-Loading)"])
+        for dup in duplicates[:15]:
+            llms_sem_lines.append(f"- `{dup['a']}` <-> `{dup['b']}` (sim={dup['score']:.2f})")
+
+    (OUT_DIR / "llms-semantic.txt").write_text("\n".join(llms_sem_lines) + "\n", encoding="utf-8")
+    return cluster_outputs
+
+def write_2level_llms_index(
+    cold_groups: dict[str, list[dict]],
+    hot_core_urls: list[str],
+    graph: dict,
+    doc_to_pack_urls: dict[str, list[str]],
+    semantic_clusters: list[dict],
+) -> dict[str, list[str]]:
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    doc_to_cold_urls: dict[str, list[str]] = {}
+    master_group_blocks: list[str] = []
+
+    for group_name, items in sorted(cold_groups.items()):
+        entries, g_map = write_cold_chunks(group_name, items, graph, doc_to_pack_urls)
+        for rel_k, urls_v in g_map.items():
+            doc_to_cold_urls.setdefault(rel_k, [])
+            for u in urls_v:
+                if u not in doc_to_cold_urls[rel_k]:
+                    doc_to_cold_urls[rel_k].append(u)
+
+        entry_blocks = []
+        for ent in entries:
+            el = [f"- URL: {ent['url']} ({ent['kb_size']:.1f} KB)", f"  Topic Group: {ent['bundle_name']}"]
+            for doc_det in ent["per_doc_details"]:
+                el.append(f"  - File: {doc_det['title']}")
+                if doc_det["prompts"]:
+                    el.append(f"    Questions: {' | '.join(doc_det['prompts'])}")
+                if doc_det["sections"]:
+                    el.append(f"    Sections: {' | '.join(doc_det['sections'])}")
+            if ent["preview"]:
+                el.append(f"  Preview: {ent['preview']}")
+            el.append("")
+            entry_blocks.append("\n".join(el))
+
+        shards: list[list[str]] = []
+        cur, cur_size = [], 0
+        header_base = [
+            f"# Topic Cold Index: {group_name} ({len(entries)} cold bundle(s))",
+            "# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.",
+            "",
+        ]
+        header_bytes = utf8_len("\n".join(header_base)) + 16
+        for blk in entry_blocks:
+            b_size = utf8_len(blk) + 2
+            if cur and (header_bytes + cur_size + b_size > MAX_INDEX_BYTES):
+                shards.append(cur)
+                cur, cur_size = [], 0
+            cur.append(blk)
+            cur_size += b_size
+        if cur:
+            shards.append(cur)
+
+        topic_urls: list[str] = []
+        for s_idx, blks in enumerate(shards, start=1):
+            suffix = f"-p{s_idx}" if len(shards) > 1 else ""
+            fname = f"llms-{group_name}{suffix}.txt"
+            (TOPICS_DIR / fname).write_text("\n".join(header_base + blks), encoding="utf-8")
+            topic_urls.append(f"{RAW_BASE}/_ai_bundles/topics/{fname}")
+
+        sample_titles = []
+        for ent in entries:
+            for t in ent["titles"]:
+                base_t = re.sub(r"\s*\[Part \d+/\d+.*?\]", "", t)
+                if base_t not in sample_titles:
+                    sample_titles.append(base_t)
+                if len(sample_titles) >= 5:
+                    break
+            if len(sample_titles) >= 5:
+                break
+
+        g_lines = [
+            f"## Group: `{group_name}` ({len(entries)} cold bundle(s))",
+            f"- Topic Index: {' | '.join(topic_urls)}",
+        ]
+        if sample_titles:
+            g_lines.append(f"- Includes: {', '.join(sample_titles)}")
+        g_lines.append("")
+        master_group_blocks.append("\n".join(g_lines))
+
+    master_header = [
+        "# Knowledge Base Master Directory (2-Level + Semantic Index)",
+        f"# Inter-URL Semantic Map ({len(semantic_clusters)} clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
+        f"# Hot Core: {' | '.join(hot_core_urls)}",
+        f"# Hot Recent (14d Digest): {RAW_BASE}/_ai_bundles/hot-recent.md",
+        f"# 1-Turn Static Packs List: {RAW_BASE}/_ai_bundles/packs-list.txt",
+        "",
+        "## Routing Instructions",
+        "1. For cross-folder topics or concepts, pick Semantic Cluster URLs from `llms-semantic.txt`; otherwise pick matching Topic Index URL(s) (`llms-*.txt`) below.",
+        "2. In Turn 2, read that Topic Index or Semantic Cluster to load the exact 1 to 8 URLs.",
+        "",
+        f"## Tier 2 Topic Sub-Indexes ({len(cold_groups)} groups)",
+        "",
+    ]
+
+    master_text = "\n".join(master_header + master_group_blocks)
+    if utf8_len(master_text) > MAX_INDEX_BYTES:
+        compact_blocks = [re.sub(r"\n- Includes:.*", "", b) for b in master_group_blocks]
+        master_text = "\n".join(master_header + compact_blocks)
+
+    (OUT_DIR / "llms.txt").write_text(master_text, encoding="utf-8")
+    Path("llms.txt").write_text(master_text, encoding="utf-8")
+    return doc_to_cold_urls
+
+def write_pack_topic_index(pack_name: str, pack_title: str, part_entries: list[dict]) -> list[str]:
+    entry_blocks = []
+    total = len(part_entries)
+    for idx, ent in enumerate(part_entries, start=1):
+        el = [
+            f"- URL: {ent['url']}",
+            f"  Part: {idx}/{total}",
+            f"  Files/Parts: {' | '.join(ent['titles'])}",
+        ]
+        if ent["prompts"]:
+            el.append(f"  User Questions: {' | '.join(ent['prompts'])}")
+        if ent["sections"]:
+            el.append(f"  Topics/Chapters: {' | '.join(ent['sections'])}")
+        if ent["preview"]:
+            el.append(f"  Preview: {ent['preview']}")
+        el.append("")
+        entry_blocks.append("\n".join(el))
+
+    chunks, cur, cur_size = [], [], 0
+    for blk in entry_blocks:
+        b_size = utf8_len(blk)
+        if cur and (cur_size + b_size > MAX_INDEX_BYTES):
+            chunks.append(cur)
+            cur, cur_size = [], 0
+        cur.append(blk)
+        cur_size += b_size
+    if cur:
+        chunks.append(cur)
+
+    index_urls = []
+    for idx, blks in enumerate(chunks, start=1):
+        suffix = f"-p{idx}" if len(chunks) > 1 else ""
+        fname = f"{pack_name}-index{suffix}.md"
+        header = [
+            f"# Topic Index: {pack_title} ({total} Parts)",
+            f"# This pack has > {MAX_URLS_PER_PROMPT} parts. Output ONLY the 1 to 8 most relevant Part URLs below for the user's question.",
+            "",
+        ]
+        (PACKS_DIR / fname).write_text("\n".join(header + blks), encoding="utf-8")
+        index_urls.append(f"{RAW_BASE}/_ai_bundles/packs/{fname}")
+    return index_urls
+
+def write_static_packs(
+    pack_items: dict[str, list[dict]], pack_meta: dict[str, dict], graph: dict
+) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, list[str]], dict[str, list[dict]]]:
+    pack_urls: dict[str, list[str]] = {}
+    pack_index_urls: dict[str, list[str]] = {}
+    doc_to_pack_urls: dict[str, list[str]] = {}
+    pack_related_urls: dict[str, list[dict]] = {}
+
+    planned_chunks: dict[str, list[tuple[list[str], list[dict], str, str]]] = {}
+    for pack_name, items in sorted(pack_items.items()):
+        chunks, current_blocks, current_meta, current_size = [], [], [], 0
+        for item in items:
+            block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+            block_size = utf8_len(block)
+            if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1400):
+                chunks.append((current_blocks, current_meta))
+                current_blocks, current_meta, current_size = [], [], 0
+            current_blocks.append(block)
+            current_meta.append(item)
+            current_size += block_size
+        if current_blocks:
+            chunks.append((current_blocks, current_meta))
+
+        urls = []
+        pack_entries = []
+        for idx, (blocks, metas) in enumerate(chunks, start=1):
+            filename = f"{pack_name}-p{idx}.md"
+            url = f"{RAW_BASE}/_ai_bundles/packs/{filename}"
+            urls.append(url)
+            pack_entries.append((blocks, metas, filename, url))
+            for m in metas:
+                rel_str = m["path"].as_posix()
+                doc_to_pack_urls.setdefault(rel_str, [])
+                if url not in doc_to_pack_urls[rel_str]:
+                    doc_to_pack_urls[rel_str].append(url)
+
+        pack_urls[pack_name] = urls
+        planned_chunks[pack_name] = pack_entries
+
+    for pack_name, pack_entries in planned_chunks.items():
+        part_entries = []
+        total = len(pack_entries)
+        agg_pack_links: dict[str, dict] = {}
+
+        for idx, (blocks, metas, filename, url) in enumerate(pack_entries, start=1):
+            doc_ids = [m["path"].as_posix() for m in metas]
+            cross_links = aggregate_inter_urls(doc_ids, url, graph, doc_to_pack_urls)
+            for ln in cross_links:
+                prev = agg_pack_links.get(ln["url"])
+                if not prev or ln["score"] > prev["score"]:
+                    agg_pack_links[ln["url"]] = ln
+
+            link_lines = []
+            if cross_links:
+                link_lines.append("\n## 🔗 Semantically Related Inter-URLs")
+                for ln in cross_links:
+                    kind = "Pack" if ln["is_pack"] else "Doc"
+                    shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
+                    link_lines.append(
+                        f"- [{ln['subject']} · {kind}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}"
+                    )
+                link_lines.append("")
+
+            content = f"# Subject Pack: {pack_name} (Part {idx}/{total})\n" + "\n".join(link_lines) + "".join(blocks)
+            (PACKS_DIR / filename).write_text(content, encoding="utf-8")
+
+            titles, prompts, sections, previews = [], [], [], []
+            for m in metas:
+                d = m["updated_date"].isoformat() if m.get("updated_date") else ""
+                lbl = f"{m.get('title', m['path'].stem)} {m.get('part_label', '')}".strip()
+                full_t = f"{lbl} ({d})" if d else lbl
+                if full_t not in titles:
+                    titles.append(full_t)
+                prompts.extend(m.get("prompts", []))
+                sections.extend(m.get("sections", []))
+                if m.get("preview"):
+                    previews.append(m["preview"])
+
+            part_entries.append(
+                {
+                    "url": url,
+                    "titles": titles,
+                    "prompts": list(dict.fromkeys(prompts))[:6],
+                    "sections": list(dict.fromkeys(sections))[:8],
+                    "preview": previews[0] if previews else "",
+                }
+            )
+
+        pack_related_urls[pack_name] = sorted(agg_pack_links.values(), key=lambda x: x["score"], reverse=True)[:5]
+        if len(pack_urls[pack_name]) > MAX_URLS_PER_PROMPT:
+            pack_title = pack_meta.get(pack_name, {}).get("title", pack_name)
+            pack_index_urls[pack_name] = write_pack_topic_index(pack_name, pack_title, part_entries)
+        else:
+            pack_index_urls[pack_name] = []
+
+    return pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls
+
+def build_hot_recent_text(
+    recent_docs: list[dict],
+    distilled_by_source: dict[str, dict],
+    doc_to_pack_urls: dict[str, list[str]],
+    doc_to_cold_urls: dict[str, list[str]],
+) -> str:
+    if not recent_docs:
+        return f"# Tier 1: Recent Changes\nNo files updated in the last {RECENT_DAYS} days.\n"
+
+    recent_docs.sort(key=lambda x: (x["sort_d"], -x["body_bytes"]), reverse=True)
+
+    header = (
+        f"# Tier 1: Recent Distilled Summaries + Activity Digest (Last {RECENT_DAYS} Days)\n"
+        f"Covers {len(recent_docs)} recently updated file(s) with distilled takeaways and direct Pack/Cold links.\n\n"
+        "## Recent Activity Digest\n\n"
+    )
+    digest_blocks: list[str] = []
+    cur_bytes = utf8_len(header)
+
+    for doc in recent_docs:
+        rel_str = doc["path"].as_posix()
+        kb_sz = doc["body_bytes"] / 1024.0
+        d_str = doc["sort_d"].isoformat() if doc["sort_d"] != date.min else "recent"
+        packs = doc_to_pack_urls.get(rel_str, [])
+        colds = doc_to_cold_urls.get(rel_str, [])
+
+        lines = [f"- **{doc['title']}** (`{rel_str}`, {kb_sz:.1f} KB, Updated: {d_str})"]
+        if packs:
+            p_ref = packs[0] if len(packs) == 1 else f"{packs[0]} .. ({len(packs)} parts)"
+            lines.append(f"  - Pack: {p_ref}")
+        if colds:
+            c_ref = colds[0] if len(colds) == 1 else f"{colds[0]} .. ({len(colds)} bundles)"
+            lines.append(f"  - Cold: {c_ref}")
+        if doc["prompts"]:
+            lines.append(f"  - Prompts: {' | '.join(doc['prompts'][:2])}")
+        elif doc["sections"]:
+            lines.append(f"  - Sections: {', '.join(doc['sections'][:4])}")
+
+        blk = "\n".join(lines) + "\n"
+        if cur_bytes + utf8_len(blk) > MAX_RECENT_DIGEST_BYTES and digest_blocks:
+            digest_blocks.append(f"\n_...and {len(recent_docs) - len(digest_blocks)} more recent files (see `llms.txt`)._\n")
+            break
+        digest_blocks.append(blk)
+        cur_bytes += utf8_len(blk)
+
+    inline_blocks: list[str] = []
+    inline_header = "\n## Recent Distilled & Compact Notes (Full Inline)\n"
+    inline_bytes = utf8_len(inline_header)
+    for doc in recent_docs:
+        rel_str = doc["path"].as_posix()
+        dist = distilled_by_source.get(rel_str)
+        if dist and dist["body_bytes"] <= 10_000:
+            blk = format_file_block(dist["path"], dist["body"])
+        elif doc["body_bytes"] <= MAX_RECENT_FILE_BYTES:
+            blk = format_file_block(doc["path"], doc["body"])
+        else:
+            continue
+
+        b_size = utf8_len(blk)
+        if cur_bytes + inline_bytes + b_size > MAX_RECENT_TOTAL_BYTES:
+            break
+        inline_blocks.append(blk)
+        inline_bytes += b_size
+
+    out = [header + "".join(digest_blocks)]
+    if inline_blocks:
+        out.append(inline_header + "".join(inline_blocks))
+    return "".join(out)
+
+def build_search_index(graph: dict, doc_to_pack_urls: dict[str, list[str]], journal: dict) -> list[dict]:
+    docs_meta = graph.get("docs", {})
+    neighbors = graph.get("neighbors", {})
+    chats_j = journal.get("chats", {})
+
+    items = []
+    for doc_id, dm in docs_meta.items():
+        jrec = chats_j.get(doc_id, {})
+        nbs = []
+        for nb in neighbors.get(doc_id, [])[:5]:
+            p_urls = doc_to_pack_urls.get(nb["doc_id"], [])
+            nbs.append({
+                "title": nb["title"],
+                "subject": nb["subject"],
+                "score": nb["score"],
+                "url": p_urls[0] if p_urls else (nb.get("target_url") or nb.get("raw_url")),
+            })
+        p_urls = doc_to_pack_urls.get(doc_id, [])
+        items.append({
+            "doc_id": doc_id,
+            "type": dm.get("doc_type", "chat"),
+            "subject": dm.get("subject", "miscellaneous"),
+            "title": dm.get("title", doc_id),
+            "date": dm.get("date", ""),
+            "concepts": dm.get("concepts", []),
+            "summary": jrec.get("summary") or dm.get("summary", ""),
+            "pack_url": p_urls[0] if p_urls else "",
+            "distilled_url": dm.get("distilled_url", ""),
+            "raw_url": dm.get("raw_url", ""),
+            "related": nbs,
+        })
+
+    (OUT_DIR / "search-index.json").write_text(
+        json.dumps({"updated_at": TODAY.isoformat(), "items": items}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return items
+
+def build_journey_payload(journal: dict) -> dict:
+    chats = journal.get("chats", {})
+    mistakes = []
+    mocks = []
+    topic_counts: dict[str, int] = {}
+    error_counts: dict[str, int] = {}
+
+    for rel, rec in chats.items():
+        for m in rec.get("mistakes", []):
+            subj = (m.get("subject") or rec.get("subject") or "General").strip()
+            topic = (m.get("topic") or "General").strip()
+            err = (m.get("error") or "Review").strip()
+            mistakes.append({
+                "date": rec.get("date", ""),
+                "subject": subj,
+                "topic": topic,
+                "platform": m.get("platform", "Self"),
+                "error": err,
+                "action": m.get("action", ""),
+                "title": rec.get("title", rel),
+            })
+            key = f"{subj} -> {topic}"
+            topic_counts[key] = topic_counts.get(key, 0) + 1
+            error_counts[err] = error_counts.get(err, 0) + 1
+
+        for mk in rec.get("mocks", []):
+            mocks.append({
+                "date": rec.get("date", ""),
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+            })
+
+    prelims_days = (date(2027, 8, 15) - TODAY).days
+    mains_days = (date(2027, 9, 20) - TODAY).days
+
+    return {
+        "prelims_days": prelims_days,
+        "mains_days": mains_days,
+        "total_distilled": len(chats),
+        "mistakes": sorted(mistakes, key=lambda x: x["date"], reverse=True),
+        "mocks": sorted(mocks, key=lambda x: x["date"], reverse=True),
+        "top_topics": sorted(topic_counts.items(), key=lambda x: x[1], reverse=True)[:12],
+        "error_breakdown": sorted(error_counts.items(), key=lambda x: x[1], reverse=True),
+    }
+
+HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>AI KB — 1-Tap Packs, Semantic & SBI PO 2027</title>
+  <style>
+    :root {
+      --bg: #0b1020; --card: #141b2d; --card2: #1b243b; --border: #283454;
+      --text: #eef2ff; --muted: #94a3b8; --accent: #3b82f6; --ok: #10b981; --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text); padding: 14px 12px 96px;
+    }
+    .wrap { max-width: 860px; margin: 0 auto; }
+    h1 { font-size: 1.25rem; margin: 0 0 4px; }
+    .sub { font-size: 0.84rem; color: var(--muted); margin-bottom: 12px; }
+    .mode-nav { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+    .mode-btn {
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      padding: 8px 12px; border-radius: 10px; font-size: 0.84rem; font-weight: 600; cursor: pointer;
+    }
+    .mode-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .chip {
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      padding: 6px 10px; border-radius: 999px; font-size: 0.8rem; cursor: pointer; white-space: nowrap;
+    }
+    .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .chip.ok { background: var(--ok); border-color: var(--ok); color: #052e16; font-weight: 600; }
+    .search {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); font-size: 0.95rem; margin-bottom: 10px;
+    }
+    .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 10px; }
+    .section-title {
+      font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em;
+      color: #93c5fd; margin: 16px 2px 8px; font-weight: 700;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 11px 12px; margin-bottom: 9px;
+    }
+    .card.selected { border-color: var(--accent); background: var(--card2); }
+    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .title { font-size: 0.96rem; font-weight: 600; line-height: 1.3; }
+    .meta { font-size: 0.78rem; color: var(--muted); margin-top: 4px; line-height: 1.35; }
+    .badge {
+      display: inline-block; font-size: 0.72rem; padding: 2px 7px; border-radius: 999px;
+      background: #1e293b; color: #cbd5e1; margin-right: 6px;
+    }
+    .badge.idx { background: #312e81; color: #c7d2fe; border: 1px solid #4f46e5; }
+    .btns { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
+    button {
+      border: 1px solid var(--border); background: #223052; color: #fff;
+      padding: 7px 11px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+    }
+    button.copy-btn { background: var(--accent); border-color: var(--accent); }
+    button.copy-btn.idx-btn { background: #4f46e5; border-color: #6366f1; }
+    button.copy-btn.copied { background: var(--ok); border-color: var(--ok); color: #052e16; }
+    button.sel-btn.on { background: #1d4ed8; border-color: #60a5fa; }
+    details { margin-top: 8px; }
+    summary { font-size: 0.78rem; color: var(--muted); cursor: pointer; }
+    .parts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+    .part-btn { background: #0f172a; font-size: 0.75rem; padding: 4px 8px; border-radius: 6px; }
+    .batch-btn { background: #1e293b; border-color: #475569; font-size: 0.75rem; padding: 5px 9px; border-radius: 6px; }
+    .rel-list { margin: 6px 0 0; padding-left: 16px; font-size: 0.78rem; color: var(--muted); }
+    .rel-list a { color: #93c5fd; text-decoration: none; }
+    .hidden { display: none; }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .stat-num { font-size: 1.45rem; font-weight: 700; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { text-align: left; padding: 7px; border-bottom: 1px solid var(--border); }
+    .bar {
+      position: fixed; left: 0; right: 0; bottom: 0; background: #0f172a;
+      border-top: 1px solid var(--border); padding: 10px 12px; display: none;
+      align-items: center; justify-content: space-between; gap: 10px; z-index: 20;
+    }
+    .bar.show { display: flex; }
+    .bar-info { font-size: 0.84rem; }
+    .bar-info.over { color: #fca5a5; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>AI KB — 1-Tap Subject Packs & Inter-URL Semantic</h1>
+    <div class="sub" id="subInfo"></div>
+    <div class="quick" id="quickBar"></div>
+
+    <div class="mode-nav">
+      <button class="mode-btn active" data-mode="packs">📚 Subject Packs</button>
+      <button class="mode-btn" data-mode="semantic">🧠 Semantic Clusters</button>
+      <button class="mode-btn" data-mode="search">🔎 Semantic Search</button>
+      <button class="mode-btn" data-mode="journey">🎯 Journey & Mistakes</button>
+    </div>
+
+    <section id="view-packs">
+      <input class="search" id="searchBox" type="search" placeholder="Search subject, chapter, or chat..." />
+      <div class="tabs" id="subjectTabs"></div>
+      <div id="listRoot"></div>
+    </section>
+
+    <section id="view-semantic" class="hidden">
+      <input class="search" id="semanticSearchBox" type="search" placeholder="Filter cross-folder semantic clusters..." />
+      <div id="semanticRoot"></div>
+    </section>
+
+    <section id="view-search" class="hidden">
+      <input class="search" id="docSearchBox" type="search" placeholder="Search concepts, formulas, Oliveboard, Apps Script across all folders..." />
+      <div id="docSearchRoot"></div>
+    </section>
+
+    <section id="view-journey" class="hidden">
+      <div class="stats-grid" id="journeyStats"></div>
+      <div class="section-title">Top Recurring Weak Topics</div>
+      <div class="card" id="weakTopicsBox"></div>
+      <div class="section-title">Recent Mistakes & Drills</div>
+      <div class="card" style="overflow-x:auto;"><table id="mistakesTable"></table></div>
+      <div class="section-title">Mock Scoreboard</div>
+      <div class="card" style="overflow-x:auto;"><table id="mocksTable"></table></div>
+    </section>
+  </div>
+
+  <div class="bar" id="mixBar">
+    <div class="bar-info" id="mixInfo"></div>
+    <div class="btns">
+      <button id="mixClearBtn">Clear</button>
+      <button class="copy-btn" id="mixCopyBtn">Copy Mix</button>
+    </div>
+  </div>
+
+  <script id="kb-data" type="application/json">__DATA_JSON__</script>
+  <script>
+    const DATA = JSON.parse(document.getElementById('kb-data').textContent);
+    const PROMPT_LINE = "Read every URL above via URL context and answer my question with exact FILE citations.";
+    const DISCOVERY_LINE = "Read the Master Knowledge Base Index via URL context and output only the matching Semantic Cluster, Topic Index (`llms-*.txt`), or Cold Bundle URLs for my question.";
+    const TOPIC_INDEX_LINE = "Read the Topic Index above via URL context and output a single text code block with ONLY the 1 to 8 most relevant Part URLs for my question, followed by:\n" + PROMPT_LINE;
+    let activeSubject = "all";
+    const selected = new Set();
+    let visibleClusters = [];
+    let visibleSearchItems = [];
+
+    function esc(s) {
+      return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+    }
+
+    function copyText(text, btn, labelAfter) {
+      const done = () => {
+        if (!btn) return;
+        const orig = btn.textContent;
+        btn.textContent = labelAfter || "Copied!";
+        btn.classList.add("copied", "ok");
+        setTimeout(() => { btn.textContent = orig; btn.classList.remove("copied", "ok"); }, 1400);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+      } else {
+        fallbackCopy(text, done);
+      }
+    }
+
+    function fallbackCopy(text, done) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(ta);
+      done();
+    }
+
+    function effectiveUrls(p) {
+      return (p.index_urls && p.index_urls.length > 0) ? p.index_urls : p.urls;
+    }
+
+    function updateMixBar() {
+      const bar = document.getElementById("mixBar");
+      const info = document.getElementById("mixInfo");
+      if (selected.size === 0) { bar.classList.remove("show"); return; }
+      let totalUrls = 0;
+      DATA.packs.forEach(p => { if (selected.has(p.name)) totalUrls += effectiveUrls(p).length; });
+      bar.classList.add("show");
+      info.textContent = `Selected: ${selected.size} pack(s) • ${totalUrls} / 20 URLs`;
+      info.classList.toggle("over", totalUrls > 20);
+    }
+
+    document.querySelectorAll(".mode-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        const mode = btn.dataset.mode;
+        ["packs", "semantic", "search", "journey"].forEach(m => {
+          document.getElementById("view-" + m).classList.toggle("hidden", m !== mode);
+        });
+      });
+    });
+
+    function renderQuick() {
+      document.getElementById("subInfo").textContent =
+        `${DATA.repo} • ${DATA.packs.length} pack(s) • ${DATA.semantic_clusters.length} semantic clusters • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
+```

@@ -1,803 +1,586 @@
-# Subject Pack: miscellaneous (Part 60/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 60/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 3/40]
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 28/40]
 
-```javascript
-        if (!(marker.charAt(0) === '`' && info.indexOf('`') !== -1)) {
-          inFence = true;
-          fenceChar = marker.charAt(0);
-          fenceLen = marker.length;
-          fenceBuf = [line];
-          continue;
-        }
-      }
-      rebuilt.push(line);
-    } else {
-      fenceBuf.push(line);
-      const closeRe = new RegExp('^[ \\t]{0,3}' + fenceChar + '{' + fenceLen + ',}[ \\t]*$');
-      if (closeRe.test(line)) {
-        codeBlocks.push(fenceBuf.join('\n'));
-        rebuilt.push('\uE000FENCE' + (codeBlocks.length - 1) + '\uE000');
-        inFence = false;
-        fenceChar = '';
-        fenceLen = 0;
-        fenceBuf = [];
-      }
+```python
+            })
+        neighbors[d1["doc_id"]] = top_links
+
+    clusters = cluster_documents(docs, dense_vecs, tfidf_vecs, unit_labels)
+    synth_md, synth_hash = synthesize_clusters(clusters, doc_map, api_key, prev_graph)
+    if synth_md is not None:
+        SYNTHESIS_PATH.write_text(synth_md, encoding="utf-8")
+
+    graph = {
+        "version": 2,
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "synthesis_hash": synth_hash,
+        "doc_count": len(docs),
+        "embed_unit_count": len(embed_units),
+        "gemini_embedded_units": len(dense_vecs),
+        "embed_api_batches": embed_batches,
+        "clusters": clusters,
+        "duplicates": sorted(duplicates, key=lambda x: x["score"], reverse=True)[:30],
+        "neighbors": neighbors,
+        "docs": {
+            d["doc_id"]: {
+                "doc_type": d["doc_type"],
+                "subject": d["subject"],
+                "title": d["title"],
+                "date": d["date"],
+                "distilled_rel": d["distilled_rel"],
+                "raw_url": d["raw_url"],
+                "distilled_url": d["distilled_url"],
+                "concepts": d["concepts"],
+                "summary": d["summary"][:280],
+            }
+            for d in docs
+        },
     }
-  }
-  if (inFence && fenceBuf.length > 0) {
-    codeBlocks.push(fenceBuf.join('\n'));
-    rebuilt.push('\uE000FENCE' + (codeBlocks.length - 1) + '\uE000');
-  }
+    GRAPH_PATH.write_text(json.dumps(graph, indent=2, ensure_ascii=False), encoding="utf-8")
 
-  let t = rebuilt.join('\n');
+    print(
+        f"semantic.py complete: docs={len(docs)}, units={len(embed_units)}, "
+        f"gemini_units={len(dense_vecs)}, embed_batches={embed_batches}, "
+        f"clusters={len(clusters)}, duplicates={len(duplicates)}"
+    )
 
-  // Step 2: Stash inline code spans
-  const inlineCode = [];
-  t = t.replace(/`[^`\n]+`/g, function(m) {
-    inlineCode.push(m);
-    return '\uE000INLINE' + (inlineCode.length - 1) + '\uE000';
-  });
-
-  // Step 3: Clean UI/grounding artifacts on prose only
-  t = t.replace(/\u200B|\uFEFF/g, '');
-  t = t.replace(/\[([^\]]+)\]\((?:https?:\/\/|mailto:)[^)]+\)/gi, '$1');
-  t = t.replace(/\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]/g, '');
-  t = t.replace(/\(\s*\)/g, '');
-  t = t.replace(/[ \t]+\n/g, '\n');
-  t = t.replace(/\n{3,}/g, '\n\n');
-
-  // Step 4: Restore inline code and fenced code verbatim
-  t = t.replace(/\uE000INLINE(\d+)\uE000/g, function(_, idx) {
-    return inlineCode[Number(idx)] || '';
-  });
-  t = t.replace(/\uE000FENCE(\d+)\uE000/g, function(_, idx) {
-    return codeBlocks[Number(idx)] || '';
-  });
-
-  return t.trim();
-}
-
-function formatChatMarkdown_(fileName, parsed, mtimeMs) {
-  const title = fileName.replace(/\.(json|md|txt|markdown)$/i, '').trim();
-  const updated = formatDate_(new Date(mtimeMs || Date.now()));
-  const out = [
-    '# ' + title,
-    '',
-    '> **Model:** ' + (parsed.model || 'unknown') + ' | **Updated:** ' + updated,
-    ''
-  ];
-
-  for (let i = 0; i < parsed.turns.length; i++) {
-    const turn = parsed.turns[i];
-    out.push(turn.role === 'user' ? '## User' : '## Model');
-    out.push('');
-    out.push(turn.text);
-    out.push('');
-  }
-  return out.join('\n');
-}
-
-function stripTrailingPrompt_(text) {
-  if (!text) return '';
-  return text.replace(/\n{2,}---\s*$/g, '').trim();
-}
-
-function hashTurns_(turns) {
-  const parts = [];
-  for (let i = 0; i < turns.length; i++) {
-    const digest = Utilities.computeDigest(
-      Utilities.DigestAlgorithm.SHA_1,
-      turns[i].role + '|' + turns[i].text,
-      Utilities.Charset.UTF_8
-    );
-    parts.push(
-      digest.map(function(b) {
-        const v = (b < 0) ? b + 256 : b;
-        return ('0' + v.toString(16)).slice(-2);
-      }).join('').slice(0, 12)
-    );
-  }
-  return parts;
-}
-
-// --- DRIVE & HTTP UTILITIES ---
-function getOrCreateFolder_(name) {
-  const iter = DriveApp.getFoldersByName(name);
-  while (iter.hasNext()) {
-    const f = iter.next();
-    if (!f.isTrashed()) return f;
-  }
-  return DriveApp.createFolder(name);
-}
-
-function findFileInFolder_(folder, name) {
-  const iter = folder.getFilesByName(name);
-  while (iter.hasNext()) {
-    const f = iter.next();
-    if (!f.isTrashed()) return f;
-  }
-  return null;
-}
-
-function saveOrUpdateTextFile_(folder, name, content) {
-  const existing = findFileInFolder_(folder, name);
-  if (existing) {
-    existing.setContent(content);
-    return existing;
-  }
-  return folder.createFile(name, content, MimeType.PLAIN_TEXT);
-}
-
-function encodePath_(path) {
-  return path.split('/').map(encodeURIComponent).join('/');
-}
-
-function githubRequest_(method, repo, path, token, payload, ignoreErrors) {
-  const url = 'https://api.github.com/repos/' + repo + path;
-  const opts = {
-    method: method,
-    muteHttpExceptions: true,
-    headers: {
-      'Authorization': 'Bearer ' + token,
-      'Accept': 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28'
-    }
-  };
-  if (payload !== null && payload !== undefined) {
-    opts.contentType = 'application/json';
-    opts.payload = JSON.stringify(payload);
-  }
-  const resp = UrlFetchApp.fetch(url, opts);
-  const code = resp.getResponseCode();
-  const txt = resp.getContentText();
-  if (code >= 200 && code < 300) {
-    return txt ? JSON.parse(txt) : {};
-  }
-  if (ignoreErrors) return null;
-  throw new Error('GitHub ' + method + ' ' + path + ' -> HTTP ' + code + ': ' + txt.slice(0, 300));
-}
-
-function escapeHtml_(s) {
-  return String(s || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function sleep_(ms) {
-  Utilities.sleep(ms);
-}
-
-function formatDate_(d) {
-  return Utilities.formatDate(d, 'UTC', 'yyyy-MM-dd HH:mm') + ' UTC';
-}
+if __name__ == "__main__":
+    main()
 ```
 
-## 2. `inikashx-hub/AI-Studio-pdf-worker`
+### Next Step
+Commit both **`distill.py`** and **`semantic.py`** at repo root (`build-kb.py` and `build-kb.yml` already stay unchanged), then trigger **Build AI Knowledge Bundles → Run workflow** once to populate your `tracker/`, `distilled/`, `core/Weak Areas & Mistake Radar.md` (with Spaced Revision), and `core/Semantic Synthesis.md`.
 
-### Complete File: `.github/workflows/squash-history.yml`
+## User
 
+Gemini 4 hydrogen quota has ran out for today. Is there any any workaround to link another API key to repository?
+
+## Model
+
+**Short answer: Don't link multiple Free-Tier API keys to rotate around the `20 RPD` cap.**
+
+Here is what happens technically and policy-wise under Google's Gemini API rules:
+1. **A 2nd key in the same project gives zero extra quota:** Gemini API limits (`RPM`, `TPM`, `RPD`) are enforced **per Google Cloud project**, not per API key `` ``.
+2. **Rotating keys from multiple Google accounts/free projects violates Google's Terms of Service:** Google APIs ToS **Section 2(d) ("API Limitations")** prohibits circumventing documented rate limits `` `` ``, and developers rotating free-tier accounts frequently hit automated abuse detection / persistent `429` lockouts across keys ``. Because of that, I can't add multi-key rotation workarounds to the repo.
+
+### 3 Compliant Ways to Handle This Without Compromising Quality
+
+#### 1. Make Sure Nothing Else Shares This Project's `20 RPD` (and Note the Reset Time)
+* Free-tier `RPD` resets at **midnight Pacific Time** (**1:30 PM IST**) `` ``.
+* If your `GEMINI_API_KEY` was also used by another AI Studio app/preview or local script, move interactive testing to its own project so automated CI/CD gets the full `20 RPD` ``.
+* Once your initial historical backlog clears, **70–80 chats/day at 10 chats/call = only 7–8 calls/day**, which fits comfortably inside a single `20 RPD` `gemini-4-hydrogen` project.
+
+#### 2. Strictly Flagship-Only Auto-Upgrade Queue (Zero Quality Compromise, `$0`)
+Because you don't want Flash-Lite summaries on your notes, change **one line** in `.github/workflows/build-kb.yml`:
 ```yaml
-name: Squash Git History
-
-on:
-  schedule:
-    - cron: '30 21 * * 6'
-  workflow_dispatch:
-
-concurrency:
-  group: ai-studio-pdf-renderer
-  cancel-in-progress: false
-
-jobs:
-  squash:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Check for pending jobs before squashing
-        id: check
-        run: |
-          if ls jobs/*.json 1> /dev/null 2>&1; then
-            echo "pending=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "pending=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Squash git history safely
-        if: steps.check.outputs.pending == 'false'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan temp-clean-main
-          git add -A
-          git commit -m "Squash git history [skip ci]"
-          git branch -D main
-          git branch -m main
-          git push --force-with-lease=main:${{ github.sha }} origin main
+GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash"
 ```
+With `distill.py` already prioritizing **newest chats first** and flagging `"model": "extractive"` as `is_upgradeable`:
+1. Today's newest chats distill immediately via `gemini-4-hydrogen` → `3.8-flash` → `3.6-flash` (**`60 RPD` = up to `600` chats/day** across those 3 non-lite models on a single key).
+2. Any older backlog beyond today's `60` calls gets a temporary `extractive` placeholder so `build-kb.py` and `semantic.py` still succeed.
+3. After the next **1:30 PM IST** reset, `distill.py` **automatically re-distills** those `extractive` placeholders using `gemini-4-hydrogen`—meaning zero permanent low-quality summaries.
 
-### Surgical Patches for `render.py` and `.github/workflows/build-pdfs.yml`
-*(Because the complete original code for `render.py` and `build-pdfs.yml` sits in pre-`p21` packs not included in your URL list, apply these exact blocks from `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 8/14–9/14]—or paste your current `render.py` and `build-pdfs.yml` and I will merge them in full.)*
+#### 3. Upgrade Just This One Project to Paid Tier 1 (Only Real Way to Remove `20 RPD`)
+* Linking a billing account in Google AI Studio upgrades your project to **Tier 1 immediately** `` ``.
+* You lose the `20 RPD` wall, unlock the `3M`-token Batch API queue ``, and your chat data is no longer used to improve Google products `` ``.
+* At **70–80 chats/day** (~`250K` input + `30K` output tokens/day), `gemini-4-hydrogen` (`$1.50` / `$7.50` per `1M` tokens ``) works out to roughly **~$0.60/day** (with a hard monthly spend cap configurable inside AI Studio ``).
 
-1. **`render.py` — Replace `delete_github_job` & add `18 MB` rollover guard:**
+## User
+
+Can we include Latest Gemini audio models to get audio overviews?. I am also weak in initiating conversation. It will be very helpful for interview preparation if I have a separate toggle for it in page to practice and track my progress
+
+## Model
+
+**Yes — cleanly, for `$0`, and without touching your `gemini-4-hydrogen` distillation quota.**
+
+Google's late-2026 audio lineup separates cleanly into **two models** for your two goals:
+
+### 1. Audio Overviews (`gemini-3.8-flash-tts` + `gemini-3.8-flash-lite-tts`)
+Google's newest speech generation models (`gemini-3.8-flash-tts` and `gemini-3.8-flash-lite-tts`, #1 and #2 on Hume AI's quality index) support **2-speaker podcast dialogue** (`Kore` + `Charon` via `multiSpeakerVoiceConfig`) with turn-level emotion/pacing (`speechMetadata.style`) and vocal tags `` `` ``.
+
+* **Separate Free-Tier Quota:** Both models sit on their own Free-Tier allowance (**`3 RPM` / `10,000 TPM` / `10 RPD` per model = `20 RPD` combined**) `` `` `` ``—meaning generating audio uses **0 calls** from your `gemini-4-hydrogen` (`20 RPD`) or `gemini-embedding-001` (`1,000 RPD`) quotas.
+* **Two Guardrails We Must Build In (from Nov 2026 docs & developer tests):**
+  1. **Keep each overview ~2–3.5 minutes (~400–500 words):** Forum tests on `gemini-3.8-flash-tts` show single continuous clips past ~4:30 can degrade ``, so capping scripts at ~3 minutes (or stitching 2 shorter turns) guarantees crisp playback.
+  2. **Compress `WAV` → `MP3` in GitHub Actions:** Unary `generateContent` returns `24 kHz 16-bit mono WAV` (`~2.9 MB/min`) `` ``. Running `ffmpeg` inside `build-kb.yml` shrinks a 3-minute briefing from **`~8.6 MB` down to `~1.1 MB` `.mp3`**, and a rolling 7-day cap inside `_ai_bundles/audio/` keeps your repo lightweight.
+* **Daily Audio Overviews Generated (`audio.py`, runs once/day):**
+  1. **`daily-briefing.mp3`:** 2-speaker NotebookLM-style podcast reviewing your `Due Today` spaced-repetition mistakes, `Semantic Synthesis.md`, and top `distilled/` takeaways for commute listening.
+  2. **`interview-drill.mp3`:** Spoken SBI PO panelist / Group Exercise scenarios + banking current-affairs talking points so you practice responding to a real voice.
+
+### 2. Dedicated **Conversation Initiation & Interview Practice** Toggle (`index.html`)
+To keep `ai-kb` secure (never exposing your `GEMINI_API_KEY` inside public GitHub Pages HTML), the new **`🎙️ Audio & Interview`** tab works in **two layers**:
+
+#### A. Dedicated Toggle: `🗣️ Initiation Mode` vs `🎯 Full Interview & Audio`
+When you switch on the **`Initiation Mode`** toggle, the page focuses specifically on overcoming the **"first 5 seconds"** freeze:
+* **3-2-1 Speak-First Timer + Mic Recorder:** Plays a prompt (text or pre-generated `gemini-3.8-flash-tts` audio cue), runs a 3-second countdown, records your spoken opening (`MediaRecorder`), and measures **reaction delay** (how quickly you started speaking) + **speaking duration**.
+* **Realistic Initiation Scenarios (built-in + daily refreshed from your `GA` / `chats/`):**
+  * *SBI PO Group Exercise (GE) — Opening as Speaker #1* (using `P-R-E-P`: Point → Reason → Example → Point)
+  * *SBI PO Personal Interview — Entry, "Tell me about yourself", & bridging awkward gaps*
+  * *Casual / Peer / Senior Networking Small Talk* (using `O-B-Q`: Observation → Bridge → Open Question)
+  * *Handling an unfamiliar banking/RBI topic gracefully* (buying thinking time + pivoting cleanly)
+* **Hide/Peek Opener Frameworks:** Optional 1-line starter scaffolding that you can hide once you feel confident.
+
+#### B. Optional Live Voice AI Coach (`Gemini 3.8 Live` / `3.8 Flash` via Browser `localStorage`)
+* You can optionally paste your personal API key into a **"Browser-Only AI Coach"** box (saved *only* in your phone's browser `localStorage`—never committed to Git).
+* When enabled, your browser streams mic audio/text to **`gemini-3.8-live`** (bidirectional WebSocket audio dialogue with sub-second response & natural interruption handling `` `` ``) or evaluates your recorded audio clip via `gemini-3.8-flash`—scoring your **Opener Hook**, **Filler Words**, **Confidence**, and **Natural Follow-up Question**, and replying in character so you keep the conversation going past turn 1!
+* Works **100% offline/without an API key** too using the pre-generated `gemini-3.8-flash-tts` audio prompts, timer, playback, and self-rating.
+
+#### C. Progress Tracking (Both Instant & Git-Persisted)
+* **Instant Tracking (Browser `localStorage`):** Daily initiation streak, average start-latency (goal: `< 3s`), scenario confidence scores (`1–5`), audio playback listen log, and JSON export/backup.
+* **Long-Term KB Sync (1-Tap `[INTERVIEW_TRACK]` Export):** One button copies your session summary as a `[TRACK | Subject: Interview | Topic: Initiation - GE Opener | ...]` log so pasting into AI Studio or `KB/interview[KB]` merges your speaking progress directly into `core/Weak Areas & Mistake Radar.md` and `Journey & Mistakes`.
+
+### Clean Integration Into Your Pipeline (`build-kb.yml`)
+1. `distill.py` → Updates `distilled/`, `journal.json`, `Weak Areas & Mistake Radar.md`
+2. `semantic.py` → Updates `semantic_graph.json` & `Semantic Synthesis.md`
+3. **`audio.py` *(new, runs max 1x/day or manual dispatch)*** → Generates `2` short scripts + calls `gemini-3.8-flash-tts` (with `gemini-3.8-flash-lite-tts` fallback, `21s` pacing) → `ffmpeg` encodes to `_ai_bundles/audio/*.mp3` + writes `_ai_bundles/audio/manifest.json`
+4. `build-kb.py` → Adds the **`🎙️ Audio & Interview`** tab (with the **`🗣️ Initiation Mode`** toggle + audio overview player + progress tracker) to `index.html`
+
+Say **"Go ahead"** (and whether you want **Browser-Only Live Key Coaching** included inside the UI alongside offline mode) and I will generate the complete **`audio.py`**, updated **`build-kb.py`**, and updated **`.github/workflows/build-kb.yml`**.
+
+## User
+
+Go ahead with browser-only toggle included
+
+## Model
+
+Here are the **complete updated files** adding **Daily Gemini Audio Overviews (`gemini-3.8-flash-tts` + `gemini-3.8-flash-lite-tts`)** and the **`🎙️ Audio & Interview` tab** with a dedicated **`🗣️ Initiation Mode` toggle**, **Browser-Only Live AI Coach (`localStorage` key, `gemini-3.8-flash` audio evaluation + `gemini-3.8-live` WebSocket voice roleplay)**, and **local + `[TRACK]`-exportable progress tracking**.
+
+### What Was Verified Against Late-Nov 2026 Docs Before Writing Code
+* **Audio Overview Quota Isolation (`audio.py`):** Runs max **1x/day** (2 tracks: ~2–2.5 min each to avoid long-clip voice drift/degradation) using `gemini-3.8-flash-tts` → `gemini-3.8-flash-lite-tts` (`3 RPM / 10 RPD` separate quota, `24s` sleep), and compresses `24 kHz WAV` → `64 kbps MP3` via `ffmpeg` with 7-day rolling retention so your repo stays small `` ``.
+* **Android Firefox + Chrome Compatible Mic Stack (`build-kb.py`):** Detects `audio/webm` vs `audio/ogg` dynamically for `MediaRecorder`, measures real **acoustic start latency** (`0.1s` precision via `AnalyserNode`), resamples mic audio cleanly to `16 kHz` PCM for **`gemini-3.8-live`** WebSocket (`clientContent` turn mode for 20/20 reliability) ``, and keeps your API key strictly inside browser `localStorage` (never committed to Git).
+
+### File 1 of 3 (New at repo root): `audio.py`
 
 ```python
-MAX_UPLOAD_PDF_BYTES = 18 * 1024 * 1024  # Safe ceiling below Apps Script doPost RAM cap
-
-def delete_github_job(job_path: str, sha: str, token: str, repo: str) -> None:
-    url = f"https://api.github.com/repos/{repo}/contents/{job_path}"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-    }
-    cur_sha = sha
-    for attempt in range(3):
-        resp = requests.delete(
-            url,
-            headers=headers,
-            json={"message": f"Clean processed job {job_path}", "sha": cur_sha},
-            timeout=30,
-        )
-        if resp.status_code in (200, 204, 404):
-            return
-        if resp.status_code in (409, 422, 500, 502, 503):
-            ref = requests.get(url, headers=headers, timeout=30)
-            if ref.status_code == 200:
-                cur_sha = ref.json().get("sha", cur_sha)
-            elif ref.status_code == 404:
-                return
-        print(f"[WARN] delete_github_job attempt {attempt+1} HTTP {resp.status_code}: {resp.text[:200]}")
-        time.sleep(1.5 * (attempt + 1))
-```
-
-In `main()`, right after merging `existing_pdf` + `new_pdf` when `mode == "append"`:
-
-```python
-if mode == "append" and merged_size_bytes > MAX_UPLOAD_PDF_BYTES:
-    print(f"[INFO] Merged PDF ({merged_size_bytes} bytes) exceeds 18MB limit; rolling over to new_part.")
-    mode = "new_part"
-    pdf_bytes_to_upload = new_part_bytes
-```
-
-2. **`.github/workflows/build-pdfs.yml` — Add `has_jobs` early-exit & `/tmp/apt-cache` permissions:**
-
-```yaml
-      - name: Check for pending jobs
-        id: jobs
-        run: |
-          if ls jobs/*.json 1> /dev/null 2>&1; then
-            echo "has_jobs=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_jobs=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Clean apt cache lock permissions
-        if: steps.jobs.outputs.has_jobs == 'true'
-        run: |
-          sudo rm -rf /tmp/apt-cache/partial /tmp/apt-cache/lock || true
-          sudo mkdir -p /tmp/apt-cache/partial
-          sudo chmod -R a+rX /tmp/apt-cache || true
-```
-
-*(Gate the subsequent `apt` / `pip` / `playwright` / `python render.py` steps with `if: steps.jobs.outputs.has_jobs == 'true'`.)*
-
-## 3. `inikashx-hub/ai-kb` (Complete Files)
-
-### Complete File 1: `core/Mentor Profile.md`
-
-```markdown
-# Banking Exam Mentor Profile (SBI PO 2027)
-
-## Target Profile
-- **Primary Benchmark:** SBI PO (covers IBPS PO, IBPS Clerk, SBI Clerk, RRB PO/Clerk automatically)
-- **Target Prelims:** August 2027
-- **Target Mains:** September 2027
-- **Primary Mock Platforms:** Oliveboard, PracticeMock, Guidely, Smartkeeda
-- **Subjects:** Quantitative Aptitude & DI, Reasoning & Puzzles, English Language, General/Banking Awareness & Descriptive
-
----
-
-## Coaching & Tracking Protocol (Paste into AI Studio System Instructions)
-1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
-2. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end of your response so the automated tracker captures it cleanly:
-   `[TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]`
-3. For mock scorecards, summarize Section-wise Score / Attempts / Accuracy / Percentile and emit `[TRACK | ...]` tags for the bottom 2 accuracy/speed drags.
-4. Keep formulas, approximation tricks, and puzzle conditions crisp so weekly distillation preserves every numerical edge case.
-```
-
-### Complete File 2: `.github/scripts/distill.py`
-
-```python
+import base64
 import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import Counter, defaultdict
-from datetime import date, datetime, timezone
+import wave
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-CHATS_DIR = Path("chats")
-DISTILLED_DIR = Path("distilled")
+OUT_AUDIO_DIR = Path("_ai_bundles") / "audio"
 TRACKER_DIR = Path("tracker")
 CORE_DIR = Path("core")
+DISTILLED_DIR = Path("distilled")
+
 JOURNAL_PATH = TRACKER_DIR / "journal.json"
+AUDIO_MANIFEST_TRACKER = TRACKER_DIR / "audio_manifest.json"
+AUDIO_MANIFEST_OUT = OUT_AUDIO_DIR / "manifest.json"
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
-BRANCH = os.environ.get("KB_BRANCH", "main")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
 
-# Pacing designed for 70-80 chats/day within Free Tier RPM/RPD limits
-PACK_MAX_CHATS = 5
-PACK_MAX_CHARS = 55000
-MAX_PER_CHAT_CHARS = 14000
-MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", "16"))
-RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "13.0"))
-
-DEFAULT_MODELS = [
-    "gemini-4-hydrogen",
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
+SCRIPT_MODELS = [
+    m.strip()
+    for m in os.environ.get(
+        "GEMINI_AUDIO_SCRIPT_MODELS",
+        "gemini-3.8-flash,gemini-4-hydrogen,gemini-3.6-flash,gemini-3.5-flash-lite",
+    ).split(",")
+    if m.strip()
+]
+TTS_MODELS = [
+    m.strip()
+    for m in os.environ.get(
+        "GEMINI_TTS_MODELS",
+        "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts",
+    ).split(",")
+    if m.strip()
 ]
 
-PRELIMS_TARGET = date(2027, 8, 15)
-MAINS_TARGET = date(2027, 9, 20)
+# Free Tier TTS is 3 RPM / 10,000 TPM / 10 RPD per model -> >=22s spacing
+TTS_SLEEP_SEC = float(os.environ.get("TTS_SLEEP_SEC", "23.0"))
+RETENTION_DAYS = 7
 
-TRACK_RE = re.compile(
-    r"\[TRACK\s*\|\s*Subject:\s*([^|\]]+)\|\s*Topic:\s*([^|\]]+)\|\s*Platform:\s*([^|\]]+)\|\s*Error:\s*([^|\]]+)\|\s*Action:\s*([^\]]+)\]",
-    re.IGNORECASE,
-)
+SCRIPT_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "title": {"type": "STRING"},
+        "focus_topics": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "turns": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "speaker": {"type": "STRING"},
+                    "style": {"type": "STRING"},
+                    "text": {"type": "STRING"},
+                },
+                "required": ["speaker", "style", "text"],
+            },
+        },
+    },
+    "required": ["title", "focus_topics", "turns"],
+}
 
-def sha1_text(text: str) -> str:
-    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
-
-def read_text_safe(p: Path) -> str:
-    return p.read_text(encoding="utf-8", errors="ignore")
+def read_text_safe(p: Path, limit: int = 8000) -> str:
+    if not p.exists():
+        return ""
+    return p.read_text(encoding="utf-8", errors="ignore")[:limit]
 
 def strip_fence(s: str) -> str:
+    fence = "`" * 3
     s = s.strip()
-    s = re.sub(r"^```(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
-    s = re.sub(r"\n?```\s*$", "", s)
+    s = re.sub(rf"^{fence}(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
+    s = re.sub(rf"\n?{fence}\s*$", "", s)
     return s.strip()
 
-def trim_chat_text(text: str, limit: int = MAX_PER_CHAT_CHARS) -> str:
-    if len(text) <= limit:
-        return text
-    head = int(limit * 0.55)
-    tail = limit - head - 80
-    return (
-        text[:head].rstrip()
-        + "\n\n[... middle turns trimmed for distillation budget ...]\n\n"
-        + text[-tail:].lstrip()
+def load_json_safe(p: Path, default):
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            pass
+    return default
+
+def gather_context_for_audio() -> tuple[str, str]:
+    radar = read_text_safe(CORE_DIR / "Weak Areas & Mistake Radar.md", 3500)
+    synth = read_text_safe(CORE_DIR / "Semantic Synthesis.md", 3000)
+    mocks = read_text_safe(CORE_DIR / "Mock Scoreboard.md", 2000)
+    timeline = read_text_safe(CORE_DIR / "Preparation Timeline.md", 1200)
+
+    journal = load_json_safe(JOURNAL_PATH, {"chats": {}})
+    chats = sorted(
+        journal.get("chats", {}).values(),
+        key=lambda c: (c.get("date", ""), c.get("mtime", 0)),
+        reverse=True,
     )
 
-def infer_subject(rel_path: str) -> str:
-    parts = Path(rel_path).parts
-    if len(parts) >= 3 and parts[0] == "chats":
-        return parts[1].lower()
-    return "miscellaneous"
+    recent_notes = []
+    ga_notes = []
+    for c in chats[:18]:
+        line = f"- [{c.get('subject', 'misc')}] {c.get('title', '')}: {c.get('summary', '')[:260]}"
+        if len(recent_notes) < 8:
+            recent_notes.append(line)
+        subj = (c.get("subject") or "").lower()
+        if any(k in subj for k in ("general", "ga", "gk", "bank", "english", "current")) and len(ga_notes) < 6:
+            ga_notes.append(line)
 
-def discover_chat_files():
-    if not CHATS_DIR.exists():
-        return []
-    out = []
-    for p in CHATS_DIR.rglob("*"):
-        if not p.is_file():
-            continue
-        if p.name.lower() == "readme.md" or p.name.startswith("."):
-            continue
-        if p.suffix.lower() not in {".md", ".txt"}:
-            continue
-        rel = p.relative_to(Path(".")).as_posix()
-        txt = read_text_safe(p).strip()
-        if len(txt) < 40:
-            continue
-        st = p.stat()
-        out.append({
-            "rel_path": rel,
-            "path": p,
-            "subject": infer_subject(rel),
-            "title": p.stem,
-            "mtime": st.st_mtime,
-            "date": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%d"),
-            "text": txt,
-            "sha1": sha1_text(txt),
-        })
-    return out
+    study_ctx = (
+        f"{timeline}\n\n{radar}\n\n{synth}\n\n"
+        f"Recent Distilled Notes:\n" + ("\n".join(recent_notes) or "- None yet.")
+    )
+    interview_ctx = (
+        f"{timeline}\n\n{mocks}\n\n{radar}\n\n"
+        f"Recent GA/Banking/Communication Notes:\n" + ("\n".join(ga_notes or recent_notes[:5]) or "- General SBI PO prep.")
+    )
+    return study_ctx[:14000], interview_ctx[:12000]
 
-def parse_explicit_tracks(text: str):
-    hits = []
-    for m in TRACK_RE.finditer(text):
-        hits.append({
-            "subject": m.group(1).strip(),
-            "topic": m.group(2).strip(),
-            "platform": m.group(3).strip(),
-            "error": m.group(4).strip(),
-            "action": m.group(5).strip(),
-        })
-    return hits
-
-def extractive_fallback(item: dict) -> dict:
-    text = item["text"]
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(">")]
-    # Pull headings & bullet takeaways
-    bullets = []
-    for ln in lines:
-        if ln.startswith(("#", "-", "*", "1.", "2.", "3.")) and len(ln) > 12:
-            bullets.append(ln.lstrip("#*-0123456789. ").strip()[:220])
-        if len(bullets) >= 6:
-            break
-    if not bullets:
-        bullets = [ln[:220] for ln in lines[:4]]
-
-    summary = " ".join(bullets[:2])[:420]
-    if not summary:
-        summary = text[:320].replace("\n", " ")
-
-    # Lightweight keyword extraction
-    words = re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}", item["title"] + " " + summary)
-    stop = {"this", "that", "with", "from", "have", "what", "when", "where", "which", "your", "model", "user", "into", "about", "there", "these"}
-    concepts = []
-    for w in words:
-        wl = w.lower()
-        if wl not in stop and wl not in concepts:
-            concepts.append(wl)
-        if len(concepts) >= 8:
-            break
-
-    return {
-        "rel_path": item["rel_path"],
-        "summary": summary,
-        "key_facts": bullets[:5],
-        "concepts": concepts,
-        "mistakes": parse_explicit_tracks(text),
-        "mocks": [],
-        "model": "extractive",
-    }
-
-def call_gemini_pack(pack_items: list, models: list, api_key: str) -> tuple:
-    payload_blocks = []
-    for idx, it in enumerate(pack_items, 1):
-        trimmed = trim_chat_text(it["text"])
-        payload_blocks.append(
-            f"=== CHAT {idx} ===\n"
-            f"rel_path: {it['rel_path']}\n"
-            f"subject: {it['subject']}\n"
-            f"title: {it['title']}\n"
-            f"date: {it['date']}\n"
-            f"content:\n{trimmed}\n"
+def generate_dialogue_script(
+    kind: str,
+    context_text: str,
+    speaker_a: str,
+    speaker_b: str,
+    api_key: str,
+) -> dict | None:
+    if kind == "briefing":
+        goal = (
+            f"Write an energetic, high-signal 2-speaker study podcast script between '{speaker_a}' (curious peer/host) "
+            f"and '{speaker_b}' (sharp SBI PO 2027 mentor) summarizing the user's Due Today mistakes, "
+            "recurring weak areas, semantic patterns, and recent takeaways."
+        )
+    else:
+        goal = (
+            f"Write a practical 2-speaker SBI PO Interview & Conversation Initiation audio drill between "
+            f"'{speaker_a}' (interviewer/panelist) and '{speaker_b}' (communication coach). "
+            "Include 2 realistic conversation-opening/Group Exercise prompts where the listener should pause and speak first, "
+            "followed by crisp model 2-sentence openers using O-B-Q or P-R-E-P frameworks and 2 banking/current-affairs talking points."
         )
 
     prompt = (
-        "You are distilling study & engineering chats for an SBI PO 2027 aspirant and developer.\n"
-        "Return a valid JSON object with a top-level key 'items' containing one object per chat.\n"
-        "Schema per item:\n"
-        "{\n"
-        '  "rel_path": "exact rel_path provided",\n'
-        '  "summary": "2-4 dense sentences capturing core goal, method, formulas/architecture, and conclusion",\n'
-        '  "key_facts": ["3 to 6 crisp, actionable bullets or formulas or code decisions"],\n'
-        '  "concepts": ["5 to 10 normalized lowercase topic tags/keywords for semantic linking"],\n'
-        '  "mistakes": [{"subject": "", "topic": "", "platform": "", "error": "", "action": ""}],\n'
-        '  "mocks": [{"platform": "", "exam": "", "score": "", "percentile": "", "weakest_area": ""}]\n'
-        "}\n"
-        "Preserve any explicit [TRACK | ...] items accurately inside 'mistakes'. Do not omit any chat.\n\n"
-        + "\n".join(payload_blocks)
+        f"{goal}\n\n"
+        "Strict constraints:\n"
+        f"- Exactly 10 to 12 alternating turns total (~300 to 380 words total, ~2 minutes spoken).\n"
+        f"- speaker MUST be strictly '{speaker_a}' or '{speaker_b}'.\n"
+        "- style should be 2-4 words (e.g. 'warm and upbeat', 'calm and analytical').\n"
+        "- Avoid markdown bullets, URLs, or symbols in spoken text; write natural spoken phrasing.\n\n"
+        f"CONTEXT:\n{context_text}"
     )
 
     body = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {
-            "temperature": 0.2,
             "responseMimeType": "application/json",
+            "responseSchema": SCRIPT_SCHEMA,
         },
     }).encode("utf-8")
 
-    for model in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
-        req = urllib.request.Request(
-            url,
-            data=body,
-            headers={"Content-Type": "application/json"},
-            method="POST",
+    for model in SCRIPT_MODELS:
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
         )
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=90) as resp:
                 raw = json.loads(resp.read().decode("utf-8"))
-            cand = raw["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(strip_fence(cand))
-            items = parsed.get("items", parsed if isinstance(parsed, list) else [])
-            if isinstance(items, list) and items:
-                return items, model
-        except urllib.error.HTTPError as e:
-            err_txt = e.read().decode("utf-8", errors="ignore")[:240]
-            print(f"[WARN] Model {model} HTTP {e.code}: {err_txt}")
-            if e.code in (400, 404, 429, 500, 503):
+            cands = raw.get("candidates") or []
+            parts = (cands[0].get("content") or {}).get("parts") if cands else []
+            txt = (parts[0].get("text") or "") if parts else ""
+            if not txt:
                 continue
-            break
-        except Exception as e:
-            print(f"[WARN] Model {model} failed: {e}")
+            parsed = json.loads(strip_fence(txt))
+            turns = parsed.get("turns") or []
+            if turns:
+                clean_turns = []
+                for idx, t in enumerate(turns[:12]):
+                    sp = str(t.get("speaker", "")).strip()
+                    if sp not in (speaker_a, speaker_b):
+                        sp = speaker_a if idx % 2 == 0 else speaker_b
+                    clean_turns.append({
+                        "speaker": sp,
+                        "style": str(t.get("style", "clear and conversational")).strip()[:40],
+                        "text": str(t.get("text", "")).strip()[:420],
+                    })
+                parsed["turns"] = [t for t in clean_turns if t["text"]]
+                parsed["script_model"] = model
+                return parsed
+        except urllib.error.HTTPError as e:
+            print(f"[WARN] Audio script model {model} HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')[:180]}")
             continue
+        except Exception as e:
+            print(f"[WARN] Audio script model {model} failed: {e}")
+            continue
+    return None
 
-    return None, "extractive"
-
-def load_journal() -> dict:
-    if JOURNAL_PATH.exists():
-        try:
-            data = json.loads(read_text_safe(JOURNAL_PATH))
-            if isinstance(data, dict):
-                data.setdefault("chats", {})
-                return data
-        except Exception:
-            pass
-    return {"version": 2, "updated_at": "", "chats": {}}
-
-def write_distilled_card(item: dict, rec: dict) -> str:
-    subj = item["subject"]
-    out_dir = DISTILLED_DIR / subj
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_file = out_dir / f"{item['path'].stem}.md"
-    rel_dist = out_file.relative_to(Path(".")).as_posix()
-    src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
-
-    lines = [
-        f"# {item['title']} (Distilled)",
-        "",
-        f"- **Subject:** `{subj}` | **Date:** {item['date']} | **Engine:** `{rec.get('model', 'extractive')}`",
-        f"- **Source:** `{item['rel_path']}` ([raw]({src_url}))",
-        f"- **Concepts:** {', '.join(rec.get('concepts', [])) or 'general'}",
-        "",
-        "## Summary",
-        rec.get("summary", "").strip(),
-        "",
-        "## Key Takeaways & Formulas",
+def synthesize_multispeaker_wav(
+    turns: list[dict],
+    speaker_a: str,
+    voice_a: str,
+    speaker_b: str,
+    voice_b: str,
+    api_key: str,
+) -> tuple[bytes | None, str]:
+    parts = [
+        {
+            "text": t["text"],
+            "speechMetadata": {
+                "speaker": t["speaker"],
+                "style": t.get("style") or "natural and clear",
+            },
+        }
+        for t in turns
+        if t.get("text")
     ]
-    for kf in rec.get("key_facts", []):
-        lines.append(f"- {kf}")
+    if not parts:
+        return None, ""
 
-    mistakes = rec.get("mistakes", [])
-    if mistakes:
-        lines.extend(["", "## Mistakes & Drills"])
-        for m in mistakes:
-            lines.append(
-                f"- **{m.get('subject', subj)} / {m.get('topic', 'General')}** "
-                f"({m.get('platform', 'Self')} — {m.get('error', 'Review')}): {m.get('action', '')}"
-            )
+    payload = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "multiSpeakerVoiceConfig": {
+                    "speakerVoiceConfigs": [
+                        {"speaker": speaker_a, "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_a}}},
+                        {"speaker": speaker_b, "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_b}}},
+                    ]
+                }
+            },
+        },
+    }
+    body = json.dumps(payload).encode("utf-8")
 
-    mocks = rec.get("mocks", [])
-    if mocks:
-        lines.extend(["", "## Mock Snapshot"])
-        for mk in mocks:
-            lines.append(
-                f"- **{mk.get('platform', 'Mock')}** ({mk.get('exam', 'SBI PO')}): "
-                f"Score `{mk.get('score', '-')}` | Percentile `{mk.get('percentile', '-')}` | "
-                f"Focus: {mk.get('weakest_area', '-')}"
-            )
-
-    lines.append("")
-    out_file.write_text("\n".join(lines), encoding="utf-8")
-    return rel_dist
-
-def rebuild_core_trackers(journal: dict) -> None:
-    CORE_DIR.mkdir(parents=True, exist_ok=True)
-    chats = journal.get("chats", {})
-
-    all_mistakes = []
-    all_mocks = []
-    topic_counts = Counter()
-    error_counts = Counter()
-    by_subject = defaultdict(list)
-
-    for rel, rec in chats.items():
-        for m in rec.get("mistakes", []):
-            subj = (m.get("subject") or rec.get("subject") or "General").strip()
-            topic = (m.get("topic") or "General").strip()
-            err = (m.get("error") or "Review").strip()
-            plat = (m.get("platform") or "Self").strip()
-            act = (m.get("action") or "").strip()
-            entry = {
-                "date": rec.get("date", ""),
-                "subject": subj,
-                "topic": topic,
-                "platform": plat,
-                "error": err,
-                "action": act,
-                "source": rel,
-            }
-            all_mistakes.append(entry)
-            topic_counts[(subj, topic)] += 1
-            error_counts[err] += 1
-            by_subject[subj].append(entry)
-
-        for mk in rec.get("mocks", []):
-            all_mocks.append({
-                "date": rec.get("date", ""),
-                "platform": mk.get("platform", "Mock"),
-                "exam": mk.get("exam", "SBI PO"),
-                "score": mk.get("score", "-"),
-                "percentile": mk.get("percentile", "-"),
-                "weakest_area": mk.get("weakest_area", "-"),
-                "source": rel,
-            })
-
-    # 1. Weak Areas & Mistake Radar.md
-    radar = [
-        "# Weak Areas & Mistake Radar",
-        "",
-        f"> Auto-generated on `{date.today().isoformat()}` | Tracked Mistakes: **{len(all_mistakes)}**",
-        "",
-        "## Top Recurring Weak Topics",
-    ]
-    if topic_counts:
-        for (subj, topic), cnt in topic_counts.most_common(15):
-            radar.append(f"- **{subj} → {topic}** ({cnt}x)")
-    else:
-        radar.append("- No `[TRACK | ...]` or mock errors logged yet.")
-
-    radar.extend(["", "## Error Type Breakdown"])
-    if error_counts:
-        for err, cnt in error_counts.most_common(10):
-            radar.append(f"- **{err}:** {cnt}")
-    else:
-        radar.append("- Pending first tracked session.")
-
-    radar.extend(["", "## Recent Mistake Log & Action Drills"])
-    for e in sorted(all_mistakes, key=lambda x: x["date"], reverse=True)[:30]:
-        radar.append(
-            f"- `{e['date']}` **{e['subject']} / {e['topic']}** "
-            f"[{e['platform']} · {e['error']}]: {e['action']}"
+    for model in TTS_MODELS:
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
         )
-    (CORE_DIR / "Weak Areas & Mistake Radar.md").write_text("\n".join(radar) + "\n", encoding="utf-8")
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=150) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            cands = raw.get("candidates") or []
+            cparts = (cands[0].get("content") or {}).get("parts") if cands else []
+            for p in cparts:
+                inline = p.get("inlineData") or {}
+                b64 = inline.get("data")
+                if b64:
+                    audio_bytes = base64.b64decode(b64)
+                    # Wrap raw PCM L16 with a 24kHz mono WAV header if needed
+                    if not audio_bytes.startswith(b"RIFF"):
+                        import io
+                        buf = io.BytesIO()
+                        with wave.open(buf, "wb") as wf:
+                            wf.setnchannels(1)
+                            wf.setsampwidth(2)
+                            wf.setframerate(24000)
+                            wf.writeframes(audio_bytes)
+                        audio_bytes = buf.getvalue()
+                    return audio_bytes, model
+        except urllib.error.HTTPError as e:
+            print(f"[WARN] TTS model {model} HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')[:220]}")
+            continue
+        except Exception as e:
+            print(f"[WARN] TTS model {model} failed: {e}")
+            continue
+    return None, ""
 
-    # 2. Mock Scoreboard.md
-    sb = [
-        "# Mock Scoreboard (SBI PO 2027)",
-        "",
-        f"> Updated `{date.today().isoformat()}` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda",
-        "",
-        "| Date | Platform | Exam | Score | Percentile | Weakest Area |",
-        "|---|---|---|---|---|---|",
-    ]
-    if all_mocks:
-        for mk in sorted(all_mocks, key=lambda x: x["date"], reverse=True)[:40]:
-            sb.append(
-                f"| {mk['date']} | {mk['platform']} | {mk['exam']} | "
-                f"{mk['score']} | {mk['percentile']} | {mk['weakest_area']} |"
+def save_compressed_audio(wav_bytes: bytes, out_stem: Path) -> Path:
+    wav_path = out_stem.with_suffix(".wav")
+    mp3_path = out_stem.with_suffix(".mp3")
+    wav_path.write_bytes(wav_bytes)
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        try:
+            proc = subprocess.run(
+                [ffmpeg_bin, "-y", "-i", str(wav_path), "-ac", "1", "-ar", "24000", "-b:a", "64k", str(mp3_path)],
+                capture_output=True,
+                text=True,
+                timeout=60,
             )
-    else:
-        sb.append("| - | - | SBI PO | - | - | Log a scorecard in any chat to populate |")
-    (CORE_DIR / "Mock Scoreboard.md").write_text("\n".join(sb) + "\n", encoding="utf-8")
+            if proc.returncode == 0 and mp3_path.exists() and mp3_path.stat().st_size > 1000:
+                wav_path.unlink(missing_ok=True)
+                return mp3_path
+        except Exception as e:
+            print(f"[WARN] ffmpeg compression fallback to WAV: {e}")
+    return wav_path
 
-    # 3. Preparation Timeline.md
-    today = date.today()
-    days_prelims = (PRELIMS_TARGET - today).days
-    days_mains = (MAINS_TARGET - today).days
-    phase = (
-        "Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI"
-        if days_prelims > 180
-        else ("Phase 2: Speed Drills & Sectional Mocks" if days_prelims > 60 else "Phase 3: Full-Length Prelims Sprint & Mistake Pruning")
-    )
-    tl = [
-        "# SBI PO 2027 Preparation Timeline",
-        "",
-        f"- **Current Date:** {today.isoformat()}",
-        f"- **Days to Prelims (~Aug 2027):** **{days_prelims} days**",
-        f"- **Days to Mains (~Sep 2027):** **{days_mains} days**",
-        f"- **Active Phase:** {phase}",
-        f"- **Total Distilled Chats:** {len(chats)}",
-        "",
-        "## Weekly Focus Priorities",
-        "- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.",
-        "- Review top 3 recurring items in `core/Weak Areas & Mistake Radar.md` before every weekend mock.",
-    ]
-    (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
+def prune_old_audio(manifest: dict) -> None:
+    cutoff = (date.today() - timedelta(days=RETENTION_DAYS)).isoformat()
+    kept_tracks = []
+    active_files = set()
+    for tr in manifest.get("tracks", []):
+        if tr.get("date", "") >= cutoff:
+            fpath = Path(tr.get("rel_path", ""))
+            if fpath.exists():
+                kept_tracks.append(tr)
+                active_files.add(fpath.name)
+    for f in OUT_AUDIO_DIR.glob("*"):
+        if f.name == "manifest.json":
+            continue
+        if f.name not in active_files:
+            f.unlink(missing_ok=True)
+    manifest["tracks"] = kept_tracks
 
 def main() -> None:
     TRACKER_DIR.mkdir(parents=True, exist_ok=True)
-    DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
-    CORE_DIR.mkdir(parents=True, exist_ok=True)
+    OUT_AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
+    today_str = date.today().isoformat()
+    force_audio = os.environ.get("FORCE_AUDIO", "0").strip() == "1"
+    enabled = os.environ.get("ENABLE_AUDIO_OVERVIEWS", "1").strip() == "1"
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
-    models = env_models or DEFAULT_MODELS
 
-    journal = load_journal()
-    chats_map = journal["chats"]
-    discovered = discover_chat_files()
-    discovered_paths = {d["rel_path"] for d in discovered}
+    manifest = load_json_safe(
+        AUDIO_MANIFEST_TRACKER,
+        {"last_generated_date": "", "tracks": []},
+    )
 
-    # Prune deleted chats from journal & distilled/
-    for old_rel in list(chats_map.keys()):
-        if old_rel not in discovered_paths:
-            old_dist = chats_map[old_rel].get("distilled_path")
-            if old_dist and Path(old_dist).exists():
-                Path(old_dist).unlink()
-            del chats_map[old_rel]
+    if not enabled or not api_key:
+        print("audio.py: skipped (disabled or missing GEMINI_API_KEY).")
+        prune_old_audio(manifest)
+        AUDIO_MANIFEST_OUT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+        return
 
-    # Clean empty dirs in distilled/
-    for d in sorted(DISTILLED_DIR.rglob("*"), reverse=True):
-        if d.is_dir() and not any(d.iterdir()):
-            d.rmdir()
+    # Only generate once per UTC day unless manually forced via workflow_dispatch
+    already_today = manifest.get("last_generated_date") == today_str and any(
+        t.get("date") == today_str and Path(t.get("rel_path", "")).exists()
+        for t in manifest.get("tracks", [])
+    )
+    if already_today and not force_audio:
+        print(f"audio.py: already generated audio for {today_str}; reusing cached tracks.")
+        prune_old_audio(manifest)
+        AUDIO_MANIFEST_OUT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+        return
 
-    to_process = []
-    for item in discovered:
-        prev = chats_map.get(item["rel_path"])
-        is_new_or_changed = (not prev) or (prev.get("sha1") != item["sha1"]) or (not prev.get("distilled_path")) or (not Path(prev["distilled_path"]).exists())
-        is_upgradeable = bool(api_key and prev and prev.get("model") == "extractive")
-        if is_new_or_changed or is_upgradeable:
-            # New/changed chats take strict priority over retrying extractive upgrades
-            priority = 1 if is_new_or_changed else 0
-            to_process.append((priority, item["mtime"], item))
+    study_ctx, interview_ctx = gather_context_for_audio()
+    specs = [
+        {
+            "kind": "briefing",
+            "slug": f"daily-briefing-{today_str}",
+            "label": "Daily Study & Mistake Briefing",
+            "ctx": study_ctx,
+            "speaker_a": "Host",
+            "voice_a": "Kore",
+            "speaker_b": "Mentor",
+            "voice_b": "Charon",
+        },
+        {
+            "kind": "interview",
+            "slug": f"interview-drill-{today_str}",
+            "label": "SBI PO Initiation & Interview Drill",
+            "ctx": interview_ctx,
+            "speaker_a": "Panelist",
+            "voice_a": "Charon",
+            "speaker_b": "Coach",
+            "voice_b": "Kore",
+        },
+    ]
 
-    to_process.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    pending_items = [x[2] for x in to_process]
+    generated_any = False
+    for idx, sp in enumerate(specs):
+        script = generate_dialogue_script(
+            sp["kind"], sp["ctx"], sp["speaker_a"], sp["speaker_b"], api_key
+        )
+        if not script or not script.get("turns"):
+            continue
 
-    # Build packed batches (<= 5 chats and <= 55KB per call)
-    packs = []
-    cur_pack = []
-    cur_chars = 0
-    for it in pending_items:
-        sz = min(len(it["text"]), MAX_PER_CHAT_CHARS)
-        if cur_pack and (len(cur_pack) >= PACK_MAX_CHATS or cur_chars + sz > PACK_MAX_CHARS):
-            packs.append(cur_pack)
-            cur_pack = []
-            cur_chars = 0
-        cur_pack.append(it)
-        cur_chars += sz
-    if cur_pack:
-        packs.append(cur_pack)
+        if idx > 0 and generated_any:
+            time.sleep(TTS_SLEEP_SEC)
 
-    api_calls = 0
-    processed_count = 0
-    for idx, pack in enumerate(packs):
-        llm_results = None
-        used_model = "extractive"
+        wav_bytes, tts_model = synthesize_multispeaker_wav(
+            script["turns"],
+            sp["speaker_a"],
+            sp["voice_a"],
+            sp["speaker_b"],
+            sp["voice_b"],
+            api_key,
+        )
+        if not wav_bytes:
+            continue
 
-        if api_key and api_calls < MAX_CALLS_PER_RUN:
-            if api_calls > 0:
-                time.sleep(RPM_SLEEP_SEC)
-            llm_results, used_model = call_gemini_pack(pack, models, api_key)
-            api_calls += 1
+        saved_path = save_compressed_audio(wav_bytes, OUT_AUDIO_DIR / sp["slug"])
+        rel_path = saved_path.as_posix()
+        # Replace same-day entry if forced regeneration
+        manifest["tracks"] = [
+            t for t in manifest.get("tracks", []) if t.get("rel_path") != rel_path
+        ]
+        manifest["tracks"].insert(
+            0,
+            {
+                "id": sp["slug"],
+                "kind": sp["kind"],
+                "label": sp["label"],
+                "title": script.get("title") or sp["label"],
+                "date": today_str,
+                "topics": script.get("focus_topics", [])[:6],
+                "script_model": script.get("script_model", ""),
+                "tts_model": tts_model,
+                "rel_path": rel_path,
+                "pages_path": rel_path,
+                "raw_url": f"{RAW_BASE}/{rel_path}",
+                "transcript": [f"{t['speaker']}: {t['text']}" for t in script["turns"]],
+                "size_kb": round(saved_path.stat().st_size / 1024.0, 1),
+            },
+        )
+        generated_any = True
 
-        by_path = {}
-        if llm_results:
-            for r in llm_results:
-                rp = r.get("rel_path")
-                if rp:
-                    by_path[rp] = r
+    if generated_any:
+        manifest["last_generated_date"] = today_str
+        manifest["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        for item in pack:
-            r = by_path.get(item["rel_path"])
-            if r:
-                # Merge explicit [TRACK] tags so none are ever dropped
-                explicit = parse_explicit_tracks(item["text"])
-                existing_mistakes = r.get("mistakes") or []
-                seen_keys = {(m.get("topic", "").lower(), m.get("error", "").lower()) for m in existing_mistakes}
-                for ex in explicit:
-                    if (ex["topic"].lower(), ex["error"].lower()) not in seen_keys:
-                        existing_mistakes.append(ex)
+    prune_old_audio(manifest)
+    AUDIO_MANIFEST_TRACKER.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    AUDIO_MANIFEST_OUT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"audio.py complete: active_tracks={len(manifest.get('tracks', []))}, generated_today={generated_any}")
 
-                rec = {
-                    "sha1": item["sha1"],
-                    "subject": item["subject"],
-                    "title": item["title"],
-                    "date": item["date"],
-                    "mtime": item["mtime"],
-                    "model": used_model,
-                    "summary": str(r.get("summary", "")).strip(),
-                    "key_facts": [str(k).strip() for k in (r.get("key_facts") or []) if str(k).strip()],
-                    "concepts": [str(c).strip().lower() for c in (r.get("concepts") or []) if str(c).strip()],
+if __name__ == "__main__":
+    main()
 ```
+
+### File 2 of 3 (Updated at repo root): `build-kb.py`
+
+*(Includes everything from your previous working `build-kb.py` + `🎙️ Audio & Interview` tab with **Audio Overviews Player**, **`🗣️ Initiation Mode` Toggle**, **3-2-1 Acoustic Speech-Latency Timer**, **Browser-Only Live Key Coaching (`gemini-3.8-flash` & `gemini-3.8-live`)**, and **Progress Tracker + `[TRACK]` Exporter**.)*

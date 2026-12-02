@@ -1,791 +1,745 @@
-# Subject Pack: miscellaneous (Part 43/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 43/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 11/25]
-
-188. **What is Jan Samarth Portal?**
-
-**Answer:** Jansamarth is a one stop digital platform for linking government sponsored loans and subsidies.
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Digital Loan Portal · Current Affairs
-
-189. **Statement type Qs about Self Help Group proposed under NRLM?**
-
-**Answer:** Not provided in source
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Livelihood Mission SHG · Current Affairs
-
-190. **Which of the following Yojana is for senior citizens?**
-
-**Answer:** Pradhan Mantri Vaya Vandana Yojana
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Pension Schemes · Current Affairs
-
-191. **Government of India has increased the insurance premium rates to \_\_\_\_\_\_\_\_ from Rs.**
-
-**Answer:** 330 per annum for Pradhan Mantri Jeevan Jyoti Bima Yojana (PMJJBY). Rs. 436 per annum
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Insurance Scheme Reform · Current Affairs
-
-192. **Ken-Betwa Link Project (KBLP) is India's 1st River Linking Project between which States?**
-
-**Answer:** Madhya Pradesh & Uttar Pradesh
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Infrastructure Projects · Current Affairs
-
-193. **The Union Cabinet approved the Development of New Greenfield Airport in \_\_\_\_\_\_\_\_\_\_. -** **Dholera, Gujarat**
-
-**Answer:** Not provided in source
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Aviation Infrastructure · Current Affairs
-
-194. **Which of the following workers are eligible for the 'Donate-a-Pension' scheme?**
-
-**Answer:** -Domestic workers, Drivers, Helpers, Care Givers, Nurses.
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Pension Eligibility · Current Affairs
-
-195. **Name the scheme that was launched in 2017 for pushing sports schemes?**
-
-**Answer:** Khelo India Youth Games
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Sports Promotion · Current Affairs
-
-196. **In which state PM Narendra Modi lays foundation stone of Multi Modal Logistics Park?**
-
-**Answer:** -Karnataka
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Logistics Infrastructure · Current Affairs
-
-197. **Which of the following schemes is to promote women in agriculture?**
-
-**Answer:** Mahila Kisan Sashaktikaran Pariyojana
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Agriculture Women Empowerment · Current Affairs
-
-198. **Union Civil Aviation Minister Jyotiraditya Scindia inaugurated (in March'22) the India's first Drone School in which city?**
-
-**Answer:** Gwalior, Madhya Pradesh
-
-RBI Assistant Mains Exam 2022 · 2022 · Drone School Inauguration · Current Affairs
-
-199. **The Ministry of Civil Aviation announced (in March'22) that the Indian Government planned to develop 220 new airports by which year?**
-
-**Answer:** 2025
-
-RBI Assistant Mains Exam 2022 · 2022 · Infrastructure Development Goal · Current Affairs
-
-200. **Under SIDBI -ARISE Scheme, what is the Maximum Quantum Assistance provided to the borrowers?**
-
-**Answer:** Rs.3 Crore
-
-RBI Assistant Mains Exam 2022 · 2022 · SIDBI Loan Assistance · Current Affairs
-
-201. **Name the MSME Public Procurement Policy Monitoring Portal. -MSME Sambandh**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2022 · 2022 · MSME Procurement Portal · Current Affairs
-
-202. **The PLI scheme was extended to promote MMF. What does the second 'M' in 'MMF' stand for?**
-
-**Answer:** -Made (Man-Made Fabric)
-
-SBI PO Mains Exam 2022 · 2022 · PLI Scheme Details · Current Affairs
-
-203. **Statement based Question -7 PM MITRA parks**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2022 · 2022 · PM MITRA Parks · Current Affairs
-
-204. **Statement based question**
-
-**Answer:** PM Awas Yojana
-
-SBI PO Mains Exam 2022 · 2022 · PM Awas Yojana · Current Affairs
-
-205. **What is the maximum financial assistance provided to any specific projects under SFURTI Scheme?**
-
-**Answer:** -Rs 8 crore
-
-SBI PO Mains Exam 2022 · 2022 · SFURTI Scheme · Static Banking & Finance
-
-206. **Name the program that was launched by the National Commission for Women (NCW) to provide leadership skills to women political leaders. -She is a Changemaker**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2022 · 2022 · NCW Program · Current Affairs
-
-**2021 Examinations**
-
-207. **Which of the following is a Centrally sponsored Road and highway project?**
-
-**Answer:** Bharatmala Pariyojana
-
-IBPS Clerk Mains Exam · 2021 · Infrastructure Projects · Current Affairs
-
-208. **What is the Maturity Period of Senior Citizen Saving Scheme (SCSS)?**
-
-**Answer:** 5years
-
-IBPS Clerk Mains Exam · 2021 · Saving Schemes · Static Banking & Finance
-
-209. **Where was the foundation stone for India's 1st toy manufacturing cluster laid?**
-
-**Answer:** Koppal, karnataka
-
-IBPS Clerk Mains Exam · 2021 · Industrial Development · Current Affairs
-
-210. **PM Modi virtually laid the foundation of 6 \_\_\_\_\_\_\_\_\_ Projects in Indore (Madhya Pradesh), Rajkot (Gujarat), Chennai (Tamil Nadu), Ranchi (Jharkhand), Agartala (Tripura) and Lucknow (Uttar Pradesh), on January, 2021.**
-
-**Answer:** Lighthouse
-
-IBPS Clerk Mains Exam · 2021 · Housing Projects · Current Affairs
-
-211. **Where did PM Modi laid the foundation stone for World's Largest Renewable Energy Park?**
-
-**Answer:** Gujarat
-
-IBPS Clerk Mains Exam · 2021 · Renewable Energy Parks · Current Affairs
-
-212. **FSSAI released guidelines to reduce the permissible level of Trans-Fatty Acids (TFA) in oils and fats to 3% for 2021 & \_\_\_\_% by 2022 from the current permissible limit of 5%?**
-
-**Answer:** 2
-
-IBPS PO Mains Exam · 2021 · Health Guidelines · Current Affairs
-
-213. **What is the total fund outlay approved by the Union cabinet for the Atmanibhar Bharat Rojar Yojana scheme 2020-2023?**
-
-**Answer:** Rs. 22810 cr
-
-IBPS PO Mains Exam · 2021 · Budget Outlay · Current Affairs
-
-214. **Deen Dayal Upadhyay Yojana and eligibility criteria?**
-
-**Answer:** 15 to 35 years
-
-IBPS PO Mains Exam · 2021 · Skill Development · Static GK
-
-215. **The monthly income of a person should be less than \_\_\_\_\_\_\_\_ to be eligible under Pradhan Mantri Shram Yogi Maandhan?**
-
-**Answer:** Rs.15000
-
-IBPS PO Mains Exam · 2021 · Pension Eligibility · Current Affairs
-
-216. **What is the Maximum loan amount for Self Help Groups (SHG) under DAY-NULM?**
-
-**Answer:** Rs 20 lakhs
-
-IBPS RRB Clerk Mains Exam · 2021 · DAY-NULM Loan Limits · Static Banking & Finance
-
-217. **Central Government extended 'FAME India Phase II' scheme till \_\_\_\_\_\_\_\_\_\_.**
-
-**Answer:** March 2024
-
-IBPS RRB Clerk Mains Exam · 2021 · FAME India Phase · Current Affairs
-
-218. **Which Scheme was extended for 5-months by the Central Government until November 2021?**
-
-**Answer:** Pradhan Mantri Garib Kalyan Ann Yojana (PMGKAY)
-
-IBPS RRB Clerk Mains Exam · 2021 · PMGKAY Scheme Extension · Current Affairs
-
-219. **Which Ministry partnered with MoFPI to launch a programme to provide working capital for the PM-FME Scheme (Pradhan Mantri Formalization of Micro Food Processing Enterprises Scheme)?**
-
-**Answer:** Ministry of Rural Development
-
-IBPS RRB Clerk Mains Exam · 2021 · PM-FME Scheme · Current Affairs
-
-220. **What is the Age limit for 'Deen Dayal Upadhyaya Grameen Kaushalya Yojana'?**
-
-**Answer:** 15-35 years
-
-IBPS RRB Clerk Mains Exam · 2021 · Skill Development Schemes · Static Banking & Finance
-
-221. **How much is provided in Jan Dhan yojana by Overdraft Facility?**
-
-**Answer:** 10000 Rupees
-
-IBPS RRB Clerk Mains Exam · 2021 · Jan Dhan overdraft · Static Banking & Finance
-
-222. **What is the premium rate under Pradhan Mantri Fasal Bima Yojana for Kharif crops?**
-
-**Answer:** 2%
-
-IBPS RRB Clerk Mains Exam · 2021 · PMFBY premium rate · Static Banking & Finance
-
-223. **What is Rural self employment training age?**
-
-**Answer:** 18-45 years
-
-IBPS RRB Clerk Mains Exam · 2021 · RSETI training age · Static Banking & Finance
-
-224. **Question related to Pradhan Mantri Krishi Sinchayaee Yojana?**
-
-**Answer:** Content - https://affairscloud.com/rs-4000cr-allocated-to-state-governments-under-per-drop-more- crop-pdmc-component-of-pmksy-for-fy-2020-21/
-
-IBPS RRB Clerk Mains Exam · 2021 · PMKSY scheme info · Current Affairs
-
-225. **What is A denoted in the ASHA scheme?**
-
-**Answer:** Accredited
-
-IBPS RRB Clerk Mains Exam · 2021 · ASHA scheme acronym · Static GK
-
-226. **SAUBHAGYA scheme implemented by which nodal agency?**
-
-**Answer:** Rural Electrical Corporation
-
-IBPS RRB Clerk Mains Exam · 2021 · Saubhagya nodal agency · Static Banking & Finance
-
-227. **In Poshan abhiyan Who are all included?**
-
-**Answer:** Children , Pregnant women and lactating mothers
-
-IBPS RRB Clerk Mains Exam · 2021 · Poshan Abhiyan beneficiaries · Current Affairs
-
-228. **Which government organization recently launched 'Shwas' & 'Arog' - 2 credit delivery schemes to MSME?**
-
-**Answer:** SIDBI
-
-IBPS RRB PO Mains Exam · 2021 · Credit schemes for MSME · Current Affairs
-
-229. **Which is the lead agency for implementing eNAM?**
-
-**Answer:** Small Farmers Agribusiness Consortium (SFAC)
-
-IBPS RRB PO Mains Exam · 2021 · eNAM implementation agency · Static GK
-
-230. **What is the Maximum validity period of marks scored in Common Eligibility Test (CET) that is planned to be conducted by the National Recruitment Agency (NRA)?**
-
-**Answer:** 3 years
-
-IBPS RRB PO Mains Exam · 2021 · National Recruitment Agency · Current Affairs
-
-231. **"RAFTAAR" is a Centrally sponsored Agriculture development Scheme. What does the last letter 'R' in 'RAFTAAR' denote?**
-
-**Answer:** Rejuvenation - Remunerative Approaches for Agriculture and Allied sector Rejuvenation (RAFTAAR).
-
-IBPS RRB PO Mains Exam · 2021 · Agriculture scheme expansion · Static GK
-
-232. **NABH is a constituent board under the Quality Council of India for principal accreditation of \_\_\_\_\_\_\_\_\_\_\_\_\_ Hospitals**
-
-**Answer:** Not provided in source
-
-IBPS RRB PO Mains Exam · 2021 · Healthcare accreditation body · Static GK
-
-233. **NITI Aayog and Piramal Foundation launched 'Surakshit Hum Surakshit Tum Abhiyaan' to provide administrative assistance for home-care support to Covid-19 patients in \_\_\_\_\_\_ Aspirational Districts?**
-
-**Answer:** 112 districts
-
-IBPS RRB PO Mains Exam · 2021 · Aspirational district program · Current Affairs
-
-234. **Which is the implementing agency of National SC/ST Hub - a central government scheme to provide a supportive ecosystem for SC/ST entrepreneurs?**
-
-**Answer:** National Small Industries Corporation (NSIC)
-
-IBPS RRB PO Mains Exam · 2021 · SC ST entrepreneurship scheme · Static GK
-
-235. **The CHAMPIONS portal is related to which Sector was launched by PM Modi ?**
-
-**Answer:** MSME(Micro, Small and Medium Enterprises)
-
-IBPS RRB PO Mains Exam · 2021 · MSME Support Portal · Current Affairs
-
-236. **Which scheme among the following is not related to education?**
-
-**Answer:** PRASAD
-
-IBPS RRB PO Mains Exam · 2021 · Scheme Classification · Current Affairs
-
-237. **Which of the following is true about the MGNREGA scheme?**
-
-**Answer:** 100 days
-
-IBPS RRB PO Mains Exam · 2021 · Employment Guarantee Scheme · Current Static GK
-
-238. **Under the aegis of Pradhan Mantri Mudra Yojana (PMMY), what is the loan financing limit in 'Tarun' category?**
-
-**Answer:** -Above 5 lakh and upto 10 lakh
-
-IBPS RRB PO Mains Exam · 2021 · Mudra Loan Categories · Static Banking & Finance
-
-239. **As per the 'Policy on School Bag 2020' School bags should not be more than\_\_\_\_\_\_ of the body weight of students across classes I to X ?**
-
-**Answer:** 10%
-
-IBPS RRB PO Mains Exam · 2021 · Education Policy Guidelines · Current Affairs
-
-240. **What is the loan amount for 'PSB Loans in 59 minutes' scheme to meet the growing need of micro and small enterprises?**
-
-**Answer:** Rs. 1 Lakh to Rs. 5 Crore
-
-IBPS RRB PO Mains Exam · 2021 · MSME Credit Schemes · Static Banking & Finance
-
-241. **Under the scheme of Pradhan Mantri Matsya Sampada Yojana(PMMSY) how much amount has been set to achieve the target of double fisheries exports by FY 2020-25?**
-
-**Answer:** 1,00,000 Crores
-
-IBPS RRB PO Mains Exam · 2021 · Fisheries Development Scheme · Current Affairs
-
-242. **What does 'P' represent in 'TOPS' - a sports promotion scheme by the Ministry of Youth Affairs & Sports?**
-
-**Answer:** Podium (Target Olympic Podium Scheme (TOPS))
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Sports Promotion Scheme · Current Affairs
-
-243. **What is the maximum overdraft facility available for bank accounts opened under Pradhan Mantri Jan Dhan Yojana?**
-
-**Answer:** Rs. 10,000
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Financial Inclusion Scheme · Static Banking & Finance
-
-244. **Fragrance & Flavour Development Centre (FFDC) comes under the administrative control of which Ministry?**
-
-**Answer:** Ministry of MSME
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Ministry Administrative Control · Static GK
-
-245. **NIRVIK Scheme or Niryat Rin Vikas Yojana is related to which sector?**
-
-**Answer:** Exports
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Export Promotion · Current Affairs
-
-246. **Which is the 1st Indian City to provide 24\*7 drinking water supply?**
-
-**Answer:** Puri
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Urban Infrastructure · Current Affairs
-
-247. **What is the maximum corpus allocated for the 'Agriculture Infrastructure Fund (AIF)' scheme?**
-
-**Answer:** Rs. 1 lakh crore
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Agricultural Funding · Current Affairs
-
-248. **How many different pension plans are available under Atal Pension Yojana?**
-
-**Answer:** 5 plans (Rs 1000, 2000, 3000, 4000 & 5000)
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Pension Plans · Static Banking & Finance
-
-249. **What is the duration of PLI schemes announced by the Central government?**
-
-**Answer:** 5 years
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · PLI Scheme Duration · Current Affairs
-
-250. **Government proposed to implement \_\_\_\_\_\_ model, after the success of the Indian Hockey team in the Tokyo Olympics.**
-
-**Answer:** Odisha
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Sports Infrastructure Model · Current Affairs
-
-251. **Which of the following schemes by UGC is related to e-learning?**
-
-**Answer:** SWAYAM
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Education Initiatives · Current Affairs
-
-252. **\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_ is National Mission for Financial Inclusion to ensure access to financial services, namely, Banking/ Savings & Deposit Accounts, Remittance, Credit, Insurance, Pension in an affordable manner.**
-
-**Answer:** Pradhan Mantri Jan-Dhan Yojana (PMJDY)
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Financial Inclusion Scheme · Static Banking & Finance
-
-253. **Name the mobile app launched by the Central Government for the 'One Nation One Ration Card' Scheme.**
-
-**Answer:** Mera Ration app
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Digital Governance · Current Affairs
-
-254. **On December 16, Union Cabinet has approved the proposal to conduct spectrum auction worth Rs.**
-
-**Answer:** 3,92,332.70 crore to offer a total of\_\_\_\_\_\_\_\_\_\_\_\_\_(Megahertz)- 2251.25 MHz
-
-SBI PO Mains Exam · 2021 · Spectrum Auction · Current Affairs
-
-255. **Under the Modified scheme of producing ethanol from feed stocks such as Sugarcane , cereals etc ,what percentage of interest subvention to be provided for five years ?**
-
-**Answer:** 6% per annum
-
-SBI PO Mains Exam · 2021 · Ethanol Scheme · Current Affairs
-
-256. **The foundation stone of 6 light house projects was laid by PM Modi in 6 states, the project which is related to?**
-
-**Answer:** Housing
-
-SBI PO Mains Exam · 2021 · Light House Project · Current Affairs
-
-257. **Related to features of PMVVY - Pradhan Mantri Matru Vandana Yojana ?**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam · 2021 · PMVVY Details · Current Affairs
-
-258. **The duration of the government launched Agriculture Infrastructure Fund scheme will be from?**
-
-**Answer:** -FY 2020 to 2029
-
-SBI PO Mains Exam · 2021 · Agriculture Infrastructure · Current Affairs
-
-259. **PM Modi launched the Central Sector Scheme (CSS) of financing facilities under the Agriculture Infrastructure Fund worth of ?**
-
-**Answer:** 1 Lakh crore
-
-SBI PO Mains Exam · 2021 · Agriculture Infra Fund · Current Affairs
-
-**2020 Examinations**
-
-260. **By which year India will achieve target of 175GW renewable energy generation?**
-
-**Answer:** 2022.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Renewable energy target · Current Affairs
-
-261. **The Pradhan mantri Kisan Samman Nidhi Yojana provides RS.2000 to farmers in how many monthly installments?**
-
-**Answer:** 3 monthly installments in 4 quarters.
-
-IBPS Clerk Mains Exam 2020 · 2020 · PM Kisan payout · Current Affairs
-
-262. **What is the maximum limit in kishore category of PM mudra Yojana?**
-
-**Answer:** Maximum limit: Rs. 5 Lakh.
-
-IBPS Clerk Mains Exam 2020 · 2020 · PM Mudra limit · Static Banking & Finance
-
-263. **CLCSS Scheme is to facilitate technology up-gradation in MSEs by providing an upfront capital subsidy of \_\_\_\_\_\_.**
-
-**Answer:** up to Rs 1 crore.
-
-IBPS Clerk Mains Exam 2020 · 2020 · CLCSS scheme subsidy · Static Banking & Finance
-
-264. **To how many sub sectors, CLCSS provides investment for technology upgradation in MSME**
-
-**Answer:** 51 sub sectors
-
-IBPS Clerk Mains Exam 2020 · 2020 · CLCSS sub-sectors · Static Banking & Finance
-
-265. **Cabinet approves Rs 1810 crore Investment Proposal of 210 MW Luhri Stage-I Hydro Power Project is located at?**
-
-**Answer:** Himachal Pradesh
-
-RBI Assistant Mains 2020 · 2020 · Infrastructure Projects · Current Affairs
-
-266. **Target of Pradhan Mantri Kisan Urja Suraksha Utthan Mahabhiyan (PM-Kusum) scheme**
-
-**Answer:** 20 Lakhs Farmers
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · PM Kusum Targets · Current Affairs
-
-267. **Mission Karmayogi scheme is launched for?**
-
-**Answer:** Civil Services reform
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Civil Service Reform · Current Affairs
-
-268. **The government will facilitate doubling of milk processing capacity by which year?**
-
-**Answer:** 2025
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Agricultural Targets · Current Affairs
-
-269. **Allocation of bharat net programme, will link 100,000 gram panchayat?**
-
-**Answer:** 6000 cr
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Telecom Infrastructure · Current Affairs
-
-270. **Name the Next Generation Startup Challenge Contest to further boost startups and software products with special focus on Tier-II towns of India?**
-
-**Answer:** Chunauti
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Startup Initiatives · Current Affairs
-
-271. **Union Cabinet has approved implementation of Strengthening Teaching-Learning and Results for States (STARS) project to Strengthen?**
-
-**Answer:** For Improving School Education Systems
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Education Scheme · Current Affairs
-
-272. **AMRUT (Atal Mission for Rejuvenation and Urban Transformation) scheme was launched for?**
-
-**Answer:** Piped water supply to households in urban areas
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Urban Development · Current Affairs
-
-**2019 Examinations**
-
-273. **Food delivery apps to have a hygiene rating in which state**
-
-**Answer:** Punjab
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · State Initiatives · Covered in AC
-
-274. **Which committee submits the Draft National Educational Policy to the Human Resource Development Ministry?**
-
-**Answer:** K. Kasturirangan committee
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Education Policy · Covered in AC
-
-275. **The maiden of agriculture export policy was announced by which state government?**
-
-**Answer:** Uttar Pradesh
-
-EPFO Assistant Mains Exam 2019 · 2019 · State Agriculture Policies · Current Affairs
-
-276. **What is the age limit of Pradhan Mantri Laghu Vyapari Maan Dhan Yojana?**
-
-**Answer:** 18-40 years
-
-EPFO Assistant Mains Exam 2019 · 2019 · Pension Schemes · Current Affairs
-
-277. **The pension fund to be managed as an equal amount under Pradhan mantra Kisan yojana by which organization?**
-
-**Answer:** Life Insurance Corporation (LIC)
-
-EPFO Assistant Mains Exam 2019 · 2019 · Insurance Managed Funds · Current Affairs
-
-278. **The Ministry of Statistics and Programme Implementation (MOSPI) has started conducting the 7th Economic Census (EC) for the year 2019 that commenced in which state?**
-
-**Answer:** Tripura
-
-EPFO SSA Mains Exam 2019 · 2019 · Census & Surveys · Current Affairs
-
-279. **Which state has become 1st Indian state to implement biofuel policy?**
-
-**Answer:** Rajasthan
-
-EPFO SSA Mains Exam 2019 · 2019 · State Policies · Current Affairs
-
-280. **Which state became the first state to unveiled bio-fencing to protect the mangroves from waste?**
-
-**Answer:** Mumbai, Maharashtra
-
-EPFO SSA Mains Exam 2019 · 2019 · Environment Schemes · Current Affairs
-
-281. **The Ministry of New and Renewable Energy denounced a report that may miss the renewable energy target by 42 percent, and asserted that the clean solar power capacity by 2022 will exceed the goal of how much gigawatts?**
-
-**Answer:** 175 GW
-
-EPFO SSA Mains Exam 2019 · 2019 · Renewable Energy · Current Affairs
-
-282. **The National Institution for Transforming India (NITI) Aayog, was formed on**
-
-**Answer:** January 1, 2015
-
-ESIC UDC Mains Exam 2019 · 2019 · NITI Aayog · Covered in AC
-
-283. **The inventor of Zero Budget Natural Farming (ZBNF)**
-
-**Answer:** Subhash Palekar
-
-ESIC UDC Mains Exam 2019 · 2019 · Agriculture Innovations · Static GK
-
-284. **Which color number plated named by GOI for Electric Vehicles**
-
-**Answer:** Green
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Electric Vehicle Policy · Covered in AC
-
-285. **The first tree ambulance launched in**
-
-**Answer:** Chennai
-
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Civic Innovation Project · Covered in AC
-
-286. **Union Jal Shakti Minister, Shri Gajendra Singh Shekhawat, announced the commencement of the Jal Shakti Abhiyan**
-
-**Answer:** a campaign for water conservation and water security.
-
-FCI Mains Exam 2019 · 2019 · Water Conservation · Covered in AC
-
-287. **The Chairman of the Committee for Draft National Education Policy**
-
-**Answer:** Dr. K. Kasturirangan
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Education Policy · Covered in AC
-
-288. **Which plan is exclusively designed for female lives having Aadhaar Card?**
-
-**Answer:** LIC's Aadhaar Shila Plan
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · LIC Products · Static Banking & Finance
-
-289. **The brand ambassador of Eat right movement launched by FSSAI is**
-
-**Answer:** Rajkummar Rao
-
-IBPS Clerk Mains Exam 2019 · 2019 · Brand Ambassador · Current Affairs
-
-290. **India to cut 30-35% of carbon emission by which year?**
-
-**Answer:** 2030
-
-IBPS Clerk Mains Exam 2019 · 2019 · Climate Targets · Static GK
-
-291. **Jan Dhan Darshak" app launched by**
-
-**Answer:** Ministry of Finance
-
-IBPS Clerk Mains Exam 2019 · 2019 · Financial Apps · Covered in AC
-
-292. **Which is the first central government healthcare center to have a robotic surgery facility?**
-
-**Answer:** Safdarjung Hospital
-
-IBPS PO Main Exam 2019 · 2019 · Healthcare Infrastructure · Current Affairs
-
-293. **Which state has become the first state in the country to get the law on contract farming?**
-
-**Answer:** Tamil Nadu
-
-IBPS PO Main Exam 2019 · 2019 · State Level Reforms · Current Affairs
-
-294. **Which state government has launched the ABADHA scheme?**
-
-**Answer:** Odisha
-
-IBPS PO Main Exam 2019 · 2019 · State Government Schemes · Current Affairs
-
-295. **President Ram Nath Kovind has been launched Global Alumni Endowment Fund to which institute?**
-
-**Answer:** IIT Delhi
-
-IBPS PO Main Exam 2019 · 2019 · Educational Initiatives · Current Affairs
-
-296. **Indian Railways' which zone conducted 'Operation Dhanush' against ticket touts involved in e-** **ticketing?**
-
-**Answer:** Central Railway zone
-
-IBPS PO Main Exam 2019 · 2019 · Railway Operations · Current Affairs
-
-297. **UGC STRIDE scheme is related to**
-
-**Answer:** Research
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Educational Scheme · Covered in AC
-
-298. **FSSAI plans compulsory display of which color-coding for packed food with high fat, sugar, salt content**
-
-**Answer:** RED colour-coding
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Food Safety Norms · Covered in AC
-
-299. **The Swachh Survekshan 2019, the fourth edition of the annual cleanliness survey of Urban India was launched by**
-
-**Answer:** Ministry of Housing and Urban Affairs(MoHUA)
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Cleanliness Survey · Covered in AC
-
-300. **India's first Aqua Mega Food Park commissioned in**
-
-**Answer:** Andhra Pradesh
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Mega Food Parks · Covered in AC
-
-301. **Electric Vehicles to get which color Number Plates In India**
-
-**Answer:** Green
-
-IBPS RRB PO Mains Exam 2019 · 2019 · EV Policies · Covered in AC
-
-302. **The full form of SHREYAS is**
-
-**Answer:** Scheme for Higher Education Youth in Apprenticeship and Skills
-
-IDBI Assistant Manager Exam 2019 · 2019 · Educational Schemes · Covered in AC
-
-303. **Indian Government has a policy of helping farmers get remunerative prices through**
-
-**Answer:** Minimum Support Price (MSP)
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Agricultural Price Policy · Current Affairs
-
-304. **Under which scheme farmers can avail a short-term crop loan up to Rs 3 lakhs at a subsidized interest rate of 7 percent?**
-
-**Answer:** Interest Subvention Scheme
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Interest Subvention · Covered in AC
-
-305. **Financial Inclusion program launched by govt of India in which more than 12 crore bank accounts were opened is called?**
-
-**Answer:** . PMJDY (Pradhan Mantri Jan Dhan Yojana)
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Financial Inclusion · Covered in AC
-
-306. **Who launched Micro Bachat Yojana?**
-
-**Answer:** LIC
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Insurance Schemes · Covered in AC
-
-307. **GOI formulated its forest policy for the first time in which of the following year?**
-
-**Answer:** 1952
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Environmental Policy · Static GK
-
-308. **'Hawa Ane De' is a campaign launched by which ministry**
-
-**Answer:** Ministry of Environment, Forest and Climate Change
-
-LIC AAO Mains Exam 2019 · 2019 · Environmental Campaigns · Covered in AC
-
-309. **'Golden Card' Permanent Residency Scheme is launched by**
-
-**Answer:** The United Arab Emirates (UAE). Covered in AC
-
-LIC AAO Mains Exam 2019 · 2019 · Visa and Residency · Current Affairs
-
-310. **The Committee for Draft National Education Policy**
-
-**Answer:** Dr K. Kasturirangan
-
-LIC AAO Mains Exam 2019 · 2019 · Committees and Policies · Covered in AC
-
-311. **Haryana Chief Minister Manohar Lal Khattar has invited which country to be the partner country for this year's 'Gita Jayanti Mahotsav'**
-
-**Answer:** Nepal
-
-LIC HFL Assistant Exam 2019 · 2019 · State Events · Covered in AC
-
-312. **One Nation-one Ration Card scheme implemented on a pilot basis in four states**
-
-**Answer:** Gujarat, Maharashtra, Telangana, and Andhra Pradesh
-
-LIC HFL Assistant Exam 2019 · 2019 · Public Welfare · Covered in AC
-
-313. **What is the limit for GST turnover to enroll for Pradhan Mantri Laghu Vyapari Maan-Dhan Yojana (PMLVMDY). Under this scheme, all shopkeepers, retail traders, and self-employed persons are assured a minimum monthly pension of Rs. 3,000/- month after attaining the age of 60 years?**
-
-**Answer:** 1.5 crore
-
-LIC HFL Assistant Exam 2019 · 2019 · Pension Scheme · Covered in AC
-
-314. **Paisa scheme platform launched by which bank**
-
-**Answer:** Allahabad Bank.
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Banking Linked Schemes · Covered in AC
-
-315. **'S' in Kusum Scheme stands for**
-
-**Answer:** Suraksha.
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Scheme Abbreviations · Covered in AC
-
-316. **"Per drop more crop" under which scheme**
-
-**Answer:** Pradhan Mantri Krishi Sinchayee Yojana.
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Agricultural Schemes · Covered in AC
-
-317. **The state which is set to become the first state in India to roll out Universal Basic Income**
-
-**Answer:** Sikkim
-
-NIACL AO Mains Exam 2019 · 2019 · State Government Schemes · Covered in AC
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 11/40]
+
+## User
+
+Can I delete this old build-kb file?
+
+## Model
+
+### Can you delete that `build-kb.py` file?
+* **If it's a duplicate copy** (e.g., an old `./build-kb.py` at repo root while your workflow runs `.github/scripts/build-kb.py`), yes—keep only one at `.github/scripts/build-kb.py`.
+* **Do NOT delete its logic or overwrite it directly with my earlier `build-kb.py` draft!** The file you just pasted is **more advanced** than the earlier `p28` version and already has critical features you must keep:
+  1. **`packs.json` is an input config** for `custom-*` combo packs (my earlier draft would have overwritten `packs.json` as an output!).
+  2. **`_ai_bundles/cold/cold-*.{hash}.md`** cache-busted bundles + **2-level `_ai_bundles/llms.txt` → `_ai_bundles/topics/llms-*.txt`** routing.
+  3. **`{pack}-index.md` auto-indexing** for packs `> 20` URLs + **`Batch P1–P20`** buttons + the **`+` Multi-Pack Mix Bar (`X / 20 URLs`)** in `index.html`.
+  4. **`SUBJECT_ALIASES`** (`quant` → `maths`, `ga`/`books` → `general-awareness`, `study-chats` → `miscellaneous`), **`split_compendium_by_chapters`**, fence-safe **`split_plain_large_body`**, **`packs-list.txt`**, **`list-{subject}.txt`**, and **`_ai_bundles/packs.html`**.
+
+Below is the **complete merged `.github/scripts/build-kb.py`** (built 100% on top of the exact file you pasted + inter-URL semantic linking + Journey & Mistakes UI) and the matching update for **`.github/workflows/build-kb.yml`** (watching `packs.json` and keeping root clean).
+
+### Complete Merged `.github/scripts/build-kb.py`
+
+```python
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import urllib.parse
+from collections import defaultdict
+from datetime import date, datetime
+from fnmatch import fnmatch
+from pathlib import Path
+
+OUT_DIR = Path("_ai_bundles")
+COLD_DIR = OUT_DIR / "cold"
+TOPICS_DIR = OUT_DIR / "topics"
+PACKS_DIR = OUT_DIR / "packs"
+SEMANTIC_DIR = OUT_DIR / "semantic"
+TRACKER_DIR = Path("tracker")
+PACKS_CONFIG = Path("packs.json")
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
+
+ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
+MAX_PART_BYTES = 35_000          # Fits inside Playground's URL-context browse limit
+MAX_INDEX_BYTES = 30_000         # Safe ceiling for llms.txt & llms-<group>.txt shards
+MAX_SEMANTIC_PACK_BYTES = 32_000
+MAX_URLS_PER_PROMPT = 20         # Google AI Studio URL Context cap per prompt
+MAX_RECENT_FILE_BYTES = 25_000
+MAX_RECENT_TOTAL_BYTES = 34_000
+MAX_RECENT_DIGEST_BYTES = 24_000
+RECENT_DAYS = 14
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("GITHUB_REF_NAME", "main")
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+TODAY = date.today()
+
+SEMANTIC_HEADER_START = "<!-- SEMANTIC_LINKS_START -->"
+SEMANTIC_HEADER_END = "<!-- SEMANTIC_LINKS_END -->"
+
+CORE_SUBJECTS = [
+    ("distilled", "Distilled"),
+    ("maths", "Maths"),
+    ("reasoning", "Reasoning"),
+    ("english", "English"),
+    ("general-awareness", "General Awareness"),
+    ("miscellaneous", "Miscellaneous"),
+]
+SUBJECT_RANK = {slug: f"{idx:02d}" for idx, (slug, _) in enumerate(CORE_SUBJECTS)}
+SUBJECT_ALIASES = {
+    "distilled": ("distilled", "Distilled"),
+    "maths": ("maths", "Maths"),
+    "math": ("maths", "Maths"),
+    "quant": ("maths", "Maths"),
+    "quantitative-aptitude": ("maths", "Maths"),
+    "reasoning": ("reasoning", "Reasoning"),
+    "logical-reasoning": ("reasoning", "Reasoning"),
+    "english": ("english", "English"),
+    "general-awareness": ("general-awareness", "General Awareness"),
+    "ga": ("general-awareness", "General Awareness"),
+    "banking-ga": ("general-awareness", "General Awareness"),
+    "gk": ("general-awareness", "General Awareness"),
+    "books": ("general-awareness", "General Awareness"),
+    "miscellaneous": ("miscellaneous", "Miscellaneous"),
+    "misc": ("miscellaneous", "Miscellaneous"),
+    "study-chats": ("miscellaneous", "Miscellaneous"),
+    "general": ("miscellaneous", "Miscellaneous"),
+}
+
+def utf8_len(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+def load_json_safe(p: Path, default):
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            pass
+    return default
+
+def get_git_recent_dates(days: int) -> dict[Path, date]:
+    recent_map: dict[Path, date] = {}
+    try:
+        out = subprocess.check_output(
+            ["git", "log", f"--since={days} days ago", "--name-only", "--format=__DATE__:%cs"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        cur_date = TODAY
+        for raw_line in out.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("__DATE__:"):
+                try:
+                    cur_date = datetime.strptime(line[9:], "%Y-%m-%d").date()
+                except ValueError:
+                    cur_date = TODAY
+            else:
+                p = Path(line)
+                if p not in recent_map:
+                    recent_map[p] = cur_date
+    except Exception:
+        pass
+    return recent_map
+
+def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
+    if not match:
+        return {}, text
+    meta = {}
+    for line in match.group(1).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            meta[k.strip().lower()] = v.strip()
+    return meta, text[match.end() :]
+
+def clean_chat_wrapper(text: str) -> str:
+    return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
+
+def strip_md_noise(line: str) -> str:
+    s = re.sub(r"<[^>]+>", " ", line)
+    s = re.sub(r"^[#>*`\-\s]+", "", s)
+    s = re.sub(r"[*`]+$", "", s)
+    return " ".join(s.replace("**", "").split())
+
+def sanitize_slug(name: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower()
+    return slug or "general"
+
+def prettify_label(name: str) -> str:
+    s = re.sub(r"[-_]+", " ", str(name or "")).strip()
+    return " ".join(w.upper() if w.lower() in {"kb", "ga", "rbi", "ai", "pdf", "hq"} else w.capitalize() for w in s.split()) or "General"
+
+def normalize_subject(raw_name: str, default_slug: str = "miscellaneous") -> tuple[str, str]:
+    slug = sanitize_slug(raw_name) if raw_name else default_slug
+    if slug in SUBJECT_ALIASES:
+        return SUBJECT_ALIASES[slug]
+    return slug, prettify_label(raw_name or default_slug)
+
+def subject_rank_prefix(subj_slug: str) -> str:
+    return SUBJECT_RANK.get(subj_slug, "50")
+
+def make_chapter_slug(num: int, title: str) -> str:
+    body_slug = sanitize_slug(title)[:32].strip("-")
+    return f"ch{num:02d}-{body_slug}" if body_slug else f"ch{num:02d}"
+
+def extract_toc_chapters(body: str) -> list[tuple[int, str]]:
+    head = body[:25_000]
+    raw = re.findall(
+        r"\b(0?[1-9]|1\d|2[0-5])\.\s+([A-Z][A-Za-z0-9&,'/\-\s]{4,60}?)(?=\s*\(\d+\)|\s+\d{1,2}\.\s+[A-Z]|\n|$)",
+        head,
+    )
+    by_num: dict[int, str] = {}
+    for num_str, title_str in raw:
+        num = int(num_str)
+        clean = " ".join(title_str.split()).strip(" .:-")
+        low = clean.lower()
+        if len(clean) >= 6 and "answer:" not in low and "?" not in clean and " exam " not in low:
+            if num not in by_num or len(clean) > len(by_num[num]):
+                by_num[num] = clean
+    chapters = sorted(by_num.items())
+    return chapters if len(chapters) >= 3 else []
+
+def match_known_chapter(line: str, known_chapters: list[tuple[int, str]]) -> tuple[int, str, str] | None:
+    cleaned = strip_md_noise(line)
+    if not cleaned or len(cleaned) > 130:
+        return None
+    low = cleaned.lower()
+    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
+        return None
+
+    hits = []
+    for num, ch_name in known_chapters:
+        pat = rf"(?:^|\b)(?:0?{num}\.\s+)?{re.escape(ch_name)}(?:\s*\(\d+\)|\s*/\s*\d+\s*Qs.*)?(?=\s|$)"
+        if re.search(pat, cleaned, re.IGNORECASE):
+            hits.append((num, f"{num}. {ch_name}", ch_name))
+    return hits[0] if len(hits) == 1 else None
+
+def find_chapter_markers(line: str, known_chapters: list[tuple[int, str]] | None = None) -> list[str]:
+    cleaned = strip_md_noise(line)
+    if not cleaned:
+        return []
+    low = cleaned.lower()
+    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
+        return []
+
+    numbered = re.findall(r"\b(\d{1,2}\.\s+[^()\n]{3,70}\(\d+\))", cleaned)
+    if numbered:
+        return [n.strip()[:90] for n in numbered]
+
+    if known_chapters:
+        m_known = match_known_chapter(line, known_chapters)
+        if m_known:
+            return [m_known[1]]
+
+    m_h = re.match(r"^#{1,2}\s+(.+)$", line.strip())
+    if m_h:
+        txt = strip_md_noise(m_h.group(1))
+        if txt and txt.lower() not in {"table of contents", "contents", "index", "user", "model"}:
+            return [txt[:90]]
+
+    return []
+
+def split_utf8_safe(text: str, max_bytes: int) -> list[str]:
+    raw = text.encode("utf-8")
+    out: list[str] = []
+    pos = 0
+    n = len(raw)
+    step = max(256, max_bytes)
+    while pos < n:
+        piece = raw[pos : pos + step].decode("utf-8", errors="ignore")
+        consumed = utf8_len(piece)
+        if consumed == 0:
+            pos += 1
+            continue
+        out.append(piece)
+        pos += consumed
+    return out
+
+def split_plain_large_body(body: str, max_bytes: int, context_prefix: str = "") -> list[str]:
+    if utf8_len(body) <= max_bytes and not context_prefix:
+        return [body]
+
+    budget = max(4_000, max_bytes - utf8_len(context_prefix) - 64)
+    chunks: list[str] = []
+    buf: list[str] = []
+    buf_bytes = 0
+    open_fence: str | None = None
+
+    def flush(add_context: bool):
+        nonlocal buf, buf_bytes
+        if not buf:
+            return
+        text_out = "".join(buf).strip()
+        if open_fence is not None:
+            text_out += "\n```"
+        if text_out:
+            chunks.append(text_out)
+        buf = []
+        buf_bytes = 0
+        if add_context:
+            prefix = ""
+            if context_prefix:
+                prefix += context_prefix + "\n\n"
+            if open_fence is not None:
+                prefix += f"```{open_fence}\n"
+            if prefix:
+                buf.append(prefix)
+                buf_bytes = utf8_len(prefix)
+
+    for ln in body.splitlines(keepends=True):
+        stripped = ln.strip()
+        ln_bytes = utf8_len(ln)
+
+        if ln_bytes > budget:
+            if buf:
+                flush(add_context=True)
+            for piece in split_utf8_safe(ln, budget):
+                ctx = (context_prefix + "\n\n") if (chunks and context_prefix) else ""
+                if open_fence is not None:
+                    ctx += f"```{open_fence}\n"
+                chunk_text = (ctx + piece).strip()
+                if open_fence is not None:
+                    chunk_text += "\n```"
+                chunks.append(chunk_text)
+            continue
+
+        if buf_bytes + ln_bytes > budget and buf:
+            flush(add_context=True)
+
+        buf.append(ln)
+        buf_bytes += ln_bytes
+
+        if stripped.startswith("```"):
+            if open_fence is None:
+                open_fence = stripped[3:].strip()
+            else:
+                open_fence = None
+
+    if buf:
+        text_out = "".join(buf).strip()
+        if text_out:
+            chunks.append(text_out)
+
+    return chunks or [body]
+
+def split_compendium_by_chapters(
+    body: str, max_bytes: int, known_chapters: list[tuple[int, str]]
+) -> list[dict]:
+    sections: list[dict] = []
+    cur_lines: list[str] = []
+    cur_num, cur_title, cur_raw_name = 0, "Header / TOC", "header"
+    in_toc, seen_qa, in_fence = False, False, False
+
+    for line in body.splitlines(keepends=True):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+
+        low = line.lower()
+        if not in_fence:
+            if "included topic chapters" in low or "table of contents" in low:
+                in_toc = True
+            if "answer:" in low:
+                if not seen_qa and cur_num == 0 and known_chapters:
+                    cur_num = known_chapters[0][0]
+                    cur_raw_name = known_chapters[0][1]
+                    cur_title = f"{cur_num}. {cur_raw_name}"
+                in_toc = False
+                seen_qa = True
+
+            ch_hit = match_known_chapter(line, known_chapters)
+            if ch_hit and (seen_qa or not in_toc):
+                if cur_lines:
+                    sections.append(
+                        {"num": cur_num, "title": cur_title, "raw_name": cur_raw_name, "text": "".join(cur_lines).strip()}
+                    )
+                cur_num, cur_title, cur_raw_name = ch_hit
+                cur_lines = [line]
+                continue
+
+        cur_lines.append(line)
+
+    if cur_lines:
+        sections.append(
+            {"num": cur_num, "title": cur_title, "raw_name": cur_raw_name, "text": "".join(cur_lines).strip()}
+        )
+
+    chunks: list[dict] = []
+    for sec in sections:
+        text = sec["text"]
+        if not text:
+            continue
+        if utf8_len(text) <= max_bytes:
+            chunks.append(sec)
+            continue
+
+        ctx = f"## [Chapter Context: {sec['title']}]" if sec["num"] > 0 else ""
+        for piece in split_plain_large_body(text, max_bytes, context_prefix=ctx):
+            chunks.append({"num": sec["num"], "title": sec["title"], "raw_name": sec["raw_name"], "text": piece})
+
+    return chunks
+
+def make_preview(text: str) -> str:
+    clean_lines = [
+        strip_md_noise(ln)
+        for ln in text.splitlines()
+        if ln.strip() and not ln.strip().startswith("## [Chapter Context:") and not ln.strip().startswith("<!--")
+    ]
+    joined = " ".join(ln for ln in clean_lines if ln)
+    if len(joined) <= 200:
+        return joined
+    return f"{joined[:100]} ... {joined[-100:]}"
+
+def extract_doc_info(
+    path: Path, text: str, fallback_title: str = "", known_chapters: list[tuple[int, str]] | None = None
+) -> dict:
+    h1_match = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
+    title = h1_match.group(1).strip() if h1_match else (fallback_title or path.stem)
+
+    updated_date = None
+    upd_match = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", text)
+    if upd_match:
+        try:
+            updated_date = datetime.strptime(upd_match.group(1), "%Y-%m-%d").date()
+        except ValueError:
+            updated_date = None
+
+    is_chat = bool(re.search(r"^##\s+(User|Model)\s*$", text, re.MULTILINE))
+    prompts, sections = [], []
+
+    if is_chat:
+        raw_prompts = re.findall(
+            r"^##\s+User\s*\n+(.*?)(?=\n+---|\n+##\s+Model|\Z)",
+            text,
+            re.DOTALL | re.MULTILINE,
+        )
+        for p in raw_prompts[:4]:
+            compact = " ".join(p.split())
+            if compact:
+                prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
+
+        h3s = re.findall(r"^###\s+(.+)$", text, re.MULTILINE)
+        skip = {"conclusion", "summary", "summary checklist before applying:"}
+        sections = [h.strip()[:90] for h in h3s if h.strip().lower() not in skip][:8]
+    else:
+        seen = set()
+        for line in text.splitlines():
+            for ch in find_chapter_markers(line, known_chapters):
+                if ch not in seen:
+                    seen.add(ch)
+                    sections.append(ch)
+                    if len(sections) >= 12:
+                        break
+            if len(sections) >= 12:
+                break
+
+    return {
+        "title": title,
+        "updated_date": updated_date,
+        "prompts": prompts,
+        "sections": sections,
+        "preview": make_preview(text) if not is_chat else "",
+        "is_chat": is_chat,
+    }
+
+def format_file_block(rel_path: Path, body: str, part_label: str = "") -> str:
+    label = f" {part_label}" if part_label else ""
+    return f"\n\n---\n## FILE: `{rel_path.as_posix()}`{label}\n\n{body}\n"
+
+def aggregate_inter_urls(doc_ids: list[str], exclude_pack_url: str, graph: dict, doc_to_pack_urls: dict[str, list[str]]) -> list[dict]:
+    neighbors = graph.get("neighbors", {})
+    doc_set = set(doc_ids)
+    agg: dict[str, dict] = {}
+
+    for did in doc_ids:
+        for nb in neighbors.get(did, []):
+            nid = nb["doc_id"]
+            if nid in doc_set:
+                continue
+            pack_candidates = doc_to_pack_urls.get(nid, [])
+            dest_url = pack_candidates[0] if pack_candidates else (nb.get("target_url") or nb.get("raw_url"))
+            if not dest_url or dest_url == exclude_pack_url:
+                continue
+            prev = agg.get(dest_url)
+            if not prev or nb["score"] > prev["score"]:
+                agg[dest_url] = {
+                    "url": dest_url,
+                    "subject": nb.get("subject", "general"),
+                    "title": nb.get("title", nid),
+                    "score": nb["score"],
+                    "shared": nb.get("shared_concepts", [])[:3],
+                    "is_pack": bool(pack_candidates),
+                }
+    return sorted(agg.values(), key=lambda x: x["score"], reverse=True)[:5]
+
+def inject_links_into_distilled(graph: dict, doc_to_pack_urls: dict[str, list[str]]) -> None:
+    neighbors = graph.get("neighbors", {})
+    for doc_id, doc_meta in graph.get("docs", {}).items():
+        dist_rel = doc_meta.get("distilled_rel")
+        if not dist_rel or not dist_rel.startswith("distilled/"):
+            continue
+        p = Path(dist_rel)
+        if not p.exists():
+            continue
+
+        raw = p.read_text(encoding="utf-8", errors="ignore")
+        clean = re.sub(
+            rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
+            "\n",
+            raw,
+        ).rstrip()
+
+        links = neighbors.get(doc_id, [])
+        if not links:
+            p.write_text(clean + "\n", encoding="utf-8")
+            continue
+
+        sec = [
+            "",
+            SEMANTIC_HEADER_START,
+            "## 🔗 Semantically Related URLs (Inter-URL Links)",
+        ]
+        for ln in links[:5]:
+            nid = ln["doc_id"]
+            p_urls = doc_to_pack_urls.get(nid, [])
+            target_url = ln.get("target_url") or ln.get("raw_url")
+            shared = ", ".join(ln.get("shared_concepts", [])[:4])
+            reason = f" · shared: `{shared}`" if shared else ""
+            pack_str = f" | [Full Pack]({p_urls[0]})" if p_urls else ""
+            sec.append(
+                f"- **[{ln['subject']}] {ln['title']}** (`sim={ln['score']:.2f}`{reason}) → "
+                f"[Summary/Doc]({target_url}){pack_str}"
+            )
+        sec.append(SEMANTIC_HEADER_END)
+        p.write_text(clean + "\n" + "\n".join(sec) + "\n", encoding="utf-8")
+
+def write_hot_core_bundles(hot_core_items: list[dict]) -> list[str]:
+    if not hot_core_items:
+        (OUT_DIR / "hot-core.md").write_text(
+            "# Tier 1: Core Knowledge\nNo core files configured yet.\n",
+            encoding="utf-8",
+        )
+        return [f"{RAW_BASE}/_ai_bundles/hot-core.md"]
+
+    priority_names = {
+        "mentor profile": 0,
+        "weak areas & mistake radar": 1,
+        "mock scoreboard": 2,
+        "semantic synthesis": 3,
+        "preparation timeline": 4,
+    }
+    ordered = sorted(
+        hot_core_items,
+        key=lambda x: (priority_names.get(x.get("title", "").lower(), 50), x["path"].as_posix()),
+    )
+
+    chunks, current_blocks, current_size = [], [], 0
+    for item in ordered:
+        block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+        b_size = utf8_len(block)
+        if current_blocks and (current_size + b_size > MAX_PART_BYTES - 500):
+            chunks.append(current_blocks)
+            current_blocks, current_size = [], 0
+        current_blocks.append(block)
+        current_size += b_size
+    if current_blocks:
+        chunks.append(current_blocks)
+
+    urls: list[str] = []
+    total = len(chunks)
+    for idx, blocks in enumerate(chunks, start=1):
+        fname = "hot-core.md" if idx == 1 else f"hot-core-p{idx}.md"
+        header = f"# Tier 1: Core Knowledge (Part {idx}/{total})\n" if total > 1 else "# Tier 1: Core Knowledge\n"
+        (OUT_DIR / fname).write_text(header + "".join(blocks), encoding="utf-8")
+        urls.append(f"{RAW_BASE}/_ai_bundles/{fname}")
+    return urls
+
+def write_cold_chunks(
+    group_name: str, items: list[dict], graph: dict, doc_to_pack_urls: dict[str, list[str]]
+) -> tuple[list[dict], dict[str, list[str]]]:
+    chunks, current_blocks, current_meta, current_size = [], [], [], 0
+    for item in items:
+        block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+        block_size = utf8_len(block)
+        if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1500):
+            chunks.append((current_blocks, current_meta))
+            current_blocks, current_meta, current_size = [], [], 0
+        current_blocks.append(block)
+        current_meta.append(item)
+        current_size += block_size
+    if current_blocks:
+        chunks.append((current_blocks, current_meta))
+
+    written = []
+    doc_cold_map: dict[str, list[str]] = {}
+    for idx, (blocks, metas) in enumerate(chunks, start=1):
+        suffix = f"-part{idx}" if len(chunks) > 1 else ""
+        doc_ids = [m["path"].as_posix() for m in metas]
+        cross_links = aggregate_inter_urls(doc_ids, "", graph, doc_to_pack_urls)
+        link_lines = []
+        if cross_links:
+            link_lines.append("\n## 🔗 Semantically Related Inter-URLs")
+            for ln in cross_links:
+                shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
+                link_lines.append(f"- [{ln['subject']}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}")
+            link_lines.append("")
+
+        content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "\n".join(link_lines) + "".join(blocks)
+        short_hash = hashlib.md5(content.encode("utf-8")).hexdigest()[:8]
+        filename = f"cold-{group_name}{suffix}.{short_hash}.md"
+        (COLD_DIR / filename).write_text(content, encoding="utf-8")
+        url = f"{RAW_BASE}/_ai_bundles/cold/{filename}"
+
+        titles, prompts, sections, previews = [], [], [], []
+        per_doc_details = []
+        seen_rel = set()
+        for m in metas:
+            rel_str = m["path"].as_posix()
+            doc_cold_map.setdefault(rel_str, [])
+            if url not in doc_cold_map[rel_str]:
+                doc_cold_map[rel_str].append(url)
+
+            d = m["updated_date"].isoformat() if m.get("updated_date") else ""
+            lbl = f"{m.get('title', m['path'].stem)} {m.get('part_label', '')}".strip()
+            full_t = f"{lbl} ({d})" if d else lbl
+            if full_t not in titles:
+                titles.append(full_t)
+            prompts.extend(m.get("prompts", []))
+            sections.extend(m.get("sections", []))
+            if m.get("preview"):
+                previews.append(m["preview"])
+
+            if rel_str not in seen_rel:
+                seen_rel.add(rel_str)
+                per_doc_details.append({
+                    "title": full_t,
+                    "prompts": m.get("prompts", [])[:2],
+                    "sections": m.get("sections", [])[:4],
+                })
+
+        written.append(
+            {
+                "url": url,
+                "group": group_name,
+                "bundle_name": f"{group_name}{suffix}",
+                "kb_size": utf8_len(content) / 1024.0,
+                "titles": titles,
+                "prompts": list(dict.fromkeys(prompts))[:10],
+                "sections": list(dict.fromkeys(sections))[:12],
+                "preview": previews[0] if previews else "",
+                "per_doc_details": per_doc_details,
+            }
+        )
+    return written, doc_cold_map
+
+def write_semantic_bundles(
+    graph: dict, doc_to_pack_urls: dict[str, list[str]], journal: dict
+) -> list[dict]:
+    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
+    docs_meta = graph.get("docs", {})
+    clusters = graph.get("clusters", [])
+    duplicates = graph.get("duplicates", [])
+    chats_j = journal.get("chats", {})
+
+    cluster_outputs = []
+    llms_sem_lines = [
+        "# Inter-URL Semantic Concept Index",
+        f"> Updated `{graph.get('updated_at', TODAY.isoformat())}` | Cross-Folder Clusters: {len(clusters)}",
+        "> Use these URLs when a question spans multiple folders or dates.",
+        "",
+        "## Semantic Concept Clusters",
+    ]
+
+    for cl in clusters:
+        slug = cl["slug"]
+        rel_pack = f"_ai_bundles/semantic/{slug}.md"
+        pack_url = f"{RAW_BASE}/{rel_pack}"
+
+        pack_lines = [
+            f"# Semantic Cluster: {cl['label']}",
+            f"> Cross-Folder Subjects: {', '.join(cl['subjects'])} | Docs: {cl['size']}",
+            f"> Core Concepts: {', '.join(cl['concepts'])}",
+            f"> Cluster URL: {pack_url}",
+            "",
+        ]
+        source_packs_seen = set()
+        for did in cl["doc_ids"]:
+            dm = docs_meta.get(did, {})
+            jrec = chats_j.get(did, {})
+            summary = jrec.get("summary") or dm.get("summary", "")
+            facts = jrec.get("key_facts", [])[:4]
+            p_urls = doc_to_pack_urls.get(did, [])
+            dist_url = dm.get("distilled_url") or dm.get("raw_url")
+
+            block = [
+                f"## [{dm.get('subject', 'general')}] {dm.get('title', did)}",
+                f"- **Summary:** {summary}",
+            ]
+            for f in facts:
+                block.append(f"  - {f}")
+            u_parts = [f"[Primary]({dist_url})"]
+            if p_urls:
+                u_parts.append(f"[Full Pack]({p_urls[0]})")
+                source_packs_seen.add(p_urls[0])
+            block.append(f"- **Links:** {' | '.join(u_parts)}\n")
+            block_txt = "\n".join(block)
+
+            if utf8_len("\n".join(pack_lines) + block_txt) <= MAX_SEMANTIC_PACK_BYTES:
+                pack_lines.append(block_txt)
+
+        (SEMANTIC_DIR / f"{slug}.md").write_text("\n".join(pack_lines), encoding="utf-8")
+
+        llms_sem_lines.append(
+            f"- **{cl['label']}** ({cl['size']} docs | folders: {', '.join(cl['subjects'])}): {pack_url}"
+        )
+        if source_packs_seen:
+            llms_sem_lines.append(f"  - Source Packs: {', '.join(sorted(source_packs_seen)[:4])}")
+
+        cluster_outputs.append({
+            "cluster_id": cl["cluster_id"],
+            "slug": slug,
+            "label": cl["label"],
+            "subjects": cl["subjects"],
+            "concepts": cl["concepts"],
+            "size": cl["size"],
+            "url": pack_url,
+            "doc_ids": cl["doc_ids"],
+            "source_pack_urls": sorted(source_packs_seen),
+        })
+
+    if duplicates:
+        llms_sem_lines.extend(["", "## Cross-Folder Near-Duplicate Alerts (Avoid Double-Loading)"])
+        for dup in duplicates[:15]:
+            llms_sem_lines.append(f"- `{dup['a']}` <-> `{dup['b']}` (sim={dup['score']:.2f})")
+
+    (OUT_DIR / "llms-semantic.txt").write_text("\n".join(llms_sem_lines) + "\n", encoding="utf-8")
+    return cluster_outputs
+
+def write_2level_llms_index(
+    cold_groups: dict[str, list[dict]],
+    hot_core_urls: list[str],
+    graph: dict,
+    doc_to_pack_urls: dict[str, list[str]],
+    semantic_clusters: list[dict],
+) -> dict[str, list[str]]:
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    doc_to_cold_urls: dict[str, list[str]] = {}
+    master_group_blocks: list[str] = []
+
+    for group_name, items in sorted(cold_groups.items()):
+        entries, g_map = write_cold_chunks(group_name, items, graph, doc_to_pack_urls)
+        for rel_k, urls_v in g_map.items():
+            doc_to_cold_urls.setdefault(rel_k, [])
+            for u in urls_v:
+                if u not in doc_to_cold_urls[rel_k]:
+                    doc_to_cold_urls[rel_k].append(u)
+
+        entry_blocks = []
+        for ent in entries:
+            el = [f"- URL: {ent['url']} ({ent['kb_size']:.1f} KB)", f"  Topic Group: {ent['bundle_name']}"]
+            for doc_det in ent["per_doc_details"]:
+                el.append(f"  - File: {doc_det['title']}")
+                if doc_det["prompts"]:
+                    el.append(f"    Questions: {' | '.join(doc_det['prompts'])}")
+                if doc_det["sections"]:
+                    el.append(f"    Sections: {' | '.join(doc_det['sections'])}")
+            if ent["preview"]:
+                el.append(f"  Preview: {ent['preview']}")
+            el.append("")
+            entry_blocks.append("\n".join(el))
+
+        shards: list[list[str]] = []
+        cur, cur_size = [], 0
+        header_base = [
+            f"# Topic Cold Index: {group_name} ({len(entries)} cold bundle(s))",
+            "# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.",
+            "",
+        ]
+```

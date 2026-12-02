@@ -6,52 +6,6 @@
 
 ## User
 
-How can I use my dashboard page effectively?
-
-## Model
-
-Your dashboard is live and clean (`26 packs`, `4 semantic clusters`, `258d` to Prelims). Here is the fastest daily workflow for getting the most out of every button and tab on that screen:
-
-### 1. The 4 Top Quick Buttons (Start Any AI Studio Chat in 1 Tap)
-* **Daily Study / Mock Review (`Copy Core + Recent`):** Your default opener. Loads `hot-core.md` (Mentor Profile, `Due Today` spaced-repetition queue, Mistake Radar, Mock Scoreboard, Semantic Synthesis) + `hot-recent.md` (last 14 days' summaries). Paste into Turn 1 when starting a Maths, Reasoning, English, or mock-analysis session.
-* **Quick Question (`Copy Core Only`):** Use when you only want your profile + mistake radar without the 14-day recent digest.
-* **Search Across Everything (`Copy llms.txt (2-Level)`):** Starts a 2-turn discovery loop—AI reads the master index first, picks the right Topic Index (`llms-*.txt`) or Semantic Cluster, and then loads only the `1–8` exact packs needed.
-* **Unsure Which Folder (`Copy llms-semantic.txt`):** Best when a topic spans multiple folders (or landed in `miscellaneous`)—routes by concept clusters and flags duplicate files.
-
-### 2. How to Use Each of the 5 Tabs
-
-#### `📚 Subject Packs` (Deep Study & Exact Reference)
-* **Fastest overview (`Distilled` cards):** Copy **`Distilled (All)`** or **`Distilled: English`** (`1 URL`) whenever you want high-density summaries of multiple chats without burning context on raw transcripts.
-* **Cross-linked deep dive (`+Links` button):** On smaller packs (`<= 20` URLs), tapping **`+Links`** copies that pack **plus** its top semantically related cross-folder packs in one tap.
-* **Huge packs (`> 20` URLs):** The button automatically switches to **`Copy Index`** so you stay under AI Studio's 20-URL cap (or expand the card → **`Batch P1–P20`** to step through manually).
-* **Custom Mix (`+` button):** Tap **`+`** on 2–3 packs across different subjects; the bottom bar tracks **`X / 20 URLs`** so you never overshoot before tapping **`Copy Mix`**.
-
-#### `🧠 Semantic Clusters` (Cross-Folder Thinking)
-* Groups related notes across folders into `4` (and growing) unified concept packs (`<= 32 KB` each).
-* Tap **`Copy Cluster`** for a crisp combined digest, or **`+Source Packs`** to bundle the cluster digest alongside its full source packs.
-
-#### `🔎 Semantic Search` (Find Any Specific Concept or Error)
-* Search `"adjectives"`, `"Oliveboard"`, `"ratio"`, `"doPost"`, etc., across all indexed files.
-* Tap **`Copy + Related`** on any result to grab that document along with its top semantic neighbor URLs across folders.
-
-#### `🎯 Journey & Mistakes` (Your SBI PO 2027 Tracker)
-* Check your **`258d` Prelims / Mains countdown**, recurring weak topics, and Oliveboard / PracticeMock / Guidely / Smartkeeda scores.
-* **Routine:** Before a practice block, check your top weak topics here → tap **`Copy Core + Recent`** → paste into AI Studio and ask: *"Give me a 10-question timed Mains drill targeting my `Due Today` and top Mistake Radar topics."*
-
-#### `🎙️ Audio & Interview` (Daily 5-Minute Speaking + Commute Audio)
-* **Commute listening:** Play the daily **2-speaker MP3 briefings** (`Daily Study & Mistake Briefing` & `SBI PO Initiation & Interview Drill`) directly on your phone.
-* **Fix conversation initiation freeze (5 min/day):**
-  1. Leave **`🗣️ Conversation Initiation Mode`** ON.
-  2. Tap **`▶ 3-2-1 Start Speaking`** and try to start talking before **`2.0s`** (track your **Avg Start Delay** dropping over time).
-  3. Peek **`Show Framework`** (`O-B-Q` or `P-R-E-P`) only if stuck, then tap **`1–5`** confidence to keep your **Daily Streak** alive.
-  4. Toggle **`🤖 Browser-Only Live AI Coach`** ON whenever you want `gemini-3.8-flash` feedback on filler words/openers or `gemini-3.8-live` voice roleplay (your key stays only in browser `localStorage`), and tap **`Copy [TRACK] Log`** occasionally to save speaking stats into a KB chat.
-
-### Two Quick Setup Habits to Light Up `Maths (0)` & `Reasoning (0)`
-1. **Tag/folder chats in Drive:** Move or save key study chats under **`Google AI Studio/KB/Maths`**, **`Reasoning`**, **`English`**, and **`General Awareness`** (or put `[kb]` on important files) so those `0` tabs populate automatically.
-2. **Keep `core/Mentor Profile.md` in System Instructions:** That `[TRACK | ...]` tag rule is what feeds **`🎯 Journey & Mistakes`**, **`Due Today`**, and your **Daily Audio Briefing** automatically.
-
-## User
-
 How can I manage appending [KB] to Google drive folders to optimise GitHub pushes given the compute and storage constraints?
 
 ## Model

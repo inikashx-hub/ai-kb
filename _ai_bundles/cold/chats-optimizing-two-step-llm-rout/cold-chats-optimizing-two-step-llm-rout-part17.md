@@ -711,4 +711,17 @@ function cleanTextArtifacts_(raw) {
     .replace(/\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]/g, '')
     .replace(/\(\s*\)/g, '')
     .replace(/\*\*([^\n*]+?)\*\*/g, (_, inner) => {
+      const lead = (/^\s+/.exec(inner) || [''])[0], trail = (/\s+$/.exec(inner) || [''])[0], core = inner.trim();
+      return core ? `${lead}**${core}**${trail}` : '';
+    })
+    .replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
+    .replace(/([A-Za-z0-9.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
+    .replace(/^[ \t]*(?:[-=]{2,}[ \t]*)?Page[ \t]+\d+(?:[ \t]+of[ \t]+\d+)?(?:[ \t]*[-=]{2,})?[ \t]*$/gim, '')
+    .replace(/([A-Za-z]{2,})-\n([A-Za-z]{2,})/g, '$1$2');
+
+  const lines = text.split('\n'), out = [];
+  let tbl = [];
+  const isSep = l => l.includes('|') && /^\|?\s*:?[-–—]{1,}:?\s*(\|\s*:?[-–—]{1,}:?\s*)+\|?$/.test(l.trim());
+  const isStruct = l => {
+    const t = l.trim();
 ```

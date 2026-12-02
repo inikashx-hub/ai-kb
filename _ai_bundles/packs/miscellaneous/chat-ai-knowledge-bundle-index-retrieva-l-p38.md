@@ -5,26 +5,6 @@
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 38/40]
 
 ```python
-        slug = base_slug
-        n = 2
-        while slug in used_slugs:
-            slug = f"{base_slug}-{n}"
-            n += 1
-        used_slugs.add(slug)
-
-        labeled.append({
-            "cluster_id": f"c{idx:03d}",
-            "slug": slug,
-            "label": label,
-            "subjects": sorted(subjects.keys()),
-            "concepts": [w for w, _ in concept_counts.most_common(8)],
-            "doc_ids": [m["doc_id"] for m in members],
-            "size": len(members),
-        })
-
-    labeled.sort(key=lambda c: c["size"], reverse=True)
-    return labeled
-
 def compute_synthesis_hash(clusters: list[dict], doc_map: dict) -> str:
     active = [c for c in clusters if c["size"] >= 2][:4]
     payload = [

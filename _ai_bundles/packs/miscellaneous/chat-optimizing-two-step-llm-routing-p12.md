@@ -6,6 +6,132 @@
 
 ## User
 
+Before automate the pipeline, I just want to know any compute or storage obstacles for the free tier since I make atleast 50 chats(10000 tokens each) per day
+
+## Model
+
+Good thing you checked first—at **50 chats/day × 10,000 tokens**, your pipeline produces roughly:
+* **~500,000 tokens/day** ≈ **~2.25 MB/day** of `.md` text (plus **10–25 MB/day** if you also keep `.pdf`s)
+* **~1,500 files/month** ≈ **~67.5 MB/month** of `.md` text
+* **~18,250 files/year** ≈ **~820 MB/year** of `.md` text
+
+At that velocity, **three free-tier ceilings and one RAG limit will break** unless you adjust how the pipeline batches and stores data:
+
+### 1. Private Repo Compute: GitHub Actions 2,000-Minute Cap *(Will Hit Mid-Month!)*
+* **Public `ai-kb` repo:** Standard Linux runners are **free with no minute limit**, so `build-kb.py` in `ai-kb` costs you zero quota.
+* **Private converter repo:** GitHub Free gives private repos **$12/month of compute (~2,000 Linux minutes/month)**, and **every job rounds up to the nearest full minute**.
+  * **The Trap:** Running 50 separate jobs/day = `50 × 1 min × 30 = 1,500 min/month` (and if PDF generation makes jobs take 65 seconds, GitHub bills **2 minutes/job = 3,000 min/month**, locking your private repo mid-month!).
+  * **The Fix:** **Batch instead of running 1 job per chat.** Have Apps Script queue new chats and trigger the private Action **once every 3–4 hours** (6–8 batch runs/day instead of 50+ runs/day). That drops usage to ~200–400 min/month.
+
+### 2. `ai-kb` Storage & Git History Bloat *(Silent Repo Killer!)*
+* **GitHub Limits:** GitHub recommends keeping total repo size **under 1 GB** (and strongly under 5 GB).
+* **The Trap:** Every time `build-kb.py` commits new hashed `cold/*.md` and `packs/*.md` bundles, **Git keeps every old version forever inside `.git` history**. If you rebuild and commit 5–20 MB of bundles **50 times a day**, `.git` history can balloon by **several GB per month**, making clones slow and risking GitHub size warnings.
+* **The Fix:**
+  1. **Batch pushes to `ai-kb` (2–4×/day)**—or set `build-kb.yml` to run on a **`cron` schedule every 6 hours** instead of on every file push.
+  2. **Never push `.pdf` files to GitHub** (keep only `.md`).
+  3. **Start a fresh archive repo (or squash old history)** every 6–12 months.
+
+### 3. Google Apps Script Quotas *(90 Min/Day Trigger Limit)*
+* **Consumer Gmail Limits:** **90 minutes/day** total trigger runtime (6 minutes max per run), **20,000 `UrlFetch` calls/day**, and **2,000 file conversions/day**.
+* **The Trap:** A 15-minute trigger runs **96 times/day**, leaving an average of **56 seconds per run** before hitting the 90-minute daily cap. Once your Drive folder holds 1,000+ files, scanning the whole folder every 15 minutes will blow past 56 seconds and fail.
+* **The Fix:** Store already-processed chat IDs in **`PropertiesService`** (or move processed chats into monthly subfolders) so each 15-minute check finishes in **2–4 seconds**. *(Also watch your 15 GB Google account storage if generating 50 PDFs/day—that’s ~4–9 GB/year in PDFs alone.)*
+
+### 4. The Biggest Obstacle: Your **AI Studio URL Context Index** Breaks at 50 Chats/Day!
+Look at the math inside AI Studio Playground:
+* One 10,000-token chat (**~45 KB**) is already larger than `MAX_PART_BYTES = 35 KB`—meaning **50 chats/day = ~65 new Cold parts per DAY (~2,000 parts/month)**.
+* **`hot-recent.md`** (40 KB cap) won't fit even **one** full raw 10k-token chat.
+* **`llms.txt`** overflows its **~35–40 KB browse truncation ceiling in just 2 days**, and static packs would multiply into hundreds of packs.
+
+### How to Design Around This Before Automating
+Pick whichever matches how you actually use those 50 daily chats:
+
+#### Path 1: **Distill or Filter Before Pushing to `ai-kb`** *(Best to Keep GitHub + AI Studio Hybrid Working)*
+Most 10,000-token chats are ~80% pasted prompts, trial-and-error, and verbose chatter, with ~20% reusable takeaways.
+* **Auto-summarize/filter:** Have your pipeline either push **only** chats tagged for your KB (e.g., 5–10/day) **or** distill each 10k-token chat into a **crisp 2–5 KB `.md` takeaway/cheat sheet** before pushing to `ai-kb` (while keeping the full 10k-token raw archive privately in Google Drive).
+* **Result:** ~3–6 MB/month instead of 67.5 MB/month—your `hot-recent.md`, topic packs, and `llms.txt` stay fast, clean, and workable for months.
+
+#### Path 2: **Keep All 50 Raw 10k-Token Chats/Day Searchable** *(Graduate from URL Context)*
+If you truly want **every raw 10,000-token chat** searchable without summarizing:
+* **Free Batching into NotebookLM (Gemini Notebook):** Have your pipeline merge each day’s 50 chats (~375,000 words, which fits under NotebookLM's **500,000 words/source** limit) into **1 daily `.md` file** in Google Drive, and load **50 days (~2,500 full raw chats)** per free notebook.
+* **True Vector RAG:** At 1,500+ raw long docs/month, a vector store (like the **Gemini API File Search tool**, or a local vector DB) handles unlimited document counts natively without needing manual packs or `llms.txt`.
+
+## User
+
+Let's resolve compute issue first.
+
+## Model
+
+To stay safely under GitHub’s **2,000 minutes/month** private-repo limit (and Apps Script’s **90 min/day** trigger limit) at **50 chats/day**, you need to eliminate **per-chat job overhead** and **mid-chat re-runs**.
+
+Here is the exact **4-step compute optimization plan**—followed by how we can patch your specific setup:
+
+### The Compute Math: Why You Burn Minutes Today
+GitHub Actions **rounds every job UP to the nearest full minute** on private repos:
+* **1 job per chat (50×/day):** `50 runs × 1–2 min × 30 days` = **1,500 to 3,000+ min/month** *(even if actual conversion only takes 5 seconds, booting the VM + installing tools bills 1–2 full minutes every time!)*.
+* **6 batched jobs/day (every 4 hours):** `6 runs × 1–2 min × 30 days` = **180 to 360 min/month** *(80%+ of your free quota left untouched!)*.
+
+### The 4 Fixes to Cut Compute by ~85%
+
+#### 1. Batch Queueing (50 Triggers/Day → 4–6 Runs/Day)
+Instead of firing a GitHub Action every time a single chat updates:
+* Let Apps Script check Drive every 15 minutes (just logging changed file IDs into a queue in `PropertiesService`—takes <2 seconds).
+* Trigger your private GitHub Action **only once every 3–4 hours** (and **skip firing** if the queue is empty), passing **all queued chats in one batch** so GitHub boots **one VM** and loops through ~8–12 chats in one pass.
+
+#### 2. Add a 20-Minute "Idle Debounce" (Stops Mid-Chat Waste)
+If you talk in one AI Studio chat for 45 minutes, a 15-minute trigger converts the *same* chat 3 times while you're still typing.
+* **The Fix:** In Apps Script, only queue a chat for conversion once its `lastUpdated` timestamp is **at least 20–30 minutes old** (meaning you finished the conversation). That alone cuts wasted conversions by **30–50%**.
+
+#### 3. Separate Fast `.md` vs. Heavy `.pdf` (or Cache PDF Tools)
+Converting `.md` takes **<1 second** in Python/Node. What makes jobs cross the 60-second line (`1 min → 2 min` billing!) is installing or running PDF renderers (`pandoc`/`texlive`/`playwright`/`weasyprint`) on every boot.
+* **Cache dependencies with `actions/cache`** (or use a pre-built image on `ghcr.io`) so your GitHub Action doesn't re-download packages on every run—dropping boot+setup from ~60s down to ~10s.
+* **Even faster:** Only generate `.pdf` once daily (or only on idle/finalized chats), while `.md` updates in batches every 4 hours.
+
+#### 4. Incremental Scan in Apps Script (Protect the 90-Min/Day Quota)
+Instead of scanning every file in your Google Drive folder every 15 minutes (which gets slower once you have 1,000+ chats):
+* Query Drive with **`modifiedDate > lastSyncTime`** (or track processed timestamps in **`PropertiesService`**), so each 15-minute check finishes in **1–3 seconds** instead of timing out.
+
+### Let's Patch Your Exact Pipeline Next
+To write the exact batching + debounce patch for your private repo and Apps Script:
+1. **How does your Apps Script send jobs to your private repo right now?** (`workflow_dispatch`, `repository_dispatch`, or pushing raw files via GitHub API?)
+2. **What does your private repo’s workflow use to convert `.md` and `.pdf`?** *(If you paste your private `.yml` workflow and Apps Script—making sure to **remove any PAT/tokens first**—I'll rewrite both with batching, debounce, and dependency caching!)*
+
+## User
+
+The reason for creating Google AI Studio - Google drive- Google apps script- GitHub pipeline through private repository earlier is as follows: I want to study maths, reasoning, general awareness and English for banking examinations through long chat sessions per topic. For example; If I study percentages topic in maths subject, I dedicate a chat session that will be saved as JSON in Google drive and move it to maths folder. I faced two hurdles. First, I can't open JSON files in drive to study without friction; so, I create a pipeline to convert the chat sessions into .md files for lightweight processing for the LLMs and .pdf files for me. Second, once a chat session grows big(300-400k tokens), drive takes too long to save the already saved session for just one new chat and google has also put limitations on September 29 that affect long chat sessions disproportionately especially for the free tier. So, I needed to optimise the context window as much as possible with the help of some external source
+
+## Model
+
+That explains everything—especially why you want **short, fast AI Studio sessions** instead of dragging a 300–400k token JSON around (which both slows down Google Drive saves and burns through AI Studio's free-tier limits much faster).
+
+Breaking each topic (like *Percentages*) into **short 10k–30k token mini-sessions** (`Percentages - Part 1`, `Part 2`, etc.) actually solves **both** problems at once:
+1. Drive saves become instant again (tiny JSONs instead of multi-MB ones), and your AI Studio quota goes much further.
+2. Your private converter doesn't have to keep re-rendering a giant 150-page PDF every time you send one new prompt!
+
+### How to Cut Your Private Repo Compute by ~85–90%
+
+Right now, your biggest compute leak is **spinning up a full GitHub Action VM + PDF engine for individual/active chats every 15 minutes**. Here is the exact architecture fix:
+
+#### 1. Separate Fast `.md` Conversion from Heavy `.pdf` Rendering
+* **`.md` conversion (`JSON → .md`)** is pure text parsing—converting 25 AI Studio JSONs in one Python batch takes **< 2 seconds** (or can even run directly inside Google Apps Script using `JSON.parse()` for **0 GitHub minutes**!).
+* **`.pdf` conversion** (especially if you render math/LaTeX formulas) is the heavy step that pushes jobs past the 60-second line (`1 min → 2 min` billing).
+* **The Fix:** You don't need a rebuilt `.pdf` every 15 minutes while you are actively studying. Run **`.pdf` rendering in 1–2 batches per day** (or only every 4–6 hours on **finished/idle** chats), while `.md` can update much more often at virtually zero cost.
+
+#### 2. Add a 20–30 Minute "Idle Debounce" + Batch Queue
+* Let Apps Script run on its 15-minute check using **`modifiedDate > lastSyncTime`** (takes ~1–2 seconds, protecting your 90 min/day Apps Script quota).
+* **Debounce rule:** Do **not** queue an active JSON while you are still studying in it! Only queue a JSON once its Drive `lastUpdated` timestamp is **at least 20–30 minutes old** (idle/finished).
+* **Batch dispatch:** Trigger your private GitHub Action **once every 4 hours** (max 6 runs/day, and **skip completely** if nothing changed). Inside that single VM boot, loop through **all queued JSONs in one pass** (starting your PDF engine *once* instead of 50 times).
+* **New Compute Math:** `4–6 batch runs/day × 1–2 min × 30 days` = **~120–360 min/month** (comfortably inside your **2,000 min/month** free quota, even at 50 chats/day!).
+
+#### 3. Cache Your PDF Tools (`actions/cache`)
+If your private workflow installs `pandoc`/`texlive`, `weasyprint`, or `playwright`/Chromium on every run, that wastes 45–90 seconds per job before converting a single file. Adding `actions/cache` (or a pre-built container) drops setup down to ~5–10 seconds.
+
+### Ready to Patch Your Private Pipeline?
+Paste your **private repo’s `.github/workflows/*.yml`** and your **Google Apps Script code** here (**make sure to delete/mask any GitHub tokens or Drive folder IDs first!**).
+
+I’ll inspect how it currently triggers and converts, and give you the exact **batch + idle-debounce + cache** update to slash your GitHub Actions minutes first—before we connect the `.md` output into `ai-kb`.
+
+## User
+
 Apps script code: /**
  * Syncs AI Studio chats -> Clean .md in Drive -> Private GitHub Actions -> Incremental PDFs via doPost
  * Reads GITHUB_TOKEN and CALLBACK_SECRET safely from Project Settings -> Script Properties.
@@ -116,39 +242,3 @@ function cleanTextArtifacts_(raw) { let text = String(raw || '').replace(/\r\n/g
 function extractCleanChat_(data, file) { const title = file.getName.replace(/\.(json|prompt|txt)$/i, '') || 'Untitled prompt'; const model = data.runSettings?.model ? String(data.runSettings.model).replace(/^models\//, '') : 'unknown'; const updatedIso = file.getLastUpdated.toISOString; const rawSys = data.systemInstruction ? (typeof data.systemInstruction === 'string' ? data.systemInstruction : (data.systemInstruction.text || (data.systemInstruction.parts || []).map(p => p.text || '').join(''))) : ''; const systemInstruction = rawSys ? cleanTextArtifacts_(rawSys) : '';
 
   const rawTurns = []; const appendItem = (role, item, joiner) => { const lastTurn = rawTurns[rawTurns.length - 1]; if (lastTurn && lastTurn.role === role) { const lastItem = lastTurn.items[lastTurn.items.length - 1]; if (lastItem && lastItem.type === item.type && (item.type === 'text' || item.type === 'thought')) { lastItem.text = joiner(lastItem.text, item.text); return; } lastTurn.items.push(item); } else { rawTurns.push({ role, items: [item] }); } };
-
-  const extractRawParts = (role, parts) => { for (const p of (parts || [])) { if (!p) continue; const th = Boolean(p.thought || p.isThought); if (th && !CONFIG.INCLUDE_THOUGHTS) continue; if (p.text) appendItem(role, { type: th ? 'thought' : 'text', text: String(p.text) }, (a, b) => a + b); else if (p.inlineData?.data && String(p.inlineData.mimeType || '').startsWith('image/')) { appendItem(role, { type: 'image_b64', mimeType: p.inlineData.mimeType, data: p.inlineData.data }, null); } else if (p.executableCode?.code) { appendItem(role, { type: 'text', text: `\n\`\`\`${(p.executableCode.language || 'python').toLowerCase()}\n${p.executableCode.code}\n\`\`\`\n` }, joinStreamText_); } else if (p.codeExecutionResult?.output) { appendItem(role, { type: 'text', text: `\n**Execution Output:**\n\`\`\`text\n${p.codeExecutionResult.output}\n\`\`\`\n` }, joinStreamText_); } } };
-
-  if (Array.isArray(data.chunkedPrompt?.chunks)) { for (const c of data.chunkedPrompt.chunks) { const role = String(c.role || '').toLowerCase === 'user' ? 'User' : (String(c.role || '').toLowerCase === 'model' ? 'Model' : 'Other'); if (Array.isArray(c.parts)) extractRawParts(role, c.parts); else { const th = Boolean(c.isThought || c.thought); if ((!th || CONFIG.INCLUDE_THOUGHTS) && c.text) appendItem(role, { type: th ? 'thought' : 'text', text: String(c.text) }, joinStreamText_); if (c.inlineImage?.data) appendItem(role, { type: 'image_b64', mimeType: c.inlineImage.mimeType || 'image/png', data: c.inlineImage.data }, null); if (c.driveImage?.id) appendItem(role, { type: 'image_drive', fileId: c.driveImage.id }, null); } } } else if (Array.isArray(data.contents)) { for (const c of data.contents) { extractRawParts(String(c.role || '').toLowerCase === 'user' ? 'User' : 'Model', c.parts); } }
-
-  const turns = []; for (const turn of rawTurns) { const cleanedItems = []; for (const item of turn.items) { if (item.type === 'text' || item.type === 'thought') { const clean = cleanTextArtifacts_(item.text); if (clean) cleanedItems.push({ type: item.type, text: clean }); } else cleanedItems.push(item); } if (cleanedItems.length) turns.push({ role: turn.role, items: cleanedItems }); } return { title, model, updatedIso, systemInstruction, turns }; }
-
-function formatTurnsMd_(turns) { const lines = []; for (const turn of turns) { const body = turn.items.filter(i => i.type === 'text' || i.type === 'thought') .map(i => i.type === 'thought' ? `<details>\n<summary>Thinking Process</summary>\n\n${i.text}\n\n</details>` : i.text) .join('\n\n'); if (body.trim) lines.push(`## ${turn.role}`, '', body, '', '---', ''); } return lines; }
-
-function renderCleanMd_(chat) { const lines = [`# ${chat.title}`, '']; if (CONFIG.INCLUDE_METADATA) { lines.push(`> **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', ''); } if (chat.systemInstruction) lines.push('## System Instructions', '', chat.systemInstruction, '', '---', ''); lines.push(...formatTurnsMd_(chat.turns)); return lines.join('\n').trim + '\n'; }
-
-function renderContinuationMd_(chat, turns, startIdx, endIdx, partNum) { const lines = []; if (partNum) { lines.push(`# ${chat.title} (Part ${partNum})`, ''); } const rangeLabel = `Turns ${startIdx + 1}–${endIdx}`; if (CONFIG.INCLUDE_METADATA) { lines.push(`> **Continuation (${rangeLabel})** | **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', ''); } else { lines.push(`> **Continuation (${rangeLabel})**`, '', '---', ''); } lines.push(...formatTurnsMd_(turns)); return lines.join('\n').trim + '\n'; }
-
-function getSourceFolders_ { const out = []; for (const n of CONFIG.SOURCE_FOLDER_NAMES) { const it = DriveApp.getFoldersByName(n); while (it.hasNext) { const f = it.next; if (!f.isTrashed) out.push(f); } } return out; } function getOrCreateFolder_(name) { const it = DriveApp.getFoldersByName(name); while (it.hasNext) { const f = it.next; if (!f.isTrashed) return f; } return DriveApp.createFolder(name); } function collectFiles_(folder, visited, out) { const id = folder.getId; if (visited.has(id)) return; visited.add(id); const fi = folder.getFiles; while (fi.hasNext) out.push(fi.next); const si = folder.getFolders; while (si.hasNext) { const s = si.next; if (!s.isTrashed) collectFiles_(s, visited, out); } } function cleanName_(raw) { return raw.replace(/\.(json|prompt|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim || 'Untitled prompt'; } YAML: name: Build AI Studio PDFs
-
-on: workflow_dispatch:
-
-permissions: contents: write
-
-concurrency: group: ai-studio-pdf-renderer cancel-in-progress: false
-
-jobs: render: runs-on: ubuntu-latest timeout-minutes: 30 steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install WeasyPrint dependencies and Emoji/Symbol fonts
-        run: | sudo apt-get update -qq sudo apt-get install -y -qq libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola fc-cache -f
-
-      - name: Install Python packages
-        run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests pypdf
-
-      - name: Install MathJax for LaTeX equations
-        run: npm install --no-save --prefix /tmp/mj mathjax-full@3
-
-      - name: Render PDFs and send back to Google Drive
-        env: GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }} GAS_SECRET: ${{ secrets.GAS_SECRET }} GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} GITHUB_REPO: ${{ github.repository }} run: python3 render.py

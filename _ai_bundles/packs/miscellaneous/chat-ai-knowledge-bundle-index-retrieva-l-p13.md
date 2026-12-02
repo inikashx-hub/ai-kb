@@ -5,6 +5,584 @@
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 13/40]
 
 ```python
+          meta.className = "meta";
+          const badge = document.createElement("span");
+          badge.className = "badge" + (isLarge ? " idx" : "");
+          badge.textContent = isLarge
+            ? `${p.urls.length} parts • Topic Index (${p.index_urls.length} URL)`
+            : `${p.urls.length} URL${p.urls.length > 1 ? "s" : ""}`;
+          meta.appendChild(badge);
+          const sumSpan = document.createElement("span");
+          sumSpan.textContent = p.summary;
+          meta.appendChild(sumSpan);
+          left.appendChild(meta);
+
+          const btns = document.createElement("div");
+          btns.className = "btns";
+
+          const selBtn = document.createElement("button");
+          selBtn.className = "sel-btn" + (selected.has(p.name) ? " on" : "");
+          selBtn.textContent = selected.has(p.name) ? "✓" : "+";
+          selBtn.onclick = () => {
+            if (selected.has(p.name)) selected.delete(p.name); else selected.add(p.name);
+            updateMixBar();
+            renderList();
+          };
+
+          const copyBtn = document.createElement("button");
+          copyBtn.className = "copy-btn" + (isLarge ? " idx-btn" : "");
+          copyBtn.textContent = isLarge ? "Copy Index" : "Copy";
+          copyBtn.onclick = () => {
+            const txt = isLarge
+              ? (p.index_urls.join("\n") + "\n" + TOPIC_INDEX_LINE)
+              : (p.urls.join("\n") + "\n" + PROMPT_LINE);
+            copyText(txt, copyBtn, "Copied!");
+          };
+
+          btns.appendChild(selBtn);
+          btns.appendChild(copyBtn);
+
+          const rels = p.related_urls || [];
+          if (!isLarge && rels.length > 0 && p.urls.length + rels.length <= 20) {
+            const relBtn = document.createElement("button");
+            relBtn.textContent = "+Links";
+            relBtn.title = "Copy Pack URLs + Top Inter-URL Semantic Neighbors";
+            relBtn.onclick = () => {
+              const allU = [...new Set([...p.urls, ...rels.map(r => r.url)])].slice(0, 20);
+              copyText(allU.join("\n") + "\n" + PROMPT_LINE, relBtn, "Copied!");
+            };
+            btns.appendChild(relBtn);
+          }
+
+          row.appendChild(left);
+          row.appendChild(btns);
+          card.appendChild(row);
+
+          if (p.urls.length > 1 || rels.length > 0) {
+            const det = document.createElement("details");
+            const sum = document.createElement("summary");
+            sum.textContent = isLarge
+              ? `20-URL batches, parts & ${rels.length} semantic link(s)`
+              : `Parts (${p.urls.length}) & ${rels.length} semantic link(s)`;
+            det.appendChild(sum);
+
+            if (isLarge) {
+              const batchDiv = document.createElement("div");
+              batchDiv.className = "parts";
+              for (let start = 0; start < p.urls.length; start += 20) {
+                const end = Math.min(start + 20, p.urls.length);
+                const slice = p.urls.slice(start, end);
+                const bb = document.createElement("button");
+                bb.className = "batch-btn";
+                bb.textContent = `Batch P${start + 1}–P${end}`;
+                bb.onclick = () => copyText(slice.join("\n") + "\n" + PROMPT_LINE, bb, "Copied!");
+                batchDiv.appendChild(bb);
+              }
+              det.appendChild(batchDiv);
+            }
+
+            if (p.urls.length > 1) {
+              const partsDiv = document.createElement("div");
+              partsDiv.className = "parts";
+              p.urls.forEach((u, idx) => {
+                const pb = document.createElement("button");
+                pb.className = "part-btn";
+                pb.textContent = `P${idx + 1}`;
+                pb.onclick = () => copyText(u + "\n" + PROMPT_LINE, pb, "✓");
+                partsDiv.appendChild(pb);
+              });
+              det.appendChild(partsDiv);
+            }
+
+            if (rels.length > 0) {
+              const ul = document.createElement("ul");
+              ul.className = "rel-list";
+              rels.forEach(r => {
+                const li = document.createElement("li");
+                li.innerHTML = `[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (sim=${Number(r.score).toFixed(2)})`;
+                ul.appendChild(li);
+              });
+              det.appendChild(ul);
+            }
+            card.appendChild(det);
+          }
+
+          root.appendChild(card);
+        });
+      });
+    }
+
+    function renderSemanticClusters() {
+      const q = document.getElementById("semanticSearchBox").value.trim().toLowerCase();
+      const root = document.getElementById("semanticRoot");
+      const list = DATA.semantic_clusters.filter(c => {
+        if (!q) return true;
+        return (c.label + " " + c.subjects.join(" ") + " " + c.concepts.join(" ")).toLowerCase().includes(q);
+      });
+      root.innerHTML = list.map(c => {
+        const bundle = [c.url, ...(c.source_pack_urls || []).slice(0, 5)];
+        const uniq = [...new Set(bundle)].slice(0, 20).join("\n") + "\n" + PROMPT_LINE;
+        return `
+          <div class="card">
+            <div class="row">
+              <div>
+                <div class="title">${esc(c.label)}</div>
+                <div class="meta">${c.size} linked docs • Folders: ${esc(c.subjects.join(", "))}</div>
+                <div class="meta">${c.concepts.slice(0, 6).map(x => `<span class="badge">${esc(x)}</span>`).join("")}</div>
+              </div>
+              <div class="btns">
+                <button class="copy-btn" onclick='copyText(${JSON.stringify(c.url + "\n" + PROMPT_LINE)}, this, "Copied!")'>Copy Cluster</button>
+                <button onclick='copyText(${JSON.stringify(uniq)}, this, "Copied!")'>+Source Packs</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("") || '<div class="card meta">No semantic clusters built yet. Run workflow once to generate.</div>';
+    }
+
+    function renderDocSearch() {
+      const q = document.getElementById("docSearchBox").value.trim().toLowerCase();
+      const root = document.getElementById("docSearchRoot");
+      const terms = q ? q.split(/\s+/) : [];
+      const scored = (DATA.search_items || []).map(it => {
+        const hay = (it.title + " " + it.subject + " " + (it.concepts || []).join(" ") + " " + (it.summary || "")).toLowerCase();
+        let score = 0;
+        if (!terms.length) score = 1;
+        else terms.forEach(t => { if (hay.includes(t)) score += (it.title.toLowerCase().includes(t) ? 3 : 1); });
+        return { it, score };
+      }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 30);
+
+      root.innerHTML = scored.map(({ it }) => {
+        const primary = it.pack_url || it.distilled_url || it.raw_url;
+        const bundle = [...new Set([primary, ...(it.related || []).map(r => r.url)].filter(Boolean))].slice(0, 8).join("\n") + "\n" + PROMPT_LINE;
+        const rels = (it.related || []).slice(0, 3).map(r =>
+          `<li>[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (${Number(r.score).toFixed(2)})</li>`
+        ).join("");
+        return `
+          <div class="card">
+            <div class="row">
+              <div>
+                <div class="title">[${esc(it.subject)}] ${esc(it.title)}</div>
+                <div class="meta">${esc(it.date)} • ${(it.concepts || []).slice(0, 5).map(c => `<span class="badge">${esc(c)}</span>`).join("")}</div>
+                <div class="meta">${esc((it.summary || "").slice(0, 190))}</div>
+                ${rels ? `<ul class="rel-list">${rels}</ul>` : ""}
+              </div>
+              <div class="btns">
+                <button class="copy-btn" onclick='copyText(${JSON.stringify(bundle)}, this, "Copied!")'>Copy + Related</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("") || '<div class="card meta">No matching notes found.</div>';
+    }
+
+    function renderJourney() {
+      const j = DATA.journey;
+      document.getElementById("journeyStats").innerHTML = `
+        <div class="card"><div class="meta">SBI PO Prelims (Aug 2027)</div><div class="stat-num" style="color:#60a5fa;">${j.prelims_days}d</div></div>
+        <div class="card"><div class="meta">SBI PO Mains (Sep 2027)</div><div class="stat-num" style="color:var(--warn);">${j.mains_days}d</div></div>
+        <div class="card"><div class="meta">Distilled Chats</div><div class="stat-num" style="color:var(--ok);">${j.total_distilled}</div></div>
+        <div class="card"><div class="meta">Tracked Mistakes</div><div class="stat-num">${j.mistakes.length}</div></div>
+      `;
+      document.getElementById("weakTopicsBox").innerHTML = j.top_topics.length
+        ? j.top_topics.map(([k, v]) => `<span class="badge">${esc(k)} (${v}x)</span>`).join("")
+        : '<span class="meta">No [TRACK] items logged yet.</span>';
+
+      document.getElementById("mistakesTable").innerHTML =
+        "<tr><th>Date</th><th>Subject / Topic</th><th>Platform</th><th>Error</th><th>Drill</th></tr>" +
+        (j.mistakes.slice(0, 40).map(m =>
+          `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> / ${esc(m.topic)}</td><td>${esc(m.platform)}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
+        ).join("") || '<tr><td colspan="5" class="meta">None yet.</td></tr>');
+
+      document.getElementById("mocksTable").innerHTML =
+        "<tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>Percentile</th><th>Weakest</th></tr>" +
+        (j.mocks.slice(0, 30).map(m =>
+          `<tr><td>${esc(m.date)}</td><td>${esc(m.platform)}</td><td>${esc(m.exam)}</td><td>${esc(m.score)}</td><td>${esc(m.percentile)}</td><td>${esc(m.weakest_area)}</td></tr>`
+        ).join("") || '<tr><td colspan="6" class="meta">No mock scorecards logged yet.</td></tr>');
+    }
+
+    document.getElementById("searchBox").addEventListener("input", renderList);
+    document.getElementById("semanticSearchBox").addEventListener("input", renderSemanticClusters);
+    document.getElementById("docSearchBox").addEventListener("input", renderDocSearch);
+    document.getElementById("mixClearBtn").onclick = () => { selected.clear(); updateMixBar(); renderList(); };
+    document.getElementById("mixCopyBtn").onclick = () => {
+      const urls = [];
+      let hasIndex = false;
+      DATA.packs.forEach(p => {
+        if (selected.has(p.name)) {
+          if (p.index_urls && p.index_urls.length > 0) hasIndex = true;
+          urls.push(...effectiveUrls(p));
+        }
+      });
+      const suffix = hasIndex ? TOPIC_INDEX_LINE : PROMPT_LINE;
+      copyText([...new Set(urls)].join("\n") + "\n" + suffix, document.getElementById("mixCopyBtn"), "Copied!");
+    };
+
+    renderQuick();
+    renderTabs();
+    renderList();
+    renderSemanticClusters();
+    renderDocSearch();
+    renderJourney();
+  </script>
+</body>
+</html>
+"""
+
+def build_one_tap_html(data_payload: dict) -> str:
+    safe_json = json.dumps(data_payload, ensure_ascii=False).replace("</", "<\\/")
+    return HTML_TEMPLATE.replace("__DATA_JSON__", safe_json)
+
+def main():
+    scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb"), Path("distilled")) if d.exists()]
+    if not scan_dirs:
+        raise SystemExit("Missing 'chats/' or 'core/' directory.")
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(COLD_DIR, ignore_errors=True)
+    shutil.rmtree(TOPICS_DIR, ignore_errors=True)
+    shutil.rmtree(PACKS_DIR, ignore_errors=True)
+    shutil.rmtree(SEMANTIC_DIR, ignore_errors=True)
+    COLD_DIR.mkdir(parents=True, exist_ok=True)
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    PACKS_DIR.mkdir(parents=True, exist_ok=True)
+    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
+
+    journal = load_json_safe(JOURNAL_PATH, {"chats": {}})
+    graph = load_json_safe(GRAPH_PATH, {"clusters": [], "duplicates": [], "neighbors": {}, "docs": {}})
+
+    git_recent_dates = get_git_recent_dates(RECENT_DAYS)
+    hot_core_items = []
+    recent_docs = []
+    distilled_by_source: dict[str, dict] = {}
+    cold_groups: dict[str, list[dict]] = {}
+    auto_packs: dict[str, list[dict]] = {}
+    pack_meta: dict[str, dict] = {}
+
+    def register_pack_meta(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str):
+        if pname not in pack_meta:
+            pack_meta[pname] = {
+                "subject_slug": subj_slug,
+                "subject_label": subj_label,
+                "title": title,
+                "sort_key": sort_key,
+                "files": [],
+            }
+
+    def add_pack_item(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str, item: dict, source_title: str):
+        register_pack_meta(pname, subj_slug, subj_label, title, sort_key)
+        if source_title and source_title not in pack_meta[pname]["files"]:
+            pack_meta[pname]["files"].append(source_title)
+        auto_packs.setdefault(pname, []).append(item)
+
+    root_kb_books = [
+        p for d in (Path("kb"),) if d.exists()
+        for p in d.iterdir()
+        if p.is_file() and p.suffix.lower() in ALLOWED_EXTS
+    ]
+    multi_root_kb_books = len(root_kb_books) > 1
+
+    # Reverse map from distilled_path -> source rel_path via journal.json
+    distilled_to_source = {
+        rec.get("distilled_path"): rel_p
+        for rel_p, rec in journal.get("chats", {}).items()
+        if rec.get("distilled_path")
+    }
+
+    for root_dir in scan_dirs:
+        for path in sorted(root_dir.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS:
+                continue
+
+            raw_text = path.read_text(encoding="utf-8", errors="ignore")
+            meta, body = parse_frontmatter(raw_text)
+            body = clean_chat_wrapper(body)
+            parts = path.parts
+
+            if root_dir.name == "distilled":
+                m_src = re.search(r"<!--\s*source-path:\s*([^\s>]+)\s*-->", raw_text)
+                m_src_line = re.search(r"-\s*\*\*Source:\*\*\s*`([^`]+)`", raw_text)
+                rel_dist = path.as_posix()
+                src_rel = (
+                    m_src.group(1).strip() if m_src
+                    else (m_src_line.group(1).strip() if m_src_line
+                          else distilled_to_source.get(rel_dist, f"chats/{path.relative_to(root_dir).as_posix()}"))
+                )
+                clean_body = re.sub(r"^(?:<!--.*?-->\s*\n)+", "", body, flags=re.MULTILINE).strip()
+                info = extract_doc_info(path, clean_body)
+                distilled_by_source[src_rel] = {
+                    "path": path,
+                    "body": clean_body,
+                    "body_bytes": utf8_len(clean_body),
+                    "title": info["title"],
+                }
+                item = {
+                    "path": path,
+                    "body": clean_body,
+                    "part_label": "",
+                    "title": info["title"],
+                    "updated_date": info["updated_date"],
+                    "prompts": info["prompts"],
+                    "sections": info["sections"],
+                    "preview": info["preview"],
+                }
+                add_pack_item("distilled-all", "distilled", "Distilled", "Distilled (All)", "00_distilled_00", item, info["title"])
+                if len(parts) > 2:
+                    sub_slug, sub_label = normalize_subject(parts[1], "miscellaneous")
+                    pname = f"distilled-{sub_slug}"
+                    add_pack_item(pname, "distilled", "Distilled", f"Distilled: {sub_label}", f"00_distilled_01_{sub_slug}", item, info["title"])
+                continue
+
+            is_chat_doc = bool(re.search(r"^##\s+(User|Model)\s*$", body, re.MULTILINE))
+            known_chapters = [] if is_chat_doc else extract_toc_chapters(body)
+            top_info = extract_doc_info(path, body, known_chapters=known_chapters)
+
+            is_hot = (
+                root_dir.name == "core"
+                or (root_dir.name == "kb" and len(parts) > 2 and parts[1] == "core")
+                or meta.get("tier") == "hot"
+            )
+
+            body_bytes = utf8_len(body)
+            if top_info["updated_date"] is not None:
+                is_recent = (TODAY - top_info["updated_date"]).days <= RECENT_DAYS
+                sort_d = top_info["updated_date"]
+            elif path in git_recent_dates:
+                is_recent = True
+                sort_d = git_recent_dates[path]
+            else:
+                is_recent = False
+                sort_d = date.min
+
+            if is_recent:
+                recent_docs.append({
+                    "path": path,
+                    "title": top_info["title"],
+                    "body": body,
+                    "body_bytes": body_bytes,
+                    "sort_d": sort_d,
+                    "prompts": top_info["prompts"],
+                    "sections": top_info["sections"],
+                })
+
+            if is_hot:
+                for idx, part_body in enumerate(split_plain_large_body(body, MAX_PART_BYTES - 1500), start=1):
+                    hot_core_items.append(
+                        {
+                            "path": path,
+                            "body": part_body,
+                            "part_label": f"[Part {idx}]" if idx > 1 else "",
+                            "title": top_info["title"],
+                            "updated_date": top_info["updated_date"],
+                            "prompts": top_info["prompts"],
+                            "sections": top_info["sections"],
+                            "preview": top_info["preview"],
+                        }
+                    )
+                continue
+
+            if root_dir.name == "chats":
+                if len(parts) > 2:
+                    group_key = sanitize_slug(parts[1])
+                elif top_info["updated_date"] is not None:
+                    group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}"
+                else:
+                    group_key = "chats-general"
+            else:
+                raw_sub = parts[1] if len(parts) > 2 else "general"
+                group_key = sanitize_slug(raw_sub)
+
+            if known_chapters and body_bytes > MAX_PART_BYTES:
+                if len(parts) > 2:
+                    subj_slug, subj_label = normalize_subject(parts[1], "general-awareness")
+                    book_prefix = "" if subj_slug == "general-awareness" and not multi_root_kb_books else f"{subj_slug}-"
+                else:
+                    subj_slug, subj_label = normalize_subject("general-awareness", "general-awareness")
+                    book_prefix = f"{sanitize_slug(path.stem)[:16]}-" if multi_root_kb_books else ""
+
+                rank = subject_rank_prefix(subj_slug)
+                ch_chunks = split_compendium_by_chapters(body, MAX_PART_BYTES - 1500, known_chapters)
+                total_parts = len(ch_chunks)
+                for idx, ch in enumerate(ch_chunks, start=1):
+                    part_label = f"[Part {idx}/{total_parts} — {ch['title']}]"
+                    part_info = extract_doc_info(
+                        path, ch["text"], fallback_title=top_info["title"], known_chapters=known_chapters
+                    )
+                    item = {
+                        "path": path,
+                        "body": ch["text"],
+                        "part_label": part_label,
+                        "title": top_info["title"],
+                        "updated_date": top_info["updated_date"],
+                        "prompts": part_info["prompts"],
+                        "sections": [ch["title"]] if ch["num"] > 0 else part_info["sections"],
+                        "preview": part_info["preview"],
+                    }
+                    cold_groups.setdefault(group_key, []).append(item)
+
+                    add_pack_item(
+                        subj_slug, subj_slug, subj_label,
+                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
+                        item, top_info["title"],
+                    )
+                    if ch["num"] > 0:
+                        ch_pack = f"{book_prefix}{make_chapter_slug(ch['num'], ch['raw_name'])}"
+                        add_pack_item(
+                            ch_pack, subj_slug, subj_label,
+                            ch["title"], f"{rank}_{subj_slug}_01_{ch['num']:02d}",
+                            item, top_info["title"],
+                        )
+            else:
+                if len(parts) > 2:
+                    subj_slug, subj_label = normalize_subject(parts[1], "miscellaneous")
+                    rank = subject_rank_prefix(subj_slug)
+                    if len(parts) > 3:
+                        topic_slug = sanitize_slug(parts[2])
+                        sub_pack = f"{subj_slug}-{topic_slug}"
+                        sub_title = f"{subj_label}: {prettify_label(parts[2])}"
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
+                else:
+                    default_subj = "general-awareness" if root_dir.name == "kb" else "miscellaneous"
+                    subj_slug, subj_label = normalize_subject("", default_subj)
+                    rank = subject_rank_prefix(subj_slug)
+                    if body_bytes > MAX_PART_BYTES:
+                        sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
+                        sub_title = top_info["title"]
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
+
+                body_parts = split_plain_large_body(body, MAX_PART_BYTES - 1500)
+                total_parts = len(body_parts)
+                for idx, part_body in enumerate(body_parts, start=1):
+                    part_label = f"[Part {idx}/{total_parts}]" if total_parts > 1 else ""
+                    part_info = extract_doc_info(path, part_body, fallback_title=top_info["title"])
+                    item = {
+                        "path": path,
+                        "body": part_body,
+                        "part_label": part_label,
+                        "title": top_info["title"],
+                        "updated_date": top_info["updated_date"],
+                        "prompts": part_info["prompts"],
+                        "sections": part_info["sections"],
+                        "preview": part_info["preview"],
+                    }
+                    cold_groups.setdefault(group_key, []).append(item)
+
+                    add_pack_item(
+                        subj_slug, subj_slug, subj_label,
+                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
+                        item, top_info["title"],
+                    )
+                    if sub_pack:
+                        add_pack_item(
+                            sub_pack, subj_slug, subj_label,
+                            sub_title, sub_sort,
+                            item, top_info["title"],
+                        )
+
+    hot_core_urls = write_hot_core_bundles(hot_core_items)
+
+    all_pack_sources = dict(auto_packs)
+    if hot_core_items:
+        all_pack_sources["core"] = hot_core_items
+
+    custom_packs: dict[str, list[dict]] = {}
+    if PACKS_CONFIG.exists():
+        cfg = json.loads(PACKS_CONFIG.read_text(encoding="utf-8"))
+        for custom_name, patterns in cfg.items():
+            matched_items = []
+            for src_name, src_items in sorted(all_pack_sources.items()):
+                if any(fnmatch(src_name, pat) for pat in patterns):
+                    matched_items.extend(src_items)
+            if matched_items:
+                cname = f"custom-{sanitize_slug(custom_name)}"
+                custom_packs[cname] = matched_items
+                register_pack_meta(cname, "custom", "Custom Combos", prettify_label(custom_name), f"90_custom_{cname}")
+                pack_meta[cname]["files"] = [f"Matched: {', '.join(patterns)}"]
+
+    combined_packs = {**auto_packs, **custom_packs}
+    pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls = write_static_packs(combined_packs, pack_meta, graph)
+
+    inject_links_into_distilled(graph, doc_to_pack_urls)
+    semantic_clusters = write_semantic_bundles(graph, doc_to_pack_urls, journal)
+    doc_to_cold_urls = write_2level_llms_index(cold_groups, hot_core_urls, graph, doc_to_pack_urls, semantic_clusters)
+
+    recent_text = build_hot_recent_text(recent_docs, distilled_by_source, doc_to_pack_urls, doc_to_cold_urls)
+    (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
+
+    search_items = build_search_index(graph, doc_to_pack_urls, journal)
+
+    ordered_pack_names = sorted(pack_urls.keys(), key=lambda n: (pack_meta[n]["sort_key"], n))
+
+    pack_lines = [
+        "# 1-Turn Dynamic Packs (Grouped by Subject)",
+        "# Packs > 20 parts automatically use a 1-URL Topic Index so they fit AI Studio's URL Context cap.",
+        "",
+    ]
+    by_subject_lines: dict[str, list[str]] = {}
+    current_subject = None
+
+    for pname in ordered_pack_names:
+        urls = pack_urls[pname]
+        idx_urls = pack_index_urls.get(pname, [])
+        meta_p = pack_meta[pname]
+        s_slug = meta_p["subject_slug"]
+        s_label = meta_p["subject_label"]
+
+        if s_label != current_subject:
+            pack_lines.append("# ========================================")
+            pack_lines.append(f"# SUBJECT: {s_label}")
+            pack_lines.append("# ========================================")
+            pack_lines.append("")
+            current_subject = s_label
+
+        if idx_urls:
+            block = [
+                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} Parts — Topic Index)",
+                *idx_urls,
+                "Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.",
+                "",
+            ]
+        else:
+            block = [
+                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} URLs)",
+                *urls,
+                "Read every URL above via URL context and answer my question with exact FILE citations.",
+                "",
+            ]
+
+        pack_lines.extend(block)
+        by_subject_lines.setdefault(
+            s_slug,
+            [f"# 1-Turn Packs — Subject: {s_label}", ""],
+        ).extend(block)
+
+    (OUT_DIR / "packs-list.txt").write_text("\n".join(pack_lines), encoding="utf-8")
+    for s_slug, s_lines in by_subject_lines.items():
+        (PACKS_DIR / f"list-{s_slug}.txt").write_text("\n".join(s_lines), encoding="utf-8")
+
+    seen_subj = {slug: label for slug, label in CORE_SUBJECTS}
+    for pname in ordered_pack_names:
+        m = pack_meta[pname]
+        if m["subject_slug"] not in seen_subj:
+            seen_subj[m["subject_slug"]] = m["subject_label"]
+
+    html_packs = []
+    for pname in ordered_pack_names:
+        m = pack_meta[pname]
+        files_preview = ", ".join(m["files"][:3]) + ("..." if len(m["files"]) > 3 else "")
+        html_packs.append(
+            {
+                "name": pname,
+                "title": m["title"],
+                "subject_slug": m["subject_slug"],
                 "subject_label": m["subject_label"],
                 "urls": pack_urls[pname],
                 "index_urls": pack_index_urls.get(pname, []),
@@ -48,702 +626,3 @@ if __name__ == "__main__":
 ### Updated `.github/workflows/build-kb.yml` (Preserves `packs.json` Input Config)
 
 *(Notice `packs.json` is watched under `on.push.paths` and **not** overwritten/staged by `git add`.)*
-
-```yaml
-name: Build AI Knowledge Bundles
-
-on:
-  push:
-    branches: ["main"]
-    paths:
-      - "chats/**"
-      - "kb/**"
-      - "core/**"
-      - "packs.json"
-      - ".github/scripts/**"
-      - ".github/workflows/build-kb.yml"
-  schedule:
-    - cron: "0 22 * * *"
-  workflow_dispatch:
-
-permissions:
-  contents: write
-  pages: write
-  id-token: write
-
-concurrency:
-  group: build-ai-kb
-  cancel-in-progress: false
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Run packed distillation (distill.py)
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
-          DISTILL_MAX_CALLS: "16"
-          DISTILL_SLEEP_SEC: "13.0"
-        run: python .github/scripts/distill.py
-
-      - name: Build inter-URL semantic graph & synthesis (semantic.py)
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ENABLE_CLUSTER_SYNTHESIS: "1"
-        run: python .github/scripts/semantic.py
-
-      - name: Build bundles, semantic packs & Pages UI (build-kb.py)
-        run: python .github/scripts/build-kb.py
-
-      - name: Commit generated KB artifacts
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase origin main || true
-          git add distilled/ tracker/ core/ _ai_bundles/ index.html llms.txt .nojekyll
-          if ! git diff --cached --quiet; then
-            git commit -m "Rebuild distilled, semantic links & KB bundles [skip ci]"
-            git push origin main
-          else
-            echo "No changes to commit."
-          fi
-
-      - name: Setup GitHub Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: "."
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
-```
-
-## User
-
-Can I delete this old javascript file?
-
-## Model
-
-### Can you delete this old JavaScript file?
-* **Yes — if you have two `.gs` files in the same Google Apps Script project** (for example `Code.gs` + `Untitled.gs`), **you must keep only ONE `.gs` file and delete the duplicate**. Apps Script shares a single global namespace across all `.gs` files, so having two files with `const CONFIG`, `syncCleanMarkdown`, or `doPost` causes identifier collisions or silent function overrides.
-* **Do NOT delete its logic in favor of my previous `Untitled.gs` draft!** Just like your `build-kb.py`, this `11:06AM` script is actually newer and already contains important improvements we must keep:
-  1. Uses your live `ScriptProperties` keys (`last_scan_iso`, `last_pdf_dispatch_ts`, `last_kb_dispatch_ts`, `sync_state_file_id_v2`).
-  2. Has `collectCandidateFiles_()` (detects files moved **out** of `[KB]` folders and trashed files via `clearedKbIds` + `kbByFolder`), `drainAllKb` (`flushKbSyncNow()`), `oversize` skipping, and `doPostTs` concurrency protection in `saveSyncStatePatch_()`.
-* **The only 2 things missing in your `11:06AM` file are:**
-  1. The **CommonMark line-by-line fence parser** in `cleanTextArtifacts_()` (your `11:06AM` file still has `/```[\s\S]*?```/`, which breaks whenever exported code contains backtick regexes like in `distill.py`).
-  2. The **`stopPdfFloodAndRestoreBaseline()` + `baselineSettled` guard** (so legacy `md_sync_*` records without `p` don't flood Phase 2).
-
-### Complete Merged `.gs` File (Your `11:06AM` Script + Both Fixes)
-
-*(Delete any duplicate `.gs` file in your Apps Script project, paste this into your single remaining `.gs` file, save, run `stopPdfFloodAndRestoreBaseline` once if any legacy PDFs are still un-settled, then **Deploy → Manage deployments → Edit → New version**.)*
-
-```javascript
-/**
- * Syncs AI Studio chats -> Clean .md in Drive -> Batched Private PDFs + Selective Batched Public KB Sync (Choice A)
- * Built directly on your 11:06AM Code.gs/render.py contract + CommonMark fence fix + baseline flood protection.
- * Reads GITHUB_TOKEN, CALLBACK_SECRET, and optional AI_KB_TOKEN from Project Settings -> Script Properties.
- */
-const CONFIG = {
-  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
-  MD_FOLDER_NAME: 'AI Studio Markdown',
-  PDF_FOLDER_NAME: 'AI Studio PDF',
-  STATE_FILE_NAME: '_sync_state.json',
-
-  // Private PDF Worker Repo
-  GITHUB_OWNER: 'inikashx-hub',
-  GITHUB_REPO: 'AI-Studio-pdf-worker',
-  GITHUB_BRANCH: 'main',
-
-  // Public Selective Knowledge Base Repo (Choice A)
-  KB_GITHUB_OWNER: 'inikashx-hub',
-  KB_GITHUB_REPO: 'ai-kb',
-  KB_GITHUB_BRANCH: 'main',
-  KB_FOLDER_NAME: 'KB',
-  KB_TAG_REGEX: /\[kb\]/i,
-  KB_CORE_TAG_REGEX: /\[core\]/i,
-  KB_IDLE_MINUTES: 15,
-  KB_BATCH_HOURS: 4,
-  KB_MAX_BATCH_FILES: 25,
-
-  INCLUDE_THOUGHTS: false,
-  INCLUDE_METADATA: true,
-  STATE_FILE_ID_KEY: 'sync_state_file_id_v2',
-  SCAN_STATE_KEY: 'last_scan_iso',
-  DISPATCH_STATE_KEY: 'last_pdf_dispatch_ts',
-  KB_DISPATCH_STATE_KEY: 'last_kb_dispatch_ts',
-
-  PDF_IDLE_MINUTES: 25,
-  PDF_BATCH_HOURS: 4,
-  PDF_MAX_JOBS_PER_RUN: 10,
-  MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024,
-  MAX_JSON_BYTES: 15 * 1024 * 1024
-};
-
-function getSecrets_() {
-  const props = PropertiesService.getScriptProperties();
-  const token = (props.getProperty('GITHUB_TOKEN') || '').trim();
-  const kbToken = (props.getProperty('AI_KB_TOKEN') || token).trim();
-  const secret = (props.getProperty('CALLBACK_SECRET') || '').trim();
-  if (!token || !secret) {
-    throw new Error('Missing GITHUB_TOKEN or CALLBACK_SECRET in Project Settings -> Script Properties.');
-  }
-  return { token, kbToken, secret };
-}
-
-function hashTurns_(turns) {
-  const raw = JSON.stringify(turns);
-  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
-  return digest.map(b => ('0' + ((b & 0xff).toString(16))).slice(-2)).join('');
-}
-
-function syncCleanMarkdown() {
-  syncCleanMarkdown_({ forcePdfFlush: false, forceKbFlush: false, drainAllKb: false });
-}
-
-function flushPendingPdfsNow() {
-  syncCleanMarkdown_({ forcePdfFlush: true, forceKbFlush: false, drainAllKb: false });
-}
-
-function flushKbSyncNow() {
-  syncCleanMarkdown_({ forcePdfFlush: false, forceKbFlush: true, drainAllKb: true });
-}
-
-function syncCleanMarkdown_(opts) {
-  const options = opts || {};
-  const forcePdfFlush = Boolean(options.forcePdfFlush);
-  const forceKbFlush = Boolean(options.forceKbFlush);
-  const drainAllKb = Boolean(options.drainAllKb);
-
-  const cache = CacheService.getScriptCache();
-  if (cache.get('gh_sync_running')) return;
-  cache.put('gh_sync_running', '1', 300);
-
-  const startTime = Date.now();
-  const fullScan = forcePdfFlush || forceKbFlush;
-
-  try {
-    const { token, kbToken } = getSecrets_();
-    const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
-    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
-    const rootId = DriveApp.getRootFolder().getId();
-    const props = PropertiesService.getScriptProperties();
-
-    const state = loadSyncState_(props, mdFolder);
-    const lastScanIso = props.getProperty(CONFIG.SCAN_STATE_KEY) || '';
-    const sinceIso = (!fullScan && lastScanIso)
-      ? new Date(Math.max(0, new Date(lastScanIso).getTime() - 5 * 60 * 1000)).toISOString()
-      : '';
-    const scanWindowEndIso = new Date().toISOString();
-
-    const sourceData = collectCandidateFiles_(mdFolder, pdfFolder, state, sinceIso, fullScan);
-    let patchedFiles = {};
-    let patchedCount = 0;
-    let mdCount = 0, queuedPdfCount = 0, kbSyncedCount = 0, paused = false;
-
-    // PHASE 1: Fast Markdown sync in Drive (0 GitHub minutes)
-    for (const item of sourceData.files) {
-      if (Date.now() - startTime > 120000) { paused = true; break; }
-      const file = item.file;
-      if (file.isTrashed()) continue;
-      if (file.getName() === CONFIG.STATE_FILE_NAME) continue;
-
-      const mime = file.getMimeType();
-      if (mime.startsWith('application/vnd.google-apps.') || mime.startsWith('image/') ||
-          mime.startsWith('video/') || mime.startsWith('audio/') || mime === 'application/pdf') continue;
-      if (/\.(pdf|png|jpe?g|gif|webp|mp4|mp3|wav|zip|tar|gz)$/i.test(file.getName())) continue;
-
-      const id = file.getId();
-      const updatedMs = file.getLastUpdated().getTime();
-      const prev = state.files[id] ? Object.assign({}, state.files[id]) : {};
-
-      const baseName = cleanName_(file.getName());
-      const kbInfo = resolveKbTarget_(file, baseName, rootId);
-      const targetKbPath = kbInfo.targetPath || '';
-      const kbByFolder = Boolean(kbInfo.byFolder);
-      const isPlainText = /\.(md|txt)$/i.test(file.getName());
-
-      const needsMd = !prev.oversize && (prev.t !== updatedMs || !prev.m);
-      const needsKbPathSync =
-        (targetKbPath !== (prev.kbTarget || '')) ||
-        (targetKbPath !== (prev.kbP || '')) ||
-        (kbByFolder !== Boolean(prev.kbByFolder));
-
-      if (!needsMd && !needsKbPathSync) continue;
-
-      if (isPlainText) {
-        if (targetKbPath) {
-          prev.t = updatedMs;
-          prev.m = id;
-          prev.isPlainText = true;
-          prev.kbTarget = targetKbPath;
-          prev.kbByFolder = kbByFolder;
-        } else {
-          delete prev.kbTarget;
-          prev.kbByFolder = false;
-        }
-        state.files[id] = prev;
-        patchedFiles[id] = prev;
-        patchedCount++;
-      } else {
-        if (needsMd) {
-          if (file.getSize() > CONFIG.MAX_JSON_BYTES) {
-            prev.t = updatedMs;
-            prev.oversize = true;
-            state.files[id] = prev;
-            patchedFiles[id] = prev;
-            patchedCount++;
-            continue;
-          }
-
-          let rawStr = file.getBlob().getDataAsString('UTF-8');
-          let data;
-          try { data = JSON.parse(rawStr); } catch (e) { rawStr = null; continue; }
-          rawStr = null;
-          if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) { data = null; continue; }
-
-          const chat = extractCleanChat_(data, file);
-          data = null;
-          const mdName = `${baseName}.md`;
-          let fullMdText = renderCleanMd_(chat);
-
-          let mdId = prev.m || null;
-          if (!mdId) {
-            const byName = mdFolder.getFilesByName(mdName);
-            while (byName.hasNext()) {
-              const ef = byName.next();
-              if (!ef.isTrashed()) { mdId = ef.getId(); break; }
-            }
-          }
-          let updated = false;
-          if (mdId && !prev.isPlainText) {
-            try {
-              const ex = DriveApp.getFileById(mdId);
-              if (!ex.isTrashed()) {
-                ex.setContent(fullMdText);
-                if (ex.getName() !== mdName) ex.setName(mdName);
-                updated = true;
-              }
-            } catch (e) {}
-          }
-          if (!updated) mdId = mdFolder.createFile(Utilities.newBlob(fullMdText, 'text/markdown', mdName)).getId();
-          fullMdText = null;
-
-          prev.t = updatedMs;
-          prev.m = mdId;
-          prev.isPlainText = false;
-          prev.oversize = false;
-          delete prev.baselineSettled;
-          mdCount++;
-        }
-
-        if (targetKbPath) prev.kbTarget = targetKbPath;
-        else delete prev.kbTarget;
-        prev.kbByFolder = kbByFolder;
-
-        state.files[id] = prev;
-        patchedFiles[id] = prev;
-        patchedCount++;
-      }
-
-      if (patchedCount >= 20) {
-        saveSyncStatePatch_(props, mdFolder, patchedFiles, null, startTime);
-        patchedFiles = {};
-        patchedCount = 0;
-      }
-    }
-
-    // Clear KB targets for files trashed or moved out of KB folders
-    for (const id of sourceData.clearedKbIds) {
-      if (!state.files[id]) continue;
-      const prev = Object.assign({}, state.files[id]);
-      delete prev.kbTarget;
-      prev.kbByFolder = false;
-      state.files[id] = prev;
-      patchedFiles[id] = prev;
-      patchedCount++;
-    }
-
-    if (patchedCount > 0 || sourceData.folderSignaturesDirty) {
-      saveSyncStatePatch_(
-        props,
-        mdFolder,
-        patchedFiles,
-        sourceData.folderSignaturesDirty ? sourceData.newFolderSignatures : null,
-        startTime
-      );
-    }
-
-    if (!paused && !fullScan) {
-      props.setProperty(CONFIG.SCAN_STATE_KEY, scanWindowEndIso);
-    }
-
-    // PHASE 2: Batched + Idle-Debounced Private PDF Queueing (Exact render.py schema)
-    const lastPdfMs = Number(props.getProperty(CONFIG.DISPATCH_STATE_KEY) || 0);
-    const canDispatchPdf = forcePdfFlush || (Date.now() - lastPdfMs >= CONFIG.PDF_BATCH_HOURS * 60 * 60 * 1000);
-    const pdfIdleMs = CONFIG.PDF_IDLE_MINUTES * 60 * 1000;
-
-    if (canDispatchPdf && !paused) {
-      const pdfPatches = {};
-      const candidates = [];
-
-      for (const id of Object.keys(state.files)) {
-        const prev = state.files[id];
-        if (!prev || !prev.t || prev.isPlainText || prev.oversize) continue;
-        if (prev.baselineSettled && prev.pt === prev.t) continue;
-        const jobInFlight = prev.qa && (Date.now() - prev.qa < 20 * 60 * 1000);
-        const needsPdf = (prev.pt !== prev.t || !prev.p) && !jobInFlight;
-        if (!needsPdf) continue;
-        if (!forcePdfFlush && (Date.now() - prev.t < pdfIdleMs)) continue;
-        candidates.push({ id, t: prev.t });
-      }
-      candidates.sort((a, b) => b.t - a.t);
-
-      for (const cand of candidates) {
-        if (queuedPdfCount >= CONFIG.PDF_MAX_JOBS_PER_RUN) break;
-        if (Date.now() - startTime > 190000) { paused = true; break; }
-
-        const id = cand.id;
-        const prev = Object.assign({}, state.files[id]);
-
-        let file;
-        try { file = DriveApp.getFileById(id); } catch (e) { continue; }
-        if (file.isTrashed() || file.getSize() > CONFIG.MAX_JSON_BYTES) continue;
-
-        const updatedMs = file.getLastUpdated().getTime();
-        if (!forcePdfFlush && (Date.now() - updatedMs < pdfIdleMs)) continue;
-
-        const baseName = cleanName_(file.getName());
-
-        // Self-heal missing prev.p if settled PDF already exists in AI Studio PDF folder
-        if (!prev.p && prev.pt === updatedMs) {
-          const exIt = pdfFolder.getFilesByName(`${baseName}.pdf`);
-          if (exIt.hasNext()) {
-            const ef = exIt.next();
-            if (!ef.isTrashed()) {
-              prev.p = ef.getId();
-              state.files[id] = prev;
-              pdfPatches[id] = prev;
-              continue;
-            }
-          }
-        }
-
-        let rawStr = file.getBlob().getDataAsString('UTF-8');
-        let data;
-        try { data = JSON.parse(rawStr); } catch (e) { rawStr = null; continue; }
-        rawStr = null;
-        if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) { data = null; continue; }
-
-        const chat = extractCleanChat_(data, file);
-        data = null;
-        const fullMdText = renderCleanMd_(chat);
-
-        const fullTc = chat.turns.length;
-        const fullTh = hashTurns_(chat.turns);
-        let mode = 'full', part = 1, partStartTc = 0, expectedTc = 0, existingPdfId = null;
-        let pdfName = `${baseName}.pdf`, turnsForPdf = chat.turns, jobMdText = fullMdText, skipQueue = false;
-
-        if (prev.p && typeof prev.tc === 'number' && prev.tc > 0 && prev.tc <= fullTc && prev.th) {
-          const prefixHash = hashTurns_(chat.turns.slice(0, prev.tc));
-          if (prefixHash === prev.th) {
-            try {
-              const existingPdf = DriveApp.getFileById(prev.p);
-              if (!existingPdf.isTrashed()) {
-                const curPart = prev.part || 1;
-                const curPdfName = curPart > 1 ? `${baseName} (Part ${curPart}).pdf` : `${baseName}.pdf`;
-                if (fullTc === prev.tc) {
-                  if (existingPdf.getName() !== curPdfName) existingPdf.setName(curPdfName);
-                  prev.pt = updatedMs;
-                  skipQueue = true;
-                } else if (existingPdf.getSize() < CONFIG.MAX_SINGLE_PDF_BYTES) {
-                  mode = 'append'; part = curPart; partStartTc = prev.partStartTc || 0;
-                  expectedTc = prev.tc; existingPdfId = prev.p; pdfName = curPdfName;
-                  turnsForPdf = chat.turns.slice(prev.tc);
-                  jobMdText = renderContinuationMd_(chat, turnsForPdf, prev.tc, fullTc, null);
-                } else {
-                  mode = 'new_part'; part = curPart + 1; partStartTc = prev.tc;
-                  expectedTc = prev.tc; existingPdfId = null; pdfName = `${baseName} (Part ${part}).pdf`;
-                  turnsForPdf = chat.turns.slice(prev.tc);
-                  jobMdText = renderContinuationMd_(chat, turnsForPdf, prev.tc, fullTc, part);
-                }
-              }
-            } catch (e) {}
-          }
-        }
-
-        if (!skipQueue) {
-          const assets = collectAssets_(turnsForPdf);
-          let jobPayload = {
-            sourceId: id, updatedMs, baseName, pdfName, mode, existingPdfId,
-            expectedTc, nextTc: fullTc, nextTh: fullTh, part, partStartTc,
-            mdText: jobMdText, assets
-          };
-          if (pushJobToGitHub_(`jobs/${id}.json`, jobPayload, token)) {
-            prev.qt = updatedMs;
-            prev.qa = Date.now();
-            queuedPdfCount++;
-          }
-          jobPayload = null;
-        }
-        state.files[id] = prev;
-        pdfPatches[id] = prev;
-      }
-
-      if (Object.keys(pdfPatches).length > 0) {
-        saveSyncStatePatch_(props, mdFolder, pdfPatches, null, startTime);
-      }
-
-      if (queuedPdfCount > 0) {
-        triggerGitHubWorkflow_(token);
-        if (!paused && candidates.length <= CONFIG.PDF_MAX_JOBS_PER_RUN) {
-          props.setProperty(CONFIG.DISPATCH_STATE_KEY, String(Date.now()));
-        }
-      }
-    }
-
-    // PHASE 3: Batched Selective Sync to Public ai-kb Repo (with 25-file cooldown fix)
-    const lastKbMs = Number(props.getProperty(CONFIG.KB_DISPATCH_STATE_KEY) || 0);
-    const canDispatchKb = forceKbFlush || (Date.now() - lastKbMs >= CONFIG.KB_BATCH_HOURS * 60 * 60 * 1000);
-    const kbIdleMs = CONFIG.KB_IDLE_MINUTES * 60 * 1000;
-    let kbTrackedCount = 0;
-
-    if (canDispatchKb && !paused) {
-      const dirtyIds = [];
-
-      for (const id of Object.keys(state.files)) {
-        const prev = state.files[id];
-        if (!prev || !prev.t || !prev.m) continue;
-        const targetPath = prev.kbTarget || null;
-        const oldPath = prev.kbP || null;
-        if (targetPath) kbTrackedCount++;
-        if (!targetPath && !oldPath) continue;
-        if (targetPath && prev.kbT === prev.t && oldPath === targetPath) continue;
-        if (!forceKbFlush && (Date.now() - prev.t < kbIdleMs)) continue;
-        dirtyIds.push(id);
-      }
-
-      let cursor = 0;
-      while (cursor < dirtyIds.length) {
-        if (Date.now() - startTime > 240000) { paused = true; break; }
-
-        const kbOps = [];
-        const pendingStateUpdates = [];
-
-        while (cursor < dirtyIds.length) {
-          const id = dirtyIds[cursor];
-          const prev = Object.assign({}, state.files[id]);
-          const targetPath = prev.kbTarget || null;
-          const oldPath = prev.kbP || null;
-          let srcFile;
-          try { srcFile = DriveApp.getFileById(id); } catch (e) { cursor++; continue; }
-
-          const opsForFile = [];
-          if (srcFile.isTrashed() || !targetPath) {
-            if (oldPath) {
-              opsForFile.push({ path: oldPath, content: null });
-              delete prev.kbP; delete prev.kbT; delete prev.kbTarget;
-              prev.kbByFolder = false;
-            }
-          } else {
-            const updatedMs = srcFile.getLastUpdated().getTime();
-            if (!forceKbFlush && (Date.now() - updatedMs < kbIdleMs)) { cursor++; continue; }
-            let mdText = '';
-            try {
-              const mdFile = DriveApp.getFileById(prev.m);
-              if (mdFile.isTrashed()) { cursor++; continue; }
-              mdText = mdFile.getBlob().getDataAsString('UTF-8');
-            } catch (e) { cursor++; continue; }
-
-            if (oldPath && oldPath !== targetPath) {
-              opsForFile.push({ path: oldPath, content: null });
-            }
-            opsForFile.push({ path: targetPath, content: mdText });
-            prev.kbP = targetPath;
-            prev.kbT = prev.t;
-          }
-
-          if (kbOps.length > 0 && kbOps.length + opsForFile.length > CONFIG.KB_MAX_BATCH_FILES) {
-            break;
-          }
-          for (const op of opsForFile) kbOps.push(op);
-          if (opsForFile.length > 0 || !targetPath) {
-            pendingStateUpdates.push({ id, prev });
-          }
-          cursor++;
-
-          if (kbOps.length >= CONFIG.KB_MAX_BATCH_FILES) break;
-        }
-
-        if (kbOps.length > 0) {
-          const pushed = pushBatchToGitHubRepo_(
-            CONFIG.KB_GITHUB_OWNER,
-            CONFIG.KB_GITHUB_REPO,
-            CONFIG.KB_GITHUB_BRANCH,
-            kbOps,
-            `sync: batch update ${kbOps.length} KB file(s) from Drive`,
-            kbToken
-          );
-          if (pushed) {
-            kbSyncedCount += pendingStateUpdates.length;
-            const kbPatches = {};
-            for (const item of pendingStateUpdates) {
-              state.files[item.id] = item.prev;
-              kbPatches[item.id] = item.prev;
-            }
-            saveSyncStatePatch_(props, mdFolder, kbPatches, null, startTime);
-          } else {
-            break;
-          }
-        } else if (pendingStateUpdates.length > 0) {
-          const kbPatches = {};
-          for (const item of pendingStateUpdates) {
-            state.files[item.id] = item.prev;
-            kbPatches[item.id] = item.prev;
-          }
-          saveSyncStatePatch_(props, mdFolder, kbPatches, null, startTime);
-        }
-
-        if (!drainAllKb) break;
-      }
-
-      const hasMoreKbPending = cursor < dirtyIds.length;
-      if (!hasMoreKbPending && !paused && kbSyncedCount > 0) {
-        props.setProperty(CONFIG.KB_DISPATCH_STATE_KEY, String(Date.now()));
-      }
-    }
-
-    console.log(paused
-      ? `Paused at time guard. Scanned: ${sourceData.files.length}, MD: ${mdCount}, KB tracked: ${kbTrackedCount}, PDF queued: ${queuedPdfCount}, ai-kb synced: ${kbSyncedCount}.`
-      : `Done! Scanned: ${sourceData.files.length}, MD: ${mdCount}, KB tracked: ${kbTrackedCount}, PDF queued: ${queuedPdfCount}, ai-kb synced: ${kbSyncedCount}`);
-  } finally {
-    cache.remove('gh_sync_running');
-  }
-}
-
-/* ===== Drive-Backed State (_sync_state.json) ===== */
-
-function getOrCreateStateFile_(props, mdFolder) {
-  const cachedId = props.getProperty(CONFIG.STATE_FILE_ID_KEY) || props.getProperty('gh_state_file_id');
-  if (cachedId) {
-    try {
-      const f = DriveApp.getFileById(cachedId);
-      if (!f.isTrashed()) {
-        props.setProperty(CONFIG.STATE_FILE_ID_KEY, f.getId());
-        return f;
-      }
-    } catch (e) {}
-  }
-  const iter = mdFolder.getFilesByName(CONFIG.STATE_FILE_NAME);
-  while (iter.hasNext()) {
-    const f = iter.next();
-    if (!f.isTrashed()) {
-      props.setProperty(CONFIG.STATE_FILE_ID_KEY, f.getId());
-      return f;
-    }
-  }
-  const created = mdFolder.createFile(
-    CONFIG.STATE_FILE_NAME,
-    JSON.stringify({ version: 2, migratedFromProps: true, folderSignatures: {}, files: {} }),
-    MimeType.PLAIN_TEXT
-  );
-  props.setProperty(CONFIG.STATE_FILE_ID_KEY, created.getId());
-  return created;
-}
-
-function loadSyncState_(props, mdFolder) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try {
-    const stateFile = getOrCreateStateFile_(props, mdFolder);
-    let state = null;
-    try { state = JSON.parse(stateFile.getBlob().getDataAsString('UTF-8')); } catch (e) {}
-    if (!state || typeof state !== 'object') state = { version: 2, migratedFromProps: true, folderSignatures: {}, files: {} };
-    if (!state.files) state.files = {};
-    if (!state.folderSignatures) state.folderSignatures = {};
-    return state;
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function saveSyncStatePatch_(props, mdFolder, patchedFiles, newFolderSignatures, syncStartMs) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try {
-    const stateFile = getOrCreateStateFile_(props, mdFolder);
-    let latest;
-    try { latest = JSON.parse(stateFile.getBlob().getDataAsString('UTF-8')); }
-    catch (e) { latest = { version: 2, migratedFromProps: true, folderSignatures: {}, files: {} }; }
-    if (!latest.files) latest.files = {};
-    if (!latest.folderSignatures) latest.folderSignatures = {};
-
-    if (newFolderSignatures) latest.folderSignatures = newFolderSignatures;
-
-    if (patchedFiles) {
-      for (const id of Object.keys(patchedFiles)) {
-        const patch = patchedFiles[id];
-        const curr = latest.files[id] || {};
-        const merged = Object.assign({}, curr, patch);
-        if (!patch.kbP) delete merged.kbP;
-        if (!patch.kbT) delete merged.kbT;
-        if (!patch.kbTarget) delete merged.kbTarget;
-        if (!patch.qa) delete merged.qa;
-        if (!patch.baselineSettled) delete merged.baselineSettled;
-
-        // Protect any PDF fields written concurrently by doPost() after syncStartMs
-        if (curr.doPostTs && syncStartMs && curr.doPostTs >= syncStartMs) {
-          merged.p = curr.p;
-          merged.pt = curr.pt;
-          merged.tc = curr.tc;
-          merged.th = curr.th;
-          merged.part = curr.part;
-          merged.partStartTc = curr.partStartTc;
-          merged.doPostTs = curr.doPostTs;
-          delete merged.qa;
-          delete merged.baselineSettled;
-        }
-        latest.files[id] = merged;
-      }
-    }
-    stateFile.setContent(JSON.stringify(latest));
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-/* ===== Folder & File Collection (Move/Rename/Trash-Aware) ===== */
-
-function collectCandidateFiles_(mdFolder, pdfFolder, state, sinceIso, fullScan) {
-  const visited = new Set([mdFolder.getId(), pdfFolder.getId()]);
-  const folders = [];
-  const folderMeta = new Map();
-
-  function walk(folder, parentIsKb, parentId) {
-    const fid = folder.getId();
-    if (visited.has(fid)) return;
-    visited.add(fid);
-    const fname = folder.getName();
-    const isKbFolder = parentIsKb || /^kb$/i.test(fname.trim()) ||
-      CONFIG.KB_TAG_REGEX.test(fname) || CONFIG.KB_CORE_TAG_REGEX.test(fname) || /\/kb(\/|$)/i.test(fname);
-
-    folders.push(folder);
-    folderMeta.set(fid, { name: fname, parentId: parentId || 'root', isKbFolder });
-
-    const si = folder.getFolders();
-    while (si.hasNext()) {
-      const s = si.next();
-```

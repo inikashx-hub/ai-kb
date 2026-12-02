@@ -6,6 +6,108 @@
 
 ## User
 
+Comprehensive analysis of the ways to make our hybrid even better
+
+## Model
+
+Looking across your full stack (`Untitled.gs` → `render.py` → `distill.py` → `semantic.py` → `build-kb.py` → `index.html`) and the live November 2026 ecosystem, here are the highest-leverage ways to make your hybrid faster, smarter, quota-proof, and more effective for **SBI PO 2027**.
+
+### Tier 1 — Immediate High-ROI Upgrades (Minimal Code, Zero New Infra)
+
+#### 1. Make `distill.py` Quota-Proof Using Your Actual Free-Tier Profile
+Your AI Studio screenshot showed `20 RPD` caps on flagship models while `Flash-Lite` had **`500 RPD`** (`15 RPM`, `250K TPM`) `` and **`Gemma 4`** sits in the **`10K+ RPD`** (`14,400 RPD`, `30 RPM`, `16K` per-call ceiling) `` `` tier:
+* **Fail-fast on daily `429`s:** Parse the `429` error body for `PerDay` / `GenerateRequestsPerDay` and disable that model for the rest of the run on the **1st** `429` (saving wasted retries).
+* **Tiered Model Routing:** Reserve `gemini-4-hydrogen` / `3.8-flash` (`20 RPD`) for `Semantic Synthesis` and mock scorecards, route routine 5-chat batches through `gemini-3.5-flash-lite` / `3.1-flash-lite` (`500 RPD`) ``, and add a **single-chat `gemma-4` (`<= 12 KB` prompt)** safety net right before `extractive` fallback so even a 500-chat backfill never degrades to offline regex extraction `` ``.
+* **Free Context Caching on `3.8 Flash`:** `Gemini 3.8 Flash` includes free context caching on the Free Tier ``—if you ever pass a large fixed rubric or reference syllabus across multiple calls in a run, caching avoids re-counting those input tokens.
+
+#### 2. Canonical SBI PO Taxonomy (Stops Mistake Radar Fragmentation)
+Right now the LLM can label the same weak spot `"DI Ratio"`, `"Ratio & Proportion"`, or `"Data Interpretation - Ratios"`, splitting frequency counts in `Weak Areas & Mistake Radar.md`.
+* **Upgrade:** Put a fixed **15–20 topic canonical list** per subject (`Quant`, `Reasoning`, `English`, `GA`) inside both `core/Mentor Profile.md` and `distill.py`'s JSON prompt, forcing normalized `topic` strings so recurring traps aggregate cleanly.
+
+#### 3. Spaced Repetition + 1-Tap "Quiz Me" in `Journey & Mistakes`
+Right now `Weak Areas & Mistake Radar.md` is a passive log.
+* **Upgrade:** Track `review_count` and `next_review_date` (e.g., `1d → 3d → 7d → 21d` intervals) per mistake inside `tracker/journal.json`. Surface a **`🔥 Due Today for Revision`** block in `hot-core.md` and a **"Copy Today's Revision Quiz Prompt"** button inside `index.html`—one tap opens AI Studio with your due mistakes + a prompt to generate a 10-question timed drill from Oliveboard/SBI PO Mains patterns.
+
+#### 4. Chapter-Granular Semantic Embeddings (`kb/` Compendiums & Long Chats)
+Right now `semantic.py` computes **one** `768`-dim vector for an entire `kb/` book (`MAX_EMBED_TEXT_CHARS = 1800`) or multi-part chat.
+* **Upgrade:** Embed each `split_compendium_by_chapters` section (`ch01`..`ch25`) individually so `semantic_graph.json`, `llms-semantic.txt`, and `## 🔗 Semantically Related Inter-URLs` link straight to the **exact chapter pack** (`ch08-banking-awareness-p1.md`) instead of the generic book record.
+
+### Tier 2 — Architecture & Workflow Smoothness
+
+#### 5. Eliminate the 4-Hour Sync Wait When Needed (`1-Tap Manual Trigger`)
+Currently you wait up to 4 hours (`KB_BATCH_HOURS: 4`) or open the Apps Script editor on mobile to run `flushKbSyncNow()`.
+* **Upgrade:** Add an `action: 'flush_kb'` branch to `doPost(e)` (or a `CALLBACK_SECRET`-protected `doGet(e)` / Android HTTP Shortcut) and a discreet **"Sync Drive → GitHub"** action in your personal shortcut app so Drive changes hit `ai-kb` on demand in ~15 seconds.
+
+#### 6. Batch Phase 2 PDF Jobs + Multi-Part Orphan Cleanup (`Untitled.gs`)
+* **1-Commit PDF Batching:** Phase 2 currently sends `2` GitHub API calls + `1` commit per job (`10` jobs = `10` commits). Reusing `pushBatchToGitHubRepo_()` for `jobs/*.json` turns `10` queued PDFs into **1 single Git Tree commit**.
+* **Multi-Part Reset Cleanup:** Track `partIds: [id1, id2, ...]` in `_sync_state.json`. If an earlier-turn edit forces a `mode = 'full'` rebuild on a 2-part chat, trash **all** prior part PDFs instead of leaving `Part 1` orphaned in `AI Studio PDF`.
+
+#### 7. Upgrade `index.html` Search to Client-Side BM25 + Clickable Concept Graph
+* **Upgrade:** Replace substring `.includes(t)` scoring in `renderDocSearch()` with a ~40-line **BM25 + concept-tag boost** scorer, and make every `<span class="badge">` concept pill clickable so tapping `oliveboard` or `dopost` filters matching docs and builds a multi-URL semantic bundle in one tap.
+
+#### 8. Capture DI Charts & Puzzle Diagrams Inside `ai-kb` (Not Just PDFs)
+Currently `Untitled.gs` sends embedded images (`inlineData` / `driveImage`) only to `render.py` (for PDFs) and drops them from `ai-kb` Markdown—meaning **Data Interpretation graphs, pie charts, and seating screenshots** are invisible to `distill.py` and `semantic.py`.
+* **Upgrade:** During `extractCleanChat_` (or a lightweight `gemini-3.5-flash-lite` vision caption step on image attachments), insert a compact **`> [Chart/Image Description]: ...`** block into the `.md` export so DI tables/charts become searchable, distillable, and semantically linked.
+
+### Tier 3 — Ecosystem & Next-Gen Upgrades (Late-2026 Capabilities)
+
+#### 9. Package Your Protocols as a Portable `SKILL.md` (`agentskills.io`)
+Since Claude, ChatGPT/Codex, Gemini App, and Gemini CLI all share the **`SKILL.md` open standard** ``:
+* Add `skills/sbi-po-mentor/SKILL.md` (with `references/taxonomy.md` and `references/routing.md` ``) in your repo.
+* Invoke it inline with `/sbi-po-mentor` inside the **Gemini App** (even stacked alongside another skill), or reuse the exact same folder in **Claude** / **Codex** / **Gemini CLI** without copy-pasting System Instructions.
+
+#### 10. Auto-Generate a Weekly `Gemini Notebook` Bridge Bundle
+* Have `build-kb.py` emit one weekly merged file: `_ai_bundles/weekly-study-digest.md` (combining `hot-core.md`, `core/Semantic Synthesis.md`, and the last 7 days of `distilled/`).
+* Drop that **1 file** into **Gemini Notebook** (formerly NotebookLM) every Sunday to generate **Audio Overviews (commute revision), Flashcards, Quizzes, and Mind Maps** over your own week's mistakes while using only 1 of your 50 free source slots.
+
+#### 11. Two Paths If You Ever Need `ai-kb` to Be **Private**
+Right now `ai-kb` must be public because AI Studio's URL Context tool cannot pass GitHub auth tokens:
+* **Option A (Keep URL Context, Make Repo Private):** Put a tiny **Cloudflare Worker** or **Cloud Run** endpoint (Cloud Run free tier gives 2M requests/month ``) in front of a **private** `ai-kb` repo using an unguessable secret path prefix (`>/_ai_bundles/llms.txt`) that injects your GitHub PAT server-side.
+* **Option B (Multimodal Managed RAG via Gemini File Search + MCP):** If you ever build a private frontend or query from Gemini CLI / Claude Code / Codex, push your `distilled/` + `kb/` + DI chart images into a **Gemini File Search Store** (`gemini-embedding-2`, free storage and free query-time embeddings—you only pay initial indexing tokens `` ``) or expose your Drive/GitHub data directly via Google's official **Workspace MCP server** (recommended by Google ahead of the Feb 1, 2027 REST agent quota cap) `` ``.
+
+### Recommended Order to Tackle Next (After Confirming Today's Build Runs Cleanly)
+1. **First:** Add **canonical topic taxonomy + fail-fast `429` + `gemma-4` fallback** in `distill.py` (protects daily quota & fixes Mistake Radar accuracy).
+2. **Second:** Add **Spaced Repetition (`Due Today`) + 1-Tap Revision Quiz** in `distill.py` / `build-kb.py`.
+3. **Third:** Add **Chapter-level embeddings** (`semantic.py`) + **`weekly-study-digest.md`** (`build-kb.py`) + **`skills/sbi-po-mentor/SKILL.md`**.
+4. **Optional later:** Private proxy / File Search Store (`gemini-embedding-2`) if you ever want sensitive notes indexed too.
+
+## User
+
+First. I don't want to compromise on quality. Doesn't Gemini 4 hydrogen support implicit caching?
+
+## Model
+
+Yes — **`gemini-4-hydrogen` supports implicit caching**, and only implicit caching (`explicit` `cachedContents` / `caches.create` returns an error on Gemini 4) `` ``.
+
+However, **implicit caching will NOT solve your `20 RPD` limit**, for three specific reasons in Google's November 2026 specs:
+
+1. **Implicit caching never reduces `RPD`:** Every `generateContent` call still counts as `1` request against your **`20 RPD`** Free-Tier limit (and `cachedContentTokenCount` is still included inside `promptTokenCount`) `` `` ``.
+2. **Minimum `4,096`-token prefix + no hit guarantee:** On Gemini 4 Hydrogen, implicit caching only activates when the **start** of consecutive requests shares a byte-identical prefix of at least **`4,096` tokens** (~3,000 words) `` ``. Even then, Google documents no hit guarantee, and late-November developer tests on `gemini-4-hydrogen` show independent single-turn requests frequently return `cachedContentTokenCount = 0` `` ``.
+3. **`Batch API` doesn't bypass Free Tier `20 RPD`:** Although Hydrogen supports the Batch API (`3M` enqueued tokens), Google limits Batch API to the **Paid Tier** `` ``.
+
+### How to Keep 100% Flagship Quality (`gemini-4-hydrogen`) on the Free Tier
+You do **not** need to drop to Flash-Lite for daily distillation. Look at the numbers from your AI Studio screenshot:
+
+1. **Pack 10 chats per call instead of 5 (Uses Hydrogen's `1M` context, zero quality loss):**
+   * Currently `distill.py` packs at most `5` chats (`~14K` tokens) per call—just ~1.4% of Hydrogen's `1,048,576`-token window ``.
+   * Raising `PACK_MAX_CHATS = 10` and `PACK_MAX_CHARS = 110_000` (`~27K` input tokens, `15s` pacing = `~108K` TPM < `250K` TPM cap) cuts **70–80 chats/day down to `7–8` API calls/day**.
+   * **`7–8` calls/day fits completely inside `gemini-4-hydrogen`'s `20 RPD` limit**—and across your top 3 full-quality models (`gemini-4-hydrogen` + `3.8-flash` + `3.6-flash` = **`60 RPD`**), you get **~600 chats/day at full flagship quality** before `flash-lite` would ever be touched.
+
+2. **Fix 2 Gemini 4 Hydrogen API quirks in `distill.py` (from Google's Nov 2026 migration guide):**
+   * **Remove `"temperature": 0.2` for Gemini 4:** Hydrogen runs at fixed sampling parameters (`temperature: 1.0`, `topP: 0.95`, `topK: 64`) and ignores custom values `` ``.
+   * **Add explicit `responseSchema`:** Hydrogen strictly prefers formal Structured Outputs (`responseSchema`) over raw JSON prompting ``, eliminating missed fields when packing 10 chats at once.
+
+3. **Skip redundant `Semantic Synthesis` calls + `PerDay` `429` fast-fail:**
+   * Cache a `cluster_hash` in `tracker/semantic_graph.json` so `semantic.py` only spends `1` `gemini-4-hydrogen` call on `core/Semantic Synthesis.md` when clusters actually change (instead of every 4-hour Drive sync).
+   * Fail fast on the **1st** `PerDay` `429` so a maxed-out model immediately hands off to `gemini-3.8-flash` → `gemini-3.6-flash` (`20 RPD` each).
+
+4. **(Bonus if you still want implicit cache hits for speed/Paid Tier):**
+   * Placing a fixed **`>4,096`-token `systemInstruction`** (your full SBI PO canonical topic taxonomy + scoring rules + 3–4 full-text few-shot distillation examples) at the front of every `distill.py` call satisfies Hydrogen's `4,096`-token minimum prefix `` and tightens output quality at the exact same time.
+
+If you'd like, I can patch those exact improvements (`PACK_MAX_CHATS = 10`, `responseSchema`, `PerDay` `429` fast-fail, no `temperature` on Gemini 4, canonical SBI PO taxonomy, and `cluster_hash` caching in `semantic.py`) into `distill.py` and `semantic.py` right now.
+
+## User
+
 Go ahead
 
 ## Model
@@ -449,292 +551,4 @@ def call_gemini_pack(
                     if rpm_limited_counts[model] >= 2:
                         disabled_models.add(model)
                     break
-                if e.code in (400, 500, 503):
-                    break
-                return None, "extractive"
-            except Exception as e:
-                print(f"[WARN] Model {model} failed: {e}")
-                break
-
-    return None, "extractive"
-
-def load_journal() -> dict:
-    if JOURNAL_PATH.exists():
-        try:
-            data = json.loads(read_text_safe(JOURNAL_PATH))
-            if isinstance(data, dict):
-                data.setdefault("chats", {})
-                return data
-        except Exception:
-            pass
-    return {"version": 2, "updated_at": "", "chats": {}}
-
-def compute_distilled_path(item: dict) -> Path:
-    rel_under_chats = item["path"].relative_to(CHATS_DIR)
-    if len(rel_under_chats.parts) == 1:
-        return DISTILLED_DIR / "miscellaneous" / f"{rel_under_chats.stem}.md"
-    sub_rel = rel_under_chats.relative_to(rel_under_chats.parts[0]).with_suffix(".md")
-    return DISTILLED_DIR / item["subject"] / sub_rel
-
-def write_distilled_card(item: dict, rec: dict) -> str:
-    subj = item["subject"]
-    out_file = compute_distilled_path(item)
-    out_file.parent.mkdir(parents=True, exist_ok=True)
-    rel_dist = out_file.relative_to(Path(".")).as_posix()
-    src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
-
-    lines = [
-        f"<!-- source-path: {item['rel_path']} -->",
-        "",
-        f"# {item['title']} (Distilled)",
-        "",
-        f"- **Subject:** `{subj}` | **Updated:** {item['date']} | **Engine:** `{rec.get('model', 'extractive')}`",
-        f"- **Source:** `{item['rel_path']}` ([raw]({src_url}))",
-        f"- **Concepts:** {', '.join(rec.get('concepts', [])) or 'general'}",
-        "",
-        "## Summary",
-        rec.get("summary", "").strip(),
-        "",
-        "## Key Takeaways & Formulas",
-    ]
-    for kf in rec.get("key_facts", []):
-        lines.append(f"- {kf}")
-
-    mistakes = rec.get("mistakes", [])
-    if mistakes:
-        lines.extend(["", "## Mistakes & Drills"])
-        for m in mistakes:
-            lines.append(
-                f"- **{m.get('subject', subj)} / {m.get('topic', 'General')}** "
-                f"({m.get('platform', 'Self')} — {m.get('error', 'Review')}): {m.get('action', '')}"
-            )
-
-    mocks = rec.get("mocks", [])
-    if mocks:
-        lines.extend(["", "## Mock Snapshot"])
-        for mk in mocks:
-            lines.append(
-                f"- **{mk.get('platform', 'Mock')}** ({mk.get('exam', 'SBI PO')}): "
-                f"Score `{mk.get('score', '-')}` | Percentile `{mk.get('percentile', '-')}` | "
-                f"Focus: {mk.get('weakest_area', '-')}"
-            )
-
-    lines.append("")
-    out_file.write_text("\n".join(lines), encoding="utf-8")
-    return rel_dist
-
-def rebuild_core_trackers(journal: dict) -> None:
-    CORE_DIR.mkdir(parents=True, exist_ok=True)
-    chats = journal.get("chats", {})
-    today = date.today()
-
-    all_mistakes = []
-    all_mocks = []
-    topic_counts: Counter = Counter()
-    error_counts: Counter = Counter()
-    latest_topic_action: dict[tuple[str, str], dict] = {}
-
-    for rel, rec in chats.items():
-        d_str = rec.get("date", "")
-        for m in rec.get("mistakes", []):
-            subj, topic = canonicalize_subject_and_topic(
-                m.get("subject") or rec.get("subject") or "General",
-                m.get("topic") or "General",
-            )
-            err = (m.get("error") or "Review").strip()
-            plat = (m.get("platform") or "Self").strip()
-            act = (m.get("action") or "").strip()
-            entry = {
-                "date": d_str,
-                "subject": subj,
-                "topic": topic,
-                "platform": plat,
-                "error": err,
-                "action": act,
-                "source": rel,
-            }
-            all_mistakes.append(entry)
-            topic_counts[(subj, topic)] += 1
-            error_counts[err] += 1
-            prev_t = latest_topic_action.get((subj, topic))
-            if not prev_t or d_str >= prev_t["date"]:
-                latest_topic_action[(subj, topic)] = entry
-
-        for mk in rec.get("mocks", []):
-            all_mocks.append({
-                "date": d_str,
-                "platform": mk.get("platform", "Mock"),
-                "exam": mk.get("exam", "SBI PO"),
-                "score": mk.get("score", "-"),
-                "percentile": mk.get("percentile", "-"),
-                "weakest_area": mk.get("weakest_area", "-"),
-                "source": rel,
-            })
-
-    # Spaced-repetition due queue (1d, 3d, 7d, 14d, 21d intervals)
-    due_today = []
-    for (subj, topic), info in latest_topic_action.items():
-        try:
-            d_obj = datetime.strptime(info["date"], "%Y-%m-%d").date()
-            age = (today - d_obj).days
-        except Exception:
-            age = 1
-        if age in (1, 3, 7, 14, 21) or (age == 0 and topic_counts[(subj, topic)] >= 2):
-            due_today.append((topic_counts[(subj, topic)], age, subj, topic, info["action"]))
-    due_today.sort(key=lambda x: (x[0], -x[1]), reverse=True)
-
-    radar = [
-        "# Weak Areas & Mistake Radar",
-        "",
-        f"> Auto-generated on `{today.isoformat()}` | Tracked Mistakes: **{len(all_mistakes)}**",
-        "",
-        "## 🔥 Due Today for Spaced Revision",
-    ]
-    if due_today:
-        for cnt, age, subj, topic, act in due_today[:8]:
-            radar.append(f"- **{subj} → {topic}** ({cnt}x, {age}d ago) — Drill: {act}")
-    else:
-        radar.append("- No interval drills due today; focus on top recurring weak topics below.")
-
-    radar.extend(["", "## Top Recurring Weak Topics"])
-    if topic_counts:
-        for (subj, topic), cnt in topic_counts.most_common(15):
-            radar.append(f"- **{subj} → {topic}** ({cnt}x)")
-    else:
-        radar.append("- No `[TRACK | ...]` or mock errors logged yet.")
-
-    radar.extend(["", "## Error Type Breakdown"])
-    if error_counts:
-        for err, cnt in error_counts.most_common(10):
-            radar.append(f"- **{err}:** {cnt}")
-    else:
-        radar.append("- Pending first tracked session.")
-
-    radar.extend(["", "## Recent Mistake Log & Action Drills"])
-    for e in sorted(all_mistakes, key=lambda x: x["date"], reverse=True)[:30]:
-        radar.append(
-            f"- `{e['date']}` **{e['subject']} / {e['topic']}** "
-            f"[{e['platform']} · {e['error']}]: {e['action']}"
-        )
-    (CORE_DIR / "Weak Areas & Mistake Radar.md").write_text("\n".join(radar) + "\n", encoding="utf-8")
-
-    # 2. Mock Scoreboard.md
-    sb = [
-        "# Mock Scoreboard (SBI PO 2027)",
-        "",
-        f"> Updated `{today.isoformat()}` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda",
-        "",
-        "| Date | Platform | Exam | Score | Percentile | Weakest Area |",
-        "|---|---|---|---|---|---|",
-    ]
-    if all_mocks:
-        for mk in sorted(all_mocks, key=lambda x: x["date"], reverse=True)[:40]:
-            sb.append(
-                f"| {mk['date']} | {mk['platform']} | {mk['exam']} | "
-                f"{mk['score']} | {mk['percentile']} | {mk['weakest_area']} |"
-            )
-    else:
-        sb.append("| - | - | SBI PO | - | - | Log a scorecard in any chat to populate |")
-    (CORE_DIR / "Mock Scoreboard.md").write_text("\n".join(sb) + "\n", encoding="utf-8")
-
-    # 3. Preparation Timeline.md
-    days_prelims = (PRELIMS_TARGET - today).days
-    days_mains = (MAINS_TARGET - today).days
-    phase = (
-        "Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI"
-        if days_prelims > 180
-        else ("Phase 2: Speed Drills & Sectional Mocks" if days_prelims > 60 else "Phase 3: Full-Length Prelims Sprint & Mistake Pruning")
-    )
-    tl = [
-        "# SBI PO 2027 Preparation Timeline",
-        "",
-        f"- **Current Date:** {today.isoformat()}",
-        f"- **Days to Prelims (~Aug 2027):** **{days_prelims} days**",
-        f"- **Days to Mains (~Sep 2027):** **{days_mains} days**",
-        f"- **Active Phase:** {phase}",
-        f"- **Total Distilled Chats:** {len(chats)}",
-        "",
-        "## Weekly Focus Priorities",
-        "- Clear `Due Today for Spaced Revision` drills before starting new mock tests.",
-        "- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.",
-    ]
-    (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
-
-def main() -> None:
-    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
-    DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
-    CORE_DIR.mkdir(parents=True, exist_ok=True)
-
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
-    models = env_models or DEFAULT_MODELS
-
-    journal = load_journal()
-    chats_map = journal["chats"]
-    discovered = discover_chat_files()
-    discovered_paths = {d["rel_path"] for d in discovered}
-
-    for old_rel in list(chats_map.keys()):
-        if old_rel not in discovered_paths:
-            old_dist = chats_map[old_rel].get("distilled_path")
-            if old_dist and Path(old_dist).exists():
-                Path(old_dist).unlink()
-            del chats_map[old_rel]
-
-    for d in sorted(DISTILLED_DIR.rglob("*"), reverse=True):
-        if d.is_dir() and not any(d.iterdir()):
-            d.rmdir()
-
-    to_process = []
-    for item in discovered:
-        prev = chats_map.get(item["rel_path"])
-        expected_dist = compute_distilled_path(item).as_posix()
-        is_new_or_changed = (
-            (not prev)
-            or (prev.get("sha1") != item["sha1"])
-            or (prev.get("distilled_path") != expected_dist)
-            or (not Path(expected_dist).exists())
-        )
-        is_upgradeable = bool(api_key and prev and prev.get("model") == "extractive")
-        if is_new_or_changed or is_upgradeable:
-            priority = 1 if is_new_or_changed else 0
-            to_process.append((priority, item["mtime"], item))
-
-    to_process.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    pending_items = [x[2] for x in to_process]
-
-    packs = []
-    cur_pack = []
-    cur_chars = 0
-    for it in pending_items:
-        sz = min(len(it["text"]), MAX_PER_CHAT_CHARS)
-        if cur_pack and (len(cur_pack) >= PACK_MAX_CHATS or cur_chars + sz > PACK_MAX_CHARS):
-            packs.append(cur_pack)
-            cur_pack = []
-            cur_chars = 0
-        cur_pack.append(it)
-        cur_chars += sz
-    if cur_pack:
-        packs.append(cur_pack)
-
-    api_calls = 0
-    processed_count = 0
-    disabled_models: set[str] = set()
-    rpm_limited_counts: Counter = Counter()
-
-    for pack in packs:
-        llm_results = None
-        used_model = "extractive"
-        available_models = [m for m in models if m not in disabled_models]
-
-        if api_key and available_models and api_calls < MAX_CALLS_PER_RUN:
-            if api_calls > 0:
-                time.sleep(RPM_SLEEP_SEC)
-            llm_results, used_model = call_gemini_pack(
-                pack, models, api_key, disabled_models, rpm_limited_counts
-            )
-            api_calls += 1
-
-        by_path = {}
-        by_title = {}
 ```

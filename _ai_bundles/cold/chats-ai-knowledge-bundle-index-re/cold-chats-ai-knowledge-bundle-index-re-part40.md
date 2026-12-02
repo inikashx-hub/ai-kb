@@ -5,19 +5,6 @@
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 40/40]
 
 ```python
-            p_op.unlink()
-
-    part_blocks = [render_segment_markdown(s, subj) for s in segs]
-    body_combined = "\n".join(part_blocks)
-    created_parts: list[str] = []
-
-    if len(segs) == 1 or len(body_combined) <= MEGA_DISTILLED_SPLIT_CHARS:
-        lines = [
-            f"<!-- source-path: {item['rel_path']} -->",
-            "",
-            f"# {item['title']} (Distilled)",
-            "",
-            f"- **Subject:** `{subj}` | **Updated:** {item['date']} | **Engine:** `{chat_rec.get('model', 'extractive')}` | **Segments:** {len(segs)}",
             f"- **Source:** `{item['rel_path']}` ([raw]({src_url}))",
             f"- **Concepts:** {', '.join(chat_rec.get('concepts', [])[:15]) or 'general'}",
             "",

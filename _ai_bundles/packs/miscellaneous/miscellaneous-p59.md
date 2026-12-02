@@ -1,806 +1,751 @@
-# Subject Pack: miscellaneous (Part 59/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 59/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 2/40]
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 27/40]
 
-## User
+```python
+import base64
+import hashlib
+import json
+import math
+import os
+import re
+import struct
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
 
-Go ahead with the recommended defaults. But, give me complete code files.
+CHATS_DIR = Path("chats")
+DISTILLED_DIR = Path("distilled")
+KB_DIR = Path("kb")
+CORE_DIR = Path("core")
+TRACKER_DIR = Path("tracker")
 
-## Model
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+EMBEDDINGS_PATH = TRACKER_DIR / "embeddings.json"
+GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
+SYNTHESIS_PATH = CORE_DIR / "Semantic Synthesis.md"
 
-Below are the **complete, ready-to-commit files** implementing the approved defaults across your stack:
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
 
-* **Google Apps Script (`Untitled.gs`):** Full schema-compatible script from `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 7/14–8/14], with the **`cleanTextArtifacts_()` CommonMark fence-parser fix** so code blocks containing backtick regexes never corrupt exports again.
-* **`inikashx-hub/AI-Studio-pdf-worker`:** Complete `.github/workflows/squash-history.yml` (pasted in full in [Part 9/14]) plus the exact surgical patches for `render.py` and `.github/workflows/build-pdfs.yml` *(the full originals of those two files reside in pre-`p21` packs not included in your URL list, so I am not guessing unseen Playwright lines; paste those two if you want full merged files)*.
-* **`inikashx-hub/ai-kb`:** Complete `core/Mentor Profile.md`, `.github/scripts/distill.py`, `.github/scripts/semantic.py` (**new inter-URL semantic engine** using `gemini-embedding-001` + TF-IDF fallback, cross-folder clustering, duplicate detection, and 1-call `core/Semantic Synthesis.md`), `.github/scripts/build-kb.py` (with `## 🔗 Semantically Related URLs` headers in packs/distilled files, `llms-semantic.txt`, `_ai_bundles/semantic/*.md`, 2-level `llms.txt`, `hot-recent.md`, `search-index.json`, and 4-tab `index.html`), and `.github/workflows/build-kb.yml`.
+EMBED_MODEL = "gemini-embedding-001"
+EMBED_DIMS = 768
+EMBED_BATCH_SIZE = 15
+EMBED_SLEEP_SEC = float(os.environ.get("EMBED_SLEEP_SEC", "12.0"))
+MAX_EMBED_BATCHES = int(os.environ.get("EMBED_MAX_BATCHES", "15"))
+MAX_EMBED_TEXT_CHARS = 1800
+MAX_KB_CHAPTER_VECTORS = 35
+DUPLICATE_THRESHOLD = 0.90
 
-## 1. Google Apps Script — `Untitled.gs`
+DEFAULT_SYNTH_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
 
-*(Paste into your Apps Script project, save, run `syncCleanMarkdown` manually once to verify, and publish a **New version** under **Deploy → Manage deployments**.)*
-
-```javascript
-// --- CONFIGURATION ---
-const CONFIG = {
-  SOURCE_FOLDER_NAMES: ['Google AI Studio'],
-  PDF_FOLDER_NAME: 'AI Studio PDF',
-  KB_ROOT_FOLDER_NAME: 'KB',
-  GITHUB_REPO: 'inikashx-hub/AI-Studio-pdf-worker',
-  KB_GITHUB_REPO: 'inikashx-hub/ai-kb',
-  STATE_FILE_NAME: '_sync_state.json',
-
-  MAX_EXECUTION_MS: 190 * 1000,   // ~3m10s soft guard (Apps Script cap is 6m)
-  MAX_JSON_BYTES: 18 * 1024 * 1024, // Skip >18MB raw files to prevent OOM
-  PDF_MAX_JOBS_PER_RUN: 10,
-  KB_MAX_BATCH_FILES: 25,
-  KB_BATCH_HOURS: 4,
-  FORCE_FULL_REPAIR_DAYS: 21,
-  CHECKPOINT_EVERY_FILES: 20,
-
-  ALLOWED_SOURCE_EXTS: {
-    '.json': true,
-    '.md': true,
-    '.txt': true,
-    '.markdown': true
-  },
-  IGNORED_EXTENSIONS_REGEX: /\.(pdf|png|jpe?g|gif|webp|zip|rar|7z|mp3|mp4|wav|mov|epub|docx?|xlsx?|pptx?|exe|bin)$/i
-};
-
-const STATE_CACHE = {
-  fileId: null,
-  dirty: false
-};
-
-// --- PROPERTY & STATE HELPERS ---
-function ensureConfigProps_() {
-  const props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('GITHUB_BRANCH')) props.setProperty('GITHUB_BRANCH', 'main');
-  if (!props.getProperty('KB_GITHUB_BRANCH')) props.setProperty('KB_GITHUB_BRANCH', 'main');
-  if (!props.getProperty('KB_GITHUB_REPO')) props.setProperty('KB_GITHUB_REPO', CONFIG.KB_GITHUB_REPO);
-  if (!props.getProperty('GITHUB_REPO')) props.setProperty('GITHUB_REPO', CONFIG.GITHUB_REPO);
+SUBJECT_ALIASES = {
+    "distilled": "distilled",
+    "maths": "maths",
+    "math": "maths",
+    "quant": "maths",
+    "quantitative-aptitude": "maths",
+    "reasoning": "reasoning",
+    "logical-reasoning": "reasoning",
+    "english": "english",
+    "general-awareness": "general-awareness",
+    "ga": "general-awareness",
+    "banking-ga": "general-awareness",
+    "gk": "general-awareness",
+    "books": "general-awareness",
+    "miscellaneous": "miscellaneous",
+    "misc": "miscellaneous",
+    "study-chats": "miscellaneous",
+    "general": "miscellaneous",
 }
 
-function getConfigValue_(key, fallback) {
-  const val = PropertiesService.getScriptProperties().getProperty(key);
-  return (val !== null && val !== undefined && String(val).trim() !== '') ? String(val).trim() : fallback;
+STOPWORDS = {
+    "this", "that", "with", "from", "have", "what", "when", "where", "which",
+    "your", "will", "into", "about", "there", "these", "those", "their", "then",
+    "than", "some", "such", "also", "only", "more", "most", "very", "just",
+    "like", "been", "were", "they", "them", "here", "each", "file", "part",
+    "chat", "distilled", "summary", "takeaways", "model", "user", "using",
 }
 
-function getAiKbToken_() {
-  return getConfigValue_('AI_KB_TOKEN', '') || getConfigValue_('GITHUB_TOKEN', '');
-}
+def sha1_text(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
 
-function ensureSyncStateFile_() {
-  if (STATE_CACHE.fileId) {
-    try {
-      return DriveApp.getFileById(STATE_CACHE.fileId);
-    } catch (e) {
-      STATE_CACHE.fileId = null;
-    }
-  }
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
 
-  const props = PropertiesService.getScriptProperties();
-  const savedId = props.getProperty('sync_state_file_id_v2') || props.getProperty('gh_state_file_id');
-  if (savedId) {
-    try {
-      const f = DriveApp.getFileById(savedId);
-      if (!f.isTrashed()) {
-        STATE_CACHE.fileId = f.getId();
-        props.setProperty('sync_state_file_id_v2', STATE_CACHE.fileId);
-        return f;
-      }
-    } catch (e) {}
-  }
+def sanitize_slug(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower() or "miscellaneous"
 
-  const folder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
-  let file = findFileInFolder_(folder, CONFIG.STATE_FILE_NAME);
-  if (!file) {
-    const initial = {
-      version: 2,
-      last_scan_iso: '',
-      kb_last_sync_at: 0,
-      folder_signatures: {},
-      files: {}
-    };
-    file = folder.createFile(CONFIG.STATE_FILE_NAME, JSON.stringify(initial), MimeType.PLAIN_TEXT);
-  }
-  STATE_CACHE.fileId = file.getId();
-  props.setProperty('sync_state_file_id_v2', STATE_CACHE.fileId);
-  return file;
-}
+def canonical_subject(raw: str) -> str:
+    s = sanitize_slug(raw)
+    return SUBJECT_ALIASES.get(s, s)
 
-function loadSyncState_() {
-  const file = ensureSyncStateFile_();
-  try {
-    const raw = file.getBlob().getDataAsString('UTF-8');
-    if (raw && raw.trim()) {
-      const parsed = JSON.parse(raw);
-      return {
-        version: parsed.version || 2,
-        last_scan_iso: parsed.last_scan_iso || '',
-        kb_last_sync_at: Number(parsed.kb_last_sync_at || 0),
-        folder_signatures: parsed.folder_signatures || {},
-        files: parsed.files || {}
-      };
-    }
-  } catch (e) {
-    console.warn('Could not parse _sync_state.json, initializing fresh state: ' + e.message);
-  }
-  return {
-    version: 2,
-    last_scan_iso: '',
-    kb_last_sync_at: 0,
-    folder_signatures: {},
-    files: {}
-  };
-}
+def encode_f16_b64(vec: list[float]) -> str:
+    norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+    unit = [max(-65500.0, min(65500.0, float(v) / norm)) for v in vec]
+    raw = struct.pack(f"<{len(unit)}e", *unit)
+    return base64.b64encode(raw).decode("ascii")
 
-function saveSyncState_(state) {
-  const file = ensureSyncStateFile_();
-  file.setContent(JSON.stringify(state));
-  STATE_CACHE.dirty = false;
-}
+def decode_f16_b64(b64: str) -> list[float]:
+    raw = base64.b64decode(b64.encode("ascii"))
+    n = len(raw) // 2
+    return list(struct.unpack(f"<{n}e", raw))
 
-// --- DRIVE DISCOVERY & SAFE READ ---
-function buildTargetFolderMap_() {
-  const map = {};
-  (CONFIG.SOURCE_FOLDER_NAMES || []).forEach(function(name) {
-    const folders = DriveApp.getFoldersByName(name);
-    while (folders.hasNext()) {
-      const f = folders.next();
-      if (!f.isTrashed()) map[f.getId()] = { folder: f, name: f.getName(), kind: 'source' };
-    }
-  });
+def cosine_dense(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if (na > 0 and nb > 0) else 0.0
 
-  const kbRoots = DriveApp.getFoldersByName(CONFIG.KB_ROOT_FOLDER_NAME);
-  while (kbRoots.hasNext()) {
-    const root = kbRoots.next();
-    if (!root.isTrashed()) collectFolderTree_(root, CONFIG.KB_ROOT_FOLDER_NAME, map, 'kb');
-  }
+def tokenize(text: str) -> list[str]:
+    tokens = re.findall(r"[a-z0-9][a-z0-9_-]{2,}", text.lower())
+    return [t for t in tokens if t not in STOPWORDS]
 
-  // Also capture top-level / nested [kb] or [core] tagged folders
-  const allFolders = DriveApp.getFolders();
-  while (allFolders.hasNext()) {
-    const f = allFolders.next();
-    if (f.isTrashed()) continue;
-    const fname = f.getName();
-    if (/\[(kb|core)\]/i.test(fname) && !map[f.getId()]) {
-      map[f.getId()] = { folder: f, name: fname, kind: 'tagged' };
-    }
-  }
-  return map;
-}
+def normalize_stem(rel_path: str) -> str:
+    stem = Path(rel_path).stem.lower()
+    stem = re.sub(r"[\s_-]*\(?(?:part|p)\s*\d+(?:\s*of\s*\d+)?\)?$", "", stem).strip()
+    return stem
 
-function collectFolderTree_(folder, pathPrefix, map, kind) {
-  map[folder.getId()] = { folder: folder, name: pathPrefix, kind: kind };
-  const children = folder.getFolders();
-  while (children.hasNext()) {
-    const child = children.next();
-    if (!child.isTrashed()) {
-      collectFolderTree_(child, pathPrefix + '/' + child.getName(), map, kind);
-    }
-  }
-}
+def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[str, str]]:
+    """Split a large kb/ compendium into chapter segments for granular embeddings."""
+    heading_re = re.compile(r"(?m)^(#{1,2}\s+.+|\d{1,2}\.\s+[A-Z][^\n]{4,80})$")
+    matches = list(heading_re.finditer(txt))
+    chapters: list[tuple[str, str]] = []
 
-function isAllowedSourceFile_(file) {
-  if (!file || file.isTrashed()) return false;
-  const name = file.getName() || '';
-  if (name.startsWith('.') || name === CONFIG.STATE_FILE_NAME) return false;
-  if (CONFIG.IGNORED_EXTENSIONS_REGEX.test(name)) return false;
+    if len(matches) >= 3:
+        for i, m in enumerate(matches):
+            start = m.start()
+            end = matches[i + 1].start() if i + 1 < len(matches) else len(txt)
+            body = txt[start:end].strip()
+            if len(body) < 180:
+                continue
+            ch_title = m.group(1).lstrip("#").strip()[:70]
+            chapters.append((ch_title, f"Book: {book_stem}\nChapter: {ch_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
+            if len(chapters) >= MAX_KB_CHAPTER_VECTORS:
+                break
 
-  const mime = (file.getMimeType() || '').toLowerCase();
-  if (mime === MimeType.GOOGLE_DOCS || mime === MimeType.GOOGLE_SHEETS || mime === MimeType.GOOGLE_SLIDES) {
-    return false;
-  }
+    if not chapters:
+        # Fixed-window slices for unheaded compendiums
+        step = max(2000, len(txt) // min(MAX_KB_CHAPTER_VECTORS, max(1, len(txt) // 20000)))
+        for idx, pos in enumerate(range(0, len(txt), step), 1):
+            slice_txt = txt[pos : pos + MAX_EMBED_TEXT_CHARS].strip()
+            if slice_txt:
+                chapters.append((f"Part {idx}", f"Book: {book_stem} (Part {idx})\n{slice_txt}"[:MAX_EMBED_TEXT_CHARS]))
+            if len(chapters) >= MAX_KB_CHAPTER_VECTORS:
+                break
 
-  const size = file.getSize();
-  if (size > CONFIG.MAX_JSON_BYTES) {
-    console.warn('Skipping oversized file (' + Math.round(size / (1024 * 1024)) + 'MB): ' + name);
-    return false;
-  }
+    return chapters or [("Overview", f"Reference Book: {book_stem}\n{txt}"[:MAX_EMBED_TEXT_CHARS])]
 
-  const dotIdx = name.lastIndexOf('.');
-  if (dotIdx === -1) {
-    // Google AI Studio raw saves have no extension and are JSON
-    return mime.indexOf('json') !== -1 || mime.indexOf('text') !== -1 || mime === 'application/octet-stream' || mime === '';
-  }
-  const ext = name.slice(dotIdx).toLowerCase();
-  return !!CONFIG.ALLOWED_SOURCE_EXTS[ext];
-}
+def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
+    docs = []
+    embed_units = []  # Individual vectors (1 per chat/core doc, N per kb chapter)
+    chats_journal = journal.get("chats", {})
 
-function getFileContentSafe_(file) {
-  const size = file.getSize();
-  if (size > CONFIG.MAX_JSON_BYTES) return null;
-  try {
-    return file.getBlob().getDataAsString('UTF-8');
-  } catch (e) {
-    console.warn('Failed reading ' + file.getName() + ': ' + e.message);
-    return null;
-  }
-}
+    # 1. Distilled chats
+    seen_chat_sources = set()
+    for chat_rel, rec in chats_journal.items():
+        dist_rel = rec.get("distilled_path", "")
+        if not dist_rel or not Path(dist_rel).exists():
+            continue
+        seen_chat_sources.add(chat_rel)
+        subj = canonical_subject(rec.get("subject", "miscellaneous"))
+        concepts = rec.get("concepts") or []
+        facts = " | ".join(rec.get("key_facts") or [])
+        mistakes = " ".join(
+            f"{m.get('subject', '')} {m.get('topic', '')} {m.get('error', '')} {m.get('action', '')}"
+            for m in (rec.get("mistakes") or [])
+        )
+        embed_text = (
+            f"Subject: {subj}\n"
+            f"Title: {rec.get('title', '')}\n"
+            f"Concepts: {', '.join(concepts)}\n"
+            f"Summary: {rec.get('summary', '')}\n"
+            f"Facts: {facts}\n"
+            f"Mistakes: {mistakes}"
+        )[:MAX_EMBED_TEXT_CHARS]
+        sha = sha1_text(embed_text)
 
-// --- MAIN SYNC PIPELINE ---
-function syncCleanMarkdown() {
-  const startedAt = Date.now();
-  ensureConfigProps_();
+        doc = {
+            "doc_id": chat_rel,
+            "doc_type": "chat",
+            "subject": subj,
+            "title": rec.get("title", Path(chat_rel).stem),
+            "date": rec.get("date", ""),
+            "source_rel": chat_rel,
+            "distilled_rel": dist_rel,
+            "raw_url": f"{RAW_BASE}/{urllib.parse.quote(chat_rel)}",
+            "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(dist_rel)}",
+            "concepts": sorted({str(c).strip().lower() for c in concepts if str(c).strip()}),
+            "summary": rec.get("summary", ""),
+            "embed_text": embed_text,
+            "sha1": sha,
+            "stem_norm": normalize_stem(chat_rel),
+            "unit_ids": [chat_rel],
+        }
+        docs.append(doc)
+        embed_units.append({"unit_id": chat_rel, "doc_id": chat_rel, "label": doc["title"], "date": doc["date"], "text": embed_text, "sha1": sha})
 
-  const state = loadSyncState_();
-  const folderMap = buildTargetFolderMap_();
-  const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
-
-  const pdfRepo = getConfigValue_('GITHUB_REPO', CONFIG.GITHUB_REPO);
-  const pdfBranch = getConfigValue_('GITHUB_BRANCH', 'main');
-  const pdfToken = getConfigValue_('GITHUB_TOKEN', '');
-  const webAppUrl = getConfigValue_('WEB_APP_URL', '');
-
-  const kbRepo = getConfigValue_('KB_GITHUB_REPO', CONFIG.KB_GITHUB_REPO);
-  const kbBranch = getConfigValue_('KB_GITHUB_BRANCH', 'main');
-  const kbToken = getAiKbToken_();
-
-  const seenIds = {};
-  const changedFolderIds = {};
-  let scannedCount = 0;
-
-  // Detect folder additions/renames/modifications
-  Object.keys(folderMap).forEach(function(fid) {
-    const info = folderMap[fid];
-    const sig = info.name + '|' + info.folder.getLastUpdated().getTime();
-    if (state.folder_signatures[fid] !== sig) {
-      changedFolderIds[fid] = true;
-      state.folder_signatures[fid] = sig;
-      STATE_CACHE.dirty = true;
-    }
-  });
-
-  // Phase 1: Scan Drive folders & refresh state entries
-  const sinceIso = state.last_scan_iso || '';
-  const nowIso = new Date().toISOString();
-  const folderIds = Object.keys(folderMap);
-
-  for (let i = 0; i < folderIds.length; i++) {
-    if (Date.now() - startedAt > CONFIG.MAX_EXECUTION_MS) break;
-    const fid = folderIds[i];
-    const info = folderMap[fid];
-    const filesIter = info.folder.getFiles();
-
-    while (filesIter.hasNext()) {
-      if (Date.now() - startedAt > CONFIG.MAX_EXECUTION_MS) break;
-      const file = filesIter.next();
-      if (!isAllowedSourceFile_(file)) continue;
-
-      const id = file.getId();
-      seenIds[id] = true;
-      scannedCount++;
-
-      const mtime = file.getLastUpdated().getTime();
-      const rec = state.files[id];
-      const needsRefresh = !rec ||
-        Number(rec.m || 0) !== mtime ||
-        changedFolderIds[fid] ||
-        !rec.n;
-
-      if (needsRefresh || !sinceIso) {
-        processDriveFile_(file, info, state, pdfFolder);
-        STATE_CACHE.dirty = true;
-      } else if (!rec.kb && resolveKbTarget_(file, info, getAllKbTargetFolders_(folderMap))) {
-        // Folder path / tag updated for KB routing
-        processDriveFile_(file, info, state, pdfFolder);
-        STATE_CACHE.dirty = true;
-      }
-
-      if (STATE_CACHE.dirty && scannedCount % CONFIG.CHECKPOINT_EVERY_FILES === 0) {
-        saveSyncState_(state);
-      }
-    }
-  }
-
-  // Handle deleted / trashed Drive files for ai-kb cleanup
-  const kbDeleteQueue = [];
-  if (Date.now() - startedAt <= CONFIG.MAX_EXECUTION_MS) {
-    Object.keys(state.files).forEach(function(id) {
-      if (!seenIds[id]) {
-        try {
-          const f = DriveApp.getFileById(id);
-          if (!f.isTrashed()) {
-            // Check if still in a tracked folder
-            const parents = f.getParents();
-            let stillTracked = false;
-            while (parents.hasNext()) {
-              if (folderMap[parents.next().getId()]) stillTracked = true;
+    # 2. Un-distilled raw chats (fallback)
+    if CHATS_DIR.exists():
+        for p in sorted(CHATS_DIR.rglob("*")):
+            if (
+                not p.is_file()
+                or p.suffix.lower() not in {".md", ".txt"}
+                or p.name.lower() == "readme.md"
+                or p.name.startswith(".")
+            ):
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            if rel in seen_chat_sources:
+                continue
+            txt = read_text_safe(p).strip()
+            if len(txt) < 40:
+                continue
+            txt_head = txt[:MAX_EMBED_TEXT_CHARS]
+            parts = p.relative_to(CHATS_DIR).parts
+            subj = canonical_subject(parts[0]) if len(parts) >= 2 else "miscellaneous"
+            embed_text = f"Title: {p.stem}\nSubject: {subj}\n{txt_head}"[:MAX_EMBED_TEXT_CHARS]
+            sha = sha1_text(embed_text)
+            doc = {
+                "doc_id": rel,
+                "doc_type": "chat",
+                "subject": subj,
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": "",
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": "",
+                "concepts": tokenize(p.stem)[:6],
+                "summary": txt_head[:260].replace("\n", " "),
+                "embed_text": embed_text,
+                "sha1": sha,
+                "stem_norm": normalize_stem(rel),
+                "unit_ids": [rel],
             }
-            if (stillTracked) return;
-          }
-        } catch (e) {}
+            docs.append(doc)
+            embed_units.append({"unit_id": rel, "doc_id": rel, "label": p.stem, "date": "", "text": embed_text, "sha1": sha})
 
-        const oldRec = state.files[id];
-        if (oldRec && oldRec.kb && oldRec.kbPath) {
-          kbDeleteQueue.push({ id: id, path: oldRec.kbPath });
-        }
-        delete state.files[id];
-        STATE_CACHE.dirty = true;
-      }
-    });
-    state.last_scan_iso = nowIso;
-    STATE_CACHE.dirty = true;
-  }
-
-  if (STATE_CACHE.dirty) saveSyncState_(state);
-
-  // Phase 2: Queue PDF jobs for AI Studio JSON chats
-  let pdfQueued = 0;
-  if (pdfToken && webAppUrl) {
-    const pdfCandidates = [];
-    Object.keys(state.files).forEach(function(id) {
-      const rec = state.files[id];
-      if (!rec || rec.isPlainDoc) return;
-      if (!rec.t || Number(rec.t) <= 0) return;
-
-      const needsPdf = !rec.p || Number(rec.pt || 0) < Number(rec.t);
-      if (needsPdf) pdfCandidates.push({ id: id, rec: rec });
-    });
-
-    // Prioritize newest modified first
-    pdfCandidates.sort(function(a, b) { return (b.rec.m || 0) - (a.rec.m || 0); });
-
-    for (let i = 0; i < pdfCandidates.length && pdfQueued < CONFIG.PDF_MAX_JOBS_PER_RUN; i++) {
-      if (Date.now() - startedAt > CONFIG.MAX_EXECUTION_MS) break;
-      const item = pdfCandidates[i];
-      try {
-        const file = DriveApp.getFileById(item.id);
-        const raw = getFileContentSafe_(file);
-        if (!raw) continue;
-
-        const parsed = extractCleanChat_(raw);
-        if (!parsed || !parsed.turns || parsed.turns.length === 0) continue;
-
-        const rec = item.rec;
-        const jobOk = pushJobToGitHub_(
-          pdfRepo, pdfBranch, pdfToken,
-          file, parsed, rec, webAppUrl
-        );
-        if (jobOk) {
-          pdfQueued++;
-          rec.pt = rec.t;
-          STATE_CACHE.dirty = true;
-        }
-      } catch (e) {
-        console.warn('PDF queue failed for ' + item.id + ': ' + e.message);
-      }
-    }
-
-    if (pdfQueued > 0) {
-      triggerGitHubWorkflow_(pdfRepo, pdfBranch, pdfToken, 'build-pdfs.yml');
-      saveSyncState_(state);
-    }
-  }
-
-  // Phase 3: Batch sync [kb] / [core] files to inikashx-hub/ai-kb
-  let kbSynced = 0;
-  if (kbToken && Date.now() - startedAt <= CONFIG.MAX_EXECUTION_MS) {
-    const nowMs = Date.now();
-    const cooldownMs = CONFIG.KB_BATCH_HOURS * 3600 * 1000;
-    const kbTargets = getAllKbTargetFolders_(folderMap);
-    const kbCandidates = [];
-
-    Object.keys(state.files).forEach(function(id) {
-      const rec = state.files[id];
-      if (!rec || !rec.kb || !rec.kbPath) return;
-      if (!rec.kbSyncedM || Number(rec.kbSyncedM) < Number(rec.m || 0) || rec.kbSyncedPath !== rec.kbPath) {
-        kbCandidates.push({ id: id, rec: rec });
-      }
-    });
-
-    const hasPending = kbCandidates.length > 0 || kbDeleteQueue.length > 0;
-    const cooldownElapsed = (nowMs - Number(state.kb_last_sync_at || 0)) >= cooldownMs;
-    const highBacklog = kbCandidates.length >= 10;
-
-    if (hasPending && (cooldownElapsed || highBacklog || !state.kb_last_sync_at)) {
-      const batchAdds = [];
-      const batchDeletes = [];
-      const processedIds = [];
-
-      kbCandidates.sort(function(a, b) { return (b.rec.m || 0) - (a.rec.m || 0); });
-      const slice = kbCandidates.slice(0, CONFIG.KB_MAX_BATCH_FILES);
-
-      for (let i = 0; i < slice.length; i++) {
-        if (Date.now() - startedAt > CONFIG.MAX_EXECUTION_MS) break;
-        const item = slice[i];
-        try {
-          const file = DriveApp.getFileById(item.id);
-          const raw = getFileContentSafe_(file);
-          if (!raw) continue;
-
-          let mdOut = '';
-          if (item.rec.isPlainDoc) {
-            mdOut = cleanTextArtifacts_(raw);
-          } else {
-            const parsed = extractCleanChat_(raw);
-            if (!parsed || !parsed.turns.length) continue;
-            mdOut = formatChatMarkdown_(file.getName(), parsed, item.rec.m);
-          }
-
-          if (item.rec.kbSyncedPath && item.rec.kbSyncedPath !== item.rec.kbPath) {
-            batchDeletes.push(item.rec.kbSyncedPath);
-          }
-          batchAdds.push({ path: item.rec.kbPath, content: mdOut });
-          processedIds.push({ id: item.id, path: item.rec.kbPath, m: item.rec.m });
-        } catch (e) {
-          console.warn('KB prep error for ' + item.id + ': ' + e.message);
-        }
-      }
-
-      kbDeleteQueue.forEach(function(d) { batchDeletes.push(d.path); });
-
-      if (batchAdds.length > 0 || batchDeletes.length > 0) {
-        const ok = pushBatchToGitHubRepo_(
-          kbRepo, kbBranch, kbToken,
-          batchAdds, batchDeletes,
-          'Sync ' + batchAdds.length + ' updated, ' + batchDeletes.length + ' removed KB files'
-        );
-        if (ok) {
-          kbSynced = batchAdds.length;
-          processedIds.forEach(function(p) {
-            if (state.files[p.id]) {
-              state.files[p.id].kbSyncedM = p.m;
-              state.files[p.id].kbSyncedPath = p.path;
+    # 3. Core docs (excluding Semantic Synthesis itself)
+    if CORE_DIR.exists():
+        for p in sorted(CORE_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            if p.name == SYNTHESIS_PATH.name:
+                continue
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            embed_text = f"Core Document: {p.stem}\n{txt}"[:MAX_EMBED_TEXT_CHARS]
+            sha = sha1_text(embed_text)
+            doc = {
+                "doc_id": rel,
+                "doc_type": "core",
+                "subject": "core",
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": rel,
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "concepts": tokenize(p.stem)[:6],
+                "summary": txt[:260].replace("\n", " "),
+                "embed_text": embed_text,
+                "sha1": sha,
+                "stem_norm": normalize_stem(rel),
+                "unit_ids": [rel],
             }
-          });
-          // Only advance cooldown timer when no backlog remains
-          if (kbCandidates.length <= CONFIG.KB_MAX_BATCH_FILES) {
-            state.kb_last_sync_at = nowMs;
-          }
-          saveSyncState_(state);
+            docs.append(doc)
+            embed_units.append({"unit_id": rel, "doc_id": rel, "label": p.stem, "date": "", "text": embed_text, "sha1": sha})
+
+    # 4. KB compendiums (chapter-granular vectors mapped back to doc_id = rel)
+    if KB_DIR.exists():
+        for p in sorted(KB_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            chapters = split_kb_chapters(txt, p.stem)
+            unit_ids = []
+            for idx, (ch_title, ch_text) in enumerate(chapters, 1):
+                uid = f"{rel}#ch{idx:02d}"
+                unit_ids.append(uid)
+                embed_units.append({
+                    "unit_id": uid,
+                    "doc_id": rel,
+                    "label": ch_title,
+                    "date": "",
+                    "text": ch_text,
+                    "sha1": sha1_text(ch_text),
+                })
+
+            outline = ", ".join(c[0] for c in chapters[:8])
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "kb",
+                "subject": "general-awareness",
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": "",
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": "",
+                "concepts": tokenize(p.stem + " " + outline)[:10],
+                "summary": f"Reference chapters: {outline}"[:260],
+                "embed_text": f"Reference Book: {p.stem}\n{outline}\n{txt[:900]}"[:MAX_EMBED_TEXT_CHARS],
+                "sha1": sha1_text(txt[:5000]),
+                "stem_norm": normalize_stem(rel),
+                "unit_ids": unit_ids,
+            })
+
+    return docs, embed_units
+
+def load_embeddings_cache() -> dict:
+    if EMBEDDINGS_PATH.exists():
+        try:
+            data = json.loads(read_text_safe(EMBEDDINGS_PATH))
+            if isinstance(data, dict):
+                data.setdefault("items", {})
+                return data
+        except Exception:
+            pass
+    return {"model": EMBED_MODEL, "dims": EMBED_DIMS, "items": {}}
+
+def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{EMBED_MODEL}:batchEmbedContents?key={urllib.parse.quote(api_key)}"
+    )
+    requests_payload = [
+        {
+            "model": f"models/{EMBED_MODEL}",
+            "content": {"parts": [{"text": t}]},
+            "taskType": "SEMANTIC_SIMILARITY",
+            "outputDimensionality": EMBED_DIMS,
         }
-      }
-    }
-  }
+        for t in texts
+    ]
+    body = json.dumps({"requests": requests_payload}).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+    embs = raw.get("embeddings", [])
+    return [e.get("values", []) for e in embs]
 
-  console.log(
-    'syncCleanMarkdown done in ' + Math.round((Date.now() - startedAt) / 1000) + 's' +
-    ' | scanned=' + scannedCount +
-    ' | pdfQueued=' + pdfQueued +
-    ' | kbSynced=' + kbSynced
-  );
-}
+def refresh_embeddings(embed_units: list[dict], cache: dict, api_key: str) -> tuple[dict[str, list[float]], int]:
+    items = cache.get("items", {})
+    active_ids = {u["unit_id"] for u in embed_units}
+    for k in list(items.keys()):
+        if k not in active_ids:
+            del items[k]
 
-function processDriveFile_(file, folderInfo, state, pdfFolder) {
-  const id = file.getId();
-  const name = file.getName();
-  const mtime = file.getLastUpdated().getTime();
-  const prev = state.files[id] || {};
-  const isPlain = /\.(md|txt|markdown)$/i.test(name);
+    need_api = []
+    for u in embed_units:
+        prev = items.get(u["unit_id"])
+        if not prev or prev.get("sha1") != u["sha1"] or not prev.get("vec_f16"):
+            need_api.append(u)
 
-  let turnCount = Number(prev.t || 0);
-  let turnHashes = prev.h || [];
+    need_api.sort(key=lambda u: (u["date"], u["unit_id"]), reverse=True)
 
-  if (!isPlain && Number(prev.m || 0) !== mtime) {
-    const raw = getFileContentSafe_(file);
-    if (raw) {
-      const parsed = extractCleanChat_(raw);
-      if (parsed && parsed.turns) {
-        turnCount = parsed.turns.length;
-        turnHashes = hashTurns_(parsed.turns);
-      }
-    }
-  }
+    api_batches = 0
+    if api_key and need_api:
+        for i in range(0, len(need_api), EMBED_BATCH_SIZE):
+            if api_batches >= MAX_EMBED_BATCHES:
+                break
+            batch = need_api[i : i + EMBED_BATCH_SIZE]
+            if api_batches > 0:
+                time.sleep(EMBED_SLEEP_SEC)
 
-  const kbTarget = resolveKbTarget_(file, folderInfo, null);
-  const rec = {
-    n: name,
-    m: mtime,
-    t: turnCount,
-    pt: Number(prev.pt || 0),
-    p: prev.p || '',
-    p2: prev.p2 || '',
-    h: turnHashes,
-    isPlainDoc: isPlain,
-    kb: !!kbTarget,
-    kbPath: kbTarget ? kbTarget.repoPath : '',
-    kbSyncedM: Number(prev.kbSyncedM || 0),
-    kbSyncedPath: prev.kbSyncedPath || ''
-  };
-  state.files[id] = rec;
-}
+            for attempt in range(2):
+                try:
+                    vecs = batch_embed_gemini([b["text"] for b in batch], api_key)
+                    api_batches += 1
+                    if len(vecs) == len(batch):
+                        for unit, vec in zip(batch, vecs):
+                            if vec:
+                                items[unit["unit_id"]] = {
+                                    "sha1": unit["sha1"],
+                                    "vec_f16": encode_f16_b64(vec),
+                                }
+                    break
+                except urllib.error.HTTPError as e:
+                    err_txt = e.read().decode("utf-8", errors="ignore")[:200]
+                    print(f"[WARN] Embedding API HTTP {e.code}: {err_txt}")
+                    if e.code == 429 and attempt == 0:
+                        time.sleep(30.0)
+                        continue
+                    need_api = []
+                    break
+                except Exception as e:
+                    print(f"[WARN] Embedding API failed: {e}")
+                    need_api = []
+                    break
 
-// --- KB ROUTING ---
-function getAllKbTargetFolders_(folderMap) {
-  const out = {};
-  Object.keys(folderMap || {}).forEach(function(fid) {
-    const info = folderMap[fid];
-    if (info && (info.kind === 'kb' || info.kind === 'tagged')) out[fid] = info;
-  });
-  return out;
-}
+    dense_vecs = {}
+    for u in embed_units:
+        rec = items.get(u["unit_id"])
+        if rec and rec.get("sha1") == u["sha1"] and rec.get("vec_f16"):
+            try:
+                dense_vecs[u["unit_id"]] = decode_f16_b64(rec["vec_f16"])
+            except Exception:
+                pass
 
-function resolveKbTarget_(file, folderInfo, kbFolders) {
-  const name = file.getName();
-  const folderName = (folderInfo && folderInfo.name) ? folderInfo.name : '';
-  const isCoreFile = /\[core\]/i.test(name) || /\[core\]/i.test(folderName) || /^core(\/|$)/i.test(folderName);
-  const isKbFile = /\[kb\]/i.test(name) || /\[kb\]/i.test(folderName) ||
-    folderName === CONFIG.KB_ROOT_FOLDER_NAME || folderName.indexOf(CONFIG.KB_ROOT_FOLDER_NAME + '/') === 0;
+    cache["model"] = EMBED_MODEL
+    cache["dims"] = EMBED_DIMS
+    cache["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cache["items"] = items
+    return dense_vecs, api_batches
 
-  if (!isCoreFile && !isKbFile) return null;
+def build_tfidf_vectors(docs: list[dict]) -> dict[str, dict[str, float]]:
+    n_docs = max(1, len(docs))
+    doc_tokens = {}
+    df: Counter = Counter()
+    for d in docs:
+        toks = tokenize(d["embed_text"] + " " + " ".join(d["concepts"] * 2))
+        tf = Counter(toks)
+        doc_tokens[d["doc_id"]] = tf
+        for term in tf:
+            df[term] += 1
 
-  let cleanBase = name
-    .replace(/\[(kb|core)\]/gi, '')
-    .replace(/\.(json|md|txt|markdown)$/i, '')
-    .trim();
-  if (!cleanBase) cleanBase = 'Untitled';
+    vecs = {}
+    for d in docs:
+        tf = doc_tokens[d["doc_id"]]
+        total = sum(tf.values()) or 1
+        w = {}
+        for term, cnt in tf.items():
+            idf = math.log((1.0 + n_docs) / (1.0 + df[term])) + 1.0
+            w[term] = (cnt / total) * idf
+        norm = math.sqrt(sum(v * v for v in w.values())) or 1.0
+        vecs[d["doc_id"]] = {t: val / norm for t, val in w.items()}
+    return vecs
 
-  if (isCoreFile) {
-    return { bucket: 'core', repoPath: 'core/' + cleanBase + '.md' };
-  }
+def cosine_sparse(a: dict[str, float], b: dict[str, float]) -> float:
+    if not a or not b:
+        return 0.0
+    if len(a) > len(b):
+        a, b = b, a
+    return sum(val * b.get(k, 0.0) for k, val in a.items())
 
-  // Extract subfolder under KB/ or tagged folder name
-  let subject = 'miscellaneous';
-  if (folderName.indexOf(CONFIG.KB_ROOT_FOLDER_NAME + '/') === 0) {
-    subject = folderName.slice(CONFIG.KB_ROOT_FOLDER_NAME.length + 1);
-  } else if (/\[(kb|core)\]/i.test(folderName)) {
-    subject = folderName.replace(/\[(kb|core)\]/gi, '').trim();
-  }
-  subject = subject.replace(/\s+/g, '-').toLowerCase().replace(/[^a-z0-9/_-]/g, '') || 'miscellaneous';
-  subject = subject.replace(/^\/+|\/+$/g, '') || 'miscellaneous';
+def jaccard_concepts(a: list[str], b: list[str]) -> float:
+    sa, sb = set(a), set(b)
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / len(sa | sb)
 
-  return { bucket: 'chats', repoPath: 'chats/' + subject + '/' + cleanBase + '.md' };
-}
+def pair_similarity(
+    d1: dict, d2: dict, dense_vecs: dict, tfidf_vecs: dict, unit_labels: dict[str, str]
+) -> tuple[float, list[str], str, str]:
+    id1, id2 = d1["doc_id"], d2["doc_id"]
+    tf_sim = cosine_sparse(tfidf_vecs.get(id1, {}), tfidf_vecs.get(id2, {}))
+    tag_sim = jaccard_concepts(d1["concepts"], d2["concepts"])
+    shared = sorted(set(d1["concepts"]) & set(d2["concepts"]))
 
-// --- GITHUB API HELPERS ---
-function pushBatchToGitHubRepo_(repo, branch, token, adds, deletes, commitMsg) {
-  try {
-    const refData = githubRequest_('GET', repo, '/git/ref/heads/' + encodeURIComponent(branch), token, null);
-    if (!refData || !refData.object || !refData.object.sha) return false;
-    const baseCommitSha = refData.object.sha;
+    best_gem = -1.0
+    matched_chapter = ""
+    for u1 in d1["unit_ids"]:
+        v1 = dense_vecs.get(u1)
+        if not v1:
+            continue
+        for u2 in d2["unit_ids"]:
+            v2 = dense_vecs.get(u2)
+            if not v2:
+                continue
+            sim = cosine_dense(v1, v2)
+            if sim > best_gem:
+                best_gem = sim
+                if "#" in u2:
+                    matched_chapter = unit_labels.get(u2, "")
 
-    const commitData = githubRequest_('GET', repo, '/git/commits/' + baseCommitSha, token, null);
-    if (!commitData || !commitData.tree || !commitData.tree.sha) return false;
-    const baseTreeSha = commitData.tree.sha;
+    if best_gem >= 0.0:
+        score = min(1.0, 0.80 * best_gem + 0.12 * tf_sim + 0.08 * tag_sim)
+        return round(score, 4), shared, "gemini+hybrid", matched_chapter
+    score = min(1.0, 0.85 * tf_sim + 0.15 * tag_sim)
+    return round(score, 4), shared, "tfidf", ""
 
-    const treeItems = [];
-    for (let i = 0; i < adds.length; i++) {
-      const blob = githubRequest_('POST', repo, '/git/blobs', token, {
-        content: Utilities.base64Encode(Utilities.newBlob(adds[i].content, 'text/plain; charset=UTF-8').getBytes()),
-        encoding: 'base64'
-      });
-      if (!blob || !blob.sha) return false;
-      treeItems.push({ path: adds[i].path, mode: '100644', type: 'blob', sha: blob.sha });
-    }
+def cluster_documents(docs: list[dict], dense_vecs: dict, tfidf_vecs: dict, unit_labels: dict[str, str]) -> list[dict]:
+    candidates = sorted(docs, key=lambda d: (d["doc_type"] != "chat", d["date"], d["doc_id"]), reverse=True)
+    clusters = []
+    max_cluster_size = 12
+    dense_docs = sum(1 for d in docs if any(u in dense_vecs for u in d["unit_ids"]))
+    mostly_dense = bool(docs) and (dense_docs >= len(docs) * 0.7)
+    sim_threshold = 0.72 if mostly_dense else 0.24
 
-    for (let j = 0; j < deletes.length; j++) {
-      // Check file exists before scheduling deletion in Git Tree
-      const existing = githubRequest_('GET', repo, '/contents/' + encodePath_(deletes[j]) + '?ref=' + encodeURIComponent(branch), token, null, true);
-      if (existing && existing.sha) {
-        treeItems.push({ path: deletes[j], mode: '100644', type: 'blob', sha: null });
-      }
-    }
+    for d in candidates:
+        best_idx = -1
+        best_sim = 0.0
+        for idx, cl in enumerate(clusters):
+            if len(cl["members"]) >= max_cluster_size:
+                continue
+            anchor = cl["anchor"]
+            sim = pair_similarity(d, anchor, dense_vecs, tfidf_vecs, unit_labels)[0]
+            if len(cl["members"]) > 1:
+                sims = [pair_similarity(d, m, dense_vecs, tfidf_vecs, unit_labels)[0] for m in cl["members"][:3]]
+                sim = sum(sims) / len(sims)
+            if sim >= sim_threshold and sim > best_sim:
+                best_sim = sim
+                best_idx = idx
 
-    if (treeItems.length === 0) return true;
+        if best_idx >= 0:
+            clusters[best_idx]["members"].append(d)
+        else:
+            clusters.append({"anchor": d, "members": [d]})
 
-    const newTree = githubRequest_('POST', repo, '/git/trees', token, {
-      base_tree: baseTreeSha,
-      tree: treeItems
-    });
-    if (!newTree || !newTree.sha) return false;
+    final_clusters = []
+    singletons = []
+    for cl in clusters:
+        if len(cl["members"]) >= 2:
+            final_clusters.append(cl["members"])
+        else:
+            singletons.extend(cl["members"])
 
-    const newCommit = githubRequest_('POST', repo, '/git/commits', token, {
-      message: commitMsg,
-      tree: newTree.sha,
-      parents: [baseCommitSha]
-    });
-    if (!newCommit || !newCommit.sha) return false;
+    if singletons:
+        by_subj = defaultdict(list)
+        for s in singletons:
+            by_subj[s["subject"]].append(s)
+        for members in by_subj.values():
+            for i in range(0, len(members), max_cluster_size):
+                final_clusters.append(members[i : i + max_cluster_size])
 
-    const updatedRef = githubRequest_('PATCH', repo, '/git/refs/heads/' + encodeURIComponent(branch), token, {
-      sha: newCommit.sha,
-      force: false
-    });
-    return !!(updatedRef && updatedRef.object);
-  } catch (e) {
-    console.error('pushBatchToGitHubRepo_ error: ' + e.message);
-    return false;
-  }
-}
+    labeled = []
+    used_slugs = set()
+    for idx, members in enumerate(final_clusters, 1):
+        concept_counts: Counter = Counter()
+        subjects: Counter = Counter()
+        for m in members:
+            subjects[m["subject"]] += 1
+            for c in m["concepts"]:
+                concept_counts[c] += 1
 
-function pushJobToGitHub_(repo, branch, token, file, parsed, rec, webAppUrl) {
-  const sourceId = file.getId();
-  const baseName = file.getName().replace(/\.json$/i, '');
-  const expectedTc = parsed.turns.length;
+        top_terms = [w for w, _ in concept_counts.most_common(3)]
+        if not top_terms:
+            top_terms = tokenize(members[0]["title"])[:3] or [members[0]["subject"]]
+        label = " / ".join(t.replace("-", " ").title() for t in top_terms)
+        base_slug = re.sub(r"[^a-z0-9]+", "-", "-".join(top_terms).lower()).strip("-") or f"cluster-{idx}"
+        slug = base_slug
+        n = 2
+        while slug in used_slugs:
+            slug = f"{base_slug}-{n}"
+            n += 1
+        used_slugs.add(slug)
 
-  let mode = 'full';
-  let startTurn = 0;
-  const oldHashes = rec.h || [];
-  const newHashes = hashTurns_(parsed.turns);
+        labeled.append({
+            "cluster_id": f"c{idx:03d}",
+            "slug": slug,
+            "label": label,
+            "subjects": sorted(subjects.keys()),
+            "concepts": [w for w, _ in concept_counts.most_common(8)],
+            "doc_ids": [m["doc_id"] for m in members],
+            "size": len(members),
+        })
 
-  if (rec.p && oldHashes.length > 0 && newHashes.length >= oldHashes.length) {
-    let prefixMatch = true;
-    for (let i = 0; i < oldHashes.length; i++) {
-      if (oldHashes[i] !== newHashes[i]) {
-        prefixMatch = false;
-        break;
-      }
-    }
-    if (prefixMatch && newHashes.length > oldHashes.length) {
-      mode = 'append';
-      startTurn = oldHashes.length;
-    } else if (prefixMatch && newHashes.length === oldHashes.length) {
-      mode = 'full';
-      startTurn = 0;
-    }
-  }
+    labeled.sort(key=lambda c: c["size"], reverse=True)
+    return labeled
 
-  const turnsToRender = (mode === 'append') ? parsed.turns.slice(startTurn) : parsed.turns;
-  const jobPayload = {
-    sourceId: sourceId,
-    title: baseName,
-    model: parsed.model || '',
-    mode: mode,
-    startTurn: startTurn,
-    expectedTc: expectedTc,
-    existingPdfId: rec.p || '',
-    part2PdfId: rec.p2 || '',
-    webAppUrl: webAppUrl,
-    turns: turnsToRender
-  };
-
-  const jobPath = 'jobs/' + sourceId + '.json';
-  const existing = githubRequest_('GET', repo, '/contents/' + jobPath + '?ref=' + encodeURIComponent(branch), token, null, true);
-  const body = {
-    message: 'Queue PDF job: ' + baseName + ' (' + mode + ')',
-    content: Utilities.base64Encode(Utilities.newBlob(JSON.stringify(jobPayload), 'application/json; charset=UTF-8').getBytes()),
-    branch: branch
-  };
-  if (existing && existing.sha) body.sha = existing.sha;
-
-  const res = githubRequest_('PUT', repo, '/contents/' + jobPath, token, body);
-  if (res && res.content) {
-    rec.h = newHashes;
-    return true;
-  }
-  return false;
-}
-
-function triggerGitHubWorkflow_(repo, branch, token, workflowFile) {
-  try {
-    githubRequest_(
-      'POST',
-      repo,
-      '/actions/workflows/' + encodeURIComponent(workflowFile) + '/dispatches',
-      token,
-      { ref: branch },
-      true
-    );
-  } catch (e) {
-    console.warn('Workflow dispatch warning: ' + e.message);
-  }
-}
-
-// --- WEB APP RECEIVER (Called by render.py) ---
-function doPost(e) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    const data = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
-    const mode = (data.mode || 'full').toLowerCase();
-    const fileId = data.fileId || '';
-    const pdfB64 = data.pdfB64 || '';
-    const sourceId = data.sourceId || '';
-    const expectedTc = Number(data.expectedTc || 0);
-    const title = data.title || 'AI Studio Chat';
-
-    if (!pdfB64) {
-      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Missing pdfB64' }))
-        .setMimeType(ContentService.MimeType.JSON);
-    }
-
-    const pdfBytes = Utilities.base64Decode(pdfB64);
-    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
-    let savedFile = null;
-
-    if ((mode === 'append' || mode === 'replace') && fileId) {
-      try {
-        const existing = DriveApp.getFileById(fileId);
-        if (!existing.isTrashed()) {
-          const blob = Utilities.newBlob(pdfBytes, MimeType.PDF, existing.getName());
-          Drive.Files.update({}, existing.getId(), blob);
-          savedFile = existing;
+def compute_synthesis_hash(clusters: list[dict], doc_map: dict) -> str:
+    active = [c for c in clusters if c["size"] >= 2][:4]
+    payload = [
+        {
+            "slug": c["slug"],
+            "docs": [(did, doc_map[did]["sha1"]) for did in sorted(c["doc_ids"]) if did in doc_map],
         }
-      } catch (err) {
-        console.warn('Could not update existing PDF ' + fileId + ', creating new file: ' + err.message);
-      }
-    }
+        for c in active
+    ]
+    return sha1_text(json.dumps(payload, sort_keys=True))
 
-    if (!savedFile) {
-      const targetName = (mode === 'new_part' ? title + ' (Part 2).pdf' : title + '.pdf');
-      const existingByName = findFileInFolder_(pdfFolder, targetName);
-      if (existingByName && mode !== 'new_part') {
-        const blob = Utilities.newBlob(pdfBytes, MimeType.PDF, targetName);
-        Drive.Files.update({}, existingByName.getId(), blob);
-        savedFile = existingByName;
-      } else {
-        const blob = Utilities.newBlob(pdfBytes, MimeType.PDF, targetName);
-        savedFile = pdfFolder.createFile(blob);
-      }
-    }
+def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str, prev_graph: dict) -> tuple[str | None, str]:
+    enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
+    active = [c for c in clusters if c["size"] >= 2][:4]
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    synth_hash = compute_synthesis_hash(clusters, doc_map)
 
-    if (sourceId) {
-      const state = loadSyncState_();
-      if (!state.files[sourceId]) state.files[sourceId] = {};
-      if (mode === 'new_part') {
-        state.files[sourceId].p2 = savedFile.getId();
-      } else {
-        state.files[sourceId].p = savedFile.getId();
-      }
-      if (expectedTc > 0) state.files[sourceId].pt = expectedTc;
-      saveSyncState_(state);
-    }
+    if (
+        SYNTHESIS_PATH.exists()
+        and prev_graph.get("synthesis_hash") == synth_hash
+        and os.environ.get("FORCE_SYNTHESIS", "0") != "1"
+    ):
+        print("[INFO] Cluster hash unchanged; reusing cached Semantic Synthesis.md (0 RPD spent).")
+        return None, synth_hash
 
-    return ContentService.createTextOutput(JSON.stringify({ ok: true, fileId: savedFile.getId() }))
-      .setMimeType(ContentService.MimeType.JSON);
-  } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message }))
-      .setMimeType(ContentService.MimeType.JSON);
-  } finally {
-    lock.releaseLock();
-  }
-}
+    if not active:
+        return (
+            "# Cross-URL Semantic Synthesis\n\n"
+            f"> Updated `{now_str}` — Waiting for 2+ semantically connected chats to form active clusters.\n",
+            synth_hash,
+        )
 
-// --- CHAT PARSING & TEXT CLEANING (FIXED FENCE PARSER) ---
-function extractCleanChat_(rawJson) {
-  try {
-    const obj = JSON.parse(rawJson);
-    const model = (obj.runSettings && obj.runSettings.model) ? obj.runSettings.model : '';
-    const chunks = (obj.chunkedPrompt && Array.isArray(obj.chunkedPrompt.chunks))
-      ? obj.chunkedPrompt.chunks
-      : (Array.isArray(obj.chunks) ? obj.chunks : []);
+    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
+    models = env_models or DEFAULT_SYNTH_MODELS
 
-    const turns = [];
-    for (let i = 0; i < chunks.length; i++) {
-      const c = chunks[i];
-      if (!c || c.isThought) continue;
-      let text = '';
-      if (typeof c.text === 'string') {
-        text = c.text;
-      } else if (Array.isArray(c.parts)) {
-        text = c.parts.map(function(p) { return (p && p.text) ? p.text : ''; }).join('');
-      }
-      text = cleanTextArtifacts_(text);
-      if (!text) continue;
+    if enabled and api_key:
+        blocks = []
+        for cl in active:
+            member_notes = []
+            for did in cl["doc_ids"][:8]:
+                d = doc_map[did]
+                member_notes.append(f"- [{d['subject']}] {d['title']}: {d['summary'][:240]}")
+            blocks.append(
+                f"CLUSTER: {cl['label']} (slug: {cl['slug']}, subjects: {', '.join(cl['subjects'])})\n"
+                + "\n".join(member_notes)
+            )
 
-      const role = (c.role === 'model' || c.role === 'assistant') ? 'model' : 'user';
-      if (turns.length > 0 && turns[turns.length - 1].role === role) {
-        turns[turns.length - 1].text += '\n\n' + text;
-      } else {
-        turns.push({ role: role, text: text });
-      }
-    }
+        prompt = (
+            "Synthesize cross-chat patterns for an SBI PO 2027 aspirant and builder.\n"
+            "For each cluster below, write concise cross-URL insights: "
+            "(1) common thread across folders/dates, "
+            "(2) recurring bottlenecks/mistakes or architectural decisions, and "
+            "(3) one concrete next action.\n"
+            "Format cleanly in Markdown with ## headings per cluster.\n\n"
+            + "\n\n".join(blocks)
+        )
+        # Omit temperature for Gemini 4 & 3.8 Flash compatibility
+        body = json.dumps({
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        }).encode("utf-8")
 
-    if (turns.length > 0 && turns[turns.length - 1].role === 'user') {
-      turns[turns.length - 1].text = stripTrailingPrompt_(turns[turns.length - 1].text);
-      if (!turns[turns.length - 1].text) turns.pop();
-    }
-    return { model: model, turns: turns };
-  } catch (e) {
-    return null;
-  }
-}
+        for model in models:
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+            )
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                cands = raw.get("candidates") or []
+                parts = (cands[0].get("content") or {}).get("parts") if cands else []
+                txt = (parts[0].get("text") or "").strip() if parts else ""
+                if txt:
+                    return (
+                        "# Cross-URL Semantic Synthesis\n\n"
+                        f"> Updated `{now_str}` | Engine: `{model}` | Clusters Synthesized: {len(active)}\n\n"
+                        + txt
+                        + "\n"
+                    ), synth_hash
+            except urllib.error.HTTPError as e:
+                print(f"[WARN] Synthesis model {model} HTTP {e.code}")
+                continue
+            except Exception as e:
+                print(f"[WARN] Synthesis model {model} failed: {e}")
+                continue
 
-function cleanTextArtifacts_(raw) {
-  if (!raw) return '';
+    lines = [
+        "# Cross-URL Semantic Synthesis",
+        "",
+        f"> Updated `{now_str}` | Deterministic Semantic Summary | Active Clusters: {len(active)}",
+        "",
+    ]
+    for cl in active:
+        lines.append(f"## {cl['label']}")
+        lines.append(f"- **Cross-Folder Scope:** {', '.join(cl['subjects'])} ({cl['size']} linked docs)")
+        lines.append(f"- **Core Concepts:** {', '.join(cl['concepts'][:6])}")
+        for did in cl["doc_ids"][:5]:
+            d = doc_map[did]
+            lines.append(f"  - `{d['doc_id']}` — {d['summary'][:160]}")
+        lines.append("")
+    return "\n".join(lines), synth_hash
 
-  // Step 1: CommonMark line-by-line fenced code extractor.
-  // Never closes early on triple-backtick regexes embedded inside code lines.
-  const lines = String(raw).replace(/\r\n?/g, '\n').split('\n');
-  const codeBlocks = [];
-  const rebuilt = [];
-  let inFence = false;
-  let fenceChar = '';
-  let fenceLen = 0;
-  let fenceBuf = [];
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!inFence) {
-      const openMatch = line.match(/^[ \t]{0,3}(`{3,}|~{3,})(.*)$/);
-      if (openMatch) {
-        const marker = openMatch[1];
-        const info = openMatch[2] || '';
-        // CommonMark rule: backtick info string cannot contain backticks
+    journal = {"chats": {}}
+    if JOURNAL_PATH.exists():
+        try:
+            journal = json.loads(read_text_safe(JOURNAL_PATH))
+        except Exception:
+            pass
+
+    prev_graph = {}
+    if GRAPH_PATH.exists():
+        try:
+            prev_graph = json.loads(read_text_safe(GRAPH_PATH))
+        except Exception:
+            pass
+
+    docs, embed_units = collect_documents(journal)
+    doc_map = {d["doc_id"]: d for d in docs}
+    unit_labels = {u["unit_id"]: u["label"] for u in embed_units}
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    emb_cache = load_embeddings_cache()
+    dense_vecs, embed_batches = refresh_embeddings(embed_units, emb_cache, api_key)
+    EMBEDDINGS_PATH.write_text(json.dumps(emb_cache, ensure_ascii=False), encoding="utf-8")
+
+    tfidf_vecs = build_tfidf_vectors(docs)
+
+    dense_docs = sum(1 for d in docs if any(u in dense_vecs for u in d["unit_ids"]))
+    mostly_dense = bool(docs) and (dense_docs >= len(docs) * 0.7)
+    min_threshold = 0.62 if mostly_dense else 0.18
+
+    neighbors = {}
+    duplicates = []
+    seen_dup_pairs = set()
+
+    for d1 in docs:
+        scored = []
+        same_stem_kept = 0
+        for d2 in docs:
+            if d1["doc_id"] == d2["doc_id"]:
+                continue
+            sim, shared, mode, matched_ch = pair_similarity(d1, d2, dense_vecs, tfidf_vecs, unit_labels)
+
+            if sim >= DUPLICATE_THRESHOLD and d1["subject"] != d2["subject"] and d1["doc_type"] == "chat" and d2["doc_type"] == "chat":
+                pair_key = tuple(sorted([d1["doc_id"], d2["doc_id"]]))
+                if pair_key not in seen_dup_pairs:
+                    seen_dup_pairs.add(pair_key)
+                    duplicates.append({
+                        "a": d1["doc_id"],
+                        "b": d2["doc_id"],
+                        "score": sim,
+                        "shared_concepts": shared[:5],
+                    })
+
+            if sim < min_threshold:
+                continue
+
+            is_same_stem = bool(
+                d1["stem_norm"] and d1["stem_norm"] == d2["stem_norm"] and d1["subject"] == d2["subject"]
+            )
+            if is_same_stem and same_stem_kept >= 1:
+                continue
+            if is_same_stem:
+                same_stem_kept += 1
+
+            cross_bonus = 0.02 if d1["subject"] != d2["subject"] else 0.0
+            scored.append((sim + cross_bonus, sim, d2, shared, mode, matched_ch))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        top_links = []
+        for _, raw_sim, d2, shared, mode, matched_ch in scored[:5]:
+            disp_title = f"{d2['title']} · {matched_ch}" if matched_ch else d2["title"]
+            top_links.append({
+                "doc_id": d2["doc_id"],
+                "doc_type": d2["doc_type"],
+                "subject": d2["subject"],
+                "title": disp_title,
+                "score": raw_sim,
+                "shared_concepts": shared[:5],
+                "target_url": d2["distilled_url"] or d2["raw_url"],
+                "raw_url": d2["raw_url"],
+                "mode": mode,
 ```

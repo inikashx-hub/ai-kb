@@ -2,868 +2,690 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 19/25]
+## FILE: `chats/document.md` [Part 20/34 · 9. MoUs, Partnerships & Acquisitions]
 
-207. **Which of the following space agency is to send Dragonfly drone to explore Titan, Saturn's largest moon?**
+9. **MoUs, Partnerships & Acquisitions** **135 Qs**
 
-**Answer:** NASA
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Space Missions · Covered in AC
-
-208. **Which organization developed a model blockchain platform in India?**
-
-**Answer:** -IDRBT, (Institute for Development and Research in Banking Technology)
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Blockchain Technology · Current Affairs
-
-209. **NASA's PUNCH mission for the purpose of**
-
-**Answer:** a New Mission to Study the Sun
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Space Missions · Covered in AC
-
-210. **Which of the following space agency has successfully launched its Soyuz-2.1a carrier rocket with a hydrometeorological satellite and 32 small satellites?**
-
-**Answer:** Russia
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Space Launches · Covered in AC
-
-211. **India has signed Rs.200 crore deal with \_\_\_\_\_\_ for acquiring Strum Ataka anti-tank missile**
-
-**Answer:** Russia
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Defence Deals · Covered in AC
-
-212. **CH-47F (I) Chinooks arrived for the Indian Air Force (IAF) at Mundra port in Gujarat. They are manufactured by**
-
-**Answer:** Boeing
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Defence Procurement · Covered in AC
-
-213. **Pinaka is a multiple rocket launcher produced in India and developed by the**
-
-**Answer:** Defence Research and Development Organisation(DRDO) for the Indian Army.
-
-SBI PO Mains Exam 2019 · 2019 · Missile Defense Systems · Covered in AC
-
-214. **The commercial arm of Indian Space Research Organisation (ISRO)**
-
-**Answer:** New Space India Limited (NSIL)
-
-SBI PO Mains Exam 2019 · 2019 · Space Agency Arms · Covered in AC
-
-215. **Which mission aims to send Indians to space by December 2021: ISRO**
-
-**Answer:** Gaganyaan mission
-
-SIB Clerk Exam 2019 · Shift 1 · 2019 · Space Exploration · Covered in AC
-
-216. **Which has become the first-ever metro project in the country to generate and receive power from a waste-to-energy plant?**
-
-**Answer:** Delhi Metro
-
-SIB Clerk Exam 2019 · Shift 1 · 2019 · Infrastructure Technology · Covered in AC
-
-11. **Sports & Championships** **159 Qs**
-
-**Years Covered:** 2026 (6) · 2025 (18) · 2024 (10) · 2023 (19) · 2022 (12) · 2021 (22) · 2020 (9) · 2019 (63) **Key Sub-Topics:** Cricket Tournaments · Sports Personalities · Hockey Tournaments · Olympic Games · Cricket Records · FIFA World Cup
+**Years Covered:** 2026 (6) · 2025 (18) · 2024 (16) · 2023 (24) · 2022 (15) · 2021 (18) · 2020 (9) · 2019 (29) **Key Sub-Topics:** Corporate Partnerships · Corporate Mergers · Bank Partnerships · Banking Partnerships · International Agreements · Trade Agreements
 
 **2026 Examinations**
 
-1. **Who among the following Indian archers won the men's recurve gold medal at the Hyundai Archery World Cup Final 2026 held in Saltillo, Mexico, becoming only the second Indian to win an individual recurve title at the World Cup Final?**
+1. **In September 2026, the Reserve Bank of India (RBI) approved the Life Insurance Corporation of India (LIC) to acquire an aggregate holding of up to 9.99% of the paid-up share capital or voting rights in which private sector bank?**
 
-**Answer:** Dhiraj Bommadevara
+**Answer:** ICICI Bank Limited
 
-IBPS PO Mains Exam 2026 · 2026 · Archery · Current Affairs
+IBPS PO Mains Exam 2026 · 2026 · Bank Acquisition · Current Affairs
 
-2. **Which country was defeated by India in the Women's World Cup cricket final?**
+2. **Which bank recently (in August 2026) entered into an exclusive partnership with the Indian Army to offer the PNB LUXURA Metal Credit Card for Army officers and the PNB Parakram Credit Card for Junior Commissioned Officers (JCOs) and other ranks personnel?**
 
-**Answer:** South Africa
+**Answer:** Punjab National Bank (PNB)
 
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Women's Cricket · Current Affairs
+IBPS PO Mains Exam 2026 · 2026 · Banking Partnership · Current Affairs
 
-3. **Which sport is associated with the Irani Cup?**
+3. **In August 2026, NPCI International Payments Limited (NIPL) expanded the global reach of the Unified Payments Interface (UPI) by partnering with a national payment institution in which country to enable UPI-based merchant payments?**
 
-**Answer:** Cricket
+**Answer:** Uzbekistan
 
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Domestic Cricket · Static GK
+IBPS PO Mains Exam 2026 · 2026 · Payment Systems · Current Affairs
 
-4. **Which of the following tournaments is NOT associated with Indian domestic competitions?**
+4. **e-AMRIT portal is a one-stop portal for electric vehicles developed and hosted by NITI Aayog in collaboration with which country ?**
 
-**Answer:** Indian Street Premier League
+**Answer:** United Kingdom
 
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Tournament Trivia · Static GK
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · International Collaboration · Current Affairs
 
-5. **Which city will host the 2030 Commonwealth Games, marking the centenary edition of the Games?**
+5. **Which Public Sector Bank (PSB) signed a Memorandum of Understanding (MoU) with Japan's Mizuho Bank to collaborate on Mergers and Acquisitions (M&A) financing and related services?**
 
-**Answer:** Ahmedabad, Gujarat
+**Answer:** Bank of Baroda (BoB)
 
-SBI PO Mains Exam 2026 · 2026 · Commonwealth Games · Current Affairs
+SBI PO Mains Exam 2026 · 2026 · Banking MoUs · Current Affairs
 
-6. **How many medals did India win at the 22nd Asian U20 Athletics Championships 2026 held in Hong Kong, China?**
+6. **Digital India BHASHINI (BHASha INterface for India) Division (DIBD) signed a Memorandum of Understanding (MoU) with which bank to advance multilingual Artificial Intelligence (AI) solutions for inclusive banking?**
 
-**Answer:** 19 Medals
+**Answer:** Punjab National Bank
 
-SBI PO Mains Exam 2026 · 2026 · Athletics Championships · Current Affairs
+SBI PO Mains Exam 2026 · 2026 · Digital Banking MoUs · Current Affairs
 
 **2025 Examinations**
 
-7. **What was India's final ranking at the World Para Athletics Championships 2025 after winning 22 medals?**
-
-**Answer:** 10th
-
-IBPS Clerk Mains Exam 2025 · 2025 · Athletics Rankings · Current Affairs
-
-8. **The Sultan of Johor Cup 2025 is associated with which sport?**
-
-**Answer:** Hockey
-
-IBPS Clerk Mains Exam 2025 · 2025 · Hockey Tournaments · Current Affairs
-
-9. **Who holds the record for scoring the most goals in international football?**
-
-**Answer:** Cristiano Ronaldo
-
-IBPS Clerk Mains Exam 2025 · 2025 · Football Records · Current Static GK
-
-10. **When and where will the 2026 Winter Olympics Paralympic Winter Games be held?**
-
-**Answer:** March 6-15, 2026 Milano Cortina, Italy
-
-IBPS PO Mains Exam 2025 · 2025 · Olympic Games · Current Affairs
-
-11. **At the 30th Commonwealth Weightlifting Championships 2025, in which weight category did Mirabai Chanu win the gold medal?**
-
-**Answer:** 48 kg
-
-RRB PO Mains Exam 2025 · 2025 · Weightlifting Championships · Current Affairs
-
-12. **Which team is a part of Indian Street Premier League (ISPL) T10 Season 2 in 2025?**
-
-**Answer:** Majhi Mumbai
-
-RRB PO Mains Exam 2025 · 2025 · Cricket Leagues · Current Affairs
-
-13. **Which hockey sports personality has won the Major Dhyan Chand Khel Ratna award 2024?**
-
-**Answer:** Harmanpreet Singh
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Major Dhyan Chand · Current Affairs
-
-14. **Pick the correctly Matched ICC Men's T20 world cup winner with respective year?**
-
-**Answer:** England - 2022
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · ICC World Cup · Current Affairs
-
-15. **Who was recently (in December '24) granted honorary membership of the Melbourne Cricket Club (MCC), one of the oldest and most respected sporting institutions in Australia?**
-
-**Answer:** Sachin Tendulkar
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · MCC Membership · Current Affairs
-
-16. **Which Indian state won the 78th Santosh Trophy 2024 by defeating Kerala in the final match held at the GMC Balayogi Stadium in Hyderabad, Telangana, on December 31, 2024?**
-
-**Answer:** West Bengal
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Santosh Trophy · Current Affairs
-
-17. **How much annual funding did the Odisha government commit to sponsor the Indian national kho kho team from January 2025 to December 2027?**
-
-**Answer:** Rs.5 crore
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Kho Kho Sponsorship · Current Affairs
-
-18. **Which country's women team won the 1st edition of "Kho Kho World Cup 2025?**
-
-**Answer:** Indian Women's & Men's teams
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Kho Kho World Cup · Current Affairs
-
-19. **Who became the first man in professional cricket to take five wickets in five balls?**
-
-**Answer:** Curtis Campher
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Cricket Records · Current Affairs
-
-20. **16th Asian Shooting Championship in 25m Standard Pistol: \_\_\_\_\_\_\_ won his first international individual gold?**
-
-**Answer:** Gurpreet Singh
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Shooting Championships · Current Affairs
-
-21. **Which country is the host of the International Shooting Sport Federation (ISSF) World Cup?**
-
-**Answer:** India
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · World Cup Hosting · Current Affairs
-
-22. **The Dhyan Chand Trophy is associated with which sport?**
-
-**Answer:** Hockey.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Sports Trophies · Static GK
-
-23. **Who won the US Open Men's Singles title in 2025?**
-
-**Answer:** Carlos Alcaraz.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Tennis Championships · Current Affairs
-
-24. **Which country hosted the 11th edition of the Women's Hockey Asia Cup 2025 at the Gongshu Canal Sports Park?**
-
-**Answer:** china
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Hockey Tournaments · Current Affairs
-
-**2024 Examinations**
-
-25. **Match the sportsperson according to game Paris Olympics 2024?**
-
-**Answer:** Aman Sherawat
-
-IBPS Clerk Mains Exam 2024 · 2024 · Paris Olympics 2024 · Current Affairs
-
-26. **Women's Asian Hockey champions trophy 2024-held at \_\_\_\_\_\_?**
-
-**Answer:** Raigar, Bihar
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Hockey Tournaments · Current Affairs
-
-27. **Which of the following signs up as title sponsor for Ultimate Table Tennis 2024?**
-
-**Answer:** Indian Oil
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Sports Sponsorships · Current Affairs
-
-28. **The Indian women's team won the gold medal at the Badminton Asia Team Championship 2024, held in \_\_\_\_\_\_\_\_\_\_ in February 2024?**
-
-**Answer:** Malaysia
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Badminton Asia Championship · Current Affairs
-
-29. **IPL 2024 franchise Twenty20(T20) cricket league annually held in India, organized by the BCCI. Which of the following team players are correctly matched with their team?**
-
-**Answer:** Ruturaj Gaikwad - CSK
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · IPL Team Rosters · Current Affairs
-
-30. **45th FIDE chess olympiad 2024 was held at Budapest. Which of the following titles are awarded by FIDE to the players?**
-
-**Answer:** GM, IM & Candidate Master
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Chess Federation Titles · Static GK
-
-31. **Who was the winner of the 2024 Laureus World Sports Awards for Men?**
-
-**Answer:** Novak Djokovic
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Global Sports Award · Current Affairs
-
-32. **Ayhika Mukherjee is associated with which sports?**
-
-**Answer:** Table Tennis
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Sportsperson Association · Current Static GK
-
-33. **Which of the following teams was defeated by the Netherlands in the ICC Cricket World Cup 2023?**
-
-**Answer:** South Africa
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · World Cup Results · Current Affairs
-
-34. **Franz Beckenbauer, Former German football player and manager, who captained the West Germany national team which won the FIFA World Cup in\_\_\_\_\_\_\_\_\_\_.-1974**
+7. **IEPFA and IPPB Sign MoA to Launch Phase 2 of "Niveshak didi**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · FIFA History · Static GK
+IBPS PO Mains Exam 2025 · 2025 · Financial Literacy Initiatives · Current Affairs
 
-**2023 Examinations**
+8. **With which international space agency did ISRO sign an agreement in December 2024 to collaborate on astronaut training and space research?**
 
-35. **Which of the following Indian Premier League (IPL) teams is successful in both franchise brands?**
+**Answer:** European Space Agency (ESA)
 
-**Answer:** Chennai Super Kings
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · ISRO ESA Collaboration · Current Affairs
 
-IBPS Clerk Mains Exam 2023 · 2023 · IPL Franchise Business · Current Affairs
+9. **India-Australia ECTA agreement**
 
-36. **New sports are added in Los Angeles (Summer Olympics) 2028, Which of the following is not?**
+**Answer:** who signed on behalf of India
 
-**Answer:** Billards
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Trade Agreement · Current Affairs
 
-IBPS PO Mains Exam 2023 · 2023 · Olympic Games · Current Affairs
-
-37. **Name the company that has been named as the official sponsor of the Indian Contingent for the 19th Asian Games 2022.**
-
-**Answer:** Amul
-
-IBPS PO Mains Exam 2023 · 2023 · Asian Games Sponsorship · Current Affairs
-
-38. **Match Question related to Sportperson.**
-
-**Answer:** Chess - Praggnanandhaa, Kidambi Srikanth - Badminton, Sumit Nagal - tennis
-
-IBPS RRB OA 2023 · 2023 · Sports Personalities · Current Affairs
-
-39. **Which country won the FIFA Women's World Cup 2023?**
-
-**Answer:** Spain
-
-IBPS RRB OA 2023 · 2023 · FIFA World Cup · Current Affairs
-
-40. **Name the personality from India who won a bronze in the men's high jump T64 event in the World Para Athletics Championships 2023.**
-
-**Answer:** Praveen Kumar
-
-IBPS RRB OA 2023 · 2023 · Para Athletics · Current Affairs
-
-41. **India won 1st Women's U-19 T20 World Cup 2023 by defeating which country?**
-
-**Answer:** England
-
-LIC AAO mains exam 2023 · 2023 · Cricket World Cup · Current Affairs
-
-42. **Which bank sponsored the 5th edition of the Khelo India Youth Games (KIYG) in 2022?**
-
-**Answer:** State Bank of India (SBI)
-
-LIC AAO mains exam 2023 · 2023 · Khelo India Games · Current Affairs
-
-43. **Who is the title sponsor of Women's Premier League(WPL) 2023?**
-
-**Answer:** TATA group
-
-LIC ADO Mains Examination 2023 · 2023 · Tournament Sponsorship · Current Affairs
-
-44. **New Zealand cricket team defeated England By \_\_\_\_\_ Run In Wellington Test match in February 2023.- 1**
+10. **NITI Aayog, in collaboration with IIM Bangalore, Smart Freight Centre India, CALSTART/Drive to Zero, and WRI India announced the launch of "NITI GearShift Challenge" as part of the 'Electric Freight Accelerator for Sustainable Transport (e-FAST)' initiative.**
 
 **Answer:** Not provided in source
 
-LIC ADO Mains Examination 2023 · 2023 · Cricket Results · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · NITI Aayog Initiative · Current Affairs
 
-45. **Hangzhou ASIAN games held in \_\_\_\_\_\_ part of china.- Northeastern**
+11. **Identify the Indian Institute that partnered with the Ministry of Agriculture & Farmers Welfare in January 2025 to launch Project VISTAAR (Virtually Integrated System to Access Agricultural Resources) aiming to revolutionize the agricultural extension system through digitalization?**
 
-**Answer:** Not provided in source
+**Answer:** IIT Madras
 
-RBI Assistant MAINS Exam 2023 · 2023 · Asian Games Venue · Current Static GK
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Agricultural Tech Project · Current Affairs
 
-46. **Which company is the sponsor of the Indian Super League 2022-23?**
+12. **Financial Intelligence Unit-India (FIU-IND) signed an MoU with which agencies to track money laundering?**
 
-**Answer:** Hero
+**Answer:** IREDA or NHB - both covered
 
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · ISL Sponsorship · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · FIU-IND Agreements · Current Affairs
 
-47. **Eluid Kipchoge won Olympic Marathon twice in \_\_\_\_\_\_\_, 2020 summer Olympic?**
+13. **Total project cost of India-EU Marine Plastic Agreement**
 
-**Answer:** 2016
+**Answer:** Rs.391 cr
 
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Athletics Milestones · Current Affairs
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · International Agreements · Current Affairs
 
-48. **Which Australian city will host the 2026 Commonwealth Games?**
+14. **ICC partnered with \_\_\_\_\_\_ for ICC women's world cup**
 
-**Answer:** -Victoria
+**Answer:** Google
 
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Commonwealth Games Host · Current Affairs
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Corporate Partnerships · Current Affairs
 
-49. **Roger Federer played his final Association of Tennis Professionals (ATP) match at Laver Cup 2022 held at \_\_\_\_\_\_ in September 2022.- London**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Tennis Career Events · Current Affairs
-
-50. **Which of the following companies are the official sponsors of the 2022 FIFA World Cup**
-
-**Answer:** ?- Byju's
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · World Cup Sponsorship · Current Affairs
-
-51. **How many gold medals won by Achanta Sharad Kamal in the Commonwealth Games 2022?**
-
-**Answer:** 3
-
-SBI PO Mains Exam 2023 · 2023 · Commonwealth Games results · Current Affairs
-
-52. **Who is the First female paddler to reach Asian Cup Table Tennis Championship- Manika Batra**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2023 · 2023 · Table tennis achievements · Current Affairs
-
-53. **Gulam Abbas Moontasir related to which sports?**
-
-**Answer:** Basketball
-
-SBI PO Mains Exam 2023 · 2023 · Famous athletes profile · Static GK
-
-**2022 Examinations**
-
-54. **Which country hosted ICC Women's World Cup 2022?**
-
-**Answer:** New Zealand
-
-ESIC UDC Mains Exam 2022 · 2022 · International Tournaments · Current Affairs
-
-55. **Canada was recently (in March'22) qualified for the 2022 FIFA world Cup after how many years?**
-
-**Answer:** 36
-
-ESIC UDC Mains Exam 2022 · 2022 · FIFA World Cup · Current Affairs
-
-56. **Novak Djokovic won the 2022 Gentlemen's Singles title against Nick Kyrgios, to win his \_\_\_\_\_\_\_\_ Grand Slam. -21**
-
-**Answer:** Not provided in source
-
-IBPS CLERK Mains Exam 2022 · 2022 · Grand Slam Tennis · Current Affairs
-
-57. **US Open 2022 Runner Up Casper Ruud belongs to which country?**
+15. **Which country's company, Kongsberg Oslo, signed an MoU with Garden Reach Shipbuilders and Engineers Limited (GRSE) to help India build its first-ever Polar Research Vessel (PRV) indigenously**
 
 **Answer:** Norway
 
-IBPS PO Mains Exam 2022 · 2022 · Tennis Championships · Current Affairs
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Shipbuilding Collaboration · Current Affairs
 
-58. **India won the 32nd edition of Badminton World Federation (BWF) Thomas Cup 2022 by defeating which country?**
+16. **With which country did India sign the Comprehensive Economic Partnership Agreement (CEPA) that completes three years on 18th February 2025?**
 
-**Answer:** Indonesia
+**Answer:** United Arab Emirates (UAE)
 
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Badminton Thomas Cup · Current Affairs
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Trade Agreements · Current Affairs
 
-59. **Which city will host the 2028 Summer Olympics?**
-
-**Answer:** Los Angeles
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Olympics Host City · Current Affairs
-
-60. **India won the bronze medal by defeating Japan in the 2022 Hero Men's Hockey Asia Cup held in \_\_\_\_\_\_\_. -Jakarta,Indonesia**
+17. **The Government of India recently signed Mutual Legal Assistance in Criminal Matters with which country?**
 
 **Answer:** Not provided in source
 
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Hockey Asia Cup · Current Affairs
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Legal Cooperation · Current Affairs
 
-61. **Which of the following personalities represented India at the World athletics championship 2022?**
+18. **In August 2025, India signed a Memorandum of Understanding (MoU) to strengthen technical cooperation in agriculture and allied sectors, including livestock, with which country?**
 
-**Answer:** Options like Neeraj Chopra, Eldhose Paul, Avinash Sable and etc
+**Answer:** Bhutan.
 
-IBPS RRB PO Mains Exam 2022 · 2022 · World Athletics Participation · Current Affairs
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Agricultural Cooperation · Current Affairs
 
-62. **P V Sindhu won (in March'22) the gold medal in the women's singles at the YONEX Swiss Open 2022 badminton tournament by defeating whom?**
+19. **The Investor Education and Protection Fund Authority (IEPFA) collaborated with \_\_\_\_\_\_\_\_\_ to enhance the spread of key investor awareness information**
 
-**Answer:** Busanan Ongbamrungphan from Thailand
+**Answer:** India Post Payments Bank
 
-RBI Assistant Mains Exam 2022 · 2022 · Badminton Tournament Win · Current Affairs
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Financial Literacy · Current Affairs
 
-63. **The Term Chinaman is associated with \_\_\_\_\_\_ sport. -Cricket**
+20. **Which international organization did NPCI collaborate with to create a secure and affordable remittance channel integrating UPI and the Interconnection Platform in July 2025?**
+
+**Answer:** Universal Postal Union.
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Financial Technology Deals · Current Affairs
+
+21. **Which Indian company signed Production Transfer Agreements with Dassault Aviation SA on June 5, 2025, to manufacture the fuselage of Rafale fighter aircraft in India?**
+
+**Answer:** " - Tata Advanced Systems Limited
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Defence Sector Deals · Current Affairs
+
+22. **\_\_\_\_\_\_, DPIIT partner to support fintech startups with mentorship & funding?**
+
+**Answer:** Paytm
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Startup Ecosystem Partnerships · Current Affairs
+
+23. **Which institution signed a USD 350 million policy-based loan agreement with the Government of India in December 2024 to enhance the logistics sector under the SMILE program?**
+
+**Answer:** ADB
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Loan Agreements · Current Affairs
+
+24. **\_\_\_\_\_\_ Launches "Frontier Seed" to Boost Private Sector Growth and Ocean Impact in the Pacific?**
+
+**Answer:** ADB
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Financial Initiatives · Current Affairs
+
+**2024 Examinations**
+
+25. **Tata Power Solar Systems Limited (TPSSL), has partnered with \_\_\_\_\_\_\_\_\_\_, to offer financial solutions for the purchase of solar panels/units for residential and corporate customers?**
+
+**Answer:** ICICI Bank
+
+IBPS Clerk Mains Exam 2024 · 2024 · Bank Partnerships · Current Affairs
+
+26. **Which Maharatna Central Public Sector Enterprise signed a MoU with the USA based Petron Scientech Inc (PSI), to establish a bio-ethylene plant in India?**
+
+**Answer:** GAIL India Limited
+
+IBPS Clerk Mains Exam 2024 · 2024 · Corporate MoUs · Current Affairs
+
+27. **India with which country signed MoI for co-development of UNICORN mast?**
+
+**Answer:** Japan
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · International Partnerships · Current Affairs
+
+28. **Which organisation partnered with Axis Bank for a $500 million loan to scale up blue finance and green projects in India?**
+
+**Answer:** International Finance Corporation
+
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Financial Partnerships · Current Affairs
+
+29. **TCS signs 15 year deal with which country?**
 
 **Answer:** Not provided in source
 
-RBI Assistant Mains Exam 2022 · 2022 · Sports Terminology · Static GK
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · IT Corporate Deals · Current Affairs
 
-64. **Neeraj Chopra became the 3rd Indian to be nominated for the Laureus World Sports Awards 2022. Name the two other Indians who are nominated for the Laureus World Sports Awards before?**
+30. **IFFCO, the Indian Farmers Fertilizer Cooperative Ltd., has expanded globally through strategic acquisitions and joint ventures. In which of the following countries does IFFCO operate?**
 
-**Answer:** Vinesh Phogat & Sachin Tendulkar
+**Answer:** Not provided in source
 
-RBI Assistant Mains Exam 2022 · 2022 · Laureus Award Nominations · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Cooperative Global Expansion · Current Affairs
 
-65. **Who won 2021's FIDE World Chess Championship?**
+31. **Ministry of Jal Shakti partners with which institute to establish International Centre for Excellence for Dams**
 
-**Answer:** -Magnus Carlsen
+**Answer:** IISc Bangalore
 
-SBI PO Mains Exam 2022 · 2022 · Chess Championship · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Academic-Govt Partnership · Current Affairs
 
-**2021 Examinations**
+32. **What was the purpose of HDFC Bank securing USD 500 million recently (in May 2024) from the International finance corporation?**
 
-66. **Who won the Silver medal in the 57 Kg category at the Individual World Cup 2020 that was held at Belgrade, Serbia?**
+**Answer:** Microloans to Self-Help Groups
 
-**Answer:** Anshu Malik
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · International Financing Deals · Current Affairs
 
-IBPS Clerk Mains Exam · 2021 · Wrestling Championship · Current Affairs
+33. **Airbus signed an agreement with the\_\_\_\_\_\_\_ to promote the growth of small and medium enterprises (SMEs) in the aviation sector.**
 
-67. **"The hand of God" was a phrase used by the Argentine footballer Diego Maradona to describe a goal that he scored during the Argentina vs \_\_\_\_\_\_.**
+**Answer:** SIDBI
 
-**Answer:** England
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Aviation SME Promotion · Current Affairs
 
-IBPS Clerk Mains Exam · 2021 · Football History · Static GK
+34. **DLabs at the Indian School of Business (ISB) launched "Build for Billions", a startup accelerator program, in collaboration with the Reserve Bank Innovation Hub (RBIH) and which bank?**
 
-68. **Who was named as the ICC Men's T20I Cricketer of the Decade?**
+**Answer:** Union Bank of India (UBI)
 
-**Answer:** Rashid Khan
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Startup Accelerator Program · Current Affairs
 
-IBPS Clerk Mains Exam · 2021 · Cricket Awards · Current Affairs
+35. **Name the Argentina's state-owned enterprise that has signed an agreement with Khanij Bidesh India Limited (KABIL) to explore and develop 5 lithium brine blocks.- CAMYEN**
 
-69. **Venue of Australian open 2021 to be held in February?**
+**Answer:** Not provided in source
 
-**Answer:** Melbourne
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Lithium Blocks Agreement · Current Affairs
 
-IBPS PO Mains Exam · 2021 · Tennis Tournament Venue · Current Affairs
+36. **Which platform signs MoU with NPCI International to expand UPI Globally?**
 
-70. **Who has become India's 67th grandmaster by winning a tournament in Italy?**
+**Answer:** Gpay
 
-**Answer:** Leon Mendonca
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · UPI Global Expansion · Current Affairs
 
-IBPS PO Mains Exam · 2021 · Chess Grandmaster · Current Affairs
+37. **Which bank has signed an MoU with the Indian Renewable Energy Development Agency(IREDA) to co-lending and loan syndication of Renewable Energy(RE) projects across the India?**
 
-71. **2nd edition of khelo India winter games started in which state/UT?**
+**Answer:** Punjab National Bank
 
-**Answer:** Jammu & Kashmir
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Renewable Energy Funding · Current Affairs
 
-IBPS PO Mains Exam · 2021 · Winter Games · Current Affairs
+38. **Which bank has signed an MoU with the REC Limited to jointly offer loans for power, infrastructure and logistics projects?**
 
-72. **Winner of ATP Finals- Danil Medvedev**
+**Answer:** Bank of Baroda
 
-**Answer:** Content - https://affairscloud.com/2020-atp-finals-overview/
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Infrastructure Funding MoU · Current Affairs
 
-IBPS PO Mains Exam · 2021 · Tennis Winners · Current Affairs
+39. **Which country has signed an MoU with the Indian Space Research Organization (ISRO) for Rs 20 crores small satellite?**
 
-73. **Name the Indian-American who recently became the Youngest ever Chess GrandMaster.**
+**Answer:** Mauritius
 
-**Answer:** Abhimanyu Mishra
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · ISRO Satellite Collaboration · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Chess Grandmaster News · Current Affairs
+40. **Campa became the Official Sponsor of the BCCI cricket series in India. This soft drink brand is owned by which company?**
 
-74. **What is the Swimming Style of Maana Patel, the 1st Indian Female Swimmer at Olympics?**
+**Answer:** Reliance Industries Ltd
 
-**Answer:** Backstroke
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Corporate Sponsorship · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Olympic Swimmers · Current Affairs
+**2023 Examinations**
 
-75. **Milkha Singh represented India in the 1960 Olympic games that was held in which city?**
+41. **With which country, India recently (in Feb '23) signed an agreement for the launch of the Business council to commemorate the 1st anniversary of the Comprehensive Economic Partnership Agreement (CEPA)?**
 
-**Answer:** Rome
+**Answer:** United Arab Emirates
 
-IBPS RRB Clerk Mains Exam · 2021 · Olympic Games History · Static GK
+IBPS Clerk Mains Exam 2023 · 2023 · International Trade Agreement · Current Affairs
 
-76. **Which International Football Team is nicknamed 'Azzurri'?**
+42. **Triumph motorcycles will manufacture Speed 400 in india in collaboration with which company**
 
-**Answer:** Italy
+**Answer:** Bajaj Auto Ltd
 
-IBPS RRB PO Mains Exam · 2021 · International football teams · Current Static GK
+IBPS Clerk Mains Exam 2023 · 2023 · Automotive Partnerships · Current Affairs
 
-77. **Who won a hat-trick of Gold Medals in the 2021 Archery World Cup Stage-3?**
+43. **Which company has received the RBI approval to acquire up to a 9.99% paid-up share capital in IndusInd Bank Limited?**
 
-**Answer:** Deepika Kumari
+**Answer:** SBI Funds Management Limited (SBIFML)
 
-IBPS RRB PO Mains Exam · 2021 · Archery world cup · Current Affairs
+IBPS PO Mains Exam 2023 · 2023 · Banking Equity Acquisition · Current Affairs
 
-78. **Who is the captain of England 2019 Cricket World Cup?**
+44. **SIDBI signed an MoU with IPPB programme for \_\_\_\_\_\_\_\_\_\_.- Financial Support to MSMEs in Remote Areas**
 
-**Answer:** Eoin Morgan
+**Answer:** Not provided in source
 
-IBPS RRB PO Mains Exam · 2021 · Cricket World Cup · Current Affairs
+IBPS PO Mains Exam 2023 · 2023 · MSME Support · Current Affairs
 
-79. **Identify the term that was newly added to 'Faster, Higher, Stronger'**
+45. **Which of the following banks is an official Partner of the Athletics federation of India to support women athletes?**
 
-**Answer:** the motto of the Olympic Games in 2021. Together (Motto: Faster, Higher, Stronger - Together)
+**Answer:** HSBC
 
-SBI Clerk Mains Exam · Shift 1 · 2021 · Olympic Motto · Current Affairs
+IBPS PO Mains Exam 2023 · 2023 · Sports Sponsorship · Current Affairs
 
-80. **Which State is the Official sponsor of the Indian National Hockey Team?**
+46. **Which company has signed an agreement with Air India to provide access to bus & train connections in European cities?**
 
-**Answer:** Odisha
+**Answer:** AccessRail
 
-SBI Clerk Mains Exam · Shift 1 · 2021 · Team Sponsorship · Current Affairs
+IBPS RRB OA 2023 · 2023 · Corporate Partnerships · Current Affairs
 
-81. **After winning Bronze in the Tokyo Olympics, PV Sindhu became the 1st Woman & 2nd Indian to win 2 Olympic medals. Who was the 1st Indian to win 2 Olympic medals?**
+47. **Which company has recently partnered with Paytm to launch the next-generation co-branded RuPay Credit Card?**
 
-**Answer:** Sushil Kumar
+**Answer:** SBI Card
 
-SBI Clerk Mains Exam · Shift 1 · 2021 · Olympic Achievement · Current Affairs
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Corporate Partnerships · Current Affairs
 
-82. **What is the minimum weight of a Javelin?**
+48. **Which company has recently tied up with ICAR to support farmers with technology, market access?**
 
-**Answer:** 800 gm
+**Answer:** Amazon Kisan
 
-SBI Clerk Mains Exam · Shift 2 · 2021 · Javelin Specifications · Static GK
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Agricultural Partnerships · Current Affairs
 
-83. **Who won Gold in the Men's 100 m event in the 2020 Tokyo Olympics?**
+49. **Reliance Industries Ltd has joined hands with DBS Bank India to launch a financing program for compressed biogas (CBG) plants.**
 
-**Answer:** Lamont Marcell Jacobs
+**Answer:** Not provided in source
 
-SBI Clerk Mains Exam · Shift 2 · 2021 · Olympic Results · Current Affairs
+RBI Assistant MAINS Exam 2023 · 2023 · Bank Financing Partnership · Current Affairs
 
-84. **Thomas Bach, the President of the International Olympic Committee, is a former Olympic Gold medalist from which sport?**
+50. **Which company has agreed with the United Kingdom government to support their planned investment of 1.2 billion pounds to improve infrastructure at the plant in Port Talbot?**
 
-**Answer:** Fencing
+**Answer:** Tata Steel
 
-SBI Clerk Mains Exam · Shift 2 · 2021 · Olympic Officials · Current Affairs
+RBI Assistant MAINS Exam 2023 · 2023 · Corporate Investment Agreement · Current Affairs
 
-85. **Brisbane is set to host the 2032 Olympic games, thereby becoming the \_\_\_ city in Australia to host an Olympic game.**
+51. **Which Institute, along with the Kotak Mahindra Bank Limited (KMBL )launched Kotak School of Sustainability (KSS), India's first fully integrated school of sustainability?**
 
-**Answer:** 3rd
+**Answer:** Indian Institute of Technology (IIT), Kanpur
 
-SBI Clerk Mains Exam · Shift 2 · 2021 · Olympic Hosting · Current Affairs
+RBI Assistant MAINS Exam 2023 · 2023 · Academic-Banking Collaboration · Current Affairs
 
-86. **Men's Badminton Gold Medalist in the 2020 Olympic games, 'Viktor Axelsen' belongs to which country?**
+52. **BCCI has inked a agreement SBI Life as the 'Official Partner' for 2023-\_\_\_\_\_\_ International and Domestic cycle- till 2026**
 
-**Answer:** Denmark
+**Answer:** Not provided in source
 
-SBI Clerk Mains Exam · Shift 2 · 2021 · Olympic Medalists · Current Affairs
+RBI Assistant MAINS Exam 2023 · 2023 · Corporate Sponsorship Agreement · Current Affairs
 
-87. **Who becomes the first women's umpire in men's ODI?**
+53. **Which organisation & SIDBI launched 1bn USD against loan default for 2/3 EV vehicles?**
 
-**Answer:** Claire Polosak
+**Answer:** World Bank
 
-SBI PO Mains Exam · 2021 · Cricket Umpire History · Current Affairs
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · EV Financing Partnership · Current Affairs
 
-**2020 Examinations**
+54. **\_\_\_\_\_\_\_\_\_launched the 'Education 4.0 India' initiative in partnership with the United Nations Children's Fund (UNICEF) and YuWaah (Generation Unlimited India).**
 
-88. **Recently who won the rapid chess championship?**
+**Answer:** World Economic Forum
 
-**Answer:** Koneru Humpy.
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Education 4.0 Initiative · Current Affairs
 
-IBPS Clerk Mains Exam 2020 · 2020 · Rapid Chess Championship · Current Affairs
+55. **The Government of India (GoI), \_\_\_\_\_\_\_\_\_\_ and the Small Industries Development Bank of India (SIDBI) collaborated to launch a USD 1 billion fund to provide guarantees against defaults on loans taken to buy electric 2-wheelers and 3-wheelers.**
 
-89. **Recently sports personality Seema was banned by national anti doping agency. She is associated with which sports?**
+**Answer:** World Bank
 
-**Answer:** weightlifting.
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · EV Fund Collaboration · Current Affairs
 
-IBPS Clerk Mains Exam 2020 · 2020 · Doping ban · Current Affairs
+56. **How many metal companies are merged with Tata Steel by the Tata Group?**
 
-90. **Top batsman in ICC test batting rankings in December 2019?**
+**Answer:** 7
 
-**Answer:** Virat Kohli.
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Corporate Mergers · Current Affairs
 
-IBPS Clerk Mains Exam 2020 · 2020 · Cricket ranking · Current Affairs
-
-91. **Lewis Hamilton represents which company?**
-
-**Answer:** Mercedes
-
-RBI Assistant Mains 2020 · 2020 · Formula One Racing · Current Affairs
-
-92. **Rajat Bhatia who announced retirement recently, belongs to which field?**
-
-**Answer:** Cricket
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Cricketer Retirement · Current Affairs
-
-93. **A forthcoming international multi-sport event summer Olympics 2024 is scheduled to take place in?**
-
-**Answer:** Paris
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Olympic Games Venue · Current Static GK
-
-94. **In which year, Rafael Nadal won the first french Open, recently who won French Open 2020?**
-
-**Answer:** 2005
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Tennis Records · Current Affairs
-
-95. **Who is the World's Number 1 Chess Player?**
-
-**Answer:** Magnus Carlsen
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Chess News · Current Affairs
-
-96. **What is the edition of IPL held in South Africa ?**
-
-**Answer:** 2009 (IPL 2)
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · IPL History · Static GK
-
-**2019 Examinations**
-
-97. **Prize amount was received by the runner-up in the Indian Premier League (IPL) 2019**
-
-**Answer:** Rs 12.5 crore.
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Cricket Tournaments · Covered in AC
-
-98. **Which sport is excluded from the 2022 Commonwealth Games**
-
-**Answer:** Shooting
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Commonwealth Games · Covered in AC
-
-99. **Total how many matches would be played in the 2019 Cricket World Cup tournament?**
-
-**Answer:** 48
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Cricket World Cup · Current Affairs
-
-100. **The World Wrestling Championships 2019 was held in which place?**
-
-**Answer:** Kazakhstan
-
-EPFO Assistant Mains Exam 2019 · 2019 · Wrestling Championships · Current Affairs
-
-101. **The Senior Women's National Football Championship was held in which state?**
-
-**Answer:** Arunachal Pradesh
-
-EPFO Assistant Mains Exam 2019 · 2019 · Football Tournaments · Current Affairs
-
-102. **Chirag Shetty, he belongs to which sports?**
-
-**Answer:** Badminton
-
-EPFO SSA Mains Exam 2019 · 2019 · Sports Personalities · Current Affairs
-
-103. **The Venue of the Winter Olympics in 2022 is**
-
-**Answer:** Beijing, China
-
-ESIC UDC Mains Exam 2019 · 2019 · Olympic Games · Current Affairs
-
-104. **The Venue of ICC T20 World Cup 2020**
+57. **Which country has approved the Economic Cooperation and Trade Agreement (ECTA), a Free Trade Agreement, with India?**
 
 **Answer:** Australia
 
-ESIC UDC Mains Exam 2019 · 2019 · Cricket Tournaments · Current Affairs
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Trade Agreements · Current Affairs
 
-105. **Who has become sixth Indian cricketer to be included in the ICC Hall of Fame?**
+58. **Who acquires the licence to manufacture and distribute Chhota Bheem and friends in India?**
 
-**Answer:** Sachin Tendulkar
+**Answer:** Funskool
 
-ESIC UDC Mains Exam 2019 · 2019 · Cricket Awards · Covered in AC
+SBI PO Mains Exam 2023 · 2023 · Licensing agreements · Current Affairs
 
-106. **The winner of 2018 FIFA World Cup**
+59. **Which company has recently (in Dec '22) signed an MoU with the GE Power India to Reduce Carbon footprint from Coal-Based Power Plants?**
 
-**Answer:** France
+**Answer:** National Thermal Power Corporation Limited
 
-ESIC UDC Mains Exam 2019 · 2019 · FIFA World Cup · Covered in AC
+SBI PO Mains Exam 2023 · 2023 · Corporate MoU signing · Current Affairs
 
-107. **Rohan Bopanna related to**
+60. **Sri Lanka has extended the licence of which oil company for 20 years in October 2023?**
 
-**Answer:** Tennis
+**Answer:** Indian Oil Corporation
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Player Sport Mapping · Covered in AC
+SBI PO MAINS Exam 2023 · 2023 · IOC Licensing · Current Affairs
 
-108. **India's Hockey team coach**
+61. **Unicorn company investment funding in July- September quarter.**
 
-**Answer:** Graham Reid, Australia
+**Answer:** InCred & Zepto
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · National Team Coach · Covered in AC
+SBI PO MAINS Exam 2023 · 2023 · Unicorn Investment · Current Affairs
 
-109. **Neeraj Chopra related to**
+62. **Statement type question about an MoU signed by IBM**
 
-**Answer:** Javelin Thrower
+**Answer:** a.India AI,
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Athlete Sport Mapping · Covered in AC
+SBI PO MAINS Exam 2023 · 2023 · IBM Collaboration · Current Affairs
 
-110. **Santosh Trophy related to**
+63. **Which company will manufacture India's first homegrown iphone after buying the Wistron plant?**
 
-**Answer:** Football
+**Answer:** Tata Group
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Trophy Sport Mapping · Covered in AC
+SBI PO MAINS Exam 2023 · 2023 · Tata Apple Manufacturing · Current Affairs
 
-111. **The Indian women's rugby team scripted history by registering their first-ever international 15s victory. India beat \_\_\_\_\_\_\_\_ in the Asia Rugby Women's Championship Division 1.**
+64. **CCI Approves Rebalancing of Cross-shareholding Between Renault and Nissan**
 
-**Answer:** Singapore
+**Answer:** Not provided in source
 
-FCI Mains Exam 2019 · 2019 · Rugby Tournament · Covered in AC
+SBI PO MAINS Exam 2023 · 2023 · Corporate Shareholding · Current Affairs
 
-112. **Indian women's hockey team captain**
+**2022 Examinations**
 
-**Answer:** Rani Rampal
+65. **Bharat Broadband Nigam Ltd (BBNL merger) with \_\_\_\_\_.**
 
-FCI Mains Exam 2019 · 2019 · Sports Personalities · Covered in AC
+**Answer:** Not provided in source
 
-113. **Which two teams played qualifier match for ICC men's cricket WorldCup?**
+ESIC UDC Mains Exam 2022 · 2022 · Corporate Mergers · Current Affairs
 
-**Answer:** Afghanistan & West Indies
+66. **Name the new brand for electric mobility that was launched (in March'22) by Hero MotoCorp.**
 
-FCI Mains Exam 2019 · 2019 · Cricket Tournaments · Current Affairs
+**Answer:** Vida
 
-114. **Who among the following is the fastest Indian bowler to reach 100 ODI wickets?**
+ESIC UDC Mains Exam 2022 · 2022 · Product Launches · Current Affairs
 
-**Answer:** Mohammed Shami
+67. **\_\_\_\_\_\_\_ become an official partner with the IOA for the upcoming Birmingham Commonwealth Games 2022 (England), Hangzhou Asian Games 2022 (China) & Paris Olympic Games 2024 (France).**
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Cricket Records · Covered in AC
+**Answer:** Adani Sportsline
 
-115. **Australian Open women's winner 2019**
+IBPS CLERK Mains Exam 2022 · 2022 · Sports Sponsorship Partner · Current Affairs
 
-**Answer:** Naomi Osaka
+68. **Rubber Board signs MoU with \_\_\_\_\_\_\_ to cultivate natural rubber in South Gujarat?**
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Tennis Grand Slams · Covered in AC
+**Answer:** Navsari Agri varsity
 
-116. **2023 Asian Cup Football Tournament**
+IBPS CLERK Mains Exam 2022 · 2022 · Agricultural Research MoU · Current Affairs
 
-**Answer:** China
+69. **Name the Organisation that partnered with the World Bank to set up a $300-million 'first loss risk sharing instrument' for financing EVs. -NITI Aayog**
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Football Tournaments · Covered in AC
+**Answer:** Not provided in source
 
-117. **FIFA U20 World Cup Winner**
+IBPS CLERK Mains Exam 2022 · 2022 · Financial Partnerships · Current Affairs
 
-**Answer:** Ukraine
+70. **Which insurance company signed a Tripartite agreement with India Post Payment Bank (IPPB) & Dept. of Post (DoP) to launch 2 new insurance products for Rural customers?**
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · FIFA Tournaments · Current Affairs
+**Answer:** -Bajaj Allianz Life Insurance
 
-118. **Aaron James Finch is associated with**
+IBPS CLERK Mains Exam 2022 · 2022 · Insurance Partnerships · Current Affairs
 
-**Answer:** Cricket
+71. **ArcelorMittal Nippon Steel India to invest \_\_\_ to scale up capacity of its Hazira steel plant in Gujarat.- 60,000 crore**
 
-IBPS Clerk Mains Exam 2019 · 2019 · Athlete Sport Association · Current Static GK
+**Answer:** Not provided in source
 
-119. **Khelo India games were held in**
+IBPS PO Mains Exam 2022 · 2022 · Corporate Investment · Current Affairs
 
-**Answer:** Pune, Maharashtra
+72. **The Competition Commission of India (CCI) approved the amalgamation of Zee Entertainment Enterprises Limited (ZEE) and Bangla Entertainment Private Limited (BEPL) with which company?**
 
-IBPS Clerk Mains Exam 2019 · 2019 · National Sports Event · Covered in AC
+**Answer:** Sony Group
 
-120. **ICC women's world cup T20 2018**
+IBPS PO Mains Exam 2022 · 2022 · Corporate Mergers · Current Affairs
 
-**Answer:** West Indies
+73. **Which company partnered with Paytm Payment Bank to offer international fund transfer through full KYC-compliant Paytm wallets?**
 
-IBPS Clerk Mains Exam 2019 · 2019 · Cricket Tournament · Covered in AC
+**Answer:** -MoneyGram
 
-121. **Which actor unveiled the ICC World Cup 2020 trophies for the men's and women's tournament at the Melbourne Cricket Ground (MCG)?**
+IBPS PO Mains Exam 2022 · 2022 · Banking Partnerships · Current Affairs
 
-**Answer:** Kareena Kapoor
+74. **In December 2021, there was an announcement to sell 6% stake through IPO in \_\_\_\_\_\_\_, a Mutual Funds company that was formed by a Joint Venture with France's Amundi Asset Management -SBI Mutual Fund**
 
-IBPS PO Main Exam 2019 · 2019 · Cricket Tournaments · Current Affairs
+**Answer:** Not provided in source
 
-122. **UEFA champions league 2019 won by**
+IBPS PO Mains Exam 2022 · 2022 · Stake Sale/IPO · Current Affairs
 
-**Answer:** Liverpool FC
+75. **In December 2021, HSBC Asset Management(India) acquired 100% stakes of equity shares of \_\_\_\_\_\_\_\_\_\_ for a total cost of \_\_\_\_\_\_\_. -L&T Investment Management; USD 425 million**
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Football Tournament · Covered in AC
+**Answer:** Not provided in source
 
-123. **The winner of Wimbledon 2019 men's singles**
+IBPS PO Mains Exam 2022 · 2022 · M&A Deals · Current Affairs
 
-**Answer:** Novak Djokovic
+76. **U.S. International Development Finance Corporation (DFC) approved financing for First Solar, Inc. for its vertically integrated photovoltaic (PV) solar module manufacturing facility at \_\_\_\_\_\_\_. -** **Tamil Nadu**
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Tennis Tournament · Covered in AC
+**Answer:** Not provided in source
 
-124. **Aarohi Pandit became the world's first woman to cross which Ocean solo in a Light Sports Aircraft (LSA)**
+IBPS PO Mains Exam 2022 · 2022 · Corporate Financing · Current Affairs
 
-**Answer:** The Atlantic Ocean
+77. **Which company is the New Promoters of Jet Airways?**
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Aviation Achievement · Covered in AC
+**Answer:** -Jalan-Kalrock Consortium (JKC)
 
-125. **Who among the following persons is related to the shooting?**
+IBPS RRB PO Mains Exam 2022 · 2022 · Aviation Ownership · Current Affairs
 
-**Answer:** Jaspal Rana
+78. **Which organisation partnered with Invest India (in Dec'21) to launch 'Startup Innovation Challenge' for developing 5G & IoT solutions?**
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Athletes and Sports · Covered in AC
+**Answer:** -Airtel
 
-126. **Winner of 2018 World Chess Championship**
+SBI PO Mains Exam 2022 · 2022 · Startup Innovation Partnership · Current Affairs
 
-**Answer:** Magnus Carlsen
+79. **In December 2021,\_\_\_\_\_\_, an Online shopping platform rebranded itself as Blinkit**
 
-IDBI Assistant Manager Exam 2019 · 2019 · Chess Tournament · Covered in AC
+**Answer:** Grofers
 
-127. **Rahi Sarnobat is related to**
+SBI PO Mains Exam 2022 · 2022 · Brand Rebranding · Current Affairs
 
-**Answer:** Shooting
+**2021 Examinations**
 
-LIC AAO Mains Exam 2019 · 2019 · Sports Personalities · Covered in AC
+80. **Pimpri Chinchwad municipal corporation has signed an MOU with which organisation to launch India's first social impact bond?**
 
-128. **The venue of Asian Cup Football tournament 2023**
+**Answer:** United Nations Development Programme
 
-**Answer:** China.
+IBPS PO Mains Exam · 2021 · Social Impact Bond · Current Affairs
 
-LIC AAO Mains Exam 2019 · 2019 · Tournament Venues · Covered in AC
+81. **DIPAM Inked Agreement with Which organisation for Advisory Services on Asset Monetization?**
 
-129. **The Winner of the US Open men's singles**
+**Answer:** World Bank
 
-**Answer:** Rafael Nadal
+IBPS PO Mains Exam · 2021 · Advisory Agreements · Current Affairs
 
-LIC HFL Assistant Exam 2019 · 2019 · Tennis Results · Covered in AC
+82. **NSDL Payments Bank Partnered with which General Insurance company to Offer Customised Insurance Solutions?**
 
-130. **Srihari Nataraj is related to**
+**Answer:** HDFC ERGO
 
-**Answer:** Swimming
+IBPS PO Mains Exam · 2021 · Banking Partnerships · Current Affairs
 
-LIC HFL Assistant Exam 2019 · 2019 · Athlete Profile · Covered in AC
+83. **India's largest LNG supplier \_\_\_\_\_ has agreed to set up a task force to identify the possibility of Investment in Indian LNG Infrastructure projects?**
 
-131. **The winner of Ranji Trophy**
+**Answer:** Qatar
 
-**Answer:** Vidarbha
+IBPS PO Mains Exam · 2021 · Infrastructure Investment · Current Affairs
+
+84. **SIDBI Partnered with which organisation to Launch Sector-Based Insight Reports, 'Industry Spotlight'?**
+
+**Answer:** CRIF
+
+IBPS PO Mains Exam · 2021 · Report Partnerships · Current Affairs
+
+85. **Ola signed an agreement to set up a scooter factory in which Indian state?**
+
+**Answer:** Tamil Nadu
+
+IBPS PO Mains Exam · 2021 · Industrial Expansion · Current Affairs
+
+86. **Which organization partnered with 'MapMyIndia' to build indigenious mapping portal?**
+
+**Answer:** ISRO
+
+IBPS RRB Clerk Mains Exam · 2021 · ISRO Mapping Portal · Current Affairs
+
+87. **Which company partnered with Dvara E-Dairy to launch an AI powered ID tag ''Surabhi e-Tag'' for Insurance on Cattle?**
+
+**Answer:** IFFCO-Tokio General Insurance
+
+IBPS RRB Clerk Mains Exam · 2021 · Insurtech Partnership · Current Affairs
+
+88. **Which organization launched Bharat INSTAPAY in collaboration with BSNl?**
+
+**Answer:** SBI
+
+IBPS RRB Clerk Mains Exam · 2021 · Bharat InstaPay partner · Current Affairs
+
+89. **Name the mobile application that was launched by Filpkart?**
+
+**Answer:** Shopsy app
+
+IBPS RRB PO Mains Exam · 2021 · E-commerce apps · Current Affairs
+
+90. **Which bank sponsored $100 million to 'Ola Electric' for constructing the World's largest electric two-wheeler factory in Tamil Nadu?**
+
+**Answer:** Bank of Baroda
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Banking Sector Investment · Current Affairs
+
+91. **Which organization launched 'AI for All' in partnership with CBSE to provide basic knowledge of AI to all the citizens?**
+
+**Answer:** Intel
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · AI Educational Partnership · Current Affairs
+
+92. **In July 2021, Magma Fincorp was renamed into \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_.**
+
+**Answer:** Poonawalla Fincorp
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Company Rebranding · Current Affairs
+
+93. **Identify the organization that announced the purchase of 43.3% stake in Tejas Network.**
+
+**Answer:** Tata Sons
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Corporate Acquisitions · Current Affairs
+
+94. **Which University partnered with Maruti Suzuki to train youth in automobile retailing?**
+
+**Answer:** Savitribai Phule Pune University
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Academic-Industry Partnership · Current Affairs
+
+95. **Which organisation received a USD 250 million loan from International Finance Corporation (IFC) towards India's target to provide 'Housing for All'?**
+
+**Answer:** HDFC
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Corporate Financing · Current Affairs
+
+96. **Which Company retained its title sponsorship for 'New York City Marathon' till 2029?**
+
+**Answer:** Tata Consultancy Services
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Sports Sponsorship · Current Affairs
+
+97. **Which country recently signed an MoU with India for enhancing cooperation in the field of Mineral resource?**
+
+**Answer:** Argentina
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · International MoUs · Current Affairs
+
+**2020 Examinations**
+
+98. **Punjab national bank was proposed to be amalgamated with which bank?**
+
+**Answer:** oriental bank of commerce & United bank of India.
+
+IBPS Clerk Mains Exam 2020 · 2020 · Bank amalgamation · Current Affairs
+
+99. **Which bank in partnership with First Hive, a cross-channel marketing platform, has launched SME Empower, an online marketplace catering exclusively to small and medium enterprises ?**
+
+**Answer:** ICICI Bank.
+
+IBPS Clerk Mains Exam 2020 · 2020 · Banking partnership · Current Affairs
+
+100. **Universal Sompo General Insurance Company launched the "Super Health care policy" with which bank\_\_\_\_?**
+
+**Answer:** Allahabad Bank.(January 2020)
+
+IBPS Clerk Mains Exam 2020 · 2020 · Insurance partnership · Current Affairs
+
+101. **Which hospital has acquired Columbia Asia Hospitals for Rs 2,100 crore in an all-cash deal?**
+
+**Answer:** Bengaluru-based Manipal Hospitals
+
+RBI Assistant Mains 2020 · 2020 · Corporate Acquisitions · Current Affairs
+
+102. **The country's largest lender State Bank of India (SBI) has partnered with which company to offer digital payment and financing solutions for small store owners and distributors of the company's products?**
+
+**Answer:** Hindustan Unilever Ltd
+
+RBI Assistant Mains 2020 · 2020 · Banking Partnerships · Current Affairs
+
+103. **CBSE ties up with which organization to provide free digital training to students, teachers**
+
+**Answer:** Facebook.
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Educational Digital Tie-up · Current Affairs
+
+104. **Centre to convert ravines of Gwalior-Chambal region in Madhya Pradesh in association with which organization?**
+
+**Answer:** World Bank.
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Development Project Partnership · Current Affairs
+
+105. **Which Organisation partners NSDC to train rural youth for financial services jobs- Airtel Payment Bank**
+
+**Answer:** Content - https://affairscloud.com/airtel-payments-bank-partnered-with-nsdc-to-skill-rural-youth-for- financial-services-sector-jobs/
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Skill Training Partnership · Current Affairs
+
+106. **Which Organization won the bid to construct a new parliament building in India at a cost of Rs.861.90Cr.?**
+
+**Answer:** Tata Projects
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Infrastructure Construction Contract · Current Affairs
+
+**2019 Examinations**
+
+107. **Sri Lanka \_\_\_\_\_\_ signed an agreement to jointly develop the East Container Terminal at the Colombo Port**
+
+**Answer:** Japan and India
+
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · International Agreements · Covered in AC
+
+108. **Which bank has partnered with Srei Equipment Finance Ltd (SEFL) to provide loans to MSME and retail sector customers?**
+
+**Answer:** United Bank of India (UBI)
+
+IBPS PO Main Exam 2019 · 2019 · Bank Partnerships · Current Affairs
+
+109. **For the purpose of decarbonization, which company has signed Memoranda of Understandings(MoU) with power producer NTPC (formerly National Thermal Power Corporation Limited) and The Energy and Resources Institute(TERI)?**
+
+**Answer:** Siemens Limited
+
+IBPS PO Main Exam 2019 · 2019 · Energy Sector MoUs · Current Affairs
+
+110. **In which state the Asian Development Bank (ADB) will provide USD 451 mn loan to strengthen power connectivity of CKIC?**
+
+**Answer:** Tamil Nadu
+
+IBPS PO Main Exam 2019 · 2019 · International Loan Agreements · Current Affairs
+
+111. **India and ADB (Asian Development Bank) signed a 200 million dollar loan agreement for upgrading roads in which state?**
+
+**Answer:** Maharashtra
+
+IBPS PO Main Exam 2019 · 2019 · International Loan Agreements · Current Affairs

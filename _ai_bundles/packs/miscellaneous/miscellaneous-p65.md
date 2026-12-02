@@ -1,733 +1,451 @@
-# Subject Pack: miscellaneous (Part 65/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 65/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 8/40]
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 33/40]
 
 ```python
-    writer.append(io.BytesIO(delta_bytes))
-    out = io.BytesIO()
-    writer.write(out)
-    return out.getvalue()
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
 
-def delete_github_job(rel_path):
-    sha = None
-    try:
-        p = subprocess.run(['git', 'rev-parse', f'HEAD:{rel_path}'], text=True, capture_output=True, timeout=10)
-        if p.returncode == 0:
-            sha = p.stdout.strip()
-    except Exception:
-        pass
+                body_parts = split_plain_large_body(body, MAX_PART_BYTES - 1500)
+                total_parts = len(body_parts)
+                for idx, part_body in enumerate(body_parts, start=1):
+                    part_label = f"[Part {idx}/{total_parts}]" if total_parts > 1 else ""
+                    part_info = extract_doc_info(path, part_body, fallback_title=top_info["title"])
+                    item = {
+                        "path": path,
+                        "body": part_body,
+                        "part_label": part_label,
+                        "title": top_info["title"],
+                        "updated_date": top_info["updated_date"],
+                        "prompts": part_info["prompts"],
+                        "sections": part_info["sections"],
+                        "preview": part_info["preview"],
+                    }
+                    cold_groups.setdefault(group_key, []).append(item)
 
-    url = f'https://api.github.com/repos/{GITHUB_REPO}/contents/{rel_path}'
-    headers = {'Authorization': f'Bearer {GITHUB_TOKEN}', 'Accept': 'application/vnd.github+json'}
-    if not sha:
-        r = requests.get(url, headers=headers, timeout=20)
-        if r.status_code == 200:
-            sha = r.json().get('sha')
-        elif r.status_code == 404:
-            return
-
-    for attempt in range(1, 4):
-        if not sha:
-            r = requests.get(url, headers=headers, timeout=20)
-            if r.status_code == 200:
-                sha = r.json().get('sha')
-            elif r.status_code == 404:
-                return
-        if not sha:
-            return
-
-        resp = requests.delete(
-            url,
-            headers=headers,
-            json={'message': f'Done {rel_path}', 'sha': sha},
-            timeout=20
-        )
-        if resp.status_code in (200, 204, 404):
-            return
-        if resp.status_code in (409, 422, 500, 502, 503):
-            sha = None
-            print(f"[WARN] delete_github_job attempt {attempt}/3 HTTP {resp.status_code}: {resp.text[:200]}")
-            time.sleep(1.5 * attempt)
-            continue
-        print(f"[WARN] delete_github_job failed HTTP {resp.status_code}: {resp.text[:200]}")
-        return
-
-def main():
-    if not os.path.isdir('jobs'):
-        print('No jobs directory found.')
-        return
-
-    job_files = sorted(f for f in os.listdir('jobs') if f.endswith('.json'))
-    print(f'Found {len(job_files)} queued jobs.')
-
-    for fname in job_files:
-        path = os.path.join('jobs', fname)
-        with open(path, 'r', encoding='utf-8') as f:
-            job = json.load(f)
-
-        mode = job.get('mode', 'full')
-        part = int(job.get('part', 1))
-        part_start_tc = int(job.get('partStartTc', 0))
-        base_name = job.get('baseName') or re.sub(r'(?:\s*\(Part\s+\d+\))?\.pdf$', '', job.get('pdfName', 'Chat.pdf'), flags=re.I)
-        pdf_name = job.get('pdfName') or f"{base_name}.pdf"
-
-        footer_prefix = 'Cont. · Page ' if mode in ('append', 'new_part') else 'Page '
-        delta_bytes = build_pdf_bytes(job['mdText'], job.get('assets', []), footer_prefix=footer_prefix)
-
-        if mode == 'append' and job.get('existingPdfId'):
-            old_bytes = fetch_existing_pdf(job['existingPdfId'])
-            merged_bytes = merge_pdfs(old_bytes, delta_bytes)
-            if len(merged_bytes) > MAX_UPLOAD_PDF_BYTES:
-                part += 1
-                part_start_tc = int(job.get('expectedTc', 0))
-                mode = 'new_part'
-                pdf_name = f"{base_name} (Part {part}).pdf"
-                final_pdf_bytes = delta_bytes
-                print(f"[INFO] Merged PDF ({len(merged_bytes)} bytes) exceeds 18MB cap; rolling over {fname} to {pdf_name}.")
-            else:
-                final_pdf_bytes = merged_bytes
-        else:
-            final_pdf_bytes = delta_bytes
-
-        pdf_b64 = base64.b64encode(final_pdf_bytes).decode('ascii')
-
-        for attempt in range(1, 5):
-            try:
-                resp = requests.post(
-                    GAS_WEBHOOK_URL,
-                    json={
-                        'secret': GAS_SECRET,
-                        'mode': mode,
-                        'sourceId': job['sourceId'],
-                        'updatedMs': job['updatedMs'],
-                        'pdfName': pdf_name,
-                        'pdfB64': pdf_b64,
-                        'expectedTc': job.get('expectedTc', 0),
-                        'nextTc': job.get('nextTc'),
-                        'nextTh': job.get('nextTh'),
-                        'part': part,
-                        'partStartTc': part_start_tc
-                    },
-                    timeout=180
-                )
-                try:
-                    res_json = resp.json()
-                except Exception:
-                    raise RuntimeError(
-                        f"Non-JSON response for {fname} "
-                        f"(status={resp.status_code}, url={resp.url}): {resp.text[:500]}"
+                    add_pack_item(
+                        subj_slug, subj_slug, subj_label,
+                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
+                        item, top_info["title"],
                     )
+                    if sub_pack:
+                        add_pack_item(
+                            sub_pack, subj_slug, subj_label,
+                            sub_title, sub_sort,
+                            item, top_info["title"],
+                        )
 
-                if res_json.get('ok'):
-                    break
+    hot_core_urls = write_hot_core_bundles(hot_core_items)
 
-                err_msg = str(res_json.get('error', res_json))
-                if 'lock timeout' in err_msg.lower() and attempt < 4:
-                    wait_s = attempt * 15
-                    print(f"Lock busy for {fname}, retrying in {wait_s}s (attempt {attempt}/4)...")
-                    time.sleep(wait_s)
-                    continue
-                raise RuntimeError(f"Callback failed for {fname}: {res_json}")
-            except Exception as e:
-                if attempt < 4 and ('lock timeout' in str(e).lower() or 'timed out' in str(e).lower()):
-                    wait_s = attempt * 15
-                    print(f"Retrying {fname} in {wait_s}s (attempt {attempt}/4): {e}")
-                    time.sleep(wait_s)
-                    continue
-                raise
+    all_pack_sources = dict(auto_packs)
+    if hot_core_items:
+        all_pack_sources["core"] = hot_core_items
 
-        delete_github_job(f'jobs/{fname}')
-        print(f"Delivered ({mode}): {pdf_name}")
+    custom_packs: dict[str, list[dict]] = {}
+    if PACKS_CONFIG.exists():
+        cfg = json.loads(PACKS_CONFIG.read_text(encoding="utf-8"))
+        for custom_name, patterns in cfg.items():
+            matched_items = []
+            for src_name, src_items in sorted(all_pack_sources.items()):
+                if any(fnmatch(src_name, pat) for pat in patterns):
+                    matched_items.extend(src_items)
+            if matched_items:
+                cname = f"custom-{sanitize_slug(custom_name)}"
+                custom_packs[cname] = matched_items
+                register_pack_meta(cname, "custom", "Custom Combos", prettify_label(custom_name), f"90_custom_{cname}")
+                pack_meta[cname]["files"] = [f"Matched: {', '.join(patterns)}"]
 
-if __name__ == '__main__':
+    combined_packs = {**auto_packs, **custom_packs}
+    pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls = write_static_packs(combined_packs, pack_meta, graph)
+
+    inject_links_into_distilled(graph, doc_to_pack_urls)
+    semantic_clusters = write_semantic_bundles(graph, doc_to_pack_urls, journal)
+    doc_to_cold_urls = write_2level_llms_index(cold_groups, hot_core_urls, graph, doc_to_pack_urls, semantic_clusters)
+
+    recent_text = build_hot_recent_text(recent_docs, distilled_by_source, doc_to_pack_urls, doc_to_cold_urls)
+    (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
+
+    search_items = build_search_index(graph, doc_to_pack_urls, journal)
+
+    ordered_pack_names = sorted(pack_urls.keys(), key=lambda n: (pack_meta[n]["sort_key"], n))
+
+    pack_lines = [
+        "# 1-Turn Dynamic Packs (Grouped by Subject)",
+        "# Packs > 20 parts automatically use a 1-URL Topic Index so they fit AI Studio's URL Context cap.",
+        "",
+    ]
+    by_subject_lines: dict[str, list[str]] = {}
+    current_subject = None
+
+    for pname in ordered_pack_names:
+        urls = pack_urls[pname]
+        idx_urls = pack_index_urls.get(pname, [])
+        meta_p = pack_meta[pname]
+        s_slug = meta_p["subject_slug"]
+        s_label = meta_p["subject_label"]
+
+        if s_label != current_subject:
+            pack_lines.append("# ========================================")
+            pack_lines.append(f"# SUBJECT: {s_label}")
+            pack_lines.append("# ========================================")
+            pack_lines.append("")
+            current_subject = s_label
+
+        if idx_urls:
+            block = [
+                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} Parts — Topic Index)",
+                *idx_urls,
+                "Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.",
+                "",
+            ]
+        else:
+            block = [
+                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} URLs)",
+                *urls,
+                "Read every URL above via URL context and answer my question with exact FILE citations.",
+                "",
+            ]
+
+        pack_lines.extend(block)
+        by_subject_lines.setdefault(
+            s_slug,
+            [f"# 1-Turn Packs — Subject: {s_label}", ""],
+        ).extend(block)
+
+    (OUT_DIR / "packs-list.txt").write_text("\n".join(pack_lines), encoding="utf-8")
+    for s_slug, s_lines in by_subject_lines.items():
+        (PACKS_DIR / f"list-{s_slug}.txt").write_text("\n".join(s_lines), encoding="utf-8")
+
+    seen_subj = {slug: label for slug, label in CORE_SUBJECTS}
+    for pname in ordered_pack_names:
+        m = pack_meta[pname]
+        if m["subject_slug"] not in seen_subj:
+            seen_subj[m["subject_slug"]] = m["subject_label"]
+
+    html_packs = []
+    for pname in ordered_pack_names:
+        m = pack_meta[pname]
+        files_preview = ", ".join(m["files"][:3]) + ("..." if len(m["files"]) > 3 else "")
+        html_packs.append(
+            {
+                "name": pname,
+                "title": m["title"],
+                "subject_slug": m["subject_slug"],
+                "subject_label": m["subject_label"],
+                "urls": pack_urls[pname],
+                "index_urls": pack_index_urls.get(pname, []),
+                "related_urls": pack_related_urls.get(pname, []),
+                "summary": files_preview,
+            }
+        )
+
+    html_payload = {
+        "repo": REPO,
+        "built": TODAY.isoformat(),
+        "quick": {
+            "llms": f"{RAW_BASE}/_ai_bundles/llms.txt",
+            "semantic": f"{RAW_BASE}/_ai_bundles/llms-semantic.txt",
+            "core": hot_core_urls[0],
+            "core_urls": hot_core_urls,
+            "recent": f"{RAW_BASE}/_ai_bundles/hot-recent.md",
+        },
+        "subjects": [{"slug": k, "label": v} for k, v in seen_subj.items()],
+        "packs": html_packs,
+        "semantic_clusters": semantic_clusters,
+        "search_items": search_items[:500],
+        "journey": build_journey_payload(journal),
+        "audio_manifest": audio_manifest,
+        "interview_scenarios": build_interview_scenarios(journal),
+    }
+    html_text = build_one_tap_html(html_payload)
+    (OUT_DIR / "packs.html").write_text(html_text, encoding="utf-8")
+    Path("index.html").write_text(html_text, encoding="utf-8")
+    if not Path(".nojekyll").exists():
+        Path(".nojekyll").write_text("", encoding="utf-8")
+
+    print(
+        f"Built {len(pack_urls)} pack(s) across {len(seen_subj)} subject(s), "
+        f"{len(distilled_by_source)} distilled chat(s), {len(cold_groups)} cold group(s), "
+        f"{len(semantic_clusters)} semantic cluster(s), and {len(audio_manifest.get('tracks', []))} audio track(s)."
+    )
+
+if __name__ == "__main__":
     main()
 ```
 
-## 2. Google Apps Script — Complete `Untitled.gs` (100% Aligned with `render.py` + `_sync_state.json`)
-
-```javascript
-/**
- * Syncs AI Studio chats -> Clean .md in Drive -> Batched Private PDFs (render.py schema) + Public ai-kb Sync.
- * - Uses Drive-backed _sync_state.json (sync_state_file_id_v2 / gh_state_file_id) with LockService merges.
- * - Reads GITHUB_TOKEN, CALLBACK_SECRET, and optional AI_KB_TOKEN from Script Properties.
- * - Supports [kb] / [core] on BOTH folder names (e.g. "English[KB]") and file names, plus "KB/" subfolders.
- */
-const CONFIG = {
-  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
-  MD_FOLDER_NAME: 'AI Studio Markdown',
-  PDF_FOLDER_NAME: 'AI Studio PDF',
-
-  // Private PDF Worker Repo
-  GITHUB_OWNER: 'inikashx-hub',
-  GITHUB_REPO: 'AI-Studio-pdf-worker',
-  GITHUB_BRANCH: 'main',
-
-  // Public Selective Knowledge Base Repo
-  KB_GITHUB_OWNER: 'inikashx-hub',
-  KB_GITHUB_REPO: 'ai-kb',
-  KB_GITHUB_BRANCH: 'main',
-  KB_FOLDER_NAME: 'KB',
-  KB_TAG_REGEX: /\[kb\]/i,
-  KB_CORE_TAG_REGEX: /\[core\]/i,
-  KB_IDLE_MINUTES: 15,
-  KB_BATCH_HOURS: 4,
-  KB_MAX_BATCH_FILES: 25,
-
-  INCLUDE_THOUGHTS: false,
-  INCLUDE_METADATA: true,
-  STATE_FILE_NAME: '_sync_state.json',
-  STATE_PROP_KEY: 'sync_state_file_id_v2',
-  LEGACY_STATE_PROP_KEY: 'gh_state_file_id',
-
-  PDF_IDLE_MINUTES: 25,
-  PDF_BATCH_HOURS: 4,
-  PDF_MAX_JOBS_PER_RUN: 10,
-  MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024,
-  MAX_JSON_BYTES: 15 * 1024 * 1024,
-  CHECKPOINT_EVERY_FILES: 20,
-
-  IGNORED_EXTENSIONS_REGEX: /\.(pdf|png|jpe?g|gif|webp|zip|rar|7z|mp3|mp4|wav|mov|epub|docx?|xlsx?|pptx?|exe|bin)$/i
-};
-
-function getSecrets_() {
-  const props = PropertiesService.getScriptProperties();
-  const token = (props.getProperty('GITHUB_TOKEN') || '').trim();
-  const kbToken = (props.getProperty('AI_KB_TOKEN') || token).trim();
-  const secret = (props.getProperty('CALLBACK_SECRET') || '').trim();
-  if (!token || !secret) {
-    throw new Error('Missing GITHUB_TOKEN or CALLBACK_SECRET in Project Settings -> Script Properties.');
-  }
-  return { token, kbToken, secret };
-}
-
-function getOrCreateStateFile_(props, mdFolder) {
-  const savedId = props.getProperty(CONFIG.STATE_PROP_KEY) || props.getProperty(CONFIG.LEGACY_STATE_PROP_KEY);
-  if (savedId) {
-    try {
-      const f = DriveApp.getFileById(savedId);
-      if (!f.isTrashed()) {
-        if (!props.getProperty(CONFIG.STATE_PROP_KEY)) {
-          props.setProperty(CONFIG.STATE_PROP_KEY, f.getId());
-        }
-        return f;
-      }
-    } catch (e) {}
-  }
-
-  const it = mdFolder.getFilesByName(CONFIG.STATE_FILE_NAME);
-  while (it.hasNext()) {
-    const f = it.next();
-    if (!f.isTrashed()) {
-      props.setProperty(CONFIG.STATE_PROP_KEY, f.getId());
-      return f;
-    }
-  }
-
-  const initial = {
-    version: 2,
-    lastScanMs: Number(props.getProperty('gh_last_scan_ms') || 0),
-    lastPdfDispatchMs: Number(props.getProperty('gh_last_pdf_dispatch_ms') || 0),
-    lastKbDispatchMs: Number(props.getProperty('gh_last_kb_dispatch_ms') || 0),
-    folderSignatures: {},
-    files: {}
-  };
-  const created = mdFolder.createFile(CONFIG.STATE_FILE_NAME, JSON.stringify(initial), MimeType.PLAIN_TEXT);
-  props.setProperty(CONFIG.STATE_PROP_KEY, created.getId());
-  return created;
-}
-
-function readState_(stateFile) {
-  try {
-    const raw = stateFile.getBlob().getDataAsString('UTF-8');
-    if (raw && raw.trim()) {
-      const parsed = JSON.parse(raw);
-      return {
-        version: parsed.version || 2,
-        lastScanMs: Number(parsed.lastScanMs || 0),
-        lastPdfDispatchMs: Number(parsed.lastPdfDispatchMs || 0),
-        lastKbDispatchMs: Number(parsed.lastKbDispatchMs || 0),
-        folderSignatures: parsed.folderSignatures || {},
-        files: parsed.files || {}
-      };
-    }
-  } catch (e) {
-    console.warn('State parse fallback: ' + e.message);
-  }
-  return { version: 2, lastScanMs: 0, lastPdfDispatchMs: 0, lastKbDispatchMs: 0, folderSignatures: {}, files: {} };
-}
-
-function commitStateDelta_(stateFile, dirtyFilesMap, deletedIds, metaUpdates) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    const latest = readState_(stateFile);
-    if (metaUpdates) {
-      if (metaUpdates.lastScanMs !== undefined) latest.lastScanMs = metaUpdates.lastScanMs;
-      if (metaUpdates.lastPdfDispatchMs !== undefined) latest.lastPdfDispatchMs = metaUpdates.lastPdfDispatchMs;
-      if (metaUpdates.lastKbDispatchMs !== undefined) latest.lastKbDispatchMs = metaUpdates.lastKbDispatchMs;
-      if (metaUpdates.folderSignatures) latest.folderSignatures = metaUpdates.folderSignatures;
-    }
-    if (deletedIds && deletedIds.length) {
-      for (const id of deletedIds) delete latest.files[id];
-    }
-    if (dirtyFilesMap) {
-      for (const id of Object.keys(dirtyFilesMap)) {
-        const cur = latest.files[id] || {};
-        const upd = dirtyFilesMap[id];
-        // Preserve newer PDF delivery fields written concurrently by doPost
-        if (cur.pt && (!upd.pt || cur.pt > upd.pt) && cur.p) {
-          upd.p = cur.p;
-          upd.pt = cur.pt;
-          upd.tc = cur.tc;
-          upd.th = cur.th;
-          upd.part = cur.part;
-          upd.partStartTc = cur.partStartTc;
-          delete upd.qa;
-        }
-        latest.files[id] = upd;
-      }
-    }
-    stateFile.setContent(JSON.stringify(latest));
-    return latest;
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function hashTurns_(turns) {
-  const raw = JSON.stringify(turns);
-  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
-  return digest.map(b => ('0' + ((b & 0xff).toString(16))).slice(-2)).join('');
-}
-
-function syncCleanMarkdown() {
-  syncCleanMarkdown_(false, false);
-}
-
-function flushPendingPdfsNow() {
-  syncCleanMarkdown_(true, false);
-}
-
-function flushKbSyncNow() {
-  syncCleanMarkdown_(false, true);
-}
-
-function syncCleanMarkdown_(forcePdfFlush, forceKbFlush) {
-  const cache = CacheService.getScriptCache();
-  if (cache.get('gh_sync_running')) return;
-  cache.put('gh_sync_running', '1', 300);
-
-  const startTime = Date.now();
-  const fullScan = forcePdfFlush || forceKbFlush;
-
-  try {
-    const { token, kbToken } = getSecrets_();
-    const props = PropertiesService.getScriptProperties();
-    const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
-    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
-    const stateFile = getOrCreateStateFile_(props, mdFolder);
-    let state = readState_(stateFile);
-
-    const rootId = DriveApp.getRootFolder().getId();
-    const visited = new Set([mdFolder.getId(), pdfFolder.getId()]);
-    const sourceFolders = getSourceFolders_();
-
-    // Detect folder renames/moves via folder signature map
-    const folderSigs = Object.assign({}, state.folderSignatures || {});
-    let folderTopologyChanged = false;
-    for (const sf of sourceFolders) {
-      const sig = sf.getName() + '|' + sf.getLastUpdated().getTime();
-      if (folderSigs[sf.getId()] !== sig) {
-        folderTopologyChanged = true;
-        folderSigs[sf.getId()] = sig;
-      }
-    }
-
-    const lastScanMs = Number(state.lastScanMs || 0);
-    const sinceIso = (!fullScan && !folderTopologyChanged && lastScanMs > 0)
-      ? new Date(lastScanMs - 5 * 60 * 1000).toISOString()
-      : '';
-
-    const files = [];
-    for (const f of sourceFolders) collectFiles_(f, visited, files, sinceIso);
-
-    const seen = new Set(files.map(f => f.getId()));
-    try {
-      const baseQ = 'mimeType = "application/vnd.google-makersuite.prompt" and trashed = false';
-      const fullQ = sinceIso ? `${baseQ} and modifiedDate > "${sinceIso}"` : baseQ;
-      const q = DriveApp.searchFiles(fullQ);
-      while (q.hasNext()) {
-        const pf = q.next();
-        if (!seen.has(pf.getId())) { seen.add(pf.getId()); files.push(pf); }
-      }
-    } catch (e) {}
-
-    const dirtyFiles = {};
-    const deletedIds = [];
-    let mdCount = 0, queuedPdfCount = 0, kbSyncedCount = 0, paused = false;
-
-    // PHASE 1: Fast Markdown sync in Drive
-    for (let i = 0; i < files.length; i++) {
-      if (Date.now() - startTime > 120000) { paused = true; break; }
-      const file = files[i];
-      if (file.isTrashed()) continue;
-      const fname = file.getName();
-      if (fname === CONFIG.STATE_FILE_NAME || fname.startsWith('.')) continue;
-      if (CONFIG.IGNORED_EXTENSIONS_REGEX.test(fname)) continue;
-
-      const mime = file.getMimeType();
-      if (mime.startsWith('application/vnd.google-apps.') || mime.startsWith('image/') ||
-          mime.startsWith('video/') || mime.startsWith('audio/') || mime === 'application/pdf') continue;
-      if (file.getSize() > CONFIG.MAX_JSON_BYTES) continue;
-
-      const id = file.getId();
-      const updatedMs = file.getLastUpdated().getTime();
-      const prev = Object.assign({}, state.files[id] || {});
-      const targetKbPath = resolveKbTarget_(file, cleanName_(fname), rootId);
-
-      const needsMd = prev.t !== updatedMs || !prev.m;
-      const needsKbPathSync = (targetKbPath || '') !== (prev.kbTarget || '') || (targetKbPath || '') !== (prev.kbP || '');
-      if (!needsMd && !needsKbPathSync) continue;
-
-      if (needsMd) {
-        let data = null;
-        try { data = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (e) {}
-
-        if (data && (data.chunkedPrompt || data.contents || data.runSettings)) {
-          const chat = extractCleanChat_(data, file);
-          const baseName = cleanName_(fname);
-          const mdName = `${baseName}.md`;
-          const fullMdText = renderCleanMd_(chat);
-
-          let mdId = prev.m || null;
-          if (!mdId) {
-            const byName = mdFolder.getFilesByName(mdName);
-            while (byName.hasNext()) {
-              const ef = byName.next();
-              if (!ef.isTrashed()) { mdId = ef.getId(); break; }
-            }
-          }
-          let updated = false;
-          if (mdId) {
-            try {
-              const ex = DriveApp.getFileById(mdId);
-              if (!ex.isTrashed()) {
-                ex.setContent(fullMdText);
-                if (ex.getName() !== mdName) ex.setName(mdName);
-                updated = true;
-              }
-            } catch (e) {}
-          }
-          if (!updated) mdId = mdFolder.createFile(Utilities.newBlob(fullMdText, 'text/markdown', mdName)).getId();
-
-          prev.t = updatedMs;
-          prev.m = mdId;
-          delete prev.isPlainText;
-          delete prev.baselineSettled;
-          mdCount++;
-        } else if (targetKbPath && /\.(md|txt)$/i.test(fname)) {
-          prev.t = updatedMs;
-          prev.m = id;
-          prev.isPlainText = true;
-        } else {
-          continue;
-        }
-      }
-
-      if (targetKbPath) prev.kbTarget = targetKbPath;
-      else delete prev.kbTarget;
-
-      state.files[id] = prev;
-      dirtyFiles[id] = prev;
-
-      if (Object.keys(dirtyFiles).length % CONFIG.CHECKPOINT_EVERY_FILES === 0) {
-        state = commitStateDelta_(stateFile, dirtyFiles, null, { folderSignatures: folderSigs });
-        for (const k of Object.keys(dirtyFiles)) delete dirtyFiles[k];
-      }
-    }
-
-    const meta1 = { folderSignatures: folderSigs };
-    if (!paused) meta1.lastScanMs = startTime;
-    if (Object.keys(dirtyFiles).length > 0 || !paused || folderTopologyChanged) {
-      state = commitStateDelta_(stateFile, dirtyFiles, null, meta1);
-      for (const k of Object.keys(dirtyFiles)) delete dirtyFiles[k];
-    }
-
-    // PHASE 2: Batched + Idle-Debounced Private PDF Queueing
-    const lastPdfMs = Number(state.lastPdfDispatchMs || 0);
-    const canDispatchPdf = forcePdfFlush || (Date.now() - lastPdfMs >= CONFIG.PDF_BATCH_HOURS * 60 * 60 * 1000);
-    const pdfIdleMs = CONFIG.PDF_IDLE_MINUTES * 60 * 1000;
-
-    if (canDispatchPdf && !paused) {
-      const candidates = [];
-      for (const id of Object.keys(state.files)) {
-        const prev = state.files[id];
-        if (!prev || !prev.t || prev.isPlainText) continue;
-        if (prev.baselineSettled && prev.pt === prev.t) continue;
-        const jobInFlight = prev.qa && (Date.now() - prev.qa < 20 * 60 * 1000);
-        const needsPdf = (prev.pt !== prev.t || !prev.p) && !jobInFlight;
-        if (!needsPdf) continue;
-        if (!forcePdfFlush && (Date.now() - prev.t < pdfIdleMs)) continue;
-        candidates.push({ id, prev });
-      }
-      // Process newest chats first
-      candidates.sort((a, b) => (b.prev.t || 0) - (a.prev.t || 0));
-
-      for (const item of candidates) {
-        if (queuedPdfCount >= CONFIG.PDF_MAX_JOBS_PER_RUN) break;
-        if (Date.now() - startTime > 190000) { paused = true; break; }
-
-        const id = item.id;
-        const prev = Object.assign({}, item.prev);
-        let file;
-        try { file = DriveApp.getFileById(id); } catch (e) { continue; }
-        if (file.isTrashed() || file.getSize() > CONFIG.MAX_JSON_BYTES) continue;
-
-        const updatedMs = file.getLastUpdated().getTime();
-        if (!forcePdfFlush && (Date.now() - updatedMs < pdfIdleMs)) continue;
-
-        const baseName = cleanName_(file.getName());
-        // Self-heal missing prev.p if settled PDF already exists in AI Studio PDF folder
-        if (!prev.p && prev.pt === updatedMs) {
-          const exIt = pdfFolder.getFilesByName(`${baseName}.pdf`);
-          if (exIt.hasNext()) {
-            const ef = exIt.next();
-            if (!ef.isTrashed()) {
-              prev.p = ef.getId();
-              dirtyFiles[id] = prev;
-              continue;
-            }
-          }
-        }
-
-        let data;
-        try { data = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (e) { continue; }
-        if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) continue;
-
-        const chat = extractCleanChat_(data, file);
-        const fullMdText = renderCleanMd_(chat);
-        const fullTc = chat.turns.length;
-        const fullTh = hashTurns_(chat.turns);
-        let mode = 'full', part = 1, partStartTc = 0, expectedTc = 0, existingPdfId = null;
-        let pdfName = `${baseName}.pdf`, turnsForPdf = chat.turns, jobMdText = fullMdText, skipQueue = false;
-
-        if (prev.p && typeof prev.tc === 'number' && prev.tc > 0 && prev.tc <= fullTc && prev.th) {
-          const prefixHash = hashTurns_(chat.turns.slice(0, prev.tc));
-          if (prefixHash === prev.th) {
-            try {
-              const existingPdf = DriveApp.getFileById(prev.p);
-              if (!existingPdf.isTrashed()) {
-                const curPart = prev.part || 1;
-                const curPdfName = curPart > 1 ? `${baseName} (Part ${curPart}).pdf` : `${baseName}.pdf`;
-                if (fullTc === prev.tc) {
-                  if (existingPdf.getName() !== curPdfName) existingPdf.setName(curPdfName);
-                  prev.pt = updatedMs;
-                  skipQueue = true;
-                } else if (existingPdf.getSize() < CONFIG.MAX_SINGLE_PDF_BYTES) {
-                  mode = 'append'; part = curPart; partStartTc = prev.partStartTc || 0;
-                  expectedTc = prev.tc; existingPdfId = prev.p; pdfName = curPdfName;
-                  turnsForPdf = chat.turns.slice(prev.tc);
-                  jobMdText = renderContinuationMd_(chat, turnsForPdf, prev.tc, fullTc, null);
-                } else {
-                  mode = 'new_part'; part = curPart + 1; partStartTc = prev.tc;
-                  expectedTc = prev.tc; existingPdfId = null; pdfName = `${baseName} (Part ${part}).pdf`;
-                  turnsForPdf = chat.turns.slice(prev.tc);
-                  jobMdText = renderContinuationMd_(chat, turnsForPdf, prev.tc, fullTc, part);
-                }
-              }
-            } catch (e) {}
-          }
-        }
-
-        if (!skipQueue) {
-          const assets = collectAssets_(turnsForPdf);
-          const jobPayload = {
-            sourceId: id, updatedMs, baseName, pdfName, mode, existingPdfId,
-            expectedTc, nextTc: fullTc, nextTh: fullTh, part, partStartTc,
-            mdText: jobMdText, assets
-          };
-          if (pushJobToGitHub_(`jobs/${id}.json`, jobPayload, token)) {
-            prev.qt = updatedMs;
-            prev.qa = Date.now();
-            queuedPdfCount++;
-          }
-        }
-        dirtyFiles[id] = prev;
-      }
-
-      const meta2 = {};
-      if (queuedPdfCount > 0) {
-        triggerGitHubWorkflow_(token);
-        if (!paused && candidates.length <= CONFIG.PDF_MAX_JOBS_PER_RUN) {
-          meta2.lastPdfDispatchMs = Date.now();
-        }
-      }
-      if (Object.keys(dirtyFiles).length > 0 || meta2.lastPdfDispatchMs !== undefined) {
-        state = commitStateDelta_(stateFile, dirtyFiles, null, meta2);
-        for (const k of Object.keys(dirtyFiles)) delete dirtyFiles[k];
-      }
-    }
-
-    // PHASE 3: Batched Selective Sync to Public ai-kb Repo
-    const lastKbMs = Number(state.lastKbDispatchMs || 0);
-    const canDispatchKb = forceKbFlush || (Date.now() - lastKbMs >= CONFIG.KB_BATCH_HOURS * 60 * 60 * 1000);
-    const kbIdleMs = CONFIG.KB_IDLE_MINUTES * 60 * 1000;
-    let kbTrackedCount = 0;
-
-    if (canDispatchKb && !paused) {
-      const kbOps = [];
-      const pendingStateUpdates = [];
-      let totalNeedingKb = 0;
-
-      for (const id of Object.keys(state.files)) {
-        const prev = state.files[id];
-        if (!prev || !prev.t || !prev.m) continue;
-        const targetPath = prev.kbTarget || null;
-        const oldPath = prev.kbP || null;
-        if (targetPath) kbTrackedCount++;
-        if (!targetPath && !oldPath) continue;
-        if (targetPath && prev.kbT === prev.t && oldPath === targetPath) continue;
-        if (!forceKbFlush && (Date.now() - prev.t < kbIdleMs)) continue;
-        totalNeedingKb++;
-
-        if (kbOps.length >= CONFIG.KB_MAX_BATCH_FILES) continue;
-        if (Date.now() - startTime > 240000) { paused = true; break; }
-
-        let srcFile;
-        try { srcFile = DriveApp.getFileById(id); } catch (e) {
-          if (oldPath) {
-            kbOps.push({ path: oldPath, content: null });
-            deletedIds.push(id);
-          }
-          continue;
-        }
-
-        if (srcFile.isTrashed() || !targetPath) {
-          if (oldPath) {
-            kbOps.push({ path: oldPath, content: null });
-            const next = Object.assign({}, prev);
-            delete next.kbP; delete next.kbT; delete next.kbTarget;
-            pendingStateUpdates.push({ id, prev: next });
-          }
-          continue;
-        }
-
-        const updatedMs = srcFile.getLastUpdated().getTime();
-        if (!forceKbFlush && (Date.now() - updatedMs < kbIdleMs)) continue;
-
-        let mdText = '';
-        try {
-          const mdFile = DriveApp.getFileById(prev.m);
-          if (mdFile.isTrashed()) continue;
-          mdText = mdFile.getBlob().getDataAsString('UTF-8');
-        } catch (e) { continue; }
-
-        if (oldPath && oldPath !== targetPath) {
-          kbOps.push({ path: oldPath, content: null });
-        }
-        kbOps.push({ path: targetPath, content: mdText });
-        const next = Object.assign({}, prev);
-        next.kbP = targetPath;
-        next.kbT = prev.t;
-        pendingStateUpdates.push({ id, prev: next });
-      }
-
-      if (kbOps.length > 0) {
-        const pushed = pushBatchToGitHubRepo_(
-          CONFIG.KB_GITHUB_OWNER,
-          CONFIG.KB_GITHUB_REPO,
-          CONFIG.KB_GITHUB_BRANCH,
-          kbOps,
-          `sync: batch update ${kbOps.length} KB file(s) from Drive`,
-          kbToken
-        );
-        if (pushed) {
-          kbSyncedCount = pendingStateUpdates.length;
-          for (const item of pendingStateUpdates) dirtyFiles[item.id] = item.prev;
-          const meta3 = {};
-          // Cooldown trap fix: only start cooldown timer when backlog is cleared
-          if (!paused && totalNeedingKb <= CONFIG.KB_MAX_BATCH_FILES) {
-            meta3.lastKbDispatchMs = Date.now();
-          }
-          commitStateDelta_(stateFile, dirtyFiles, deletedIds, meta3);
-        }
-      }
-    }
-
-    console.log(paused
-      ? `Paused at time guard. Scanned: ${files.length}, MD: ${mdCount}, KB tracked: ${kbTrackedCount}, PDF queued: ${queuedPdfCount}, ai-kb synced: ${kbSyncedCount}.`
-      : `Done! Scanned: ${files.length}, MD: ${mdCount}, KB tracked: ${kbTrackedCount}, PDF queued: ${queuedPdfCount}, ai-kb synced: ${kbSyncedCount}`);
-  } finally {
-    cache.remove('gh_sync_running');
-  }
-}
-
-function sanitizePathSlug_(name) {
-  return String(name || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'general';
-}
-
-function resolveKbTarget_(file, baseName, rootId) {
-  const rawName = file.getName();
-  let isCoreTag = CONFIG.KB_CORE_TAG_REGEX.test(rawName);
-  let isKbTag = CONFIG.KB_TAG_REGEX.test(rawName);
-
-  const chain = [];
-  let cur = file;
-  for (let depth = 0; depth < 6; depth++) {
-    const parents = cur.getParents();
-    if (!parents.hasNext()) break;
-    const parent = parents.next();
-    if (rootId && parent.getId() === rootId) break;
-    const pName = parent.getName();
-    if (CONFIG.SOURCE_FOLDER_NAMES.some(n => n.toLowerCase() === pName.toLowerCase())) break;
-    const segs = pName.split('/').map(s => s.trim()).filter(Boolean);
-    for (let i = segs.length - 1; i >= 0; i--) {
-      if (!CONFIG.SOURCE_FOLDER_NAMES.some(n => n.toLowerCase() === segs[i].toLowerCase())) {
-        if (CONFIG.KB_CORE_TAG_REGEX.test(segs[i])) isCoreTag = true;
-        if (CONFIG.KB_TAG_REGEX.test(segs[i])) isKbTag = true;
-        chain.unshift(segs[i]);
-      }
-    }
-    cur = parent;
-  }
-
-  const kbIdx = chain.findIndex(n => n.toLowerCase() === CONFIG.KB_FOLDER_NAME.toLowerCase());
-  const inKbFolder = kbIdx !== -1;
-  if (!isCoreTag && !isKbTag && !inKbFolder) return null;
-
-  const relFolders = inKbFolder ? chain.slice(kbIdx + 1) : chain;
-  const cleanFile = baseName
-    .replace(/\s*\[(kb|core)\]\s*/gi, ' ')
-    .replace(/[#?%\\/:*|"<>]/g, '_')
-    .replace(/\s+/g, ' ')
-    .trim() || 'Untitled';
-
-  const cleanFolders = relFolders
-    .map(f => sanitizePathSlug_(f.replace(/\s*\[(kb|core)\]\s*/gi, ' ')))
-    .filter(Boolean);
-
-  if (isCoreTag || (cleanFolders.length > 0 && cleanFolders[0] === 'core')) {
-    return `core/${cleanFile}.md`;
-  }
-  if (cleanFolders.length > 0) {
-    return `chats/${cleanFolders.join('/')}/${cleanFile}.md`;
-  }
-  return `chats/${cleanFile}.md`;
-}
-
-function pushBatchToGitHubRepo_(owner, repo, branch, ops, commitMessage, token) {
-  const baseApi = `https://api.github.com/repos/${owner}/${repo}`;
-  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' };
-
-  const refResp = UrlFetchApp.fetch(`${baseApi}/git/ref/heads/${branch}`, { method: 'get', headers, muteHttpExceptions: true });
-  if (refResp.getResponseCode() !== 200) {
-    console.error(`KB ref fetch failed (${refResp.getResponseCode()}): ${refResp.getContentText()}`);
-    return false;
-  }
-  const headSha = JSON.parse(refResp.getContentText()).object.sha;
-
-  const commitResp = UrlFetchApp.fetch(`${baseApi}/git/commits/${headSha}`, { method: 'get', headers, muteHttpExceptions: true });
-  if (commitResp.getResponseCode() !== 200) {
+### File 3 of 3 (Updated): `.github/workflows/build-kb.yml`
+
+```yaml
+name: Build AI Knowledge Bundles
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "chats/**"
+      - "core/**"
+      - "kb/**"
+      - "distilled/**"
+      - "packs.json"
+      - "distill.py"
+      - "semantic.py"
+      - "audio.py"
+      - "build-kb.py"
+      - ".github/workflows/build-kb.yml"
+  schedule:
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+    inputs:
+      force_audio:
+        description: "Force regenerate today's Gemini TTS audio overviews"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "build-and-pages"
+  cancel-in-progress: false
+
+jobs:
+  build-bundles:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Ensure ffmpeg is available for MP3 compression
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+
+      - name: Distill new/updated chats into distilled/ (10-chat flagship batches)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash"
+          DISTILL_MAX_CALLS: "16"
+          DISTILL_SLEEP_SEC: "15.0"
+        run: python3 distill.py
+
+      - name: Build inter-URL semantic graph & synthesis (semantic.py)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ENABLE_CLUSTER_SYNTHESIS: "1"
+        run: python3 semantic.py
+
+      - name: Generate daily Gemini Audio Overviews (max 1x/day unless forced)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_AUDIO_SCRIPT_MODELS: "gemini-3.8-flash,gemini-4-hydrogen,gemini-3.6-flash,gemini-3.5-flash-lite"
+          GEMINI_TTS_MODELS: "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts"
+          ENABLE_AUDIO_OVERVIEWS: "1"
+          FORCE_AUDIO: ${{ inputs.force_audio == true && '1' || '0' }}
+        run: python3 audio.py
+
+      - name: Build Hot/Cold bundles, semantic packs, llms.txt & UI
+        run: |
+          python3 build-kb.py
+          if [ ! -f index.html ] && [ -f _ai_bundles/packs.html ]; then
+            cp _ai_bundles/packs.html index.html
+          fi
+          touch .nojekyll
+
+      - name: Commit updated distilled notes, audio, semantic links & bundles
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add distilled/ tracker/ core/ _ai_bundles/ index.html llms.txt .nojekyll
+          if git diff --staged --quiet; then
+            echo "No bundle changes to commit."
+          else
+            git commit -m "chore: distill, audio overviews, semantic & KB bundles [skip ci]"
+            git pull --rebase origin main || true
+            git push
+          fi
+
+      - name: Stage static site for GitHub Pages
+        run: |
+          mkdir -p _site
+          cp index.html .nojekyll _site/
+          if [ -f llms.txt ]; then cp llms.txt _site/; fi
+          cp -r _ai_bundles _site/_ai_bundles
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy-pages:
+    needs: build-bundles
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
 ```
+
+### Quick Setup Note
+Commit **`audio.py`**, updated **`build-kb.py`**, and updated **`.github/workflows/build-kb.yml`**, then tap **Actions → Build AI Knowledge Bundles → Run workflow** (with `force_audio` checked if you want immediate MP3 generation). Once deployed, open the **`🎙️ Audio & Interview`** tab in GitHub Pages—your **`🗣️ Conversation Initiation Mode`** toggle is ON by default, and **`🤖 Browser-Only Live AI Coach`** lets you paste a personal key purely into your browser's `localStorage` whenever you want scored `gemini-3.8-flash` feedback or `gemini-3.8-live` voice roleplay.
+
+## Model
+
+Easy fix—your `ffmpeg`, `distill.py` (`1s`), and `semantic.py` (`2m 14s`) steps all succeeded cleanly.
+
+In `audio.py`, the Markdown code fence lines got pasted into the file itself:
+* **Line 2** has ```` ```python ```` (and there is almost certainly a closing ```` ``` ```` on the very last line too).
+
+### Fix (10 seconds on GitHub Mobile)
+1. Open **`audio.py`** in your `ai-kb` repo → tap **Edit** (pencil icon).
+2. Delete the blank line and ```` ```python ```` at the very top so **line 1 starts directly with `import base64`**.
+3. Scroll to the very bottom and delete the closing ```` ``` ```` line so the file ends with `main`.
+4. *(Quick sanity check)* Make sure `build-kb.py` doesn't have ```` ```python ```` / ```` ``` ```` at its top or bottom either, since it hasn't run yet in this screenshot.
+5. Commit changes—the workflow will automatically re-run from top to bottom.
+
+## User
+
+Do you hit any compute/storage limitations in the future?
+
+## Model
+
+Yes — at **70–80 chats/day** through SBI PO 2027 (~10 months ≈ **22,000 chats**), you will hit **five predictable compute/storage bottlenecks** in a specific chronological order. Here is the exact math against 2026 platform limits and how to prevent each one before it bites:
+
+### Timeline of Bottlenecks (Earliest → Latest)
+
+#### 1. **Weeks 1–4: Gemini Free Tier `20 RPD` & Private PDF Worker Minutes**
+* **Gemini API (`20 RPD` on `4-hydrogen` / `3.8-flash` / `3.6-flash`):** Already handled for daily runs (`7–8 calls/day` at 10 chats/call), unless you fire multiple manual `workflow_dispatch` runs in one day.
+* **Private `AI-Studio-pdf-worker` (`2,000` Linux minutes / `$12` compute/month on GitHub Free):** Standard Actions runners are unlimited only on **public** repos; **private** repos cap at `2,000` Linux min/month (then block jobs until reset) `` `` ``.
+  * *Risk:* If all 70–80 chats/day queue PDFs across 4–6 batches/day (~150 runs/mo × ~3–5 min/run), you sit at ~450–750 min/mo normally—but a full `requeueAllPastChats()` or uncached `apt`/`WeasyPrint` rebuild can burn through `2,000` min fast.
+  * *Fix:* Ensure your `has_jobs` early-exit & `apt-cache` fix are live in `build-pdfs.yml`, and avoid `requeueAllPastChats()` unless truly needed.
+
+#### 2. **Months 1–2 (~2,500–4,000 chats): `semantic.py` `O(N²)` Pure-Python CPU Bottleneck**
+* **Why it hits fast:** Right now `semantic.py` computes all-pairs cosine similarity using pure-Python loops (`N × N × 768` iterations).
+  * At `500` docs: ~5–10 seconds.
+  * At `3,000` docs: `4.5 million × 768` Python ops = **15–30+ minutes** (exceeding comfortable workflow runtime and `10`-min Pages deployment timeouts ``).
+* **Easy Fix:** When you pass ~1,000 docs, switch `pair_similarity` in `semantic.py` to **`numpy`** (`M @ M.T`, ~0.4 seconds for `10,000` docs) instead of nested Python loops.
+
+#### 3. **Months 2–4: `.git` History Bloat in `ai-kb` & Directory Width (`> 3,000` files)**
+* **`.git` History Growth:** Because `ai-kb` commits regenerated `_ai_bundles/cold/cold-*.{hash}.md`, `_ai_bundles/packs/`, `tracker/`, and `index.html` on every sync, `.git` history grows steadily. GitHub recommends keeping repos under **`1 GB`** (strongly `< 5 GB`, on-disk `< 10 GB`) before throttling/clone slowdowns `` `` ``.
+  * *Fix:* Add a monthly **`Squash Git History` workflow** in `ai-kb` (just like `AI-Studio-pdf-worker` already uses) once `ai-kb` passes ~300–500 MB.
+* **Single-Directory File Cap (`3,000` files):** GitHub Docs flags **`3,000` entries in a single directory** as the threshold where Git trees and UI operations degrade ``.
+  * At `35 KB`/pack, ~`5,000–6,000` chats synced to `[KB]` puts **`> 3,000` files** inside `_ai_bundles/packs/` and `_ai_bundles/cold/` each.
+  * *Fix:* Shard pack output into subject subfolders (`_ai_bundles/packs/<subject>/<pack>-pN.md`) when a single folder grows past ~2,000 files.
+
+#### 4. **Months 4–8 (~10,000+ chats): Google Drive `15 GB` & GitHub Pages `1 GB` Site Cap**
+* **GitHub Pages Hard Limit (`1 GB` published site):** Published GitHub Pages sites (`_site/`) fail to deploy past **`1 GB`** (with a `100 GB/mo` soft bandwidth limit) `` ``.
+  * At `~15 KB`/chat, `22,000` chats in `packs/` (`330 MB`) + `cold/` (`330 MB`) + `distilled/` + `audio/` (`~15 MB`) approaches **`~700 MB – 1 GB`** inside `_site/_ai_bundles/`.
+  * *Fix:* Don't tag every disposable daily chat `[kb]`—only tag high-value study/reference chats (`~15–25/day`), **or** archive older >90-day raw chats out of `_ai_bundles/packs` & `cold/` while keeping their tiny `~1.5 KB` **`distilled/`** cards (`22,000` distilled cards = only **`~33 MB`**!).
+* **Google Drive (`15 GB` free consumer account):** Raw JSON + Markdown (`~440 MB` for 22K chats) is tiny, **but rendered PDFs in `AI Studio PDF`** (especially chats with screenshots/DI images at `0.4–3 MB` each) will eventually fill a `15 GB` shared Drive.
+
+#### 5. **Months 9–12 (~20,000+ chats): Apps Script `90 min/day` + `_sync_state.json` Size & `embeddings.json`**
+* **Apps Script Quotas:** Consumer `@gmail.com` accounts get **`6 min` max per run**, **`90 min/day` total trigger runtime**, and **`20,000` `UrlFetch` calls/day** `` ``. Your incremental `modifiedDate` scan handles this cleanly, *until* `_sync_state.json` grows beyond `~5–10 MB` (`20,000+` files), which slows down `JSON.parse`/`setContent` on every hourly trigger and `doPost`.
+* **`tracker/embeddings.json`:** Even compressed in `float16` base64 (`~2.1 KB`/doc), `22,000` docs = **`~46 MB`** (`GitHub` warns at **`50 MB`** and hard-blocks single files at **`100 MB`** `` ``). Switching to sharded files (`tracker/embeddings-YYYY.json` or binary `.npy` via Git LFS / pruning old cache) keeps every file well under `50 MB`.
+
+### Bottom Line: What You Should Actually Do
+You have plenty of headroom for the next **1–2 months** right now as-is. Before you pass **~1,500–2,000 KB files**, only **three habits/tweaks** keep this stack running effortlessly through SBI PO 2027:
+1. **Be selective with `[kb]`** (sync valuable study/error/mock chats to `ai-kb`, leave throwaway chats in Drive) so `_site/` stays far below `1 GB`.
+2. **Swap `semantic.py`'s cosine loop to `numpy` (`M @ M.T`)** once you pass ~1,000 docs.
+3. **Add a monthly `Squash Git History` workflow to `ai-kb`** (keeping your `audio/` 7-day rolling window, which already prevents audio bloat).
+
+## User
+
+Isn't our semantic.py fine-tuned per subject?
+
+## Model
+
+**No — right now `semantic.py` is global across all subjects, not fine-tuned or partitioned per subject.**
+
+Specifically, in your current `semantic.py`:
+1. **Same model for all subjects:** It uses off-the-shelf `gemini-embedding-001` (`768` dims, `taskType: "SEMANTIC_SIMILARITY"`) + global corpus TF-IDF—there is no subject-specific model fine-tuning.
+2. **Global `N × N` comparison (by design):** Every document (`chats/`, `core/`, `kb/`) is compared against **every other document across all folders**, with a `+0.02` `cross_bonus` for cross-subject matches (`miscellaneous` ↔ `maths` ↔ `core` ↔ `kb`). That is why `semantic.py` hits `O(N²)` globally rather than `Σ(N_subject²)` as your repo grows.
+3. **Where subject awareness currently appears:** Only in `SUBJECT_ALIASES` normalization (`quant` → `maths`), prepending `"Subject: {subj}"` to the embedded text, and grouping leftover unclustered singletons by `subject` inside `cluster_documents()`.
+
+### Should We Tune `semantic.py` Per Subject?
+You **shouldn't silo** subjects completely (or you lose cross-folder linking for `miscellaneous` chats and mock-to-topic bridges), **but three lightweight subject-tuning improvements work really well** once your repo grows:
+
+1. **Subject-Calibrated Similarity Thresholds:**
+   * Two unrelated `Quant` chats naturally share surface words (`SBI PO`, `ratio`, `mains`, `percentage`), inflating similarity, while `English` ↔ `GA` shares fewer raw tokens.
+   * Requiring a stricter threshold within dense subjects (e.g., `>= 0.68` for `maths ↔ maths` or `reasoning ↔ reasoning`) and `>= 0.60` for cross-subject bridges (`miscellaneous ↔ core`) makes links noticeably sharper.
+2. **Subject-Weighted Concept Anchoring:**
+   * Passing canonical `mistakes[].topic` tags from `distill.py` (`DI - Tabular & Bar/Line`, `Puzzles - Floor/Flat/Box`) explicitly into `concepts` with higher weight prevents a *Time & Work* chat from matching a *Profit & Loss* chat just because both say "Quant Mains."
+3. **Speed Without Losing Cross-Subject Links (`numpy`):**
+   * Rather than restricting comparisons strictly inside each subject to dodge `O(N²)`, switching `pair_similarity` to vectorized **`numpy` (`M @ M.T`)** keeps full cross-subject search under **0.5 seconds** even at `10,000` documents.
+
+## User
+
+Does numpy compromise quality?
+
+## Model
+
+**No — zero quality loss.** `numpy` computes the exact same mathematical dot products, just in compiled C/BLAS instead of slow Python `for` loops.
+
+### Why Quality Stays 100% Identical
+1. **Exact same math:** Pure Python's `sum(x * y for x, y in zip(a, b))` and `numpy`'s `M @ M.T` calculate the exact same cosine similarity over your `768`-dim `gemini-embedding-001` vectors. Since `tracker/embeddings.json` stores `float16`, running `M @ M.T` in `float32` or `float64` preserves 100% of the precision.
+2. **Full hybrid scoring stays intact:** As long as we keep your hybrid formula (`0.80 * gemini_cos + 0.12 * tfidf_cos + 0.08 * tag_jaccard`)—by vectorizing dense + TF-IDF matrices to pull the top ~25 candidates per doc and applying exact `tag_jaccard` on those—the rankings and scores are **mathematically identical** to your current `semantic.py`, just **~500x–1,000x faster** (`< 1s` vs `20+ min` at 3,000+ docs).
+
+### The Only Trade-Off
+* `numpy` is an external package (not Python stdlib), so `.github/workflows/build-kb.yml` just adds `pip install numpy` (~2 seconds on `ubuntu-latest`).
+* You don't need to rush switching today—your current pure-Python `semantic.py` works fine right now and only needs the `numpy` upgrade once your repo approaches **~1,000–1,500+ documents**.
+
+## User
+
+How can I use my dashboard page effectively?
+
+## Model
+
+Your dashboard is live and clean (`26 packs`, `4 semantic clusters`, `258d` to Prelims). Here is the fastest daily workflow for getting the most out of every button and tab on that screen:
+
+### 1. The 4 Top Quick Buttons (Start Any AI Studio Chat in 1 Tap)
+* **Daily Study / Mock Review (`Copy Core + Recent`):** Your default opener. Loads `hot-core.md` (Mentor Profile, `Due Today` spaced-repetition queue, Mistake Radar, Mock Scoreboard, Semantic Synthesis) + `hot-recent.md` (last 14 days' summaries). Paste into Turn 1 when starting a Maths, Reasoning, English, or mock-analysis session.
+* **Quick Question (`Copy Core Only`):** Use when you only want your profile + mistake radar without the 14-day recent digest.
+* **Search Across Everything (`Copy llms.txt (2-Level)`):** Starts a 2-turn discovery loop—AI reads the master index first, picks the right Topic Index (`llms-*.txt`) or Semantic Cluster, and then loads only the `1–8` exact packs needed.
+* **Unsure Which Folder (`Copy llms-semantic.txt`):** Best when a topic spans multiple folders (or landed in `miscellaneous`)—routes by concept clusters and flags duplicate files.
+
+### 2. How to Use Each of the 5 Tabs
+
+#### `📚 Subject Packs` (Deep Study & Exact Reference)
+* **Fastest overview (`Distilled` cards):** Copy **`Distilled (All)`** or **`Distilled: English`** (`1 URL`) whenever you want high-density summaries of multiple chats without burning context on raw transcripts.
+* **Cross-linked deep dive (`+Links` button):** On smaller packs (`<= 20` URLs), tapping **`+Links`** copies that pack **plus** its top semantically related cross-folder packs in one tap.
+* **Huge packs (`> 20` URLs):** The button automatically switches to **`Copy Index`** so you stay under AI Studio's 20-URL cap (or expand the card → **`Batch P1–P20`** to step through manually).
+* **Custom Mix (`+` button):** Tap **`+`** on 2–3 packs across different subjects; the bottom bar tracks **`X / 20 URLs`** so you never overshoot before tapping **`Copy Mix`**.
+
+#### `🧠 Semantic Clusters` (Cross-Folder Thinking)
+* Groups related notes across folders into `4` (and growing) unified concept packs (`<= 32 KB` each).
+* Tap **`Copy Cluster`** for a crisp combined digest, or **`+Source Packs`** to bundle the cluster digest alongside its full source packs.
+
+#### `🔎 Semantic Search` (Find Any Specific Concept or Error)
+* Search `"adjectives"`, `"Oliveboard"`, `"ratio"`, `"doPost"`, etc., across all indexed files.
+* Tap **`Copy + Related`** on any result to grab that document along with its top semantic neighbor URLs across folders.
+
+#### `🎯 Journey & Mistakes` (Your SBI PO 2027 Tracker)
+* Check your **`258d` Prelims / Mains countdown**, recurring weak topics, and Oliveboard / PracticeMock / Guidely / Smartkeeda scores.
+* **Routine:** Before a practice block, check your top weak topics here → tap **`Copy Core + Recent`** → paste into AI Studio and ask: *"Give me a 10-question timed Mains drill targeting my `Due Today` and top Mistake Radar topics."*
+
+#### `🎙️ Audio & Interview` (Daily 5-Minute Speaking + Commute Audio)
+* **Commute listening:** Play the daily **2-speaker MP3 briefings** (`Daily Study & Mistake Briefing` & `SBI PO Initiation & Interview Drill`) directly on your phone.
+* **Fix conversation initiation freeze (5 min/day):**
+  1. Leave **`🗣️ Conversation Initiation Mode`** ON.
+  2. Tap **`▶ 3-2-1 Start Speaking`** and try to start talking before **`2.0s`** (track your **Avg Start Delay** dropping over time).
+  3. Peek **`Show Framework`** (`O-B-Q` or `P-R-E-P`) only if stuck, then tap **`1–5`** confidence to keep your **Daily Streak** alive.
+  4. Toggle **`🤖 Browser-Only Live AI Coach`** ON whenever you want `gemini-3.8-flash` feedback on filler words/openers or `gemini-3.8-live` voice roleplay (your key stays only in browser `localStorage`), and tap **`Copy [TRACK] Log`** occasionally to save speaking stats into a KB chat.
+
+### Two Quick Setup Habits to Light Up `Maths (0)` & `Reasoning (0)`
+1. **Tag/folder chats in Drive:** Move or save key study chats under **`Google AI Studio/KB/Maths`**, **`Reasoning`**, **`English`**, and **`General Awareness`** (or put `[kb]` on important files) so those `0` tabs populate automatically.
+2. **Keep `core/Mentor Profile.md` in System Instructions:** That `[TRACK | ...]` tag rule is what feeds **`🎯 Journey & Mistakes`**, **`Due Today`**, and your **Daily Audio Briefing** automatically.

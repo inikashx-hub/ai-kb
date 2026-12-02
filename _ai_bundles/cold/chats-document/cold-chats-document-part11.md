@@ -2,790 +2,694 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 11/25]
+## FILE: `chats/document.md` [Part 11/34 · 4. Government Schemes & Initiatives]
 
-188. **What is Jan Samarth Portal?**
+4. **Government Schemes & Initiatives** **342 Qs**
 
-**Answer:** Jansamarth is a one stop digital platform for linking government sponsored loans and subsidies.
+**Years Covered:** 2026 (16) · 2025 (48) · 2024 (48) · 2023 (50) · 2022 (44) · 2021 (53) · 2020 (13) · 2019 (70) **Key Sub-Topics:** Infrastructure Projects · Insurance Schemes · Agricultural Schemes · Skill Development · MSME Support · State Welfare Schemes
 
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Digital Loan Portal · Current Affairs
+**2026 Examinations**
 
-189. **Statement type Qs about Self Help Group proposed under NRLM?**
+1. **Which institution recently (in September 2026) launched the Platform for Aggregating Clean Transport (PACT) under the Electric Freight Accelerator for Sustainable Transport - India (e-FAST India) initiative?**
 
-**Answer:** Not provided in source
+**Answer:** NITI Aayog
 
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Livelihood Mission SHG · Current Affairs
+IBPS PO Mains Exam 2026 · 2026 · Sustainable Transport · Current Affairs
 
-190. **Which of the following Yojana is for senior citizens?**
+2. **In May 2026, the Ministry of Social Justice and Empowerment launched the SHATAYU Geriatric Caregiver Dashboard to strengthen caregiving services for senior citizens. In the acronym SHATAYU, what does the letter 'H' stand for?**
 
-**Answer:** Pradhan Mantri Vaya Vandana Yojana
+**Answer:** Holistic
 
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Pension Schemes · Current Affairs
+IBPS PO Mains Exam 2026 · 2026 · Geriatric Care · Current Affairs
 
-191. **Government of India has increased the insurance premium rates to \_\_\_\_\_\_\_\_ from Rs.**
+3. **Which ministry is implementing the 'Samudra Manthan' - National Offshore Exploration Scheme, approved by the Union Cabinet in July 2026 to boost India's offshore oil and gas exploration?**
 
-**Answer:** 330 per annum for Pradhan Mantri Jeevan Jyoti Bima Yojana (PMJJBY). Rs. 436 per annum
+**Answer:** Ministry of Petroleum and Natural Gas (MoPNG)
 
-IBPS RRB PO Mains Exam 2022 · 2022 · Insurance Scheme Reform · Current Affairs
+IBPS PO Mains Exam 2026 · 2026 · Energy Sector · Current Affairs
 
-192. **Ken-Betwa Link Project (KBLP) is India's 1st River Linking Project between which States?**
+4. **Under the Pradhan Mantri MUDRA Yojana (PMMY), launched to provide institutional credit support to small business units, loans are extended mainly to which category of borrowers?**
 
-**Answer:** Madhya Pradesh & Uttar Pradesh
+**Answer:** Individuals and non-corporate, non-farm micro and small enterprises
 
-IBPS RRB PO Mains Exam 2022 · 2022 · Infrastructure Projects · Current Affairs
+IBPS PO Mains Exam 2026 · 2026 · Credit Scheme · Static Banking & Finance
 
-193. **The Union Cabinet approved the Development of New Greenfield Airport in \_\_\_\_\_\_\_\_\_\_. -** **Dholera, Gujarat**
+5. **Under the Rashtriya Bal Swasthya Karyakram (RBSK) 2.0 Guidelines released in May 2026, children belonging to which age group are covered under the programme's lifecycle-based screening and care approach?**
 
-**Answer:** Not provided in source
+**Answer:** 0-18 years
 
-IBPS RRB PO Mains Exam 2022 · 2022 · Aviation Infrastructure · Current Affairs
+IBPS PO Mains Exam 2026 · 2026 · Health Care · Current Affairs
 
-194. **Which of the following workers are eligible for the 'Donate-a-Pension' scheme?**
+6. **Under the Deendayal Antyodaya Yojana-National Rural Livelihoods Mission (DAY-NRLM), what is the minimum number of members permitted in a Self-Help Group (SHG) formed in remote tribal or difficult areas?**
 
-**Answer:** -Domestic workers, Drivers, Helpers, Care Givers, Nurses.
+**Answer:** 5 members
 
-IBPS RRB PO Mains Exam 2022 · 2022 · Pension Eligibility · Current Affairs
+IBPS PO Mains Exam 2026 · 2026 · Rural Livelihood · Static Banking & Finance
 
-195. **Name the scheme that was launched in 2017 for pushing sports schemes?**
+7. **In which year was the Agricultural Infrastructure Fund (AIF) framework introduced?**
 
-**Answer:** Khelo India Youth Games
+**Answer:** 2020
 
-IBPS RRB PO Mains Exam 2022 · 2022 · Sports Promotion · Current Affairs
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Agri Infrastructure Fund · Static Banking & Finance
 
-196. **In which state PM Narendra Modi lays foundation stone of Multi Modal Logistics Park?**
+8. **The SMILE scheme, implemented by the Ministry of Social Justice and Empowerment, focuses on the comprehensive rehabilitation and welfare of which group of persons?**
 
-**Answer:** -Karnataka
+**Answer:** Transgender welfare
 
-IBPS RRB PO Mains Exam 2022 · 2022 · Logistics Infrastructure · Current Affairs
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Social Welfare Schemes · Current Affairs
 
-197. **Which of the following schemes is to promote women in agriculture?**
-
-**Answer:** Mahila Kisan Sashaktikaran Pariyojana
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Agriculture Women Empowerment · Current Affairs
-
-198. **Union Civil Aviation Minister Jyotiraditya Scindia inaugurated (in March'22) the India's first Drone School in which city?**
-
-**Answer:** Gwalior, Madhya Pradesh
-
-RBI Assistant Mains Exam 2022 · 2022 · Drone School Inauguration · Current Affairs
-
-199. **The Ministry of Civil Aviation announced (in March'22) that the Indian Government planned to develop 220 new airports by which year?**
-
-**Answer:** 2025
-
-RBI Assistant Mains Exam 2022 · 2022 · Infrastructure Development Goal · Current Affairs
-
-200. **Under SIDBI -ARISE Scheme, what is the Maximum Quantum Assistance provided to the borrowers?**
-
-**Answer:** Rs.3 Crore
-
-RBI Assistant Mains Exam 2022 · 2022 · SIDBI Loan Assistance · Current Affairs
-
-201. **Name the MSME Public Procurement Policy Monitoring Portal. -MSME Sambandh**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2022 · 2022 · MSME Procurement Portal · Current Affairs
-
-202. **The PLI scheme was extended to promote MMF. What does the second 'M' in 'MMF' stand for?**
-
-**Answer:** -Made (Man-Made Fabric)
-
-SBI PO Mains Exam 2022 · 2022 · PLI Scheme Details · Current Affairs
-
-203. **Statement based Question -7 PM MITRA parks**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2022 · 2022 · PM MITRA Parks · Current Affairs
-
-204. **Statement based question**
-
-**Answer:** PM Awas Yojana
-
-SBI PO Mains Exam 2022 · 2022 · PM Awas Yojana · Current Affairs
-
-205. **What is the maximum financial assistance provided to any specific projects under SFURTI Scheme?**
-
-**Answer:** -Rs 8 crore
-
-SBI PO Mains Exam 2022 · 2022 · SFURTI Scheme · Static Banking & Finance
-
-206. **Name the program that was launched by the National Commission for Women (NCW) to provide leadership skills to women political leaders. -She is a Changemaker**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2022 · 2022 · NCW Program · Current Affairs
-
-**2021 Examinations**
-
-207. **Which of the following is a Centrally sponsored Road and highway project?**
-
-**Answer:** Bharatmala Pariyojana
-
-IBPS Clerk Mains Exam · 2021 · Infrastructure Projects · Current Affairs
-
-208. **What is the Maturity Period of Senior Citizen Saving Scheme (SCSS)?**
-
-**Answer:** 5years
-
-IBPS Clerk Mains Exam · 2021 · Saving Schemes · Static Banking & Finance
-
-209. **Where was the foundation stone for India's 1st toy manufacturing cluster laid?**
-
-**Answer:** Koppal, karnataka
-
-IBPS Clerk Mains Exam · 2021 · Industrial Development · Current Affairs
-
-210. **PM Modi virtually laid the foundation of 6 \_\_\_\_\_\_\_\_\_ Projects in Indore (Madhya Pradesh), Rajkot (Gujarat), Chennai (Tamil Nadu), Ranchi (Jharkhand), Agartala (Tripura) and Lucknow (Uttar Pradesh), on January, 2021.**
-
-**Answer:** Lighthouse
-
-IBPS Clerk Mains Exam · 2021 · Housing Projects · Current Affairs
-
-211. **Where did PM Modi laid the foundation stone for World's Largest Renewable Energy Park?**
-
-**Answer:** Gujarat
-
-IBPS Clerk Mains Exam · 2021 · Renewable Energy Parks · Current Affairs
-
-212. **FSSAI released guidelines to reduce the permissible level of Trans-Fatty Acids (TFA) in oils and fats to 3% for 2021 & \_\_\_\_% by 2022 from the current permissible limit of 5%?**
-
-**Answer:** 2
-
-IBPS PO Mains Exam · 2021 · Health Guidelines · Current Affairs
-
-213. **What is the total fund outlay approved by the Union cabinet for the Atmanibhar Bharat Rojar Yojana scheme 2020-2023?**
-
-**Answer:** Rs. 22810 cr
-
-IBPS PO Mains Exam · 2021 · Budget Outlay · Current Affairs
-
-214. **Deen Dayal Upadhyay Yojana and eligibility criteria?**
-
-**Answer:** 15 to 35 years
-
-IBPS PO Mains Exam · 2021 · Skill Development · Static GK
-
-215. **The monthly income of a person should be less than \_\_\_\_\_\_\_\_ to be eligible under Pradhan Mantri Shram Yogi Maandhan?**
-
-**Answer:** Rs.15000
-
-IBPS PO Mains Exam · 2021 · Pension Eligibility · Current Affairs
-
-216. **What is the Maximum loan amount for Self Help Groups (SHG) under DAY-NULM?**
-
-**Answer:** Rs 20 lakhs
-
-IBPS RRB Clerk Mains Exam · 2021 · DAY-NULM Loan Limits · Static Banking & Finance
-
-217. **Central Government extended 'FAME India Phase II' scheme till \_\_\_\_\_\_\_\_\_\_.**
-
-**Answer:** March 2024
-
-IBPS RRB Clerk Mains Exam · 2021 · FAME India Phase · Current Affairs
-
-218. **Which Scheme was extended for 5-months by the Central Government until November 2021?**
-
-**Answer:** Pradhan Mantri Garib Kalyan Ann Yojana (PMGKAY)
-
-IBPS RRB Clerk Mains Exam · 2021 · PMGKAY Scheme Extension · Current Affairs
-
-219. **Which Ministry partnered with MoFPI to launch a programme to provide working capital for the PM-FME Scheme (Pradhan Mantri Formalization of Micro Food Processing Enterprises Scheme)?**
-
-**Answer:** Ministry of Rural Development
-
-IBPS RRB Clerk Mains Exam · 2021 · PM-FME Scheme · Current Affairs
-
-220. **What is the Age limit for 'Deen Dayal Upadhyaya Grameen Kaushalya Yojana'?**
-
-**Answer:** 15-35 years
-
-IBPS RRB Clerk Mains Exam · 2021 · Skill Development Schemes · Static Banking & Finance
-
-221. **How much is provided in Jan Dhan yojana by Overdraft Facility?**
-
-**Answer:** 10000 Rupees
-
-IBPS RRB Clerk Mains Exam · 2021 · Jan Dhan overdraft · Static Banking & Finance
-
-222. **What is the premium rate under Pradhan Mantri Fasal Bima Yojana for Kharif crops?**
-
-**Answer:** 2%
-
-IBPS RRB Clerk Mains Exam · 2021 · PMFBY premium rate · Static Banking & Finance
-
-223. **What is Rural self employment training age?**
-
-**Answer:** 18-45 years
-
-IBPS RRB Clerk Mains Exam · 2021 · RSETI training age · Static Banking & Finance
-
-224. **Question related to Pradhan Mantri Krishi Sinchayaee Yojana?**
-
-**Answer:** Content - https://affairscloud.com/rs-4000cr-allocated-to-state-governments-under-per-drop-more- crop-pdmc-component-of-pmksy-for-fy-2020-21/
-
-IBPS RRB Clerk Mains Exam · 2021 · PMKSY scheme info · Current Affairs
-
-225. **What is A denoted in the ASHA scheme?**
-
-**Answer:** Accredited
-
-IBPS RRB Clerk Mains Exam · 2021 · ASHA scheme acronym · Static GK
-
-226. **SAUBHAGYA scheme implemented by which nodal agency?**
-
-**Answer:** Rural Electrical Corporation
-
-IBPS RRB Clerk Mains Exam · 2021 · Saubhagya nodal agency · Static Banking & Finance
-
-227. **In Poshan abhiyan Who are all included?**
-
-**Answer:** Children , Pregnant women and lactating mothers
-
-IBPS RRB Clerk Mains Exam · 2021 · Poshan Abhiyan beneficiaries · Current Affairs
-
-228. **Which government organization recently launched 'Shwas' & 'Arog' - 2 credit delivery schemes to MSME?**
-
-**Answer:** SIDBI
-
-IBPS RRB PO Mains Exam · 2021 · Credit schemes for MSME · Current Affairs
-
-229. **Which is the lead agency for implementing eNAM?**
-
-**Answer:** Small Farmers Agribusiness Consortium (SFAC)
-
-IBPS RRB PO Mains Exam · 2021 · eNAM implementation agency · Static GK
-
-230. **What is the Maximum validity period of marks scored in Common Eligibility Test (CET) that is planned to be conducted by the National Recruitment Agency (NRA)?**
-
-**Answer:** 3 years
-
-IBPS RRB PO Mains Exam · 2021 · National Recruitment Agency · Current Affairs
-
-231. **"RAFTAAR" is a Centrally sponsored Agriculture development Scheme. What does the last letter 'R' in 'RAFTAAR' denote?**
-
-**Answer:** Rejuvenation - Remunerative Approaches for Agriculture and Allied sector Rejuvenation (RAFTAAR).
-
-IBPS RRB PO Mains Exam · 2021 · Agriculture scheme expansion · Static GK
-
-232. **NABH is a constituent board under the Quality Council of India for principal accreditation of \_\_\_\_\_\_\_\_\_\_\_\_\_ Hospitals**
-
-**Answer:** Not provided in source
-
-IBPS RRB PO Mains Exam · 2021 · Healthcare accreditation body · Static GK
-
-233. **NITI Aayog and Piramal Foundation launched 'Surakshit Hum Surakshit Tum Abhiyaan' to provide administrative assistance for home-care support to Covid-19 patients in \_\_\_\_\_\_ Aspirational Districts?**
-
-**Answer:** 112 districts
-
-IBPS RRB PO Mains Exam · 2021 · Aspirational district program · Current Affairs
-
-234. **Which is the implementing agency of National SC/ST Hub - a central government scheme to provide a supportive ecosystem for SC/ST entrepreneurs?**
-
-**Answer:** National Small Industries Corporation (NSIC)
-
-IBPS RRB PO Mains Exam · 2021 · SC ST entrepreneurship scheme · Static GK
-
-235. **The CHAMPIONS portal is related to which Sector was launched by PM Modi ?**
-
-**Answer:** MSME(Micro, Small and Medium Enterprises)
-
-IBPS RRB PO Mains Exam · 2021 · MSME Support Portal · Current Affairs
-
-236. **Which scheme among the following is not related to education?**
-
-**Answer:** PRASAD
-
-IBPS RRB PO Mains Exam · 2021 · Scheme Classification · Current Affairs
-
-237. **Which of the following is true about the MGNREGA scheme?**
-
-**Answer:** 100 days
-
-IBPS RRB PO Mains Exam · 2021 · Employment Guarantee Scheme · Current Static GK
-
-238. **Under the aegis of Pradhan Mantri Mudra Yojana (PMMY), what is the loan financing limit in 'Tarun' category?**
-
-**Answer:** -Above 5 lakh and upto 10 lakh
-
-IBPS RRB PO Mains Exam · 2021 · Mudra Loan Categories · Static Banking & Finance
-
-239. **As per the 'Policy on School Bag 2020' School bags should not be more than\_\_\_\_\_\_ of the body weight of students across classes I to X ?**
-
-**Answer:** 10%
-
-IBPS RRB PO Mains Exam · 2021 · Education Policy Guidelines · Current Affairs
-
-240. **What is the loan amount for 'PSB Loans in 59 minutes' scheme to meet the growing need of micro and small enterprises?**
-
-**Answer:** Rs. 1 Lakh to Rs. 5 Crore
-
-IBPS RRB PO Mains Exam · 2021 · MSME Credit Schemes · Static Banking & Finance
-
-241. **Under the scheme of Pradhan Mantri Matsya Sampada Yojana(PMMSY) how much amount has been set to achieve the target of double fisheries exports by FY 2020-25?**
-
-**Answer:** 1,00,000 Crores
-
-IBPS RRB PO Mains Exam · 2021 · Fisheries Development Scheme · Current Affairs
-
-242. **What does 'P' represent in 'TOPS' - a sports promotion scheme by the Ministry of Youth Affairs & Sports?**
-
-**Answer:** Podium (Target Olympic Podium Scheme (TOPS))
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Sports Promotion Scheme · Current Affairs
-
-243. **What is the maximum overdraft facility available for bank accounts opened under Pradhan Mantri Jan Dhan Yojana?**
-
-**Answer:** Rs. 10,000
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Financial Inclusion Scheme · Static Banking & Finance
-
-244. **Fragrance & Flavour Development Centre (FFDC) comes under the administrative control of which Ministry?**
-
-**Answer:** Ministry of MSME
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Ministry Administrative Control · Static GK
-
-245. **NIRVIK Scheme or Niryat Rin Vikas Yojana is related to which sector?**
-
-**Answer:** Exports
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Export Promotion · Current Affairs
-
-246. **Which is the 1st Indian City to provide 24\*7 drinking water supply?**
-
-**Answer:** Puri
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Urban Infrastructure · Current Affairs
-
-247. **What is the maximum corpus allocated for the 'Agriculture Infrastructure Fund (AIF)' scheme?**
-
-**Answer:** Rs. 1 lakh crore
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Agricultural Funding · Current Affairs
-
-248. **How many different pension plans are available under Atal Pension Yojana?**
-
-**Answer:** 5 plans (Rs 1000, 2000, 3000, 4000 & 5000)
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Pension Plans · Static Banking & Finance
-
-249. **What is the duration of PLI schemes announced by the Central government?**
-
-**Answer:** 5 years
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · PLI Scheme Duration · Current Affairs
-
-250. **Government proposed to implement \_\_\_\_\_\_ model, after the success of the Indian Hockey team in the Tokyo Olympics.**
-
-**Answer:** Odisha
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Sports Infrastructure Model · Current Affairs
-
-251. **Which of the following schemes by UGC is related to e-learning?**
-
-**Answer:** SWAYAM
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Education Initiatives · Current Affairs
-
-252. **\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_ is National Mission for Financial Inclusion to ensure access to financial services, namely, Banking/ Savings & Deposit Accounts, Remittance, Credit, Insurance, Pension in an affordable manner.**
-
-**Answer:** Pradhan Mantri Jan-Dhan Yojana (PMJDY)
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Financial Inclusion Scheme · Static Banking & Finance
-
-253. **Name the mobile app launched by the Central Government for the 'One Nation One Ration Card' Scheme.**
-
-**Answer:** Mera Ration app
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Digital Governance · Current Affairs
-
-254. **On December 16, Union Cabinet has approved the proposal to conduct spectrum auction worth Rs.**
-
-**Answer:** 3,92,332.70 crore to offer a total of\_\_\_\_\_\_\_\_\_\_\_\_\_(Megahertz)- 2251.25 MHz
-
-SBI PO Mains Exam · 2021 · Spectrum Auction · Current Affairs
-
-255. **Under the Modified scheme of producing ethanol from feed stocks such as Sugarcane , cereals etc ,what percentage of interest subvention to be provided for five years ?**
-
-**Answer:** 6% per annum
-
-SBI PO Mains Exam · 2021 · Ethanol Scheme · Current Affairs
-
-256. **The foundation stone of 6 light house projects was laid by PM Modi in 6 states, the project which is related to?**
-
-**Answer:** Housing
-
-SBI PO Mains Exam · 2021 · Light House Project · Current Affairs
-
-257. **Related to features of PMVVY - Pradhan Mantri Matru Vandana Yojana ?**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam · 2021 · PMVVY Details · Current Affairs
-
-258. **The duration of the government launched Agriculture Infrastructure Fund scheme will be from?**
-
-**Answer:** -FY 2020 to 2029
-
-SBI PO Mains Exam · 2021 · Agriculture Infrastructure · Current Affairs
-
-259. **PM Modi launched the Central Sector Scheme (CSS) of financing facilities under the Agriculture Infrastructure Fund worth of ?**
-
-**Answer:** 1 Lakh crore
-
-SBI PO Mains Exam · 2021 · Agriculture Infra Fund · Current Affairs
-
-**2020 Examinations**
-
-260. **By which year India will achieve target of 175GW renewable energy generation?**
-
-**Answer:** 2022.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Renewable energy target · Current Affairs
-
-261. **The Pradhan mantri Kisan Samman Nidhi Yojana provides RS.2000 to farmers in how many monthly installments?**
-
-**Answer:** 3 monthly installments in 4 quarters.
-
-IBPS Clerk Mains Exam 2020 · 2020 · PM Kisan payout · Current Affairs
-
-262. **What is the maximum limit in kishore category of PM mudra Yojana?**
-
-**Answer:** Maximum limit: Rs. 5 Lakh.
-
-IBPS Clerk Mains Exam 2020 · 2020 · PM Mudra limit · Static Banking & Finance
-
-263. **CLCSS Scheme is to facilitate technology up-gradation in MSEs by providing an upfront capital subsidy of \_\_\_\_\_\_.**
-
-**Answer:** up to Rs 1 crore.
-
-IBPS Clerk Mains Exam 2020 · 2020 · CLCSS scheme subsidy · Static Banking & Finance
-
-264. **To how many sub sectors, CLCSS provides investment for technology upgradation in MSME**
-
-**Answer:** 51 sub sectors
-
-IBPS Clerk Mains Exam 2020 · 2020 · CLCSS sub-sectors · Static Banking & Finance
-
-265. **Cabinet approves Rs 1810 crore Investment Proposal of 210 MW Luhri Stage-I Hydro Power Project is located at?**
+9. **Which Indian state became the first to introduce Aadhaar-based face authentication (FaceAuth) for ration distribution under the Public Distribution System (PDS)?**
 
 **Answer:** Himachal Pradesh
 
-RBI Assistant Mains 2020 · 2020 · Infrastructure Projects · Current Affairs
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Digital Governance · Current Affairs
 
-266. **Target of Pradhan Mantri Kisan Urja Suraksha Utthan Mahabhiyan (PM-Kusum) scheme**
+10. **"Which digital platform serves as the primary provider of government SMS services in India?**
 
-**Answer:** 20 Lakhs Farmers
+**Answer:** Mobile Seva
 
-SBI Clerk Mains 2020 · Shift 1 · 2020 · PM Kusum Targets · Current Affairs
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Digital Platforms · Current Affairs
 
-267. **Mission Karmayogi scheme is launched for?**
+11. **PM-SGMBY (Pradhan Mantri Surya Ghar muft Bijli Yojana) has been extended till which date?**
 
-**Answer:** Civil Services reform
+**Answer:** March 2027
 
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Civil Service Reform · Current Affairs
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Energy Schemes · Current Affairs
 
-268. **The government will facilitate doubling of milk processing capacity by which year?**
+12. **What is the name of the government-launched shop/brand for promoting and selling products made by Self-Help Groups (SHGs)?**
+
+**Answer:** SARAS (or e-SARAS)
+
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · SHG Branding · Current Affairs
+
+13. **Pradhan Mantri Kaushal Vikas Yojana (PMKVY), aimed at providing skill training to youth, was launched in which year?**
+
+**Answer:** 2015
+
+SBI PO Mains Exam 2026 · 2026 · Skill Development Schemes · Current Static GK
+
+14. **Which government scheme is aimed at promoting floating solar power projects on water bodies in India?**
+
+**Answer:** PM Surya Sarovar Yojana
+
+SBI PO Mains Exam 2026 · 2026 · Renewable Energy Schemes · Current Affairs
+
+15. **In the BHAVYA initiative, which aims to develop plug-and-play industrial parks, what does the letter 'V' stand for?**
+
+**Answer:** Vikas
+
+SBI PO Mains Exam 2026 · 2026 · Industrial Development Initiatives · Current Affairs
+
+16. **Name the digital platform used for the issuance, storage and verification of government documents and certificates?**
+
+**Answer:** Digilocker
+
+SBI PO Mains Exam 2026 · 2026 · Digital India Platforms · Current Static GK
+
+**2025 Examinations**
+
+17. **What is the biometric Aadhaar-based Digital Life Certificate issued for pensioners called?**
+
+**Answer:** Jeevan Pramaan
+
+IBPS Clerk Mains Exam 2025 · 2025 · Digital Life Certificate · Current Affairs
+
+18. **Who is the Brand Ambassador for the Viksit Bharat Buildathon 2025 launched by the Ministry of Education and Atal Innovation Mission, NITI Aayog?**
+
+**Answer:** Shubhanshu Shukla
+
+IBPS Clerk Mains Exam 2025 · 2025 · Innovation Campaigns · Current Affairs
+
+19. **What is the upper age limit for enrollment in the Pradhan Mantri Jeevan Jyoti Bima Yojana (PMJJBY)?**
+
+**Answer:** 50 years (18-50 years)
+
+IBPS Clerk Mains Exam 2025 · 2025 · Insurance Schemes · Static Banking & Finance
+
+20. **A Producer Organization (PO) is a legal entity formed by which of the following?**
+
+**Answer:** farmers, fishermen, and artisans
+
+IBPS Clerk Mains Exam 2025 · 2025 · Agricultural Cooperatives · Static GK
+
+21. **Which of the following projects were launched during the Wildlife Week 2025 celebrations in Dehradun?**
+
+**Answer:** Project Dolphin, Project Sloth Bear, Project Gharial, Tiger Reserve
+
+IBPS Clerk Mains Exam 2025 · 2025 · Wildlife Conservation · Current Affairs
+
+22. **How many digits are there in the Unique Disability ID (UDID) card number in India?**
+
+**Answer:** 18
+
+IBPS Clerk Mains Exam 2025 · 2025 · Disability ID Cards · Current Affairs
+
+23. **What is the total budgetary outlay and the revised lending period end date of the PM Street Vendor's AtmaNirbhar Nidhi (PM SVANidhi) Scheme, as approved by the Union Cabinet in August 2025?**
+
+**Answer:** Rs. 7,332 crore - 31 March 2030
+
+IBPS PO Mains Exam 2025 · 2025 · PM SVANidhi Scheme · Current Affairs
+
+24. **In April 2025, the Union Cabinet approved the 2nd phase of the Vibrant Villages Programme (VVP-II) to be implemented in select strategic villages. How many states and Union Territories are covered under this phase?**
+
+**Answer:** 17
+
+IBPS PO Mains Exam 2025 · 2025 · Vibrant Villages Programme · Current Affairs
+
+25. **The BHAVISHYA Portal is an integrated online system for \_\_\_\_\_\_\_\_\_\_.**
+
+**Answer:** Pension Sanction & Pension Tracking System
+
+IBPS PO Mains Exam 2025 · 2025 · Pension Portals · Current Static GK
+
+26. **Statement Question related to Soil Health Card**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2025 · 2025 · Agricultural Schemes · Current Static GK
+
+27. **PM-ABHIM is a comprehensive initiative launched to strengthen the country's public infrastructure and enhance its capacity to manage future emergencies. What does the letter 'H' in PM-ABHIM stand for?**
+
+**Answer:** Health (PM-ABHIM - Pradhan Mantri Ayushman Bharat Health Infrastructure Mission)
+
+RRB PO Mains Exam 2025 · 2025 · Health Sector Schemes · Current Affairs
+
+28. **PM Kaushal Vikas Yojana launch date**
+
+**Answer:** 2015
+
+RRB PO Mains Exam 2025 · 2025 · Skill Development · Static GK
+
+29. **Gifts received by the President of India are auctioned online in which portal?**
+
+**Answer:** E-Upahaar
+
+RRB PO Mains Exam 2025 · 2025 · E-Governance Portals · Current Affairs
+
+30. **National critical mission launched year ?**
 
 **Answer:** 2025
 
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Agricultural Targets · Current Affairs
+RRB PO Mains Exam 2025 · 2025 · Mission Launch Year · Current Affairs
 
-269. **Allocation of bharat net programme, will link 100,000 gram panchayat?**
+31. **What does the letter 'U' stand for in PM-JUGA?**
 
-**Answer:** 6000 cr
+**Answer:** Unnat
 
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Telecom Infrastructure · Current Affairs
+RRB PO Mains Exam 2025 · 2025 · Scheme Nomenclature · Current Affairs
 
-270. **Name the Next Generation Startup Challenge Contest to further boost startups and software products with special focus on Tier-II towns of India?**
+32. **What is the name of India's primary themed tourist trains launched by Indian Railways (IRCTC) to offer cultural and historical circuit tours?**
 
-**Answer:** Chunauti
+**Answer:** Bharat Gaurav
 
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Startup Initiatives · Current Affairs
+RRB PO Mains Exam 2025 · 2025 · Railway Tourism Schemes · Static GK
 
-271. **Union Cabinet has approved implementation of Strengthening Teaching-Learning and Results for States (STARS) project to Strengthen?**
+33. **What is the new reserve price of rice for the Open Market Sale Scheme (OMSS) set by the government for 2024-25?**
 
-**Answer:** For Improving School Education Systems
+**Answer:** Rs.2250 per quintal
 
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Education Scheme · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · OMSS Rice Price · Current Affairs
 
-272. **AMRUT (Atal Mission for Rejuvenation and Urban Transformation) scheme was launched for?**
+34. **The Union Minister, Department of Fisheries, Ministry of Fisheries, Animal Husbandry and Dairying Shri Rajiv Ranjan Singh alias Lalan Singh inaugurated and laid the foundation for 50 key projects worth Rs. 50 crores under Pradhan Mantri Matsya Sampada Yojana (PMMSY) covering all North East Region States Except Arunachal Pradesh and \_\_\_\_\_\_\_?**
 
-**Answer:** Piped water supply to households in urban areas
+**Answer:** Mizoram
 
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Urban Development · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Fisheries Projects · Current Affairs
 
-**2019 Examinations**
+35. **What is the total budget outlay approved by the Government of India (GoI) for the Watershed Development Component of Pradhan Mantri Krishi Sinchayee Yojana 2.0 (WDC-PMKSY 2.0) for the period 2021-2026?**
 
-273. **Food delivery apps to have a hygiene rating in which state**
+**Answer:** Rs.8314 crore
 
-**Answer:** Punjab
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · PMKSY Watershed · Current Affairs
 
-CWC Junior Superintendent Mains Exam 2019 · 2019 · State Initiatives · Covered in AC
+36. **What is the maximum age limit for women to be eligible for the 'Bima Sakhi Yojana'?**
 
-274. **Which committee submits the Draft National Educational Policy to the Human Resource Development Ministry?**
+**Answer:** 18 to 70 years
 
-**Answer:** K. Kasturirangan committee
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Bima Sakhi Yojana · Current Affairs
 
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Education Policy · Covered in AC
+37. **Which Indian state achieved 100% district coverage in the Kharif Digital Crop Survey?**
 
-275. **The maiden of agriculture export policy was announced by which state government?**
+**Answer:** Uttar Pradesh, Madhya Pradesh, Gujarat, and Odisha
 
-**Answer:** Uttar Pradesh
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Digital Crop Survey · Current Affairs
 
-EPFO Assistant Mains Exam 2019 · 2019 · State Agriculture Policies · Current Affairs
+38. **How many digits are there in the unique Ayushman Bharat Health Account (ABHA) number assigned to individuals in India's digital healthcare system?**
 
-276. **What is the age limit of Pradhan Mantri Laghu Vyapari Maan Dhan Yojana?**
+**Answer:** 14 digit
 
-**Answer:** 18-40 years
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · ABHA Number Details · Current Affairs
 
-EPFO Assistant Mains Exam 2019 · 2019 · Pension Schemes · Current Affairs
+39. **India's first organic fisheries cluster, launched under the Pradhan Mantri Matsya Sampada Yojana (PMMSY) initiative, is located in which district?**
 
-277. **The pension fund to be managed as an equal amount under Pradhan mantra Kisan yojana by which organization?**
+**Answer:** Soreng, Sikkim
 
-**Answer:** Life Insurance Corporation (LIC)
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Fisheries Cluster · Current Affairs
 
-EPFO Assistant Mains Exam 2019 · 2019 · Insurance Managed Funds · Current Affairs
+40. **Energy Efficiency Services Limited (EESL) is a joint venture of PSUs under the Ministry of Power, Government of India**
 
-278. **The Ministry of Statistics and Programme Implementation (MOSPI) has started conducting the 7th Economic Census (EC) for the year 2019 that commenced in which state?**
+**Answer:** Not provided in source
 
-**Answer:** Tripura
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · EESL Overview · Static Banking & Finance
 
-EPFO SSA Mains Exam 2019 · 2019 · Census & Surveys · Current Affairs
+41. **Sarbananda Sonowal unveiled a policy for cargo promotion, "Jalvahak," incentivising movement of long-haul cargo. It offers reimbursement of up to 35% of total operating expenditure incurred while transporting cargo via waterways on rivers Ganga (NW1), Brahmaputra (NW2) & Barak (NW16).**
 
-279. **Which state has become 1st Indian state to implement biofuel policy?**
+**Answer:** Not provided in source
 
-**Answer:** Rajasthan
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Jalvahak Policy · Current Affairs
 
-EPFO SSA Mains Exam 2019 · 2019 · State Policies · Current Affairs
+42. **"Bharat Startup Knowledge Access Registry (BHASKAR)" platform of DPIIT**
 
-280. **Which state became the first state to unveiled bio-fencing to protect the mangroves from waste?**
+**Answer:** related question
 
-**Answer:** Mumbai, Maharashtra
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · BHASKAR Platform · Current Affairs
 
-EPFO SSA Mains Exam 2019 · 2019 · Environment Schemes · Current Affairs
+43. **Cabinet approved the launching of the "National Mission on Natural Farming (NMNF)" as a standalone Centrally Sponsored Scheme with an outlay of**
 
-281. **The Ministry of New and Renewable Energy denounced a report that may miss the renewable energy target by 42 percent, and asserted that the clean solar power capacity by 2022 will exceed the goal of how much gigawatts?**
+**Answer:** Rs 2481 Cr
 
-**Answer:** 175 GW
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Natural Farming Mission · Current Affairs
 
-EPFO SSA Mains Exam 2019 · 2019 · Renewable Energy · Current Affairs
+44. **DigiLocker, a flagship initiative under the Digital India program, is developed by which organisation?**
 
-282. **The National Institution for Transforming India (NITI) Aayog, was formed on**
+**Answer:** National e-Governance Division (NeGD)
 
-**Answer:** January 1, 2015
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Digital India Program · Current Affairs
 
-ESIC UDC Mains Exam 2019 · 2019 · NITI Aayog · Covered in AC
+45. **Nirmala Sitharaman announced an extension of "Jal Jeevan Mission (JJM)" till 2028 with outlay of Rs 67,000 Cr.**
 
-283. **The inventor of Zero Budget Natural Farming (ZBNF)**
+**Answer:** JJM was launched in Aug 2019.
 
-**Answer:** Subhash Palekar
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Jal Jeevan Mission · Current Affairs
 
-ESIC UDC Mains Exam 2019 · 2019 · Agriculture Innovations · Static GK
+46. **The Union Cabinet has approved phase two of the Vibrant Villages Programme (VVP-II) for the comprehensive development of strategic villages along all international land borders, with a total outlay of\_\_\_\_\_\_ Rs 6,839 crore**
 
-284. **Which color number plated named by GOI for Electric Vehicles**
+**Answer:** Not provided in source
 
-**Answer:** Green
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Vibrant Villages Programme · Current Affairs
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Electric Vehicle Policy · Covered in AC
+47. **Under the Credit Linked Capital Subsidy Scheme, the Government of India provides an upfront capital subsidy of how much % on the value**
 
-285. **The first tree ambulance launched in**
+**Answer:** 25%
 
-**Answer:** Chennai
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Subsidy Schemes · Static Banking & Finance
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Civic Innovation Project · Covered in AC
+48. **Udyam Registration Number (URN) related question**
 
-286. **Union Jal Shakti Minister, Shri Gajendra Singh Shekhawat, announced the commencement of the Jal Shakti Abhiyan**
+**Answer:** Not provided in source
 
-**Answer:** a campaign for water conservation and water security.
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · MSME Registration · Static Banking & Finance
 
-FCI Mains Exam 2019 · 2019 · Water Conservation · Covered in AC
+49. **Niveshak Didi launched by which organisation**
 
-287. **The Chairman of the Committee for Draft National Education Policy**
+**Answer:** Investor Education and Protection Fund Authority
 
-**Answer:** Dr. K. Kasturirangan
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Investor Awareness · Current Affairs
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Education Policy · Covered in AC
+50. **Phase of Pradhan Mantri Gram sadak Yojana (PMGSY)?**
 
-288. **Which plan is exclusively designed for female lives having Aadhaar Card?**
+**Answer:** Not provided in source
 
-**Answer:** LIC's Aadhaar Shila Plan
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Rural Infrastructure · Current Affairs
 
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · LIC Products · Static Banking & Finance
+51. **In which city was the first campus of the Indian Institute of Creative Technology (IICT) at the NFDC Complex inaugurated?**
 
-289. **The brand ambassador of Eat right movement launched by FSSAI is**
+**Answer:** Not provided in source
 
-**Answer:** Rajkummar Rao
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Educational Institutions · Current Affairs
 
-IBPS Clerk Mains Exam 2019 · 2019 · Brand Ambassador · Current Affairs
+52. **Question related to Swasth Nari Sashakt Parivar Abhiyaan (SNSPA)**
 
-290. **India to cut 30-35% of carbon emission by which year?**
+**Answer:** Not provided in source
 
-**Answer:** 2030
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Social Welfare · Current Affairs
 
-IBPS Clerk Mains Exam 2019 · 2019 · Climate Targets · Static GK
+53. **Union Cabinet, chaired by Prime Minister (PM) Narendra Modi has approved \_\_\_\_\_\_ for new sub-scheme named 'Modernisation of Command Area Development and Water Management (M-** **CADWM)' under the Pradhan Mantri Krishi Sinchayee Yojana (PMKSY) for the period 2025-2026.**
 
-291. **Jan Dhan Darshak" app launched by**
+**Answer:** Rs 1600cr
 
-**Answer:** Ministry of Finance
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Water Management · Current Affairs
 
-IBPS Clerk Mains Exam 2019 · 2019 · Financial Apps · Covered in AC
+54. **What is the annual premium for the Pradhan Mantri Jeevan Jyoti Bima Yojana (PMJJBY)?**
 
-292. **Which is the first central government healthcare center to have a robotic surgery facility?**
+**Answer:** Rs.436 per annum.
 
-**Answer:** Safdarjung Hospital
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Insurance Schemes · Static Banking & Finance
 
-IBPS PO Main Exam 2019 · 2019 · Healthcare Infrastructure · Current Affairs
+55. **The Garima Greh scheme provides free shelter to which community?**
 
-293. **Which state has become the first state in the country to get the law on contract farming?**
+**Answer:** transgender persons.
 
-**Answer:** Tamil Nadu
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Social Inclusion · Current Affairs
 
-IBPS PO Main Exam 2019 · 2019 · State Level Reforms · Current Affairs
+56. **Which of the following Co-developed the Zoowin Portal which was launched by the Ministry of Health and Family Welfare (MoHFW) in March 2025?**
 
-294. **Which state government has launched the ABADHA scheme?**
+**Answer:** UNDP
 
-**Answer:** Odisha
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Health Portals · Current Affairs
 
-IBPS PO Main Exam 2019 · 2019 · State Government Schemes · Current Affairs
+57. **Which department organized the Krishi-Decision Support System (DSS) platform in August 2024?**
 
-295. **President Ram Nath Kovind has been launched Global Alumni Endowment Fund to which institute?**
+**Answer:** Department of Agriculture & Farmers' Welfare.
 
-**Answer:** IIT Delhi
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Agricultural Technology · Current Affairs
 
-IBPS PO Main Exam 2019 · 2019 · Educational Initiatives · Current Affairs
+58. **The National Green Hydrogen Mission in India aligns with \_\_\_\_\_ SDG Goals?**
 
-296. **Indian Railways' which zone conducted 'Operation Dhanush' against ticket touts involved in e-** **ticketing?**
+**Answer:** Not provided in source
 
-**Answer:** Central Railway zone
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Green Hydrogen Mission · Current Affairs
 
-IBPS PO Main Exam 2019 · 2019 · Railway Operations · Current Affairs
+59. **The PM VIKAS scheme, formally named Pradhan Mantri Virasat Ka Samvardhan, is an integrated initiative by the Ministry of Minority Affairs that combines five existing schemes**
 
-297. **UGC STRIDE scheme is related to**
+**Answer:** Not provided in source
 
-**Answer:** Research
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Minority Welfare Schemes · Current Affairs
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Educational Scheme · Covered in AC
+60. **Cabinet approves construction of 6- lane access controlled Greenfield Highway in Which State?**
 
-298. **FSSAI plans compulsory display of which color-coding for packed food with high fat, sugar, salt content**
+**Answer:** Not provided in source
 
-**Answer:** RED colour-coding
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Infrastructure Development · Current Affairs
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Food Safety Norms · Covered in AC
+61. **About Rashtriya gokul mission milk production?**
 
-299. **The Swachh Survekshan 2019, the fourth edition of the annual cleanliness survey of Urban India was launched by**
+**Answer:** 63.55%
 
-**Answer:** Ministry of Housing and Urban Affairs(MoHUA)
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Livestock Schemes · Current Affairs
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Cleanliness Survey · Covered in AC
+62. **Development of \_\_\_\_\_ Coastal Fishermen Villages as Climate Resilient Coastal Fishermen Villages(CRCFV) under the Pradhan Mantri Matsya Sampada Yojana**
 
-300. **India's first Aqua Mega Food Park commissioned in**
+**Answer:** 100
 
-**Answer:** Andhra Pradesh
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Fisheries Development · Current Affairs
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Mega Food Parks · Covered in AC
+63. **Project bamboo northeast center share?**
 
-301. **Electric Vehicles to get which color Number Plates In India**
+**Answer:** Not provided in source
 
-**Answer:** Green
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · North East Development · Current Affairs
 
-IBPS RRB PO Mains Exam 2019 · 2019 · EV Policies · Covered in AC
+64. **Cabinet Approval on Railway line projects (Andhra Pradesh, Telangana states involved )**
 
-302. **The full form of SHREYAS is**
+**Answer:** Not provided in source
 
-**Answer:** Scheme for Higher Education Youth in Apprenticeship and Skills
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Railway Infrastructure · Current Affairs
 
-IDBI Assistant Manager Exam 2019 · 2019 · Educational Schemes · Covered in AC
+**2024 Examinations**
 
-303. **Indian Government has a policy of helping farmers get remunerative prices through**
+65. **Ayushman Bharat Health Account that identifies a citizen of India in the country's digital healthcare ecosystem. How many digits are in ABHA ID number?**
 
-**Answer:** Minimum Support Price (MSP)
+**Answer:** 14 digits
 
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Agricultural Price Policy · Current Affairs
+IBPS Clerk Mains Exam 2024 · 2024 · ABHA Digital Health · Current Affairs
 
-304. **Under which scheme farmers can avail a short-term crop loan up to Rs 3 lakhs at a subsidized interest rate of 7 percent?**
+66. **National Pension System (NPS), the share of a private company in an employee's NPS is up to \_\_\_\_\_ of the employee's basic salary?**
 
-**Answer:** Interest Subvention Scheme
+**Answer:** 14%
 
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Interest Subvention · Covered in AC
+IBPS Clerk Mains Exam 2024 · 2024 · NPS Pension Rules · Static Banking & Finance
 
-305. **Financial Inclusion program launched by govt of India in which more than 12 crore bank accounts were opened is called?**
+67. **Department of Biotechnology introduced the BioE3 policy. Which of the following does not define E3?**
 
-**Answer:** . PMJDY (Pradhan Mantri Jan Dhan Yojana)
+**Answer:** Economy, Environment and Employment
 
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Financial Inclusion · Covered in AC
+IBPS Clerk Mains Exam 2024 · 2024 · BioE3 Policy · Current Affairs
 
-306. **Who launched Micro Bachat Yojana?**
+68. **MSDE Expands Model Skill Loan Scheme; Raises Loan Limit To Rs 7.5 lakh. It gives guarantee against default up to \_\_\_\_\_\_\_ of the loan disbursed?**
 
-**Answer:** LIC
+**Answer:** 75%
 
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Insurance Schemes · Covered in AC
+IBPS Clerk Mains Exam 2024 · 2024 · Skill Loan Scheme · Current Affairs
 
-307. **GOI formulated its forest policy for the first time in which of the following year?**
+69. **Nirbhaya Fund allocations have gone up from Rs 100 crore in the financial year 2023-24 to \_\_\_\_\_\_\_ for the current fiscal.**
 
-**Answer:** 1952
+**Answer:** Rs 200 crore
 
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Environmental Policy · Static GK
+IBPS Clerk Mains Exam 2024 · 2024 · Nirbhaya Fund Allocation · Current Affairs
 
-308. **'Hawa Ane De' is a campaign launched by which ministry**
+70. **What is the maximum interest rate for the Sukanya Samriddhi Yojana scheme?**
 
-**Answer:** Ministry of Environment, Forest and Climate Change
+**Answer:** 8.2%
 
-LIC AAO Mains Exam 2019 · 2019 · Environmental Campaigns · Covered in AC
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Small Savings Schemes · Static Banking & Finance
 
-309. **'Golden Card' Permanent Residency Scheme is launched by**
+71. **'Lakhpati didi yojana' is implemented by which ministry?**
 
-**Answer:** The United Arab Emirates (UAE). Covered in AC
+**Answer:** Ministry of Rural development
 
-LIC AAO Mains Exam 2019 · 2019 · Visa and Residency · Current Affairs
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Social Welfare Schemes · Current Affairs
 
-310. **The Committee for Draft National Education Policy**
+72. **What is the National Mission for Hydrogen (NMH) targeted towards?**
 
-**Answer:** Dr K. Kasturirangan
+**Answer:** 2029-2030
 
-LIC AAO Mains Exam 2019 · 2019 · Committees and Policies · Covered in AC
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Energy Missions · Current Affairs
 
-311. **Haryana Chief Minister Manohar Lal Khattar has invited which country to be the partner country for this year's 'Gita Jayanti Mahotsav'**
+73. **'BharatNet (Rural Braodband Project)' related question?**
 
-**Answer:** Nepal
+**Answer:** Not provided in source
 
-LIC HFL Assistant Exam 2019 · 2019 · State Events · Covered in AC
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Digital Infrastructure · Current Affairs
 
-312. **One Nation-one Ration Card scheme implemented on a pilot basis in four states**
+74. **CCPA issued 'Guidelines for prevention and regulation of greenwashing and misleading environmental claims'**
 
-**Answer:** Gujarat, Maharashtra, Telangana, and Andhra Pradesh
+**Answer:** Not provided in source
 
-LIC HFL Assistant Exam 2019 · 2019 · Public Welfare · Covered in AC
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Consumer Protection · Current Affairs
 
-313. **What is the limit for GST turnover to enroll for Pradhan Mantri Laghu Vyapari Maan-Dhan Yojana (PMLVMDY). Under this scheme, all shopkeepers, retail traders, and self-employed persons are assured a minimum monthly pension of Rs. 3,000/- month after attaining the age of 60 years?**
+75. **Remission of duties & taxes on exported products (RoDTEP) scheme is extended for 1 year till-** **Sep 30,2025**
 
-**Answer:** 1.5 crore
+**Answer:** Not provided in source
 
-LIC HFL Assistant Exam 2019 · 2019 · Pension Scheme · Covered in AC
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Export Incentives · Current Affairs
 
-314. **Paisa scheme platform launched by which bank**
+76. **What is the current market capitalization of GeM (Government e-Marketplace)?**
 
-**Answer:** Allahabad Bank.
+**Answer:** Not provided in source
 
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Banking Linked Schemes · Covered in AC
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · E-Marketplace Data · Current Affairs
 
-315. **'S' in Kusum Scheme stands for**
+77. **The Union Cabinet led by PM Narendra Modi has approved 7 major schemes to improve farmers' lives and increase their incomes with a total budget outlay of Rs 14,235.30 crore. Which of the following schemes gets 1st and 2nd highest allocation?**
 
-**Answer:** Suraksha.
+**Answer:** 1) Crop science for food and nutritional security 2) Digital Agriculture Mission
 
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Scheme Abbreviations · Covered in AC
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Agriculture Schemes · Current Affairs
 
-316. **"Per drop more crop" under which scheme**
+78. **Cabinet approves the implementation of the PMAY-G during FY 2024-2025 to 2028-2029 with an outlay of Rs.3,06,137 crore, Including the state share of \_\_\_\_\_\_\_\_\_\_\_?**
 
-**Answer:** Pradhan Mantri Krishi Sinchayee Yojana.
+**Answer:** Rs 1 Lakh crore
 
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Agricultural Schemes · Covered in AC
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Housing Schemes · Current Affairs
 
-317. **The state which is set to become the first state in India to roll out Universal Basic Income**
+79. **Union minister Dr Jitendra singh announced the establishment of 4 T-Hubs?**
 
-**Answer:** Sikkim
+**Answer:** Not provided in source
 
-NIACL AO Mains Exam 2019 · 2019 · State Government Schemes · Covered in AC
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Tech Hubs · Current Affairs
+
+80. **What is the focus of the PM MSME Scheme after 2020?**
+
+**Answer:** TReDS
+
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · MSME Support · Current Affairs
+
+81. **What is the Gati-Shakti National Master Plan focused on?**
+
+**Answer:** 7 Engine
+
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Infrastructure Planning · Current Affairs
+
+82. **The Department of Consumer Affairs (DoCA) has launched\_\_\_\_\_\_\_- Portal and, a mascot for empowering consumers and generating awareness of their rights. e-Jagriti**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Consumer Awareness · Current Affairs
+
+83. **Statement question related to PM KISAN?**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Agricultural Support · Current Affairs
+
+84. **Self Help groups Loan upto 10 lakhs?**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · SHG Bank Linkage · Static Banking & Finance
+
+85. **In April 2024, IREDA was granted Navratna status, allowing it to invest up to \_\_\_\_\_\_\_\_\_\_\_\_ without prior approval from the Government of India.Rs.**
+
+**Answer:** 1000 crores
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · PSU Financial Status · Current Affairs
+
+86. **About DeenDayal Antyodaya Yojana-National Rural Livelihood Mission?**
+
+**Answer:** Not provided in source
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Rural Livelihood Mission · Current Affairs
+
+87. **The Fund of Funds for Startups (FFS), launched in 2016, is a flagship program of the Startup India Action Plan, FFS was approved with a corpus of \_\_\_\_\_\_\_\_\_ ?**
+
+**Answer:** Rs 10000 cr
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Startup India Funding · Static Banking & Finance
+
+88. **Under the Ministry of MSME's Trade-Related Entrepreneurship Assistance and Development (TREAD) scheme, the government grants up to \_\_\_\_\_\_\_\_\_\_\_\_ of the total project cost as decided by lending institutions.**
+
+**Answer:** 30%
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · MSME Assistance Scheme · Static Banking & Finance
+
+89. **CDP-SURAKSHA, a digital platform launched in April 2024 for the instant disbursal of subsidies to farmers, is a government initiative under the Cluster Development Programme to promote \_\_\_\_\_\_\_\_\_\_.**
+
+**Answer:** Horticulture crops
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Horticulture Subsidy Platform · Current Affairs
+
+90. **Employees' Deposit Linked Insurance Scheme 1976 (EDLI), launched to provide insurance benefits to members of EPFO for private sector salaried employees**
+
+**Answer:** Question related to EDLI scheme
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · EPFO Insurance Scheme · Static Banking & Finance
+
+91. **PM Vishwakarma Yojana(PMVY) is a Central Sector Scheme (CSS) launched by the Ministry of Micro, Small and Medium Enterprises, The scheme aims to improve the quality and reach of products and services of Coir Weavers. Coir Weavers Come Under?**
+
+**Answer:** Artisans
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Artisan Development Scheme · Current Affairs
+
+92. **Question related to the PLI Scheme for Automobile and Auto Components?**
+
+**Answer:** Not provided in source
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · PLI Scheme Analysis · Current Affairs
+
+93. **What will be the total number of GI tags supported by NABARD?**
+
+**Answer:** Topic Name- National Affairs
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · NABARD GI Support · Current Affairs
+
+94. **Project PRAYAS launched to help Indian workers and students migrate in a secure, orderly, and regular manner. What is the abbreviation of 'R'?**
+
+**Answer:** Regular
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Migration Support Scheme · Current Affairs
+
+95. **One scientist one product duration**
+
+**Answer:** 5 years
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Innovation Project Duration · Current Affairs
+
+96. **Which of the projects under MNREGA is extended till March 2025**
+
+**Answer:** Project Unnati
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Employment Scheme Extension · Current Affairs
+
+97. **NABARD support has led to the GI tag of which state?**
+
+**Answer:** Not provided in source
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · GI Tag Development · Current Affairs
+
+98. **Pradhan Mandri Gram Sadak Yojana**
+
+**Answer:** Statement based
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Road Development Scheme · Static Banking & Finance
+
+99. **SHC (Soil Health card) Scheme provides for soil testing, health cards to farmers is an initiative under PM Fasal Bima Yojana**
+
+**Answer:** Not provided in source
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Agriculture Health Card · Static Banking & Finance
+
+100. **Question related to MGNREGA ?**
+
+**Answer:** Not provided in source
+
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Rural Employment Scheme · Current Static GK
+
+101. **The Election Commission of India announced that voters above\_\_\_\_\_\_\_ of age and Persons-** **with-Disabilities (PwD) with a 40% benchmark disability can use the Saksham App to vote from home?**
+
+**Answer:** 85
+
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Election Voting App · Current Affairs
+
+102. **Question related to Drone Didi, an initiative by the Indian government to promote drone technology among women in rural areas.**
+
+**Answer:** Not provided in source
+
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Drone Technology Promotion · Current Affairs
+
+103. **National Programme for Civil Services Capacity Building, in order to enhance the capabilities of all levels of India's vast civil services under which Mission?**
+
+**Answer:** Mission Karmayogi
+
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Civil Services Reform · Current Affairs
+
+104. **Svamitva Scheme will benefit the significant tribal population of the region with which of the following?**
+
+**Answer:** Record of Rights
+
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Land Records Scheme · Current Affairs
+
+105. **Under the PM-JANMAN, India has a Scheduled Tribe (ST) population with \_\_\_\_\_\_\_\_ communities across \_\_\_\_\_ states .- 73 & 18**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · PM-JANMAN Coverage · Current Affairs
+
+106. **The National Quantum Mission (NQM) was launched for how many years?**
+
+**Answer:** 8 years
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · National Quantum Mission · Current Affairs
+
+107. **How much fine issued for coaching centre after the 1 breach of Guidelines for Regulation of Coaching Center 2024?**
+
+**Answer:** Rs 25,000
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Coaching Center Guidelines · Current Affairs
+
+108. **Under the Member of Parliament Local Area Development (MPLAD) scheme, Rs \_\_\_\_\_\_\_\_\_ will be available to each Member of Parliament (MP) at the start of the financial year.- 5 crore**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · MPLAD Fund · Static Banking & Finance
+
+109. **Sustainable Alternative Towards Affordable Transportation (SATAT) scheme aimed for?**
+
+**Answer:** Compressed Biogas Plant
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Biofuel Initiative · Static Banking & Finance
+
+110. **Under the Mahila Samman Savings Certificate Scheme (MSSC), Account holders can make partial withdrawals up to \_\_\_\_\_\_\_ of the eligible balance.**
+
+**Answer:** 40%
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Women Savings Scheme · Current Affairs
+
+111. **What is the scheme period of PRITHvi VIgyan (PRITHVI)?**
+
+**Answer:** 2021 to 2026
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Earth Science Scheme · Current Affairs
+
+112. **The nodal ministry of "Viksit Bharat Sankalp Yatra" is \_\_\_\_\_\_\_\_\_.- Ministry of Information and Broadcasting (MoIB) and Ministry of Housing and Urban Affairs (MoHUA)**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Viksit Bharat Yatra · Current Affairs
+
+**2023 Examinations**
+
+113. **In May 2023,the Ministry of Health and Family Welfare launched SAKSHAM to provide \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_.- online training and medical education**
+
+**Answer:** Not provided in source
+
+IBPS Clerk Mains Exam 2023 · 2023 · Healthcare Education Training · Current Affairs

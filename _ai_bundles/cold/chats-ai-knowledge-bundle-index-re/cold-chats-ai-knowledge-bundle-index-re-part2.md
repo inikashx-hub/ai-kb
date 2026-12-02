@@ -803,4 +803,25 @@ function cleanTextArtifacts_(raw) {
         const marker = openMatch[1];
         const info = openMatch[2] || '';
         // CommonMark rule: backtick info string cannot contain backticks
+        if (!(marker.charAt(0) === '`' && info.indexOf('`') !== -1)) {
+          inFence = true;
+          fenceChar = marker.charAt(0);
+          fenceLen = marker.length;
+          fenceBuf = [line];
+          continue;
+        }
+      }
+      rebuilt.push(line);
+    } else {
+      fenceBuf.push(line);
+      const closeRe = new RegExp('^[ \\t]{0,3}' + fenceChar + '{' + fenceLen + ',}[ \\t]*$');
+      if (closeRe.test(line)) {
+        codeBlocks.push(fenceBuf.join('\n'));
+        rebuilt.push('\uE000FENCE' + (codeBlocks.length - 1) + '\uE000');
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+        fenceBuf = [];
+      }
+    }
 ```

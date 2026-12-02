@@ -1,729 +1,812 @@
-# Subject Pack: miscellaneous (Part 35/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 35/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 3/25]
-
-204. **The bi-monthly policy is decided by which of the following?**
-
-**Answer:** RBI
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Bi-monthly Policy · Static Banking & Finance
-
-205. **General Awareness Questions asked in RBI Grade B Prelims Exam**
-
-**Answer:** November 9, 2019 Exam are listed below. If you have any more questions from the exam, then kindly share it in the comment section.
-
-RBI Grade B Prelims Exam 2019 · 2019 · Exam Notification · Current Affairs
-
-206. **The Reserve Bank of India (RBI) announced a minimum equity capital of \_\_\_\_\_ crore to set up a small finance bank (SFB) under the 'on tap' license regimes?**
-
-**Answer:** Rs 200 crore
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Bank Licensing Norms · Static Banking & Finance
-
-207. **The reserve bank of India has introduced a new reporting system for cooperative banks. It is known as?**
-
-**Answer:** Central Information System for Banking Infrastructure (CISBI)
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Banking System · Static Banking & Finance
-
-208. **Which will be India's 1st bank to link its interest rate on savings bank deposits with a balance above Rs 1 lakh & short-term loans to RBI's repo rate?**
-
-**Answer:** SBI
-
-Repco Bank Clerk Exam 2019 · 2019 · Interest Rates · Covered in AC
-
-209. **Repo rate is decided by which of the following organizations?**
-
-**Answer:** RBI
-
-Repco Bank Clerk Exam 2019 · 2019 · Policy Framework · Covered in AC
-
-210. **RBI implemented an 'Ombudsman Scheme' for**
-
-**Answer:** Digital Transactions Covered in AC
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Ombudsman Scheme · Static Banking & Finance
-
-211. **Which of the following is to regulate housing finance firms**
-
-**Answer:** RBI
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Regulatory Roles · Covered in AC
-
-212. **In dPCR, C stands for**
-
-**Answer:** Credit, digital Public Credit Registry
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Credit Registry · Covered in AC
-
-213. **An Internal Working Group of Reserve Bank of India (RBI) extended the Foreign Exchange Market hours from 9 AM to 9 PM. The inter-bank call money market, which now operates between 9 AM and 5 PM, is proposed to be closed at**
-
-**Answer:** 6 PM
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Market Hours · Covered in AC
-
-214. **Which of the following has formed a committee headed by Tapan Ray to review regulatory guidelines and supervisory framework applicable to Core Investment Companies(CIC)**
-
-**Answer:** RBI
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Committees · Covered in AC
-
-215. **In PCR, P stands for**
-
-**Answer:** Public Credit Registry
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Credit Registry · Covered in AC
-
-216. **Which of the following is to regulate housing finance firms?**
-
-**Answer:** RBI
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Regulatory Roles · Covered in AC
-
-217. **Residential Asset Price Monitoring Survey conducted by which of the following organization?**
-
-**Answer:** RBI
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · RBI Surveys · Current Affairs
-
-218. **Which constitutes task force on the secondary market for corporate loans headed by T.N.Manoharan?**
-
-**Answer:** RBI
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · RBI Committees · Covered in AC
-
-219. **RBI sets up committee for the development of housing finance securitization market headed by?**
-
-**Answer:** -Harsh Vardan
-
-SBI PO Mains Exam 2019 · 2019 · RBI Committees · Covered in AC
-
-220. **The Reserve Bank of India (RBI) board has finalized three-year Roadmap Project UTKARSH. It is**
-
-**Answer:** for improving regulation supervision of bank
-
-SBI PO Mains Exam 2019 · 2019 · RBI Projects/Roadmaps · Covered in AC
-
-221. **Reserve Bank of India (RBI) has launched a software application on its website for facilitating RBI's grievance redressal process**
-
-**Answer:** Complaint Management System (CMS)
-
-SBI PO Mains Exam 2019 · 2019 · RBI Digital Initiatives · Covered in AC
-
-222. **What are the minimum and maximum limit of subscription in Sovereign Gold Bond (SGB) for individuals?**
-
-**Answer:** 1 gram and 4 kg
-
-SIB Clerk Exam 2019 · Shift 2 · 2019 · Sovereign Gold Bonds · Covered in AC
-
-223. **Which of the following has recently released the 'Payment and Settlement System in India: Vision 2019 - 2021' document?**
-
-**Answer:** RBI
-
-SIB PO Exam 2019 · 2019 · RBI Policy Documents · Covered in AC
-
-224. **The leverage ratio stands reduced to how much % for Domestic Systemically Important Banks (DSIBs)**
-
-**Answer:** 4%(3.5% for other banks)
-
-SIB PO Exam 2019 · 2019 · Banking Regulation Ratios · Covered in AC
-
-2. **Banking & Financial Awareness** **642 Qs**
-
-**Years Covered:** 2026 (22) · 2025 (54) · 2024 (73) · 2023 (95) · 2022 (67) · 2021 (108) · 2020 (65) · 2019 (158) **Key Sub-Topics:** Quiz Reference · Bank Mergers · Insurance Products · Small Savings Schemes · Small Finance Banks · Bank Headquarters
-
-**2026 Examinations**
-
-1. **Which of the following public sector banks does not sponsor any Regional Rural Bank (RRB) in India?**
-
-**Answer:** Central Bank of India (CBI)
-
-IBPS PO Mains Exam 2026 · 2026 · RRB Sponsorship · Static Banking & Finance
-
-2. **Tax Deducted at Source (TDS) is applicable to which of the following types of payments under the Income Tax framework?**
-
-**Answer:** Salary, dividend, interest and rent
-
-IBPS PO Mains Exam 2026 · 2026 · Income Tax · Static Banking & Finance
-
-3. **Which type of online scam, highlighted by the Indian Cyber Crime Coordination Centre (I4C) in its advisory, involves fraudsters posing as police, Central Bureau of Investigation (CBI), Reserve Bank of India (RBI) or other government officials and using fear or intimidation to extort money from victims?**
-
-**Answer:** Digital Arrest Scam
-
-IBPS PO Mains Exam 2026 · 2026 · Cyber Security · Current Affairs
-
-4. **Which of the following Indian currency denominations ceased to be legal tender following the demonetisation announced by the Government of India(GoI)?**
-
-**Answer:** Rs. 1000
-
-IBPS PO Mains Exam 2026 · 2026 · Currency History · Static Banking & Finance
-
-5. **Which of the following Central Public Sector Enterprises (CPSEs), upgraded from Category-I Miniratna status, is a Navratna company under the Ministry of Petroleum and Natural Gas (MoPNG)?**
-
-**Answer:** ONGC Videsh Limited (OVL)
-
-IBPS PO Mains Exam 2026 · 2026 · PSU Classification · Static Banking & Finance
-
-6. **Which organisation maintains the Central KYC Records Registry (CKYCR) in India?**
-
-**Answer:** Central Registry of Securitisation Asset Reconstruction and Security Interest of India (CERSAI)
-
-IBPS PO Mains Exam 2026 · 2026 · KYC Norms · Static Banking & Finance
-
-7. **The headquarters of Indian Bank is located in which city?**
-
-**Answer:** Chennai
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Bank Headquarters · Static Banking & Finance
-
-8. **As per government norms, what is the minimum number of members required to form a Self-** **Help Group (SHG) in a remote/tribal area?**
-
-**Answer:** Not provided in source
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · SHG Guidelines · Static Banking & Finance
-
-9. **In DRDA, A stands for?**
-
-**Answer:** Agency (District Rural Development Agency)
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Rural Development Schemes · Static Banking & Finance
-
-10. **How many digits are there in the Universal Account Number (UAN) of EPFO?**
-
-**Answer:** 12
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · EPFO Services · Static Banking & Finance
-
-11. **How many characters are there in the Unique Transaction Reference (UTR) number generated for a Real Time Gross Settlement (RTGS) transaction?**
-
-**Answer:** 22
-
-SBI PO Mains Exam 2026 · 2026 · Payment Systems RTGS · Static Banking & Finance
-
-12. **In how many languages is the Bharat Interface for Money (BHIM) Unified Payments Interface (UPI) application available?**
-
-**Answer:** 20
-
-SBI PO Mains Exam 2026 · 2026 · Digital Payments UPI · Current Affairs
-
-13. **The Liquidity Coverage Ratio (LCR), designed to ensure banks maintain sufficient high-quality liquid assets to meet short-term liquidity needs, was introduced under which Basel norms?**
-
-**Answer:** Basel III
-
-SBI PO Mains Exam 2026 · 2026 · Basel III Norms · Static Banking & Finance
-
-14. **In ESG, a framework used to assess an organisation's sustainability and responsible business practices, what does 'G' stand for?**
-
-**Answer:** Governance
-
-SBI PO Mains Exam 2026 · 2026 · Sustainable Finance ESG · Static Banking & Finance
-
-15. **Mitsui Bank, which later became part of Sumitomo Mitsui Banking Corporation (SMBC), originated in which country?**
-
-**Answer:** Japan
-
-SBI PO Mains Exam 2026 · 2026 · International Banking History · Static Banking & Finance
-
-16. **When did the State Bank of India (SBI) come into existence following the transformation of the Imperial Bank of India?**
-
-**Answer:** 1955
-
-SBI PO Mains Exam 2026 · 2026 · Indian Banking History · Static Banking & Finance
-
-17. **India's first Artificial Intelligence (AI)-powered "phygital" banking branch, launched by Slice Small Finance Bank (Slice SFB), is located in which state?**
-
-**Answer:** Assam
-
-SBI PO Mains Exam 2026 · 2026 · Digital Banking Innovations · Current Affairs
-
-18. **39 .Name the Artificial Intelligence (AI)-powered grievance redressal platform launched by the Pension Fund Regulatory and Development Authority (PFRDA) for pension scheme subscribers?**
-
-**Answer:** Pension Sahayak
-
-SBI PO Mains Exam 2026 · 2026 · Pension Sector Initiatives · Current Affairs
-
-19. **What happened to the banking sector when the non performing asset(NPA) declined in India?**
-
-**Answer:** Asset quality and bank profitability increase
-
-SBI PO Mains Exam 2026 · 2026 · Non-Performing Assets · Static Banking & Finance
-
-20. **How many countries in India's Unified payment interface(UPI) live and operate globally?**
-
-**Answer:** 11 countries
-
-SBI PO Mains Exam 2026 · 2026 · UPI Global Expansion · Current Affairs
-
-21. **Where is the headquarters of the Insurance Information Bureau of India (IIB), established by the Insurance Regulatory and Development Authority of India (IRDAI), located?**
-
-**Answer:** Hyderabad, Telangana
-
-SBI PO Mains Exam 2026 · 2026 · Insurance Regulatory Bodies · Static Banking & Finance
-
-22. **Where is the global headquarters of the multinational banking and financial services company BNP Paribas situated?**
-
-**Answer:** France
-
-SBI PO Mains Exam 2026 · 2026 · Global Bank Headquarters · Static Banking & Finance
-
-**2025 Examinations**
-
-23. **Short Term Loan Duration in Gold monetisation Scheme?**
-
-**Answer:** 1-3 years
-
-IBPS Clerk Mains Exam 2025 · 2025 · Gold Monetisation Scheme · Static Banking & Finance
-
-24. **Which bank became the first major Indian bank to join the Partnership for Carbon Accounting Financials (PCAF) in September 2024?**
-
-**Answer:** Union Bank of India
-
-IBPS Clerk Mains Exam 2025 · 2025 · Green Banking Initiatives · Current Affairs
-
-25. **The Employees' Provident Fund Organisation (EPFO) has enhanced the auto-settlement limit for advance claims from 1 lakh to \_\_\_\_\_.**
-
-**Answer:** 5 lakh
-
-IBPS Clerk Mains Exam 2025 · 2025 · EPFO Regulations · Current Affairs
-
-26. **Which stock exchange did SEBI permit to exit, leading to the withdrawal of its recognition as per the notification dated December 26, 2024?**
-
-**Answer:** Indian Commodity Exchange Limited
-
-IBPS Clerk Mains Exam 2025 · 2025 · Stock Market Regulation · Current Affairs
-
-27. **From which year was the National Pension System (NPS) made available to all citizens on a voluntary basis?**
-
-**Answer:** 2009
-
-IBPS Clerk Mains Exam 2025 · 2025 · Pension Schemes · Static Banking & Finance
-
-28. **National Household Income Survey... 'H' stands for in NHIS ?**
-
-**Answer:** Household
-
-IBPS Clerk Mains Exam 2025 · 2025 · Financial Terminology · Static Banking & Finance
-
-29. **Which one is not included in Financial inclusion?**
-
-**Answer:** make in india
-
-IBPS Clerk Mains Exam 2025 · 2025 · Financial Inclusion · Static Banking & Finance
-
-30. **Which of the following is the oldest mutual fund established in India in 1963?**
-
-**Answer:** Unit Trust of India (UTI)
-
-IBPS Clerk Mains Exam 2025 · 2025 · Mutual Funds History · Static Banking & Finance
-
-31. **Which organization launched the Self-Help Group (SHG) Bank Linkage Programme (SBLP) in India?**
-
-**Answer:** NABARD
-
-IBPS Clerk Mains Exam 2025 · 2025 · SHG Linkage Programme · Static Banking & Finance
-
-32. **The SCORES Portal, an online platform launched by \_\_\_\_\_\_\_**
-
-**Answer:** SEBI
-
-IBPS Clerk Mains Exam 2025 · 2025 · Investor Grievance Portals · Static Banking & Finance
-
-33. **Sovereign Gold Bond Scheme - Who issues it and what is its purpose?**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2025 · 2025 · Government Securities · Static Banking & Finance
-
-34. **Which bank is not eligible to issue Kisan credit cards?**
-
-**Answer:** Payment Bank
-
-IBPS PO Mains Exam 2025 · 2025 · Banking Instruments · Static Banking & Finance
-
-35. **Which institution operates the Aadhaar Enabled Payment System (AePS), for which the RBI issued final guidelines in June 2025 to streamline onboarding and enhance fraud risk management for Touchpoint Operators (ATOs)?**
-
-**Answer:** NPCI
-
-IBPS PO Mains Exam 2025 · 2025 · Payment Systems · Current Affairs
-
-36. **What is QIP (Qualified Institutional Placement)?**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2025 · 2025 · Capital Markets · Static Banking & Finance
-
-37. **Which type of deposits are not insured by DICGC (Deposit Insurance and Credit Guarantee Corporation)?**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2025 · 2025 · Deposit Insurance · Static Banking & Finance
-
-38. **What are the committees under the Lead bank scheme?**
-
-**Answer:** Content - Not Covered
-
-IBPS PO Mains Exam 2025 · 2025 · Lead Bank Scheme · Static Banking & Finance
-
-39. **What is the limit of transactions in a Small Account as per RBI norms**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2025 · 2025 · Account Regulations · Static Banking & Finance
-
-40. **The Head Office of the Central Bank of India is located in?**
-
-**Answer:** Mumbai, Maharashtra
-
-RRB PO Mains Exam 2025 · 2025 · Bank HQs · Static Banking & Finance
-
-41. **As per Directorate General of Civil Aviation (DGCA) guidelines, what is the compensation amount that an airline must pay in case of a passenger's death during a flight?**
-
-**Answer:** Rs.20 lakh
-
-RRB PO Mains Exam 2025 · 2025 · Aviation Regulations · Current Affairs
-
-42. **Which of the following countries currently accepts UPI (Unified Payments Interface) for Indian tourists?**
-
-**Answer:** All the above (UAE, Singapore, France, Mauritius, Bhutan, Nepal, Sri Lanka and Qatar)
-
-RRB PO Mains Exam 2025 · 2025 · Digital Payment Systems · Current Affairs
-
-43. **Which company is currently leading in terms of UPI transactions in India?**
-
-**Answer:** Phonepe
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · UPI Market Share · Current Affairs
-
-44. **How much capital infusion was released by the Department of Financial Services (DFS) to IFCI Limited in January 2025 for FY 2024-25?**
-
-**Answer:** Rs.500 crore
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · IFCI Capital Infusion · Current Affairs
-
-45. **What is the maximum contribution allowed in the NPS Vatsalya scheme?**
-
-**Answer:** No limit (Minimum -Rs 1,000 to Maximum no limit)
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · NPS Contribution Limits · Static Banking & Finance
-
-46. **Micro & Small Enterprises: Credit guarantee cover increased from Rs.5 crore to Rs.10 crore, expected to provide \_\_\_\_\_\_\_in additional credit over the next 5 years.**
-
-**Answer:** Rs.1.5 lakh crore
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Credit Guarantee Cover · Current Affairs
-
-47. **How many RBI-regulated TReDS platforms are in India?**
-
-**Answer:** 5 (KredX, RXIL, Invoicemart, M1xchange & C2treds)
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · TReDS Platforms · Static Banking & Finance
-
-48. **Which of the following RRBs is sponsored by SBI?**
-
-**Answer:** Madhyanchal Gramin Bank
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · RRB Sponsorship · Static Banking & Finance
-
-49. **The Indian government holds what percent stake in the Small Industries Development Bank of India (SIDBI)?**
-
-**Answer:** 20.85%
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · SIDBI Ownership Structure · Static Banking & Finance
-
-50. **Most of the post office Small Savings Schemes are allowed deductions benefits under 'Section 80C' of the 'Income Tax Act, 1961'.**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Small Savings Schemes · Static Banking & Finance
-
-51. **What is the minimum sum assured under 'LIC Saral Jeevan Bima'?**
-
-**Answer:** 5 Lakh
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Insurance Products · Static Banking & Finance
-
-52. **As per Section 49 of the Indian Standards Rules, 2018, if a consumer buys hallmarked gold jewellery that is found to be less pure than stated, they are entitled to compensation. The compensation will be how much the difference amount calculated on the purity shortfall and the weight of the article.**
-
-**Answer:** Twice
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Consumer Rights/Gold · Static Banking & Finance
-
-53. **Which country is the Largest importer of Indian spices?**
-
-**Answer:** China
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Import Export Trends · Current Affairs
-
-54. **Which of the following countries are correctly matched with their respective Stock Market Indexes?**
-
-**Answer:** like NIFTY & India, NASDAQ & US.
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Global Stock Indices · Static GK
-
-55. **under Kisan Credit Card who is eligible for R.2lakh loan limit (Fisheries, Lac culture, silk, sericulture)**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Kisan Credit Card · Static Banking & Finance
-
-56. **Covered in Static Banking Awareness Course**
-
-**Answer:** Chapter Banking Innovation
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Banking Innovation · Static Banking & Finance
-
-57. **Under the Senior Citizens' Saving Scheme, the tenure can be extended by \_\_\_\_\_\_ before its maturity period.**
-
-**Answer:** 3 Years
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Saving Schemes · Static Banking & Finance
-
-58. **Central Depository Services Limited (CDSL) initially promoted by \_\_\_\_\_\_**
-
-**Answer:** BSE limited
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Financial Market Infrastructure · Static Banking & Finance
-
-59. **The Consumer Protection Act, 2019 provides for a \_\_\_\_\_\_ quasi-judicial machinery at District, State, and National levels for consumer dispute redressal.**
-
-**Answer:** three tier
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Consumer Protection · Static Banking & Finance
-
-60. **Lock-in-period of Equity Linked Saving Scheme (ELSS)**
-
-**Answer:** 3 years
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Investment Schemes · Static Banking & Finance
-
-61. **In July 2025, the NPCI International Payments Limited (NIPL) announced the inclusion of 13 additional Indian banks into the Unified Payment Interface (UPI)-PayNow, a payment linkage between India and which country?**
-
-**Answer:** Singapore.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Digital Payment Systems · Current Affairs
-
-62. **An income tax return must be e-verified within how many days?**
-
-**Answer:** 30 days.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Income Tax Rules · Static Banking & Finance
-
-63. **Under the financial literacy initiatives launched in March 2025 by the RBI and NCFE, the Centre for Financial Literacy (CFL) camp targets people in which age group?**
-
-**Answer:** 18-60 years
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Financial Literacy · Current Affairs
-
-64. **Which organisation unveiled "Dharohar" a digital knowledge repository, on January 26, 2025?**
-
-**Answer:** SEBI.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Market Regulation · Current Affairs
-
-65. **Which Indian currency note is not in circulation following demonetization?**
-
-**Answer:** Rs.1000 .
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Indian Currency · Static Banking & Finance
-
-66. **Which country became the first in the world to sign a licensing agreement with India's NPCI International Payments Limited (NIPL) to adopt UPI technology?**
-
-**Answer:** Namibia
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Digital Payment Adoption · Current Affairs
-
-67. **Under the new amendments to banking laws approved by the Union Cabinet, the maximum number of nominees allowed for a Fixed Deposit (FD) account has been set to \_\_\_\_.**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Nomination Rules · Static Banking & Finance
-
-68. **As per the Reserve Bank of India's circular dated March 28, 2025, the maximum fee a customer may be charged per ATM transaction beyond the free usage limit, effective from May 1, 2025, is \_\_\_\_\_\_\_\_.**
-
-**Answer:** Rs.23
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · ATM Transaction Charges · Static Banking & Finance
-
-69. **Certificate of Deposit Minimum Tenure?**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Money Market Instruments · Static Banking & Finance
-
-70. **Which of the following is not Priority Sector Lending?**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · PSL Guidelines · Static Banking & Finance
-
-71. **RBI develops novel tool to tackle digital fraud?**
-
-**Answer:** MuleHunter.AI
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Cyber Fraud Prevention · Current Affairs
-
-72. **Gold monetisation scheme was discontinued?**
-
-**Answer:** MLTGD
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Gold Schemes · Static Banking & Finance
-
-73. **BHIM 3.0 launched with enhanced digital payment features?**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Digital Payment Systems · Current Affairs
-
-74. **IDPMS is an online tool set up by the Reserve Bank of India (RBI) to make it easier to manage and monitor import transactions for businesses in India. P Stands for?**
-
-**Answer:** Processing
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Trade Finance Tools · Static Banking & Finance
-
-75. **Iso 20022 First Launched By India For Transaction?**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Payment Messaging Standards · Static Banking & Finance
-
-76. **Local area banks paid up capital?**
-
-**Answer:** 5cr
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Capital Requirements · Static Banking & Finance
-
-**2024 Examinations**
-
-77. **The National Payments Corporation of India (NPCI) has incorporated NBSL as a wholly owned subsidiary. What does B stand for?**
-
-**Answer:** BHIM (NBSL - NPCI BHIM Services Limited)
-
-IBPS Clerk Mains Exam 2024 · 2024 · NPCI Subsidiaries · Current Affairs
-
-78. **IRDAI Retains the 'D-SIIs' status for Which of the Insurance Company?**
-
-**Answer:** LIC, GIC Re and New India Assurance Company
-
-IBPS Clerk Mains Exam 2024 · 2024 · Insurance Regulation · Current Affairs
-
-79. **How many core promoter banks form the consortium that owns NPCI?**
-
-**Answer:** 10
-
-IBPS Clerk Mains Exam 2024 · 2024 · NPCI Structure · Static Banking & Finance
-
-80. **Micro, Small, and Medium Enterprises Development Act of 2006, the MSMEs are classified based on investment in plant, machinery, or equipment, and turnover: Micro-enterprise are Investment \_\_\_\_\_\_\_\_\_ and Turnover Rs 5 crore?**
-
-**Answer:** Rs 1 crore
-
-IBPS Clerk Mains Exam 2024 · 2024 · MSME Classification · Static Banking & Finance
-
-81. **SEBI has instructed BSE to pay a differential regulatory fee for the past periods with applicable interest of \_\_\_\_\_\_ per annum?**
-
-**Answer:** 15%
-
-IBPS Clerk Mains Exam 2024 · 2024 · SEBI Regulations · Current Affairs
-
-82. **RBI directs deposit taking HFCs to maintain \_\_\_\_\_\_\_\_\_ in liquid assets by January 1, 2025?**
-
-**Answer:** 14%
-
-IBPS Clerk Mains Exam 2024 · 2024 · HFC Liquidity Norms · Current Affairs
-
-83. **Question related to Senior Citizen saving account?**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2024 · 2024 · Small Savings Schemes · Static Banking & Finance
-
-84. **Mutual fund related term KIM, SID, free look period, STP, Exit load?**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2024 · 2024 · Mutual Fund Terms · Static Banking & Finance
-
-85. **Which Organisation will issue certificates for Migrant workers for the social security scheme?**
-
-**Answer:** EPFO
-
-IBPS Clerk Mains Exam 2024 · 2024 · Social Security Schemes · Current Affairs
-
-86. **What is the maximum limit for UPI123 Pay and UPI Lite Wallet?**
-
-**Answer:** Rs. 10,000 per transaction for UPI123 Pay, Rs. 5,000 for UPI Lite Wallet.
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Digital Payment Limits · Static Banking & Finance
-
-87. **Which small finance bank recently merged with North East Small Finance Bank?**
-
-**Answer:** Slice
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Bank Mergers · Current Affairs
-
-88. **Which bank recently opened a branch in Singapore?**
-
-**Answer:** ICICI Bank
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · International Banking · Current Affairs
-
-89. **Question related to the Finance ministry reveals, PSB's have recorded 26% growth in net profit 1st half of FY25(H1 FY25)?**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · PSB Performance · Current Affairs
-
-90. **Which Australian university has opened a campus in GIFT City?**
-
-**Answer:** Australia's University of Wollongong
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Foreign Universities · Current Affairs
-
-91. **What is the minimum net-owned fund requirement for an NBFC?**
-
-**Answer:** 10 Crore
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · NBFC Norms · Static Banking & Finance
-
-92. **What is the investment limit for F&O (Futures and Options) according to SEBI?**
-
-**Answer:** Rs. 7,500 crore or 15% of the total open interest, whichever is higher.
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Market Regulations · Static Banking & Finance
-
-93. **What is the CET Tier and CAR (capital adequacy ratio) required for Urban Cooperative Banks (UCBs)?**
-
-**Answer:** 9%
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Cooperative Bank Norms · Static Banking & Finance
-
-94. **Promoters of 'National centre for Financial Education'-RBI,SEBI,IRDAI,PFRDA**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Financial Education · Static Banking & Finance
-
-95. **What is the maximum financial assistance that can be provided by banks at a concessional rate of interest of 4% per annum to weaker sections of the community under 'Differential rate of interest(DRI) scheme?**
-
-**Answer:** -Rs 15,000
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Loan Schemes · Static Banking & Finance
-
-96. **As per revised norms,RBI reduced ceiling on quantum of public deposits that deposit -taking Housing Finance company(HFC) can hold to \_\_\_\_\_\_ its net owned fund?**
-
-**Answer:** 1.5 Times
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Housing Finance Norms · Static Banking & Finance
-
-97. **As of March 31,2024,the National strategy for Financial Inclusion (NSFI) 2019-2024 has achieved the goal of providing banking access to every village within a 5 Kms radius.**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Financial Inclusion · Static Banking & Finance
-
-98. **Reserve Bank of India (RBI) has joined Project Nexus, an initiative to enable instant cross-** **border payments. Which of the following countries is not a founding member of the group?**
-
-**Answer:** UAE
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Cross-border Payments · Current Affairs
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 3/40]
+
+```javascript
+  }
+  if (inFence && fenceBuf.length > 0) {
+    codeBlocks.push(fenceBuf.join('\n'));
+    rebuilt.push('\uE000FENCE' + (codeBlocks.length - 1) + '\uE000');
+  }
+
+  let t = rebuilt.join('\n');
+
+  // Step 2: Stash inline code spans
+  const inlineCode = [];
+  t = t.replace(/`[^`\n]+`/g, function(m) {
+    inlineCode.push(m);
+    return '\uE000INLINE' + (inlineCode.length - 1) + '\uE000';
+  });
+
+  // Step 3: Clean UI/grounding artifacts on prose only
+  t = t.replace(/\u200B|\uFEFF/g, '');
+  t = t.replace(/\[([^\]]+)\]\((?:https?:\/\/|mailto:)[^)]+\)/gi, '$1');
+  t = t.replace(/\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]/g, '');
+  t = t.replace(/\(\s*\)/g, '');
+  t = t.replace(/[ \t]+\n/g, '\n');
+  t = t.replace(/\n{3,}/g, '\n\n');
+
+  // Step 4: Restore inline code and fenced code verbatim
+  t = t.replace(/\uE000INLINE(\d+)\uE000/g, function(_, idx) {
+    return inlineCode[Number(idx)] || '';
+  });
+  t = t.replace(/\uE000FENCE(\d+)\uE000/g, function(_, idx) {
+    return codeBlocks[Number(idx)] || '';
+  });
+
+  return t.trim();
+}
+
+function formatChatMarkdown_(fileName, parsed, mtimeMs) {
+  const title = fileName.replace(/\.(json|md|txt|markdown)$/i, '').trim();
+  const updated = formatDate_(new Date(mtimeMs || Date.now()));
+  const out = [
+    '# ' + title,
+    '',
+    '> **Model:** ' + (parsed.model || 'unknown') + ' | **Updated:** ' + updated,
+    ''
+  ];
+
+  for (let i = 0; i < parsed.turns.length; i++) {
+    const turn = parsed.turns[i];
+    out.push(turn.role === 'user' ? '## User' : '## Model');
+    out.push('');
+    out.push(turn.text);
+    out.push('');
+  }
+  return out.join('\n');
+}
+
+function stripTrailingPrompt_(text) {
+  if (!text) return '';
+  return text.replace(/\n{2,}---\s*$/g, '').trim();
+}
+
+function hashTurns_(turns) {
+  const parts = [];
+  for (let i = 0; i < turns.length; i++) {
+    const digest = Utilities.computeDigest(
+      Utilities.DigestAlgorithm.SHA_1,
+      turns[i].role + '|' + turns[i].text,
+      Utilities.Charset.UTF_8
+    );
+    parts.push(
+      digest.map(function(b) {
+        const v = (b < 0) ? b + 256 : b;
+        return ('0' + v.toString(16)).slice(-2);
+      }).join('').slice(0, 12)
+    );
+  }
+  return parts;
+}
+
+// --- DRIVE & HTTP UTILITIES ---
+function getOrCreateFolder_(name) {
+  const iter = DriveApp.getFoldersByName(name);
+  while (iter.hasNext()) {
+    const f = iter.next();
+    if (!f.isTrashed()) return f;
+  }
+  return DriveApp.createFolder(name);
+}
+
+function findFileInFolder_(folder, name) {
+  const iter = folder.getFilesByName(name);
+  while (iter.hasNext()) {
+    const f = iter.next();
+    if (!f.isTrashed()) return f;
+  }
+  return null;
+}
+
+function saveOrUpdateTextFile_(folder, name, content) {
+  const existing = findFileInFolder_(folder, name);
+  if (existing) {
+    existing.setContent(content);
+    return existing;
+  }
+  return folder.createFile(name, content, MimeType.PLAIN_TEXT);
+}
+
+function encodePath_(path) {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+
+function githubRequest_(method, repo, path, token, payload, ignoreErrors) {
+  const url = 'https://api.github.com/repos/' + repo + path;
+  const opts = {
+    method: method,
+    muteHttpExceptions: true,
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      'Accept': 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28'
+    }
+  };
+  if (payload !== null && payload !== undefined) {
+    opts.contentType = 'application/json';
+    opts.payload = JSON.stringify(payload);
+  }
+  const resp = UrlFetchApp.fetch(url, opts);
+  const code = resp.getResponseCode();
+  const txt = resp.getContentText();
+  if (code >= 200 && code < 300) {
+    return txt ? JSON.parse(txt) : {};
+  }
+  if (ignoreErrors) return null;
+  throw new Error('GitHub ' + method + ' ' + path + ' -> HTTP ' + code + ': ' + txt.slice(0, 300));
+}
+
+function escapeHtml_(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function sleep_(ms) {
+  Utilities.sleep(ms);
+}
+
+function formatDate_(d) {
+  return Utilities.formatDate(d, 'UTC', 'yyyy-MM-dd HH:mm') + ' UTC';
+}
+```
+
+## 2. `inikashx-hub/AI-Studio-pdf-worker`
+
+### Complete File: `.github/workflows/squash-history.yml`
+
+```yaml
+name: Squash Git History
+
+on:
+  schedule:
+    - cron: '30 21 * * 6'
+  workflow_dispatch:
+
+concurrency:
+  group: ai-studio-pdf-renderer
+  cancel-in-progress: false
+
+jobs:
+  squash:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for pending jobs before squashing
+        id: check
+        run: |
+          if ls jobs/*.json 1> /dev/null 2>&1; then
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pending=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Squash git history safely
+        if: steps.check.outputs.pending == 'false'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan temp-clean-main
+          git add -A
+          git commit -m "Squash git history [skip ci]"
+          git branch -D main
+          git branch -m main
+          git push --force-with-lease=main:${{ github.sha }} origin main
+```
+
+### Surgical Patches for `render.py` and `.github/workflows/build-pdfs.yml`
+*(Because the complete original code for `render.py` and `build-pdfs.yml` sits in pre-`p21` packs not included in your URL list, apply these exact blocks from `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 8/14–9/14]—or paste your current `render.py` and `build-pdfs.yml` and I will merge them in full.)*
+
+1. **`render.py` — Replace `delete_github_job` & add `18 MB` rollover guard:**
+
+```python
+MAX_UPLOAD_PDF_BYTES = 18 * 1024 * 1024  # Safe ceiling below Apps Script doPost RAM cap
+
+def delete_github_job(job_path: str, sha: str, token: str, repo: str) -> None:
+    url = f"https://api.github.com/repos/{repo}/contents/{job_path}"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+    }
+    cur_sha = sha
+    for attempt in range(3):
+        resp = requests.delete(
+            url,
+            headers=headers,
+            json={"message": f"Clean processed job {job_path}", "sha": cur_sha},
+            timeout=30,
+        )
+        if resp.status_code in (200, 204, 404):
+            return
+        if resp.status_code in (409, 422, 500, 502, 503):
+            ref = requests.get(url, headers=headers, timeout=30)
+            if ref.status_code == 200:
+                cur_sha = ref.json().get("sha", cur_sha)
+            elif ref.status_code == 404:
+                return
+        print(f"[WARN] delete_github_job attempt {attempt+1} HTTP {resp.status_code}: {resp.text[:200]}")
+        time.sleep(1.5 * (attempt + 1))
+```
+
+In `main()`, right after merging `existing_pdf` + `new_pdf` when `mode == "append"`:
+
+```python
+if mode == "append" and merged_size_bytes > MAX_UPLOAD_PDF_BYTES:
+    print(f"[INFO] Merged PDF ({merged_size_bytes} bytes) exceeds 18MB limit; rolling over to new_part.")
+    mode = "new_part"
+    pdf_bytes_to_upload = new_part_bytes
+```
+
+2. **`.github/workflows/build-pdfs.yml` — Add `has_jobs` early-exit & `/tmp/apt-cache` permissions:**
+
+```yaml
+      - name: Check for pending jobs
+        id: jobs
+        run: |
+          if ls jobs/*.json 1> /dev/null 2>&1; then
+            echo "has_jobs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_jobs=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clean apt cache lock permissions
+        if: steps.jobs.outputs.has_jobs == 'true'
+        run: |
+          sudo rm -rf /tmp/apt-cache/partial /tmp/apt-cache/lock || true
+          sudo mkdir -p /tmp/apt-cache/partial
+          sudo chmod -R a+rX /tmp/apt-cache || true
+```
+
+*(Gate the subsequent `apt` / `pip` / `playwright` / `python render.py` steps with `if: steps.jobs.outputs.has_jobs == 'true'`.)*
+
+## 3. `inikashx-hub/ai-kb` (Complete Files)
+
+### Complete File 1: `core/Mentor Profile.md`
+
+```markdown
+# Banking Exam Mentor Profile (SBI PO 2027)
+
+## Target Profile
+- **Primary Benchmark:** SBI PO (covers IBPS PO, IBPS Clerk, SBI Clerk, RRB PO/Clerk automatically)
+- **Target Prelims:** August 2027
+- **Target Mains:** September 2027
+- **Primary Mock Platforms:** Oliveboard, PracticeMock, Guidely, Smartkeeda
+- **Subjects:** Quantitative Aptitude & DI, Reasoning & Puzzles, English Language, General/Banking Awareness & Descriptive
+
+---
+
+## Coaching & Tracking Protocol (Paste into AI Studio System Instructions)
+1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
+2. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end of your response so the automated tracker captures it cleanly:
+   `[TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]`
+3. For mock scorecards, summarize Section-wise Score / Attempts / Accuracy / Percentile and emit `[TRACK | ...]` tags for the bottom 2 accuracy/speed drags.
+4. Keep formulas, approximation tricks, and puzzle conditions crisp so weekly distillation preserves every numerical edge case.
+```
+
+### Complete File 2: `.github/scripts/distill.py`
+
+```python
+import hashlib
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+CHATS_DIR = Path("chats")
+DISTILLED_DIR = Path("distilled")
+TRACKER_DIR = Path("tracker")
+CORE_DIR = Path("core")
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("KB_BRANCH", "main")
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+
+# Pacing designed for 70-80 chats/day within Free Tier RPM/RPD limits
+PACK_MAX_CHATS = 5
+PACK_MAX_CHARS = 55000
+MAX_PER_CHAT_CHARS = 14000
+MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", "16"))
+RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "13.0"))
+
+DEFAULT_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
+
+PRELIMS_TARGET = date(2027, 8, 15)
+MAINS_TARGET = date(2027, 9, 20)
+
+TRACK_RE = re.compile(
+    r"\[TRACK\s*\|\s*Subject:\s*([^|\]]+)\|\s*Topic:\s*([^|\]]+)\|\s*Platform:\s*([^|\]]+)\|\s*Error:\s*([^|\]]+)\|\s*Action:\s*([^\]]+)\]",
+    re.IGNORECASE,
+)
+
+def sha1_text(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
+
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+def strip_fence(s: str) -> str:
+    s = s.strip()
+    s = re.sub(r"^```(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\n?```\s*$", "", s)
+    return s.strip()
+
+def trim_chat_text(text: str, limit: int = MAX_PER_CHAT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    head = int(limit * 0.55)
+    tail = limit - head - 80
+    return (
+        text[:head].rstrip()
+        + "\n\n[... middle turns trimmed for distillation budget ...]\n\n"
+        + text[-tail:].lstrip()
+    )
+
+def infer_subject(rel_path: str) -> str:
+    parts = Path(rel_path).parts
+    if len(parts) >= 3 and parts[0] == "chats":
+        return parts[1].lower()
+    return "miscellaneous"
+
+def discover_chat_files():
+    if not CHATS_DIR.exists():
+        return []
+    out = []
+    for p in CHATS_DIR.rglob("*"):
+        if not p.is_file():
+            continue
+        if p.name.lower() == "readme.md" or p.name.startswith("."):
+            continue
+        if p.suffix.lower() not in {".md", ".txt"}:
+            continue
+        rel = p.relative_to(Path(".")).as_posix()
+        txt = read_text_safe(p).strip()
+        if len(txt) < 40:
+            continue
+        st = p.stat()
+        out.append({
+            "rel_path": rel,
+            "path": p,
+            "subject": infer_subject(rel),
+            "title": p.stem,
+            "mtime": st.st_mtime,
+            "date": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%d"),
+            "text": txt,
+            "sha1": sha1_text(txt),
+        })
+    return out
+
+def parse_explicit_tracks(text: str):
+    hits = []
+    for m in TRACK_RE.finditer(text):
+        hits.append({
+            "subject": m.group(1).strip(),
+            "topic": m.group(2).strip(),
+            "platform": m.group(3).strip(),
+            "error": m.group(4).strip(),
+            "action": m.group(5).strip(),
+        })
+    return hits
+
+def extractive_fallback(item: dict) -> dict:
+    text = item["text"]
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(">")]
+    # Pull headings & bullet takeaways
+    bullets = []
+    for ln in lines:
+        if ln.startswith(("#", "-", "*", "1.", "2.", "3.")) and len(ln) > 12:
+            bullets.append(ln.lstrip("#*-0123456789. ").strip()[:220])
+        if len(bullets) >= 6:
+            break
+    if not bullets:
+        bullets = [ln[:220] for ln in lines[:4]]
+
+    summary = " ".join(bullets[:2])[:420]
+    if not summary:
+        summary = text[:320].replace("\n", " ")
+
+    # Lightweight keyword extraction
+    words = re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}", item["title"] + " " + summary)
+    stop = {"this", "that", "with", "from", "have", "what", "when", "where", "which", "your", "model", "user", "into", "about", "there", "these"}
+    concepts = []
+    for w in words:
+        wl = w.lower()
+        if wl not in stop and wl not in concepts:
+            concepts.append(wl)
+        if len(concepts) >= 8:
+            break
+
+    return {
+        "rel_path": item["rel_path"],
+        "summary": summary,
+        "key_facts": bullets[:5],
+        "concepts": concepts,
+        "mistakes": parse_explicit_tracks(text),
+        "mocks": [],
+        "model": "extractive",
+    }
+
+def call_gemini_pack(pack_items: list, models: list, api_key: str) -> tuple:
+    payload_blocks = []
+    for idx, it in enumerate(pack_items, 1):
+        trimmed = trim_chat_text(it["text"])
+        payload_blocks.append(
+            f"=== CHAT {idx} ===\n"
+            f"rel_path: {it['rel_path']}\n"
+            f"subject: {it['subject']}\n"
+            f"title: {it['title']}\n"
+            f"date: {it['date']}\n"
+            f"content:\n{trimmed}\n"
+        )
+
+    prompt = (
+        "You are distilling study & engineering chats for an SBI PO 2027 aspirant and developer.\n"
+        "Return a valid JSON object with a top-level key 'items' containing one object per chat.\n"
+        "Schema per item:\n"
+        "{\n"
+        '  "rel_path": "exact rel_path provided",\n'
+        '  "summary": "2-4 dense sentences capturing core goal, method, formulas/architecture, and conclusion",\n'
+        '  "key_facts": ["3 to 6 crisp, actionable bullets or formulas or code decisions"],\n'
+        '  "concepts": ["5 to 10 normalized lowercase topic tags/keywords for semantic linking"],\n'
+        '  "mistakes": [{"subject": "", "topic": "", "platform": "", "error": "", "action": ""}],\n'
+        '  "mocks": [{"platform": "", "exam": "", "score": "", "percentile": "", "weakest_area": ""}]\n'
+        "}\n"
+        "Preserve any explicit [TRACK | ...] items accurately inside 'mistakes'. Do not omit any chat.\n\n"
+        + "\n".join(payload_blocks)
+    )
+
+    body = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+        },
+    }).encode("utf-8")
+
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            cand = raw["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = json.loads(strip_fence(cand))
+            items = parsed.get("items", parsed if isinstance(parsed, list) else [])
+            if isinstance(items, list) and items:
+                return items, model
+        except urllib.error.HTTPError as e:
+            err_txt = e.read().decode("utf-8", errors="ignore")[:240]
+            print(f"[WARN] Model {model} HTTP {e.code}: {err_txt}")
+            if e.code in (400, 404, 429, 500, 503):
+                continue
+            break
+        except Exception as e:
+            print(f"[WARN] Model {model} failed: {e}")
+            continue
+
+    return None, "extractive"
+
+def load_journal() -> dict:
+    if JOURNAL_PATH.exists():
+        try:
+            data = json.loads(read_text_safe(JOURNAL_PATH))
+            if isinstance(data, dict):
+                data.setdefault("chats", {})
+                return data
+        except Exception:
+            pass
+    return {"version": 2, "updated_at": "", "chats": {}}
+
+def write_distilled_card(item: dict, rec: dict) -> str:
+    subj = item["subject"]
+    out_dir = DISTILLED_DIR / subj
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_file = out_dir / f"{item['path'].stem}.md"
+    rel_dist = out_file.relative_to(Path(".")).as_posix()
+    src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
+
+    lines = [
+        f"# {item['title']} (Distilled)",
+        "",
+        f"- **Subject:** `{subj}` | **Date:** {item['date']} | **Engine:** `{rec.get('model', 'extractive')}`",
+        f"- **Source:** `{item['rel_path']}` ([raw]({src_url}))",
+        f"- **Concepts:** {', '.join(rec.get('concepts', [])) or 'general'}",
+        "",
+        "## Summary",
+        rec.get("summary", "").strip(),
+        "",
+        "## Key Takeaways & Formulas",
+    ]
+    for kf in rec.get("key_facts", []):
+        lines.append(f"- {kf}")
+
+    mistakes = rec.get("mistakes", [])
+    if mistakes:
+        lines.extend(["", "## Mistakes & Drills"])
+        for m in mistakes:
+            lines.append(
+                f"- **{m.get('subject', subj)} / {m.get('topic', 'General')}** "
+                f"({m.get('platform', 'Self')} — {m.get('error', 'Review')}): {m.get('action', '')}"
+            )
+
+    mocks = rec.get("mocks", [])
+    if mocks:
+        lines.extend(["", "## Mock Snapshot"])
+        for mk in mocks:
+            lines.append(
+                f"- **{mk.get('platform', 'Mock')}** ({mk.get('exam', 'SBI PO')}): "
+                f"Score `{mk.get('score', '-')}` | Percentile `{mk.get('percentile', '-')}` | "
+                f"Focus: {mk.get('weakest_area', '-')}"
+            )
+
+    lines.append("")
+    out_file.write_text("\n".join(lines), encoding="utf-8")
+    return rel_dist
+
+def rebuild_core_trackers(journal: dict) -> None:
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+    chats = journal.get("chats", {})
+
+    all_mistakes = []
+    all_mocks = []
+    topic_counts = Counter()
+    error_counts = Counter()
+    by_subject = defaultdict(list)
+
+    for rel, rec in chats.items():
+        for m in rec.get("mistakes", []):
+            subj = (m.get("subject") or rec.get("subject") or "General").strip()
+            topic = (m.get("topic") or "General").strip()
+            err = (m.get("error") or "Review").strip()
+            plat = (m.get("platform") or "Self").strip()
+            act = (m.get("action") or "").strip()
+            entry = {
+                "date": rec.get("date", ""),
+                "subject": subj,
+                "topic": topic,
+                "platform": plat,
+                "error": err,
+                "action": act,
+                "source": rel,
+            }
+            all_mistakes.append(entry)
+            topic_counts[(subj, topic)] += 1
+            error_counts[err] += 1
+            by_subject[subj].append(entry)
+
+        for mk in rec.get("mocks", []):
+            all_mocks.append({
+                "date": rec.get("date", ""),
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+                "source": rel,
+            })
+
+    # 1. Weak Areas & Mistake Radar.md
+    radar = [
+        "# Weak Areas & Mistake Radar",
+        "",
+        f"> Auto-generated on `{date.today().isoformat()}` | Tracked Mistakes: **{len(all_mistakes)}**",
+        "",
+        "## Top Recurring Weak Topics",
+    ]
+    if topic_counts:
+        for (subj, topic), cnt in topic_counts.most_common(15):
+            radar.append(f"- **{subj} → {topic}** ({cnt}x)")
+    else:
+        radar.append("- No `[TRACK | ...]` or mock errors logged yet.")
+
+    radar.extend(["", "## Error Type Breakdown"])
+    if error_counts:
+        for err, cnt in error_counts.most_common(10):
+            radar.append(f"- **{err}:** {cnt}")
+    else:
+        radar.append("- Pending first tracked session.")
+
+    radar.extend(["", "## Recent Mistake Log & Action Drills"])
+    for e in sorted(all_mistakes, key=lambda x: x["date"], reverse=True)[:30]:
+        radar.append(
+            f"- `{e['date']}` **{e['subject']} / {e['topic']}** "
+            f"[{e['platform']} · {e['error']}]: {e['action']}"
+        )
+    (CORE_DIR / "Weak Areas & Mistake Radar.md").write_text("\n".join(radar) + "\n", encoding="utf-8")
+
+    # 2. Mock Scoreboard.md
+    sb = [
+        "# Mock Scoreboard (SBI PO 2027)",
+        "",
+        f"> Updated `{date.today().isoformat()}` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda",
+        "",
+        "| Date | Platform | Exam | Score | Percentile | Weakest Area |",
+        "|---|---|---|---|---|---|",
+    ]
+    if all_mocks:
+        for mk in sorted(all_mocks, key=lambda x: x["date"], reverse=True)[:40]:
+            sb.append(
+                f"| {mk['date']} | {mk['platform']} | {mk['exam']} | "
+                f"{mk['score']} | {mk['percentile']} | {mk['weakest_area']} |"
+            )
+    else:
+        sb.append("| - | - | SBI PO | - | - | Log a scorecard in any chat to populate |")
+    (CORE_DIR / "Mock Scoreboard.md").write_text("\n".join(sb) + "\n", encoding="utf-8")
+
+    # 3. Preparation Timeline.md
+    today = date.today()
+    days_prelims = (PRELIMS_TARGET - today).days
+    days_mains = (MAINS_TARGET - today).days
+    phase = (
+        "Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI"
+        if days_prelims > 180
+        else ("Phase 2: Speed Drills & Sectional Mocks" if days_prelims > 60 else "Phase 3: Full-Length Prelims Sprint & Mistake Pruning")
+    )
+    tl = [
+        "# SBI PO 2027 Preparation Timeline",
+        "",
+        f"- **Current Date:** {today.isoformat()}",
+        f"- **Days to Prelims (~Aug 2027):** **{days_prelims} days**",
+        f"- **Days to Mains (~Sep 2027):** **{days_mains} days**",
+        f"- **Active Phase:** {phase}",
+        f"- **Total Distilled Chats:** {len(chats)}",
+        "",
+        "## Weekly Focus Priorities",
+        "- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.",
+        "- Review top 3 recurring items in `core/Weak Areas & Mistake Radar.md` before every weekend mock.",
+    ]
+    (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
+
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
+    models = env_models or DEFAULT_MODELS
+
+    journal = load_journal()
+    chats_map = journal["chats"]
+    discovered = discover_chat_files()
+    discovered_paths = {d["rel_path"] for d in discovered}
+
+    # Prune deleted chats from journal & distilled/
+    for old_rel in list(chats_map.keys()):
+        if old_rel not in discovered_paths:
+            old_dist = chats_map[old_rel].get("distilled_path")
+            if old_dist and Path(old_dist).exists():
+                Path(old_dist).unlink()
+            del chats_map[old_rel]
+
+    # Clean empty dirs in distilled/
+    for d in sorted(DISTILLED_DIR.rglob("*"), reverse=True):
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+
+    to_process = []
+    for item in discovered:
+        prev = chats_map.get(item["rel_path"])
+        is_new_or_changed = (not prev) or (prev.get("sha1") != item["sha1"]) or (not prev.get("distilled_path")) or (not Path(prev["distilled_path"]).exists())
+        is_upgradeable = bool(api_key and prev and prev.get("model") == "extractive")
+        if is_new_or_changed or is_upgradeable:
+            # New/changed chats take strict priority over retrying extractive upgrades
+            priority = 1 if is_new_or_changed else 0
+            to_process.append((priority, item["mtime"], item))
+
+    to_process.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    pending_items = [x[2] for x in to_process]
+
+    # Build packed batches (<= 5 chats and <= 55KB per call)
+    packs = []
+    cur_pack = []
+    cur_chars = 0
+    for it in pending_items:
+        sz = min(len(it["text"]), MAX_PER_CHAT_CHARS)
+        if cur_pack and (len(cur_pack) >= PACK_MAX_CHATS or cur_chars + sz > PACK_MAX_CHARS):
+            packs.append(cur_pack)
+            cur_pack = []
+            cur_chars = 0
+        cur_pack.append(it)
+        cur_chars += sz
+    if cur_pack:
+        packs.append(cur_pack)
+
+    api_calls = 0
+    processed_count = 0
+    for idx, pack in enumerate(packs):
+        llm_results = None
+        used_model = "extractive"
+
+        if api_key and api_calls < MAX_CALLS_PER_RUN:
+            if api_calls > 0:
+                time.sleep(RPM_SLEEP_SEC)
+            llm_results, used_model = call_gemini_pack(pack, models, api_key)
+            api_calls += 1
+
+        by_path = {}
+        if llm_results:
+            for r in llm_results:
+                rp = r.get("rel_path")
+                if rp:
+                    by_path[rp] = r
+
+        for item in pack:
+            r = by_path.get(item["rel_path"])
+            if r:
+                # Merge explicit [TRACK] tags so none are ever dropped
+                explicit = parse_explicit_tracks(item["text"])
+                existing_mistakes = r.get("mistakes") or []
+                seen_keys = {(m.get("topic", "").lower(), m.get("error", "").lower()) for m in existing_mistakes}
+                for ex in explicit:
+                    if (ex["topic"].lower(), ex["error"].lower()) not in seen_keys:
+                        existing_mistakes.append(ex)
+
+                rec = {
+                    "sha1": item["sha1"],
+                    "subject": item["subject"],
+                    "title": item["title"],
+                    "date": item["date"],
+                    "mtime": item["mtime"],
+                    "model": used_model,
+                    "summary": str(r.get("summary", "")).strip(),
+                    "key_facts": [str(k).strip() for k in (r.get("key_facts") or []) if str(k).strip()],
+                    "concepts": [str(c).strip().lower() for c in (r.get("concepts") or []) if str(c).strip()],
+                    "mistakes": existing_mistakes,
+                    "mocks": r.get("mocks") or [],
+                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            else:
+                fb = extractive_fallback(item)
+                rec = {
+                    "sha1": item["sha1"],
+                    "subject": item["subject"],
+                    "title": item["title"],
+                    "date": item["date"],
+                    "mtime": item["mtime"],
+                    "model": "extractive",
+                    "summary": fb["summary"],
+                    "key_facts": fb["key_facts"],
+                    "concepts": fb["concepts"],
+                    "mistakes": fb["mistakes"],
+                    "mocks": [],
+                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+
+            rec["distilled_path"] = write_distilled_card(item, rec)
+            chats_map[item["rel_path"]] = rec
+            processed_count += 1
+
+    journal["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    JOURNAL_PATH.write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
+    rebuild_core_trackers(journal)
+
+    print(
+```

@@ -4,7 +4,591 @@
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 9/40]
 
+## 2. Google Apps Script — Complete `Untitled.gs` (100% Aligned with `render.py` + `_sync_state.json`)
+
 ```javascript
+/**
+ * Syncs AI Studio chats -> Clean .md in Drive -> Batched Private PDFs (render.py schema) + Public ai-kb Sync.
+ * - Uses Drive-backed _sync_state.json (sync_state_file_id_v2 / gh_state_file_id) with LockService merges.
+ * - Reads GITHUB_TOKEN, CALLBACK_SECRET, and optional AI_KB_TOKEN from Script Properties.
+ * - Supports [kb] / [core] on BOTH folder names (e.g. "English[KB]") and file names, plus "KB/" subfolders.
+ */
+const CONFIG = {
+  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
+  MD_FOLDER_NAME: 'AI Studio Markdown',
+  PDF_FOLDER_NAME: 'AI Studio PDF',
+
+  // Private PDF Worker Repo
+  GITHUB_OWNER: 'inikashx-hub',
+  GITHUB_REPO: 'AI-Studio-pdf-worker',
+  GITHUB_BRANCH: 'main',
+
+  // Public Selective Knowledge Base Repo
+  KB_GITHUB_OWNER: 'inikashx-hub',
+  KB_GITHUB_REPO: 'ai-kb',
+  KB_GITHUB_BRANCH: 'main',
+  KB_FOLDER_NAME: 'KB',
+  KB_TAG_REGEX: /\[kb\]/i,
+  KB_CORE_TAG_REGEX: /\[core\]/i,
+  KB_IDLE_MINUTES: 15,
+  KB_BATCH_HOURS: 4,
+  KB_MAX_BATCH_FILES: 25,
+
+  INCLUDE_THOUGHTS: false,
+  INCLUDE_METADATA: true,
+  STATE_FILE_NAME: '_sync_state.json',
+  STATE_PROP_KEY: 'sync_state_file_id_v2',
+  LEGACY_STATE_PROP_KEY: 'gh_state_file_id',
+
+  PDF_IDLE_MINUTES: 25,
+  PDF_BATCH_HOURS: 4,
+  PDF_MAX_JOBS_PER_RUN: 10,
+  MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024,
+  MAX_JSON_BYTES: 15 * 1024 * 1024,
+  CHECKPOINT_EVERY_FILES: 20,
+
+  IGNORED_EXTENSIONS_REGEX: /\.(pdf|png|jpe?g|gif|webp|zip|rar|7z|mp3|mp4|wav|mov|epub|docx?|xlsx?|pptx?|exe|bin)$/i
+};
+
+function getSecrets_() {
+  const props = PropertiesService.getScriptProperties();
+  const token = (props.getProperty('GITHUB_TOKEN') || '').trim();
+  const kbToken = (props.getProperty('AI_KB_TOKEN') || token).trim();
+  const secret = (props.getProperty('CALLBACK_SECRET') || '').trim();
+  if (!token || !secret) {
+    throw new Error('Missing GITHUB_TOKEN or CALLBACK_SECRET in Project Settings -> Script Properties.');
+  }
+  return { token, kbToken, secret };
+}
+
+function getOrCreateStateFile_(props, mdFolder) {
+  const savedId = props.getProperty(CONFIG.STATE_PROP_KEY) || props.getProperty(CONFIG.LEGACY_STATE_PROP_KEY);
+  if (savedId) {
+    try {
+      const f = DriveApp.getFileById(savedId);
+      if (!f.isTrashed()) {
+        if (!props.getProperty(CONFIG.STATE_PROP_KEY)) {
+          props.setProperty(CONFIG.STATE_PROP_KEY, f.getId());
+        }
+        return f;
+      }
+    } catch (e) {}
+  }
+
+  const it = mdFolder.getFilesByName(CONFIG.STATE_FILE_NAME);
+  while (it.hasNext()) {
+    const f = it.next();
+    if (!f.isTrashed()) {
+      props.setProperty(CONFIG.STATE_PROP_KEY, f.getId());
+      return f;
+    }
+  }
+
+  const initial = {
+    version: 2,
+    lastScanMs: Number(props.getProperty('gh_last_scan_ms') || 0),
+    lastPdfDispatchMs: Number(props.getProperty('gh_last_pdf_dispatch_ms') || 0),
+    lastKbDispatchMs: Number(props.getProperty('gh_last_kb_dispatch_ms') || 0),
+    folderSignatures: {},
+    files: {}
+  };
+  const created = mdFolder.createFile(CONFIG.STATE_FILE_NAME, JSON.stringify(initial), MimeType.PLAIN_TEXT);
+  props.setProperty(CONFIG.STATE_PROP_KEY, created.getId());
+  return created;
+}
+
+function readState_(stateFile) {
+  try {
+    const raw = stateFile.getBlob().getDataAsString('UTF-8');
+    if (raw && raw.trim()) {
+      const parsed = JSON.parse(raw);
+      return {
+        version: parsed.version || 2,
+        lastScanMs: Number(parsed.lastScanMs || 0),
+        lastPdfDispatchMs: Number(parsed.lastPdfDispatchMs || 0),
+        lastKbDispatchMs: Number(parsed.lastKbDispatchMs || 0),
+        folderSignatures: parsed.folderSignatures || {},
+        files: parsed.files || {}
+      };
+    }
+  } catch (e) {
+    console.warn('State parse fallback: ' + e.message);
+  }
+  return { version: 2, lastScanMs: 0, lastPdfDispatchMs: 0, lastKbDispatchMs: 0, folderSignatures: {}, files: {} };
+}
+
+function commitStateDelta_(stateFile, dirtyFilesMap, deletedIds, metaUpdates) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const latest = readState_(stateFile);
+    if (metaUpdates) {
+      if (metaUpdates.lastScanMs !== undefined) latest.lastScanMs = metaUpdates.lastScanMs;
+      if (metaUpdates.lastPdfDispatchMs !== undefined) latest.lastPdfDispatchMs = metaUpdates.lastPdfDispatchMs;
+      if (metaUpdates.lastKbDispatchMs !== undefined) latest.lastKbDispatchMs = metaUpdates.lastKbDispatchMs;
+      if (metaUpdates.folderSignatures) latest.folderSignatures = metaUpdates.folderSignatures;
+    }
+    if (deletedIds && deletedIds.length) {
+      for (const id of deletedIds) delete latest.files[id];
+    }
+    if (dirtyFilesMap) {
+      for (const id of Object.keys(dirtyFilesMap)) {
+        const cur = latest.files[id] || {};
+        const upd = dirtyFilesMap[id];
+        // Preserve newer PDF delivery fields written concurrently by doPost
+        if (cur.pt && (!upd.pt || cur.pt > upd.pt) && cur.p) {
+          upd.p = cur.p;
+          upd.pt = cur.pt;
+          upd.tc = cur.tc;
+          upd.th = cur.th;
+          upd.part = cur.part;
+          upd.partStartTc = cur.partStartTc;
+          delete upd.qa;
+        }
+        latest.files[id] = upd;
+      }
+    }
+    stateFile.setContent(JSON.stringify(latest));
+    return latest;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function hashTurns_(turns) {
+  const raw = JSON.stringify(turns);
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
+  return digest.map(b => ('0' + ((b & 0xff).toString(16))).slice(-2)).join('');
+}
+
+function syncCleanMarkdown() {
+  syncCleanMarkdown_(false, false);
+}
+
+function flushPendingPdfsNow() {
+  syncCleanMarkdown_(true, false);
+}
+
+function flushKbSyncNow() {
+  syncCleanMarkdown_(false, true);
+}
+
+function syncCleanMarkdown_(forcePdfFlush, forceKbFlush) {
+  const cache = CacheService.getScriptCache();
+  if (cache.get('gh_sync_running')) return;
+  cache.put('gh_sync_running', '1', 300);
+
+  const startTime = Date.now();
+  const fullScan = forcePdfFlush || forceKbFlush;
+
+  try {
+    const { token, kbToken } = getSecrets_();
+    const props = PropertiesService.getScriptProperties();
+    const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
+    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
+    const stateFile = getOrCreateStateFile_(props, mdFolder);
+    let state = readState_(stateFile);
+
+    const rootId = DriveApp.getRootFolder().getId();
+    const visited = new Set([mdFolder.getId(), pdfFolder.getId()]);
+    const sourceFolders = getSourceFolders_();
+
+    // Detect folder renames/moves via folder signature map
+    const folderSigs = Object.assign({}, state.folderSignatures || {});
+    let folderTopologyChanged = false;
+    for (const sf of sourceFolders) {
+      const sig = sf.getName() + '|' + sf.getLastUpdated().getTime();
+      if (folderSigs[sf.getId()] !== sig) {
+        folderTopologyChanged = true;
+        folderSigs[sf.getId()] = sig;
+      }
+    }
+
+    const lastScanMs = Number(state.lastScanMs || 0);
+    const sinceIso = (!fullScan && !folderTopologyChanged && lastScanMs > 0)
+      ? new Date(lastScanMs - 5 * 60 * 1000).toISOString()
+      : '';
+
+    const files = [];
+    for (const f of sourceFolders) collectFiles_(f, visited, files, sinceIso);
+
+    const seen = new Set(files.map(f => f.getId()));
+    try {
+      const baseQ = 'mimeType = "application/vnd.google-makersuite.prompt" and trashed = false';
+      const fullQ = sinceIso ? `${baseQ} and modifiedDate > "${sinceIso}"` : baseQ;
+      const q = DriveApp.searchFiles(fullQ);
+      while (q.hasNext()) {
+        const pf = q.next();
+        if (!seen.has(pf.getId())) { seen.add(pf.getId()); files.push(pf); }
+      }
+    } catch (e) {}
+
+    const dirtyFiles = {};
+    const deletedIds = [];
+    let mdCount = 0, queuedPdfCount = 0, kbSyncedCount = 0, paused = false;
+
+    // PHASE 1: Fast Markdown sync in Drive
+    for (let i = 0; i < files.length; i++) {
+      if (Date.now() - startTime > 120000) { paused = true; break; }
+      const file = files[i];
+      if (file.isTrashed()) continue;
+      const fname = file.getName();
+      if (fname === CONFIG.STATE_FILE_NAME || fname.startsWith('.')) continue;
+      if (CONFIG.IGNORED_EXTENSIONS_REGEX.test(fname)) continue;
+
+      const mime = file.getMimeType();
+      if (mime.startsWith('application/vnd.google-apps.') || mime.startsWith('image/') ||
+          mime.startsWith('video/') || mime.startsWith('audio/') || mime === 'application/pdf') continue;
+      if (file.getSize() > CONFIG.MAX_JSON_BYTES) continue;
+
+      const id = file.getId();
+      const updatedMs = file.getLastUpdated().getTime();
+      const prev = Object.assign({}, state.files[id] || {});
+      const targetKbPath = resolveKbTarget_(file, cleanName_(fname), rootId);
+
+      const needsMd = prev.t !== updatedMs || !prev.m;
+      const needsKbPathSync = (targetKbPath || '') !== (prev.kbTarget || '') || (targetKbPath || '') !== (prev.kbP || '');
+      if (!needsMd && !needsKbPathSync) continue;
+
+      if (needsMd) {
+        let data = null;
+        try { data = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (e) {}
+
+        if (data && (data.chunkedPrompt || data.contents || data.runSettings)) {
+          const chat = extractCleanChat_(data, file);
+          const baseName = cleanName_(fname);
+          const mdName = `${baseName}.md`;
+          const fullMdText = renderCleanMd_(chat);
+
+          let mdId = prev.m || null;
+          if (!mdId) {
+            const byName = mdFolder.getFilesByName(mdName);
+            while (byName.hasNext()) {
+              const ef = byName.next();
+              if (!ef.isTrashed()) { mdId = ef.getId(); break; }
+            }
+          }
+          let updated = false;
+          if (mdId) {
+            try {
+              const ex = DriveApp.getFileById(mdId);
+              if (!ex.isTrashed()) {
+                ex.setContent(fullMdText);
+                if (ex.getName() !== mdName) ex.setName(mdName);
+                updated = true;
+              }
+            } catch (e) {}
+          }
+          if (!updated) mdId = mdFolder.createFile(Utilities.newBlob(fullMdText, 'text/markdown', mdName)).getId();
+
+          prev.t = updatedMs;
+          prev.m = mdId;
+          delete prev.isPlainText;
+          delete prev.baselineSettled;
+          mdCount++;
+        } else if (targetKbPath && /\.(md|txt)$/i.test(fname)) {
+          prev.t = updatedMs;
+          prev.m = id;
+          prev.isPlainText = true;
+        } else {
+          continue;
+        }
+      }
+
+      if (targetKbPath) prev.kbTarget = targetKbPath;
+      else delete prev.kbTarget;
+
+      state.files[id] = prev;
+      dirtyFiles[id] = prev;
+
+      if (Object.keys(dirtyFiles).length % CONFIG.CHECKPOINT_EVERY_FILES === 0) {
+        state = commitStateDelta_(stateFile, dirtyFiles, null, { folderSignatures: folderSigs });
+        for (const k of Object.keys(dirtyFiles)) delete dirtyFiles[k];
+      }
+    }
+
+    const meta1 = { folderSignatures: folderSigs };
+    if (!paused) meta1.lastScanMs = startTime;
+    if (Object.keys(dirtyFiles).length > 0 || !paused || folderTopologyChanged) {
+      state = commitStateDelta_(stateFile, dirtyFiles, null, meta1);
+      for (const k of Object.keys(dirtyFiles)) delete dirtyFiles[k];
+    }
+
+    // PHASE 2: Batched + Idle-Debounced Private PDF Queueing
+    const lastPdfMs = Number(state.lastPdfDispatchMs || 0);
+    const canDispatchPdf = forcePdfFlush || (Date.now() - lastPdfMs >= CONFIG.PDF_BATCH_HOURS * 60 * 60 * 1000);
+    const pdfIdleMs = CONFIG.PDF_IDLE_MINUTES * 60 * 1000;
+
+    if (canDispatchPdf && !paused) {
+      const candidates = [];
+      for (const id of Object.keys(state.files)) {
+        const prev = state.files[id];
+        if (!prev || !prev.t || prev.isPlainText) continue;
+        if (prev.baselineSettled && prev.pt === prev.t) continue;
+        const jobInFlight = prev.qa && (Date.now() - prev.qa < 20 * 60 * 1000);
+        const needsPdf = (prev.pt !== prev.t || !prev.p) && !jobInFlight;
+        if (!needsPdf) continue;
+        if (!forcePdfFlush && (Date.now() - prev.t < pdfIdleMs)) continue;
+        candidates.push({ id, prev });
+      }
+      // Process newest chats first
+      candidates.sort((a, b) => (b.prev.t || 0) - (a.prev.t || 0));
+
+      for (const item of candidates) {
+        if (queuedPdfCount >= CONFIG.PDF_MAX_JOBS_PER_RUN) break;
+        if (Date.now() - startTime > 190000) { paused = true; break; }
+
+        const id = item.id;
+        const prev = Object.assign({}, item.prev);
+        let file;
+        try { file = DriveApp.getFileById(id); } catch (e) { continue; }
+        if (file.isTrashed() || file.getSize() > CONFIG.MAX_JSON_BYTES) continue;
+
+        const updatedMs = file.getLastUpdated().getTime();
+        if (!forcePdfFlush && (Date.now() - updatedMs < pdfIdleMs)) continue;
+
+        const baseName = cleanName_(file.getName());
+        // Self-heal missing prev.p if settled PDF already exists in AI Studio PDF folder
+        if (!prev.p && prev.pt === updatedMs) {
+          const exIt = pdfFolder.getFilesByName(`${baseName}.pdf`);
+          if (exIt.hasNext()) {
+            const ef = exIt.next();
+            if (!ef.isTrashed()) {
+              prev.p = ef.getId();
+              dirtyFiles[id] = prev;
+              continue;
+            }
+          }
+        }
+
+        let data;
+        try { data = JSON.parse(file.getBlob().getDataAsString('UTF-8')); } catch (e) { continue; }
+        if (!data || (!data.chunkedPrompt && !data.contents && !data.runSettings)) continue;
+
+        const chat = extractCleanChat_(data, file);
+        const fullMdText = renderCleanMd_(chat);
+        const fullTc = chat.turns.length;
+        const fullTh = hashTurns_(chat.turns);
+        let mode = 'full', part = 1, partStartTc = 0, expectedTc = 0, existingPdfId = null;
+        let pdfName = `${baseName}.pdf`, turnsForPdf = chat.turns, jobMdText = fullMdText, skipQueue = false;
+
+        if (prev.p && typeof prev.tc === 'number' && prev.tc > 0 && prev.tc <= fullTc && prev.th) {
+          const prefixHash = hashTurns_(chat.turns.slice(0, prev.tc));
+          if (prefixHash === prev.th) {
+            try {
+              const existingPdf = DriveApp.getFileById(prev.p);
+              if (!existingPdf.isTrashed()) {
+                const curPart = prev.part || 1;
+                const curPdfName = curPart > 1 ? `${baseName} (Part ${curPart}).pdf` : `${baseName}.pdf`;
+                if (fullTc === prev.tc) {
+                  if (existingPdf.getName() !== curPdfName) existingPdf.setName(curPdfName);
+                  prev.pt = updatedMs;
+                  skipQueue = true;
+                } else if (existingPdf.getSize() < CONFIG.MAX_SINGLE_PDF_BYTES) {
+                  mode = 'append'; part = curPart; partStartTc = prev.partStartTc || 0;
+                  expectedTc = prev.tc; existingPdfId = prev.p; pdfName = curPdfName;
+                  turnsForPdf = chat.turns.slice(prev.tc);
+                  jobMdText = renderContinuationMd_(chat, turnsForPdf, prev.tc, fullTc, null);
+                } else {
+                  mode = 'new_part'; part = curPart + 1; partStartTc = prev.tc;
+                  expectedTc = prev.tc; existingPdfId = null; pdfName = `${baseName} (Part ${part}).pdf`;
+                  turnsForPdf = chat.turns.slice(prev.tc);
+                  jobMdText = renderContinuationMd_(chat, turnsForPdf, prev.tc, fullTc, part);
+                }
+              }
+            } catch (e) {}
+          }
+        }
+
+        if (!skipQueue) {
+          const assets = collectAssets_(turnsForPdf);
+          const jobPayload = {
+            sourceId: id, updatedMs, baseName, pdfName, mode, existingPdfId,
+            expectedTc, nextTc: fullTc, nextTh: fullTh, part, partStartTc,
+            mdText: jobMdText, assets
+          };
+          if (pushJobToGitHub_(`jobs/${id}.json`, jobPayload, token)) {
+            prev.qt = updatedMs;
+            prev.qa = Date.now();
+            queuedPdfCount++;
+          }
+        }
+        dirtyFiles[id] = prev;
+      }
+
+      const meta2 = {};
+      if (queuedPdfCount > 0) {
+        triggerGitHubWorkflow_(token);
+        if (!paused && candidates.length <= CONFIG.PDF_MAX_JOBS_PER_RUN) {
+          meta2.lastPdfDispatchMs = Date.now();
+        }
+      }
+      if (Object.keys(dirtyFiles).length > 0 || meta2.lastPdfDispatchMs !== undefined) {
+        state = commitStateDelta_(stateFile, dirtyFiles, null, meta2);
+        for (const k of Object.keys(dirtyFiles)) delete dirtyFiles[k];
+      }
+    }
+
+    // PHASE 3: Batched Selective Sync to Public ai-kb Repo
+    const lastKbMs = Number(state.lastKbDispatchMs || 0);
+    const canDispatchKb = forceKbFlush || (Date.now() - lastKbMs >= CONFIG.KB_BATCH_HOURS * 60 * 60 * 1000);
+    const kbIdleMs = CONFIG.KB_IDLE_MINUTES * 60 * 1000;
+    let kbTrackedCount = 0;
+
+    if (canDispatchKb && !paused) {
+      const kbOps = [];
+      const pendingStateUpdates = [];
+      let totalNeedingKb = 0;
+
+      for (const id of Object.keys(state.files)) {
+        const prev = state.files[id];
+        if (!prev || !prev.t || !prev.m) continue;
+        const targetPath = prev.kbTarget || null;
+        const oldPath = prev.kbP || null;
+        if (targetPath) kbTrackedCount++;
+        if (!targetPath && !oldPath) continue;
+        if (targetPath && prev.kbT === prev.t && oldPath === targetPath) continue;
+        if (!forceKbFlush && (Date.now() - prev.t < kbIdleMs)) continue;
+        totalNeedingKb++;
+
+        if (kbOps.length >= CONFIG.KB_MAX_BATCH_FILES) continue;
+        if (Date.now() - startTime > 240000) { paused = true; break; }
+
+        let srcFile;
+        try { srcFile = DriveApp.getFileById(id); } catch (e) {
+          if (oldPath) {
+            kbOps.push({ path: oldPath, content: null });
+            deletedIds.push(id);
+          }
+          continue;
+        }
+
+        if (srcFile.isTrashed() || !targetPath) {
+          if (oldPath) {
+            kbOps.push({ path: oldPath, content: null });
+            const next = Object.assign({}, prev);
+            delete next.kbP; delete next.kbT; delete next.kbTarget;
+            pendingStateUpdates.push({ id, prev: next });
+          }
+          continue;
+        }
+
+        const updatedMs = srcFile.getLastUpdated().getTime();
+        if (!forceKbFlush && (Date.now() - updatedMs < kbIdleMs)) continue;
+
+        let mdText = '';
+        try {
+          const mdFile = DriveApp.getFileById(prev.m);
+          if (mdFile.isTrashed()) continue;
+          mdText = mdFile.getBlob().getDataAsString('UTF-8');
+        } catch (e) { continue; }
+
+        if (oldPath && oldPath !== targetPath) {
+          kbOps.push({ path: oldPath, content: null });
+        }
+        kbOps.push({ path: targetPath, content: mdText });
+        const next = Object.assign({}, prev);
+        next.kbP = targetPath;
+        next.kbT = prev.t;
+        pendingStateUpdates.push({ id, prev: next });
+      }
+
+      if (kbOps.length > 0) {
+        const pushed = pushBatchToGitHubRepo_(
+          CONFIG.KB_GITHUB_OWNER,
+          CONFIG.KB_GITHUB_REPO,
+          CONFIG.KB_GITHUB_BRANCH,
+          kbOps,
+          `sync: batch update ${kbOps.length} KB file(s) from Drive`,
+          kbToken
+        );
+        if (pushed) {
+          kbSyncedCount = pendingStateUpdates.length;
+          for (const item of pendingStateUpdates) dirtyFiles[item.id] = item.prev;
+          const meta3 = {};
+          // Cooldown trap fix: only start cooldown timer when backlog is cleared
+          if (!paused && totalNeedingKb <= CONFIG.KB_MAX_BATCH_FILES) {
+            meta3.lastKbDispatchMs = Date.now();
+          }
+          commitStateDelta_(stateFile, dirtyFiles, deletedIds, meta3);
+        }
+      }
+    }
+
+    console.log(paused
+      ? `Paused at time guard. Scanned: ${files.length}, MD: ${mdCount}, KB tracked: ${kbTrackedCount}, PDF queued: ${queuedPdfCount}, ai-kb synced: ${kbSyncedCount}.`
+      : `Done! Scanned: ${files.length}, MD: ${mdCount}, KB tracked: ${kbTrackedCount}, PDF queued: ${queuedPdfCount}, ai-kb synced: ${kbSyncedCount}`);
+  } finally {
+    cache.remove('gh_sync_running');
+  }
+}
+
+function sanitizePathSlug_(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'general';
+}
+
+function resolveKbTarget_(file, baseName, rootId) {
+  const rawName = file.getName();
+  let isCoreTag = CONFIG.KB_CORE_TAG_REGEX.test(rawName);
+  let isKbTag = CONFIG.KB_TAG_REGEX.test(rawName);
+
+  const chain = [];
+  let cur = file;
+  for (let depth = 0; depth < 6; depth++) {
+    const parents = cur.getParents();
+    if (!parents.hasNext()) break;
+    const parent = parents.next();
+    if (rootId && parent.getId() === rootId) break;
+    const pName = parent.getName();
+    if (CONFIG.SOURCE_FOLDER_NAMES.some(n => n.toLowerCase() === pName.toLowerCase())) break;
+    const segs = pName.split('/').map(s => s.trim()).filter(Boolean);
+    for (let i = segs.length - 1; i >= 0; i--) {
+      if (!CONFIG.SOURCE_FOLDER_NAMES.some(n => n.toLowerCase() === segs[i].toLowerCase())) {
+        if (CONFIG.KB_CORE_TAG_REGEX.test(segs[i])) isCoreTag = true;
+        if (CONFIG.KB_TAG_REGEX.test(segs[i])) isKbTag = true;
+        chain.unshift(segs[i]);
+      }
+    }
+    cur = parent;
+  }
+
+  const kbIdx = chain.findIndex(n => n.toLowerCase() === CONFIG.KB_FOLDER_NAME.toLowerCase());
+  const inKbFolder = kbIdx !== -1;
+  if (!isCoreTag && !isKbTag && !inKbFolder) return null;
+
+  const relFolders = inKbFolder ? chain.slice(kbIdx + 1) : chain;
+  const cleanFile = baseName
+    .replace(/\s*\[(kb|core)\]\s*/gi, ' ')
+    .replace(/[#?%\\/:*|"<>]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim() || 'Untitled';
+
+  const cleanFolders = relFolders
+    .map(f => sanitizePathSlug_(f.replace(/\s*\[(kb|core)\]\s*/gi, ' ')))
+    .filter(Boolean);
+
+  if (isCoreTag || (cleanFolders.length > 0 && cleanFolders[0] === 'core')) {
+    return `core/${cleanFile}.md`;
+  }
+  if (cleanFolders.length > 0) {
+    return `chats/${cleanFolders.join('/')}/${cleanFile}.md`;
+  }
+  return `chats/${cleanFile}.md`;
+}
+
+function pushBatchToGitHubRepo_(owner, repo, branch, ops, commitMessage, token) {
+  const baseApi = `https://api.github.com/repos/${owner}/${repo}`;
+  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' };
+
+  const refResp = UrlFetchApp.fetch(`${baseApi}/git/ref/heads/${branch}`, { method: 'get', headers, muteHttpExceptions: true });
+  if (refResp.getResponseCode() !== 200) {
+    console.error(`KB ref fetch failed (${refResp.getResponseCode()}): ${refResp.getContentText()}`);
+    return false;
+  }
+  const headSha = JSON.parse(refResp.getContentText()).object.sha;
+
+  const commitResp = UrlFetchApp.fetch(`${baseApi}/git/commits/${headSha}`, { method: 'get', headers, muteHttpExceptions: true });
+  if (commitResp.getResponseCode() !== 200) {
     console.error(`KB commit fetch failed (${commitResp.getResponseCode()}): ${commitResp.getContentText()}`);
     return false;
   }
@@ -163,403 +747,4 @@ function doPost(e) {
       const props = PropertiesService.getScriptProperties();
       const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
       const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
-      const stateFile = getOrCreateStateFile_(props, mdFolder);
-      const state = readState_(stateFile);
-
-      const prev = Object.assign({}, state.files[payload.sourceId] || {});
-
-      if (payload.mode === 'append' && typeof payload.expectedTc === 'number' &&
-          typeof prev.tc === 'number' && prev.tc !== payload.expectedTc) {
-        return jsonResponse_({ ok: false, error: 'Stale delta: expectedTc mismatch' });
-      }
-
-      if (prev.p && payload.mode !== 'new_part') {
-        try {
-          const old = DriveApp.getFileById(prev.p);
-          if (!old.isTrashed()) old.setTrashed(true);
-        } catch (err) {}
-      }
-      const dupes = pdfFolder.getFilesByName(payload.pdfName);
-      while (dupes.hasNext()) {
-        const df = dupes.next();
-        if (!df.isTrashed()) df.setTrashed(true);
-      }
-
-      const bytes = Utilities.base64Decode(payload.pdfB64);
-      const blob = Utilities.newBlob(bytes, 'application/pdf', payload.pdfName);
-      const created = pdfFolder.createFile(blob);
-
-      prev.p = created.getId();
-      prev.pt = payload.updatedMs;
-      if (typeof payload.nextTc === 'number') prev.tc = payload.nextTc;
-      if (payload.nextTh) prev.th = payload.nextTh;
-      prev.part = payload.part || 1;
-      prev.partStartTc = payload.partStartTc || 0;
-      delete prev.qa;
-      delete prev.baselineSettled;
-
-      state.files[payload.sourceId] = prev;
-      stateFile.setContent(JSON.stringify(state));
-
-      return jsonResponse_({ ok: true, pdfId: created.getId() });
-    } finally {
-      lock.releaseLock();
-    }
-  } catch (err) {
-    return jsonResponse_({ ok: false, error: err.message });
-  }
-}
-
-function jsonResponse_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
-}
-
-function pushJobToGitHub_(path, obj, token) {
-  const url = `https://api.github.com/repos/${CONFIG.GITHUB_OWNER}/${CONFIG.GITHUB_REPO}/contents/${path}`;
-  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' };
-
-  let sha = null;
-  const getResp = UrlFetchApp.fetch(url, { method: 'get', headers, muteHttpExceptions: true });
-  if (getResp.getResponseCode() === 200) {
-    try { sha = JSON.parse(getResp.getContentText()).sha; } catch (e) {}
-  }
-
-  const body = {
-    message: `Queue ${path}`,
-    content: Utilities.base64Encode(JSON.stringify(obj), Utilities.Charset.UTF_8),
-    branch: CONFIG.GITHUB_BRANCH
-  };
-  if (sha) body.sha = sha;
-
-  const putResp = UrlFetchApp.fetch(url, {
-    method: 'put', contentType: 'application/json', headers,
-    payload: JSON.stringify(body), muteHttpExceptions: true
-  });
-  const code = putResp.getResponseCode();
-  if (code !== 200 && code !== 201) {
-    console.error(`GitHub PUT failed (${code}): ${putResp.getContentText()}`);
-    return false;
-  }
-  return true;
-}
-
-function triggerGitHubWorkflow_(token) {
-  const url = `https://api.github.com/repos/${CONFIG.GITHUB_OWNER}/${CONFIG.GITHUB_REPO}/actions/workflows/build-pdfs.yml/dispatches`;
-  const resp = UrlFetchApp.fetch(url, {
-    method: 'post', contentType: 'application/json',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-    payload: JSON.stringify({ ref: CONFIG.GITHUB_BRANCH }), muteHttpExceptions: true
-  });
-  const code = resp.getResponseCode();
-  if (code !== 204 && code !== 200) {
-    console.error(`GitHub workflow trigger failed (${code}): ${resp.getContentText()}`);
-  }
-}
-
-/* ===== Text Cleaning & Extraction (CommonMark Fence-Safe) ===== */
-
-function joinStreamText_(a, b) {
-  if (!a) return b || '';
-  if (!b) return a;
-  if (/\s$/.test(a) || /^\s/.test(b)) return a + b;
-  if (/^[,.;:!?)}\]\'"*]/.test(b) || /[(\[{\"\'*-]$/.test(a)) return a + b;
-  return a + ' ' + b;
-}
-
-function cleanTextArtifacts_(raw) {
-  const rawLines = String(raw || '').replace(/\r\n?/g, '\n').replace(/\f/g, '\n').split('\n');
-  const code = [];
-  const rebuilt = [];
-  let inFence = false;
-  let fenceChar = '';
-  let fenceLen = 0;
-  let fenceBuf = [];
-
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i];
-    if (!inFence) {
-      const openM = line.match(/^[ \t]{0,3}(`{3,}|~{3,})(.*)$/);
-      if (openM) {
-        const marker = openM[1];
-        const info = openM[2] || '';
-        if (!(marker.charAt(0) === '`' && info.indexOf('`') !== -1)) {
-          inFence = true;
-          fenceChar = marker.charAt(0);
-          fenceLen = marker.length;
-          fenceBuf = [line];
-          continue;
-        }
-      }
-      rebuilt.push(line);
-    } else {
-      fenceBuf.push(line);
-      const closeRe = new RegExp('^[ \\t]{0,3}' + fenceChar + '{' + fenceLen + ',}[ \\t]*$');
-      if (closeRe.test(line)) {
-        const tok = `\u0000CD_${code.length}\u0000`;
-        code.push(fenceBuf.join('\n'));
-        rebuilt.push(tok);
-        inFence = false;
-        fenceChar = '';
-        fenceLen = 0;
-        fenceBuf = [];
-      }
-    }
-  }
-  if (inFence && fenceBuf.length > 0) {
-    const tok = `\u0000CD_${code.length}\u0000`;
-    code.push(fenceBuf.join('\n') + '\n' + fenceChar.repeat(fenceLen));
-    rebuilt.push(tok);
-  }
-
-  let text = rebuilt.join('\n').replace(/`[^`\n]+`/g, m => {
-    const tok = `\u0000CD_${code.length}\u0000`;
-    code.push(m);
-    return tok;
-  });
-
-  const math = [];
-  const stashMath = m => {
-    const tok = `\u0000MT_${math.length}\u0000`;
-    math.push(m);
-    return tok;
-  };
-  text = text
-    .replace(/(?<!\\)\$\$[\s\S]+?(?<!\\)\$\$/g, stashMath)
-    .replace(/(?<!\\)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s)(?<!\\)\$(?!\d)/g, stashMath);
-
-  text = text
-    .replace(/!?\[([^\]]*)\]\((?:https?:\/\/|mailto:)[^)\s]+\)/gi, '$1')
-    .replace(/<(?:https?:\/\/|mailto:)[^>\\s]+>/gi, '')
-    .replace(/\b(?:https?:\/\/|mailto:)[^\s)\]>"]+/gi, '')
-    .replace(/【[^】]*】/g, '')
-    .replace(/\[(?:cite_start|cite_end|cite:[^\]]*|source|citation needed)\]/gi, '')
-    .replace(/\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]/g, '')
-    .replace(/\(\s*\)/g, '')
-    .replace(/\*\*([^\n*]+?)\*\*/g, (_, inner) => {
-      const lead = (/^\s+/.exec(inner) || [''])[0], trail = (/\s+$/.exec(inner) || [''])[0], core = inner.trim();
-      return core ? `${lead}**${core}**${trail}` : '';
-    })
-    .replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
-    .replace(/([A-Za-z0-9.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
-    .replace(/^[ \t]*(?:[-=]{2,}[ \t]*)?Page[ \t]+\d+(?:[ \t]+of[ \t]+\d+)?(?:[ \t]*[-=]{2,})?[ \t]*$/gim, '')
-    .replace(/([A-Za-z]{2,})-\n([A-Za-z]{2,})/g, '$1$2');
-
-  const lines = text.split('\n'), out = [];
-  let tbl = [];
-  const isSep = l => l.includes('|') && /^\|?\s*:?[-–—]{1,}:?\s*(\|\s*:?[-–—]{1,}:?\s*)+\|?$/.test(l.trim());
-  const isStruct = l => {
-    const t = l.trim();
-    return !t || /^#{1,6}\s/.test(t) || /^[-*+]\s/.test(t) || /^\d+[.)]\s/.test(t) ||
-           /^>\s?/.test(t) || /^(-{3,}|\*{3,}|_{3,})$/.test(t) || /^\u0000(?:CD|MT)_\d+\u0000$/.test(t);
-  };
-  const flushTbl = () => {
-    if (!tbl.length) return;
-    if (out.length && out[out.length - 1].trim() !== '') out.push('');
-    const splitR = r => r.replace(/^\|/, '').replace(/(^|[^\\])\|$/, '$1').replace(/\\\|/g, '\u0000P\u0000')
-      .split('|').map(c => c.replace(/\u0000P\u0000/g, '|').trim());
-    const parsed = tbl.map(splitR);
-    const cols = Math.max(...parsed.map(r => r.length));
-    tbl.forEach((rawRow, idx) => {
-      const cells = parsed[idx].slice(0, cols);
-      while (cells.length < cols) cells.push('');
-      if (isSep(rawRow)) {
-        out.push('| ' + cells.map(c => (c.startsWith(':') && c.endsWith(':')) ? ':---:' : (c.startsWith(':') ? ':---' : (c.endsWith(':') ? '---:' : '---'))).join(' | ') + ' |');
-      } else {
-        out.push('| ' + cells.map(c => c.replace(/\|/g, '\\|')).join(' | ') + ' |');
-      }
-    });
-    out.push('');
-    tbl = [];
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i], t = line.trim();
-    const isTbl = /^\|.*\|$/.test(t) || (t.includes('|') && (tbl.length > 0 || (i + 1 < lines.length && isSep(lines[i + 1]))));
-    if (isTbl) { tbl.push(t); continue; }
-    flushTbl();
-    if (out.length && !isStruct(line) && !isStruct(out[out.length - 1]) && !/  $/.test(out[out.length - 1])) {
-      out[out.length - 1] = out[out.length - 1].replace(/\s+$/, '') + ' ' + t;
-    } else {
-      out.push(line);
-    }
-  }
-  flushTbl();
-
-  return out.join('\n')
-    .replace(/(\S) {2,}/g, '$1 ')
-    .replace(/\u0000MT_(\d+)\u0000/g, (_, i) => math[Number(i)])
-    .replace(/\u0000CD_(\d+)\u0000/g, (_, i) => code[Number(i)])
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-function extractCleanChat_(data, file) {
-  const title = file.getName().replace(/\.(json|prompt|txt)$/i, '') || 'Untitled prompt';
-  const model = data.runSettings?.model ? String(data.runSettings.model).replace(/^models\//, '') : 'unknown';
-  const updatedIso = file.getLastUpdated().toISOString();
-  const rawSys = data.systemInstruction
-    ? (typeof data.systemInstruction === 'string'
-        ? data.systemInstruction
-        : (data.systemInstruction.text || (data.systemInstruction.parts || []).map(p => p.text || '').join('')))
-    : '';
-  const systemInstruction = rawSys ? cleanTextArtifacts_(rawSys) : '';
-
-  const fence = String.fromCharCode(96, 96, 96);
-  const rawTurns = [];
-  const appendItem = (role, item, joiner) => {
-    const lastTurn = rawTurns[rawTurns.length - 1];
-    if (lastTurn && lastTurn.role === role) {
-      const lastItem = lastTurn.items[lastTurn.items.length - 1];
-      if (lastItem && lastItem.type === item.type && (item.type === 'text' || item.type === 'thought')) {
-        lastItem.text = joiner(lastItem.text, item.text);
-        return;
-      }
-      lastTurn.items.push(item);
-    } else {
-      rawTurns.push({ role, items: [item] });
-    }
-  };
-
-  const extractRawParts = (role, parts) => {
-    for (const p of (parts || [])) {
-      if (!p) continue;
-      const th = Boolean(p.thought || p.isThought);
-      if (th && !CONFIG.INCLUDE_THOUGHTS) continue;
-      if (p.text) appendItem(role, { type: th ? 'thought' : 'text', text: String(p.text) }, (a, b) => a + b);
-      else if (p.inlineData?.data && String(p.inlineData.mimeType || '').startsWith('image/')) {
-        appendItem(role, { type: 'image_b64', mimeType: p.inlineData.mimeType, data: p.inlineData.data }, null);
-      } else if (p.executableCode?.code) {
-        const lang = (p.executableCode.language || 'python').toLowerCase();
-        appendItem(role, { type: 'text', text: `\n${fence}${lang}\n${p.executableCode.code}\n${fence}\n` }, joinStreamText_);
-      } else if (p.codeExecutionResult?.output) {
-        appendItem(role, { type: 'text', text: `\n**Execution Output:**\n${fence}text\n${p.codeExecutionResult.output}\n${fence}\n` }, joinStreamText_);
-      }
-    }
-  };
-
-  if (Array.isArray(data.chunkedPrompt?.chunks)) {
-    for (const c of data.chunkedPrompt.chunks) {
-      const role = String(c.role || '').toLowerCase() === 'user' ? 'User' : (String(c.role || '').toLowerCase() === 'model' ? 'Model' : 'Other');
-      if (Array.isArray(c.parts)) extractRawParts(role, c.parts);
-      else {
-        const th = Boolean(c.isThought || c.thought);
-        if ((!th || CONFIG.INCLUDE_THOUGHTS) && c.text) appendItem(role, { type: th ? 'thought' : 'text', text: String(c.text) }, joinStreamText_);
-        if (c.inlineImage?.data) appendItem(role, { type: 'image_b64', mimeType: c.inlineImage.mimeType || 'image/png', data: c.inlineImage.data }, null);
-        if (c.driveImage?.id) appendItem(role, { type: 'image_drive', fileId: c.driveImage.id }, null);
-      }
-    }
-  } else if (Array.isArray(data.contents)) {
-    for (const c of data.contents) {
-      extractRawParts(String(c.role || '').toLowerCase() === 'user' ? 'User' : 'Model', c.parts);
-    }
-  }
-
-  const turns = [];
-  for (const turn of rawTurns) {
-    const cleanedItems = [];
-    for (const item of turn.items) {
-      if (item.type === 'text' || item.type === 'thought') {
-        const clean = cleanTextArtifacts_(item.text);
-        if (clean) cleanedItems.push({ type: item.type, text: clean });
-      } else cleanedItems.push(item);
-    }
-    if (cleanedItems.length) turns.push({ role: turn.role, items: cleanedItems });
-  }
-  return { title, model, updatedIso, systemInstruction, turns };
-}
-
-function formatTurnsMd_(turns) {
-  const lines = [];
-  for (const turn of turns) {
-    const body = turn.items.filter(i => i.type === 'text' || i.type === 'thought')
-      .map(i => i.type === 'thought' ? `<details>\n<summary>Thinking Process</summary>\n\n${i.text}\n\n</details>` : i.text)
-      .join('\n\n');
-    if (body.trim()) lines.push(`## ${turn.role}`, '', body, '', '---', '');
-  }
-  return lines;
-}
-
-function renderCleanMd_(chat) {
-  const lines = [`# ${chat.title}`, ''];
-  if (CONFIG.INCLUDE_METADATA) {
-    lines.push(`> **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', '');
-  }
-  if (chat.systemInstruction) lines.push('## System Instructions', '', chat.systemInstruction, '', '---', '');
-  lines.push(...formatTurnsMd_(chat.turns));
-  return lines.join('\n').trim() + '\n';
-}
-
-function renderContinuationMd_(chat, turns, startIdx, endIdx, partNum) {
-  const lines = [];
-  if (partNum) {
-    lines.push(`# ${chat.title} (Part ${partNum})`, '');
-  }
-  const rangeLabel = `Turns ${startIdx + 1}–${endIdx}`;
-  if (CONFIG.INCLUDE_METADATA) {
-    lines.push(`> **Continuation (${rangeLabel})** | **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', '');
-  } else {
-    lines.push(`> **Continuation (${rangeLabel})**`, '', '---', '');
-  }
-  lines.push(...formatTurnsMd_(turns));
-  return lines.join('\n').trim() + '\n';
-}
-
-function getSourceFolders_() {
-  const out = [];
-  const seenIds = new Set();
-  const addFolder = f => {
-    if (f && !f.isTrashed() && !seenIds.has(f.getId())) {
-      seenIds.add(f.getId());
-      out.push(f);
-    }
-  };
-  for (const n of [...CONFIG.SOURCE_FOLDER_NAMES, CONFIG.KB_FOLDER_NAME]) {
-    const it = DriveApp.getFoldersByName(n);
-    while (it.hasNext()) addFolder(it.next());
-  }
-  const queries = [
-    `title contains '${CONFIG.KB_FOLDER_NAME}' and trashed = false`,
-    `title contains 'core' and trashed = false`
-  ];
-  for (const qStr of queries) {
-    try {
-      const q = DriveApp.searchFolders(qStr);
-      while (q.hasNext()) {
-        const f = q.next();
-        const name = f.getName().trim();
-        if (/^kb$/i.test(name) || /\[(kb|core)\]/i.test(name) || /\/kb(\/|$)/i.test(name)) {
-          addFolder(f);
-        }
-      }
-    } catch (e) {}
-  }
-  return out;
-}
-
-function getOrCreateFolder_(name) {
-  const it = DriveApp.getFoldersByName(name);
-  while (it.hasNext()) { const f = it.next(); if (!f.isTrashed()) return f; }
-  return DriveApp.createFolder(name);
-}
-
-function collectFiles_(folder, visited, out, sinceIso) {
-  const id = folder.getId();
-  if (visited.has(id)) return;
-  visited.add(id);
-  const fi = sinceIso
-    ? folder.searchFiles(`trashed = false and modifiedDate > "${sinceIso}"`)
-    : folder.getFiles();
-  while (fi.hasNext()) out.push(fi.next());
-  const si = folder.getFolders();
-  while (si.hasNext()) {
-    const s = si.next();
-    if (!s.isTrashed()) collectFiles_(s, visited, out, sinceIso);
-  }
-}
-
-function cleanName_(raw) {
-  return raw.replace(/\.(json|prompt|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'Untitled prompt';
-}
 ```
-
-*(Note: After deploying this `Untitled.gs` as a **New version**, if any legacy `md_sync_*` records from earlier didn't get `stopPdfFloodAndRestoreBaseline()` run yet, tap `stopPdfFloodAndRestoreBaseline` once before letting the trigger run.)*

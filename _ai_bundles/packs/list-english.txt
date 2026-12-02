@@ -1,4 +1,4 @@
-# Subject Pack List: english (350 KB · Oldest-First)
+# Subject Pack List: english (<=30 KB · Oldest-First)
 
 ## english (English (All · Oldest-First) | 1 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/english-p1.md

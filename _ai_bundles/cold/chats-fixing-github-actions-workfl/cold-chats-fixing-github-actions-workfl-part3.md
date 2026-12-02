@@ -290,3 +290,30 @@ WAIT — let's check ONE tiny CSS detail in MathJax SVG inside WeasyPrint: Look 
 Wait: what if `math-display` wraps a super wide formula on `A4` (`max-width: 100%`), AND `height` is set in `ex` on the `<svg>`? If an `<svg>` has `width="120ex" height="3ex"` and `max-width: 100%`, in CSS without `height: auto`, Wait: when `max-width: 100%` shrinks `width` on an SVG with fixed `height`, SVG's `preserveAspectRatio="xMidYMid meet"` keeps the content proportional inside the `3ex`-tall box (which makes it shrink nicely without distorting!).
 
 Now let's also double check **all** Python code we're putting into `render.py` so there are **zero** syntax errors, **zero** missing imports, and **zero** regressions!
+
+Let's trace `preprocess_markdown(md_text)` line by line:
+1. Imports at top:
+   ```python
+   import os, re, json, base64, html, time, subprocess, requests
+   ```
+   (`html` for `html.escape` in fallback; `time` at top so `main()` doesn't even need `import time`; `subprocess` for `node`.)
+2. Extract **fenced code blocks** (```` ```...``` ```` or `~~~...~~~`) and **inline code** (`` `...` ``) FIRST!
+   - Replace each with `\uE000C{i}\uE001`.
+   - Wait: watch out for fenced code blocks with 4 backticks or indentation—using `re.compile(r'(^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2[ \t]*(?=\n|$)')` and inline `` (`+)([^\n]*?)\1 `` works cleanly!
+3. Extract **math blocks** (`$$...$$`, `\[...\]`, `\( ... \)`, `$...$`)!
+   - Wait: what if `$$...$$` is written on multiple lines, or two `$$...$$` on one line?
+     `re.compile(r'(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$')` (and `(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]`) handles both!
+   - Inline math:
+     `re.compile(r'(?<!\\)\\\((.+?)(?<!\\)\\\)')`
+     and `re.compile(r'(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)')` *(Wait: let's double check one case in the user's `.md`! Look at Page 2 of `.md`:
+     `constants like $-10$, $+1$, $-17$, etc.`
+     - `$-10$`: after opening `$` is `-` (not space), before closing `$` is `0` (not space), after closing `$` is `,` (not digit) → **MATCHES!**
+     - `$+1$`: **MATCHES!**
+     - `$-17$`: **MATCHES!**
+     - `**$3$**`, `**$6$**`, `**$-3$**`: **MATCHES!**
+     - `What about $100 and $200?`: opening `$` has `1`, before second `$` is a space (`and `) AND after second `$` is `2` (digit!) → **IGNORED (kept as currency)!**
+     - What if someone writes `$50-$100`? First `$` has `5`, second `$` has `1` (digit!) after it → `(?!\d)` rejects it → **IGNORED (kept as currency)!**
+     - Wait: what if someone writes `I earned $50 and saved $50.`? Same, space before `$50.` AND `5` after `$` → **IGNORED!**
+     - Wait: what if someone writes `between $10 and $20,`? Same!
+     - Wait: what if someone writes `a $5` (only one `$`)? No second `$` → **IGNORED!**)*
+   - Also: replace escaped `\$` (outside math/code) with `$`? Wait: if someone wrote `\$50`, `MarkdownIt('commonmark')` ALREADY unescapes `\$` → `$`! So we don't even need to manually touch `\$`!

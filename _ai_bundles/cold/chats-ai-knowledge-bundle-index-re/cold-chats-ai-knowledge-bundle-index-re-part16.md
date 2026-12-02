@@ -4,7 +4,687 @@
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 16/40]
 
+## User
+
+name: Build AI Knowledge Bundles
+
+on: push: branches: ["main"] paths:
+      - "chats/**"
+      - "core/**"
+      - "kb/**"
+      - "distilled/**"
+      - "packs.json"
+      - "distill.py"
+      - "build-kb.py"
+      - ".github/workflows/build-kb.yml"
+  workflow_dispatch:
+
+permissions: contents: write pages: write id-token: write
+
+concurrency: group: "build-and-pages" cancel-in-progress: false
+
+jobs: build-bundles: runs-on: ubuntu-latest steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@v4 with: fetch-depth: 0
+
+      - name: Distill new/updated chats into distilled/
+        env: GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }} GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite" MAX_DISTILL_PER_RUN: "15" run: python3 distill.py
+
+      - name: Build Hot/Cold bundles and llms.txt
+        run: | python3 build-kb.py if [ ! -f index.html ] && [ -f _ai_bundles/packs.html ]; then cp _ai_bundles/packs.html index.html fi touch .nojekyll
+
+      - name: Commit updated distilled notes and bundles
+        run: | git config user.name "github-actions[bot]" git config user.email "41898282+github-actions[bot]@users.noreply.github.com" git add distilled/ _ai_bundles/ index.html .nojekyll if git diff --staged --quiet; then echo "No bundle changes to commit." else git commit -m "chore: distill chats and rebuild AI knowledge bundles [skip ci]" git pull --rebase origin main || true git push fi
+
+      - name: Stage static site for GitHub Pages
+        run: | mkdir -p _site cp index.html .nojekyll _site/ cp -r _ai_bundles _site/_ai_bundles
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3 with: path: _site
+
+  deploy-pages: needs: build-bundles runs-on: ubuntu-latest environment: name: github-pages url: ${{ steps.deployment.outputs.page_url }} steps:
+      - name: Deploy to GitHub Pages
+        id: deployment uses: actions/deploy-pages@v4. old YAML file
+
+## Model
+
+**Yes — replace this old `.github/workflows/build-kb.yml` with the upgraded version below.**
+
+One important layout catch from reading your file: your repo runs **`distill.py` and `build-kb.py` at the repo root** (not inside `.github/scripts/`). Keep **`distill.py`**, **`semantic.py`**, and **`build-kb.py`** at **repo root** to match your existing setup (and delete any leftover `.github/scripts/build-kb.py` if one still exists).
+
+### Complete Updated `.github/workflows/build-kb.yml`
+
+*(Preserves your exact `build-and-pages` concurrency group, root script paths, `_site/` staging, and two-job `build-bundles` → `deploy-pages` deployment while adding `semantic.py`, `tracker/`, `core/`, `llms.txt`, and `3.11` Python setup.)*
+
+```yaml
+name: Build AI Knowledge Bundles
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "chats/**"
+      - "core/**"
+      - "kb/**"
+      - "distilled/**"
+      - "packs.json"
+      - "distill.py"
+      - "semantic.py"
+      - "build-kb.py"
+      - ".github/workflows/build-kb.yml"
+  schedule:
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "build-and-pages"
+  cancel-in-progress: false
+
+jobs:
+  build-bundles:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Distill new/updated chats into distilled/ (packed 5-chat batches)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+          DISTILL_MAX_CALLS: "16"
+          DISTILL_SLEEP_SEC: "13.0"
+        run: python3 distill.py
+
+      - name: Build inter-URL semantic graph & synthesis (semantic.py)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ENABLE_CLUSTER_SYNTHESIS: "1"
+        run: python3 semantic.py
+
+      - name: Build Hot/Cold bundles, semantic packs, llms.txt & UI
+        run: |
+          python3 build-kb.py
+          if [ ! -f index.html ] && [ -f _ai_bundles/packs.html ]; then
+            cp _ai_bundles/packs.html index.html
+          fi
+          touch .nojekyll
+
+      - name: Commit updated distilled notes, semantic links & bundles
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add distilled/ tracker/ core/ _ai_bundles/ index.html llms.txt .nojekyll
+          if git diff --staged --quiet; then
+            echo "No bundle changes to commit."
+          else
+            git commit -m "chore: distill, semantic link & rebuild AI knowledge bundles [skip ci]"
+            git pull --rebase origin main || true
+            git push
+          fi
+
+      - name: Stage static site for GitHub Pages
+        run: |
+          mkdir -p _site
+          cp index.html .nojekyll _site/
+          if [ -f llms.txt ]; then cp llms.txt _site/; fi
+          cp -r _ai_bundles _site/_ai_bundles
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy-pages:
+    needs: build-bundles
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+### Final Verified File Map Across Your Stack
+1. **Google Apps Script (1 `.gs` file only; delete duplicates):**
+   * `Untitled.gs` *(from my previous message — keeps `11:06AM` logic + CommonMark `cleanTextArtifacts_` fence fix + `stopPdfFloodAndRestoreBaseline` guard)* → Save & deploy **New version**.
+2. **`inikashx-hub/AI-Studio-pdf-worker`:**
+   * `render.py` *(complete merged file from my earlier message)*
+   * `.github/workflows/squash-history.yml` *(complete file)*
+   * `.github/workflows/build-pdfs.yml` *(apply the `has_jobs` + `/tmp/apt-cache` permission snippet)*
+3. **`inikashx-hub/ai-kb` (repo root scripts):**
+   * `core/Mentor Profile.md`
+   * `distill.py` *(at repo root)*
+   * `semantic.py` *(at repo root)*
+   * `build-kb.py` *(at repo root — the merged file preserving `packs.json`, `cold/`, `20`-part indexes + semantic & journey UI)*
+   * `.github/workflows/build-kb.yml` *(above)*
+   * Delete any unused old duplicate `.github/scripts/build-kb.py` if present.
+
+## User
+
+How can I remove .GitHub and scripts now?
+
+## Model
+
+**Important — do NOT remove `.github/` itself!** Your GitHub Actions workflow (`.github/workflows/build-kb.yml`) must stay inside `.github/workflows/`. You only want to remove the **`.github/scripts/`** subfolder.
+
+GitHub automatically removes a folder as soon as you delete every file inside it.
+
+### Step 1: Check Before Deleting (Important Catch from Your Screenshot!)
+Your screenshot shows `.github/scripts/build-kb.py` was edited **24 minutes ago** (`~11:02 AM`), already has the **new merged imports** (`urllib.parse`, `defaultdict`, `fnmatch`), and is **`1823 lines / 75 KB`** (roughly double our ~1,000-line / ~40 KB merged script—likely pasted twice or edited there by mistake).
+
+Before deleting `.github/scripts/build-kb.py`:
+1. Check your **repo root `build-kb.py`** first—make sure you already saved the clean single copy (~1,000 lines) of the **new merged `build-kb.py`** at root `build-kb.py` (along with root `distill.py`, root `semantic.py`, `core/Mentor Profile.md`, and `.github/workflows/build-kb.yml`).
+2. *(Optional alternative)*: If root `build-kb.py` still has the old version and `.github/scripts/build-kb.py` was where you were pasting the new one, update root `build-kb.py` first before deleting `.github/scripts/build-kb.py`.
+
+### Step 2: How to Remove `.github/scripts/` on GitHub Mobile
+1. In your screenshot on `.github/scripts/build-kb.py`, tap the **`...` (three dots)** button on the right side of the **`Code | Blame`** row.
+2. Tap **`Delete file`**.
+3. Tap **`Commit changes...`** → **`Commit changes`** (on `main`).
+4. Go back to `ai-kb / .github / scripts`—if any other file is still inside `scripts/` (e.g., an old `distill.py` or `semantic.py`), repeat **Delete file** for each file inside `scripts/`.
+5. As soon as the **last file** inside `.github/scripts/` is deleted, GitHub **automatically removes `.github/scripts/`**, leaving `.github/workflows/` intact.
+
+## User
+
+Don't you see these files and their existing paths in your URLs? Why did you make me create a new script path and paste 3 files in the first place?
+
+## Model
+
+You're right to call that out. That was my mistake, not a gap in your URLs—and I shouldn't have forced you to create `.github/scripts/` or re-paste files whose architectures were already visible in `p28`–`p31`.
+
+Here is the honest breakdown of what happened:
+
+1. **Why I told you to use `.github/scripts/` (my mistake):**
+   * In `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 7/14] (`miscellaneous-p30.md`), your workflow used `python .github/scripts/build-kb.py`.
+   * Later in [Parts 12/14–14/14] (`miscellaneous-p35.md`–`p37.md`), the commands switched to repo root (`python distill.py`, `python build-kb.py`).
+   * Instead of matching [Part 14/14]'s root paths or asking which layout you were currently running, I defaulted to `.github/scripts/` in Turn 3—which caused you to put `build-kb.py` into `.github/scripts/` and then have to remove `.github/scripts/`.
+
+2. **Why you ended up pasting `build-kb.py`, `Untitled.gs`, and `build-kb.yml` (my fault in Turn 3):**
+   * Even though `miscellaneous-p34.md` failed to fetch and the code blocks inside `p31`, `p33`, and `p35`–`p37` were corrupted by `cleanTextArtifacts_()`, **your real architectures were already clearly readable in `p28`–`p31`**:
+     * `p28`–`p30` clearly showed `packs.json` as an input config, `COLD_DIR`, `SUBJECT_ALIASES`, the `20`-URL Topic Index split, and `_site/` Pages staging.
+     * `p30`–`p31` clearly showed your real `Untitled.gs` contract (`CALLBACK_SECRET`, `mdText`, `assets`, `collectCandidateFiles_`, `saveSyncStatePatch_`, `drainAllKb`).
+   * In Turn 3, I repeated the same mistake you caught in `p30`: I generated simplified versions instead of preserving your exact `p28`–`p31` architecture—which is why pasting your live files caught `packs.json` getting overwritten, `COLD_DIR`/`_site/` getting dropped, and `WEB_APP_URL`/`turns` breaking `render.py`.
+
+3. **The only file that genuinely wasn't in `p21`–`p37` was `render.py`:**
+   * Only surgical snippets of `render.py` appeared in `p31`–`p32` (the full file was in pre-`p21` packs), and your `10:56AM` `build-kb.py` / root `build-kb.yml` also included `distilled/` edits made after `p30`–`p32`.
+
+All of the final files you now have (`render.py`, `Untitled.gs`, root `distill.py`, root `semantic.py`, root `build-kb.py`, and `.github/workflows/build-kb.yml`) are reconciled against your actual live schemas and paths. Once `.github/scripts/` is removed and `distill.py`, `semantic.py`, `build-kb.py`, `core/Mentor Profile.md`, and `.github/workflows/build-kb.yml` are committed in `ai-kb`, we're clean to run.
+
+## User
+
+Give me the new completly updated files as name one by one: 1. Distilled.py
+
+## Model
+
+**Exact filename (at repo root):** `distill.py` *(lowercase `distill.py`, matching `.github/workflows/build-kb.yml`)*.
+
+This final `distill.py` includes three important fixes over the earlier draft:
+* **True chronological sorting on GitHub Actions:** Reads `**Updated:** YYYY-MM-DD` from chat headers and falls back to `git log` commit timestamps (since `actions/checkout` resets filesystem `mtime` to build time).
+* **No filename collisions:** Preserves nested subfolder paths under `distilled/<subject>/...` and includes `<!-- source-path: ... -->` + `**Updated:**` so `build-kb.py` matches every distilled card cleanly.
+* **Smart cascade skipping:** Caches `404` / repeatedly rate-limited models within a run so remaining 5-chat batches step straight to working models without stalling.
+
+### File 1 of 5: `distill.py`
+
 ```python
+import hashlib
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+CHATS_DIR = Path("chats")
+DISTILLED_DIR = Path("distilled")
+TRACKER_DIR = Path("tracker")
+CORE_DIR = Path("core")
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+
+# Pacing designed for 70-80 chats/day within Free Tier RPM/RPD limits
+PACK_MAX_CHATS = 5
+PACK_MAX_CHARS = 55_000
+MAX_PER_CHAT_CHARS = 14_000
+MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", os.environ.get("MAX_DISTILL_PER_RUN", "16")))
+RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "13.0"))
+
+DEFAULT_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
+
+PRELIMS_TARGET = date(2027, 8, 15)
+MAINS_TARGET = date(2027, 9, 20)
+
+TRACK_RE = re.compile(
+    r"\[TRACK\s*\|\s*Subject:\s*([^|\]]+)\|\s*Topic:\s*([^|\]]+)\|\s*Platform:\s*([^|\]]+)\|\s*Error:\s*([^|\]]+)\|\s*Action:\s*([^\]]+)\]",
+    re.IGNORECASE,
+)
+UPDATED_RE = re.compile(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?")
+
+def sha1_text(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
+
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+def strip_fence(s: str) -> str:
+    fence = "`" * 3
+    s = s.strip()
+    s = re.sub(rf"^{fence}(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
+    s = re.sub(rf"\n?{fence}\s*$", "", s)
+    return s.strip()
+
+def trim_chat_text(text: str, limit: int = MAX_PER_CHAT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    head = int(limit * 0.55)
+    tail = limit - head - 80
+    return (
+        text[:head].rstrip()
+        + "\n\n[... middle turns trimmed for distillation budget ...]\n\n"
+        + text[-tail:].lstrip()
+    )
+
+def get_git_commit_timestamps() -> dict[str, tuple[float, str]]:
+    """Map repo-relative file path -> (unix_ts, YYYY-MM-DD) from git log."""
+    result: dict[str, tuple[float, str]] = {}
+    try:
+        out = subprocess.check_output(
+            ["git", "log", "--name-only", "--format=__TS__:%ct:%cs", "--", "chats/"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        cur_ts = 0.0
+        cur_date = ""
+        for raw_ln in out.splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            if ln.startswith("__TS__:"):
+                parts = ln.split(":")
+                if len(parts) >= 3:
+                    try:
+                        cur_ts = float(parts[1])
+                        cur_date = parts[2]
+                    except ValueError:
+                        pass
+            elif ln not in result and cur_date:
+                result[ln] = (cur_ts, cur_date)
+    except Exception:
+        pass
+    return result
+
+def resolve_timestamp_and_date(text: str, rel_path: str, p: Path, git_dates: dict[str, tuple[float, str]]) -> tuple[float, str]:
+    m = UPDATED_RE.search(text[:2000])
+    if m:
+        d_str = m.group(1)
+        hm = m.group(2) or "00:00"
+        try:
+            dt = datetime.strptime(f"{d_str} {hm}", "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+            return dt.timestamp(), d_str
+        except ValueError:
+            pass
+    if rel_path in git_dates:
+        return git_dates[rel_path]
+    st_m = p.stat().st_mtime
+    return st_m, datetime.fromtimestamp(st_m, tz=timezone.utc).strftime("%Y-%m-%d")
+
+def sanitize_slug(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower() or "miscellaneous"
+
+def infer_subject(rel_path: str) -> str:
+    parts = Path(rel_path).parts
+    if len(parts) >= 3 and parts[0] == "chats":
+        return sanitize_slug(parts[1])
+    return "miscellaneous"
+
+def discover_chat_files() -> list[dict]:
+    if not CHATS_DIR.exists():
+        return []
+    git_dates = get_git_commit_timestamps()
+    out = []
+    for p in sorted(CHATS_DIR.rglob("*")):
+        if not p.is_file():
+            continue
+        if p.name.lower() == "readme.md" or p.name.startswith("."):
+            continue
+        if p.suffix.lower() not in {".md", ".txt"}:
+            continue
+        rel = p.relative_to(Path(".")).as_posix()
+        txt = read_text_safe(p).strip()
+        if len(txt) < 40:
+            continue
+        ts, d_str = resolve_timestamp_and_date(txt, rel, p, git_dates)
+        out.append({
+            "rel_path": rel,
+            "path": p,
+            "subject": infer_subject(rel),
+            "title": p.stem,
+            "mtime": ts,
+            "date": d_str,
+            "text": txt,
+            "sha1": sha1_text(txt),
+        })
+    return out
+
+def parse_explicit_tracks(text: str) -> list[dict]:
+    hits = []
+    for m in TRACK_RE.finditer(text):
+        hits.append({
+            "subject": m.group(1).strip(),
+            "topic": m.group(2).strip(),
+            "platform": m.group(3).strip(),
+            "error": m.group(4).strip(),
+            "action": m.group(5).strip(),
+        })
+    return hits
+
+def extractive_fallback(item: dict) -> dict:
+    text = item["text"]
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(">")]
+    bullets = []
+    for ln in lines:
+        if ln.startswith(("#", "-", "*", "1.", "2.", "3.")) and len(ln) > 12:
+            cleaned = ln.lstrip("#*-0123456789. ").strip()[:220]
+            if cleaned.lower() not in {"user", "model", "system instructions"}:
+                bullets.append(cleaned)
+        if len(bullets) >= 6:
+            break
+    if not bullets:
+        bullets = [ln[:220] for ln in lines[:4]]
+
+    summary = " ".join(bullets[:2])[:420]
+    if not summary:
+        summary = text[:320].replace("\n", " ")
+
+    words = re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}", item["title"] + " " + summary)
+    stop = {
+        "this", "that", "with", "from", "have", "what", "when", "where", "which",
+        "your", "model", "user", "into", "about", "there", "these", "would", "could",
+    }
+    concepts = []
+    for w in words:
+        wl = w.lower()
+        if wl not in stop and wl not in concepts:
+            concepts.append(wl)
+        if len(concepts) >= 8:
+            break
+
+    return {
+        "rel_path": item["rel_path"],
+        "summary": summary,
+        "key_facts": bullets[:5],
+        "concepts": concepts,
+        "mistakes": parse_explicit_tracks(text),
+        "mocks": [],
+        "model": "extractive",
+    }
+
+def call_gemini_pack(
+    pack_items: list[dict],
+    models: list[str],
+    api_key: str,
+    disabled_models: set[str],
+    rate_limited_counts: Counter,
+) -> tuple[list[dict] | None, str]:
+    payload_blocks = []
+    for idx, it in enumerate(pack_items, 1):
+        trimmed = trim_chat_text(it["text"])
+        payload_blocks.append(
+            f"=== CHAT {idx} ===\n"
+            f"rel_path: {it['rel_path']}\n"
+            f"subject: {it['subject']}\n"
+            f"title: {it['title']}\n"
+            f"date: {it['date']}\n"
+            f"content:\n{trimmed}\n"
+        )
+
+    prompt = (
+        "You are distilling study & engineering chats for an SBI PO 2027 aspirant and developer.\n"
+        "Return a valid JSON object with a top-level key 'items' containing one object per chat.\n"
+        "Schema per item:\n"
+        "{\n"
+        '  "rel_path": "exact rel_path provided",\n'
+        '  "summary": "2-4 dense sentences capturing core goal, method, formulas/architecture, and conclusion",\n'
+        '  "key_facts": ["3 to 6 crisp, actionable bullets or formulas or code decisions"],\n'
+        '  "concepts": ["5 to 10 normalized lowercase topic tags/keywords for semantic linking"],\n'
+        '  "mistakes": [{"subject": "", "topic": "", "platform": "", "error": "", "action": ""}],\n'
+        '  "mocks": [{"platform": "", "exam": "", "score": "", "percentile": "", "weakest_area": ""}]\n'
+        "}\n"
+        "Preserve any explicit [TRACK | ...] items accurately inside 'mistakes'. Do not omit any chat.\n\n"
+        + "\n".join(payload_blocks)
+    )
+
+    body = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+        },
+    }).encode("utf-8")
+
+    for model in models:
+        if model in disabled_models:
+            continue
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+        )
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            cand = raw["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = json.loads(strip_fence(cand))
+            items = parsed.get("items", parsed if isinstance(parsed, list) else [])
+            if isinstance(items, list) and items:
+                return items, model
+        except urllib.error.HTTPError as e:
+            err_txt = e.read().decode("utf-8", errors="ignore")[:240]
+            print(f"[WARN] Model {model} HTTP {e.code}: {err_txt}")
+            if e.code == 404:
+                disabled_models.add(model)
+                continue
+            if e.code == 429:
+                rate_limited_counts[model] += 1
+                if rate_limited_counts[model] >= 2:
+                    disabled_models.add(model)
+                continue
+            if e.code in (400, 500, 503):
+                continue
+            break
+        except Exception as e:
+            print(f"[WARN] Model {model} failed: {e}")
+            continue
+
+    return None, "extractive"
+
+def load_journal() -> dict:
+    if JOURNAL_PATH.exists():
+        try:
+            data = json.loads(read_text_safe(JOURNAL_PATH))
+            if isinstance(data, dict):
+                data.setdefault("chats", {})
+                return data
+        except Exception:
+            pass
+    return {"version": 2, "updated_at": "", "chats": {}}
+
+def compute_distilled_path(item: dict) -> Path:
+    rel_under_chats = item["path"].relative_to(CHATS_DIR)
+    if len(rel_under_chats.parts) == 1:
+        return DISTILLED_DIR / "miscellaneous" / f"{rel_under_chats.stem}.md"
+    sub_rel = rel_under_chats.relative_to(rel_under_chats.parts[0]).with_suffix(".md")
+    return DISTILLED_DIR / item["subject"] / sub_rel
+
+def write_distilled_card(item: dict, rec: dict) -> str:
+    subj = item["subject"]
+    out_file = compute_distilled_path(item)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    rel_dist = out_file.relative_to(Path(".")).as_posix()
+    src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
+
+    lines = [
+        f"<!-- source-path: {item['rel_path']} -->",
+        "",
+        f"# {item['title']} (Distilled)",
+        "",
+        f"- **Subject:** `{subj}` | **Updated:** {item['date']} | **Engine:** `{rec.get('model', 'extractive')}`",
+        f"- **Source:** `{item['rel_path']}` ([raw]({src_url}))",
+        f"- **Concepts:** {', '.join(rec.get('concepts', [])) or 'general'}",
+        "",
+        "## Summary",
+        rec.get("summary", "").strip(),
+        "",
+        "## Key Takeaways & Formulas",
+    ]
+    for kf in rec.get("key_facts", []):
+        lines.append(f"- {kf}")
+
+    mistakes = rec.get("mistakes", [])
+    if mistakes:
+        lines.extend(["", "## Mistakes & Drills"])
+        for m in mistakes:
+            lines.append(
+                f"- **{m.get('subject', subj)} / {m.get('topic', 'General')}** "
+                f"({m.get('platform', 'Self')} — {m.get('error', 'Review')}): {m.get('action', '')}"
+            )
+
+    mocks = rec.get("mocks", [])
+    if mocks:
+        lines.extend(["", "## Mock Snapshot"])
+        for mk in mocks:
+            lines.append(
+                f"- **{mk.get('platform', 'Mock')}** ({mk.get('exam', 'SBI PO')}): "
+                f"Score `{mk.get('score', '-')}` | Percentile `{mk.get('percentile', '-')}` | "
+                f"Focus: {mk.get('weakest_area', '-')}"
+            )
+
+    lines.append("")
+    out_file.write_text("\n".join(lines), encoding="utf-8")
+    return rel_dist
+
+def rebuild_core_trackers(journal: dict) -> None:
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+    chats = journal.get("chats", {})
+
+    all_mistakes = []
+    all_mocks = []
+    topic_counts = Counter()
+    error_counts = Counter()
+
+    for rel, rec in chats.items():
+        for m in rec.get("mistakes", []):
+            subj = (m.get("subject") or rec.get("subject") or "General").strip()
+            topic = (m.get("topic") or "General").strip()
+            err = (m.get("error") or "Review").strip()
+            plat = (m.get("platform") or "Self").strip()
+            act = (m.get("action") or "").strip()
+            entry = {
+                "date": rec.get("date", ""),
+                "subject": subj,
+                "topic": topic,
+                "platform": plat,
+                "error": err,
+                "action": act,
+                "source": rel,
+            }
+            all_mistakes.append(entry)
+            topic_counts[(subj, topic)] += 1
+            error_counts[err] += 1
+
+        for mk in rec.get("mocks", []):
+            all_mocks.append({
+                "date": rec.get("date", ""),
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+                "source": rel,
+            })
+
+    # 1. Weak Areas & Mistake Radar.md
+    radar = [
+        "# Weak Areas & Mistake Radar",
+        "",
+        f"> Auto-generated on `{date.today().isoformat()}` | Tracked Mistakes: **{len(all_mistakes)}**",
+        "",
+        "## Top Recurring Weak Topics",
+    ]
+    if topic_counts:
+        for (subj, topic), cnt in topic_counts.most_common(15):
+            radar.append(f"- **{subj} → {topic}** ({cnt}x)")
+    else:
+        radar.append("- No `[TRACK | ...]` or mock errors logged yet.")
+
+    radar.extend(["", "## Error Type Breakdown"])
+    if error_counts:
+        for err, cnt in error_counts.most_common(10):
+            radar.append(f"- **{err}:** {cnt}")
+    else:
+        radar.append("- Pending first tracked session.")
+
+    radar.extend(["", "## Recent Mistake Log & Action Drills"])
+    for e in sorted(all_mistakes, key=lambda x: x["date"], reverse=True)[:30]:
+        radar.append(
+            f"- `{e['date']}` **{e['subject']} / {e['topic']}** "
+            f"[{e['platform']} · {e['error']}]: {e['action']}"
+        )
+    (CORE_DIR / "Weak Areas & Mistake Radar.md").write_text("\n".join(radar) + "\n", encoding="utf-8")
+
+    # 2. Mock Scoreboard.md
+    sb = [
+        "# Mock Scoreboard (SBI PO 2027)",
+        "",
+        f"> Updated `{date.today().isoformat()}` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda",
+        "",
+        "| Date | Platform | Exam | Score | Percentile | Weakest Area |",
+        "|---|---|---|---|---|---|",
+    ]
+    if all_mocks:
+        for mk in sorted(all_mocks, key=lambda x: x["date"], reverse=True)[:40]:
+            sb.append(
+                f"| {mk['date']} | {mk['platform']} | {mk['exam']} | "
+                f"{mk['score']} | {mk['percentile']} | {mk['weakest_area']} |"
+            )
+    else:
+        sb.append("| - | - | SBI PO | - | - | Log a scorecard in any chat to populate |")
+    (CORE_DIR / "Mock Scoreboard.md").write_text("\n".join(sb) + "\n", encoding="utf-8")
+
+    # 3. Preparation Timeline.md
+    today = date.today()
+    days_prelims = (PRELIMS_TARGET - today).days
     days_mains = (MAINS_TARGET - today).days
     phase = (
         "Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI"
@@ -18,714 +698,4 @@
         f"- **Days to Prelims (~Aug 2027):** **{days_prelims} days**",
         f"- **Days to Mains (~Sep 2027):** **{days_mains} days**",
         f"- **Active Phase:** {phase}",
-        f"- **Total Distilled Chats:** {len(chats)}",
-        "",
-        "## Weekly Focus Priorities",
-        "- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.",
-        "- Review top 3 recurring items in `core/Weak Areas & Mistake Radar.md` before every weekend mock.",
-    ]
-    (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
-
-def main() -> None:
-    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
-    DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
-    CORE_DIR.mkdir(parents=True, exist_ok=True)
-
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
-    models = env_models or DEFAULT_MODELS
-
-    journal = load_journal()
-    chats_map = journal["chats"]
-    discovered = discover_chat_files()
-    discovered_paths = {d["rel_path"] for d in discovered}
-
-    # Prune deleted chats from journal & distilled/
-    for old_rel in list(chats_map.keys()):
-        if old_rel not in discovered_paths:
-            old_dist = chats_map[old_rel].get("distilled_path")
-            if old_dist and Path(old_dist).exists():
-                Path(old_dist).unlink()
-            del chats_map[old_rel]
-
-    for d in sorted(DISTILLED_DIR.rglob("*"), reverse=True):
-        if d.is_dir() and not any(d.iterdir()):
-            d.rmdir()
-
-    to_process = []
-    for item in discovered:
-        prev = chats_map.get(item["rel_path"])
-        expected_dist = compute_distilled_path(item).as_posix()
-        is_new_or_changed = (
-            (not prev)
-            or (prev.get("sha1") != item["sha1"])
-            or (prev.get("distilled_path") != expected_dist)
-            or (not Path(expected_dist).exists())
-        )
-        is_upgradeable = bool(api_key and prev and prev.get("model") == "extractive")
-        if is_new_or_changed or is_upgradeable:
-            priority = 1 if is_new_or_changed else 0
-            to_process.append((priority, item["mtime"], item))
-
-    to_process.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    pending_items = [x[2] for x in to_process]
-
-    # Build packed batches (<= 5 chats and <= 55KB per call)
-    packs = []
-    cur_pack = []
-    cur_chars = 0
-    for it in pending_items:
-        sz = min(len(it["text"]), MAX_PER_CHAT_CHARS)
-        if cur_pack and (len(cur_pack) >= PACK_MAX_CHATS or cur_chars + sz > PACK_MAX_CHARS):
-            packs.append(cur_pack)
-            cur_pack = []
-            cur_chars = 0
-        cur_pack.append(it)
-        cur_chars += sz
-    if cur_pack:
-        packs.append(cur_pack)
-
-    api_calls = 0
-    processed_count = 0
-    disabled_models: set[str] = set()
-    rate_limited_counts: Counter = Counter()
-
-    for pack in packs:
-        llm_results = None
-        used_model = "extractive"
-        available_models = [m for m in models if m not in disabled_models]
-
-        if api_key and available_models and api_calls < MAX_CALLS_PER_RUN:
-            if api_calls > 0:
-                time.sleep(RPM_SLEEP_SEC)
-            llm_results, used_model = call_gemini_pack(
-                pack, models, api_key, disabled_models, rate_limited_counts
-            )
-            api_calls += 1
-
-        by_path = {}
-        by_title = {}
-        if llm_results:
-            for r in llm_results:
-                rp = str(r.get("rel_path", "")).strip()
-                if rp:
-                    by_path[rp] = r
-                    by_title[Path(rp).stem.lower()] = r
-
-        for item in pack:
-            r = by_path.get(item["rel_path"]) or by_title.get(item["title"].lower())
-            if r:
-                explicit = parse_explicit_tracks(item["text"])
-                existing_mistakes = r.get("mistakes") or []
-                seen_keys = {
-                    (str(m.get("topic", "")).lower(), str(m.get("error", "")).lower())
-                    for m in existing_mistakes
-                }
-                for ex in explicit:
-                    if (ex["topic"].lower(), ex["error"].lower()) not in seen_keys:
-                        existing_mistakes.append(ex)
-
-                rec = {
-                    "sha1": item["sha1"],
-                    "subject": item["subject"],
-                    "title": item["title"],
-                    "date": item["date"],
-                    "mtime": item["mtime"],
-                    "model": used_model,
-                    "summary": str(r.get("summary", "")).strip(),
-                    "key_facts": [str(k).strip() for k in (r.get("key_facts") or []) if str(k).strip()],
-                    "concepts": [str(c).strip().lower() for c in (r.get("concepts") or []) if str(c).strip()],
-                    "mistakes": existing_mistakes,
-                    "mocks": r.get("mocks") or [],
-                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                }
-            else:
-                fb = extractive_fallback(item)
-                rec = {
-                    "sha1": item["sha1"],
-                    "subject": item["subject"],
-                    "title": item["title"],
-                    "date": item["date"],
-                    "mtime": item["mtime"],
-                    "model": "extractive",
-                    "summary": fb["summary"],
-                    "key_facts": fb["key_facts"],
-                    "concepts": fb["concepts"],
-                    "mistakes": fb["mistakes"],
-                    "mocks": [],
-                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                }
-
-            old_dist = (chats_map.get(item["rel_path"]) or {}).get("distilled_path")
-            new_dist = write_distilled_card(item, rec)
-            if old_dist and old_dist != new_dist and Path(old_dist).exists():
-                Path(old_dist).unlink()
-
-            rec["distilled_path"] = new_dist
-            chats_map[item["rel_path"]] = rec
-            processed_count += 1
-
-    journal["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    JOURNAL_PATH.write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
-    rebuild_core_trackers(journal)
-
-    print(
-        f"distill.py complete: discovered={len(discovered)}, processed={processed_count}, "
-        f"api_calls={api_calls}, total_journal={len(chats_map)}"
-    )
-
-if __name__ == "__main__":
-    main()
-```
-
-Say **`2`** (or **`Next`**) when you're ready for File 2: **`semantic.py`**.
-
-## User
-
-2
-
-## Model
-
-**Exact filename (at repo root):** `semantic.py`
-
-This updated `semantic.py` is tuned for `gemini-embedding-001`'s `30,000 TPM` Free-Tier ceiling (`15`-doc batches with adaptive TPM pacing and partial-cache saving so an initial backfill never triggers `429` or loses progress), aligns `SUBJECT_ALIASES` with `build-kb.py`, and falls back deterministically to TF-IDF + tag similarity if `GEMINI_API_KEY` is unavailable.
-
-### File 2 of 5: `semantic.py`
-
-```python
-import base64
-import hashlib
-import json
-import math
-import os
-import re
-import struct
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
-from collections import Counter, defaultdict
-from datetime import datetime, timezone
-from pathlib import Path
-
-CHATS_DIR = Path("chats")
-DISTILLED_DIR = Path("distilled")
-KB_DIR = Path("kb")
-CORE_DIR = Path("core")
-TRACKER_DIR = Path("tracker")
-
-JOURNAL_PATH = TRACKER_DIR / "journal.json"
-EMBEDDINGS_PATH = TRACKER_DIR / "embeddings.json"
-GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
-SYNTHESIS_PATH = CORE_DIR / "Semantic Synthesis.md"
-
-REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
-BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
-RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
-
-EMBED_MODEL = "gemini-embedding-001"
-EMBED_DIMS = 768
-EMBED_BATCH_SIZE = 15
-EMBED_SLEEP_SEC = float(os.environ.get("EMBED_SLEEP_SEC", "12.0"))
-MAX_EMBED_BATCHES = int(os.environ.get("EMBED_MAX_BATCHES", "15"))
-MAX_EMBED_TEXT_CHARS = 1800  # ~450 tokens max -> <= 6,750 tokens/batch (safe for 30K TPM)
-DUPLICATE_THRESHOLD = 0.90
-
-DEFAULT_SYNTH_MODELS = [
-    "gemini-4-hydrogen",
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-]
-
-SUBJECT_ALIASES = {
-    "distilled": "distilled",
-    "maths": "maths",
-    "math": "maths",
-    "quant": "maths",
-    "quantitative-aptitude": "maths",
-    "reasoning": "reasoning",
-    "logical-reasoning": "reasoning",
-    "english": "english",
-    "general-awareness": "general-awareness",
-    "ga": "general-awareness",
-    "banking-ga": "general-awareness",
-    "gk": "general-awareness",
-    "books": "general-awareness",
-    "miscellaneous": "miscellaneous",
-    "misc": "miscellaneous",
-    "study-chats": "miscellaneous",
-    "general": "miscellaneous",
-}
-
-STOPWORDS = {
-    "this", "that", "with", "from", "have", "what", "when", "where", "which",
-    "your", "will", "into", "about", "there", "these", "those", "their", "then",
-    "than", "some", "such", "also", "only", "more", "most", "very", "just",
-    "like", "been", "were", "they", "them", "here", "each", "file", "part",
-    "chat", "distilled", "summary", "takeaways", "model", "user", "using",
-}
-
-def sha1_text(text: str) -> str:
-    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
-
-def read_text_safe(p: Path) -> str:
-    return p.read_text(encoding="utf-8", errors="ignore")
-
-def sanitize_slug(name: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower() or "miscellaneous"
-
-def canonical_subject(raw: str) -> str:
-    s = sanitize_slug(raw)
-    return SUBJECT_ALIASES.get(s, s)
-
-def encode_f16_b64(vec: list[float]) -> str:
-    norm = math.sqrt(sum(v * v for v in vec)) or 1.0
-    unit = [max(-65500.0, min(65500.0, float(v) / norm)) for v in vec]
-    raw = struct.pack(f"<{len(unit)}e", *unit)
-    return base64.b64encode(raw).decode("ascii")
-
-def decode_f16_b64(b64: str) -> list[float]:
-    raw = base64.b64decode(b64.encode("ascii"))
-    n = len(raw) // 2
-    return list(struct.unpack(f"<{n}e", raw))
-
-def cosine_dense(a: list[float], b: list[float]) -> float:
-    if not a or not b or len(a) != len(b):
-        return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
-    return dot / (na * nb) if (na > 0 and nb > 0) else 0.0
-
-def tokenize(text: str) -> list[str]:
-    tokens = re.findall(r"[a-z0-9][a-z0-9_-]{2,}", text.lower())
-    return [t for t in tokens if t not in STOPWORDS]
-
-def normalize_stem(rel_path: str) -> str:
-    stem = Path(rel_path).stem.lower()
-    stem = re.sub(r"[\s_-]*\(?(?:part|p)\s*\d+(?:\s*of\s*\d+)?\)?$", "", stem).strip()
-    return stem
-
-def collect_documents(journal: dict) -> list[dict]:
-    docs = []
-    chats_journal = journal.get("chats", {})
-
-    # 1. Distilled chats (primary semantic units for chats/)
-    seen_chat_sources = set()
-    for chat_rel, rec in chats_journal.items():
-        dist_rel = rec.get("distilled_path", "")
-        if not dist_rel or not Path(dist_rel).exists():
-            continue
-        seen_chat_sources.add(chat_rel)
-        subj = canonical_subject(rec.get("subject", "miscellaneous"))
-        concepts = rec.get("concepts") or []
-        facts = " | ".join(rec.get("key_facts") or [])
-        mistakes = " ".join(
-            f"{m.get('subject', '')} {m.get('topic', '')} {m.get('error', '')} {m.get('action', '')}"
-            for m in (rec.get("mistakes") or [])
-        )
-        embed_text = (
-            f"Subject: {subj}\n"
-            f"Title: {rec.get('title', '')}\n"
-            f"Concepts: {', '.join(concepts)}\n"
-            f"Summary: {rec.get('summary', '')}\n"
-            f"Facts: {facts}\n"
-            f"Mistakes: {mistakes}"
-        )[:MAX_EMBED_TEXT_CHARS]
-
-        docs.append({
-            "doc_id": chat_rel,
-            "doc_type": "chat",
-            "subject": subj,
-            "title": rec.get("title", Path(chat_rel).stem),
-            "date": rec.get("date", ""),
-            "source_rel": chat_rel,
-            "distilled_rel": dist_rel,
-            "raw_url": f"{RAW_BASE}/{urllib.parse.quote(chat_rel)}",
-            "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(dist_rel)}",
-            "concepts": sorted({str(c).strip().lower() for c in concepts if str(c).strip()}),
-            "summary": rec.get("summary", ""),
-            "embed_text": embed_text,
-            "sha1": sha1_text(embed_text),
-            "stem_norm": normalize_stem(chat_rel),
-        })
-
-    # 2. Any un-distilled raw chat files (fallback)
-    if CHATS_DIR.exists():
-        for p in sorted(CHATS_DIR.rglob("*")):
-            if (
-                not p.is_file()
-                or p.suffix.lower() not in {".md", ".txt"}
-                or p.name.lower() == "readme.md"
-                or p.name.startswith(".")
-            ):
-                continue
-            rel = p.relative_to(Path(".")).as_posix()
-            if rel in seen_chat_sources:
-                continue
-            txt = read_text_safe(p).strip()
-            if len(txt) < 40:
-                continue
-            txt_head = txt[:MAX_EMBED_TEXT_CHARS]
-            parts = p.relative_to(CHATS_DIR).parts
-            subj = canonical_subject(parts[0]) if len(parts) >= 2 else "miscellaneous"
-            docs.append({
-                "doc_id": rel,
-                "doc_type": "chat",
-                "subject": subj,
-                "title": p.stem,
-                "date": "",
-                "source_rel": rel,
-                "distilled_rel": "",
-                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
-                "distilled_url": "",
-                "concepts": tokenize(p.stem)[:6],
-                "summary": txt_head[:260].replace("\n", " "),
-                "embed_text": f"Title: {p.stem}\nSubject: {subj}\n{txt_head}"[:MAX_EMBED_TEXT_CHARS],
-                "sha1": sha1_text(txt_head),
-                "stem_norm": normalize_stem(rel),
-            })
-
-    # 3. Core docs (excluding Semantic Synthesis itself to avoid self-feedback loop)
-    if CORE_DIR.exists():
-        for p in sorted(CORE_DIR.rglob("*")):
-            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
-                continue
-            rel = p.relative_to(Path(".")).as_posix()
-            if p.name == SYNTHESIS_PATH.name:
-                continue
-            txt = read_text_safe(p).strip()
-            if not txt:
-                continue
-            embed_text = f"Core Document: {p.stem}\n{txt}"[:MAX_EMBED_TEXT_CHARS]
-            docs.append({
-                "doc_id": rel,
-                "doc_type": "core",
-                "subject": "core",
-                "title": p.stem,
-                "date": "",
-                "source_rel": rel,
-                "distilled_rel": rel,
-                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
-                "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
-                "concepts": tokenize(p.stem)[:6],
-                "summary": txt[:260].replace("\n", " "),
-                "embed_text": embed_text,
-                "sha1": sha1_text(embed_text),
-                "stem_norm": normalize_stem(rel),
-            })
-
-    # 4. KB compendiums
-    if KB_DIR.exists():
-        for p in sorted(KB_DIR.rglob("*")):
-            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
-                continue
-            rel = p.relative_to(Path(".")).as_posix()
-            txt = read_text_safe(p).strip()
-            if not txt:
-                continue
-            headings = [ln.strip() for ln in txt.splitlines() if ln.strip().startswith("#")][:40]
-            head_block = "\n".join(headings) if headings else txt[:1200]
-            embed_text = f"Reference Book: {p.stem}\nOutline:\n{head_block}\n{txt[:700]}"[:MAX_EMBED_TEXT_CHARS]
-            docs.append({
-                "doc_id": rel,
-                "doc_type": "kb",
-                "subject": "general-awareness",
-                "title": p.stem,
-                "date": "",
-                "source_rel": rel,
-                "distilled_rel": "",
-                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
-                "distilled_url": "",
-                "concepts": tokenize(p.stem + " " + head_block)[:8],
-                "summary": head_block[:260].replace("\n", " "),
-                "embed_text": embed_text,
-                "sha1": sha1_text(embed_text),
-                "stem_norm": normalize_stem(rel),
-            })
-
-    return docs
-
-def load_embeddings_cache() -> dict:
-    if EMBEDDINGS_PATH.exists():
-        try:
-            data = json.loads(read_text_safe(EMBEDDINGS_PATH))
-            if isinstance(data, dict):
-                data.setdefault("items", {})
-                return data
-        except Exception:
-            pass
-    return {"model": EMBED_MODEL, "dims": EMBED_DIMS, "items": {}}
-
-def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{EMBED_MODEL}:batchEmbedContents?key={urllib.parse.quote(api_key)}"
-    )
-    requests_payload = [
-        {
-            "model": f"models/{EMBED_MODEL}",
-            "content": {"parts": [{"text": t}]},
-            "taskType": "SEMANTIC_SIMILARITY",
-            "outputDimensionality": EMBED_DIMS,
-        }
-        for t in texts
-    ]
-    body = json.dumps({"requests": requests_payload}).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
-    )
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        raw = json.loads(resp.read().decode("utf-8"))
-    embs = raw.get("embeddings", [])
-    return [e.get("values", []) for e in embs]
-
-def refresh_embeddings(docs: list[dict], cache: dict, api_key: str) -> tuple[dict[str, list[float]], int]:
-    items = cache.get("items", {})
-    active_ids = {d["doc_id"] for d in docs}
-    for k in list(items.keys()):
-        if k not in active_ids:
-            del items[k]
-
-    need_api = []
-    for d in docs:
-        prev = items.get(d["doc_id"])
-        if not prev or prev.get("sha1") != d["sha1"] or not prev.get("vec_f16"):
-            need_api.append(d)
-
-    # Newest dated chats embedded first if initial backfill exceeds batch cap
-    need_api.sort(key=lambda d: (d["date"], d["doc_id"]), reverse=True)
-
-    api_batches = 0
-    if api_key and need_api:
-        for i in range(0, len(need_api), EMBED_BATCH_SIZE):
-            if api_batches >= MAX_EMBED_BATCHES:
-                break
-            batch = need_api[i : i + EMBED_BATCH_SIZE]
-            if api_batches > 0:
-                time.sleep(EMBED_SLEEP_SEC)
-
-            for attempt in range(2):
-                try:
-                    vecs = batch_embed_gemini([b["embed_text"] for b in batch], api_key)
-                    api_batches += 1
-                    if len(vecs) == len(batch):
-                        for doc, vec in zip(batch, vecs):
-                            if vec:
-                                items[doc["doc_id"]] = {
-                                    "sha1": doc["sha1"],
-                                    "vec_f16": encode_f16_b64(vec),
-                                }
-                    break
-                except urllib.error.HTTPError as e:
-                    err_txt = e.read().decode("utf-8", errors="ignore")[:200]
-                    print(f"[WARN] Embedding API HTTP {e.code}: {err_txt}")
-                    if e.code == 429 and attempt == 0:
-                        time.sleep(30.0)
-                        continue
-                    need_api = []  # Stop further batches cleanly on quota/fatal errors
-                    break
-                except Exception as e:
-                    print(f"[WARN] Embedding API failed: {e}")
-                    need_api = []
-                    break
-
-    dense_vecs = {}
-    for d in docs:
-        rec = items.get(d["doc_id"])
-        if rec and rec.get("sha1") == d["sha1"] and rec.get("vec_f16"):
-            try:
-                dense_vecs[d["doc_id"]] = decode_f16_b64(rec["vec_f16"])
-            except Exception:
-                pass
-
-    cache["model"] = EMBED_MODEL
-    cache["dims"] = EMBED_DIMS
-    cache["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    cache["items"] = items
-    return dense_vecs, api_batches
-
-def build_tfidf_vectors(docs: list[dict]) -> dict[str, dict[str, float]]:
-    n_docs = max(1, len(docs))
-    doc_tokens = {}
-    df: Counter = Counter()
-    for d in docs:
-        toks = tokenize(d["embed_text"] + " " + " ".join(d["concepts"] * 2))
-        tf = Counter(toks)
-        doc_tokens[d["doc_id"]] = tf
-        for term in tf:
-            df[term] += 1
-
-    vecs = {}
-    for d in docs:
-        tf = doc_tokens[d["doc_id"]]
-        total = sum(tf.values()) or 1
-        w = {}
-        for term, cnt in tf.items():
-            idf = math.log((1.0 + n_docs) / (1.0 + df[term])) + 1.0
-            w[term] = (cnt / total) * idf
-        norm = math.sqrt(sum(v * v for v in w.values())) or 1.0
-        vecs[d["doc_id"]] = {t: val / norm for t, val in w.items()}
-    return vecs
-
-def cosine_sparse(a: dict[str, float], b: dict[str, float]) -> float:
-    if not a or not b:
-        return 0.0
-    if len(a) > len(b):
-        a, b = b, a
-    return sum(val * b.get(k, 0.0) for k, val in a.items())
-
-def jaccard_concepts(a: list[str], b: list[str]) -> float:
-    sa, sb = set(a), set(b)
-    if not sa or not sb:
-        return 0.0
-    return len(sa & sb) / len(sa | sb)
-
-def pair_similarity(d1: dict, d2: dict, dense_vecs: dict, tfidf_vecs: dict) -> tuple[float, list[str], str]:
-    id1, id2 = d1["doc_id"], d2["doc_id"]
-    tf_sim = cosine_sparse(tfidf_vecs.get(id1, {}), tfidf_vecs.get(id2, {}))
-    tag_sim = jaccard_concepts(d1["concepts"], d2["concepts"])
-    shared = sorted(set(d1["concepts"]) & set(d2["concepts"]))
-
-    v1, v2 = dense_vecs.get(id1), dense_vecs.get(id2)
-    if v1 and v2:
-        gem_sim = max(0.0, cosine_dense(v1, v2))
-        score = min(1.0, 0.80 * gem_sim + 0.12 * tf_sim + 0.08 * tag_sim)
-        return round(score, 4), shared, "gemini+hybrid"
-    score = min(1.0, 0.85 * tf_sim + 0.15 * tag_sim)
-    return round(score, 4), shared, "tfidf"
-
-def cluster_documents(docs: list[dict], dense_vecs: dict, tfidf_vecs: dict) -> list[dict]:
-    candidates = sorted(docs, key=lambda d: (d["doc_type"] != "chat", d["date"], d["doc_id"]), reverse=True)
-    clusters = []
-    max_cluster_size = 12
-    mostly_dense = bool(docs) and (len(dense_vecs) >= len(docs) * 0.7)
-    sim_threshold = 0.72 if mostly_dense else 0.24
-
-    for d in candidates:
-        best_idx = -1
-        best_sim = 0.0
-        for idx, cl in enumerate(clusters):
-            if len(cl["members"]) >= max_cluster_size:
-                continue
-            anchor = cl["anchor"]
-            sim, _, _ = pair_similarity(d, anchor, dense_vecs, tfidf_vecs)
-            if len(cl["members"]) > 1:
-                sims = [pair_similarity(d, m, dense_vecs, tfidf_vecs)[0] for m in cl["members"][:3]]
-                sim = sum(sims) / len(sims)
-            if sim >= sim_threshold and sim > best_sim:
-                best_sim = sim
-                best_idx = idx
-
-        if best_idx >= 0:
-            clusters[best_idx]["members"].append(d)
-        else:
-            clusters.append({"anchor": d, "members": [d]})
-
-    final_clusters = []
-    singletons = []
-    for cl in clusters:
-        if len(cl["members"]) >= 2:
-            final_clusters.append(cl["members"])
-        else:
-            singletons.extend(cl["members"])
-
-    if singletons:
-        by_subj = defaultdict(list)
-        for s in singletons:
-            by_subj[s["subject"]].append(s)
-        for members in by_subj.values():
-            for i in range(0, len(members), max_cluster_size):
-                final_clusters.append(members[i : i + max_cluster_size])
-
-    labeled = []
-    used_slugs = set()
-    for idx, members in enumerate(final_clusters, 1):
-        concept_counts: Counter = Counter()
-        subjects: Counter = Counter()
-        for m in members:
-            subjects[m["subject"]] += 1
-            for c in m["concepts"]:
-                concept_counts[c] += 1
-
-        top_terms = [w for w, _ in concept_counts.most_common(3)]
-        if not top_terms:
-            top_terms = tokenize(members[0]["title"])[:3] or [members[0]["subject"]]
-        label = " / ".join(t.replace("-", " ").title() for t in top_terms)
-        base_slug = re.sub(r"[^a-z0-9]+", "-", "-".join(top_terms).lower()).strip("-") or f"cluster-{idx}"
-        slug = base_slug
-        n = 2
-        while slug in used_slugs:
-            slug = f"{base_slug}-{n}"
-            n += 1
-        used_slugs.add(slug)
-
-        labeled.append({
-            "cluster_id": f"c{idx:03d}",
-            "slug": slug,
-            "label": label,
-            "subjects": sorted(subjects.keys()),
-            "concepts": [w for w, _ in concept_counts.most_common(8)],
-            "doc_ids": [m["doc_id"] for m in members],
-            "size": len(members),
-        })
-
-    labeled.sort(key=lambda c: c["size"], reverse=True)
-    return labeled
-
-def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str) -> str:
-    enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
-    active = [c for c in clusters if c["size"] >= 2][:4]
-    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
-    models = env_models or DEFAULT_SYNTH_MODELS
-
-    if not active:
-        return (
-            "# Cross-URL Semantic Synthesis\n\n"
-            f"> Updated `{now_str}` — Waiting for 2+ semantically connected chats to form active clusters.\n"
-        )
-
-    if enabled and api_key:
-        blocks = []
-        for cl in active:
-            member_notes = []
-            for did in cl["doc_ids"][:8]:
-                d = doc_map[did]
-                member_notes.append(f"- [{d['subject']}] {d['title']}: {d['summary'][:240]}")
-            blocks.append(
-                f"CLUSTER: {cl['label']} (slug: {cl['slug']}, subjects: {', '.join(cl['subjects'])})\n"
-                + "\n".join(member_notes)
-            )
-
-        prompt = (
-            "You are synthesizing cross-chat patterns for an SBI PO 2027 aspirant and builder.\n"
-            "For each semantic cluster below, write concise cross-URL insights: "
-            "(1) common thread uniting these chats across folders/dates, "
-            "(2) recurring gaps/mistakes or technical decisions, and "
-            "(3) one concrete next action.\n"
-            "Format cleanly in Markdown with ## headings per cluster.\n\n"
-            + "\n\n".join(blocks)
-        )
-        body = json.dumps({
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.25},
-        }).encode("utf-8")
-
-        for model in models:
-            url = (
-                f"https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
-            )
-            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-            try:
-                with urllib.request.urlopen(req, timeout=75) as resp:
-                    raw = json.loads(resp.read().decode("utf-8"))
-                cands = raw.get("candidates") or []
-                parts = (cands[0].get("content") or {}).get("parts") if cands else []
-                txt = (parts[0].get("text") or "").strip() if parts else ""
-                if txt:
-                    return (
 ```

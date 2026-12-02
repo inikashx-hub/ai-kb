@@ -2,7 +2,683 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 7/25]
+## FILE: `chats/document.md` [Part 7/34 · 2. Banking & Financial Awareness]
+
+## [Chapter Context: 2. Banking & Financial Awareness]
+
+389. **Companies operating in India should spend at least 2% of their average net profits in the last \_\_\_ years.**
+
+**Answer:** 3 years
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · CSR Regulations · Static Banking & Finance
+
+390. **The Deposit Insurance and Credit Guarantee Corporation (DICGC) allowed the customers of failed/stressed banks to withdraw upto Rs 5 lakhs of their deposit under the moratorium period, this amount equals to \_\_\_\_\_ of the total deposits held with banks.**
+
+**Answer:** 50.9%
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Deposit Insurance · Static Banking & Finance
+
+391. **Which state has received the highest RIDF fund from NABARD?**
+
+**Answer:** Odisha
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · NABARD Fund Allocation · Current Affairs
+
+392. **Name the organization that is responsible for implementing interest subvention schemes for the MSME sector?**
+
+**Answer:** SIDBI
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · MSME Support Agencies · Static Banking & Finance
+
+393. **Which of the following is NOT a FMCG (Fast Moving Consumer Goods) Company?**
+
+**Answer:** Zomato
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Corporate Sector Knowledge · Static Banking & Finance
+
+394. **5 PSB merged with?**
+
+**Answer:** 13
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Bank Mergers · Static Banking & Finance
+
+395. **Which of the following is a Pension Fund (PF) offered by the Government?**
+
+**Answer:** All Three (General PF, Public PF, Employee PF)
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Pension Schemes · Static Banking & Finance
+
+396. **Which of the following insurance companies is NOT owned by the Government?**
+
+**Answer:** Navi General Insurance
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Insurance Sector · Static Banking & Finance
+
+397. **Which of the following Act defines the term 'Shares'?**
+
+**Answer:** Companies Act, 2013
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Corporate Law · Static Banking & Finance
+
+398. **Central Government revised the MSME guidelines to include Wholesale & Retail trades, which will be now considered for \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_ Priority Sector Lending (PSL)**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Priority Sector Lending · Static Banking & Finance
+
+399. **What is the Full form of 'LLP'?**
+
+**Answer:** Limited Liability Partnership
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Business Entities · Static Banking & Finance
+
+400. **Which of the following points is wrong with respect to "e-RUPI"?**
+
+**Answer:** I. e-RUPI is a contactless digital payment voucher developed by RBI
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Digital Payment Systems · Current Affairs
+
+401. **Which of the following is not a Public Sector Bank (PSB)?**
+
+**Answer:** IndusInd Bank
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Public Sector Banks · Static Banking & Finance
+
+402. **Which of the following Companies is not listed in the Stock Exchange?**
+
+**Answer:** LIC
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Stock Market Listings · Static Banking & Finance
+
+403. **Which company issued the highest number of cards as of November 2020?**
+
+**Answer:** Rupay
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Card Networks · Static Banking & Finance
+
+404. **In 2006, Muhammad Yunus and Grameen Bank jointly received Nobel Peace Prize for their efforts on Poverty alleviation through \_\_\_\_\_\_\_\_\_ initiative.**
+
+**Answer:** Micro-credit
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Microfinance History · Static Banking & Finance
+
+405. **What is the maximum FDI allowed in the Oil & Refinery sector?**
+
+**Answer:** 49%
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · FDI Limits · Static Banking & Finance
+
+406. **When did India's 1st IFSC Unit become Operational?**
+
+**Answer:** 2015
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · IFSC Establishment · Static Banking & Finance
+
+407. **Identify the organization that launched" Savdhan Rahein, Safe Rahein"**
+
+**Answer:** a public awareness campaign on financial frauds. Bajaj Finserv
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Financial Awareness Campaign · Current Affairs
+
+408. **Which Insurance company won't give term insurance?**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Insurance Products · Static Banking & Finance
+
+409. **When was the General Insurance business in India Nationalized?**
+
+**Answer:** 1972
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Insurance History · Static Banking & Finance
+
+410. **Startups with capital over USD 1 billion are called as \_\_\_\_\_\_\_\_\_\_\_.**
+
+**Answer:** Unicorn
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · Startup Terminology · Static Banking & Finance
+
+411. **In NOHFC , what does "O" stand for?**
+
+**Answer:** Non-Operative Financial Holding company
+
+SBI PO Mains Exam · 2021 · NOHFC Full Form · Static Banking & Finance
+
+412. **What is the full form of QIP?**
+
+**Answer:** Qualified Institutional Placement
+
+SBI PO Mains Exam · 2021 · QIP Full Form · Static Banking & Finance
+
+413. **What do H in GRIHA stand for?**
+
+**Answer:** Habitat - Green Rating for Integrated Habitat Assessment(GRIHA)
+
+SBI PO Mains Exam · 2021 · GRIHA Full Form · Static Banking & Finance
+
+414. **Which company owned the Java bike in 2018?**
+
+**Answer:** Mahindra
+
+SBI PO Mains Exam · 2021 · Corporate Ownership · Current Affairs
+
+415. **Name the Unified Payments Interface(UPI) Recurring Payment feature launched by National Payments Corporation of India(NPCI) ?**
+
+**Answer:** UPI AutoPay
+
+SBI PO Mains Exam · 2021 · NPCI UPI Products · Current Affairs
+
+416. **Centralized KYC registry (CKYCR) will be effective from which Year?**
+
+**Answer:** 1st April 2021
+
+SBI PO Mains Exam · 2021 · KYC Registry · Current Affairs
+
+417. **In Which Bank LIC has 51% stakes?**
+
+**Answer:** IDBI Bank
+
+SBI PO Mains Exam · 2021 · Bank Stakeholding · Current Affairs
+
+418. **what is the overall industry limit of Foreign Investment Cap limit of Mutual Funds by SEBI**
+
+**Answer:** 7 billion
+
+SBI PO Mains Exam · 2021 · Mutual Funds SEBI · Current Affairs
+
+419. **SBI raised how many million by 5.5 years OFFSHORE Bond at a coupon of 1.8?**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam · 2021 · SBI Bond Issue · Current Affairs
+
+**2020 Examinations**
+
+420. **How much percentageDigital payments constitute out of total non-cash retail payments during the period October 2018 to September 2019?**
+
+**Answer:** 96%
+
+IBPS Clerk Mains Exam 2020 · 2020 · Digital payment share · Current Affairs
+
+421. **Which bank will be the lead bank convenor in Jammu and Kashmir ?**
+
+**Answer:** Jammu and Kashmir bank.
+
+IBPS Clerk Mains Exam 2020 · 2020 · Lead bank convenor · Static Banking & Finance
+
+422. **What is the fixed maturity series of Bharat bond ETF?**
+
+**Answer:** 3yrs and 10yrs.
+
+IBPS Clerk Mains Exam 2020 · 2020 · Bharat Bond ETF · Current Affairs
+
+423. **What does M stand for in MANI app launched for the visually challenged people?**
+
+**Answer:** Mobile Aided Note Identifier.
+
+IBPS Clerk Mains Exam 2020 · 2020 · MANI app fullform · Current Affairs
+
+424. **What does M stand for in MDR?**
+
+**Answer:** Merchant Discount Rate.
+
+IBPS Clerk Mains Exam 2020 · 2020 · MDR fullform · Static Banking & Finance
+
+425. **What is the name given to a type of mutual fund or exchange-traded fund (ETF) that emphasizes current income, either on a monthly or quarterly basis, as opposed to capital gains or appreciation?**
+
+**Answer:** Income fund (Static Banking Awareness)
+
+IBPS Clerk Mains Exam 2020 · 2020 · Income fund definition · Static Banking & Finance
+
+426. **Computer Knowledge4020**
+
+**Answer:** Not provided in source
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Computer Awareness · Static Banking & Finance
+
+427. **Financial Awareness4040**
+
+**Answer:** Not provided in source
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Financial Awareness · Static Banking & Finance
+
+428. **English or Hindi Language4040**
+
+**Answer:** Not provided in source
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Language Proficiency · Static GK
+
+429. **Quantitative Aptitude & DI4050**
+
+**Answer:** Total200200
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Quantitative Aptitude · Static GK
+
+430. **AffairsCloud Self Analysis**
+
+**Answer:** Financial Awareness Section :
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Financial Literacy · Static Banking & Finance
+
+431. **Current Banking/Financial Affairs242419**
+
+**Answer:** Not provided in source
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Current Financial Affairs · Current Affairs
+
+432. **Banking or Financial Static14124**
+
+**Answer:** Total383623
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Banking Static GK · Static Banking & Finance
+
+433. **Aapka Bank Aapke Dwar**
+
+**Answer:** Banking or Financial Static
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Banking Initiatives · Covered
+
+434. **Self Certified Syndicate Bank**
+
+**Answer:** Banking or Financial Static
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Banking Terminology · Static Banking & Finance
+
+435. **Quiz- https://affairscloud.com/banking-awareness-quiz-set-184/?**
+
+**Answer:** amp
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · General Awareness · Current Affairs
+
+436. **Ques 14: Negotiable instruments act**
+
+**Answer:** Section 13
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Negotiable Instruments Act · Static Banking & Finance
+
+437. **Hang Seng Index**
+
+**Answer:** Banking or Financial Static
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Stock Market Indices · Static Banking & Finance
+
+438. **February 4, 2020**
+
+**Answer:** Current Banking/Financial Affairs
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Event Chronology · Current Affairs
+
+439. **March 31, 2021**
+
+**Answer:** Current Banking/Financial Affairs
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Financial Timelines · Current Affairs
+
+440. **Funded Interest Term Loan**
+
+**Answer:** News covered content missed
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Loan Products · Current Affairs
+
+441. **Ques 37: Education under Priority Sector Lending (PSL): Rs. 10 lakh for studies in India and Rs. 20 lakh for studies abroad**
+
+**Answer:** Banking or Financial Static
+
+IBPS RRB Officer Scale II GBO Exam 2020 · 2020 · Priority Sector Lending · Static Banking & Finance
+
+442. **What is the Net Profit of SBI in September 2020?**
+
+**Answer:** Rs. 4,574.16 crore
+
+RBI Assistant Mains 2020 · 2020 · Banking Results · Current Affairs
+
+443. **Which is not a Foreign Bank?**
+
+**Answer:** IDFC First
+
+RBI Assistant Mains 2020 · 2020 · Bank Categorization · Static Banking & Finance
+
+444. **What is Nominal Capital?**
+
+**Answer:** Authorized capital
+
+RBI Assistant Mains 2020 · 2020 · Capital Definitions · Static Banking & Finance
+
+445. **What is the full form of DLT?**
+
+**Answer:** Distributed Ledger Technology
+
+RBI Assistant Mains 2020 · 2020 · Financial Technology · Static Banking & Finance
+
+446. **A CD (Certificate of Deposit) can be issued for a minimum investment amount of?**
+
+**Answer:** 1 Lakh
+
+RBI Assistant Mains 2020 · 2020 · Money Market Instruments · Static Banking & Finance
+
+447. **Finance Minister Nirmala Sitharaman launched eBkray, an online auction platform to increase transparency in auctioning of?**
+
+**Answer:** Banking Assets
+
+RBI Assistant Mains 2020 · 2020 · Banking Platforms · Current Affairs
+
+448. **What is the permissible amount of gold that can be held by entities Under the Sovereign Gold Bond Scheme?**
+
+**Answer:** 20kg
+
+RBI Assistant Mains 2020 · 2020 · Investment Schemes · Static Banking & Finance
+
+449. **Which Country Sovereign Wealth Fund (SWF) has become the first foreign SWF that has been notified and granted 100% income-tax exemption for the long-term investments to be made in the specified priority sectors in India?**
+
+**Answer:** Abu Dhabi's
+
+RBI Assistant Mains 2020 · 2020 · Sovereign Wealth Funds · Current Affairs
+
+450. **State Bank of India's SBICAP unit would set up a Special Purpose Vehicle (SPV) to assist?**
+
+**Answer:** NBFCs and HFCs
+
+RBI Assistant Mains 2020 · 2020 · NBFC Financing · Current Affairs
+
+451. **RBI mandated two interoperable QR codes one is UPI QR, What is the other code?**
+
+**Answer:** Bharat QR
+
+RBI Assistant Mains 2020 · 2020 · Digital Payments · Current Affairs
+
+452. **SEBI enhanced the penalty of Rs 1 crore against 3 rating agencies ICRA, CARE and India Ratings & Research for their lapses in giving credit rating to non- convertible debentures to which company?**
+
+**Answer:** IL&FS
+
+RBI Assistant Mains 2020 · 2020 · Regulatory Actions · Current Affairs
+
+453. **Which bank launched Shaurya KGC card?**
+
+**Answer:** HDFC
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Bank Card Launch · Current Affairs
+
+454. **Which bank launched ACE Credit Card in collaboration with Google Pay and Visa**
+
+**Answer:** Axis
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Credit Card Partnership · Current Affairs
+
+455. **Headquarters of the Federal Bank is located at ?**
+
+**Answer:** Kerala
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Bank Headquarters · Static Banking & Finance
+
+456. **What is the share of central government in Regional Rural Banks (RRB)**
+
+**Answer:** 50%
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · RRB Ownership Structure · Static Banking & Finance
+
+457. **Titan Pay, India's 1st contactless payment watches launched by titan in association with?**
+
+**Answer:** SBI
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Digital Payment Launch · Current Affairs
+
+458. **What is the minimum paid up capital for retail banking under a new umbrella entity?**
+
+**Answer:** 500Cr.
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Banking Capital Norms · Static Banking & Finance
+
+459. **Which public sector bank has launched 'Insta Click Savings Account' uses a new form of digital KYC and Aadhaar-based OTP?**
+
+**Answer:** Bank of Baroda
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Digital Savings Account · Current Affairs
+
+460. **If the funds of firm is managed by SEBI then it is called as**
+
+**Answer:** Asset Management Company (AMC)
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · AMC SEBI Regulations · Static Banking & Finance
+
+461. **Atal Pension Yojana is regulated by?**
+
+**Answer:** PFRDA
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Pension Scheme Regulation · Static Banking & Finance
+
+462. **Which bank has launched 'Home Utsav', a virtual property exhibition, for Delhi-NCR that digitally showcases real estate projects by renowned developers in and around the region**
+
+**Answer:** ICICI
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Bank Virtual Exhibition · Current Affairs
+
+463. **MUDRA is the subsidiary of which organization?**
+
+**Answer:** SIDBI
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · MUDRA Subsidiary Status · Static Banking & Finance
+
+464. **According to recent amalgamation OBC is merged with?**
+
+**Answer:** PNB
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Bank Amalgamation · Current Affairs
+
+465. **Indian Postal Payments Bank (IPPB) is established in which year?**
+
+**Answer:** 2018
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · IPPB Establishment · Static Banking & Finance
+
+466. **Which is the first ever network of white label ATM ?**
+
+**Answer:** Tata Communications payments Limited - Indicash.
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · White Label ATM · Static Banking & Finance
+
+467. **Which organization launched the first of its kind offering, "Shagun**
+
+**Answer:** Gift an Insurance", a unique gift of Personal Accident policy - SBI General Insurance.
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Insurance Product Launch · Current Affairs
+
+468. **Which Bank has launched Insta Flexi Cash paperless overdraft facility for salary accounts?**
+
+**Answer:** ICICI Bank
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Bank Loan Facility · Current Affairs
+
+469. **What is the Stake of RIL (Reliance Industries Limited) in Jio Payments Bank- launched in association with SBI?**
+
+**Answer:** 70%
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Payments Bank Stake · Static Banking & Finance
+
+470. **Harley-Davidson has announced that it will be shutting down its plant from which state in India**
+
+**Answer:** Haryana.
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Corporate Plant Closure · Current Affairs
+
+471. **According to RBI's India annual report Bank frauds worth more than Rs 1.85 lakh crore were reported in the year ended June 2020, Which has the Highest Bank frauds in terms of value**
+
+**Answer:** Bank Loans (Advance).
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Banking Fraud Report · Current Affairs
+
+472. **The Reserve Bank of India (RBI) has asked banks to implement a system called Positive Pay, related to which?**
+
+**Answer:** Cheque Truncation System
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Cheque System Security · Static Banking & Finance
+
+473. **In 2017, how many bank associates amalgamated into sbi?**
+
+**Answer:** 5
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Bank Mergers · Static Banking & Finance
+
+474. **Where is the headquarters of jana small finance bank located?**
+
+**Answer:** Bengaluru
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Bank Head Office · Static Banking & Finance
+
+475. **Indian bank will be merged with Allahabad Bank under which schedule?**
+
+**Answer:** Second Schedule
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Bank Mergers · Static Banking & Finance
+
+476. **Central Registry of Securitisation Asset Reconstruction and Security Interest (CERSAI) operation under which provision?**
+
+**Answer:** SARFAESI Act
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Financial Law · Static Banking & Finance
+
+477. **FEMA (Foreign Exchange Management Act) was introduced in which year?**
+
+**Answer:** 1999
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Financial Act · Static Banking & Finance
+
+478. **Know Your Customer (KYC) / Anti-Money Laundering (AML) / CFT guidelines is to prevent Bank from being used,intentionally or unintentionally, by criminal elements for money laundering or terrorist financing activities. What does 'C' in CFT stands for?**
+
+**Answer:** Combating
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · KYC Guidelines · Static Banking & Finance
+
+479. **Which of the following accounts have cheque facilities?**
+
+**Answer:** i Recurring Account
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Banking Products · Static Banking & Finance
+
+480. **iv Term and fixed Account**
+
+**Answer:** Both 2 and 3
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Banking Products · Static Banking & Finance
+
+481. **Which of the following is peer 2 peer business platform ?**
+
+**Answer:** Mobikwik
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Digital Banking · Current Affairs
+
+482. **What are the Three pillars of Basel**
+
+**Answer:** II
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Basel Norms · Static Banking & Finance
+
+483. **i.Pledge ii.Mortgage iii.Hypothecation iv Subvention v.Lien**
+
+**Answer:** Subvention
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Financial Terminology · Static Banking & Finance
+
+484. **Main Function of SEBI**
+
+**Answer:** issuing securities, protecting investors and traders and a financial mediator - All
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Financial Regulators · Static Banking & Finance
+
+**2019 Examinations**
+
+485. **Which company Launches WhatsApp Platform For Mutual Funds?**
+
+**Answer:** Motilal Oswal
+
+CWC Junior Superintendent Mains Exam 2019 · 2019 · Digital Banking · Covered in AC
+
+486. **The full form of "SDG"**
+
+**Answer:** Sustainable Development Goals
+
+CWC Junior Superintendent Mains Exam 2019 · 2019 · Financial Abbreviations · Covered in AC
+
+487. **General Awareness Questions asked in EPFO Assistant Mains Exam**
+
+**Answer:** November 7, 2019 Exam are listed below. If you have any more questions from the exam, then kindly share it in the comment section.
+
+EPFO Assistant Mains Exam 2019 · 2019 · Exam Resources · Current Affairs
+
+488. **The full form of SFIO?**
+
+**Answer:** Serious Fraud Investigation Office(SFIO)
+
+EPFO Assistant Mains Exam 2019 · 2019 · Banking Abbreviations · Static Banking & Finance
+
+489. **The Self Help Groups (SHG) member of local women having a verified Jan Dhan account will get an overdraft facility of how many rupees?**
+
+**Answer:** Rs. 5,000
+
+EPFO Assistant Mains Exam 2019 · 2019 · Financial Inclusion · Current Affairs
+
+490. **IRDAI has set up a nine-member working group for trade credit insurance policy headed by?**
+
+**Answer:** Atul Sahai
+
+EPFO Assistant Mains Exam 2019 · 2019 · Insurance Regulation · Current Affairs
+
+491. **United Bank of India (UBI) and Oriental Bank of Commerce (OBC) with the merger of which bank?**
+
+**Answer:** Punjab National Bank(PNB)
+
+EPFO Assistant Mains Exam 2019 · 2019 · Bank Mergers · Current Affairs
+
+492. **What is the full form of CDRP?**
+
+**Answer:** Climate Disaster Recovery Process(CDRP)
+
+EPFO Assistant Mains Exam 2019 · 2019 · Banking Abbreviations · Static Banking & Finance
+
+493. **The small finance banks (SFB) need a minimum of how many crores as capital in on tap license regimes?**
+
+**Answer:** Rs 200 crores
+
+EPFO Assistant Mains Exam 2019 · 2019 · SFB Licensing · Static Banking & Finance
+
+494. **What is the Abbreviation of 'S' in SFIO?**
+
+**Answer:** Serious
+
+EPFO SSA Mains Exam 2019 · 2019 · Financial Regulations · Static Banking & Finance
+
+495. **The Central Vigilance Commission (CVC) has constituted Advisory Board for Banking Frauds (ABBF) headed by former Vigilance Commissioner \_\_\_ to examine bank fraud over Rs. 50 crores and recommend action?**
+
+**Answer:** T M Bhasin
+
+EPFO SSA Mains Exam 2019 · 2019 · Financial Regulations · Current Affairs
+
+496. **After the mergers, the country will have how many public sector banks, still now?**
+
+**Answer:** 12
+
+EPFO SSA Mains Exam 2019 · 2019 · Bank Mergers · Current Affairs
+
+497. **BHIM is a mobile payment App developed by which organization based on the Unified Payments Interface (UPI)?**
+
+**Answer:** National Payments Corporation of India
+
+EPFO SSA Mains Exam 2019 · 2019 · UPI & Digital Payments · Static Banking & Finance
+
+498. **The corporate headquarters of SBI is located in**
+
+**Answer:** Mumbai
+
+ESIC UDC Mains Exam 2019 · 2019 · Bank Headquarters · Covered in AC
+
+499. **Which of the following is the first company in India offering life insurance coverage, was established in Calcutta in 1818**
+
+**Answer:** The Oriental Life Insurance Company.
+
+ESIC UDC Mains Exam 2019 · 2019 · Insurance History · Covered in AC
+
+500. **Which of the following state has the maximum number of Operational Special Economic Zones(SEZ)?**
+
+**Answer:** Tamil Nadu
 
 ESIC UDC Mains Exam 2019 · 2019 · Economic Infrastructure · Static Banking & Finance
 
@@ -143,591 +819,3 @@ GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Insurance Produc
 **Answer:** A. Insurer B. Insured C. State D. IRDA
 
 GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Insurance Principles · Static Banking & Finance
-
-524. **Which of the below is one of the ways of defining surplus?**
-
-**Answer:** A. Excessive liabilities B. Excessive turnover C. Excess value of liabilities over assets D. Excess value of assets over liabilities
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Insurance Financials · Static Banking & Finance
-
-525. **The committee head of the merger of the public sector banks**
-
-**Answer:** Finance Minister Arun Jaitley
-
-IBPS Clerk Mains Exam 2019 · 2019 · Committee & Commission · Covered in AC
-
-526. **The minimum paid-up capital for small finance banks**
-
-**Answer:** Rs. 100 crore
-
-IBPS Clerk Mains Exam 2019 · 2019 · Small Finance Banks · Static Banking
-
-527. **What is the minimum charge to file a case in a Lok Adalat?**
-
-**Answer:** no court fee
-
-IBPS Clerk Mains Exam 2019 · 2019 · Legal Framework · Static Banking & Finance
-
-528. **Minimum SIP investment in Paytm Money app?**
-
-**Answer:** Rs 100
-
-IBPS Clerk Mains Exam 2019 · 2019 · Investment Products · Covered in AC
-
-529. **The registry where wilful defaults, Pending files, are seen is**
-
-**Answer:** Public Credit Registry
-
-IBPS Clerk Mains Exam 2019 · 2019 · Credit Systems · Covered in AC
-
-530. **Maximum deposits in Payments Bank**
-
-**Answer:** Rs 1 lakh
-
-IBPS Clerk Mains Exam 2019 · 2019 · Payments Bank · Static Banking
-
-531. **Which Payments Bank introduced the cardless cash withdrawal at it's ATM?**
-
-**Answer:** Airtel Payments Bank
-
-IBPS Clerk Mains Exam 2019 · 2019 · Payments Bank · Covered in AC
-
-532. **The validity of a cheque**
-
-**Answer:** 3 months
-
-IBPS Clerk Mains Exam 2019 · 2019 · Cheque Instruments · Static Banking
-
-533. **The premium of auto insurance mandatory for all-vehicle owners**
-
-**Answer:** Rs 750-Covered in AC.
-
-IBPS Clerk Mains Exam 2019 · 2019 · Insurance Products · Current Affairs
-
-534. **General Awareness(GA/GK) Questions asked in IBPS PO Main 2019 Exam**
-
-**Answer:** November 30 are listed below. It includes Current Affairs, Current Banking Awareness, Static Banking Awareness, and Static GK. Most of the Current Affairs questions asked from September, October, and November. One question asked from July. If you have any more questions from the exam, then kindly share it in the comment section.
-
-IBPS PO Main Exam 2019 · 2019 · Banking & Insurance
-
-535. **Baroda FASTag is based on which technology?**
-
-**Answer:** Radio Frequency Identification (RFID) technology
-
-IBPS PO Main Exam 2019 · 2019 · Digital Payment Technology · Static Banking & Finance
-
-536. **Automated Teller Machines (ATMs) set up, owned and operated by non-bank entities are called?**
-
-**Answer:** "White Label ATMs" (WLAs)
-
-IBPS PO Main Exam 2019 · 2019 · Types of ATMs · Static Banking & Finance
-
-537. **Which bank has launched a new Fixed Deposit (FD) scheme - FD Health?**
-
-**Answer:** ICICI Bank
-
-IBPS PO Main Exam 2019 · 2019 · Banking Product Launch · Current Affairs
-
-538. **SBI launched sbiINTOUCH Tap & Go Debit Card is based on which technology?**
-
-**Answer:** NFC (Near Field Technology)
-
-IBPS PO Main Exam 2019 · 2019 · Digital Payment Technology · Current Affairs
-
-539. **Bharosa Saving Accounts is launched by which Payments Bank?**
-
-**Answer:** Airtel Payments Bank
-
-IBPS PO Main Exam 2019 · 2019 · Payments Bank Products · Current Affairs
-
-540. **The CIBIL Score containing how many digits?**
-
-**Answer:** Three (The CIBIL Score is a 3-digit number ranging from 300-900).
-
-IBPS PO Main Exam 2019 · 2019 · Credit Scoring Systems · Static Banking & Finance
-
-541. **Which resolution scheme was launched to solve the NPA problem through a market-led approach?**
-
-**Answer:** Project Sashakt
-
-IBPS PO Main Exam 2019 · 2019 · NPA Resolution · Current Affairs
-
-542. **Allahabad bank partnered with with \_\_\_\_\_\_\_ for development of e-auction platform for sale of NPA through SARFAESI act?**
-
-**Answer:** MSTC ltd.
-
-IBPS PO Main Exam 2019 · 2019 · NPA Management · Current Affairs
-
-543. **Nirmala Sitharaman said public sector banks will provide loans to retail, agriculture, and MSME loans and farmers under \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_ category,vehicles ,housing loans and Mudra loans can also be availed in 400 districts**
-
-**Answer:** RAM
-
-IBPS PO Main Exam 2019 · 2019 · Banking Loan Schemes · Current Affairs
-
-544. **General Awareness(GA/GK) Questions asked in IBPS RRB Clerk Mains 2019 Exam**
-
-**Answer:** October 20 are listed below. It includes Current Affairs, Current Banking Awareness, Static Banking Awareness, and Static GK. Most of the Current Affairs questions asked from the last six months(April to September). If you have any more questions from the exam, then kindly share it in the comment section.
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Exam Pattern Analysis · Current Affairs
-
-545. **General Awareness Questions asked in IBPS RRB Clerk Mains 2019 Exam**
-
-**Answer:** October 19
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Exam Pattern Analysis · Current Affairs
-
-546. **I in "CIC" stands for**
-
-**Answer:** Investment, Core Investment Company
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Financial Abbreviations · Covered in AC
-
-547. **The first Indian company to cross 1 trillion in market capitalization**
-
-**Answer:** Reliance Industries Limited(RIL)
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Corporate Market Cap · Current Affairs
-
-548. **A name or sign used on certain products which correspond to a specific geographical location or origin (e.g. a town, region, or country) is known as**
-
-**Answer:** Geographical Indication (GI)
-
-IBPS RRB PO Mains Exam 2019 · 2019 · GI Tag Definition · Static Banking & Finance
-
-549. **Headquarters of the Fincare Small Finance Bank is located in**
-
-**Answer:** Bengaluru
-
-IDBI Assistant Manager Exam 2019 · 2019 · Small Finance Banks · Covered in AC
-
-550. **Which is an investment fund that is characterized by diversification among two or more asset classes?**
-
-**Answer:** Hybrid fund
-
-IDBI Assistant Manager Exam 2019 · 2019 · Investment Funds · Static Banking & Finance
-
-551. **The Chairman of the panel on digital payments**
-
-**Answer:** Nandan Nilekani
-
-IDBI Assistant Manager Exam 2019 · 2019 · Digital Payment Committees · Covered in AC
-
-552. **In TPA, "A" stands for**
-
-**Answer:** Third Party Administrator
-
-IDBI Assistant Manager Exam 2019 · 2019 · Insurance Terminology · Covered in AC
-
-553. **A type of long-term debt issued by a company that can be converted into stock after a specified period**
-
-**Answer:** Convertible debentures
-
-IDBI Assistant Manager Exam 2019 · 2019 · Financial Instruments · Covered in AC
-
-554. **A specialized financial institution that buys the NPAs or bad assets from banks and financial institutions**
-
-**Answer:** Asset Reconstruction Company(ARC)
-
-IDBI Assistant Manager Exam 2019 · 2019 · NPA Management · Covered in AC
-
-555. **(D) primary dealers provide a market for government securities and deals in govt. SecuritiesNeeraj gave Rahul a cheque of Rs. 10,000 but Rahul scored out the printed word 'Bearer'. Which of the following term describes this scenario?**
-
-**Answer:** (A) Material alteration
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Cheque Instruments · Static Banking & Finance
-
-556. **(D) proprietorshipWhich of the following is a financial service in UPI fund transfer?**
-
-**Answer:** sending money using mobile no
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · UPI Services · Current Affairs
-
-557. **The full form of NDTL**
-
-**Answer:** Net Demand and Time Liabilities - Covered in AC
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Banking Terms · Covered in AC
-
-558. **How many digits are there in Card Verification Value (CVV)?**
-
-**Answer:** 3 digit
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Card Security · Static Banking & Finance
-
-559. **Mobile Money Identifier (MMID) is a \_\_ digit number of a bank customer, issued by banks for effecting financial transactions through the user's mobile phone.**
-
-**Answer:** Seven
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Mobile Banking · Covered in AC
-
-560. **Name the bank that has 3 joint owners - Union Govt, State Govt, and Sponsor bank?**
-
-**Answer:** Regional Rural Banks(Shares in the ratios as follows Central Government - 50%, State Government - 15% and Sponsor Banks - 35%)
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Regional Rural Banks · Covered in AC
-
-561. **Which of the following banks has launched a unified integrated app called YONO (You Need Only One) that would offer all kinds of financial and lifestyle products?**
-
-**Answer:** SBI
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Digital Banking App · Covered in AC
-
-562. **Unified Payments Interface(UPI) was launched by?**
-
-**Answer:** NPCI
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · UPI Payments · Covered in AC
-
-563. **The full form of KYC?**
-
-**Answer:** Know Your Customer
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · KYC Norms · Covered in AC
-
-564. **The full form of MIBOR?**
-
-**Answer:** Mumbai Interbank Offer Rate
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Money Market Rates · Covered in AC
-
-565. **The full form of NEFT**
-
-**Answer:** National Electronic Funds Transfer
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · NEFT System · Covered in AC
-
-566. **Name the Act under which Private Banks in India have been opened**
-
-**Answer:** Banking Regulation Act, 1949
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Banking Regulation · Static Banking & Finance
-
-567. **Name the organization that regulates Digital Payments in India**
-
-**Answer:** RBI
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Digital Payment Regulation · Static Banking & Finance
-
-568. **How many grace days are allowed while calculating the due date of a bill?**
-
-**Answer:** Three Days
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Negotiable Instruments · Static Banking & Finance
-
-569. **Who cannot operate digital /net banking services?**
-
-**Answer:** Children below 10 years (other options - persons having a saving account, corporates)
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Net Banking Eligibility · Static Banking & Finance
-
-570. **Which of the following statements is true?**
-
-**Answer:** \[Statement 1 - RBI was earlier known as the Imperial Bank of India. Statement 2 - SBI is India's largest bank and is listed in the Fortune Global 500 list.\] - Statement 2
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Banking History · Static Banking & Finance
-
-571. **CRM - Full form**
-
-**Answer:** Customer Relationship Management
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Management Abbreviations · Covered in AC
-
-572. **As per the RBI, minor above what age can operate a bank account?**
-
-**Answer:** 10 years
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Minors Account · Static Banking & Finance
-
-573. **Retail Banking refers to the provision of banking products to**
-
-**Answer:** individual customers
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Retail Banking Definition · Covered in AC
-
-574. **A has to avail a loan against LIC policy with a paid-up value of 10 lakh. He has to \_\_ the policy?**
-
-**Answer:** pledge the policy
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Loan Against Policy · Covered in AC
-
-575. **The full form of ISIN?**
-
-**Answer:** International Securities Identification Number
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Security Identifiers · Covered in AC
-
-576. **Lorry receipt contains the name of consignee. What does consignee refer to?**
-
-**Answer:** seller or sender of the goods
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Trade Documents · Static Banking & Finance
-
-577. **Without an end to end encryption, what is the transaction limit a bank can handle?**
-
-**Answer:** Rs. 5000
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Transaction Security · Current Affairs
-
-578. **Neeraj gave Rahul a cheque of Rs. 10,000 but Rahul scored out the printed word 'Bearer'. Which of the following term describes this scenario?**
-
-**Answer:** (A) Material alteration
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Cheque Instruments · Static Banking & Finance
-
-579. **Which of the following is a financial service in UPI fund transfer?**
-
-**Answer:** sending money using mobile no
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · UPI Services · Current Affairs
-
-580. **Airbnb will invest $100mn in Indian hotel startup OYO. Airbnb deals in**
-
-**Answer:** Hospitality service.
-
-LIC AAO Mains Exam 2019 · 2019 · Company Business Models · Current Affairs
-
-581. **Insurance and Financial Market Awareness**
-
-**Answer:** 30 Questions
-
-LIC AAO Mains Exam 2019 · 2019 · Financial Awareness Syllabus · Static Banking & Finance
-
-582. **A person invests Rs. 100000 in an insurance policy, 40000 Rs in a PPF account. He also invests fees of his two children 40000rs each. Then how much of his amount is tax exempted under 80c.**
-
-**Answer:** under 80c 1.5 lakh is tax benefit
-
-LIC AAO Mains Exam 2019 · 2019 · Taxation and Investments · Static Banking & Finance
-
-583. **General Awareness Questions asked in LIC HFL Assistant 2019 Exam**
-
-**Answer:** October 9 are listed below. In LIC HFL Assistant 2019 Exam, all questions are asked from current affairs and static gk. Most of the CA questions asked from the last six months(April to September). If you have any more questions from the exam, then kindly share it in the comment section.
-
-LIC HFL Assistant Exam 2019 · 2019 · Banking & Insurance
-
-584. **Which of the following state tops India in rooftop solar capacity?**
-
-**Answer:** Gujarat
-
-LIC HFL Assistant Exam 2019 · 2019 · Energy Sector Data · Covered in AC
-
-585. **HDFC ERGO launches cyber insurance policy**
-
-**Answer:** 'E@Secure'
-
-NIACL AO Mains Exam 2019 · 2019 · Insurance Products · Covered in AC
-
-586. **Full form of CPA**
-
-**Answer:** Compulsory Personal Accident
-
-NIACL AO Mains Exam 2019 · 2019 · Insurance Terminology · Covered in AC
-
-587. **Where is the headquarters of Credit Saison India?**
-
-**Answer:** Bengaluru
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Bank Headquarters · Static Banking & Finance
-
-588. **Where is the headquarters of Lakshmi Vilas Bank?**
-
-**Answer:** Chennai
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Bank Headquarters · Static Banking & Finance
-
-589. **Which organization has announced relaxation in norms for 'Muni Bonds' to help smart cities and other registered entities working in areas of city planning and urban development work like municipalities to raise funds through issuance and listing of their debt securities?**
-
-**Answer:** SEBI
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Regulatory Measures · Current Affairs
-
-590. **Which organization has constituted a working group on Social Stock Exchanges (SSE) under the chairmanship of Ishaat Hussain, Director, SBI Foundation?**
-
-**Answer:** SEBI
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Regulatory Committees · Current Affairs
-
-591. **Indian Government has recently approved the infusion of 9300 Crore in which Bank?**
-
-**Answer:** IDBI
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Bank Recapitalization · Current Affairs
-
-592. **Which Mutual Fund is renamed as "Nippon India Mutual Fund"**
-
-**Answer:** Reliance Mutual Fund
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Financial Rebranding · Current Affairs
-
-593. **Which bank has started Express Fixed Scheme**
-
-**Answer:** Axis Bank
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Banking Schemes · Current Affairs
-
-594. **Among the following which bank is about to be merged with PNB?**
-
-**Answer:** OBC & United Bank of India
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Bank Mergers · Current Affairs
-
-595. **In a bid to Raise Awareness about the Importance of Life Insurance, the industry has come together with the tagline?**
-
-**Answer:** SabsePehle Life Insurance
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Industry Campaigns · Current Affairs
-
-596. **Recently Reserve Bank of India gives its concurrence to which of the following state to merge all its district cooperative banks to form one bank?**
-
-**Answer:** Kerala
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Cooperative Banking · Current Affairs
-
-597. **Which Indian bank became the first bank in the country to deploy industrial robotic arms to count currency notes?**
-
-**Answer:** ICICI bank
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Banking Automation · Current Affairs
-
-598. **What is the net worth of the Bharat Bill Payment Operating Unit (BBPOU)?**
-
-**Answer:** Rs 100 crore
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · BBPOU Net Worth · Static Banking & Finance
-
-599. **Name the bank which is recently launched a fixed deposit scheme called FD Health?**
-
-**Answer:** ICICI Bank
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Bank FD Scheme · Current Affairs
-
-600. **Gross non-profit assets(NPA) ratio declined to what percent in FY19 from 11.2?**
-
-**Answer:** Not provided in source
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · NPA Ratio · Static Banking & Finance
-
-601. **The unified payments interface-based transactions at merchant locations, the government has proposed the abolition of all charges at businesses with an annual turnover of more than how many crores?**
-
-**Answer:** 50 crores
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Merchant Charges · Static Banking & Finance
-
-602. **Which company became the first company in India to hit the market capitalization of Rs.9 lakh crore?**
-
-**Answer:** Reliance Industries(RIL)
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Market Capitalization · Current Affairs
-
-603. **NPCI's new version of the BHIM app allows real-time fund transfer and supports three additional languages- Konkani, Bhojpuri and another one?**
-
-**Answer:** Haryanavi
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · BHIM App Updates · Current Affairs
-
-604. **Central Vigilance Commission formed a committee to examine bank frauds of how many crore?**
-
-**Answer:** 50 crore
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Fraud Committee · Static Banking & Finance
-
-605. **As per the announcement of Finance Minister Nirmala Sitharaman, Andhra Bank and Corporation bank will merger of which bank?**
-
-**Answer:** Union Bank of India (UBI)
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Bank Merger · Current Affairs
-
-606. **Nearly 17 months after it began operations, which payments bank has announced winding up of its business?**
-
-**Answer:** Aditya Birla Idea Payments Bank
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Payment Bank · Current Affairs
-
-607. **The Digi smart card is launched from which bank?**
-
-**Answer:** Standard Chartered Bank
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Card Launch · Current Affairs
-
-608. **India's first interactive credit card with buttons**
-
-**Answer:** IndusInd Bank
-
-Repco Bank Clerk Exam 2019 · 2019 · Banking Innovations · Covered in AC
-
-609. **The new Rs 20 banknote has a motif of**
-
-**Answer:** Ellora Caves on the reverse
-
-Repco Bank Clerk Exam 2019 · 2019 · Currency Motifs · Covered in AC
-
-610. **Which has launched Cyber Defence Insurance to protect businesses from financial and reputational losses due to cyber-attacks?**
-
-**Answer:** SBI General Insurance
-
-Repco Bank Clerk Exam 2019 · 2019 · Insurance Products · Covered in AC
-
-611. **Which Bank has launched the 'NRI-Insta-Online' account-opening process for NRIs residing in the Financial Action Task Force (FATF) member countries?**
-
-**Answer:** IDBI Bank
-
-Repco Bank Clerk Exam 2019 · 2019 · Banking Services · Covered in AC
-
-612. **General Awareness Questions asked in SBI Clerk Mains 2019**
-
-**Answer:** August 10 Exam are listed below. If you have any more questions from the exam, then kindly share it in the comment section. General Awareness section was of moderate level and was surprisingly tougher than that of SBI PO Mains. It includes Current Affairs, Static GK, Banking Current Affairs and Static Banking Awareness/Financial Awareness. Most of the GA questions asked from the last six months(February to July). One or two questions asked from 2018.
-
-SBI Clerk Mains Exam 2019 · 2019 · Exam Pattern · Current Affairs
-
-613. **The First Indian State to issue Masala Bond**
-
-**Answer:** Kerala
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Debt Markets · Covered in AC
-
-614. **Commercial paper, in the global financial market, is an unsecured promissory note with a fixed maturity of not more than**
-
-**Answer:** 270 days
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Money Market · Static Banking & Finance
-
-615. **How many business firms have withdrawn more than Rs 100 crore in cash, cumulatively withdrawing Rs 5.56 lakh crore during the fiscal year 2017-18?**
-
-**Answer:** 448
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Banking Trends · Current Affairs
-
-616. **\_\_\_\_\_\_ summarizes the chances a company faces in the course of conducting its daily business activities, procedures, and systems**
-
-**Answer:** Operational risk
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Risk Management · Static Banking & Finance
-
-617. **Which of the following bank saw the highest number of wilful defaults at Rs 46158 crore?**
-
-**Answer:** SBI
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · NPAs/Defaults · Covered in AC
-
-618. **Which of the following is a money market instrument?**
-
-**Answer:** Certificate of Deposit (CD)
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Money Market · Covered in AC
-
-619. **Which type of fund is a diversified portfolio of stocks that has a capital appreciation as its primary goal, with little or no dividend payout?**
-
-**Answer:** Growth fund
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Mutual Funds · Static Banking & Finance
-
-620. **What is the name of the account in which the broker lends cash to an investor for purchasing stocks/other financial products?**
-
-**Answer:** Margin Account
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Trading Accounts · Static Banking & Finance
-
-621. **A bond with no maturity date is known as**
-
-**Answer:** Perpetual bond
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Bond Types · Static Banking & Finance

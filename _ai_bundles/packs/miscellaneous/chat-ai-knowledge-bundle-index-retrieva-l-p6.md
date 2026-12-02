@@ -5,12 +5,6 @@
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 6/40]
 
 ```python
-  .btn { background:#1d2b4e; color:var(--txt); border:1px solid #32477d; padding:6px 10px; border-radius:6px; cursor:pointer; font-size:0.82rem; margin:4px 6px 0 0; }
-  .btn:hover { border-color:var(--acc); color:var(--acc); }
-  .btn.primary { background:#15365e; border-color:var(--acc); color:#cfe6ff; }
-  input[type=search], select { width:100%; padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:#0f162b; color:var(--txt); margin-bottom:12px; font-size:0.95rem; }
-  .hidden { display:none; }
-  .rel-list { margin:8px 0 0; padding-left:16px; font-size:0.82rem; color:var(--muted); }
   .rel-list a { color:var(--acc); text-decoration:none; }
   table { width:100%; border-collapse:collapse; font-size:0.86rem; }
   th, td { text-align:left; padding:8px; border-bottom:1px solid var(--border); }

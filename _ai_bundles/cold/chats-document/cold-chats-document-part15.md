@@ -2,754 +2,810 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 15/25]
+## FILE: `chats/document.md` [Part 15/34 · 6. Awards & Honours]
 
-19. **According to the World Bank's Logistics Performance Index (LPI) 2023, India has improved its logistics performance across six key parameters. Which of the following is not one of these parameters?**
+6. **Awards & Honours** **134 Qs**
 
-**Answer:** 6 key parameters: Customs, Infrastructure, Quality of logistics services, Ease of arranging shipments, Tracking and Tracing, and Timeliness
+**Years Covered:** 2026 (7) · 2025 (8) · 2024 (14) · 2023 (18) · 2022 (16) · 2021 (7) · 2020 (2) · 2019 (62) **Key Sub-Topics:** Film Awards · Literary Awards · Sports Awards · Padma Awards · Nobel Prize · Nobel Prize Categories
 
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Logistics Performance Index · Current Affairs
+**2026 Examinations**
 
-20. **According to the 2025 Global Peace Index compiled by the Institute for Economics and Peace, which country is ranked as the most peaceful in the world**
+1. **Where were the 72nd National Film Awards presented in September 2026, marking a major shift from the traditional venue in New Delhi?**
 
-**Answer:** Iceland
+**Answer:** Ekta Nagar, Gujarat
 
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Global Peace Index · Current Affairs
+IBPS PO Mains Exam 2026 · 2026 · Film Awards · Current Affairs
 
-21. **Swachh Survekshan 2025 awards**
+2. **Ustad Bismillah Khan Yuva Puraskar is associated with which field?**
 
-**Answer:** cleanest city award in 3-10 lakh population category
+**Answer:** All the above (Music, Dance, theatre and allied performing arts)
 
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Swachh Survekshan Awards · Current Affairs
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Performing Arts Awards · Current Static GK
 
-22. **Human Development Index - India's rank?**
+3. **Which of the following personalities has not been awarded the Dadasaheb Phalke Award?**
 
-**Answer:** 130th
+**Answer:** M. R. Radha (Rajinikanth, Vinod Khanna, M. R. Radha)
 
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Human Development Index · Current Affairs
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Film Awards · Static GK
 
-23. **The B-Ready report is published by which organization?**
+4. **Which film won an award at the 72nd National Film Awards?**
 
-**Answer:** World Bank
+**Answer:** Article 370
 
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · World Bank Reports · Current Affairs
+SBI PO Mains Exam 2026 · 2026 · National Film Awards · Current Affairs
 
-24. **Which organisation released the AI for Viksit Bharat Road Map at the Road to India Artificial Intelligence (AI) Impact Summit 2026 in New Delhi in September 2025?**
+5. **Which of the following is a gallantry award in India?**
 
-**Answer:** NITI Aayog.
+**Answer:** Kirthi Chakra
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · AI Roadmaps · Current Affairs
+SBI PO Mains Exam 2026 · 2026 · Gallantry Awards · Static GK
 
-25. **What is India's rank in the Global Innovation Index 2025, published by WIPO (World Intellectual Property Organization)?**
+6. **Which bank became the first Southeast Asian bank to be named the "World's Best Corporate Bank" at the 2026 Global Bank Awards by Global Finance magazine?**
 
-**Answer:** 38.
+**Answer:** DBS Bank
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Global Innovation Index · Current Affairs
+SBI PO Mains Exam 2026 · 2026 · Banking Sector Awards · Current Affairs
 
-26. **Which state ranks highest in battery energy efficiency and storage readiness released by the Ministry of Power in August 2025?**
+7. **Which of the following field the nobel price is not given?**
 
-**Answer:** Maharashtra
+**Answer:** Mathematics
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Energy Efficiency · Current Affairs
+SBI PO Mains Exam 2026 · 2026 · Nobel Prize Categories · Static GK
 
-27. **Which of the following is not among the Top 10 in 10th edition of the National Institutional Ranking Framework (NIRF)?**
+**2025 Examinations**
+
+8. **Which among the following are correct about Padma Awards?**
+
+**Answer:** i.Not awarded posthumously
+
+IBPS PO Mains Exam 2025 · 2025 · Civilian Awards · Static GK
+
+9. **Which category of the Rashtriya Vigyan prishkar is awarded for lifetime achievement in any field of science and technology?**
+
+**Answer:** Vigyan Ratna
+
+RRB PO Mains Exam 2025 · 2025 · Science Awards · Current Affairs
+
+10. **Which of the following won the Best Motion Picture - Drama at the 82nd Golden Globe Awards?**
+
+**Answer:** The Brutalist
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Golden Globe Awards · Current Affairs
+
+11. **Which of the following won the "2024 Pulitzer Prize" in Fiction category under Books, Drama and Music in May 2024 -"Night Watch" by Jayne Anne Phillips**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Educational Rankings · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Pulitzer Prize · Current Affairs
 
-28. **Identify the organization that publishes the Global Financial Stability Report -IMF**
+12. **Shraddha Sinha was awarded Padma Vibhushan in 2025 in the field of \_\_\_\_\_\_.**
+
+**Answer:** Arts
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Padma Awards · Current Affairs
+
+13. **Which of the following did not received Nobel Prize (as of Oct 2025)**
+
+**Answer:** Satyajit Ray
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Nobel Prize Winners · Static GK
+
+14. **Which of the following fields has not been awarded a Nobel Prize?**
+
+**Answer:** Maths
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Nobel Prize Categories · Static GK
+
+15. **Question related to Book: Bal puraskar award**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Financial Stability Reports · Static Banking & Finance
-
-29. **What is the rank of India in the context of AI?**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Artificial Intelligence Ranking · Current Affairs
-
-30. **Which of the following countries is not startup friendly?**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Startup Environment · Current Affairs
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Government Awards · Current Affairs
 
 **2024 Examinations**
 
-31. **Which of the following is not Top 5 Global Competitiveness Index 2024?**
+16. **70th National Film awards: which of the following has won a golden lotus award?**
+
+**Answer:** Sooraj R. Barjatya
+
+IBPS Clerk Mains Exam 2024 · 2024 · National Film Awards · Current Affairs
+
+17. **National Award for e-Governance 2024 Categories?**
 
 **Answer:** Not provided in source
 
-IBPS Clerk Mains Exam 2024 · 2024 · Global Competitiveness Index · Current Affairs
+IBPS Clerk Mains Exam 2024 · 2024 · E-Governance Awards · Current Affairs
 
-32. **Which State emerged as the best performer in Category B in 'States' Startup Ranking 2022- On support to Startup Ecosystems of States and Union Territories' which was released in 2024?**
+18. **What is the prize money for the Booker Prize?**
 
-**Answer:** Himachal Pradesh
+**Answer:** 50,000 Pound
 
-IBPS Clerk Mains Exam 2024 · 2024 · Startup Rankings · Current Affairs
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Literature Awards · Current Static GK
 
-33. **Which list is India's biodiversity conservation in the top 5 countries for "Global nature conservation index 2024"?**
+19. **Who is the director of the Oscar entry film "Lapata Ladies" from India?**
 
-**Answer:** Not provided in source
+**Answer:** Kiran Rao
 
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Environment & Biodiversity · Current Affairs
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Cinema Awards · Current Affairs
 
-34. **NIRF Ranking 2024 was released on August 12, 2024 by the Ministry of Education in which of the following emerged as the best law university in the country.**
+20. **Which company has recently (in April' 24) conferred the Outstanding Public Sector Undertaking (PSU) of the Year award at the All India Management Association (AIMA) Managing India Awards ceremony?**
 
-**Answer:** NLSU Bengaluru
+**Answer:** HAL
 
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Educational Ranking · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Corporate Sector Awards · Current Affairs
 
-35. **Amul has been recognized as strong food and dairy brand globally,according to 'Brand finance food & drink report'?**
+21. **Jeevan Rakhsha Padak statement questions?**
 
-**Answer:** AAA+
+**Answer:** Content- https://affairscloud.com/75th-republic-day-of-india-january-26-2024/
 
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Brand Valuation · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Jeevan Raksha Padak · Current Affairs
 
-36. **World Silver Survey 2024 conducted by 'The Silver Institute', United State of America (USA) in April 2024, which company has become the third largest silver producer globally?**
+22. **Nobel prize winner Peter Higgs won the oldest scientific prize for his work on the theory of which of the following?**
 
-**Answer:** Hindustan Zinc
+**Answer:** God's Particle
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Silver Production Ranking · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Nobel Prize Achievement · Current Affairs
 
-37. **Global Risk Index is released by which of the following organizations?**
+23. **Ms. Rezwana Choudhary Bannya Bangladeshi Women, was awarded Padma Awards for which field?**
 
-**Answer:** WEF (World Economic Forum)
+**Answer:** Art
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Global Risk Assessment · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Padma Awards Recipient · Current Affairs
 
-38. **Which state ranked top along with Kerala in the SDG (Sustainable Development Goals) Index 2023-24?**
+24. **Who won the Best Actor award at the 96th Academy award 2024?**
 
-**Answer:** Uttarakhand
+**Answer:** Cillian Murphy
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · SDG Progress Rank · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Academy Award Actor · Current Affairs
 
-39. **Reliance Industries Limited (RIL) and which other companies are featured under the "Titans" category on the "TIME100 Most Influential Companies 2024" published by TIME, the New York-** **based American magazine?**
+25. **Which airport received the skytrax award 2024 for best airport staff in India and SouthAsia?**
 
-**Answer:** Tata
+**Answer:** Hyderabad
 
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Corporate Influence Ranking · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Airport Service Excellence · Current Affairs
 
-40. **Question related to QS University Rankings?**
+26. **Who won the AIFF Best Men's Player Award in 2024?**
 
-**Answer:** Not provided in source
+**Answer:** Lallianzuala Chhangte
 
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · University Ranking Data · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Football Player Award · Current Affairs
 
-41. **Which of the following is not the Category of 'States' Startup Ranking 2022 released by the Department for Promotion of Industry and Internal Trade (DPIIT)?**
+27. **Nobel prize-winning British Physicist Peter Higgs won the world's oldest scientific prize, the Royal Society's Copley Medal for his work \_\_\_\_\_\_\_\_\_?**
 
-**Answer:** Option: leaders, aspiring leaders, top performers.
+**Answer:** The god particle
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Startup Ranking 2022 · Current Affairs
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Scientific Achievement Award · Current Affairs
 
-42. **How much % of Indian population come under 15**
+28. **Which of the following are Winners of Rashtriya Khel Protsahan Puruskar 2023?**
 
-**Answer:** 64 working age, as per the United Nations Population Fund (UNFPA)- 65%
+**Answer:** Jain Deemed to be University, (Bengaluru, Karnataka) & Odisha Mining Corporate Limited
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Population Statistics · Current Affairs
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Sports Promotion Awards · Current Affairs
 
-43. **Tata Consultancy Services (TCS) is India's most valuable brand with a brand value of \_\_\_\_\_\_\_\_\_\_.**
+29. **Which of the following states won the Swachh Survekshan (Cleanliness Survey) Awards 2023 under the Best Performing State category?**
 
-**Answer:** USD 43 billion.
+**Answer:** Madhya Pradesh (2nd) & Chhattisgarh (3rd)
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Brand Valuation · Current Affairs
-
-44. **Which company ranked first among arrangers for Indian offshore loans in 2023?**
-
-**Answer:** HSBC Holdings plc
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Loan Arrangers Ranking · Current Affairs
-
-45. **Name the report that was released by National Highways Authority of India (NHAI) and Indian Space Research Organization (ISRO).- Green Cover Index**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Green Cover Index · Current Affairs
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Swachh Survekshan · Current Affairs
 
 **2023 Examinations**
 
-46. **Which state tops the NITI Aayog's Export Preparedness Index 2022 for States/UTs?**
+30. **Indian-origin scientist Joyeeta Gupta honoured with NWO Spinoza Prize 2023 for which field?**
 
-**Answer:** Tamil Nadu
+**Answer:** Climate Change field
 
-IBPS Clerk Mains Exam 2023 · 2023 · Export Preparedness Ranking · Current Affairs
+IBPS PO Mains Exam 2023 · 2023 · Scientific Awards · Current Affairs
 
-47. **Which of the following countries is not above the rank of India in the Gender Gap Index?**
+31. **Pradhan Mantri Rashtriya Bal Puraskar award is given to which field?**
 
-**Answer:** Not provided in source
+**Answer:** Sports, Innovation.
 
-IBPS Clerk Mains Exam 2023 · 2023 · Gender Gap Index · Current Affairs
+IBPS RRB OA 2023 · 2023 · Bal Puraskar · Current Affairs
 
-48. **What is India's rank in the Crude Oil Refining?**
-
-**Answer:** 4th
-
-IBPS PO Mains Exam 2023 · 2023 · Oil Refining Industry · Current Affairs
-
-49. **NPS Preference Index by- HDFC Pension**
+32. **Georgi Gospodinov and translator Angela Rodel won the International Booker Prize 2023 for the dark comic novel titled "Time Shelter", originally written in \_\_\_\_\_\_\_ (and translated into English) won the International Booker Prize.- Bulgarian**
 
 **Answer:** Not provided in source
 
-IBPS PO Mains Exam 2023 · 2023 · Pension Indices · Current Affairs
+IBPS RRB OA 2023 · 2023 · International Booker Prize · Current Affairs
 
-50. **Question related to Most liveable city**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Liveability Index · Current Affairs
-
-51. **As per the 2nd Multidimensional Poverty Index, which of the states has topped the chart in terms of the percentage of the total population who are multidimensionally poor?**
-
-**Answer:** Bihar, Jharkhand, Meghalaya, Uttar Pradesh and Madhya Pradesh
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Poverty Index · Current Affairs
-
-52. **Question related to the National Family Health Survey Indicator?**
+33. **International Film Festival of India (IFFI) Awards organized by**
 
 **Answer:** Not provided in source
 
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Health Indicators · Current Affairs
+IBPS RRB OA 2023 · 2023 · Film Festival Awards · Current Affairs
 
-53. **Match the following**
-
-**Answer:** India Innovation Index
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Innovation Indices · Current Affairs
-
-54. **Which country tops 'Henley Passport Index 2023 released in January 2023?**
-
-**Answer:** Japan
-
-LIC AAO mains exam 2023 · 2023 · Global Passport Index · Current Affairs
-
-55. **According to the Nikkei Asia report, India became the world's third-largest auto market in 2022 by surpassing which country?**
-
-**Answer:** Japan
-
-LIC AAO mains exam 2023 · 2023 · Auto Market Ranking · Current Affairs
-
-56. **Which city is the Second cleanest city in Swachh Bharat Mission (SBM)-Urban 2.0 with a population of more than 1 lakhs states ?**
-
-**Answer:** Surat (Gujarat)
-
-LIC ADO Mains Examination 2023 · 2023 · Urban Cleanliness · Current Affairs
-
-57. **Which of the following countries is not in the top five recipient countries for remittances?**
-
-**Answer:** Sri Lanka
-
-RBI Assistant MAINS Exam 2023 · 2023 · Remittance Statistics · Current Affairs
-
-58. **Which of the following personalities from India is 'not' listed among the Forbes' 2023 World's 100 Most Powerful Women?**
-
-**Answer:** Nita Ambani(Roshni Nadar, Kiran Mazumdar, Nirmala Sitharaman, Soma Mondal)
-
-RBI Assistant MAINS Exam 2023 · 2023 · Powerful Women Ranking · Current Affairs
-
-59. **Which state is not an achiever in coastal states as per 5th lead LEADS Survey Report?**
-
-**Answer:** Kerala
-
-RBI Assistant MAINS Exam 2023 · 2023 · LEADS Survey Results · Current Affairs
-
-60. **Statement type question about Global Innovation Index**
-
-**Answer:** (i) released by WHO
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Global Innovation Index · Current Affairs
-
-61. **Who has Becomes India's Self-made Richest Women, according to the IIFL Wealth Hurun India Rich List 2022?**
-
-**Answer:** Falguni Nayar
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Hurun India Rich List · Current Affairs
-
-62. **According to the 'The Global Liveability Index 2022', which Indian city is listed as Most liveable city in India?**
-
-**Answer:** New Delhi
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Liveability Index · Current Affairs
-
-63. **Meghalaya Ranked best in Category B in the Ranking of states on support to start up ecosystem 2021 released by which Ministry in July 2022?**
-
-**Answer:** Ministry of commerce
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Startup Ecosystem Ranking · Current Affairs
-
-64. **Which state topped in overall National Level ranking of cities with population in above 10 Lakh in Swachh Survekshan 2022?**
-
-**Answer:** Madhya Pradesh
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Swachh Survekshan Results · Current Affairs
-
-65. **Which of the following states are 'not' in the Top 5 best performing states ( More than 100 Urban Local Bodies), according to the Swachh Survekshan 2022?**
-
-**Answer:** Madhya Pradesh
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Swachh Survekshan Details · Current Affairs
-
-66. **India's urban population is estimated to stand at 675 million in \_\_\_\_\_\_\_, -2035**
+34. **Which of the following films won the Oscar Award?**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Urban Population Projections · Current Affairs
+IBPS RRB OA 2023 · 2023 · Oscar Awards · Current Affairs
 
-67. **Which smaller states and Union territories (UT) has secured the first position under the Swachh Survekshan Grameen 2022?**
+35. **Question related to Padma Shri awardee**
 
-**Answer:** Andaman and Nicobar
+**Answer:** Not provided in source
 
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Swachh Bharat Rankings · Current Affairs
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Padma Awards · Current Affairs
 
-68. **According to the IIFL Wealth Hurun India Rich List 2022, which among the following is not in the Top 5 richest people in the list?**
+36. **To how many people, Padma Vibhushan Awards 2023 have been conferred?**
 
-**Answer:** Gautam Adani and family
+**Answer:** -6
 
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Wealth Lists · Current Affairs
+LIC AAO mains exam 2023 · 2023 · Padma Awards 2023 · Current Affairs
 
-69. **Question about 2023 Global Crypto Adoption Index released by Chainalysis.**
+37. **Which country established the Abel Prize?**
 
-**Answer:** India has topped the index (rank 1)
+**Answer:** -Norway
 
-SBI PO MAINS Exam 2023 · 2023 · Global Crypto Adoption · Current Affairs
+LIC ADO Mains Examination 2023 · 2023 · International Awards · Current Static GK
+
+38. **Which of the following personalities related to ICC Hall of Fame 2023?**
+
+**Answer:** -Virender Sehwag, Diana Edulji and Aravinda de Silva
+
+RBI Assistant MAINS Exam 2023 · 2023 · Cricket Hall Fame · Current Affairs
+
+39. **In which year Waheeda Rehman received the Padma Shri and Padma Bhushan awards?**
+
+**Answer:** Padma Shri (1972) and Padma Bhushan (Art) in 2011
+
+RBI Assistant MAINS Exam 2023 · 2023 · Padma Award History · Current Static GK
+
+40. **Who among the following has won the Chemistry Nobel Prizes award?**
+
+**Answer:** (Carolyn R Bertozzi, Morten Meldal, K Barry Sharpless, David MacMillan)- I, II, and III follows
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Nobel Chemistry Prize · Current Affairs
+
+41. **Ales Bialiatski of\_\_\_\_\_\_\_ , the Russian human rights organisation 'Memorial', and the Ukrainian human rights organisation 'Center for Civil Liberties' has won the 'Nobel Peace Prize 2022'- Belarus**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Nobel Peace Prize · Current Affairs
+
+42. **Ben S. Bernanke from the USA has won the Sveriges Riksbank Prize in Economic Sciences in Memory of Alfred Nobel 2022. He is the former chairman of which organisation?**
+
+**Answer:** Federal Reserve System
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Economics Nobel Prize · Current Affairs
+
+43. **Which university has won the Maulana Abul Kalam Azad (MAKA) Trophy 2022?**
+
+**Answer:** Guru Nanak Dev University
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Sports Awards · Current Affairs
+
+44. **Anton Zeilinger from \_\_\_\_\_\_\_ and John clauser from \_\_\_\_\_\_\_ has won the Nobel Prize in Physics 2022 along with Alain Aspect from France.**
+
+**Answer:** Austria and USA respectively
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Nobel Prize · Current Affairs
+
+45. **The French author Annie Ernaux became \_\_\_\_\_\_\_\_\_ woman awarded the Nobel literature prize in Literature for 2022.- 17th**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Nobel Literature · Current Affairs
+
+46. **Khalid Jawed's book "The Paradise of Food", translated by Baran Farooqi, won the 2022 JCB Prize for Literature. The Paradise of food book is initially written in which language?**
+
+**Answer:** Urdu (Nov)
+
+SBI PO Mains Exam 2023 · 2023 · Literary prize details · Current Affairs
+
+47. **The 2023 Nobel Prize in Physics has been awarded for the contributions to attosecond science.**
+
+**Answer:** Few tenths of attoseconds are transpired into how many Quintillions?- (10 18)
+
+SBI PO MAINS Exam 2023 · 2023 · Nobel Physics Prize · Current Affairs
 
 **2022 Examinations**
 
-70. **As per the 10th UN's World Happiness Report 2022 released in March 2022, Which country tops the index as the happiest country in the world for the 5th consecutive year?**
-
-**Answer:** Finland
-
-ESIC UDC Mains Exam 2022 · 2022 · Global Happiness Index · Current Affairs
-
-71. **Which Organisation launched (in March'22) the book, 'Indian Agriculture towards 2030' along with NITI Aayog?**
-
-**Answer:** Food and Agriculture Organization (FAO)
-
-ESIC UDC Mains Exam 2022 · 2022 · Agriculture Reports · Current Affairs
-
-72. **As per the 10th edition of International Intellectual Property (IIP) Index 2022 released in February 2022, India ranked \_\_\_\_\_\_\_\_out of 55 countries.**
-
-**Answer:** 43rd Rank
-
-ESIC UDC Mains Exam 2022 · 2022 · IP Index · Current Affairs
-
-73. **Which organisation released (in Jan'22) a report titled 'World Employment and Social Outlook (WESO) Trends 2022?**
-
-**Answer:** International Labour Organisation (ILO)
-
-ESIC UDC Mains Exam 2022 · 2022 · Labour Reports · Current Affairs
-
-74. **As per the UN-Habitat's "World Cities Report 2022: Envisaging the Future of Cities seeks", India's Urban Population is projected to be 675 Million in which year?**
-
-**Answer:** 2035
-
-IBPS CLERK Mains Exam 2022 · 2022 · Urban Population Projections · Current Affairs
-
-75. **Which is the only Asian city in the Top 10 ranking of Global Livability Index 2022?**
-
-**Answer:** Osaka
-
-IBPS CLERK Mains Exam 2022 · 2022 · Global Livability Index · Current Affairs
-
-76. **In the Performance Grading Index for Districts of India (PGI-D) Report for 2018-19 & 2019-20, identify the highest achievable grade.**
-
-**Answer:** Daksh
-
-IBPS CLERK Mains Exam 2022 · 2022 · Performance Grading Index · Current Affairs
-
-77. **Name the top three states among the General Category States in the first edition of the "State Ranking Index for National Food Security Act (NFSA) Index."- Odisha, Uttar Pradesh, Andhra Pradesh**
+48. **Name the movie that won the best picture at 94th academy awards (Oscar Award 2022)- CODA**
 
 **Answer:** Not provided in source
 
-IBPS CLERK Mains Exam 2022 · 2022 · NFSA State Ranking · Current Affairs
+ESIC UDC Mains Exam 2022 · 2022 · Film Awards · Current Affairs
 
-78. **As per the National Family Health Survey's (NHFS-5), India's \_\_\_\_\_\_\_\_**
+49. **Who becomes first para-athlete to receive Padma Bhushan in 2022?**
 
-**Answer:** rate has declined from 2.2 to 2.0 through measures on Population control. -Total Fertility Rate (TFR)
+**Answer:** Devendra Jhajharia
 
-IBPS CLERK Mains Exam 2022 · 2022 · Health Survey · Current Affairs
+ESIC UDC Mains Exam 2022 · 2022 · Padma Awards · Current Affairs
 
-79. **Which is taken as the Base/Reference year for the National Family Health Survey (NFHS)?**
+50. **In Dadasaheb Phalke International Film Festival (DPIFF) Awards 2022, \_\_\_\_\_ won the Film of the Year.**
 
-**Answer:** -2015-16
+**Answer:** Pushpa: The Rise
 
-IBPS CLERK Mains Exam 2022 · 2022 · Survey Data · Current Static GK
+ESIC UDC Mains Exam 2022 · 2022 · Film Awards · Current Affairs
 
-80. **Which country emerged as the best performer from the Indian sub-continent in the Human Development Index (HDI) released by United Nations Development Program's (UNDP)?**
+51. **The 125-year-old Swami Sivananda received the Padma Shri award 2022 in \_\_\_\_\_\_ field.**
 
-**Answer:** -Sri Lanka
+**Answer:** Yoga (Others)
 
-IBPS PO Mains Exam 2022 · 2022 · HDI Ranking · Current Affairs
+ESIC UDC Mains Exam 2022 · 2022 · Padma Awards · Current Affairs
 
-81. **Which organisation published a report with the key finding of Cross-border investment in climate change mitigation and adaptation is projected to decline in 2022 against the backdrop of a global investment downturn?**
+52. **Maryna Viazovska (ukraine) got \_\_\_\_\_\_ medal was honoured by the Nobel Prize for mathematics?**
 
-**Answer:** UN Conference on Trade and Development (UNCTAD)
+**Answer:** Field Medal
 
-IBPS PO Mains Exam 2022 · 2022 · Global Economic Reports · Current Affairs
+IBPS CLERK Mains Exam 2022 · 2022 · Fields Medal Mathematics · Current Affairs
 
-82. **Which of the following states is NOT one among the Top 5 performers in the Overall Performance (Large States) as per the 4th Edition of State Health Index 2019-2020 released by NITI Aayog?**
+53. **Ben S. Bernanke, Douglas W. Diamond & Philip H. Dybvig received the 2022 Nobel Prizes for?**
 
-**Answer:** Karnataka
+**Answer:** Research on banks and financial crises
 
-IBPS PO Mains Exam 2022 · 2022 · State Health Index · Current Affairs
+IBPS PO Mains Exam 2022 · 2022 · Nobel Prizes · Current Affairs
 
-83. **Which one of the following is NOT among the Top 5 performers in the CFTI category in the 2021 ARIIA report released by the Ministry of Education?**
+54. **Name the Online Payment company that has won the 'Startup of the year' at the 6th the Economic Times (ET) Startup Awards 2022?**
 
-**Answer:** IIT Kharagpur
+**Answer:** Razorpay
 
-IBPS PO Mains Exam 2022 · 2022 · Education Rankings · Current Affairs
+IBPS PO Mains Exam 2022 · 2022 · Startup Awards · Current Affairs
 
-84. **What is Union Bank of India's rank in EASE 4.0 Reforms Index for Q1 FY22 released by the Indian Banks' Association (IBA)?**
-
-**Answer:** -3rd
-
-IBPS PO Mains Exam 2022 · 2022 · EASE Index · Current Affairs
-
-85. **Which organisation published the Global Risks Report 2022?**
+55. **Name the personality who was conferred with the Royal Gold Medal in 2022 for Architecture.-** **Balkrishna Vithaldas Doshi**
 
 **Answer:** Not provided in source
 
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Global Risk Report · Current Affairs
+IBPS RRB CLERK Mains Exam 2022 · 2022 · Architecture Gold Medal · Current Affairs
 
-86. **As per the National Family Health Survey-5 report, the Total Fertility Rates (TFR) has dropped from 2.2 to \_\_\_\_\_ in India between NFHS-4( 2015-16) & 5 (2019-21).- 2.0**
+56. **Which of the following organisation is Among 6 Winners of the WHO Director-General's Global Health Leaders Award 2022 for their "crucial role" towards healthcare in rural areas?**
 
-**Answer:** Not provided in source
+**Answer:** ASHA workers
 
-IBPS RRB CLERK Mains Exam 2022 · 2022 · NFHS Health Report · Current Affairs
+IBPS RRB CLERK Mains Exam 2022 · 2022 · WHO Health Award · Current Affairs
 
-87. **Which of the following personalities are listed in the TIME100: The Most Influential People of 2022?**
+57. **Which of the following options are related to the Nobel Prize award category?**
 
-**Answer:** Karuna Nundy, Gautam Adani & vlodymer zelensky & Joe Biden.
+**Answer:** Economics
 
-IBPS RRB PO Mains Exam 2022 · 2022 · Influential People List · Current Affairs
+IBPS RRB PO Mains Exam 2022 · 2022 · Nobel Prize Categories · Static GK
 
-88. **As per the NITI Aayog's 1st 'National Multidimensional Poverty Index (MPI) 2021 report released in Nov 2021, Which state tops the index as poorest state in India?**
+58. **Which ministry won the Best Central Ministries/Departments in 73rd Republic Day parade 2022 on 26th January 2022?**
 
-**Answer:** Bihar
+**Answer:** Ministry of Education (MoE) and Ministry of Civil Aviation (MoCA)
 
-RBI Assistant Mains Exam 2022 · 2022 · Poverty Index Report · Current Affairs
+RBI Assistant Mains Exam 2022 · 2022 · Republic Day Awards · Current Affairs
 
-89. **As per the Hurun billionaires 2022 report released in March 2022, which country tops the list?**
-
-**Answer:** China
-
-RBI Assistant Mains Exam 2022 · 2022 · Billionaire List Report · Current Affairs
-
-90. **Who is the Richest Woman in the world 2022?**
-
-**Answer:** Francois Meyers (Loreal)
-
-RBI Assistant Mains Exam 2022 · 2022 · Richest Individuals Ranking · Current Affairs
-
-91. **What is the rank of India in Steel Production?**
-
-**Answer:** 2nd
-
-RBI Assistant Mains Exam 2022 · 2022 · Global Production Ranking · Current Affairs
-
-92. **Which Region was categorised as the World's Most Unequal region in the World Inequality Report 2022?**
-
-**Answer:** -MENA (Middle East and North Africa)
-
-SBI PO Mains Exam 2022 · 2022 · Inequality Report · Current Affairs
-
-93. **In 2021 Kantar's Brandz India report amazon was named as the most purposeful technology brand while \_\_\_\_ topped under FMCG brand and \_\_\_\_\_ topped Non-FMCG brand respectively, Tata Tea & Asian Paints**
+59. **Name the singer who recently (in March'22) conferred with the Padma Shri award under Art category in 2022.- Sonu Nigam**
 
 **Answer:** Not provided in source
 
-SBI PO Mains Exam 2022 · 2022 · Kantar Brandz Report · Current Affairs
+RBI Assistant Mains Exam 2022 · 2022 · Padma Shri Award · Current Affairs
+
+60. **In Dadasaheb Phalke International Film Festival (DPIFF) Awards 2022, \_\_\_\_\_ won the Best Film. -Shershaah**
+
+**Answer:** Not provided in source
+
+RBI Assistant Mains Exam 2022 · 2022 · Film Festival Awards · Current Affairs
+
+61. **During the \_\_\_\_ edition of Miss Universe competition India's Harnaaz Sandhu was crowned as 2021's Miss Universe -70th**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2022 · 2022 · Miss Universe · Current Affairs
+
+62. **Indian architect Balkrishna Doshi was awarded with the 2022 Royal Gold Medal, which is annually awarded by which country?**
+
+**Answer:** -Britain
+
+SBI PO Mains Exam 2022 · 2022 · Royal Gold Medal · Current Affairs
+
+63. **Elon musk was named as 2021's 'Person of the Year' by Which Magazine?**
+
+**Answer:** -Time
+
+SBI PO Mains Exam 2022 · 2022 · Time Person of Year · Current Affairs
 
 **2021 Examinations**
 
-94. **Which company was ranked as the 3rd most valuable IT sector brand, that is only behind Accenture Plc and IBM, as per the Brand Finance report?**
+64. **PATA GRAND AWARD 2020 HUMAN BY NATURE Bagged by which state?**
 
-**Answer:** TCS 3rd
+**Answer:** KERALA
 
-IBPS Clerk Mains Exam · 2021 · Brand Valuation · Current Affairs
+IBPS RRB Clerk Mains Exam · 2021 · PATA Grand Award · Current Affairs
 
-95. **India will be the world's \_\_\_\_ largest consumer of Energy as per the World energy Outlook.**
+65. **Who is the Young Mathematician Ramanujan prize 2020 winner?**
 
-**Answer:** 3rd
+**Answer:** Caraulina Arajuho
 
-IBPS Clerk Mains Exam · 2021 · Energy Sector · Current Affairs
+IBPS RRB Clerk Mains Exam · 2021 · Ramanujan Prize winner · Current Affairs
 
-96. **According to the data released by OECD, which country tops the list in sending the most number of educated migrants to the OECD countries?**
+66. **Which International Airport from India won the 2020's Airport Council International (ACI) Director General's 'Roll of Excellence' honour for Quality of Service?**
 
-**Answer:** India
+**Answer:** Cochin International Airport
 
-IBPS PO Mains Exam · 2021 · Migration Trends · Current Affairs
+IBPS RRB PO Mains Exam · 2021 · Airport service quality award · Current Affairs
 
-97. **What is India's rank in the '2020 Global Cybersecurity Index'?**
+67. **When did Kailash Satyarthi receive the Nobel Peace Prize?**
 
-**Answer:** 10th
+**Answer:** 2014
 
-IBPS RRB Clerk Mains Exam · 2021 · Global Cybersecurity Index · Current Affairs
+SBI Clerk Mains Exam · Shift 1 · 2021 · Nobel Prize History · Static GK
 
-98. **Who was ranked 41st in the Forbes 2020 list of World's 100 Most Powerful Women?**
+68. **2020's Nobel Peace Prize was awarded to \_\_\_\_\_\_\_\_\_\_\_.**
 
-**Answer:** Nirmala Sitharaman
+**Answer:** UN World Food Programme
 
-IBPS RRB Clerk Mains Exam · 2021 · Forbes Power List · Current Affairs
+SBI Clerk Mains Exam · Shift 1 · 2021 · Nobel Prize Winners · Current Affairs
 
-99. **Which of the following is correct with respect to the Top 5 Cities in 2021 Global Live-ability index?**
+69. **Payal Kapadiya won the Oeil d'or (Golden Eye) award for best documentary at \_\_\_\_\_\_\_\_\_\_\_\_ Cannes Film Festival**
 
-**Answer:** 2 Cities were from Japan
+**Answer:** Not provided in source
 
-IBPS RRB Clerk Mains Exam · 2021 · Global Liveability Index · Current Affairs
+SBI Clerk Mains Exam · Shift 2 · 2021 · Film Festival Awards · Current Affairs
 
-100. **NAFIS survey conducted by which Organization?**
+70. **Who was named as the 'Sportswoman of the Year' in the 2021 Laureus World Sports Award?**
 
-**Answer:** NABARD
+**Answer:** Naomi Osaka
 
-IBPS RRB Clerk Mains Exam · 2021 · NAFIS survey agency · Static Banking & Finance
-
-101. **Which is the only Indian city placed on the World's 100 Best Cities Ranking by Resonance Consultancy Ltd?**
-
-**Answer:** Delhi
-
-IBPS RRB Clerk Mains Exam · 2021 · World Best Cities · Current Affairs
-
-102. **Who topped the 'World's 50 Greatest Leaders' list released by Fortune Magazine?**
-
-**Answer:** Jacinda Ardern
-
-IBPS RRB PO Mains Exam · 2021 · Greatest Leaders list · Current Affairs
-
-103. **What was India's rank in the World Competitiveness Index among the BRICS Countries?**
-
-**Answer:** 2nd
-
-IBPS RRB PO Mains Exam · 2021 · Competitiveness Index rankings · Current Affairs
-
-104. **Which country along with Denmark topped the 2020 Corruption Perception Index (CPI)?**
-
-**Answer:** New Zealand
-
-IBPS RRB PO Mains Exam · 2021 · Corruption Perception Index · Current Affairs
-
-105. **Identify the State that topped in the 2nd India Justice Report (IJR) 2020 released by Tata Trusts.**
-
-**Answer:** Maharashtra
-
-IBPS RRB PO Mains Exam · 2021 · Justice report rankings · Current Affairs
-
-106. **Which country topped in 'Digital Quality Life Index 2020' released by SurfShark ?**
-
-**Answer:** Denmark
-
-IBPS RRB PO Mains Exam · 2021 · Global Index Ranking · Current Affairs
-
-107. **Which Indian e-learning company was listed in the TIME Magazine's first-ever list 'TIME 100 Most Influential Companies'?**
-
-**Answer:** Byju's
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Corporate Rankings · Current Affairs
-
-108. **What was India's rank in the '2020 Global Hunger Index'?**
-
-**Answer:** 94th
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Global Hunger Index · Current Affairs
-
-109. **How many States & UTs were ranked at the highest grade (Grade I ++) for 2019-20 in the Performance Grading Index (PGI) released by the Ministry of Education?**
-
-**Answer:** 5
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Education Performance Index · Current Affairs
-
-110. **What was the Gross Enrollment Ratio (GER) in Indian Higher Education, as per the AISHE Report for 2019-20 released by the Ministry of Education?**
-
-**Answer:** 27.1%
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Higher Education Report · Current Affairs
-
-111. **What was the duration considered for preparing the 'Periodic Labour Force Survey (PLFS)'- Annual Report?**
-
-**Answer:** July, 2019 - June, 2020
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Labour Force Survey · Current Affairs
-
-112. **What is the score range for a state to be categorized as 'Performer' in the Sustainable Development Goal Index of NITI Aayog?**
-
-**Answer:** score 50 to 64
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · SDG India Index · Current Affairs
-
-113. **Which country ranked behind India in the Global Hunger Index?**
-
-**Answer:** Pakistan
-
-SBI PO Mains Exam · 2021 · Global Hunger Index · Current Affairs
-
-114. **As per the International Labour Organization (ILO) report , Informal workers in India saw \_\_\_\_\_\_\_ % fall in wages post covid-19**
-
-**Answer:** 22.6%
-
-SBI PO Mains Exam · 2021 · ILO Report Findings · Current Affairs
-
-115. **According to the report by UNFP which country's women have least fertility?**
-
-**Answer:** South Korea
-
-SBI PO Mains Exam · 2021 · UNFPA Fertility Report · Current Affairs
+SBI Clerk Mains Exam · Shift 2 · 2021 · Sports Awards · Current Affairs
 
 **2020 Examinations**
 
-116. **India's tree and forest cover which is now is what percent of total geographical area in India?**
+71. **Who is the awardee of the Nobel prize for literature 2019?**
 
-**Answer:** 24.39%
+**Answer:** Peter Handke.
 
-IBPS Clerk Mains Exam 2020 · 2020 · India forest cover · Current Affairs
+IBPS Clerk Mains Exam 2020 · 2020 · Nobel Prize Literature · Current Affairs
 
-117. **Which city was adjudged as the cleanest city as per swacch survekshan league 2020?**
+72. **To whom the 2020 Nobel Prize in Physics was awarded for the discovery of black hole formation?**
 
-**Answer:** Indore,Madhya Pradesh.
+**Answer:** Roger Penrose
 
-IBPS Clerk Mains Exam 2020 · 2020 · Cleanest city ranking · Current Affairs
-
-118. **Which organization released The Future of Jobs Report 2020?**
-
-**Answer:** World Economic Forum (WEF)
-
-RBI Assistant Mains 2020 · 2020 · Economic Reports · Current Affairs
-
-119. **What is the rank of India in Economic Freedom Index 2020**
-
-**Answer:** 105th
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Economic Freedom Index · Current Affairs
-
-120. **According to Hurun India rich list 2020, Who is the 3rd richest person in India?**
-
-**Answer:** Shiv Nadar (HCL)
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · India Rich List · Current Affairs
-
-121. **Which Indian Organization featured in the 2020 BrandZ Top 75 Most Valuable Global Brands ranking**
-
-**Answer:** HDFC Bank
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Global Brand Ranking · Current Affairs
-
-122. **According to Fortune Global 500 list 2020, Which is the only Indian company placed in the top 100?**
-
-**Answer:** Reliance
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Global Company Ranking · Current Affairs
-
-123. **According to a report released "Empowering Payments" on Fintech festival, India to Contribute 2.2% of the Global Digital Payment Market by 2023. The report was released by Payments Corporation of India (PCI) along with which organisation**
-
-**Answer:** PwC
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Digital Payment Report · Current Affairs
-
-124. **Under swachh survekshan 2020. Which cities secured 2nd position ( cities \> 10 lakh)?**
-
-**Answer:** Surat
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Swachh Survekshan · Current Affairs
-
-125. **EASE (Enhanced Access and Service Excellence) index focuses on how many themes?**
-
-**Answer:** 6
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Banking Index · Current Affairs
-
-126. **Content - https://affairscloud.com/finance-minister-unveils-ease-roadmap-for-banking-of-the-** **future-ease-3-0-and-psb-ease-reforms-annual-report-2019-20/**
-
-**Answer:** Q10
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Indices & Global Reports
-
-127. **Which organization released the report titled "State of Climate Services 2020 Report: Move from Early Warnings to Early Action"?**
-
-**Answer:** World Meteorological Organization (WMO)
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · International Reports · Current Affairs
-
-128. **What is the current Global Unemployment population rate ?**
-
-**Answer:** 188 million
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Employment Data · Current Affairs
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Nobel Prize · Current Affairs
 
 **2019 Examinations**
 
-129. **The most peaceful country in the world as per the Global Peace Index 2019**
+73. **Which has entered prestigious World Architecture News Awards 2019 in the mixed-use category**
 
-**Answer:** Iceland
+**Answer:** World's tallest idol Statue of Unity
 
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Global Indices · Covered in AC
+CWC Junior Superintendent Mains Exam 2019 · 2019 · Architecture Awards · Current Affairs
 
-130. **How many Indian universities have been ranked in the top 200 in the QS World University Rankings for 2020?**
+74. **Who have been picked for the coveted Global Leadership Awards 2019 by business advocacy group USIBC?**
 
-**Answer:** Three (IIT-Bombay, IIT Delhi, IISC, Bengaluru)
+**Answer:** Google's Chief Executive Officer (CEO) Sundar Pichai and Nasdaq President Adena Friedman
 
-CWC Junior Superintendent Mains Exam 2019 · 2019 · University Rankings · Covered in AC
+CWC Junior Superintendent Mains Exam 2019 · 2019 · Leadership Awards · Covered in AC
 
-131. **India is projected to have a skilled labor surplus of 245 million workers by**
+75. **The total number of Indians who won the Spelling Bee competition 2019**
 
-**Answer:** 2030
+**Answer:** Six
 
-EPFO Assistant Mains Exam 2019 · 2019 · Economic Projections · Current Affairs
+CWC Junior Superintendent Mains Exam 2019 · 2019 · Competition Winners · Covered in AC
 
-132. **Who ranked 4th on Forbes world's Highest-Paid Actors 2019?**
+76. **The Vaccine Hero Award 2019 was received by?**
 
-**Answer:** Akshay Kumar
+**Answer:** Sheikh Hasina, Prime Minister of Bangladesh
 
-EPFO SSA Mains Exam 2019 · 2019 · Global Rankings · Current Affairs
+EPFO Assistant Mains Exam 2019 · 2019 · Global Awards · Current Affairs
 
-133. **Which state has emerged as the top-ranking state in terms of overall health performance, according to the second health index launched by NITI Aayog**
+77. **The MP Birla Memorial Award 2019 for his contributions to the world of cosmology was received by?**
 
-**Answer:** Kerala
+**Answer:** Thanu Padmanabhan
 
-ESIC UDC Mains Exam 2019 · 2019 · Health Index · Covered in AC
+EPFO Assistant Mains Exam 2019 · 2019 · Science Awards · Current Affairs
 
-134. **Which is the most expensive city in the world?**
+78. **The national award for best Hindi movie was won by which movie?**
 
-**Answer:** Hong Kong
+**Answer:** Andhadhun
 
-ESIC UDC Mains Exam 2019 · 2019 · City Rankings · Covered in AC
+EPFO Assistant Mains Exam 2019 · 2019 · Film Awards · Current Affairs
 
-135. **Which has topped the Centre's ranking of higher education institutions?**
+79. **The platinum award for 'Best Green Strategy for a Data Center' has won by which company?**
 
-**Answer:** The Indian Institute of Technology, Madras (IIT-Madras)
+**Answer:** Infosys
 
-FCI Mains Exam 2019 · 2019 · Educational Rankings · Covered in AC
+EPFO Assistant Mains Exam 2019 · 2019 · Corporate Awards · Current Affairs
 
-136. **World Economic Outlook report published by**
+80. **Name the Indian writer, who was awarded with the Asian version of the Nobel Prize, 2019 Ramon Magsaysay Award for "harnessing journalism to give voice to the voiceless"?**
 
-**Answer:** IMF
+**Answer:** Ravish Kumar
 
-IBPS Clerk Mains Exam 2019 · 2019 · International Report · Covered in AC
+EPFO SSA Mains Exam 2019 · 2019 · International Awards · Current Affairs
 
-137. **Global Multidimensional Poverty Index is given by**
+81. **Who has been selected for the Dada Saheb Phalke award for the year 2018 for his contribution to the Indian film industry?**
 
-**Answer:** UNDP
+**Answer:** Amitabh Bachchan
 
-IBPS Clerk Mains Exam 2019 · 2019 · Global Index · Covered in AC
+EPFO SSA Mains Exam 2019 · 2019 · Film Awards · Current Affairs
 
-138. **Rank of India in terms of number of World Heritage properties in ASPAC (Asia and Pacific) region?**
+82. **Which state wins the Most Film Friendly Award at 66th National Film Awards 2018?**
 
-**Answer:** Second after China
+**Answer:** Uttarakhand
 
-IBPS Clerk Mains Exam 2019 · 2019 · Global Heritage Ranking · Covered in AC
+EPFO SSA Mains Exam 2019 · 2019 · National Awards · Current Affairs
 
-139. **As per the National Health Profile (NHP) 2019, prepared by Central Bureau of Health Intelligence (CBHI), India's GDP on health expenditure?**
+83. **Who won the Dada Saheb Phalke Excellence Award 2019?**
 
-**Answer:** ?
+**Answer:** Janhvi Kapoor
 
-IBPS PO Main Exam 2019 · 2019 · Health Statistics · Current Affairs
+ESIC UDC Mains Exam 2019 · 2019 · Film Awards · Current Affairs
 
-140. **Which state has emerged as the top-ranking state in terms of overall health performance in Niti Aayog Health Index**
+84. **Who among the following was posthumously awarded the Bharat Ratna India's highest civilian award, in 2019?**
 
-**Answer:** Kerala
+**Answer:** Bhupen Hazarika
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Health Performance · Covered in AC
+ESIC UDC Mains Exam 2019 · 2019 · National Civilian Awards · Covered in AC
 
-141. **Which institute has emerged as the top Indian institute in the QS World University Ranking 2020**
+85. **Which country honored President Ram Nath Kovind with the highest civilian award?**
 
-**Answer:** IIT Bombay
+**Answer:** Croatia
 
-IBPS RRB Clerk Mains Exam 2019 · 2019 · University Ranking · Covered in AC
+ESIC UDC Mains Exam 2019 · 2019 · International State Honours · Covered in AC
+
+86. **The winner of annual 'Political and Public Life Award' in the United Kingdom**
+
+**Answer:** Shatrughan Sinha
+
+ESIC UDC Mains Exam 2019 · 2019 · Global Awards · Covered in AC
+
+87. **Who gets Russia's Highest Civilian Award 'Order of St Andrew the Apostle'- PM Modi**
+
+**Answer:** Not provided in source
+
+ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · International Civilian Award · Covered in AC
+
+88. **CEAT Awards-2019, who named as International Woman Cricketer of the Year**
+
+**Answer:** Smriti Mandhana
+
+ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Sports Award Recipient · Covered in AC
+
+89. **Miss India-2019**
+
+**Answer:** Suman Rao
+
+ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Beauty Pageant Winner · Covered in AC
+
+90. **Who has been chosen for the 'Yashwantrao Chavan National Award 2018'**
+
+**Answer:** Former RBI Governor Raghuram Rajan
+
+ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · National Award Recipient · Covered in AC
+
+91. **Who has been honoured by World Book of Records London for being one of the most viewed stand-up comedians**
+
+**Answer:** Kapil Sharma
+
+ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Entertainment Award · Covered in AC
+
+92. **Bal Sahitya Puraskar for the English Language**
+
+**Answer:** Tanuj Solanki
+
+FCI Mains Exam 2019 · 2019 · Literary Awards · Covered in AC
+
+93. **Who has received Padma Bhusan 2019 for sports?**
+
+**Answer:** Bachendri Pal
+
+FCI Mains Exam 2019 · 2019 · National Awards · Covered in AC
+
+94. **Prime Minister Narendra Modi was conferred with the highest civilian award, the Order of the Distinguished Rule of Izzudeen of**
+
+**Answer:** Maldives
+
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · International Civilian Awards · Covered in AC
+
+95. **The Golden Globe Award for Best Film**
+
+**Answer:** Green Book
+
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Film Awards · Covered in AC
+
+96. **The winner of the golden Man Booker Prize 2018**
+
+**Answer:** The English Patient by Michael Ondaatje.
+
+IBPS Clerk Mains Exam 2019 · 2019 · Literary Awards · Covered in AC
+
+97. **Which bank bagged the Rajbhasha Kirti award 2017-18?**
+
+**Answer:** -Punjab National Bank
+
+IBPS Clerk Mains Exam 2019 · 2019 · Banking Awards · Covered in AC
+
+98. **Which organization presented the Mother Teresa Memorial Award 2019 for social justice?**
+
+**Answer:** Harmony Foundation
+
+IBPS PO Main Exam 2019 · 2019 · Social Welfare Awards · Current Affairs
+
+99. **Who has been awarded the Vyas Samman for 'Jitane Log Utane Prem' poem?**
+
+**Answer:** Liladhar Jagudi
+
+IBPS PO Main Exam 2019 · 2019 · Literary Awards · Current Affairs
+
+100. **Who has become the first Indian to win the Italian Golden Sand Art Award, 2019?**
+
+**Answer:** Sudarsan Pattnaik from Odisha
+
+IBPS PO Main Exam 2019 · 2019 · Arts & Culture Awards · Current Affairs
+
+101. **The winner of 2019 Ramon Magsaysay Award**
+
+**Answer:** Ravish Kumar
+
+IBPS RRB Clerk Mains Exam 2019 · 2019 · International Award · Covered in AC
+
+102. **The total number of Padma Bhushan and Padma Vibhusan Awardees in 2019**
+
+**Answer:** 18
+
+IBPS RRB PO Mains Exam 2019 · 2019 · Padma Awards Statistics · Covered in AC
+
+103. **The first Indian woman scientist to be elected Royal Society Fellow in 360 years**
+
+**Answer:** Gagandeep Kang
+
+IBPS RRB PO Mains Exam 2019 · 2019 · Scientific Recognition · Covered in AC
+
+104. **Rajiv Gandhi Khel Ratna Award 2018 winner**
+
+**Answer:** Virat Kohli
+
+IDBI Assistant Manager Exam 2019 · 2019 · Sports Awards · Covered in AC
+
+105. **Glenfiddich's Emerging Artist of the Year 2019**
+
+**Answer:** Raju Baraiya
+
+IDBI Assistant Manager Exam 2019 · 2019 · Artistic Awards · Current Affairs
+
+106. **Indian Winners of 2018 Ramon Magsaysay Award**
+
+**Answer:** Bharat Vatwani and Sonam Wangchuk
+
+IDBI Assistant Manager Exam 2019 · 2019 · Magsaysay Award · Covered in AC
+
+107. **Who was conferred with Knight of the Order of Arts and Letters (Chevalier dans l'Ordre des Arts et des Lettres)?**
+
+**Answer:** Kalki Koechlin
+
+IDBI Assistant Manager Exam 2019 · 2019 · Cultural Awards · Covered in AC
+
+108. **Man Booker International Prize 2019: Jokha Alharthi wins for Celestial Bodies is related to which country**
+
+**Answer:** Oman
+
+LIC AAO Mains Exam 2019 · 2019 · Literary Awards · Covered in AC
+
+109. **Paani film (Marathi) won the best film on Environment conservation at National Film Awards recently which was produced by Priyanka Chopra. Who is the director of the film ?**
+
+**Answer:** -Adinath Kothare
+
+LIC HFL Assistant Exam 2019 · 2019 · Film Awards · Covered in AC
+
+110. **Which honors Pullela Gopichand with an honorary doctorate?**
+
+**Answer:** IIT Kanpur
+
+LIC HFL Assistant Exam 2019 · 2019 · Academic Honours · Covered in AC
+
+111. **Which hockey player conferred with Mohun Bagan Ratna Award 2019?**
+
+**Answer:** Keshav Dutt
+
+LIC HFL Assistant Exam 2019 · 2019 · Sports Awards · Covered in AC
+
+112. **Which company has been conferred with the 'Non-Life Insurer of The Year Award 2019 by the Assocham**
+
+**Answer:** Bharti AXA General.
+
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Insurance Sector Awards · Covered in AC
+
+113. **Name the Best actor in Cannes 2019**
+
+**Answer:** Antonio Banderas.
+
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · International Film Awards · Covered in AC
+
+114. **Man Booker Prize Winner for "Celestial Bodies"**
+
+**Answer:** Jokha Alharthi.
+
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Literary Awards · Covered in AC
+
+115. **Oscar Award for the Best film**
+
+**Answer:** Green Book
+
+NIACL AO Mains Exam 2019 · 2019 · Cinema Awards · Covered in AC
+
+116. **The Nobel Prize in Chemistry 2019 rewards the development of the-?**
+
+**Answer:** Lithium-Ion Battery Creators (John B. Goodenough, M. Stanley Whittingham, and Akira Yoshino share the 2019 Nobel Prize in Chemistry)
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Nobel Prize · Current Affairs
+
+117. **Michael Mayor and James Peebles have shared the 2019 Nobel Prize in which subject?**
+
+**Answer:** Physics
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Nobel Prize · Current Affairs
+
+118. **The courage in journalism award is a prize awarded by?**
+
+**Answer:** International women's media foundation
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Journalism Awards · Current Affairs
+
+119. **Who has recently won the "Peter Mackler Award" which was given for courageous journalism?**
+
+**Answer:** Paolo Borrometi (Italian Journalist)
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Journalism Awards · Current Affairs
+
+120. **Who is the winner of the PCA Award 2019?**
+
+**Answer:** Ben Stokes
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Sports Awards · Current Affairs
+
+121. **Name the books that won the 2019 Booker Prize?**
+
+**Answer:** The Testaments and Girl, Woman, Other
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Booker Prize · Current Affairs
+
+122. **Peter Handke win 2019 Nobel Prize in Literature belongs to which Country?**
+
+**Answer:** Austria
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Nobel Prize Winner · Current Affairs
+
+123. **Who won the "European golden shoe" award of the year?**
+
+**Answer:** Lionel Messi
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Football Award · Current Affairs
+
+124. **Gloria church which recently won the "UNESCO award" is located in**
+
+**Answer:** Mumbai
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · UNESCO Award · Current Affairs
+
+125. **Ethiopian Prime Minister Abiy Ahmed was announced as the winner of the Nobel peace prize for the year 2019 because of his efforts which ended two decades of hostility with a longtime enemy?**
+
+**Answer:** Eritrea
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Nobel Peace Prize · Current Affairs
+
+126. **Indian sports honors are an initiative by Sanjay Goenka, chairman, RP-SG group and ViratKohli. who was awarded the lifetime achievement award for the year 2019?**
+
+**Answer:** Legendary Athlete Milkha Singh
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Lifetime Achievement · Current Affairs
+
+127. **Who along with AyushmanKhurana won the best actor award in recently concluded "national film award"?**
+
+**Answer:** Vicky Kaushal
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Film Award · Current Affairs
+
+128. **Nobel prize for medicine was won by William G. Kaelin, Gregg L. Semenza, peter J. Ratcliffe for the reasons of?**
+
+**Answer:** For their discoveries of how cells sense and adapt to oxygen availability
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Nobel Medicine · Current Affairs
+
+129. **Who bagged the International Cricketer and Batsman of the Year award during the CEAT Cricket Rating (CCR) International awards 2019.**
+
+**Answer:** Virat Kohli
+
+SBI PO Mains Exam 2019 · 2019 · Cricket Awards · Covered in AC
+
+130. **Who became the world's first woman to cross the Atlantic Ocean solo in a Light Sports Aircraft (LSA)?**
+
+**Answer:** Captain Aarohi Pandit, a 23-year-old pilot from Mumbai.
+
+SBI PO Mains Exam 2019 · 2019 · Record-Breaking Achievements · Covered in AC
+
+131. **Railway's 'Plan Bee' Using Amplified Version Of Honey Bee Buzz To Keep Elephants Away From Tracks Wins Innovation Award. Which Railways had come up with this innovative solution to keep the elephants away from the railway tracks?**
+
+**Answer:** The Northeast Frontier Railways (NFR)
+
+SBI PO Mains Exam 2019 · 2019 · Innovation Awards · Covered in AC

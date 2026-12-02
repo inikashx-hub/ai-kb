@@ -4,94 +4,24 @@
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 7/19]
 
-## User
-
-# Knowledge Base Index (Tier 2 Cold Bundles)
-# Note: Core docs and recent compact chats are pre-loaded in Tier 1. Large compendiums are split into full-read <=35KB Cold parts below.
-
-- URL:
-  Topic Group: chats-general-part1 Files/Parts: Knowledge Base | Banking & Insurance General Awareness Compendium [Part 1/23] Topics/Chapters: Knowledge Base | Banking & Insurance General Awareness Compendium | 11. Sports & Championships (159) 12. Books, Authors & Obituaries (74) | 13. Important Days & Themes (77) 14. International Organisations & HQ (146) | 15. Indian Polity & Constitution (75) 16. Geography, National Parks & Ramsar (148) | 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Static GK (237) | AffairsCloud Self Evaluation Archive · Topic-Wise Previous Year Questions (2019 - 2026) | Included Topic Chapters
-
-- URL:
-  Topic Group: chats-general-part2 Files/Parts: Banking & Insurance General Awareness Compendium [Part 2/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part3 Files/Parts: Banking & Insurance General Awareness Compendium [Part 3/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part4 Files/Parts: Banking & Insurance General Awareness Compendium [Part 4/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part5 Files/Parts: Banking & Insurance General Awareness Compendium [Part 5/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part6 Files/Parts: Banking & Insurance General Awareness Compendium [Part 6/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part7 Files/Parts: Banking & Insurance General Awareness Compendium [Part 7/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part8 Files/Parts: Banking & Insurance General Awareness Compendium [Part 8/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part9 Files/Parts: Banking & Insurance General Awareness Compendium [Part 9/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part10 Files/Parts: Banking & Insurance General Awareness Compendium [Part 10/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part11 Files/Parts: Banking & Insurance General Awareness Compendium [Part 11/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part12 Files/Parts: Banking & Insurance General Awareness Compendium [Part 12/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part13 Files/Parts: Banking & Insurance General Awareness Compendium [Part 13/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part14 Files/Parts: Banking & Insurance General Awareness Compendium [Part 14/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part15 Files/Parts: Banking & Insurance General Awareness Compendium [Part 15/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part16 Files/Parts: Banking & Insurance General Awareness Compendium [Part 16/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part17 Files/Parts: Banking & Insurance General Awareness Compendium [Part 17/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part18 Files/Parts: Banking & Insurance General Awareness Compendium [Part 18/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part19 Files/Parts: Banking & Insurance General Awareness Compendium [Part 19/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part20 Files/Parts: Banking & Insurance General Awareness Compendium [Part 20/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part21 Files/Parts: Banking & Insurance General Awareness Compendium [Part 21/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part22 Files/Parts: Banking & Insurance General Awareness Compendium [Part 22/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
-- URL:
-  Topic Group: chats-general-part23 Files/Parts: Banking & Insurance General Awareness Compendium [Part 23/23] Topics/Chapters: [Chapter Context: 17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Stati
-
 ## Model
 
-Aha! Pasting `llms.txt` made the bug **immediately obvious**. Look at what happened:
+That output is impressive—and your transcript just revealed **the exact two bottlenecks** keeping your hybrid from hitting 100% recall in 1–2 hops:
 
-1. **Part 1’s Table of Contents poisoned Parts 2–23:**
-   In Part 1, the Table of Contents ended with `17. Art, Culture & Heritage (88) 18. Countries, Capitals & General Static GK (237)`. Because our chapter tracker didn't ignore the Table of Contents, it set the active chapter to `17/18` right after the TOC.
-2. **Body chapter headers didn't match the old regex:**
-   Inside the actual chapters of `document.md`, the chapter titles (like `04. Government Schemes & Initiatives (342)`) had formatting around them (such as `### **` or extra symbols) that the old regex missed—so **`[Chapter Context: 17... 18...]` got stamped onto ALL 22 parts** (`Part 2` through `Part 23`)!
+### What Your Transcript Just Proved
+1. **The Exact Truncation Ceiling (~40–45 KB per URL):**
+   Look at AI Studio's own note:
+   > *"Chapter 4 Q20–Q71 in Part 5 and Q287–Q342 in Part 6 fall beyond the URL-context browse snippet length limit."*
 
-### The Fix (3 Tweaks in `build-kb.py`)
-Replace **`build-kb.py`** with the version below. Here is what it fixes:
-1. **Ignores Table-of-Contents blocks** (`Included Topic Chapters` / lists of 4+ chapters together) so the TOC can never hijack `running_chapter`.
-2. **Reliably detects `NN. Chapter Name (Count)` everywhere** (even if wrapped in `###`, `**bold**`, `>`, or HTML tags, and without falsely matching numbered exam questions).
-3. **Adds a `Preview:` line (`Start` + `End` snippet)** for every part in `llms.txt` so Gemini can *always* see what is actually inside each of the 23 parts.
+   Our 65 KB chunks (`MAX_COLD_BYTES = 65_000`) were ~20 KB too big—Playground's URL-context tool clipped the bottom ~20% of both files! Dropping the limit to **35 KB per chunk** means Gemini reads **every single question** with **zero truncation** (and since you can request up to 20 URLs per turn, pulling 4–5 chunks of 35 KB in one message works cleanly).
+
+2. **Why Gemini Had to Binary-Search (`Parts 1, 4, 8, 12` → `Parts 5, 6, 7`):**
+   * `Part 6` was a mid-chapter continuation of Chapter 4, so the *"04. Government Schemes"* heading only appeared back in `Part 5` (and was crowded out of `llms.txt` by earlier subheadings).
+   * If `build-kb.py` **carries forward the active chapter name** (`## [Chapter Context: 04. Government Schemes & Initiatives (342)]`) onto every continuation chunk and prioritizes chapter headers in `llms.txt`, Gemini will jump **straight to every Chapter 4 part on Turn 2** without wasting a turn probing `Parts 1, 4, 8, 12`.
+
+### Patched `build-kb.py` (Zero Truncation + Direct Chapter Routing)
+
+Replace **`build-kb.py`** with this updated version (`MAX_COLD_BYTES = 35_000` + chapter carry-forward):
 
 ```python
 import hashlib
@@ -140,44 +70,17 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
 def clean_chat_wrapper(text: str) -> str:
     return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
 
-def strip_md_noise(line: str) -> str:
-    s = re.sub(r"<[^>]+>", " ", line)
-    s = re.sub(r"^[#>*`\-\s]+", "", s)
-    s = re.sub(r"[*`]+$", "", s)
-    return " ".join(s.replace("**", "").split())
-
-def find_chapter_markers(line: str) -> list[str]:
-    """Detect chapter titles like '04. Government Schemes & Initiatives (342)' or H1/H2 headers."""
-    cleaned = strip_md_noise(line)
-    if not cleaned:
-        return []
-
-    # 1. Explicit numbered chapter with question/item count: "04. Government Schemes & Initiatives (342)"
-    numbered = re.findall(r"\b(\d{2}\.\s+[^()\n]{3,70}\(\d+\))", cleaned)
-    if numbered:
-        return [n.strip()[:90] for n in numbered]
-
-    # 2. Standard H1/H2 markdown headings (excluding generic labels)
-    m_h = re.match(r"^#{1,2}\s+(.+)$", line.strip())
-    if m_h:
-        txt = strip_md_noise(m_h.group(1))
-        if txt and txt.lower() not in {"table of contents", "contents", "index", "user", "model"}:
-            return [txt[:90]]
-
-    # 3. "Chapter 4: ..." style headings
-    m_ch = re.match(r"^(Chapter\s+\d+[:.\-\s].{3,75})$", cleaned, re.IGNORECASE)
-    if m_ch:
-        return [m_ch.group(1).strip()[:90]]
-
-    return []
-
-def is_toc_block(text: str) -> bool:
-    low = text.lower()
-    if "included topic chapters" in low or "table of contents" in low:
-        return True
-    # A dense cluster of 4+ numbered chapter headers inside a short block is a TOC
-    chapters = re.findall(r"\b\d{2}\.\s+[^()\n]{3,70}\(\d+\)", text)
-    return len(chapters) >= 4 and len(text) < 4000
+def find_chapter_marker(line: str) -> str | None:
+    s = line.strip()
+    m = re.match(r"^#{1,2}\s+(.+)$", s)
+    if m:
+        txt = " ".join(m.group(1).split())
+        if txt.lower() not in {"table of contents", "contents", "index", "user", "model"}:
+            return txt[:90]
+    m2 = re.match(r"^(?:#{3,4}\s+|\*\*)?((?:Chapter\s+\d+|\d{2}\.\s+[A-Z]).{5,85}?)(?:\*\*)?$", s)
+    if m2:
+        return " ".join(m2.group(1).split())[:90]
+    return None
 
 def split_by_heading_pattern(text: str, pattern: str) -> list[str]:
     regex = re.compile(pattern)
@@ -191,21 +94,19 @@ def split_by_heading_pattern(text: str, pattern: str) -> list[str]:
 
 def split_large_body(body: str, max_bytes: int) -> list[str]: """Split huge files into <= max_bytes parts and carry forward active chapter headings.""" if len(body.encode("utf-8")) <= max_bytes: return [body]
 
-    pieces = []
-    # Also split right before numbered chapter headers like "04. Government Schemes (342)"
-    chapter_split_re = r"^(?:#{1,4}\s+|[*>\s]*\d{2}\.\s+[^\n]{3,70}\(\d+\))" for sec in split_by_heading_pattern(body, chapter_split_re): if len(sec.encode("utf-8")) <= max_bytes: pieces.append(sec) continue
+    pieces = [] for sec in split_by_heading_pattern(body, r"^#{1,2}\s+"): if len(sec.encode("utf-8")) <= max_bytes: pieces.append(sec) continue
 
         for sub in split_by_heading_pattern(sec, r"^#{3}\s+"): if len(sub.encode("utf-8")) <= max_bytes: pieces.append(sub) continue
 
             buf, buf_bytes = [], 0 for para in sub.split("\n\n"): p_bytes = len(para.encode("utf-8")) + 2 if buf and (buf_bytes + p_bytes > max_bytes): pieces.append("\n\n".join(buf).strip) buf, buf_bytes = [], 0 buf.append(para) buf_bytes += p_bytes if buf: pieces.append("\n\n".join(buf).strip)
 
-    # Track active chapter heading across pieces (ignoring TOC blocks!)
-    tagged_pieces = [] running_chapter = None for p in pieces: tagged_pieces.append((p, running_chapter)) if is_toc_block(p): continue in_fence = False for line in p.splitlines: if line.lstrip.startswith("```"):
+    # Track active chapter heading across pieces
+    tagged_pieces = [] running_chapter = None for p in pieces: tagged_pieces.append((p, running_chapter)) in_fence = False for line in p.splitlines: if line.lstrip.startswith("```"):
                 in_fence = not in_fence
             if not in_fence:
-                chs = find_chapter_markers(line)
-                if chs:
-                    running_chapter = chs[-1]
+                ch = find_chapter_marker(line)
+                if ch:
+                    running_chapter = ch
 
     # Merge small pieces up to max_bytes, prepending chapter context on continuation chunks
     merged, cur, cur_bytes, chunk_chapter = [], [], 0, None
@@ -214,7 +115,7 @@ def split_large_body(body: str, max_bytes: int) -> list[str]: """Split huge file
         if cur and (cur_bytes + p_bytes > max_bytes):
             chunk_text = "\n\n".join(cur)
             first_line = chunk_text.lstrip().splitlines()[0] if chunk_text.strip() else ""
-            if chunk_chapter and not find_chapter_markers(first_line):
+            if chunk_chapter and not find_chapter_marker(first_line):
                 chunk_text = f"## [Chapter Context: {chunk_chapter}]\n\n{chunk_text}"
             merged.append(chunk_text)
             cur, cur_bytes, chunk_chapter = [], 0, start_chapter
@@ -226,22 +127,11 @@ def split_large_body(body: str, max_bytes: int) -> list[str]: """Split huge file
     if cur:
         chunk_text = "\n\n".join(cur)
         first_line = chunk_text.lstrip().splitlines()[0] if chunk_text.strip() else ""
-        if chunk_chapter and not find_chapter_markers(first_line):
+        if chunk_chapter and not find_chapter_marker(first_line):
             chunk_text = f"## [Chapter Context: {chunk_chapter}]\n\n{chunk_text}"
         merged.append(chunk_text)
 
     return merged
-
-def make_preview(text: str) -> str:
-    clean_lines = [
-        strip_md_noise(ln)
-        for ln in text.splitlines()
-        if ln.strip() and not ln.strip().startswith("## [Chapter Context:")
-    ]
-    joined = " ".join(ln for ln in clean_lines if ln)
-    if len(joined) <= 220:
-        return joined
-    return f"{joined[:110]} ... {joined[-110:]}"
 
 def extract_doc_info(path: Path, text: str, fallback_title: str = "") -> dict:
     h1_match = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
@@ -274,20 +164,18 @@ def extract_doc_info(path: Path, text: str, fallback_title: str = "") -> dict:
         skip = {"conclusion", "summary", "summary checklist before applying:"}
         sections = [h.strip()[:90] for h in h3s if h.strip().lower() not in skip][:8]
     else:
+        # Prioritize chapter-level markers first, then H3 subheadings
         seen = set()
         for line in text.splitlines():
-            for ch in find_chapter_markers(line):
-                if ch not in seen:
-                    seen.add(ch)
-                    sections.append(ch)
-                    if len(sections) >= 15:
-                        break
-            if len(sections) >= 15:
-                break
-
+            ch = find_chapter_marker(line)
+            if ch and ch not in seen:
+                seen.add(ch)
+                sections.append(ch)
+                if len(sections) >= 15:
+                    break
         if len(sections) < 15:
             for h in re.findall(r"^###\s+(.+)$", text, re.MULTILINE):
-                clean_h = strip_md_noise(h)[:90]
+                clean_h = " ".join(h.split())[:90]
                 if clean_h and clean_h not in seen:
                     seen.add(clean_h)
                     sections.append(clean_h)
@@ -299,7 +187,6 @@ def extract_doc_info(path: Path, text: str, fallback_title: str = "") -> dict:
         "updated_date": updated_date,
         "prompts": prompts,
         "sections": sections,
-        "preview": make_preview(text) if not is_chat else "",
     }
 
 def sanitize_slug(name: str) -> str:
@@ -335,7 +222,7 @@ def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]:
         filename = f"cold-{group_name}{suffix}.{short_hash}.md"
         (COLD_DIR / filename).write_text(content, encoding="utf-8")
 
-        titles, prompts, sections, previews, summaries, keywords = [], [], [], [], [], []
+        titles, prompts, sections, summaries, keywords = [], [], [], [], []
         seen_titles = set()
         for m in metas:
             d = m["updated_date"].isoformat() if m["updated_date"] else ""
@@ -346,8 +233,6 @@ def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]:
                 titles.append(full_t)
             prompts.extend(m["prompts"])
             sections.extend(m["sections"])
-            if m["preview"]:
-                previews.append(m["preview"])
             if m["summary"]:
                 summaries.append(m["summary"])
             if m["keywords"]:
@@ -360,7 +245,6 @@ def write_cold_chunks(group_name: str, items: list[dict]) -> list[dict]:
                 "titles": titles,
                 "prompts": list(dict.fromkeys(prompts))[:10],
                 "sections": list(dict.fromkeys(sections))[:16],
-                "preview": previews[0] if previews else "",
                 "summaries": list(dict.fromkeys(summaries)),
                 "keywords": list(dict.fromkeys(keywords)),
             }
@@ -441,7 +325,6 @@ def main():
                         "updated_date": top_info["updated_date"],
                         "prompts": part_info["prompts"],
                         "sections": part_info["sections"],
-                        "preview": part_info["preview"],
                         "summary": meta.get("summary", ""),
                         "keywords": meta.get("keywords", ""),
                     }
@@ -486,8 +369,6 @@ def main():
             lines.append(f"  User Questions: {' | '.join(entry['prompts'])}")
         if entry["sections"]:
             lines.append(f"  Topics/Chapters: {' | '.join(entry['sections'])}")
-        if entry["preview"]:
-            lines.append(f"  Preview: {entry['preview']}")
         if entry["summaries"]:
             lines.append(f"  Summary: {' | '.join(entry['summaries'])}")
         if entry["keywords"]:
@@ -501,5 +382,22 @@ if __name__ == "__main__":
     main()
 ```
 
-### After You Commit
-Wait ~15 seconds for the Action to turn green, **then wait ~3–5 minutes** (or open `_ai_bundles/llms.txt` → Raw in your browser first to verify the `Preview:` lines and `04. Government Schemes` labels are visible before running AI Studio!). Once `llms.txt` shows those updated labels, Gemini will route straight to the exact Chapter 4 parts on Turn 2 with **zero truncation**.
+### Also Update Rule 2 in Your AI Studio System Instructions
+Right now your System Instructions cap Gemini at `1 to 4` Cold URLs. Since each Cold part is now **35 KB** (instead of 65 KB), change that phrase to:
+> *"Pick the **1 to 8** most relevant Cold Bundle URLs from `llms.txt`."*
+
+Once the Action finishes, re-ask the exact same question—you should see **direct 1-hop routing straight into Chapter 4** with **zero skipped questions (`Q1–Q342` all readable)**!
+
+## User
+
+It read 11 to 18 chapters rather than the scheme chapter
+
+## Model
+
+Two things likely caused that:
+1. When we halved the chunk size (`65 KB` → `35 KB`), the total number of parts roughly doubled—so **Chapter 4 shifted to different part numbers**, and our new `running_chapter` tracker may have picked up chapters `11–18` from the **Table of Contents** in Part 1 (or missed the heading style used in Chapter 4 of `document.md`).
+2. Or `raw.githubusercontent.com` served a cached `llms.txt` right after your commit.
+
+To fix it with 100% precision instead of guessing, could you paste the contents of **`_ai_bundles/llms.txt`** here? *(Open `_ai_bundles/llms.txt` in your GitHub repo → tap **Raw** → copy & paste it.)*
+
+Once I see what `Topics/Chapters` were written for each part in `llms.txt`, I can immediately fix the exact heading rule so Gemini goes straight to Chapter 4 on Turn 2.

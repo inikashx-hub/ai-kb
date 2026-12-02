@@ -1,933 +1,645 @@
-# Subject Pack: miscellaneous (Part 55/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 55/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 23/25]
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Wildlife Reserves · Current Static GK
-
-5. **Which Indian state is Mount Kamet (Kamet Parvat), the third-highest mountain in India, located in?**
-
-**Answer:** Uttarakhand
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Mountain Peaks · Static GK
-
-6. **Which strategically important strait, a major global route for oil and energy shipments, connects the Persian Gulf with the Gulf of Oman?**
-
-**Answer:** Strait of Hormuz
-
-SBI PO Mains Exam 2026 · 2026 · World Geography Straits · Static GK
-
-7. **Which of the following is the largest Ramsar Site in India in terms of area?**
-
-**Answer:** Sundarban Wetland
-
-SBI PO Mains Exam 2026 · 2026 · Ramsar Sites India · Static GK
-
-8. **Under Project Cheetah, the first batch of cheetahs translocated from Namibia was introduced into which National Park?**
-
-**Answer:** Kuno National Park
-
-SBI PO Mains Exam 2026 · 2026 · National Parks India · Current Static GK
-
-**2025 Examinations**
-
-9. **Betla national park is situated in which state?**
-
-**Answer:** Jharkhand
-
-IBPS Clerk Mains Exam 2025 · 2025 · National Parks · Static GK
-
-10. **The Omkareshwar Floating Solar Project, built on the backwaters of the Omkareshwar Dam, is located in which Indian state?**
-
-**Answer:** Madhya Pradesh
-
-IBPS Clerk Mains Exam 2025 · 2025 · Energy Infrastructure · Current Affairs
-
-11. **Typhoon Ragasa - Which country was recently affected?**
-
-**Answer:** Phillipines
-
-IBPS PO Mains Exam 2025 · 2025 · Natural Disasters · Current Affairs
-
-12. **How many Islands are in the Gulf of Mannar?**
-
-**Answer:** 21
-
-IBPS PO Mains Exam 2025 · 2025 · Indian Geography · Static GK
-
-13. **Khangchendzonga National Park is located in Which State?**
-
-**Answer:** Sikkim
-
-RRB PO Mains Exam 2025 · 2025 · National Parks · Static GK
-
-14. **Sariska tiger reserve in which state?**
-
-**Answer:** Rajasthan
-
-RRB PO Mains Exam 2025 · 2025 · Tiger Reserves · Static GK
-
-15. **Cyclone \_\_\_\_\_\_, forming over the Bay of Bengal made landfall in India?**
-
-**Answer:** Montha
-
-RRB PO Mains Exam 2025 · 2025 · Cyclones · Current Affairs
-
-16. **In which state is the Pachmarhi Biosphere Reserve located?**
-
-**Answer:** Madhya Pradesh
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Biosphere Reserve · Static GK
-
-17. **Match the Marine Protected Areas in Peninsular India.with their respective states**
-
-**Answer:** Gahirmatha - Odisha
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Marine Protected Areas · Static GK
-
-18. **Fudam Marine**
-
-**Answer:** Daman and Diu
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Marine Protected Areas · Static GK
-
-19. **Dr Salim Ali Bird Sanctuary**
-
-**Answer:** Goa
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Bird Sanctuary · Static GK
-
-20. **Where is the "Glory of Allapalli" located?**
-
-**Answer:** Maharashtra
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · State Landmarks · Static GK
-
-21. **Mount Makalu, the 5th tallest mountain in the world at 8,485 meters, lies on the border between which country and China (Tibet)?**
-
-**Answer:** Nepal
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Mountains and Peaks · Static GK
-
-22. **Tungareshwar wildlife sanctuary is located in \_\_\_\_\_\_\_\_**
-
-**Answer:** Maharashtra
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Wildlife Sanctuaries · Static GK
-
-23. **The Ring of Fire, known for frequent volcanic eruptions, is located in \_\_\_\_\_\_\_ Pacific region.**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Physical Geography · Static GK
-
-24. **Varkala is a famous tourist destination located in \_\_\_\_\_\_\_\_\_.**
-
-**Answer:** Kerala.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Tourist Destinations · Static GK
-
-25. **Identify the inhabited Island in Lakshadweep.**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Indian Islands · Static GK
-
-26. **Which river is not flowing in deccan region?**
-
-**Answer:** Beas
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Indian River Systems · Static GK
-
-27. **Top palm oil producing state?**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Agriculture Production · Static GK
-
-28. **Top lentils producing state?**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Agriculture Production · Static GK
-
-29. **Central Sericultural Research and Training Institute Location**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Research Institutes · Static GK
-
-**2024 Examinations**
-
-30. **In August 2024, the International Hydrographic Organization (IHO) and Intergovernmental Oceanographic Commission (IOC) of UNESCO (United Nations Educational, Scientific and Cultural Organization), named three underwater geographical structures located in the Indian Ocean.**
-
-**Answer:** Ashoka seamount, the Chandragupt ridge, and Kalpataru ridge
-
-IBPS Clerk Mains Exam 2024 · 2024 · Oceanographic Naming · Current Affairs
-
-31. **A 2,492-carat diamond - the second largest in the world - has been discovered in\_\_\_\_\_\_\_\_\_\_?**
-
-**Answer:** Botswana
-
-IBPS Clerk Mains Exam 2024 · 2024 · Global Geography · Current Affairs
-
-32. **Highest Wetland Area in which state?**
-
-**Answer:** Gujarat
-
-IBPS Clerk Mains Exam 2024 · 2024 · Wetlands in India · Static GK
-
-33. **Which of the following is not among the top 5 zinc producing Countries?**
-
-**Answer:** Mexico
-
-IBPS Clerk Mains Exam 2024 · 2024 · Global Production Statistics · Static GK
-
-34. **The El Nino and La Lina is a climate pattern that describes the unusual warming of surface waters in the \_\_\_\_\_\_\_\_\_\_.**
-
-**Answer:** Pacific Ocean
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Climate Phenomena · Static GK
-
-35. **UNCLOS Exclusive economic Zone?**
-
-**Answer:** 200 Nm
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Maritime Law · Static GK
-
-36. **Mount Ruang Volcano eruption**
-
-**Answer:** Indonesia
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Volcanic Activity Region · Current Affairs
-
-37. **Kolleru Lake is situated between which of the two rivers?**
-
-**Answer:** Krishna and Godavari
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Riverine Geography · Static GK
-
-38. **Halliday wildlife sanctuary**
-
-**Answer:** West Bengal
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Wildlife Sanctuary Location · Static GK
-
-39. **On August 19, 2023, MoST introduced apparel made from lotus fibre and perfume 'Frotus'. The perfume is extracted from lotus flowers and was developed by the NBRI. Which of the following is Perfume Capital of India?**
-
-**Answer:** Kannauj, in Uttar Pradesh.
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Regional Industrial Capital · Current Static GK
-
-40. **\_\_\_\_\_\_\_\_become India's largest major port in terms of cargo volumes, handling 145.38 million tonnes in FY24?**
-
-**Answer:** Paradip Port
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Major Port Infrastructure · Current Affairs
-
-41. **Coastal mangroves in \_\_\_\_\_\_\_\_\_, Sri Lanka, and the Maldives were recently rated as "critically endangered" by the International Union for Nature Conservation?**
-
-**Answer:** Tamil Nadu (South India)
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Ecological Conservation Data · Current Affairs
-
-42. **Hanle as India's first dark sky reserve, is located in which state/UT?**
-
-**Answer:** Ladakh
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Dark Sky Reserve · Current Static GK
-
-43. **In which state/UT, Pench Tiger Reserve (PTR) is located?**
-
-**Answer:** Maharashtra
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Tiger Reserve Location · Static GK
-
-44. **Which of the following cities are nominated for Wetland City Accreditation (WCA) scheme under the Ramsar Convention?**
-
-**Answer:** Indore, Bhopal, Udaipur
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Wetland Accreditation · Current Affairs
-
-**2023 Examinations**
-
-45. **The NW-1 Ganga-Bhagirathi-Hooghly river connects between which of the following states?**
-
-**Answer:** Daily Quiz- July 7, 2022, Q21
-
-IBPS Clerk Mains Exam 2023 · 2023 · Inland Waterways · Static GK
-
-46. **O stands for what in GLOF- Glacial Lake Outburst Flood.- Outburst**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2023 · 2023 · Environmental Terminology · Current Static GK
-
-47. **Distance between Nagapattinam port to Kankesanthurai in Sri Lanka.- 60 nautical miles**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2023 · 2023 · Port Connectivity · Current Affairs
-
-48. **Question about Miyawaki plantation**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Miyawaki Method · Static GK
-
-49. **India's first Night Sky Sanctuary is located in which Wildlife Sanctuary?**
-
-**Answer:** Changthang Wildlife Sanctuary
-
-IBPS RRB OA 2023 · 2023 · Wildlife Sanctuary · Current Affairs
-
-50. **Match Question related to National park and the famous animal in it.**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · National Parks · Static GK
-
-51. **El Niño is a weather pattern that occurs in the \_\_\_\_\_\_\_\_\_\_ Ocean.- Pacific Ocean**
-
-**Answer:** Not provided in source
-
-LIC AAO mains exam 2023 · 2023 · Weather Phenomena Static · Static GK
-
-52. **Which state is not in millet production in India?**
-
-**Answer:** West Bengal
-
-LIC ADO Mains Examination 2023 · 2023 · Agricultural Geography · Static GK
-
-53. **In which states is the Nilgiri Biosphere Reserve spread across?**
-
-**Answer:** Tamil Nadu Provides options for five states.
-
-LIC ADO Mains Examination 2023 · 2023 · Biosphere Reserves · Static GK
-
-54. **Which is the 2nd largest ramsar site?**
-
-**Answer:** Vembanad Kol Wetland
-
-RBI Assistant MAINS Exam 2023 · 2023 · Ramsar Site Data · Static GK
-
-55. **In which year, cheetah was declared extinct from India?**
-
-**Answer:** 1952
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Cheetah Extinction History · Static GK
-
-56. **In which state, 'Orang National Park' is located?**
-
-**Answer:** Assam
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · National Park Location · Static GK
-
-**2022 Examinations**
-
-57. **In which state, INS Khukri was decommissioned (in Jan'22) and converted into a museum?**
-
-**Answer:** Diu, Dadra and Nagar Haveli and Daman and Diu
-
-ESIC UDC Mains Exam 2022 · 2022 · Decommissioned Warships · Current Affairs
-
-58. **Namdapha National Park touches which country?**
-
-**Answer:** Myanmar
-
-ESIC UDC Mains Exam 2022 · 2022 · National Parks · Static GK
-
-59. **Minicoy island is located in which State/UT.**
-
-**Answer:** Lakshadweep
-
-ESIC UDC Mains Exam 2022 · 2022 · Island Geography · Static GK
-
-60. **Which state has the Maximum Number of Diamond Mines in India?**
-
-**Answer:** -Madhya Pradesh
-
-ESIC UDC Mains Exam 2022 · 2022 · Mineral Resources · Static GK
-
-61. **Recently, a massive fire has broken out in the \_\_\_\_\_\_\_Tiger Reserve.**
-
-**Answer:** Sariska Tiger Reserve
-
-ESIC UDC Mains Exam 2022 · 2022 · Tiger Reserves · Current Affairs
-
-62. **Which of the following places that connects the National waterways -1?**
-
-**Answer:** From Prayagraj, Uttar Pradesh to Haldia, West Bengal
-
-ESIC UDC Mains Exam 2022 · 2022 · Waterways · Static GK
-
-63. **In which country, Chabahar port is located?**
-
-**Answer:** Iran
-
-IBPS CLERK Mains Exam 2022 · 2022 · International Infrastructure · Current Static GK
-
-64. **ILP (Inner Line Permit) is not mandatory in which North-Eastern State?**
-
-**Answer:** -Applicable in 4 NE States (Mizoram, Arunachal Pradesh, Nagaland & Manipur)
-
-IBPS CLERK Mains Exam 2022 · 2022 · Indian Geography · Static GK
-
-65. **Name the 2 Beaches from India that got 'Blue Flag Certificate' in September 2021. -Kovalam (Tamil Nadu) & Eden (Puducherry)**
-
-**Answer:** Not provided in source
-
-IBPS CLERK Mains Exam 2022 · 2022 · Environment · Current Affairs
-
-66. **In which year was the Bengal Tiger declared as the National Animal of India?**
-
-**Answer:** -1973
-
-IBPS CLERK Mains Exam 2022 · 2022 · WildLife Conservation · Static GK
-
-67. **Which Indian State borders Tibet's Chumbi Valley?**
-
-**Answer:** Sikkim
-
-IBPS CLERK Mains Exam 2022 · 2022 · Geopolitics · Static GK
-
-68. **The two Indian beaches named Minicoy Thundi Beach and Kadmat Beach that received the "Blue Flag" certification, are located in which state/UT?**
-
-**Answer:** Lakshadweep
-
-IBPS PO Mains Exam 2022 · 2022 · Beaches/Environment · Current Affairs
-
-69. **In which state, India's longest steel bridge 'Mahatma Gandhi Setu' is located?**
-
-**Answer:** Patna, Bihar May 30, No 19
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Infrastructure Geography · Static GK
-
-70. **The eruption of the Hunga-Tonga-Hunga-Ha'apai volcano on 15 January 2022 at \_\_\_\_\_\_\_\_\_?**
-
-**Answer:** South Pacific Ocean
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Volcanic Eruption Location · Current Affairs
-
-71. **Under Section 38V of the Wildlife (Protection) Act, 1972 Which of the following is the tiger reserve in India?**
-
-**Answer:** Pilibhit Tiger reserve
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Tiger Reserve Status · Static GK
-
-72. **Which of the following cyclone occurred in the month of June/May in India?**
-
-**Answer:** Cyclone Asani
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Cyclonic Systems · Current Affairs
-
-73. **Highest Rainfall Place in India?**
-
-**Answer:** Meghalaya's Mawsynram
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Climatic Records · Static GK
-
-74. **In which year the Ramsar Convention was signed?**
-
-**Answer:** 1971
-
-RBI Assistant Mains Exam 2022 · 2022 · Ramsar Convention History · Static GK
-
-75. **Asia's Largest Tulip Garden is located in which state of India?**
-
-**Answer:** Jammu and Kashmir
-
-RBI Assistant Mains Exam 2022 · 2022 · Indian Tourist Sites · Static GK
-
-76. **In which state Mudumalai National Park is located?**
-
-**Answer:** Tamil Nadu
-
-RBI Assistant Mains Exam 2022 · 2022 · National Park Locations · Static GK
-
-77. **One-horned rhinoceros is mainly found in which state of India?**
-
-**Answer:** Assam
-
-RBI Assistant Mains Exam 2022 · 2022 · Indian Wildlife Habitats · Static GK
-
-78. **Statement based Question (3 statements)**
-
-**Answer:** 47th Ramsar Site
-
-SBI PO Mains Exam 2022 · 2022 · Ramsar Site List · Current Affairs
-
-**2021 Examinations**
-
-79. **Where was the world's longest sandstone cave named 'Krem Puri' discovered?**
-
-**Answer:** Meghalaya
-
-IBPS Clerk Mains Exam · 2021 · Caves of India · Static GK
-
-80. **Where is Tapovan Vishnugad Hydropower Plant located?**
-
-**Answer:** Uttarakhand
-
-IBPS Clerk Mains Exam · 2021 · Hydropower Plants · Static GK
-
-81. **Where is India's 1st Wetland Conservation Center located?**
-
-**Answer:** Chennai, Tamil Nadu
-
-IBPS Clerk Mains Exam · 2021 · Environmental Centers · Current Affairs
-
-82. **World's largest floating solar power project ( 600 megawatt ) on which dam?**
-
-**Answer:** Omkareshwar dam
-
-IBPS PO Mains Exam · 2021 · Energy Infrastructure · Current Affairs
-
-83. **Antarctica expedition departed from which port?**
-
-**Answer:** Mormugao Port, Goa
-
-IBPS PO Mains Exam · 2021 · Port Infrastructure · Current Affairs
-
-84. **Guru Ram Dass jee International airport is in which state?**
-
-**Answer:** Punjab
-
-IBPS PO Mains Exam · 2021 · Airport Static GK · Static GK
-
-85. **2021 marks the \_\_ anniversary of the signing of the Ramsar Convention.**
-
-**Answer:** 50th
-
-IBPS RRB Clerk Mains Exam · 2021 · Ramsar Convention Anniversary · Current Static GK
-
-86. **Malerkotla district of Punjab was bifurcated from which district?**
-
-**Answer:** Sangrur district
-
-IBPS RRB Clerk Mains Exam · 2021 · Indian Districts News · Current Affairs
-
-87. **Asia's 1st Solar textile mill will be set up in which state?**
-
-**Answer:** Maharashtra
-
-IBPS RRB Clerk Mains Exam · 2021 · Solar textile mill · Current Affairs
-
-88. **Rural population of India according to the 2011 census ?**
-
-**Answer:** 833.1 Million
-
-IBPS RRB Clerk Mains Exam · 2021 · 2011 Census data · Static GK
-
-89. **The world's 2nd largest statue of Sardar vallabhbhai Patel known as the 'statue of unity' is located in which district of Gujarat ?**
-
-**Answer:** Narmadha
-
-IBPS RRB PO Mains Exam · 2021 · Statue Location · Static GK
-
-90. **What is the height of the World's highest motorable pass - 'Umling LA Pass' that was built by BRO in Ladakh?**
-
-**Answer:** 19,300 feet
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Mountain Passes · Current Affairs
-
-91. **What is the latitude of the Tropic of Cancer?**
-
-**Answer:** 23.5° North
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Geographical Coordinates · Static GK
-
-92. **Satpura National Park & Tiger Reserve is situated in which state?**
-
-**Answer:** Madhya Pradesh
-
-SBI PO Mains Exam · 2021 · Satpura National Park · Static GK
-
-93. **Living Root Bridge is located in which state?**
-
-**Answer:** Meghalaya
-
-SBI PO Mains Exam · 2021 · Living Root Bridges · Static GK
-
-94. **Which country is the largest producer of Crude oil?**
-
-**Answer:** USA
-
-SBI PO Mains Exam · 2021 · Oil Production · Current Affairs
-
-**2020 Examinations**
-
-95. **The atal tunnel which will become the world's longest tunnel above 3000m of sea level will provide connectivity from Manali of Himachal Pradesh and \_\_\_\_\_?**
-
-**Answer:** Leh,Ladakh.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Atal Tunnel location · Current Affairs
-
-96. **In which state the great Himalayan national park is located?**
-
-**Answer:** Himachal Pradesh.
-
-IBPS Clerk Mains Exam 2020 · 2020 · National Park location · Static GK
-
-97. **In which state kudankulam nuclear power plant is located?**
-
-**Answer:** Tamil Nadu.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Nuclear power plant · Static GK
-
-98. **Kanha Tiger Reserve is located in which state?**
-
-**Answer:** Madhya Pradesh
-
-RBI Assistant Mains 2020 · 2020 · Tiger Reserves · Static GK
-
-99. **Which National Park has been declared as a UNESCO Biosphere Reserve on October 29th 2020?**
-
-**Answer:** Panna National Park (Madhya Pradesh)
-
-RBI Assistant Mains 2020 · 2020 · Biosphere Reserves · Current Affairs
-
-100. **Dr. Babasaheb Ambedkar International Airport is located in the city of?**
-
-**Answer:** Nagpur, Maharashtra
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Airports · Static GK
-
-101. **In which state is Ranapratap Sagar dam located?**
-
-**Answer:** Rajasthan
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Dams in India · Static GK
-
-102. **Dudhwa National Park is located in which state?**
-
-**Answer:** Uttar Pradesh
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · National Parks · Static GK
-
-103. **India's first General Aviation Terminal for private jets opens at which Airport?**
-
-**Answer:** Delhi
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Aviation Infrastructure · Current Affairs
-
-**2019 Examinations**
-
-104. **Nandankanan Zoological Park**
-
-**Answer:** Bhubaneswar, Odisha
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Zoological Parks · Covered in AC
-
-105. **The Pakyong Airport is a greenfield RCS airport is situated in which place**
-
-**Answer:** Gangtok, Sikkim
-
-EPFO Assistant Mains Exam 2019 · 2019 · Airports & Locations · Current Static GK
-
-106. **The Nahargarh Biological Park, a part of Nahargarh sanctuary is located in which place?**
-
-**Answer:** Jaipur, Rajasthan
-
-EPFO Assistant Mains Exam 2019 · 2019 · National Sanctuaries · Current Static GK
-
-107. **The Sahyadri Tiger Reserve is located in which city?**
-
-**Answer:** Kathi, Maharashtra
-
-EPFO SSA Mains Exam 2019 · 2019 · Tiger Reserves · Current Static GK
-
-108. **Which of the following is one of the highest gravity dams in India?**
-
-**Answer:** Bhakra Nangal Dam
-
-ESIC UDC Mains Exam 2019 · 2019 · Dams in India · Static GK
-
-109. **Which of the following river is known as the "Sorrow of Bihar"?**
-
-**Answer:** Kosi River
-
-ESIC UDC Mains Exam 2019 · 2019 · Rivers of India · Covered in AC
-
-110. **Which of the following is known as the golden fiber?**
-
-**Answer:** Jute
-
-ESIC UDC Mains Exam 2019 · 2019 · Agriculture and Crops · Static GK
-
-111. **Which of the following state is the largest rice producing state in India**
-
-**Answer:** West Bengal
-
-ESIC UDC Mains Exam 2019 · 2019 · Agriculture Production · Static GK
-
-112. **Bhakra Dam on which river**
-
-**Answer:** Sutlej, Himachal Pradesh
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Dam River Location · Covered in AC
-
-113. **Veer Savarkar international airport located in**
-
-**Answer:** Port Blair, Andaman
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Airport Location · Covered in AC
-
-114. **2 km Chenani-Nashri Tunnel is located in**
-
-**Answer:** Jammu and Kashmir
-
-FCI Mains Exam 2019 · 2019 · Infrastructure Geography · Static GK
-
-115. **Damdama lake is located in**
-
-**Answer:** Haryana
-
-IBPS Clerk Mains Exam 2019 · 2019 · Indian Lakes · Static GK
-
-116. **Mahanadi river originates from**
-
-**Answer:** Chhatisgarh
-
-IBPS Clerk Mains Exam 2019 · 2019 · River Origin · Static GK
-
-117. **Which state has the second-highest number of tigers in India?**
-
-**Answer:** Karnataka
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Wildlife Census · Covered in AC
-
-118. **Which has become the first and only Union Territory in the country to be fully run on solar energy?**
-
-**Answer:** Diu.
-
-IDBI Assistant Manager Exam 2019 · 2019 · Renewable Energy · Covered in AC
-
-119. **World's highest polling station in Lok Sabha elections 2019**
-
-**Answer:** Tashigang, Himachal Pradesh
-
-IDBI Assistant Manager Exam 2019 · 2019 · Polling Stations · Covered in AC
-
-120. **Manas National Park is located in**
-
-**Answer:** Assam Covered in AC
-
-LIC AAO Mains Exam 2019 · 2019 · National Parks · Current Static GK
-
-121. **Darlipali Super Thermal Power Station is located in**
-
-**Answer:** Odisha
-
-LIC AAO Mains Exam 2019 · 2019 · Power Stations · Static GK
-
-122. **The Lakhwar dam is located in**
-
-**Answer:** Uttarakhand
-
-LIC AAO Mains Exam 2019 · 2019 · Dams and Projects · Covered in AC
-
-123. **Volcano Eruption recently held in Mount Sinabung in which country**
-
-**Answer:** Indonesia
-
-LIC AAO Mains Exam 2019 · 2019 · Volcanic Activity · Covered in AC
-
-124. **Singphan Wildlife Sanctuary is located in**
-
-**Answer:** Nagaland
-
-LIC HFL Assistant Exam 2019 · 2019 · Wildlife Sanctuary · Covered in AC
-
-125. **Gulf of Mannar Biosphere Reserve is located in**
-
-**Answer:** Tamil Nadu
-
-LIC HFL Assistant Exam 2019 · 2019 · Biosphere Reserve · Covered in AC
-
-126. **The Keoladeo national park is located in**
-
-**Answer:** Bharatpur, Rajasthan
-
-LIC HFL Assistant Exam 2019 · 2019 · National Park · Covered in AC
-
-127. **Dahisar is a small river that flows from**
-
-**Answer:** the Sanjay Gandhi National Park
-
-LIC HFL Assistant Exam 2019 · 2019 · River & Geography · Static GK
-
-128. **Lakhwar Dam located in**
-
-**Answer:** Uttarakhand
-
-NIACL AO Mains Exam 2019 · 2019 · Dams in India · Covered in AC
-
-129. **Trishna Wildlife Sanctuary**
-
-**Answer:** Tripura
-
-NIACL AO Mains Exam 2019 · 2019 · Wildlife Sanctuaries · Covered in AC
-
-130. **Pakyong Airport is a greenfield RCS airport located in which city**
-
-**Answer:** Gangtok, Sikkim
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Airport Locations · Current Static GK
-
-131. **Rudrasagar Lake, also known as Rudijala, is a lake located in**
-
-**Answer:** Tripura
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Lakes of India · Static GK
-
-132. **Kamlang tiger reserve is located in which state**
-
-**Answer:** Arunachal Pradesh
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Tiger Reserves · Static GK
-
-133. **The Largest Solar Park in India is located in which state**
-
-**Answer:** Rajasthan
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Renewable Energy Parks · Current Static GK
-
-134. **Ratapani Tiger Reserve is located in**
-
-**Answer:** Madhya Pradesh
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Tiger Reserves · Static GK
-
-135. **World's largest lift irrigation project Kaleshwaram lift irrigation project (KLIP) is located in which state?**
-
-**Answer:** Telangana
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Irrigation Projects · Current Affairs
-
-136. **Kaiga Atomic Power Station is located in**
-
-**Answer:** Karnataka
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Power Station Location · Static GK
-
-137. **Nakki Lake is situated in**
-
-**Answer:** Rajasthan
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Lake Location · Static GK
-
-138. **Green Park stadium is located in**
-
-**Answer:** Kanpur, Uttar Pradesh
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Stadium Location · Static GK
-
-139. **Mount paektu a sacred mountain is located in which country?**
-
-**Answer:** North Korea
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Mountain Location · Static GK
-
-140. **Padmaja Naidu Himalayan zoological park is located in West Bengal**
-
-**Answer:** Not provided in source
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Zoological Park · Static GK
-
-141. **Which is India's smallest union territory by area?**
-
-**Answer:** Lakshadweep
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Union Territory · Static GK
-
-142. **Mauna Loa has historically been considered the largest volcano on Earth located in**
-
-**Answer:** Hawaii
-
-Repco Bank Clerk Exam 2019 · 2019 · World Geography · Static GK
-
-143. **Tawang district is the smallest of the 16 administrative districts located in**
-
-**Answer:** Arunachal Pradesh
-
-Repco Bank Clerk Exam 2019 · 2019 · Indian Geography · Static GK
-
-144. **The Amrabad Tiger Reserve located in**
-
-**Answer:** Telangana
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Tiger Reserves · Covered in AC
-
-145. **Kaziranga National Park is located in**
-
-**Answer:** Assam
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · National Parks · Covered in AC
-
-146. **Nokrek National Park is located in**
-
-**Answer:** Meghalaya
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · National Parks · Covered in AC
-
-147. **Kawal Tiger Reserve is located in**
-
-**Answer:** Telangana
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Tiger Reserves · Covered in AC
-
-148. **Indira Gandhi Memorial Tulip Garden located in**
-
-**Answer:** J & K
-
-SIB Clerk Exam 2019 · Shift 2 · 2019 · Tourist Places · Covered in AC
-
-17. **Art, Culture & Heritage** **88 Qs**
-
-**Years Covered:** 2026 (10) · 2025 (8) · 2024 (9) · 2023 (10) · 2022 (9) · 2021 (11) · 2020 (4) · 2019 (27) **Key Sub-Topics:** Museums · GI Tags · World Heritage · UNESCO Creative Cities · Festivals · UNESCO Heritage Sites
-
-**2026 Examinations**
-
-1. **As of July 2026, after the Ancient Buddhist Site of Sarnath was inscribed on the United Nations Educational, Scientific and Cultural Organization (UNESCO) World Heritage List, what is the total number of UNESCO World Heritage Sites in India?**
-
-**Answer:** 45
-
-IBPS PO Mains Exam 2026 · 2026 · UNESCO Sites · Current Affairs
-
-2. **Where is 'Shabdalok (The Museum of Word)', India's first immersive language museum, inaugurated in July 2026, located?**
-
-**Answer:** Alipore, Kolkata, West Bengal
-
-IBPS PO Mains Exam 2026 · 2026 · Museums · Current Affairs
-
-3. **In August 2026, Parichha Dam, recognised as a World Heritage Irrigation Structure (WHIS) by the International Commission on Irrigation and Drainage (ICID), is located in which state?**
-
-**Answer:** Uttar Pradesh
-
-IBPS PO Mains Exam 2026 · 2026 · World Heritage · Current Affairs
-
-4. **Which Indian city was designated as a 'Creative City of Gastronomy' by UNESCO under the Creative Cities Network on World Cities Day, October 31, 2025?**
-
-**Answer:** Lucknow
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · UNESCO Creative Cities · Current Affairs
-
-5. **Which State is popularly called the Land of Festivals for celebrating with 17 tribes?**
-
-**Answer:** Nagaland
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · State Culture · Static GK
-
-6. **GI Tagged Arani Silk is linked with which Indian region or state?**
-
-**Answer:** Tamil Nadu
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · GI Tags · Current Static GK
-
-7. **Mahamaham festival celebrated once in 12 years in which state ?**
-
-**Answer:** Tamil Nadu
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Festivals · Static GK
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 23/40]
+
+```python
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { text-align: left; padding: 7px; border-bottom: 1px solid var(--border); }
+    .bar {
+      position: fixed; left: 0; right: 0; bottom: 0; background: #0f172a;
+      border-top: 1px solid var(--border); padding: 10px 12px; display: none;
+      align-items: center; justify-content: space-between; gap: 10px; z-index: 20;
+    }
+    .bar.show { display: flex; }
+    .bar-info { font-size: 0.84rem; }
+    .bar-info.over { color: #fca5a5; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>AI KB — 1-Tap Subject Packs & Inter-URL Semantic</h1>
+    <div class="sub" id="subInfo"></div>
+    <div class="quick" id="quickBar"></div>
+
+    <div class="mode-nav">
+      <button class="mode-btn active" data-mode="packs">📚 Subject Packs</button>
+      <button class="mode-btn" data-mode="semantic">🧠 Semantic Clusters</button>
+      <button class="mode-btn" data-mode="search">🔎 Semantic Search</button>
+      <button class="mode-btn" data-mode="journey">🎯 Journey & Mistakes</button>
+    </div>
+
+    <section id="view-packs">
+      <input class="search" id="searchBox" type="search" placeholder="Search subject, chapter, or chat..." />
+      <div class="tabs" id="subjectTabs"></div>
+      <div id="listRoot"></div>
+    </section>
+
+    <section id="view-semantic" class="hidden">
+      <input class="search" id="semanticSearchBox" type="search" placeholder="Filter cross-folder semantic clusters..." />
+      <div id="semanticRoot"></div>
+    </section>
+
+    <section id="view-search" class="hidden">
+      <input class="search" id="docSearchBox" type="search" placeholder="Search concepts, formulas, Oliveboard, Apps Script across all folders..." />
+      <div id="docSearchRoot"></div>
+    </section>
+
+    <section id="view-journey" class="hidden">
+      <div class="stats-grid" id="journeyStats"></div>
+      <div class="section-title">Top Recurring Weak Topics</div>
+      <div class="card" id="weakTopicsBox"></div>
+      <div class="section-title">Recent Mistakes & Drills</div>
+      <div class="card" style="overflow-x:auto;"><table id="mistakesTable"></table></div>
+      <div class="section-title">Mock Scoreboard</div>
+      <div class="card" style="overflow-x:auto;"><table id="mocksTable"></table></div>
+    </section>
+  </div>
+
+  <div class="bar" id="mixBar">
+    <div class="bar-info" id="mixInfo"></div>
+    <div class="btns">
+      <button id="mixClearBtn">Clear</button>
+      <button class="copy-btn" id="mixCopyBtn">Copy Mix</button>
+    </div>
+  </div>
+
+  <script id="kb-data" type="application/json">__DATA_JSON__</script>
+  <script>
+    const DATA = JSON.parse(document.getElementById('kb-data').textContent);
+    const PROMPT_LINE = "Read every URL above via URL context and answer my question with exact FILE citations.";
+    const DISCOVERY_LINE = "Read the Master Knowledge Base Index via URL context and output only the matching Semantic Cluster, Topic Index (`llms-*.txt`), or Cold Bundle URLs for my question.";
+    const TOPIC_INDEX_LINE = "Read the Topic Index above via URL context and output a single text code block with ONLY the 1 to 8 most relevant Part URLs for my question, followed by:\n" + PROMPT_LINE;
+    let activeSubject = "all";
+    const selected = new Set();
+    let visibleClusters = [];
+    let visibleSearchItems = [];
+
+    function esc(s) {
+      return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+    }
+
+    function copyText(text, btn, labelAfter) {
+      const done = () => {
+        if (!btn) return;
+        const orig = btn.textContent;
+        btn.textContent = labelAfter || "Copied!";
+        btn.classList.add("copied", "ok");
+        setTimeout(() => { btn.textContent = orig; btn.classList.remove("copied", "ok"); }, 1400);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+      } else {
+        fallbackCopy(text, done);
+      }
+    }
+
+    function fallbackCopy(text, done) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(ta);
+      done();
+    }
+
+    function effectiveUrls(p) {
+      return (p.index_urls && p.index_urls.length > 0) ? p.index_urls : p.urls;
+    }
+
+    function updateMixBar() {
+      const bar = document.getElementById("mixBar");
+      const info = document.getElementById("mixInfo");
+      if (selected.size === 0) { bar.classList.remove("show"); return; }
+      let totalUrls = 0;
+      DATA.packs.forEach(p => { if (selected.has(p.name)) totalUrls += effectiveUrls(p).length; });
+      bar.classList.add("show");
+      info.textContent = `Selected: ${selected.size} pack(s) • ${totalUrls} / 20 URLs`;
+      info.classList.toggle("over", totalUrls > 20);
+    }
+
+    document.querySelectorAll(".mode-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        const mode = btn.dataset.mode;
+        ["packs", "semantic", "search", "journey"].forEach(m => {
+          document.getElementById("view-" + m).classList.toggle("hidden", m !== mode);
+        });
+      });
+    });
+
+    function renderQuick() {
+      document.getElementById("subInfo").textContent =
+        `${DATA.repo} • ${DATA.packs.length} pack(s) • ${(DATA.semantic_clusters || []).length} semantic clusters • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
+      const qb = document.getElementById("quickBar");
+      const coreJoined = (DATA.quick.core_urls && DATA.quick.core_urls.length) ? DATA.quick.core_urls.join("\n") : DATA.quick.core;
+      const items = [
+        { label: "Copy llms.txt (2-Level)", text: DATA.quick.llms + "\n" + DISCOVERY_LINE },
+        { label: "Copy llms-semantic.txt", text: DATA.quick.semantic + "\n" + DISCOVERY_LINE },
+        { label: "Copy Core + Recent", text: coreJoined + "\n" + DATA.quick.recent + "\n" + PROMPT_LINE },
+        { label: "Copy Core Only", text: coreJoined + "\n" + PROMPT_LINE }
+      ];
+      items.forEach(it => {
+        const b = document.createElement("button");
+        b.className = "chip";
+        b.textContent = it.label;
+        b.onclick = () => copyText(it.text, b, "Copied!");
+        qb.appendChild(b);
+      });
+    }
+
+    function renderTabs() {
+      const tabs = document.getElementById("subjectTabs");
+      tabs.innerHTML = "";
+      const counts = {};
+      DATA.packs.forEach(p => { counts[p.subject_slug] = (counts[p.subject_slug] || 0) + 1; });
+      const all = [{ slug: "all", label: `All (${DATA.packs.length})` }, ...DATA.subjects.map(s => ({
+        slug: s.slug,
+        label: `${s.label} (${counts[s.slug] || 0})`
+      }))];
+      all.forEach(s => {
+        const b = document.createElement("button");
+        b.className = "chip" + (activeSubject === s.slug ? " active" : "");
+        b.textContent = s.label;
+        b.onclick = () => { activeSubject = s.slug; renderTabs(); renderList(); };
+        tabs.appendChild(b);
+      });
+    }
+
+    function renderList() {
+      const q = document.getElementById("searchBox").value.trim().toLowerCase();
+      const root = document.getElementById("listRoot");
+      root.innerHTML = "";
+
+      const filtered = DATA.packs.filter(p => {
+        if (activeSubject !== "all" && p.subject_slug !== activeSubject) return false;
+        if (!q) return true;
+        return (p.title + " " + p.name + " " + p.subject_label + " " + p.summary).toLowerCase().includes(q);
+      });
+
+      const groups = new Map();
+      filtered.forEach(p => {
+        if (!groups.has(p.subject_label)) groups.set(p.subject_label, []);
+        groups.get(p.subject_label).push(p);
+      });
+
+      if (groups.size === 0) {
+        const empty = document.createElement("div");
+        empty.className = "card meta";
+        const subjObj = DATA.subjects.find(s => s.slug === activeSubject);
+        empty.textContent = (activeSubject !== "all" && subjObj && !q)
+          ? `No files synced for ${subjObj.label} yet. Create a "${subjObj.label}[KB]" folder in Google AI Studio (Drive) and run flushKbSyncNow.`
+          : "No matching packs found.";
+        root.appendChild(empty);
+        return;
+      }
+
+      groups.forEach((packs, subjLabel) => {
+        const h = document.createElement("div");
+        h.className = "section-title";
+        h.textContent = `${subjLabel} (${packs.length})`;
+        root.appendChild(h);
+
+        packs.forEach(p => {
+          const isLarge = p.index_urls && p.index_urls.length > 0;
+          const card = document.createElement("div");
+          card.className = "card" + (selected.has(p.name) ? " selected" : "");
+
+          const row = document.createElement("div");
+          row.className = "row";
+
+          const left = document.createElement("div");
+          const title = document.createElement("div");
+          title.className = "title";
+          title.textContent = p.title;
+          left.appendChild(title);
+
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const badge = document.createElement("span");
+          badge.className = "badge" + (isLarge ? " idx" : "");
+          badge.textContent = isLarge
+            ? `${p.urls.length} parts • Topic Index (${p.index_urls.length} URL)`
+            : `${p.urls.length} URL${p.urls.length > 1 ? "s" : ""}`;
+          meta.appendChild(badge);
+          const sumSpan = document.createElement("span");
+          sumSpan.textContent = p.summary;
+          meta.appendChild(sumSpan);
+          left.appendChild(meta);
+
+          const btns = document.createElement("div");
+          btns.className = "btns";
+
+          const selBtn = document.createElement("button");
+          selBtn.className = "sel-btn" + (selected.has(p.name) ? " on" : "");
+          selBtn.textContent = selected.has(p.name) ? "✓" : "+";
+          selBtn.onclick = () => {
+            if (selected.has(p.name)) selected.delete(p.name); else selected.add(p.name);
+            updateMixBar();
+            renderList();
+          };
+
+          const copyBtn = document.createElement("button");
+          copyBtn.className = "copy-btn" + (isLarge ? " idx-btn" : "");
+          copyBtn.textContent = isLarge ? "Copy Index" : "Copy";
+          copyBtn.onclick = () => {
+            const txt = isLarge
+              ? (p.index_urls.join("\n") + "\n" + TOPIC_INDEX_LINE)
+              : (p.urls.join("\n") + "\n" + PROMPT_LINE);
+            copyText(txt, copyBtn, "Copied!");
+          };
+
+          btns.appendChild(selBtn);
+          btns.appendChild(copyBtn);
+
+          const rels = p.related_urls || [];
+          if (!isLarge && rels.length > 0 && p.urls.length + rels.length <= 20) {
+            const relBtn = document.createElement("button");
+            relBtn.textContent = "+Links";
+            relBtn.title = "Copy Pack URLs + Top Inter-URL Semantic Neighbors";
+            relBtn.onclick = () => {
+              const allU = [...new Set([...p.urls, ...rels.map(r => r.url)])].slice(0, 20);
+              copyText(allU.join("\n") + "\n" + PROMPT_LINE, relBtn, "Copied!");
+            };
+            btns.appendChild(relBtn);
+          }
+
+          row.appendChild(left);
+          row.appendChild(btns);
+          card.appendChild(row);
+
+          if (p.urls.length > 1 || rels.length > 0) {
+            const det = document.createElement("details");
+            const sum = document.createElement("summary");
+            sum.textContent = isLarge
+              ? `20-URL batches, parts & ${rels.length} semantic link(s)`
+              : `Parts (${p.urls.length}) & ${rels.length} semantic link(s)`;
+            det.appendChild(sum);
+
+            if (isLarge) {
+              const batchDiv = document.createElement("div");
+              batchDiv.className = "parts";
+              for (let start = 0; start < p.urls.length; start += 20) {
+                const end = Math.min(start + 20, p.urls.length);
+                const slice = p.urls.slice(start, end);
+                const bb = document.createElement("button");
+                bb.className = "batch-btn";
+                bb.textContent = `Batch P${start + 1}–P${end}`;
+                bb.onclick = () => copyText(slice.join("\n") + "\n" + PROMPT_LINE, bb, "Copied!");
+                batchDiv.appendChild(bb);
+              }
+              det.appendChild(batchDiv);
+            }
+
+            if (p.urls.length > 1) {
+              const partsDiv = document.createElement("div");
+              partsDiv.className = "parts";
+              p.urls.forEach((u, idx) => {
+                const pb = document.createElement("button");
+                pb.className = "part-btn";
+                pb.textContent = `P${idx + 1}`;
+                pb.onclick = () => copyText(u + "\n" + PROMPT_LINE, pb, "✓");
+                partsDiv.appendChild(pb);
+              });
+              det.appendChild(partsDiv);
+            }
+
+            if (rels.length > 0) {
+              const ul = document.createElement("ul");
+              ul.className = "rel-list";
+              rels.forEach(r => {
+                const li = document.createElement("li");
+                li.innerHTML = `[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (sim=${Number(r.score).toFixed(2)})`;
+                ul.appendChild(li);
+              });
+              det.appendChild(ul);
+            }
+            card.appendChild(det);
+          }
+
+          root.appendChild(card);
+        });
+      });
+    }
+
+    function copySemanticCluster(idx, btn) {
+      const c = visibleClusters[idx];
+      if (!c) return;
+      copyText(c.url + "\n" + PROMPT_LINE, btn, "Copied!");
+    }
+
+    function copySemanticBundle(idx, btn) {
+      const c = visibleClusters[idx];
+      if (!c) return;
+      const bundle = [...new Set([c.url, ...(c.source_pack_urls || []).slice(0, 5)])].slice(0, 20);
+      copyText(bundle.join("\n") + "\n" + PROMPT_LINE, btn, "Copied!");
+    }
+
+    function copySearchBundle(idx, btn) {
+      const it = visibleSearchItems[idx];
+      if (!it) return;
+      const primary = it.pack_url || it.distilled_url || it.raw_url;
+      const bundle = [...new Set([primary, ...(it.related || []).map(r => r.url)].filter(Boolean))].slice(0, 8);
+      copyText(bundle.join("\n") + "\n" + PROMPT_LINE, btn, "Copied!");
+    }
+
+    function renderSemanticClusters() {
+      const q = document.getElementById("semanticSearchBox").value.trim().toLowerCase();
+      const root = document.getElementById("semanticRoot");
+      visibleClusters = (DATA.semantic_clusters || []).filter(c => {
+        if (!q) return true;
+        return (c.label + " " + c.subjects.join(" ") + " " + c.concepts.join(" ")).toLowerCase().includes(q);
+      });
+      root.innerHTML = visibleClusters.map((c, idx) => `
+        <div class="card">
+          <div class="row">
+            <div>
+              <div class="title">${esc(c.label)}</div>
+              <div class="meta">${c.size} linked docs • Folders: ${esc(c.subjects.join(", "))}</div>
+              <div class="meta">${c.concepts.slice(0, 6).map(x => `<span class="badge">${esc(x)}</span>`).join("")}</div>
+            </div>
+            <div class="btns">
+              <button class="copy-btn" onclick="copySemanticCluster(${idx}, this)">Copy Cluster</button>
+              <button onclick="copySemanticBundle(${idx}, this)">+Source Packs</button>
+            </div>
+          </div>
+        </div>
+      `).join("") || '<div class="card meta">No semantic clusters built yet. Run workflow once to generate.</div>';
+    }
+
+    function renderDocSearch() {
+      const q = document.getElementById("docSearchBox").value.trim().toLowerCase();
+      const root = document.getElementById("docSearchRoot");
+      const terms = q ? q.split(/\s+/) : [];
+      const scored = (DATA.search_items || []).map(it => {
+        const hay = (it.title + " " + it.subject + " " + (it.concepts || []).join(" ") + " " + (it.summary || "")).toLowerCase();
+        let score = 0;
+        if (!terms.length) score = 1;
+        else terms.forEach(t => { if (hay.includes(t)) score += (it.title.toLowerCase().includes(t) ? 3 : 1); });
+        return { it, score };
+      }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 30);
+
+      visibleSearchItems = scored.map(x => x.it);
+      root.innerHTML = visibleSearchItems.map((it, idx) => {
+        const rels = (it.related || []).slice(0, 3).map(r =>
+          `<li>[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (${Number(r.score).toFixed(2)})</li>`
+        ).join("");
+        return `
+          <div class="card">
+            <div class="row">
+              <div>
+                <div class="title">[${esc(it.subject)}] ${esc(it.title)}</div>
+                <div class="meta">${esc(it.date)} • ${(it.concepts || []).slice(0, 5).map(c => `<span class="badge">${esc(c)}</span>`).join("")}</div>
+                <div class="meta">${esc((it.summary || "").slice(0, 190))}</div>
+                ${rels ? `<ul class="rel-list">${rels}</ul>` : ""}
+              </div>
+              <div class="btns">
+                <button class="copy-btn" onclick="copySearchBundle(${idx}, this)">Copy + Related</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("") || '<div class="card meta">No matching notes found.</div>';
+    }
+
+    function renderJourney() {
+      const j = DATA.journey || { prelims_days: 0, mains_days: 0, total_distilled: 0, mistakes: [], mocks: [], top_topics: [] };
+      document.getElementById("journeyStats").innerHTML = `
+        <div class="card"><div class="meta">SBI PO Prelims (Aug 2027)</div><div class="stat-num" style="color:#60a5fa;">${j.prelims_days}d</div></div>
+        <div class="card"><div class="meta">SBI PO Mains (Sep 2027)</div><div class="stat-num" style="color:var(--warn);">${j.mains_days}d</div></div>
+        <div class="card"><div class="meta">Distilled Chats</div><div class="stat-num" style="color:var(--ok);">${j.total_distilled}</div></div>
+        <div class="card"><div class="meta">Tracked Mistakes</div><div class="stat-num">${j.mistakes.length}</div></div>
+      `;
+      document.getElementById("weakTopicsBox").innerHTML = j.top_topics.length
+        ? j.top_topics.map(([k, v]) => `<span class="badge">${esc(k)} (${v}x)</span>`).join("")
+        : '<span class="meta">No [TRACK] items logged yet.</span>';
+
+      document.getElementById("mistakesTable").innerHTML =
+        "<tr><th>Date</th><th>Subject / Topic</th><th>Platform</th><th>Error</th><th>Drill</th></tr>" +
+        (j.mistakes.slice(0, 40).map(m =>
+          `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> / ${esc(m.topic)}</td><td>${esc(m.platform)}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
+        ).join("") || '<tr><td colspan="5" class="meta">None yet.</td></tr>');
+
+      document.getElementById("mocksTable").innerHTML =
+        "<tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>Percentile</th><th>Weakest</th></tr>" +
+        (j.mocks.slice(0, 30).map(m =>
+          `<tr><td>${esc(m.date)}</td><td>${esc(m.platform)}</td><td>${esc(m.exam)}</td><td>${esc(m.score)}</td><td>${esc(m.percentile)}</td><td>${esc(m.weakest_area)}</td></tr>`
+        ).join("") || '<tr><td colspan="6" class="meta">No mock scorecards logged yet.</td></tr>');
+    }
+
+    document.getElementById("searchBox").addEventListener("input", renderList);
+    document.getElementById("semanticSearchBox").addEventListener("input", renderSemanticClusters);
+    document.getElementById("docSearchBox").addEventListener("input", renderDocSearch);
+    document.getElementById("mixClearBtn").onclick = () => { selected.clear(); updateMixBar(); renderList(); };
+    document.getElementById("mixCopyBtn").onclick = () => {
+      const urls = [];
+      let hasIndex = false;
+      DATA.packs.forEach(p => {
+        if (selected.has(p.name)) {
+          if (p.index_urls && p.index_urls.length > 0) hasIndex = true;
+          urls.push(...effectiveUrls(p));
+        }
+      });
+      const suffix = hasIndex ? TOPIC_INDEX_LINE : PROMPT_LINE;
+      copyText([...new Set(urls)].join("\n") + "\n" + suffix, document.getElementById("mixCopyBtn"), "Copied!");
+    };
+
+    try {
+      renderQuick();
+      renderTabs();
+      renderList();
+      renderSemanticClusters();
+      renderDocSearch();
+      renderJourney();
+    } catch (err) {
+      document.getElementById("subInfo").textContent = "Render error: " + err.message;
+    }
+  </script>
+</body>
+</html>
+"""
+
+def build_one_tap_html(data_payload: dict) -> str:
+    safe_json = json.dumps(data_payload, ensure_ascii=False).replace("</", "<\\/")
+    return HTML_TEMPLATE.replace("__DATA_JSON__", safe_json)
+
+def main():
+    scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb"), Path("distilled")) if d.exists()]
+    if not scan_dirs:
+        raise SystemExit("Missing 'chats/' or 'core/' directory.")
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(COLD_DIR, ignore_errors=True)
+    shutil.rmtree(TOPICS_DIR, ignore_errors=True)
+    shutil.rmtree(PACKS_DIR, ignore_errors=True)
+    shutil.rmtree(SEMANTIC_DIR, ignore_errors=True)
+    COLD_DIR.mkdir(parents=True, exist_ok=True)
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    PACKS_DIR.mkdir(parents=True, exist_ok=True)
+    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
+
+    journal = load_json_safe(JOURNAL_PATH, {"chats": {}})
+    graph = load_json_safe(GRAPH_PATH, {"clusters": [], "duplicates": [], "neighbors": {}, "docs": {}})
+
+    git_recent_dates = get_git_recent_dates(RECENT_DAYS)
+    hot_core_items = []
+    recent_docs = []
+    distilled_by_source: dict[str, dict] = {}
+    cold_groups: dict[str, list[dict]] = {}
+    auto_packs: dict[str, list[dict]] = {}
+    pack_meta: dict[str, dict] = {}
+
+    def register_pack_meta(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str):
+        if pname not in pack_meta:
+            pack_meta[pname] = {
+                "subject_slug": subj_slug,
+                "subject_label": subj_label,
+                "title": title,
+                "sort_key": sort_key,
+                "files": [],
+            }
+
+    def add_pack_item(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str, item: dict, source_title: str):
+        register_pack_meta(pname, subj_slug, subj_label, title, sort_key)
+        if source_title and source_title not in pack_meta[pname]["files"]:
+            pack_meta[pname]["files"].append(source_title)
+        auto_packs.setdefault(pname, []).append(item)
+
+    root_kb_books = [
+        p for d in (Path("kb"),) if d.exists()
+        for p in d.iterdir()
+        if p.is_file() and p.suffix.lower() in ALLOWED_EXTS
+    ]
+    multi_root_kb_books = len(root_kb_books) > 1
+
+    distilled_to_source = {
+        rec.get("distilled_path"): rel_p
+        for rel_p, rec in journal.get("chats", {}).items()
+        if rec.get("distilled_path")
+    }
+
+    for root_dir in scan_dirs:
+        for path in sorted(root_dir.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS:
+                continue
+
+            raw_text = path.read_text(encoding="utf-8", errors="ignore")
+            meta, body = parse_frontmatter(raw_text)
+            body = clean_chat_wrapper(body)
+            parts = path.parts
+
+            if root_dir.name == "distilled":
+                m_src = re.search(r"<!--\s*source-path:\s*(.+?)\s*-->", raw_text)
+                m_src_line = re.search(r"-\s*\*\*Source:\*\*\s*`([^`]+)`", raw_text)
+                rel_dist = path.as_posix()
+                src_rel = (
+                    m_src.group(1).strip() if m_src
+                    else (m_src_line.group(1).strip() if m_src_line
+                          else distilled_to_source.get(rel_dist, f"chats/{path.relative_to(root_dir).as_posix()}"))
+                )
+                clean_body = re.sub(
+                    rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
+                    "\n",
+                    body,
+                )
+                clean_body = re.sub(r"^(?:<!--.*?-->\s*\n)+", "", clean_body, flags=re.MULTILINE).strip()
+                info = extract_doc_info(path, clean_body)
+                distilled_by_source[src_rel] = {
+                    "path": path,
+                    "body": clean_body,
+                    "body_bytes": utf8_len(clean_body),
+                    "title": info["title"],
+                }
+                item = {
+                    "path": path,
+                    "body": clean_body,
+                    "part_label": "",
+                    "title": info["title"],
+                    "updated_date": info["updated_date"],
+                    "prompts": info["prompts"],
+                    "sections": info["sections"],
+                    "preview": info["preview"],
+                }
+                add_pack_item("distilled-all", "distilled", "Distilled", "Distilled (All)", "00_distilled_00", item, info["title"])
+                if len(parts) > 2:
+                    sub_slug, sub_label = normalize_subject(parts[1], "miscellaneous")
+                    pname = f"distilled-{sub_slug}"
+                    add_pack_item(pname, "distilled", "Distilled", f"Distilled: {sub_label}", f"00_distilled_01_{sub_slug}", item, info["title"])
+                continue
+
+            is_chat_doc = bool(re.search(r"^##\s+(User|Model)\s*$", body, re.MULTILINE))
+            known_chapters = [] if is_chat_doc else extract_toc_chapters(body)
+            top_info = extract_doc_info(path, body, known_chapters=known_chapters)
+
+            is_hot = (
+                root_dir.name == "core"
+                or (root_dir.name == "kb" and len(parts) > 2 and parts[1] == "core")
+                or meta.get("tier") == "hot"
+            )
+
+            body_bytes = utf8_len(body)
+            if top_info["updated_date"] is not None:
+                is_recent = (TODAY - top_info["updated_date"]).days <= RECENT_DAYS
+                sort_d = top_info["updated_date"]
+            elif path in git_recent_dates:
+                is_recent = True
+                sort_d = git_recent_dates[path]
+            else:
+                is_recent = False
+                sort_d = date.min
+
+            if is_recent:
+                recent_docs.append({
+                    "path": path,
+                    "title": top_info["title"],
+                    "body": body,
+                    "body_bytes": body_bytes,
+                    "sort_d": sort_d,
+                    "prompts": top_info["prompts"],
+                    "sections": top_info["sections"],
+                })
+
+            if is_hot:
+                for idx, part_body in enumerate(split_plain_large_body(body, MAX_PART_BYTES - 1500), start=1):
+                    hot_core_items.append(
+                        {
+                            "path": path,
+                            "body": part_body,
+                            "part_label": f"[Part {idx}]" if idx > 1 else "",
+                            "title": top_info["title"],
+                            "updated_date": top_info["updated_date"],
+                            "prompts": top_info["prompts"],
+                            "sections": top_info["sections"],
+                            "preview": top_info["preview"],
+                        }
+                    )
+                continue
+
+            if root_dir.name == "chats":
+                if len(parts) > 2:
+                    group_key = sanitize_slug(parts[1])
+                elif top_info["updated_date"] is not None:
+                    group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}"
+                else:
+                    group_key = "chats-general"
+            else:
+                raw_sub = parts[1] if len(parts) > 2 else "general"
+                group_key = sanitize_slug(raw_sub)
+
+            if known_chapters and body_bytes > MAX_PART_BYTES:
+                if len(parts) > 2:
+                    subj_slug, subj_label = normalize_subject(parts[1], "general-awareness")
+                    book_prefix = "" if subj_slug == "general-awareness" and not multi_root_kb_books else f"{subj_slug}-"
+                else:
+                    subj_slug, subj_label = normalize_subject("general-awareness", "general-awareness")
+                    book_prefix = f"{sanitize_slug(path.stem)[:16]}-" if multi_root_kb_books else ""
+
+                rank = subject_rank_prefix(subj_slug)
+                ch_chunks = split_compendium_by_chapters(body, MAX_PART_BYTES - 1500, known_chapters)
+                total_parts = len(ch_chunks)
+```

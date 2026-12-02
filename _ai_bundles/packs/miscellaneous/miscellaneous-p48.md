@@ -1,699 +1,701 @@
-# Subject Pack: miscellaneous (Part 48/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 48/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 16/25]
-
-142. **India's rank has slipped five places to 141 among 163 countries on the Global Peace Index 2019. Which country is secured top in the list?**
-
-**Answer:** Iceland
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Peace Index · Current Affairs
-
-143. **Which institute tops NIRF higher education rankings**
-
-**Answer:** IIT-Madras
-
-IBPS RRB PO Mains Exam 2019 · 2019 · NIRF Rankings · Covered in AC
-
-144. **The World Economic Outlook (WEO) is a survey conducted and published by the**
-
-**Answer:** International Monetary Fund(IMF).
-
-IDBI Assistant Manager Exam 2019 · 2019 · Economic Outlook Reports · Covered in AC
-
-145. **Which country ranked 1st in 2018 Human Development Index**
-
-**Answer:** Norway
-
-IDBI Assistant Manager Exam 2019 · 2019 · Human Development Index · Covered in AC
-
-146. **The country topped in Inclusive Internet Index 2019**
-
-**Answer:** Sweden
-
-IDBI Assistant Manager Exam 2019 · 2019 · Inclusive Internet Index · Covered in AC
-
-147. **Which of the following country tops in the Global Nutrition Report 2018?**
-
-**Answer:** India
-
-IDBI Assistant Manager Exam 2019 · 2019 · Global Nutrition · Covered in AC
-
-148. **Health component under HDI is measured by?**
-
-**Answer:** life expectancy
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Human Development Index · Static GK
-
-149. **Planning commission published NHD report in which year?**
-
-**Answer:** 2001
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Historical Reports · Static GK
-
-150. **Travel and Tourism competitiveness report is published by**
-
-**Answer:** World Economic Forum
-
-LIC HFL Assistant Exam 2019 · 2019 · Tourism Report · Covered in AC
-
-151. **Which of the following have been featured by the Time magazine in its second annual list of the 2019 World's greatest places, in a compilation of 100 new and newly" noteworthy destinations**
-
-**Answer:** 597-feet tall 'Statue of Unity' in Gujarat and Mumbai's Soho House
-
-LIC HFL Assistant Exam 2019 · 2019 · Global Recognition · Covered in AC
-
-152. **India's rank in Global Corruption Index 2019**
-
-**Answer:** 78
-
-NIACL AO Mains Exam 2019 · 2019 · Global Indices · Covered in AC
-
-153. **The state topped in Ease of Doing Business**
-
-**Answer:** Andhra Pradesh
-
-NIACL AO Mains Exam 2019 · 2019 · Ease of Doing · Covered in AC
-
-154. **Which is the cleanest railway station in India in 2019?**
-
-**Answer:** Jaipur, Rajasthan
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Cleanliness Rankings · Current Affairs
-
-155. **India comprehensive national nutrition survey first of its kind is conducted by the ministry of health & family welfare (MOHFW) in collaboration with?**
-
-**Answer:** UNICEF
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Health Surveys · Current Affairs
-
-156. **Which country tops in the World Migrant Stock 2019?**
-
-**Answer:** India
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Global Statistics · Current Affairs
-
-157. **Which state has topped the list of Nitiaayog's first innovation index?**
-
-**Answer:** Karnataka
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Innovation Index · Current Affairs
-
-158. **Who has topped the Edel Give Hurun India philanthropy list 2019, with the highest contribution of Rs.826 Crore?**
-
-**Answer:** Shiv Nadar
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Philanthropy List · Current Affairs
-
-159. **The 'state of the world's children' report is released by which international organization?**
-
-**Answer:** UNICEF
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Children Report · Current Affairs
-
-160. **The 2019 State of the Education Report for India: Children with Disabilities, was launched at an event organized by \_\_\_\_\_\_ New Delhi**
-
-**Answer:** UNESCO
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Education Reports · Covered in AC
-
-161. **Working on a Warmer Planet**
-
-**Answer:** The Impact of Heat Stress on Labour Productivity and Decent Work was launched by the International Labour Organization(ILO)
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Labour Reports · Covered in AC
-
-162. **Which bank has been identified as number 1 bank by customers in India, as per Forbes World's Best Bank survey ?**
-
-**Answer:** HDFC Bank
-
-SBI PO Mains Exam 2019 · 2019 · Bank Ranking Surveys · Covered in AC
-
-163. **Which of the following is No 1 in LinkedIn's list of best workplaces in India?**
-
-**Answer:** Flipkart
-
-SBI PO Mains Exam 2019 · 2019 · Corporate Workplace Rankings · Current Affairs
-
-164. **Gender Gap Index is not depended on**
-
-**Answer:** Environmental Degradation
-
-SBI PO Mains Exam 2019 · 2019 · Global Index Parameters · Covered in AC
-
-165. **According to three separate studies conducted by premier institutes**
-
-**Answer:** National Institute of Public Police and Finance (NIPFP), National Council of Applied Economic Research (NCAER) and National Institute of Financial Management (NIFM), unaccounted wealth held by Indians outside the country was estimated in the range of USD 216.48 billion to USD 490 billion over various periods between 1980 and 2010.
-
-SBI PO Mains Exam 2019 · 2019 · Economic Research Bodies · Current Affairs
-
-166. **Which of the following country's data usage per smartphone highest in the world at 9.8GB/** **month?**
-
-**Answer:** India
-
-SIB PO Exam 2019 · 2019 · Data Usage Statistics · Covered in AC
-
-9. **MoUs, Partnerships & Acquisitions** **135 Qs**
-
-**Years Covered:** 2026 (6) · 2025 (18) · 2024 (16) · 2023 (24) · 2022 (15) · 2021 (18) · 2020 (9) · 2019 (29) **Key Sub-Topics:** Corporate Partnerships · Corporate Mergers · Bank Partnerships · Banking Partnerships · International Agreements · Trade Agreements
-
-**2026 Examinations**
-
-1. **In September 2026, the Reserve Bank of India (RBI) approved the Life Insurance Corporation of India (LIC) to acquire an aggregate holding of up to 9.99% of the paid-up share capital or voting rights in which private sector bank?**
-
-**Answer:** ICICI Bank Limited
-
-IBPS PO Mains Exam 2026 · 2026 · Bank Acquisition · Current Affairs
-
-2. **Which bank recently (in August 2026) entered into an exclusive partnership with the Indian Army to offer the PNB LUXURA Metal Credit Card for Army officers and the PNB Parakram Credit Card for Junior Commissioned Officers (JCOs) and other ranks personnel?**
-
-**Answer:** Punjab National Bank (PNB)
-
-IBPS PO Mains Exam 2026 · 2026 · Banking Partnership · Current Affairs
-
-3. **In August 2026, NPCI International Payments Limited (NIPL) expanded the global reach of the Unified Payments Interface (UPI) by partnering with a national payment institution in which country to enable UPI-based merchant payments?**
-
-**Answer:** Uzbekistan
-
-IBPS PO Mains Exam 2026 · 2026 · Payment Systems · Current Affairs
-
-4. **e-AMRIT portal is a one-stop portal for electric vehicles developed and hosted by NITI Aayog in collaboration with which country ?**
-
-**Answer:** United Kingdom
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · International Collaboration · Current Affairs
-
-5. **Which Public Sector Bank (PSB) signed a Memorandum of Understanding (MoU) with Japan's Mizuho Bank to collaborate on Mergers and Acquisitions (M&A) financing and related services?**
-
-**Answer:** Bank of Baroda (BoB)
-
-SBI PO Mains Exam 2026 · 2026 · Banking MoUs · Current Affairs
-
-6. **Digital India BHASHINI (BHASha INterface for India) Division (DIBD) signed a Memorandum of Understanding (MoU) with which bank to advance multilingual Artificial Intelligence (AI) solutions for inclusive banking?**
-
-**Answer:** Punjab National Bank
-
-SBI PO Mains Exam 2026 · 2026 · Digital Banking MoUs · Current Affairs
-
-**2025 Examinations**
-
-7. **IEPFA and IPPB Sign MoA to Launch Phase 2 of "Niveshak didi**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2025 · 2025 · Financial Literacy Initiatives · Current Affairs
-
-8. **With which international space agency did ISRO sign an agreement in December 2024 to collaborate on astronaut training and space research?**
-
-**Answer:** European Space Agency (ESA)
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · ISRO ESA Collaboration · Current Affairs
-
-9. **India-Australia ECTA agreement**
-
-**Answer:** who signed on behalf of India
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Trade Agreement · Current Affairs
-
-10. **NITI Aayog, in collaboration with IIM Bangalore, Smart Freight Centre India, CALSTART/Drive to Zero, and WRI India announced the launch of "NITI GearShift Challenge" as part of the 'Electric Freight Accelerator for Sustainable Transport (e-FAST)' initiative.**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · NITI Aayog Initiative · Current Affairs
-
-11. **Identify the Indian Institute that partnered with the Ministry of Agriculture & Farmers Welfare in January 2025 to launch Project VISTAAR (Virtually Integrated System to Access Agricultural Resources) aiming to revolutionize the agricultural extension system through digitalization?**
-
-**Answer:** IIT Madras
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Agricultural Tech Project · Current Affairs
-
-12. **Financial Intelligence Unit-India (FIU-IND) signed an MoU with which agencies to track money laundering?**
-
-**Answer:** IREDA or NHB - both covered
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · FIU-IND Agreements · Current Affairs
-
-13. **Total project cost of India-EU Marine Plastic Agreement**
-
-**Answer:** Rs.391 cr
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · International Agreements · Current Affairs
-
-14. **ICC partnered with \_\_\_\_\_\_ for ICC women's world cup**
-
-**Answer:** Google
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Corporate Partnerships · Current Affairs
-
-15. **Which country's company, Kongsberg Oslo, signed an MoU with Garden Reach Shipbuilders and Engineers Limited (GRSE) to help India build its first-ever Polar Research Vessel (PRV) indigenously**
-
-**Answer:** Norway
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Shipbuilding Collaboration · Current Affairs
-
-16. **With which country did India sign the Comprehensive Economic Partnership Agreement (CEPA) that completes three years on 18th February 2025?**
-
-**Answer:** United Arab Emirates (UAE)
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Trade Agreements · Current Affairs
-
-17. **The Government of India recently signed Mutual Legal Assistance in Criminal Matters with which country?**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Legal Cooperation · Current Affairs
-
-18. **In August 2025, India signed a Memorandum of Understanding (MoU) to strengthen technical cooperation in agriculture and allied sectors, including livestock, with which country?**
-
-**Answer:** Bhutan.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Agricultural Cooperation · Current Affairs
-
-19. **The Investor Education and Protection Fund Authority (IEPFA) collaborated with \_\_\_\_\_\_\_\_\_ to enhance the spread of key investor awareness information**
-
-**Answer:** India Post Payments Bank
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Financial Literacy · Current Affairs
-
-20. **Which international organization did NPCI collaborate with to create a secure and affordable remittance channel integrating UPI and the Interconnection Platform in July 2025?**
-
-**Answer:** Universal Postal Union.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Financial Technology Deals · Current Affairs
-
-21. **Which Indian company signed Production Transfer Agreements with Dassault Aviation SA on June 5, 2025, to manufacture the fuselage of Rafale fighter aircraft in India?**
-
-**Answer:** " - Tata Advanced Systems Limited
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Defence Sector Deals · Current Affairs
-
-22. **\_\_\_\_\_\_, DPIIT partner to support fintech startups with mentorship & funding?**
-
-**Answer:** Paytm
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Startup Ecosystem Partnerships · Current Affairs
-
-23. **Which institution signed a USD 350 million policy-based loan agreement with the Government of India in December 2024 to enhance the logistics sector under the SMILE program?**
-
-**Answer:** ADB
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Loan Agreements · Current Affairs
-
-24. **\_\_\_\_\_\_ Launches "Frontier Seed" to Boost Private Sector Growth and Ocean Impact in the Pacific?**
-
-**Answer:** ADB
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Financial Initiatives · Current Affairs
-
-**2024 Examinations**
-
-25. **Tata Power Solar Systems Limited (TPSSL), has partnered with \_\_\_\_\_\_\_\_\_\_, to offer financial solutions for the purchase of solar panels/units for residential and corporate customers?**
-
-**Answer:** ICICI Bank
-
-IBPS Clerk Mains Exam 2024 · 2024 · Bank Partnerships · Current Affairs
-
-26. **Which Maharatna Central Public Sector Enterprise signed a MoU with the USA based Petron Scientech Inc (PSI), to establish a bio-ethylene plant in India?**
-
-**Answer:** GAIL India Limited
-
-IBPS Clerk Mains Exam 2024 · 2024 · Corporate MoUs · Current Affairs
-
-27. **India with which country signed MoI for co-development of UNICORN mast?**
-
-**Answer:** Japan
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · International Partnerships · Current Affairs
-
-28. **Which organisation partnered with Axis Bank for a $500 million loan to scale up blue finance and green projects in India?**
-
-**Answer:** International Finance Corporation
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Financial Partnerships · Current Affairs
-
-29. **TCS signs 15 year deal with which country?**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · IT Corporate Deals · Current Affairs
-
-30. **IFFCO, the Indian Farmers Fertilizer Cooperative Ltd., has expanded globally through strategic acquisitions and joint ventures. In which of the following countries does IFFCO operate?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Cooperative Global Expansion · Current Affairs
-
-31. **Ministry of Jal Shakti partners with which institute to establish International Centre for Excellence for Dams**
-
-**Answer:** IISc Bangalore
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Academic-Govt Partnership · Current Affairs
-
-32. **What was the purpose of HDFC Bank securing USD 500 million recently (in May 2024) from the International finance corporation?**
-
-**Answer:** Microloans to Self-Help Groups
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · International Financing Deals · Current Affairs
-
-33. **Airbus signed an agreement with the\_\_\_\_\_\_\_ to promote the growth of small and medium enterprises (SMEs) in the aviation sector.**
-
-**Answer:** SIDBI
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Aviation SME Promotion · Current Affairs
-
-34. **DLabs at the Indian School of Business (ISB) launched "Build for Billions", a startup accelerator program, in collaboration with the Reserve Bank Innovation Hub (RBIH) and which bank?**
-
-**Answer:** Union Bank of India (UBI)
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Startup Accelerator Program · Current Affairs
-
-35. **Name the Argentina's state-owned enterprise that has signed an agreement with Khanij Bidesh India Limited (KABIL) to explore and develop 5 lithium brine blocks.- CAMYEN**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Lithium Blocks Agreement · Current Affairs
-
-36. **Which platform signs MoU with NPCI International to expand UPI Globally?**
-
-**Answer:** Gpay
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · UPI Global Expansion · Current Affairs
-
-37. **Which bank has signed an MoU with the Indian Renewable Energy Development Agency(IREDA) to co-lending and loan syndication of Renewable Energy(RE) projects across the India?**
-
-**Answer:** Punjab National Bank
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Renewable Energy Funding · Current Affairs
-
-38. **Which bank has signed an MoU with the REC Limited to jointly offer loans for power, infrastructure and logistics projects?**
-
-**Answer:** Bank of Baroda
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Infrastructure Funding MoU · Current Affairs
-
-39. **Which country has signed an MoU with the Indian Space Research Organization (ISRO) for Rs 20 crores small satellite?**
-
-**Answer:** Mauritius
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · ISRO Satellite Collaboration · Current Affairs
-
-40. **Campa became the Official Sponsor of the BCCI cricket series in India. This soft drink brand is owned by which company?**
-
-**Answer:** Reliance Industries Ltd
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Corporate Sponsorship · Current Affairs
-
-**2023 Examinations**
-
-41. **With which country, India recently (in Feb '23) signed an agreement for the launch of the Business council to commemorate the 1st anniversary of the Comprehensive Economic Partnership Agreement (CEPA)?**
-
-**Answer:** United Arab Emirates
-
-IBPS Clerk Mains Exam 2023 · 2023 · International Trade Agreement · Current Affairs
-
-42. **Triumph motorcycles will manufacture Speed 400 in india in collaboration with which company**
-
-**Answer:** Bajaj Auto Ltd
-
-IBPS Clerk Mains Exam 2023 · 2023 · Automotive Partnerships · Current Affairs
-
-43. **Which company has received the RBI approval to acquire up to a 9.99% paid-up share capital in IndusInd Bank Limited?**
-
-**Answer:** SBI Funds Management Limited (SBIFML)
-
-IBPS PO Mains Exam 2023 · 2023 · Banking Equity Acquisition · Current Affairs
-
-44. **SIDBI signed an MoU with IPPB programme for \_\_\_\_\_\_\_\_\_\_.- Financial Support to MSMEs in Remote Areas**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2023 · 2023 · MSME Support · Current Affairs
-
-45. **Which of the following banks is an official Partner of the Athletics federation of India to support women athletes?**
-
-**Answer:** HSBC
-
-IBPS PO Mains Exam 2023 · 2023 · Sports Sponsorship · Current Affairs
-
-46. **Which company has signed an agreement with Air India to provide access to bus & train connections in European cities?**
-
-**Answer:** AccessRail
-
-IBPS RRB OA 2023 · 2023 · Corporate Partnerships · Current Affairs
-
-47. **Which company has recently partnered with Paytm to launch the next-generation co-branded RuPay Credit Card?**
-
-**Answer:** SBI Card
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Corporate Partnerships · Current Affairs
-
-48. **Which company has recently tied up with ICAR to support farmers with technology, market access?**
-
-**Answer:** Amazon Kisan
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Agricultural Partnerships · Current Affairs
-
-49. **Reliance Industries Ltd has joined hands with DBS Bank India to launch a financing program for compressed biogas (CBG) plants.**
-
-**Answer:** Not provided in source
-
-RBI Assistant MAINS Exam 2023 · 2023 · Bank Financing Partnership · Current Affairs
-
-50. **Which company has agreed with the United Kingdom government to support their planned investment of 1.2 billion pounds to improve infrastructure at the plant in Port Talbot?**
-
-**Answer:** Tata Steel
-
-RBI Assistant MAINS Exam 2023 · 2023 · Corporate Investment Agreement · Current Affairs
-
-51. **Which Institute, along with the Kotak Mahindra Bank Limited (KMBL )launched Kotak School of Sustainability (KSS), India's first fully integrated school of sustainability?**
-
-**Answer:** Indian Institute of Technology (IIT), Kanpur
-
-RBI Assistant MAINS Exam 2023 · 2023 · Academic-Banking Collaboration · Current Affairs
-
-52. **BCCI has inked a agreement SBI Life as the 'Official Partner' for 2023-\_\_\_\_\_\_ International and Domestic cycle- till 2026**
-
-**Answer:** Not provided in source
-
-RBI Assistant MAINS Exam 2023 · 2023 · Corporate Sponsorship Agreement · Current Affairs
-
-53. **Which organisation & SIDBI launched 1bn USD against loan default for 2/3 EV vehicles?**
-
-**Answer:** World Bank
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · EV Financing Partnership · Current Affairs
-
-54. **\_\_\_\_\_\_\_\_\_launched the 'Education 4.0 India' initiative in partnership with the United Nations Children's Fund (UNICEF) and YuWaah (Generation Unlimited India).**
-
-**Answer:** World Economic Forum
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Education 4.0 Initiative · Current Affairs
-
-55. **The Government of India (GoI), \_\_\_\_\_\_\_\_\_\_ and the Small Industries Development Bank of India (SIDBI) collaborated to launch a USD 1 billion fund to provide guarantees against defaults on loans taken to buy electric 2-wheelers and 3-wheelers.**
-
-**Answer:** World Bank
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · EV Fund Collaboration · Current Affairs
-
-56. **How many metal companies are merged with Tata Steel by the Tata Group?**
-
-**Answer:** 7
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Corporate Mergers · Current Affairs
-
-57. **Which country has approved the Economic Cooperation and Trade Agreement (ECTA), a Free Trade Agreement, with India?**
-
-**Answer:** Australia
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Trade Agreements · Current Affairs
-
-58. **Who acquires the licence to manufacture and distribute Chhota Bheem and friends in India?**
-
-**Answer:** Funskool
-
-SBI PO Mains Exam 2023 · 2023 · Licensing agreements · Current Affairs
-
-59. **Which company has recently (in Dec '22) signed an MoU with the GE Power India to Reduce Carbon footprint from Coal-Based Power Plants?**
-
-**Answer:** National Thermal Power Corporation Limited
-
-SBI PO Mains Exam 2023 · 2023 · Corporate MoU signing · Current Affairs
-
-60. **Sri Lanka has extended the licence of which oil company for 20 years in October 2023?**
-
-**Answer:** Indian Oil Corporation
-
-SBI PO MAINS Exam 2023 · 2023 · IOC Licensing · Current Affairs
-
-61. **Unicorn company investment funding in July- September quarter.**
-
-**Answer:** InCred & Zepto
-
-SBI PO MAINS Exam 2023 · 2023 · Unicorn Investment · Current Affairs
-
-62. **Statement type question about an MoU signed by IBM**
-
-**Answer:** a.India AI,
-
-SBI PO MAINS Exam 2023 · 2023 · IBM Collaboration · Current Affairs
-
-63. **Which company will manufacture India's first homegrown iphone after buying the Wistron plant?**
-
-**Answer:** Tata Group
-
-SBI PO MAINS Exam 2023 · 2023 · Tata Apple Manufacturing · Current Affairs
-
-64. **CCI Approves Rebalancing of Cross-shareholding Between Renault and Nissan**
-
-**Answer:** Not provided in source
-
-SBI PO MAINS Exam 2023 · 2023 · Corporate Shareholding · Current Affairs
-
-**2022 Examinations**
-
-65. **Bharat Broadband Nigam Ltd (BBNL merger) with \_\_\_\_\_.**
-
-**Answer:** Not provided in source
-
-ESIC UDC Mains Exam 2022 · 2022 · Corporate Mergers · Current Affairs
-
-66. **Name the new brand for electric mobility that was launched (in March'22) by Hero MotoCorp.**
-
-**Answer:** Vida
-
-ESIC UDC Mains Exam 2022 · 2022 · Product Launches · Current Affairs
-
-67. **\_\_\_\_\_\_\_ become an official partner with the IOA for the upcoming Birmingham Commonwealth Games 2022 (England), Hangzhou Asian Games 2022 (China) & Paris Olympic Games 2024 (France).**
-
-**Answer:** Adani Sportsline
-
-IBPS CLERK Mains Exam 2022 · 2022 · Sports Sponsorship Partner · Current Affairs
-
-68. **Rubber Board signs MoU with \_\_\_\_\_\_\_ to cultivate natural rubber in South Gujarat?**
-
-**Answer:** Navsari Agri varsity
-
-IBPS CLERK Mains Exam 2022 · 2022 · Agricultural Research MoU · Current Affairs
-
-69. **Name the Organisation that partnered with the World Bank to set up a $300-million 'first loss risk sharing instrument' for financing EVs. -NITI Aayog**
-
-**Answer:** Not provided in source
-
-IBPS CLERK Mains Exam 2022 · 2022 · Financial Partnerships · Current Affairs
-
-70. **Which insurance company signed a Tripartite agreement with India Post Payment Bank (IPPB) & Dept. of Post (DoP) to launch 2 new insurance products for Rural customers?**
-
-**Answer:** -Bajaj Allianz Life Insurance
-
-IBPS CLERK Mains Exam 2022 · 2022 · Insurance Partnerships · Current Affairs
-
-71. **ArcelorMittal Nippon Steel India to invest \_\_\_ to scale up capacity of its Hazira steel plant in Gujarat.- 60,000 crore**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · Corporate Investment · Current Affairs
-
-72. **The Competition Commission of India (CCI) approved the amalgamation of Zee Entertainment Enterprises Limited (ZEE) and Bangla Entertainment Private Limited (BEPL) with which company?**
-
-**Answer:** Sony Group
-
-IBPS PO Mains Exam 2022 · 2022 · Corporate Mergers · Current Affairs
-
-73. **Which company partnered with Paytm Payment Bank to offer international fund transfer through full KYC-compliant Paytm wallets?**
-
-**Answer:** -MoneyGram
-
-IBPS PO Mains Exam 2022 · 2022 · Banking Partnerships · Current Affairs
-
-74. **In December 2021, there was an announcement to sell 6% stake through IPO in \_\_\_\_\_\_\_, a Mutual Funds company that was formed by a Joint Venture with France's Amundi Asset Management -SBI Mutual Fund**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · Stake Sale/IPO · Current Affairs
-
-75. **In December 2021, HSBC Asset Management(India) acquired 100% stakes of equity shares of \_\_\_\_\_\_\_\_\_\_ for a total cost of \_\_\_\_\_\_\_. -L&T Investment Management; USD 425 million**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · M&A Deals · Current Affairs
-
-76. **U.S. International Development Finance Corporation (DFC) approved financing for First Solar, Inc. for its vertically integrated photovoltaic (PV) solar module manufacturing facility at \_\_\_\_\_\_\_. -** **Tamil Nadu**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · Corporate Financing · Current Affairs
-
-77. **Which company is the New Promoters of Jet Airways?**
-
-**Answer:** -Jalan-Kalrock Consortium (JKC)
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Aviation Ownership · Current Affairs
-
-78. **Which organisation partnered with Invest India (in Dec'21) to launch 'Startup Innovation Challenge' for developing 5G & IoT solutions?**
-
-**Answer:** -Airtel
-
-SBI PO Mains Exam 2022 · 2022 · Startup Innovation Partnership · Current Affairs
-
-79. **In December 2021,\_\_\_\_\_\_, an Online shopping platform rebranded itself as Blinkit**
-
-**Answer:** Grofers
-
-SBI PO Mains Exam 2022 · 2022 · Brand Rebranding · Current Affairs
-
-**2021 Examinations**
-
-80. **Pimpri Chinchwad municipal corporation has signed an MOU with which organisation to launch India's first social impact bond?**
-
-**Answer:** United Nations Development Programme
-
-IBPS PO Mains Exam · 2021 · Social Impact Bond · Current Affairs
-
-81. **DIPAM Inked Agreement with Which organisation for Advisory Services on Asset Monetization?**
-
-**Answer:** World Bank
-
-IBPS PO Mains Exam · 2021 · Advisory Agreements · Current Affairs
-
-82. **NSDL Payments Bank Partnered with which General Insurance company to Offer Customised Insurance Solutions?**
-
-**Answer:** HDFC ERGO
-
-IBPS PO Mains Exam · 2021 · Banking Partnerships · Current Affairs
-
-83. **India's largest LNG supplier \_\_\_\_\_ has agreed to set up a task force to identify the possibility of Investment in Indian LNG Infrastructure projects?**
-
-**Answer:** Qatar
-
-IBPS PO Mains Exam · 2021 · Infrastructure Investment · Current Affairs
-
-84. **SIDBI Partnered with which organisation to Launch Sector-Based Insight Reports, 'Industry Spotlight'?**
-
-**Answer:** CRIF
-
-IBPS PO Mains Exam · 2021 · Report Partnerships · Current Affairs
-
-85. **Ola signed an agreement to set up a scooter factory in which Indian state?**
-
-**Answer:** Tamil Nadu
-
-IBPS PO Mains Exam · 2021 · Industrial Expansion · Current Affairs
-
-86. **Which organization partnered with 'MapMyIndia' to build indigenious mapping portal?**
-
-**Answer:** ISRO
-
-IBPS RRB Clerk Mains Exam · 2021 · ISRO Mapping Portal · Current Affairs
-
-87. **Which company partnered with Dvara E-Dairy to launch an AI powered ID tag ''Surabhi e-Tag'' for Insurance on Cattle?**
-
-**Answer:** IFFCO-Tokio General Insurance
-
-IBPS RRB Clerk Mains Exam · 2021 · Insurtech Partnership · Current Affairs
-
-88. **Which organization launched Bharat INSTAPAY in collaboration with BSNl?**
-
-**Answer:** SBI
-
-IBPS RRB Clerk Mains Exam · 2021 · Bharat InstaPay partner · Current Affairs
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 16/40]
+
+## User
+
+name: Build AI Knowledge Bundles
+
+on: push: branches: ["main"] paths:
+      - "chats/**"
+      - "core/**"
+      - "kb/**"
+      - "distilled/**"
+      - "packs.json"
+      - "distill.py"
+      - "build-kb.py"
+      - ".github/workflows/build-kb.yml"
+  workflow_dispatch:
+
+permissions: contents: write pages: write id-token: write
+
+concurrency: group: "build-and-pages" cancel-in-progress: false
+
+jobs: build-bundles: runs-on: ubuntu-latest steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@v4 with: fetch-depth: 0
+
+      - name: Distill new/updated chats into distilled/
+        env: GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }} GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite" MAX_DISTILL_PER_RUN: "15" run: python3 distill.py
+
+      - name: Build Hot/Cold bundles and llms.txt
+        run: | python3 build-kb.py if [ ! -f index.html ] && [ -f _ai_bundles/packs.html ]; then cp _ai_bundles/packs.html index.html fi touch .nojekyll
+
+      - name: Commit updated distilled notes and bundles
+        run: | git config user.name "github-actions[bot]" git config user.email "41898282+github-actions[bot]@users.noreply.github.com" git add distilled/ _ai_bundles/ index.html .nojekyll if git diff --staged --quiet; then echo "No bundle changes to commit." else git commit -m "chore: distill chats and rebuild AI knowledge bundles [skip ci]" git pull --rebase origin main || true git push fi
+
+      - name: Stage static site for GitHub Pages
+        run: | mkdir -p _site cp index.html .nojekyll _site/ cp -r _ai_bundles _site/_ai_bundles
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3 with: path: _site
+
+  deploy-pages: needs: build-bundles runs-on: ubuntu-latest environment: name: github-pages url: ${{ steps.deployment.outputs.page_url }} steps:
+      - name: Deploy to GitHub Pages
+        id: deployment uses: actions/deploy-pages@v4. old YAML file
+
+## Model
+
+**Yes — replace this old `.github/workflows/build-kb.yml` with the upgraded version below.**
+
+One important layout catch from reading your file: your repo runs **`distill.py` and `build-kb.py` at the repo root** (not inside `.github/scripts/`). Keep **`distill.py`**, **`semantic.py`**, and **`build-kb.py`** at **repo root** to match your existing setup (and delete any leftover `.github/scripts/build-kb.py` if one still exists).
+
+### Complete Updated `.github/workflows/build-kb.yml`
+
+*(Preserves your exact `build-and-pages` concurrency group, root script paths, `_site/` staging, and two-job `build-bundles` → `deploy-pages` deployment while adding `semantic.py`, `tracker/`, `core/`, `llms.txt`, and `3.11` Python setup.)*
+
+```yaml
+name: Build AI Knowledge Bundles
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "chats/**"
+      - "core/**"
+      - "kb/**"
+      - "distilled/**"
+      - "packs.json"
+      - "distill.py"
+      - "semantic.py"
+      - "build-kb.py"
+      - ".github/workflows/build-kb.yml"
+  schedule:
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "build-and-pages"
+  cancel-in-progress: false
+
+jobs:
+  build-bundles:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Distill new/updated chats into distilled/ (packed 5-chat batches)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+          DISTILL_MAX_CALLS: "16"
+          DISTILL_SLEEP_SEC: "13.0"
+        run: python3 distill.py
+
+      - name: Build inter-URL semantic graph & synthesis (semantic.py)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ENABLE_CLUSTER_SYNTHESIS: "1"
+        run: python3 semantic.py
+
+      - name: Build Hot/Cold bundles, semantic packs, llms.txt & UI
+        run: |
+          python3 build-kb.py
+          if [ ! -f index.html ] && [ -f _ai_bundles/packs.html ]; then
+            cp _ai_bundles/packs.html index.html
+          fi
+          touch .nojekyll
+
+      - name: Commit updated distilled notes, semantic links & bundles
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add distilled/ tracker/ core/ _ai_bundles/ index.html llms.txt .nojekyll
+          if git diff --staged --quiet; then
+            echo "No bundle changes to commit."
+          else
+            git commit -m "chore: distill, semantic link & rebuild AI knowledge bundles [skip ci]"
+            git pull --rebase origin main || true
+            git push
+          fi
+
+      - name: Stage static site for GitHub Pages
+        run: |
+          mkdir -p _site
+          cp index.html .nojekyll _site/
+          if [ -f llms.txt ]; then cp llms.txt _site/; fi
+          cp -r _ai_bundles _site/_ai_bundles
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy-pages:
+    needs: build-bundles
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+### Final Verified File Map Across Your Stack
+1. **Google Apps Script (1 `.gs` file only; delete duplicates):**
+   * `Untitled.gs` *(from my previous message — keeps `11:06AM` logic + CommonMark `cleanTextArtifacts_` fence fix + `stopPdfFloodAndRestoreBaseline` guard)* → Save & deploy **New version**.
+2. **`inikashx-hub/AI-Studio-pdf-worker`:**
+   * `render.py` *(complete merged file from my earlier message)*
+   * `.github/workflows/squash-history.yml` *(complete file)*
+   * `.github/workflows/build-pdfs.yml` *(apply the `has_jobs` + `/tmp/apt-cache` permission snippet)*
+3. **`inikashx-hub/ai-kb` (repo root scripts):**
+   * `core/Mentor Profile.md`
+   * `distill.py` *(at repo root)*
+   * `semantic.py` *(at repo root)*
+   * `build-kb.py` *(at repo root — the merged file preserving `packs.json`, `cold/`, `20`-part indexes + semantic & journey UI)*
+   * `.github/workflows/build-kb.yml` *(above)*
+   * Delete any unused old duplicate `.github/scripts/build-kb.py` if present.
+
+## User
+
+How can I remove .GitHub and scripts now?
+
+## Model
+
+**Important — do NOT remove `.github/` itself!** Your GitHub Actions workflow (`.github/workflows/build-kb.yml`) must stay inside `.github/workflows/`. You only want to remove the **`.github/scripts/`** subfolder.
+
+GitHub automatically removes a folder as soon as you delete every file inside it.
+
+### Step 1: Check Before Deleting (Important Catch from Your Screenshot!)
+Your screenshot shows `.github/scripts/build-kb.py` was edited **24 minutes ago** (`~11:02 AM`), already has the **new merged imports** (`urllib.parse`, `defaultdict`, `fnmatch`), and is **`1823 lines / 75 KB`** (roughly double our ~1,000-line / ~40 KB merged script—likely pasted twice or edited there by mistake).
+
+Before deleting `.github/scripts/build-kb.py`:
+1. Check your **repo root `build-kb.py`** first—make sure you already saved the clean single copy (~1,000 lines) of the **new merged `build-kb.py`** at root `build-kb.py` (along with root `distill.py`, root `semantic.py`, `core/Mentor Profile.md`, and `.github/workflows/build-kb.yml`).
+2. *(Optional alternative)*: If root `build-kb.py` still has the old version and `.github/scripts/build-kb.py` was where you were pasting the new one, update root `build-kb.py` first before deleting `.github/scripts/build-kb.py`.
+
+### Step 2: How to Remove `.github/scripts/` on GitHub Mobile
+1. In your screenshot on `.github/scripts/build-kb.py`, tap the **`...` (three dots)** button on the right side of the **`Code | Blame`** row.
+2. Tap **`Delete file`**.
+3. Tap **`Commit changes...`** → **`Commit changes`** (on `main`).
+4. Go back to `ai-kb / .github / scripts`—if any other file is still inside `scripts/` (e.g., an old `distill.py` or `semantic.py`), repeat **Delete file** for each file inside `scripts/`.
+5. As soon as the **last file** inside `.github/scripts/` is deleted, GitHub **automatically removes `.github/scripts/`**, leaving `.github/workflows/` intact.
+
+## User
+
+Don't you see these files and their existing paths in your URLs? Why did you make me create a new script path and paste 3 files in the first place?
+
+## Model
+
+You're right to call that out. That was my mistake, not a gap in your URLs—and I shouldn't have forced you to create `.github/scripts/` or re-paste files whose architectures were already visible in `p28`–`p31`.
+
+Here is the honest breakdown of what happened:
+
+1. **Why I told you to use `.github/scripts/` (my mistake):**
+   * In `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 7/14] (`miscellaneous-p30.md`), your workflow used `python .github/scripts/build-kb.py`.
+   * Later in [Parts 12/14–14/14] (`miscellaneous-p35.md`–`p37.md`), the commands switched to repo root (`python distill.py`, `python build-kb.py`).
+   * Instead of matching [Part 14/14]'s root paths or asking which layout you were currently running, I defaulted to `.github/scripts/` in Turn 3—which caused you to put `build-kb.py` into `.github/scripts/` and then have to remove `.github/scripts/`.
+
+2. **Why you ended up pasting `build-kb.py`, `Untitled.gs`, and `build-kb.yml` (my fault in Turn 3):**
+   * Even though `miscellaneous-p34.md` failed to fetch and the code blocks inside `p31`, `p33`, and `p35`–`p37` were corrupted by `cleanTextArtifacts_()`, **your real architectures were already clearly readable in `p28`–`p31`**:
+     * `p28`–`p30` clearly showed `packs.json` as an input config, `COLD_DIR`, `SUBJECT_ALIASES`, the `20`-URL Topic Index split, and `_site/` Pages staging.
+     * `p30`–`p31` clearly showed your real `Untitled.gs` contract (`CALLBACK_SECRET`, `mdText`, `assets`, `collectCandidateFiles_`, `saveSyncStatePatch_`, `drainAllKb`).
+   * In Turn 3, I repeated the same mistake you caught in `p30`: I generated simplified versions instead of preserving your exact `p28`–`p31` architecture—which is why pasting your live files caught `packs.json` getting overwritten, `COLD_DIR`/`_site/` getting dropped, and `WEB_APP_URL`/`turns` breaking `render.py`.
+
+3. **The only file that genuinely wasn't in `p21`–`p37` was `render.py`:**
+   * Only surgical snippets of `render.py` appeared in `p31`–`p32` (the full file was in pre-`p21` packs), and your `10:56AM` `build-kb.py` / root `build-kb.yml` also included `distilled/` edits made after `p30`–`p32`.
+
+All of the final files you now have (`render.py`, `Untitled.gs`, root `distill.py`, root `semantic.py`, root `build-kb.py`, and `.github/workflows/build-kb.yml`) are reconciled against your actual live schemas and paths. Once `.github/scripts/` is removed and `distill.py`, `semantic.py`, `build-kb.py`, `core/Mentor Profile.md`, and `.github/workflows/build-kb.yml` are committed in `ai-kb`, we're clean to run.
+
+## User
+
+Give me the new completly updated files as name one by one: 1. Distilled.py
+
+## Model
+
+**Exact filename (at repo root):** `distill.py` *(lowercase `distill.py`, matching `.github/workflows/build-kb.yml`)*.
+
+This final `distill.py` includes three important fixes over the earlier draft:
+* **True chronological sorting on GitHub Actions:** Reads `**Updated:** YYYY-MM-DD` from chat headers and falls back to `git log` commit timestamps (since `actions/checkout` resets filesystem `mtime` to build time).
+* **No filename collisions:** Preserves nested subfolder paths under `distilled/<subject>/...` and includes `<!-- source-path: ... -->` + `**Updated:**` so `build-kb.py` matches every distilled card cleanly.
+* **Smart cascade skipping:** Caches `404` / repeatedly rate-limited models within a run so remaining 5-chat batches step straight to working models without stalling.
+
+### File 1 of 5: `distill.py`
+
+```python
+import hashlib
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+CHATS_DIR = Path("chats")
+DISTILLED_DIR = Path("distilled")
+TRACKER_DIR = Path("tracker")
+CORE_DIR = Path("core")
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+
+# Pacing designed for 70-80 chats/day within Free Tier RPM/RPD limits
+PACK_MAX_CHATS = 5
+PACK_MAX_CHARS = 55_000
+MAX_PER_CHAT_CHARS = 14_000
+MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", os.environ.get("MAX_DISTILL_PER_RUN", "16")))
+RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "13.0"))
+
+DEFAULT_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
+
+PRELIMS_TARGET = date(2027, 8, 15)
+MAINS_TARGET = date(2027, 9, 20)
+
+TRACK_RE = re.compile(
+    r"\[TRACK\s*\|\s*Subject:\s*([^|\]]+)\|\s*Topic:\s*([^|\]]+)\|\s*Platform:\s*([^|\]]+)\|\s*Error:\s*([^|\]]+)\|\s*Action:\s*([^\]]+)\]",
+    re.IGNORECASE,
+)
+UPDATED_RE = re.compile(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?")
+
+def sha1_text(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
+
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+def strip_fence(s: str) -> str:
+    fence = "`" * 3
+    s = s.strip()
+    s = re.sub(rf"^{fence}(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
+    s = re.sub(rf"\n?{fence}\s*$", "", s)
+    return s.strip()
+
+def trim_chat_text(text: str, limit: int = MAX_PER_CHAT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    head = int(limit * 0.55)
+    tail = limit - head - 80
+    return (
+        text[:head].rstrip()
+        + "\n\n[... middle turns trimmed for distillation budget ...]\n\n"
+        + text[-tail:].lstrip()
+    )
+
+def get_git_commit_timestamps() -> dict[str, tuple[float, str]]:
+    """Map repo-relative file path -> (unix_ts, YYYY-MM-DD) from git log."""
+    result: dict[str, tuple[float, str]] = {}
+    try:
+        out = subprocess.check_output(
+            ["git", "log", "--name-only", "--format=__TS__:%ct:%cs", "--", "chats/"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        cur_ts = 0.0
+        cur_date = ""
+        for raw_ln in out.splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            if ln.startswith("__TS__:"):
+                parts = ln.split(":")
+                if len(parts) >= 3:
+                    try:
+                        cur_ts = float(parts[1])
+                        cur_date = parts[2]
+                    except ValueError:
+                        pass
+            elif ln not in result and cur_date:
+                result[ln] = (cur_ts, cur_date)
+    except Exception:
+        pass
+    return result
+
+def resolve_timestamp_and_date(text: str, rel_path: str, p: Path, git_dates: dict[str, tuple[float, str]]) -> tuple[float, str]:
+    m = UPDATED_RE.search(text[:2000])
+    if m:
+        d_str = m.group(1)
+        hm = m.group(2) or "00:00"
+        try:
+            dt = datetime.strptime(f"{d_str} {hm}", "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+            return dt.timestamp(), d_str
+        except ValueError:
+            pass
+    if rel_path in git_dates:
+        return git_dates[rel_path]
+    st_m = p.stat().st_mtime
+    return st_m, datetime.fromtimestamp(st_m, tz=timezone.utc).strftime("%Y-%m-%d")
+
+def sanitize_slug(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower() or "miscellaneous"
+
+def infer_subject(rel_path: str) -> str:
+    parts = Path(rel_path).parts
+    if len(parts) >= 3 and parts[0] == "chats":
+        return sanitize_slug(parts[1])
+    return "miscellaneous"
+
+def discover_chat_files() -> list[dict]:
+    if not CHATS_DIR.exists():
+        return []
+    git_dates = get_git_commit_timestamps()
+    out = []
+    for p in sorted(CHATS_DIR.rglob("*")):
+        if not p.is_file():
+            continue
+        if p.name.lower() == "readme.md" or p.name.startswith("."):
+            continue
+        if p.suffix.lower() not in {".md", ".txt"}:
+            continue
+        rel = p.relative_to(Path(".")).as_posix()
+        txt = read_text_safe(p).strip()
+        if len(txt) < 40:
+            continue
+        ts, d_str = resolve_timestamp_and_date(txt, rel, p, git_dates)
+        out.append({
+            "rel_path": rel,
+            "path": p,
+            "subject": infer_subject(rel),
+            "title": p.stem,
+            "mtime": ts,
+            "date": d_str,
+            "text": txt,
+            "sha1": sha1_text(txt),
+        })
+    return out
+
+def parse_explicit_tracks(text: str) -> list[dict]:
+    hits = []
+    for m in TRACK_RE.finditer(text):
+        hits.append({
+            "subject": m.group(1).strip(),
+            "topic": m.group(2).strip(),
+            "platform": m.group(3).strip(),
+            "error": m.group(4).strip(),
+            "action": m.group(5).strip(),
+        })
+    return hits
+
+def extractive_fallback(item: dict) -> dict:
+    text = item["text"]
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(">")]
+    bullets = []
+    for ln in lines:
+        if ln.startswith(("#", "-", "*", "1.", "2.", "3.")) and len(ln) > 12:
+            cleaned = ln.lstrip("#*-0123456789. ").strip()[:220]
+            if cleaned.lower() not in {"user", "model", "system instructions"}:
+                bullets.append(cleaned)
+        if len(bullets) >= 6:
+            break
+    if not bullets:
+        bullets = [ln[:220] for ln in lines[:4]]
+
+    summary = " ".join(bullets[:2])[:420]
+    if not summary:
+        summary = text[:320].replace("\n", " ")
+
+    words = re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}", item["title"] + " " + summary)
+    stop = {
+        "this", "that", "with", "from", "have", "what", "when", "where", "which",
+        "your", "model", "user", "into", "about", "there", "these", "would", "could",
+    }
+    concepts = []
+    for w in words:
+        wl = w.lower()
+        if wl not in stop and wl not in concepts:
+            concepts.append(wl)
+        if len(concepts) >= 8:
+            break
+
+    return {
+        "rel_path": item["rel_path"],
+        "summary": summary,
+        "key_facts": bullets[:5],
+        "concepts": concepts,
+        "mistakes": parse_explicit_tracks(text),
+        "mocks": [],
+        "model": "extractive",
+    }
+
+def call_gemini_pack(
+    pack_items: list[dict],
+    models: list[str],
+    api_key: str,
+    disabled_models: set[str],
+    rate_limited_counts: Counter,
+) -> tuple[list[dict] | None, str]:
+    payload_blocks = []
+    for idx, it in enumerate(pack_items, 1):
+        trimmed = trim_chat_text(it["text"])
+        payload_blocks.append(
+            f"=== CHAT {idx} ===\n"
+            f"rel_path: {it['rel_path']}\n"
+            f"subject: {it['subject']}\n"
+            f"title: {it['title']}\n"
+            f"date: {it['date']}\n"
+            f"content:\n{trimmed}\n"
+        )
+
+    prompt = (
+        "You are distilling study & engineering chats for an SBI PO 2027 aspirant and developer.\n"
+        "Return a valid JSON object with a top-level key 'items' containing one object per chat.\n"
+        "Schema per item:\n"
+        "{\n"
+        '  "rel_path": "exact rel_path provided",\n'
+        '  "summary": "2-4 dense sentences capturing core goal, method, formulas/architecture, and conclusion",\n'
+        '  "key_facts": ["3 to 6 crisp, actionable bullets or formulas or code decisions"],\n'
+        '  "concepts": ["5 to 10 normalized lowercase topic tags/keywords for semantic linking"],\n'
+        '  "mistakes": [{"subject": "", "topic": "", "platform": "", "error": "", "action": ""}],\n'
+        '  "mocks": [{"platform": "", "exam": "", "score": "", "percentile": "", "weakest_area": ""}]\n'
+        "}\n"
+        "Preserve any explicit [TRACK | ...] items accurately inside 'mistakes'. Do not omit any chat.\n\n"
+        + "\n".join(payload_blocks)
+    )
+
+    body = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+        },
+    }).encode("utf-8")
+
+    for model in models:
+        if model in disabled_models:
+            continue
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+        )
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            cand = raw["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = json.loads(strip_fence(cand))
+            items = parsed.get("items", parsed if isinstance(parsed, list) else [])
+            if isinstance(items, list) and items:
+                return items, model
+        except urllib.error.HTTPError as e:
+            err_txt = e.read().decode("utf-8", errors="ignore")[:240]
+            print(f"[WARN] Model {model} HTTP {e.code}: {err_txt}")
+            if e.code == 404:
+                disabled_models.add(model)
+                continue
+            if e.code == 429:
+                rate_limited_counts[model] += 1
+                if rate_limited_counts[model] >= 2:
+                    disabled_models.add(model)
+                continue
+            if e.code in (400, 500, 503):
+                continue
+            break
+        except Exception as e:
+            print(f"[WARN] Model {model} failed: {e}")
+            continue
+
+    return None, "extractive"
+
+def load_journal() -> dict:
+    if JOURNAL_PATH.exists():
+        try:
+            data = json.loads(read_text_safe(JOURNAL_PATH))
+            if isinstance(data, dict):
+                data.setdefault("chats", {})
+                return data
+        except Exception:
+            pass
+    return {"version": 2, "updated_at": "", "chats": {}}
+
+def compute_distilled_path(item: dict) -> Path:
+    rel_under_chats = item["path"].relative_to(CHATS_DIR)
+    if len(rel_under_chats.parts) == 1:
+        return DISTILLED_DIR / "miscellaneous" / f"{rel_under_chats.stem}.md"
+    sub_rel = rel_under_chats.relative_to(rel_under_chats.parts[0]).with_suffix(".md")
+    return DISTILLED_DIR / item["subject"] / sub_rel
+
+def write_distilled_card(item: dict, rec: dict) -> str:
+    subj = item["subject"]
+    out_file = compute_distilled_path(item)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    rel_dist = out_file.relative_to(Path(".")).as_posix()
+    src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
+
+    lines = [
+        f"<!-- source-path: {item['rel_path']} -->",
+        "",
+        f"# {item['title']} (Distilled)",
+        "",
+        f"- **Subject:** `{subj}` | **Updated:** {item['date']} | **Engine:** `{rec.get('model', 'extractive')}`",
+        f"- **Source:** `{item['rel_path']}` ([raw]({src_url}))",
+        f"- **Concepts:** {', '.join(rec.get('concepts', [])) or 'general'}",
+        "",
+        "## Summary",
+        rec.get("summary", "").strip(),
+        "",
+        "## Key Takeaways & Formulas",
+    ]
+    for kf in rec.get("key_facts", []):
+        lines.append(f"- {kf}")
+
+    mistakes = rec.get("mistakes", [])
+    if mistakes:
+        lines.extend(["", "## Mistakes & Drills"])
+        for m in mistakes:
+            lines.append(
+                f"- **{m.get('subject', subj)} / {m.get('topic', 'General')}** "
+                f"({m.get('platform', 'Self')} — {m.get('error', 'Review')}): {m.get('action', '')}"
+            )
+
+    mocks = rec.get("mocks", [])
+    if mocks:
+        lines.extend(["", "## Mock Snapshot"])
+        for mk in mocks:
+            lines.append(
+                f"- **{mk.get('platform', 'Mock')}** ({mk.get('exam', 'SBI PO')}): "
+                f"Score `{mk.get('score', '-')}` | Percentile `{mk.get('percentile', '-')}` | "
+                f"Focus: {mk.get('weakest_area', '-')}"
+            )
+
+    lines.append("")
+    out_file.write_text("\n".join(lines), encoding="utf-8")
+    return rel_dist
+
+def rebuild_core_trackers(journal: dict) -> None:
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+    chats = journal.get("chats", {})
+
+    all_mistakes = []
+    all_mocks = []
+    topic_counts = Counter()
+    error_counts = Counter()
+
+    for rel, rec in chats.items():
+        for m in rec.get("mistakes", []):
+            subj = (m.get("subject") or rec.get("subject") or "General").strip()
+            topic = (m.get("topic") or "General").strip()
+            err = (m.get("error") or "Review").strip()
+            plat = (m.get("platform") or "Self").strip()
+            act = (m.get("action") or "").strip()
+            entry = {
+                "date": rec.get("date", ""),
+                "subject": subj,
+                "topic": topic,
+                "platform": plat,
+                "error": err,
+                "action": act,
+                "source": rel,
+            }
+            all_mistakes.append(entry)
+            topic_counts[(subj, topic)] += 1
+            error_counts[err] += 1
+
+        for mk in rec.get("mocks", []):
+            all_mocks.append({
+                "date": rec.get("date", ""),
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+                "source": rel,
+            })
+
+    # 1. Weak Areas & Mistake Radar.md
+    radar = [
+        "# Weak Areas & Mistake Radar",
+        "",
+        f"> Auto-generated on `{date.today().isoformat()}` | Tracked Mistakes: **{len(all_mistakes)}**",
+        "",
+        "## Top Recurring Weak Topics",
+    ]
+    if topic_counts:
+        for (subj, topic), cnt in topic_counts.most_common(15):
+            radar.append(f"- **{subj} → {topic}** ({cnt}x)")
+    else:
+        radar.append("- No `[TRACK | ...]` or mock errors logged yet.")
+
+    radar.extend(["", "## Error Type Breakdown"])
+    if error_counts:
+        for err, cnt in error_counts.most_common(10):
+            radar.append(f"- **{err}:** {cnt}")
+    else:
+        radar.append("- Pending first tracked session.")
+
+    radar.extend(["", "## Recent Mistake Log & Action Drills"])
+    for e in sorted(all_mistakes, key=lambda x: x["date"], reverse=True)[:30]:
+        radar.append(
+            f"- `{e['date']}` **{e['subject']} / {e['topic']}** "
+            f"[{e['platform']} · {e['error']}]: {e['action']}"
+        )
+    (CORE_DIR / "Weak Areas & Mistake Radar.md").write_text("\n".join(radar) + "\n", encoding="utf-8")
+
+    # 2. Mock Scoreboard.md
+    sb = [
+        "# Mock Scoreboard (SBI PO 2027)",
+        "",
+        f"> Updated `{date.today().isoformat()}` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda",
+        "",
+        "| Date | Platform | Exam | Score | Percentile | Weakest Area |",
+        "|---|---|---|---|---|---|",
+    ]
+    if all_mocks:
+        for mk in sorted(all_mocks, key=lambda x: x["date"], reverse=True)[:40]:
+            sb.append(
+                f"| {mk['date']} | {mk['platform']} | {mk['exam']} | "
+                f"{mk['score']} | {mk['percentile']} | {mk['weakest_area']} |"
+            )
+    else:
+        sb.append("| - | - | SBI PO | - | - | Log a scorecard in any chat to populate |")
+    (CORE_DIR / "Mock Scoreboard.md").write_text("\n".join(sb) + "\n", encoding="utf-8")
+
+    # 3. Preparation Timeline.md
+    today = date.today()
+    days_prelims = (PRELIMS_TARGET - today).days
+    days_mains = (MAINS_TARGET - today).days
+    phase = (
+        "Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI"
+        if days_prelims > 180
+        else ("Phase 2: Speed Drills & Sectional Mocks" if days_prelims > 60 else "Phase 3: Full-Length Prelims Sprint & Mistake Pruning")
+    )
+    tl = [
+        "# SBI PO 2027 Preparation Timeline",
+        "",
+        f"- **Current Date:** {today.isoformat()}",
+        f"- **Days to Prelims (~Aug 2027):** **{days_prelims} days**",
+        f"- **Days to Mains (~Sep 2027):** **{days_mains} days**",
+        f"- **Active Phase:** {phase}",
+```

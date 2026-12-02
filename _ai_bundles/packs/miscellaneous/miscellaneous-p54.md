@@ -1,863 +1,659 @@
-# Subject Pack: miscellaneous (Part 54/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 54/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 22/25]
-
-IBPS RRB Clerk Mains Exam · 2021 · Singapore Central Bank · Static Banking & Finance
-
-88. **The National Dairy Development Board was Founded in which Year?**
-
-**Answer:** 1965
-
-IBPS RRB Clerk Mains Exam · 2021 · NDDB foundation year · Static GK
-
-89. **What was the Minimum global corporate tax that will be levied on Multinational companies as per the decision taken during the G7 Finance Ministers meeting?**
-
-**Answer:** 15%
-
-IBPS RRB PO Mains Exam · 2021 · G7 tax policy · Current Affairs
-
-90. **The World Health Organisation (WHO) proposed the use of \_\_\_\_\_\_\_ words for naming of COVID-19 variants to remove the stigma of complex names in public discussions.**
-
-**Answer:** Greek words
-
-IBPS RRB PO Mains Exam · 2021 · WHO variant naming · Current Affairs
-
-91. **How many member countries are there in NATO?**
-
-**Answer:** 30
-
-IBPS RRB PO Mains Exam · 2021 · NATO membership count · Current Static GK
-
-92. **Who created the Special drawing rights (SDR) in 1969?**
-
-**Answer:** International monetary fund
-
-IBPS RRB PO Mains Exam · 2021 · Monetary Instrument Origin · Static Banking & Finance
-
-93. **WHO's a global strategy towards eliminating cervical cancer aims to set the world on the right track by which year?**
-
-**Answer:** 2030
-
-IBPS RRB PO Mains Exam · 2021 · Global Health Goals · Current Affairs
-
-94. **Which organization awards the 'Equator Prize'?**
-
-**Answer:** UNDP
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Environmental Awards · Current Affairs
-
-95. **Where is the headquarters of the United Nations University?**
-
-**Answer:** Tokyo, Japan
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Global Headquarters · Static GK
-
-96. **Which International organization was established in 1988 to offer insurance for political risks?**
-
-**Answer:** MIGA (Multilateral Investment Guarantee Agency)
-
-SBI PO Mains Exam · 2021 · MIGA Establishment · Static Banking & Finance
-
-**2020 Examinations**
-
-97. **Headquarters of IAEA?**
-
-**Answer:** Vienna, Austria.
-
-IBPS Clerk Mains Exam 2020 · 2020 · IAEA Headquarters · Current Static GK
-
-98. **Headquarters of SWIFT?**
-
-**Answer:** Belgium.
-
-IBPS Clerk Mains Exam 2020 · 2020 · SWIFT Headquarters · Current Static GK
-
-99. **Where is the headquarters of new development bank?**
-
-**Answer:** Shanghai,China.
-
-IBPS Clerk Mains Exam 2020 · 2020 · NDB headquarters · Current Static GK
-
-100. **The IPU (Inter Parliamentary Union) Head is from which country?**
-
-**Answer:** Portugal
-
-RBI Assistant Mains 2020 · 2020 · Organization Leadership · Current Affairs
-
-101. **Where is the Headquarters of CSIR-Institute of Genomics and Integrative Biology located?**
-
-**Answer:** New Delhi
-
-RBI Assistant Mains 2020 · 2020 · Research Institution HQ · Static GK
-
-102. **SAARC country Central Banks mismatched?**
-
-**Answer:** Bank of Bhutan
-
-RBI Assistant Mains 2020 · 2020 · Central Banks · Static Banking & Finance
-
-103. **Headquarters of the United Nations Development Program?**
-
-**Answer:** New York, USA
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · UNDP Headquarters · Static GK
-
-104. **Which country signs a peace deal with Israel?**
-
-**Answer:** UAE
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Diplomatic Relations · Current Affairs
-
-**2019 Examinations**
-
-105. **Which of the following is not a member of BIMSTEC**
-
-**Answer:** Bangladesh, India, Myanmar, Sri Lanka, Thailand, Nepal, and Bhutan
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · BIMSTEC Members · Covered in AC
-
-106. **The Managing Director of the International Monetary Fund(IMF)?**
-
-**Answer:** Kristalina Georgieva
-
-EPFO Assistant Mains Exam 2019 · 2019 · International Appointments · Current Affairs
-
-107. **Asian Development Bank will provide how much dollar loan amount for a piped water supply project for rapidly urbanizing small towns, covering 3 lakh households, in Madhya Pradesh?**
-
-**Answer:** USD 275 million
-
-EPFO SSA Mains Exam 2019 · 2019 · ADB Loans · Current Affairs
-
-108. **The 35th ASEAN Summit 2019 was held in which country?**
-
-**Answer:** Bangkok, Thailand
-
-EPFO SSA Mains Exam 2019 · 2019 · ASEAN Summits · Current Affairs
-
-109. **Which country has been removed from the gray list from the Financial Action Task Force(FATF) to monitoring under its on-going global anti-money laundering and countering the financing of terrorism (AML/CFT) compliance process?**
-
-**Answer:** Sri Lanka
-
-EPFO SSA Mains Exam 2019 · 2019 · Financial Oversight · Current Affairs
-
-110. **The headquarters of WTO is located in**
-
-**Answer:** Geneva, Switzerland
-
-ESIC UDC Mains Exam 2019 · 2019 · Global Organizations · Static Banking & Finance
-
-111. **Who is the Chief Economist of IMF**
-
-**Answer:** Gita Gopinath
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · IMF Leadership · Covered in AC
-
-112. **In May 2019, 4th meeting of Quadrilateral Security dialogue in Bangkok. Which of the following countries is not part of the meeting?**
-
-**Answer:** (China, Australia, India, USA, Japan) China\[The Quadrilateral Security Dialogue (QSD, also known as the Quad) is an informal strategic dialogue between the United States, Japan, Australia and India\]
-
-FCI Mains Exam 2019 · 2019 · International Relations · Covered in AC
-
-113. **India has become Vice Chair Regional head of the Asia Pacific region of which organization for a period of two years from July 2018 to June 2020**
-
-**Answer:** World Custom Organization
-
-FCI Mains Exam 2019 · 2019 · International Appointments · Covered in AC
-
-114. **Which has become the first Arab country to be granted full membership of the Financial Action Task Force (FATF)?**
-
-**Answer:** Saudi Arabia
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · FATF Membership · Covered in AC
-
-115. **\_\_\_\_ call for an open Indo-Pacific region**
-
-**Answer:** (India, Australia, Japan, US)
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Geopolitical Groups · Covered in AC
-
-116. **BOND-I is launched by**
-
-**Answer:** World Bank
-
-IBPS Clerk Mains Exam 2019 · 2019 · World Bank Initiatives · Covered in AC
-
-117. **Which Bank has endorsed $25-30 billion plan for India for the 2019-22 period?**
-
-**Answer:** -World Bank
-
-IBPS Clerk Mains Exam 2019 · 2019 · Development Funding · Covered in AC
-
-118. **How many countries have signed the International Solar Alliance(ISA) framework?**
-
-**Answer:** 83
-
-IBPS PO Main Exam 2019 · 2019 · Global Alliances · Current Affairs
-
-119. **Where is the headquarters of Ujjivan Small Finance Bank?**
-
-**Answer:** Bengaluru
-
-IBPS PO Main Exam 2019 · 2019 · Bank Headquarters · Static Banking & Finance
-
-120. **The headquarters of the Asian Development Bank(ADB)**
-
-**Answer:** Manila, Philippines
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · International Bank · Covered in AC
-
-121. **Headquarters of Think Tank Atlantic council**
-
-**Answer:** Washington DC, US
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Global Think Tank · Current Static GK
-
-122. **The Headquarters of OECD**
-
-**Answer:** Paris, France
-
-IBPS RRB PO Mains Exam 2019 · 2019 · OECD Headquarters · Covered in AC
-
-123. **Which of the following organization is celebrated its 100th anniversary?**
-
-**Answer:** International Labour Organization(ILO)
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Centenary Celebrations · Covered in AC
-
-124. **Which of the following country is not a member of BRICS?**
-
-**Answer:** Sri Lanka
-
-IBPS RRB PO Mains Exam 2019 · 2019 · BRICS Membership · Covered in AC
-
-125. **Which of the following country is not a member of G7?**
-
-**Answer:** Russia
-
-IBPS RRB PO Mains Exam 2019 · 2019 · G7 Membership · Covered in AC
-
-126. **Headquarters of the World Economic Forum (WEF) is located in**
-
-**Answer:** Cologny-Geneva, Switzerland
-
-IDBI Assistant Manager Exam 2019 · 2019 · WEF Headquarters · Covered in AC
-
-127. **In FATF, "T" stands for**
-
-**Answer:** Task(Financial Action Task Force (FATF))
-
-IDBI Assistant Manager Exam 2019 · 2019 · FATF Terminology · Covered in AC
-
-128. **ADB(Asian Development Bank) Headquarters**
-
-**Answer:** Manila, Philippines
-
-IDBI Assistant Manager Exam 2019 · 2019 · ADB Headquarters · Covered in AC
-
-129. **The Generalized System of Preference recently in news. Which country has this trade program?**
-
-**Answer:** US
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Trade Programs · Covered in AC
-
-130. **UNSD goals for 2030 are**
-
-**Answer:** 17
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · UNSDG Goals · Covered in AC
-
-131. **Comptroller and Auditor General of India Rajiv Mehrishi has been elected as**
-
-**Answer:** External Auditor of the World Health Organization (WHO).
-
-LIC AAO Mains Exam 2019 · 2019 · International Appointments · Covered in AC
-
-132. **The headquarters of UN-Habitat**
-
-**Answer:** Nairobi, Kenya
-
-LIC AAO Mains Exam 2019 · 2019 · Agency Headquarters · Covered in AC
-
-133. **Which of the following country is not part of G7?**
-
-**Answer:** Options: 1. France
-
-LIC HFL Assistant Exam 2019 · 2019 · G7 Membership · Static GK
-
-134. **Australia. Answer**
-
-**Answer:** 5. Australia; G7 Countries\[Canada, France, Germany, Italy, Japan, the United Kingdom, and the United States\]
-
-LIC HFL Assistant Exam 2019 · 2019 · G7 Membership · Covered in AC
-
-135. **UIIC Headquarters located in**
-
-**Answer:** Chennai
-
-NIACL AO Mains Exam 2019 · 2019 · Insurance Company HQ · Covered in AC
-
-136. **Where is the headquarters of The International Atomic Energy Agency (IAEA)?**
-
-**Answer:** Vienna, Austria
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Global Organization HQ · Static GK
-
-137. **Where is the headquarters of UN-Habitat?**
-
-**Answer:** Nairobi, Kenya
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Global Organization HQ · Static GK
-
-138. **The headquarters of UNESCO is located in**
-
-**Answer:** Paris, France
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · UNESCO Headquarters · Static GK
-
-139. **Where is the headquarters of the "International Solar Alliance"?**
-
-**Answer:** Gurugram
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Solar Alliance HQ · Static GK
-
-140. **The headquarters of Interpol is located in**
-
-**Answer:** Lyon, France
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Interpol HQ · Static GK
-
-141. **Which country has announced to abolish the "kafala system"?**
-
-**Answer:** Qatar
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Labour System · Current Affairs
-
-142. **Where is the headquarters of the "International Olympic Committee" is located?**
-
-**Answer:** Lausanne, Switzerland.
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Olympic Committee HQ · Static GK
-
-143. **Which country organizing the 2019 World Trade Organization (WTO) ministerial meeting of developing countries?**
-
-**Answer:** India
-
-Repco Bank Clerk Exam 2019 · 2019 · WTO Meetings · Covered in AC
-
-144. **The World Economic Situation and Prospects (WESP) report is published by**
-
-**Answer:** United Nations
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Global Reports · Covered in AC
-
-145. **The Headquarters of National Institute of panchayat raj located at**
-
-**Answer:** Hyderabad
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Institutional HQs · Static GK
-
-146. **The number of countries in BIMSTEC (Bay of Bengal Initiative for Multi-Sectoral Technical and Economic Cooperation)**
-
-**Answer:** 7; The BIMSTEC members-Bangladesh, India, Myanmar, Sri Lanka, Thailand, Nepal, and Bhutan.
-
-SIB PO Exam 2019 · 2019 · BIMSTEC Member Countries · Covered in AC
-
-15. **Indian Polity & Constitution** **75 Qs**
-
-**Years Covered:** 2026 (4) · 2025 (9) · 2024 (5) · 2023 (17) · 2022 (10) · 2021 (8) · 2020 (1) · 2019 (21) **Key Sub-Topics:** Constitutional Appointments · Parliamentary Affairs · Constituency Details · Union Territories · Presidential Powers · Indian Constitution Schedules
-
-**2026 Examinations**
-
-1. **How many Union Territories in India have their own Legislative Assembly?**
-
-**Answer:** 3 (Delhi, Puducherry, Jammu & Kashmir
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Union Territories · Static GK
-
-2. **Who administers the oath of office to the President of India?**
-
-**Answer:** Chief Justice of India
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Constitutional Appointments · Static GK
-
-3. **Which authority is appointed by the President of India?**
-
-**Answer:** All the above (Election Commissioners, Attorney General, Supreme/High Court Judge, CJI)
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Presidential Powers · Static GK
-
-4. **Under which Schedule of the Constitution of India are seats in the Rajya Sabha allocated to the States and Union Territories?**
-
-**Answer:** Fourth Schedule
-
-SBI PO Mains Exam 2026 · 2026 · Indian Constitution Schedules · Static GK
-
-**2025 Examinations**
-
-5. **Nirmala Sitharaman is the minister of which department other than finance?**
-
-**Answer:** Corporate Affairs
-
-IBPS Clerk Mains Exam 2025 · 2025 · Union Cabinet Ministers · Current Affairs
-
-6. **2nd longest serving Prime Minister**
-
-**Answer:** Narendra Modi
-
-IBPS Clerk Mains Exam 2025 · 2025 · Political History · Current Affairs
-
-7. **The tenure of the Legislative Assembly will end in which Indian state in 2026, with elections scheduled for April-May 2026?**
-
-**Answer:** All the Above
-
-IBPS Clerk Mains Exam 2025 · 2025 · Electoral Cycles · Current Affairs
-
-8. **e-EPIC Card, the digital version of voter ID card issued by the Election Commission**
-
-**Answer:** How many digits does it contain - 10
-
-IBPS PO Mains Exam 2025 · 2025 · Electoral Systems · Current Static GK
-
-9. **In the Lok Sabha, how many seats are currently reserved for Scheduled Tribes (STs) based on their population?**
-
-**Answer:** 47
-
-RRB PO Mains Exam 2025 · 2025 · Parliamentary Seats · Static GK
-
-10. **Who appoints the Election Commissioner of India?**
-
-**Answer:** President of India
-
-RRB PO Mains Exam 2025 · 2025 · Constitutional Authorities · Static GK
-
-11. **Under the Right to Information (RTI) Act, what is the application fee for an applicant belonging to the Below Poverty Line (BPL) category?**
-
-**Answer:** No fee
-
-RRB PO Mains Exam 2025 · 2025 · RTI Regulations · Static GK
-
-12. **Who translated the Constitution of India into the English language?**
-
-**Answer:** Prem Behari Narain Raizada
-
-RRB PO Mains Exam 2025 · 2025 · Constitution Origins · Static GK
-
-13. **Which of the following is/are Members of the drafting committee of the constitution?**
-
-**Answer:** Alladi Krishnaswami Ayyar
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Constitutional Committee · Static GK
-
-**2024 Examinations**
-
-14. **Which of the following are the different revenue sources of the Consolidated fund of India?**
-
-**Answer:** Indirect Taxes, Direct Taxes, Government Services, Profits and Dividends from Public Sector Enterprises, Proceeds from Disinvestment, Loan Recoveries and Debt Repayments
-
-IBPS Clerk Mains Exam 2024 · 2024 · Consolidated Fund · Static GK
-
-15. **As the highest law officer in India, which of the following statements about the Attorney General of India (AGI) are correct?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Attorney General India · Static GK
-
-16. **The electronic voting machine (EVM) fully replaced the ballot paper in the \_\_\_\_\_\_\_\_\_\_ Lok Sabha elections, making it the first time EVMs were used across all parliamentary constituencies in India.**
-
-**Answer:** Not provided in source
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Electoral System Evolution · Static GK
-
-17. **For the 1st time which of the tribal community, Particularly Vulnerable Tribal Groups (PVTS) in country took part in the election process by casting their votes**
-
-**Answer:** Shompen tribes
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Tribal Electoral Rights · Current Affairs
-
-18. **How many votes can be recorded in an EVM (Electronic Voting Machine)?**
-
-**Answer:** 2000
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Voting Technology Spec · Static GK
-
-**2023 Examinations**
-
-19. **Question related to the Cinematograph Amendment Bill.**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Amendment Legislation · Current Affairs
-
-20. **Who chaired the 8-member Committee on 'One Nation One Election' formed by GoI?**
-
-**Answer:** Former President Ram Nath Kovind
-
-IBPS PO Mains Exam 2023 · 2023 · Committees and Commissions · Current Affairs
-
-21. **What is the role of Prime Minister of India?**
-
-**Answer:** -Cabinet Head
-
-IBPS RRB OA 2023 · 2023 · Executive Powers · Static GK
-
-22. **Which of the following Is/are true about the post office amendment Bill?**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Post Office Bill · Current Affairs
-
-23. **Which of the following is governor of UT in India?**
-
-**Answer:** -
-
-IBPS RRB OA 2023 · 2023 · UT Administration · Static GK
-
-24. **Who is the chairman of Rajya Sabha Monsoon Meeting held in July 2023?**
-
-**Answer:** Vice President of India, ex-officio Chairman of Rajya Sabha Jagdeep Dhankhar
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Parliamentary Affairs · Current Affairs
-
-25. **Which of the following is not a Supreme court Judge?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Judiciary · Static GK
-
-26. **The Union Cabinet approved the extension of the term of the 22nd Law Commission of India up to \_\_\_\_\_\_\_\_\_\_.-31st August, 2024**
-
-**Answer:** Not provided in source
-
-LIC AAO mains exam 2023 · 2023 · Law Commission Extension · Current Affairs
-
-27. **In India, who is responsible for enforcing account and audit regulations?**
-
-**Answer:** Comptroller and Auditor General
-
-LIC ADO Mains Examination 2023 · 2023 · Constitutional Bodies · Static GK
-
-28. **What were the five verdicts given by the Super Court Judges regarding the Election Commission, Chief Election Commission appointed by the Prime Minister of India, \_\_\_\_\_\_\_ and the opposition leader of Lok Sabha ?**
-
-**Answer:** Chief Justice of India
-
-LIC ADO Mains Examination 2023 · 2023 · Judicial Verdicts · Current Affairs
-
-29. **Section 8 of companies act 2013 is which section of companies act 1956?**
-
-**Answer:** 25
-
-RBI Assistant MAINS Exam 2023 · 2023 · Company Law Sections · Static GK
-
-30. **The Chief Information Commissioner (CIC) has appointed under which Section of RTI Act 2005?**
-
-**Answer:** Section 12(3)
-
-RBI Assistant MAINS Exam 2023 · 2023 · RTI Act Provisions · Static GK
-
-31. **Who among the following is not appointed by the President of India?**
-
-**Answer:** Solicitor General of India
-
-RBI Assistant MAINS Exam 2023 · 2023 · Constitutional Appointments · Static GK
-
-32. **When the National Flag of India was adopted by the constituent assembly?**
-
-**Answer:** 22 July 1947
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · National Flag Adoption · Static GK
-
-33. **The Central government created a new Ministry of Co-operation on \_\_\_\_\_\_\_\_\_ .- 06th July 2021**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Ministry of Cooperation · Current Affairs
-
-34. **The Foreign Contribution Regulation Act (FCRA) comes under which ministry?**
-
-**Answer:** Ministry of Home Affairs
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · FCRA Ministry Oversight · Static GK
-
-35. **In which Article of Indian Constitution, the Union Budget is referred as the Annual Financial Statement (AFS)?**
-
-**Answer:** Article 112
-
-SBI PO MAINS Exam 2023 · 2023 · Annual Financial Statement · Static GK
-
-**2022 Examinations**
-
-36. **Who appoints the Judges of High Court of India?**
-
-**Answer:** President
-
-ESIC UDC Mains Exam 2022 · 2022 · Judicial Appointments · Static GK
-
-37. **Which Schedules of the Constitution of India contain provisions regarding anti-defection Act?**
-
-**Answer:** 10th
-
-IBPS CLERK Mains Exam 2022 · 2022 · Anti-Defection Law · Static GK
-
-38. **Which of these organisations is a part of CAPF?**
-
-**Answer:** (i)CRPF
-
-IBPS CLERK Mains Exam 2022 · 2022 · Security Forces · Static GK
-
-39. **In October 2017, President of India Ram Nath Kovind notified a five-member Commission headed by \_\_\_\_\_\_\_\_ to explore the idea of OBC sub-categorisation.**
-
-**Answer:** Not provided in source
-
-IBPS CLERK Mains Exam 2022 · 2022 · Commission Reports · Current Static GK
-
-40. **Which state government has recently banned online gambling?**
-
-**Answer:** Tamil Nadu
-
-IBPS PO Mains Exam 2022 · 2022 · State Laws · Current Affairs
-
-41. **Competition Commission of India (CCI) composed of a Chairperson and \_\_\_\_\_\_\_ members appointed by the Central Government.- 6**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · Regulatory Bodies · Static GK
-
-42. **How many Lok Sabha Sessions are normally conducted in a year?**
-
-**Answer:** -3 (Budget, Monsoon, Winter)
-
-IBPS PO Mains Exam 2022 · 2022 · Parliamentary Sessions · Static GK
-
-43. **What is the maximum age for giving pre-education to children under article 45 of the Indian Constitution?**
-
-**Answer:** 14 years
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Directive Principles · Static GK
-
-44. **Statement-based questions about the President of India, Age, Supreme court appointment, Rajya Sabha. -**
-
-**Answer:** Not provided in source
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Presidential Qualifications · Static GK
-
-45. **Which Schedule defines the powers & functions of States & Union Territories in India?**
-
-**Answer:** -Seventh Schedule
-
-SBI PO Mains Exam 2022 · 2022 · Constitutional Schedules · Static GK
-
-**2021 Examinations**
-
-46. **Who is the chairperson of National Disaster Management Authority(NDMA)?**
-
-**Answer:** PM of India
-
-IBPS Clerk Mains Exam · 2021 · Statutory Bodies · Static GK
-
-47. **What is the total strength (Elected & Nominated) of West Bengal Assembly?**
-
-**Answer:** 295 (294 Elected+1 Anglo Indian)
-
-IBPS Clerk Mains Exam · 2021 · Legislative Assembly · Static GK
-
-48. **OTT like Netflix etc came under which ministry?**
-
-**Answer:** Ministry of Information and Broadcasting
-
-IBPS PO Mains Exam · 2021 · Ministry Jurisdiction · Current Affairs
-
-49. **The Ministry of Labour & Employment recently merged 29 Central Labour Laws into \_\_\_ broad legislations. 4**
-
-**Answer:** Not provided in source
-
-IBPS RRB Clerk Mains Exam · 2021 · Labour Law Legislations · Current Affairs
-
-50. **National Council for Transgender Persons comes under which ministry ?**
-
-**Answer:** Social empowerment and justice
-
-IBPS RRB Clerk Mains Exam · 2021 · Transgender Council ministry · Current Affairs
-
-51. **National Productivity Council comes under which ministry?**
-
-**Answer:** Ministry of Commerce
-
-IBPS RRB Clerk Mains Exam · 2021 · NPC parent ministry · Static GK
-
-52. **What is the new name given to the 'Model Rental Act'?**
-
-**Answer:** Model Tenancy Act'
-
-IBPS RRB PO Mains Exam · 2021 · Legislative Acts · Current Affairs
-
-53. **What is the maximum time allocated for a RTI response?**
-
-**Answer:** 30 days
-
-IBPS RRB PO Mains Exam · 2021 · RTI act provisions · Static GK
-
-**2020 Examinations**
-
-54. **Who appoints the Solicitor General of India?**
-
-**Answer:** President of India
-
-RBI Assistant Mains 2020 · 2020 · Constitutional Appointments · Static GK
-
-**2019 Examinations**
-
-55. **Who is the present governor of Telangana?**
-
-**Answer:** Dr. Tamilisai Soundararajan
-
-EPFO SSA Mains Exam 2019 · 2019 · Governors of States · Current Affairs
-
-56. **Who is the 1st Lokpal of India**
-
-**Answer:** Pinaki Chandra Ghose
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Constitutional Post Holder · Covered in AC
-
-57. **The Indian National Congress party won how many seats in 2019 Indian general election**
-
-**Answer:** 52 seats
-
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · General Election Results · Current Affairs
-
-58. **Chairman of Rajyasabaha**
-
-**Answer:** Venkaiah Naidu
-
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Parliamentary Chairperson · Covered in AC
-
-59. **The first voting machine in the country was used in Paravoor. The testing was carried out in the 1982 polls. Paravoor is located in**
-
-**Answer:** Kerala
-
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Election History Facts · Static GK
-
-60. **The Lokayukta (also Lok Ayukta) is an anti-corruption ombudsman organization in**
-
-**Answer:** State Level
-
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Anti-Corruption Body Structure · Static GK
-
-61. **Who is not a speaker of Loksabha?**
-
-**Answer:** Snehlata Srivastava among option given( OM birla, Snehlata Srivastava, Meira Kumar, Sumitra Mahajan)
-
-FCI Mains Exam 2019 · 2019 · Parliamentary Affairs · Static GK
-
-62. **Public Sector Enterprises (PSEs) comes under**
-
-**Answer:** Ministry of Heavy Industries and Public Enterprises
-
-IBPS Clerk Mains Exam 2019 · 2019 · Government Ministries · Static GK
-
-63. **Which Section Electoral bonds comes under?**
-
-**Answer:** Section -29A
-
-IBPS PO Main Exam 2019 · 2019 · Legal Framework · Current Static GK
-
-64. **The First Deputy PM of India**
-
-**Answer:** Vallabhbhai Patel
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Constitutional History · Covered in AC
-
-65. **Which is the first constituency in India where a Lok Sabha election has been canceled because of cash for votes?**
-
-**Answer:** Vellore, Tamil Nadu
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Election Commission · Static GK
-
-66. **How many Rajya Sabha members retire every two years?**
-
-**Answer:** 1/3
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Rajya Sabha Structure · Static GK
-
-67. **Article 19 Freedom of the Indian constitution is not related to**
-
-**Answer:** to move freely all over the world
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Fundamental Rights · Static GK
-
-68. **Department for Promotion of Industry and Internal Trade under the**
-
-**Answer:** Ministry of Commerce and Industry.
-
-IDBI Assistant Manager Exam 2019 · 2019 · Government Departments · Covered in AC
-
-69. **Lok Sabha constituency of Arjun Munda**
-
-**Answer:** Khunti, Jharkhand
-
-LIC AAO Mains Exam 2019 · 2019 · Constituency Details · Covered in AC
-
-70. **Lok Sabha constituency of Mahendra Nath Pandey**
-
-**Answer:** Chandauli, Uttar Pradesh
-
-LIC AAO Mains Exam 2019 · 2019 · Constituency Details · Covered in AC
-
-71. **The Constituency of Piyush Goyal, the Minister of Railways and Minister of Commerce is**
-
-**Answer:** - Rajya Sabha, Maharashtra
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Political Constituencies · Current Affairs
-
-72. **Which article of our constitution says that "no person who is arrested shall be detained in custody without being informed, as soon as maybe?**
-
-**Answer:** Article 22
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Constitutional Article · Static GK
-
-73. **How many members are there in the Ayodhya land dispute committee?**
-
-**Answer:** 3
-
-Repco Bank Clerk Exam 2019 · 2019 · Judicial Committees · Covered in AC
-
-74. **The Lok Sabha constituency of Arjun Munda**
-
-**Answer:** Khunti, Jharkhand
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Constituencies · Covered in AC
-
-75. **The youngest Member of Parliament to the 17th Lok Sabha**
-
-**Answer:** Chandrani Murmu
-
-SIB PO Exam 2019 · 2019 · Parliamentary Affairs · Covered in AC
-
-16. **Geography, National Parks & Ramsar** **148 Qs**
-
-**Years Covered:** 2026 (8) · 2025 (21) · 2024 (15) · 2023 (12) · 2022 (22) · 2021 (16) · 2020 (9) · 2019 (45) **Key Sub-Topics:** National Parks · Tiger Reserves · Indian Geography · Agriculture Production · Dams in India · Energy Infrastructure
-
-**2026 Examinations**
-
-1. **How many digits are there in Bhu-Aadhaar, also known as the Unique Land Parcel Identification Number (ULPIN)?**
-
-**Answer:** 14 digits
-
-IBPS PO Mains Exam 2026 · 2026 · Land Records · Current Static GK
-
-2. **Identify the state where the Alluri Sitarama Raju International Airport, inaugurated by Prime Minister Narendra Modi in August 2026?**
-
-**Answer:** Andhra Pradesh
-
-IBPS PO Mains Exam 2026 · 2026 · Infrastructure · Current Affairs
-
-3. **Udaipur Jheel recently Declared Ramsar Site is situated in which state ?**
-
-**Answer:** Bihar
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Ramsar Sites · Current Static GK
-
-4. **Kamlang Wildlife Reserve is situated in which Indian state?**
-
-**Answer:** Arunachal Pradesh
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 22/40]
+
+```python
+    chunks, current_blocks, current_size = [], [], 0
+    for item in ordered:
+        block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+        b_size = utf8_len(block)
+        if current_blocks and (current_size + b_size > MAX_PART_BYTES - 500):
+            chunks.append(current_blocks)
+            current_blocks, current_size = [], 0
+        current_blocks.append(block)
+        current_size += b_size
+    if current_blocks:
+        chunks.append(current_blocks)
+
+    urls: list[str] = []
+    total = len(chunks)
+    for idx, blocks in enumerate(chunks, start=1):
+        fname = "hot-core.md" if idx == 1 else f"hot-core-p{idx}.md"
+        header = f"# Tier 1: Core Knowledge (Part {idx}/{total})\n" if total > 1 else "# Tier 1: Core Knowledge\n"
+        (OUT_DIR / fname).write_text(header + "".join(blocks), encoding="utf-8")
+        urls.append(f"{RAW_BASE}/_ai_bundles/{fname}")
+    return urls
+
+def write_cold_chunks(
+    group_name: str, items: list[dict], graph: dict, doc_to_pack_urls: dict[str, list[str]]
+) -> tuple[list[dict], dict[str, list[str]]]:
+    chunks, current_blocks, current_meta, current_size = [], [], [], 0
+    for item in items:
+        block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+        block_size = utf8_len(block)
+        if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1500):
+            chunks.append((current_blocks, current_meta))
+            current_blocks, current_meta, current_size = [], [], 0
+        current_blocks.append(block)
+        current_meta.append(item)
+        current_size += block_size
+    if current_blocks:
+        chunks.append((current_blocks, current_meta))
+
+    written = []
+    doc_cold_map: dict[str, list[str]] = {}
+    for idx, (blocks, metas) in enumerate(chunks, start=1):
+        suffix = f"-part{idx}" if len(chunks) > 1 else ""
+        doc_ids = [m["path"].as_posix() for m in metas]
+        cross_links = aggregate_inter_urls(doc_ids, "", graph, doc_to_pack_urls)
+        link_lines = []
+        if cross_links:
+            link_lines.append("\n## 🔗 Semantically Related Inter-URLs")
+            for ln in cross_links:
+                shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
+                link_lines.append(f"- [{ln['subject']}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}")
+            link_lines.append("")
+
+        content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "\n".join(link_lines) + "".join(blocks)
+        short_hash = hashlib.md5(content.encode("utf-8")).hexdigest()[:8]
+        filename = f"cold-{group_name}{suffix}.{short_hash}.md"
+        (COLD_DIR / filename).write_text(content, encoding="utf-8")
+        url = f"{RAW_BASE}/_ai_bundles/cold/{filename}"
+
+        titles, prompts, sections, previews = [], [], [], []
+        per_doc_details = []
+        seen_rel = set()
+        for m in metas:
+            rel_str = m["path"].as_posix()
+            doc_cold_map.setdefault(rel_str, [])
+            if url not in doc_cold_map[rel_str]:
+                doc_cold_map[rel_str].append(url)
+
+            d = m["updated_date"].isoformat() if m.get("updated_date") else ""
+            lbl = f"{m.get('title', m['path'].stem)} {m.get('part_label', '')}".strip()
+            full_t = f"{lbl} ({d})" if d else lbl
+            if full_t not in titles:
+                titles.append(full_t)
+            prompts.extend(m.get("prompts", []))
+            sections.extend(m.get("sections", []))
+            if m.get("preview"):
+                previews.append(m["preview"])
+
+            if rel_str not in seen_rel:
+                seen_rel.add(rel_str)
+                per_doc_details.append({
+                    "title": full_t,
+                    "prompts": m.get("prompts", [])[:2],
+                    "sections": m.get("sections", [])[:4],
+                })
+
+        written.append(
+            {
+                "url": url,
+                "group": group_name,
+                "bundle_name": f"{group_name}{suffix}",
+                "kb_size": utf8_len(content) / 1024.0,
+                "titles": titles,
+                "prompts": list(dict.fromkeys(prompts))[:10],
+                "sections": list(dict.fromkeys(sections))[:12],
+                "preview": previews[0] if previews else "",
+                "per_doc_details": per_doc_details,
+            }
+        )
+    return written, doc_cold_map
+
+def write_semantic_bundles(
+    graph: dict, doc_to_pack_urls: dict[str, list[str]], journal: dict
+) -> list[dict]:
+    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
+    docs_meta = graph.get("docs", {})
+    clusters = graph.get("clusters", [])
+    duplicates = graph.get("duplicates", [])
+    chats_j = journal.get("chats", {})
+
+    cluster_outputs = []
+    llms_sem_lines = [
+        "# Inter-URL Semantic Concept Index",
+        f"> Updated `{graph.get('updated_at', TODAY.isoformat())}` | Cross-Folder Clusters: {len(clusters)}",
+        "> Use these URLs when a question spans multiple folders or dates.",
+        "",
+        "## Semantic Concept Clusters",
+    ]
+
+    for cl in clusters:
+        slug = cl["slug"]
+        rel_pack = f"_ai_bundles/semantic/{slug}.md"
+        pack_url = f"{RAW_BASE}/{rel_pack}"
+
+        pack_lines = [
+            f"# Semantic Cluster: {cl['label']}",
+            f"> Cross-Folder Subjects: {', '.join(cl['subjects'])} | Docs: {cl['size']}",
+            f"> Core Concepts: {', '.join(cl['concepts'])}",
+            f"> Cluster URL: {pack_url}",
+            "",
+        ]
+        source_packs_seen = set()
+        for did in cl["doc_ids"]:
+            dm = docs_meta.get(did, {})
+            jrec = chats_j.get(did, {})
+            summary = jrec.get("summary") or dm.get("summary", "")
+            facts = jrec.get("key_facts", [])[:4]
+            p_urls = doc_to_pack_urls.get(did, [])
+            dist_url = dm.get("distilled_url") or dm.get("raw_url")
+
+            block = [
+                f"## [{dm.get('subject', 'general')}] {dm.get('title', did)}",
+                f"- **Summary:** {summary}",
+            ]
+            for f in facts:
+                block.append(f"  - {f}")
+            u_parts = [f"[Primary]({dist_url})"]
+            if p_urls:
+                u_parts.append(f"[Full Pack]({p_urls[0]})")
+                source_packs_seen.add(p_urls[0])
+            block.append(f"- **Links:** {' | '.join(u_parts)}\n")
+            block_txt = "\n".join(block)
+
+            if utf8_len("\n".join(pack_lines) + block_txt) <= MAX_SEMANTIC_PACK_BYTES:
+                pack_lines.append(block_txt)
+
+        (SEMANTIC_DIR / f"{slug}.md").write_text("\n".join(pack_lines), encoding="utf-8")
+
+        llms_sem_lines.append(
+            f"- **{cl['label']}** ({cl['size']} docs | folders: {', '.join(cl['subjects'])}): {pack_url}"
+        )
+        if source_packs_seen:
+            llms_sem_lines.append(f"  - Source Packs: {', '.join(sorted(source_packs_seen)[:4])}")
+
+        cluster_outputs.append({
+            "cluster_id": cl["cluster_id"],
+            "slug": slug,
+            "label": cl["label"],
+            "subjects": cl["subjects"],
+            "concepts": cl["concepts"],
+            "size": cl["size"],
+            "url": pack_url,
+            "doc_ids": cl["doc_ids"],
+            "source_pack_urls": sorted(source_packs_seen),
+        })
+
+    if duplicates:
+        llms_sem_lines.extend(["", "## Cross-Folder Near-Duplicate Alerts (Avoid Double-Loading)"])
+        for dup in duplicates[:15]:
+            llms_sem_lines.append(f"- `{dup['a']}` <-> `{dup['b']}` (sim={dup['score']:.2f})")
+
+    (OUT_DIR / "llms-semantic.txt").write_text("\n".join(llms_sem_lines) + "\n", encoding="utf-8")
+    return cluster_outputs
+
+def write_2level_llms_index(
+    cold_groups: dict[str, list[dict]],
+    hot_core_urls: list[str],
+    graph: dict,
+    doc_to_pack_urls: dict[str, list[str]],
+    semantic_clusters: list[dict],
+) -> dict[str, list[str]]:
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    doc_to_cold_urls: dict[str, list[str]] = {}
+    master_group_blocks: list[str] = []
+
+    for group_name, items in sorted(cold_groups.items()):
+        entries, g_map = write_cold_chunks(group_name, items, graph, doc_to_pack_urls)
+        for rel_k, urls_v in g_map.items():
+            doc_to_cold_urls.setdefault(rel_k, [])
+            for u in urls_v:
+                if u not in doc_to_cold_urls[rel_k]:
+                    doc_to_cold_urls[rel_k].append(u)
+
+        entry_blocks = []
+        for ent in entries:
+            el = [f"- URL: {ent['url']} ({ent['kb_size']:.1f} KB)", f"  Topic Group: {ent['bundle_name']}"]
+            for doc_det in ent["per_doc_details"]:
+                el.append(f"  - File: {doc_det['title']}")
+                if doc_det["prompts"]:
+                    el.append(f"    Questions: {' | '.join(doc_det['prompts'])}")
+                if doc_det["sections"]:
+                    el.append(f"    Sections: {' | '.join(doc_det['sections'])}")
+            if ent["preview"]:
+                el.append(f"  Preview: {ent['preview']}")
+            el.append("")
+            entry_blocks.append("\n".join(el))
+
+        shards: list[list[str]] = []
+        cur, cur_size = [], 0
+        header_base = [
+            f"# Topic Cold Index: {group_name} ({len(entries)} cold bundle(s))",
+            "# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.",
+            "",
+        ]
+        header_bytes = utf8_len("\n".join(header_base)) + 16
+        for blk in entry_blocks:
+            b_size = utf8_len(blk) + 2
+            if cur and (header_bytes + cur_size + b_size > MAX_INDEX_BYTES):
+                shards.append(cur)
+                cur, cur_size = [], 0
+            cur.append(blk)
+            cur_size += b_size
+        if cur:
+            shards.append(cur)
+
+        topic_urls: list[str] = []
+        for s_idx, blks in enumerate(shards, start=1):
+            suffix = f"-p{s_idx}" if len(shards) > 1 else ""
+            fname = f"llms-{group_name}{suffix}.txt"
+            (TOPICS_DIR / fname).write_text("\n".join(header_base + blks), encoding="utf-8")
+            topic_urls.append(f"{RAW_BASE}/_ai_bundles/topics/{fname}")
+
+        sample_titles = []
+        for ent in entries:
+            for t in ent["titles"]:
+                base_t = re.sub(r"\s*\[Part \d+/\d+.*?\]", "", t)
+                if base_t not in sample_titles:
+                    sample_titles.append(base_t)
+                if len(sample_titles) >= 5:
+                    break
+            if len(sample_titles) >= 5:
+                break
+
+        g_lines = [
+            f"## Group: `{group_name}` ({len(entries)} cold bundle(s))",
+            f"- Topic Index: {' | '.join(topic_urls)}",
+        ]
+        if sample_titles:
+            g_lines.append(f"- Includes: {', '.join(sample_titles)}")
+        g_lines.append("")
+        master_group_blocks.append("\n".join(g_lines))
+
+    master_header = [
+        "# Knowledge Base Master Directory (2-Level + Semantic Index)",
+        f"# Inter-URL Semantic Map ({len(semantic_clusters)} clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
+        f"# Hot Core: {' | '.join(hot_core_urls)}",
+        f"# Hot Recent (14d Digest): {RAW_BASE}/_ai_bundles/hot-recent.md",
+        f"# 1-Turn Static Packs List: {RAW_BASE}/_ai_bundles/packs-list.txt",
+        "",
+        "## Routing Instructions",
+        "1. For cross-folder topics or concepts, pick Semantic Cluster URLs from `llms-semantic.txt`; otherwise pick matching Topic Index URL(s) (`llms-*.txt`) below.",
+        "2. In Turn 2, read that Topic Index or Semantic Cluster to load the exact 1 to 8 URLs.",
+        "",
+        f"## Tier 2 Topic Sub-Indexes ({len(cold_groups)} groups)",
+        "",
+    ]
+
+    master_text = "\n".join(master_header + master_group_blocks)
+    if utf8_len(master_text) > MAX_INDEX_BYTES:
+        compact_blocks = [re.sub(r"\n- Includes:.*", "", b) for b in master_group_blocks]
+        master_text = "\n".join(master_header + compact_blocks)
+
+    (OUT_DIR / "llms.txt").write_text(master_text, encoding="utf-8")
+    Path("llms.txt").write_text(master_text, encoding="utf-8")
+    return doc_to_cold_urls
+
+def write_pack_topic_index(pack_name: str, pack_title: str, part_entries: list[dict]) -> list[str]:
+    entry_blocks = []
+    total = len(part_entries)
+    for idx, ent in enumerate(part_entries, start=1):
+        el = [
+            f"- URL: {ent['url']}",
+            f"  Part: {idx}/{total}",
+            f"  Files/Parts: {' | '.join(ent['titles'])}",
+        ]
+        if ent["prompts"]:
+            el.append(f"  User Questions: {' | '.join(ent['prompts'])}")
+        if ent["sections"]:
+            el.append(f"  Topics/Chapters: {' | '.join(ent['sections'])}")
+        if ent["preview"]:
+            el.append(f"  Preview: {ent['preview']}")
+        el.append("")
+        entry_blocks.append("\n".join(el))
+
+    chunks, cur, cur_size = [], [], 0
+    for blk in entry_blocks:
+        b_size = utf8_len(blk)
+        if cur and (cur_size + b_size > MAX_INDEX_BYTES):
+            chunks.append(cur)
+            cur, cur_size = [], 0
+        cur.append(blk)
+        cur_size += b_size
+    if cur:
+        chunks.append(cur)
+
+    index_urls = []
+    for idx, blks in enumerate(chunks, start=1):
+        suffix = f"-p{idx}" if len(chunks) > 1 else ""
+        fname = f"{pack_name}-index{suffix}.md"
+        header = [
+            f"# Topic Index: {pack_title} ({total} Parts)",
+            f"# This pack has > {MAX_URLS_PER_PROMPT} parts. Output ONLY the 1 to 8 most relevant Part URLs below for the user's question.",
+            "",
+        ]
+        (PACKS_DIR / fname).write_text("\n".join(header + blks), encoding="utf-8")
+        index_urls.append(f"{RAW_BASE}/_ai_bundles/packs/{fname}")
+    return index_urls
+
+def write_static_packs(
+    pack_items: dict[str, list[dict]], pack_meta: dict[str, dict], graph: dict
+) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, list[str]], dict[str, list[dict]]]:
+    pack_urls: dict[str, list[str]] = {}
+    pack_index_urls: dict[str, list[str]] = {}
+    doc_to_pack_urls: dict[str, list[str]] = {}
+    pack_related_urls: dict[str, list[dict]] = {}
+
+    planned_chunks: dict[str, list[tuple[list[str], list[dict], str, str]]] = {}
+    for pack_name, items in sorted(pack_items.items()):
+        chunks, current_blocks, current_meta, current_size = [], [], [], 0
+        for item in items:
+            block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+            block_size = utf8_len(block)
+            if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1400):
+                chunks.append((current_blocks, current_meta))
+                current_blocks, current_meta, current_size = [], [], 0
+            current_blocks.append(block)
+            current_meta.append(item)
+            current_size += block_size
+        if current_blocks:
+            chunks.append((current_blocks, current_meta))
+
+        urls = []
+        pack_entries = []
+        for idx, (blocks, metas) in enumerate(chunks, start=1):
+            filename = f"{pack_name}-p{idx}.md"
+            url = f"{RAW_BASE}/_ai_bundles/packs/{filename}"
+            urls.append(url)
+            pack_entries.append((blocks, metas, filename, url))
+            for m in metas:
+                rel_str = m["path"].as_posix()
+                doc_to_pack_urls.setdefault(rel_str, [])
+                if url not in doc_to_pack_urls[rel_str]:
+                    doc_to_pack_urls[rel_str].append(url)
+
+        pack_urls[pack_name] = urls
+        planned_chunks[pack_name] = pack_entries
+
+    for pack_name, pack_entries in planned_chunks.items():
+        part_entries = []
+        total = len(pack_entries)
+        agg_pack_links: dict[str, dict] = {}
+
+        for idx, (blocks, metas, filename, url) in enumerate(pack_entries, start=1):
+            doc_ids = [m["path"].as_posix() for m in metas]
+            cross_links = aggregate_inter_urls(doc_ids, url, graph, doc_to_pack_urls)
+            for ln in cross_links:
+                prev = agg_pack_links.get(ln["url"])
+                if not prev or ln["score"] > prev["score"]:
+                    agg_pack_links[ln["url"]] = ln
+
+            link_lines = []
+            if cross_links:
+                link_lines.append("\n## 🔗 Semantically Related Inter-URLs")
+                for ln in cross_links:
+                    kind = "Pack" if ln["is_pack"] else "Doc"
+                    shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
+                    link_lines.append(
+                        f"- [{ln['subject']} · {kind}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}"
+                    )
+                link_lines.append("")
+
+            content = f"# Subject Pack: {pack_name} (Part {idx}/{total})\n" + "\n".join(link_lines) + "".join(blocks)
+            (PACKS_DIR / filename).write_text(content, encoding="utf-8")
+
+            titles, prompts, sections, previews = [], [], [], []
+            for m in metas:
+                d = m["updated_date"].isoformat() if m.get("updated_date") else ""
+                lbl = f"{m.get('title', m['path'].stem)} {m.get('part_label', '')}".strip()
+                full_t = f"{lbl} ({d})" if d else lbl
+                if full_t not in titles:
+                    titles.append(full_t)
+                prompts.extend(m.get("prompts", []))
+                sections.extend(m.get("sections", []))
+                if m.get("preview"):
+                    previews.append(m["preview"])
+
+            part_entries.append(
+                {
+                    "url": url,
+                    "titles": titles,
+                    "prompts": list(dict.fromkeys(prompts))[:6],
+                    "sections": list(dict.fromkeys(sections))[:8],
+                    "preview": previews[0] if previews else "",
+                }
+            )
+
+        pack_related_urls[pack_name] = sorted(agg_pack_links.values(), key=lambda x: x["score"], reverse=True)[:5]
+        if len(pack_urls[pack_name]) > MAX_URLS_PER_PROMPT:
+            pack_title = pack_meta.get(pack_name, {}).get("title", pack_name)
+            pack_index_urls[pack_name] = write_pack_topic_index(pack_name, pack_title, part_entries)
+        else:
+            pack_index_urls[pack_name] = []
+
+    return pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls
+
+def build_hot_recent_text(
+    recent_docs: list[dict],
+    distilled_by_source: dict[str, dict],
+    doc_to_pack_urls: dict[str, list[str]],
+    doc_to_cold_urls: dict[str, list[str]],
+) -> str:
+    if not recent_docs:
+        return f"# Tier 1: Recent Changes\nNo files updated in the last {RECENT_DAYS} days.\n"
+
+    recent_docs.sort(key=lambda x: (x["sort_d"], -x["body_bytes"]), reverse=True)
+
+    header = (
+        f"# Tier 1: Recent Distilled Summaries + Activity Digest (Last {RECENT_DAYS} Days)\n"
+        f"Covers {len(recent_docs)} recently updated file(s) with distilled takeaways and direct Pack/Cold links.\n\n"
+        "## Recent Activity Digest\n\n"
+    )
+    digest_blocks: list[str] = []
+    cur_bytes = utf8_len(header)
+
+    for doc in recent_docs:
+        rel_str = doc["path"].as_posix()
+        kb_sz = doc["body_bytes"] / 1024.0
+        d_str = doc["sort_d"].isoformat() if doc["sort_d"] != date.min else "recent"
+        packs = doc_to_pack_urls.get(rel_str, [])
+        colds = doc_to_cold_urls.get(rel_str, [])
+
+        lines = [f"- **{doc['title']}** (`{rel_str}`, {kb_sz:.1f} KB, Updated: {d_str})"]
+        if packs:
+            p_ref = packs[0] if len(packs) == 1 else f"{packs[0]} .. ({len(packs)} parts)"
+            lines.append(f"  - Pack: {p_ref}")
+        if colds:
+            c_ref = colds[0] if len(colds) == 1 else f"{colds[0]} .. ({len(colds)} bundles)"
+            lines.append(f"  - Cold: {c_ref}")
+        if doc["prompts"]:
+            lines.append(f"  - Prompts: {' | '.join(doc['prompts'][:2])}")
+        elif doc["sections"]:
+            lines.append(f"  - Sections: {', '.join(doc['sections'][:4])}")
+
+        blk = "\n".join(lines) + "\n"
+        if cur_bytes + utf8_len(blk) > MAX_RECENT_DIGEST_BYTES and digest_blocks:
+            digest_blocks.append(f"\n_...and {len(recent_docs) - len(digest_blocks)} more recent files (see `llms.txt`)._\n")
+            break
+        digest_blocks.append(blk)
+        cur_bytes += utf8_len(blk)
+
+    inline_blocks: list[str] = []
+    inline_header = "\n## Recent Distilled & Compact Notes (Full Inline)\n"
+    inline_bytes = utf8_len(inline_header)
+    for doc in recent_docs:
+        rel_str = doc["path"].as_posix()
+        dist = distilled_by_source.get(rel_str)
+        if dist and dist["body_bytes"] <= 10_000:
+            blk = format_file_block(dist["path"], dist["body"])
+        elif doc["body_bytes"] <= MAX_RECENT_FILE_BYTES:
+            blk = format_file_block(doc["path"], doc["body"])
+        else:
+            continue
+
+        b_size = utf8_len(blk)
+        if cur_bytes + inline_bytes + b_size > MAX_RECENT_TOTAL_BYTES:
+            break
+        inline_blocks.append(blk)
+        inline_bytes += b_size
+
+    out = [header + "".join(digest_blocks)]
+    if inline_blocks:
+        out.append(inline_header + "".join(inline_blocks))
+    return "".join(out)
+
+def build_search_index(graph: dict, doc_to_pack_urls: dict[str, list[str]], journal: dict) -> list[dict]:
+    docs_meta = graph.get("docs", {})
+    neighbors = graph.get("neighbors", {})
+    chats_j = journal.get("chats", {})
+
+    items = []
+    for doc_id, dm in docs_meta.items():
+        jrec = chats_j.get(doc_id, {})
+        nbs = []
+        for nb in neighbors.get(doc_id, [])[:5]:
+            p_urls = doc_to_pack_urls.get(nb["doc_id"], [])
+            nbs.append({
+                "title": nb["title"],
+                "subject": nb["subject"],
+                "score": nb["score"],
+                "url": p_urls[0] if p_urls else (nb.get("target_url") or nb.get("raw_url")),
+            })
+        p_urls = doc_to_pack_urls.get(doc_id, [])
+        items.append({
+            "doc_id": doc_id,
+            "type": dm.get("doc_type", "chat"),
+            "subject": dm.get("subject", "miscellaneous"),
+            "title": dm.get("title", doc_id),
+            "date": dm.get("date", ""),
+            "concepts": dm.get("concepts", []),
+            "summary": jrec.get("summary") or dm.get("summary", ""),
+            "pack_url": p_urls[0] if p_urls else "",
+            "distilled_url": dm.get("distilled_url", ""),
+            "raw_url": dm.get("raw_url", ""),
+            "related": nbs,
+        })
+
+    (OUT_DIR / "search-index.json").write_text(
+        json.dumps({"updated_at": TODAY.isoformat(), "items": items}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return items
+
+def build_journey_payload(journal: dict) -> dict:
+    chats = journal.get("chats", {})
+    mistakes = []
+    mocks = []
+    topic_counts: dict[str, int] = {}
+    error_counts: dict[str, int] = {}
+
+    for rel, rec in chats.items():
+        for m in rec.get("mistakes", []):
+            subj = (m.get("subject") or rec.get("subject") or "General").strip()
+            topic = (m.get("topic") or "General").strip()
+            err = (m.get("error") or "Review").strip()
+            mistakes.append({
+                "date": rec.get("date", ""),
+                "subject": subj,
+                "topic": topic,
+                "platform": m.get("platform", "Self"),
+                "error": err,
+                "action": m.get("action", ""),
+                "title": rec.get("title", rel),
+            })
+            key = f"{subj} -> {topic}"
+            topic_counts[key] = topic_counts.get(key, 0) + 1
+            error_counts[err] = error_counts.get(err, 0) + 1
+
+        for mk in rec.get("mocks", []):
+            mocks.append({
+                "date": rec.get("date", ""),
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+            })
+
+    prelims_days = (date(2027, 8, 15) - TODAY).days
+    mains_days = (date(2027, 9, 20) - TODAY).days
+
+    return {
+        "prelims_days": prelims_days,
+        "mains_days": mains_days,
+        "total_distilled": len(chats),
+        "mistakes": sorted(mistakes, key=lambda x: x["date"], reverse=True),
+        "mocks": sorted(mocks, key=lambda x: x["date"], reverse=True),
+        "top_topics": sorted(topic_counts.items(), key=lambda x: x[1], reverse=True)[:12],
+        "error_breakdown": sorted(error_counts.items(), key=lambda x: x[1], reverse=True),
+    }
+
+HTML_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>AI KB — 1-Tap Packs, Semantic & SBI PO 2027</title>
+  <style>
+    :root {
+      --bg: #0b1020; --card: #141b2d; --card2: #1b243b; --border: #283454;
+      --text: #eef2ff; --muted: #94a3b8; --accent: #3b82f6; --ok: #10b981; --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text); padding: 14px 12px 96px;
+    }
+    .wrap { max-width: 860px; margin: 0 auto; }
+    h1 { font-size: 1.25rem; margin: 0 0 4px; }
+    .sub { font-size: 0.84rem; color: var(--muted); margin-bottom: 12px; }
+    .mode-nav { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+    .mode-btn {
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      padding: 8px 12px; border-radius: 10px; font-size: 0.84rem; font-weight: 600; cursor: pointer;
+    }
+    .mode-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .chip {
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      padding: 6px 10px; border-radius: 999px; font-size: 0.8rem; cursor: pointer; white-space: nowrap;
+    }
+    .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .chip.ok { background: var(--ok); border-color: var(--ok); color: #052e16; font-weight: 600; }
+    .search {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); font-size: 0.95rem; margin-bottom: 10px;
+    }
+    .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 10px; }
+    .section-title {
+      font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em;
+      color: #93c5fd; margin: 16px 2px 8px; font-weight: 700;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 11px 12px; margin-bottom: 9px;
+    }
+    .card.selected { border-color: var(--accent); background: var(--card2); }
+    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .title { font-size: 0.96rem; font-weight: 600; line-height: 1.3; }
+    .meta { font-size: 0.78rem; color: var(--muted); margin-top: 4px; line-height: 1.35; }
+    .badge {
+      display: inline-block; font-size: 0.72rem; padding: 2px 7px; border-radius: 999px;
+      background: #1e293b; color: #cbd5e1; margin-right: 6px;
+    }
+    .badge.idx { background: #312e81; color: #c7d2fe; border: 1px solid #4f46e5; }
+    .btns { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
+    button {
+      border: 1px solid var(--border); background: #223052; color: #fff;
+      padding: 7px 11px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+    }
+    button.copy-btn { background: var(--accent); border-color: var(--accent); }
+    button.copy-btn.idx-btn { background: #4f46e5; border-color: #6366f1; }
+    button.copy-btn.copied { background: var(--ok); border-color: var(--ok); color: #052e16; }
+    button.sel-btn.on { background: #1d4ed8; border-color: #60a5fa; }
+    details { margin-top: 8px; }
+    summary { font-size: 0.78rem; color: var(--muted); cursor: pointer; }
+    .parts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+    .part-btn { background: #0f172a; font-size: 0.75rem; padding: 4px 8px; border-radius: 6px; }
+    .batch-btn { background: #1e293b; border-color: #475569; font-size: 0.75rem; padding: 5px 9px; border-radius: 6px; }
+    .rel-list { margin: 6px 0 0; padding-left: 16px; font-size: 0.78rem; color: var(--muted); }
+    .rel-list a { color: #93c5fd; text-decoration: none; }
+    .hidden { display: none; }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .stat-num { font-size: 1.45rem; font-weight: 700; margin-top: 4px; }
+```

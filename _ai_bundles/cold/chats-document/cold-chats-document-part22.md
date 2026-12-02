@@ -2,862 +2,556 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 22/25]
+## FILE: `chats/document.md` [Part 23/34 · 10. Science, Technology & Defence]
 
-IBPS RRB Clerk Mains Exam · 2021 · Singapore Central Bank · Static Banking & Finance
+## [Chapter Context: 10. Science, Technology & Defence]
 
-88. **The National Dairy Development Board was Founded in which Year?**
+126. **Which country developed a satellite made of wood, ready to be launched in 2023?**
 
-**Answer:** 1965
+**Answer:** Japan
 
-IBPS RRB Clerk Mains Exam · 2021 · NDDB foundation year · Static GK
+IBPS PO Mains Exam · 2021 · Space Innovation · Current Affairs
 
-89. **What was the Minimum global corporate tax that will be levied on Multinational companies as per the decision taken during the G7 Finance Ministers meeting?**
+127. **UAE's space mission to Mars 'HOPE Probe Mission' was launched from which country?**
 
-**Answer:** 15%
+**Answer:** Japan
 
-IBPS RRB PO Mains Exam · 2021 · G7 tax policy · Current Affairs
+IBPS RRB Clerk Mains Exam · 2021 · Mars Mission Space · Current Affairs
 
-90. **The World Health Organisation (WHO) proposed the use of \_\_\_\_\_\_\_ words for naming of COVID-19 variants to remove the stigma of complex names in public discussions.**
+128. **Name the set of publishing and subscription tools launched by 'Facebook' to promote independent writers.**
 
-**Answer:** Greek words
+**Answer:** Bulletin
 
-IBPS RRB PO Mains Exam · 2021 · WHO variant naming · Current Affairs
+IBPS RRB Clerk Mains Exam · 2021 · Tech Product Launches · Current Affairs
 
-91. **How many member countries are there in NATO?**
+129. **GoI issued an order to bring digital or online Media including OTT under the Ministry of I&B, What is the full form of OTT?**
 
-**Answer:** 30
+**Answer:** Over The Top
 
-IBPS RRB PO Mains Exam · 2021 · NATO membership count · Current Static GK
+IBPS RRB Clerk Mains Exam · 2021 · OTT full form · Current Affairs
 
-92. **Who created the Special drawing rights (SDR) in 1969?**
+130. **Prime Minister Narendra Modi launched India's First Seaplane service in which district of Gujarat?**
 
-**Answer:** International monetary fund
+**Answer:** Kevadia
 
-IBPS RRB PO Mains Exam · 2021 · Monetary Instrument Origin · Static Banking & Finance
+IBPS RRB Clerk Mains Exam · 2021 · Seaplane service launch · Current Affairs
 
-93. **WHO's a global strategy towards eliminating cervical cancer aims to set the world on the right track by which year?**
+131. **Name the Technology that uses the Internet for Storing & managing data on remote servers ?**
 
-**Answer:** 2030
+**Answer:** Cloud computing
 
-IBPS RRB PO Mains Exam · 2021 · Global Health Goals · Current Affairs
+IBPS RRB PO Mains Exam · 2021 · Cloud computing basics · Static GK
 
-94. **Which organization awards the 'Equator Prize'?**
+132. **What are the 2 Railway projects inaugurated by PM Narendra Modi virtually for the Eastern Dedicated Freight Corridor (EDFC)?**
 
-**Answer:** UNDP
+**Answer:** New Bhaupur-New Khurja section
 
-SBI Clerk Mains Exam · Shift 1 · 2021 · Environmental Awards · Current Affairs
+IBPS RRB PO Mains Exam · 2021 · Railway Infrastructure Project · Current Affairs
 
-95. **Where is the headquarters of the United Nations University?**
+133. **Which Indian Institute of Technology has developed a virtual classroom system (a classroom-** **to-home teaching setup) named 'Mobile Masterjee'?**
 
-**Answer:** Tokyo, Japan
+**Answer:** IIT Kanpur
 
-SBI Clerk Mains Exam · Shift 2 · 2021 · Global Headquarters · Static GK
+IBPS RRB PO Mains Exam · 2021 · Educational Innovation · Current Affairs
 
-96. **Which International organization was established in 1988 to offer insurance for political risks?**
+134. **What is the name of the operation launched by Indian Navy on Pakistan's port city of Karachi during the 1971 Indo-Pak war?**
 
-**Answer:** MIGA (Multilateral Investment Guarantee Agency)
+**Answer:** Operation Trident
 
-SBI PO Mains Exam · 2021 · MIGA Establishment · Static Banking & Finance
+IBPS RRB PO Mains Exam · 2021 · Naval Operations History · Static GK
 
-**2020 Examinations**
+135. **Which technology is used in the arogya setu app to track the COVID-19 infection ?**
 
-97. **Headquarters of IAEA?**
+**Answer:** Bluetooth and GPS services
 
-**Answer:** Vienna, Austria.
+IBPS RRB PO Mains Exam · 2021 · Digital App Technology · Current Affairs
 
-IBPS Clerk Mains Exam 2020 · 2020 · IAEA Headquarters · Current Static GK
+136. **'Ganymede', the largest moon in our Solar System, is a natural satellite of which planet?**
 
-98. **Headquarters of SWIFT?**
+**Answer:** Jupiter
 
-**Answer:** Belgium.
+SBI Clerk Mains Exam · Shift 1 · 2021 · Space Science · Static GK
 
-IBPS Clerk Mains Exam 2020 · 2020 · SWIFT Headquarters · Current Static GK
+137. **Name the space mission that is set to be launched by NASA (in Oct'21) to probe Jupiter's Trojan asteroids. 'Lucy' mission**
 
-99. **Where is the headquarters of new development bank?**
+**Answer:** Not provided in source
 
-**Answer:** Shanghai,China.
+SBI Clerk Mains Exam · Shift 1 · 2021 · Space Mission · Current Affairs
 
-IBPS Clerk Mains Exam 2020 · 2020 · NDB headquarters · Current Static GK
+138. **Name the Organization that released the AI tool**
 
-100. **The IPU (Inter Parliamentary Union) Head is from which country?**
+**Answer:** 'SUPACE'. Supreme Court
 
-**Answer:** Portugal
+SBI Clerk Mains Exam · Shift 1 · 2021 · AI Judicial Tool · Current Affairs
 
-RBI Assistant Mains 2020 · 2020 · Organization Leadership · Current Affairs
+139. **Chemical Scientist Ramesh Raliya invented the World's 1st Nano Urea, which was officially introduced to market by \_\_\_\_\_\_\_\_\_\_\_\_\_ IFFCO**
 
-101. **Where is the Headquarters of CSIR-Institute of Genomics and Integrative Biology located?**
+**Answer:** Not provided in source
 
-**Answer:** New Delhi
+SBI Clerk Mains Exam · Shift 1 · 2021 · Agricultural Innovation · Current Affairs
 
-RBI Assistant Mains 2020 · 2020 · Research Institution HQ · Static GK
+140. **Which Country created the new world record for the World's fastest Internet speed at 319 Terabytes per second (Tbps)?**
 
-102. **SAARC country Central Banks mismatched?**
+**Answer:** Japan
 
-**Answer:** Bank of Bhutan
+SBI Clerk Mains Exam · Shift 1 · 2021 · Internet Speed Record · Current Affairs
 
-RBI Assistant Mains 2020 · 2020 · Central Banks · Static Banking & Finance
+141. **The FAME II Scheme was launched by the government to provide support to EV for replacing the traditional ICE vehicles. What does 'C' stand for in ICE?**
 
-103. **Headquarters of the United Nations Development Program?**
+**Answer:** Internal Combustion Engine
 
-**Answer:** New York, USA
+SBI Clerk Mains Exam · Shift 2 · 2021 · EV Technology · Current Affairs
 
-SBI Clerk Mains 2020 · Shift 1 · 2020 · UNDP Headquarters · Static GK
+142. **Which is India's 1st fully electrified Railway Zone?**
 
-104. **Which country signs a peace deal with Israel?**
+**Answer:** West Central Railways
 
-**Answer:** UAE
+SBI Clerk Mains Exam · Shift 2 · 2021 · Railway Electrification · Current Affairs
 
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Diplomatic Relations · Current Affairs
+143. **China developed the World's fastest Maglev \_\_\_\_\_\_\_\_ Train**
 
-**2019 Examinations**
+**Answer:** Not provided in source
 
-105. **Which of the following is not a member of BIMSTEC**
+SBI Clerk Mains Exam · Shift 2 · 2021 · Rail Technology · Current Affairs
 
-**Answer:** Bangladesh, India, Myanmar, Sri Lanka, Thailand, Nepal, and Bhutan
+144. **Which two countries have done wind tunnel tests before India?**
 
-CWC Junior Superintendent Mains Exam 2019 · 2019 · BIMSTEC Members · Covered in AC
+**Answer:** US and Russia
 
-106. **The Managing Director of the International Monetary Fund(IMF)?**
+SBI PO Mains Exam · 2021 · Wind Tunnel Tech · Current Affairs
 
-**Answer:** Kristalina Georgieva
-
-EPFO Assistant Mains Exam 2019 · 2019 · International Appointments · Current Affairs
-
-107. **Asian Development Bank will provide how much dollar loan amount for a piped water supply project for rapidly urbanizing small towns, covering 3 lakh households, in Madhya Pradesh?**
-
-**Answer:** USD 275 million
-
-EPFO SSA Mains Exam 2019 · 2019 · ADB Loans · Current Affairs
-
-108. **The 35th ASEAN Summit 2019 was held in which country?**
-
-**Answer:** Bangkok, Thailand
-
-EPFO SSA Mains Exam 2019 · 2019 · ASEAN Summits · Current Affairs
-
-109. **Which country has been removed from the gray list from the Financial Action Task Force(FATF) to monitoring under its on-going global anti-money laundering and countering the financing of terrorism (AML/CFT) compliance process?**
-
-**Answer:** Sri Lanka
-
-EPFO SSA Mains Exam 2019 · 2019 · Financial Oversight · Current Affairs
-
-110. **The headquarters of WTO is located in**
-
-**Answer:** Geneva, Switzerland
-
-ESIC UDC Mains Exam 2019 · 2019 · Global Organizations · Static Banking & Finance
-
-111. **Who is the Chief Economist of IMF**
-
-**Answer:** Gita Gopinath
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · IMF Leadership · Covered in AC
-
-112. **In May 2019, 4th meeting of Quadrilateral Security dialogue in Bangkok. Which of the following countries is not part of the meeting?**
-
-**Answer:** (China, Australia, India, USA, Japan) China\[The Quadrilateral Security Dialogue (QSD, also known as the Quad) is an informal strategic dialogue between the United States, Japan, Australia and India\]
-
-FCI Mains Exam 2019 · 2019 · International Relations · Covered in AC
-
-113. **India has become Vice Chair Regional head of the Asia Pacific region of which organization for a period of two years from July 2018 to June 2020**
-
-**Answer:** World Custom Organization
-
-FCI Mains Exam 2019 · 2019 · International Appointments · Covered in AC
-
-114. **Which has become the first Arab country to be granted full membership of the Financial Action Task Force (FATF)?**
-
-**Answer:** Saudi Arabia
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · FATF Membership · Covered in AC
-
-115. **\_\_\_\_ call for an open Indo-Pacific region**
-
-**Answer:** (India, Australia, Japan, US)
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Geopolitical Groups · Covered in AC
-
-116. **BOND-I is launched by**
-
-**Answer:** World Bank
-
-IBPS Clerk Mains Exam 2019 · 2019 · World Bank Initiatives · Covered in AC
-
-117. **Which Bank has endorsed $25-30 billion plan for India for the 2019-22 period?**
-
-**Answer:** -World Bank
-
-IBPS Clerk Mains Exam 2019 · 2019 · Development Funding · Covered in AC
-
-118. **How many countries have signed the International Solar Alliance(ISA) framework?**
-
-**Answer:** 83
-
-IBPS PO Main Exam 2019 · 2019 · Global Alliances · Current Affairs
-
-119. **Where is the headquarters of Ujjivan Small Finance Bank?**
-
-**Answer:** Bengaluru
-
-IBPS PO Main Exam 2019 · 2019 · Bank Headquarters · Static Banking & Finance
-
-120. **The headquarters of the Asian Development Bank(ADB)**
-
-**Answer:** Manila, Philippines
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · International Bank · Covered in AC
-
-121. **Headquarters of Think Tank Atlantic council**
-
-**Answer:** Washington DC, US
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Global Think Tank · Current Static GK
-
-122. **The Headquarters of OECD**
-
-**Answer:** Paris, France
-
-IBPS RRB PO Mains Exam 2019 · 2019 · OECD Headquarters · Covered in AC
-
-123. **Which of the following organization is celebrated its 100th anniversary?**
-
-**Answer:** International Labour Organization(ILO)
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Centenary Celebrations · Covered in AC
-
-124. **Which of the following country is not a member of BRICS?**
-
-**Answer:** Sri Lanka
-
-IBPS RRB PO Mains Exam 2019 · 2019 · BRICS Membership · Covered in AC
-
-125. **Which of the following country is not a member of G7?**
-
-**Answer:** Russia
-
-IBPS RRB PO Mains Exam 2019 · 2019 · G7 Membership · Covered in AC
-
-126. **Headquarters of the World Economic Forum (WEF) is located in**
-
-**Answer:** Cologny-Geneva, Switzerland
-
-IDBI Assistant Manager Exam 2019 · 2019 · WEF Headquarters · Covered in AC
-
-127. **In FATF, "T" stands for**
-
-**Answer:** Task(Financial Action Task Force (FATF))
-
-IDBI Assistant Manager Exam 2019 · 2019 · FATF Terminology · Covered in AC
-
-128. **ADB(Asian Development Bank) Headquarters**
-
-**Answer:** Manila, Philippines
-
-IDBI Assistant Manager Exam 2019 · 2019 · ADB Headquarters · Covered in AC
-
-129. **The Generalized System of Preference recently in news. Which country has this trade program?**
-
-**Answer:** US
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Trade Programs · Covered in AC
-
-130. **UNSD goals for 2030 are**
-
-**Answer:** 17
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · UNSDG Goals · Covered in AC
-
-131. **Comptroller and Auditor General of India Rajiv Mehrishi has been elected as**
-
-**Answer:** External Auditor of the World Health Organization (WHO).
-
-LIC AAO Mains Exam 2019 · 2019 · International Appointments · Covered in AC
-
-132. **The headquarters of UN-Habitat**
-
-**Answer:** Nairobi, Kenya
-
-LIC AAO Mains Exam 2019 · 2019 · Agency Headquarters · Covered in AC
-
-133. **Which of the following country is not part of G7?**
-
-**Answer:** Options: 1. France
-
-LIC HFL Assistant Exam 2019 · 2019 · G7 Membership · Static GK
-
-134. **Australia. Answer**
-
-**Answer:** 5. Australia; G7 Countries\[Canada, France, Germany, Italy, Japan, the United Kingdom, and the United States\]
-
-LIC HFL Assistant Exam 2019 · 2019 · G7 Membership · Covered in AC
-
-135. **UIIC Headquarters located in**
-
-**Answer:** Chennai
-
-NIACL AO Mains Exam 2019 · 2019 · Insurance Company HQ · Covered in AC
-
-136. **Where is the headquarters of The International Atomic Energy Agency (IAEA)?**
-
-**Answer:** Vienna, Austria
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Global Organization HQ · Static GK
-
-137. **Where is the headquarters of UN-Habitat?**
-
-**Answer:** Nairobi, Kenya
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Global Organization HQ · Static GK
-
-138. **The headquarters of UNESCO is located in**
-
-**Answer:** Paris, France
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · UNESCO Headquarters · Static GK
-
-139. **Where is the headquarters of the "International Solar Alliance"?**
-
-**Answer:** Gurugram
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Solar Alliance HQ · Static GK
-
-140. **The headquarters of Interpol is located in**
-
-**Answer:** Lyon, France
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Interpol HQ · Static GK
-
-141. **Which country has announced to abolish the "kafala system"?**
-
-**Answer:** Qatar
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Labour System · Current Affairs
-
-142. **Where is the headquarters of the "International Olympic Committee" is located?**
-
-**Answer:** Lausanne, Switzerland.
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Olympic Committee HQ · Static GK
-
-143. **Which country organizing the 2019 World Trade Organization (WTO) ministerial meeting of developing countries?**
-
-**Answer:** India
-
-Repco Bank Clerk Exam 2019 · 2019 · WTO Meetings · Covered in AC
-
-144. **The World Economic Situation and Prospects (WESP) report is published by**
-
-**Answer:** United Nations
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Global Reports · Covered in AC
-
-145. **The Headquarters of National Institute of panchayat raj located at**
+145. **Where is Dr. APJ Abdul Kalam Missile Complex located, in which India's first advanced Hypersonic Wind Tunnel (HWT) test facility was inaugurated?**
 
 **Answer:** Hyderabad
 
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Institutional HQs · Static GK
-
-146. **The number of countries in BIMSTEC (Bay of Bengal Initiative for Multi-Sectoral Technical and Economic Cooperation)**
-
-**Answer:** 7; The BIMSTEC members-Bangladesh, India, Myanmar, Sri Lanka, Thailand, Nepal, and Bhutan.
-
-SIB PO Exam 2019 · 2019 · BIMSTEC Member Countries · Covered in AC
-
-15. **Indian Polity & Constitution** **75 Qs**
-
-**Years Covered:** 2026 (4) · 2025 (9) · 2024 (5) · 2023 (17) · 2022 (10) · 2021 (8) · 2020 (1) · 2019 (21) **Key Sub-Topics:** Constitutional Appointments · Parliamentary Affairs · Constituency Details · Union Territories · Presidential Powers · Indian Constitution Schedules
-
-**2026 Examinations**
-
-1. **How many Union Territories in India have their own Legislative Assembly?**
-
-**Answer:** 3 (Delhi, Puducherry, Jammu & Kashmir
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Union Territories · Static GK
-
-2. **Who administers the oath of office to the President of India?**
-
-**Answer:** Chief Justice of India
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Constitutional Appointments · Static GK
-
-3. **Which authority is appointed by the President of India?**
-
-**Answer:** All the above (Election Commissioners, Attorney General, Supreme/High Court Judge, CJI)
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Presidential Powers · Static GK
-
-4. **Under which Schedule of the Constitution of India are seats in the Rajya Sabha allocated to the States and Union Territories?**
-
-**Answer:** Fourth Schedule
-
-SBI PO Mains Exam 2026 · 2026 · Indian Constitution Schedules · Static GK
-
-**2025 Examinations**
-
-5. **Nirmala Sitharaman is the minister of which department other than finance?**
-
-**Answer:** Corporate Affairs
-
-IBPS Clerk Mains Exam 2025 · 2025 · Union Cabinet Ministers · Current Affairs
-
-6. **2nd longest serving Prime Minister**
-
-**Answer:** Narendra Modi
-
-IBPS Clerk Mains Exam 2025 · 2025 · Political History · Current Affairs
-
-7. **The tenure of the Legislative Assembly will end in which Indian state in 2026, with elections scheduled for April-May 2026?**
-
-**Answer:** All the Above
-
-IBPS Clerk Mains Exam 2025 · 2025 · Electoral Cycles · Current Affairs
-
-8. **e-EPIC Card, the digital version of voter ID card issued by the Election Commission**
-
-**Answer:** How many digits does it contain - 10
-
-IBPS PO Mains Exam 2025 · 2025 · Electoral Systems · Current Static GK
-
-9. **In the Lok Sabha, how many seats are currently reserved for Scheduled Tribes (STs) based on their population?**
-
-**Answer:** 47
-
-RRB PO Mains Exam 2025 · 2025 · Parliamentary Seats · Static GK
-
-10. **Who appoints the Election Commissioner of India?**
-
-**Answer:** President of India
-
-RRB PO Mains Exam 2025 · 2025 · Constitutional Authorities · Static GK
-
-11. **Under the Right to Information (RTI) Act, what is the application fee for an applicant belonging to the Below Poverty Line (BPL) category?**
-
-**Answer:** No fee
-
-RRB PO Mains Exam 2025 · 2025 · RTI Regulations · Static GK
-
-12. **Who translated the Constitution of India into the English language?**
-
-**Answer:** Prem Behari Narain Raizada
-
-RRB PO Mains Exam 2025 · 2025 · Constitution Origins · Static GK
-
-13. **Which of the following is/are Members of the drafting committee of the constitution?**
-
-**Answer:** Alladi Krishnaswami Ayyar
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Constitutional Committee · Static GK
-
-**2024 Examinations**
-
-14. **Which of the following are the different revenue sources of the Consolidated fund of India?**
-
-**Answer:** Indirect Taxes, Direct Taxes, Government Services, Profits and Dividends from Public Sector Enterprises, Proceeds from Disinvestment, Loan Recoveries and Debt Repayments
-
-IBPS Clerk Mains Exam 2024 · 2024 · Consolidated Fund · Static GK
-
-15. **As the highest law officer in India, which of the following statements about the Attorney General of India (AGI) are correct?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Attorney General India · Static GK
-
-16. **The electronic voting machine (EVM) fully replaced the ballot paper in the \_\_\_\_\_\_\_\_\_\_ Lok Sabha elections, making it the first time EVMs were used across all parliamentary constituencies in India.**
-
-**Answer:** Not provided in source
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Electoral System Evolution · Static GK
-
-17. **For the 1st time which of the tribal community, Particularly Vulnerable Tribal Groups (PVTS) in country took part in the election process by casting their votes**
-
-**Answer:** Shompen tribes
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Tribal Electoral Rights · Current Affairs
-
-18. **How many votes can be recorded in an EVM (Electronic Voting Machine)?**
-
-**Answer:** 2000
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Voting Technology Spec · Static GK
-
-**2023 Examinations**
-
-19. **Question related to the Cinematograph Amendment Bill.**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Amendment Legislation · Current Affairs
-
-20. **Who chaired the 8-member Committee on 'One Nation One Election' formed by GoI?**
-
-**Answer:** Former President Ram Nath Kovind
-
-IBPS PO Mains Exam 2023 · 2023 · Committees and Commissions · Current Affairs
-
-21. **What is the role of Prime Minister of India?**
-
-**Answer:** -Cabinet Head
-
-IBPS RRB OA 2023 · 2023 · Executive Powers · Static GK
-
-22. **Which of the following Is/are true about the post office amendment Bill?**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · Post Office Bill · Current Affairs
-
-23. **Which of the following is governor of UT in India?**
-
-**Answer:** -
-
-IBPS RRB OA 2023 · 2023 · UT Administration · Static GK
-
-24. **Who is the chairman of Rajya Sabha Monsoon Meeting held in July 2023?**
-
-**Answer:** Vice President of India, ex-officio Chairman of Rajya Sabha Jagdeep Dhankhar
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Parliamentary Affairs · Current Affairs
-
-25. **Which of the following is not a Supreme court Judge?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Judiciary · Static GK
-
-26. **The Union Cabinet approved the extension of the term of the 22nd Law Commission of India up to \_\_\_\_\_\_\_\_\_\_.-31st August, 2024**
-
-**Answer:** Not provided in source
-
-LIC AAO mains exam 2023 · 2023 · Law Commission Extension · Current Affairs
-
-27. **In India, who is responsible for enforcing account and audit regulations?**
-
-**Answer:** Comptroller and Auditor General
-
-LIC ADO Mains Examination 2023 · 2023 · Constitutional Bodies · Static GK
-
-28. **What were the five verdicts given by the Super Court Judges regarding the Election Commission, Chief Election Commission appointed by the Prime Minister of India, \_\_\_\_\_\_\_ and the opposition leader of Lok Sabha ?**
-
-**Answer:** Chief Justice of India
-
-LIC ADO Mains Examination 2023 · 2023 · Judicial Verdicts · Current Affairs
-
-29. **Section 8 of companies act 2013 is which section of companies act 1956?**
-
-**Answer:** 25
-
-RBI Assistant MAINS Exam 2023 · 2023 · Company Law Sections · Static GK
-
-30. **The Chief Information Commissioner (CIC) has appointed under which Section of RTI Act 2005?**
-
-**Answer:** Section 12(3)
-
-RBI Assistant MAINS Exam 2023 · 2023 · RTI Act Provisions · Static GK
-
-31. **Who among the following is not appointed by the President of India?**
-
-**Answer:** Solicitor General of India
-
-RBI Assistant MAINS Exam 2023 · 2023 · Constitutional Appointments · Static GK
-
-32. **When the National Flag of India was adopted by the constituent assembly?**
-
-**Answer:** 22 July 1947
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · National Flag Adoption · Static GK
-
-33. **The Central government created a new Ministry of Co-operation on \_\_\_\_\_\_\_\_\_ .- 06th July 2021**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Ministry of Cooperation · Current Affairs
-
-34. **The Foreign Contribution Regulation Act (FCRA) comes under which ministry?**
-
-**Answer:** Ministry of Home Affairs
-
-SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · FCRA Ministry Oversight · Static GK
-
-35. **In which Article of Indian Constitution, the Union Budget is referred as the Annual Financial Statement (AFS)?**
-
-**Answer:** Article 112
-
-SBI PO MAINS Exam 2023 · 2023 · Annual Financial Statement · Static GK
-
-**2022 Examinations**
-
-36. **Who appoints the Judges of High Court of India?**
-
-**Answer:** President
-
-ESIC UDC Mains Exam 2022 · 2022 · Judicial Appointments · Static GK
-
-37. **Which Schedules of the Constitution of India contain provisions regarding anti-defection Act?**
-
-**Answer:** 10th
-
-IBPS CLERK Mains Exam 2022 · 2022 · Anti-Defection Law · Static GK
-
-38. **Which of these organisations is a part of CAPF?**
-
-**Answer:** (i)CRPF
-
-IBPS CLERK Mains Exam 2022 · 2022 · Security Forces · Static GK
-
-39. **In October 2017, President of India Ram Nath Kovind notified a five-member Commission headed by \_\_\_\_\_\_\_\_ to explore the idea of OBC sub-categorisation.**
-
-**Answer:** Not provided in source
-
-IBPS CLERK Mains Exam 2022 · 2022 · Commission Reports · Current Static GK
-
-40. **Which state government has recently banned online gambling?**
-
-**Answer:** Tamil Nadu
-
-IBPS PO Mains Exam 2022 · 2022 · State Laws · Current Affairs
-
-41. **Competition Commission of India (CCI) composed of a Chairperson and \_\_\_\_\_\_\_ members appointed by the Central Government.- 6**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · Regulatory Bodies · Static GK
-
-42. **How many Lok Sabha Sessions are normally conducted in a year?**
-
-**Answer:** -3 (Budget, Monsoon, Winter)
-
-IBPS PO Mains Exam 2022 · 2022 · Parliamentary Sessions · Static GK
-
-43. **What is the maximum age for giving pre-education to children under article 45 of the Indian Constitution?**
-
-**Answer:** 14 years
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Directive Principles · Static GK
-
-44. **Statement-based questions about the President of India, Age, Supreme court appointment, Rajya Sabha. -**
-
-**Answer:** Not provided in source
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Presidential Qualifications · Static GK
-
-45. **Which Schedule defines the powers & functions of States & Union Territories in India?**
-
-**Answer:** -Seventh Schedule
-
-SBI PO Mains Exam 2022 · 2022 · Constitutional Schedules · Static GK
-
-**2021 Examinations**
-
-46. **Who is the chairperson of National Disaster Management Authority(NDMA)?**
-
-**Answer:** PM of India
-
-IBPS Clerk Mains Exam · 2021 · Statutory Bodies · Static GK
-
-47. **What is the total strength (Elected & Nominated) of West Bengal Assembly?**
-
-**Answer:** 295 (294 Elected+1 Anglo Indian)
-
-IBPS Clerk Mains Exam · 2021 · Legislative Assembly · Static GK
-
-48. **OTT like Netflix etc came under which ministry?**
-
-**Answer:** Ministry of Information and Broadcasting
-
-IBPS PO Mains Exam · 2021 · Ministry Jurisdiction · Current Affairs
-
-49. **The Ministry of Labour & Employment recently merged 29 Central Labour Laws into \_\_\_ broad legislations. 4**
-
-**Answer:** Not provided in source
-
-IBPS RRB Clerk Mains Exam · 2021 · Labour Law Legislations · Current Affairs
-
-50. **National Council for Transgender Persons comes under which ministry ?**
-
-**Answer:** Social empowerment and justice
-
-IBPS RRB Clerk Mains Exam · 2021 · Transgender Council ministry · Current Affairs
-
-51. **National Productivity Council comes under which ministry?**
-
-**Answer:** Ministry of Commerce
-
-IBPS RRB Clerk Mains Exam · 2021 · NPC parent ministry · Static GK
-
-52. **What is the new name given to the 'Model Rental Act'?**
-
-**Answer:** Model Tenancy Act'
-
-IBPS RRB PO Mains Exam · 2021 · Legislative Acts · Current Affairs
-
-53. **What is the maximum time allocated for a RTI response?**
-
-**Answer:** 30 days
-
-IBPS RRB PO Mains Exam · 2021 · RTI act provisions · Static GK
+SBI PO Mains Exam · 2021 · Missile Complex Location · Current Affairs
 
 **2020 Examinations**
 
-54. **Who appoints the Solicitor General of India?**
+146. **Which organisation will build 5 young scientist laboratories?**
 
-**Answer:** President of India
+**Answer:** DRDO.
 
-RBI Assistant Mains 2020 · 2020 · Constitutional Appointments · Static GK
+IBPS Clerk Mains Exam 2020 · 2020 · DRDO Lab setup · Current Affairs
+
+147. **Exercise tiger triumph was conducted between India and which country?**
+
+**Answer:** USA.
+
+IBPS Clerk Mains Exam 2020 · 2020 · Military exercise · Current Affairs
+
+148. **Training to astronauts for the gaganyaan mission will be provided in which country?**
+
+**Answer:** Russia.
+
+IBPS Clerk Mains Exam 2020 · 2020 · Gaganyaan mission · Current Affairs
+
+149. **The govt plans to launch new rocket launch pad in which Indian state?**
+
+**Answer:** Tamil nadu.
+
+IBPS Clerk Mains Exam 2020 · 2020 · Rocket launch pad · Current Affairs
+
+150. **Which organisation has put 450 of its patents for free access to industries for commercial exploitation?**
+
+**Answer:** DRDO.
+
+IBPS Clerk Mains Exam 2020 · 2020 · DRDO patent access · Current Affairs
+
+151. **The Indian Coast Guard ship CGS C-452, designed and built by?**
+
+**Answer:** Larsen & Toubro Limited
+
+RBI Assistant Mains 2020 · 2020 · Indian Coast Guard · Current Affairs
+
+152. **Which is the Navy aircraft carrier decommissioned recently?**
+
+**Answer:** INS Viraat
+
+RBI Assistant Mains 2020 · 2020 · Naval Vessels · Current Affairs
+
+153. **Malabar Naval exercise 2020 Phase- I is conducted in?**
+
+**Answer:** Bay of Bengal
+
+RBI Assistant Mains 2020 · 2020 · Naval Exercises · Current Affairs
+
+154. **Which organisation handed over the last of the Five AH-64E Apache attack helicopters to the Indian Air Force (IAF)?**
+
+**Answer:** Boeing
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Defence Deals · Current Affairs
+
+155. **What is the abbreviation of AI?**
+
+**Answer:** Artificial intelligence (AI)
+
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Tech Terminology · Static GK
 
 **2019 Examinations**
 
-55. **Who is the present governor of Telangana?**
+156. **Two-week-long mega air exercise, Garuda carry out between**
 
-**Answer:** Dr. Tamilisai Soundararajan
+**Answer:** India and France
 
-EPFO SSA Mains Exam 2019 · 2019 · Governors of States · Current Affairs
+CWC Junior Superintendent Mains Exam 2019 · 2019 · Military Exercises · Covered in AC
 
-56. **Who is the 1st Lokpal of India**
+157. **Which becomes India's first metro to receive power from waste-to-energy**
 
-**Answer:** Pinaki Chandra Ghose
+**Answer:** Delhi Metro
 
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Constitutional Post Holder · Covered in AC
+CWC Junior Superintendent Mains Exam 2019 · 2019 · Energy Initiatives · Covered in AC
 
-57. **The Indian National Congress party won how many seats in 2019 Indian general election**
+158. **and India as a Permanent Partners in which exercise?**
 
-**Answer:** 52 seats
+**Answer:** Malabar Exercise
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · General Election Results · Current Affairs
+EPFO Assistant Mains Exam 2019 · 2019 · Military Exercises · Current Affairs
 
-58. **Chairman of Rajyasabaha**
+159. **Which country unveils 'Bavar 373' Long-range air defense system launching 12 missiles to a range of up to 250km?**
 
-**Answer:** Venkaiah Naidu
+**Answer:** Iran
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Parliamentary Chairperson · Covered in AC
+EPFO SSA Mains Exam 2019 · 2019 · Defence Tech · Current Affairs
 
-59. **The first voting machine in the country was used in Paravoor. The testing was carried out in the 1982 polls. Paravoor is located in**
+160. **Which country carried out a series of large scale multinational military exercise with China, India and Pakistan 'TSENTR-2019' as a part of shanghai cooperation organization (SCO) in the military drill?**
 
-**Answer:** Kerala
+**Answer:** Russia
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Election History Facts · Static GK
+EPFO SSA Mains Exam 2019 · 2019 · Military Exercises · Current Affairs
 
-60. **The Lokayukta (also Lok Ayukta) is an anti-corruption ombudsman organization in**
+161. **India's first atomic power plant located in**
 
-**Answer:** State Level
+**Answer:** Maharashtra
 
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Anti-Corruption Body Structure · Static GK
+ESIC UDC Mains Exam 2019 · 2019 · Power Plants · Covered in AC
 
-61. **Who is not a speaker of Loksabha?**
+162. **Mission Sakthi is a Project of DRDO with**
 
-**Answer:** Snehlata Srivastava among option given( OM birla, Snehlata Srivastava, Meira Kumar, Sumitra Mahajan)
+**Answer:** ISRO
 
-FCI Mains Exam 2019 · 2019 · Parliamentary Affairs · Static GK
+ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Defence Space Mission · Covered in AC
 
-62. **Public Sector Enterprises (PSEs) comes under**
+163. **To avoid rain accident due to visual constrain Indian Railway has launched which system?**
 
-**Answer:** Ministry of Heavy Industries and Public Enterprises
+**Answer:** Tri-Netra
 
-IBPS Clerk Mains Exam 2019 · 2019 · Government Ministries · Static GK
+FCI Mains Exam 2019 · 2019 · Technology Initiatives · Covered in AC
 
-63. **Which Section Electoral bonds comes under?**
+164. **Light Combat Aircraft developed by HAL which was launched recently**
 
-**Answer:** Section -29A
+**Answer:** Tejas
 
-IBPS PO Main Exam 2019 · 2019 · Legal Framework · Current Static GK
+IBPS Clerk Mains Exam 2019 · 2019 · Defence Technology · Covered in AC
 
-64. **The First Deputy PM of India**
+165. **India - Australia air exercise**
 
-**Answer:** Vallabhbhai Patel
+**Answer:** Pitch Black
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Constitutional History · Covered in AC
+IBPS Clerk Mains Exam 2019 · 2019 · Military Exercise · Covered in AC
 
-65. **Which is the first constituency in India where a Lok Sabha election has been canceled because of cash for votes?**
+166. **Which institute has created the first-ever 'Indian brain atlas'(IBA) in collaboration with the Department of Imaging Sciences and Interventional Radiology, Sree Chitra Tirunal Institute for Medical Sciences and Technology (SCTIMST)?**
 
-**Answer:** Vellore, Tamil Nadu
+**Answer:** (IIIT-H) International Institute of Information Technology Hyderabad
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Election Commission · Static GK
+IBPS PO Main Exam 2019 · 2019 · Scientific Research · Current Affairs
 
-66. **How many Rajya Sabha members retire every two years?**
+167. **OPERATION SUNRISE**
 
-**Answer:** 1/3
+**Answer:** 2, a three-week-long joint coordinated operation carried out by armies of India and Myanmar
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Rajya Sabha Structure · Static GK
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Joint Military Exercise · Covered in AC
 
-67. **Article 19 Freedom of the Indian constitution is not related to**
+168. **NASA plans to send a drone to Saturn's biggest moon, Titan named**
 
-**Answer:** to move freely all over the world
+**Answer:** Dragonfly
 
-IBPS RRB PO Mains Exam 2019 · 2019 · Fundamental Rights · Static GK
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Space Mission · Covered in AC
 
-68. **Department for Promotion of Industry and Internal Trade under the**
+169. **Which space agency launched the first manned mission to land on the Moon, Apollo 11**
 
-**Answer:** Ministry of Commerce and Industry.
+**Answer:** NASA
 
-IDBI Assistant Manager Exam 2019 · 2019 · Government Departments · Covered in AC
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Space History · Covered in AC
 
-69. **Lok Sabha constituency of Arjun Munda**
+170. **Indian Navy's Service Selection Board Inaugurated at**
 
-**Answer:** Khunti, Jharkhand
+**Answer:** Kolkata
 
-LIC AAO Mains Exam 2019 · 2019 · Constituency Details · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · Defence Infrastructure · Covered in AC
 
-70. **Lok Sabha constituency of Mahendra Nath Pandey**
+171. **Which company becomes 'first' Indian shipyard to deliver 100 warships**
 
-**Answer:** Chandauli, Uttar Pradesh
+**Answer:** GRSE(Garden Reach Ship Builders and Engineers Ltd)
 
-LIC AAO Mains Exam 2019 · 2019 · Constituency Details · Covered in AC
+IBPS RRB PO Mains Exam 2019 · 2019 · Defence Production · Covered in AC
 
-71. **The Constituency of Piyush Goyal, the Minister of Railways and Minister of Commerce is**
+172. **Which Chinese app was banned in April by high Court in India?**
 
-**Answer:** - Rajya Sabha, Maharashtra
+**Answer:** Tik Tok
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Political Constituencies · Current Affairs
+IBPS RRB PO Mains Exam 2019 · 2019 · Digital Regulations · Current Affairs
 
-72. **Which article of our constitution says that "no person who is arrested shall be detained in custody without being informed, as soon as maybe?**
+173. **Akademik Lomonosov, the world's first floating nuclear power plant (FNPP) located in**
 
-**Answer:** Article 22
+**Answer:** Russia.
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Constitutional Article · Static GK
+IDBI Assistant Manager Exam 2019 · 2019 · Nuclear Energy · Covered in AC
 
-73. **How many members are there in the Ayodhya land dispute committee?**
+174. **Which has become the 1,600th station in India to have fast and free public Wi-Fi access?**
 
-**Answer:** 3
+**Answer:** Santacruz railway station on the Mumbai suburban network
 
-Repco Bank Clerk Exam 2019 · 2019 · Judicial Committees · Covered in AC
+IDBI Assistant Manager Exam 2019 · 2019 · Railway Technology · Covered in AC
 
-74. **The Lok Sabha constituency of Arjun Munda**
+175. **Who becomes First Woman To Co-Pilot Indigenously Built Tejas Fighter Jet?**
 
-**Answer:** Khunti, Jharkhand
+**Answer:** PV Sindhu
 
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Constituencies · Covered in AC
+IDBI Assistant Manager Exam 2019 · 2019 · Aviation Milestones · Covered in AC
 
-75. **The youngest Member of Parliament to the 17th Lok Sabha**
+176. **Two Indian Navy warships took part in Chinese international fleet**
 
-**Answer:** Chandrani Murmu
+**Answer:** The destroyer INS Kolkata and tanker INS Shakti.
 
-SIB PO Exam 2019 · 2019 · Parliamentary Affairs · Covered in AC
+IDBI Assistant Manager Exam 2019 · 2019 · Naval Exercises · Covered in AC
 
-16. **Geography, National Parks & Ramsar** **148 Qs**
+177. **Indian Navy launches guided missile destroyer**
 
-**Years Covered:** 2026 (8) · 2025 (21) · 2024 (15) · 2023 (12) · 2022 (22) · 2021 (16) · 2020 (9) · 2019 (45) **Key Sub-Topics:** National Parks · Tiger Reserves · Indian Geography · Agriculture Production · Dams in India · Energy Infrastructure
+**Answer:** INS Imphal
 
-**2026 Examinations**
+IDBI Assistant Manager Exam 2019 · 2019 · Naval Vessels · Covered in AC
 
-1. **How many digits are there in Bhu-Aadhaar, also known as the Unique Land Parcel Identification Number (ULPIN)?**
+178. **The Simbex exercise was held between**
 
-**Answer:** 14 digits
+**Answer:** Indian Navy and the Republic of Singapore Navy
 
-IBPS PO Mains Exam 2026 · 2026 · Land Records · Current Static GK
+LIC AAO Mains Exam 2019 · 2019 · Military Exercises · Covered in AC
 
-2. **Identify the state where the Alluri Sitarama Raju International Airport, inaugurated by Prime Minister Narendra Modi in August 2026?**
+179. **The Indian Navy's first full-fledged Services Selection Board (SSB) is launched in**
+
+**Answer:** Kolkata
+
+LIC AAO Mains Exam 2019 · 2019 · Defence Infrastructure · Covered in AC
+
+180. **India's first block chain district in**
+
+**Answer:** Hyderabad, Telangana
+
+LIC AAO Mains Exam 2019 · 2019 · Emerging Technologies · Covered in AC
+
+181. **Shaheen-II, surface-to-surface ballistic missile is launched by**
+
+**Answer:** Pakistan
+
+LIC AAO Mains Exam 2019 · 2019 · Missile Systems · Covered in AC
+
+182. **NewSpace India Limited (NSIL)**
+
+**Answer:** The commercial arm of Indian Space Research Organisation (ISRO).
+
+LIC AAO Mains Exam 2019 · 2019 · Space Agencies · Covered in AC
+
+183. **The first ever metro project in India to receive power generated from a waste-to-energy plant**
+
+**Answer:** Delhi Metro
+
+LIC AAO Mains Exam 2019 · 2019 · Green Energy Initiatives · Covered in AC
+
+184. **What is the name of Chandrayaan 2 lander?**
+
+**Answer:** Vikram
+
+LIC HFL Assistant Exam 2019 · 2019 · Space Mission · Covered in AC
+
+185. **Vice-President M Venkaiah Naidu dedicated the country's longest electrified rail tunnel between Cherlopalli and Rapuru in**
 
 **Answer:** Andhra Pradesh
 
-IBPS PO Mains Exam 2026 · 2026 · Infrastructure · Current Affairs
+LIC HFL Assistant Exam 2019 · 2019 · Infrastructure Projects · Covered in AC
 
-3. **Udaipur Jheel recently Declared Ramsar Site is situated in which state ?**
+186. **Which of the following airport gets India's tallest ATC tower?**
 
-**Answer:** Bihar
+**Answer:** Indira Gandhi International Airport, Delhi
 
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Ramsar Sites · Current Static GK
+LIC HFL Assistant Exam 2019 · 2019 · Aviation Infrastructure · Covered in AC
 
-4. **Kamlang Wildlife Reserve is situated in which Indian state?**
+187. **Country's First 3-D Smart Traffic Signal Designed by**
+
+**Answer:** Students of Chitkara University, Chandigarh
+
+LIC HFL Assistant Exam 2019 · 2019 · Innovation · Covered in AC
+
+188. **India's first Hyperloop project will come up in**
+
+**Answer:** Maharashtra
+
+LIC HFL Assistant Exam 2019 · 2019 · Transport Projects · Covered in AC
+
+189. **The second edition of the India-Myanmar bilateral army exercise, IMBEX 2018-19, commenced in**
+
+**Answer:** Chandigarh.
+
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Bilateral Military Exercises · Covered in AC
+
+190. **Joint Military Exercise between India & SriLanka is known as**
+
+**Answer:** Mitra Shakti
+
+NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · Bilateral Military Exercises · Covered in AC
+
+191. **India-Maldives joint military exercise 'Ex EKUVERIN**
+
+**Answer:** 2019' culminated with an impressive closing ceremony held in- Pune
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Military Exercises · Current Affairs
+
+192. **Which of the following organization has launched the "Project Netra"?**
+
+**Answer:** ISRO (Network for space object Tracking and Analysis)
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Space Projects · Current Affairs
+
+193. **The unpiloted H-2B Rocket, the world's biggest transport spaceship has been into space by which country?**
+
+**Answer:** Japan
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Space Missions · Current Affairs
+
+194. **Recently, INS Khanderi was commissioned into the Indian Navy at which Port?**
+
+**Answer:** Mazagaon Docks, Mumbai
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Naval Commissioning · Current Affairs
+
+195. **What is the name of the exercise which India has conducted near China border in eastern Ladakh?**
+
+**Answer:** Chang Thang
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Military Exercises · Current Affairs
+
+196. **Who is the manufacturer of Apache Helicopter?**
+
+**Answer:** Boeing
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Defence Procurement · Current Affairs
+
+197. **Indian Army's biggest mountain combat exercise 'Him Vijay' was conducted in which of the following states**
 
 **Answer:** Arunachal Pradesh
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Military Exercises · Current Affairs
+
+198. **Which exercise recently has been conducted between India-US?**
+
+**Answer:** Vajra Prahar
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Military Exercise · Current Affairs
+
+199. **Where is the exercise "ShinyuuMaitri" between India and Japan held?**
+
+**Answer:** West Bengal.
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Military Exercise · Current Affairs
+
+200. **Which country tested an unarmed intercontinental ballistic missile Minuteman III?**
+
+**Answer:** USA
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Missile Testing · Current Affairs
+
+201. **Which country has recently launched a new remote sensing satellite Gaofen-10?**
+
+**Answer:** China
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Satellite Launch · Current Affairs
+
+202. **World's first artificial intelligence university has been opened in which country?**
+
+**Answer:** Abu Dhabi, UAE
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · AI University · Current Affairs
+
+203. **Which airline has become the first in the world to use a taxi boat on A320 aircraft with passengers on board?**
+
+**Answer:** Air India
+
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Aviation Tech · Current Affairs
+
+204. **The first woman to fly Hawk jet is from**
+
+**Answer:** India
+
+Repco Bank Clerk Exam 2019 · 2019 · Aviation Milestones · Covered in AC
+
+205. **The Indian Navy launched fourth Stealth Scorpene-Class submarine**
+
+**Answer:** 'INS Vela' at state-owned Mazagon Dock Shipbuilders Limited (MDL) in Mumbai, Maharashtra.
+
+Repco Bank Clerk Exam 2019 · 2019 · Naval Assets · Covered in AC
+
+206. **Indian Army constructs the longest cable suspension bridge on Indus river to link villages in Leh**
+
+**Answer:** Maitri Bridge
+
+Repco Bank Clerk Exam 2019 · 2019 · Military Infrastructure · Covered in AC
+
+207. **Which of the following space agency is to send Dragonfly drone to explore Titan, Saturn's largest moon?**
+
+**Answer:** NASA
+
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Space Missions · Covered in AC
+
+208. **Which organization developed a model blockchain platform in India?**
+
+**Answer:** -IDRBT, (Institute for Development and Research in Banking Technology)
+
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Blockchain Technology · Current Affairs
+
+209. **NASA's PUNCH mission for the purpose of**
+
+**Answer:** a New Mission to Study the Sun
+
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Space Missions · Covered in AC
+
+210. **Which of the following space agency has successfully launched its Soyuz-2.1a carrier rocket with a hydrometeorological satellite and 32 small satellites?**
+
+**Answer:** Russia
+
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Space Launches · Covered in AC
+
+211. **India has signed Rs.200 crore deal with \_\_\_\_\_\_ for acquiring Strum Ataka anti-tank missile**
+
+**Answer:** Russia
+
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Defence Deals · Covered in AC
+
+212. **CH-47F (I) Chinooks arrived for the Indian Air Force (IAF) at Mundra port in Gujarat. They are manufactured by**
+
+**Answer:** Boeing
+
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Defence Procurement · Covered in AC
+
+213. **Pinaka is a multiple rocket launcher produced in India and developed by the**
+
+**Answer:** Defence Research and Development Organisation(DRDO) for the Indian Army.
+
+SBI PO Mains Exam 2019 · 2019 · Missile Defense Systems · Covered in AC
+
+214. **The commercial arm of Indian Space Research Organisation (ISRO)**
+
+**Answer:** New Space India Limited (NSIL)
+
+SBI PO Mains Exam 2019 · 2019 · Space Agency Arms · Covered in AC
+
+215. **Which mission aims to send Indians to space by December 2021: ISRO**
+
+**Answer:** Gaganyaan mission
+
+SIB Clerk Exam 2019 · Shift 1 · 2019 · Space Exploration · Covered in AC
+
+216. **Which has become the first-ever metro project in the country to generate and receive power from a waste-to-energy plant?**
+
+**Answer:** Delhi Metro
+
+SIB Clerk Exam 2019 · Shift 1 · 2019 · Infrastructure Technology · Covered in AC

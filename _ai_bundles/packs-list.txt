@@ -1,4 +1,4 @@
-# Static Pack Manifest (inikashx-hub/ai-kb) · 350 KB/URL · Oldest-First
+# Static Pack Manifest (inikashx-hub/ai-kb) · <=30 KB/URL · Oldest-First
 
 ## distilled-all (All Distilled Knowledge (All Subjects) | 2 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p1.md
@@ -14,7 +14,7 @@
 ## english (English (All · Oldest-First) | 1 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/english-p1.md
 
-## miscellaneous (Miscellaneous (All · Oldest-First) | 97 part(s))
+## miscellaneous (Miscellaneous (All · Oldest-First) | 72 part(s))
 - Topic Index (>20 parts): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-index-p1.md | https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-index-p2.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p1.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p2.md
@@ -88,31 +88,6 @@
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p70.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p71.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p72.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p73.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p74.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p75.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p76.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p77.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p78.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p79.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p80.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p81.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p82.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p83.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p84.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p85.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p86.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p87.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p88.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p89.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p90.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p91.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p92.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p93.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p94.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p95.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p96.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p97.md
 
 ## chat-ai-knowledge-bundle-index-retrieva-l (Miscellaneous -> AI Knowledge Bundle Index Retrieval | 40 part(s))
 - Topic Index (>20 parts): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-index.md
@@ -157,34 +132,6 @@
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p39.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p40.md
 
-## chat-document (Miscellaneous -> Banking & Insurance General Awareness Compendium | 25 part(s))
-- Topic Index (>20 parts): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-index.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p1.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p2.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p3.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p4.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p5.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p6.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p7.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p8.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p9.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p10.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p11.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p12.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p13.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p14.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p15.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p16.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p17.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p18.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p19.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p20.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p21.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p22.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p23.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p24.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p25.md
-
 ## chat-fixing-github-actions-workflow-error (Miscellaneous -> Fixing GitHub Actions Workflow Errors | 13 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p1.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p2.md
@@ -220,3 +167,73 @@
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p17.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p18.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p19.md
+
+## document-ch01-rbi-monetary-policy (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 1. RBI & Monetary Policy | 3 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch01-rbi-monetary-policy-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch01-rbi-monetary-policy-p2.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch01-rbi-monetary-policy-p3.md
+
+## document-ch02-banking-financial-awareness (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 2. Banking & Financial Awareness | 5 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p2.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p3.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p4.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p5.md
+
+## document-ch03-indian-economy-union-budget (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 3. Indian Economy & Union Budget | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch03-indian-economy-union-budget-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch03-indian-economy-union-budget-p2.md
+
+## document-ch04-government-schemes-initiatives (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 4. Government Schemes & Initiatives | 3 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch04-government-schemes-initiatives-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch04-government-schemes-initiatives-p2.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch04-government-schemes-initiatives-p3.md
+
+## document-ch05-appointments-resignations (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 5. Appointments & Resignations | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch05-appointments-resignations-p1.md
+
+## document-ch06-awards-honours (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 6. Awards & Honours | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch06-awards-honours-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch06-awards-honours-p2.md
+
+## document-ch07-summits-conferences-events (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 7. Summits, Conferences & Events | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch07-summits-conferences-events-p1.md
+
+## document-ch08-reports-indices-rankings (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 8. Reports, Indices & Rankings | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch08-reports-indices-rankings-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch08-reports-indices-rankings-p2.md
+
+## document-ch09-mous-partnerships-acquisitions (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 9. MoUs, Partnerships & Acquisitions | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch09-mous-partnerships-acquisitions-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch09-mous-partnerships-acquisitions-p2.md
+
+## document-ch10-science-technology-defence (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 10. Science, Technology & Defence | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch10-science-technology-defence-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch10-science-technology-defence-p2.md
+
+## document-ch11-sports-championships (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 11. Sports & Championships | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch11-sports-championships-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch11-sports-championships-p2.md
+
+## document-ch12-books-authors-obituaries (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 12. Books, Authors & Obituaries | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch12-books-authors-obituaries-p1.md
+
+## document-ch13-important-days-themes (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 13. Important Days & Themes | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch13-important-days-themes-p1.md
+
+## document-ch14-international-organisations-hq (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 14. International Organisations & HQ | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch14-international-organisations-hq-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch14-international-organisations-hq-p2.md
+
+## document-ch15-indian-polity-constitution (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 15. Indian Polity & Constitution | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch15-indian-polity-constitution-p1.md
+
+## document-ch16-geography-national-parks-ramsar (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 16. Geography, National Parks & Ramsar | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch16-geography-national-parks-ramsar-p1.md
+
+## document-ch17-art-culture-heritage (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 17. Art, Culture & Heritage | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch17-art-culture-heritage-p1.md
+
+## document-ch18-countries-capitals-general-stati (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 18. Countries, Capitals & General Static GK | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch18-countries-capitals-general-stati-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch18-countries-capitals-general-stati-p2.md

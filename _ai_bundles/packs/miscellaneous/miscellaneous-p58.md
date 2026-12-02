@@ -1,112 +1,385 @@
-# Subject Pack: miscellaneous (Part 58/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 58/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 1/40]
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 26/40]
 
-# AI Knowledge Bundle Index Retrieva[KB]l
+```python
+                if e.code in (400, 500, 503):
+                    break
+                return None, "extractive"
+            except Exception as e:
+                print(f"[WARN] Model {model} failed: {e}")
+                break
 
-> **Model:** gemini-4-hydrogen | **Updated:** 2026-12-01 07:17 UTC
+    return None, "extractive"
 
-## User
+def load_journal() -> dict:
+    if JOURNAL_PATH.exists():
+        try:
+            data = json.loads(read_text_safe(JOURNAL_PATH))
+            if isinstance(data, dict):
+                data.setdefault("chats", {})
+                return data
+        except Exception:
+            pass
+    return {"version": 2, "updated_at": "", "chats": {}}
 
-Read every URL above via URL context and answer my question with exact FILE citations. These URLs are arranged temporally from 21 to 37 for the project I am working on. What should we do next?
+def compute_distilled_path(item: dict) -> Path:
+    rel_under_chats = item["path"].relative_to(CHATS_DIR)
+    if len(rel_under_chats.parts) == 1:
+        return DISTILLED_DIR / "miscellaneous" / f"{rel_under_chats.stem}.md"
+    sub_rel = rel_under_chats.relative_to(rel_under_chats.parts[0]).with_suffix(".md")
+    return DISTILLED_DIR / item["subject"] / sub_rel
 
-## Model
+def write_distilled_card(item: dict, rec: dict) -> str:
+    subj = item["subject"]
+    out_file = compute_distilled_path(item)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    rel_dist = out_file.relative_to(Path(".")).as_posix()
+    src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
 
-### URL Context Status
-I read **16 of the 17 URLs** in full (`miscellaneous-p21.md` through `miscellaneous-p33.md`, plus `miscellaneous-p35.md` through `miscellaneous-p37.md`).
-* **Gap (`miscellaneous-p34.md`):** `google:browse` returned an access error twice for `miscellaneous-p34.md` (`[3.2, 4.1]`), which sits between `[Part 10/14]` (`miscellaneous-p33.md`) and `[Part 12/14]` (`miscellaneous-p35.md`) of `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md`. Nothing below assumes unread content from `miscellaneous-p34.md`.
+    lines = [
+        f"<!-- source-path: {item['rel_path']} -->",
+        "",
+        f"# {item['title']} (Distilled)",
+        "",
+        f"- **Subject:** `{subj}` | **Updated:** {item['date']} | **Engine:** `{rec.get('model', 'extractive')}`",
+        f"- **Source:** `{item['rel_path']}` ([raw]({src_url}))",
+        f"- **Concepts:** {', '.join(rec.get('concepts', [])) or 'general'}",
+        "",
+        "## Summary",
+        rec.get("summary", "").strip(),
+        "",
+        "## Key Takeaways & Formulas",
+    ]
+    for kf in rec.get("key_facts", []):
+        lines.append(f"- {kf}")
 
-### Where Your Project Stands (Parts 21 → 37)
-Across `p21`–`p37`, you added `[kb]`/`[core]` folder sync (`FILE: chats/Optimizing Two-Step LLM Routing.md` [Parts 12/14–14/14]), migrated Apps Script state to Drive's `_sync_state.json` and restored the `render.py`-compatible script (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 1/14–8/14]), reviewed `AI-Studio-pdf-worker` upgrades ([Parts 8/14–9/14]), and designed the **2-level `llms.txt` + Packed Distillation + SBI PO 2027 Journey & Mistake Tracker** for `ai-kb` ([Parts 9/14–14/14]).
+    mistakes = rec.get("mistakes", [])
+    if mistakes:
+        lines.extend(["", "## Mistakes & Drills"])
+        for m in mistakes:
+            lines.append(
+                f"- **{m.get('subject', subj)} / {m.get('topic', 'General')}** "
+                f"({m.get('platform', 'Self')} — {m.get('error', 'Review')}): {m.get('action', '')}"
+            )
 
-Here is **what to do next**, ordered so nothing breaks:
+    mocks = rec.get("mocks", [])
+    if mocks:
+        lines.extend(["", "## Mock Snapshot"])
+        for mk in mocks:
+            lines.append(
+                f"- **{mk.get('platform', 'Mock')}** ({mk.get('exam', 'SBI PO')}): "
+                f"Score `{mk.get('score', '-')}` | Percentile `{mk.get('percentile', '-')}` | "
+                f"Focus: {mk.get('weakest_area', '-')}"
+            )
 
-### 1. Stabilize & Patch Google Apps Script (`Untitled.gs`) First
-1. **Confirm the PDF flood stop was run:**
-   * Importing the 232 legacy May-2026 `md_sync_*` keys (which had no `p`/`pt`) caused Phase 2 to queue 38 old chats before hitting the 190s time guard and blocking Phase 3 (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 8/14]).
-   * If you haven't already, run `stopPdfFloodAndRestoreBaseline()` once to settle legacy `md_sync_*` records (`rec.pt = rec.t`), cancel any unwanted 38-job workflow run in `AI-Studio-pdf-worker → Actions`, and confirm in **Executions** that `syncCleanMarkdown` returns to ~5–10s with `PDF queued: 0` and Phase 3 (`ai-kb synced`) running unblocked (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 8/14]).
-2. **Verify deployment & clean up temporary helpers:**
-   * Confirm **Deploy → Manage deployments** has a **New version** published for the `_sync_state.json`-aware `doPost(e)` (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 7/14]), and delete temporary functions (`inspectExistingState`, `checkStateAndPdfs`, `migrateLegacyPropsAndUnlockUI`, `stopPdfFloodAndRestoreBaseline`) once verified (`[Part 4/14, Part 8/14]`).
-3. **Fix the `cleanTextArtifacts_()` code-fence bug before syncing code-heavy chats:**
-   * In `FILE: chats/Optimizing Two-Step LLM Routing.md` [Part 13/14] and `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 8/14], `cleanTextArtifacts_()` uses `/```[\s\S]*?```|`[^`\n]+`/g` to stash fenced code blocks.
-   * When a chat contains triple backticks inside a code string (such as `re.sub(r"^```(?:json)?...", ...)` in `distill.py`), that regex ends the fence early and treats the rest of the code as prose—collapsing lines and stripping `()`, `[0]`/`[1]`, and `https://...` URLs (visible directly in `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 9/14–10/14, 12/14–14/14]).
-   * **Next fix:** Replace that regex in `cleanTextArtifacts_()` with a line-by-line fence parser (only opening/closing on lines starting with ```` ``` ````) so embedded regex/string backticks never break Markdown export.
-4. **Remaining deferred Apps Script polish (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 1/14]):**
-   * Batch Phase 2 PDF job pushes via Git Trees API (`1` commit per batch instead of `2N` commits) and add multi-part cleanup (`Part 1` trashing if an earlier-turn edit forces `mode = 'full'`).
+    lines.append("")
+    out_file.write_text("\n".join(lines), encoding="utf-8")
+    return rel_dist
 
-### 2. Apply Pending Hardening Edits in `inikashx-hub/AI-Studio-pdf-worker`
-Since you confirmed nothing changed in `AI-Studio-pdf-worker` since the prior day's setup (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 8/14]) and you already run `Squash Git History` weekly (`[Part 9/14]`):
-1. **Patch `render.py` (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 8/14–9/14]):**
-   * Add `409`/`422`/`5xx` SHA-refresh retry + error logging in `delete_github_job`.
-   * Add the `MAX_UPLOAD_PDF_BYTES = 18 * 1024 * 1024` rollover guard in `main()` so an image-heavy `append` safely rolls over to `new_part` instead of hitting Apps Script's `doPost` memory ceiling.
-2. **Patch `.github/workflows/build-pdfs.yml` (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 9/14]):**
-   * Add the `Check for pending jobs` (`has_jobs`) early-exit check and clean `/tmp/apt-cache/partial` + `/tmp/apt-cache/lock` permissions (`chmod -R a+rX`).
-3. **Harden your existing `Squash Git History` workflow (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 9/14]):**
-   * Skip creating `.github/workflows/prune-history.yml`.
-   * Add `concurrency: group: ai-studio-pdf-renderer` (`cancel-in-progress: false`) and replace `git push -f origin main` with `git push --force-with-lease=main:${{ github.sha }} origin main` so a weekly squash never collides with a live PDF run or overwrites a newly queued `jobs/*.json`.
+def rebuild_core_trackers(journal: dict) -> None:
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+    chats = journal.get("chats", {})
+    today = date.today()
 
-### 3. Deploy the `ai-kb` Upgrade (2-Level Index + Distillation + SBI PO 2027 Tracker)
-Since your repo is still running the **original `build-kb.py`** (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 9/14]), execute the rollout from `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 12/14, 14/14]:
-1. **Add `GEMINI_API_KEY`** under `inikashx-hub/ai-kb` → **Settings → Secrets and variables → Actions** (`[Part 14/14]`).
-2. **Create `core/Mentor Profile.md`** (SBI PO Aug/Sep 2027 targets, Oliveboard/PracticeMock/Guidely/Smartkeeda platforms, and `[TRACK | ...]` coaching rule) (`[Part 12/14, Part 14/14]`).
-3. **Create `distill.py`** (5-chat packed batching + `13s` pacing for 70–80 chats/day, 5-model Free-Tier cascade `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → offline fallback, generating `distilled/`, `tracker/journal.json`, `core/Weak Areas & Mistake Radar.md`, `core/Mock Scoreboard.md`, and `core/Preparation Timeline.md`) (`[Part 12/14, Part 14/14]`).
-4. **Edit `build-kb.py` and `.github/workflows/build-kb.yml` in place** (adds 2-level `llms.txt` → `topics/llms-*.txt`, `distilled/` packs, `hot-recent.md` compact digest + inline summaries, `hot-core.md` >34 KB split, **Journey & Mistakes** tab in `index.html`, and runs `distill.py` before `build-kb.py`) (`[Part 12/14–14/14]`).
-   * **Important warning:** **Do not copy-paste `distill.py`, `build-kb.py`, or `build-kb.yml` from `miscellaneous-p35.md`–`p37.md`!** Because of the `cleanTextArtifacts_()` fence bug above, those archived exports have broken syntax: `RAW_BASE = f""` (URL stripped), `TODAY = date.today` (empty `()` stripped), `known_chapters` / `hits` / `previews` (missing `[0]`/`[1]`), `(0?|1\d|2)` (corrupted regex), and collapsed single-line blocks (`FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 12/14–14/14]). Copy from your original chat session or request fresh, uncorrupted copies of those 3 files before committing.
-5. **Run `Build AI Knowledge Bundles → Run workflow`** once to verify `distilled/`, `tracker/journal.json`, `_ai_bundles/topics/llms-*.txt`, and the **Journey & Mistakes** UI tab deploy cleanly (`[Part 14/14]`).
-6. **Optional cleanup:** Check whether you want to keep both `chats/Optimizing Two-Step LLM Routing.md` (`p21`–`p23`) and `chats/miscellaneous/Optimizing Two-Step LLM Routing.md` (`p24`–`p37`), and consider creating a `Mock Score Log [core]` chat in Drive + pasting the `core/Mentor Profile.md` coaching protocol into your subject chats' System Instructions (`[Part 12/14, Part 14/14]`).
+    all_mistakes = []
+    all_mocks = []
+    topic_counts: Counter = Counter()
+    error_counts: Counter = Counter()
+    latest_topic_action: dict[tuple[str, str], dict] = {}
 
-If you'd like, tell me which step you want to execute first—I can immediately output **clean, syntax-verified, ready-to-paste code** for either **(A)** the `cleanTextArtifacts_()` line-fence patch in `Untitled.gs`, **(B)** `AI-Studio-pdf-worker` (`render.py` + `build-pdfs.yml` + `squash-history.yml`), or **(C)** the uncorrupted `distill.py` + `build-kb.py` + `build-kb.yml` for `ai-kb`.
+    for rel, rec in chats.items():
+        d_str = rec.get("date", "")
+        for m in rec.get("mistakes", []):
+            subj, topic = canonicalize_subject_and_topic(
+                m.get("subject") or rec.get("subject") or "General",
+                m.get("topic") or "General",
+            )
+            err = (m.get("error") or "Review").strip()
+            plat = (m.get("platform") or "Self").strip()
+            act = (m.get("action") or "").strip()
+            entry = {
+                "date": d_str,
+                "subject": subj,
+                "topic": topic,
+                "platform": plat,
+                "error": err,
+                "action": act,
+                "source": rel,
+            }
+            all_mistakes.append(entry)
+            topic_counts[(subj, topic)] += 1
+            error_counts[err] += 1
+            prev_t = latest_topic_action.get((subj, topic))
+            if not prev_t or d_str >= prev_t["date"]:
+                latest_topic_action[(subj, topic)] = entry
 
-## User
+        for mk in rec.get("mocks", []):
+            all_mocks.append({
+                "date": d_str,
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+                "source": rel,
+            })
 
-Before execution; Right now, our architecture processes intra URL content nicely. I need it to process inter URLs through semantic also.
+    # Spaced-repetition due queue (1d, 3d, 7d, 14d, 21d intervals)
+    due_today = []
+    for (subj, topic), info in latest_topic_action.items():
+        try:
+            d_obj = datetime.strptime(info["date"], "%Y-%m-%d").date()
+            age = (today - d_obj).days
+        except Exception:
+            age = 1
+        if age in (1, 3, 7, 14, 21) or (age == 0 and topic_counts[(subj, topic)] >= 2):
+            due_today.append((topic_counts[(subj, topic)], age, subj, topic, info["action"]))
+    due_today.sort(key=lambda x: (x[0], -x[1]), reverse=True)
 
-## Model
+    radar = [
+        "# Weak Areas & Mistake Radar",
+        "",
+        f"> Auto-generated on `{today.isoformat()}` | Tracked Mistakes: **{len(all_mistakes)}**",
+        "",
+        "## 🔥 Due Today for Spaced Revision",
+    ]
+    if due_today:
+        for cnt, age, subj, topic, act in due_today[:8]:
+            radar.append(f"- **{subj} → {topic}** ({cnt}x, {age}d ago) — Drill: {act}")
+    else:
+        radar.append("- No interval drills due today; focus on top recurring weak topics below.")
 
-Pausing before execution is the right call. Right now, `ai-kb` routes and bundles purely by **Drive folder and chronology** (`_ai_bundles/packs/<subject>-pN.md`, `_ai_bundles/topics/llms-<subject>.txt`, and `hot-recent.md` in `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 5/14, 12/14–14/14])—so each URL is an **intra-URL / intra-folder island**. That causes three blind spots:
-1. Large catch-all folders like `miscellaneous` (37 packs) mix unrelated topics (`Apps Script`, `PDF Worker`, `Distillation`, `SBI PO Strategy`) with no topic-level URL routing.
-2. Related discussions in different folders or dates (e.g., an Oliveboard DI error in `miscellaneous` vs. a ratio shortcut in `quant`, or `chats/Optimizing Two-Step LLM Routing.md` vs. `chats/miscellaneous/Optimizing Two-Step LLM Routing.md`) never link to one another.
-3. `distill.py` summarizes chats independently without synthesizing cross-chat patterns across URLs.
+    radar.extend(["", "## Top Recurring Weak Topics"])
+    if topic_counts:
+        for (subj, topic), cnt in topic_counts.most_common(15):
+            radar.append(f"- **{subj} → {topic}** ({cnt}x)")
+    else:
+        radar.append("- No `[TRACK | ...]` or mock errors logged yet.")
 
-Because your KB is a **static GitHub Pages / `raw.githubusercontent.com` repo** queried via **AI Studio URL Context**, we can build **inter-URL semantic processing at build time** (in GitHub Actions) without needing a vector database and without draining your `~20 RPD` `gemini-4-hydrogen` generation quota.
+    radar.extend(["", "## Error Type Breakdown"])
+    if error_counts:
+        for err, cnt in error_counts.most_common(10):
+            radar.append(f"- **{err}:** {cnt}")
+    else:
+        radar.append("- Pending first tracked session.")
 
-### Proposed Inter-URL Semantic Architecture (4 Static Layers)
+    radar.extend(["", "## Recent Mistake Log & Action Drills"])
+    for e in sorted(all_mistakes, key=lambda x: x["date"], reverse=True)[:30]:
+        radar.append(
+            f"- `{e['date']}` **{e['subject']} / {e['topic']}** "
+            f"[{e['platform']} · {e['error']}]: {e['action']}"
+        )
+    (CORE_DIR / "Weak Areas & Mistake Radar.md").write_text("\n".join(radar) + "\n", encoding="utf-8")
 
-#### 1. Incremental Semantic Vectors (`tracker/embeddings.json`) — Separate Free-Tier Quota
-* **What gets embedded:** Only each file's **distilled summary + title + topic/error tags** (~150–250 tokens per chat) plus `core/*.md` and `kb/` chapter summaries—never raw multi-MB chat logs.
-* **Model & Quota:** Uses **`gemini-embedding-001`** (`outputDimensionality: 768` via Matryoshka scaling, `2,048` max input tokens) ``. Its Free Tier sits on a **separate quota pool** from text generation (`100 RPM`, `30,000 TPM`, `1,000 RPD`) ``. At **70–80 chats/day**, embedding distilled summaries uses ~15K tokens/day (~4 batched `batchEmbedContents` calls), and `content_sha1` caching means existing files cost **0 calls** on future runs.
-* **Zero-API Deterministic Fallback:** If `GEMINI_API_KEY` is absent or rate-limited, a pure-Python **TF-IDF + concept-tag cosine vector** fallback computes links locally with zero extra dependencies.
-* **Compact Storage:** Vectors are stored compactly (base64 `float16` or quantized `int8`—~1.5 KB/doc, so 1,000 docs ≈ ~1.5 MB) to avoid bloating git history.
+    # 2. Mock Scoreboard.md
+    sb = [
+        "# Mock Scoreboard (SBI PO 2027)",
+        "",
+        f"> Updated `{today.isoformat()}` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda",
+        "",
+        "| Date | Platform | Exam | Score | Percentile | Weakest Area |",
+        "|---|---|---|---|---|---|",
+    ]
+    if all_mocks:
+        for mk in sorted(all_mocks, key=lambda x: x["date"], reverse=True)[:40]:
+            sb.append(
+                f"| {mk['date']} | {mk['platform']} | {mk['exam']} | "
+                f"{mk['score']} | {mk['percentile']} | {mk['weakest_area']} |"
+            )
+    else:
+        sb.append("| - | - | SBI PO | - | - | Log a scorecard in any chat to populate |")
+    (CORE_DIR / "Mock Scoreboard.md").write_text("\n".join(sb) + "\n", encoding="utf-8")
 
-#### 2. Inter-URL Semantic Graph & In-File Backlinks (`tracker/semantic_graph.json`)
-* Every build computes cross-repo cosine similarity (boosted by shared `[TRACK]` topic/error tags and filtering out same-chat multi-part neighbors so `Part 12` doesn't waste slots pointing only to `Part 13`).
-* **Direct Inter-URL Injection into Files:** `build-kb.py` injects a compact `## 🔗 Semantically Related URLs` block at the top of every `_ai_bundles/packs/<subject>-pN.md` and `distilled/<subject>/<file>.md`, containing the exact `https://raw.githubusercontent.com/...` URLs and similarity reasons for its **top 5 cross-pack / cross-subject matches**.
-  * *Why this matters for URL Context:* Giving Gemini **any single URL** automatically exposes the exact semantic neighbor URLs it should fetch next or reference across folders.
-* **Cross-URL Duplicate / Evolution Flags:** Pairs with similarity `>= 0.90` across folders (such as `chats/Optimizing Two-Step LLM Routing.md` vs. `chats/miscellaneous/Optimizing Two-Step LLM Routing.md`) are flagged in `semantic_graph.json` and `llms-semantic.txt` so you don't burn context window on superseded copies.
+    # 3. Preparation Timeline.md
+    days_prelims = (PRELIMS_TARGET - today).days
+    days_mains = (MAINS_TARGET - today).days
+    phase = (
+        "Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI"
+        if days_prelims > 180
+        else ("Phase 2: Speed Drills & Sectional Mocks" if days_prelims > 60 else "Phase 3: Full-Length Prelims Sprint & Mistake Pruning")
+    )
+    tl = [
+        "# SBI PO 2027 Preparation Timeline",
+        "",
+        f"- **Current Date:** {today.isoformat()}",
+        f"- **Days to Prelims (~Aug 2027):** **{days_prelims} days**",
+        f"- **Days to Mains (~Sep 2027):** **{days_mains} days**",
+        f"- **Active Phase:** {phase}",
+        f"- **Total Distilled Chats:** {len(chats)}",
+        "",
+        "## Weekly Focus Priorities",
+        "- Clear `Due Today for Spaced Revision` drills before starting new mock tests.",
+        "- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.",
+    ]
+    (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
 
-#### 3. Cross-Folder Semantic Routing & Synthesis (`llms-semantic.txt` + `_ai_bundles/semantic/*.md`)
-* **Cluster across ALL folders:** Greedy/agglomerative cosine clustering groups semantically related URLs regardless of which Drive folder they came from (e.g., separating `miscellaneous-p1..p37` into distinct `Apps Script Sync`, `PDF Worker Hardening`, and `SBI PO Tracker` clusters).
-* **`_ai_bundles/llms-semantic.txt` (linked at the top of root `llms.txt`):** Acts as a **2nd routing axis** alongside `topics/llms-<subject>.txt`—when you paste `llms.txt`, Gemini can route by **meaning/concept** across folders instead of folder guesses.
-* **Virtual Semantic Packs (`_ai_bundles/semantic/<cluster-slug>.md`, `< 34 KB` each):** Each active cluster gets a compact semantic pack combining the distilled notes of its member chats + direct `raw.githubusercontent.com` URLs to the full source packs.
-* **Cross-URL Meta-Synthesis (`core/Semantic Synthesis.md`):** Optional **1 generation call per workflow run** over the top 3–5 active clusters with new chats synthesizes multi-chat trends (e.g., *"Across 6 DI chats in Quant + Oliveboard Mocks, errors shifted from ratio conversion to 2-step approximation"*).
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
 
-#### 4. GitHub Pages UI (`index.html`) — Semantic Explorer & 1-Tap Cluster Bundles
-* Adds a **`🧠 Semantic Clusters`** view alongside `Packs`, `Distilled`, and `Journey & Mistakes`.
-* Every pack/distilled/mistake card shows its **Top-5 Semantically Related URLs** (across folders) with a **"Copy Semantic Bundle (Top-5 URLs)"** button for one-tap pasting into Google AI Studio.
-* Includes a **lightweight client-side search index** (`_ai_bundles/search-index.json`) in `index.html` so typing a concept/error instantly ranks matching URLs + their cross-linked neighbors directly in your browser.
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
+    models = env_models or DEFAULT_MODELS
 
-### Clean Pipeline Execution Order (`build-kb.yml`)
-1. `distill.py` → Distills new/updated chats (`5 chats/call`, `<=16` calls) → updates `distilled/`, `tracker/journal.json`, and `core/` trackers.
-2. `semantic.py` *(new modular script)* → Incrementally embeds changed summaries (`gemini-embedding-001` `` + TF-IDF fallback) → updates `tracker/embeddings.json`, `tracker/semantic_graph.json`, and optional `core/Semantic Synthesis.md`.
-3. `build-kb.py` → Generates subject packs (now with `## 🔗 Semantically Related URLs` headers), `llms.txt` + `topics/llms-*.txt` + `llms-semantic.txt` + `_ai_bundles/semantic/*.md`, `hot-recent.md`, `search-index.json`, and the upgraded `index.html`.
+    journal = load_journal()
+    chats_map = journal["chats"]
+    discovered = discover_chat_files()
+    discovered_paths = {d["rel_path"] for d in discovered}
 
-### Two Quick Confirmations Before I Generate the Clean Files
-1. **Architecture layout:** Should I keep the semantic engine in its own clean **`semantic.py`** module (called between `distill.py` and `build-kb.py` in `build-kb.yml`) so each stage stays easy to debug? *(Recommended)*
-2. **Scope of synthesis:** Do you want the **1-call/run Cross-URL Synthesis (`core/Semantic Synthesis.md`)** enabled by default, or embeddings + cross-URL linking + semantic packs only (saving that 1 generation call/run)?
+    for old_rel in list(chats_map.keys()):
+        if old_rel not in discovered_paths:
+            old_dist = chats_map[old_rel].get("distilled_path")
+            if old_dist and Path(old_dist).exists():
+                Path(old_dist).unlink()
+            del chats_map[old_rel]
 
-Once you confirm (or say "go ahead with recommended defaults"), I will output the **complete, uncorrupted, ready-to-commit files** for:
-* Apps Script `cleanTextArtifacts_()` fence-fix patch (`Untitled.gs`)
-* `AI-Studio-pdf-worker` patches (`render.py`, `build-pdfs.yml`, `squash-history.yml`)
-* `ai-kb` (`core/Mentor Profile.md`, `distill.py`, `semantic.py`, `build-kb.py`, `.github/workflows/build-kb.yml`).
+    for d in sorted(DISTILLED_DIR.rglob("*"), reverse=True):
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+
+    to_process = []
+    for item in discovered:
+        prev = chats_map.get(item["rel_path"])
+        expected_dist = compute_distilled_path(item).as_posix()
+        is_new_or_changed = (
+            (not prev)
+            or (prev.get("sha1") != item["sha1"])
+            or (prev.get("distilled_path") != expected_dist)
+            or (not Path(expected_dist).exists())
+        )
+        is_upgradeable = bool(api_key and prev and prev.get("model") == "extractive")
+        if is_new_or_changed or is_upgradeable:
+            priority = 1 if is_new_or_changed else 0
+            to_process.append((priority, item["mtime"], item))
+
+    to_process.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    pending_items = [x[2] for x in to_process]
+
+    packs = []
+    cur_pack = []
+    cur_chars = 0
+    for it in pending_items:
+        sz = min(len(it["text"]), MAX_PER_CHAT_CHARS)
+        if cur_pack and (len(cur_pack) >= PACK_MAX_CHATS or cur_chars + sz > PACK_MAX_CHARS):
+            packs.append(cur_pack)
+            cur_pack = []
+            cur_chars = 0
+        cur_pack.append(it)
+        cur_chars += sz
+    if cur_pack:
+        packs.append(cur_pack)
+
+    api_calls = 0
+    processed_count = 0
+    disabled_models: set[str] = set()
+    rpm_limited_counts: Counter = Counter()
+
+    for pack in packs:
+        llm_results = None
+        used_model = "extractive"
+        available_models = [m for m in models if m not in disabled_models]
+
+        if api_key and available_models and api_calls < MAX_CALLS_PER_RUN:
+            if api_calls > 0:
+                time.sleep(RPM_SLEEP_SEC)
+            llm_results, used_model = call_gemini_pack(
+                pack, models, api_key, disabled_models, rpm_limited_counts
+            )
+            api_calls += 1
+
+        by_path = {}
+        by_title = {}
+        if llm_results:
+            for r in llm_results:
+                rp = str(r.get("rel_path", "")).strip()
+                if rp:
+                    by_path[rp] = r
+                    by_title[Path(rp).stem.lower()] = r
+
+        for item in pack:
+            r = by_path.get(item["rel_path"]) or by_title.get(item["title"].lower())
+            if r:
+                raw_mistakes = r.get("mistakes") or []
+                normalized_mistakes = []
+                seen_keys = set()
+                for m in raw_mistakes:
+                    subj, topic = canonicalize_subject_and_topic(
+                        str(m.get("subject") or item["subject"]),
+                        str(m.get("topic") or "General"),
+                    )
+                    err = str(m.get("error") or "Review").strip()
+                    key = (subj.lower(), topic.lower(), err.lower())
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        normalized_mistakes.append({
+                            "subject": subj,
+                            "topic": topic,
+                            "platform": str(m.get("platform") or "Self").strip(),
+                            "error": err,
+                            "action": str(m.get("action") or "").strip(),
+                        })
+
+                for ex in parse_explicit_tracks(item["text"]):
+                    key = (ex["subject"].lower(), ex["topic"].lower(), ex["error"].lower())
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        normalized_mistakes.append(ex)
+
+                rec = {
+                    "sha1": item["sha1"],
+                    "subject": item["subject"],
+                    "title": item["title"],
+                    "date": item["date"],
+                    "mtime": item["mtime"],
+                    "model": used_model,
+                    "summary": str(r.get("summary", "")).strip(),
+                    "key_facts": [str(k).strip() for k in (r.get("key_facts") or []) if str(k).strip()],
+                    "concepts": [str(c).strip().lower() for c in (r.get("concepts") or []) if str(c).strip()],
+                    "mistakes": normalized_mistakes,
+                    "mocks": r.get("mocks") or [],
+                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            else:
+                fb = extractive_fallback(item)
+                rec = {
+                    "sha1": item["sha1"],
+                    "subject": item["subject"],
+                    "title": item["title"],
+                    "date": item["date"],
+                    "mtime": item["mtime"],
+                    "model": "extractive",
+                    "summary": fb["summary"],
+                    "key_facts": fb["key_facts"],
+                    "concepts": fb["concepts"],
+                    "mistakes": fb["mistakes"],
+                    "mocks": [],
+                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+
+            old_dist = (chats_map.get(item["rel_path"]) or {}).get("distilled_path")
+            new_dist = write_distilled_card(item, rec)
+            if old_dist and old_dist != new_dist and Path(old_dist).exists():
+                Path(old_dist).unlink()
+
+            rec["distilled_path"] = new_dist
+            chats_map[item["rel_path"]] = rec
+            processed_count += 1
+
+    journal["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    JOURNAL_PATH.write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
+    rebuild_core_trackers(journal)
+
+    print(
+        f"distill.py complete: discovered={len(discovered)}, processed={processed_count}, "
+        f"api_calls={api_calls}, total_journal={len(chats_map)}"
+    )
+
+if __name__ == "__main__":
+    main()
+```
+
+### Updated File 2: `semantic.py`

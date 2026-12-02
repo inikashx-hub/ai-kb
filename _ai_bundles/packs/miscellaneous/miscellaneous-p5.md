@@ -1,43 +1,8 @@
-# Subject Pack: miscellaneous (Part 5/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 5/72 · Oldest-First)
 
 
 ---
 ## FILE: `chats/Fixing GitHub Actions Workflow Errors.md` [Part 5/13]
-
-## User
-
-It found one queued job(the current chat). What about the past chats?
-
-## Model
-
-### Why `#43` only found 1 job (and where the past chats went)
-
-1. **Your earlier runs already processed them:** You are now on run **`#43`**. Between runs `#34` and `#42`, the previously queued ~117 jobs were already rendered, sent to Google Drive, and **deleted from GitHub's `jobs/` folder** (`delete_github_job`).
-2. **Apps Script skips already-delivered chats:** Based on the fields `render.py` sends back (`sourceId` and `updatedMs`), your Google Apps Script marks each chat as already rendered once the PDF is saved to Drive. So it only queues **new or updated** chats going forward — it will not automatically re-queue past chats unless their saved status is reset (or old PDFs/timestamps are cleared).
-
-### Important check *before* you re-render past chats
-
-Look closely at the steps in your **`#43`** screenshot:
-* `Checkout repository`
-* `Install WeasyPrint dependencies...`
-* `Install Python packages`
-* `Render PDFs and send back to Goo...`
-
-The **`Install MathJax for LaTeX equations`** step isn't in `build-pdfs.yml` yet!
-Without that step in `.github/workflows/build-pdfs.yml`, `render.py` won't crash — it silently falls back to printing raw LaTeX inside monospace spans instead of vector math equations.
-
-1. Open **`Fixing GitHub Actions Workflow Errors.pdf`** in Google Drive to inspect how it rendered.
-2. Make sure you add the MathJax step to **`.github/workflows/build-pdfs.yml`** right after `Install Python packages`:
-   ```yaml
-      - name: Install MathJax for LaTeX equations
-        run: npm install --no-save --prefix /tmp/mj mathjax-full
-   ```
-
-### How to re-generate all past chats with the new renderer
-
-**Paste your Google Apps Script code here** (at `script.google.com`). Once I see how it tracks already-processed chats (e.g. `PropertiesService` vs Drive folder check), I will:
-1. Check whether anything in Apps Script caused the `$HS` / `$$S$$` mangling we saw earlier, and
-2. Give you the exact one-click reset/backfill step in Apps Script to re-queue all your past chats cleanly into Google Drive!
 
 ## User
 

@@ -1,831 +1,737 @@
-# Subject Pack: miscellaneous (Part 37/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 37/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 5/25]
-
-224. **The District Level Review Committee (DLRC) meetings should be convened by the Lead Banks at least \_\_\_\_\_\_\_\_ in a quarter. -Once**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2023 · 2023 · Lead bank meeting · Static Banking & Finance
-
-225. **How many Small Finance Banks (SFB) & Payments Banks are there in India?**
-
-**Answer:** 12,6 respectively
-
-SBI PO Mains Exam 2023 · 2023 · Banking sector structure · Static Banking & Finance
-
-226. **The financial influencers or FinInfluencer regulated by which organisation?**
-
-**Answer:** Securities and Exchange Board of India
-
-SBI PO Mains Exam 2023 · 2023 · Regulatory bodies supervision · Current Affairs
-
-227. **The Gross Non-Performing Assets (GNPA) ratio of Scheduled Commercial Banks (SCBs) has been declining sequentially from its peak in \_\_\_to reach 5.8 per cent at end-March 2022, led by lower slippages as well as reduction in outstanding GNPAs. -2017-18**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2023 · 2023 · NPA trends analysis · Current Affairs
-
-228. **Financial Institutions and other creditors have released \_\_\_\_\_\_\_\_ percent amount as on 30th September 2022 through NCLT revised CIRP?**
-
-**Answer:** 201
-
-SBI PO Mains Exam 2023 · 2023 · Insolvency resolution data · Current Affairs
-
-229. **Shares of Paytm's parent One97 Communications fell over 10 per cent after\_\_\_ sold 4.5 per cent stake in the company through an open market transaction- SoftBank Group Corp**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2023 · 2023 · Corporate equity sales · Current Affairs
-
-230. **The Securities and Exchange Board of India (SEBI) has increased the investment limit of mutual funds (MFs) in debt instruments issued by a single issuer to \_\_\_\_\_\_\_ of the Net Asset Value (NAV) from 10%. -12%**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2023 · 2023 · Mutual fund regulations · Current Affairs
-
-231. **According to the Worldline India Digital Payments Report Q1 2022, which of the following companies holds the Highest UPI Transaction as of March 2022?**
-
-**Answer:** GPay/PhonePe
-
-SBI PO Mains Exam 2023 · 2023 · Digital payment reports · Current Affairs
-
-232. **According to the RBI data, In which region of India, the Credit-deposit ratio of scheduled commercial banks declined in 2022?**
-
-**Answer:** Northern and Western Regions
-
-SBI PO Mains Exam 2023 · 2023 · Regional credit data · Current Affairs
-
-233. **How to find the purity of gold?**
-
-**Answer:** (Option: hallmark, earmark, watermark)- Hallmark
-
-SBI PO Mains Exam 2023 · 2023 · Gold standards verification · Static Banking & Finance
-
-234. **RBI issues guidelines for property documents released after loan closure related to the Which Act?**
-
-**Answer:** Banking regulation Act
-
-SBI PO MAINS Exam 2023 · 2023 · Loan Document Norms · Static Banking & Finance
-
-235. **Indian contract Act 1872**
-
-**Answer:** Not provided in source
-
-SBI PO MAINS Exam 2023 · 2023 · Legal Acts · Static Banking & Finance
-
-236. **Banking regulation Act**
-
-**Answer:** Not provided in source
-
-SBI PO MAINS Exam 2023 · 2023 · Banking Regulation Act · Static Banking & Finance
-
-237. **Negotiable Instrument Act**
-
-**Answer:** Not provided in source
-
-SBI PO MAINS Exam 2023 · 2023 · Negotiable Instruments · Static Banking & Finance
-
-238. **Nation housing Act**
-
-**Answer:** Not provided in source
-
-SBI PO MAINS Exam 2023 · 2023 · Housing Legislation · Static Banking & Finance
-
-239. **Which of the following launched India's first tradeable weather Index?**
-
-**Answer:** NCDEX
-
-SBI PO MAINS Exam 2023 · 2023 · Tradeable Weather Index · Current Affairs
-
-240. **The minimum capital requirements of Foreign Reinsurance Branches (FRBs) have been reduced from\_\_\_\_ to\_\_\_\_.**
-
-**Answer:** 100cr, 50cr
-
-SBI PO MAINS Exam 2023 · 2023 · Reinsurance Capital Norms · Current Affairs
-
-241. **The Walk-in / Non-customer can remit upto \_\_\_\_\_\_ per transaction to Nepal residing beneficiary.- Rs.**
-
-**Answer:** 50,000
-
-SBI PO MAINS Exam 2023 · 2023 · Remittance Limits · Static Banking & Finance
-
-242. **Under the notified changes in the prevention of money laundering( maintenance of records) rules 2005, a person holding what percentage of share will be considered the beneficial owner?**
-
-**Answer:** 10%
-
-SBI PO MAINS Exam 2023 · 2023 · PMLA Rules · Static Banking & Finance
-
-243. **Mutual funds have moved the RBI to enhance the overall industry limit on overseas equity investment.**
-
-**Answer:** What is the current limit for it?- USD 7 billion
-
-SBI PO MAINS Exam 2023 · 2023 · MF Overseas Investment · Current Affairs
-
-244. **With regards to Deposit Insurance and Credit Guarantee Corporation (DICGC) , In terms of Number 98.1% of deposit insurance coverage while in terms of amount only \_\_\_\_% assessable deposits protected.- 46.3%**
-
-**Answer:** Not provided in source
-
-SBI PO MAINS Exam 2023 · 2023 · DICGC Coverage · Static Banking & Finance
-
-**2022 Examinations**
-
-245. **Shubman Gill and \_\_\_\_\_\_ is the brand ambassador of My11circle.**
-
-**Answer:** Ruturaj Gaikwad
-
-ESIC UDC Mains Exam 2022 · 2022 · Brand Ambassador · Current Affairs
-
-246. **When was the Financial Literacy Week 2022 that was conducted by RBI?**
-
-**Answer:** -14th to 18th February 2022
-
-ESIC UDC Mains Exam 2022 · 2022 · Financial Literacy · Current Affairs
-
-247. **In NIRYAT, what does A stand for?**
-
-**Answer:** Analysis
-
-IBPS CLERK Mains Exam 2022 · 2022 · NIRYAT Portal Meaning · Current Affairs
-
-248. **Which organisation is related to recovery of bad loans?**
-
-**Answer:** NARCL
-
-IBPS CLERK Mains Exam 2022 · 2022 · Bad Loans Recovery · Static Banking & Finance
-
-249. **Name the bank that holds 30% shareholding in Yes bank?**
-
-**Answer:** SBI
-
-IBPS CLERK Mains Exam 2022 · 2022 · Bank Shareholdings · Current Affairs
-
-250. **The legal entity identifier (LEI) codes with a total exposure of above Rs 5 crore to Rs 10 crore to be obtained on or before \_\_\_\_\_\_\_. -April 30, 2025.**
-
-**Answer:** Not provided in source
-
-IBPS CLERK Mains Exam 2022 · 2022 · LEI Guidelines · Current Affairs
-
-251. **AMFI is an association of \_\_\_ AMC?**
-
-**Answer:** 43
-
-IBPS CLERK Mains Exam 2022 · 2022 · AMFI Association · Static Banking & Finance
-
-252. **What is the minimum contribution required to open a National Pension System (NPS) Tier-II account?**
-
-**Answer:** 1000.
-
-IBPS CLERK Mains Exam 2022 · 2022 · NPS Tier-II · Static Banking & Finance
-
-253. **Under which act, Indian Trade Rupee is covered?**
-
-**Answer:** Foreign Exchange Management Act, 1999 (FEMA)
-
-IBPS CLERK Mains Exam 2022 · 2022 · Trade Rupee FEMA · Static Banking & Finance
-
-254. **What is the maximum age limit for Arogya Sanjeevani yojana?**
-
-**Answer:** 65
-
-IBPS CLERK Mains Exam 2022 · 2022 · Arogya Sanjeevani Insurance · Static Banking & Finance
-
-255. **Which of the following is not part of small saving schemes?**
-
-**Answer:** PM Vaya Vandana Yojana
-
-IBPS CLERK Mains Exam 2022 · 2022 · Small Savings Schemes · Static Banking & Finance
-
-256. **As per the Foreign Contribution (Regulation) Amendment Rules, 2022, Indians can now receive up to \_\_\_\_\_\_ in a year from relatives living abroad without informing the authorities.**
-
-**Answer:** Rs 10 Lakhs
-
-IBPS CLERK Mains Exam 2022 · 2022 · FCRA Amendment Rules · Current Affairs
-
-257. **In matured Self Help Group's (SHG), loans may be given beyond the limit of \_\_\_\_\_\_\_the savings.**
-
-**Answer:** 4 times
-
-IBPS CLERK Mains Exam 2022 · 2022 · SHG Loan Limits · Static Banking & Finance
-
-258. **Name the Airport that is developed by International Airport Private Limited (YIAPL). -Noida International Airport**
-
-**Answer:** Not provided in source
-
-IBPS CLERK Mains Exam 2022 · 2022 · Aviation Infrastructure · Current Affairs
-
-259. **USSD is a popular mobile banking facility. What does 'U' stand for in USSD?**
-
-**Answer:** -Unstructured Supplementary Service Data (USSD)
-
-IBPS CLERK Mains Exam 2022 · 2022 · Digital Banking · Static Banking & Finance
-
-260. **Which Company has set up 8 million tonne per annum crushing and washing plant at its captive Khondbond Iron and Manganese Mine near Joda in Keonjhar district of Odisha.- Tata Steel**
-
-**Answer:** Not provided in source
-
-IBPS CLERK Mains Exam 2022 · 2022 · Industrial Projects · Current Affairs
-
-261. **In November 2021, One97 Communications owned Paytm made India's largest ever Initial Public Offering (IPO) of \_\_\_\_\_\_ in the Stock Market. -Rs. 18,300 crore**
-
-**Answer:** Not provided in source
-
-IBPS CLERK Mains Exam 2022 · 2022 · Capital Markets · Current Affairs
-
-262. **Which Company made India's highest ever Quarterly profit of Rs 18,348 crore in Q2 of FY22?**
-
-**Answer:** -ONGC
-
-IBPS CLERK Mains Exam 2022 · 2022 · Corporate Earnings · Current Affairs
-
-263. **Indian startup Unicorn**
-
-**Answer:** 'Spinny' is \_\_\_\_\_\_ platform. -Used Car sales
-
-IBPS CLERK Mains Exam 2022 · 2022 · Startup Ecosystem · Current Affairs
-
-264. **What does 'S' represent in 'ESG' with respect to corporate companies?**
-
-**Answer:** -Environmental, Social, and Governance
-
-IBPS CLERK Mains Exam 2022 · 2022 · Corporate Governance · Static Banking & Finance
-
-265. **Identify the bank that raised Rs 3,595 crore (in Nov'21) through Infrastructure Bonds. -ICICI Bank**
-
-**Answer:** Not provided in source
-
-IBPS CLERK Mains Exam 2022 · 2022 · Banking Bonds · Current Affairs
-
-266. **Which is the 1st Small Finance Bank (SFB) to launch a 'QR (Quick Response) Code Sound Box' for digital payment alerts?**
-
-**Answer:** -AU SFB
-
-IBPS CLERK Mains Exam 2022 · 2022 · Small Finance Banks · Current Affairs
-
-267. **Which of the following is the 12th Mahratna Company?**
-
-**Answer:** REC Ltd
-
-IBPS PO Mains Exam 2022 · 2022 · Corporate Updates · Current Affairs
-
-268. **Sprite, has achieved a valuation of USD 1 billion, is the brand of which company?**
-
-**Answer:** Coca-Cola
-
-IBPS PO Mains Exam 2022 · 2022 · Corporate Valuation · Current Affairs
-
-269. **Which company has launched India's first Auto Index Fund?**
-
-**Answer:** ICICI Prudential Mutual Fund
-
-IBPS PO Mains Exam 2022 · 2022 · Mutual Funds · Current Affairs
-
-270. **Asset Reconstruction Company (ARC) with a minimum net owned fund (NOF) of \_\_\_\_\_\_\_\_\_\_ to undertake Resolution Applicant (RA) under Insolvency and Bankruptcy Code, 2016 (IBC).-1000 crore**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · ARC Guidelines · Static Banking & Finance
-
-271. **Which is the first bank in India to issue an Electronic Bank Guarantee (e-BG) in partnership with National E-Governance Services Limited (NeSL)?**
-
-**Answer:** HDFC Bank
-
-IBPS PO Mains Exam 2022 · 2022 · Digital Banking · Current Affairs
-
-272. **What is the Service Charge (GST) levied to non chest bank branches per 100 pieces?**
-
-**Answer:** Rs 8 per Packet
-
-IBPS PO Mains Exam 2022 · 2022 · Currency Operations · Static Banking & Finance
-
-273. **CCI imposed Rs 392 crore penalty on Which of the following companies?**
-
-**Answer:** MakeMyTrip, Goibibo & OYO
-
-IBPS PO Mains Exam 2022 · 2022 · Regulatory Penalties · Current Affairs
-
-274. **Which of the following can't open a Saving Account with Scheduled Commercial Banks (SCB)?**
-
-**Answer:** (Options: Municipal Corporation, Any Political Parties, Panchayat Samiti, APMC and KVIB)
-
-IBPS PO Mains Exam 2022 · 2022 · Bank Account Rules · Static Banking & Finance
-
-275. **Statement Type Question based on SEBI's framework for Social Stock Exchanges.**
-
-**Answer:** i. SSE will be a separate segment from existing stock exchanges.
-
-IBPS PO Mains Exam 2022 · 2022 · SEBI Framework · Current Affairs
-
-276. **The SEBI permitted Real Estate Investment Trust (REIT) & Infrastructure Investment Trust (InvIT) to issue Commercial Papers (CPs), which have net worth of at least\_\_\_\_\_\_\_\_\_.- Rs 100 crore**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · Investment Trusts · Current Affairs
-
-277. **The Russian bank Gazprombank has opened a Special Vostro Account with Which India bank?**
-
-**Answer:** UCO Bank
-
-IBPS PO Mains Exam 2022 · 2022 · Vostro Accounts · Current Affairs
-
-278. **Indian Banks' Association (IBA) complained to the RBI on lack of which material for ATM cards?**
-
-**Answer:** Semiconductor chips for Debit card
-
-IBPS PO Mains Exam 2022 · 2022 · Operational Challenges · Current Affairs
-
-279. **In December 2021, SEBI issued new rules as per which Companies listed under NSE Prime need to have at least \_\_\_\_ public shareholding against the previous 25%.**
-
-**Answer:** 40%
-
-IBPS PO Mains Exam 2022 · 2022 · SEBI Regulations · Current Affairs
-
-280. **Which method of Auctioning was preferred by SBI & Union Bank for NPA auctioning of KSK Mahanadi Power loans?**
-
-**Answer:** Swiss Challenge
-
-IBPS PO Mains Exam 2022 · 2022 · Loan Recovery Methods · Static Banking & Finance
-
-281. **As per the new SEBI guidelines on Book-built issues opening in IPO, what portion of the Non-** **Institutional Investors (NII) will be reserved for applicants with application size of more than Rs 10 lakh rupees.**
-
-**Answer:** 1/3rd
-
-IBPS PO Mains Exam 2022 · 2022 · IPO Guidelines · Current Affairs
-
-282. **Name the Bank that launched 'Namaste UK' account to Indian Professionals on long term visas to Britain providing banking services in the UK before they leave India. -SBI**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · Banking Products · Current Affairs
-
-283. **Name the Bank that recently became the 2nd largest Merchant Acquiring Bank by installing over 2 lakh PoS Machines in 2021. -Axis Bank**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · POS Infrastructure · Current Affairs
-
-284. **Who Chaired RBI's Expert Committee to Review Governance of Boards in India?**
-
-**Answer:** -PJ Nayak
-
-IBPS PO Mains Exam 2022 · 2022 · RBI Committees · Static Banking & Finance
-
-285. **\_\_\_\_\_\_ is India's first credit rating agency, incorporated in 1987. -CRISIL**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · Credit Rating Agencies · Static Banking & Finance
-
-286. **Name the Organisation that partnered to introduce a tokenization facility for Rupay card holders. -NPCI**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2022 · 2022 · Digital Payment Systems · Current Affairs
-
-287. **Which bank recently became the 1st Indian bank to go live on UPI for Cross Border Payments/** **NRI Remittances?**
-
-**Answer:** -IndusInd Bank
-
-IBPS PO Mains Exam 2022 · 2022 · UPI Services · Current Affairs
-
-288. **In December 2021, SBI acquired a minority stake in JSW Cement for Rs 100 crore through CCPS. What does CCPS stand for?**
-
-**Answer:** -Compulsorily Convertible Preference Shares (CCPS)
-
-IBPS PO Mains Exam 2022 · 2022 · Financial Instruments · Static Banking & Finance
-
-289. **Affairscloud Excluded News**
-
-**Answer:** 1 (Q27)
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · General Knowledge · Static Banking & Finance
-
-290. **Cyrus S. Poonawalla is the current Chairman and Managing Director of which company?**
-
-**Answer:** Serum Institute of India(SII)
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Corporate Leadership · Current Affairs
-
-291. **Steve Jobs & \_\_\_\_\_\_\_\_are the founders of Apple company. Who is the current Chief Executive Officer (CEO) of Organisation?**
-
-**Answer:** Steve Wozniak
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Corporate Knowledge · Static Banking & Finance
-
-292. **Money Generator from Illegal activity and injected into the formal financial system called \_\_\_\_\_\_\_-Money laundering**
-
-**Answer:** Not provided in source
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Anti-Money Laundering · Static Banking & Finance
-
-293. **What is the Full Form of TSX?**
-
-**Answer:** Toronto Stock Exchange.
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · Stock Exchanges · Static Banking & Finance
-
-294. **Question about Officially Valid Documents of Know Your Customer (KYC)?**
-
-**Answer:** Not provided in source
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · KYC Documentation · Static Banking & Finance
-
-295. **What is the abbreviation of ICCW?**
-
-**Answer:** Interoperable Card-less Cash Withdrawal (ICCW)
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Digital Banking Terms · Static Banking & Finance
-
-296. **What is the other name of NARCL?**
-
-**Answer:** Bad Bank
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Bad Bank Terminology · Static Banking & Finance
-
-297. **Which of the following companies won the 5g spectrum auction?**
-
-**Answer:** Not provided in source
-
-IBPS RRB PO Mains Exam 2022 · 2022 · Spectrum Auction · Current Affairs
-
-298. **National Bank for Agriculture and Rural Development (NABARD) Portal-related question?**
-
-**Answer:** ENSURE
-
-IBPS RRB PO Mains Exam 2022 · 2022 · NABARD Portals · Current Affairs
-
-299. **The Systematic Withdrawal Plan is related to \_\_\_\_\_.**
-
-**Answer:** Mutual Fund
-
-RBI Assistant Mains Exam 2022 · 2022 · Mutual Fund Investment · Static Banking & Finance
-
-300. **Name the oldest insurance company in India.**
-
-**Answer:** Oriental Life Insurance Company
-
-RBI Assistant Mains Exam 2022 · 2022 · Insurance History · Static Banking & Finance
-
-301. **The World Bank launched (in March'22) the world's first wildlife conservation bond (WCB) to conserve the endangered black rhino species in which country?**
-
-**Answer:** South Africa
-
-RBI Assistant Mains Exam 2022 · 2022 · World Bank Bond · Current Affairs
-
-302. **In the Public Provident Fund (PPF), when one can withdraw (partial) their money in \_\_\_\_ years.**
-
-**Answer:** 6 years
-
-RBI Assistant Mains Exam 2022 · 2022 · PPF Withdrawal Rules · Static Banking & Finance
-
-303. **The Stock Holding Corporation of India Limited (SHCIL) is under which organisation?**
-
-**Answer:** -Industrial Finance Corporation of India
-
-RBI Assistant Mains Exam 2022 · 2022 · Financial Institution Ownership · Static Banking & Finance
-
-304. **The Term 'TREDS' related to\_\_\_\_\_. -MSME**
-
-**Answer:** Not provided in source
-
-RBI Assistant Mains Exam 2022 · 2022 · MSME Trade Platform · Static Banking & Finance
-
-305. **As per the 7th Tranche of Sovereign Gold Bond (SGB) Scheme in Nov'21, How much discount was given pre gram on the nominal value to those investors who are applying in Digital mode?**
-
-**Answer:** -Rs 50 per gram
-
-RBI Assistant Mains Exam 2022 · 2022 · Sovereign Gold Bond · Current Affairs
-
-306. **What is the Full form of PRAN, that was launched by the Pension Fund Regulatory & Development Authority?**
-
-**Answer:** Permanent Retirement Account Number
-
-RBI Assistant Mains Exam 2022 · 2022 · PFRDA Pension Terms · Static Banking & Finance
-
-307. **In March 2022, Vodafone Idea Board Approved the Raising Funds up to \_\_\_\_\_ crore from promoters and promoter group?**
-
-**Answer:** 4,500 crore
-
-RBI Assistant Mains Exam 2022 · 2022 · Corporate Fund Raising · Current Affairs
-
-308. **How many Public Sector Bank branches are there in India (as of Jan'22)?**
-
-**Answer:** 85,166
-
-SBI PO Mains Exam 2022 · 2022 · PSB Branch Count · Current Static GK
-
-309. **Which of the following banks has merged with Bank of Baroda in 2019?**
-
-**Answer:** -Vijaya Bank
-
-SBI PO Mains Exam 2022 · 2022 · Bank Mergers · Static Banking & Finance
-
-310. **What is the total stake held by State Bank of India (SBI) in Jio Payment Bank?**
-
-**Answer:** -30%
-
-SBI PO Mains Exam 2022 · 2022 · Bank Stake Holding · Current Affairs
-
-311. **What is the FDI limit in India in the Defence Sector (as of Jan'22)?**
-
-**Answer:** 74%
-
-SBI PO Mains Exam 2022 · 2022 · FDI Defence Limit · Static Banking & Finance
-
-**2021 Examinations**
-
-312. **General Awareness Questions: 50 Collected**
-
-**Answer:** 40 Covered - Level: Easy
-
-IBPS Clerk Mains Exam · 2021 · Exam Overview · Current Affairs
-
-313. **Quiz - https://affairscloud.com/current-affairs-quiz-29-october-2020/**
-
-**Answer:** Q4
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-314. **Which organization forms policies & regulatory framework for Mutual funds?**
-
-**Answer:** SEBI
-
-IBPS Clerk Mains Exam · 2021 · Regulatory Bodies · Static Banking & Finance
-
-315. **What is the maximum validity period of a Demand draft?**
-
-**Answer:** 3 months
-
-IBPS Clerk Mains Exam · 2021 · Financial Instruments · Static Banking & Finance
-
-316. **Quiz - https://affairscloud.com/current-affairs-quiz-5-february-2021/**
-
-**Answer:** Q1
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-317. **Content - https://affairscloud.com/current-affairs-today-march-22-2018/?**
-
-**Answer:** amp
-
-IBPS Clerk Mains Exam · 2021 · Content Reference · Current Affairs
-
-318. **Quiz - https://affairscloud.com/current-affairs-quiz-march-22-2018/**
-
-**Answer:** Q8
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-319. **Which Bank recently (in Dec'20) opened its representative office in Nepal?**
-
-**Answer:** ICICI
-
-IBPS Clerk Mains Exam · 2021 · Bank Expansion · Current Affairs
-
-320. **Electoral Bond that are issued by State Bank of India are Validity for \_\_\_\_\_\_ 15 days**
-
-**Answer:** Quiz - https://affairscloud.com/current-affairs-quiz-1-2-january-2021/ - Q7
-
-IBPS Clerk Mains Exam · 2021 · Electoral Bonds · Static Banking & Finance
-
-321. **What percentage of the Total Shares in NABARD is held by the Government of India?**
-
-**Answer:** GOI 100% share
-
-IBPS Clerk Mains Exam · 2021 · NABARD Structure · Static Banking & Finance
-
-322. **Quiz - https://affairscloud.com/current-affairs-quiz-23-december-2020/**
-
-**Answer:** Q17
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-323. **Quiz - Feb 10 Quiz**
-
-**Answer:** Q28
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-324. **Quiz - https://affairscloud.com/current-affairs-quiz-29-september-2020/Static**
-
-**Answer:** Q3
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-325. **Quiz - https://affairscloud.com/current-affairs-quiz-15-16-january-2021/**
-
-**Answer:** Q8
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-326. **Quiz - https://affairscloud.com/current-affairs-quiz-20-21-december-2020/**
-
-**Answer:** Q25
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-327. **Quiz - Feb 9 Quiz**
-
-**Answer:** Q9
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-328. **Quiz - https://affairscloud.com/current-affairs-quiz-18-19-october-2020/**
-
-**Answer:** Q7
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-329. **Quiz - https://affairscloud.com/current-affairs-quiz-11-february-2021/**
-
-**Answer:** Q4
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-330. **Which organization was banned by SEBI for insider trading?**
-
-**Answer:** Future group
-
-IBPS Clerk Mains Exam · 2021 · Regulatory Action · Current Affairs
-
-331. **Quiz - https://affairscloud.com/current-affairs-quiz-4-february-2021/**
-
-**Answer:** Q1
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-332. **Which country introduced a Remittance Facility Scheme enabling remittance transfer upto Rs. 50,000?**
-
-**Answer:** Nepal
-
-IBPS Clerk Mains Exam · 2021 · Remittance Facilities · Current Affairs
-
-333. **Quiz - https://affairscloud.com/current-affairs-quiz-29-december-2020/**
-
-**Answer:** Q8
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-334. **Quiz - CA Quiz Feb 2**
-
-**Answer:** Q10
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-335. **Which payment service provider company recently closed its operation in India?**
-
-**Answer:** PayPal
-
-IBPS Clerk Mains Exam · 2021 · Fintech Operations · Current Affairs
-
-336. **Quiz - https://affairscloud.com/current-affairs-quiz-5-september-2020/**
-
-**Answer:** Q4
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-337. **Nikkei 225 or Nikkei Stock average is the Stock Market Index of \_\_\_\_\_\_\_\_.**
-
-**Answer:** JAPAN
-
-IBPS Clerk Mains Exam · 2021 · Global Stock Markets · Static Banking & Finance
-
-338. **Quiz - CA Quiz Jan 3&4**
-
-**Answer:** Q2
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-339. **One Question was asked from remittance Transfer?**
-
-**Answer:** Content - https://affairscloud.com/payment-systems-neft-rtgs/
-
-IBPS Clerk Mains Exam · 2021 · Payment Systems · Static Banking & Finance
-
-340. **How many regional offices of Banking Ombudsman are there in India?**
-
-**Answer:** 22
-
-IBPS Clerk Mains Exam · 2021 · Ombudsman Scheme · Static Banking & Finance
-
-341. **Which is the specialized financial institution that buys bad assets (NPAs) from banks?**
-
-**Answer:** Asset reconstruction company
-
-IBPS Clerk Mains Exam · 2021 · NPAs and ARCs · Static Banking & Finance
-
-342. **Which is the New Health Insurance Policy introduced by IRDAI, covering hospitalization related to Vector Borne Diseases?**
-
-**Answer:** Mashak rakshak
-
-IBPS Clerk Mains Exam · 2021 · Insurance Policies · Current Affairs
-
-343. **Quiz - CA Quiz Feb 5**
-
-**Answer:** Q8
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-344. **Quiz - https://affairscloud.com/current-affairs-quiz-17-december-2020/**
-
-**Answer:** Q1
-
-IBPS Clerk Mains Exam · 2021 · Quiz Reference · Current Affairs
-
-345. **Which Bank has launched 'Atmanirbhar Women Scheme'?**
-
-**Answer:** Bank of Baroda (BoB)
-
-IBPS PO Mains Exam · 2021 · Banking Product Launch · Current Affairs
-
-346. **Which bank launched imobile pay app?**
-
-**Answer:** ICICI Bank
-
-IBPS PO Mains Exam · 2021 · Digital Payment App · Current Affairs
-
-347. **Which bank launched "FX 4U" for Forex Remittance through Internet Banking?**
-
-**Answer:** Canara Bank
-
-IBPS PO Mains Exam · 2021 · Banking Service Launch · Current Affairs
-
-348. **What is the Neo Bank?**
-
-**Answer:** a bank which is 100% digital.
-
-IBPS PO Mains Exam · 2021 · Banking Definitions · Static Banking & Finance
-
-349. **What is the name of the App launched by India Post Payments Bank for UPI payments?**
-
-**Answer:** DakPay
-
-IBPS PO Mains Exam · 2021 · Digital Payment App · Current Affairs
-
-350. **Which organisation has launched 'Payout Links', a new initiative, for businesses?**
-
-**Answer:** Paytm
-
-IBPS PO Mains Exam · 2021 · Fintech Initiatives · Current Affairs
-
-351. **Which bank launched a signature visa credit card for high net worth individuals who are maintaining an average quarterly balance of rs 10 lakhs and above?**
-
-**Answer:** Bank of India
-
-IBPS PO Mains Exam · 2021 · Credit Card Launch · Current Affairs
-
-352. **NBFC is registered under which act?**
-
-**Answer:** Companies Act 1956
-
-IBPS PO Mains Exam · 2021 · Regulatory Acts · Static Banking & Finance
-
-353. **1st Urban Co-operative Bank has transited to Small finance bank?**
-
-**Answer:** Shivalik Mercantile Co-operative Bank (SMCB) Ltd
-
-IBPS PO Mains Exam · 2021 · Banking Restructuring · Current Affairs
-
-354. **What is the unsecured loan amount given by Public Sector Banks to individuals for COVID-19 treatment?**
-
-**Answer:** Rs 5 lakhs
-
-IBPS RRB Clerk Mains Exam · 2021 · COVID-19 Loan Schemes · Current Affairs
-
-355. **What is the current Interest rate under the National Savings Certificates (NSC) scheme?**
-
-**Answer:** 6.8%
-
-IBPS RRB Clerk Mains Exam · 2021 · Small Savings Schemes · Static Banking & Finance
-
-356. **The Chartered Accountants Act was enacted in which year?**
-
-**Answer:** 1949
-
-IBPS RRB Clerk Mains Exam · 2021 · Statutory Acts · Static Banking & Finance
-
-357. **What percent of the total Project Cost was given as Loan to the Agriculture Sector by NABARD under its RIDF in 2020?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Clerk Mains Exam · 2021 · NABARD RIDF Loans · Static Banking & Finance
-
-358. **What is the minimum investment limit set by the RBI on 'Sovereign Gold Bonds'?**
-
-**Answer:** 1 gram
-
-IBPS RRB Clerk Mains Exam · 2021 · Sovereign Gold Bonds · Static Banking & Finance
-
-359. **What is the minimum Capital Adequacy Ratio (CAR) that needs to be maintained to retain Small Finance Bank (SFB) Status?**
-
-**Answer:** 15%
-
-IBPS RRB Clerk Mains Exam · 2021 · Small Finance Banks · Static Banking & Finance
-
-360. **Which of the following is covered under the Ombudsman Scheme:**
-
-**Answer:** i.Banking Ombudsman
-
-IBPS RRB Clerk Mains Exam · 2021 · Ombudsman Scheme · Static Banking & Finance
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 5/40]
+
+```python
+import json
+import os
+import re
+import shutil
+import subprocess
+import urllib.parse
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("KB_BRANCH", "main")
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+PAGES_BASE = f"https://{REPO.split('/')[0]}.github.io/{REPO.split('/')[1]}"
+
+CHATS_DIR = Path("chats")
+KB_DIR = Path("kb")
+CORE_DIR = Path("core")
+DISTILLED_DIR = Path("distilled")
+TRACKER_DIR = Path("tracker")
+
+OUT_DIR = Path("_ai_bundles")
+PACKS_DIR = OUT_DIR / "packs"
+TOPICS_DIR = OUT_DIR / "topics"
+SEMANTIC_DIR = OUT_DIR / "semantic"
+
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
+
+ALLOWED_EXTS = {".md", ".txt"}
+CORE_SUBJECTS = {"core", "syllabus", "strategy", "formulas", "vocabulary", "vocab"}
+
+MAX_CHARS_PER_PACK = 42000
+HOT_CORE_SPLIT_CHARS = 34000
+SEMANTIC_PACK_MAX_CHARS = 32000
+RECENT_DAYS = 14
+HOT_RECENT_MAX_CHATS = 40
+HOT_RECENT_MAX_CHARS = 38000
+MAX_PREVIEW_CHARS = 1800
+
+SEMANTIC_HEADER_START = "<!-- SEMANTIC_LINKS_START -->"
+SEMANTIC_HEADER_END = "<!-- SEMANTIC_LINKS_END -->"
+
+def slugify(s: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9]+", "-", s.strip().lower()).strip("-")
+    return s or "untitled"
+
+def human_title(stem: str) -> str:
+    return re.sub(r"[-_]+", " ", stem).strip()
+
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+def estimate_tokens(chars: int) -> int:
+    return max(1, chars // 4)
+
+def git_last_commit_date(p: Path) -> str:
+    try:
+        out = subprocess.check_output(
+            ["git", "log", "-1", "--format=%cs", "--", p.as_posix()],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        if out:
+            return out
+    except Exception:
+        pass
+    return datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc).strftime("%Y-%m-%d")
+
+def load_json_safe(p: Path, default):
+    if p.exists():
+        try:
+            return json.loads(read_text_safe(p))
+        except Exception:
+            pass
+    return default
+
+# --- KB COMPENDIUM CHAPTER SPLITTER (Preserved from original build-kb.py) ---
+def extract_toc_chapters(text: str) -> list:
+    toc_match = re.search(r"(?:^|\n)#{1,3}\s*Contents\b([\s\S]{0,8000})", text, re.IGNORECASE)
+    if not toc_match:
+        return []
+    block = toc_match.group(1)
+    pattern = re.compile(
+        r"\b(0?[1-9]|1\d|2[0-5])\.\s+([A-Z][A-Za-z0-9 &,'/\-\(\):]+?)(?=\s+(?:0?[1-9]|1\d|2[0-5])\.\s+|$)"
+    )
+    seen = set()
+    chapters = []
+    for m in pattern.finditer(block):
+        num = m.group(1).zfill(2)
+        name = re.sub(r"\s+", " ", m.group(2)).strip()
+        if num not in seen and len(name) >= 3:
+            seen.add(num)
+            chapters.append((num, name))
+    return chapters
+
+def split_markdown_by_chapters(text: str, stem: str) -> list:
+    if len(text) <= MAX_CHARS_PER_PACK:
+        return [(stem, text)]
+
+    known_chapters = extract_toc_chapters(text)
+    heading_re = re.compile(r"(?m)^(#{1,3}\s+(?:Chapter\s+\d+.*|\d+\.\s+.*))$")
+    splits = list(heading_re.finditer(text))
+
+    if len(splits) >= 2:
+        parts = []
+        if splits[0].start() > 200:
+            parts.append((f"{stem} - Intro", text[: splits[0].start()].strip()))
+        for idx, m in enumerate(splits):
+            start = m.start()
+            end = splits[idx + 1].start() if idx + 1 < len(splits) else len(text)
+            title = m.group(1).lstrip("#").strip()[:70]
+            chunk = text[start:end].strip()
+            if chunk:
+                parts.append((f"{stem} - {title}", chunk))
+        return parts
+
+    if known_chapters:
+        parts = []
+        cur_num = known_chapters[0][0]
+        cur_name = known_chapters[0][1]
+        parts.append((f"{stem} ({cur_num}-{cur_name[:30]})", text))
+        # Fall through to clean chunking below if still huge
+
+    # Clean paragraph-boundary chunking
+    chunks = []
+    pos = 0
+    part_num = 1
+    while pos < len(text):
+        end = min(len(text), pos + MAX_CHARS_PER_PACK - 1500)
+        if end < len(text):
+            nl = text.rfind("\n\n", pos + 2000, end)
+            if nl > pos:
+                end = nl
+        chunks.append((f"{stem} (Part {part_num})", text[pos:end].strip()))
+        pos = end
+        part_num += 1
+    return chunks
+
+# --- SOURCE DISCOVERY ---
+def discover_sources():
+    chat_records = []
+    core_records = []
+    kb_records = []
+
+    if CHATS_DIR.exists():
+        for p in sorted(CHATS_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in ALLOWED_EXTS:
+                continue
+            if p.name.lower() == "readme.md" or p.name.startswith("."):
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            parts = p.relative_to(CHATS_DIR).parts
+            subject = parts[0].lower() if len(parts) >= 2 else "miscellaneous"
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            rec = {
+                "doc_id": rel,
+                "subject": subject,
+                "title": human_title(p.stem),
+                "rel_path": rel,
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "date": git_last_commit_date(p),
+                "mtime": p.stat().st_mtime,
+                "content": txt,
+                "chars": len(txt),
+            }
+            if subject in CORE_SUBJECTS:
+                core_records.append(rec)
+            else:
+                chat_records.append(rec)
+
+    if CORE_DIR.exists():
+        for p in sorted(CORE_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in ALLOWED_EXTS:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            core_records.append({
+                "doc_id": rel,
+                "subject": "core",
+                "title": human_title(p.stem),
+                "rel_path": rel,
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "date": git_last_commit_date(p),
+                "mtime": p.stat().st_mtime,
+                "content": txt,
+                "chars": len(txt),
+            })
+
+    if KB_DIR.exists():
+        for p in sorted(KB_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in ALLOWED_EXTS:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            for idx, (ch_title, ch_txt) in enumerate(split_markdown_by_chapters(txt, p.stem), 1):
+                kb_records.append({
+                    "doc_id": rel,
+                    "virtual_id": f"{rel}#part{idx}",
+                    "subject": "kb",
+                    "title": human_title(ch_title),
+                    "rel_path": rel,
+                    "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                    "date": git_last_commit_date(p),
+                    "mtime": p.stat().st_mtime,
+                    "content": ch_txt,
+                    "chars": len(ch_txt),
+                })
+
+    return chat_records, core_records, kb_records
+
+# --- INJECT INTER-URL LINKS INTO DISTILLED FILES ---
+def inject_links_into_distilled(graph: dict, doc_to_pack_url: dict) -> None:
+    neighbors = graph.get("neighbors", {})
+    if not DISTILLED_DIR.exists():
+        return
+
+    for doc_id, doc_meta in graph.get("docs", {}).items():
+        dist_rel = doc_meta.get("distilled_rel")
+        if not dist_rel or not dist_rel.startswith("distilled/"):
+            continue
+        p = Path(dist_rel)
+        if not p.exists():
+            continue
+
+        raw = read_text_safe(p)
+        # Strip prior semantic block so repeated runs remain idempotent
+        clean = re.sub(
+            rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
+            "\n",
+            raw,
+        ).rstrip()
+
+        links = neighbors.get(doc_id, [])
+        if not links:
+            p.write_text(clean + "\n", encoding="utf-8")
+            continue
+
+        sec = [
+            "",
+            SEMANTIC_HEADER_START,
+            "## 🔗 Semantically Related URLs (Inter-URL Links)",
+        ]
+        for ln in links[:5]:
+            nid = ln["doc_id"]
+            pack_url = doc_to_pack_url.get(nid, "")
+            target_url = ln.get("target_url") or ln.get("raw_url")
+            shared = ", ".join(ln.get("shared_concepts", [])[:4])
+            reason = f" · shared: `{shared}`" if shared else ""
+            pack_str = f" | [Full Pack]({pack_url})" if pack_url else ""
+            sec.append(
+                f"- **[{ln['subject']}] {ln['title']}** (`sim={ln['score']:.2f}`{reason}) → "
+                f"[Summary/Doc]({target_url}){pack_str}"
+            )
+        sec.append(SEMANTIC_HEADER_END)
+        p.write_text(clean + "\n" + "\n".join(sec) + "\n", encoding="utf-8")
+
+# --- PACK BUILDER (2-PASS SO PACKS LINK TO INTER-PACK URLS) ---
+def pack_subject_records(all_records: list) -> tuple:
+    by_subject = defaultdict(list)
+    for r in all_records:
+        by_subject[r["subject"]].append(r)
+
+    planned_packs = {}
+    doc_to_pack_url = {}
+
+    for subject, recs in sorted(by_subject.items()):
+        # Sort chronologically (oldest -> newest) so part numbers stay append-friendly
+        recs_sorted = sorted(recs, key=lambda x: (x["date"], x["rel_path"]))
+        chunks = []
+        cur = []
+        cur_len = 0
+
+        for r in recs_sorted:
+            block_len = len(r["content"]) + 120
+            if cur and cur_len + block_len > MAX_CHARS_PER_PACK:
+                chunks.append(cur)
+                cur = []
+                cur_len = 0
+            cur.append(r)
+            cur_len += block_len
+        if cur:
+            chunks.append(cur)
+
+        total = len(chunks)
+        subj_packs = []
+        for idx, items in enumerate(chunks, 1):
+            fname = f"{slugify(subject)}-p{idx}.md"
+            pack_rel = f"_ai_bundles/packs/{fname}"
+            pack_url = f"{RAW_BASE}/{pack_rel}"
+            for it in items:
+                doc_to_pack_url[it["doc_id"]] = pack_url
+            subj_packs.append({
+                "subject": subject,
+                "part": idx,
+                "total": total,
+                "filename": fname,
+                "rel_path": pack_rel,
+                "url": pack_url,
+                "items": items,
+            })
+        planned_packs[subject] = subj_packs
+
+    return planned_packs, doc_to_pack_url
+
+def write_packs_with_semantic_links(planned_packs: dict, doc_to_pack_url: dict, graph: dict) -> dict:
+    PACKS_DIR.mkdir(parents=True, exist_ok=True)
+    neighbors = graph.get("neighbors", {})
+    docs_meta = graph.get("docs", {})
+    pack_metadata = {}
+
+    for subject, subj_packs in planned_packs.items():
+        pack_metadata[subject] = []
+        for pk in subj_packs:
+            # Aggregate top cross-pack / cross-doc semantic neighbors for this pack
+            agg = {}
+            pack_doc_ids = {it["doc_id"] for it in pk["items"]}
+            for it in pk["items"]:
+                for nb in neighbors.get(it["doc_id"], []):
+                    nid = nb["doc_id"]
+                    if nid in pack_doc_ids:
+                        continue
+                    target_pack_url = doc_to_pack_url.get(nid, "")
+                    dest_url = target_pack_url or nb.get("target_url") or nb.get("raw_url")
+                    if dest_url == pk["url"]:
+                        continue
+                    prev = agg.get(dest_url)
+                    if not prev or nb["score"] > prev["score"]:
+                        agg[dest_url] = {
+                            "url": dest_url,
+                            "subject": nb["subject"],
+                            "title": nb["title"],
+                            "score": nb["score"],
+                            "shared": nb.get("shared_concepts", [])[:3],
+                            "is_pack": bool(target_pack_url),
+                        }
+
+            top_cross_links = sorted(agg.values(), key=lambda x: x["score"], reverse=True)[:5]
+
+            out_lines = [
+                f"# Subject Pack: {subject} (Part {pk['part']}/{pk['total']})",
+                f"> Pack URL: {pk['url']}",
+                f"> Files included: {len(pk['items'])}",
+                "",
+            ]
+            if top_cross_links:
+                out_lines.append("## 🔗 Semantically Related Inter-URLs")
+                for ln in top_cross_links:
+                    kind = "Pack" if ln["is_pack"] else "Doc"
+                    shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
+                    out_lines.append(
+                        f"- [{ln['subject']} · {kind}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}"
+                    )
+                out_lines.append("")
+
+            for it in pk["items"]:
+                out_lines.append(f"---\nFILE: {it['rel_path']}\nDATE: {it['date']}\n---\n")
+                out_lines.append(it["content"].strip())
+                out_lines.append("")
+
+            full_text = "\n".join(out_lines).strip() + "\n"
+            (PACKS_DIR / pk["filename"]).write_text(full_text, encoding="utf-8")
+
+            pack_metadata[subject].append({
+                "part": pk["part"],
+                "total": pk["total"],
+                "filename": pk["filename"],
+                "rel_path": pk["rel_path"],
+                "url": pk["url"],
+                "chars": len(full_text),
+                "tokens_est": estimate_tokens(len(full_text)),
+                "titles": [it["title"] for it in pk["items"]],
+                "doc_ids": [it["doc_id"] for it in pk["items"]],
+                "related_urls": top_cross_links,
+            })
+
+    return pack_metadata
+
+# --- HOT CORE, HOT RECENT & 2-LEVEL INDEX ---
+def build_hot_core(core_records: list) -> list:
+    priority_names = {
+        "mentor profile": 0,
+        "weak areas & mistake radar": 1,
+        "mock scoreboard": 2,
+        "semantic synthesis": 3,
+        "preparation timeline": 4,
+    }
+    ordered = sorted(
+        core_records,
+        key=lambda r: (priority_names.get(r["title"].lower(), 99), r["title"]),
+    )
+
+    chunks = []
+    cur = []
+    cur_len = 0
+    for r in ordered:
+        block = f"---\nFILE: {r['rel_path']}\n---\n{r['content'].strip()}\n"
+        if cur and cur_len + len(block) > HOT_CORE_SPLIT_CHARS:
+            chunks.append(cur)
+            cur = []
+            cur_len = 0
+        cur.append(block)
+        cur_len += len(block)
+    if cur:
+        chunks.append(cur)
+
+    written = []
+    for idx, blocks in enumerate(chunks or [[]], 1):
+        fname = "hot-core.md" if idx == 1 else f"hot-core-p{idx}.md"
+        rel = f"_ai_bundles/{fname}"
+        header = f"# Hot Core Context (Part {idx}/{max(1, len(chunks))})\n\n"
+        content = header + ("\n".join(blocks) if blocks else "_No core files yet._\n")
+        (OUT_DIR / fname).write_text(content, encoding="utf-8")
+        written.append({"filename": fname, "rel_path": rel, "url": f"{RAW_BASE}/{rel}", "chars": len(content)})
+    return written
+
+def build_hot_recent(chat_records: list, journal: dict, doc_to_pack_url: dict) -> dict:
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)).strftime("%Y-%m-%d")
+    recent = [r for r in chat_records if r["date"] >= cutoff]
+    if not recent:
+        recent = sorted(chat_records, key=lambda x: (x["date"], x["mtime"]), reverse=True)[:15]
+    else:
+        recent.sort(key=lambda x: (x["date"], x["mtime"]), reverse=True)
+    recent = recent[:HOT_RECENT_MAX_CHATS]
+
+    chats_j = journal.get("chats", {})
+    lines = [
+        f"# Hot Recent Digest (Last {RECENT_DAYS} Days)",
+        f"> Generated `{date.today().isoformat()}` | Compact summaries + direct distilled & pack URLs.",
+        "",
+    ]
+    cur_len = sum(len(x) for x in lines)
+
+    for r in recent:
+        jrec = chats_j.get(r["rel_path"], {})
+        summary = (jrec.get("summary") or r["content"][:280].replace("\n", " ")).strip()
+        dist_rel = jrec.get("distilled_path", "")
+        dist_url = f"{RAW_BASE}/{urllib.parse.quote(dist_rel)}" if dist_rel else ""
+        pack_url = doc_to_pack_url.get(r["doc_id"], r["raw_url"])
+        concepts = ", ".join((jrec.get("concepts") or [])[:5])
+
+        entry = [
+            f"### [{r['subject']}] {r['title']} ({r['date']})",
+            f"- **Summary:** {summary[:380]}",
+        ]
+        if concepts:
+            entry.append(f"- **Concepts:** {concepts}")
+        links_str = f"[Full Pack]({pack_url})"
+        if dist_url:
+            links_str += f" | [Distilled]({dist_url})"
+        links_str += f" | [Raw]({r['raw_url']})"
+        entry.append(f"- **URLs:** {links_str}\n")
+
+        block = "\n".join(entry)
+        if cur_len + len(block) > HOT_RECENT_MAX_CHARS:
+            break
+        lines.append(block)
+        cur_len += len(block)
+
+    out_path = OUT_DIR / "hot-recent.md"
+    txt = "\n".join(lines)
+    out_path.write_text(txt, encoding="utf-8")
+    return {"rel_path": "_ai_bundles/hot-recent.md", "url": f"{RAW_BASE}/_ai_bundles/hot-recent.md", "chars": len(txt)}
+
+def build_topic_indexes(pack_metadata: dict, journal: dict) -> list:
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    chats_j = journal.get("chats", {})
+    topic_entries = []
+
+    for subject, packs in sorted(pack_metadata.items()):
+        fname = f"llms-{slugify(subject)}.txt"
+        rel = f"_ai_bundles/topics/{fname}"
+        lines = [
+            f"# Topic Index: {subject}",
+            f"> Total Packs: {len(packs)} | Total Tokens Est: {sum(p['tokens_est'] for p in packs):,}",
+            "",
+            "## Subject Packs (Full Transcripts)",
+        ]
+        for pk in packs:
+            titles_preview = "; ".join(pk["titles"][:5])
+            if len(pk["titles"]) > 5:
+                titles_preview += f" (+{len(pk['titles']) - 5} more)"
+            lines.append(f"- **Part {pk['part']}/{pk['total']}** (~{pk['tokens_est']:,} tok): {pk['url']}")
+            lines.append(f"  - Includes: {titles_preview}")
+
+        # Add compact distilled pointers for this subject
+        subj_distilled = [
+            (rel_p, rec)
+            for rel_p, rec in chats_j.items()
+            if rec.get("subject") == subject and rec.get("distilled_path")
+        ]
+        if subj_distilled:
+            subj_distilled.sort(key=lambda x: x[1].get("date", ""), reverse=True)
+            lines.extend(["", "## Distilled Notes (Compact)"])
+            for _, rec in subj_distilled[:40]:
+                durl = f"{RAW_BASE}/{urllib.parse.quote(rec['distilled_path'])}"
+                lines.append(f"- **{rec['title']}** ({rec.get('date', '')}): {durl}")
+
+        (TOPICS_DIR / fname).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        topic_entries.append({
+            "subject": subject,
+            "packs_count": len(packs),
+            "url": f"{RAW_BASE}/{rel}",
+            "rel_path": rel,
+        })
+    return topic_entries
+
+def build_semantic_bundles(graph: dict, doc_to_pack_url: dict, journal: dict) -> list:
+    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
+    docs_meta = graph.get("docs", {})
+    clusters = graph.get("clusters", [])
+    duplicates = graph.get("duplicates", [])
+    chats_j = journal.get("chats", {})
+
+    cluster_outputs = []
+    llms_sem_lines = [
+        "# Inter-URL Semantic Concept Index",
+        f"> Updated `{graph.get('updated_at', '')}` | Clusters across ALL folders: {len(clusters)}",
+        "> Use these URLs when a question spans multiple subjects or dates.",
+        "",
+        "## Semantic Concept Clusters",
+    ]
+
+    for cl in clusters:
+        slug = cl["slug"]
+        rel_pack = f"_ai_bundles/semantic/{slug}.md"
+        pack_url = f"{RAW_BASE}/{rel_pack}"
+
+        pack_lines = [
+            f"# Semantic Cluster: {cl['label']}",
+            f"> Cross-Folder Subjects: {', '.join(cl['subjects'])} | Docs: {cl['size']}",
+            f"> Core Concepts: {', '.join(cl['concepts'])}",
+            f"> Cluster URL: {pack_url}",
+            "",
+        ]
+        pack_urls_seen = set()
+        for did in cl["doc_ids"]:
+            dm = docs_meta.get(did, {})
+            jrec = chats_j.get(did, {})
+            summary = jrec.get("summary") or dm.get("summary", "")
+            facts = jrec.get("key_facts", [])[:4]
+            source_pack = doc_to_pack_url.get(did, "")
+            dist_url = dm.get("distilled_url") or dm.get("raw_url")
+
+            block = [
+                f"## [{dm.get('subject', 'general')}] {dm.get('title', did)}",
+                f"- **Summary:** {summary}",
+            ]
+            for f in facts:
+                block.append(f"  - {f}")
+            u_parts = [f"[Primary]({dist_url})"]
+            if source_pack:
+                u_parts.append(f"[Full Pack]({source_pack})")
+                pack_urls_seen.add(source_pack)
+            block.append(f"- **Links:** {' | '.join(u_parts)}\n")
+            block_txt = "\n".join(block)
+
+            if sum(len(x) for x in pack_lines) + len(block_txt) <= SEMANTIC_PACK_MAX_CHARS:
+                pack_lines.append(block_txt)
+
+        (SEMANTIC_DIR / f"{slug}.md").write_text("\n".join(pack_lines), encoding="utf-8")
+
+        llms_sem_lines.append(
+            f"- **{cl['label']}** ({cl['size']} docs | subjects: {', '.join(cl['subjects'])}): {pack_url}"
+        )
+        if pack_urls_seen:
+            llms_sem_lines.append(f"  - Source Packs: {', '.join(sorted(pack_urls_seen)[:4])}")
+
+        cluster_outputs.append({
+            "cluster_id": cl["cluster_id"],
+            "slug": slug,
+            "label": cl["label"],
+            "subjects": cl["subjects"],
+            "concepts": cl["concepts"],
+            "size": cl["size"],
+            "url": pack_url,
+            "doc_ids": cl["doc_ids"],
+            "source_pack_urls": sorted(pack_urls_seen),
+        })
+
+    if duplicates:
+        llms_sem_lines.extend(["", "## Cross-Folder Near-Duplicate Alerts (Avoid Double-Loading)"])
+        for dup in duplicates[:15]:
+            llms_sem_lines.append(f"- `{dup['a']}` <-> `{dup['b']}` (sim={dup['score']:.2f})")
+
+    (OUT_DIR / "llms-semantic.txt").write_text("\n".join(llms_sem_lines) + "\n", encoding="utf-8")
+    return cluster_outputs
+
+def build_root_llms_txt(hot_core_list: list, hot_recent_info: dict, topic_entries: list, semantic_clusters: list) -> None:
+    lines = [
+        f"# AI Knowledge Base Index ({REPO})",
+        f"> Pages UI: {PAGES_BASE}/",
+        "> Two-step routing: Fetch one index below first, then load the exact pack/semantic URL.",
+        "",
+        "## 1. Inter-URL Semantic Routing (Cross-Folder Concepts)",
+        f"- Semantic Cluster Map ({len(semantic_clusters)} cross-folder clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
+        "",
+        "## 2. Always-Load Core & Recent Context",
+    ]
+    for hc in hot_core_list:
+        lines.append(f"- Core ({hc['filename']}): {hc['url']}")
+    lines.append(f"- Recent 14-Day Digest: {hot_recent_info['url']}")
+
+    lines.extend(["", "## 3. Subject Topic Indexes"])
+    for tp in topic_entries:
+        lines.append(f"- **{tp['subject']}** ({tp['packs_count']} packs): {tp['url']}")
+
+    Path("llms.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+# --- SEARCH INDEX & JOURNEY PAYLOAD ---
+def build_search_index(graph: dict, doc_to_pack_url: dict, journal: dict) -> None:
+    docs_meta = graph.get("docs", {})
+    neighbors = graph.get("neighbors", {})
+    chats_j = journal.get("chats", {})
+
+    items = []
+    for doc_id, dm in docs_meta.items():
+        jrec = chats_j.get(doc_id, {})
+        nbs = []
+        for nb in neighbors.get(doc_id, [])[:5]:
+            nbs.append({
+                "title": nb["title"],
+                "subject": nb["subject"],
+                "score": nb["score"],
+                "url": doc_to_pack_url.get(nb["doc_id"]) or nb.get("target_url") or nb.get("raw_url"),
+            })
+        items.append({
+            "doc_id": doc_id,
+            "type": dm.get("doc_type", "chat"),
+            "subject": dm.get("subject", "miscellaneous"),
+            "title": dm.get("title", doc_id),
+            "date": dm.get("date", ""),
+            "concepts": dm.get("concepts", []),
+            "summary": jrec.get("summary") or dm.get("summary", ""),
+            "pack_url": doc_to_pack_url.get(doc_id, ""),
+            "distilled_url": dm.get("distilled_url", ""),
+            "raw_url": dm.get("raw_url", ""),
+            "related": nbs,
+        })
+
+    (OUT_DIR / "search-index.json").write_text(
+        json.dumps({"updated_at": date.today().isoformat(), "items": items}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+def build_journey_payload(journal: dict) -> dict:
+    chats = journal.get("chats", {})
+    mistakes = []
+    mocks = []
+    topic_counts = {}
+    error_counts = {}
+
+    for rel, rec in chats.items():
+        for m in rec.get("mistakes", []):
+            subj = (m.get("subject") or rec.get("subject") or "General").strip()
+            topic = (m.get("topic") or "General").strip()
+            err = (m.get("error") or "Review").strip()
+            mistakes.append({
+                "date": rec.get("date", ""),
+                "subject": subj,
+                "topic": topic,
+                "platform": m.get("platform", "Self"),
+                "error": err,
+                "action": m.get("action", ""),
+                "title": rec.get("title", rel),
+            })
+            key = f"{subj} -> {topic}"
+            topic_counts[key] = topic_counts.get(key, 0) + 1
+            error_counts[err] = error_counts.get(err, 0) + 1
+
+        for mk in rec.get("mocks", []):
+            mocks.append({
+                "date": rec.get("date", ""),
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+            })
+
+    today = date.today()
+    prelims_days = (date(2027, 8, 15) - today).days
+    mains_days = (date(2027, 9, 20) - today).days
+
+    return {
+        "prelims_days": prelims_days,
+        "mains_days": mains_days,
+        "total_distilled": len(chats),
+        "mistakes": sorted(mistakes, key=lambda x: x["date"], reverse=True),
+        "mocks": sorted(mocks, key=lambda x: x["date"], reverse=True),
+        "top_topics": sorted(topic_counts.items(), key=lambda x: x[1], reverse=True)[:12],
+        "error_breakdown": sorted(error_counts.items(), key=lambda x: x[1], reverse=True),
+    }
+
+# --- INTERACTIVE PAGES UI ---
+HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Knowledge Base — Semantic & SBI PO 2027</title>
+<style>
+  :root { --bg:#0b1020; --card:#131a2e; --border:#243052; --txt:#e8edf8; --muted:#95a3c4; --acc:#5aa9ff; --ok:#3dd68c; --warn:#f5b74f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt); line-height:1.5; }
+  header { padding:18px 20px; border-bottom:1px solid var(--border); background:#0f162b; }
+  h1 { margin:0 0 6px; font-size:1.3rem; }
+  .sub { color:var(--muted); font-size:0.9rem; }
+  .wrap { max-width:1160px; margin:0 auto; padding:18px 16px 48px; }
+  .nav { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
+  .tab { background:var(--card); border:1px solid var(--border); color:var(--txt); padding:9px 14px; border-radius:8px; cursor:pointer; font-weight:600; }
+  .tab.active { background:var(--acc); color:#071224; border-color:var(--acc); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:12px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h3 { margin:0 0 6px; font-size:1rem; }
+  .meta { font-size:0.82rem; color:var(--muted); margin-bottom:8px; }
+  .pill { display:inline-block; background:#1c2745; color:#b7ccf8; padding:2px 8px; border-radius:999px; font-size:0.75rem; margin:2px 4px 2px 0; }
+  .btn { background:#1d2b4e; color:var(--txt); border:1px solid #32477d; padding:6px 10px; border-radius:6px; cursor:pointer; font-size:0.82rem; margin:4px 6px 0 0; }
+  .btn:hover { border-color:var(--acc); color:var(--acc); }
+  .btn.primary { background:#15365e; border-color:var(--acc); color:#cfe6ff; }
+  input[type=search], select { width:100%; padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:#0f162b; color:var(--txt); margin-bottom:12px; font-size:0.95rem; }
+  .hidden { display:none; }
+  .rel-list { margin:8px 0 0; padding-left:16px; font-size:0.82rem; color:var(--muted); }
+```

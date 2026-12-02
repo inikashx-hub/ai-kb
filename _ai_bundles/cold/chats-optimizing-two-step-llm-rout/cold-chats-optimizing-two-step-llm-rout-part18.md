@@ -5,19 +5,6 @@
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 18/19]
 
 ```javascript
-      const lead = (/^\s+/.exec(inner) || [''])[0], trail = (/\s+$/.exec(inner) || [''])[0], core = inner.trim();
-      return core ? `${lead}**${core}**${trail}` : '';
-    })
-    .replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
-    .replace(/([A-Za-z0-9.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
-    .replace(/^[ \t]*(?:[-=]{2,}[ \t]*)?Page[ \t]+\d+(?:[ \t]+of[ \t]+\d+)?(?:[ \t]*[-=]{2,})?[ \t]*$/gim, '')
-    .replace(/([A-Za-z]{2,})-\n([A-Za-z]{2,})/g, '$1$2');
-
-  const lines = text.split('\n'), out = [];
-  let tbl = [];
-  const isSep = l => l.includes('|') && /^\|?\s*:?[-–—]{1,}:?\s*(\|\s*:?[-–—]{1,}:?\s*)+\|?$/.test(l.trim());
-  const isStruct = l => {
-    const t = l.trim();
     return !t || /^#{1,6}\s/.test(t) || /^[-*+]\s/.test(t) || /^\d+[.)]\s/.test(t) ||
            /^>\s?/.test(t) || /^(-{3,}|\*{3,}|_{3,})$/.test(t) || /^\u0000(?:CD|MT)_\d+\u0000$/.test(t);
   };
@@ -688,4 +675,32 @@ function pushBatchToGitHubRepo_(owner, repo, branch, ops, commitMessage, token) 
       method: 'post', contentType: 'application/json', headers,
       payload: JSON.stringify({ content: op.content, encoding: 'utf-8' }), muteHttpExceptions: true
     });
+    if (blobResp.getResponseCode() !== 201) {
+      console.error(`KB blob failed (${blobResp.getResponseCode()}): ${blobResp.getContentText()}`);
+      return false;
+    }
+    const blobSha = JSON.parse(blobResp.getContentText()).sha;
+    treeEntries.push({ path: op.path, mode: '100644', type: 'blob', sha: blobSha });
+  }
+
+  if (treeEntries.length === 0) return true;
+
+  const treeResp = UrlFetchApp.fetch(`${baseApi}/git/trees`, {
+    method: 'post', contentType: 'application/json', headers,
+    payload: JSON.stringify({ base_tree: baseTreeSha, tree: treeEntries }), muteHttpExceptions: true
+  });
+  if (treeResp.getResponseCode() !== 201) {
+    console.error(`KB tree failed (${treeResp.getResponseCode()}): ${treeResp.getContentText()}`);
+    return false;
+  }
+  const newTreeSha = JSON.parse(treeResp.getContentText()).sha;
+
+  const newCommitResp = UrlFetchApp.fetch(`${baseApi}/git/commits`, {
+    method: 'post', contentType: 'application/json', headers,
+    payload: JSON.stringify({ message: commitMessage, tree: newTreeSha, parents: [headSha] }), muteHttpExceptions: true
+  });
+  if (newCommitResp.getResponseCode() !== 201) {
+    console.error(`KB commit create failed (${newCommitResp.getResponseCode()}): ${newCommitResp.getContentText()}`);
+    return false;
+  }
 ```

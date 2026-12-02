@@ -1,4 +1,4 @@
-# Topic Cold Index: chats-optimizing-two-step-llm-rout (19 cold bundle(s), 350 KB/URL, Oldest-First)
+# Topic Cold Index: chats-optimizing-two-step-llm-rout (19 cold bundle(s), <=30 KB/URL, Oldest-First)
 # Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part1.md (21.8 KB)
@@ -17,97 +17,98 @@
   Topic Group: chats-optimizing-two-step-llm-rout-part3
   - File: Optimizing Two-Step LLM Routing [Part 3/19] (2026-11-27)
     Questions: I already have a private repository in GitHub that gets jobs from Google apps script with 15 minutes trigger t... | Where should I upload a knowledge base before uploading python script?
-    Sections: First: The Privacy Fork (Public vs. Private) | If You Go with Path A: Connecting Your Existing Pipeline to `ai-kb` | 3 Optimizations Specifically for AI Studio Chat Logs | Updated `scripts/build_kb.py` (Tailored to Your AI Studio Chat Format)
+    Sections: First: The Privacy Fork (Public vs. Private) | If You Go with Path A: Connecting Your Existing Pipeline to `ai-kb | 3 Optimizations Specifically for AI Studio Chat Logs | Updated `scripts/build_kb.py` (Tailored to Your AI Studio Chat Format)
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part4.md (26.1 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part4
   - File: Optimizing Two-Step LLM Routing [Part 4/19] (2026-11-27)
     Questions: I have just pasted the python code | I updated them
-    Sections: Fix 1: Update `.github/workflows/build-kb.yml` | Fix 2: Update `build-kb.py` (So It Reads `chats/` Directly) | Check That It Worked | Step 1: Set Up Google AI Studio
+    Sections: Fix 1: Update `.github/workflows/build-kb.yml | Fix 2: Update `build-kb.py` (So It Reads `chats/` Directly) | Check That It Worked | Step 1: Set Up Google AI Studio
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part5.md (27.7 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part5.md (15.2 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part5
   - File: Optimizing Two-Step LLM Routing [Part 5/19] (2026-11-27)
     Questions: Upgrade the script
-    Sections: How to Apply It | Evidence Scope & Archive Structure | 1. Volume, Year-Wise Consistency & Cross-Chapter Distribution | 2. The Nine Recurring Question-Setting Hooks
+    Sections: How to Apply It | You | AI Studio
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part6.md (22.5 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part6.md (17.4 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part6
   - File: Optimizing Two-Step LLM Routing [Part 6/19] (2026-11-27)
-    Questions: It read 11 to 18 chapters rather than the scheme chapter
-    Sections: 3. Chronological Evolution (2019 -> 2026) & Exam-Tier Split | 4. Practical Takeaways: The Examiner's 8-Field Scheme Checklist | What Your Transcript Just Proved | Patched `build-kb.py` (Zero Truncation + Direct Chapter Routing)
+    Sections: AI Studio | Evidence Scope & Archive Structure | 1. Volume, Year-Wise Consistency & Cross-Chapter Distribution | 2. The Nine Recurring Question-Setting Hooks
+  Preview: AI Studio Evidence Scope & Archive Structure This analysis is grounded in `FILE: chats/document.md [ ...  Cluster Locations & Multi-Statement Components (especially for PO Mains component/exclusion traps).
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part7.md (24.4 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part7.md (17.8 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part7
   - File: Optimizing Two-Step LLM Routing [Part 7/19] (2026-11-27)
-    Questions: # Knowledge Base Index (Tier 2 Cold Bundles) # Note: Core docs and recent compact chats are pre-loaded in Tier...
-    Sections: The Fix (3 Tweaks in `build-kb.py`) | After You Commit
+    Questions: It read 11 to 18 chapters rather than the scheme chapter
+    Sections: What Your Transcript Just Proved | Patched `build-kb.py` (Zero Truncation + Direct Chapter Routing) | Also Update Rule 2 in Your AI Studio System Instructions
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part8.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part8.md (24.4 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part8
   - File: Optimizing Two-Step LLM Routing [Part 8/19] (2026-11-27)
     Questions: # Knowledge Base Index (Tier 2 Cold Bundles) # Note: Core docs and recent compact chats are pre-loaded in Tier...
-    Sections: The Permanent Fix for `build-kb.py`
+    Sections: The Fix (3 Tweaks in `build-kb.py`) | After You Commit
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part9.md (27.5 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part9.md (28.5 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part9
   - File: Optimizing Two-Step LLM Routing [Part 9/19] (2026-11-27)
-    Questions: # Untitled prompt ## You Comprehensive analysis of examiner's question setting pattern for important days ques... | I need it in one turn
-    Sections: Quick Verify After Commit | How to Shave Off That Extra First Turn (3 Turns → 2 Turns) | Option 1: Static "Subject Packs" via URL Context *(Best if You Want Pure GitHub + URL Togg | Option 2: Single Master File (`all-kb.md`) via `+` → Google Drive *(Best for 1-Turn Over E
+    Questions: # Knowledge Base Index (Tier 2 Cold Bundles) # Note: Core docs and recent compact chats are pre-loaded in Tier...
+    Sections: The Permanent Fix for `build-kb.py
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part10.md (25.7 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part10.md (28.4 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part10
   - File: Optimizing Two-Step LLM Routing [Part 10/19] (2026-11-27)
+    Questions: # Untitled prompt ## You Comprehensive analysis of examiner's question setting pattern for important days ques... | I need it in one turn
+    Sections: Quick Verify After Commit | You | AI Studio | How to Shave Off That Extra First Turn (3 Turns → 2 Turns)
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part11.md (28.2 KB)
+  Topic Group: chats-optimizing-two-step-llm-rout-part11
+  - File: Optimizing Two-Step LLM Routing [Part 11/19] (2026-11-27)
     Questions: So, packs are chosen by you. I need flexibility | How to create custom packs.json?
     Sections: Step 3: Grab Your 1-Turn Packs & Pin Them! | Step 1: Update `build-kb.py` (Zero Hardcoding + `packs.json` Support) | Step 1: Check Your Exact Auto-Pack Names First | Step 2: Create `packs.json` at the Repo Root
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part11.md (16.7 KB)
-  Topic Group: chats-optimizing-two-step-llm-rout-part11
-  - File: Optimizing Two-Step LLM Routing [Part 11/19] (2026-11-27)
-    Questions: My knowledge base is going to include many files in the future. How can I work about it? | Before automate the pipeline, I just want to know any compute or storage obstacles for the free tier since I m...
-    Sections: 1. Keep Every Folder / Pack Under ~250 KB (~7 URLs Max) | 2. Protect `llms.txt` from Crossing 35 KB (Use a "2-Level Index" Later) | 3. Automate Sorting in Your 15-Minute Sync Pipeline | 4. Keep Tier 1 (`core/` and `hot-recent.md`) Strictly Lean
-
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part12.md (21.2 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part12.md (28.2 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part12
   - File: Optimizing Two-Step LLM Routing [Part 12/19] (2026-11-27)
-    Questions: Apps script code: /** * Syncs AI Studio chats -> Clean .md in Drive -> Private GitHub Actions -> Incremental P...
+    Questions: Before automate the pipeline, I just want to know any compute or storage obstacles for the free tier since I m... | Let's resolve compute issue first.
+    Sections: 1. Private Repo Compute: GitHub Actions 2,000-Minute Cap *(Will Hit Mid-Month!) | 2. `ai-kb` Storage & Git History Bloat *(Silent Repo Killer!) | 3. Google Apps Script Quotas *(90 Min/Day Trigger Limit) | 4. The Biggest Obstacle: Your AI Studio URL Context Index Breaks at 50 Chats/Day!
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part13.md (16.0 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part13.md (21.4 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part13
   - File: Optimizing Two-Step LLM Routing [Part 13/19] (2026-11-27)
     Sections: Fix 1: Cache Dependencies in `build-pdfs.yml` (Private Repo) | Fix 2: Batch + Idle-Debounce + Incremental Scan in Google Apps Script | Expected Compute After This Patch
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part14.md (27.1 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part14.md (28.1 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part14
   - File: Optimizing Two-Step LLM Routing [Part 14/19] (2026-11-27)
-    Questions: Give me the complete updated javascript code; so that, I can paste and delete the old one
-    Sections: Quick Checklist After Pasting
+    Questions: Give me the complete updated javascript code; so that, I can paste and delete the old one | Should I update version in apps script?
+    Sections: Quick Checklist After Pasting | If You Still Want to Sync the Version (Optional)
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part15.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part15.md (28.5 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part15
   - File: Optimizing Two-Step LLM Routing [Part 15/19] (2026-11-27)
-    Questions: Should I update version in apps script? | Updated it
-    Sections: If You Still Want to Sync the Version (Optional) | 1. Quick Compute Check | 2. Next Up: Storage & Connecting to `ai-kb` (at 50 Chats/Day) | Side-by-Side Comparison
+    Questions: Updated it | Compare the 3 choices across various parameters
+    Sections: 1. Quick Compute Check | 2. Next Up: Storage & Connecting to `ai-kb` (at 50 Chats/Day) | Side-by-Side Comparison | How They Compare on the 5 Things That Matter Most
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part16.md (21.0 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part16.md (19.4 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part16
   - File: Optimizing Two-Step LLM Routing [Part 16/19] (2026-11-27)
     Questions: I don't know how to edit the token
     Sections: Quick Test to Verify End-to-End | Step 1: Check Your Token Prefix in Apps Script | Step 2: Grant Access to `ai-kb` on GitHub | How to Run Your First `ai-kb` Sync Test
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part17.md (27.8 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part17.md (28.5 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part17
   - File: Optimizing Two-Step LLM Routing [Part 17/19] (2026-11-27)
     Questions: I renamed it in drive. But, app script still shows 0 processed
     Sections: Quick 2-Step Fix
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part18.md (27.9 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part18.md (28.5 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part18
   - File: Optimizing Two-Step LLM Routing [Part 18/19] (2026-11-27)
     Questions: Still no
     Sections: Replace Your Code in `Untitled 2.gs` with This Complete Version
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part19.md (18.2 KB)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-optimizing-two-step-llm-rout/cold-chats-optimizing-two-step-llm-rout-part19.md (17.0 KB)
   Topic Group: chats-optimizing-two-step-llm-rout-part19
   - File: Optimizing Two-Step LLM Routing [Part 19/19] (2026-11-27)
-  Preview: javascript if (blobResp.getResponseCode() !== 201) { console.error(`KB blob failed (${blobResp.getRe ... de `English[KB]` are your AI Studio JSON/chat files or `.md`/`.txt` files, not PDFs or Google Docs.)
+  Preview: javascript const newCommitSha = JSON.parse(newCommitResp.getContentText()).sha; const patchResp = Ur ... de `English[KB]` are your AI Studio JSON/chat files or `.md`/`.txt` files, not PDFs or Google Docs.)

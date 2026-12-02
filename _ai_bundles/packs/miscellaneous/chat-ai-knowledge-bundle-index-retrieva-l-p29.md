@@ -750,4 +750,21 @@ def write_2level_llms_index(
             fname = f"llms-{group_name}{suffix}.txt"
             (TOPICS_DIR / fname).write_text("\n".join(header_base + blks), encoding="utf-8")
             topic_urls.append(f"{RAW_BASE}/_ai_bundles/topics/{fname}")
+
+        sample_titles = []
+        for ent in entries:
+            for t in ent["titles"]:
+                base_t = re.sub(r"\s*\[Part \d+/\d+.*?\]", "", t)
+                if base_t not in sample_titles:
+                    sample_titles.append(base_t)
+                if len(sample_titles) >= 5:
+                    break
+            if len(sample_titles) >= 5:
+                break
+
+        g_lines = [
+            f"## Group: `{group_name}` ({len(entries)} cold bundle(s))",
+            f"- Topic Index: {' | '.join(topic_urls)}",
+        ]
+        if sample_titles:
 ```

@@ -5,6 +5,566 @@
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 20/40]
 
 ```python
+      const qb = document.getElementById("quickBar");
+      const coreJoined = (DATA.quick.core_urls && DATA.quick.core_urls.length) ? DATA.quick.core_urls.join("\n") : DATA.quick.core;
+      const items = [
+        { label: "Copy llms.txt (2-Level)", text: DATA.quick.llms + "\n" + DISCOVERY_LINE },
+        { label: "Copy llms-semantic.txt", text: DATA.quick.semantic + "\n" + DISCOVERY_LINE },
+        { label: "Copy Core + Recent", text: coreJoined + "\n" + DATA.quick.recent + "\n" + PROMPT_LINE },
+        { label: "Copy Core Only", text: coreJoined + "\n" + PROMPT_LINE }
+      ];
+      items.forEach(it => {
+        const b = document.createElement("button");
+        b.className = "chip";
+        b.textContent = it.label;
+        b.onclick = () => copyText(it.text, b, "Copied!");
+        qb.appendChild(b);
+      });
+    }
+
+    function renderTabs() {
+      const tabs = document.getElementById("subjectTabs");
+      tabs.innerHTML = "";
+      const counts = {};
+      DATA.packs.forEach(p => { counts[p.subject_slug] = (counts[p.subject_slug] || 0) + 1; });
+      const all = [{ slug: "all", label: `All (${DATA.packs.length})` }, ...DATA.subjects.map(s => ({
+        slug: s.slug,
+        label: `${s.label} (${counts[s.slug] || 0})`
+      }))];
+      all.forEach(s => {
+        const b = document.createElement("button");
+        b.className = "chip" + (activeSubject === s.slug ? " active" : "");
+        b.textContent = s.label;
+        b.onclick = () => { activeSubject = s.slug; renderTabs(); renderList(); };
+        tabs.appendChild(b);
+      });
+    }
+
+    function renderList() {
+      const q = document.getElementById("searchBox").value.trim().toLowerCase();
+      const root = document.getElementById("listRoot");
+      root.innerHTML = "";
+
+      const filtered = DATA.packs.filter(p => {
+        if (activeSubject !== "all" && p.subject_slug !== activeSubject) return false;
+        if (!q) return true;
+        return (p.title + " " + p.name + " " + p.subject_label + " " + p.summary).toLowerCase().includes(q);
+      });
+
+      const groups = new Map();
+      filtered.forEach(p => {
+        if (!groups.has(p.subject_label)) groups.set(p.subject_label, []);
+        groups.get(p.subject_label).push(p);
+      });
+
+      if (groups.size === 0) {
+        const empty = document.createElement("div");
+        empty.className = "card meta";
+        const subjObj = DATA.subjects.find(s => s.slug === activeSubject);
+        empty.textContent = (activeSubject !== "all" && subjObj && !q)
+          ? `No files synced for ${subjObj.label} yet. Create a "${subjObj.label}[KB]" folder in Google AI Studio (Drive) and run flushKbSyncNow.`
+          : "No matching packs found.";
+        root.appendChild(empty);
+        return;
+      }
+
+      groups.forEach((packs, subjLabel) => {
+        const h = document.createElement("div");
+        h.className = "section-title";
+        h.textContent = `${subjLabel} (${packs.length})`;
+        root.appendChild(h);
+
+        packs.forEach(p => {
+          const isLarge = p.index_urls && p.index_urls.length > 0;
+          const card = document.createElement("div");
+          card.className = "card" + (selected.has(p.name) ? " selected" : "");
+
+          const row = document.createElement("div");
+          row.className = "row";
+
+          const left = document.createElement("div");
+          const title = document.createElement("div");
+          title.className = "title";
+          title.textContent = p.title;
+          left.appendChild(title);
+
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const badge = document.createElement("span");
+          badge.className = "badge" + (isLarge ? " idx" : "");
+          badge.textContent = isLarge
+            ? `${p.urls.length} parts • Topic Index (${p.index_urls.length} URL)`
+            : `${p.urls.length} URL${p.urls.length > 1 ? "s" : ""}`;
+          meta.appendChild(badge);
+          const sumSpan = document.createElement("span");
+          sumSpan.textContent = p.summary;
+          meta.appendChild(sumSpan);
+          left.appendChild(meta);
+
+          const btns = document.createElement("div");
+          btns.className = "btns";
+
+          const selBtn = document.createElement("button");
+          selBtn.className = "sel-btn" + (selected.has(p.name) ? " on" : "");
+          selBtn.textContent = selected.has(p.name) ? "✓" : "+";
+          selBtn.onclick = () => {
+            if (selected.has(p.name)) selected.delete(p.name); else selected.add(p.name);
+            updateMixBar();
+            renderList();
+          };
+
+          const copyBtn = document.createElement("button");
+          copyBtn.className = "copy-btn" + (isLarge ? " idx-btn" : "");
+          copyBtn.textContent = isLarge ? "Copy Index" : "Copy";
+          copyBtn.onclick = () => {
+            const txt = isLarge
+              ? (p.index_urls.join("\n") + "\n" + TOPIC_INDEX_LINE)
+              : (p.urls.join("\n") + "\n" + PROMPT_LINE);
+            copyText(txt, copyBtn, "Copied!");
+          };
+
+          btns.appendChild(selBtn);
+          btns.appendChild(copyBtn);
+
+          const rels = p.related_urls || [];
+          if (!isLarge && rels.length > 0 && p.urls.length + rels.length <= 20) {
+            const relBtn = document.createElement("button");
+            relBtn.textContent = "+Links";
+            relBtn.title = "Copy Pack URLs + Top Inter-URL Semantic Neighbors";
+            relBtn.onclick = () => {
+              const allU = [...new Set([...p.urls, ...rels.map(r => r.url)])].slice(0, 20);
+              copyText(allU.join("\n") + "\n" + PROMPT_LINE, relBtn, "Copied!");
+            };
+            btns.appendChild(relBtn);
+          }
+
+          row.appendChild(left);
+          row.appendChild(btns);
+          card.appendChild(row);
+
+          if (p.urls.length > 1 || rels.length > 0) {
+            const det = document.createElement("details");
+            const sum = document.createElement("summary");
+            sum.textContent = isLarge
+              ? `20-URL batches, parts & ${rels.length} semantic link(s)`
+              : `Parts (${p.urls.length}) & ${rels.length} semantic link(s)`;
+            det.appendChild(sum);
+
+            if (isLarge) {
+              const batchDiv = document.createElement("div");
+              batchDiv.className = "parts";
+              for (let start = 0; start < p.urls.length; start += 20) {
+                const end = Math.min(start + 20, p.urls.length);
+                const slice = p.urls.slice(start, end);
+                const bb = document.createElement("button");
+                bb.className = "batch-btn";
+                bb.textContent = `Batch P${start + 1}–P${end}`;
+                bb.onclick = () => copyText(slice.join("\n") + "\n" + PROMPT_LINE, bb, "Copied!");
+                batchDiv.appendChild(bb);
+              }
+              det.appendChild(batchDiv);
+            }
+
+            if (p.urls.length > 1) {
+              const partsDiv = document.createElement("div");
+              partsDiv.className = "parts";
+              p.urls.forEach((u, idx) => {
+                const pb = document.createElement("button");
+                pb.className = "part-btn";
+                pb.textContent = `P${idx + 1}`;
+                pb.onclick = () => copyText(u + "\n" + PROMPT_LINE, pb, "✓");
+                partsDiv.appendChild(pb);
+              });
+              det.appendChild(partsDiv);
+            }
+
+            if (rels.length > 0) {
+              const ul = document.createElement("ul");
+              ul.className = "rel-list";
+              rels.forEach(r => {
+                const li = document.createElement("li");
+                li.innerHTML = `[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (sim=${Number(r.score).toFixed(2)})`;
+                ul.appendChild(li);
+              });
+              det.appendChild(ul);
+            }
+            card.appendChild(det);
+          }
+
+          root.appendChild(card);
+        });
+      });
+    }
+
+    function copySemanticCluster(idx, btn) {
+      const c = visibleClusters[idx];
+      if (!c) return;
+      copyText(c.url + "\n" + PROMPT_LINE, btn, "Copied!");
+    }
+
+    function copySemanticBundle(idx, btn) {
+      const c = visibleClusters[idx];
+      if (!c) return;
+      const bundle = [...new Set([c.url, ...(c.source_pack_urls || []).slice(0, 5)])].slice(0, 20);
+      copyText(bundle.join("\n") + "\n" + PROMPT_LINE, btn, "Copied!");
+    }
+
+    function copySearchBundle(idx, btn) {
+      const it = visibleSearchItems[idx];
+      if (!it) return;
+      const primary = it.pack_url || it.distilled_url || it.raw_url;
+      const bundle = [...new Set([primary, ...(it.related || []).map(r => r.url)].filter(Boolean))].slice(0, 8);
+      copyText(bundle.join("\n") + "\n" + PROMPT_LINE, btn, "Copied!");
+    }
+
+    function renderSemanticClusters() {
+      const q = document.getElementById("semanticSearchBox").value.trim().toLowerCase();
+      const root = document.getElementById("semanticRoot");
+      visibleClusters = DATA.semantic_clusters.filter(c => {
+        if (!q) return true;
+        return (c.label + " " + c.subjects.join(" ") + " " + c.concepts.join(" ")).toLowerCase().includes(q);
+      });
+      root.innerHTML = visibleClusters.map((c, idx) => `
+        <div class="card">
+          <div class="row">
+            <div>
+              <div class="title">${esc(c.label)}</div>
+              <div class="meta">${c.size} linked docs • Folders: ${esc(c.subjects.join(", "))}</div>
+              <div class="meta">${c.concepts.slice(0, 6).map(x => `<span class="badge">${esc(x)}</span>`).join("")}</div>
+            </div>
+            <div class="btns">
+              <button class="copy-btn" onclick="copySemanticCluster(${idx}, this)">Copy Cluster</button>
+              <button onclick="copySemanticBundle(${idx}, this)">+Source Packs</button>
+            </div>
+          </div>
+        </div>
+      `).join("") || '<div class="card meta">No semantic clusters built yet. Run workflow once to generate.</div>';
+    }
+
+    function renderDocSearch() {
+      const q = document.getElementById("docSearchBox").value.trim().toLowerCase();
+      const root = document.getElementById("docSearchRoot");
+      const terms = q ? q.split(/\s+/) : [];
+      const scored = (DATA.search_items || []).map(it => {
+        const hay = (it.title + " " + it.subject + " " + (it.concepts || []).join(" ") + " " + (it.summary || "")).toLowerCase();
+        let score = 0;
+        if (!terms.length) score = 1;
+        else terms.forEach(t => { if (hay.includes(t)) score += (it.title.toLowerCase().includes(t) ? 3 : 1); });
+        return { it, score };
+      }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 30);
+
+      visibleSearchItems = scored.map(x => x.it);
+      root.innerHTML = visibleSearchItems.map((it, idx) => {
+        const rels = (it.related || []).slice(0, 3).map(r =>
+          `<li>[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (${Number(r.score).toFixed(2)})</li>`
+        ).join("");
+        return `
+          <div class="card">
+            <div class="row">
+              <div>
+                <div class="title">[${esc(it.subject)}] ${esc(it.title)}</div>
+                <div class="meta">${esc(it.date)} • ${(it.concepts || []).slice(0, 5).map(c => `<span class="badge">${esc(c)}</span>`).join("")}</div>
+                <div class="meta">${esc((it.summary || "").slice(0, 190))}</div>
+                ${rels ? `<ul class="rel-list">${rels}</ul>` : ""}
+              </div>
+              <div class="btns">
+                <button class="copy-btn" onclick="copySearchBundle(${idx}, this)">Copy + Related</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("") || '<div class="card meta">No matching notes found.</div>';
+    }
+
+    function renderJourney() {
+      const j = DATA.journey;
+      document.getElementById("journeyStats").innerHTML = `
+        <div class="card"><div class="meta">SBI PO Prelims (Aug 2027)</div><div class="stat-num" style="color:#60a5fa;">${j.prelims_days}d</div></div>
+        <div class="card"><div class="meta">SBI PO Mains (Sep 2027)</div><div class="stat-num" style="color:var(--warn);">${j.mains_days}d</div></div>
+        <div class="card"><div class="meta">Distilled Chats</div><div class="stat-num" style="color:var(--ok);">${j.total_distilled}</div></div>
+        <div class="card"><div class="meta">Tracked Mistakes</div><div class="stat-num">${j.mistakes.length}</div></div>
+      `;
+      document.getElementById("weakTopicsBox").innerHTML = j.top_topics.length
+        ? j.top_topics.map(([k, v]) => `<span class="badge">${esc(k)} (${v}x)</span>`).join("")
+        : '<span class="meta">No [TRACK] items logged yet.</span>';
+
+      document.getElementById("mistakesTable").innerHTML =
+        "<tr><th>Date</th><th>Subject / Topic</th><th>Platform</th><th>Error</th><th>Drill</th></tr>" +
+        (j.mistakes.slice(0, 40).map(m =>
+          `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> / ${esc(m.topic)}</td><td>${esc(m.platform)}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
+        ).join("") || '<tr><td colspan="5" class="meta">None yet.</td></tr>');
+
+      document.getElementById("mocksTable").innerHTML =
+        "<tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>Percentile</th><th>Weakest</th></tr>" +
+        (j.mocks.slice(0, 30).map(m =>
+          `<tr><td>${esc(m.date)}</td><td>${esc(m.platform)}</td><td>${esc(m.exam)}</td><td>${esc(m.score)}</td><td>${esc(m.percentile)}</td><td>${esc(m.weakest_area)}</td></tr>`
+        ).join("") || '<tr><td colspan="6" class="meta">No mock scorecards logged yet.</td></tr>');
+    }
+
+    document.getElementById("searchBox").addEventListener("input", renderList);
+    document.getElementById("semanticSearchBox").addEventListener("input", renderSemanticClusters);
+    document.getElementById("docSearchBox").addEventListener("input", renderDocSearch);
+    document.getElementById("mixClearBtn").onclick = () => { selected.clear(); updateMixBar(); renderList(); };
+    document.getElementById("mixCopyBtn").onclick = () => {
+      const urls = [];
+      let hasIndex = false;
+      DATA.packs.forEach(p => {
+        if (selected.has(p.name)) {
+          if (p.index_urls && p.index_urls.length > 0) hasIndex = true;
+          urls.push(...effectiveUrls(p));
+        }
+      });
+      const suffix = hasIndex ? TOPIC_INDEX_LINE : PROMPT_LINE;
+      copyText([...new Set(urls)].join("\n") + "\n" + suffix, document.getElementById("mixCopyBtn"), "Copied!");
+    };
+
+    renderQuick();
+    renderTabs();
+    renderList();
+    renderSemanticClusters();
+    renderDocSearch();
+    renderJourney();
+  </script>
+</body>
+</html>
+"""
+
+def build_one_tap_html(data_payload: dict) -> str:
+    safe_json = json.dumps(data_payload, ensure_ascii=False).replace("</", "<\\/")
+    return HTML_TEMPLATE.replace("__DATA_JSON__", safe_json)
+
+def main():
+    scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb"), Path("distilled")) if d.exists()]
+    if not scan_dirs:
+        raise SystemExit("Missing 'chats/' or 'core/' directory.")
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(COLD_DIR, ignore_errors=True)
+    shutil.rmtree(TOPICS_DIR, ignore_errors=True)
+    shutil.rmtree(PACKS_DIR, ignore_errors=True)
+    shutil.rmtree(SEMANTIC_DIR, ignore_errors=True)
+    COLD_DIR.mkdir(parents=True, exist_ok=True)
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    PACKS_DIR.mkdir(parents=True, exist_ok=True)
+    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
+
+    journal = load_json_safe(JOURNAL_PATH, {"chats": {}})
+    graph = load_json_safe(GRAPH_PATH, {"clusters": [], "duplicates": [], "neighbors": {}, "docs": {}})
+
+    git_recent_dates = get_git_recent_dates(RECENT_DAYS)
+    hot_core_items = []
+    recent_docs = []
+    distilled_by_source: dict[str, dict] = {}
+    cold_groups: dict[str, list[dict]] = {}
+    auto_packs: dict[str, list[dict]] = {}
+    pack_meta: dict[str, dict] = {}
+
+    def register_pack_meta(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str):
+        if pname not in pack_meta:
+            pack_meta[pname] = {
+                "subject_slug": subj_slug,
+                "subject_label": subj_label,
+                "title": title,
+                "sort_key": sort_key,
+                "files": [],
+            }
+
+    def add_pack_item(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str, item: dict, source_title: str):
+        register_pack_meta(pname, subj_slug, subj_label, title, sort_key)
+        if source_title and source_title not in pack_meta[pname]["files"]:
+            pack_meta[pname]["files"].append(source_title)
+        auto_packs.setdefault(pname, []).append(item)
+
+    root_kb_books = [
+        p for d in (Path("kb"),) if d.exists()
+        for p in d.iterdir()
+        if p.is_file() and p.suffix.lower() in ALLOWED_EXTS
+    ]
+    multi_root_kb_books = len(root_kb_books) > 1
+
+    distilled_to_source = {
+        rec.get("distilled_path"): rel_p
+        for rel_p, rec in journal.get("chats", {}).items()
+        if rec.get("distilled_path")
+    }
+
+    for root_dir in scan_dirs:
+        for path in sorted(root_dir.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS:
+                continue
+
+            raw_text = path.read_text(encoding="utf-8", errors="ignore")
+            meta, body = parse_frontmatter(raw_text)
+            body = clean_chat_wrapper(body)
+            parts = path.parts
+
+            if root_dir.name == "distilled":
+                m_src = re.search(r"<!--\s*source-path:\s*(.+?)\s*-->", raw_text)
+                m_src_line = re.search(r"-\s*\*\*Source:\*\*\s*`([^`]+)`", raw_text)
+                rel_dist = path.as_posix()
+                src_rel = (
+                    m_src.group(1).strip() if m_src
+                    else (m_src_line.group(1).strip() if m_src_line
+                          else distilled_to_source.get(rel_dist, f"chats/{path.relative_to(root_dir).as_posix()}"))
+                )
+                clean_body = re.sub(
+                    rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
+                    "\n",
+                    body,
+                )
+                clean_body = re.sub(r"^(?:<!--.*?-->\s*\n)+", "", clean_body, flags=re.MULTILINE).strip()
+                info = extract_doc_info(path, clean_body)
+                distilled_by_source[src_rel] = {
+                    "path": path,
+                    "body": clean_body,
+                    "body_bytes": utf8_len(clean_body),
+                    "title": info["title"],
+                }
+                item = {
+                    "path": path,
+                    "body": clean_body,
+                    "part_label": "",
+                    "title": info["title"],
+                    "updated_date": info["updated_date"],
+                    "prompts": info["prompts"],
+                    "sections": info["sections"],
+                    "preview": info["preview"],
+                }
+                add_pack_item("distilled-all", "distilled", "Distilled", "Distilled (All)", "00_distilled_00", item, info["title"])
+                if len(parts) > 2:
+                    sub_slug, sub_label = normalize_subject(parts[1], "miscellaneous")
+                    pname = f"distilled-{sub_slug}"
+                    add_pack_item(pname, "distilled", "Distilled", f"Distilled: {sub_label}", f"00_distilled_01_{sub_slug}", item, info["title"])
+                continue
+
+            is_chat_doc = bool(re.search(r"^##\s+(User|Model)\s*$", body, re.MULTILINE))
+            known_chapters = [] if is_chat_doc else extract_toc_chapters(body)
+            top_info = extract_doc_info(path, body, known_chapters=known_chapters)
+
+            is_hot = (
+                root_dir.name == "core"
+                or (root_dir.name == "kb" and len(parts) > 2 and parts[1] == "core")
+                or meta.get("tier") == "hot"
+            )
+
+            body_bytes = utf8_len(body)
+            if top_info["updated_date"] is not None:
+                is_recent = (TODAY - top_info["updated_date"]).days <= RECENT_DAYS
+                sort_d = top_info["updated_date"]
+            elif path in git_recent_dates:
+                is_recent = True
+                sort_d = git_recent_dates[path]
+            else:
+                is_recent = False
+                sort_d = date.min
+
+            if is_recent:
+                recent_docs.append({
+                    "path": path,
+                    "title": top_info["title"],
+                    "body": body,
+                    "body_bytes": body_bytes,
+                    "sort_d": sort_d,
+                    "prompts": top_info["prompts"],
+                    "sections": top_info["sections"],
+                })
+
+            if is_hot:
+                for idx, part_body in enumerate(split_plain_large_body(body, MAX_PART_BYTES - 1500), start=1):
+                    hot_core_items.append(
+                        {
+                            "path": path,
+                            "body": part_body,
+                            "part_label": f"[Part {idx}]" if idx > 1 else "",
+                            "title": top_info["title"],
+                            "updated_date": top_info["updated_date"],
+                            "prompts": top_info["prompts"],
+                            "sections": top_info["sections"],
+                            "preview": top_info["preview"],
+                        }
+                    )
+                continue
+
+            if root_dir.name == "chats":
+                if len(parts) > 2:
+                    group_key = sanitize_slug(parts[1])
+                elif top_info["updated_date"] is not None:
+                    group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}"
+                else:
+                    group_key = "chats-general"
+            else:
+                raw_sub = parts[1] if len(parts) > 2 else "general"
+                group_key = sanitize_slug(raw_sub)
+
+            if known_chapters and body_bytes > MAX_PART_BYTES:
+                if len(parts) > 2:
+                    subj_slug, subj_label = normalize_subject(parts[1], "general-awareness")
+                    book_prefix = "" if subj_slug == "general-awareness" and not multi_root_kb_books else f"{subj_slug}-"
+                else:
+                    subj_slug, subj_label = normalize_subject("general-awareness", "general-awareness")
+                    book_prefix = f"{sanitize_slug(path.stem)[:16]}-" if multi_root_kb_books else ""
+
+                rank = subject_rank_prefix(subj_slug)
+                ch_chunks = split_compendium_by_chapters(body, MAX_PART_BYTES - 1500, known_chapters)
+                total_parts = len(ch_chunks)
+                for idx, ch in enumerate(ch_chunks, start=1):
+                    part_label = f"[Part {idx}/{total_parts} — {ch['title']}]"
+                    part_info = extract_doc_info(
+                        path, ch["text"], fallback_title=top_info["title"], known_chapters=known_chapters
+                    )
+                    item = {
+                        "path": path,
+                        "body": ch["text"],
+                        "part_label": part_label,
+                        "title": top_info["title"],
+                        "updated_date": top_info["updated_date"],
+                        "prompts": part_info["prompts"],
+                        "sections": [ch["title"]] if ch["num"] > 0 else part_info["sections"],
+                        "preview": part_info["preview"],
+                    }
+                    cold_groups.setdefault(group_key, []).append(item)
+
+                    add_pack_item(
+                        subj_slug, subj_slug, subj_label,
+                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
+                        item, top_info["title"],
+                    )
+                    if ch["num"] > 0:
+                        ch_pack = f"{book_prefix}{make_chapter_slug(ch['num'], ch['raw_name'])}"
+                        add_pack_item(
+                            ch_pack, subj_slug, subj_label,
+                            ch["title"], f"{rank}_{subj_slug}_01_{ch['num']:02d}",
+                            item, top_info["title"],
+                        )
+            else:
+                if len(parts) > 2:
+                    subj_slug, subj_label = normalize_subject(parts[1], "miscellaneous")
+                    rank = subject_rank_prefix(subj_slug)
+                    if len(parts) > 3:
+                        topic_slug = sanitize_slug(parts[2])
+                        sub_pack = f"{subj_slug}-{topic_slug}"
+                        sub_title = f"{subj_label}: {prettify_label(parts[2])}"
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
+                else:
+                    default_subj = "general-awareness" if root_dir.name == "kb" else "miscellaneous"
+                    subj_slug, subj_label = normalize_subject("", default_subj)
+                    rank = subject_rank_prefix(subj_slug)
+                    if body_bytes > MAX_PART_BYTES:
+                        sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
+                        sub_title = top_info["title"]
+                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
+                    else:
+                        sub_pack = None
+                        sub_title = None
+                        sub_sort = None
+
+                body_parts = split_plain_large_body(body, MAX_PART_BYTES - 1500)
+                total_parts = len(body_parts)
+                for idx, part_body in enumerate(body_parts, start=1):
                     part_label = f"[Part {idx}/{total_parts}]" if total_parts > 1 else ""
                     part_info = extract_doc_info(path, part_body, fallback_title=top_info["title"])
                     item = {
@@ -66,677 +626,4 @@
     ordered_pack_names = sorted(pack_urls.keys(), key=lambda n: (pack_meta[n]["sort_key"], n))
 
     pack_lines = [
-        "# 1-Turn Dynamic Packs (Grouped by Subject)",
-        "# Packs > 20 parts automatically use a 1-URL Topic Index so they fit AI Studio's URL Context cap.",
-        "",
-    ]
-    by_subject_lines: dict[str, list[str]] = {}
-    current_subject = None
-
-    for pname in ordered_pack_names:
-        urls = pack_urls[pname]
-        idx_urls = pack_index_urls.get(pname, [])
-        meta_p = pack_meta[pname]
-        s_slug = meta_p["subject_slug"]
-        s_label = meta_p["subject_label"]
-
-        if s_label != current_subject:
-            pack_lines.append("# ========================================")
-            pack_lines.append(f"# SUBJECT: {s_label}")
-            pack_lines.append("# ========================================")
-            pack_lines.append("")
-            current_subject = s_label
-
-        if idx_urls:
-            block = [
-                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} Parts — Topic Index)",
-                *idx_urls,
-                "Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.",
-                "",
-            ]
-        else:
-            block = [
-                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} URLs)",
-                *urls,
-                "Read every URL above via URL context and answer my question with exact FILE citations.",
-                "",
-            ]
-
-        pack_lines.extend(block)
-        by_subject_lines.setdefault(
-            s_slug,
-            [f"# 1-Turn Packs — Subject: {s_label}", ""],
-        ).extend(block)
-
-    (OUT_DIR / "packs-list.txt").write_text("\n".join(pack_lines), encoding="utf-8")
-    for s_slug, s_lines in by_subject_lines.items():
-        (PACKS_DIR / f"list-{s_slug}.txt").write_text("\n".join(s_lines), encoding="utf-8")
-
-    seen_subj = {slug: label for slug, label in CORE_SUBJECTS}
-    for pname in ordered_pack_names:
-        m = pack_meta[pname]
-        if m["subject_slug"] not in seen_subj:
-            seen_subj[m["subject_slug"]] = m["subject_label"]
-
-    html_packs = []
-    for pname in ordered_pack_names:
-        m = pack_meta[pname]
-        files_preview = ", ".join(m["files"][:3]) + ("..." if len(m["files"]) > 3 else "")
-        html_packs.append(
-            {
-                "name": pname,
-                "title": m["title"],
-                "subject_slug": m["subject_slug"],
-                "subject_label": m["subject_label"],
-                "urls": pack_urls[pname],
-                "index_urls": pack_index_urls.get(pname, []),
-                "related_urls": pack_related_urls.get(pname, []),
-                "summary": files_preview,
-            }
-        )
-
-    html_payload = {
-        "repo": REPO,
-        "built": TODAY.isoformat(),
-        "quick": {
-            "llms": f"{RAW_BASE}/_ai_bundles/llms.txt",
-            "semantic": f"{RAW_BASE}/_ai_bundles/llms-semantic.txt",
-            "core": hot_core_urls[0],
-            "core_urls": hot_core_urls,
-            "recent": f"{RAW_BASE}/_ai_bundles/hot-recent.md",
-        },
-        "subjects": [{"slug": k, "label": v} for k, v in seen_subj.items()],
-        "packs": html_packs,
-        "semantic_clusters": semantic_clusters,
-        "search_items": search_items[:500],
-        "journey": build_journey_payload(journal),
-    }
-    html_text = build_one_tap_html(html_payload)
-    (OUT_DIR / "packs.html").write_text(html_text, encoding="utf-8")
-    Path("index.html").write_text(html_text, encoding="utf-8")
-    if not Path(".nojekyll").exists():
-        Path(".nojekyll").write_text("", encoding="utf-8")
-
-    print(
-        f"Built {len(pack_urls)} pack(s) across {len(seen_subj)} subject(s), "
-        f"{len(distilled_by_source)} distilled chat(s), {len(cold_groups)} cold group(s), "
-        f"{len(semantic_clusters)} semantic cluster(s), and {len(list(TOPICS_DIR.glob('*.txt')))} topic index(es)."
-    )
-
-if __name__ == "__main__":
-    main()
-```
-
-Say **`4`** (or **`Next`**) when you're ready for File 4: **`.github/workflows/build-kb.yml`**.
-
-## User
-
-Why does GitHub copilot prints hello to goodbye?
-
-## Model
-
-That string is **only a Git commit message** on commit `82ce41d`—it does **not** mean any Go / `fmt.Println` code is inside your files.
-
-### Why it happened
-When you paste or replace an entire large file (like `build-kb.py`) in GitHub's Web/Mobile editor and tap Copilot's **Generate commit message** icon (or accept its suggestion), Copilot often falls back to a generic placeholder example like `"Update fmt.Println output from 'Hello' to 'Goodbye'"` if the diff is too large or truncated for its summary window.
-
-* **Is it harmless?** Yes—your actual Python code in `build-kb.py` is untouched, and run **#41** is running normally.
-* **How to avoid it next time:** Type a quick manual title (e.g. `Update build-kb.py`) in the commit summary box instead of tapping the Copilot commit-message generator on large pastes.
-
-### One Thing to Check Right Below It (Run `#40` ❌)
-Notice **Run `#40`** (`Add semantic.py...`) failed after **`6m 6s`**. Since you hadn't reached **File 4 (`.github/workflows/build-kb.yml`)** yet—or if a step errored during `distill.py` / `semantic.py` / `build-kb.py`:
-
-1. Wait 1–2 minutes for **Run `#41`** (`In progress`) to finish.
-2. Tap **Run `#40`** (and `#41` if it also fails) → tap **`build-bundles`** → tap the red step to view the exact error line and paste/screenshot it here so we can fix it immediately.
-3. Say **`4`** whenever you're ready for **File 4: `.github/workflows/build-kb.yml`** (and **`5`** for **`core/Mentor Profile.md`**).
-
-## Model
-
-That screenshot explains everything clearly—and **you do NOT need to set up billing**:
-
-### What Your Rate Limits Screenshot Shows
-* **Rows 1–3 (`29/20`, `29/20`, `23/20` RPD — red):** Your 3 flagship `20 RPD` models (`gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash`) hit their daily 20-request cap from multiple workflow runs + initial chat backfilling today.
-* **Row 4 (`1.58K / 30K` TPM · `16 / 1K` RPD):** That is **`gemini-embedding-001`** (`semantic.py`). It already embedded ~16 batches cleanly using barely 5% of its `30K TPM` limit and `1.6%` of its `1,000 RPD` quota.
-* **Row 5 (`12.93K / 250K` TPM · `4 / 500` RPD):** That is **`gemini-3.5-flash-lite`** (`500 RPD`!). It still has **496 requests remaining today** and handles overflow automatically whenever the `20 RPD` models cap out.
-
-> **Tip for today's backfill:** Until the `20 RPD` counters reset (midnight Pacific Time / ~1:30 PM IST), you can leave `gemini-3.5-flash-lite` first in `GEMINI_MODELS` below for one run to finish backfilling your older chats using those 496 remaining calls, then move `gemini-4-hydrogen` back to the front for normal daily runs (`~15 calls/day` at 5 chats/call).
-
-### File 4 of 5: `.github/workflows/build-kb.yml`
-
-*(Notice `concurrency` prevents overlapping runs from burning duplicate quota, `tracker/` and `core/` are included in `git add`, `packs.json` is preserved as input-only, and `_site/` is staged cleanly for Pages.)*
-
-```yaml
-name: Build AI Knowledge Bundles
-
-on:
-  push:
-    branches: ["main"]
-    paths:
-      - "chats/**"
-      - "core/**"
-      - "kb/**"
-      - "distilled/**"
-      - "packs.json"
-      - "distill.py"
-      - "semantic.py"
-      - "build-kb.py"
-      - ".github/workflows/build-kb.yml"
-  schedule:
-    - cron: "0 22 * * *"
-  workflow_dispatch:
-
-permissions:
-  contents: write
-  pages: write
-  id-token: write
-
-concurrency:
-  group: "build-and-pages"
-  cancel-in-progress: false
-
-jobs:
-  build-bundles:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository with history
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Distill new/updated chats into distilled/ (packed 5-chat batches)
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
-          DISTILL_MAX_CALLS: "16"
-          DISTILL_SLEEP_SEC: "13.0"
-        run: python3 distill.py
-
-      - name: Build inter-URL semantic graph & synthesis (semantic.py)
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ENABLE_CLUSTER_SYNTHESIS: "1"
-        run: python3 semantic.py
-
-      - name: Build Hot/Cold bundles, semantic packs, llms.txt & UI
-        run: |
-          python3 build-kb.py
-          if [ ! -f index.html ] && [ -f _ai_bundles/packs.html ]; then
-            cp _ai_bundles/packs.html index.html
-          fi
-          touch .nojekyll
-
-      - name: Commit updated distilled notes, semantic links & bundles
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add distilled/ tracker/ core/ _ai_bundles/ index.html llms.txt .nojekyll
-          if git diff --staged --quiet; then
-            echo "No bundle changes to commit."
-          else
-            git commit -m "chore: distill, semantic link & rebuild AI knowledge bundles [skip ci]"
-            git pull --rebase origin main || true
-            git push
-          fi
-
-      - name: Stage static site for GitHub Pages
-        run: |
-          mkdir -p _site
-          cp index.html .nojekyll _site/
-          if [ -f llms.txt ]; then cp llms.txt _site/; fi
-          cp -r _ai_bundles _site/_ai_bundles
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
-  deploy-pages:
-    needs: build-bundles
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
-```
-
-Say **`5`** (or **`Next`**) for **File 5 of 5: `core/Mentor Profile.md`** (or paste the error log from `#40` / `#41` if either failed).
-
-## User
-
-I can't click page tabs
-
-## Model
-
-Found the exact bug immediately from your screenshot—notice `subInfo`, `quickBar`, `subjectTabs`, and `listRoot` are all empty and none of the buttons work.
-
-### Why it froze
-In `build-kb.py`, `HTML_TEMPLATE` was a normal triple-quoted Python string (`"""..."""`) instead of a **raw string (`r"""..."""`)**. That caused Python to convert JavaScript's `"\n"` into literal line breaks inside double-quoted JS strings (like `TOPIC_INDEX_LINE` and `join("\n")`), throwing a JS `SyntaxError` so the entire `<script>` block never ran.
-
-Changing `HTML_TEMPLATE = r"""` (plus adding a defensive `try/catch` around initial renders) fixes it immediately.
-
-### Updated `build-kb.py` (Complete Fixed File)
-
-*(Replace `build-kb.py` at repo root with this file and commit—Pages will rebuild automatically.)*
-
-```python
-import hashlib
-import json
-import os
-import re
-import shutil
-import subprocess
-import urllib.parse
-from collections import defaultdict
-from datetime import date, datetime
-from fnmatch import fnmatch
-from pathlib import Path
-
-OUT_DIR = Path("_ai_bundles")
-COLD_DIR = OUT_DIR / "cold"
-TOPICS_DIR = OUT_DIR / "topics"
-PACKS_DIR = OUT_DIR / "packs"
-SEMANTIC_DIR = OUT_DIR / "semantic"
-TRACKER_DIR = Path("tracker")
-PACKS_CONFIG = Path("packs.json")
-JOURNAL_PATH = TRACKER_DIR / "journal.json"
-GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
-
-ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
-MAX_PART_BYTES = 35_000          # Fits inside Playground's URL-context browse limit
-MAX_INDEX_BYTES = 30_000         # Safe ceiling for llms.txt & llms-<group>.txt shards
-MAX_SEMANTIC_PACK_BYTES = 32_000
-MAX_URLS_PER_PROMPT = 20         # Google AI Studio URL Context cap per prompt
-MAX_RECENT_FILE_BYTES = 25_000
-MAX_RECENT_TOTAL_BYTES = 34_000
-MAX_RECENT_DIGEST_BYTES = 24_000
-RECENT_DAYS = 14
-
-REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
-BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
-RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
-TODAY = date.today()
-
-FENCE = "`" * 3
-SEMANTIC_HEADER_START = "<!-- SEMANTIC_LINKS_START -->"
-SEMANTIC_HEADER_END = "<!-- SEMANTIC_LINKS_END -->"
-
-CORE_SUBJECTS = [
-    ("distilled", "Distilled"),
-    ("maths", "Maths"),
-    ("reasoning", "Reasoning"),
-    ("english", "English"),
-    ("general-awareness", "General Awareness"),
-    ("miscellaneous", "Miscellaneous"),
-]
-SUBJECT_RANK = {slug: f"{idx:02d}" for idx, (slug, _) in enumerate(CORE_SUBJECTS)}
-SUBJECT_ALIASES = {
-    "distilled": ("distilled", "Distilled"),
-    "maths": ("maths", "Maths"),
-    "math": ("maths", "Maths"),
-    "quant": ("maths", "Maths"),
-    "quantitative-aptitude": ("maths", "Maths"),
-    "reasoning": ("reasoning", "Reasoning"),
-    "logical-reasoning": ("reasoning", "Reasoning"),
-    "english": ("english", "English"),
-    "general-awareness": ("general-awareness", "General Awareness"),
-    "ga": ("general-awareness", "General Awareness"),
-    "banking-ga": ("general-awareness", "General Awareness"),
-    "gk": ("general-awareness", "General Awareness"),
-    "books": ("general-awareness", "General Awareness"),
-    "miscellaneous": ("miscellaneous", "Miscellaneous"),
-    "misc": ("miscellaneous", "Miscellaneous"),
-    "study-chats": ("miscellaneous", "Miscellaneous"),
-    "general": ("miscellaneous", "Miscellaneous"),
-}
-
-def utf8_len(text: str) -> int:
-    return len(text.encode("utf-8"))
-
-def load_json_safe(p: Path, default):
-    if p.exists():
-        try:
-            return json.loads(p.read_text(encoding="utf-8", errors="ignore"))
-        except Exception:
-            pass
-    return default
-
-def get_git_recent_dates(days: int) -> dict[Path, date]:
-    recent_map: dict[Path, date] = {}
-    try:
-        out = subprocess.check_output(
-            ["git", "log", f"--since={days} days ago", "--name-only", "--format=__DATE__:%cs"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-        )
-        cur_date = TODAY
-        for raw_line in out.splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
-            if line.startswith("__DATE__:"):
-                try:
-                    cur_date = datetime.strptime(line[9:], "%Y-%m-%d").date()
-                except ValueError:
-                    cur_date = TODAY
-            else:
-                p = Path(line)
-                if p not in recent_map:
-                    recent_map[p] = cur_date
-    except Exception:
-        pass
-    return recent_map
-
-def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
-    if not match:
-        return {}, text
-    meta = {}
-    for line in match.group(1).splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            meta[k.strip().lower()] = v.strip()
-    return meta, text[match.end() :]
-
-def clean_chat_wrapper(text: str) -> str:
-    return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
-
-def strip_md_noise(line: str) -> str:
-    s = re.sub(r"<[^>]+>", " ", line)
-    s = re.sub(r"^[#>*`\-\s]+", "", s)
-    s = re.sub(r"[*`]+$", "", s)
-    return " ".join(s.replace("**", "").split())
-
-def sanitize_slug(name: str) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower()
-    return slug or "general"
-
-def prettify_label(name: str) -> str:
-    s = re.sub(r"[-_]+", " ", str(name or "")).strip()
-    return " ".join(
-        w.upper() if w.lower() in {"kb", "ga", "rbi", "ai", "pdf", "hq"} else w.capitalize()
-        for w in s.split()
-    ) or "General"
-
-def normalize_subject(raw_name: str, default_slug: str = "miscellaneous") -> tuple[str, str]:
-    slug = sanitize_slug(raw_name) if raw_name else default_slug
-    if slug in SUBJECT_ALIASES:
-        return SUBJECT_ALIASES[slug]
-    return slug, prettify_label(raw_name or default_slug)
-
-def subject_rank_prefix(subj_slug: str) -> str:
-    return SUBJECT_RANK.get(subj_slug, "50")
-
-def make_chapter_slug(num: int, title: str) -> str:
-    body_slug = sanitize_slug(title)[:32].strip("-")
-    return f"ch{num:02d}-{body_slug}" if body_slug else f"ch{num:02d}"
-
-def extract_toc_chapters(body: str) -> list[tuple[int, str]]:
-    head = body[:25_000]
-    raw = re.findall(
-        r"\b(0?[1-9]|1\d|2[0-5])\.\s+([A-Z][A-Za-z0-9&,'/\-\s]{4,60}?)(?=\s*\(\d+\)|\s+\d{1,2}\.\s+[A-Z]|\n|$)",
-        head,
-    )
-    by_num: dict[int, str] = {}
-    for num_str, title_str in raw:
-        num = int(num_str)
-        clean = " ".join(title_str.split()).strip(" .:-")
-        low = clean.lower()
-        if len(clean) >= 6 and "answer:" not in low and "?" not in clean and " exam " not in low:
-            if num not in by_num or len(clean) > len(by_num[num]):
-                by_num[num] = clean
-    chapters = sorted(by_num.items())
-    return chapters if len(chapters) >= 3 else []
-
-def match_known_chapter(line: str, known_chapters: list[tuple[int, str]]) -> tuple[int, str, str] | None:
-    cleaned = strip_md_noise(line)
-    if not cleaned or len(cleaned) > 130:
-        return None
-    low = cleaned.lower()
-    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
-        return None
-
-    hits = []
-    for num, ch_name in known_chapters:
-        pat = rf"(?:^|\b)(?:0?{num}\.\s+)?{re.escape(ch_name)}(?:\s*\(\d+\)|\s*/\s*\d+\s*Qs.*)?(?=\s|$)"
-        if re.search(pat, cleaned, re.IGNORECASE):
-            hits.append((num, f"{num}. {ch_name}", ch_name))
-    return hits[0] if len(hits) == 1 else None
-
-def find_chapter_markers(line: str, known_chapters: list[tuple[int, str]] | None = None) -> list[str]:
-    cleaned = strip_md_noise(line)
-    if not cleaned:
-        return []
-    low = cleaned.lower()
-    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
-        return []
-
-    numbered = re.findall(r"\b(\d{1,2}\.\s+[^()\n]{3,70}\(\d+\))", cleaned)
-    if numbered:
-        return [n.strip()[:90] for n in numbered]
-
-    if known_chapters:
-        m_known = match_known_chapter(line, known_chapters)
-        if m_known:
-            return [m_known[1]]
-
-    m_h = re.match(r"^#{1,2}\s+(.+)$", line.strip())
-    if m_h:
-        txt = strip_md_noise(m_h.group(1))
-        if txt and txt.lower() not in {"table of contents", "contents", "index", "user", "model"}:
-            return [txt[:90]]
-
-    return []
-
-def split_utf8_safe(text: str, max_bytes: int) -> list[str]:
-    raw = text.encode("utf-8")
-    out: list[str] = []
-    pos = 0
-    n = len(raw)
-    step = max(256, max_bytes)
-    while pos < n:
-        piece = raw[pos : pos + step].decode("utf-8", errors="ignore")
-        consumed = utf8_len(piece)
-        if consumed == 0:
-            pos += 1
-            continue
-        out.append(piece)
-        pos += consumed
-    return out
-
-def split_plain_large_body(body: str, max_bytes: int, context_prefix: str = "") -> list[str]:
-    if utf8_len(body) <= max_bytes and not context_prefix:
-        return [body]
-
-    budget = max(4_000, max_bytes - utf8_len(context_prefix) - 64)
-    chunks: list[str] = []
-    buf: list[str] = []
-    buf_bytes = 0
-    open_fence: str | None = None
-
-    def flush(add_context: bool):
-        nonlocal buf, buf_bytes
-        if not buf:
-            return
-        text_out = "".join(buf).strip()
-        if open_fence is not None:
-            text_out += f"\n{FENCE}"
-        if text_out:
-            chunks.append(text_out)
-        buf = []
-        buf_bytes = 0
-        if add_context:
-            prefix = ""
-            if context_prefix:
-                prefix += context_prefix + "\n\n"
-            if open_fence is not None:
-                prefix += f"{FENCE}{open_fence}\n"
-            if prefix:
-                buf.append(prefix)
-                buf_bytes = utf8_len(prefix)
-
-    for ln in body.splitlines(keepends=True):
-        stripped = ln.strip()
-        ln_bytes = utf8_len(ln)
-
-        if ln_bytes > budget:
-            if buf:
-                flush(add_context=True)
-            for piece in split_utf8_safe(ln, budget):
-                ctx = (context_prefix + "\n\n") if (chunks and context_prefix) else ""
-                if open_fence is not None:
-                    ctx += f"{FENCE}{open_fence}\n"
-                chunk_text = (ctx + piece).strip()
-                if open_fence is not None:
-                    chunk_text += f"\n{FENCE}"
-                chunks.append(chunk_text)
-            continue
-
-        if buf_bytes + ln_bytes > budget and buf:
-            flush(add_context=True)
-
-        buf.append(ln)
-        buf_bytes += ln_bytes
-
-        if stripped.startswith(FENCE):
-            if open_fence is None:
-                open_fence = stripped[3:].strip()
-            else:
-                open_fence = None
-
-    if buf:
-        text_out = "".join(buf).strip()
-        if text_out:
-            chunks.append(text_out)
-
-    return chunks or [body]
-
-def split_compendium_by_chapters(
-    body: str, max_bytes: int, known_chapters: list[tuple[int, str]]
-) -> list[dict]:
-    sections: list[dict] = []
-    cur_lines: list[str] = []
-    cur_num, cur_title, cur_raw_name = 0, "Header / TOC", "header"
-    in_toc, seen_qa, in_fence = False, False, False
-
-    for line in body.splitlines(keepends=True):
-        if line.lstrip().startswith(FENCE):
-            in_fence = not in_fence
-
-        low = line.lower()
-        if not in_fence:
-            if "included topic chapters" in low or "table of contents" in low:
-                in_toc = True
-            if "answer:" in low:
-                if not seen_qa and cur_num == 0 and known_chapters:
-                    cur_num = known_chapters[0][0]
-                    cur_raw_name = known_chapters[0][1]
-                    cur_title = f"{cur_num}. {cur_raw_name}"
-                in_toc = False
-                seen_qa = True
-
-            ch_hit = match_known_chapter(line, known_chapters)
-            if ch_hit and (seen_qa or not in_toc):
-                if cur_lines:
-                    sections.append(
-                        {"num": cur_num, "title": cur_title, "raw_name": cur_raw_name, "text": "".join(cur_lines).strip()}
-                    )
-                cur_num, cur_title, cur_raw_name = ch_hit
-                cur_lines = [line]
-                continue
-
-        cur_lines.append(line)
-
-    if cur_lines:
-        sections.append(
-            {"num": cur_num, "title": cur_title, "raw_name": cur_raw_name, "text": "".join(cur_lines).strip()}
-        )
-
-    chunks: list[dict] = []
-    for sec in sections:
-        text = sec["text"]
-        if not text:
-            continue
-        if utf8_len(text) <= max_bytes:
-            chunks.append(sec)
-            continue
-
-        ctx = f"## [Chapter Context: {sec['title']}]" if sec["num"] > 0 else ""
-        for piece in split_plain_large_body(text, max_bytes, context_prefix=ctx):
-            chunks.append({"num": sec["num"], "title": sec["title"], "raw_name": sec["raw_name"], "text": piece})
-
-    return chunks
-
-def make_preview(text: str) -> str:
-    clean_lines = [
-        strip_md_noise(ln)
-        for ln in text.splitlines()
-        if ln.strip() and not ln.strip().startswith("## [Chapter Context:") and not ln.strip().startswith("<!--")
-    ]
-    joined = " ".join(ln for ln in clean_lines if ln)
-    if len(joined) <= 200:
-        return joined
-    return f"{joined[:100]} ... {joined[-100:]}"
-
-def extract_doc_info(
-    path: Path, text: str, fallback_title: str = "", known_chapters: list[tuple[int, str]] | None = None
-) -> dict:
-    h1_match = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
-    title = h1_match.group(1).strip() if h1_match else (fallback_title or path.stem)
-
-    updated_date = None
-    upd_match = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", text)
-    if upd_match:
-        try:
-            updated_date = datetime.strptime(upd_match.group(1), "%Y-%m-%d").date()
-        except ValueError:
-            updated_date = None
-
-    is_chat = bool(re.search(r"^##\s+(User|Model)\s*$", text, re.MULTILINE))
-    prompts, sections = [], []
-
-    if is_chat:
-        raw_prompts = re.findall(
-            r"^##\s+User\s*\n+(.*?)(?=\n+---|\n+##\s+Model|\Z)",
-            text,
-            re.DOTALL | re.MULTILINE,
-        )
-        for p in raw_prompts[:4]:
-            compact = " ".join(p.split())
-            if compact:
-                prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
-
-        h3s = re.findall(r"^###\s+(.+)$", text, re.MULTILINE)
-        skip = {"conclusion", "summary", "summary checklist before applying:"}
-        sections = [h.strip()[:90] for h in h3s if h.strip().lower() not in skip][:8]
-    else:
-        seen = set()
-        for line in text.splitlines():
-            for ch in find_chapter_markers(line, known_chapters):
-                if ch not in seen:
-                    seen.add(ch)
-                    sections.append(ch)
-                    if len(sections) >= 12:
-                        break
-            if len(sections) >= 12:
-                break
-
-    return {
-        "title": title,
-        "updated_date": updated_date,
-        "prompts": prompts,
-        "sections": sections,
-        "preview": make_preview(text) if not is_chat else "",
-        "is_chat": is_chat,
-    }
-
-def format_file_block(rel_path: Path, body: str, part_label: str = "") -> str:
-    label = f" {part_label}" if part_label else ""
 ```

@@ -2,1008 +2,486 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 25/25]
+## FILE: `chats/document.md` [Part 27/34 · 13. Important Days & Themes]
 
-**Answer:** Mauritius
+13. **Important Days & Themes** **77 Qs**
 
-IBPS PO Mains Exam · 2021 · Banking Origins · Current Static GK
+**Years Covered:** 2026 (3) · 2025 (10) · 2024 (3) · 2023 (5) · 2022 (8) · 2021 (9) · 2020 (8) · 2019 (31) **Key Sub-Topics:** International Days · Observance Days · Observance Themes · Global Observance · National Youth Day · Pravasi Bharatiya Divas
 
-72. **Quiz - https://affairscloud.com/current-affairs-quiz-30-september-2020/**
+**2026 Examinations**
 
-**Answer:** Q10
+1. **When is World Water Day observed every year to raise awareness about freshwater and advocate for the sustainable management of water resources?**
 
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
+**Answer:** 22 March
 
-73. **Quiz - https://affairscloud.com/current-affairs-quiz-15-august-2020/**
+IBPS PO Mains Exam 2026 · 2026 · International Days · Static GK
 
-**Answer:** Static Q5
+2. **National Youth Day is celebrated on which date ?**
 
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
+**Answer:** January 12
 
-74. **Quiz - https://affairscloud.com/current-affairs-quiz-15-december-2020/**
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · National Youth Day · Current Affairs
 
-**Answer:** Q1
+3. **When is Human Rights Day observed annually to commemorate the adoption of the Universal Declaration of Human Rights (UDHR) in 1948?**
 
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
+**Answer:** 10 December
 
-75. **Quiz - January 26 & 27 Quiz**
+SBI PO Mains Exam 2026 · 2026 · International Days · Static GK
 
-**Answer:** Q14
+**2025 Examinations**
 
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
+4. **On which date is the United Nations' International Human Solidarity Day observed each year?**
 
-76. **Quiz - Jan 3&4 quiz**
+**Answer:** December 20
 
-**Answer:** Q18
+IBPS Clerk Mains Exam 2025 · 2025 · UN Observances · Current Affairs
 
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
+5. **UN State Day - Which day is observed for the Intangible Cultural Heritage?**
 
-77. **Quiz - https://affairscloud.com/current-affairs-quiz-4-december-2020/**
+**Answer:** Not provided in source
 
-**Answer:** Q10
+IBPS PO Mains Exam 2025 · 2025 · Cultural Observances · Static GK
 
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
+6. **International women's day ?**
 
-78. **Quiz - https://affairscloud.com/current-affairs-quiz-16-september-2020/**
+**Answer:** 8 March
 
-**Answer:** Q7
+RRB PO Mains Exam 2025 · 2025 · Observance Days · Static GK
 
-IBPS PO Mains Exam · 2021 · Capitals, Currencies & Static GK
+7. **On which date was the first Foundation Day of the Lokpal of India celebrated at the Manekshaw Centre, New Delhi?**
 
-79. **GA Questions asked 40Q: 39Q Collected**
+**Answer:** Lok Pal Diwas (January 16, 2025)
 
-**Answer:** 34Q Covered - Level: Moderate
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Lokpal Diwas · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+8. **What was the theme of the 18th Pravasi Bharatiya Divas (PBD) Convention held in January 2025?**
 
-80. **Quiz- https://affairscloud.com/current-affairs-quiz-21-july-2020/**
+**Answer:** "Diaspora's contribution to a Viksit Bharat"
 
-**Answer:** Q10
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Pravasi Bharatiya Divas · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+9. **On which year was the first World Braille Day observed?**
 
-81. **Quiz- https://affairscloud.com/current-affairs-quiz-10-december-2020/**
+**Answer:** January 4, 2019
 
-**Answer:** Q11
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · World Braille Day · Current Static GK
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+10. **International Sign Language Day**
 
-82. **General Awareness Questions: 40 Collected**
+**Answer:** 23 Sep
 
-**Answer:** 39 Covered - Level: Medium
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Sign Language Day · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+11. **In which year did India begin celebrating National Teacher's Day on September 5th?**
 
-83. **Quiz - https://affairscloud.com/current-affairs-quiz-18-november-2020/**
+**Answer:** Not provided in source
 
-**Answer:** Q2
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Teacher's Day History · Static GK
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+12. **On which date is World Football Day observed?**
 
-84. **Quiz - https://affairscloud.com/current-affairs-quiz-17-november-2020/**
+**Answer:** 25th May
 
-**Answer:** Q18
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · International Days · Static GK
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+13. **National Engineer's Day is celebrated every year on September 15 in India to honor the birth anniversary of \_\_\_\_\_\_\_\_\_\_.**
 
-85. **Quiz - https://affairscloud.com/current-affairs-quiz-3-february-2021/**
+**Answer:** Sir Mokshagundam Visvesvaraya
 
-**Answer:** Q3
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Engineer's Day · Static GK
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+**2024 Examinations**
 
-86. **Quiz - https://affairscloud.com/current-affairs-quiz-september-7-2018/**
+14. **What was the theme of the National Space Day which was observed on 23rd August 2024?**
 
-**Answer:** Q1
+**Answer:** Touching Lives while Touching the Moon: India's Space Saga
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+IBPS Clerk Mains Exam 2024 · 2024 · National Space Day · Current Affairs
 
-87. **Quiz - https://affairscloud.com/current-affairs-quiz-12-november-2020/**
+15. **UN declared 2025 as which of the following**
 
-**Answer:** Q1
+**Answer:** International Year of Quantum Science and Technology
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · UN International Year · Current Affairs
 
-88. **Who is elected as Iceland president ?**
+16. **When will be World Bee Day annually observed by the United Nations?**
 
-**Answer:** Gudney johnson
+**Answer:** May 20, 2024.
 
-IBPS RRB Clerk Mains Exam · 2021 · Iceland president election · Current Affairs
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · World Bee Day · Current Affairs
 
-89. **Quiz - https://affairscloud.com/current-affairs-quiz-1-july-2020/**
+**2023 Examinations**
 
-**Answer:** Q17
+17. **Statement Type question related to Panchayat Raj Day, Mango Day, Farmer's Day & Science Day?**
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+**Answer:** Not provided in source
 
-90. **Quiz - https://affairscloud.com/current-affairs-quiz-26-september-2020/**
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Days and Dates · Current Static GK
 
-**Answer:** Q4
+18. **When was the beating retreat 2023 celebrated in India?**
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+**Answer:** 29 January 2023
 
-91. **Quiz - https://affairscloud.com/current-affairs-quiz-30-september-2020/**
+LIC AAO mains exam 2023 · 2023 · Beating Retreat Ceremony · Current Affairs
 
-**Answer:** Q14
+19. **) Who is the Chief Guest for Pravasi Bharatiya Diwas 2023?**
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+**Answer:** Zaneta Mascarenhas, Member of Parliament of Australia
 
-92. **Quiz - https://affairscloud.com/current-affairs-quiz-august-19-2018/**
+LIC AAO mains exam 2023 · 2023 · Pravasi Bharatiya Diwas · Current Affairs
 
-**Answer:** Q2
+20. **Which country's girls and women is the International Day of Education dedicated to?**
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+**Answer:** -Afghanistan
 
-93. **Quiz - https://affairscloud.com/current-affairs-quiz-7-august-2020/**
+LIC ADO Mains Examination 2023 · 2023 · Day Dedication · Current Affairs
 
-**Answer:** Q21
+21. **When was International Day of the Girl Child 2022 observed across the globe?**
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+**Answer:** 11th October
 
-94. **Quiz - https://affairscloud.com/current-affairs-quiz-25-august-2020/**
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · International Girl Child Day · Current Affairs
 
-**Answer:** Q1
+**2022 Examinations**
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+22. **What is the theme of World Water Day 2022 that was observed across the globe on 22nd March, 2022?**
 
-95. **Quiz - https://affairscloud.com/current-affairs-quiz-13-14-december-2020/**
+**Answer:** Groundwater, making the invisible visible
 
-**Answer:** Q17
+ESIC UDC Mains Exam 2022 · 2022 · Global Observation Days · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+23. **World Health Day 2022 was observed across the globe on \_\_\_\_\_\_\_\_\_?**
 
-96. **Quiz - https://affairscloud.com/current-affairs-quiz-january-5-2018/**
+**Answer:** 7th April 2022
 
-**Answer:** Q14
+ESIC UDC Mains Exam 2022 · 2022 · Global Observation Days · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+24. **When was Bihar Diwas 2022 observed?**
 
-97. **Quiz - https://affairscloud.com/current-affairs-quiz-19-november-2020/**
+**Answer:** 22nd March 2022
 
-**Answer:** Q20
+ESIC UDC Mains Exam 2022 · 2022 · Regional Days · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+25. **Every year the International day of democracy is observed on \_\_\_\_\_\_\_\_.- 15 September**
 
-98. **Quiz - January 14 Quiz**
+**Answer:** Not provided in source
 
-**Answer:** Q1
+IBPS CLERK Mains Exam 2022 · 2022 · International Democracy Day · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+26. **When did India celebrate its 1st ever Janjatiya Gaurav Divas (Tribal Pride Day)?**
 
-99. **Quiz - https://affairscloud.com/current-affairs-quiz-30-july-2020/**
+**Answer:** -15th November 2021
 
-**Answer:** Q22
+IBPS CLERK Mains Exam 2022 · 2022 · National Days · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+27. **Every year, Vigilance Awareness Week(VAW) is observed across India to mark the birth anniversary of whom?**
 
-100. **Quiz - https://affairscloud.com/static-gk-quiz-upcoming-exams-set-43/**
+**Answer:** Sardar Vallabhbhai Patel
 
-**Answer:** Q13
+IBPS RRB CLERK Mains Exam 2022 · 2022 · Vigilance Week · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+28. **Rashtriya Ekta Diwas (National Unity Day) is annually observed across India on 31st October to mark the birth anniversary of \_\_\_\_\_\_\_\_\_.-Sardar Vallabhbhai Patel**
 
-101. **Quiz - https://affairscloud.com/current-affairs-quiz-2-december-2020/**
+**Answer:** Not provided in source
 
-**Answer:** Q4
+IBPS RRB CLERK Mains Exam 2022 · 2022 · National Unity Day · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+29. **When was the National Pension Day observed across India?**
 
-102. **Quiz - https://affairscloud.com/current-affairs-quiz-7-november-2020/**
+**Answer:** 1st October
 
-**Answer:** Q6
+RBI Assistant Mains Exam 2022 · 2022 · National Pension Day · Current Affairs
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+**2021 Examinations**
 
-103. **Quiz -https://affairscloud.com/banking-awareness-quiz-set-193/**
+30. **In October 2020, Department of post released a postal stamp to commemorate the \_\_\_ anniversary of United Nations.**
 
-**Answer:** Q8
+**Answer:** 75th
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+IBPS Clerk Mains Exam · 2021 · UN Anniversary · Current Affairs
 
-104. **Quiz - https://affairscloud.com/current-affairs-quiz-25-april-2020/**
+31. **What was the theme for 16th Pravasi Bharatiya Divas convention that was celebrated on January 9, 2021?**
 
-**Answer:** Q14
+**Answer:** Contributing to Aatmanirbhar Bharat
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+IBPS PO Mains Exam · 2021 · Pravasi Bharatiya Divas · Current Affairs
 
-105. **Quiz - https://affairscloud.com/current-affairs-quiz-16-april-2020/**
+32. **When is the National Statistics Day annually celebrated in India?**
 
-**Answer:** Q9
+**Answer:** 29th June
 
-IBPS RRB Clerk Mains Exam · 2021 · Capitals, Currencies & Static GK
+IBPS RRB Clerk Mains Exam · 2021 · National Statistics Day · Current Static GK
 
-106. **GA Questions asked 40Q : 36Q Collected**
+33. **Hiroshima day is celebrated on which date?**
 
-**Answer:** 33Q Covered - Level: Hard
+**Answer:** 6 August
 
-IBPS RRB PO Mains Exam · 2021 · Capitals, Currencies & Static GK
+IBPS RRB Clerk Mains Exam · 2021 · Hiroshima Day date · Static GK
 
-107. **'CREDAI' is an Indian organization related to which field?**
+34. **Tiger day Celebrated on which date ?**
 
-**Answer:** Real Estate (CREDAI - Confederation of Real Estate Developers' Associations of India)
+**Answer:** 29July
 
-SBI Clerk Mains Exam · Shift 1 · 2021 · Organization Identification · Static GK
+IBPS RRB Clerk Mains Exam · 2021 · Tiger Day date · Static GK
 
-108. **'Recurve' is a popular term related to which sport?**
+35. **On the remembrance of which personality, India annually observed 'National Doctors Day' on 1st July?**
 
-**Answer:** Archery
+**Answer:** Dr Bidhan Chandra Roy
 
-SBI Clerk Mains Exam · Shift 1 · 2021 · Sports Terminology · Static GK
+IBPS RRB PO Mains Exam · 2021 · National Doctors Day · Current Static GK
 
-109. **Which is the country of origin of the person who owns 'Vistara' Airlines?**
+36. **World Population Day is observed on\_\_\_\_\_?**
 
-**Answer:** India
+**Answer:** 11th July
 
-SBI Clerk Mains Exam · Shift 2 · 2021 · Airline Ownership · Static GK
+IBPS RRB PO Mains Exam · 2021 · Global Observance Dates · Current Static GK
 
-110. **Which is the World's 2nd largest Tea producing country?**
+37. **What is the theme of International Mountain Day 2020 on december 11?**
 
-**Answer:** India
+**Answer:** Mountain Biodiversity
 
-SBI Clerk Mains Exam · Shift 2 · 2021 · Agricultural Statistics · Static GK
+IBPS RRB PO Mains Exam · 2021 · Event Theme · Current Affairs
 
-111. **Which country has the highest Renewable water resource?**
+38. **When is the World Red Cross & Red Crescent Day annually observed?**
 
-**Answer:** Brazil
+**Answer:** 8th May
 
-SBI Clerk Mains Exam · Shift 2 · 2021 · Global Water Resources · Static GK
-
-112. **Who is the present Secretary of State of the United States of America?**
-
-**Answer:** Antony Blinken
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · International Appointments · Current Affairs
-
-113. **General Awareness Questions: 36 Collected**
-
-**Answer:** 31 Covered - Level: Medium
-
-SBI PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-114. **Quiz- https://affairscloud.com/current-affairs-quiz-july-24-2019/**
-
-**Answer:** Q10
-
-SBI PO Mains Exam · 2021 · Capitals, Currencies & Static GK
-
-115. **How many zeros are there in Kotipakoti?**
-
-**Answer:** 21
-
-SBI PO Mains Exam · 2021 · Numerical Terms · Static GK
-
-116. **Which one is a Kharif crop?**
-
-**Answer:** ( Wheat, Maize, Barley, Oats or Potato) - Maize
-
-SBI PO Mains Exam · 2021 · Kharif Crops · Static GK
+SBI Clerk Mains Exam · Shift 1 · 2021 · International Observance · Current Static GK
 
 **2020 Examinations**
 
-117. **Cricketer Peter Siddle belongs to which country?**
+39. **Which of the following day was observed for the first time on February 10,2019?**
 
-**Answer:** Australia.
+**Answer:** World pulses day.
 
-IBPS Clerk Mains Exam 2020 · 2020 · Sports personality origin · Static GK
+IBPS Clerk Mains Exam 2020 · 2020 · World Pulses Day · Current Affairs
 
-118. **Brasilia is the capital of which country?**
+40. **Jan 12- national youth day is the birth anniversary of which person?**
 
-**Answer:** Federative Republic of Brazil.
+**Answer:** Swami Vivekananda.
 
-IBPS Clerk Mains Exam 2020 · 2020 · Country capital · Static GK
+IBPS Clerk Mains Exam 2020 · 2020 · National Youth Day · Static GK
 
-119. **General Awareness Questions: 39 Collected**
+41. **The Civil Services Day observed on ?**
 
-**Answer:** 30 Covered - Level: Medium
+**Answer:** 21st April
 
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
+RBI Assistant Mains 2020 · 2020 · Observance Days · Current Affairs
 
-120. **Quiz- https://affairscloud.com/current-affairs-quiz-5-november-2020/**
+42. **The Vigilance Awareness week observed from 27th October 2020 to 2nd November, What is the theme of the week?**
 
-**Answer:** Q17
+**Answer:** Satark Bharat, Samriddh Bharat
 
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
+RBI Assistant Mains 2020 · 2020 · Observance Themes · Current Affairs
 
-121. **Machu Picchu is an archaeological site located in?**
+43. **2nd April is celebrated as ?**
 
-**Answer:** Peru
+**Answer:** Autism awareness day
 
-RBI Assistant Mains 2020 · 2020 · Archaeological Sites · Current Static GK
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Autism Awareness Day · Current Affairs
 
-122. **Quiz- https://affairscloud.com/gk-questions-world-geography-set-35/**
+44. **International day of charity is Observed on ?**
 
-**Answer:** Q3
+**Answer:** September 5
 
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
+SBI Clerk Mains 2020 · Shift 1 · 2020 · International Charity Day · Current Affairs
 
-123. **Quiz- https://affairscloud.com/current-affairs-quiz-22-april-2020/**
+45. **National Air Force Day was Observed on 8th October every year What is the current edition**
 
-**Answer:** Q23
+**Answer:** 88th Anniversary
 
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Air Force Day · Current Affairs
 
-124. **Famous Hollywood actor Sir Thomas Sean Connery who is famous for playing James Bond was from which country?**
+46. **The World Tribal day is observed on?**
 
-**Answer:** Scotland
+**Answer:** 9 August
 
-RBI Assistant Mains 2020 · 2020 · International Personality · Current Affairs
-
-125. **Quiz- https://affairscloud.com/current-affairs-quiz-3-november-2020/**
-
-**Answer:** Q15
-
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-126. **Quiz- https://affairscloud.com/current-affairs-quiz-5-august-2020/**
-
-**Answer:** Q11
-
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-127. **Quiz- https://affairscloud.com/Current Static-gk-quiz-important-museums-india/**
-
-**Answer:** Q10
-
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-128. **Quiz- https://affairscloud.com/current-affairs-quiz-4-november-2020/**
-
-**Answer:** Q13
-
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-129. **The largest automobile manufacturing company "Kia Motors" belongs to which country?**
-
-**Answer:** South Korea
-
-RBI Assistant Mains 2020 · 2020 · Company Origin · Current Static GK
-
-130. **How many members does the United States Senate consist of ?**
-
-**Answer:** 100
-
-RBI Assistant Mains 2020 · 2020 · World Legislatures · Static GK
-
-131. **Quiz- https://affairscloud.com/current-affairs-quiz-27-october-2020/**
-
-**Answer:** Q11
-
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-132. **Quiz- https://affairscloud.com/current-affairs-quiz-23-september-2020/**
-
-**Answer:** Static Q4
-
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-133. **Quiz-https://affairscloud.com/current-affairs-quiz-8-9-november-2020/**
-
-**Answer:** Q21
-
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-134. **Quiz- https://affairscloud.com/current-affairs-quiz-24-october-2020/**
-
-**Answer:** Q7
-
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-135. **Quiz- https://affairscloud.com/current-affairs-quiz-6-november-2020/**
-
-**Answer:** Q1
-
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-136. **Quiz- https://affairscloud.com/current-affairs-quiz-22-october-2020/**
-
-**Answer:** Q4
-
-RBI Assistant Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-137. **Shift 1 Total Questions: 47 Collected**
-
-**Answer:** 40 Covered - Level: Easy
-
-SBI Clerk Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-138. **Excluded News**
-
-**Answer:** 3 (Q 18, 35, 42)
-
-SBI Clerk Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-139. **Shift 2 Total Questions: 50 Collected**
-
-**Answer:** 41 Covered - Level: Moderate
-
-SBI Clerk Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-140. **Point Missed**
-
-**Answer:** 1 (Q 49)
-
-SBI Clerk Mains 2020 · 2020 · Capitals, Currencies & Static GK
-
-141. **Who is the CEO and Founder of Tesla?**
-
-**Answer:** Elon Musk
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · CEO Founder Tesla · Current Static GK
-
-142. **Quiz - https://affairscloud.com/current-affairs-quiz-15-july-2020/**
-
-**Answer:** Q13
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-143. **Quiz - https://affairscloud.com/current-affairs-quiz-3-april-2020/**
-
-**Answer:** Q21
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-144. **Quiz - https://affairscloud.com/current-affairs-quiz-15-august-2020/**
-
-**Answer:** Q11
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-145. **Quiz - https://affairscloud.com/current-affairs-quiz-14-october-2020/**
-
-**Answer:** Q11
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-146. **Quiz - https://affairscloud.com/current-affairs-quiz-17-september-2020/**
-
-**Answer:** Q6
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-147. **Quiz - https://affairscloud.com/current-affairs-quiz-30-september-2020/**
-
-**Answer:** Q13
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-148. **Quiz - https://affairscloud.com/current-affairs-quiz-20-august-2020/**
-
-**Answer:** Q6
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-149. **Quiz - https://affairscloud.com/current-affairs-quiz-24-july-2020/**
-
-**Answer:** Q12
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-150. **Quiz - https://affairscloud.com/current-affairs-quiz-9-october-2020/**
-
-**Answer:** Q25
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-151. **Quiz - https://affairscloud.com/current-affairs-quiz-13-may-2020/**
-
-**Answer:** Q7
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-152. **Excluded New**
-
-**Answer:** Covered - September Sheet : 20th Row
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-153. **Quiz - https://affairscloud.com/current-affairs-quiz-12-september-2020/**
-
-**Answer:** Q18
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-154. **Quiz - https://affairscloud.com/current-affairs-quiz-september-15-2019/**
-
-**Answer:** Q15
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-155. **Quiz - https://affairscloud.com/current-affairs-quiz-7-july-2020/**
-
-**Answer:** Q2
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-156. **Quiz - https://affairscloud.com/current-affairs-quiz-31-march-2020/**
-
-**Answer:** Q9
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-157. **Quiz - https://affairscloud.com/current-affairs-quiz-2-october-2020/**
-
-**Answer:** Q19
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-158. **Quiz - https://affairscloud.com/current-affairs-quiz-13-14-september-2020/**
-
-**Answer:** Q19
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-159. **What is the currency of South Korea?**
-
-**Answer:** Won
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · South Korea Currency · Current Static GK
-
-160. **Quiz - https://affairscloud.com/current-affairs-quiz-19-20-april-2020/**
-
-**Answer:** Static Q4
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-161. **Quiz - https://affairscloud.com/current-affairs-quiz-31-july-2020/**
-
-**Answer:** Q23
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-162. **Where is Serum Institute of India located?**
-
-**Answer:** Pune
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Institute Location · Static GK
-
-163. **Quiz - https://affairscloud.com/current-affairs-quiz-9-10-august-2020/ Static Gk**
-
-**Answer:** 4Q
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Capitals, Currencies & Static GK
-
-164. **Quiz - https://affairscloud.com/current-affairs-quiz-29-september-2020/**
-
-**Answer:** Q9
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-165. **Quiz - https://affairscloud.com/current-affairs-quiz-march-10-2020/**
-
-**Answer:** Q26
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-166. **Quiz - https://affairscloud.com/current-affairs-quiz-11-august-2020/**
-
-**Answer:** Q27
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-167. **Quiz - https://affairscloud.com/banking-awareness-quiz-mergers-acquisitions-1/**
-
-**Answer:** Q9
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-168. **Quiz - https://affairscloud.com/current-affairs-quiz-21-22-june-2020/**
-
-**Answer:** Q12
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-169. **Quiz - https://affairscloud.com/current-affairs-quiz-17-october-2020/**
-
-**Answer:** Static Q6
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-170. **Quiz - https://affairscloud.com/current-affairs-quiz-27-28-september-2020/**
-
-**Answer:** Q3
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-171. **Quiz - https://affairscloud.com/current-affairs-quiz-7-october-2020/**
-
-**Answer:** Q17
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-172. **Quiz - https://affairscloud.com/current-affairs-quiz-1-september-2020/**
-
-**Answer:** Q2
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-173. **Quiz - https://affairscloud.com/current-affairs-quiz-30-31-august-2020/**
-
-**Answer:** Q2
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-174. **Quiz - https://affairscloud.com/current-affairs-quiz-30-june-2020/**
-
-**Answer:** Q10
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-175. **Quiz - https://affairscloud.com/current-affairs-quiz-22-august-2020/**
-
-**Answer:** Q16
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-176. **What is the capital of Brazil ?**
-
-**Answer:** Brasilia
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · World Capitals · Current Static GK
-
-177. **Content - Not covered**
-
-**Answer:** static point missed https://affairscloud.com/french-open-2020-overview/
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-178. **Quiz - https://affairscloud.com/current-affairs-quiz-2-september-2020/**
-
-**Answer:** Q18
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-179. **Quiz - https://affairscloud.com/current-affairs-quiz-14-15-june-2020/**
-
-**Answer:** Q6
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-180. **World Economic Forum 2020 held in Davos, located in which country?**
-
-**Answer:** Switzerland
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · World Cities · Current Static GK
-
-181. **Quiz - https://affairscloud.com/current-affairs-quiz-18-june-2020/**
-
-**Answer:** Q5
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
-
-182. **Quiz - https://affairscloud.com/current-affairs-quiz-19-september-2020/**
-
-**Answer:** Q2
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Capitals, Currencies & Static GK
+SBI Clerk Mains 2020 · Shift 2 · 2020 · Important Days · Current Affairs
 
 **2019 Examinations**
 
-183. **In the Lok Sabha Election 2019, the highest polling station is in which state**
+47. **International Nurses Day**
 
-**Answer:** Tashigang village, Himachal Pradesh (15,256 feet)
+**Answer:** May 12
 
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Election Facts · Covered in AC
+CWC Junior Superintendent Mains Exam 2019 · 2019 · Observance Days · Covered in AC
 
-184. **Riga is the capital city of which country?**
-
-**Answer:** Latvia
-
-EPFO Assistant Mains Exam 2019 · 2019 · Capitals & Countries · Static GK
-
-185. **The Tropical Forest Research Institute (TFRI) is located in which city?**
-
-**Answer:** Jabalpur, Madhya Pradesh
-
-EPFO SSA Mains Exam 2019 · 2019 · Research Institutes · Static GK
-
-186. **The Hollongi airport is situated in which state?**
-
-**Answer:** Arunachal Pradesh
-
-EPFO SSA Mains Exam 2019 · 2019 · Airports · Current Static GK
-
-187. **The death toll from a powerful Typhoon "Lekima" sweeping in which country?**
-
-**Answer:** China
-
-EPFO SSA Mains Exam 2019 · 2019 · Disasters · Current Affairs
-
-188. **What is the capital of Iceland?**
-
-**Answer:** Reykjavík
-
-EPFO SSA Mains Exam 2019 · 2019 · Capitals · Static GK
-
-189. **The first Indian woman governor**
-
-**Answer:** Sarojini Naidu
-
-ESIC UDC Mains Exam 2019 · 2019 · First Women Personalities · Static GK
-
-190. **The third most populated country in the world is**
-
-**Answer:** the USA
-
-ESIC UDC Mains Exam 2019 · 2019 · Demographics · Static GK
-
-191. **The Currency of Oman**
-
-**Answer:** Omani rial
-
-ESIC UDC Mains Exam 2019 · 2019 · World Currencies · Current Static GK
-
-192. **Which of the following European country does not use the Euro?**
-
-**Answer:** Switzerland
-
-ESIC UDC Mains Exam 2019 · 2019 · European Countries · Current Static GK
-
-193. **Which of the following city is known as 'Detroit of India'?**
-
-**Answer:** Chennai
-
-ESIC UDC Mains Exam 2019 · 2019 · City Sobriquets · Static GK
-
-194. **The Doctrine of Lapse was an annexation policy purportedly devised by**
-
-**Answer:** Lord Dalhousie
-
-ESIC UDC Mains Exam 2019 · 2019 · Modern Indian History · Covered in AC
-
-195. **The Capital of Hungary**
-
-**Answer:** Budapest
-
-ESIC UDC Mains Exam 2019 · 2019 · World Capitals · Covered in AC
-
-196. **The currency of France**
-
-**Answer:** Euro, CFP franc
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Country Currency · Covered in AC
-
-197. **The Capital of Iran**
-
-**Answer:** Tehran
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · Country Capital · Covered in AC
-
-198. **The currency of Austria**
-
-**Answer:** Euro
-
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Country Currency · Covered in AC
-
-199. **Capital of Andhra Pradesh**
-
-**Answer:** Amaravati
-
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · State Capital · Covered in AC
-
-200. **The capital of Egypt**
-
-**Answer:** Cairo
-
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · Country Capital · Covered in AC
-
-201. **World Capital of Architecture for 2020**
-
-**Answer:** Rio de Janeiro, Brazil
-
-FCI Mains Exam 2019 · 2019 · Static GK · Covered in AC
-
-202. **Which is the first US city to ban facial recognition**
-
-**Answer:** San Francisco
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Technology Policy · Current Static GK
-
-203. **Which country demands social media details from visa applicants?**
-
-**Answer:** US
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · Visa Policy · Current Static GK
-
-204. **Angelique Kerber hails from**
-
-**Answer:** Germany
-
-IBPS Clerk Mains Exam 2019 · 2019 · Sports Personality Origin · Covered in AC
-
-205. **World's first thermal power plant is started in which state**
-
-**Answer:** Andhra Pradesh
-
-IBPS Clerk Mains Exam 2019 · 2019 · Power Infrastructure · Covered in AC
-
-206. **Public Affairs Centre is in which City?**
-
-**Answer:** -Bengaluru
-
-IBPS Clerk Mains Exam 2019 · 2019 · Organization Location · Covered in AC
-
-207. **General Awareness Questions asked in IBPS PO Main 2019 Exam**
-
-**Answer:** November 30
-
-IBPS PO Main Exam 2019 · 2019 · Capitals, Currencies & Static GK
-
-208. **Vikram Solar Limited is an Indian company and the second-largest solar energy company in India is located in which city?**
-
-**Answer:** Kolkata
-
-IBPS PO Main Exam 2019 · 2019 · Company Headquarters · Static GK
-
-209. **Related News**
-
-**Answer:** https://affairscloud.com/current-affairs-october-21-2019/
-
-IBPS PO Main Exam 2019 · 2019 · Capitals, Currencies & Static GK
-
-210. **General Awareness(GA/GK) Questions asked in IBPS RRB PO Mains 2019 Exam**
-
-**Answer:** October 13 are listed below. It includes Current Affairs, Current Banking Awareness, and Static GK. Most of the Current Affairs questions asked from the last six months(April to September). One or two questions asked from 2018. If you have any more questions from the exam, then kindly share it in the comment section.
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Exam Overview · Current Static GK
-
-211. **General Awareness Questions asked in IBPS RRB PO Mains 2019 Exam**
-
-**Answer:** October 13
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Exam Details · Current Static GK
-
-212. **Isaak Hayik, the world's oldest professional Football player belongs to**
-
-**Answer:** Israel
-
-IDBI Assistant Manager Exam 2019 · 2019 · International Personalities · Covered in AC
-
-213. **Which of the following is a German philosopher?**
-
-**Answer:** Karl Marx (other options - Adam Smith, John Keynes, Oscar Lang)
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Global Philosophers · Static GK
-
-214. **The full form of LPG**
-
-**Answer:** Liquefied Petroleum Gas
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · General Abbreviations · Covered in AC
-
-215. **The second-largest tobacco-producing nation?**
+48. **The World Tourism Day 2019 was hosted by which country?**
 
 **Answer:** India
 
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Production Statistics · Static GK
+EPFO Assistant Mains Exam 2019 · 2019 · International Days · Current Affairs
 
-216. **The currency of the UK**
+49. **The World Students Day is celebrated on the day of October as the birth anniversary of missile man Dr. Abdul Kalam in?**
 
-**Answer:** Pound sterling
+**Answer:** 15th October
 
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Currency Information · Static GK
+EPFO Assistant Mains Exam 2019 · 2019 · Birth Anniversaries · Current Static GK
 
-217. **Cyril Ramaphosa is a president of**
+50. **The 2019 theme of the International Youth Day is**
 
-**Answer:** South Africa
+**Answer:** "Transforming education".
 
-LIC AAO Mains Exam 2019 · 2019 · Heads of State · Covered in AC
+ESIC UDC Mains Exam 2019 · 2019 · International Days · Covered in AC
 
-218. **Which of the following is the currency of the Philippines?**
+51. **World no Tobacco day**
 
-**Answer:** Peso
+**Answer:** 31st May
 
-LIC HFL Assistant Exam 2019 · 2019 · World Currencies · Covered in AC
+ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · World Awareness Day · Covered in AC
 
-219. **The Capital of Laos**
+52. **World Teachers Day**
 
-**Answer:** Vientiane
+**Answer:** October 5
 
-LIC HFL Assistant Exam 2019 · 2019 · World Capitals · Covered in AC
+ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · World Awareness Day · Covered in AC
 
-220. **Franky Zapata crossed the English channel recently. He belongs to which country?**
+53. **National Youth Day**
 
-**Answer:** France
+**Answer:** January 12
 
-LIC HFL Assistant Exam 2019 · 2019 · Person in News · Covered in AC
+FCI Mains Exam 2019 · 2019 · National Observance · Covered in AC
 
-221. **The Capital of Vietnam**
+54. **World Braille Day**
 
-**Answer:** Hanoi
+**Answer:** January 4
 
-LIC HFL Assistant Exam 2019 · 2019 · World Capitals · Covered in AC
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · World Braille Day · Covered in AC
 
-222. **Indian Institute of Biotechnology is located in**
+55. **The theme of World No Tobacco Day (WNTD )2019 is**
 
-**Answer:** Hyderabad
+**Answer:** "Tobacco and lung health"
 
-LIC HFL Assistant Exam 2019 · 2019 · Research Institutes · Static GK
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · World No Tobacco Day · Covered in AC
 
-223. **Which country has opened the largest solar farm in Southeast Asia?**
+56. **The Current theme of World Environment day is**
 
-**Answer:** Vietnam
+**Answer:** Air Pollution -
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · International Infrastructure · Current Static GK
+GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · World Environment Day · Current Affairs
 
-224. **Helsinki is the capital of which country?**
+57. **International day of drug abuse and illicit trafficking**
 
-**Answer:** Finland
+**Answer:** 26 June
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · World Capitals · Static GK
+IBPS Clerk Mains Exam 2019 · 2019 · International Days · Covered in AC
 
-225. **Greta Thunberg belongs to which country**
+58. **What is the theme of the World Day for Audiovisual Heritage 2019?**
 
-**Answer:** Sweden
+**Answer:** Theme: "Engage the Past Through Sound and Images" -
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Public Figures · Current Affairs
+IBPS PO Main Exam 2019 · 2019 · World Awareness Days · Current Affairs
 
-226. **PLA is the name of the Army of which country**
+59. **World Tourism Day**
 
-**Answer:** China (PLA- People's Liberation Army)
+**Answer:** September 27
 
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Military Organizations · Static GK
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Global Observance · Covered in AC
 
-227. **Manila is the capital of which country**
+60. **The theme of the International Day of Yoga 2019**
 
-**Answer:** Philippines
+**Answer:** Yoga for Climate Action
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Country Capital · Static GK
+IBPS RRB Clerk Mains Exam 2019 · 2019 · Yoga Day Theme · Covered in AC
 
-228. **Free town is the capital of**
+61. **World Piano Day**
 
-**Answer:** Sierra leone
+**Answer:** March 29
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Country Capital · Static GK
+IDBI Assistant Manager Exam 2019 · 2019 · Global Observance Days · Covered in AC
 
-229. **King William-alexander and queen maxima have visited India recently. Both are from which of the following countries?**
+62. **GST (Goods & Services Tax) day is observed on**
 
-**Answer:** Netherland
+**Answer:** 1st July
 
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Diplomatic Visit · Current Affairs
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · GST Day · Covered in AC
 
-230. **Indonesia capital**
+63. **11th July observed as**
 
-**Answer:** Jakarta
+**Answer:** World Population Day
 
-Repco Bank Clerk Exam 2019 · 2019 · Capital Cities · Covered in AC
+LIC AAO Mains Exam 2019 · 2019 · Global Observances · Covered in AC
 
-231. **The only non-quadrilateral flag in the world**
+64. **Recently, Unity day was celebrated on 31st October in the remembrance of which of the following?**
 
-**Answer:** Nepal
+**Answer:** Sardar Vallabhai Patel
 
-Repco Bank Clerk Exam 2019 · 2019 · National Symbols · Static GK
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · National Days · Current Affairs
 
-232. **The 18-year-old girl danced for 126 hours (over 5 days) non-stop to set a new record for 'Longest Dancing Marathon by an Individual from**
+65. **The theme of World Teacher's Day 2019?**
 
-**Answer:** Nepal(Name - Bandana)
+**Answer:** Young Teacher: The future of the profession
 
-Repco Bank Clerk Exam 2019 · 2019 · World Records · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Observance Themes · Current Affairs
 
-233. **Indian Institute of Astrophysics**
+66. **The first-ever world cotton day was observed on October 7, in which city?**
 
-**Answer:** Bengauluru
+**Answer:** Geneva, Switzerland
 
-Repco Bank Clerk Exam 2019 · 2019 · Research Institutes · Static GK
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · International Days · Current Affairs
 
-234. **Male is the capital city of**
+67. **What is the theme International Day of the Girl Child Day?**
 
-**Answer:** The Maldives
+**Answer:** Girl Force: Unscripted and Unstoppable
 
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Capital Cities · Current Static GK
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Observance Themes · Current Affairs
 
-235. **Hanoi is the capital of**
+68. **The 14th of November is celebrated as**
 
-**Answer:** Vietnam
+**Answer:** National Children's Day
 
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Capital Cities · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Children's Day Date · Static GK
 
-236. **Which Country inaugurates first model village built with Indian assistance?**
+69. **International diabetes day is celebrated every year on**
 
-**Answer:** Sri Lanka
+**Answer:** November 14th
 
-SBI PO Mains Exam 2019 · 2019 · India-Sri Lanka Relations · Covered in AC
+RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Diabetes Day · Static GK
 
-237. **The name of Odisha Cyclone**
+70. **International Nurses Day - May 12 - Covered in ACWorld Press Freedom Day 2019 Theme - 'Journalism & Elections in Times of Disinformation' - Covered in ACIndonesia capital - Jakarta - Covered in ACThe official sponsor of the Afghanistan Cricket team for ICC World Cup 2019 is - Amul - Covered in ACThe only non-quadrilateral flag in the world - NepalElectoral bonds are valid only for 15 days from purchase - Covered in ACCP can be issued in denominations of- Rs.5 lakh or multiples thereof. - Covered in ACShahid Afridi's autobiography 'Game Changer' - Covered in ACThe first woman to fly Hawk jet is from - India - Covered in ACThe 18-year-old girl danced for 126 hours (over 5 days) non-stop to set a new record for 'Longest Dancing Marathon by an Individual from - Nepal(Name - Bandana) - Covered in ACThe theme for Road Safety Week 2019 - "Sadak Suraksha-Jeevan Raksha". - Covered in ACRepo rate - 5.75 - Covered in ACThe web portal www.psbloansin59minutes.com will enable in-principle approval for MSME loans up to Rs. 1 crore within 59 minutes from SIDBI and 5 Public Sector Banks (PSBs) - Covered in ACIndia's first interactive credit card with buttons - IndusInd Bank - Covered in ACMyntra appoints which pair as first brand ambassadors - Virat Kohli, Anushka Sharma - Covered in ACIndian Institute of Astrophysics - BengauluruThe annual Startup India Venture Capital Summit - Goa - Covered in ACThe new Rs 20 banknote has a motif of - Ellora Caves on the reverse - Covered in ACWhich has launched Cyber Defence Insurance to protect businesses from financial and reputational losses due to cyber-attacks?**
 
-**Answer:** Fani
+**Answer:** SBI General Insurance - Covered in ACThe new World Bank President - David Malpass - Covered in ACThe new coach of Indian Football team - Igor Stimac - Covered in ACNR Madhava Menon passed away recently - Father of modern legal education in India - Covered in ACRBI has formed a 5-member panel to investigate ways of improving Digital Payments, Identify the current gaps in the ecosystem and suggest ways to bridge them to be chaired by Nandan Nilekani. - Covered in ACWhich will be India's 1st bank to link its interest rate on savings bank deposits with a balance above Rs 1 lakh & short-term loans to RBI's repo rate? - SBI - Covered in ACWhich team rises to No 1 in ICC ODI Rankings? - IndiaHow many members are there in the Ayodhya land dispute committee? - 3 - Covered in ACMauna Loa has historically been considered the largest volcano on Earth located in - HawaiiThe Indian Navy launched fourth Stealth Scorpene-Class submarine - 'INS Vela' at state-owned Mazagon Dock Shipbuilders Limited (MDL) in Mumbai, Maharashtra. - Covered in ACTawang district is the smallest of the 16 administrative districts located in - Arunachal PradeshWhich bank merged with Indiabulls Housing Finance? - Lakshmi Vilas Bank(LVB) - Covered in ACIndian Army constructs the longest cable suspension bridge on Indus river to link villages in Leh - Maitri Bridge - Covered in ACNew MD and CEO of MCX- P.S. Reddy20 days Course in "Film Criticism & the Art of Review" at New Delhi - Indian Institute of Mass Communication (IIMC), New Delhi, in association with Film and Television Institute of India (FTII), PuneWhich Bank has launched the 'NRI-Insta-Online' account-opening process for NRIs residing in the Financial Action Task Force (FATF) member countries? - IDBI Bank - Covered in ACRepo rate is decided by which of the following organizations? - RBI - Covered in ACJapan's New emperor - Naruhito - Covered in ACWorld Red Cross Day observed on May 8. It is celebrated to commemorate the birth anniversary of Henri Dunant - Covered in ACWhich country organizing the 2019 World Trade Organization (WTO) ministerial meeting of developing countries? - India - Covered in ACWorld's largest aircraft manufacturer -
 
-SIB Clerk Exam 2019 · Shift 2 · 2019 · Cyclone Naming · Covered in AC
+Repco Bank Clerk Exam 2019 · 2019 · International Observances · Current Affairs
+
+71. **International Nurses Day**
+
+**Answer:** May 12
+
+Repco Bank Clerk Exam 2019 · 2019 · Global Health Days · Covered in AC
+
+72. **World Press Freedom Day 2019 Theme**
+
+**Answer:** 'Journalism & Elections in Times of Disinformation'
+
+Repco Bank Clerk Exam 2019 · 2019 · Global Awareness Days · Covered in AC
+
+73. **The theme for Road Safety Week 2019**
+
+**Answer:** "Sadak Suraksha-Jeevan Raksha".
+
+Repco Bank Clerk Exam 2019 · 2019 · Awareness Weeks · Covered in AC
+
+74. **19th August is observed as**
+
+**Answer:** World Humanitarian Day (WHD)
+
+SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Global Observance · Covered in AC
+
+75. **September 5 is observed as**
+
+**Answer:** International Day of Charity
+
+SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Global Observance · Covered in AC
+
+76. **The International Day of Happiness and this year's theme**
+
+**Answer:** Happier Together
+
+SBI PO Mains Exam 2019 · 2019 · International Day Themes · Covered in AC
+
+77. **International Workers' Day**
+
+**Answer:** May 1
+
+SIB Clerk Exam 2019 · Shift 2 · 2019 · Global Observances · Covered in AC

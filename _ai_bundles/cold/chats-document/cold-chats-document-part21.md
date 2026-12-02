@@ -2,748 +2,772 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 21/25]
+## FILE: `chats/document.md` [Part 22/34 · 10. Science, Technology & Defence]
 
-44. **International day of charity is Observed on ?**
+10. **Science, Technology & Defence** **216 Qs**
 
-**Answer:** September 5
+**Years Covered:** 2026 (11) · 2025 (29) · 2024 (28) · 2023 (33) · 2022 (20) · 2021 (24) · 2020 (10) · 2019 (61) **Key Sub-Topics:** Military Exercises · Space Missions · Space Mission · Infrastructure Projects · Defence Infrastructure
 
-SBI Clerk Mains 2020 · Shift 1 · 2020 · International Charity Day · Current Affairs
-
-45. **National Air Force Day was Observed on 8th October every year What is the current edition**
-
-**Answer:** 88th Anniversary
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Air Force Day · Current Affairs
-
-46. **The World Tribal day is observed on?**
-
-**Answer:** 9 August
-
-SBI Clerk Mains 2020 · Shift 2 · 2020 · Important Days · Current Affairs
-
-**2019 Examinations**
-
-47. **International Nurses Day**
-
-**Answer:** May 12
-
-CWC Junior Superintendent Mains Exam 2019 · 2019 · Observance Days · Covered in AC
-
-48. **The World Tourism Day 2019 was hosted by which country?**
-
-**Answer:** India
-
-EPFO Assistant Mains Exam 2019 · 2019 · International Days · Current Affairs
-
-49. **The World Students Day is celebrated on the day of October as the birth anniversary of missile man Dr. Abdul Kalam in?**
-
-**Answer:** 15th October
-
-EPFO Assistant Mains Exam 2019 · 2019 · Birth Anniversaries · Current Static GK
-
-50. **The 2019 theme of the International Youth Day is**
-
-**Answer:** "Transforming education".
-
-ESIC UDC Mains Exam 2019 · 2019 · International Days · Covered in AC
-
-51. **World no Tobacco day**
-
-**Answer:** 31st May
-
-ESIC UDC Prelims Exam 2019 · Shift 1 · 2019 · World Awareness Day · Covered in AC
-
-52. **World Teachers Day**
-
-**Answer:** October 5
-
-ESIC UDC Prelims Exam 2019 · Shift 2 · 2019 · World Awareness Day · Covered in AC
-
-53. **National Youth Day**
-
-**Answer:** January 12
-
-FCI Mains Exam 2019 · 2019 · National Observance · Covered in AC
-
-54. **World Braille Day**
-
-**Answer:** January 4
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · World Braille Day · Covered in AC
-
-55. **The theme of World No Tobacco Day (WNTD )2019 is**
-
-**Answer:** "Tobacco and lung health"
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · World No Tobacco Day · Covered in AC
-
-56. **The Current theme of World Environment day is**
-
-**Answer:** Air Pollution -
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · World Environment Day · Current Affairs
-
-57. **International day of drug abuse and illicit trafficking**
-
-**Answer:** 26 June
-
-IBPS Clerk Mains Exam 2019 · 2019 · International Days · Covered in AC
-
-58. **What is the theme of the World Day for Audiovisual Heritage 2019?**
-
-**Answer:** Theme: "Engage the Past Through Sound and Images" -
-
-IBPS PO Main Exam 2019 · 2019 · World Awareness Days · Current Affairs
-
-59. **World Tourism Day**
-
-**Answer:** September 27
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Global Observance · Covered in AC
-
-60. **The theme of the International Day of Yoga 2019**
-
-**Answer:** Yoga for Climate Action
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Yoga Day Theme · Covered in AC
-
-61. **World Piano Day**
-
-**Answer:** March 29
-
-IDBI Assistant Manager Exam 2019 · 2019 · Global Observance Days · Covered in AC
-
-62. **GST (Goods & Services Tax) day is observed on**
-
-**Answer:** 1st July
-
-IDBI PGDBF Assistant Manager Exam 2019 · 2019 · GST Day · Covered in AC
-
-63. **11th July observed as**
-
-**Answer:** World Population Day
-
-LIC AAO Mains Exam 2019 · 2019 · Global Observances · Covered in AC
-
-64. **Recently, Unity day was celebrated on 31st October in the remembrance of which of the following?**
-
-**Answer:** Sardar Vallabhai Patel
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · National Days · Current Affairs
-
-65. **The theme of World Teacher's Day 2019?**
-
-**Answer:** Young Teacher: The future of the profession
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Observance Themes · Current Affairs
-
-66. **The first-ever world cotton day was observed on October 7, in which city?**
-
-**Answer:** Geneva, Switzerland
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · International Days · Current Affairs
-
-67. **What is the theme International Day of the Girl Child Day?**
-
-**Answer:** Girl Force: Unscripted and Unstoppable
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Observance Themes · Current Affairs
-
-68. **The 14th of November is celebrated as**
-
-**Answer:** National Children's Day
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Children's Day Date · Static GK
-
-69. **International diabetes day is celebrated every year on**
-
-**Answer:** November 14th
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Diabetes Day · Static GK
-
-70. **International Nurses Day - May 12 - Covered in ACWorld Press Freedom Day 2019 Theme - 'Journalism & Elections in Times of Disinformation' - Covered in ACIndonesia capital - Jakarta - Covered in ACThe official sponsor of the Afghanistan Cricket team for ICC World Cup 2019 is - Amul - Covered in ACThe only non-quadrilateral flag in the world - NepalElectoral bonds are valid only for 15 days from purchase - Covered in ACCP can be issued in denominations of- Rs.5 lakh or multiples thereof. - Covered in ACShahid Afridi's autobiography 'Game Changer' - Covered in ACThe first woman to fly Hawk jet is from - India - Covered in ACThe 18-year-old girl danced for 126 hours (over 5 days) non-stop to set a new record for 'Longest Dancing Marathon by an Individual from - Nepal(Name - Bandana) - Covered in ACThe theme for Road Safety Week 2019 - "Sadak Suraksha-Jeevan Raksha". - Covered in ACRepo rate - 5.75 - Covered in ACThe web portal www.psbloansin59minutes.com will enable in-principle approval for MSME loans up to Rs. 1 crore within 59 minutes from SIDBI and 5 Public Sector Banks (PSBs) - Covered in ACIndia's first interactive credit card with buttons - IndusInd Bank - Covered in ACMyntra appoints which pair as first brand ambassadors - Virat Kohli, Anushka Sharma - Covered in ACIndian Institute of Astrophysics - BengauluruThe annual Startup India Venture Capital Summit - Goa - Covered in ACThe new Rs 20 banknote has a motif of - Ellora Caves on the reverse - Covered in ACWhich has launched Cyber Defence Insurance to protect businesses from financial and reputational losses due to cyber-attacks?**
-
-**Answer:** SBI General Insurance - Covered in ACThe new World Bank President - David Malpass - Covered in ACThe new coach of Indian Football team - Igor Stimac - Covered in ACNR Madhava Menon passed away recently - Father of modern legal education in India - Covered in ACRBI has formed a 5-member panel to investigate ways of improving Digital Payments, Identify the current gaps in the ecosystem and suggest ways to bridge them to be chaired by Nandan Nilekani. - Covered in ACWhich will be India's 1st bank to link its interest rate on savings bank deposits with a balance above Rs 1 lakh & short-term loans to RBI's repo rate? - SBI - Covered in ACWhich team rises to No 1 in ICC ODI Rankings? - IndiaHow many members are there in the Ayodhya land dispute committee? - 3 - Covered in ACMauna Loa has historically been considered the largest volcano on Earth located in - HawaiiThe Indian Navy launched fourth Stealth Scorpene-Class submarine - 'INS Vela' at state-owned Mazagon Dock Shipbuilders Limited (MDL) in Mumbai, Maharashtra. - Covered in ACTawang district is the smallest of the 16 administrative districts located in - Arunachal PradeshWhich bank merged with Indiabulls Housing Finance? - Lakshmi Vilas Bank(LVB) - Covered in ACIndian Army constructs the longest cable suspension bridge on Indus river to link villages in Leh - Maitri Bridge - Covered in ACNew MD and CEO of MCX- P.S. Reddy20 days Course in "Film Criticism & the Art of Review" at New Delhi - Indian Institute of Mass Communication (IIMC), New Delhi, in association with Film and Television Institute of India (FTII), PuneWhich Bank has launched the 'NRI-Insta-Online' account-opening process for NRIs residing in the Financial Action Task Force (FATF) member countries? - IDBI Bank - Covered in ACRepo rate is decided by which of the following organizations? - RBI - Covered in ACJapan's New emperor - Naruhito - Covered in ACWorld Red Cross Day observed on May 8. It is celebrated to commemorate the birth anniversary of Henri Dunant - Covered in ACWhich country organizing the 2019 World Trade Organization (WTO) ministerial meeting of developing countries? - India - Covered in ACWorld's largest aircraft manufacturer -
-
-Repco Bank Clerk Exam 2019 · 2019 · International Observances · Current Affairs
-
-71. **International Nurses Day**
-
-**Answer:** May 12
-
-Repco Bank Clerk Exam 2019 · 2019 · Global Health Days · Covered in AC
-
-72. **World Press Freedom Day 2019 Theme**
-
-**Answer:** 'Journalism & Elections in Times of Disinformation'
-
-Repco Bank Clerk Exam 2019 · 2019 · Global Awareness Days · Covered in AC
-
-73. **The theme for Road Safety Week 2019**
-
-**Answer:** "Sadak Suraksha-Jeevan Raksha".
-
-Repco Bank Clerk Exam 2019 · 2019 · Awareness Weeks · Covered in AC
-
-74. **19th August is observed as**
-
-**Answer:** World Humanitarian Day (WHD)
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Global Observance · Covered in AC
-
-75. **September 5 is observed as**
-
-**Answer:** International Day of Charity
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Global Observance · Covered in AC
-
-76. **The International Day of Happiness and this year's theme**
-
-**Answer:** Happier Together
-
-SBI PO Mains Exam 2019 · 2019 · International Day Themes · Covered in AC
-
-77. **International Workers' Day**
-
-**Answer:** May 1
-
-SIB Clerk Exam 2019 · Shift 2 · 2019 · Global Observances · Covered in AC
-
-14. **International Organisations & HQ** **146 Qs**
-
-**Years Covered:** 2026 (4) · 2025 (27) · 2024 (10) · 2023 (21) · 2022 (20) · 2021 (14) · 2020 (8) · 2019 (42) **Key Sub-Topics:** UN Bodies · BRICS Membership · International Appointments · G7 Membership · FATF Membership
-
-- International HQ
+- Military Exercise
 
 **2026 Examinations**
 
-1. **Where is the headquarters of the United Nations Entity for Gender Equality and the Empowerment of Women (UN Women) located?**
+1. **Which space agency is jointly developing the Thermal InfraRed Imaging Satellite for High-** **resolution Natural Resource Assessment (TRISHNA) mission with the Indian Space Research Organisation (ISRO), whose payload development progress was reviewed in September 2026?**
 
-**Answer:** New York, USA
+**Answer:** French National Centre for Space Studies (CNES), France
 
-IBPS PO Mains Exam 2026 · 2026 · UN Agencies · Static GK
+IBPS PO Mains Exam 2026 · 2026 · Space Mission · Current Affairs
 
-2. **1 . Where is the headquarters of the International Maritime Organization (IMO) located?**
+2. **Which Central Armed Police Force is primarily responsible for providing security at major Indian seaports and protecting critical port infrastructure?**
 
-**Answer:** London, United Kingdom
+**Answer:** Central Industrial Security Force (CISF)
 
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · IMO Headquarters · Current Static GK
+IBPS PO Mains Exam 2026 · 2026 · Armed Forces · Static GK
 
-3. **What is the headquarters location of NALSA (National Legal Services Authority)?**
+3. **Which company designed, engineered and constructed India's advanced Ocean Research Vessel (ORV) 'Sagar Manthan', launched in September 2026 under the Deep Ocean Mission (DOM)?**
 
-**Answer:** New Delhi
+**Answer:** Garden Reach Shipbuilders & Engineers Limited (GRSE)
 
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Legal Authority HQ · Current Static GK
+IBPS PO Mains Exam 2026 · 2026 · Ocean Research · Current Affairs
 
-4. **Under the Paris Agreement, countries agreed to hold the increase in global average temperature to well below what level above pre-industrial levels?**
+4. **Which of the following railway zones had achieved 100% electrification, according to the Ministry of Railways data released in July 2026?**
 
-**Answer:** 2°C
+**Answer:** South Central Railway (SCR)
 
-SBI PO Mains Exam 2026 · 2026 · Climate Change Agreements · Static GK
+IBPS PO Mains Exam 2026 · 2026 · Railway Infra · Current Affairs
+
+5. **Blockchain technology is primarily associated with which of the following digital systems or applications?**
+
+**Answer:** Cryptocurrency
+
+IBPS PO Mains Exam 2026 · 2026 · Blockchain Tech · Static GK
+
+6. **In which year did ISRO launch the Chandrayaan-1 mission?**
+
+**Answer:** 2008
+
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · ISRO Missions · Static GK
+
+7. **Where is the Headquarter of Vikram Sarabhai space centre ?**
+
+**Answer:** Thiruvananthapuram, Kerala
+
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Space Research Centres · Static GK
+
+8. **Which of the following Over-the-Top (OTT) streaming platforms was launched by Prasar Bharti?**
+
+**Answer:** WAVES
+
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Digital Media · Current Affairs
+
+9. **What is the name of India's first vertical lift sea bridge?**
+
+**Answer:** New Pamban Bridge
+
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Infrastructure Projects · Current Affairs
+
+10. **What is the name of India's first crewed deep sea submersible designed to carry three humans to the beneath of the ocean surface?**
+
+**Answer:** Matsya 6000
+
+SBI PO Mains Exam 2026 · 2026 · Ocean Exploration Tech · Current Affairs
+
+11. **Which country's National Centre for Space Studies (CNES) is collaborating with the Indian Space Research Organisation (ISRO) in microgravity research and human space exploration?**
+
+**Answer:** France
+
+SBI PO Mains Exam 2026 · 2026 · Space Research Collaboration · Current Affairs
 
 **2025 Examinations**
 
-5. **The IUCN World Conservation Congress is held once every how many years?**
+12. **Border Roads Organisation (BRO) constructed the world's highest motorable road in October 2025, under Project Himank at which location?**
 
-**Answer:** 4years
+**Answer:** Mig La Pass
 
-IBPS Clerk Mains Exam 2025 · 2025 · Environment Organizations · Static GK
+IBPS Clerk Mains Exam 2025 · 2025 · Infrastructure Projects · Current Affairs
 
-6. **For how many years has India been elected to the UN Human Rights Council (UNHRC)?**
+13. **Which company developed the Arattai messaging app?**
 
-**Answer:** 2 years
+**Answer:** Zoho
 
-IBPS Clerk Mains Exam 2025 · 2025 · UN Bodies · Current Affairs
+IBPS Clerk Mains Exam 2025 · 2025 · App Development · Current Affairs
 
-7. **Which hosted the United Nations Troop Contributing Countries' (UNTCC) Chiefs Conclave 2025 in October 2025?**
+14. **In which year was the National Security Guard (NSG) formally established?**
 
-**Answer:** India
+**Answer:** 1984
 
-IBPS Clerk Mains Exam 2025 · 2025 · UN Peacekeeping · Current Affairs
+IBPS Clerk Mains Exam 2025 · 2025 · Defence Forces · Static GK
 
-8. **Which country is supplying 200,000 tonnes of fortified rice for World Food Programme?**
-
-**Answer:** India
-
-IBPS PO Mains Exam 2025 · 2025 · Food Aid Programs · Current Affairs
-
-9. **In August 2025, India and the Eurasian Economic Union (EAEU) signed the Terms of Reference (ToR) to launch negotiations on a Free Trade Agreement (FTA). Which of the following countries are member states of the EAEU?**
-
-**Answer:** Russia, Belarus, Kazakhstan, Kyrgyzstan, Armenia
-
-IBPS PO Mains Exam 2025 · 2025 · Trade Agreements · Current Affairs
-
-10. **ASEAN Total Members?**
-
-**Answer:** 11 members
-
-RRB PO Mains Exam 2025 · 2025 · Regional Grouping Membership · Static GK
-
-11. **The headquarters of the World Anti-Doping Agency (WADA) is located in \_\_\_\_\_\_.**
-
-**Answer:** Montreal, Canada
-
-RRB PO Mains Exam 2025 · 2025 · International Agency HQs · Static GK
-
-12. **Which Southeast Asian country became the 10th full member of the BRICS alliance in January 2025?**
-
-**Answer:** Indonesia
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · BRICS Membership · Current Affairs
-
-13. **Where is the headquarters of the International Olympic Committee (IOC) located?**
-
-**Answer:** Lausanne, Switzerland
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · IOC Headquarters · Static GK
-
-14. **Which country withdrew from the World Health Organization (WHO) in January 2025?**
-
-**Answer:** United States of America
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · WHO Membership · Current Affairs
-
-15. **Question related to Codex Alimentarius?**
+15. **1st nuclear plant of India**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Codex Alimentarius · Static GK
+IBPS Clerk Mains Exam 2025 · 2025 · Nuclear Plants · Static GK
 
-16. **Which two international organizations jointly conduct the Financial Sector Assessment Program (FSAP)?**
+16. **Which government-owned companies are associated with ISRO?**
 
-**Answer:** The International Monetary Fund (IMF) and the World Bank
+**Answer:** Antrix Corporation Limited
 
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · FSAP Framework · Static Banking & Finance
+IBPS Clerk Mains Exam 2025 · 2025 · Space Sector Agencies · Static GK
 
-17. **How many non-permanent members are there in the United Nations Security Council (UNSC)**
+17. **Which of the following countries hosted the 9th edition of the 'Zapad', a joint strategic military exercise held in September 2025?**
 
-**Answer:** 10 (Pakistan, Denmark, Greece, Panama, Somalia, Algeria, Guyana, South Korea, Sierra Leone & Slovenia)
+**Answer:** Russia and Belarus
 
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · UNSC Membership · Static GK
+IBPS PO Mains Exam 2025 · 2025 · Military Exercises · Current Affairs
 
-18. **How many permanent member countries are there in the Shanghai Cooperation Organisation (SCO)**
-
-**Answer:** 10
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · SCO Permanent Members · Static GK
-
-19. **Who is the current Secretary General of SAARC Presidency?**
-
-**Answer:** Md. Golam Sarwar of Bangladesh is the current Secretary General
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · SAARC Presidency · Current Affairs
-
-20. **Where is the headquarters of the Marine Products Export Development Authority (MPEDA) located?**
-
-**Answer:** Kochi, Kerala
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Statutory Body HQ · Static GK
-
-21. **International Crops Research Institute for the Semi-Arid Tropics (ICRISAT) was established on the 28 March 1972 by the Government of India and which institute?**
-
-**Answer:** Or ICRISAT is a research center of which institute? - Consortium of International Agricultural Research Centres (CGIAR)
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Research Organisation Origins · Static GK
-
-22. **Which of the following is currently serving as the Chair of Forum of the Election Management Bodies of South Asia (FEMBoSA)**
-
-**Answer:** Election Commission of Bhutan
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Regional Electoral Bodies · Current Affairs
-
-23. **Where is the headquarters of the United Nations Human Settlements Programme (UN-Habitat) located?**
-
-**Answer:** Nairobi, Kenya
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · UN Bodies · Static GK
-
-24. **Which country is the largest shareholder in the World Bank?**
-
-**Answer:** United States of America (USA)
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · World Bank Governance · Static GK
-
-25. **Where is the headquarters of the International Olympic Committee (IOC) located?**
-
-**Answer:** Lausanne, Switzerland.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Sports Organizations · Static GK
-
-26. **How many member countries are there in the Indian Ocean Rim Association (IORA)?**
-
-**Answer:** 23
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Regional Organizations · Static GK
-
-27. **Where is the headquarters of the World Trade Organization (WTO) located?**
-
-**Answer:** Geneva, Switzerland.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Global Trade Org · Static GK
-
-28. **Which of the following is not a member of the United Nations Security Council?**
-
-**Answer:** India
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · UN Security Council · Static GK
-
-29. **In which year was the International Bank for Reconstruction and Development (World Bank) established?**
-
-**Answer:** 1944.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · World Bank History · Static Banking & Finance
-
-30. **Question related to FATF COUNTRIES**
+18. **Which of the following is not correct - Google Gemini, OpenAI ChatGPT, NPCI PAI, or Apple Co-** **pilot, SEVA - SEBI?**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · FATF Membership · Static Banking & Finance
+IBPS PO Mains Exam 2025 · 2025 · Tech Innovations · Current Affairs
 
-31. **Which of the following is not a partner country of BRICS?**
+19. **Abbreviation of A in APPLE satellite launched by ISRO**
+
+**Answer:** (Ariane Passenger Payload Experiment)
+
+IBPS PO Mains Exam 2025 · 2025 · Space Missions · Static GK
+
+20. **Bright star exercise held in which country?**
+
+**Answer:** Egypt
+
+RRB PO Mains Exam 2025 · 2025 · Military Exercises · Current Affairs
+
+21. **Ministry of Tribal Affairs (MoTA), announced the launch of the Beta Version of \_\_\_\_\_\_ India's first Artificial Intelligence (AI) powered translator for Tribal languages?**
+
+**Answer:** AADIVANI
+
+RRB PO Mains Exam 2025 · 2025 · AI Tech Innovations · Current Affairs
+
+22. **India conducted the 18th edition of the Battalion Level Joint Military Exercise 'Surya Kiran' from 31st December 2024 to 13th January 2025 with which neighbouring country?**
+
+**Answer:** Nepal
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Joint Military Exercise · Current Affairs
+
+23. **Which institute launched the largest shallow wave basin research facility in Asia in January 2025 designed to address complex issues related to waves and currents for Indian ports, waterways, and coastal engineering?**
+
+**Answer:** IIT Madras
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · IIT Research Facility · Current Affairs
+
+24. **The Union Cabinet approved the construction of a Third Launch Pad (TLP) at ISRO's SDSC in Sriharikota, with a project cost of \_\_\_\_\_\_\_\_\_ to support Next Generation Launch Vehicles (NGLV).**
+
+**Answer:** Rs. 3984.86 crore
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · ISRO Launch Pad · Current Affairs
+
+25. **INS Mumbai participated in the 4th edition of the multinational exercise "LA PEROUSE" hosted by France in January 2025. Name the other participating countries**
+
+**Answer:** Australia, France, UK, US, Indonesia, Malaysia, Singapore, Canada
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Naval Exercise · Current Affairs
+
+26. **Bhashini (BHASHa INterface for India), launched in July 2022 as part of the 'National Language Translation Mission (NLTM)', aims to ensure seamless communication and internet accessibility for all citizens in how many Indian languages?**
+
+**Answer:** -22
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Bhashini Mission · Current Affairs
+
+27. **Which of the following naval vessels were commissioned into the Indian Navy by Prime Minister Narendra Modi on January 15, 2025?**
+
+**Answer:** INS Surat, INS
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Indian Navy Commissioning · Current Affairs
+
+28. **Bluesky, a microblogging social media service, was initially a research project within Twitter launched by then-CEO Jack Dorsey in 2019.**
 
 **Answer:** Not provided in source
 
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · BRICS Membership · Current Static GK
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Social Media Technology · Current Affairs
+
+29. **Nomadic Elephant Exercise held between India and \_\_\_\_\_**
+
+**Answer:** Mongolia
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Military Exercises · Current Affairs
+
+30. **First indigenously designed and constructed Diving Support Vessel commissioned into Indian Navy in July**
+
+**Answer:** INS Nistar
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Indian Navy Ships · Current Affairs
+
+31. **"In which city did the Defence Research and Development Organisation (DRDO) inaugurate the Quantum Technology Research Centre (QTRC)?**
+
+**Answer:** Delhi
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · DRDO Projects · Current Affairs
+
+32. **Which company has received permission from IN-SPACe to launch India's first private satellite broadband service?**
+
+**Answer:** Ananth Technologies
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Satellite Technology · Current Affairs
+
+33. **The Indian Navy's First Training Squadron visit aimed to strengthen maritime ties between India and \_\_\_\_\_\_.**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Naval Relations · Current Affairs
+
+34. **What is the name of India's first AI-powered networking and resource discovery platform designed exclusively for the startup and innovation ecosystem, powered by Software Technology Parks of India (STPI)?**
+
+**Answer:** Sayuj
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · AI Platforms · Current Affairs
+
+35. **In which city was India's first removable solar panel system installed between railway tracks commissioned by Banaras Locomotive Works (BLW) on 15th August 2025?**
+
+**Answer:** Varanasi.
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Solar Innovations · Current Affairs
+
+36. **Name the Operation launched by India, in response to the 7.7 magnitude earthquake that struck Myanmar in March 2025**
+
+**Answer:** Operation Brahma
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Disaster Relief Operations · Current Affairs
+
+37. **Name the exercise conducted between India-US in Rajasthan in September 2024?**
+
+**Answer:** YUDH ABHYAS
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Military Exercises · Current Affairs
+
+38. **Name the World 1st 3d printed rocket engine launched in May 2024.**
+
+**Answer:** Agnibaan SOrTeD
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Space Launches · Current Affairs
+
+39. **Which space agency launched the Gaia Telescope under GAIA mission?**
+
+**Answer:** European Space Agency (ESA)
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Space Agencies · Static GK
+
+40. **\_\_\_\_\_\_\_ Become First Coal PSU to Use Paste Fill Technology for Mining**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Industrial Mining Technology · Current Affairs
 
 **2024 Examinations**
 
-32. **Which Institute has given USD 1.5 Billion Dollar loan for low carbon energy purpose?**
+41. **BHISHM cubes gifted to Kyiv for emergency medical?**
 
-**Answer:** World Bank
+**Answer:** BHISHM Cube is equipped to provide emergency medical care to up to 200 patients
 
-IBPS Clerk Mains Exam 2024 · 2024 · World Bank Loans · Current Affairs
+IBPS Clerk Mains Exam 2024 · 2024 · Medical Aid Projects · Current Affairs
 
-33. **GoI has signed a USD 200 million loan agreement with \_\_\_\_\_\_\_\_\_ to enhance solid waste management and sanitation in 100 cities across 8 states in India as a part of the Swachh Bharat Mission(SBM) 2.0.**
-
-**Answer:** Asian Development Bank
-
-IBPS Clerk Mains Exam 2024 · 2024 · ADB Loan Projects · Current Affairs
-
-34. **Where is the headquarters of the Financial Action Task Force (FATF), which recently (in February 2024) concluded its 5th plenary session?**
-
-**Answer:** Paris, France
-
-IBPS Clerk Mains Exam 2024 · 2024 · FATF Headquarters · Current Static GK
-
-35. **FATF-High risk jurisdictions subject to a call for action -related question?**
+42. **IASST team develops new model for early detection of disease?**
 
 **Answer:** Not provided in source
 
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Financial Task Force · Current Affairs
+IBPS Clerk Mains Exam 2024 · 2024 · Medical Innovations · Current Affairs
 
-36. **India is elected to the UN statistical commission for a period of?**
+43. **In which year is ISRO's Orbital Venus Mission expected to launch?**
 
-**Answer:** 4-year (2024-2027)
+**Answer:** 2028
 
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · UN Bodies · Current Affairs
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · ISRO Space Missions · Current Affairs
 
-37. **Where is the headquarters of the UNFCCC (United Nations Framework Convention on Climate Change) located?**
+44. **What is ISRO's Pushpak mission related to?**
 
-**Answer:** Bonn, Germany
+**Answer:** Chitradurga,Karnataka
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Climate Organisation HQ · Static GK
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · ISRO Technology · Current Affairs
 
-38. **Green climate fund Headquarters**
+45. **What does LIDAR, "R"stand for in technology?**
 
-**Answer:** Songodo, Incheon city, Republic of Korea
+**Answer:** Light Detection and Ranging
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Green Fund Headquarter · Static GK
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Tech Definitions · Static GK
 
-39. **Which anniversary did NATO recently celebrate in 2024?**
-
-**Answer:** 75
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · NATO Anniversary Celebration · Current Affairs
-
-40. **Which of the Following is not elected as Non-Permanent Members of the UNSC?**
+46. **Llama 3.1 related question**
 
 **Answer:** Not provided in source
 
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · UNSC Member Election · Current Static GK
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Artificial Intelligence · Current Affairs
 
-41. **Question related to Indian Ocean Rim Association (IORA).**
+47. **So far,'KAVACH', an automatic protection has been deployed on -1,465 route km**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · IORA Membership · Current Affairs
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Railway Safety · Current Affairs
+
+48. **First Vande bharat train set manufacturing company?**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Manufacturing Initiatives · Current Affairs
+
+49. **Amazon's 'Project Kuiper' related question - project name was asked?**
+
+**Answer:** Kuiper
+
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Space Projects · Current Affairs
+
+50. **The World Health Organization (WHO) launched 'SARAH' in 2024. What does the letter 'S' stand for?**
+
+**Answer:** Smart (SARAH - Smart AI Resource Assistant for Health)
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Health AI Initiative · Current Affairs
+
+51. **In 2024, Microsoft introduced a new AI model. What is its name?**
+
+**Answer:** Phi-3-mini
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · AI Model Release · Current Affairs
+
+52. **In March 2024, Skyroot Aerospace successfully test-fired the Stage 2 of the Vikram 1 space launch vehicle named \_\_\_\_\_\_\_\_\_\_ at the ISRO's Propulsion test bed at SDSC.**
+
+**Answer:** Kalam 250
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Aerospace Launch Vehicle · Current Affairs
+
+53. **What is the name of the moon mission launched by Japan?**
+
+**Answer:** SLIM
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Lunar Space Mission · Current Affairs
+
+54. **Which will act as a nodal agency of Department of Space**
+
+**Answer:** INSPACe
+
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Space Agency Nodal · Current Affairs
+
+55. **Gopi Thotakura, an entrepreneur and seasoned pilot from Andhra Pradesh has been selected among 6 crew members for Blue Origin's New Shepard-25 (NS-25) space, Who is the founder of Blue Origin?**
+
+**Answer:** Jeff Bezos
+
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Space Industry Founders · Current Affairs
+
+56. **Name the naval version of the Iron Dome air defence system used to shield against rocket and missile attacks.**
+
+**Answer:** C-Dome
+
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Naval Defense Systems · Current Affairs
+
+57. **META is the parent company of popular platforms. Which of the following platforms is/are owned by META?**
+
+**Answer:** Facebook, Instagram, WhatsApp.
+
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Tech Company Ownership · Current Static GK
+
+58. **CSIR related Question?**
+
+**Answer:** Not provided in source
+
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Scientific Research Body · Current Static GK
+
+59. **Apple Virtual Assistant?**
+
+**Answer:** Siri.
+
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · AI Virtual Assistants · Current Static GK
+
+60. **Name the DRDO Multi-Barrel Rocket Launcher (MBRL) systems- Pinaka**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Defence Systems · Static GK
+
+61. **The manipulation of facial appearance through deep generative methods called \_\_\_\_\_\_\_\_.- Deepfake**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Deepfake Technology · Current Affairs
+
+62. **Question related to ISO/IEC 27001:2022**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · ISO Standards · Static GK
+
+63. **How many times has NASA Apollo reached the moon till now?**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Space Missions · Static GK
+
+64. **Name the Indian naval ship which rescued hijacked vessel MV Lila Norfolk.- INS Chennai**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Naval Operations · Current Affairs
+
+65. **The Aditya-L1 will stay in the Earth-bound orbit for \_\_\_\_\_\_\_\_\_.- 16 days**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Space Mission Orbits · Current Affairs
+
+66. **Question about Antarctica Mission (National Centre for Polar and Ocean Research)**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Polar Research · Static GK
+
+67. **Indian Space Research Organisation (ISRO) launched XPoSaT, It is PSLV-C58's \_\_\_\_\_\_ mission and lifted a mass of 260 tons.- 60th mission**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · ISRO XPoSaT · Current Affairs
+
+68. **Kochi-Lakshadweep Islands Submarine Cable (KLI) Project submarine cable connectivity is from Mainland (Kochi) to how many Lakshadweep Islands?**
+
+**Answer:** 11
+
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Infrastructure Projects · Current Affairs
 
 **2023 Examinations**
 
-42. **Where is the Headquarters of the Bank for International Settlements (BIS) located?**
+69. **President Droupadi Murmu awarded the prestigious President's Colour to INS Dronacharya for \_\_\_\_\_\_\_\_\_\_\_.**
 
-**Answer:** Basel, Switzerland
+**Answer:** Submarine school, Sailer Training School
 
-IBPS Clerk Mains Exam 2023 · 2023 · Financial Institution HQ · Static Banking & Finance
+IBPS Clerk Mains Exam 2023 · 2023 · Defence Awards · Current Affairs
 
-43. **Where is the Headquarter of Second Schedule of the RBI Act, 1934, NongHyup Bank is located?**
-
-**Answer:** South Korea
-
-IBPS Clerk Mains Exam 2023 · 2023 · Foreign Bank Locations · Current Static GK
-
-44. **The Infrastructure Development Fund is a program of which of the following Organisations?**
-
-**Answer:** World Bank, Asian Development Bank,
-
-IBPS Clerk Mains Exam 2023 · 2023 · Infrastructure Funding · Static Banking & Finance
-
-45. **Question related to Convention on International Civil Aviation (also known as Chicago Convention)**
+70. **The Indian Navy Ship (INS) INS Vikrant was built by \_\_\_\_\_\_\_\_. -Cochin Shipyard Ltd**
 
 **Answer:** Not provided in source
 
-IBPS Clerk Mains Exam 2023 · 2023 · International Conventions · Static GK
+IBPS Clerk Mains Exam 2023 · 2023 · Indigenous Naval Ship · Current Affairs
 
-46. **The International Monetary Fund (IMF) has projected India's Gross Domestic Product (GDP) for FY24 to \_\_\_\_\_ and for FY25 to \_\_\_\_\_\_.**
+71. **THREADS launched by \_\_\_\_\_\_\_.**
 
-**Answer:** 5.9% & 6.3%
+**Answer:** Meta
 
-IBPS PO Mains Exam 2023 · 2023 · Economic Projections · Current Affairs
+IBPS Clerk Mains Exam 2023 · 2023 · Social Media Platforms · Current Affairs
 
-47. **Who is the current 77th United Nations General Assembly (UNGA) president?**
-
-**Answer:** Csaba Korosi
-
-IBPS RRB OA 2023 · 2023 · UNGA President · Current Affairs
-
-48. **Which of the following countries in the Member countries of the G20?**
+72. **Indian Space Research Organisation (ISRO) successfully launched the PSLV-C56/DS-SAR Mission, Polar Satellite Launch Vehicle (PSLV-C56) placed all 7 satellites from Singapore into a circular Near \_\_\_\_\_\_\_Orbit (NEO).- Equatorial**
 
 **Answer:** Not provided in source
 
-IBPS RRB OA 2023 · 2023 · G20 Members · Current Static GK
+IBPS Clerk Mains Exam 2023 · 2023 · Space Mission Details · Current Affairs
 
-49. **Which among the Pillars of BRICS?**
-
-**Answer:** Not provided in source
-
-IBPS RRB OA 2023 · 2023 · BRICS Framework · Current Affairs
-
-50. **Which country is not a member of the African Union?**
-
-**Answer:** Topic Name- International affairs
-
-IBPS RRB OA 2023 · 2023 · African Union · Current Affairs
-
-51. **Which International Organisation has declared 2023 as the International Year of Millet?**
-
-**Answer:** United Nations
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · UN Observances · Current Affairs
-
-52. **India is a Member of which of the following organisations?**
-
-**Answer:** G20, ASEAN, Un Heritage & IMF
-
-IBPS RRB Scale 1 Mains Exam 2023 · 2023 · International Membership · Static GK
-
-53. **Where is the headquarters of the International Telecommunication Union (ITU) located?**
-
-**Answer:** Geneva, Switzerland
-
-LIC ADO Mains Examination 2023 · 2023 · International HQ · Current Static GK
-
-54. **Which organisation has provided a $2.9 billion loan to Sri Lanka?**
-
-**Answer:** -International Monetary Fund (IMF)
-
-LIC ADO Mains Examination 2023 · 2023 · Loan Agreements · Current Affairs
-
-55. **Which organization has its headquarters in Davos, Switzerland?**
-
-**Answer:** World Economic Forum
-
-LIC ADO Mains Examination 2023 · 2023 · International HQ · Static GK
-
-56. **The European Union signed an agreement with the G7 Group to ban Russian \_\_\_\_\_\_\_\_\_\_\_.**
-
-**Answer:** Diamond
-
-RBI Assistant MAINS Exam 2023 · 2023 · Sanctions Policy · Current Affairs
-
-57. **Which country's bank is Sberbank?**
-
-**Answer:** Russia
-
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Russian Banking · Current Static GK
-
-58. **According to the 2022 edition of the UN's World Population Prospects (WPP), India is projected to surpass china as the world's most populous country in \_\_\_\_\_ year.- 2050 Topic Name- International Affairs**
+73. **The National Aeronautics and Space Administration (NASA) has launched a Psyche Spacecraft Psyche mission to a unique metal-rich asteroid orbiting the Sun between \_\_\_\_\_\_\_\_(Planets).- Mars and Jupiter**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · World Population Prospects · Current Affairs
+IBPS PO Mains Exam 2023 · 2023 · Space Missions · Current Affairs
 
-59. **India and \_\_\_ have been re-elected as President and Co-President of the International Solar Alliance-France**
+74. **The construction of India's First 3D-Printed Post Office Building was carried out by \_\_\_\_\_\_\_\_\_ with technological support from\_\_\_\_\_\_\_\_\_\_.**
+
+**Answer:** L&T and IIT Madras
+
+IBPS PO Mains Exam 2023 · 2023 · Innovative Infrastructure · Current Affairs
+
+75. **Which country use the Iron Dome defence system?**
+
+**Answer:** Israel
+
+IBPS PO Mains Exam 2023 · 2023 · Defence Systems · Current Static GK
+
+76. **Which company has introduced generative AI to search in India, Japan?**
+
+**Answer:** Google
+
+IBPS PO Mains Exam 2023 · 2023 · Generative AI · Current Affairs
+
+77. **Which of the following is/are the moon mission?**
+
+**Answer:** Luna25, Chandrayaan - 3
+
+IBPS RRB OA 2023 · 2023 · Moon Missions · Current Affairs
+
+78. **Question related to National Quantum Mission**
 
 **Answer:** Not provided in source
 
-SBI PO Mains Exam 2023 · 2023 · Solar alliance leadership · Current Affairs
+IBPS RRB OA 2023 · 2023 · Quantum Mission · Current Affairs
 
-60. **Which of the following Asean countries are Not in G20?**
+79. **The Kavach System, which was introduced by Indian Railways, is a/an?**
 
-**Answer:** Malaysia
+**Answer:** Automatic Train Protection System
 
-SBI PO MAINS Exam 2023 · 2023 · G20 Membership · Current Static GK
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Railway Technology · Current Affairs
 
-61. **Temasek Holding is which country's company?**
+80. **Which of the following is the Use of Chat GPT?**
 
-**Answer:** -Singapore
+**Answer:** For Better Productivity
 
-SBI PO MAINS Exam 2023 · 2023 · Temasek Holdings · Current Static GK
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Artificial Intelligence · Current Affairs
 
-62. **GE-BIZ based in which country?**
+81. **Name of the Space Mission which aims to demonstrate Human Spaceflight capability by launching a three-member crew onto an orbit of 400 km.- Gaganyaan Mission**
 
-**Answer:** Singapore
+**Answer:** Not provided in source
 
-SBI PO MAINS Exam 2023 · 2023 · GE-BIZ Origin · Current Static GK
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Space Missions · Current Affairs
+
+82. **Indian Space Research Organisation (ISRO) launched the 2nd edition of the Small Satellite Launch Vehicle (SSLV-D2) from the first launch pad of Satish Dhawan Space Centre (SDSC) at Sriharikota, Andhra Pradesh.**
+
+**Answer:** SSLV-D2 is intended to inject EOS-07, Janus-1 and AzaadiSAT-2 satellites into \_\_\_\_\_\_\_\_\_ circular orbit. 450-km
+
+LIC AAO mains exam 2023 · 2023 · ISRO Space Launch · Current Affairs
+
+83. **The rare C/2022 E3 (ZTF) comet is visible to the naked eye in \_\_\_\_\_\_\_ color.- Green**
+
+**Answer:** Not provided in source
+
+LIC AAO mains exam 2023 · 2023 · Astronomical Event · Current Affairs
+
+84. **Which company developed the World's 1st intranasal COVID-19 vaccine, 'iNCOVACC' in collaboration with Biotechnology Industry Research Assistance (BIRAC)?**
+
+**Answer:** Bharat Biotech International Limited
+
+LIC AAO mains exam 2023 · 2023 · COVID-19 Vaccine Development · Current Affairs
+
+85. **In the new Naval Ensign "Nishaan", the Indian National flag is placed on \_\_\_\_\_\_\_\_\_\_.-Left upper canton**
+
+**Answer:** Not provided in source
+
+LIC AAO mains exam 2023 · 2023 · Naval Ensign Symbolism · Current Affairs
+
+86. **Indian Space Research Organization's (ISRO) successfully launched 'LVM3-M3 OneWeb India-2 Mission' in Earth's orbit from \_\_\_\_\_\_\_.**
+
+**Answer:** Sriharikota, Andhra Pradesh
+
+LIC ADO Mains Examination 2023 · 2023 · Space Missions · Current Affairs
+
+87. **Statement type Question related to Bharat Ncap**
+
+**Answer:** Not provided in source
+
+RBI Assistant MAINS Exam 2023 · 2023 · Automobile Safety Norms · Current Affairs
+
+88. **Question about which is not the defence PSU?**
+
+**Answer:** Options- BHEL,BEL,BDL,Mishra Dhatu Nigam Limited
+
+RBI Assistant MAINS Exam 2023 · 2023 · Public Sector Units · Static GK
+
+89. **Who launched the AI Model 'Gemini'?**
+
+**Answer:** Google
+
+RBI Assistant MAINS Exam 2023 · 2023 · AI Tech Model · Current Affairs
+
+90. **In CAPTCHA - P stands for ?**
+
+**Answer:** Public
+
+RBI Assistant MAINS Exam 2023 · 2023 · Cybersecurity Terminology · Static GK
+
+91. **Which institute developed black pepper?**
+
+**Answer:** IISR Kozhikode
+
+RBI Assistant MAINS Exam 2023 · 2023 · Agricultural Innovation · Current Affairs
+
+92. **In NavIC, what does C stand for?**
+
+**Answer:** Constellation
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · NavIC Acronym · Static GK
+
+93. **Russian woman Anna Kikina, travelled from a SpaceX flight along with 2 astronauts to ISS, at what altitude it orbits the Earth?**
+
+**Answer:** -408 km
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · ISS Orbital Altitude · Current Static GK
+
+94. **Name the Indian Naval Ship (INS) submarine that was recently (in July 22) decommissioned by the Indian Navy (IN) after serving for about 35 years in Visakhapatnam, Andhra Pradesh.- INS Sindhudhvaj**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Naval Ship Decommissioning · Current Affairs
+
+95. **Name India's first indigenous human passenger pilotless drone with the range of 25 kms launched by Prime Minister Narendra Modi in July 2022.- Varuna**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Drone Technology Launch · Current Affairs
+
+96. **Which company's iPhone manufacturing facility was inaugurated at Chengalpattu, Chennai?**
+
+**Answer:** Pegatron
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Manufacturing Units · Current Affairs
+
+97. **Indian Naval Ship (INS) Vagir of "Project 75" is which class of submarine?**
+
+**Answer:** Kalvari class
+
+SBI PO Mains Exam 2023 · 2023 · Naval submarine classification · Current Affairs
+
+98. **ChatGPT chatbot launched by OpenAI, What is the Full form of ChatGPT?**
+
+**Answer:** Chat Generative Pre-Trained Transformer
+
+SBI PO Mains Exam 2023 · 2023 · AI chatbot terminologies · Current Affairs
+
+99. **Which institute has recently (in Dec '22) launched the first electric formula racing car 'RF23'?**
+
+**Answer:** IIT Madras
+
+SBI PO Mains Exam 2023 · 2023 · Educational tech innovation · Current Affairs
+
+100. **Name the 3rd ship in the Project 15B or Visakhapatnam class of the Indian Navy. -INS-Imphal**
+
+**Answer:** Not provided in source
+
+SBI PO MAINS Exam 2023 · 2023 · Project 15B Ship · Current Affairs
+
+101. **Name the feature that has been launched by the Whatsapp business to book tickets and cabs etc.**
+
+**Answer:** a. Whatsapp Blink
+
+SBI PO MAINS Exam 2023 · 2023 · WhatsApp Business Features · Current Affairs
 
 **2022 Examinations**
 
-63. **In which country the Cold Response 2022 was conducted by North Atlantic Treaty Organisation (NATO)?**
+102. **The 3rd Edition of Exercise Dustlik (Ex-Dustlik)-2022, a joint training exercise between India and \_\_\_\_\_\_?**
 
-**Answer:** Norway
+**Answer:** Uzbekistan
 
-ESIC UDC Mains Exam 2022 · 2022 · International Alliances · Current Affairs
+ESIC UDC Mains Exam 2022 · 2022 · Military Exercises · Current Affairs
 
-64. **The North Atlantic Treaty Organization (NATO) extended the term of its Secretary-General \_\_\_\_\_\_\_\_ until 30th September 2023.**
+103. **In Which city India's first Artificial Intelligence & Robotics Technology Park (ARTPARK) was launched?**
 
-**Answer:** Jens Stoltenberg
+**Answer:** Bengaluru, Karnataka.
 
-ESIC UDC Mains Exam 2022 · 2022 · International Leadership · Current Affairs
+ESIC UDC Mains Exam 2022 · 2022 · Tech Infrastructure · Current Affairs
 
-65. **India Secures Leadership in Council Standing Committee on Administration & Management of ITU in April 2022, \_\_\_\_\_\_ appointed as the vice-chair of the committee from India for the years 2023 and 2024- Aprajita Sharrma**
+104. **Which institute inaugurated (in March'22) the Petascale Supercomputer "PARAM Shakti" under the National Supercomputing Mission (NSM)?**
 
-**Answer:** Not provided in source
+**Answer:** IIT- Kharagpur
 
-ESIC UDC Mains Exam 2022 · 2022 · ITU Appointments · Current Affairs
+ESIC UDC Mains Exam 2022 · 2022 · Supercomputing Mission · Current Affairs
 
-66. **Under which treaty North Atlantic Treaty Organization (NATO) was formed?**
+105. **Which city became India's first city to get a "Steel Slag" road?**
 
-**Answer:** Washington Treaty
+**Answer:** Surat, Gujarat
 
-IBPS CLERK Mains Exam 2022 · 2022 · NATO Foundation Treaty · Static GK
+ESIC UDC Mains Exam 2022 · 2022 · Infrastructure Development · Current Affairs
 
-67. **Which animal is featured on the logo of the World Wildlife Fund (WWF)?**
+106. **Which country recently (in March '22) developed the "Relativistic Klystron Amplifier (RKA)" to destroy/Jam satellites in space?**
 
-**Answer:** Giant Panda
+**Answer:** China
 
-IBPS CLERK Mains Exam 2022 · 2022 · WWF Logo Identification · Static GK
+ESIC UDC Mains Exam 2022 · 2022 · Space Technology · Current Affairs
 
-68. **The Red List of Threatened species is given by which Organisation?**
+107. **What is the abbreviation of "O" in FLOPS?**
 
-**Answer:** IUCN
+**Answer:** Operations
 
-IBPS CLERK Mains Exam 2022 · 2022 · Red List Organisation · Static GK
+IBPS CLERK Mains Exam 2022 · 2022 · Computer Terminology · Static GK
 
-69. **India is set to receive USD 2 billion loan for COVID 19 Vaccine procurement under Asian Development Bank (ADB) Asia Pacific Vaccine Access Facility (APVAX). Of the USD 2 billion, ADB will provide 1.5 billion and the remaining USD 500 million will be provided by which Organisation?**
+108. **The Large Hadron Collider is the world's largest and highest-energy particle collider, is located in which country?**
 
-**Answer:** -Asian Infrastructure Investment Bank (AIIB)
+**Answer:** Switzerland
 
-IBPS CLERK Mains Exam 2022 · 2022 · Development Banks · Current Affairs
+IBPS CLERK Mains Exam 2022 · 2022 · Global Infrastructure · Static GK
 
-70. **How is the BRICS Bank formally referred to as?**
+109. **The Indian Council of Medical Research (ICMR) announced the plans to train 100 \_\_\_\_\_\_\_\_ in a year to fight vector-borne diseases.**
 
-**Answer:** -New Development Bank
+**Answer:** Entomologists
 
-IBPS CLERK Mains Exam 2022 · 2022 · BRICS Banking · Static Banking & Finance
+IBPS CLERK Mains Exam 2022 · 2022 · Medical Research Training · Current Affairs
 
-71. **When was the international treaty on the United Nations Convention on the Law of the Sea (UNCLOS) signed?**
+110. **Which technology Network used in Crypto?**
 
-**Answer:** -1982
+**Answer:** Decentralisation
 
-IBPS CLERK Mains Exam 2022 · 2022 · UNCLOS Treaty · Static GK
+IBPS CLERK Mains Exam 2022 · 2022 · Crypto Network Technology · Static GK
 
-72. **Where is the Headquarters of Tibetan Parliament-in-Exile (TPiE)?**
+111. **Which Company built the First P15B Indigenous Stealth Guided Destroyer 'Visakhapatnam' that recently got inducted to the Indian Navy?**
 
-**Answer:** -Dharamsala, Himachal Pradesh
+**Answer:** Mazagon Dock Shipbuilders Ltd
 
-IBPS CLERK Mains Exam 2022 · 2022 · Geopolitics · Current Static GK
+IBPS CLERK Mains Exam 2022 · 2022 · Defence Infrastructure · Current Affairs
 
-73. **Who was elected as the Director-General (DG) of the World Health Organisation (WHO) for 5-** **year term?**
-
-**Answer:** Tedros Adhanom Ghebreyesus
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · WHO Leadership · Current Affairs
-
-74. **Which of the following countries is 'Not' a member of QUAD?**
-
-**Answer:** Pakistan
-
-IBPS RRB CLERK Mains Exam 2022 · 2022 · QUAD Membership · Current Affairs
-
-75. **Who is the current Managing Director of the International Monetary Fund?**
-
-**Answer:** Kristalina Georgieva
-
-IBPS RRB PO Mains Exam 2022 · 2022 · IMF Leadership · Current Affairs
-
-76. **Which country was elected as a member of the Intergovernmental Committee of UNESCO's 2003 Convention for the Safeguarding of the Intangible Cultural Heritage for the 2022-26 cycle?**
-
-**Answer:** India
-
-IBPS RRB PO Mains Exam 2022 · 2022 · UNESCO Committee Membership · Current Affairs
-
-77. **Who is the current United Nations (UN) Secretary-General?**
-
-**Answer:** Antönio Guterres
-
-IBPS RRB PO Mains Exam 2022 · 2022 · UN Secretary General · Current Affairs
-
-78. **Where is the headquarters of the World Economic Forum?**
-
-**Answer:** Cologny, Switzerland
-
-RBI Assistant Mains Exam 2022 · 2022 · WEF Headquarters · Current Static GK
-
-79. **Which country is Not Related to the European Union?**
-
-**Answer:** United Kingdom Content-https://affairscloud.com/european-commission-council-presidents-sign-brexit- agreement/
-
-RBI Assistant Mains Exam 2022 · 2022 · European Union Membership · Current Static GK
-
-80. **Where is the Headquarters of the National Green Tribunal?**
-
-**Answer:** New Delhi
-
-RBI Assistant Mains Exam 2022 · 2022 · Environmental Tribunal HQ · Static GK
-
-81. **Australia cancelled deal with France and entered into the AUKUS partnership to purchase \_\_\_\_\_\_\_\_ -Nuclear Powered Submarines**
+112. **The Indian Navy commissioned INS Vela, the 4th \_\_\_\_\_\_\_ Submarine, at Mumbai. -Scorpene-** **class**
 
 **Answer:** Not provided in source
 
-SBI PO Mains Exam 2022 · 2022 · AUKUS Partnership · Current Affairs
+IBPS CLERK Mains Exam 2022 · 2022 · Naval Commissioning · Current Affairs
 
-82. **The World Bank arm which was established in 1960 to provide interest-free loans and grants to governments of the poorest countries?**
+113. **PM Narendra Modi laid the foundation stone of C-295 Transport Aircraft Manufacturing Facility in Vadodara, Gujarat will be manufactured by \_\_\_\_\_\_\_\_.- Tata Advanced Systems Ltd**
 
-**Answer:** International Development Association
+**Answer:** Not provided in source
 
-SBI PO Mains Exam 2022 · 2022 · World Bank Arm · Static Banking & Finance
+IBPS PO Mains Exam 2022 · 2022 · Aerospace Manufacturing · Current Affairs
+
+114. **The Genetic Engineering Appraisal Committee (GEAC) granted environmental clearance for which indigenously developed Genetically Modified (GM) food crop?**
+
+**Answer:** Mustard
+
+IBPS PO Mains Exam 2022 · 2022 · Agricultural Biotech · Current Affairs
+
+115. **In December 2021, James Webb Space Telescope, which was launched using an Ariane-5 rocket, reached its final destination of \_\_\_\_\_\_\_ away from Earth.**
+
+**Answer:** 15,00,000 kms (1.5 million Kms)
+
+IBPS PO Mains Exam 2022 · 2022 · Space Mission · Current Affairs
+
+116. **What is the Operational range of the Pralay Missile by DRDO?**
+
+**Answer:** -150 to 500 kms
+
+IBPS PO Mains Exam 2022 · 2022 · Missile Systems · Current Affairs
+
+117. **Which of the following application was launched for Health data sharing?**
+
+**Answer:** ABHA application
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · Health Applications · Current Affairs
+
+118. **In which country, India's First & Asia's Largest International Liquid-Mirror Telescope (ILMT) was commissioned?**
+
+**Answer:** Uttarakhand
+
+IBPS RRB PO Mains Exam 2022 · 2022 · Astronomy Research · Current Affairs
+
+119. **In which state India's 1st and largest Semiconductor Fabrication Plant is located?**
+
+**Answer:** -Karnataka
+
+IBPS RRB PO Mains Exam 2022 · 2022 · Semiconductor Manufacturing · Current Affairs
+
+120. **WHO assigns Greek letters to COVID-19 variants, What is the Greek Numeric Value assigned for 'Omicron' variant?**
+
+**Answer:** -15th
+
+SBI PO Mains Exam 2022 · 2022 · COVID-19 Variants · Current Affairs
+
+121. **Who is the Comet C/2021 A1 that recently (in Dec'21) made its closest visit to the Earth was popularly known as?**
+
+**Answer:** -Comet Leonard
+
+SBI PO Mains Exam 2022 · 2022 · Comet Leonard · Current Affairs
 
 **2021 Examinations**
 
-83. **Where is the headquarters of the United Nations World Tourism Organization located?**
+122. **Which of the following technologies is used in the FASTag Toll collection System?**
 
-**Answer:** Madrid, Spain
+**Answer:** RFID(Radio-frequency identification)
 
-IBPS Clerk Mains Exam · 2021 · Headquarters · Static GK
+IBPS Clerk Mains Exam · 2021 · Payment Technology · Static Banking & Finance
 
-84. **Which country was re-elected as the President of International Solar Alliance (ISA) for a period of 2 year?**
+123. **What is the name of India's 1st Indigenous pistol developed by DRDO's Armament Research & Development Establishment (ARDE)?**
 
-**Answer:** India
+**Answer:** ASMI
 
-IBPS Clerk Mains Exam · 2021 · Renewable Energy · Current Affairs
+IBPS Clerk Mains Exam · 2021 · Indigenous Weaponry · Current Affairs
 
-85. **IFSC headquarters are located in?**
+124. **Which country is planning to set-up a Nuclear reactor on the moon by 2026?**
 
-**Answer:** Gandhinagar
+**Answer:** USA
 
-IBPS PO Mains Exam · 2021 · Financial Institutions HQ · Static GK
+IBPS Clerk Mains Exam · 2021 · Space Missions · Current Affairs
 
-86. **Which country is not a member of G-7 Group?**
+125. **Question related to CNG Tractor**
 
-**Answer:** Australia
+**Answer:** Content - https://affairscloud.com/nitin-gadkari-launched-indias-1st-diesel-converted-cng-tractor/
 
-IBPS RRB Clerk Mains Exam · 2021 · G-7 member countries · Static GK
-
-87. **Singapore's central bank name?**
-
-**Answer:** Monetary Authority of Singapore
+IBPS Clerk Mains Exam · 2021 · Green Energy Tech · Current Affairs

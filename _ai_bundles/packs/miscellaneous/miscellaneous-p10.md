@@ -1,4 +1,4 @@
-# Subject Pack: miscellaneous (Part 10/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 10/72 · Oldest-First)
 
 
 ---
@@ -292,31 +292,3 @@ That's genuinely cleaner and more readable when skimming a 700-page PDF (`Page 7
 
 6. **WAIT — CHECK ONE SUBTLE EDGE CASE IN `Code.gs`!**
    Look at `Code.gs` lines 97–99 (`assets`): In the original `Code.gs`, `assets` looped over `chat.turns`. Now, for `turnsForPdf` (`chat.turns` in `full` mode, or `chat.turns.slice(prev.tc)` in `append`/`new_part` mode): We loop over **`turnsForPdf`** when collecting `assets`! Wait: what if `assets` has a `dataB64` image inside a new turn — does it render cleanly in `delta_bytes`? YES! And old images from previous turns are ALREADY baked into `old.pdf`, so they aren't re-uploaded or duplicated!
-
-7. **WAIT — CHECK ONE MORE EDGE CASE IN `Code.gs`!**
-   Look at `if (fullTc === prev.tc)` inside `needsPdf` when `prefixHash === prev.th`! Suppose `prev.p` exists and is NOT trashed, and `fullTc === prev.tc` and `prefixHash === prev.th`:
-   - That means `updatedMs` changed on Drive (e.g. file touched/renamed or thought added when `INCLUDE_THOUGHTS: false`), **but the visible turns are 100% unchanged**!
-   - If the user **renamed** the chat file in Drive (`file.getName()` changed, so `baseName` changed -> `targetPdfName !== existingFile.getName()`), we should handle that too!
-   - Look how easy:
-     ```javascript
-     if (fullTc === prev.tc) {
-       if (existingFile.getName() !== targetPdfName) existingFile.setName(targetPdfName);
-       prev.pt = updatedMs;
-       skipPdfQueue = true;
-     }
-     ```
-     So if the user just renamed the file in Drive, Apps Script renames the existing PDF in Drive **in 0.1 seconds without even calling GitHub Actions!**
-
-Let's review ALL THREE files one last time for syntax errors, missing imports, indentation, or missing edge cases:
-- `build-pdfs.yml`: includes `pypdf` and `mathjax-full@3` ✅
-- `render.py`: imports `io`, `PdfWriter` from `pypdf`, `fetch_existing_pdf`, `pypdf` merge, MathJax v3 SVG, `fix_inline_bullets`, `git rev-parse` `delete_github_job`, 4-attempt retry loop ✅
-- `Code.gs`: `hashTurns_`, `renderContinuationMd_`, `CacheService` sync lock + brief `ScriptLock` per key, `get_pdf` action in `doPost(e)`, `expectedTc` guard, `mode === 'new_part'` preserves `Part 1`, 15 MB rollover threshold, `requeueAllPastChats()` ✅
-
-Let's present the 3 complete, drop-in files cleanly with simple deployment steps!Here are all three complete, ready-to-paste files implementing **Option A** (incremental turn-only rendering + `pypdf` PDF merging [2.1.1], with automatic rollover to `(Part 2).pdf` if a single PDF ever exceeds 15 MB).
-
-### How it behaves on your 500k + 10k scenario
-* **First time a chat is processed (or if you edit an earlier message):** Full render, saving the turn count (`tc`) and SHA-256 prefix hash (`th`).
-* **Next 10k-token follow-up:** Apps Script verifies the first `tc` turns match `th`, then sends **only the new 10k turns** (`~40 KB`) to GitHub. GitHub renders only those new pages (~2–3s), fetches the existing PDF from Drive, stitches them together with `pypdf` (< 0.5s), and saves the updated single PDF back to Drive.
-* **Safety rollover:** If a single PDF ever crosses **15 MB**, it automatically preserves `Part 1` and starts `Chat Name (Part 2).pdf` so `doPost` never hits Apps Script's memory/upload cap.
-
-### 1. GitHub: `.github/workflows/build-pdfs.yml`

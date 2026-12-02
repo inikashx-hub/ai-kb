@@ -5,35 +5,6 @@
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 31/40]
 
 ```python
-            <select id="liveModelSelect" style="width:auto;margin:0;padding:6px 10px;">
-              <option value="gemini-3.8-live">Live Voice: gemini-3.8-live</option>
-              <option value="gemini-3.1-flash-live-preview">Live Voice: gemini-3.1-flash-live-preview</option>
-            </select>
-          </div>
-          <div class="meta" id="keyStatusMsg"></div>
-        </div>
-      </div>
-
-      <!-- Practice & Progress Stats -->
-      <div class="stats-grid" id="speakingStats"></div>
-
-      <!-- Practice Studio Card -->
-      <div class="card">
-        <div class="row">
-          <div>
-            <div class="title" id="scenarioTitle">Practice Drill</div>
-            <div class="meta" id="scenarioCat"></div>
-          </div>
-          <div class="btns">
-            <button id="nextScenarioBtn">Next Prompt</button>
-            <button id="toggleHintBtn">Show Framework</button>
-          </div>
-        </div>
-        <div style="margin-top:10px;font-size:0.95rem;" id="scenarioPrompt"></div>
-        <div class="coach-box hidden" id="scenarioHintBox"></div>
-
-        <div style="margin-top:12px;">
-          <div class="btns">
             <button class="copy-btn" id="startDrillBtn">▶ 3-2-1 Start Speaking</button>
             <button class="rec-btn hidden" id="stopDrillBtn">⏹ Stop Recording</button>
             <button class="good-btn hidden" id="aiAnalyzeBtn">🤖 Get Gemini 3.8 Feedback</button>
@@ -606,4 +577,39 @@
 
       for (let n = 3; n >= 1; n--) {
         timerLine.textContent = `Speak as soon as beep/GO appears... ${n}`;
+        await new Promise(r => setTimeout(r, 750));
+      }
+
+      try {
+        recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recordedMime = pickRecorderMime();
+        mediaRecorder = recordedMime ? new MediaRecorder(recStream, { mimeType: recordedMime }) : new MediaRecorder(recStream);
+        recordedChunks = [];
+        recordedBlob = null;
+        speechLatencySec = null;
+        recStartedAt = Date.now();
+
+        mediaRecorder.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data); };
+        mediaRecorder.onstop = () => {
+          lastDurationSec = Math.max(1, Math.round((Date.now() - recStartedAt) / 1000));
+          const mimeOut = (recordedMime || mediaRecorder.mimeType || "audio/webm").split(";")[0];
+          recordedBlob = new Blob(recordedChunks, { type: mimeOut });
+          const pb = document.getElementById("userPlayback");
+          pb.src = URL.createObjectURL(recordedBlob);
+          pb.classList.remove("hidden");
+          const latTxt = speechLatencySec !== null ? `Started in ${speechLatencySec}s` : "Low mic level";
+          timerLine.textContent = `Recorded ${lastDurationSec}s (${latTxt}). Play back or rate below!`;
+          updateCoachModeUI();
+          stopMicMeter();
+        };
+
+        // Acoustic voice-onset detector via AnalyserNode
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          meterCtx = new AudioCtx();
+          const src = meterCtx.createMediaStreamSource(recStream);
+          const analyser = meterCtx.createAnalyser();
+          analyser.fftSize = 512;
+          src.connect(analyser);
+          const dataArr = new Uint8Array(analyser.fftSize);
 ```

@@ -2,732 +2,748 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 17/25]
+## FILE: `chats/document.md` [Part 18/34 · 8. Reports, Indices & Rankings]
 
-89. **Name the mobile application that was launched by Filpkart?**
+8. **Reports, Indices & Rankings** **166 Qs**
 
-**Answer:** Shopsy app
-
-IBPS RRB PO Mains Exam · 2021 · E-commerce apps · Current Affairs
-
-90. **Which bank sponsored $100 million to 'Ola Electric' for constructing the World's largest electric two-wheeler factory in Tamil Nadu?**
-
-**Answer:** Bank of Baroda
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Banking Sector Investment · Current Affairs
-
-91. **Which organization launched 'AI for All' in partnership with CBSE to provide basic knowledge of AI to all the citizens?**
-
-**Answer:** Intel
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · AI Educational Partnership · Current Affairs
-
-92. **In July 2021, Magma Fincorp was renamed into \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_.**
-
-**Answer:** Poonawalla Fincorp
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Company Rebranding · Current Affairs
-
-93. **Identify the organization that announced the purchase of 43.3% stake in Tejas Network.**
-
-**Answer:** Tata Sons
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Corporate Acquisitions · Current Affairs
-
-94. **Which University partnered with Maruti Suzuki to train youth in automobile retailing?**
-
-**Answer:** Savitribai Phule Pune University
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Academic-Industry Partnership · Current Affairs
-
-95. **Which organisation received a USD 250 million loan from International Finance Corporation (IFC) towards India's target to provide 'Housing for All'?**
-
-**Answer:** HDFC
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Corporate Financing · Current Affairs
-
-96. **Which Company retained its title sponsorship for 'New York City Marathon' till 2029?**
-
-**Answer:** Tata Consultancy Services
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Sports Sponsorship · Current Affairs
-
-97. **Which country recently signed an MoU with India for enhancing cooperation in the field of Mineral resource?**
-
-**Answer:** Argentina
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · International MoUs · Current Affairs
-
-**2020 Examinations**
-
-98. **Punjab national bank was proposed to be amalgamated with which bank?**
-
-**Answer:** oriental bank of commerce & United bank of India.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Bank amalgamation · Current Affairs
-
-99. **Which bank in partnership with First Hive, a cross-channel marketing platform, has launched SME Empower, an online marketplace catering exclusively to small and medium enterprises ?**
-
-**Answer:** ICICI Bank.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Banking partnership · Current Affairs
-
-100. **Universal Sompo General Insurance Company launched the "Super Health care policy" with which bank\_\_\_\_?**
-
-**Answer:** Allahabad Bank.(January 2020)
-
-IBPS Clerk Mains Exam 2020 · 2020 · Insurance partnership · Current Affairs
-
-101. **Which hospital has acquired Columbia Asia Hospitals for Rs 2,100 crore in an all-cash deal?**
-
-**Answer:** Bengaluru-based Manipal Hospitals
-
-RBI Assistant Mains 2020 · 2020 · Corporate Acquisitions · Current Affairs
-
-102. **The country's largest lender State Bank of India (SBI) has partnered with which company to offer digital payment and financing solutions for small store owners and distributors of the company's products?**
-
-**Answer:** Hindustan Unilever Ltd
-
-RBI Assistant Mains 2020 · 2020 · Banking Partnerships · Current Affairs
-
-103. **CBSE ties up with which organization to provide free digital training to students, teachers**
-
-**Answer:** Facebook.
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Educational Digital Tie-up · Current Affairs
-
-104. **Centre to convert ravines of Gwalior-Chambal region in Madhya Pradesh in association with which organization?**
-
-**Answer:** World Bank.
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Development Project Partnership · Current Affairs
-
-105. **Which Organisation partners NSDC to train rural youth for financial services jobs- Airtel Payment Bank**
-
-**Answer:** Content - https://affairscloud.com/airtel-payments-bank-partnered-with-nsdc-to-skill-rural-youth-for- financial-services-sector-jobs/
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Skill Training Partnership · Current Affairs
-
-106. **Which Organization won the bid to construct a new parliament building in India at a cost of Rs.861.90Cr.?**
-
-**Answer:** Tata Projects
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Infrastructure Construction Contract · Current Affairs
-
-**2019 Examinations**
-
-107. **Sri Lanka \_\_\_\_\_\_ signed an agreement to jointly develop the East Container Terminal at the Colombo Port**
-
-**Answer:** Japan and India
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · International Agreements · Covered in AC
-
-108. **Which bank has partnered with Srei Equipment Finance Ltd (SEFL) to provide loans to MSME and retail sector customers?**
-
-**Answer:** United Bank of India (UBI)
-
-IBPS PO Main Exam 2019 · 2019 · Bank Partnerships · Current Affairs
-
-109. **For the purpose of decarbonization, which company has signed Memoranda of Understandings(MoU) with power producer NTPC (formerly National Thermal Power Corporation Limited) and The Energy and Resources Institute(TERI)?**
-
-**Answer:** Siemens Limited
-
-IBPS PO Main Exam 2019 · 2019 · Energy Sector MoUs · Current Affairs
-
-110. **In which state the Asian Development Bank (ADB) will provide USD 451 mn loan to strengthen power connectivity of CKIC?**
-
-**Answer:** Tamil Nadu
-
-IBPS PO Main Exam 2019 · 2019 · International Loan Agreements · Current Affairs
-
-111. **India and ADB (Asian Development Bank) signed a 200 million dollar loan agreement for upgrading roads in which state?**
-
-**Answer:** Maharashtra
-
-IBPS PO Main Exam 2019 · 2019 · International Loan Agreements · Current Affairs
-
-112. **Which of the following will become a wholly-owned subsidiary of Uber**
-
-**Answer:** Careem
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Corporate Acquisition · Current Affairs
-
-113. **Which of the following firm signs a multi-year pact with Airbus for cabin and cargo design engineering**
-
-**Answer:** Tech Mahindra
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Corporate Contract · Current Affairs
-
-114. **Which company partners with India Post for transforming into a New-age Digital Hub Offering Smart Mail**
-
-**Answer:** TCS
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Tech Partnerships · Covered in AC
-
-115. **National Aluminium Company (NALCO), Hindustan Copper Ltd (HCL) and Mineral Exploration Corporation Ltd (MECL) have formally inked the joint venture (JV) agreement to form Khanij Bidesh India Ltd (KABIL) to scout for**
-
-**Answer:** mineral assets
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Joint Ventures · Covered in AC
-
-116. **Indian Oil, Bharat Petroleum Corporation (BPCL) and \_\_\_\_\_\_ will be laying the world's longest LPG pipeline, from Kandla (Gujarat) to Gorakhpur (UP)**
-
-**Answer:** Hindustan Petroleum Corp Ltd
-
-LIC AAO Mains Exam 2019 · 2019 · Corporate Partnerships · Covered in AC
-
-117. **E-Governance based on Public-private Participation (PPP) model with which company**
-
-**Answer:** Infosys.
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · E-Governance Partnerships · Current Affairs
-
-118. **Indian batsman Rohit Sharma is launching the Rohit4Rhinos campaign, in partnership with WWF India and \_\_\_, to help build awareness for the need to conserve the Greater One-Horned Rhinoceros or the Indian Rhino**
-
-**Answer:** Animal Planet
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Strategic Partnerships · Current Affairs
-
-119. **Which company has signed up world badminton champion PusarlaVenkata Sindhu (PV Sindhu) as its brand ambassador for two years?**
-
-**Answer:** Visa
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Brand Ambassadors · Current Affairs
-
-120. **Lakshmi Vilas Bank has merged with which of the following companies?**
-
-**Answer:** India Bulls Housing Finance Limited
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Corporate Mergers · Current Affairs
-
-121. **The railway minister has made an association with which Indian institute of technology, on a project of 'Industry 4.0'?**
-
-**Answer:** IIT Kanpur
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Institutional Collaboration · Current Affairs
-
-122. **India hands over the second pair of Mi-24 helicopters to which country?**
-
-**Answer:** Afghanistan
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Defence Aid · Current Affairs
-
-123. **Which company along with cricketer Mahendra Singh Dhoni recently announced the launch of a nationwide initiative titled "team cashless India"?**
-
-**Answer:** Mastercard
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Cashless Initiative · Current Affairs
-
-124. **Bandhan bank has teamed with which bank to launch a co-branded credit card?**
-
-**Answer:** Standard Chartered Bank
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Co-branded Cards · Current Affairs
-
-125. **In 2019, India announced humanitarian assistance of USD 1 million to which country?**
-
-**Answer:** Bahamas
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Humanitarian Aid · Current Affairs
-
-126. **Airtel payment bank along with insurance company launched the "Mosquito Disease Protection Cover"?**
-
-**Answer:** HDFC Ergo
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Insurance Partnership · Current Affairs
-
-127. **Home credit India (HCIN), a local arm of the international consumer finance provider, has tied up with which bank for a joint lending initiative?**
-
-**Answer:** Karur Vysya Bank
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Joint Lending · Current Affairs
-
-128. **Which bank merged with Indiabulls Housing Finance?**
-
-**Answer:** Lakshmi Vilas Bank(LVB)
-
-Repco Bank Clerk Exam 2019 · 2019 · Bank Mergers · Covered in AC
-
-129. **Which of the following bank and Common Services Centres (CSCs) launched a co-branded 'Small Business Money-Back Credit Card' for small traders and village-level entrepreneurs (VLEs)**
-
-**Answer:** HDFC Bank
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Bank Partnerships · Covered in AC
-
-130. **IndusInd Bank Merges with Bharat Financial Inclusion Limited (BFIL). The Bharat Financial Inclusion Limited(BFIL) is a**
-
-**Answer:** Microfinance Lender
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Bank Mergers · Covered in AC
-
-131. **Receivables Exchange of India Ltd (RXIL) was incorporated on February 25, 2016 as a joint venture between**
-
-**Answer:** Small Industries Development Bank of India (SIDBI) and National Stock Exchange of India Limited (NSE)
-
-SBI PO Mains Exam 2019 · 2019 · Joint Ventures · Covered in AC
-
-132. **Which bank to buy a stake in BSE subsidiary INX for Rs 31 crore?**
-
-**Answer:** ICICI Bank
-
-SBI PO Mains Exam 2019 · 2019 · Banking Mergers/Acquisitions · Covered in AC
-
-133. **Which bank partners with M1Xchange for MSME bill discounting**
-
-**Answer:** Bank of Maharashtra(BoM)
-
-SBI PO Mains Exam 2019 · 2019 · Banking Fintech Partnerships · Covered in AC
-
-134. **Government of Kerala and the \_\_\_\_ signed a Loan Agreement of USD 250 million for the First Resilient Kerala Program to enhance the State's resilience against the impacts of natural disasters and climate change.**
-
-**Answer:** World Bank
-
-SBI PO Mains Exam 2019 · 2019 · World Bank Loans · Covered in AC
-
-135. **Which of the following bank and the Commonwealth Bank of Australia (CommBank) have teamed up for 'World First' Blockchain Bond Transaction**
-
-**Answer:** World Bank
-
-SBI PO Mains Exam 2019 · 2019 · International Financial Deals · Covered in AC
-
-10. **Science, Technology & Defence** **216 Qs**
-
-**Years Covered:** 2026 (11) · 2025 (29) · 2024 (28) · 2023 (33) · 2022 (20) · 2021 (24) · 2020 (10) · 2019 (61) **Key Sub-Topics:** Military Exercises · Space Missions · Space Mission · Infrastructure Projects · Defence Infrastructure
-
-- Military Exercise
+**Years Covered:** 2026 (6) · 2025 (24) · 2024 (15) · 2023 (24) · 2022 (24) · 2021 (22) · 2020 (13) · 2019 (38) **Key Sub-Topics:** Human Development Index · Brand Valuation · Global Economic Reports · Global Innovation Index · Educational Rankings · Liveability Index
 
 **2026 Examinations**
 
-1. **Which space agency is jointly developing the Thermal InfraRed Imaging Satellite for High-** **resolution Natural Resource Assessment (TRISHNA) mission with the Indian Space Research Organisation (ISRO), whose payload development progress was reviewed in September 2026?**
+1. **Which city secured the 1st rank in the category of cities with a population above 10 lakh in the Swachh Vayu Sarvekshan 2026?**
 
-**Answer:** French National Centre for Space Studies (CNES), France
+**Answer:** Lucknow
 
-IBPS PO Mains Exam 2026 · 2026 · Space Mission · Current Affairs
+IBPS PO Mains Exam 2026 · 2026 · Environmental Index · Current Affairs
 
-2. **Which Central Armed Police Force is primarily responsible for providing security at major Indian seaports and protecting critical port infrastructure?**
+2. **According to the International Monetary Fund (IMF) July 2026 World Economic Outlook (WEO) Update, what is the projected global economic growth rate for 2026?**
 
-**Answer:** Central Industrial Security Force (CISF)
+**Answer:** 3.0%
 
-IBPS PO Mains Exam 2026 · 2026 · Armed Forces · Static GK
+IBPS PO Mains Exam 2026 · 2026 · Global Economy · Current Affairs
 
-3. **Which company designed, engineered and constructed India's advanced Ocean Research Vessel (ORV) 'Sagar Manthan', launched in September 2026 under the Deep Ocean Mission (DOM)?**
+3. **National Water Informatics centre has been set up by which year?**
 
-**Answer:** Garden Reach Shipbuilders & Engineers Limited (GRSE)
+**Answer:** Not provided in source
 
-IBPS PO Mains Exam 2026 · 2026 · Ocean Research · Current Affairs
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Government Institutions · Current Static GK
 
-4. **Which of the following railway zones had achieved 100% electrification, according to the Ministry of Railways data released in July 2026?**
+4. **Which international organisation publishes the Global Economic Prospects (GEP) report, which provides analysis and forecasts of global economic growth?**
 
-**Answer:** South Central Railway (SCR)
+**Answer:** World Bank
 
-IBPS PO Mains Exam 2026 · 2026 · Railway Infra · Current Affairs
+SBI PO Mains Exam 2026 · 2026 · Global Economic Reports · Static GK
 
-5. **Blockchain technology is primarily associated with which of the following digital systems or applications?**
+5. **20.According to the Sustainable Development Report 2026, which of the following countries is not among the top five in the SDG Index?**
 
-**Answer:** Cryptocurrency
+**Answer:** Austria
 
-IBPS PO Mains Exam 2026 · 2026 · Blockchain Tech · Static GK
+SBI PO Mains Exam 2026 · 2026 · SDG Index Rankings · Current Affairs
 
-6. **In which year did ISRO launch the Chandrayaan-1 mission?**
+6. **What position does India hold globally in the supply of seafarers, according to the BIMCO-ICS Seafarer Workforce Report 2026?**
 
-**Answer:** 2008
+**Answer:** 2nd
 
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · ISRO Missions · Static GK
-
-7. **Where is the Headquarter of Vikram Sarabhai space centre ?**
-
-**Answer:** Thiruvananthapuram, Kerala
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Space Research Centres · Static GK
-
-8. **Which of the following Over-the-Top (OTT) streaming platforms was launched by Prasar Bharti?**
-
-**Answer:** WAVES
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Digital Media · Current Affairs
-
-9. **What is the name of India's first vertical lift sea bridge?**
-
-**Answer:** New Pamban Bridge
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Infrastructure Projects · Current Affairs
-
-10. **What is the name of India's first crewed deep sea submersible designed to carry three humans to the beneath of the ocean surface?**
-
-**Answer:** Matsya 6000
-
-SBI PO Mains Exam 2026 · 2026 · Ocean Exploration Tech · Current Affairs
-
-11. **Which country's National Centre for Space Studies (CNES) is collaborating with the Indian Space Research Organisation (ISRO) in microgravity research and human space exploration?**
-
-**Answer:** France
-
-SBI PO Mains Exam 2026 · 2026 · Space Research Collaboration · Current Affairs
+SBI PO Mains Exam 2026 · 2026 · Maritime Workforce Rankings · Current Affairs
 
 **2025 Examinations**
 
-12. **Border Roads Organisation (BRO) constructed the world's highest motorable road in October 2025, under Project Himank at which location?**
+7. **To which rating did S&P Global Ratings upgrade India's credit rating in August 2025?**
 
-**Answer:** Mig La Pass
+**Answer:** BBB
 
-IBPS Clerk Mains Exam 2025 · 2025 · Infrastructure Projects · Current Affairs
+IBPS PO Mains Exam 2025 · 2025 · Sovereign Credit Rating · Current Affairs
 
-13. **Which company developed the Arattai messaging app?**
-
-**Answer:** Zoho
-
-IBPS Clerk Mains Exam 2025 · 2025 · App Development · Current Affairs
-
-14. **In which year was the National Security Guard (NSG) formally established?**
-
-**Answer:** 1984
-
-IBPS Clerk Mains Exam 2025 · 2025 · Defence Forces · Static GK
-
-15. **1st nuclear plant of India**
+8. **Swachh vayu Survekshan 2024-2025 - Which city did not rank first?**
 
 **Answer:** Not provided in source
 
-IBPS Clerk Mains Exam 2025 · 2025 · Nuclear Plants · Static GK
+IBPS PO Mains Exam 2025 · 2025 · Environment Rankings · Current Affairs
 
-16. **Which government-owned companies are associated with ISRO?**
+9. **Who released the "Growing Retail Digital Payments: The value of Interoperability" report in 2025**
 
-**Answer:** Antrix Corporation Limited
+**Answer:** IMF
 
-IBPS Clerk Mains Exam 2025 · 2025 · Space Sector Agencies · Static GK
+IBPS PO Mains Exam 2025 · 2025 · Digital Payment Reports · Current Affairs
 
-17. **Which of the following countries hosted the 9th edition of the 'Zapad', a joint strategic military exercise held in September 2025?**
+10. **\_\_\_\_\_\_ of the United Nations (UN) released a report titled "Global Forest Resource Assessment (GFRA) 2025". As per the report, India ranks 9th globally**
 
-**Answer:** Russia and Belarus
+**Answer:** Food and Agriculture Organization
 
-IBPS PO Mains Exam 2025 · 2025 · Military Exercises · Current Affairs
+RRB PO Mains Exam 2025 · 2025 · Forestry Reports · Current Affairs
 
-18. **Which of the following is not correct - Google Gemini, OpenAI ChatGPT, NPCI PAI, or Apple Co-** **pilot, SEVA - SEBI?**
+11. **As per NABARD's NAFIS report, what was the average monthly income of rural households in FY22-23?**
 
-**Answer:** Not provided in source
+**Answer:** Rs 12,698
 
-IBPS PO Mains Exam 2025 · 2025 · Tech Innovations · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · NABARD Rural Report · Current Affairs
 
-19. **Abbreviation of A in APPLE satellite launched by ISRO**
+12. **Which country was ranked 1st globally in the Network Readiness Index (NRI) 2024?**
 
-**Answer:** (Ariane Passenger Payload Experiment)
+**Answer:** United States of America
 
-IBPS PO Mains Exam 2025 · 2025 · Space Missions · Static GK
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Network Readiness Index · Current Affairs
 
-20. **Bright star exercise held in which country?**
-
-**Answer:** Egypt
-
-RRB PO Mains Exam 2025 · 2025 · Military Exercises · Current Affairs
-
-21. **Ministry of Tribal Affairs (MoTA), announced the launch of the Beta Version of \_\_\_\_\_\_ India's first Artificial Intelligence (AI) powered translator for Tribal languages?**
-
-**Answer:** AADIVANI
-
-RRB PO Mains Exam 2025 · 2025 · AI Tech Innovations · Current Affairs
-
-22. **India conducted the 18th edition of the Battalion Level Joint Military Exercise 'Surya Kiran' from 31st December 2024 to 13th January 2025 with which neighbouring country?**
-
-**Answer:** Nepal
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Joint Military Exercise · Current Affairs
-
-23. **Which institute launched the largest shallow wave basin research facility in Asia in January 2025 designed to address complex issues related to waves and currents for Indian ports, waterways, and coastal engineering?**
-
-**Answer:** IIT Madras
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · IIT Research Facility · Current Affairs
-
-24. **The Union Cabinet approved the construction of a Third Launch Pad (TLP) at ISRO's SDSC in Sriharikota, with a project cost of \_\_\_\_\_\_\_\_\_ to support Next Generation Launch Vehicles (NGLV).**
-
-**Answer:** Rs. 3984.86 crore
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · ISRO Launch Pad · Current Affairs
-
-25. **INS Mumbai participated in the 4th edition of the multinational exercise "LA PEROUSE" hosted by France in January 2025. Name the other participating countries**
-
-**Answer:** Australia, France, UK, US, Indonesia, Malaysia, Singapore, Canada
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Naval Exercise · Current Affairs
-
-26. **Bhashini (BHASHa INterface for India), launched in July 2022 as part of the 'National Language Translation Mission (NLTM)', aims to ensure seamless communication and internet accessibility for all citizens in how many Indian languages?**
-
-**Answer:** -22
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Bhashini Mission · Current Affairs
-
-27. **Which of the following naval vessels were commissioned into the Indian Navy by Prime Minister Narendra Modi on January 15, 2025?**
-
-**Answer:** INS Surat, INS
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Indian Navy Commissioning · Current Affairs
-
-28. **Bluesky, a microblogging social media service, was initially a research project within Twitter launched by then-CEO Jack Dorsey in 2019.**
+13. **Which Indian states achieved the 7 Sustainable Development Goals (SDG)?**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Social Media Technology · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · SDG State Performance · Current Affairs
 
-29. **Nomadic Elephant Exercise held between India and \_\_\_\_\_**
-
-**Answer:** Mongolia
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Military Exercises · Current Affairs
-
-30. **First indigenously designed and constructed Diving Support Vessel commissioned into Indian Navy in July**
-
-**Answer:** INS Nistar
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Indian Navy Ships · Current Affairs
-
-31. **"In which city did the Defence Research and Development Organisation (DRDO) inaugurate the Quantum Technology Research Centre (QTRC)?**
-
-**Answer:** Delhi
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · DRDO Projects · Current Affairs
-
-32. **Which company has received permission from IN-SPACe to launch India's first private satellite broadband service?**
-
-**Answer:** Ananth Technologies
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Satellite Technology · Current Affairs
-
-33. **The Indian Navy's First Training Squadron visit aimed to strengthen maritime ties between India and \_\_\_\_\_\_.**
+14. **Smart city top 5 in the world**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Naval Relations · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Smart City Ranking · Current Affairs
 
-34. **What is the name of India's first AI-powered networking and resource discovery platform designed exclusively for the startup and innovation ecosystem, powered by Software Technology Parks of India (STPI)?**
+15. **Which of the following is not among the four key pillars used to assess logistics performance in the LEADS 2024 report?**
 
-**Answer:** Sayuj
+**Answer:** 4 key pillars (Logistics Infrastructure, Logistic Services, Operating & Regulatory Environment and Sustainable Logistics) Content- https://affairscloud.com/union-minister-piyush-goyal-releases-6th-leads- report-13-states-uts-listed-among-achievers/
 
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · AI Platforms · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · LEADS Report Pillars · Current Affairs
 
-35. **In which city was India's first removable solar panel system installed between railway tracks commissioned by Banaras Locomotive Works (BLW) on 15th August 2025?**
+16. **Which cities were added in the Million Plus Cities (\> 10 Lakh population) category of the 9th edition of "Swachh Survekshan"?**
 
-**Answer:** Varanasi.
+**Answer:** Navi Mumbai, Indore & Surat
 
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Solar Innovations · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Swachh Survekshan Cities · Current Affairs
 
-36. **Name the Operation launched by India, in response to the 7.7 magnitude earthquake that struck Myanmar in March 2025**
+17. **Which organisation developed the "Global Forest Watch" report?**
 
-**Answer:** Operation Brahma
+**Answer:** World Resources Institute
 
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Disaster Relief Operations · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Global Forest Watch · Current Affairs
 
-37. **Name the exercise conducted between India-US in Rajasthan in September 2024?**
+18. **Name the only Indian city on the "Global Power City Index 2024"**
 
-**Answer:** YUDH ABHYAS
+**Answer:** Mumbai (48th)
 
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Military Exercises · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Global Power Index · Current Affairs
 
-38. **Name the World 1st 3d printed rocket engine launched in May 2024.**
+19. **According to the World Bank's Logistics Performance Index (LPI) 2023, India has improved its logistics performance across six key parameters. Which of the following is not one of these parameters?**
 
-**Answer:** Agnibaan SOrTeD
+**Answer:** 6 key parameters: Customs, Infrastructure, Quality of logistics services, Ease of arranging shipments, Tracking and Tracing, and Timeliness
 
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Space Launches · Current Affairs
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Logistics Performance Index · Current Affairs
 
-39. **Which space agency launched the Gaia Telescope under GAIA mission?**
+20. **According to the 2025 Global Peace Index compiled by the Institute for Economics and Peace, which country is ranked as the most peaceful in the world**
 
-**Answer:** European Space Agency (ESA)
+**Answer:** Iceland
 
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Space Agencies · Static GK
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Global Peace Index · Current Affairs
 
-40. **\_\_\_\_\_\_\_ Become First Coal PSU to Use Paste Fill Technology for Mining**
+21. **Swachh Survekshan 2025 awards**
+
+**Answer:** cleanest city award in 3-10 lakh population category
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Swachh Survekshan Awards · Current Affairs
+
+22. **Human Development Index - India's rank?**
+
+**Answer:** 130th
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Human Development Index · Current Affairs
+
+23. **The B-Ready report is published by which organization?**
+
+**Answer:** World Bank
+
+SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · World Bank Reports · Current Affairs
+
+24. **Which organisation released the AI for Viksit Bharat Road Map at the Road to India Artificial Intelligence (AI) Impact Summit 2026 in New Delhi in September 2025?**
+
+**Answer:** NITI Aayog.
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · AI Roadmaps · Current Affairs
+
+25. **What is India's rank in the Global Innovation Index 2025, published by WIPO (World Intellectual Property Organization)?**
+
+**Answer:** 38.
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Global Innovation Index · Current Affairs
+
+26. **Which state ranks highest in battery energy efficiency and storage readiness released by the Ministry of Power in August 2025?**
+
+**Answer:** Maharashtra
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Energy Efficiency · Current Affairs
+
+27. **Which of the following is not among the Top 10 in 10th edition of the National Institutional Ranking Framework (NIRF)?**
 
 **Answer:** Not provided in source
 
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Industrial Mining Technology · Current Affairs
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Educational Rankings · Current Affairs
+
+28. **Identify the organization that publishes the Global Financial Stability Report -IMF**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Financial Stability Reports · Static Banking & Finance
+
+29. **What is the rank of India in the context of AI?**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Artificial Intelligence Ranking · Current Affairs
+
+30. **Which of the following countries is not startup friendly?**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Startup Environment · Current Affairs
 
 **2024 Examinations**
 
-41. **BHISHM cubes gifted to Kyiv for emergency medical?**
-
-**Answer:** BHISHM Cube is equipped to provide emergency medical care to up to 200 patients
-
-IBPS Clerk Mains Exam 2024 · 2024 · Medical Aid Projects · Current Affairs
-
-42. **IASST team develops new model for early detection of disease?**
+31. **Which of the following is not Top 5 Global Competitiveness Index 2024?**
 
 **Answer:** Not provided in source
 
-IBPS Clerk Mains Exam 2024 · 2024 · Medical Innovations · Current Affairs
+IBPS Clerk Mains Exam 2024 · 2024 · Global Competitiveness Index · Current Affairs
 
-43. **In which year is ISRO's Orbital Venus Mission expected to launch?**
+32. **Which State emerged as the best performer in Category B in 'States' Startup Ranking 2022- On support to Startup Ecosystems of States and Union Territories' which was released in 2024?**
 
-**Answer:** 2028
+**Answer:** Himachal Pradesh
 
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · ISRO Space Missions · Current Affairs
+IBPS Clerk Mains Exam 2024 · 2024 · Startup Rankings · Current Affairs
 
-44. **What is ISRO's Pushpak mission related to?**
-
-**Answer:** Chitradurga,Karnataka
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · ISRO Technology · Current Affairs
-
-45. **What does LIDAR, "R"stand for in technology?**
-
-**Answer:** Light Detection and Ranging
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Tech Definitions · Static GK
-
-46. **Llama 3.1 related question**
+33. **Which list is India's biodiversity conservation in the top 5 countries for "Global nature conservation index 2024"?**
 
 **Answer:** Not provided in source
 
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Artificial Intelligence · Current Affairs
+IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Environment & Biodiversity · Current Affairs
 
-47. **So far,'KAVACH', an automatic protection has been deployed on -1,465 route km**
+34. **NIRF Ranking 2024 was released on August 12, 2024 by the Ministry of Education in which of the following emerged as the best law university in the country.**
 
-**Answer:** Not provided in source
+**Answer:** NLSU Bengaluru
 
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Railway Safety · Current Affairs
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Educational Ranking · Current Affairs
 
-48. **First Vande bharat train set manufacturing company?**
+35. **Amul has been recognized as strong food and dairy brand globally,according to 'Brand finance food & drink report'?**
 
-**Answer:** Not provided in source
+**Answer:** AAA+
 
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Manufacturing Initiatives · Current Affairs
+IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Brand Valuation · Current Affairs
 
-49. **Amazon's 'Project Kuiper' related question - project name was asked?**
+36. **World Silver Survey 2024 conducted by 'The Silver Institute', United State of America (USA) in April 2024, which company has become the third largest silver producer globally?**
 
-**Answer:** Kuiper
+**Answer:** Hindustan Zinc
 
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Space Projects · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Silver Production Ranking · Current Affairs
 
-50. **The World Health Organization (WHO) launched 'SARAH' in 2024. What does the letter 'S' stand for?**
+37. **Global Risk Index is released by which of the following organizations?**
 
-**Answer:** Smart (SARAH - Smart AI Resource Assistant for Health)
+**Answer:** WEF (World Economic Forum)
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Health AI Initiative · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Global Risk Assessment · Current Affairs
 
-51. **In 2024, Microsoft introduced a new AI model. What is its name?**
+38. **Which state ranked top along with Kerala in the SDG (Sustainable Development Goals) Index 2023-24?**
 
-**Answer:** Phi-3-mini
+**Answer:** Uttarakhand
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · AI Model Release · Current Affairs
+IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · SDG Progress Rank · Current Affairs
 
-52. **In March 2024, Skyroot Aerospace successfully test-fired the Stage 2 of the Vikram 1 space launch vehicle named \_\_\_\_\_\_\_\_\_\_ at the ISRO's Propulsion test bed at SDSC.**
+39. **Reliance Industries Limited (RIL) and which other companies are featured under the "Titans" category on the "TIME100 Most Influential Companies 2024" published by TIME, the New York-** **based American magazine?**
 
-**Answer:** Kalam 250
+**Answer:** Tata
 
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Aerospace Launch Vehicle · Current Affairs
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Corporate Influence Ranking · Current Affairs
 
-53. **What is the name of the moon mission launched by Japan?**
-
-**Answer:** SLIM
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Lunar Space Mission · Current Affairs
-
-54. **Which will act as a nodal agency of Department of Space**
-
-**Answer:** INSPACe
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Space Agency Nodal · Current Affairs
-
-55. **Gopi Thotakura, an entrepreneur and seasoned pilot from Andhra Pradesh has been selected among 6 crew members for Blue Origin's New Shepard-25 (NS-25) space, Who is the founder of Blue Origin?**
-
-**Answer:** Jeff Bezos
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Space Industry Founders · Current Affairs
-
-56. **Name the naval version of the Iron Dome air defence system used to shield against rocket and missile attacks.**
-
-**Answer:** C-Dome
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Naval Defense Systems · Current Affairs
-
-57. **META is the parent company of popular platforms. Which of the following platforms is/are owned by META?**
-
-**Answer:** Facebook, Instagram, WhatsApp.
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Tech Company Ownership · Current Static GK
-
-58. **CSIR related Question?**
+40. **Question related to QS University Rankings?**
 
 **Answer:** Not provided in source
 
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Scientific Research Body · Current Static GK
+IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · University Ranking Data · Current Affairs
 
-59. **Apple Virtual Assistant?**
+41. **Which of the following is not the Category of 'States' Startup Ranking 2022 released by the Department for Promotion of Industry and Internal Trade (DPIIT)?**
 
-**Answer:** Siri.
+**Answer:** Option: leaders, aspiring leaders, top performers.
 
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · AI Virtual Assistants · Current Static GK
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Startup Ranking 2022 · Current Affairs
 
-60. **Name the DRDO Multi-Barrel Rocket Launcher (MBRL) systems- Pinaka**
+42. **How much % of Indian population come under 15**
 
-**Answer:** Not provided in source
+**Answer:** 64 working age, as per the United Nations Population Fund (UNFPA)- 65%
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Defence Systems · Static GK
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Population Statistics · Current Affairs
 
-61. **The manipulation of facial appearance through deep generative methods called \_\_\_\_\_\_\_\_.- Deepfake**
+43. **Tata Consultancy Services (TCS) is India's most valuable brand with a brand value of \_\_\_\_\_\_\_\_\_\_.**
 
-**Answer:** Not provided in source
+**Answer:** USD 43 billion.
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Deepfake Technology · Current Affairs
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Brand Valuation · Current Affairs
 
-62. **Question related to ISO/IEC 27001:2022**
+44. **Which company ranked first among arrangers for Indian offshore loans in 2023?**
 
-**Answer:** Not provided in source
+**Answer:** HSBC Holdings plc
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · ISO Standards · Static GK
+SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Loan Arrangers Ranking · Current Affairs
 
-63. **How many times has NASA Apollo reached the moon till now?**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Space Missions · Static GK
-
-64. **Name the Indian naval ship which rescued hijacked vessel MV Lila Norfolk.- INS Chennai**
+45. **Name the report that was released by National Highways Authority of India (NHAI) and Indian Space Research Organization (ISRO).- Green Cover Index**
 
 **Answer:** Not provided in source
 
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Naval Operations · Current Affairs
-
-65. **The Aditya-L1 will stay in the Earth-bound orbit for \_\_\_\_\_\_\_\_\_.- 16 days**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Space Mission Orbits · Current Affairs
-
-66. **Question about Antarctica Mission (National Centre for Polar and Ocean Research)**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Polar Research · Static GK
-
-67. **Indian Space Research Organisation (ISRO) launched XPoSaT, It is PSLV-C58's \_\_\_\_\_\_ mission and lifted a mass of 260 tons.- 60th mission**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · ISRO XPoSaT · Current Affairs
-
-68. **Kochi-Lakshadweep Islands Submarine Cable (KLI) Project submarine cable connectivity is from Mainland (Kochi) to how many Lakshadweep Islands?**
-
-**Answer:** 11
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Infrastructure Projects · Current Affairs
+SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Green Cover Index · Current Affairs
 
 **2023 Examinations**
 
-69. **President Droupadi Murmu awarded the prestigious President's Colour to INS Dronacharya for \_\_\_\_\_\_\_\_\_\_\_.**
+46. **Which state tops the NITI Aayog's Export Preparedness Index 2022 for States/UTs?**
 
-**Answer:** Submarine school, Sailer Training School
+**Answer:** Tamil Nadu
 
-IBPS Clerk Mains Exam 2023 · 2023 · Defence Awards · Current Affairs
+IBPS Clerk Mains Exam 2023 · 2023 · Export Preparedness Ranking · Current Affairs
 
-70. **The Indian Navy Ship (INS) INS Vikrant was built by \_\_\_\_\_\_\_\_. -Cochin Shipyard Ltd**
+47. **Which of the following countries is not above the rank of India in the Gender Gap Index?**
 
 **Answer:** Not provided in source
 
-IBPS Clerk Mains Exam 2023 · 2023 · Indigenous Naval Ship · Current Affairs
+IBPS Clerk Mains Exam 2023 · 2023 · Gender Gap Index · Current Affairs
 
-71. **THREADS launched by \_\_\_\_\_\_\_.**
+48. **What is India's rank in the Crude Oil Refining?**
 
-**Answer:** Meta
+**Answer:** 4th
 
-IBPS Clerk Mains Exam 2023 · 2023 · Social Media Platforms · Current Affairs
+IBPS PO Mains Exam 2023 · 2023 · Oil Refining Industry · Current Affairs
 
-72. **Indian Space Research Organisation (ISRO) successfully launched the PSLV-C56/DS-SAR Mission, Polar Satellite Launch Vehicle (PSLV-C56) placed all 7 satellites from Singapore into a circular Near \_\_\_\_\_\_\_Orbit (NEO).- Equatorial**
+49. **NPS Preference Index by- HDFC Pension**
+
+**Answer:** Not provided in source
+
+IBPS PO Mains Exam 2023 · 2023 · Pension Indices · Current Affairs
+
+50. **Question related to Most liveable city**
+
+**Answer:** Not provided in source
+
+IBPS RRB OA 2023 · 2023 · Liveability Index · Current Affairs
+
+51. **As per the 2nd Multidimensional Poverty Index, which of the states has topped the chart in terms of the percentage of the total population who are multidimensionally poor?**
+
+**Answer:** Bihar, Jharkhand, Meghalaya, Uttar Pradesh and Madhya Pradesh
+
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Poverty Index · Current Affairs
+
+52. **Question related to the National Family Health Survey Indicator?**
+
+**Answer:** Not provided in source
+
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Health Indicators · Current Affairs
+
+53. **Match the following**
+
+**Answer:** India Innovation Index
+
+IBPS RRB Scale 1 Mains Exam 2023 · 2023 · Innovation Indices · Current Affairs
+
+54. **Which country tops 'Henley Passport Index 2023 released in January 2023?**
+
+**Answer:** Japan
+
+LIC AAO mains exam 2023 · 2023 · Global Passport Index · Current Affairs
+
+55. **According to the Nikkei Asia report, India became the world's third-largest auto market in 2022 by surpassing which country?**
+
+**Answer:** Japan
+
+LIC AAO mains exam 2023 · 2023 · Auto Market Ranking · Current Affairs
+
+56. **Which city is the Second cleanest city in Swachh Bharat Mission (SBM)-Urban 2.0 with a population of more than 1 lakhs states ?**
+
+**Answer:** Surat (Gujarat)
+
+LIC ADO Mains Examination 2023 · 2023 · Urban Cleanliness · Current Affairs
+
+57. **Which of the following countries is not in the top five recipient countries for remittances?**
+
+**Answer:** Sri Lanka
+
+RBI Assistant MAINS Exam 2023 · 2023 · Remittance Statistics · Current Affairs
+
+58. **Which of the following personalities from India is 'not' listed among the Forbes' 2023 World's 100 Most Powerful Women?**
+
+**Answer:** Nita Ambani(Roshni Nadar, Kiran Mazumdar, Nirmala Sitharaman, Soma Mondal)
+
+RBI Assistant MAINS Exam 2023 · 2023 · Powerful Women Ranking · Current Affairs
+
+59. **Which state is not an achiever in coastal states as per 5th lead LEADS Survey Report?**
+
+**Answer:** Kerala
+
+RBI Assistant MAINS Exam 2023 · 2023 · LEADS Survey Results · Current Affairs
+
+60. **Statement type question about Global Innovation Index**
+
+**Answer:** (i) released by WHO
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Global Innovation Index · Current Affairs
+
+61. **Who has Becomes India's Self-made Richest Women, according to the IIFL Wealth Hurun India Rich List 2022?**
+
+**Answer:** Falguni Nayar
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Hurun India Rich List · Current Affairs
+
+62. **According to the 'The Global Liveability Index 2022', which Indian city is listed as Most liveable city in India?**
+
+**Answer:** New Delhi
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Liveability Index · Current Affairs
+
+63. **Meghalaya Ranked best in Category B in the Ranking of states on support to start up ecosystem 2021 released by which Ministry in July 2022?**
+
+**Answer:** Ministry of commerce
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Startup Ecosystem Ranking · Current Affairs
+
+64. **Which state topped in overall National Level ranking of cities with population in above 10 Lakh in Swachh Survekshan 2022?**
+
+**Answer:** Madhya Pradesh
+
+SBI Clerk Mains Examination 2023 · Shift 1 · 2023 · Swachh Survekshan Results · Current Affairs
+
+65. **Which of the following states are 'not' in the Top 5 best performing states ( More than 100 Urban Local Bodies), according to the Swachh Survekshan 2022?**
+
+**Answer:** Madhya Pradesh
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Swachh Survekshan Details · Current Affairs
+
+66. **India's urban population is estimated to stand at 675 million in \_\_\_\_\_\_\_, -2035**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Urban Population Projections · Current Affairs
+
+67. **Which smaller states and Union territories (UT) has secured the first position under the Swachh Survekshan Grameen 2022?**
+
+**Answer:** Andaman and Nicobar
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Swachh Bharat Rankings · Current Affairs
+
+68. **According to the IIFL Wealth Hurun India Rich List 2022, which among the following is not in the Top 5 richest people in the list?**
+
+**Answer:** Gautam Adani and family
+
+SBI Clerk Mains Examination 2023 · Shift 2 · 2023 · Wealth Lists · Current Affairs
+
+69. **Question about 2023 Global Crypto Adoption Index released by Chainalysis.**
+
+**Answer:** India has topped the index (rank 1)
+
+SBI PO MAINS Exam 2023 · 2023 · Global Crypto Adoption · Current Affairs
+
+**2022 Examinations**
+
+70. **As per the 10th UN's World Happiness Report 2022 released in March 2022, Which country tops the index as the happiest country in the world for the 5th consecutive year?**
+
+**Answer:** Finland
+
+ESIC UDC Mains Exam 2022 · 2022 · Global Happiness Index · Current Affairs
+
+71. **Which Organisation launched (in March'22) the book, 'Indian Agriculture towards 2030' along with NITI Aayog?**
+
+**Answer:** Food and Agriculture Organization (FAO)
+
+ESIC UDC Mains Exam 2022 · 2022 · Agriculture Reports · Current Affairs
+
+72. **As per the 10th edition of International Intellectual Property (IIP) Index 2022 released in February 2022, India ranked \_\_\_\_\_\_\_\_out of 55 countries.**
+
+**Answer:** 43rd Rank
+
+ESIC UDC Mains Exam 2022 · 2022 · IP Index · Current Affairs
+
+73. **Which organisation released (in Jan'22) a report titled 'World Employment and Social Outlook (WESO) Trends 2022?**
+
+**Answer:** International Labour Organisation (ILO)
+
+ESIC UDC Mains Exam 2022 · 2022 · Labour Reports · Current Affairs
+
+74. **As per the UN-Habitat's "World Cities Report 2022: Envisaging the Future of Cities seeks", India's Urban Population is projected to be 675 Million in which year?**
+
+**Answer:** 2035
+
+IBPS CLERK Mains Exam 2022 · 2022 · Urban Population Projections · Current Affairs
+
+75. **Which is the only Asian city in the Top 10 ranking of Global Livability Index 2022?**
+
+**Answer:** Osaka
+
+IBPS CLERK Mains Exam 2022 · 2022 · Global Livability Index · Current Affairs
+
+76. **In the Performance Grading Index for Districts of India (PGI-D) Report for 2018-19 & 2019-20, identify the highest achievable grade.**
+
+**Answer:** Daksh
+
+IBPS CLERK Mains Exam 2022 · 2022 · Performance Grading Index · Current Affairs
+
+77. **Name the top three states among the General Category States in the first edition of the "State Ranking Index for National Food Security Act (NFSA) Index."- Odisha, Uttar Pradesh, Andhra Pradesh**
+
+**Answer:** Not provided in source
+
+IBPS CLERK Mains Exam 2022 · 2022 · NFSA State Ranking · Current Affairs
+
+78. **As per the National Family Health Survey's (NHFS-5), India's \_\_\_\_\_\_\_\_**
+
+**Answer:** rate has declined from 2.2 to 2.0 through measures on Population control. -Total Fertility Rate (TFR)
+
+IBPS CLERK Mains Exam 2022 · 2022 · Health Survey · Current Affairs
+
+79. **Which is taken as the Base/Reference year for the National Family Health Survey (NFHS)?**
+
+**Answer:** -2015-16
+
+IBPS CLERK Mains Exam 2022 · 2022 · Survey Data · Current Static GK
+
+80. **Which country emerged as the best performer from the Indian sub-continent in the Human Development Index (HDI) released by United Nations Development Program's (UNDP)?**
+
+**Answer:** -Sri Lanka
+
+IBPS PO Mains Exam 2022 · 2022 · HDI Ranking · Current Affairs
+
+81. **Which organisation published a report with the key finding of Cross-border investment in climate change mitigation and adaptation is projected to decline in 2022 against the backdrop of a global investment downturn?**
+
+**Answer:** UN Conference on Trade and Development (UNCTAD)
+
+IBPS PO Mains Exam 2022 · 2022 · Global Economic Reports · Current Affairs
+
+82. **Which of the following states is NOT one among the Top 5 performers in the Overall Performance (Large States) as per the 4th Edition of State Health Index 2019-2020 released by NITI Aayog?**
+
+**Answer:** Karnataka
+
+IBPS PO Mains Exam 2022 · 2022 · State Health Index · Current Affairs
+
+83. **Which one of the following is NOT among the Top 5 performers in the CFTI category in the 2021 ARIIA report released by the Ministry of Education?**
+
+**Answer:** IIT Kharagpur
+
+IBPS PO Mains Exam 2022 · 2022 · Education Rankings · Current Affairs
+
+84. **What is Union Bank of India's rank in EASE 4.0 Reforms Index for Q1 FY22 released by the Indian Banks' Association (IBA)?**
+
+**Answer:** -3rd
+
+IBPS PO Mains Exam 2022 · 2022 · EASE Index · Current Affairs
+
+85. **Which organisation published the Global Risks Report 2022?**
+
+**Answer:** Not provided in source
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · Global Risk Report · Current Affairs
+
+86. **As per the National Family Health Survey-5 report, the Total Fertility Rates (TFR) has dropped from 2.2 to \_\_\_\_\_ in India between NFHS-4( 2015-16) & 5 (2019-21).- 2.0**
+
+**Answer:** Not provided in source
+
+IBPS RRB CLERK Mains Exam 2022 · 2022 · NFHS Health Report · Current Affairs
+
+87. **Which of the following personalities are listed in the TIME100: The Most Influential People of 2022?**
+
+**Answer:** Karuna Nundy, Gautam Adani & vlodymer zelensky & Joe Biden.
+
+IBPS RRB PO Mains Exam 2022 · 2022 · Influential People List · Current Affairs
+
+88. **As per the NITI Aayog's 1st 'National Multidimensional Poverty Index (MPI) 2021 report released in Nov 2021, Which state tops the index as poorest state in India?**
+
+**Answer:** Bihar
+
+RBI Assistant Mains Exam 2022 · 2022 · Poverty Index Report · Current Affairs
+
+89. **As per the Hurun billionaires 2022 report released in March 2022, which country tops the list?**
+
+**Answer:** China
+
+RBI Assistant Mains Exam 2022 · 2022 · Billionaire List Report · Current Affairs
+
+90. **Who is the Richest Woman in the world 2022?**
+
+**Answer:** Francois Meyers (Loreal)
+
+RBI Assistant Mains Exam 2022 · 2022 · Richest Individuals Ranking · Current Affairs
+
+91. **What is the rank of India in Steel Production?**
+
+**Answer:** 2nd
+
+RBI Assistant Mains Exam 2022 · 2022 · Global Production Ranking · Current Affairs
+
+92. **Which Region was categorised as the World's Most Unequal region in the World Inequality Report 2022?**
+
+**Answer:** -MENA (Middle East and North Africa)
+
+SBI PO Mains Exam 2022 · 2022 · Inequality Report · Current Affairs
+
+93. **In 2021 Kantar's Brandz India report amazon was named as the most purposeful technology brand while \_\_\_\_ topped under FMCG brand and \_\_\_\_\_ topped Non-FMCG brand respectively, Tata Tea & Asian Paints**
+
+**Answer:** Not provided in source
+
+SBI PO Mains Exam 2022 · 2022 · Kantar Brandz Report · Current Affairs
+
+**2021 Examinations**
+
+94. **Which company was ranked as the 3rd most valuable IT sector brand, that is only behind Accenture Plc and IBM, as per the Brand Finance report?**
+
+**Answer:** TCS 3rd
+
+IBPS Clerk Mains Exam · 2021 · Brand Valuation · Current Affairs
+
+95. **India will be the world's \_\_\_\_ largest consumer of Energy as per the World energy Outlook.**
+
+**Answer:** 3rd
+
+IBPS Clerk Mains Exam · 2021 · Energy Sector · Current Affairs
+
+96. **According to the data released by OECD, which country tops the list in sending the most number of educated migrants to the OECD countries?**
+
+**Answer:** India
+
+IBPS PO Mains Exam · 2021 · Migration Trends · Current Affairs
+
+97. **What is India's rank in the '2020 Global Cybersecurity Index'?**
+
+**Answer:** 10th
+
+IBPS RRB Clerk Mains Exam · 2021 · Global Cybersecurity Index · Current Affairs
+
+98. **Who was ranked 41st in the Forbes 2020 list of World's 100 Most Powerful Women?**
+
+**Answer:** Nirmala Sitharaman
+
+IBPS RRB Clerk Mains Exam · 2021 · Forbes Power List · Current Affairs
+
+99. **Which of the following is correct with respect to the Top 5 Cities in 2021 Global Live-ability index?**
+
+**Answer:** 2 Cities were from Japan
+
+IBPS RRB Clerk Mains Exam · 2021 · Global Liveability Index · Current Affairs
+
+100. **NAFIS survey conducted by which Organization?**
+
+**Answer:** NABARD
+
+IBPS RRB Clerk Mains Exam · 2021 · NAFIS survey agency · Static Banking & Finance
+
+101. **Which is the only Indian city placed on the World's 100 Best Cities Ranking by Resonance Consultancy Ltd?**
+
+**Answer:** Delhi
+
+IBPS RRB Clerk Mains Exam · 2021 · World Best Cities · Current Affairs
+
+102. **Who topped the 'World's 50 Greatest Leaders' list released by Fortune Magazine?**
+
+**Answer:** Jacinda Ardern
+
+IBPS RRB PO Mains Exam · 2021 · Greatest Leaders list · Current Affairs
+
+103. **What was India's rank in the World Competitiveness Index among the BRICS Countries?**
+
+**Answer:** 2nd
+
+IBPS RRB PO Mains Exam · 2021 · Competitiveness Index rankings · Current Affairs
+
+104. **Which country along with Denmark topped the 2020 Corruption Perception Index (CPI)?**
+
+**Answer:** New Zealand
+
+IBPS RRB PO Mains Exam · 2021 · Corruption Perception Index · Current Affairs
+
+105. **Identify the State that topped in the 2nd India Justice Report (IJR) 2020 released by Tata Trusts.**
+
+**Answer:** Maharashtra
+
+IBPS RRB PO Mains Exam · 2021 · Justice report rankings · Current Affairs
+
+106. **Which country topped in 'Digital Quality Life Index 2020' released by SurfShark ?**
+
+**Answer:** Denmark
+
+IBPS RRB PO Mains Exam · 2021 · Global Index Ranking · Current Affairs
+
+107. **Which Indian e-learning company was listed in the TIME Magazine's first-ever list 'TIME 100 Most Influential Companies'?**
+
+**Answer:** Byju's
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Corporate Rankings · Current Affairs
+
+108. **What was India's rank in the '2020 Global Hunger Index'?**
+
+**Answer:** 94th
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Global Hunger Index · Current Affairs
+
+109. **How many States & UTs were ranked at the highest grade (Grade I ++) for 2019-20 in the Performance Grading Index (PGI) released by the Ministry of Education?**
+
+**Answer:** 5
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Education Performance Index · Current Affairs
+
+110. **What was the Gross Enrollment Ratio (GER) in Indian Higher Education, as per the AISHE Report for 2019-20 released by the Ministry of Education?**
+
+**Answer:** 27.1%
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Higher Education Report · Current Affairs
+
+111. **What was the duration considered for preparing the 'Periodic Labour Force Survey (PLFS)'- Annual Report?**
+
+**Answer:** July, 2019 - June, 2020
+
+SBI Clerk Mains Exam · Shift 1 · 2021 · Labour Force Survey · Current Affairs
+
+112. **What is the score range for a state to be categorized as 'Performer' in the Sustainable Development Goal Index of NITI Aayog?**
+
+**Answer:** score 50 to 64
+
+SBI Clerk Mains Exam · Shift 2 · 2021 · SDG India Index · Current Affairs
+
+113. **Which country ranked behind India in the Global Hunger Index?**
+
+**Answer:** Pakistan
+
+SBI PO Mains Exam · 2021 · Global Hunger Index · Current Affairs
+
+114. **As per the International Labour Organization (ILO) report , Informal workers in India saw \_\_\_\_\_\_\_ % fall in wages post covid-19**
+
+**Answer:** 22.6%
+
+SBI PO Mains Exam · 2021 · ILO Report Findings · Current Affairs
+
+115. **According to the report by UNFP which country's women have least fertility?**
+
+**Answer:** South Korea
+
+SBI PO Mains Exam · 2021 · UNFPA Fertility Report · Current Affairs
+
+**2020 Examinations**
+
+116. **India's tree and forest cover which is now is what percent of total geographical area in India?**
+
+**Answer:** 24.39%
+
+IBPS Clerk Mains Exam 2020 · 2020 · India forest cover · Current Affairs
+
+117. **Which city was adjudged as the cleanest city as per swacch survekshan league 2020?**
+
+**Answer:** Indore,Madhya Pradesh.
+
+IBPS Clerk Mains Exam 2020 · 2020 · Cleanest city ranking · Current Affairs
+
+118. **Which organization released The Future of Jobs Report 2020?**
+
+**Answer:** World Economic Forum (WEF)
+
+RBI Assistant Mains 2020 · 2020 · Economic Reports · Current Affairs
+
+119. **What is the rank of India in Economic Freedom Index 2020**
+
+**Answer:** 105th
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Economic Freedom Index · Current Affairs
+
+120. **According to Hurun India rich list 2020, Who is the 3rd richest person in India?**
+
+**Answer:** Shiv Nadar (HCL)
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · India Rich List · Current Affairs
+
+121. **Which Indian Organization featured in the 2020 BrandZ Top 75 Most Valuable Global Brands ranking**
+
+**Answer:** HDFC Bank
+
+SBI Clerk Mains 2020 · Shift 1 · 2020 · Global Brand Ranking · Current Affairs

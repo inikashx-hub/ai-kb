@@ -1,733 +1,748 @@
-# Subject Pack: miscellaneous (Part 49/97 · Oldest-First)
+# Subject Pack: miscellaneous (Part 49/72 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 17/25]
-
-89. **Name the mobile application that was launched by Filpkart?**
-
-**Answer:** Shopsy app
-
-IBPS RRB PO Mains Exam · 2021 · E-commerce apps · Current Affairs
-
-90. **Which bank sponsored $100 million to 'Ola Electric' for constructing the World's largest electric two-wheeler factory in Tamil Nadu?**
-
-**Answer:** Bank of Baroda
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Banking Sector Investment · Current Affairs
-
-91. **Which organization launched 'AI for All' in partnership with CBSE to provide basic knowledge of AI to all the citizens?**
-
-**Answer:** Intel
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · AI Educational Partnership · Current Affairs
-
-92. **In July 2021, Magma Fincorp was renamed into \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_.**
-
-**Answer:** Poonawalla Fincorp
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Company Rebranding · Current Affairs
-
-93. **Identify the organization that announced the purchase of 43.3% stake in Tejas Network.**
-
-**Answer:** Tata Sons
-
-SBI Clerk Mains Exam · Shift 1 · 2021 · Corporate Acquisitions · Current Affairs
-
-94. **Which University partnered with Maruti Suzuki to train youth in automobile retailing?**
-
-**Answer:** Savitribai Phule Pune University
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Academic-Industry Partnership · Current Affairs
-
-95. **Which organisation received a USD 250 million loan from International Finance Corporation (IFC) towards India's target to provide 'Housing for All'?**
-
-**Answer:** HDFC
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Corporate Financing · Current Affairs
-
-96. **Which Company retained its title sponsorship for 'New York City Marathon' till 2029?**
-
-**Answer:** Tata Consultancy Services
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · Sports Sponsorship · Current Affairs
-
-97. **Which country recently signed an MoU with India for enhancing cooperation in the field of Mineral resource?**
-
-**Answer:** Argentina
-
-SBI Clerk Mains Exam · Shift 2 · 2021 · International MoUs · Current Affairs
-
-**2020 Examinations**
-
-98. **Punjab national bank was proposed to be amalgamated with which bank?**
-
-**Answer:** oriental bank of commerce & United bank of India.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Bank amalgamation · Current Affairs
-
-99. **Which bank in partnership with First Hive, a cross-channel marketing platform, has launched SME Empower, an online marketplace catering exclusively to small and medium enterprises ?**
-
-**Answer:** ICICI Bank.
-
-IBPS Clerk Mains Exam 2020 · 2020 · Banking partnership · Current Affairs
-
-100. **Universal Sompo General Insurance Company launched the "Super Health care policy" with which bank\_\_\_\_?**
-
-**Answer:** Allahabad Bank.(January 2020)
-
-IBPS Clerk Mains Exam 2020 · 2020 · Insurance partnership · Current Affairs
-
-101. **Which hospital has acquired Columbia Asia Hospitals for Rs 2,100 crore in an all-cash deal?**
-
-**Answer:** Bengaluru-based Manipal Hospitals
-
-RBI Assistant Mains 2020 · 2020 · Corporate Acquisitions · Current Affairs
-
-102. **The country's largest lender State Bank of India (SBI) has partnered with which company to offer digital payment and financing solutions for small store owners and distributors of the company's products?**
-
-**Answer:** Hindustan Unilever Ltd
-
-RBI Assistant Mains 2020 · 2020 · Banking Partnerships · Current Affairs
-
-103. **CBSE ties up with which organization to provide free digital training to students, teachers**
-
-**Answer:** Facebook.
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Educational Digital Tie-up · Current Affairs
-
-104. **Centre to convert ravines of Gwalior-Chambal region in Madhya Pradesh in association with which organization?**
-
-**Answer:** World Bank.
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Development Project Partnership · Current Affairs
-
-105. **Which Organisation partners NSDC to train rural youth for financial services jobs- Airtel Payment Bank**
-
-**Answer:** Content - https://affairscloud.com/airtel-payments-bank-partnered-with-nsdc-to-skill-rural-youth-for- financial-services-sector-jobs/
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Skill Training Partnership · Current Affairs
-
-106. **Which Organization won the bid to construct a new parliament building in India at a cost of Rs.861.90Cr.?**
-
-**Answer:** Tata Projects
-
-SBI Clerk Mains 2020 · Shift 1 · 2020 · Infrastructure Construction Contract · Current Affairs
-
-**2019 Examinations**
-
-107. **Sri Lanka \_\_\_\_\_\_ signed an agreement to jointly develop the East Container Terminal at the Colombo Port**
-
-**Answer:** Japan and India
-
-GA & Insurance Questions asked in LIC ADO Mains Exam · 2019 · International Agreements · Covered in AC
-
-108. **Which bank has partnered with Srei Equipment Finance Ltd (SEFL) to provide loans to MSME and retail sector customers?**
-
-**Answer:** United Bank of India (UBI)
-
-IBPS PO Main Exam 2019 · 2019 · Bank Partnerships · Current Affairs
-
-109. **For the purpose of decarbonization, which company has signed Memoranda of Understandings(MoU) with power producer NTPC (formerly National Thermal Power Corporation Limited) and The Energy and Resources Institute(TERI)?**
-
-**Answer:** Siemens Limited
-
-IBPS PO Main Exam 2019 · 2019 · Energy Sector MoUs · Current Affairs
-
-110. **In which state the Asian Development Bank (ADB) will provide USD 451 mn loan to strengthen power connectivity of CKIC?**
-
-**Answer:** Tamil Nadu
-
-IBPS PO Main Exam 2019 · 2019 · International Loan Agreements · Current Affairs
-
-111. **India and ADB (Asian Development Bank) signed a 200 million dollar loan agreement for upgrading roads in which state?**
-
-**Answer:** Maharashtra
-
-IBPS PO Main Exam 2019 · 2019 · International Loan Agreements · Current Affairs
-
-112. **Which of the following will become a wholly-owned subsidiary of Uber**
-
-**Answer:** Careem
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Corporate Acquisition · Current Affairs
-
-113. **Which of the following firm signs a multi-year pact with Airbus for cabin and cargo design engineering**
-
-**Answer:** Tech Mahindra
-
-IBPS RRB Clerk Mains Exam 2019 · 2019 · Corporate Contract · Current Affairs
-
-114. **Which company partners with India Post for transforming into a New-age Digital Hub Offering Smart Mail**
-
-**Answer:** TCS
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Tech Partnerships · Covered in AC
-
-115. **National Aluminium Company (NALCO), Hindustan Copper Ltd (HCL) and Mineral Exploration Corporation Ltd (MECL) have formally inked the joint venture (JV) agreement to form Khanij Bidesh India Ltd (KABIL) to scout for**
-
-**Answer:** mineral assets
-
-IBPS RRB PO Mains Exam 2019 · 2019 · Joint Ventures · Covered in AC
-
-116. **Indian Oil, Bharat Petroleum Corporation (BPCL) and \_\_\_\_\_\_ will be laying the world's longest LPG pipeline, from Kandla (Gujarat) to Gorakhpur (UP)**
-
-**Answer:** Hindustan Petroleum Corp Ltd
-
-LIC AAO Mains Exam 2019 · 2019 · Corporate Partnerships · Covered in AC
-
-117. **E-Governance based on Public-private Participation (PPP) model with which company**
-
-**Answer:** Infosys.
-
-NABARD Grade A Assistant Manager Phase I Exam 2019 · 2019 · E-Governance Partnerships · Current Affairs
-
-118. **Indian batsman Rohit Sharma is launching the Rohit4Rhinos campaign, in partnership with WWF India and \_\_\_, to help build awareness for the need to conserve the Greater One-Horned Rhinoceros or the Indian Rhino**
-
-**Answer:** Animal Planet
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Strategic Partnerships · Current Affairs
-
-119. **Which company has signed up world badminton champion PusarlaVenkata Sindhu (PV Sindhu) as its brand ambassador for two years?**
-
-**Answer:** Visa
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Brand Ambassadors · Current Affairs
-
-120. **Lakshmi Vilas Bank has merged with which of the following companies?**
-
-**Answer:** India Bulls Housing Finance Limited
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Corporate Mergers · Current Affairs
-
-121. **The railway minister has made an association with which Indian institute of technology, on a project of 'Industry 4.0'?**
-
-**Answer:** IIT Kanpur
-
-RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Institutional Collaboration · Current Affairs
-
-122. **India hands over the second pair of Mi-24 helicopters to which country?**
-
-**Answer:** Afghanistan
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Defence Aid · Current Affairs
-
-123. **Which company along with cricketer Mahendra Singh Dhoni recently announced the launch of a nationwide initiative titled "team cashless India"?**
-
-**Answer:** Mastercard
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Cashless Initiative · Current Affairs
-
-124. **Bandhan bank has teamed with which bank to launch a co-branded credit card?**
-
-**Answer:** Standard Chartered Bank
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Co-branded Cards · Current Affairs
-
-125. **In 2019, India announced humanitarian assistance of USD 1 million to which country?**
-
-**Answer:** Bahamas
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Humanitarian Aid · Current Affairs
-
-126. **Airtel payment bank along with insurance company launched the "Mosquito Disease Protection Cover"?**
-
-**Answer:** HDFC Ergo
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Insurance Partnership · Current Affairs
-
-127. **Home credit India (HCIN), a local arm of the international consumer finance provider, has tied up with which bank for a joint lending initiative?**
-
-**Answer:** Karur Vysya Bank
-
-RBI Grade B Prelims Exam 2019 · Shift 2 · 2019 · Joint Lending · Current Affairs
-
-128. **Which bank merged with Indiabulls Housing Finance?**
-
-**Answer:** Lakshmi Vilas Bank(LVB)
-
-Repco Bank Clerk Exam 2019 · 2019 · Bank Mergers · Covered in AC
-
-129. **Which of the following bank and Common Services Centres (CSCs) launched a co-branded 'Small Business Money-Back Credit Card' for small traders and village-level entrepreneurs (VLEs)**
-
-**Answer:** HDFC Bank
-
-SBI Clerk Mains Exam 2019 · Shift 1 · 2019 · Bank Partnerships · Covered in AC
-
-130. **IndusInd Bank Merges with Bharat Financial Inclusion Limited (BFIL). The Bharat Financial Inclusion Limited(BFIL) is a**
-
-**Answer:** Microfinance Lender
-
-SBI Clerk Mains Exam 2019 · Shift 2 · 2019 · Bank Mergers · Covered in AC
-
-131. **Receivables Exchange of India Ltd (RXIL) was incorporated on February 25, 2016 as a joint venture between**
-
-**Answer:** Small Industries Development Bank of India (SIDBI) and National Stock Exchange of India Limited (NSE)
-
-SBI PO Mains Exam 2019 · 2019 · Joint Ventures · Covered in AC
-
-132. **Which bank to buy a stake in BSE subsidiary INX for Rs 31 crore?**
-
-**Answer:** ICICI Bank
-
-SBI PO Mains Exam 2019 · 2019 · Banking Mergers/Acquisitions · Covered in AC
-
-133. **Which bank partners with M1Xchange for MSME bill discounting**
-
-**Answer:** Bank of Maharashtra(BoM)
-
-SBI PO Mains Exam 2019 · 2019 · Banking Fintech Partnerships · Covered in AC
-
-134. **Government of Kerala and the \_\_\_\_ signed a Loan Agreement of USD 250 million for the First Resilient Kerala Program to enhance the State's resilience against the impacts of natural disasters and climate change.**
-
-**Answer:** World Bank
-
-SBI PO Mains Exam 2019 · 2019 · World Bank Loans · Covered in AC
-
-135. **Which of the following bank and the Commonwealth Bank of Australia (CommBank) have teamed up for 'World First' Blockchain Bond Transaction**
-
-**Answer:** World Bank
-
-SBI PO Mains Exam 2019 · 2019 · International Financial Deals · Covered in AC
-
-10. **Science, Technology & Defence** **216 Qs**
-
-**Years Covered:** 2026 (11) · 2025 (29) · 2024 (28) · 2023 (33) · 2022 (20) · 2021 (24) · 2020 (10) · 2019 (61) **Key Sub-Topics:** Military Exercises · Space Missions · Space Mission · Infrastructure Projects · Defence Infrastructure
-
-- Military Exercise
-
-**2026 Examinations**
-
-1. **Which space agency is jointly developing the Thermal InfraRed Imaging Satellite for High-** **resolution Natural Resource Assessment (TRISHNA) mission with the Indian Space Research Organisation (ISRO), whose payload development progress was reviewed in September 2026?**
-
-**Answer:** French National Centre for Space Studies (CNES), France
-
-IBPS PO Mains Exam 2026 · 2026 · Space Mission · Current Affairs
-
-2. **Which Central Armed Police Force is primarily responsible for providing security at major Indian seaports and protecting critical port infrastructure?**
-
-**Answer:** Central Industrial Security Force (CISF)
-
-IBPS PO Mains Exam 2026 · 2026 · Armed Forces · Static GK
-
-3. **Which company designed, engineered and constructed India's advanced Ocean Research Vessel (ORV) 'Sagar Manthan', launched in September 2026 under the Deep Ocean Mission (DOM)?**
-
-**Answer:** Garden Reach Shipbuilders & Engineers Limited (GRSE)
-
-IBPS PO Mains Exam 2026 · 2026 · Ocean Research · Current Affairs
-
-4. **Which of the following railway zones had achieved 100% electrification, according to the Ministry of Railways data released in July 2026?**
-
-**Answer:** South Central Railway (SCR)
-
-IBPS PO Mains Exam 2026 · 2026 · Railway Infra · Current Affairs
-
-5. **Blockchain technology is primarily associated with which of the following digital systems or applications?**
-
-**Answer:** Cryptocurrency
-
-IBPS PO Mains Exam 2026 · 2026 · Blockchain Tech · Static GK
-
-6. **In which year did ISRO launch the Chandrayaan-1 mission?**
-
-**Answer:** 2008
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · ISRO Missions · Static GK
-
-7. **Where is the Headquarter of Vikram Sarabhai space centre ?**
-
-**Answer:** Thiruvananthapuram, Kerala
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Space Research Centres · Static GK
-
-8. **Which of the following Over-the-Top (OTT) streaming platforms was launched by Prasar Bharti?**
-
-**Answer:** WAVES
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Digital Media · Current Affairs
-
-9. **What is the name of India's first vertical lift sea bridge?**
-
-**Answer:** New Pamban Bridge
-
-RRB Clerk Mains Exam 2025 - 2026 · 2026 · Infrastructure Projects · Current Affairs
-
-10. **What is the name of India's first crewed deep sea submersible designed to carry three humans to the beneath of the ocean surface?**
-
-**Answer:** Matsya 6000
-
-SBI PO Mains Exam 2026 · 2026 · Ocean Exploration Tech · Current Affairs
-
-11. **Which country's National Centre for Space Studies (CNES) is collaborating with the Indian Space Research Organisation (ISRO) in microgravity research and human space exploration?**
-
-**Answer:** France
-
-SBI PO Mains Exam 2026 · 2026 · Space Research Collaboration · Current Affairs
-
-**2025 Examinations**
-
-12. **Border Roads Organisation (BRO) constructed the world's highest motorable road in October 2025, under Project Himank at which location?**
-
-**Answer:** Mig La Pass
-
-IBPS Clerk Mains Exam 2025 · 2025 · Infrastructure Projects · Current Affairs
-
-13. **Which company developed the Arattai messaging app?**
-
-**Answer:** Zoho
-
-IBPS Clerk Mains Exam 2025 · 2025 · App Development · Current Affairs
-
-14. **In which year was the National Security Guard (NSG) formally established?**
-
-**Answer:** 1984
-
-IBPS Clerk Mains Exam 2025 · 2025 · Defence Forces · Static GK
-
-15. **1st nuclear plant of India**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2025 · 2025 · Nuclear Plants · Static GK
-
-16. **Which government-owned companies are associated with ISRO?**
-
-**Answer:** Antrix Corporation Limited
-
-IBPS Clerk Mains Exam 2025 · 2025 · Space Sector Agencies · Static GK
-
-17. **Which of the following countries hosted the 9th edition of the 'Zapad', a joint strategic military exercise held in September 2025?**
-
-**Answer:** Russia and Belarus
-
-IBPS PO Mains Exam 2025 · 2025 · Military Exercises · Current Affairs
-
-18. **Which of the following is not correct - Google Gemini, OpenAI ChatGPT, NPCI PAI, or Apple Co-** **pilot, SEVA - SEBI?**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2025 · 2025 · Tech Innovations · Current Affairs
-
-19. **Abbreviation of A in APPLE satellite launched by ISRO**
-
-**Answer:** (Ariane Passenger Payload Experiment)
-
-IBPS PO Mains Exam 2025 · 2025 · Space Missions · Static GK
-
-20. **Bright star exercise held in which country?**
-
-**Answer:** Egypt
-
-RRB PO Mains Exam 2025 · 2025 · Military Exercises · Current Affairs
-
-21. **Ministry of Tribal Affairs (MoTA), announced the launch of the Beta Version of \_\_\_\_\_\_ India's first Artificial Intelligence (AI) powered translator for Tribal languages?**
-
-**Answer:** AADIVANI
-
-RRB PO Mains Exam 2025 · 2025 · AI Tech Innovations · Current Affairs
-
-22. **India conducted the 18th edition of the Battalion Level Joint Military Exercise 'Surya Kiran' from 31st December 2024 to 13th January 2025 with which neighbouring country?**
-
-**Answer:** Nepal
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Joint Military Exercise · Current Affairs
-
-23. **Which institute launched the largest shallow wave basin research facility in Asia in January 2025 designed to address complex issues related to waves and currents for Indian ports, waterways, and coastal engineering?**
-
-**Answer:** IIT Madras
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · IIT Research Facility · Current Affairs
-
-24. **The Union Cabinet approved the construction of a Third Launch Pad (TLP) at ISRO's SDSC in Sriharikota, with a project cost of \_\_\_\_\_\_\_\_\_ to support Next Generation Launch Vehicles (NGLV).**
-
-**Answer:** Rs. 3984.86 crore
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · ISRO Launch Pad · Current Affairs
-
-25. **INS Mumbai participated in the 4th edition of the multinational exercise "LA PEROUSE" hosted by France in January 2025. Name the other participating countries**
-
-**Answer:** Australia, France, UK, US, Indonesia, Malaysia, Singapore, Canada
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Naval Exercise · Current Affairs
-
-26. **Bhashini (BHASHa INterface for India), launched in July 2022 as part of the 'National Language Translation Mission (NLTM)', aims to ensure seamless communication and internet accessibility for all citizens in how many Indian languages?**
-
-**Answer:** -22
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Bhashini Mission · Current Affairs
-
-27. **Which of the following naval vessels were commissioned into the Indian Navy by Prime Minister Narendra Modi on January 15, 2025?**
-
-**Answer:** INS Surat, INS
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Indian Navy Commissioning · Current Affairs
-
-28. **Bluesky, a microblogging social media service, was initially a research project within Twitter launched by then-CEO Jack Dorsey in 2019.**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Social Media Technology · Current Affairs
-
-29. **Nomadic Elephant Exercise held between India and \_\_\_\_\_**
-
-**Answer:** Mongolia
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Military Exercises · Current Affairs
-
-30. **First indigenously designed and constructed Diving Support Vessel commissioned into Indian Navy in July**
-
-**Answer:** INS Nistar
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Indian Navy Ships · Current Affairs
-
-31. **"In which city did the Defence Research and Development Organisation (DRDO) inaugurate the Quantum Technology Research Centre (QTRC)?**
-
-**Answer:** Delhi
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · DRDO Projects · Current Affairs
-
-32. **Which company has received permission from IN-SPACe to launch India's first private satellite broadband service?**
-
-**Answer:** Ananth Technologies
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Satellite Technology · Current Affairs
-
-33. **The Indian Navy's First Training Squadron visit aimed to strengthen maritime ties between India and \_\_\_\_\_\_.**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · Naval Relations · Current Affairs
-
-34. **What is the name of India's first AI-powered networking and resource discovery platform designed exclusively for the startup and innovation ecosystem, powered by Software Technology Parks of India (STPI)?**
-
-**Answer:** Sayuj
-
-SBI Clerk Mains Exam 2025 · Shift 1 · 2025 · AI Platforms · Current Affairs
-
-35. **In which city was India's first removable solar panel system installed between railway tracks commissioned by Banaras Locomotive Works (BLW) on 15th August 2025?**
-
-**Answer:** Varanasi.
-
-SBI Clerk Mains Exam 2025 · Shift 2 · 2025 · Solar Innovations · Current Affairs
-
-36. **Name the Operation launched by India, in response to the 7.7 magnitude earthquake that struck Myanmar in March 2025**
-
-**Answer:** Operation Brahma
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Disaster Relief Operations · Current Affairs
-
-37. **Name the exercise conducted between India-US in Rajasthan in September 2024?**
-
-**Answer:** YUDH ABHYAS
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Military Exercises · Current Affairs
-
-38. **Name the World 1st 3d printed rocket engine launched in May 2024.**
-
-**Answer:** Agnibaan SOrTeD
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Space Launches · Current Affairs
-
-39. **Which space agency launched the Gaia Telescope under GAIA mission?**
-
-**Answer:** European Space Agency (ESA)
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Space Agencies · Static GK
-
-40. **\_\_\_\_\_\_\_ Become First Coal PSU to Use Paste Fill Technology for Mining**
-
-**Answer:** Not provided in source
-
-SBI PO Mains Exam 2024 - 2025 · Shift 1 · 2025 · Industrial Mining Technology · Current Affairs
-
-**2024 Examinations**
-
-41. **BHISHM cubes gifted to Kyiv for emergency medical?**
-
-**Answer:** BHISHM Cube is equipped to provide emergency medical care to up to 200 patients
-
-IBPS Clerk Mains Exam 2024 · 2024 · Medical Aid Projects · Current Affairs
-
-42. **IASST team develops new model for early detection of disease?**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2024 · 2024 · Medical Innovations · Current Affairs
-
-43. **In which year is ISRO's Orbital Venus Mission expected to launch?**
-
-**Answer:** 2028
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · ISRO Space Missions · Current Affairs
-
-44. **What is ISRO's Pushpak mission related to?**
-
-**Answer:** Chitradurga,Karnataka
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · ISRO Technology · Current Affairs
-
-45. **What does LIDAR, "R"stand for in technology?**
-
-**Answer:** Light Detection and Ranging
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Tech Definitions · Static GK
-
-46. **Llama 3.1 related question**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Artificial Intelligence · Current Affairs
-
-47. **So far,'KAVACH', an automatic protection has been deployed on -1,465 route km**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Railway Safety · Current Affairs
-
-48. **First Vande bharat train set manufacturing company?**
-
-**Answer:** Not provided in source
-
-IBPS PO Mains Exam 2024 · Shift 1 · 2024 · Manufacturing Initiatives · Current Affairs
-
-49. **Amazon's 'Project Kuiper' related question - project name was asked?**
-
-**Answer:** Kuiper
-
-IBPS PO Mains Exam 2024 · Shift 2 · 2024 · Space Projects · Current Affairs
-
-50. **The World Health Organization (WHO) launched 'SARAH' in 2024. What does the letter 'S' stand for?**
-
-**Answer:** Smart (SARAH - Smart AI Resource Assistant for Health)
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Health AI Initiative · Current Affairs
-
-51. **In 2024, Microsoft introduced a new AI model. What is its name?**
-
-**Answer:** Phi-3-mini
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · AI Model Release · Current Affairs
-
-52. **In March 2024, Skyroot Aerospace successfully test-fired the Stage 2 of the Vikram 1 space launch vehicle named \_\_\_\_\_\_\_\_\_\_ at the ISRO's Propulsion test bed at SDSC.**
-
-**Answer:** Kalam 250
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 1 · 2024 · Aerospace Launch Vehicle · Current Affairs
-
-53. **What is the name of the moon mission launched by Japan?**
-
-**Answer:** SLIM
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Lunar Space Mission · Current Affairs
-
-54. **Which will act as a nodal agency of Department of Space**
-
-**Answer:** INSPACe
-
-IBPS RRB Clerk Mains Exam 2024 · Shift 2 · 2024 · Space Agency Nodal · Current Affairs
-
-55. **Gopi Thotakura, an entrepreneur and seasoned pilot from Andhra Pradesh has been selected among 6 crew members for Blue Origin's New Shepard-25 (NS-25) space, Who is the founder of Blue Origin?**
-
-**Answer:** Jeff Bezos
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Space Industry Founders · Current Affairs
-
-56. **Name the naval version of the Iron Dome air defence system used to shield against rocket and missile attacks.**
-
-**Answer:** C-Dome
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Naval Defense Systems · Current Affairs
-
-57. **META is the parent company of popular platforms. Which of the following platforms is/are owned by META?**
-
-**Answer:** Facebook, Instagram, WhatsApp.
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Tech Company Ownership · Current Static GK
-
-58. **CSIR related Question?**
-
-**Answer:** Not provided in source
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · Scientific Research Body · Current Static GK
-
-59. **Apple Virtual Assistant?**
-
-**Answer:** Siri.
-
-IBPS RRB Scale 1 Mains Exam 2024 · Shift 1 · 2024 · AI Virtual Assistants · Current Static GK
-
-60. **Name the DRDO Multi-Barrel Rocket Launcher (MBRL) systems- Pinaka**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Defence Systems · Static GK
-
-61. **The manipulation of facial appearance through deep generative methods called \_\_\_\_\_\_\_\_.- Deepfake**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Deepfake Technology · Current Affairs
-
-62. **Question related to ISO/IEC 27001:2022**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · ISO Standards · Static GK
-
-63. **How many times has NASA Apollo reached the moon till now?**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 1 · 2024 · Space Missions · Static GK
-
-64. **Name the Indian naval ship which rescued hijacked vessel MV Lila Norfolk.- INS Chennai**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Naval Operations · Current Affairs
-
-65. **The Aditya-L1 will stay in the Earth-bound orbit for \_\_\_\_\_\_\_\_\_.- 16 days**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Space Mission Orbits · Current Affairs
-
-66. **Question about Antarctica Mission (National Centre for Polar and Ocean Research)**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Polar Research · Static GK
-
-67. **Indian Space Research Organisation (ISRO) launched XPoSaT, It is PSLV-C58's \_\_\_\_\_\_ mission and lifted a mass of 260 tons.- 60th mission**
-
-**Answer:** Not provided in source
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · ISRO XPoSaT · Current Affairs
-
-68. **Kochi-Lakshadweep Islands Submarine Cable (KLI) Project submarine cable connectivity is from Mainland (Kochi) to how many Lakshadweep Islands?**
-
-**Answer:** 11
-
-SBI Clerk Mains Exam 2023 - 2024 · Shift 2 · 2024 · Infrastructure Projects · Current Affairs
-
-**2023 Examinations**
-
-69. **President Droupadi Murmu awarded the prestigious President's Colour to INS Dronacharya for \_\_\_\_\_\_\_\_\_\_\_.**
-
-**Answer:** Submarine school, Sailer Training School
-
-IBPS Clerk Mains Exam 2023 · 2023 · Defence Awards · Current Affairs
-
-70. **The Indian Navy Ship (INS) INS Vikrant was built by \_\_\_\_\_\_\_\_. -Cochin Shipyard Ltd**
-
-**Answer:** Not provided in source
-
-IBPS Clerk Mains Exam 2023 · 2023 · Indigenous Naval Ship · Current Affairs
-
-71. **THREADS launched by \_\_\_\_\_\_\_.**
-
-**Answer:** Meta
-
-IBPS Clerk Mains Exam 2023 · 2023 · Social Media Platforms · Current Affairs
-
-72. **Indian Space Research Organisation (ISRO) successfully launched the PSLV-C56/DS-SAR Mission, Polar Satellite Launch Vehicle (PSLV-C56) placed all 7 satellites from Singapore into a circular Near \_\_\_\_\_\_\_Orbit (NEO).- Equatorial**
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 17/40]
+
+```python
+        f"- **Total Distilled Chats:** {len(chats)}",
+        "",
+        "## Weekly Focus Priorities",
+        "- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.",
+        "- Review top 3 recurring items in `core/Weak Areas & Mistake Radar.md` before every weekend mock.",
+    ]
+    (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
+
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
+    models = env_models or DEFAULT_MODELS
+
+    journal = load_journal()
+    chats_map = journal["chats"]
+    discovered = discover_chat_files()
+    discovered_paths = {d["rel_path"] for d in discovered}
+
+    # Prune deleted chats from journal & distilled/
+    for old_rel in list(chats_map.keys()):
+        if old_rel not in discovered_paths:
+            old_dist = chats_map[old_rel].get("distilled_path")
+            if old_dist and Path(old_dist).exists():
+                Path(old_dist).unlink()
+            del chats_map[old_rel]
+
+    for d in sorted(DISTILLED_DIR.rglob("*"), reverse=True):
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+
+    to_process = []
+    for item in discovered:
+        prev = chats_map.get(item["rel_path"])
+        expected_dist = compute_distilled_path(item).as_posix()
+        is_new_or_changed = (
+            (not prev)
+            or (prev.get("sha1") != item["sha1"])
+            or (prev.get("distilled_path") != expected_dist)
+            or (not Path(expected_dist).exists())
+        )
+        is_upgradeable = bool(api_key and prev and prev.get("model") == "extractive")
+        if is_new_or_changed or is_upgradeable:
+            priority = 1 if is_new_or_changed else 0
+            to_process.append((priority, item["mtime"], item))
+
+    to_process.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    pending_items = [x[2] for x in to_process]
+
+    # Build packed batches (<= 5 chats and <= 55KB per call)
+    packs = []
+    cur_pack = []
+    cur_chars = 0
+    for it in pending_items:
+        sz = min(len(it["text"]), MAX_PER_CHAT_CHARS)
+        if cur_pack and (len(cur_pack) >= PACK_MAX_CHATS or cur_chars + sz > PACK_MAX_CHARS):
+            packs.append(cur_pack)
+            cur_pack = []
+            cur_chars = 0
+        cur_pack.append(it)
+        cur_chars += sz
+    if cur_pack:
+        packs.append(cur_pack)
+
+    api_calls = 0
+    processed_count = 0
+    disabled_models: set[str] = set()
+    rate_limited_counts: Counter = Counter()
+
+    for pack in packs:
+        llm_results = None
+        used_model = "extractive"
+        available_models = [m for m in models if m not in disabled_models]
+
+        if api_key and available_models and api_calls < MAX_CALLS_PER_RUN:
+            if api_calls > 0:
+                time.sleep(RPM_SLEEP_SEC)
+            llm_results, used_model = call_gemini_pack(
+                pack, models, api_key, disabled_models, rate_limited_counts
+            )
+            api_calls += 1
+
+        by_path = {}
+        by_title = {}
+        if llm_results:
+            for r in llm_results:
+                rp = str(r.get("rel_path", "")).strip()
+                if rp:
+                    by_path[rp] = r
+                    by_title[Path(rp).stem.lower()] = r
+
+        for item in pack:
+            r = by_path.get(item["rel_path"]) or by_title.get(item["title"].lower())
+            if r:
+                explicit = parse_explicit_tracks(item["text"])
+                existing_mistakes = r.get("mistakes") or []
+                seen_keys = {
+                    (str(m.get("topic", "")).lower(), str(m.get("error", "")).lower())
+                    for m in existing_mistakes
+                }
+                for ex in explicit:
+                    if (ex["topic"].lower(), ex["error"].lower()) not in seen_keys:
+                        existing_mistakes.append(ex)
+
+                rec = {
+                    "sha1": item["sha1"],
+                    "subject": item["subject"],
+                    "title": item["title"],
+                    "date": item["date"],
+                    "mtime": item["mtime"],
+                    "model": used_model,
+                    "summary": str(r.get("summary", "")).strip(),
+                    "key_facts": [str(k).strip() for k in (r.get("key_facts") or []) if str(k).strip()],
+                    "concepts": [str(c).strip().lower() for c in (r.get("concepts") or []) if str(c).strip()],
+                    "mistakes": existing_mistakes,
+                    "mocks": r.get("mocks") or [],
+                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            else:
+                fb = extractive_fallback(item)
+                rec = {
+                    "sha1": item["sha1"],
+                    "subject": item["subject"],
+                    "title": item["title"],
+                    "date": item["date"],
+                    "mtime": item["mtime"],
+                    "model": "extractive",
+                    "summary": fb["summary"],
+                    "key_facts": fb["key_facts"],
+                    "concepts": fb["concepts"],
+                    "mistakes": fb["mistakes"],
+                    "mocks": [],
+                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+
+            old_dist = (chats_map.get(item["rel_path"]) or {}).get("distilled_path")
+            new_dist = write_distilled_card(item, rec)
+            if old_dist and old_dist != new_dist and Path(old_dist).exists():
+                Path(old_dist).unlink()
+
+            rec["distilled_path"] = new_dist
+            chats_map[item["rel_path"]] = rec
+            processed_count += 1
+
+    journal["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    JOURNAL_PATH.write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
+    rebuild_core_trackers(journal)
+
+    print(
+        f"distill.py complete: discovered={len(discovered)}, processed={processed_count}, "
+        f"api_calls={api_calls}, total_journal={len(chats_map)}"
+    )
+
+if __name__ == "__main__":
+    main()
+```
+
+Say **`2`** (or **`Next`**) when you're ready for File 2: **`semantic.py`**.
+
+## User
+
+2
+
+## Model
+
+**Exact filename (at repo root):** `semantic.py`
+
+This updated `semantic.py` is tuned for `gemini-embedding-001`'s `30,000 TPM` Free-Tier ceiling (`15`-doc batches with adaptive TPM pacing and partial-cache saving so an initial backfill never triggers `429` or loses progress), aligns `SUBJECT_ALIASES` with `build-kb.py`, and falls back deterministically to TF-IDF + tag similarity if `GEMINI_API_KEY` is unavailable.
+
+### File 2 of 5: `semantic.py`
+
+```python
+import base64
+import hashlib
+import json
+import math
+import os
+import re
+import struct
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+CHATS_DIR = Path("chats")
+DISTILLED_DIR = Path("distilled")
+KB_DIR = Path("kb")
+CORE_DIR = Path("core")
+TRACKER_DIR = Path("tracker")
+
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+EMBEDDINGS_PATH = TRACKER_DIR / "embeddings.json"
+GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
+SYNTHESIS_PATH = CORE_DIR / "Semantic Synthesis.md"
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+
+EMBED_MODEL = "gemini-embedding-001"
+EMBED_DIMS = 768
+EMBED_BATCH_SIZE = 15
+EMBED_SLEEP_SEC = float(os.environ.get("EMBED_SLEEP_SEC", "12.0"))
+MAX_EMBED_BATCHES = int(os.environ.get("EMBED_MAX_BATCHES", "15"))
+MAX_EMBED_TEXT_CHARS = 1800  # ~450 tokens max -> <= 6,750 tokens/batch (safe for 30K TPM)
+DUPLICATE_THRESHOLD = 0.90
+
+DEFAULT_SYNTH_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
+
+SUBJECT_ALIASES = {
+    "distilled": "distilled",
+    "maths": "maths",
+    "math": "maths",
+    "quant": "maths",
+    "quantitative-aptitude": "maths",
+    "reasoning": "reasoning",
+    "logical-reasoning": "reasoning",
+    "english": "english",
+    "general-awareness": "general-awareness",
+    "ga": "general-awareness",
+    "banking-ga": "general-awareness",
+    "gk": "general-awareness",
+    "books": "general-awareness",
+    "miscellaneous": "miscellaneous",
+    "misc": "miscellaneous",
+    "study-chats": "miscellaneous",
+    "general": "miscellaneous",
+}
+
+STOPWORDS = {
+    "this", "that", "with", "from", "have", "what", "when", "where", "which",
+    "your", "will", "into", "about", "there", "these", "those", "their", "then",
+    "than", "some", "such", "also", "only", "more", "most", "very", "just",
+    "like", "been", "were", "they", "them", "here", "each", "file", "part",
+    "chat", "distilled", "summary", "takeaways", "model", "user", "using",
+}
+
+def sha1_text(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
+
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+def sanitize_slug(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower() or "miscellaneous"
+
+def canonical_subject(raw: str) -> str:
+    s = sanitize_slug(raw)
+    return SUBJECT_ALIASES.get(s, s)
+
+def encode_f16_b64(vec: list[float]) -> str:
+    norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+    unit = [max(-65500.0, min(65500.0, float(v) / norm)) for v in vec]
+    raw = struct.pack(f"<{len(unit)}e", *unit)
+    return base64.b64encode(raw).decode("ascii")
+
+def decode_f16_b64(b64: str) -> list[float]:
+    raw = base64.b64decode(b64.encode("ascii"))
+    n = len(raw) // 2
+    return list(struct.unpack(f"<{n}e", raw))
+
+def cosine_dense(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if (na > 0 and nb > 0) else 0.0
+
+def tokenize(text: str) -> list[str]:
+    tokens = re.findall(r"[a-z0-9][a-z0-9_-]{2,}", text.lower())
+    return [t for t in tokens if t not in STOPWORDS]
+
+def normalize_stem(rel_path: str) -> str:
+    stem = Path(rel_path).stem.lower()
+    stem = re.sub(r"[\s_-]*\(?(?:part|p)\s*\d+(?:\s*of\s*\d+)?\)?$", "", stem).strip()
+    return stem
+
+def collect_documents(journal: dict) -> list[dict]:
+    docs = []
+    chats_journal = journal.get("chats", {})
+
+    # 1. Distilled chats (primary semantic units for chats/)
+    seen_chat_sources = set()
+    for chat_rel, rec in chats_journal.items():
+        dist_rel = rec.get("distilled_path", "")
+        if not dist_rel or not Path(dist_rel).exists():
+            continue
+        seen_chat_sources.add(chat_rel)
+        subj = canonical_subject(rec.get("subject", "miscellaneous"))
+        concepts = rec.get("concepts") or []
+        facts = " | ".join(rec.get("key_facts") or [])
+        mistakes = " ".join(
+            f"{m.get('subject', '')} {m.get('topic', '')} {m.get('error', '')} {m.get('action', '')}"
+            for m in (rec.get("mistakes") or [])
+        )
+        embed_text = (
+            f"Subject: {subj}\n"
+            f"Title: {rec.get('title', '')}\n"
+            f"Concepts: {', '.join(concepts)}\n"
+            f"Summary: {rec.get('summary', '')}\n"
+            f"Facts: {facts}\n"
+            f"Mistakes: {mistakes}"
+        )[:MAX_EMBED_TEXT_CHARS]
+
+        docs.append({
+            "doc_id": chat_rel,
+            "doc_type": "chat",
+            "subject": subj,
+            "title": rec.get("title", Path(chat_rel).stem),
+            "date": rec.get("date", ""),
+            "source_rel": chat_rel,
+            "distilled_rel": dist_rel,
+            "raw_url": f"{RAW_BASE}/{urllib.parse.quote(chat_rel)}",
+            "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(dist_rel)}",
+            "concepts": sorted({str(c).strip().lower() for c in concepts if str(c).strip()}),
+            "summary": rec.get("summary", ""),
+            "embed_text": embed_text,
+            "sha1": sha1_text(embed_text),
+            "stem_norm": normalize_stem(chat_rel),
+        })
+
+    # 2. Any un-distilled raw chat files (fallback)
+    if CHATS_DIR.exists():
+        for p in sorted(CHATS_DIR.rglob("*")):
+            if (
+                not p.is_file()
+                or p.suffix.lower() not in {".md", ".txt"}
+                or p.name.lower() == "readme.md"
+                or p.name.startswith(".")
+            ):
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            if rel in seen_chat_sources:
+                continue
+            txt = read_text_safe(p).strip()
+            if len(txt) < 40:
+                continue
+            txt_head = txt[:MAX_EMBED_TEXT_CHARS]
+            parts = p.relative_to(CHATS_DIR).parts
+            subj = canonical_subject(parts[0]) if len(parts) >= 2 else "miscellaneous"
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "chat",
+                "subject": subj,
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": "",
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": "",
+                "concepts": tokenize(p.stem)[:6],
+                "summary": txt_head[:260].replace("\n", " "),
+                "embed_text": f"Title: {p.stem}\nSubject: {subj}\n{txt_head}"[:MAX_EMBED_TEXT_CHARS],
+                "sha1": sha1_text(txt_head),
+                "stem_norm": normalize_stem(rel),
+            })
+
+    # 3. Core docs (excluding Semantic Synthesis itself to avoid self-feedback loop)
+    if CORE_DIR.exists():
+        for p in sorted(CORE_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            if p.name == SYNTHESIS_PATH.name:
+                continue
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            embed_text = f"Core Document: {p.stem}\n{txt}"[:MAX_EMBED_TEXT_CHARS]
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "core",
+                "subject": "core",
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": rel,
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "concepts": tokenize(p.stem)[:6],
+                "summary": txt[:260].replace("\n", " "),
+                "embed_text": embed_text,
+                "sha1": sha1_text(embed_text),
+                "stem_norm": normalize_stem(rel),
+            })
+
+    # 4. KB compendiums
+    if KB_DIR.exists():
+        for p in sorted(KB_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            headings = [ln.strip() for ln in txt.splitlines() if ln.strip().startswith("#")][:40]
+            head_block = "\n".join(headings) if headings else txt[:1200]
+            embed_text = f"Reference Book: {p.stem}\nOutline:\n{head_block}\n{txt[:700]}"[:MAX_EMBED_TEXT_CHARS]
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "kb",
+                "subject": "general-awareness",
+                "title": p.stem,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": "",
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": "",
+                "concepts": tokenize(p.stem + " " + head_block)[:8],
+                "summary": head_block[:260].replace("\n", " "),
+                "embed_text": embed_text,
+                "sha1": sha1_text(embed_text),
+                "stem_norm": normalize_stem(rel),
+            })
+
+    return docs
+
+def load_embeddings_cache() -> dict:
+    if EMBEDDINGS_PATH.exists():
+        try:
+            data = json.loads(read_text_safe(EMBEDDINGS_PATH))
+            if isinstance(data, dict):
+                data.setdefault("items", {})
+                return data
+        except Exception:
+            pass
+    return {"model": EMBED_MODEL, "dims": EMBED_DIMS, "items": {}}
+
+def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{EMBED_MODEL}:batchEmbedContents?key={urllib.parse.quote(api_key)}"
+    )
+    requests_payload = [
+        {
+            "model": f"models/{EMBED_MODEL}",
+            "content": {"parts": [{"text": t}]},
+            "taskType": "SEMANTIC_SIMILARITY",
+            "outputDimensionality": EMBED_DIMS,
+        }
+        for t in texts
+    ]
+    body = json.dumps({"requests": requests_payload}).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+    embs = raw.get("embeddings", [])
+    return [e.get("values", []) for e in embs]
+
+def refresh_embeddings(docs: list[dict], cache: dict, api_key: str) -> tuple[dict[str, list[float]], int]:
+    items = cache.get("items", {})
+    active_ids = {d["doc_id"] for d in docs}
+    for k in list(items.keys()):
+        if k not in active_ids:
+            del items[k]
+
+    need_api = []
+    for d in docs:
+        prev = items.get(d["doc_id"])
+        if not prev or prev.get("sha1") != d["sha1"] or not prev.get("vec_f16"):
+            need_api.append(d)
+
+    # Newest dated chats embedded first if initial backfill exceeds batch cap
+    need_api.sort(key=lambda d: (d["date"], d["doc_id"]), reverse=True)
+
+    api_batches = 0
+    if api_key and need_api:
+        for i in range(0, len(need_api), EMBED_BATCH_SIZE):
+            if api_batches >= MAX_EMBED_BATCHES:
+                break
+            batch = need_api[i : i + EMBED_BATCH_SIZE]
+            if api_batches > 0:
+                time.sleep(EMBED_SLEEP_SEC)
+
+            for attempt in range(2):
+                try:
+                    vecs = batch_embed_gemini([b["embed_text"] for b in batch], api_key)
+                    api_batches += 1
+                    if len(vecs) == len(batch):
+                        for doc, vec in zip(batch, vecs):
+                            if vec:
+                                items[doc["doc_id"]] = {
+                                    "sha1": doc["sha1"],
+                                    "vec_f16": encode_f16_b64(vec),
+                                }
+                    break
+                except urllib.error.HTTPError as e:
+                    err_txt = e.read().decode("utf-8", errors="ignore")[:200]
+                    print(f"[WARN] Embedding API HTTP {e.code}: {err_txt}")
+                    if e.code == 429 and attempt == 0:
+                        time.sleep(30.0)
+                        continue
+                    need_api = []  # Stop further batches cleanly on quota/fatal errors
+                    break
+                except Exception as e:
+                    print(f"[WARN] Embedding API failed: {e}")
+                    need_api = []
+                    break
+
+    dense_vecs = {}
+    for d in docs:
+        rec = items.get(d["doc_id"])
+        if rec and rec.get("sha1") == d["sha1"] and rec.get("vec_f16"):
+            try:
+                dense_vecs[d["doc_id"]] = decode_f16_b64(rec["vec_f16"])
+            except Exception:
+                pass
+
+    cache["model"] = EMBED_MODEL
+    cache["dims"] = EMBED_DIMS
+    cache["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cache["items"] = items
+    return dense_vecs, api_batches
+
+def build_tfidf_vectors(docs: list[dict]) -> dict[str, dict[str, float]]:
+    n_docs = max(1, len(docs))
+    doc_tokens = {}
+    df: Counter = Counter()
+    for d in docs:
+        toks = tokenize(d["embed_text"] + " " + " ".join(d["concepts"] * 2))
+        tf = Counter(toks)
+        doc_tokens[d["doc_id"]] = tf
+        for term in tf:
+            df[term] += 1
+
+    vecs = {}
+    for d in docs:
+        tf = doc_tokens[d["doc_id"]]
+        total = sum(tf.values()) or 1
+        w = {}
+        for term, cnt in tf.items():
+            idf = math.log((1.0 + n_docs) / (1.0 + df[term])) + 1.0
+            w[term] = (cnt / total) * idf
+        norm = math.sqrt(sum(v * v for v in w.values())) or 1.0
+        vecs[d["doc_id"]] = {t: val / norm for t, val in w.items()}
+    return vecs
+
+def cosine_sparse(a: dict[str, float], b: dict[str, float]) -> float:
+    if not a or not b:
+        return 0.0
+    if len(a) > len(b):
+        a, b = b, a
+    return sum(val * b.get(k, 0.0) for k, val in a.items())
+
+def jaccard_concepts(a: list[str], b: list[str]) -> float:
+    sa, sb = set(a), set(b)
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / len(sa | sb)
+
+def pair_similarity(d1: dict, d2: dict, dense_vecs: dict, tfidf_vecs: dict) -> tuple[float, list[str], str]:
+    id1, id2 = d1["doc_id"], d2["doc_id"]
+    tf_sim = cosine_sparse(tfidf_vecs.get(id1, {}), tfidf_vecs.get(id2, {}))
+    tag_sim = jaccard_concepts(d1["concepts"], d2["concepts"])
+    shared = sorted(set(d1["concepts"]) & set(d2["concepts"]))
+
+    v1, v2 = dense_vecs.get(id1), dense_vecs.get(id2)
+    if v1 and v2:
+        gem_sim = max(0.0, cosine_dense(v1, v2))
+        score = min(1.0, 0.80 * gem_sim + 0.12 * tf_sim + 0.08 * tag_sim)
+        return round(score, 4), shared, "gemini+hybrid"
+    score = min(1.0, 0.85 * tf_sim + 0.15 * tag_sim)
+    return round(score, 4), shared, "tfidf"
+
+def cluster_documents(docs: list[dict], dense_vecs: dict, tfidf_vecs: dict) -> list[dict]:
+    candidates = sorted(docs, key=lambda d: (d["doc_type"] != "chat", d["date"], d["doc_id"]), reverse=True)
+    clusters = []
+    max_cluster_size = 12
+    mostly_dense = bool(docs) and (len(dense_vecs) >= len(docs) * 0.7)
+    sim_threshold = 0.72 if mostly_dense else 0.24
+
+    for d in candidates:
+        best_idx = -1
+        best_sim = 0.0
+        for idx, cl in enumerate(clusters):
+            if len(cl["members"]) >= max_cluster_size:
+                continue
+            anchor = cl["anchor"]
+            sim, _, _ = pair_similarity(d, anchor, dense_vecs, tfidf_vecs)
+            if len(cl["members"]) > 1:
+                sims = [pair_similarity(d, m, dense_vecs, tfidf_vecs)[0] for m in cl["members"][:3]]
+                sim = sum(sims) / len(sims)
+            if sim >= sim_threshold and sim > best_sim:
+                best_sim = sim
+                best_idx = idx
+
+        if best_idx >= 0:
+            clusters[best_idx]["members"].append(d)
+        else:
+            clusters.append({"anchor": d, "members": [d]})
+
+    final_clusters = []
+    singletons = []
+    for cl in clusters:
+        if len(cl["members"]) >= 2:
+            final_clusters.append(cl["members"])
+        else:
+            singletons.extend(cl["members"])
+
+    if singletons:
+        by_subj = defaultdict(list)
+        for s in singletons:
+            by_subj[s["subject"]].append(s)
+        for members in by_subj.values():
+            for i in range(0, len(members), max_cluster_size):
+                final_clusters.append(members[i : i + max_cluster_size])
+
+    labeled = []
+    used_slugs = set()
+    for idx, members in enumerate(final_clusters, 1):
+        concept_counts: Counter = Counter()
+        subjects: Counter = Counter()
+        for m in members:
+            subjects[m["subject"]] += 1
+            for c in m["concepts"]:
+                concept_counts[c] += 1
+
+        top_terms = [w for w, _ in concept_counts.most_common(3)]
+        if not top_terms:
+            top_terms = tokenize(members[0]["title"])[:3] or [members[0]["subject"]]
+        label = " / ".join(t.replace("-", " ").title() for t in top_terms)
+        base_slug = re.sub(r"[^a-z0-9]+", "-", "-".join(top_terms).lower()).strip("-") or f"cluster-{idx}"
+        slug = base_slug
+        n = 2
+        while slug in used_slugs:
+            slug = f"{base_slug}-{n}"
+            n += 1
+        used_slugs.add(slug)
+
+        labeled.append({
+            "cluster_id": f"c{idx:03d}",
+            "slug": slug,
+            "label": label,
+            "subjects": sorted(subjects.keys()),
+            "concepts": [w for w, _ in concept_counts.most_common(8)],
+            "doc_ids": [m["doc_id"] for m in members],
+            "size": len(members),
+        })
+
+    labeled.sort(key=lambda c: c["size"], reverse=True)
+    return labeled
+
+def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str) -> str:
+    enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
+    active = [c for c in clusters if c["size"] >= 2][:4]
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
+    models = env_models or DEFAULT_SYNTH_MODELS
+
+    if not active:
+        return (
+            "# Cross-URL Semantic Synthesis\n\n"
+            f"> Updated `{now_str}` — Waiting for 2+ semantically connected chats to form active clusters.\n"
+        )
+
+    if enabled and api_key:
+        blocks = []
+        for cl in active:
+            member_notes = []
+            for did in cl["doc_ids"][:8]:
+                d = doc_map[did]
+                member_notes.append(f"- [{d['subject']}] {d['title']}: {d['summary'][:240]}")
+            blocks.append(
+                f"CLUSTER: {cl['label']} (slug: {cl['slug']}, subjects: {', '.join(cl['subjects'])})\n"
+                + "\n".join(member_notes)
+            )
+
+        prompt = (
+            "You are synthesizing cross-chat patterns for an SBI PO 2027 aspirant and builder.\n"
+            "For each semantic cluster below, write concise cross-URL insights: "
+            "(1) common thread uniting these chats across folders/dates, "
+            "(2) recurring gaps/mistakes or technical decisions, and "
+            "(3) one concrete next action.\n"
+            "Format cleanly in Markdown with ## headings per cluster.\n\n"
+            + "\n\n".join(blocks)
+        )
+        body = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.25},
+        }).encode("utf-8")
+
+        for model in models:
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+            )
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=75) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                cands = raw.get("candidates") or []
+                parts = (cands[0].get("content") or {}).get("parts") if cands else []
+                txt = (parts[0].get("text") or "").strip() if parts else ""
+                if txt:
+                    return (
+                        "# Cross-URL Semantic Synthesis\n\n"
+                        f"> Updated `{now_str}` | Engine: `{model}` | Clusters Synthesized: {len(active)}\n\n"
+                        + txt
+                        + "\n"
+                    )
+            except urllib.error.HTTPError as e:
+                print(f"[WARN] Synthesis model {model} HTTP {e.code}")
+                continue
+            except Exception as e:
+                print(f"[WARN] Synthesis model {model} failed: {e}")
+                continue
+
+    lines = [
+        "# Cross-URL Semantic Synthesis",
+        "",
+        f"> Updated `{now_str}` | Deterministic Semantic Summary | Active Clusters: {len(active)}",
+        "",
+    ]
+    for cl in active:
+        lines.append(f"## {cl['label']}")
+        lines.append(f"- **Cross-Folder Scope:** {', '.join(cl['subjects'])} ({cl['size']} linked docs)")
+        lines.append(f"- **Core Concepts:** {', '.join(cl['concepts'][:6])}")
+        for did in cl["doc_ids"][:5]:
+            d = doc_map[did]
+            lines.append(f"  - `{d['doc_id']}` — {d['summary'][:160]}")
+        lines.append("")
+    return "\n".join(lines)
+
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+```

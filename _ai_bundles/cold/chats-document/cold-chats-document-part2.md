@@ -2,19 +2,9 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 2/25]
+## FILE: `chats/document.md` [Part 2/34 · 1. RBI & Monetary Policy]
 
-**Answer:** Private banks and wholly owned subsidiaries of foreign banks
-
-SBI PO MAINS Exam 2023 · 2023 · Bank Board Governance · Static Banking & Finance
-
-104. **Statement Question based RBI tokenization.**
-
-**Answer:** Not provided in source
-
-SBI PO MAINS Exam 2023 · 2023 · Card Tokenization · Static Banking & Finance
-
-**2022 Examinations**
+## [Chapter Context: 1. RBI & Monetary Policy]
 
 105. **In April 2022, RBI's MPC released the 1st bi-monthly monetary policy of 2022-23. In MPC, what does 'M' stand for?**
 
@@ -615,3 +605,21 @@ IDBI PGDBF Assistant Manager Exam 2019 · 2019 · RBI Organization · Static Ban
 **Answer:** demonetization
 
 IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Demonetization Process · Static Banking & Finance
+
+204. **The bi-monthly policy is decided by which of the following?**
+
+**Answer:** RBI
+
+IDBI PGDBF Assistant Manager Exam 2019 · 2019 · Bi-monthly Policy · Static Banking & Finance
+
+205. **General Awareness Questions asked in RBI Grade B Prelims Exam**
+
+**Answer:** November 9, 2019 Exam are listed below. If you have any more questions from the exam, then kindly share it in the comment section.
+
+RBI Grade B Prelims Exam 2019 · 2019 · Exam Notification · Current Affairs
+
+206. **The Reserve Bank of India (RBI) announced a minimum equity capital of \_\_\_\_\_ crore to set up a small finance bank (SFB) under the 'on tap' license regimes?**
+
+**Answer:** Rs 200 crore
+
+RBI Grade B Prelims Exam 2019 · Shift 1 · 2019 · Bank Licensing Norms · Static Banking & Finance

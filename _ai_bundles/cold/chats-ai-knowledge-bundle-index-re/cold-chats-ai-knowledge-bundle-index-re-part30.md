@@ -5,22 +5,6 @@
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 30/40]
 
 ```python
-        sample_titles = []
-        for ent in entries:
-            for t in ent["titles"]:
-                base_t = re.sub(r"\s*\[Part \d+/\d+.*?\]", "", t)
-                if base_t not in sample_titles:
-                    sample_titles.append(base_t)
-                if len(sample_titles) >= 5:
-                    break
-            if len(sample_titles) >= 5:
-                break
-
-        g_lines = [
-            f"## Group: `{group_name}` ({len(entries)} cold bundle(s))",
-            f"- Topic Index: {' | '.join(topic_urls)}",
-        ]
-        if sample_titles:
             g_lines.append(f"- Includes: {', '.join(sample_titles)}")
         g_lines.append("")
         master_group_blocks.append("\n".join(g_lines))
@@ -579,4 +563,33 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div class="btns">
             <button class="good-btn" id="saveBrowserKeyBtn">Save Key Locally</button>
             <button id="clearBrowserKeyBtn">Forget Key</button>
+            <select id="liveModelSelect" style="width:auto;margin:0;padding:6px 10px;">
+              <option value="gemini-3.8-live">Live Voice: gemini-3.8-live</option>
+              <option value="gemini-3.1-flash-live-preview">Live Voice: gemini-3.1-flash-live-preview</option>
+            </select>
+          </div>
+          <div class="meta" id="keyStatusMsg"></div>
+        </div>
+      </div>
+
+      <!-- Practice & Progress Stats -->
+      <div class="stats-grid" id="speakingStats"></div>
+
+      <!-- Practice Studio Card -->
+      <div class="card">
+        <div class="row">
+          <div>
+            <div class="title" id="scenarioTitle">Practice Drill</div>
+            <div class="meta" id="scenarioCat"></div>
+          </div>
+          <div class="btns">
+            <button id="nextScenarioBtn">Next Prompt</button>
+            <button id="toggleHintBtn">Show Framework</button>
+          </div>
+        </div>
+        <div style="margin-top:10px;font-size:0.95rem;" id="scenarioPrompt"></div>
+        <div class="coach-box hidden" id="scenarioHintBox"></div>
+
+        <div style="margin-top:12px;">
+          <div class="btns">
 ```
