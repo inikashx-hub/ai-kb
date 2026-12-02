@@ -27,6 +27,25 @@ EXCLUDED_SUBJECTS = {
     if s.strip()
 }
 
+SUBJECT_ALIASES = {
+    "maths": "maths",
+    "math": "maths",
+    "quant": "maths",
+    "quantitative-aptitude": "maths",
+    "reasoning": "reasoning",
+    "logical-reasoning": "reasoning",
+    "english": "english",
+    "general-awareness": "general-awareness",
+    "ga": "general-awareness",
+    "banking-ga": "general-awareness",
+    "gk": "general-awareness",
+    "books": "general-awareness",
+    "miscellaneous": "miscellaneous",
+    "misc": "miscellaneous",
+    "study-chats": "miscellaneous",
+    "general": "miscellaneous",
+}
+
 # Turn-segment delta settings (6 units / 75KB keeps sync requests well under 180s timeout)
 SEGMENT_TRIGGER_CHARS = 28_000
 SEGMENT_TARGET_CHARS = 38_000
@@ -36,6 +55,7 @@ PACK_MAX_CHARS = 75_000
 MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", os.environ.get("MAX_DISTILL_PER_RUN", "16")))
 RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "15.0"))
 MEGA_DISTILLED_SPLIT_CHARS = 22_000
+COMPENDIUM_MIN_CHARS = 40_000
 
 DEFAULT_MODELS = [
     "gemini-4-hydrogen",
@@ -160,11 +180,19 @@ RESPONSE_SCHEMA = {
     "required": ["items"],
 }
 
+
 def sha1_text(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
 
+
 def read_text_safe(p: Path) -> str:
     return p.read_text(encoding="utf-8", errors="ignore")
+
+
+def clean_display_title(raw_title: str) -> str:
+    cleaned = re.sub(r"\[(kb|core)\]", "", str(raw_title or ""), flags=re.IGNORECASE)
+    return " ".join(cleaned.split()).strip() or str(raw_title or "Untitled")
+
 
 def strip_fence(s: str) -> str:
     fence = "`" * 3
@@ -172,6 +200,7 @@ def strip_fence(s: str) -> str:
     s = re.sub(rf"^{fence}(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
     s = re.sub(rf"\n?{fence}\s*$", "", s)
     return s.strip()
+
 
 def trim_unit_text(text: str, limit: int = MAX_UNIT_CHARS) -> str:
     if len(text) <= limit:
@@ -183,6 +212,7 @@ def trim_unit_text(text: str, limit: int = MAX_UNIT_CHARS) -> str:
         + "\n\n[... oversized single turn middle trimmed for batch budget ...]\n\n"
         + text[-tail:].lstrip()
     )
+
 
 def canonicalize_subject_and_topic(raw_subj: str, raw_topic: str) -> tuple[str, str]:
     s_low = (raw_subj or "").strip().lower()
@@ -215,6 +245,7 @@ def canonicalize_subject_and_topic(raw_subj: str, raw_topic: str) -> tuple[str, 
             return subj, best_canon
     return subj, t_clean
 
+
 def get_git_commit_timestamps() -> dict[str, tuple[float, str]]:
     result: dict[str, tuple[float, str]] = {}
     try:
@@ -243,6 +274,7 @@ def get_git_commit_timestamps() -> dict[str, tuple[float, str]]:
         pass
     return result
 
+
 def resolve_timestamp_and_date(
     text: str, rel_path: str, p: Path, git_dates: dict[str, tuple[float, str]]
 ) -> tuple[float, str]:
@@ -260,14 +292,61 @@ def resolve_timestamp_and_date(
     st_m = p.stat().st_mtime
     return st_m, datetime.fromtimestamp(st_m, tz=timezone.utc).strftime("%Y-%m-%d")
 
+
 def sanitize_slug(name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower() or "miscellaneous"
+
 
 def infer_subject(rel_path: str) -> str:
     parts = Path(rel_path).parts
     if len(parts) >= 3 and parts[0] == "chats":
-        return sanitize_slug(parts[1])
+        slug = sanitize_slug(parts[1])
+        return SUBJECT_ALIASES.get(slug, slug)
     return "miscellaneous"
+
+
+def find_user_turn_offsets(text: str) -> list[int]:
+    """CommonMark fence-aware detector for ## User turn boundaries."""
+    offsets: list[int] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    pos = 0
+
+    for ln in text.splitlines(keepends=True):
+        s = ln.rstrip("\r\n")
+        if not in_fence:
+            m_f = re.match(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$", s)
+            if m_f and not (m_f.group(1).startswith("`") and "`" in (m_f.group(2) or "")):
+                in_fence = True
+                fence_char = m_f.group(1)[0]
+                fence_len = len(m_f.group(1))
+            elif re.match(r"^##\s+User\b", s):
+                offsets.append(pos)
+        else:
+            if re.match(rf"^[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", s):
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+        pos += len(ln)
+    return offsets
+
+
+def is_non_chat_compendium(text: str) -> bool:
+    """Detect oversized reference books/question banks accidentally placed in chats/."""
+    if len(text) <= COMPENDIUM_MIN_CHARS:
+        return False
+    if find_user_turn_offsets(text) or re.search(r"(?m)^##\s+Model\b", text):
+        return False
+
+    head = text[:30_000]
+    head_low = head.lower()
+    if "table of contents" in head_low or "included topic chapters" in head_low:
+        return True
+    q_count = len(re.findall(r"(?m)^(?:\*\*?)?Q?\d{1,4}[.)]\s+\S", head))
+    ans_count = len(re.findall(r"(?mi)\bAnswer\s*:", head))
+    return q_count >= 8 and ans_count >= 5
+
 
 def discover_chat_files() -> list[dict]:
     if not CHATS_DIR.exists():
@@ -288,18 +367,22 @@ def discover_chat_files() -> list[dict]:
         txt = read_text_safe(p).strip()
         if len(txt) < 40:
             continue
+        if is_non_chat_compendium(txt):
+            print(f"[INFO] Skipping non-chat compendium in chats/ (handled by semantic.py & build-kb.py): {rel}")
+            continue
         ts, d_str = resolve_timestamp_and_date(txt, rel, p, git_dates)
         out.append({
             "rel_path": rel,
             "path": p,
             "subject": subj,
-            "title": p.stem,
+            "title": clean_display_title(p.stem),
             "mtime": ts,
             "date": d_str,
             "text": txt,
             "sha1": sha1_text(txt),
         })
     return out
+
 
 def split_chat_into_segments(rel_path: str, text: str) -> list[dict]:
     if len(text) <= SEGMENT_TRIGGER_CHARS:
@@ -311,12 +394,11 @@ def split_chat_into_segments(rel_path: str, text: str) -> list[dict]:
             "sha1": sha1_text(text),
         }]
 
-    user_matches = list(re.finditer(r"(?m)^##\s+User\b", text))
-    if len(user_matches) >= 2:
+    turn_offsets = find_user_turn_offsets(text)
+    if len(turn_offsets) >= 2:
         blocks = []
-        for idx, m in enumerate(user_matches):
-            start = m.start()
-            end = user_matches[idx + 1].start() if idx + 1 < len(user_matches) else len(text)
+        for idx, start in enumerate(turn_offsets):
+            end = turn_offsets[idx + 1] if idx + 1 < len(turn_offsets) else len(text)
             blk = text[start:end].strip()
             if blk:
                 blocks.append((idx + 1, blk))
@@ -390,6 +472,7 @@ def split_chat_into_segments(rel_path: str, text: str) -> list[dict]:
         segments[0]["turn_range"] = "Full"
     return segments
 
+
 def parse_explicit_tracks(text: str) -> list[dict]:
     hits = []
     for m in TRACK_RE.finditer(text):
@@ -402,6 +485,7 @@ def parse_explicit_tracks(text: str) -> list[dict]:
             "action": m.group(5).strip(),
         })
     return hits
+
 
 def extractive_fallback(unit: dict) -> dict:
     text = unit["text"]
@@ -442,6 +526,7 @@ def extractive_fallback(unit: dict) -> dict:
         "model": "extractive",
     }
 
+
 def is_daily_quota_error(full_err_txt: str) -> bool:
     low = full_err_txt.lower()
     return any(tok in low for tok in (
@@ -451,6 +536,7 @@ def is_daily_quota_error(full_err_txt: str) -> bool:
         "rpd",
         "daily",
     ))
+
 
 def call_gemini_pack(
     pack_units: list[dict],
@@ -542,6 +628,7 @@ def call_gemini_pack(
 
     return None, "extractive"
 
+
 def load_journal() -> dict:
     if JOURNAL_PATH.exists():
         try:
@@ -553,12 +640,14 @@ def load_journal() -> dict:
             pass
     return {"version": 3, "updated_at": "", "chats": {}}
 
+
 def compute_distilled_base_path(item: dict) -> Path:
     rel_under_chats = item["path"].relative_to(CHATS_DIR)
     if len(rel_under_chats.parts) == 1:
         return DISTILLED_DIR / item["subject"] / f"{rel_under_chats.stem}.md"
     sub_rel = rel_under_chats.relative_to(rel_under_chats.parts[0]).with_suffix(".md")
     return DISTILLED_DIR / item["subject"] / sub_rel
+
 
 def render_segment_markdown(seg: dict, subj: str) -> str:
     out = [f"### {seg['turn_range']} (`{seg['model']}`)", seg.get("summary", "").strip(), ""]
@@ -574,6 +663,7 @@ def render_segment_markdown(seg: dict, subj: str) -> str:
         )
     out.append("")
     return "\n".join(out)
+
 
 def write_distilled_cards(item: dict, chat_rec: dict, old_part_paths: list[str]) -> tuple[str, list[str]]:
     subj = item["subject"]
@@ -675,6 +765,7 @@ def write_distilled_cards(item: dict, chat_rec: dict, old_part_paths: list[str])
         exec_txt = exec_txt[:9400].rstrip() + "\n"
     main_file.write_text(exec_txt + "\n", encoding="utf-8")
     return main_file.as_posix(), created_parts
+
 
 def rebuild_core_trackers(journal: dict) -> None:
     CORE_DIR.mkdir(parents=True, exist_ok=True)
@@ -810,6 +901,7 @@ def rebuild_core_trackers(journal: dict) -> None:
     ]
     (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
 
+
 def migrate_legacy_entry(prev: dict | None, item: dict, segments: list[dict]) -> dict[str, dict]:
     cached_by_sha: dict[str, dict] = {}
     if not prev:
@@ -832,6 +924,7 @@ def migrate_legacy_entry(prev: dict | None, item: dict, segments: list[dict]) ->
             "distilled_at": prev.get("distilled_at", ""),
         }
     return cached_by_sha
+
 
 def merge_chat_segments(item: dict, seg_records: list[dict]) -> dict:
     concepts = []
@@ -904,6 +997,7 @@ def merge_chat_segments(item: dict, seg_records: list[dict]) -> dict:
         "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
+
 def main() -> None:
     TRACKER_DIR.mkdir(parents=True, exist_ok=True)
     DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
@@ -918,7 +1012,7 @@ def main() -> None:
     discovered = discover_chat_files()
     discovered_paths = {d["rel_path"] for d in discovered}
 
-    # Prune deleted OR newly excluded (miscellaneous) chats & distilled cards
+    # Prune deleted, newly excluded (miscellaneous), or non-chat compendium entries
     for old_rel in list(chats_map.keys()):
         if old_rel not in discovered_paths:
             old_rec = chats_map[old_rel]
@@ -942,7 +1036,14 @@ def main() -> None:
 
         expected_main = compute_distilled_base_path(item).as_posix()
         files_missing = not Path(expected_main).exists()
-        need_any_write = files_missing or (not prev) or (prev.get("sha1") != item["sha1"]) or (prev.get("distilled_path") != expected_main)
+        need_any_write = (
+            files_missing
+            or (not prev)
+            or (prev.get("sha1") != item["sha1"])
+            or (prev.get("distilled_path") != expected_main)
+            or (prev.get("subject") != item["subject"])
+            or (prev.get("title") != item["title"])
+        )
 
         chat_segments_plan[rel] = (item, segments, cached_by_sha, need_any_write)
 
@@ -1123,6 +1224,7 @@ def main() -> None:
         f"segments_processed={units_processed}, chats_written={chats_written}, "
         f"api_calls={api_calls}, total_journal={len(chats_map)}"
     )
+
 
 if __name__ == "__main__":
     main()
