@@ -1,11 +1,9 @@
-import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import urllib.parse
-from collections import defaultdict
 from datetime import date, datetime
 from fnmatch import fnmatch
 from pathlib import Path
@@ -24,14 +22,20 @@ AUDIO_MANIFEST_PATH = AUDIO_DIR / "manifest.json"
 AUDIO_MANIFEST_TRACKER = TRACKER_DIR / "audio_manifest.json"
 
 ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
-MAX_PART_BYTES = 35_000          # Fits inside Playground's URL-context browse limit
-MAX_INDEX_BYTES = 30_000         # Safe ceiling for llms.txt & llms-<group>.txt shards
-MAX_SEMANTIC_PACK_BYTES = 32_000
-MAX_URLS_PER_PROMPT = 20         # Google AI Studio URL Context cap per prompt
-MAX_RECENT_FILE_BYTES = 25_000
-MAX_RECENT_TOTAL_BYTES = 34_000
-MAX_RECENT_DIGEST_BYTES = 24_000
+MAX_PART_BYTES = int(os.environ.get("KB_MAX_PART_BYTES", "350000"))          # 350 KB per URL
+MAX_INDEX_BYTES = int(os.environ.get("KB_MAX_INDEX_BYTES", "60000"))         # Topic/llms index cap
+MAX_SEMANTIC_PACK_BYTES = int(os.environ.get("KB_MAX_SEMANTIC_BYTES", "120000"))
+MAX_URLS_PER_PROMPT = 20                                                      # Gemini URL Context cap
+MAX_RECENT_FILE_BYTES = 60_000
+MAX_RECENT_TOTAL_BYTES = 200_000
+MAX_RECENT_DIGEST_BYTES = 60_000
 RECENT_DAYS = 14
+
+EXCLUDED_HOT_SUBJECTS = {
+    s.strip().lower()
+    for s in os.environ.get("KB_EXCLUDE_HOT_SUBJECTS", "miscellaneous").split(",")
+    if s.strip()
+}
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
 BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
@@ -85,6 +89,34 @@ def load_json_safe(p: Path, default):
     return default
 
 
+def get_git_created_timestamps() -> dict[Path, float]:
+    """First-added commit timestamp per path for stable oldest-first chronological packing."""
+    created: dict[Path, float] = {}
+    try:
+        out = subprocess.check_output(
+            ["git", "log", "--diff-filter=A", "--reverse", "--name-only", "--format=__TS__:%ct"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        cur_ts = 0.0
+        for raw_line in out.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("__TS__:"):
+                try:
+                    cur_ts = float(line[7:])
+                except ValueError:
+                    pass
+            else:
+                p = Path(line)
+                if p not in created and cur_ts > 0:
+                    created[p] = cur_ts
+    except Exception:
+        pass
+    return created
+
+
 def get_git_recent_dates(days: int) -> dict[Path, date]:
     recent_map: dict[Path, date] = {}
     try:
@@ -126,6 +158,44 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
 
 def clean_chat_wrapper(text: str) -> str:
     return re.sub(r"^---\s*START OF FILE.*?---\s*\n+", "", text, flags=re.MULTILINE).strip()
+
+
+def compact_outside_fences(text: str) -> str:
+    """Zero-loss whitespace & divider compaction outside fenced code blocks."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+    out: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    blank_streak = 0
+
+    for ln in lines:
+        if not in_fence:
+            m = re.match(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$", ln)
+            if m and not (m.group(1).startswith("`") and "`" in (m.group(2) or "")):
+                in_fence = True
+                fence_char = m.group(1)[0]
+                fence_len = len(m.group(1))
+                blank_streak = 0
+                out.append(ln)
+                continue
+            s = ln.strip()
+            if s in {"---", "***", "___"}:
+                continue
+            if not s:
+                blank_streak += 1
+                if blank_streak <= 1:
+                    out.append("")
+            else:
+                blank_streak = 0
+                out.append(ln.rstrip())
+        else:
+            out.append(ln)
+            if re.match(rf"^[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", ln):
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+    return "\n".join(out).strip()
 
 
 def strip_md_noise(line: str) -> str:
@@ -242,69 +312,103 @@ def split_utf8_safe(text: str, max_bytes: int) -> list[str]:
 
 
 def split_plain_large_body(body: str, max_bytes: int, context_prefix: str = "") -> list[str]:
+    """Fence-aware ~350 KB splitter that prefers clean ## User / heading boundaries."""
     if utf8_len(body) <= max_bytes and not context_prefix:
         return [body]
 
     budget = max(4_000, max_bytes - utf8_len(context_prefix) - 64)
+    lines = body.splitlines(keepends=True)
+    n = len(lines)
+    if n == 0:
+        return [body]
+
+    # Precompute fence state entering each line (CommonMark fence-aware)
+    in_fence_at: list[bool] = []
+    fence_hdr_at: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    active_hdr = ""
+
+    for ln in lines:
+        in_fence_at.append(in_fence)
+        fence_hdr_at.append(active_hdr if in_fence else "")
+        s = ln.rstrip("\r\n")
+        if not in_fence:
+            m = re.match(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$", s)
+            if m and not (m.group(1).startswith("`") and "`" in (m.group(2) or "")):
+                in_fence = True
+                fence_char = m.group(1)[0]
+                fence_len = len(m.group(1))
+                active_hdr = s
+        else:
+            if re.match(rf"^[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", s):
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+                active_hdr = ""
+
     chunks: list[str] = []
-    buf: list[str] = []
-    buf_bytes = 0
-    open_fence: str | None = None
+    start = 0
+    soft_floor = int(budget * 0.55)
 
-    def flush(add_context: bool):
-        nonlocal buf, buf_bytes
-        if not buf:
-            return
-        text_out = "".join(buf).strip()
-        if open_fence is not None:
-            text_out += f"\n{FENCE}"
-        if text_out:
-            chunks.append(text_out)
-        buf = []
-        buf_bytes = 0
-        if add_context:
-            prefix = ""
-            if context_prefix:
-                prefix += context_prefix + "\n\n"
-            if open_fence is not None:
-                prefix += f"{FENCE}{open_fence}\n"
-            if prefix:
-                buf.append(prefix)
-                buf_bytes = utf8_len(prefix)
+    while start < n:
+        prefix = ""
+        if chunks and context_prefix:
+            prefix += context_prefix + "\n\n"
+        if in_fence_at[start]:
+            hdr = fence_hdr_at[start] or FENCE
+            prefix += hdr + "\n"
 
-    for ln in body.splitlines(keepends=True):
-        stripped = ln.strip()
-        ln_bytes = utf8_len(ln)
-
-        if ln_bytes > budget:
-            if buf:
-                flush(add_context=True)
-            for piece in split_utf8_safe(ln, budget):
-                ctx = (context_prefix + "\n\n") if (chunks and context_prefix) else ""
-                if open_fence is not None:
-                    ctx += f"{FENCE}{open_fence}\n"
-                chunk_text = (ctx + piece).strip()
-                if open_fence is not None:
-                    chunk_text += f"\n{FENCE}"
-                chunks.append(chunk_text)
+        cur_bytes = utf8_len(prefix)
+        if cur_bytes + utf8_len(lines[start]) > budget:
+            # Single gigantic line fallback
+            raw_ln = lines[start]
+            for piece in split_utf8_safe(raw_ln, max(2_000, budget - utf8_len(prefix) - 32)):
+                part = (prefix + piece).strip()
+                if in_fence_at[start]:
+                    part += f"\n{FENCE}"
+                if part:
+                    chunks.append(part)
+            start += 1
             continue
 
-        if buf_bytes + ln_bytes > budget and buf:
-            flush(add_context=True)
+        best_turn = -1
+        best_head = -1
+        best_blank = -1
+        best_line = -1
+        end = start
 
-        buf.append(ln)
-        buf_bytes += ln_bytes
+        while end < n:
+            ln = lines[end]
+            lb = utf8_len(ln)
+            if end > start and cur_bytes + lb > budget:
+                break
+            if end > start and cur_bytes >= soft_floor and not in_fence_at[end]:
+                if re.match(r"^##\s+User\b", ln):
+                    best_turn = end
+                elif re.match(r"^#{1,2}\s+\S", ln):
+                    best_head = end
+                elif ln.strip() == "":
+                    best_blank = end + 1
+                best_line = end
+            cur_bytes += lb
+            end += 1
 
-        if stripped.startswith(FENCE):
-            if open_fence is None:
-                open_fence = stripped[3:].strip()
-            else:
-                open_fence = None
+        if end >= n:
+            chunk = (prefix + "".join(lines[start:n])).strip()
+            if chunk:
+                chunks.append(chunk)
+            break
 
-    if buf:
-        text_out = "".join(buf).strip()
-        if text_out:
-            chunks.append(text_out)
+        split_idx = next((c for c in (best_turn, best_head, best_blank, best_line, end) if c > start), end)
+        chunk = (prefix + "".join(lines[start:split_idx])).rstrip()
+        if split_idx < n and in_fence_at[split_idx]:
+            tok = (fence_hdr_at[split_idx].lstrip()[:3]) if fence_hdr_at[split_idx] else FENCE
+            chunk += f"\n{tok}"
+        if chunk.strip():
+            chunks.append(chunk.strip())
+        start = split_idx
 
     return chunks or [body]
 
@@ -381,51 +485,86 @@ def make_preview(text: str) -> str:
 def extract_doc_info(
     path: Path, text: str, fallback_title: str = "", known_chapters: list[tuple[int, str]] | None = None
 ) -> dict:
-    h1_match = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
-    title = h1_match.group(1).strip() if h1_match else (fallback_title or path.stem)
+    """Fence-aware metadata extractor so code blocks never leak fake ## User or ### headings."""
+    lines = text.splitlines()
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
 
+    title = fallback_title or path.stem
+    found_h1 = False
     updated_date = None
-    upd_match = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", text)
-    if upd_match:
-        try:
-            updated_date = datetime.strptime(upd_match.group(1), "%Y-%m-%d").date()
-        except ValueError:
-            updated_date = None
+    is_chat = False
+    prompts: list[str] = []
+    sections: list[str] = []
+    seen_sec: set[str] = set()
+    skip_h3 = {"conclusion", "summary", "summary checklist before applying:"}
 
-    is_chat = bool(re.search(r"^##\s+(User|Model)\s*$", text, re.MULTILINE))
-    prompts, sections = [], []
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        if not in_fence:
+            m_f = re.match(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$", ln)
+            if m_f and not (m_f.group(1).startswith("`") and "`" in (m_f.group(2) or "")):
+                in_fence = True
+                fence_char = m_f.group(1)[0]
+                fence_len = len(m_f.group(1))
+                i += 1
+                continue
 
-    if is_chat:
-        raw_prompts = re.findall(
-            r"^##\s+User\s*\n+(.*?)(?=\n+---|\n+##\s+Model|\Z)",
-            text,
-            re.DOTALL | re.MULTILINE,
-        )
-        for p in raw_prompts[:4]:
-            compact = " ".join(p.split())
-            if compact:
-                prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
+            if not found_h1:
+                m_h1 = re.match(r"^#\s+(.+)$", ln)
+                if m_h1:
+                    title = m_h1.group(1).strip()
+                    found_h1 = True
 
-        h3s = re.findall(r"^###\s+(.+)$", text, re.MULTILINE)
-        skip = {"conclusion", "summary", "summary checklist before applying:"}
-        sections = [h.strip()[:90] for h in h3s if h.strip().lower() not in skip][:8]
-    else:
-        seen = set()
-        for line in text.splitlines():
-            for ch in find_chapter_markers(line, known_chapters):
-                if ch not in seen:
-                    seen.add(ch)
-                    sections.append(ch)
-                    if len(sections) >= 12:
-                        break
-            if len(sections) >= 12:
-                break
+            if updated_date is None and "**Updated:**" in ln:
+                m_upd = re.search(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})", ln)
+                if m_upd:
+                    try:
+                        updated_date = datetime.strptime(m_upd.group(1), "%Y-%m-%d").date()
+                    except ValueError:
+                        updated_date = None
+
+            if re.match(r"^##\s+(User|Model)\s*$", ln):
+                is_chat = True
+                if re.match(r"^##\s+User\s*$", ln) and len(prompts) < 5:
+                    j = i + 1
+                    p_buf: list[str] = []
+                    while j < len(lines) and not re.match(r"^(---|##\s+(Model|User|Other)\b)", lines[j].strip()):
+                        s = lines[j].strip()
+                        if s and not s.startswith("[Attachment:"):
+                            p_buf.append(s)
+                            if len(" ".join(p_buf)) >= 120:
+                                break
+                        j += 1
+                    compact = " ".join(" ".join(p_buf).split())
+                    if compact:
+                        prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
+            elif re.match(r"^###\s+(.+)$", ln):
+                h3 = ln.lstrip("#").strip()
+                if h3 and h3.lower() not in skip_h3 and h3 not in seen_sec and len(sections) < 8:
+                    seen_sec.add(h3)
+                    sections.append(h3[:90])
+            elif not is_chat and len(sections) < 12:
+                for ch in find_chapter_markers(ln, known_chapters):
+                    if ch not in seen_sec:
+                        seen_sec.add(ch)
+                        sections.append(ch)
+                        if len(sections) >= 12:
+                            break
+        else:
+            if re.match(rf"^[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", ln):
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+        i += 1
 
     return {
         "title": title,
         "updated_date": updated_date,
-        "prompts": prompts,
-        "sections": sections,
+        "prompts": prompts[:4],
+        "sections": sections[:12],
         "preview": make_preview(text) if not is_chat else "",
         "is_chat": is_chat,
     }
@@ -549,11 +688,22 @@ def write_hot_core_bundles(hot_core_items: list[dict]) -> list[str]:
     return urls
 
 
+def sort_items_oldest_first(items: list[dict]) -> list[dict]:
+    return sorted(
+        items,
+        key=lambda x: (float(x.get("created_ts", 0.0)), x["path"].as_posix(), int(x.get("part_idx", 0))),
+    )
+
+
 def write_cold_chunks(
     group_name: str, items: list[dict], graph: dict, doc_to_pack_urls: dict[str, list[str]]
 ) -> tuple[list[dict], dict[str, list[str]]]:
+    ordered_items = sort_items_oldest_first(items)
+    group_dir = COLD_DIR / group_name
+    group_dir.mkdir(parents=True, exist_ok=True)
+
     chunks, current_blocks, current_meta, current_size = [], [], [], 0
-    for item in items:
+    for item in ordered_items:
         block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
         block_size = utf8_len(block)
         if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1500):
@@ -579,11 +729,11 @@ def write_cold_chunks(
                 link_lines.append(f"- [{ln['subject']}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}")
             link_lines.append("")
 
-        content = f"# Cold Knowledge Bundle: {group_name}{suffix}\n" + "\n".join(link_lines) + "".join(blocks)
-        short_hash = hashlib.md5(content.encode("utf-8")).hexdigest()[:8]
-        filename = f"cold-{group_name}{suffix}.{short_hash}.md"
-        (COLD_DIR / filename).write_text(content, encoding="utf-8")
-        url = f"{RAW_BASE}/_ai_bundles/cold/{filename}"
+        content = f"# Cold Knowledge Bundle: {group_name}{suffix} (Oldest-First)\n" + "\n".join(link_lines) + "".join(blocks)
+        # Stable filename (no rotating hash -> prevents git rename/rename conflicts & repo bloat)
+        filename = f"cold-{group_name}{suffix}.md"
+        (group_dir / filename).write_text(content, encoding="utf-8")
+        url = f"{RAW_BASE}/_ai_bundles/cold/{group_name}/{filename}"
 
         titles, prompts, sections, previews = [], [], [], []
         per_doc_details = []
@@ -748,7 +898,7 @@ def write_2level_llms_index(
         shards: list[list[str]] = []
         cur, cur_size = [], 0
         header_base = [
-            f"# Topic Cold Index: {group_name} ({len(entries)} cold bundle(s))",
+            f"# Topic Cold Index: {group_name} ({len(entries)} cold bundle(s), 350 KB/URL, Oldest-First)",
             "# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.",
             "",
         ]
@@ -791,10 +941,10 @@ def write_2level_llms_index(
         master_group_blocks.append("\n".join(g_lines))
 
     master_header = [
-        "# Knowledge Base Master Directory (2-Level + Semantic Index)",
+        "# Knowledge Base Master Directory (2-Level + Semantic Index · 350 KB/URL Oldest-First)",
         f"# Inter-URL Semantic Map ({len(semantic_clusters)} clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
         f"# Hot Core: {' | '.join(hot_core_urls)}",
-        f"# Hot Recent (14d Digest): {RAW_BASE}/_ai_bundles/hot-recent.md",
+        f"# Hot Recent (14d Study Digest): {RAW_BASE}/_ai_bundles/hot-recent.md",
         f"# 1-Turn Static Packs List: {RAW_BASE}/_ai_bundles/packs-list.txt",
         "",
         "## Routing Instructions",
@@ -815,13 +965,15 @@ def write_2level_llms_index(
     return doc_to_cold_urls
 
 
-def write_pack_topic_index(pack_name: str, pack_title: str, part_entries: list[dict]) -> list[str]:
+def write_pack_topic_index(
+    pack_name: str, subj_slug: str, pack_title: str, part_entries: list[dict]
+) -> list[str]:
     entry_blocks = []
     total = len(part_entries)
     for idx, ent in enumerate(part_entries, start=1):
         el = [
             f"- URL: {ent['url']}",
-            f"  Part: {idx}/{total}",
+            f"  Part: {idx}/{total} ({ent['kb_size']:.1f} KB)",
             f"  Files/Parts: {' | '.join(ent['titles'])}",
         ]
         if ent["prompts"]:
@@ -844,17 +996,20 @@ def write_pack_topic_index(pack_name: str, pack_title: str, part_entries: list[d
     if cur:
         chunks.append(cur)
 
+    subj_dir = PACKS_DIR / subj_slug
+    subj_dir.mkdir(parents=True, exist_ok=True)
+
     index_urls = []
     for idx, blks in enumerate(chunks, start=1):
         suffix = f"-p{idx}" if len(chunks) > 1 else ""
         fname = f"{pack_name}-index{suffix}.md"
         header = [
-            f"# Topic Index: {pack_title} ({total} Parts)",
+            f"# Topic Index: {pack_title} ({total} Parts · 350 KB/URL · Oldest-First)",
             f"# This pack has > {MAX_URLS_PER_PROMPT} parts. Output ONLY the 1 to 8 most relevant Part URLs below for the user's question.",
             "",
         ]
-        (PACKS_DIR / fname).write_text("\n".join(header + blks), encoding="utf-8")
-        index_urls.append(f"{RAW_BASE}/_ai_bundles/packs/{fname}")
+        (subj_dir / fname).write_text("\n".join(header + blks), encoding="utf-8")
+        index_urls.append(f"{RAW_BASE}/_ai_bundles/packs/{subj_slug}/{fname}")
     return index_urls
 
 
@@ -866,10 +1021,13 @@ def write_static_packs(
     doc_to_pack_urls: dict[str, list[str]] = {}
     pack_related_urls: dict[str, list[dict]] = {}
 
-    planned_chunks: dict[str, list[tuple[list[str], list[dict], str, str]]] = {}
+    planned_chunks: dict[str, list[tuple[list[str], list[dict], str, str, str]]] = {}
     for pack_name, items in sorted(pack_items.items()):
+        subj_slug = pack_meta[pack_name]["subject_slug"]
+        ordered_items = sort_items_oldest_first(items)
+
         chunks, current_blocks, current_meta, current_size = [], [], [], 0
-        for item in items:
+        for item in ordered_items:
             block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
             block_size = utf8_len(block)
             if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1400):
@@ -885,9 +1043,9 @@ def write_static_packs(
         pack_entries = []
         for idx, (blocks, metas) in enumerate(chunks, start=1):
             filename = f"{pack_name}-p{idx}.md"
-            url = f"{RAW_BASE}/_ai_bundles/packs/{filename}"
+            url = f"{RAW_BASE}/_ai_bundles/packs/{subj_slug}/{filename}"
             urls.append(url)
-            pack_entries.append((blocks, metas, filename, url))
+            pack_entries.append((blocks, metas, subj_slug, filename, url))
             for m in metas:
                 rel_str = m["path"].as_posix()
                 doc_to_pack_urls.setdefault(rel_str, [])
@@ -901,8 +1059,11 @@ def write_static_packs(
         part_entries = []
         total = len(pack_entries)
         agg_pack_links: dict[str, dict] = {}
+        subj_slug = pack_meta[pack_name]["subject_slug"]
+        subj_dir = PACKS_DIR / subj_slug
+        subj_dir.mkdir(parents=True, exist_ok=True)
 
-        for idx, (blocks, metas, filename, url) in enumerate(pack_entries, start=1):
+        for idx, (blocks, metas, s_slug, filename, url) in enumerate(pack_entries, start=1):
             doc_ids = [m["path"].as_posix() for m in metas]
             cross_links = aggregate_inter_urls(doc_ids, url, graph, doc_to_pack_urls)
             for ln in cross_links:
@@ -921,8 +1082,12 @@ def write_static_packs(
                     )
                 link_lines.append("")
 
-            content = f"# Subject Pack: {pack_name} (Part {idx}/{total})\n" + "\n".join(link_lines) + "".join(blocks)
-            (PACKS_DIR / filename).write_text(content, encoding="utf-8")
+            content = (
+                f"# Subject Pack: {pack_name} (Part {idx}/{total} · Oldest-First)\n"
+                + "\n".join(link_lines)
+                + "".join(blocks)
+            )
+            (subj_dir / filename).write_text(content, encoding="utf-8")
 
             titles, prompts, sections, previews = [], [], [], []
             for m in metas:
@@ -939,6 +1104,7 @@ def write_static_packs(
             part_entries.append(
                 {
                     "url": url,
+                    "kb_size": utf8_len(content) / 1024.0,
                     "titles": titles,
                     "prompts": list(dict.fromkeys(prompts))[:6],
                     "sections": list(dict.fromkeys(sections))[:8],
@@ -949,7 +1115,7 @@ def write_static_packs(
         pack_related_urls[pack_name] = sorted(agg_pack_links.values(), key=lambda x: x["score"], reverse=True)[:5]
         if len(pack_urls[pack_name]) > MAX_URLS_PER_PROMPT:
             pack_title = pack_meta.get(pack_name, {}).get("title", pack_name)
-            pack_index_urls[pack_name] = write_pack_topic_index(pack_name, pack_title, part_entries)
+            pack_index_urls[pack_name] = write_pack_topic_index(pack_name, subj_slug, pack_title, part_entries)
         else:
             pack_index_urls[pack_name] = []
 
@@ -963,13 +1129,13 @@ def build_hot_recent_text(
     doc_to_cold_urls: dict[str, list[str]],
 ) -> str:
     if not recent_docs:
-        return f"# Tier 1: Recent Changes\nNo files updated in the last {RECENT_DAYS} days.\n"
+        return f"# Tier 1: Recent Study Changes\nNo study files updated in the last {RECENT_DAYS} days.\n"
 
     recent_docs.sort(key=lambda x: (x["sort_d"], -x["body_bytes"]), reverse=True)
 
     header = (
-        f"# Tier 1: Recent Distilled Summaries + Activity Digest (Last {RECENT_DAYS} Days)\n"
-        f"Covers {len(recent_docs)} recently updated file(s) with distilled takeaways and direct Pack/Cold links.\n\n"
+        f"# Tier 1: Recent Study Summaries + Activity Digest (Last {RECENT_DAYS} Days · Excludes Miscellaneous)\n"
+        f"Covers {len(recent_docs)} recently updated study file(s) with distilled takeaways and direct Pack/Cold links.\n\n"
         "## Recent Activity Digest\n\n"
     )
     digest_blocks: list[str] = []
@@ -1007,7 +1173,7 @@ def build_hot_recent_text(
     for doc in recent_docs:
         rel_str = doc["path"].as_posix()
         dist = distilled_by_source.get(rel_str)
-        if dist and dist["body_bytes"] <= 10_000:
+        if dist and dist["body_bytes"] <= 15_000:
             blk = format_file_block(dist["path"], dist["body"])
         elif doc["body_bytes"] <= MAX_RECENT_FILE_BYTES:
             blk = format_file_block(doc["path"], doc["body"])
@@ -1150,7 +1316,6 @@ def build_interview_scenarios(journal: dict) -> list[dict]:
         },
     ]
 
-    # Inject 2 dynamic scenarios from latest GA/mistakes in journal
     chats = sorted(
         journal.get("chats", {}).values(),
         key=lambda c: (c.get("date", ""), c.get("mtime", 0)),
@@ -1177,7 +1342,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-  <title>AI KB — Packs, Semantic, Audio & SBI PO Interview</title>
+  <title>AI KB — Packs (350 KB · Oldest-First), Semantic, Audio & SBI PO Interview</title>
   <style>
     :root {
       --bg: #0b1020; --card: #141b2d; --card2: #1b243b; --border: #283454;
@@ -1280,7 +1445,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 </head>
 <body>
   <div class="wrap">
-    <h1>AI KB — Packs, Semantic, Audio & SBI PO Interview</h1>
+    <h1>AI KB — Packs, Semantic, Audio &amp; SBI PO Interview</h1>
     <div class="sub" id="subInfo"></div>
     <div class="quick" id="quickBar"></div>
 
@@ -1288,8 +1453,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <button class="mode-btn active" data-mode="packs">📚 Subject Packs</button>
       <button class="mode-btn" data-mode="semantic">🧠 Semantic Clusters</button>
       <button class="mode-btn" data-mode="search">🔎 Semantic Search</button>
-      <button class="mode-btn" data-mode="journey">🎯 Journey & Mistakes</button>
-      <button class="mode-btn" data-mode="audio">🎙️ Audio & Interview</button>
+      <button class="mode-btn" data-mode="journey">🎯 Journey &amp; Mistakes</button>
+      <button class="mode-btn" data-mode="audio">🎙️ Audio &amp; Interview</button>
     </div>
 
     <section id="view-packs">
@@ -1312,14 +1477,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div class="stats-grid" id="journeyStats"></div>
       <div class="section-title">Top Recurring Weak Topics</div>
       <div class="card" id="weakTopicsBox"></div>
-      <div class="section-title">Recent Mistakes & Drills</div>
+      <div class="section-title">Recent Mistakes &amp; Drills</div>
       <div class="card" style="overflow-x:auto;"><table id="mistakesTable"></table></div>
       <div class="section-title">Mock Scoreboard</div>
       <div class="card" style="overflow-x:auto;"><table id="mocksTable"></table></div>
     </section>
 
     <section id="view-audio" class="hidden">
-      <!-- Dedicated Conversation Initiation Toggle -->
       <div class="toggle-pill">
         <div>
           <div class="title">🗣️ Conversation Initiation Mode</div>
@@ -1331,7 +1495,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </label>
       </div>
 
-      <!-- Browser-Only Live AI Coach Toggle -->
       <div class="toggle-pill">
         <div>
           <div class="title">🤖 Browser-Only Live AI Coach (Local API Key)</div>
@@ -1360,10 +1523,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <!-- Practice & Progress Stats -->
       <div class="stats-grid" id="speakingStats"></div>
 
-      <!-- Practice Studio Card -->
       <div class="card">
         <div class="row">
           <div>
@@ -1394,136 +1555,140 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
         <div class="coach-box hidden" id="aiFeedbackBox"></div>
 
-        <!-- Self Rating & Logging -->
         <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
           <div class="meta">Log Confidence (updates streak &amp; avg start delay):</div>
           <div class="parts" style="margin-top:6px;">
             <button class="part-btn" onclick="logPracticeScore(1)">1 (Froze)</button>
             <button class="part-btn" onclick="logPracticeScore(2)">2 (Hesitated)</button>
-            <button class="part-btn" onclick="logPracticeScore(3)">3 (Okay)</button>
+            <button class="part-btn" onclick="logPracticeScore(3)">3 (Started OK)</button>
             <button class="part-btn" onclick="logPracticeScore(4)">4 (Smooth)</button>
-            <button class="part-btn good-btn" onclick="logPracticeScore(5)">5 (Confident!)</button>
-            <button id="exportTrackBtn">Copy [TRACK] Log for AI Studio</button>
+            <button class="part-btn" onclick="logPracticeScore(5)">5 (Natural)</button>
+            <button class="batch-btn" id="copySpeakingTrackBtn">📋 Copy [TRACK] Log</button>
           </div>
         </div>
       </div>
 
-      <!-- Pre-generated Audio Overviews -->
-      <div class="section-title">🎧 Daily Gemini Audio Overviews (TTS)</div>
+      <div class="section-title">Daily Gemini Audio Overviews (Zero-Quota Listening)</div>
       <div id="audioTracksRoot"></div>
-
-      <!-- Recent Practice History -->
-      <div class="section-title">📈 Speaking &amp; Initiation Progress Log</div>
-      <div class="card" style="overflow-x:auto;"><table id="speakingLogTable"></table></div>
     </section>
   </div>
 
   <div class="bar" id="mixBar">
-    <div class="bar-info" id="mixInfo"></div>
+    <div class="bar-info" id="mixInfo">0 URLs selected</div>
     <div class="btns">
-      <button id="mixClearBtn">Clear</button>
-      <button class="copy-btn" id="mixCopyBtn">Copy Mix</button>
+      <button onclick="clearMix()">Clear</button>
+      <button class="copy-btn" id="copyMixBtn" onclick="copyMix()">Copy Mix</button>
     </div>
   </div>
 
   <script id="kb-data" type="application/json">__DATA_JSON__</script>
   <script>
-    const DATA = JSON.parse(document.getElementById('kb-data').textContent);
+    const DATA = JSON.parse(document.getElementById("kb-data").textContent);
+    const MAX_URLS = DATA.max_urls || 20;
     const PROMPT_LINE = "Read every URL above via URL context and answer my question with exact FILE citations.";
-    const DISCOVERY_LINE = "Read the Master Knowledge Base Index via URL context and output only the matching Semantic Cluster, Topic Index (`llms-*.txt`), or Cold Bundle URLs for my question.";
     const TOPIC_INDEX_LINE = "Read the Topic Index above via URL context and output a single text code block with ONLY the 1 to 8 most relevant Part URLs for my question, followed by:\n" + PROMPT_LINE;
+
     let activeSubject = "all";
-    const selected = new Set();
-    let visibleClusters = [];
-    let visibleSearchItems = [];
+    let activeQuery = "";
+    let activeSemQuery = "";
+    let activeDocQuery = "";
+    let searchItems = null;
+    const selectedPacks = new Set();
+
+    const SPEAK_LOGS_KEY = "ai_kb_speaking_logs_v1";
+    const BROWSER_KEY_STORE = "ai_kb_browser_gemini_key";
+    const LIVE_TOGGLE_STORE = "ai_kb_live_coach_enabled";
+    const INIT_TOGGLE_STORE = "ai_kb_initiation_mode";
+    let scenarioIdx = 0;
+    let mediaRec = null;
+    let recChunks = [];
+    let lastAudioBlob = null;
+    let lastAudioMime = "audio/webm";
+    let audioCtx = null;
+    let meterRaf = null;
+    let speechStartMs = 0;
+    let firstVoiceMs = null;
+    let lastStartDelaySec = null;
+    let lastDurationSec = 0;
+    let liveWs = null;
+    let liveReplyParts = [];
+    let liveMicRec = null;
+    let liveMicChunks = [];
+
+    document.getElementById("subInfo").textContent =
+      `${DATA.repo} • ${DATA.packs.length} pack(s) (350 KB · Oldest-First) • ${(DATA.semantic_clusters || []).length} clusters • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
 
     function esc(s) {
-      return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     }
 
-    function copyText(text, btn, labelAfter) {
-      const done = () => {
-        if (!btn) return;
-        const orig = btn.textContent;
-        btn.textContent = labelAfter || "Copied!";
-        btn.classList.add("copied", "ok");
-        setTimeout(() => { btn.textContent = orig; btn.classList.remove("copied", "ok"); }, 1400);
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
-      } else {
-        fallbackCopy(text, done);
+    async function copyText(txt, btn) {
+      try {
+        await navigator.clipboard.writeText(txt);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      if (btn) {
+        const prev = btn.textContent;
+        btn.classList.add("copied");
+        btn.textContent = "Copied ✓";
+        setTimeout(() => { btn.classList.remove("copied"); btn.textContent = prev; }, 1400);
       }
     }
 
-    function fallbackCopy(text, done) {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand("copy"); } catch (e) {}
-      document.body.removeChild(ta);
-      done();
-    }
-
-    function effectiveUrls(p) {
-      return (p.index_urls && p.index_urls.length > 0) ? p.index_urls : p.urls;
-    }
-
-    function updateMixBar() {
-      const bar = document.getElementById("mixBar");
-      const info = document.getElementById("mixInfo");
-      if (selected.size === 0) { bar.classList.remove("show"); return; }
-      let totalUrls = 0;
-      DATA.packs.forEach(p => { if (selected.has(p.name)) totalUrls += effectiveUrls(p).length; });
-      bar.classList.add("show");
-      info.textContent = `Selected: ${selected.size} pack(s) • ${totalUrls} / 20 URLs`;
-      info.classList.toggle("over", totalUrls > 20);
-    }
-
     document.querySelectorAll(".mode-btn").forEach(btn => {
-      btn.addEventListener("click", () => {
+      btn.onclick = async () => {
         document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
         btn.classList.add("active");
         const mode = btn.dataset.mode;
         ["packs", "semantic", "search", "journey", "audio"].forEach(m => {
           document.getElementById("view-" + m).classList.toggle("hidden", m !== mode);
         });
-      });
+        if (mode === "search" && !searchItems) {
+          try {
+            const resp = await fetch("_ai_bundles/search-index.json");
+            const payload = await resp.json();
+            searchItems = payload.items || [];
+          } catch { searchItems = []; }
+          renderDocSearch();
+        }
+        if (mode === "audio") initAudioAndSpeakingUI();
+      };
     });
 
     function renderQuick() {
-      document.getElementById("subInfo").textContent =
-        `${DATA.repo} • ${DATA.packs.length} pack(s) • ${(DATA.semantic_clusters || []).length} semantic clusters • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
-      const qb = document.getElementById("quickBar");
-      const coreJoined = (DATA.quick.core_urls && DATA.quick.core_urls.length) ? DATA.quick.core_urls.join("\n") : DATA.quick.core;
+      const root = document.getElementById("quickBar");
+      root.innerHTML = "";
       const items = [
-        { label: "Copy llms.txt (2-Level)", text: DATA.quick.llms + "\n" + DISCOVERY_LINE },
-        { label: "Copy llms-semantic.txt", text: DATA.quick.semantic + "\n" + DISCOVERY_LINE },
-        { label: "Copy Core + Recent", text: coreJoined + "\n" + DATA.quick.recent + "\n" + PROMPT_LINE },
-        { label: "Copy Core Only", text: coreJoined + "\n" + PROMPT_LINE }
+        { label: "⚡ Copy Core + Recent", cls: "chip ok", fn: b => copyText(DATA.quick.core_plus_recent.join("\n") + "\n\n" + PROMPT_LINE, b) },
+        { label: "🧠 Copy Semantic Map", cls: "chip", fn: b => copyText(DATA.quick.llms_semantic + "\n\n" + PROMPT_LINE, b) },
+        { label: "📚 Copy Master llms.txt", cls: "chip", fn: b => copyText(DATA.quick.llms + "\n\n" + PROMPT_LINE, b) },
+        { label: "🎯 Copy Mentor Pack", cls: "chip", fn: b => copyText(DATA.quick.llms_mentor + "\n\n" + PROMPT_LINE, b) }
       ];
       items.forEach(it => {
-        const b = document.createElement("button");
-        b.className = "chip";
-        b.textContent = it.label;
-        b.onclick = () => copyText(it.text, b, "Copied!");
-        qb.appendChild(b);
+        const btn = document.createElement("button");
+        btn.className = it.cls;
+        btn.textContent = it.label;
+        btn.onclick = () => it.fn(btn);
+        root.appendChild(btn);
       });
     }
 
     function renderTabs() {
       const tabs = document.getElementById("subjectTabs");
       tabs.innerHTML = "";
-      const counts = {};
-      DATA.packs.forEach(p => { counts[p.subject_slug] = (counts[p.subject_slug] || 0) + 1; });
-      const all = [{ slug: "all", label: `All (${DATA.packs.length})` }, ...DATA.subjects.map(s => ({
-        slug: s.slug,
-        label: `${s.label} (${counts[s.slug] || 0})`
-      }))];
-      all.forEach(s => {
+      const allBtn = document.createElement("button");
+      allBtn.className = "chip" + (activeSubject === "all" ? " active" : "");
+      allBtn.textContent = "All";
+      allBtn.onclick = () => { activeSubject = "all"; renderTabs(); renderList(); };
+      tabs.appendChild(allBtn);
+
+      DATA.subjects.forEach(s => {
         const b = document.createElement("button");
         b.className = "chip" + (activeSubject === s.slug ? " active" : "");
         b.textContent = s.label;
@@ -1532,876 +1697,696 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       });
     }
 
-    function renderList() {
-      const q = document.getElementById("searchBox").value.trim().toLowerCase();
-      const root = document.getElementById("listRoot");
-      root.innerHTML = "";
+    function buildCard(pack) {
+      const card = document.createElement("div");
+      const overLimit = pack.urls.length > MAX_URLS;
+      const hasIndex = pack.index_urls && pack.index_urls.length > 0;
+      const isSel = selectedPacks.has(pack.name);
+      card.className = "card" + (isSel ? " selected" : "");
 
-      const filtered = DATA.packs.filter(p => {
-        if (activeSubject !== "all" && p.subject_slug !== activeSubject) return false;
-        if (!q) return true;
-        return (p.title + " " + p.name + " " + p.subject_label + " " + p.summary).toLowerCase().includes(q);
-      });
+      const row = document.createElement("div");
+      row.className = "row";
+      const left = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "title";
+      title.textContent = pack.title;
 
-      const groups = new Map();
-      filtered.forEach(p => {
-        if (!groups.has(p.subject_label)) groups.set(p.subject_label, []);
-        groups.get(p.subject_label).push(p);
-      });
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const badge = `<span class="badge">${pack.subject_label}</span>`;
+      const idxBadge = (overLimit && hasIndex) ? `<span class="badge idx">Index: ${pack.index_urls.length} URL</span>` : "";
+      meta.innerHTML = `${badge}${idxBadge}${pack.urls.length} URL(s) • ${pack.kb.toFixed(1)} KB • ${pack.files.length} file(s)`;
+      left.appendChild(title);
+      left.appendChild(meta);
 
-      if (groups.size === 0) {
-        const empty = document.createElement("div");
-        empty.className = "card meta";
-        const subjObj = DATA.subjects.find(s => s.slug === activeSubject);
-        empty.textContent = (activeSubject !== "all" && subjObj && !q)
-          ? `No files synced for ${subjObj.label} yet. Create a "${subjObj.label}[KB]" folder in Google AI Studio (Drive) and run flushKbSyncNow.`
-          : "No matching packs found.";
-        root.appendChild(empty);
-        return;
+      const btns = document.createElement("div");
+      btns.className = "btns";
+
+      if (overLimit && hasIndex) {
+        const idxBtn = document.createElement("button");
+        idxBtn.className = "copy-btn idx-btn";
+        idxBtn.textContent = "Copy Index";
+        idxBtn.onclick = () => copyText(pack.index_urls.join("\n") + "\n\n" + TOPIC_INDEX_LINE, idxBtn);
+        btns.appendChild(idxBtn);
+      } else {
+        const copyBtn = document.createElement("button");
+        copyBtn.className = "copy-btn";
+        copyBtn.textContent = "Copy";
+        copyBtn.onclick = () => copyText(pack.urls.join("\n") + "\n\n" + PROMPT_LINE, copyBtn);
+        btns.appendChild(copyBtn);
       }
 
-      groups.forEach((packs, subjLabel) => {
+      if (pack.related && pack.related.length > 0) {
+        const linkBtn = document.createElement("button");
+        linkBtn.title = "Copy pack + top semantic cross-folder links";
+        linkBtn.textContent = "+Links";
+        linkBtn.onclick = () => {
+          const combined = Array.from(new Set([...pack.urls.slice(0, 15), ...pack.related.map(r => r.url)])).slice(0, MAX_URLS);
+          copyText(combined.join("\n") + "\n\n" + PROMPT_LINE, linkBtn);
+        };
+        btns.appendChild(linkBtn);
+      }
+
+      const selBtn = document.createElement("button");
+      selBtn.className = "sel-btn" + (isSel ? " on" : "");
+      selBtn.textContent = isSel ? "✓ Added" : "+";
+      selBtn.onclick = () => {
+        if (selectedPacks.has(pack.name)) selectedPacks.delete(pack.name);
+        else selectedPacks.add(pack.name);
+        renderList();
+        updateMixBar();
+      };
+      btns.appendChild(selBtn);
+
+      row.appendChild(left);
+      row.appendChild(btns);
+      card.appendChild(row);
+
+      if (pack.urls.length > 1 || (pack.related && pack.related.length)) {
+        const det = document.createElement("details");
+        if (overLimit) det.open = true;
+        const sum = document.createElement("summary");
+        sum.textContent = overLimit
+          ? `Parts (${pack.urls.length} URLs — use Copy Index or copy 20-URL batch)`
+          : `Parts (${pack.urls.length} URLs) & Semantic Links`;
+        det.appendChild(sum);
+
+        if (overLimit) {
+          const batchWrap = document.createElement("div");
+          batchWrap.className = "parts";
+          for (let start = 0; start < pack.urls.length; start += MAX_URLS) {
+            const slice = pack.urls.slice(start, start + MAX_URLS);
+            const b = document.createElement("button");
+            b.className = "batch-btn";
+            b.textContent = `Batch P${start + 1}–P${start + slice.length}`;
+            b.onclick = () => copyText(slice.join("\n") + "\n\n" + PROMPT_LINE, b);
+            batchWrap.appendChild(b);
+          }
+          det.appendChild(batchWrap);
+        }
+
+        if (pack.urls.length > 1) {
+          const partsDiv = document.createElement("div");
+          partsDiv.className = "parts";
+          pack.urls.forEach((u, i) => {
+            const pb = document.createElement("button");
+            pb.className = "part-btn";
+            pb.textContent = `P${i + 1}`;
+            pb.onclick = () => copyText(u + "\n\n" + PROMPT_LINE, pb);
+            partsDiv.appendChild(pb);
+          });
+          det.appendChild(partsDiv);
+        }
+
+        if (pack.related && pack.related.length) {
+          const ul = document.createElement("ul");
+          ul.className = "rel-list";
+          pack.related.forEach(r => {
+            const li = document.createElement("li");
+            li.innerHTML = `🔗 [${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (sim ${r.score.toFixed(2)})`;
+            ul.appendChild(li);
+          });
+          det.appendChild(ul);
+        }
+        card.appendChild(det);
+      }
+      return card;
+    }
+
+    function renderList() {
+      const root = document.getElementById("listRoot");
+      root.innerHTML = "";
+      const q = activeQuery.trim().toLowerCase();
+      const filtered = DATA.packs.filter(p => {
+        if (activeSubject !== "all" && p.subject !== activeSubject) return false;
+        if (!q) return true;
+        return p.title.toLowerCase().includes(q) || p.subject_label.toLowerCase().includes(q) ||
+          p.files.some(f => f.toLowerCase().includes(q));
+      });
+      if (!filtered.length) {
+        root.innerHTML = `<div class="card"><div class="meta">No matching packs found.</div></div>`;
+        return;
+      }
+      const sections = [
+        ["distilled", "Distilled Knowledge"],
+        ["subject", "Subject Packs (350 KB · Oldest-First)"],
+        ["subtopic", "Topic, Chapter & Mega-Chat Packs"],
+        ["custom", "Custom Combos (packs.json)"]
+      ];
+      sections.forEach(([kind, heading]) => {
+        const items = filtered.filter(p => p.kind === kind);
+        if (!items.length) return;
         const h = document.createElement("div");
         h.className = "section-title";
-        h.textContent = `${subjLabel} (${packs.length})`;
+        h.textContent = `${heading} (${items.length})`;
         root.appendChild(h);
-
-        packs.forEach(p => {
-          const isLarge = p.index_urls && p.index_urls.length > 0;
-          const card = document.createElement("div");
-          card.className = "card" + (selected.has(p.name) ? " selected" : "");
-
-          const row = document.createElement("div");
-          row.className = "row";
-
-          const left = document.createElement("div");
-          const title = document.createElement("div");
-          title.className = "title";
-          title.textContent = p.title;
-          left.appendChild(title);
-
-          const meta = document.createElement("div");
-          meta.className = "meta";
-          const badge = document.createElement("span");
-          badge.className = "badge" + (isLarge ? " idx" : "");
-          badge.textContent = isLarge
-            ? `${p.urls.length} parts • Topic Index (${p.index_urls.length} URL)`
-            : `${p.urls.length} URL${p.urls.length > 1 ? "s" : ""}`;
-          meta.appendChild(badge);
-          const sumSpan = document.createElement("span");
-          sumSpan.textContent = p.summary;
-          meta.appendChild(sumSpan);
-          left.appendChild(meta);
-
-          const btns = document.createElement("div");
-          btns.className = "btns";
-
-          const selBtn = document.createElement("button");
-          selBtn.className = "sel-btn" + (selected.has(p.name) ? " on" : "");
-          selBtn.textContent = selected.has(p.name) ? "✓" : "+";
-          selBtn.onclick = () => {
-            if (selected.has(p.name)) selected.delete(p.name); else selected.add(p.name);
-            updateMixBar();
-            renderList();
-          };
-
-          const copyBtn = document.createElement("button");
-          copyBtn.className = "copy-btn" + (isLarge ? " idx-btn" : "");
-          copyBtn.textContent = isLarge ? "Copy Index" : "Copy";
-          copyBtn.onclick = () => {
-            const txt = isLarge
-              ? (p.index_urls.join("\n") + "\n" + TOPIC_INDEX_LINE)
-              : (p.urls.join("\n") + "\n" + PROMPT_LINE);
-            copyText(txt, copyBtn, "Copied!");
-          };
-
-          btns.appendChild(selBtn);
-          btns.appendChild(copyBtn);
-
-          const rels = p.related_urls || [];
-          if (!isLarge && rels.length > 0 && p.urls.length + rels.length <= 20) {
-            const relBtn = document.createElement("button");
-            relBtn.textContent = "+Links";
-            relBtn.title = "Copy Pack URLs + Top Inter-URL Semantic Neighbors";
-            relBtn.onclick = () => {
-              const allU = [...new Set([...p.urls, ...rels.map(r => r.url)])].slice(0, 20);
-              copyText(allU.join("\n") + "\n" + PROMPT_LINE, relBtn, "Copied!");
-            };
-            btns.appendChild(relBtn);
-          }
-
-          row.appendChild(left);
-          row.appendChild(btns);
-          card.appendChild(row);
-
-          if (p.urls.length > 1 || rels.length > 0) {
-            const det = document.createElement("details");
-            const sum = document.createElement("summary");
-            sum.textContent = isLarge
-              ? `20-URL batches, parts & ${rels.length} semantic link(s)`
-              : `Parts (${p.urls.length}) & ${rels.length} semantic link(s)`;
-            det.appendChild(sum);
-
-            if (isLarge) {
-              const batchDiv = document.createElement("div");
-              batchDiv.className = "parts";
-              for (let start = 0; start < p.urls.length; start += 20) {
-                const end = Math.min(start + 20, p.urls.length);
-                const slice = p.urls.slice(start, end);
-                const bb = document.createElement("button");
-                bb.className = "batch-btn";
-                bb.textContent = `Batch P${start + 1}–P${end}`;
-                bb.onclick = () => copyText(slice.join("\n") + "\n" + PROMPT_LINE, bb, "Copied!");
-                batchDiv.appendChild(bb);
-              }
-              det.appendChild(batchDiv);
-            }
-
-            if (p.urls.length > 1) {
-              const partsDiv = document.createElement("div");
-              partsDiv.className = "parts";
-              p.urls.forEach((u, idx) => {
-                const pb = document.createElement("button");
-                pb.className = "part-btn";
-                pb.textContent = `P${idx + 1}`;
-                pb.onclick = () => copyText(u + "\n" + PROMPT_LINE, pb, "✓");
-                partsDiv.appendChild(pb);
-              });
-              det.appendChild(partsDiv);
-            }
-
-            if (rels.length > 0) {
-              const ul = document.createElement("ul");
-              ul.className = "rel-list";
-              rels.forEach(r => {
-                const li = document.createElement("li");
-                li.innerHTML = `[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (sim=${Number(r.score).toFixed(2)})`;
-                ul.appendChild(li);
-              });
-              det.appendChild(ul);
-            }
-            card.appendChild(det);
-          }
-
-          root.appendChild(card);
-        });
+        items.forEach(p => root.appendChild(buildCard(p)));
       });
     }
 
-    function copySemanticCluster(idx, btn) {
-      const c = visibleClusters[idx];
-      if (!c) return;
-      copyText(c.url + "\n" + PROMPT_LINE, btn, "Copied!");
-    }
-
-    function copySemanticBundle(idx, btn) {
-      const c = visibleClusters[idx];
-      if (!c) return;
-      const bundle = [...new Set([c.url, ...(c.source_pack_urls || []).slice(0, 5)])].slice(0, 20);
-      copyText(bundle.join("\n") + "\n" + PROMPT_LINE, btn, "Copied!");
-    }
-
-    function copySearchBundle(idx, btn) {
-      const it = visibleSearchItems[idx];
-      if (!it) return;
-      const primary = it.pack_url || it.distilled_url || it.raw_url;
-      const bundle = [...new Set([primary, ...(it.related || []).map(r => r.url)].filter(Boolean))].slice(0, 8);
-      copyText(bundle.join("\n") + "\n" + PROMPT_LINE, btn, "Copied!");
-    }
-
-    function renderSemanticClusters() {
-      const q = document.getElementById("semanticSearchBox").value.trim().toLowerCase();
+    function renderSemantic() {
       const root = document.getElementById("semanticRoot");
-      visibleClusters = (DATA.semantic_clusters || []).filter(c => {
+      root.innerHTML = "";
+      const q = activeSemQuery.trim().toLowerCase();
+      const clusters = (DATA.semantic_clusters || []).filter(c => {
         if (!q) return true;
-        return (c.label + " " + c.subjects.join(" ") + " " + c.concepts.join(" ")).toLowerCase().includes(q);
+        return c.label.toLowerCase().includes(q) ||
+          c.subjects.join(" ").toLowerCase().includes(q) ||
+          c.concepts.join(" ").toLowerCase().includes(q);
       });
-      root.innerHTML = visibleClusters.map((c, idx) => `
-        <div class="card">
+      if (!clusters.length) {
+        root.innerHTML = `<div class="card"><div class="meta">No semantic clusters match yet.</div></div>`;
+        return;
+      }
+      clusters.forEach(c => {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
           <div class="row">
             <div>
               <div class="title">${esc(c.label)}</div>
-              <div class="meta">${c.size} linked docs • Folders: ${esc(c.subjects.join(", "))}</div>
-              <div class="meta">${c.concepts.slice(0, 6).map(x => `<span class="badge">${esc(x)}</span>`).join("")}</div>
+              <div class="meta"><span class="badge">${c.size} docs</span> Folders: ${esc(c.subjects.join(", "))}<br>Concepts: ${esc(c.concepts.slice(0, 6).join(", "))}</div>
             </div>
             <div class="btns">
-              <button class="copy-btn" onclick="copySemanticCluster(${idx}, this)">Copy Cluster</button>
-              <button onclick="copySemanticBundle(${idx}, this)">+Source Packs</button>
+              <button class="copy-btn">Copy Cluster</button>
+              <button class="idx-btn copy-btn">Copy Cluster+Sources</button>
             </div>
-          </div>
-        </div>
-      `).join("") || '<div class="card meta">No semantic clusters built yet. Run workflow once to generate.</div>';
+          </div>`;
+        const btns = card.querySelectorAll("button");
+        btns[0].onclick = () => copyText(c.url + "\n\n" + PROMPT_LINE, btns[0]);
+        btns[1].onclick = () => {
+          const all = [c.url, ...(c.source_pack_urls || [])].slice(0, MAX_URLS);
+          copyText(all.join("\n") + "\n\n" + PROMPT_LINE, btns[1]);
+        };
+        root.appendChild(card);
+      });
     }
 
     function renderDocSearch() {
-      const q = document.getElementById("docSearchBox").value.trim().toLowerCase();
       const root = document.getElementById("docSearchRoot");
-      const terms = q ? q.split(/\s+/) : [];
-      const scored = (DATA.search_items || []).map(it => {
-        const hay = (it.title + " " + it.subject + " " + (it.concepts || []).join(" ") + " " + (it.summary || "")).toLowerCase();
-        let score = 0;
-        if (!terms.length) score = 1;
-        else terms.forEach(t => { if (hay.includes(t)) score += (it.title.toLowerCase().includes(t) ? 3 : 1); });
-        return { it, score };
-      }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 30);
-
-      visibleSearchItems = scored.map(x => x.it);
-      root.innerHTML = visibleSearchItems.map((it, idx) => {
-        const rels = (it.related || []).slice(0, 3).map(r =>
-          `<li>[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (${Number(r.score).toFixed(2)})</li>`
-        ).join("");
-        return `
-          <div class="card">
-            <div class="row">
-              <div>
-                <div class="title">[${esc(it.subject)}] ${esc(it.title)}</div>
-                <div class="meta">${esc(it.date)} • ${(it.concepts || []).slice(0, 5).map(c => `<span class="badge">${esc(c)}</span>`).join("")}</div>
-                <div class="meta">${esc((it.summary || "").slice(0, 190))}</div>
-                ${rels ? `<ul class="rel-list">${rels}</ul>` : ""}
-              </div>
-              <div class="btns">
-                <button class="copy-btn" onclick="copySearchBundle(${idx}, this)">Copy + Related</button>
-              </div>
+      root.innerHTML = "";
+      if (!searchItems) return;
+      const q = activeDocQuery.trim().toLowerCase();
+      const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      const scored = [];
+      searchItems.forEach(it => {
+        const hay = `${it.title} ${it.subject} ${(it.concepts || []).join(" ")} ${it.summary}`.toLowerCase();
+        if (!tokens.length) scored.push({ sc: 1, it });
+        else {
+          let hits = 0;
+          tokens.forEach(t => { if (hay.includes(t)) hits++; });
+          if (hits > 0) scored.push({ sc: hits, it });
+        }
+      });
+      scored.sort((a, b) => b.sc - a.sc || (b.it.date || "").localeCompare(a.it.date || ""));
+      if (!scored.length) {
+        root.innerHTML = `<div class="card"><div class="meta">No documents matched.</div></div>`;
+        return;
+      }
+      scored.slice(0, 30).forEach(({ it }) => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const target = it.distilled_url || it.pack_url || it.raw_url;
+        card.innerHTML = `
+          <div class="row">
+            <div>
+              <div class="title">${esc(it.title)}</div>
+              <div class="meta"><span class="badge">${esc(it.subject)}</span>${esc(it.date)} • ${esc((it.concepts || []).slice(0, 5).join(", "))}</div>
+              <div class="meta">${esc((it.summary || "").slice(0, 200))}</div>
             </div>
-          </div>
-        `;
-      }).join("") || '<div class="card meta">No matching notes found.</div>';
+            <div class="btns">
+              <button class="copy-btn">Copy</button>
+              <button class="idx-btn copy-btn">+Related</button>
+            </div>
+          </div>`;
+        const btns = card.querySelectorAll("button");
+        btns[0].onclick = () => copyText(target + "\n\n" + PROMPT_LINE, btns[0]);
+        btns[1].onclick = () => {
+          const urls = Array.from(new Set([target, ...(it.related || []).map(r => r.url)])).slice(0, MAX_URLS);
+          copyText(urls.join("\n") + "\n\n" + PROMPT_LINE, btns[1]);
+        };
+        root.appendChild(card);
+      });
     }
 
     function renderJourney() {
-      const j = DATA.journey || { prelims_days: 0, mains_days: 0, total_distilled: 0, mistakes: [], mocks: [], top_topics: [] };
+      const j = DATA.journey;
       document.getElementById("journeyStats").innerHTML = `
-        <div class="card"><div class="meta">SBI PO Prelims (Aug 2027)</div><div class="stat-num" style="color:#60a5fa;">${j.prelims_days}d</div></div>
-        <div class="card"><div class="meta">SBI PO Mains (Sep 2027)</div><div class="stat-num" style="color:var(--warn);">${j.mains_days}d</div></div>
-        <div class="card"><div class="meta">Distilled Chats</div><div class="stat-num" style="color:var(--ok);">${j.total_distilled}</div></div>
-        <div class="card"><div class="meta">Tracked Mistakes</div><div class="stat-num">${j.mistakes.length}</div></div>
-      `;
-      document.getElementById("weakTopicsBox").innerHTML = j.top_topics.length
-        ? j.top_topics.map(([k, v]) => `<span class="badge">${esc(k)} (${v}x)</span>`).join("")
-        : '<span class="meta">No [TRACK] items logged yet.</span>';
+        <div class="card"><div class="meta">SBI PO Prelims (~Aug 2027)</div><div class="stat-num">${j.prelims_days}d</div></div>
+        <div class="card"><div class="meta">SBI PO Mains (~Sep 2027)</div><div class="stat-num">${j.mains_days}d</div></div>
+        <div class="card"><div class="meta">Distilled Chats</div><div class="stat-num">${j.total_distilled}</div></div>
+        <div class="card"><div class="meta">Tracked Mistakes</div><div class="stat-num">${j.mistakes.length}</div></div>`;
 
-      document.getElementById("mistakesTable").innerHTML =
-        "<tr><th>Date</th><th>Subject / Topic</th><th>Platform</th><th>Error</th><th>Drill</th></tr>" +
-        (j.mistakes.slice(0, 40).map(m =>
-          `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> / ${esc(m.topic)}</td><td>${esc(m.platform)}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
-        ).join("") || '<tr><td colspan="5" class="meta">None yet.</td></tr>');
+      const wt = document.getElementById("weakTopicsBox");
+      wt.innerHTML = j.top_topics.length
+        ? j.top_topics.map(([k, v]) => `<span class="badge">${esc(k)} (${v}x)</span>`).join(" ")
+        : `<div class="meta">No [TRACK | ...] or mock errors logged yet.</div>`;
 
-      document.getElementById("mocksTable").innerHTML =
-        "<tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>Percentile</th><th>Weakest</th></tr>" +
-        (j.mocks.slice(0, 30).map(m =>
+      const mt = document.getElementById("mistakesTable");
+      mt.innerHTML = "<tr><th>Date</th><th>Subject / Topic</th><th>Error</th><th>Drill</th></tr>" +
+        (j.mistakes.length ? j.mistakes.slice(0, 40).map(m =>
+          `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> · ${esc(m.topic)}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
+        ).join("") : "<tr><td colspan='4' class='meta'>Pending first tracked mistake.</td></tr>");
+
+      const mkt = document.getElementById("mocksTable");
+      mkt.innerHTML = "<tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>%ile</th><th>Weakest</th></tr>" +
+        (j.mocks.length ? j.mocks.slice(0, 30).map(m =>
           `<tr><td>${esc(m.date)}</td><td>${esc(m.platform)}</td><td>${esc(m.exam)}</td><td>${esc(m.score)}</td><td>${esc(m.percentile)}</td><td>${esc(m.weakest_area)}</td></tr>`
-        ).join("") || '<tr><td colspan="6" class="meta">No mock scorecards logged yet.</td></tr>');
+        ).join("") : "<tr><td colspan='6' class='meta'>No mock scorecards logged yet.</td></tr>");
     }
 
-    /* ===== AUDIO OVERVIEWS & CONVERSATION INITIATION PRACTICE ===== */
-    const LS_KEY_API = "ai_kb_browser_gemini_key";
-    const LS_KEY_LOGS = "ai_kb_speaking_logs_v1";
-    const LS_KEY_INIT = "ai_kb_initiation_mode_v1";
-    const LS_KEY_LIVE_ON = "ai_kb_live_coach_on_v1";
-
-    let curScenarioIdx = 0;
-    let mediaRecorder = null;
-    let recordedChunks = [];
-    let recordedBlob = null;
-    let recordedMime = "";
-    let recStream = null;
-    let meterCtx = null;
-    let meterTimer = null;
-    let recStartedAt = 0;
-    let speechLatencySec = null;
-    let lastDurationSec = 0;
-
-    // Live WebSocket state
-    let liveWs = null;
-    let liveAudioCtx = null;
-    let livePlayTime = 0;
-    let liveTurnChunks = [];
-    let liveProcessor = null;
-    let liveTurnRecording = false;
-    let liveInputRate = 16000;
-
-    function getSpeakingLogs() {
-      try { return JSON.parse(localStorage.getItem(LS_KEY_LOGS) || "[]"); }
-      catch (e) { return []; }
+    function getSpeakLogs() {
+      try { return JSON.parse(localStorage.getItem(SPEAK_LOGS_KEY) || "[]"); } catch { return []; }
     }
 
-    function saveSpeakingLogs(arr) {
-      localStorage.setItem(LS_KEY_LOGS, JSON.stringify(arr.slice(0, 200)));
+    function saveSpeakLogs(logs) {
+      localStorage.setItem(SPEAK_LOGS_KEY, JSON.stringify(logs.slice(0, 200)));
     }
 
-    function computeStreak(logs) {
-      const days = new Set(logs.map(l => (l.ts || "").slice(0, 10)).filter(Boolean));
-      let streak = 0;
-      const d = new Date();
-      for (let i = 0; i < 60; i++) {
-        const iso = d.toISOString().slice(0, 10);
-        if (days.has(iso)) streak++;
-        else if (i > 0) break;
-        d.setDate(d.getDate() - 1);
-      }
-      return streak;
-    }
-
-    function getActiveScenarios() {
-      const all = DATA.interview_scenarios || [];
-      const initOnly = document.getElementById("initiationToggle").checked;
-      if (!initOnly) return all;
-      const filtered = all.filter(s => s.id === "ge-first-speaker" || s.id === "panel-intro" || s.id === "casual-small-talk" || s.id === "unfamiliar-rbi");
-      return filtered.length ? filtered : all;
+    function renderSpeakingStats() {
+      const logs = getSpeakLogs();
+      const delays = logs.map(l => l.delay).filter(d => typeof d === "number");
+      const avgDelay = delays.length ? (delays.reduce((a, b) => a + b, 0) / delays.length).toFixed(1) + "s" : "-";
+      const avgScore = logs.length ? (logs.reduce((a, b) => a + (b.score || 0), 0) / logs.length).toFixed(1) + "/5" : "-";
+      const days = new Set(logs.map(l => l.date));
+      document.getElementById("speakingStats").innerHTML = `
+        <div class="card"><div class="meta">Drills Logged</div><div class="stat-num">${logs.length}</div></div>
+        <div class="card"><div class="meta">Active Days</div><div class="stat-num">${days.size}</div></div>
+        <div class="card"><div class="meta">Avg Start Delay</div><div class="stat-num">${avgDelay}</div></div>
+        <div class="card"><div class="meta">Avg Confidence</div><div class="stat-num">${avgScore}</div></div>`;
     }
 
     function renderScenario() {
-      const list = getActiveScenarios();
+      const list = DATA.interview_scenarios || [];
       if (!list.length) return;
-      curScenarioIdx = curScenarioIdx % list.length;
-      const sc = list[curScenarioIdx];
-      const initOnly = document.getElementById("initiationToggle").checked;
-      document.getElementById("scenarioTitle").textContent = (initOnly ? "🗣️ Opener Drill: " : "🎯 Interview Q: ") + sc.title;
-      document.getElementById("scenarioCat").textContent = sc.category;
+      const sc = list[scenarioIdx % list.length];
+      const initMode = document.getElementById("initiationToggle").checked;
+      document.getElementById("scenarioTitle").textContent = sc.title;
+      document.getElementById("scenarioCat").textContent = sc.category + (initMode ? " • Focus: First 5s Initiation" : " • Full Answer");
       document.getElementById("scenarioPrompt").textContent = sc.prompt;
       document.getElementById("scenarioHintBox").innerHTML =
-        `<div><b>Framework:</b> ${esc(sc.framework)}</div>` +
-        `<div style="margin-top:6px;"><b>Model Opener:</b> ${esc(sc.sample_opener)}</div>`;
+        `<b>Framework:</b> ${esc(sc.framework)}<br><br><b>Model 2-Sentence Opener:</b> ${esc(sc.sample_opener)}`;
+    }
+
+    function refreshLiveCoachVisibility() {
+      const enabled = document.getElementById("liveCoachToggle").checked;
+      localStorage.setItem(LIVE_TOGGLE_STORE, enabled ? "1" : "0");
+      document.getElementById("liveKeyCard").classList.toggle("hidden", !enabled);
+      const hasKey = !!(localStorage.getItem(BROWSER_KEY_STORE) || "").trim();
+      document.getElementById("aiAnalyzeBtn").classList.toggle("hidden", !(enabled && hasKey && lastAudioBlob));
+      document.getElementById("liveConnectBtn").classList.toggle("hidden", !(enabled && hasKey));
+      document.getElementById("keyStatusMsg").textContent = hasKey
+        ? "Key saved locally in this browser (never pushed to GitHub)."
+        : "Paste your Gemini API key above to enable Browser-Only Live AI Coach.";
     }
 
     function renderAudioTracks() {
       const root = document.getElementById("audioTracksRoot");
-      const tracks = (DATA.audio_manifest && DATA.audio_manifest.tracks) || [];
+      const tracks = (DATA.audio && DATA.audio.tracks) || [];
       if (!tracks.length) {
-        root.innerHTML = '<div class="card meta">No audio overviews generated yet. Run the workflow once with GEMINI_API_KEY set to synthesize today\'s 2-speaker MP3 briefings.</div>';
+        root.innerHTML = `<div class="card"><div class="meta">No Gemini Audio Overviews generated yet. Run the GitHub workflow to build today's MP3 briefings.</div></div>`;
         return;
       }
-      root.innerHTML = tracks.map(tr => {
-        const src = tr.pages_path || tr.raw_url;
-        const lines = (tr.transcript || []).map(l => `<div>${esc(l)}</div>`).join("");
-        return `
-          <div class="card">
-            <div class="row">
-              <div>
-                <div class="title">${esc(tr.title || tr.label)}</div>
-                <div class="meta">${esc(tr.date)} • ${esc(tr.tts_model || "gemini-3.8-flash-tts")} • ${esc(tr.size_kb || "")} KB</div>
-                <div class="meta">${(tr.topics || []).map(t => `<span class="badge">${esc(t)}</span>`).join("")}</div>
-              </div>
-              <div class="btns">
-                <a class="part-btn" style="text-decoration:none;color:#93c5fd;" href="${esc(src)}" target="_blank">Download</a>
-              </div>
-            </div>
-            <audio controls preload="none" src="${esc(src)}"></audio>
-            ${lines ? `<details><summary>Show 2-Speaker Transcript</summary><div class="meta" style="margin-top:6px;">${lines}</div></details>` : ""}
-          </div>
-        `;
-      }).join("");
-    }
-
-    function renderSpeakingStatsAndTable() {
-      const logs = getSpeakingLogs();
-      const streak = computeStreak(logs);
-      const lats = logs.map(l => l.latency).filter(v => typeof v === "number" && v >= 0);
-      const avgLat = lats.length ? (lats.reduce((a, b) => a + b, 0) / lats.length).toFixed(1) + "s" : "-";
-      const avgConf = logs.length ? (logs.reduce((a, b) => a + (b.score || 3), 0) / logs.length).toFixed(1) + "/5" : "-";
-      const initCount = logs.filter(l => l.mode === "initiation").length;
-
-      document.getElementById("speakingStats").innerHTML = `
-        <div class="card"><div class="meta">Daily Streak</div><div class="stat-num" style="color:var(--ok);">${streak}d</div></div>
-        <div class="card"><div class="meta">Initiation Drills</div><div class="stat-num" style="color:#60a5fa;">${initCount}</div></div>
-        <div class="card"><div class="meta">Avg Start Delay</div><div class="stat-num" style="color:var(--warn);">${avgLat}</div></div>
-        <div class="card"><div class="meta">Avg Confidence</div><div class="stat-num">${avgConf}</div></div>
-      `;
-
-      document.getElementById("speakingLogTable").innerHTML =
-        "<tr><th>Date</th><th>Mode</th><th>Scenario</th><th>Start Delay</th><th>Duration</th><th>Conf</th></tr>" +
-        (logs.slice(0, 25).map(l =>
-          `<tr><td>${esc((l.ts || "").slice(0, 10))}</td><td>${esc(l.mode)}</td><td>${esc(l.title)}</td><td>${l.latency !== null && l.latency !== undefined ? l.latency + "s" : "-"}</td><td>${l.duration || 0}s</td><td>${l.score}/5</td></tr>`
-        ).join("") || '<tr><td colspan="6" class="meta">No practice sessions logged yet.</td></tr>');
-    }
-
-    function updateCoachModeUI() {
-      const liveOn = document.getElementById("liveCoachToggle").checked;
-      localStorage.setItem(LS_KEY_LIVE_ON, liveOn ? "1" : "0");
-      document.getElementById("liveKeyCard").classList.toggle("hidden", !liveOn);
-      const savedKey = (localStorage.getItem(LS_KEY_API) || "").trim();
-      document.getElementById("liveConnectBtn").classList.toggle("hidden", !(liveOn && savedKey));
-      if (recordedBlob && liveOn && savedKey) {
-        document.getElementById("aiAnalyzeBtn").classList.remove("hidden");
-      } else {
-        document.getElementById("aiAnalyzeBtn").classList.add("hidden");
-      }
-      document.getElementById("keyStatusMsg").textContent = savedKey
-        ? "Key saved locally in browser (ready for Gemini 3.8 Flash scoring & Live voice)."
-        : "No key saved. Local timer + playback + TTS audio overviews still work fully offline.";
-    }
-
-    function pickRecorderMime() {
-      if (typeof MediaRecorder === "undefined") return "";
-      const cands = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/webm", "audio/mp4"];
-      for (const c of cands) {
-        try { if (MediaRecorder.isTypeSupported(c)) return c; } catch (e) {}
-      }
-      return "";
-    }
-
-    async function beginLocalRecording() {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        document.getElementById("drillTimerLine").textContent = "Microphone API unavailable in this browser context.";
-        return;
-      }
-      const startBtn = document.getElementById("startDrillBtn");
-      const stopBtn = document.getElementById("stopDrillBtn");
-      const timerLine = document.getElementById("drillTimerLine");
-      startBtn.disabled = true;
-
-      for (let n = 3; n >= 1; n--) {
-        timerLine.textContent = `Speak as soon as beep/GO appears... ${n}`;
-        await new Promise(r => setTimeout(r, 750));
-      }
-
-      try {
-        recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        recordedMime = pickRecorderMime();
-        mediaRecorder = recordedMime ? new MediaRecorder(recStream, { mimeType: recordedMime }) : new MediaRecorder(recStream);
-        recordedChunks = [];
-        recordedBlob = null;
-        speechLatencySec = null;
-        recStartedAt = Date.now();
-
-        mediaRecorder.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data); };
-        mediaRecorder.onstop = () => {
-          lastDurationSec = Math.max(1, Math.round((Date.now() - recStartedAt) / 1000));
-          const mimeOut = (recordedMime || mediaRecorder.mimeType || "audio/webm").split(";")[0];
-          recordedBlob = new Blob(recordedChunks, { type: mimeOut });
-          const pb = document.getElementById("userPlayback");
-          pb.src = URL.createObjectURL(recordedBlob);
-          pb.classList.remove("hidden");
-          const latTxt = speechLatencySec !== null ? `Started in ${speechLatencySec}s` : "Low mic level";
-          timerLine.textContent = `Recorded ${lastDurationSec}s (${latTxt}). Play back or rate below!`;
-          updateCoachModeUI();
-          stopMicMeter();
-        };
-
-        // Acoustic voice-onset detector via AnalyserNode
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) {
-          meterCtx = new AudioCtx();
-          const src = meterCtx.createMediaStreamSource(recStream);
-          const analyser = meterCtx.createAnalyser();
-          analyser.fftSize = 512;
-          src.connect(analyser);
-          const dataArr = new Uint8Array(analyser.fftSize);
-          let hotTicks = 0;
-
-          meterTimer = setInterval(() => {
-            analyser.getByteTimeDomainData(dataArr);
-            let sum = 0;
-            for (let i = 0; i < dataArr.length; i++) {
-              const v = (dataArr[i] - 128) / 128;
-              sum += v * v;
-            }
-            const rms = Math.sqrt(sum / dataArr.length);
-            document.getElementById("micMeter").style.width = Math.min(100, Math.round(rms * 350)) + "%";
-            if (speechLatencySec === null && rms > 0.025) {
-              hotTicks++;
-              if (hotTicks >= 2) {
-                speechLatencySec = Number(((Date.now() - recStartedAt) / 1000).toFixed(1));
-              }
-            } else if (rms <= 0.025) {
-              hotTicks = 0;
-            }
-            const elapsed = Math.round((Date.now() - recStartedAt) / 1000);
-            const initMode = document.getElementById("initiationToggle").checked;
-            const latStr = speechLatencySec !== null ? `Voice detected at ${speechLatencySec}s` : "Speak now!";
-            timerLine.textContent = `GO! Recording ${elapsed}s${initMode ? "/30s target" : ""} • ${latStr}`;
-          }, 80);
-        }
-
-        mediaRecorder.start(250);
-        startBtn.classList.add("hidden");
-        stopBtn.classList.remove("hidden");
-      } catch (err) {
-        timerLine.textContent = "Mic error: " + err.message;
-      } finally {
-        startBtn.disabled = false;
-      }
-    }
-
-    function stopMicMeter() {
-      if (meterTimer) { clearInterval(meterTimer); meterTimer = null; }
-      if (meterCtx) { try { meterCtx.close(); } catch (e) {} meterCtx = null; }
-      if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
-      document.getElementById("micMeter").style.width = "0%";
-      document.getElementById("startDrillBtn").classList.remove("hidden");
-      document.getElementById("stopDrillBtn").classList.add("hidden");
-    }
-
-    function stopLocalRecording() {
-      if (mediaRecorder && mediaRecorder.state !== "inactive") {
-        mediaRecorder.stop();
-      } else {
-        stopMicMeter();
-      }
-    }
-
-    function blobToBase64(blob) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const res = String(reader.result || "");
-          resolve(res.split(",")[1] || "");
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
+      root.innerHTML = "";
+      tracks.forEach(tr => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const src = tr.pages_path || tr.rel_path || tr.raw_url;
+        const txLines = (tr.transcript || []).map(l => `<div>${esc(l)}</div>`).join("");
+        card.innerHTML = `
+          <div class="title">${esc(tr.title || tr.label)}</div>
+          <div class="meta"><span class="badge">${esc(tr.date)}</span>${esc(tr.label)} • ${esc(tr.tts_model || "gemini-tts")} • ${esc(tr.size_kb)} KB</div>
+          <audio controls preload="none" src="${esc(src)}"></audio>
+          ${txLines ? `<details><summary>Show Dialogue Transcript (${(tr.transcript || []).length} turns)</summary><div class="meta" style="margin-top:6px;">${txLines}</div></details>` : ""}`;
+        root.appendChild(card);
       });
     }
 
-    async function analyzeRecordedWithGemini() {
-      const apiKey = (localStorage.getItem(LS_KEY_API) || "").trim();
-      if (!apiKey || !recordedBlob) return;
-      const box = document.getElementById("aiFeedbackBox");
-      box.classList.remove("hidden");
-      box.innerHTML = "Analyzing your spoken initiation with <code>gemini-3.8-flash</code>...";
+    let audioUIInited = false;
+    function initAudioAndSpeakingUI() {
+      if (audioUIInited) return;
+      audioUIInited = true;
 
-      const sc = getActiveScenarios()[curScenarioIdx] || {};
-      const initMode = document.getElementById("initiationToggle").checked;
-      const audioB64 = await blobToBase64(recordedBlob);
-      const mimeType = (recordedBlob.type || "audio/webm").split(";")[0];
-
-      const prompt =
-        `You are an SBI PO interview & conversation initiation coach.\n` +
-        `Scenario: ${sc.prompt || ""}\n` +
-        `Mode: ${initMode ? "Conversation Initiation (first 5-30 seconds)" : "Full Interview Answer"}\n` +
-        `Measured mic onset delay: ${speechLatencySec !== null ? speechLatencySec + "s" : "unknown"}\n` +
-        `Evaluate the user's spoken audio and return JSON with keys:\n` +
-        `transcript, opener_score (1-10), confidence_score (1-10), filler_words (array), ` +
-        `feedback (concise actionable critique), better_opener (ideal 2-sentence opener), partner_reply (in-character response + follow-up question).`;
-
-      try {
-        const resp = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{
-                role: "user",
-                parts: [
-                  { text: prompt },
-                  { inlineData: { mimeType: mimeType, data: audioB64 } }
-                ]
-              }],
-              generationConfig: { responseMimeType: "application/json" }
-            })
-          }
-        );
-        const raw = await resp.json();
-        if (!resp.ok) throw new Error((raw.error && raw.error.message) || resp.statusText);
-        const txt = raw.candidates[0].content.parts[0].text;
-        const fb = JSON.parse(txt);
-        box.innerHTML =
-          `<div><b>Opener Score:</b> ${esc(fb.opener_score)}/10 • <b>Confidence:</b> ${esc(fb.confidence_score)}/10</div>` +
-          `<div class="meta" style="margin-top:4px;"><b>Transcript:</b> "${esc(fb.transcript)}"</div>` +
-          `<div style="margin-top:6px;"><b>Fillers:</b> ${esc((fb.filler_words || []).join(", ") || "None detected")}</div>` +
-          `<div style="margin-top:6px;"><b>Coaching:</b> ${esc(fb.feedback)}</div>` +
-          `<div style="margin-top:6px;"><b>Stronger Opener:</b> ${esc(fb.better_opener)}</div>` +
-          `<div style="margin-top:6px;color:#93c5fd;"><b>Partner Reply:</b> ${esc(fb.partner_reply)}</div>`;
-
-        if (fb.partner_reply && window.speechSynthesis) {
-          const u = new SpeechSynthesisUtterance(fb.partner_reply);
-          u.rate = 1.02;
-          window.speechSynthesis.speak(u);
-        }
-      } catch (err) {
-        box.innerHTML = `<span style="color:#fca5a5;">Coach error: ${esc(err.message)}</span>`;
-      }
-    }
-
-    /* ===== GEMINI 3.8 LIVE WEBSOCKET ROLEPLAY (Turn-Based clientContent, Browser-Only) ===== */
-    function downsampleFloat32ToInt16(floatArr, inRate, outRate) {
-      if (inRate === outRate) {
-        const out = new Int16Array(floatArr.length);
-        for (let i = 0; i < floatArr.length; i++) {
-          const s = Math.max(-1, Math.min(1, floatArr[i]));
-          out[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-        }
-        return out;
-      }
-      const ratio = inRate / outRate;
-      const newLen = Math.round(floatArr.length / ratio);
-      const out = new Int16Array(newLen);
-      for (let i = 0; i < newLen; i++) {
-        const pos = i * ratio;
-        const idx = Math.floor(pos);
-        const frac = pos - idx;
-        const a = floatArr[idx] || 0;
-        const b = floatArr[Math.min(floatArr.length - 1, idx + 1)] || a;
-        const s = Math.max(-1, Math.min(1, a + (b - a) * frac));
-        out[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-      }
-      return out;
-    }
-
-    function bytesToBase64(bytes) {
-      let bin = "";
-      const step = 8192;
-      for (let i = 0; i < bytes.length; i += step) {
-        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
-      }
-      return btoa(bin);
-    }
-
-    function playPcm24kBase64(b64) {
-      if (!liveAudioCtx) return;
-      const bin = atob(b64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const pcm16 = new Int16Array(bytes.buffer);
-      const f32 = new Float32Array(pcm16.length);
-      for (let i = 0; i < pcm16.length; i++) f32[i] = pcm16[i] / 32768.0;
-      const buf = liveAudioCtx.createBuffer(1, f32.length, 24000);
-      buf.getChannelData(0).set(f32);
-      const src = liveAudioCtx.createBufferSource();
-      src.buffer = buf;
-      src.connect(liveAudioCtx.destination);
-      const now = liveAudioCtx.currentTime;
-      if (livePlayTime < now) livePlayTime = now;
-      src.start(livePlayTime);
-      livePlayTime += buf.duration;
-    }
-
-    async function connectLiveRoleplay() {
-      const apiKey = (localStorage.getItem(LS_KEY_API) || "").trim();
-      if (!apiKey) return;
-      const model = document.getElementById("liveModelSelect").value || "gemini-3.8-live";
-      const sc = getActiveScenarios()[curScenarioIdx] || {};
-      const initMode = document.getElementById("initiationToggle").checked;
-      const box = document.getElementById("aiFeedbackBox");
-      box.classList.remove("hidden");
-      box.innerHTML = `Connecting to <code>${esc(model)}</code>...`;
-
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      liveAudioCtx = new AudioCtx();
-      await liveAudioCtx.resume();
-      liveInputRate = liveAudioCtx.sampleRate || 48000;
-      livePlayTime = 0;
-
-      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
-      liveWs = new WebSocket(wsUrl);
-
-      liveWs.onopen = () => {
-        const sys =
-          `You are roleplaying a realistic conversation partner / SBI PO interviewer for: "${sc.prompt || "General conversation"}". ` +
-          `${initMode ? "Let the user initiate first! Reply warmly and concisely (2-3 sentences), give brief encouragement if they hesitated, and ask one natural open-ended follow-up so they practice continuing." : "Conduct a crisp SBI PO interview turn."}`;
-        liveWs.send(JSON.stringify({
-          setup: {
-            model: "models/" + model,
-            generationConfig: { responseModalities: ["AUDIO"] },
-            systemInstruction: { parts: [{ text: sys }] },
-            outputAudioTranscription: {}
-          }
-        }));
-      };
-
-      liveWs.onmessage = async ev => {
-        const rawText = ev.data instanceof Blob ? await ev.data.text() : ev.data;
-        let msg = {};
-        try { msg = JSON.parse(rawText); } catch (e) { return; }
-        if (msg.setupComplete) {
-          box.innerHTML = `<b>Connected to ${esc(model)}!</b> Tap <b>Record &amp; Send Turn</b> to speak first.`;
-          document.getElementById("liveConnectBtn").classList.add("hidden");
-          document.getElementById("liveSendTurnBtn").classList.remove("hidden");
-          document.getElementById("liveDisconnectBtn").classList.remove("hidden");
-          return;
-        }
-        const scObj = msg.serverContent;
-        if (!scObj) return;
-        if (scObj.outputTranscription && scObj.outputTranscription.text) {
-          box.innerHTML += `<span>${esc(scObj.outputTranscription.text)}</span>`;
-        }
-        const parts = (scObj.modelTurn && scObj.modelTurn.parts) || [];
-        parts.forEach(p => {
-          if (p.inlineData && p.inlineData.data) playPcm24kBase64(p.inlineData.data);
-        });
-        if (scObj.turnComplete) {
-          box.innerHTML += "<hr style='border-color:#283454;'>";
-        }
-      };
-
-      liveWs.onerror = () => {
-        box.innerHTML += `<div style="color:#fca5a5;">Live WebSocket error. Check key/model permissions.</div>`;
-      };
-      liveWs.onclose = () => disconnectLiveRoleplay();
-    }
-
-    async function toggleLiveSpeakTurn() {
-      const btn = document.getElementById("liveSendTurnBtn");
-      const box = document.getElementById("aiFeedbackBox");
-      if (!liveTurnRecording) {
-        try {
-          recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          const src = liveAudioCtx.createMediaStreamSource(recStream);
-          liveProcessor = liveAudioCtx.createScriptProcessor(4096, 1, 1);
-          liveTurnChunks = [];
-          liveProcessor.onaudioprocess = e => {
-            liveTurnChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-          };
-          src.connect(liveProcessor);
-          liveProcessor.connect(liveAudioCtx.destination);
-          liveTurnRecording = true;
-          btn.textContent = "📤 Tap to Send Spoken Turn";
-        } catch (err) {
-          box.innerHTML += `<div style="color:#fca5a5;">Mic error: ${esc(err.message)}</div>`;
-        }
-      } else {
-        liveTurnRecording = false;
-        btn.textContent = "🎙️ Record & Send Turn";
-        if (liveProcessor) { try { liveProcessor.disconnect(); } catch (e) {} liveProcessor = null; }
-        if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
-
-        const totalLen = liveTurnChunks.reduce((a, b) => a + b.length, 0);
-        const merged = new Float32Array(totalLen);
-        let offset = 0;
-        liveTurnChunks.forEach(c => { merged.set(c, offset); offset += c.length; });
-        const pcm16 = downsampleFloat32ToInt16(merged, liveInputRate, 16000);
-        const b64 = bytesToBase64(new Uint8Array(pcm16.buffer));
-        if (liveWs && liveWs.readyState === 1 && b64) {
-          box.innerHTML += `<div class="meta"><i>[You spoke ${Math.round(totalLen / liveInputRate)}s]</i></div><div><b>Partner:</b> </div>`;
-          liveWs.send(JSON.stringify({
-            clientContent: {
-              turns: [{ role: "user", parts: [{ inlineData: { mimeType: "audio/pcm;rate=16000", data: b64 } }] }],
-              turnComplete: true
-            }
-          }));
-        }
-      }
-    }
-
-    function disconnectLiveRoleplay() {
-      liveTurnRecording = false;
-      if (liveProcessor) { try { liveProcessor.disconnect(); } catch (e) {} liveProcessor = null; }
-      if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
-      if (liveWs) { try { liveWs.close(); } catch (e) {} liveWs = null; }
-      if (liveAudioCtx) { try { liveAudioCtx.close(); } catch (e) {} liveAudioCtx = null; }
-      document.getElementById("liveSendTurnBtn").classList.add("hidden");
-      document.getElementById("liveSendTurnBtn").textContent = "🎙️ Record & Send Turn";
-      document.getElementById("liveDisconnectBtn").classList.add("hidden");
-      updateCoachModeUI();
-    }
-
-    function logPracticeScore(score) {
-      const sc = getActiveScenarios()[curScenarioIdx] || { title: "Drill" };
-      const initMode = document.getElementById("initiationToggle").checked;
-      const logs = getSpeakingLogs();
-      logs.unshift({
-        ts: new Date().toISOString(),
-        mode: initMode ? "initiation" : "interview",
-        title: sc.title,
-        latency: speechLatencySec,
-        duration: lastDurationSec,
-        score: score
-      });
-      saveSpeakingLogs(logs);
-      renderSpeakingStatsAndTable();
-      document.getElementById("drillTimerLine").textContent = `Logged ${score}/5! Streak updated.`;
-    }
-
-    function initAudioAndInterview() {
-      const initEl = document.getElementById("initiationToggle");
-      const liveEl = document.getElementById("liveCoachToggle");
-      initEl.checked = localStorage.getItem(LS_KEY_INIT) !== "0";
-      liveEl.checked = localStorage.getItem(LS_KEY_LIVE_ON) === "1";
-
-      initEl.addEventListener("change", () => {
-        localStorage.setItem(LS_KEY_INIT, initEl.checked ? "1" : "0");
-        curScenarioIdx = 0;
+      const initToggle = document.getElementById("initiationToggle");
+      initToggle.checked = localStorage.getItem(INIT_TOGGLE_STORE) !== "0";
+      initToggle.onchange = () => {
+        localStorage.setItem(INIT_TOGGLE_STORE, initToggle.checked ? "1" : "0");
         renderScenario();
-      });
-      liveEl.addEventListener("change", updateCoachModeUI);
+      };
+
+      const liveToggle = document.getElementById("liveCoachToggle");
+      liveToggle.checked = localStorage.getItem(LIVE_TOGGLE_STORE) === "1";
+      liveToggle.onchange = refreshLiveCoachVisibility;
+
+      const savedKey = localStorage.getItem(BROWSER_KEY_STORE) || "";
+      if (savedKey) document.getElementById("browserApiKey").value = savedKey;
 
       document.getElementById("saveBrowserKeyBtn").onclick = () => {
-        const val = document.getElementById("browserApiKey").value.trim();
-        if (val) localStorage.setItem(LS_KEY_API, val);
-        document.getElementById("browserApiKey").value = "";
-        updateCoachModeUI();
+        const k = document.getElementById("browserApiKey").value.trim();
+        if (k) localStorage.setItem(BROWSER_KEY_STORE, k);
+        refreshLiveCoachVisibility();
       };
       document.getElementById("clearBrowserKeyBtn").onclick = () => {
-        localStorage.removeItem(LS_KEY_API);
-        disconnectLiveRoleplay();
-        updateCoachModeUI();
+        localStorage.removeItem(BROWSER_KEY_STORE);
+        document.getElementById("browserApiKey").value = "";
+        refreshLiveCoachVisibility();
       };
+
       document.getElementById("nextScenarioBtn").onclick = () => {
-        curScenarioIdx++;
+        scenarioIdx++;
         renderScenario();
+        document.getElementById("aiFeedbackBox").classList.add("hidden");
       };
       document.getElementById("toggleHintBtn").onclick = () => {
         document.getElementById("scenarioHintBox").classList.toggle("hidden");
       };
-      document.getElementById("startDrillBtn").onclick = beginLocalRecording;
-      document.getElementById("stopDrillBtn").onclick = stopLocalRecording;
-      document.getElementById("aiAnalyzeBtn").onclick = analyzeRecordedWithGemini;
-      document.getElementById("liveConnectBtn").onclick = connectLiveRoleplay;
-      document.getElementById("liveSendTurnBtn").onclick = toggleLiveSpeakTurn;
-      document.getElementById("liveDisconnectBtn").onclick = disconnectLiveRoleplay;
-      document.getElementById("exportTrackBtn").onclick = () => {
-        const sc = getActiveScenarios()[curScenarioIdx] || { title: "Initiation Drill" };
-        const logs = getSpeakingLogs();
-        const latest = logs[0] || { score: 3, latency: speechLatencySec };
-        const tag = `[TRACK | Subject: Interview | Topic: ${sc.title} | Platform: Self | Error: ${latest.score <= 2 ? "Time-Trap" : "Fluency-Practice"} | Action: Practice 30s opener daily (start delay ${latest.latency ?? "-"}s, confidence ${latest.score}/5)]`;
-        copyText(tag, document.getElementById("exportTrackBtn"), "Copied [TRACK]!");
+      document.getElementById("copySpeakingTrackBtn").onclick = () => {
+        const logs = getSpeakLogs();
+        const latest = logs[0] || { topic: "Conversation Initiation", score: 3, delay: 2.0 };
+        const txt = `[TRACK | Subject: Interview & Communication | Topic: ${latest.topic || "Initiation"} | Platform: Self-Drill | Error: Delay ${latest.delay ?? "-"}s, Score ${latest.score}/5 | Action: Practice 30s speak-first opener daily]`;
+        copyText(txt, document.getElementById("copySpeakingTrackBtn"));
       };
 
+      document.getElementById("startDrillBtn").onclick = startSpeakingDrill;
+      document.getElementById("stopDrillBtn").onclick = stopSpeakingDrill;
+      document.getElementById("aiAnalyzeBtn").onclick = analyzeWithGemini38;
+      document.getElementById("liveConnectBtn").onclick = startLiveSession;
+      document.getElementById("liveSendTurnBtn").onclick = recordAndSendLiveTurn;
+      document.getElementById("liveDisconnectBtn").onclick = closeLiveSession;
+
       renderScenario();
+      renderSpeakingStats();
       renderAudioTracks();
-      renderSpeakingStatsAndTable();
-      updateCoachModeUI();
+      refreshLiveCoachVisibility();
     }
 
-    document.getElementById("searchBox").addEventListener("input", renderList);
-    document.getElementById("semanticSearchBox").addEventListener("input", renderSemanticClusters);
-    document.getElementById("docSearchBox").addEventListener("input", renderDocSearch);
-    document.getElementById("mixClearBtn").onclick = () => { selected.clear(); updateMixBar(); renderList(); };
-    document.getElementById("mixCopyBtn").onclick = () => {
-      const urls = [];
-      let hasIndex = false;
-      DATA.packs.forEach(p => {
-        if (selected.has(p.name)) {
-          if (p.index_urls && p.index_urls.length > 0) hasIndex = true;
-          urls.push(...effectiveUrls(p));
-        }
+    async function startSpeakingDrill() {
+      const timerLine = document.getElementById("drillTimerLine");
+      const startBtn = document.getElementById("startDrillBtn");
+      const stopBtn = document.getElementById("stopDrillBtn");
+      startBtn.disabled = true;
+
+      for (const n of ["3...", "2...", "1...", "SPEAK NOW!"]) {
+        timerLine.textContent = n;
+        if (n !== "SPEAK NOW!") await new Promise(r => setTimeout(r, 650));
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recChunks = [];
+        lastAudioMime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
+        mediaRec = new MediaRecorder(stream, { mimeType: lastAudioMime });
+        mediaRec.ondataavailable = e => { if (e.data.size > 0) recChunks.push(e.data); };
+        mediaRec.onstop = () => {
+          stream.getTracks().forEach(t => t.stop());
+          if (meterRaf) cancelAnimationFrame(meterRaf);
+          document.getElementById("micMeter").style.width = "0%";
+          lastDurationSec = Number(((Date.now() - speechStartMs) / 1000).toFixed(1));
+          lastAudioBlob = new Blob(recChunks, { type: lastAudioMime });
+          const pb = document.getElementById("userPlayback");
+          pb.src = URL.createObjectURL(lastAudioBlob);
+          pb.classList.remove("hidden");
+          const delayTxt = lastStartDelaySec !== null ? `${lastStartDelaySec}s start delay` : "no voice onset detected";
+          timerLine.textContent = `Recorded ${lastDurationSec}s (${delayTxt}). Listen back or log score.`;
+          startBtn.disabled = false;
+          startBtn.classList.remove("hidden");
+          stopBtn.classList.add("hidden");
+          refreshLiveCoachVisibility();
+        };
+
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        src.connect(analyser);
+        const buf = new Uint8Array(analyser.frequencyBinCount);
+
+        speechStartMs = Date.now();
+        firstVoiceMs = null;
+        lastStartDelaySec = null;
+        mediaRec.start();
+        startBtn.classList.add("hidden");
+        stopBtn.classList.remove("hidden");
+
+        const tick = () => {
+          analyser.getByteTimeDomainData(buf);
+          let peak = 0;
+          for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i] - 128));
+          const pct = Math.min(100, Math.round((peak / 45) * 100));
+          document.getElementById("micMeter").style.width = pct + "%";
+          if (firstVoiceMs === null && peak > 11) {
+            firstVoiceMs = Date.now();
+            lastStartDelaySec = Number(((firstVoiceMs - speechStartMs) / 1000).toFixed(2));
+          }
+          const elapsed = ((Date.now() - speechStartMs) / 1000).toFixed(1);
+          timerLine.textContent = `Recording ${elapsed}s` + (lastStartDelaySec !== null ? ` • Voice onset: ${lastStartDelaySec}s` : " • Waiting for first word...");
+          meterRaf = requestAnimationFrame(tick);
+        };
+        tick();
+      } catch (err) {
+        timerLine.textContent = "Microphone error: " + err.message;
+        startBtn.disabled = false;
+      }
+    }
+
+    function stopSpeakingDrill() {
+      if (mediaRec && mediaRec.state !== "inactive") mediaRec.stop();
+    }
+
+    window.logPracticeScore = function(score) {
+      const list = DATA.interview_scenarios || [];
+      const sc = list[scenarioIdx % Math.max(1, list.length)] || { title: "Initiation Drill" };
+      const logs = getSpeakLogs();
+      logs.unshift({
+        date: new Date().toISOString().slice(0, 10),
+        topic: sc.title,
+        score: score,
+        delay: lastStartDelaySec,
+        duration: lastDurationSec
       });
-      const suffix = hasIndex ? TOPIC_INDEX_LINE : PROMPT_LINE;
-      copyText([...new Set(urls)].join("\n") + "\n" + suffix, document.getElementById("mixCopyBtn"), "Copied!");
+      saveSpeakLogs(logs);
+      renderSpeakingStats();
+      document.getElementById("drillTimerLine").textContent = `Logged confidence ${score}/5!`;
     };
 
-    try {
-      renderQuick();
-      renderTabs();
-      renderList();
-      renderSemanticClusters();
-      renderDocSearch();
-      renderJourney();
-      initAudioAndInterview();
-    } catch (err) {
-      document.getElementById("subInfo").textContent = "Render error: " + err.message;
+    async function blobToBase64(blob) {
+      const ab = await blob.arrayBuffer();
+      let bin = "";
+      const bytes = new Uint8Array(ab);
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
     }
+
+    async function analyzeWithGemini38() {
+      const key = (localStorage.getItem(BROWSER_KEY_STORE) || "").trim();
+      if (!key || !lastAudioBlob) return;
+      const box = document.getElementById("aiFeedbackBox");
+      box.classList.remove("hidden");
+      box.textContent = "Analyzing speaking clarity & initiation with gemini-3.8-flash...";
+      const list = DATA.interview_scenarios || [];
+      const sc = list[scenarioIdx % list.length];
+      try {
+        const b64 = await blobToBase64(lastAudioBlob);
+        const prompt = `Evaluate this SBI PO candidate's spoken opener for: "${sc.prompt}". Measured start delay: ${lastStartDelaySec ?? "unknown"}s. Give crisp feedback on: (1) Hesitation/filler words in first 5s, (2) Structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
+        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(key)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: lastAudioMime, data: b64 } }] }]
+          })
+        });
+        const data = await resp.json();
+        const txt = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || JSON.stringify(data);
+        box.textContent = txt;
+      } catch (err) {
+        box.textContent = "Analysis failed: " + err.message;
+      }
+    }
+
+    function playPcm24k(chunksB64) {
+      const rawChunks = chunksB64.map(b => Uint8Array.from(atob(b), c => c.charCodeAt(0)));
+      const totalLen = rawChunks.reduce((a, b) => a + b.length, 0);
+      const pcm = new Uint8Array(totalLen);
+      let off = 0;
+      rawChunks.forEach(c => { pcm.set(c, off); off += c.length; });
+      const wav = new ArrayBuffer(44 + totalLen);
+      const v = new DataView(wav);
+      const wStr = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+      wStr(0, "RIFF"); v.setUint32(4, 36 + totalLen, true); wStr(8, "WAVE"); wStr(12, "fmt ");
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 24000, true); v.setUint32(28, 48000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+      wStr(36, "data"); v.setUint32(40, totalLen, true);
+      new Uint8Array(wav, 44).set(pcm);
+      const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+      new Audio(url).play().catch(() => {});
+    }
+
+    function startLiveSession() {
+      const key = (localStorage.getItem(BROWSER_KEY_STORE) || "").trim();
+      if (!key) return;
+      const model = document.getElementById("liveModelSelect").value;
+      const box = document.getElementById("aiFeedbackBox");
+      box.classList.remove("hidden");
+      box.textContent = `Connecting to ${model} Live API...`;
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(key)}`;
+      liveWs = new WebSocket(wsUrl);
+      liveReplyParts = [];
+
+      liveWs.onopen = () => {
+        const list = DATA.interview_scenarios || [];
+        const sc = list[scenarioIdx % list.length];
+        liveWs.send(JSON.stringify({
+          setup: {
+            model: `models/${model}`,
+            generationConfig: { responseModalities: ["AUDIO"] },
+            systemInstruction: { parts: [{ text: `You are an SBI PO Interview panelist & communication coach. Prompt the candidate briefly to speak first on: ${sc.prompt}. Give 2-sentence encouraging corrections after they speak.` }] }
+          }
+        }));
+        box.textContent = "Live connected! Tap 'Record & Send Turn' and speak first.";
+        document.getElementById("liveConnectBtn").classList.add("hidden");
+        document.getElementById("liveSendTurnBtn").classList.remove("hidden");
+        document.getElementById("liveDisconnectBtn").classList.remove("hidden");
+      };
+
+      liveWs.onmessage = async ev => {
+        const msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
+        const parts = msg.serverContent?.modelTurn?.parts || [];
+        for (const p of parts) {
+          if (p.inlineData?.data) liveReplyParts.push(p.inlineData.data);
+          if (p.text) box.textContent += "\n" + p.text;
+        }
+        if (msg.serverContent?.turnComplete && liveReplyParts.length) {
+          playPcm24k(liveReplyParts);
+          liveReplyParts = [];
+        }
+      };
+
+      liveWs.onerror = () => { box.textContent = "Live WebSocket error (check API key or model availability)."; };
+      liveWs.onclose = () => closeLiveSession();
+    }
+
+    async function recordAndSendLiveTurn() {
+      const btn = document.getElementById("liveSendTurnBtn");
+      if (liveMicRec && liveMicRec.state === "recording") {
+        liveMicRec.stop();
+        btn.textContent = "🎙️ Record & Send Turn";
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      liveMicChunks = [];
+      const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      src.connect(proc);
+      proc.connect(ctx.destination);
+      proc.onaudioprocess = e => {
+        const f32 = e.inputBuffer.getChannelData(0);
+        const i16 = new Int16Array(f32.length);
+        for (let i = 0; i < f32.length; i++) i16[i] = Math.max(-32768, Math.min(32767, f32[i] * 32767));
+        liveMicChunks.push(new Uint8Array(i16.buffer));
+      };
+      liveMicRec = {
+        state: "recording",
+        stop: async () => {
+          liveMicRec.state = "stopped";
+          proc.disconnect(); src.disconnect(); stream.getTracks().forEach(t => t.stop()); ctx.close();
+          const total = liveMicChunks.reduce((a, b) => a + b.length, 0);
+          const merged = new Uint8Array(total);
+          let off = 0; liveMicChunks.forEach(c => { merged.set(c, off); off += c.length; });
+          const b64 = await blobToBase64(new Blob([merged]));
+          if (liveWs && liveWs.readyState === WebSocket.OPEN) {
+            liveWs.send(JSON.stringify({
+              realtimeInput: { mediaChunks: [{ mimeType: "audio/pcm;rate=16000", data: b64 }] }
+            }));
+            liveWs.send(JSON.stringify({ clientContent: { turnComplete: true } }));
+          }
+        }
+      };
+      btn.textContent = "⏹ Send Spoken Turn";
+    }
+
+    function closeLiveSession() {
+      if (liveWs) { try { liveWs.close(); } catch {} liveWs = null; }
+      document.getElementById("liveSendTurnBtn").classList.add("hidden");
+      document.getElementById("liveDisconnectBtn").classList.add("hidden");
+      refreshLiveCoachVisibility();
+    }
+
+    function getSelectedUrls() {
+      const urls = [];
+      DATA.packs.forEach(p => {
+        if (!selectedPacks.has(p.name)) return;
+        if (p.urls.length > MAX_URLS && p.index_urls && p.index_urls.length) urls.push(...p.index_urls);
+        else urls.push(...p.urls);
+      });
+      return Array.from(new Set(urls));
+    }
+
+    function updateMixBar() {
+      const bar = document.getElementById("mixBar");
+      const info = document.getElementById("mixInfo");
+      const urls = getSelectedUrls();
+      if (!selectedPacks.size) { bar.classList.remove("show"); return; }
+      bar.classList.add("show");
+      info.className = "bar-info" + (urls.length > MAX_URLS ? " over" : "");
+      info.textContent = urls.length > MAX_URLS
+        ? `${urls.length} URLs (over ${MAX_URLS}-URL limit!)`
+        : `${selectedPacks.size} pack(s) • ${urls.length} / ${MAX_URLS} URLs`;
+    }
+
+    function clearMix() { selectedPacks.clear(); renderList(); updateMixBar(); }
+    function copyMix() {
+      const urls = getSelectedUrls();
+      if (urls.length) copyText(urls.join("\n") + "\n\n" + PROMPT_LINE, document.getElementById("copyMixBtn"));
+    }
+
+    document.getElementById("searchBox").addEventListener("input", e => { activeQuery = e.target.value; renderList(); });
+    document.getElementById("semanticSearchBox").addEventListener("input", e => { activeSemQuery = e.target.value; renderSemantic(); });
+    document.getElementById("docSearchBox").addEventListener("input", e => { activeDocQuery = e.target.value; renderDocSearch(); });
+
+    renderQuick();
+    renderTabs();
+    renderList();
+    renderSemantic();
+    renderJourney();
   </script>
 </body>
 </html>
 """
 
 
-def build_one_tap_html(data_payload: dict) -> str:
-    safe_json = json.dumps(data_payload, ensure_ascii=False).replace("</", "<\\/")
-    return HTML_TEMPLATE.replace("__DATA_JSON__", safe_json)
+def build_one_tap_html(
+    packs: list[dict],
+    quick_urls: dict,
+    subjects: list[dict],
+    semantic_clusters: list[dict],
+    journey: dict,
+    audio_manifest: dict,
+    interview_scenarios: list[dict],
+) -> None:
+    payload = {
+        "repo": REPO,
+        "built": TODAY.isoformat(),
+        "max_urls": MAX_URLS_PER_PROMPT,
+        "quick": quick_urls,
+        "subjects": subjects,
+        "packs": packs,
+        "semantic_clusters": semantic_clusters,
+        "journey": journey,
+        "audio": audio_manifest,
+        "interview_scenarios": interview_scenarios,
+    }
+    safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    html_out = HTML_TEMPLATE.replace("__DATA_JSON__", safe_json)
+    (OUT_DIR / "packs.html").write_text(html_out, encoding="utf-8")
+    Path("index.html").write_text(html_out, encoding="utf-8")
 
 
-def main():
-    scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb"), Path("distilled")) if d.exists()]
-    if not scan_dirs:
-        raise SystemExit("Missing 'chats/' or 'core/' directory.")
-
+def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(COLD_DIR, ignore_errors=True)
-    shutil.rmtree(TOPICS_DIR, ignore_errors=True)
-    shutil.rmtree(PACKS_DIR, ignore_errors=True)
-    shutil.rmtree(SEMANTIC_DIR, ignore_errors=True)
+    # Remove legacy output folders cleanly while preserving _ai_bundles/audio/
+    for d in (COLD_DIR, TOPICS_DIR, PACKS_DIR, SEMANTIC_DIR):
+        shutil.rmtree(d, ignore_errors=True)
     COLD_DIR.mkdir(parents=True, exist_ok=True)
     TOPICS_DIR.mkdir(parents=True, exist_ok=True)
     PACKS_DIR.mkdir(parents=True, exist_ok=True)
@@ -2409,384 +2394,389 @@ def main():
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
     journal = load_json_safe(JOURNAL_PATH, {"chats": {}})
-    graph = load_json_safe(GRAPH_PATH, {"clusters": [], "duplicates": [], "neighbors": {}, "docs": {}})
+    graph = load_json_safe(GRAPH_PATH, {"docs": {}, "clusters": [], "neighbors": {}, "duplicates": []})
     audio_manifest = load_json_safe(
-        AUDIO_MANIFEST_PATH,
-        load_json_safe(AUDIO_MANIFEST_TRACKER, {"last_generated_date": "", "tracks": []}),
+        AUDIO_MANIFEST_PATH if AUDIO_MANIFEST_PATH.exists() else AUDIO_MANIFEST_TRACKER,
+        {"tracks": []},
     )
+    packs_cfg = load_json_safe(PACKS_CONFIG, {})
+    recent_dates = get_git_recent_dates(RECENT_DAYS)
+    git_created = get_git_created_timestamps()
 
-    git_recent_dates = get_git_recent_dates(RECENT_DAYS)
-    hot_core_items = []
-    recent_docs = []
-    distilled_by_source: dict[str, dict] = {}
+    hot_core_items: list[dict] = []
     cold_groups: dict[str, list[dict]] = {}
+    recent_docs: list[dict] = []
+    distilled_by_source: dict[str, dict] = {}
+    all_raw_items: list[dict] = []
+
     auto_packs: dict[str, list[dict]] = {}
-    pack_meta: dict[str, dict] = {}
+    auto_pack_meta: dict[str, dict] = {}
+    subject_seen: dict[str, str] = {slug: label for slug, label in CORE_SUBJECTS}
 
-    def register_pack_meta(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str):
-        if pname not in pack_meta:
-            pack_meta[pname] = {
-                "subject_slug": subj_slug,
-                "subject_label": subj_label,
-                "title": title,
-                "sort_key": sort_key,
-                "files": [],
+    def add_to_pack(
+        pack_name: str, item: dict, kind: str, title: str, subj_slug: str, subj_label: str, sort_key: str
+    ) -> None:
+        auto_packs.setdefault(pack_name, []).append(item)
+        auto_pack_meta[pack_name] = {
+            "kind": kind,
+            "title": title,
+            "subject": subj_slug,
+            "subject_slug": subj_slug,
+            "subject_label": subj_label,
+            "sort_key": sort_key,
+        }
+        subject_seen[subj_slug] = subj_label
+
+    # 1. Distilled knowledge cards
+    if Path("distilled").exists():
+        for path in sorted(Path("distilled").rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS or path.name.startswith("."):
+                continue
+            raw_text = path.read_text(encoding="utf-8", errors="ignore").strip()
+            if not raw_text:
+                continue
+            source_m = re.search(r"<!--\s*source-(?:path|segment):\s*(.+?)\s*-->", raw_text)
+            src_rel = source_m.group(1).strip() if source_m else ""
+            clean_body = re.sub(r"<!--\s*source-(?:path|segment):[^>]+-->\s*", "", raw_text)
+            clean_body = re.sub(
+                rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
+                "\n",
+                clean_body,
+            ).strip()
+            info = extract_doc_info(path, clean_body, fallback_title=path.stem)
+            rel_parts = path.relative_to("distilled").parts
+            subj_slug, subj_label = normalize_subject(rel_parts[0], "miscellaneous") if len(rel_parts) >= 2 else ("miscellaneous", "Miscellaneous")
+            cr_ts = git_created.get(Path(src_rel), git_created.get(path, path.stat().st_mtime)) if src_rel else git_created.get(path, path.stat().st_mtime)
+            item = {
+                "path": path,
+                "body": clean_body,
+                "part_label": "",
+                "part_idx": 0,
+                "created_ts": cr_ts,
+                "title": info["title"],
+                "updated_date": info["updated_date"],
+                "prompts": info["prompts"],
+                "sections": info["sections"],
+                "preview": info["preview"],
+                "body_bytes": utf8_len(clean_body),
             }
-
-    def add_pack_item(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str, item: dict, source_title: str):
-        register_pack_meta(pname, subj_slug, subj_label, title, sort_key)
-        if source_title and source_title not in pack_meta[pname]["files"]:
-            pack_meta[pname]["files"].append(source_title)
-        auto_packs.setdefault(pname, []).append(item)
-
-    root_kb_books = [
-        p for d in (Path("kb"),) if d.exists()
-        for p in d.iterdir()
-        if p.is_file() and p.suffix.lower() in ALLOWED_EXTS
-    ]
-    multi_root_kb_books = len(root_kb_books) > 1
-
-    distilled_to_source = {
-        rec.get("distilled_path"): rel_p
-        for rel_p, rec in journal.get("chats", {}).items()
-        if rec.get("distilled_path")
-    }
-
-    for root_dir in scan_dirs:
-        for path in sorted(root_dir.rglob("*")):
-            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS:
-                continue
-
-            raw_text = path.read_text(encoding="utf-8", errors="ignore")
-            meta, body = parse_frontmatter(raw_text)
-            body = clean_chat_wrapper(body)
-            parts = path.parts
-
-            if root_dir.name == "distilled":
-                m_src = re.search(r"<!--\s*source-path:\s*(.+?)\s*-->", raw_text)
-                m_src_line = re.search(r"-\s*\*\*Source:\*\*\s*`([^`]+)`", raw_text)
-                rel_dist = path.as_posix()
-                src_rel = (
-                    m_src.group(1).strip() if m_src
-                    else (m_src_line.group(1).strip() if m_src_line
-                          else distilled_to_source.get(rel_dist, f"chats/{path.relative_to(root_dir).as_posix()}"))
-                )
-                clean_body = re.sub(
-                    rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
-                    "\n",
-                    body,
-                )
-                clean_body = re.sub(r"^(?:<!--.*?-->\s*\n)+", "", clean_body, flags=re.MULTILINE).strip()
-                info = extract_doc_info(path, clean_body)
-                distilled_by_source[src_rel] = {
-                    "path": path,
-                    "body": clean_body,
-                    "body_bytes": utf8_len(clean_body),
-                    "title": info["title"],
-                }
-                item = {
-                    "path": path,
-                    "body": clean_body,
-                    "part_label": "",
-                    "title": info["title"],
-                    "updated_date": info["updated_date"],
-                    "prompts": info["prompts"],
-                    "sections": info["sections"],
-                    "preview": info["preview"],
-                }
-                add_pack_item("distilled-all", "distilled", "Distilled", "Distilled (All)", "00_distilled_00", item, info["title"])
-                if len(parts) > 2:
-                    sub_slug, sub_label = normalize_subject(parts[1], "miscellaneous")
-                    pname = f"distilled-{sub_slug}"
-                    add_pack_item(pname, "distilled", "Distilled", f"Distilled: {sub_label}", f"00_distilled_01_{sub_slug}", item, info["title"])
-                continue
-
-            is_chat_doc = bool(re.search(r"^##\s+(User|Model)\s*$", body, re.MULTILINE))
-            known_chapters = [] if is_chat_doc else extract_toc_chapters(body)
-            top_info = extract_doc_info(path, body, known_chapters=known_chapters)
-
-            is_hot = (
-                root_dir.name == "core"
-                or (root_dir.name == "kb" and len(parts) > 2 and parts[1] == "core")
-                or meta.get("tier") == "hot"
+            if src_rel and " - Part " not in path.stem:
+                distilled_by_source[src_rel] = item
+            add_to_pack(
+                "distilled-all",
+                item,
+                "distilled",
+                "All Distilled Knowledge (All Subjects)",
+                "distilled",
+                "Distilled",
+                "00-distilled-00",
+            )
+            add_to_pack(
+                f"distilled-{subj_slug}",
+                item,
+                "distilled",
+                f"Distilled — {subj_label}",
+                "distilled",
+                "Distilled",
+                f"00-distilled-01-{subj_slug}",
             )
 
-            body_bytes = utf8_len(body)
-            if top_info["updated_date"] is not None:
-                is_recent = (TODAY - top_info["updated_date"]).days <= RECENT_DAYS
-                sort_d = top_info["updated_date"]
-            elif path in git_recent_dates:
-                is_recent = True
-                sort_d = git_recent_dates[path]
-            else:
-                is_recent = False
-                sort_d = date.min
-
-            if is_recent:
-                recent_docs.append({
-                    "path": path,
-                    "title": top_info["title"],
-                    "body": body,
-                    "body_bytes": body_bytes,
-                    "sort_d": sort_d,
-                    "prompts": top_info["prompts"],
-                    "sections": top_info["sections"],
-                })
-
-            if is_hot:
-                for idx, part_body in enumerate(split_plain_large_body(body, MAX_PART_BYTES - 1500), start=1):
-                    hot_core_items.append(
-                        {
-                            "path": path,
-                            "body": part_body,
-                            "part_label": f"[Part {idx}]" if idx > 1 else "",
-                            "title": top_info["title"],
-                            "updated_date": top_info["updated_date"],
-                            "prompts": top_info["prompts"],
-                            "sections": top_info["sections"],
-                            "preview": top_info["preview"],
-                        }
-                    )
+    # 2. Raw core/, chats/, kb/
+    for folder in ("core", "chats", "kb"):
+        root_dir = Path(folder)
+        if not root_dir.exists():
+            continue
+        for path in sorted(root_dir.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS or path.name.startswith("."):
+                continue
+            if path.name.lower() == "readme.md" or path.parent.name.startswith("."):
                 continue
 
-            if root_dir.name == "chats":
-                if len(parts) > 2:
-                    group_key = sanitize_slug(parts[1])
-                elif top_info["updated_date"] is not None:
-                    group_key = f"chats-{top_info['updated_date'].strftime('%Y-%m')}"
-                else:
-                    group_key = "chats-general"
-            else:
-                raw_sub = parts[1] if len(parts) > 2 else "general"
-                group_key = sanitize_slug(raw_sub)
+            raw_text = path.read_text(encoding="utf-8", errors="ignore").strip()
+            if not raw_text:
+                continue
 
-            if known_chapters and body_bytes > MAX_PART_BYTES:
-                if len(parts) > 2:
-                    subj_slug, subj_label = normalize_subject(parts[1], "general-awareness")
-                    book_prefix = "" if subj_slug == "general-awareness" and not multi_root_kb_books else f"{subj_slug}-"
-                else:
-                    subj_slug, subj_label = normalize_subject("general-awareness", "general-awareness")
-                    book_prefix = f"{sanitize_slug(path.stem)[:16]}-" if multi_root_kb_books else ""
+            meta, body = parse_frontmatter(raw_text)
+            body = clean_chat_wrapper(body)
+            if not body:
+                continue
 
-                rank = subject_rank_prefix(subj_slug)
-                ch_chunks = split_compendium_by_chapters(body, MAX_PART_BYTES - 1500, known_chapters)
+            parts = path.parts
+            is_hot = meta.get("tier") == "hot" or (len(parts) >= 2 and parts[0] == "core") or (len(parts) >= 3 and parts[0] == "kb" and parts[1] == "core")
+            known_chapters = extract_toc_chapters(body) if not is_hot else []
+            info = extract_doc_info(path, body, fallback_title=path.stem, known_chapters=known_chapters)
+            compacted_body = compact_outside_fences(body)
+            body_bytes = utf8_len(compacted_body)
+
+            sort_d = info["updated_date"] or recent_dates.get(path) or date.min
+            cr_ts = git_created.get(path, path.stat().st_mtime)
+            subj_for_hot = normalize_subject(parts[1], "miscellaneous")[0] if (parts[0] == "chats" and len(parts) > 2) else ("miscellaneous" if parts[0] == "chats" else "kb")
+            if (
+                not is_hot
+                and (info["updated_date"] or path in recent_dates)
+                and (sort_d == date.min or (TODAY - sort_d).days <= RECENT_DAYS)
+                and subj_for_hot not in EXCLUDED_HOT_SUBJECTS
+            ):
+                recent_docs.append({
+                    "path": path,
+                    "title": info["title"],
+                    "body": compacted_body,
+                    "body_bytes": body_bytes,
+                    "sort_d": sort_d,
+                    "prompts": info["prompts"],
+                    "sections": info["sections"],
+                })
+
+            if not is_hot and known_chapters:
+                doc_items = []
+                ch_chunks = split_compendium_by_chapters(compacted_body, MAX_PART_BYTES - 1500, known_chapters)
                 total_parts = len(ch_chunks)
                 for idx, ch in enumerate(ch_chunks, start=1):
-                    part_label = f"[Part {idx}/{total_parts} — {ch['title']}]"
-                    part_info = extract_doc_info(
-                        path, ch["text"], fallback_title=top_info["title"], known_chapters=known_chapters
+                    part_text = ch["text"]
+                    ch_info = extract_doc_info(path, part_text, fallback_title=info["title"], known_chapters=known_chapters)
+                    doc_items.append(
+                        {
+                            "path": path,
+                            "body": part_text,
+                            "part_label": f"[Part {idx}/{total_parts} · {ch['title']}]",
+                            "part_idx": idx,
+                            "created_ts": cr_ts,
+                            "title": info["title"],
+                            "updated_date": info["updated_date"],
+                            "prompts": ch_info["prompts"],
+                            "sections": ch_info["sections"] or [ch["title"]],
+                            "preview": ch_info["preview"],
+                            "chapter_num": ch["num"],
+                            "chapter_name": ch["raw_name"],
+                        }
                     )
-                    item = {
-                        "path": path,
-                        "body": ch["text"],
-                        "part_label": part_label,
-                        "title": top_info["title"],
-                        "updated_date": top_info["updated_date"],
-                        "prompts": part_info["prompts"],
-                        "sections": [ch["title"]] if ch["num"] > 0 else part_info["sections"],
-                        "preview": part_info["preview"],
-                    }
-                    cold_groups.setdefault(group_key, []).append(item)
+            else:
+                chunks = split_plain_large_body(compacted_body, MAX_PART_BYTES - 1500)
+                total_parts = len(chunks)
+                doc_items = []
+                for idx, chunk in enumerate(chunks, start=1):
+                    c_info = info if total_parts == 1 else extract_doc_info(path, chunk, fallback_title=info["title"])
+                    doc_items.append(
+                        {
+                            "path": path,
+                            "body": chunk,
+                            "part_label": f"[Part {idx}/{total_parts}]" if total_parts > 1 else "",
+                            "part_idx": idx,
+                            "created_ts": cr_ts,
+                            "title": info["title"],
+                            "updated_date": info["updated_date"],
+                            "prompts": c_info["prompts"],
+                            "sections": c_info["sections"],
+                            "preview": c_info["preview"],
+                        }
+                    )
 
-                    add_pack_item(
-                        subj_slug, subj_slug, subj_label,
-                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
-                        item, top_info["title"],
+            if is_hot:
+                hot_core_items.extend(doc_items)
+                continue
+
+            all_raw_items.extend(doc_items)
+
+            if len(parts) > 2:
+                subj_slug, subj_label = normalize_subject(parts[1], "miscellaneous")
+                group_key = f"{subj_slug}-{sanitize_slug(parts[2])}" if len(parts) > 3 else subj_slug
+            else:
+                subj_slug, subj_label = "miscellaneous", "Miscellaneous"
+                group_key = f"{parts[0]}-{sanitize_slug(path.stem)[:28]}"
+            cold_groups.setdefault(group_key, []).extend(doc_items)
+
+            rank = subject_rank_prefix(subj_slug)
+            if len(parts) > 2:
+                for it in doc_items:
+                    add_to_pack(
+                        subj_slug,
+                        it,
+                        "subject",
+                        f"{subj_label} (All · Oldest-First)",
+                        subj_slug,
+                        subj_label,
+                        f"{rank}-{subj_slug}-00",
                     )
-                    if ch["num"] > 0:
-                        ch_pack = f"{book_prefix}{make_chapter_slug(ch['num'], ch['raw_name'])}"
-                        add_pack_item(
-                            ch_pack, subj_slug, subj_label,
-                            ch["title"], f"{rank}_{subj_slug}_01_{ch['num']:02d}",
-                            item, top_info["title"],
+                if len(parts) > 3 and not known_chapters:
+                    topic_raw = " / ".join(parts[2:-1])
+                    topic_slug = sanitize_slug("-".join(parts[2:-1]))
+                    sub_pack = f"{subj_slug}-{topic_slug}"
+                    for it in doc_items:
+                        add_to_pack(
+                            sub_pack,
+                            it,
+                            "subtopic",
+                            f"{subj_label} -> {prettify_label(topic_raw)}",
+                            subj_slug,
+                            subj_label,
+                            f"{rank}-{subj_slug}-01-{topic_slug}",
+                        )
+                elif not known_chapters and body_bytes > MAX_PART_BYTES:
+                    sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
+                    for it in doc_items:
+                        add_to_pack(
+                            sub_pack,
+                            it,
+                            "subtopic",
+                            f"{subj_label} -> {info['title']}",
+                            subj_slug,
+                            subj_label,
+                            f"{rank}-{subj_slug}-01-{sub_pack}",
                         )
             else:
-                if len(parts) > 2:
-                    subj_slug, subj_label = normalize_subject(parts[1], "miscellaneous")
-                    rank = subject_rank_prefix(subj_slug)
-                    if len(parts) > 3:
-                        topic_slug = sanitize_slug(parts[2])
-                        sub_pack = f"{subj_slug}-{topic_slug}"
-                        sub_title = f"{subj_label}: {prettify_label(parts[2])}"
-                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
-                    else:
-                        sub_pack = None
-                        sub_title = None
-                        sub_sort = None
-                else:
-                    default_subj = "general-awareness" if root_dir.name == "kb" else "miscellaneous"
-                    subj_slug, subj_label = normalize_subject("", default_subj)
-                    rank = subject_rank_prefix(subj_slug)
-                    if body_bytes > MAX_PART_BYTES:
-                        sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
-                        sub_title = top_info["title"]
-                        sub_sort = f"{rank}_{subj_slug}_01_{sub_pack}"
-                    else:
-                        sub_pack = None
-                        sub_title = None
-                        sub_sort = None
-
-                body_parts = split_plain_large_body(body, MAX_PART_BYTES - 1500)
-                total_parts = len(body_parts)
-                for idx, part_body in enumerate(body_parts, start=1):
-                    part_label = f"[Part {idx}/{total_parts}]" if total_parts > 1 else ""
-                    part_info = extract_doc_info(path, part_body, fallback_title=top_info["title"])
-                    item = {
-                        "path": path,
-                        "body": part_body,
-                        "part_label": part_label,
-                        "title": top_info["title"],
-                        "updated_date": top_info["updated_date"],
-                        "prompts": part_info["prompts"],
-                        "sections": part_info["sections"],
-                        "preview": part_info["preview"],
-                    }
-                    cold_groups.setdefault(group_key, []).append(item)
-
-                    add_pack_item(
-                        subj_slug, subj_slug, subj_label,
-                        f"{subj_label} (All)", f"{rank}_{subj_slug}_00",
-                        item, top_info["title"],
+                for it in doc_items:
+                    add_to_pack(
+                        "miscellaneous",
+                        it,
+                        "subject",
+                        "Miscellaneous (All · Oldest-First)",
+                        "miscellaneous",
+                        "Miscellaneous",
+                        f"{rank}-miscellaneous-00",
                     )
-                    if sub_pack:
-                        add_pack_item(
-                            sub_pack, subj_slug, subj_label,
-                            sub_title, sub_sort,
-                            item, top_info["title"],
+                if not known_chapters and body_bytes > MAX_PART_BYTES:
+                    sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
+                    for it in doc_items:
+                        add_to_pack(
+                            sub_pack,
+                            it,
+                            "subtopic",
+                            f"Miscellaneous -> {info['title']}",
+                            "miscellaneous",
+                            "Miscellaneous",
+                            f"{rank}-miscellaneous-01-{sub_pack}",
                         )
 
+            if known_chapters:
+                book_prefix = sanitize_slug(path.stem)[:14]
+                for it in doc_items:
+                    c_num = it.get("chapter_num", 0)
+                    c_name = it.get("chapter_name", "Overview")
+                    c_slug = make_chapter_slug(c_num, c_name) if c_num > 0 else "ch00-toc"
+                    c_title = f"{c_num}. {c_name}" if c_num > 0 else "Table of Contents"
+                    sub_pack = f"{book_prefix}-{c_slug}"
+                    add_to_pack(
+                        sub_pack,
+                        it,
+                        "subtopic",
+                        f"{subj_label} -> {info['title']} -> {c_title}",
+                        subj_slug,
+                        subj_label,
+                        f"{rank}-{subj_slug}-02-{book_prefix}-{c_num:02d}",
+                    )
+
+    for raw_name, patterns in packs_cfg.items():
+        if not isinstance(patterns, list) or not patterns:
+            continue
+        pname = f"custom-{sanitize_slug(raw_name)}"
+        matched = [it for it in all_raw_items if any(fnmatch(it["path"].as_posix(), pat) for pat in patterns)]
+        if matched:
+            auto_packs[pname] = matched
+            auto_pack_meta[pname] = {
+                "kind": "custom",
+                "title": f"Custom: {raw_name}",
+                "subject": "custom",
+                "subject_slug": "custom",
+                "subject_label": "Custom Combos",
+                "sort_key": f"99-{pname}",
+            }
+            subject_seen["custom"] = "Custom Combos"
+
     hot_core_urls = write_hot_core_bundles(hot_core_items)
-
-    all_pack_sources = dict(auto_packs)
-    if hot_core_items:
-        all_pack_sources["core"] = hot_core_items
-
-    custom_packs: dict[str, list[dict]] = {}
-    if PACKS_CONFIG.exists():
-        cfg = json.loads(PACKS_CONFIG.read_text(encoding="utf-8"))
-        for custom_name, patterns in cfg.items():
-            matched_items = []
-            for src_name, src_items in sorted(all_pack_sources.items()):
-                if any(fnmatch(src_name, pat) for pat in patterns):
-                    matched_items.extend(src_items)
-            if matched_items:
-                cname = f"custom-{sanitize_slug(custom_name)}"
-                custom_packs[cname] = matched_items
-                register_pack_meta(cname, "custom", "Custom Combos", prettify_label(custom_name), f"90_custom_{cname}")
-                pack_meta[cname]["files"] = [f"Matched: {', '.join(patterns)}"]
-
-    combined_packs = {**auto_packs, **custom_packs}
-    pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls = write_static_packs(combined_packs, pack_meta, graph)
-
+    pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls = write_static_packs(
+        auto_packs, auto_pack_meta, graph
+    )
     inject_links_into_distilled(graph, doc_to_pack_urls)
     semantic_clusters = write_semantic_bundles(graph, doc_to_pack_urls, journal)
-    doc_to_cold_urls = write_2level_llms_index(cold_groups, hot_core_urls, graph, doc_to_pack_urls, semantic_clusters)
+    doc_to_cold_urls = write_2level_llms_index(
+        cold_groups, hot_core_urls, graph, doc_to_pack_urls, semantic_clusters
+    )
 
     recent_text = build_hot_recent_text(recent_docs, distilled_by_source, doc_to_pack_urls, doc_to_cold_urls)
     (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
 
-    search_items = build_search_index(graph, doc_to_pack_urls, journal)
-
-    ordered_pack_names = sorted(pack_urls.keys(), key=lambda n: (pack_meta[n]["sort_key"], n))
-
-    pack_lines = [
-        "# 1-Turn Dynamic Packs (Grouped by Subject)",
-        "# Packs > 20 parts automatically use a 1-URL Topic Index so they fit AI Studio's URL Context cap.",
-        "",
-    ]
-    by_subject_lines: dict[str, list[str]] = {}
-    current_subject = None
-
-    for pname in ordered_pack_names:
+    # Manifest text lists
+    list_lines = [f"# Static Pack Manifest ({REPO}) · 350 KB/URL · Oldest-First", ""]
+    by_subj_lines: dict[str, list[str]] = {}
+    sorted_pack_names = sorted(pack_urls.keys(), key=lambda n: auto_pack_meta[n]["sort_key"])
+    for pname in sorted_pack_names:
+        meta = auto_pack_meta[pname]
         urls = pack_urls[pname]
         idx_urls = pack_index_urls.get(pname, [])
-        meta_p = pack_meta[pname]
-        s_slug = meta_p["subject_slug"]
-        s_label = meta_p["subject_label"]
+        entry = [f"## {pname} ({meta['title']} | {len(urls)} part(s))"]
+        if len(urls) > MAX_URLS_PER_PROMPT and idx_urls:
+            entry.append(f"- Topic Index (>20 parts): {' | '.join(idx_urls)}")
+        entry.extend(f"- {u}" for u in urls)
+        entry.append("")
+        list_lines.extend(entry)
+        by_subj_lines.setdefault(meta["subject_slug"], []).extend(entry)
 
-        if s_label != current_subject:
-            pack_lines.append("# ========================================")
-            pack_lines.append(f"# SUBJECT: {s_label}")
-            pack_lines.append("# ========================================")
-            pack_lines.append("")
-            current_subject = s_label
+    (OUT_DIR / "packs-list.txt").write_text("\n".join(list_lines), encoding="utf-8")
+    for s_slug, lines in by_subj_lines.items():
+        (PACKS_DIR / f"list-{s_slug}.txt").write_text(
+            f"# Subject Pack List: {s_slug} (350 KB · Oldest-First)\n\n" + "\n".join(lines),
+            encoding="utf-8",
+        )
 
-        if idx_urls:
-            block = [
-                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} Parts — Topic Index)",
-                *idx_urls,
-                "Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.",
-                "",
-            ]
-        else:
-            block = [
-                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} URLs)",
-                *urls,
-                "Read every URL above via URL context and answer my question with exact FILE citations.",
-                "",
-            ]
-
-        pack_lines.extend(block)
-        by_subject_lines.setdefault(
-            s_slug,
-            [f"# 1-Turn Packs — Subject: {s_label}", ""],
-        ).extend(block)
-
-    (OUT_DIR / "packs-list.txt").write_text("\n".join(pack_lines), encoding="utf-8")
-    for s_slug, s_lines in by_subject_lines.items():
-        (PACKS_DIR / f"list-{s_slug}.txt").write_text("\n".join(s_lines), encoding="utf-8")
-
-    seen_subj = {slug: label for slug, label in CORE_SUBJECTS}
-    for pname in ordered_pack_names:
-        m = pack_meta[pname]
-        if m["subject_slug"] not in seen_subj:
-            seen_subj[m["subject_slug"]] = m["subject_label"]
-
-    html_packs = []
-    for pname in ordered_pack_names:
-        m = pack_meta[pname]
-        files_preview = ", ".join(m["files"][:3]) + ("..." if len(m["files"]) > 3 else "")
-        html_packs.append(
+    packs_payload = []
+    for pname in sorted_pack_names:
+        meta = auto_pack_meta[pname]
+        items = auto_packs[pname]
+        total_kb = sum(utf8_len(it["body"]) for it in items) / 1024.0
+        files = sorted({it["path"].as_posix() for it in items})
+        packs_payload.append(
             {
                 "name": pname,
-                "title": m["title"],
-                "subject_slug": m["subject_slug"],
-                "subject_label": m["subject_label"],
+                "title": meta["title"],
+                "kind": meta["kind"],
+                "subject": meta["subject_slug"],
+                "subject_label": meta["subject_label"],
                 "urls": pack_urls[pname],
                 "index_urls": pack_index_urls.get(pname, []),
-                "related_urls": pack_related_urls.get(pname, []),
-                "summary": files_preview,
+                "related": pack_related_urls.get(pname, []),
+                "kb": total_kb,
+                "files": files,
             }
         )
 
-    html_payload = {
-        "repo": REPO,
-        "built": TODAY.isoformat(),
-        "quick": {
-            "llms": f"{RAW_BASE}/_ai_bundles/llms.txt",
-            "semantic": f"{RAW_BASE}/_ai_bundles/llms-semantic.txt",
-            "core": hot_core_urls[0],
-            "core_urls": hot_core_urls,
-            "recent": f"{RAW_BASE}/_ai_bundles/hot-recent.md",
-        },
-        "subjects": [{"slug": k, "label": v} for k, v in seen_subj.items()],
-        "packs": html_packs,
-        "semantic_clusters": semantic_clusters,
-        "search_items": search_items[:500],
-        "journey": build_journey_payload(journal),
-        "audio_manifest": audio_manifest,
-        "interview_scenarios": build_interview_scenarios(journal),
+    subjects_list = [
+        {"slug": slug, "label": subject_seen[slug]}
+        for slug, _ in CORE_SUBJECTS
+        if slug in subject_seen
+    ]
+    for slug in sorted(subject_seen.keys()):
+        if slug not in SUBJECT_RANK and slug != "custom":
+            subjects_list.append({"slug": slug, "label": subject_seen[slug]})
+    if "custom" in subject_seen:
+        subjects_list.append({"slug": "custom", "label": subject_seen["custom"]})
+
+    quick_urls = {
+        "core_plus_recent": hot_core_urls + [f"{RAW_BASE}/_ai_bundles/hot-recent.md"],
+        "llms": f"{RAW_BASE}/_ai_bundles/llms.txt",
+        "llms_semantic": f"{RAW_BASE}/_ai_bundles/llms-semantic.txt",
+        "llms_mentor": f"{RAW_BASE}/_ai_bundles/packs/distilled/distilled-all-p1.md"
+        if "distilled-all" in pack_urls
+        else hot_core_urls[0],
     }
-    html_text = build_one_tap_html(html_payload)
-    (OUT_DIR / "packs.html").write_text(html_text, encoding="utf-8")
-    Path("index.html").write_text(html_text, encoding="utf-8")
-    if not Path(".nojekyll").exists():
-        Path(".nojekyll").write_text("", encoding="utf-8")
+
+    build_search_index(graph, doc_to_pack_urls, journal)
+    journey = build_journey_payload(journal)
+    interview_scenarios = build_interview_scenarios(journal)
+    build_one_tap_html(
+        packs_payload,
+        quick_urls,
+        subjects_list,
+        semantic_clusters,
+        journey,
+        audio_manifest,
+        interview_scenarios,
+    )
+    Path(".nojekyll").write_text("", encoding="utf-8")
 
     print(
-        f"Built {len(pack_urls)} pack(s) across {len(seen_subj)} subject(s), "
-        f"{len(distilled_by_source)} distilled chat(s), {len(cold_groups)} cold group(s), "
-        f"{len(semantic_clusters)} semantic cluster(s), and {len(audio_manifest.get('tracks', []))} audio track(s)."
+        f"Built 350KB oldest-first bundles: {len(packs_payload)} packs, "
+        f"{len(semantic_clusters)} semantic clusters, {len(audio_manifest.get('tracks', []))} audio tracks, "
+        f"{len(cold_groups)} cold groups."
     )
 
 
