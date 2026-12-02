@@ -22,13 +22,13 @@ AUDIO_MANIFEST_PATH = AUDIO_DIR / "manifest.json"
 AUDIO_MANIFEST_TRACKER = TRACKER_DIR / "audio_manifest.json"
 
 ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", ".js"}
-MAX_PART_BYTES = int(os.environ.get("KB_MAX_PART_BYTES", "350000"))          # 350 KB per URL
-MAX_INDEX_BYTES = int(os.environ.get("KB_MAX_INDEX_BYTES", "60000"))         # Topic/llms index cap
-MAX_SEMANTIC_PACK_BYTES = int(os.environ.get("KB_MAX_SEMANTIC_BYTES", "120000"))
-MAX_URLS_PER_PROMPT = 20                                                      # Gemini URL Context cap
-MAX_RECENT_FILE_BYTES = 60_000
-MAX_RECENT_TOTAL_BYTES = 200_000
-MAX_RECENT_DIGEST_BYTES = 60_000
+MAX_PART_BYTES = int(os.environ.get("KB_MAX_PART_BYTES", "30000"))          # Safe below ~32 KB Playground/chat browse cutoff
+MAX_INDEX_BYTES = int(os.environ.get("KB_MAX_INDEX_BYTES", "28000"))        # Keeps Topic/llms indexes untruncated
+MAX_SEMANTIC_PACK_BYTES = int(os.environ.get("KB_MAX_SEMANTIC_BYTES", "29000"))
+MAX_URLS_PER_PROMPT = 20                                                    # Gemini URL Context cap
+MAX_RECENT_FILE_BYTES = 20_000
+MAX_RECENT_TOTAL_BYTES = 29_000
+MAX_RECENT_DIGEST_BYTES = 22_000
 RECENT_DAYS = 14
 
 EXCLUDED_HOT_SUBJECTS = {
