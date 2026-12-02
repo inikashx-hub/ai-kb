@@ -1,5 +1,5 @@
 # Topic Index: Miscellaneous -> AI Knowledge Bundle Index Retrieval (40 Parts · <=30 KB/URL · Oldest-First)
-# This pack has > 20 parts. Output ONLY the 1 to 8 most relevant Part URLs below for the user's question.
+# This pack has > 20 parts. Output ONLY the 1 to 12 most relevant Part URLs below for the user's question.
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p1.md
   Part: 1/40 (15.5 KB)

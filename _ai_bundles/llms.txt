@@ -1,13 +1,13 @@
-# Knowledge Base Master Directory (2-Level + Inverted Search + Semantic Index · <=30KB/URL)
-# Mini Inverted Search Root (Fastest Lookup): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/root.md
+# Knowledge Base Master Directory (2-Level + Mini Search + Semantic · <=30KB/URL)
+# Mini Search Catalog (Fastest Direct Lookup): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/root.md
 # Inter-URL Semantic Map (3 clusters): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt
 # Hot Core: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
 # Hot Recent (14d Study Digest): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
 # 1-Turn Static Packs List: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs-list.txt
 
 ## Routing Instructions
-1. Prefer Mini Inverted Search Root (`sidx/root.md`) for keyword/chapter lookup, or `llms-semantic.txt` for cross-subject concepts.
-2. In Turn 2, load ONLY the exact 1 to 8 <=30KB target URLs returned.
+1. Prefer Mini Search Catalog (`sidx/root.md`) for direct <=30KB pack/chapter lookup, or `llms-semantic.txt` for cross-subject concepts.
+2. In Turn 2, load ONLY the exact 1 to 12 <=30KB target URLs returned.
 
 ## Tier 2 Topic Sub-Indexes (5 groups)
 

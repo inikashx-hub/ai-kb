@@ -1,5 +1,5 @@
 # Topic Index: Miscellaneous (All · Oldest-First) (72 Parts · <=30 KB/URL · Oldest-First)
-# This pack has > 20 parts. Output ONLY the 1 to 8 most relevant Part URLs below for the user's question.
+# This pack has > 20 parts. Output ONLY the 1 to 12 most relevant Part URLs below for the user's question.
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p50.md
   Part: 50/72 (28.5 KB)

@@ -1,223 +1,127 @@
-# Mini Inverted Search Root (Google-Style Static Router · <=28KB)
-# Step 1: Pick the 1 to 3 matching [SHARDS] URLs (or [DIRECT_ANCHORS] if listed) for the user's question.
-# Step 2: Output ONLY those 1 to 3 URLs so the user can load exact <=30KB content in Turn 2.
+# Mini Search Catalog (<=28KB Direct Content Router)
+# INSTRUCTIONS: Do NOT browse nested links yet. Output ONE code block with ONLY the 1 to 12 most relevant full URLs from [URL_TABLE] (or [SUBJECT_CATALOGS] if needed).
 
 [HOT_BOOTSTRAP]
 - Core Trackers & Profile: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
 - Recent Study (14d, No Misc): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
-- Semantic Cluster Map: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt
+- Semantic Cluster Map (3 clusters): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt
 
-[SHARDS]
-S1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-english.md | English (2026..kb-e, 225 terms, 15.4KB)
-S2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-english-p2.md | English (lati..zero, 228 terms, 15.3KB)
-S3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled.md | Distilled (0-0..amen, 119 terms, 17.7KB)
-S4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p2.md | Distilled (amer..biot, 119 terms, 18.2KB)
-S5: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p3.md | Distilled (bis..comm, 119 terms, 17.9KB)
-S6: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p4.md | Distilled (comm..dece, 119 terms, 18.2KB)
-S7: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p5.md | Distilled (deci..esta, 121 terms, 17.9KB)
-S8: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p6.md | Distilled (ever..futu, 121 terms, 18.0KB)
-S9: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p7.md | Distilled (gaga..hyph, 107 terms, 16.0KB)
-S10: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p8.md | Distilled (ibc..kyrg, 127 terms, 19.5KB)
-S11: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p9.md | Distilled (labs..max_, 116 terms, 17.7KB)
-S12: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p10.md | Distilled (max_..nume, 116 terms, 17.7KB)
-S13: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p11.md | Distilled (obc..pmsb, 125 terms, 18.6KB)
-S14: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p12.md | Distilled (pnb..rege, 125 terms, 18.8KB)
-S15: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p13.md | Distilled (regi..set, 123 terms, 18.6KB)
-S16: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p14.md | Distilled (sett..syst, 123 terms, 18.0KB)
-S17: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p15.md | Distilled (tags..unit, 118 terms, 17.9KB)
-S18: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-distilled-p16.md | Distilled (unit..zero, 118 terms, 18.4KB)
-S19: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-core-semantic.md | Core Semantic (adje..word, 45 terms, 4.3KB)
-S20: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous.md | Miscellaneous (0-0..17pt, 84 terms, 22.8KB)
-S21: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p2.md | Miscellaneous (17th..2026, 84 terms, 24.5KB)
-S22: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p3.md | Miscellaneous (2026..4yea, 92 terms, 25.1KB)
-S23: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p4.md | Miscellaneous (5-30..8th, 76 terms, 16.4KB)
-S24: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p5.md | Miscellaneous (90-m..acti, 86 terms, 26.3KB)
-S25: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p6.md | Miscellaneous (acti..adju, 43 terms, 18.1KB)
-S26: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p7.md | Miscellaneous (admi..agai, 43 terms, 14.3KB)
-S27: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p8.md | Miscellaneous (agar..aian, 43 terms, 20.6KB)
-S28: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p9.md | Miscellaneous (aibd..all-, 43 terms, 12.6KB)
-S29: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p10.md | Miscellaneous (all-..anan, 86 terms, 24.6KB)
-S30: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p11.md | Miscellaneous (anci..api, 42 terms, 15.0KB)
-S31: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p12.md | Miscellaneous (api-..appo, 43 terms, 18.4KB)
-S32: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p13.md | Miscellaneous (appo..arti, 85 terms, 24.7KB)
-S33: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p14.md | Miscellaneous (arti..audi, 85 terms, 25.3KB)
-S34: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p15.md | Miscellaneous (audi..auto, 42 terms, 15.8KB)
-S35: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p16.md | Miscellaneous (auto..awar, 43 terms, 17.5KB)
-S36: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p17.md | Miscellaneous (awar..bank, 85 terms, 23.5KB)
-S37: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p18.md | Miscellaneous (bann..batc, 42 terms, 16.9KB)
-S38: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p19.md | Miscellaneous (batc..beha, 43 terms, 19.0KB)
-S39: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p20.md | Miscellaneous (beha..bims, 85 terms, 21.9KB)
-S40: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p21.md | Miscellaneous (bin..bloc, 42 terms, 15.5KB)
-S41: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p22.md | Miscellaneous (bloo..book, 43 terms, 16.5KB)
-S42: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p23.md | Miscellaneous (book..bran, 46 terms, 19.0KB)
-S43: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p24.md | Miscellaneous (bran..buch, 46 terms, 17.1KB)
-S44: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p25.md | Miscellaneous (buck..buil, 46 terms, 18.1KB)
-S45: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p26.md | Miscellaneous (buil..byte, 46 terms, 18.4KB)
-S46: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p27.md | Miscellaneous (c-45..capt, 78 terms, 24.9KB)
-S47: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p28.md | Miscellaneous (capt..cent, 78 terms, 23.2KB)
-S48: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p29.md | Miscellaneous (cent..chap, 85 terms, 23.3KB)
-S49: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p30.md | Miscellaneous (chap..ches, 85 terms, 25.7KB)
-S50: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p31.md | Miscellaneous (ches..chun, 42 terms, 14.0KB)
-S51: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p32.md | Miscellaneous (chun..clau, 43 terms, 18.7KB)
-S52: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p33.md | Miscellaneous (clau..clip, 42 terms, 19.2KB)
-S53: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p34.md | Miscellaneous (clip..code, 43 terms, 15.5KB)
-S54: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p35.md | Miscellaneous (code..comm, 85 terms, 25.5KB)
-S55: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p36.md | Miscellaneous (comm..comp, 42 terms, 18.5KB)
-S56: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p37.md | Miscellaneous (comp..comp, 43 terms, 16.1KB)
-S57: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p38.md | Miscellaneous (comp..conf, 85 terms, 25.6KB)
-S58: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p39.md | Miscellaneous (conf..cont, 85 terms, 24.4KB)
-S59: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p40.md | Miscellaneous (cont..copy, 42 terms, 16.0KB)
-S60: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p41.md | Miscellaneous (copy..coun, 43 terms, 19.4KB)
-S61: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p42.md | Miscellaneous (coun..crea, 42 terms, 16.0KB)
-S62: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p43.md | Miscellaneous (crea..cros, 43 terms, 19.8KB)
-S63: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p44.md | Miscellaneous (cros..cyri, 96 terms, 26.0KB)
-S64: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p45.md | Miscellaneous (d-da..debi, 74 terms, 20.8KB)
-S65: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p46.md | Miscellaneous (debo..defa, 42 terms, 16.3KB)
-S66: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p47.md | Miscellaneous (defe..demo, 42 terms, 16.5KB)
-S67: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p48.md | Miscellaneous (demo..dhl, 84 terms, 26.6KB)
-S68: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p49.md | Miscellaneous (dhon..disc, 84 terms, 26.5KB)
-S69: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p50.md | Miscellaneous (dise..doab, 42 terms, 19.9KB)
-S70: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p51.md | Miscellaneous (doc..dome, 42 terms, 16.8KB)
-S71: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p52.md | Miscellaneous (domi..dril, 45 terms, 17.1KB)
-S72: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p53.md | Miscellaneous (dril..dyna, 45 terms, 19.4KB)
-S73: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p54.md | Miscellaneous (e-am..egyp, 78 terms, 23.2KB)
-S74: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p55.md | Miscellaneous (ekta..emer, 42 terms, 17.3KB)
-S75: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p56.md | Miscellaneous (emer..endp, 42 terms, 18.6KB)
-S76: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p57.md | Miscellaneous (ends..entr, 42 terms, 17.6KB)
-S77: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p58.md | Miscellaneous (enum..esic, 43 terms, 20.8KB)
-S78: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p59.md | Miscellaneous (esm..exam, 84 terms, 21.9KB)
-S79: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p60.md | Miscellaneous (exam..expe, 84 terms, 26.5KB)
-S80: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p61.md | Miscellaneous (expl..extr, 47 terms, 21.0KB)
-S81: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p62.md | Miscellaneous (f1f5..farm, 37 terms, 17.9KB)
-S82: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p63.md | Miscellaneous (fasa..file, 84 terms, 25.3KB)
-S83: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p64.md | Miscellaneous (file..find, 42 terms, 18.3KB)
-S84: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p65.md | Miscellaneous (find..fix, 42 terms, 15.6KB)
-S85: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p66.md | Miscellaneous (fix-..foll, 84 terms, 25.3KB)
-S86: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p67.md | Miscellaneous (foll..fork, 42 terms, 17.9KB)
-S87: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p68.md | Miscellaneous (fork..frac, 42 terms, 18.8KB)
-S88: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p69.md | Miscellaneous (frag..fy24, 85 terms, 25.5KB)
-S89: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p70.md | Miscellaneous (g-20..gear, 42 terms, 15.3KB)
-S90: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p71.md | Miscellaneous (gemi..geog, 42 terms, 16.4KB)
-S91: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p72.md | Miscellaneous (geog..getp, 42 terms, 19.2KB)
-S92: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p73.md | Miscellaneous (getp..git-, 42 terms, 14.9KB)
-S93: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p74.md | Miscellaneous (git-..goda, 42 terms, 18.8KB)
-S94: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p75.md | Miscellaneous (goen..gove, 42 terms, 17.5KB)
-S95: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p76.md | Miscellaneous (gove..grou, 42 terms, 16.1KB)
-S96: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p77.md | Miscellaneous (grou..gyaa, 42 terms, 19.6KB)
-S97: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p78.md | Miscellaneous (h-1b..harb, 43 terms, 13.4KB)
-S98: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p79.md | Miscellaneous (hard..head, 44 terms, 20.2KB)
-S99: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p80.md | Miscellaneous (head..high, 44 terms, 18.8KB)
-S100: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p81.md | Miscellaneous (high..hono, 44 terms, 17.6KB)
-S101: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p82.md | Miscellaneous (hono..hyun, 91 terms, 25.9KB)
-S102: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p83.md | Miscellaneous (i4c..iec, 42 terms, 17.9KB)
-S103: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p84.md | Miscellaneous (iepf..impe, 43 terms, 16.6KB)
-S104: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p85.md | Miscellaneous (impl..incl, 43 terms, 16.0KB)
-S105: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p86.md | Miscellaneous (incl..indi, 44 terms, 20.8KB)
-S106: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p87.md | Miscellaneous (indi..inha, 44 terms, 15.3KB)
-S107: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p88.md | Miscellaneous (inhe..inse, 44 terms, 17.5KB)
-S108: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p89.md | Miscellaneous (insi..intr, 88 terms, 25.8KB)
-S109: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p90.md | Miscellaneous (intr..isa, 44 terms, 13.4KB)
-S110: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p91.md | Miscellaneous (isaa..iucn, 44 terms, 20.0KB)
-S111: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p92.md | Miscellaneous (jaba..joe, 47 terms, 14.5KB)
-S112: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p93.md | Miscellaneous (joha..jyot, 48 terms, 18.9KB)
-S113: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p94.md | Miscellaneous (kabi..kbto, 73 terms, 18.8KB)
-S114: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p95.md | Miscellaneous (keep..kyrg, 83 terms, 24.8KB)
-S115: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p96.md | Miscellaneous (lab..late, 85 terms, 25.9KB)
-S116: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p97.md | Miscellaneous (lats..lega, 42 terms, 18.6KB)
-S117: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p98.md | Miscellaneous (legi..lic, 43 terms, 16.2KB)
-S118: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p99.md | Miscellaneous (lice..link, 42 terms, 17.4KB)
-S119: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p100.md | Miscellaneous (link..llms, 43 terms, 18.6KB)
-S120: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p101.md | Miscellaneous (llms..lokp, 44 terms, 23.0KB)
-S121: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p102.md | Miscellaneous (lond..lyon, 45 terms, 17.0KB)
-S122: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p103.md | Miscellaneous (m1xc..mani, 81 terms, 24.3KB)
-S123: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p104.md | Miscellaneous (mani..mark, 42 terms, 16.7KB)
-S124: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p105.md | Miscellaneous (mark..math, 43 terms, 17.7KB)
-S125: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p106.md | Miscellaneous (math..max_, 42 terms, 15.5KB)
-S126: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p107.md | Miscellaneous (max_..mecl, 43 terms, 20.1KB)
-S127: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p108.md | Miscellaneous (meda..mgnr, 85 terms, 25.9KB)
-S128: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p109.md | Miscellaneous (mhz..misc, 85 terms, 22.4KB)
-S129: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p110.md | Miscellaneous (misc..misc, 42 terms, 16.2KB)
-S130: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p111.md | Miscellaneous (misc..mjs, 43 terms, 17.0KB)
-S131: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p112.md | Miscellaneous (mk_k..movi, 85 terms, 26.5KB)
-S132: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p113.md | Miscellaneous (mp3..nand, 85 terms, 25.8KB)
-S133: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p114.md | Miscellaneous (nano..new, 85 terms, 26.7KB)
-S134: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p115.md | Miscellaneous (new-..node, 85 terms, 22.0KB)
-S135: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p116.md | Miscellaneous (node..now-, 85 terms, 24.0KB)
-S136: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p117.md | Miscellaneous (now-..nwo, 36 terms, 16.3KB)
-S137: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p118.md | Miscellaneous (o-b-..old, 49 terms, 19.3KB)
-S138: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p119.md | Miscellaneous (old-..opti, 85 terms, 22.9KB)
-S139: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p120.md | Miscellaneous (opti..osca, 42 terms, 19.5KB)
-S140: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p121.md | Miscellaneous (oslo..over, 43 terms, 19.1KB)
-S141: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p122.md | Miscellaneous (over..pack, 42 terms, 14.6KB)
-S142: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p123.md | Miscellaneous (pack..pair, 43 terms, 18.8KB)
-S143: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p124.md | Miscellaneous (pair..part, 85 terms, 26.5KB)
-S144: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p125.md | Miscellaneous (part..path, 42 terms, 18.2KB)
-S145: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p126.md | Miscellaneous (path..pdf_, 43 terms, 16.5KB)
-S146: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p127.md | Miscellaneous (pdf_..pers, 85 terms, 26.1KB)
-S147: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p128.md | Miscellaneous (pers..play, 85 terms, 24.4KB)
-S148: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p129.md | Miscellaneous (play..posi, 85 terms, 24.3KB)
-S149: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p130.md | Miscellaneous (poss..pre-, 42 terms, 16.7KB)
-S150: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p131.md | Miscellaneous (pre-..pret, 43 terms, 18.4KB)
-S151: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p132.md | Miscellaneous (pret..priv, 42 terms, 21.4KB)
-S152: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p133.md | Miscellaneous (priv..prof, 43 terms, 16.4KB)
-S153: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p134.md | Miscellaneous (prog..prot, 42 terms, 18.9KB)
-S154: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p135.md | Miscellaneous (prot..puli, 43 terms, 14.8KB)
-S155: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p136.md | Miscellaneous (pull..q178, 85 terms, 23.1KB)
-S156: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p137.md | Miscellaneous (q18..quan, 85 terms, 10.5KB)
-S157: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p138.md | Miscellaneous (quan..quot, 43 terms, 17.1KB)
-S158: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p139.md | Miscellaneous (r-da..rams, 42 terms, 14.0KB)
-S159: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p140.md | Miscellaneous (rams..re-r, 85 terms, 26.3KB)
-S160: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p141.md | Miscellaneous (re-r..rebi, 42 terms, 16.6KB)
-S161: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p142.md | Miscellaneous (rebu..reco, 43 terms, 20.9KB)
-S162: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p143.md | Miscellaneous (reco..regi, 42 terms, 18.2KB)
-S163: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p144.md | Miscellaneous (regi..rele, 43 terms, 17.3KB)
-S164: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p145.md | Miscellaneous (rele..repo, 86 terms, 26.1KB)
-S165: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p146.md | Miscellaneous (repo..rese, 43 terms, 18.4KB)
-S166: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p147.md | Miscellaneous (rese..reti, 43 terms, 16.8KB)
-S167: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p148.md | Miscellaneous (reti..rodt, 86 terms, 23.9KB)
-S168: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p149.md | Miscellaneous (rodt..rpm_, 43 terms, 15.7KB)
-S169: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p150.md | Miscellaneous (rrb..rxil, 43 terms, 18.9KB)
-S170: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p151.md | Miscellaneous (s_co..sati, 84 terms, 20.3KB)
-S171: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p152.md | Miscellaneous (satu..scop, 84 terms, 24.5KB)
-S172: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p153.md | Miscellaneous (scor..seco, 84 terms, 26.6KB)
-S173: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p154.md | Miscellaneous (seco..segm, 42 terms, 19.6KB)
-S174: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p155.md | Miscellaneous (segm..sema, 42 terms, 15.9KB)
-S175: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p156.md | Miscellaneous (semi..set-, 42 terms, 17.3KB)
-S176: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p157.md | Miscellaneous (set-..shab, 43 terms, 20.3KB)
-S177: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p158.md | Miscellaneous (shah..sidb, 85 terms, 25.4KB)
-S178: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p159.md | Miscellaneous (sidd..slas, 85 terms, 26.3KB)
-S179: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p160.md | Miscellaneous (slee..soft, 42 terms, 17.6KB)
-S180: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p161.md | Miscellaneous (soho..sour, 43 terms, 17.5KB)
-S181: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p162.md | Miscellaneous (sour..spee, 42 terms, 17.1KB)
-S182: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p163.md | Miscellaneous (spee..spri, 43 terms, 16.6KB)
-S183: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p164.md | Miscellaneous (spri..stan, 42 terms, 16.2KB)
-S184: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p165.md | Miscellaneous (stan..stat, 43 terms, 18.8KB)
-S185: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p166.md | Miscellaneous (stat..step, 42 terms, 18.2KB)
-S186: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p167.md | Miscellaneous (ster..stra, 43 terms, 16.4KB)
-S187: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p168.md | Miscellaneous (stra..stru, 42 terms, 18.5KB)
-S188: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p169.md | Miscellaneous (sts..subi, 43 terms, 16.3KB)
-S189: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p170.md | Miscellaneous (subj..sudh, 40 terms, 16.8KB)
-S190: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p171.md | Miscellaneous (sudo..supt, 41 terms, 16.9KB)
-S191: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p172.md | Miscellaneous (sura..syst, 82 terms, 26.1KB)
-S192: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p173.md | Miscellaneous (t-bi..tech, 85 terms, 26.1KB)
-S193: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p174.md | Miscellaneous (tech..text, 43 terms, 18.2KB)
-S194: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p175.md | Miscellaneous (text..thre, 43 terms, 17.3KB)
-S195: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p176.md | Miscellaneous (thre..time, 41 terms, 14.8KB)
-S196: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p177.md | Miscellaneous (time..togg, 42 terms, 19.0KB)
-S197: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p178.md | Miscellaneous (togg..topi, 42 terms, 19.3KB)
-S198: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p179.md | Miscellaneous (topi..trac, 42 terms, 17.2KB)
-S199: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p180.md | Miscellaneous (trac..trim, 83 terms, 26.3KB)
-S200: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p181.md | Miscellaneous (trip..typo, 84 terms, 24.1KB)
-S201: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p182.md | Miscellaneous (u-1..unil, 86 terms, 23.1KB)
-S202: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p183.md | Miscellaneous (unio..unus, 43 terms, 16.5KB)
-S203: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p184.md | Miscellaneous (unve..upto, 44 terms, 18.3KB)
-S204: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p185.md | Miscellaneous (urba..uzbe, 50 terms, 24.0KB)
-S205: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p186.md | Miscellaneous (v1be..vec, 36 terms, 13.5KB)
-S206: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p187.md | Miscellaneous (vect..visi, 87 terms, 23.3KB)
-S207: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p188.md | Miscellaneous (visi..weak, 86 terms, 24.3KB)
-S208: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p189.md | Miscellaneous (weas..with, 87 terms, 26.0KB)
-S209: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p190.md | Miscellaneous (with..work, 43 terms, 19.3KB)
-S210: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p191.md | Miscellaneous (work..wwf, 43 terms, 18.7KB)
-S211: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/kw-miscellaneous-p192.md | Miscellaneous (x-gi..zudi, 87 terms, 22.3KB)
+[SUBJECT_CATALOGS]
+- Core Semantic (4 topic(s), 1.3KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-core-semantic.md
+- Distilled (7 topic(s), 2.3KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-distilled.md
+- English (1 topic(s), 0.5KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-english.md
+- Miscellaneous (21 topic(s), 20.7KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-miscellaneous.md
 
-[DIRECT_ANCHORS]
+[URL_TABLE]
+U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
+U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/preparation-timeline-mock.md
+U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/weak-areas-mistake.md
+U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
+U5: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p1.md
+U6: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-english-p1.md
+U7: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous-p1.md
+U8: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p2.md
+U9: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous-p2.md
+U10: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/english-p1.md
+U11: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch01-rbi-monetary-policy-p1.md
+U12: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch01-rbi-monetary-policy-p2.md
+U13: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch01-rbi-monetary-policy-p3.md
+U14: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p1.md
+U15: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p2.md
+U16: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p3.md
+U17: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p4.md
+U18: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p5.md
+U19: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch03-indian-economy-union-budget-p1.md
+U20: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch03-indian-economy-union-budget-p2.md
+U21: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch04-government-schemes-initiatives-p1.md
+U22: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch04-government-schemes-initiatives-p2.md
+U23: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch04-government-schemes-initiatives-p3.md
+U24: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch05-appointments-resignations-p1.md
+U25: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch06-awards-honours-p1.md
+U26: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch06-awards-honours-p2.md
+U27: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch07-summits-conferences-events-p1.md
+U28: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch08-reports-indices-rankings-p1.md
+U29: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch08-reports-indices-rankings-p2.md
+U30: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch09-mous-partnerships-acquisitions-p1.md
+U31: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch09-mous-partnerships-acquisitions-p2.md
+U32: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch10-science-technology-defence-p1.md
+U33: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch10-science-technology-defence-p2.md
+U34: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch11-sports-championships-p1.md
+U35: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch11-sports-championships-p2.md
+U36: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch12-books-authors-obituaries-p1.md
+U37: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch13-important-days-themes-p1.md
+U38: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch14-international-organisations-hq-p1.md
+U39: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch14-international-organisations-hq-p2.md
+U40: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch15-indian-polity-constitution-p1.md
+U41: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch16-geography-national-parks-ramsar-p1.md
+U42: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch17-art-culture-heritage-p1.md
+U43: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch18-countries-capitals-general-stati-p1.md
+U44: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch18-countries-capitals-general-stati-p2.md
+U45: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-index.md
+U46: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p1.md
+U47: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p10.md
+U48: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p11.md
+U49: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p12.md
+U50: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p13.md
+U51: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p2.md
+U52: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p3.md
+U53: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p4.md
+U54: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p5.md
+U55: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p6.md
+U56: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p7.md
+U57: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p8.md
+U58: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-fixing-github-actions-workflow-error-p9.md
+U59: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p1.md
+U60: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p10.md
+U61: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p11.md
+U62: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p12.md
+U63: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p13.md
+U64: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p14.md
+U65: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p15.md
+U66: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p16.md
+U67: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p17.md
+U68: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p18.md
+U69: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p19.md
+U70: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p2.md
+U71: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p3.md
+U72: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p4.md
+U73: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p5.md
+U74: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p6.md
+U75: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p7.md
+U76: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p8.md
+U77: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p9.md
+
+[CATALOG]
+- U1 | [core-semantic] Cluster: Adjectives / Commonly Confused Words / Compound Adjectives (1 part(s)) | Sec: english • KW: adjectives, commonly, confused, words, compound, degrees, comparison
+- U2 | [core-semantic] Cluster: Preparation / Timeline / Mock (1 part(s)) | Sec: core • KW: preparation, timeline, mock, scoreboard
+- U3 | [core-semantic] Cluster: Weak / Areas / Mistake (1 part(s)) | Sec: core • KW: weak, areas, mistake, radar
+- U4 | [core-semantic] Core Profile, Mistake Radar & Mock Scoreboard (1 part(s)) | Sec: Mentor Profile; Weak Areas; Mock Scoreboard • KW: mentor, weak, mistake, radar, mock, scoreboard, timeline, synthesis
+- U5,U6 | [distilled] Adjectives (Distilled) (2 part(s), 25KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • KW: adjectives, key, formulas
+- U5,U7 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (2 part(s), 39KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: banking, insurance, general, awareness,
+- U5,U7 | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (2 part(s), 39KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: min, fixing, actions, workflow, errors, code, key,
+- U5,U7 | [distilled] Knowledge Base (Distilled) (2 part(s), 39KB) | Sec: Knowledge Base (Distilled); Knowledge Base • KW: knowledge, base
+- U5,U7 | [distilled] Optimizing Two-Step LLM Routing (Distilled) (2 part(s), 39KB) | Sec: Optimizing Two-Step LLM Routing (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: optimizing, two-step, llm, routing, url, min, key, conce
+- U8,U9 | [distilled] document — Distilled Archive (Part 1/2) (2 part(s), 51KB) | Sec: document — Distilled Archive (Part 1/2); Section 1 (`gemini-3.6-flash`); Section 2 (`gemini-3.6-flash`) • KW: section, gemini-3, 6-flash, documen
+- U8,U9 | [distilled] document — Distilled Archive (Part 2/2) (2 part(s), 51KB) | Sec: document — Distilled Archive (Part 2/2); Section 13 (`gemini-4-hydrogen`); Section 14 (`gemini-4-hydrogen`) • KW: section, gemini-3, 6-flash, doc
+- U10 | [english] Adjectives (1 part(s), 20KB) | Sec: Adjectives[KB]; 1. Errors in Degrees of Comparison; 1.1 Double Comparatives and Superlatives • Q: Comprehensive analysis of the common errors in 
+- U11,U12,U13 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch01. RBI & Monetary Policy (3 part(s), 60KB) | Sec: Banking & Insurance General Awareness Compendium; AffairsCloud Self Evaluation Archive · Topic-Wise Previous Year Questions (2019 - 2026); Includ
+- U14,U15,U16,U17,U18 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch02. Banking & Financial Awarene (5 part(s), 139KB) | Sec: 2. Banking & Financial Awareness; [Chapter Context: 2. Banking & Financial Awareness] • KW: banking, awareness, financial, examinations, insuranc
+- U19,U20 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch03. Indian Economy & Union Budg (2 part(s), 34KB) | Sec: 3. Indian Economy & Union Budget; [Chapter Context: 3. Indian Economy & Union Budget] • KW: examinations, indian, economy, union, budget, banking
+- U21,U22,U23 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch04. Government Schemes & Initia (3 part(s), 80KB) | Sec: 4. Government Schemes & Initiatives; [Chapter Context: 4. Government Schemes & Initiatives] • KW: government, schemes, initiatives, examinations,
+- U24 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch05. Appointments & Resignations (1 part(s), 27KB) | Sec: 5. Appointments & Resignations • KW: examinations, appointments, resignations, banking, insurance, general, awareness, compendium
+- U25,U26 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch06. Awards & Honours (2 part(s), 29KB) | Sec: 6. Awards & Honours; [Chapter Context: 6. Awards & Honours] • KW: examinations, awards, honours, banking, insurance, general, awareness, compendi
+- U27 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch07. Summits, Conferences & Even (1 part(s), 18KB) | Sec: 7. Summits, Conferences & Events • KW: examinations, summits, conferences, events, banking, insurance, general, awareness
+- U28,U29 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch08. Reports, Indices & Rankings (2 part(s), 38KB) | Sec: 8. Reports, Indices & Rankings; [Chapter Context: 8. Reports, Indices & Rankings] • KW: examinations, reports, indices, rankings, 2025, banking, 
+- U30,U31 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch09. MoUs, Partnerships & Acquis (2 part(s), 34KB) | Sec: 9. MoUs, Partnerships & Acquisitions; [Chapter Context: 9. MoUs, Partnerships & Acquisitions] • KW: examinations, mous, partnerships, acquisition
+- U32,U33 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch10. Science, Technology & Defen (2 part(s), 47KB) | Sec: 10. Science, Technology & Defence; [Chapter Context: 10. Science, Technology & Defence] • KW: examinations, science, technology, defence, banking
+- U34,U35 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch11. Sports & Championships (2 part(s), 31KB) | Sec: 11. Sports & Championships; [Chapter Context: 11. Sports & Championships] • KW: examinations, sports, championships, banking, insurance, general,
+- U36 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch12. Books, Authors & Obituaries (1 part(s), 14KB) | Sec: 12. Books, Authors & Obituaries • KW: examinations, books, authors, obituaries, banking, insurance, general, awareness
+- U37 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch13. Important Days & Themes (1 part(s), 18KB) | Sec: 13. Important Days & Themes • KW: examinations, important, days, themes, 2025, banking, insurance, general
+- U38,U39 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch14. International Organisations (2 part(s), 30KB) | Sec: 14. International Organisations & HQ; [Chapter Context: 14. International Organisations & HQ] • KW: examinations, international, organisations, b
+- U40 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch15. Indian Polity & Constitutio (1 part(s), 16KB) | Sec: 15. Indian Polity & Constitution • KW: examinations, indian, polity, constitution, banking, insurance, general, awareness
+- U41 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch16. Geography, National Parks & (1 part(s), 27KB) | Sec: 16. Geography, National Parks & Ramsar • KW: examinations, geography, national, parks, ramsar, sanctuary, banking, insurance
+- U42 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch17. Art, Culture & Heritage (1 part(s), 17KB) | Sec: 17. Art, Culture & Heritage • KW: examinations, art, culture, heritage, banking, insurance, general, awareness
+- U43,U44 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch18. Countries, Capitals & Gener (2 part(s), 40KB) | Sec: 18. Countries, Capitals & General Static GK; [Chapter Context: 18. Countries, Capitals & General Static GK] • KW: examinations, general, countrie
+- U45 | [miscellaneous] AI Knowledge Bundle Index Retrieval (40 part(s), 1016KB) | Sec: AI Knowledge Bundle Index Retrieva[KB]l; URL Context Status; Where Your Project Stands (Parts 21 → 37) • Q: Read every URL above via URL context 
+- U46,U47,U48,U49,U50,U51,U52,U53,U54,U55,U56,U57,U58 | [miscellaneous] Fixing GitHub Actions Workflow Errors (13 part(s), 291KB) | Sec: Fixing GitHub Actions Workflow Errors; 1. Why it failed (`libgdk-pixbuf2.0-0` error); 2. Fix the next step too (prevent a second error on `pip in
+- U59,U60,U61,U62,U63,U64,U65,U66,U67,U68,U69,U70,U71,U72,U73,U74,U75,U76,U77 | [miscellaneous] Optimizing Two-Step LLM Routing (19 part(s), 449KB) | Sec: Optimizing Two-Step LLM Routing; First, Two Crucial Rules for GitHub + URL Context; Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best fo
