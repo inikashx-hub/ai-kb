@@ -1,10 +1,8 @@
-# Subject Pack: optimizing-two-ch04-enforce-strict-router-grounding (Part 2/2 · Oldest-First)
+# Subject Pack: chat-optimizing-two-step-llm-routing (Part 2/2 · Oldest-First)
 
 
 ---
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 5/5 · 4. Enforce Strict Router & Grounding Rules]
-
-## [Chapter Context: 4. Enforce Strict Router & Grounding Rules]
+## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 2/2]
 
 ## User
 

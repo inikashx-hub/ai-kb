@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/document.md` [Part 1/18 · 1. RBI & Monetary Policy]
+## FILE: `chats/document.md` [Part 1/3]
 
 **AFFAIRSCLOUD SELF EVALUATION ARCHIVE**
 
@@ -1481,10 +1481,6 @@ SIB PO Exam 2019 · 2019 · RBI Policy Documents · Covered in AC
 **Answer:** 4%(3.5% for other banks)
 
 SIB PO Exam 2019 · 2019 · Banking Regulation Ratios · Covered in AC
-
-
----
-## FILE: `chats/document.md` [Part 2/18 · 2. Banking & Financial Awareness]
 
 2. **Banking & Financial Awareness** **642 Qs**
 
@@ -5358,10 +5354,6 @@ SIB PO Exam 2019 · 2019 · Small Savings Schemes · Static Banking & Finance
 
 SIB PO Exam 2019 · 2019 · Cryptocurrency Developments · Covered in AC
 
-
----
-## FILE: `chats/document.md` [Part 3/18 · 3. Indian Economy & Union Budget]
-
 3. **Indian Economy & Union Budget** **156 Qs**
 
 **Years Covered:** 2026 (6) · 2025 (21) · 2024 (13) · 2023 (26) · 2022 (13) · 2021 (24) · 2020 (8) · 2019 (45) **Key Sub-Topics:** Taxation · Export Statistics · Windfall Tax · Agricultural Pricing · Union Budget · Economic Survey
@@ -6319,10 +6311,6 @@ SIB Clerk Exam 2019 · Shift 2 · 2019 · GST Council · Covered in AC
 **Answer:** China
 
 SIB PO Exam 2019 · 2019 · Import/Export Policy · Covered in AC
-
-
----
-## FILE: `chats/document.md` [Part 4/18 · 4. Government Schemes & Initiatives]
 
 4. **Government Schemes & Initiatives** **342 Qs**
 
@@ -8396,10 +8384,6 @@ SIB PO Exam 2019 · 2019 · Infrastructure Projects · Covered in AC
 
 SIB PO Exam 2019 · 2019 · MSME Loan Portals · Covered in AC
 
-
----
-## FILE: `chats/document.md` [Part 5/18 · 5. Appointments & Resignations]
-
 5. **Appointments & Resignations** **139 Qs**
 
 **Years Covered:** 2026 (5) · 2025 (11) · 2024 (5) · 2023 (9) · 2022 (24) · 2021 (11) · 2020 (11) · 2019 (63) **Key Sub-Topics:** Union Cabinet Ministers · Government Appointments · Political Appointments · International Appointments · World Leaders · Corporate Leadership
@@ -9253,3 +9237,81 @@ SIB PO Exam 2019 · 2019 · RBI Deputy Governor · Current Affairs
 **Answer:** Krishnamurthy Subramanian
 
 SIB PO Exam 2019 · 2019 · Economic Advisor Appointment · Covered in AC
+
+6. **Awards & Honours** **134 Qs**
+
+**Years Covered:** 2026 (7) · 2025 (8) · 2024 (14) · 2023 (18) · 2022 (16) · 2021 (7) · 2020 (2) · 2019 (62) **Key Sub-Topics:** Film Awards · Literary Awards · Sports Awards · Padma Awards · Nobel Prize · Nobel Prize Categories
+
+**2026 Examinations**
+
+1. **Where were the 72nd National Film Awards presented in September 2026, marking a major shift from the traditional venue in New Delhi?**
+
+**Answer:** Ekta Nagar, Gujarat
+
+IBPS PO Mains Exam 2026 · 2026 · Film Awards · Current Affairs
+
+2. **Ustad Bismillah Khan Yuva Puraskar is associated with which field?**
+
+**Answer:** All the above (Music, Dance, theatre and allied performing arts)
+
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Performing Arts Awards · Current Static GK
+
+3. **Which of the following personalities has not been awarded the Dadasaheb Phalke Award?**
+
+**Answer:** M. R. Radha (Rajinikanth, Vinod Khanna, M. R. Radha)
+
+RRB Clerk Mains Exam 2025 - 2026 · 2026 · Film Awards · Static GK
+
+4. **Which film won an award at the 72nd National Film Awards?**
+
+**Answer:** Article 370
+
+SBI PO Mains Exam 2026 · 2026 · National Film Awards · Current Affairs
+
+5. **Which of the following is a gallantry award in India?**
+
+**Answer:** Kirthi Chakra
+
+SBI PO Mains Exam 2026 · 2026 · Gallantry Awards · Static GK
+
+6. **Which bank became the first Southeast Asian bank to be named the "World's Best Corporate Bank" at the 2026 Global Bank Awards by Global Finance magazine?**
+
+**Answer:** DBS Bank
+
+SBI PO Mains Exam 2026 · 2026 · Banking Sector Awards · Current Affairs
+
+7. **Which of the following field the nobel price is not given?**
+
+**Answer:** Mathematics
+
+SBI PO Mains Exam 2026 · 2026 · Nobel Prize Categories · Static GK
+
+**2025 Examinations**
+
+8. **Which among the following are correct about Padma Awards?**
+
+**Answer:** i.Not awarded posthumously
+
+IBPS PO Mains Exam 2025 · 2025 · Civilian Awards · Static GK
+
+9. **Which category of the Rashtriya Vigyan prishkar is awarded for lifetime achievement in any field of science and technology?**
+
+**Answer:** Vigyan Ratna
+
+RRB PO Mains Exam 2025 · 2025 · Science Awards · Current Affairs
+
+10. **Which of the following won the Best Motion Picture - Drama at the 82nd Golden Globe Awards?**
+
+**Answer:** The Brutalist
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Golden Globe Awards · Current Affairs
+
+11. **Which of the following won the "2024 Pulitzer Prize" in Fiction category under Books, Drama and Music in May 2024 -"Night Watch" by Jayne Anne Phillips**
+
+**Answer:** Not provided in source
+
+SBI Clerk Mains Exam 2024 - 2025 · Shift 1 · 2025 · Pulitzer Prize · Current Affairs
+
+12. **Shraddha Sinha was awarded Padma Vibhushan in 2025 in the field of \_\_\_\_\_\_.**
+
+**Answer:** Arts

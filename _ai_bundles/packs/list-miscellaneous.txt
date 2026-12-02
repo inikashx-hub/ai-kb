@@ -11,75 +11,17 @@
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p8.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p9.md
 
-## chat-ai-knowledge-bundle-index-retrieva-l (Miscellaneous -> AI Knowledge Bundle Index Retrieva[KB]l | 4 part(s))
+## chat-ai-knowledge-bundle-index-retrieva-l (Miscellaneous -> AI Knowledge Bundle Index Retrieval | 4 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p1.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p2.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p3.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p4.md
 
-## document-ch01-rbi-monetary-policy (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 1. RBI & Monetary Policy | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch01-rbi-monetary-policy-p1.md
+## chat-document (Miscellaneous -> Banking & Insurance General Awareness Compendium | 3 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p2.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-document-p3.md
 
-## document-ch02-banking-financial-awareness (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 2. Banking & Financial Awareness | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch02-banking-financial-awareness-p1.md
-
-## document-ch03-indian-economy-union-budget (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 3. Indian Economy & Union Budget | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch03-indian-economy-union-budget-p1.md
-
-## document-ch04-government-schemes-initiatives (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 4. Government Schemes & Initiatives | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch04-government-schemes-initiatives-p1.md
-
-## document-ch05-appointments-resignations (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 5. Appointments & Resignations | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch05-appointments-resignations-p1.md
-
-## document-ch06-awards-honours (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 6. Awards & Honours | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch06-awards-honours-p1.md
-
-## document-ch07-summits-conferences-events (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 7. Summits, Conferences & Events | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch07-summits-conferences-events-p1.md
-
-## document-ch08-reports-indices-rankings (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 8. Reports, Indices & Rankings | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch08-reports-indices-rankings-p1.md
-
-## document-ch09-mous-partnerships-acquisitions (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 9. MoUs, Partnerships & Acquisitions | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch09-mous-partnerships-acquisitions-p1.md
-
-## document-ch10-science-technology-defence (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 10. Science, Technology & Defence | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch10-science-technology-defence-p1.md
-
-## document-ch11-sports-championships (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 11. Sports & Championships | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch11-sports-championships-p1.md
-
-## document-ch12-books-authors-obituaries (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 12. Books, Authors & Obituaries | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch12-books-authors-obituaries-p1.md
-
-## document-ch13-important-days-themes (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 13. Important Days & Themes | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch13-important-days-themes-p1.md
-
-## document-ch14-international-organisations-hq (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 14. International Organisations & HQ | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch14-international-organisations-hq-p1.md
-
-## document-ch15-indian-polity-constitution (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 15. Indian Polity & Constitution | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch15-indian-polity-constitution-p1.md
-
-## document-ch16-geography-national-parks-ramsar (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 16. Geography, National Parks & Ramsar | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch16-geography-national-parks-ramsar-p1.md
-
-## document-ch17-art-culture-heritage (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 17. Art, Culture & Heritage | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch17-art-culture-heritage-p1.md
-
-## document-ch18-countries-capitals-general-stati (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 18. Countries, Capitals & General Static GK | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch18-countries-capitals-general-stati-p1.md
-
-## optimizing-two-ch00-toc (Miscellaneous -> Optimizing Two-Step LLM Routing -> Table of Contents | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch00-toc-p1.md
-
-## optimizing-two-ch02-context-pollution-speed (Miscellaneous -> Optimizing Two-Step LLM Routing -> 2. Context Pollution & Speed | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch02-context-pollution-speed-p1.md
-
-## optimizing-two-ch03-defeat-stale-caching-with-commit (Miscellaneous -> Optimizing Two-Step LLM Routing -> 3. Defeat Stale Caching with Commit-Pinned URLs | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch03-defeat-stale-caching-with-commit-p1.md
-
-## optimizing-two-ch04-enforce-strict-router-grounding (Miscellaneous -> Optimizing Two-Step LLM Routing -> 4. Enforce Strict Router & Grounding Rules | 2 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch04-enforce-strict-router-grounding-p1.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/optimizing-two-ch04-enforce-strict-router-grounding-p2.md
+## chat-optimizing-two-step-llm-routing (Miscellaneous -> Optimizing Two-Step LLM Routing | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-optimizing-two-step-llm-routing-p2.md

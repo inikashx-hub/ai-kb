@@ -12,7 +12,7 @@
 
 ## Group: `chats-ai-knowledge-bundle-index-re` (4 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-ai-knowledge-bundle-index-re.txt
-- Includes: AI Knowledge Bundle Index Retrieva[KB]l (2026-12-01)
+- Includes: AI Knowledge Bundle Index Retrieval (2026-12-01)
 
 ## Group: `chats-document` (3 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-document.txt
@@ -28,4 +28,4 @@
 
 ## Group: `english` (1 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-english.txt
-- Includes: Adjectives[KB] (2026-12-02)
+- Includes: Adjectives (2026-12-02)

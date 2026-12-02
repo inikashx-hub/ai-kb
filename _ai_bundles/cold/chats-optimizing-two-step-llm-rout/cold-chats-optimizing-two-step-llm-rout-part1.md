@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 1/5 · Header / TOC]
+## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 1/2]
 
 # Optimizing Two-Step LLM Routing
 
@@ -98,10 +98,6 @@ Here is a side-by-side breakdown of **Method 1 (Sharded Bundles)** vs. **Method 
 * **Method 1 feels like magic** once set up: you open your saved AI Studio prompt, type a question, and get an answer in one shot. However, it hits a brick wall if your repo grows past **20 files** (or ~500k–800k tokens across bundles, leaving room for chat history).
 * **Method 2 scales indefinitely**—your repo can have 500 separate Markdown files, PDFs, or code modules—but because Google AI Studio's URL Context tool doesn't recursively auto-crawl links found *inside* `llms.txt` in a single turn, **you** act as the middleman copying the 2–4 URLs Gemini asks for into Turn 2.
 
-
----
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 2/5 · 2. Context Pollution & Speed]
-
 #### 2. Context Pollution & Speed
 * **Method 1** dumps *everything* into the prompt. Even if you only ask about a single API error code, Gemini still has to read 400k tokens of unrelated HR docs, UI specs, and old meeting notes. That makes responses noticeably slower and can occasionally cause "needle-in-a-haystack" misses across multi-turn chats.
 * **Method 2** keeps
@@ -136,19 +132,11 @@ If your repo has 400 tiny files (e.g., 1–2 KB each), two bad things happen: `l
 * **The Fix:** Have your GitHub Action bundle micro-files by feature/module into **30–60 medium-sized files** (e.g., ~20–100 KB each) and index *those* in `llms.txt`.
 * Now `llms.txt` stays super compact, and every URL Gemini fetches in Turn 2 brings complete, self-contained context.
 
-
----
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 3/5 · 3. Defeat Stale Caching with Commit-Pinned URLs]
-
 #### 3. Defeat Stale Caching with Commit-Pinned URLs
 Because URL Context checks Google's internal index cache before doing a live fetch (and GitHub's raw CDN caches `/main/` links for ~5 minutes), editing a file doesn't always show up immediately if the URL string stays identical.
 * **The Fix:** Have your GitHub Action write **commit-SHA URLs** inside `llms.txt`:
   `https://raw.githubusercontent.com/<user>/<repo>/<COMMIT_SHA>/bundle-auth.md`
 * Every time a file changes, its URL in `llms.txt` changes. Google sees a brand-new URL, skips any stale index cache, and live-fetches your exact latest version. *(For `llms.txt` itself in System Instructions, you still point to `main/llms.txt`.)*
-
-
----
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 4/5 · 4. Enforce Strict Router & Grounding Rules]
 
 #### 4. Enforce Strict Router & Grounding Rules
 * **Lower Temperature:** In AI Studio’s right sidebar, set **Temperature to `0.0`–`0.1`** so file selection and factual extraction stay deterministic.

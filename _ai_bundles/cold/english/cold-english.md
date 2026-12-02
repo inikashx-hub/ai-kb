@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/english/Adjectives.md` [Part 1/5 · Header / TOC]
+## FILE: `chats/english/Adjectives.md`
 
 # Adjectives[KB]
 
@@ -21,10 +21,6 @@ Comprehensive analysis of the common errors in the usage of adjectives in detail
 Adjectives are essential for adding precision, detail, and nuance to nouns and pronouns. However, because adjectives interact closely with adverbs, determiners, syntax, and idiomatic comparisons, they are one of the most frequent sources of grammatical errors—even among advanced speakers.
 
 Below is a comprehensive, analytical breakdown of the common errors in the usage of adjectives, categorized by grammatical function, along with the underlying rules and clear corrections.
-
-
----
-## FILE: `chats/english/Adjectives.md` [Part 2/5 · 1. Errors in Degrees of Comparison]
 
 ## 1. Errors in Degrees of Comparison
 
@@ -117,10 +113,6 @@ Because many adverbs end in *-ly*, learners mistakenly treat all *-ly* words as 
   * ✓ *The movie was **very** good!*
   * ✓ *The coffee is **too** hot to drink.* *(Excessive heat prevents drinking.)*
 
-
----
-## FILE: `chats/english/Adjectives.md` [Part 3/5 · 3. Errors in Determiners & Quantitative Adjectives]
-
 ## 3. Errors in Determiners & Quantitative Adjectives
 
 Determiners and quantifiers behave like adjectives by modifying nouns, and errors here typically involve countable vs. uncountable nouns or numerical precision.
@@ -167,10 +159,6 @@ Mixing countable and uncountable categories—or missing the positive/negative i
 * **Many a** takes a **singular noun** and a **singular verb**, whereas **A great many** takes a **plural noun** and a **plural verb**.
   * ✗ *Many a **soldiers were** killed.*
   * ✓ *Many a **soldier was** killed.*
-
-
----
-## FILE: `chats/english/Adjectives.md` [Part 4/5 · 4. Syntactic and Positional Errors]
 
 ## 4. Syntactic and Positional Errors
 
@@ -250,10 +238,6 @@ Present participles (*-ing*) and past participles (*-ed*) frequently function as
 * ✓ *The lecture is very **boring**.* *(The lecture is causing boredom.)*
 
 *(Bonus nuance: Normally, **very** modifies present participles [✓ "very interesting"], while **much / very much** modifies past participles [✗ "very surprised" in strict traditional usage, though "very tired," "very pleased," and "very surprised" have become fully accepted in modern English because these participles act as pure adjectives].)*
-
-
----
-## FILE: `chats/english/Adjectives.md` [Part 5/5 · 6. Commonly Confused Adjective Pairs]
 
 ## 6. Commonly Confused Adjective Pairs
 

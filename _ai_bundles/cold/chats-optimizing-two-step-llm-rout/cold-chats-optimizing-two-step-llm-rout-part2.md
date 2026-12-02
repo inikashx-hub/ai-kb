@@ -2,9 +2,7 @@
 
 
 ---
-## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 5/5 · 4. Enforce Strict Router & Grounding Rules]
-
-## [Chapter Context: 4. Enforce Strict Router & Grounding Rules]
+## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 2/2]
 
 ## User
 

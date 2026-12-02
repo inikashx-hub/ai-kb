@@ -2,18 +2,3 @@
 
 ## english (English (All · Oldest-First) | 1 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/english-p1.md
-
-## adjectives-ch00-toc (English -> Adjectives[KB] -> Table of Contents | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/adjectives-ch00-toc-p1.md
-
-## adjectives-ch01-errors-in-degrees-of-comparison (English -> Adjectives[KB] -> 1. Errors in Degrees of Comparison | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/adjectives-ch01-errors-in-degrees-of-comparison-p1.md
-
-## adjectives-ch03-errors-in-determiners-quantitati (English -> Adjectives[KB] -> 3. Errors in Determiners & Quantitative Adjectives | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/adjectives-ch03-errors-in-determiners-quantitati-p1.md
-
-## adjectives-ch04-syntactic-and-positional-errors (English -> Adjectives[KB] -> 4. Syntactic and Positional Errors | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/adjectives-ch04-syntactic-and-positional-errors-p1.md
-
-## adjectives-ch06-commonly-confused-adjective-pair (English -> Adjectives[KB] -> 6. Commonly Confused Adjective Pairs | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/adjectives-ch06-commonly-confused-adjective-pair-p1.md
