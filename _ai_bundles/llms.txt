@@ -8,7 +8,11 @@
 1. For cross-folder topics or concepts, pick Semantic Cluster URLs from `llms-semantic.txt`; otherwise pick matching Topic Index URL(s) (`llms-*.txt`) below.
 2. In Turn 2, read that Topic Index or Semantic Cluster to load the exact 1 to 8 URLs.
 
-## Tier 2 Topic Sub-Indexes (4 groups)
+## Tier 2 Topic Sub-Indexes (5 groups)
+
+## Group: `chats-adjectives` (1 cold bundle(s))
+- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-adjectives.txt
+- Includes: Adjectives[KB] (2026-12-02)
 
 ## Group: `chats-ai-knowledge-bundle-index-re` (4 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-ai-knowledge-bundle-index-re.txt

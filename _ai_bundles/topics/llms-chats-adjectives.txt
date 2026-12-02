@@ -1,0 +1,9 @@
+# Topic Cold Index: chats-adjectives (1 cold bundle(s), 350 KB/URL, Oldest-First)
+# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-adjectives/cold-chats-adjectives.md (19.9 KB)
+  Topic Group: chats-adjectives
+  - File: Adjectives[KB] [Part 1/5 · Header / TOC] (2026-12-02)
+    Questions: Comprehensive analysis of the common errors in the usage of adjectives in detail
+    Sections: Adjectives[KB] | System Instructions
+  Preview: 1. Errors in Degrees of Comparison Comparing qualities accurately requires strict attention to struc ... ✓ *The movie was very good! ✓ *The coffee is too hot to drink.* *(Excessive heat prevents drinking.)
