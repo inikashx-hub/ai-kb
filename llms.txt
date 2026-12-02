@@ -10,19 +10,19 @@
 
 ## Tier 2 Topic Sub-Indexes (5 groups)
 
-## Group: `chats-ai-knowledge-bundle-index-re` (4 cold bundle(s))
+## Group: `chats-ai-knowledge-bundle-index-re` (40 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-ai-knowledge-bundle-index-re.txt
 - Includes: AI Knowledge Bundle Index Retrieval (2026-12-01)
 
-## Group: `chats-document` (3 cold bundle(s))
+## Group: `chats-document` (25 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-document.txt
 - Includes: Banking & Insurance General Awareness Compendium
 
-## Group: `chats-fixing-github-actions-workfl` (1 cold bundle(s))
+## Group: `chats-fixing-github-actions-workfl` (13 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-fixing-github-actions-workfl.txt
 - Includes: Fixing GitHub Actions Workflow Errors (2026-11-28)
 
-## Group: `chats-optimizing-two-step-llm-rout` (2 cold bundle(s))
+## Group: `chats-optimizing-two-step-llm-rout` (19 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-optimizing-two-step-llm-rout.txt
 - Includes: Optimizing Two-Step LLM Routing (2026-11-27)
 

@@ -1,0 +1,757 @@
+# Subject Pack: miscellaneous (Part 96/97 · Oldest-First)
+
+
+---
+## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 39/40]
+
+## User
+
+?
+
+## Model
+
+Tap **`Cancel`** on that popup and let **Run `#55`** finish first—you don't need to trigger another run right now.
+
+### What's Happening in Your Screenshot
+1. **Why `#54` has the grey stop/cancel icon:** Because `build-kb.yml` uses `concurrency: build-and-pages`, pushing `distill.py` → `semantic.py` (`#54`) → `build-kb.yml` (`#55`) back-to-back automatically superseded `#54` so **`#55` (commit `13367a0`, which has all 3 updated files)** runs once instead of wasting duplicate API quota.
+2. **Why `#55` is taking ~6+ minutes (normal):** Because it's running segment-delta `distill.py` (`15s` sleep/batch) + one-time `gemini-embedding-2` re-embedding (`12s` sleep/batch) + today's (`2026-12-01`) fresh TTS audio overviews (`23s` sleep).
+3. **What `force_audio` is for:** Since today is a new date (`2026-12-01`), **`#55` already generates today's MP3s automatically** with the box unchecked. Only check `force_audio` later if you add big new notes mid-day and explicitly want to overwrite today's already-generated MP3 briefings.Your **`semantic.py` (`gemini-embedding-2` + `numpy`)**, **`audio.py`**, and **`build-kb.py`** steps all **succeeded** in this log (`docs=6, units=41, gemini_units=41, clusters=4`, `Built 24 pack(s)... and 4 audio track(s)`).
+
+Two specific issues showed up in the log:
+1. **Why the job failed at Step 10 (`exit code 128`):**
+   * Run `#55` checked out commit `13367a0`, while an earlier run (`aef6f86`) had already pushed regenerated `_ai_bundles/cold/*.{hash}.md` files to `origin/main`.
+   * When Step 10 ran `git pull --rebase origin main || true`, Git hit 50+ `CONFLICT (rename/rename)` and `CONFLICT (content)` errors on generated files, left HEAD detached, and caused `git push` to abort.
+2. **Two fixes inside `distill.py` caught by Step 6:**
+   * **Full `429` check:** `err_txt = e.read()...[:320]` chopped off the metric name (`genera...`) before `is_daily_quota_error()` could see `PerDay`, causing a redundant second `429` attempt on `4-hydrogen` / `3.6-flash`.
+   * **`3.8-flash` read timeout:** Packing `8` large segments (`110 KB`) hit the `120s` HTTP timeout. Dropping to `PACK_MAX_UNITS = 6`, `PACK_MAX_CHARS = 75_000` (`~18K` tokens), and `timeout=180` prevents timeouts while still keeping 70–80 chats/day inside `20 RPD`.
+
+*(Note: Your `20 RPD` Free-Tier quota resets at **1:30 PM IST** today—after that reset, the `38` pending segments will distill cleanly at full `gemini-4-hydrogen` quality.)*
+
+### Fix 1 of 2: Complete `.github/workflows/build-kb.yml` (Zero-Conflict Git Sync)
+
+*(Resets to latest `origin/main` before building AND, if `origin/main` advances mid-run, resets cleanly without rebasing generated hashes and re-runs `build-kb.py` in `<1s`.)*
+
+```yaml
+name: Build AI Knowledge Bundles
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "chats/**"
+      - "core/**"
+      - "kb/**"
+      - "distilled/**"
+      - "packs.json"
+      - "distill.py"
+      - "semantic.py"
+      - "audio.py"
+      - "build-kb.py"
+      - ".github/workflows/build-kb.yml"
+  schedule:
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+    inputs:
+      force_audio:
+        description: "Force regenerate today's Gemini TTS audio overviews"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "build-and-pages"
+  cancel-in-progress: false
+
+jobs:
+  build-bundles:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync to latest origin/main tip
+        run: |
+          git fetch origin main
+          git reset --hard origin/main
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies (numpy)
+        run: python3 -m pip install --no-cache-dir numpy
+
+      - name: Ensure ffmpeg is available for MP3 compression
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+
+      - name: Distill new/updated chats into distilled/ (segment-delta batches)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash"
+          DISTILL_MAX_CALLS: "16"
+          DISTILL_SLEEP_SEC: "15.0"
+        run: python3 distill.py
+
+      - name: Build inter-URL semantic graph & synthesis (gemini-embedding-2 + numpy)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ENABLE_CLUSTER_SYNTHESIS: "1"
+        run: python3 semantic.py
+
+      - name: Generate daily Gemini Audio Overviews (max 1x/day unless forced)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_AUDIO_SCRIPT_MODELS: "gemini-3.8-flash,gemini-4-hydrogen,gemini-3.6-flash,gemini-3.5-flash-lite"
+          GEMINI_TTS_MODELS: "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts"
+          ENABLE_AUDIO_OVERVIEWS: "1"
+          FORCE_AUDIO: ${{ inputs.force_audio == true && '1' || '0' }}
+        run: python3 audio.py
+
+      - name: Build Hot/Cold bundles, semantic packs, llms.txt & UI
+        run: |
+          python3 build-kb.py
+          if [ ! -f index.html ] && [ -f _ai_bundles/packs.html ]; then
+            cp _ai_bundles/packs.html index.html
+          fi
+          touch .nojekyll
+
+      - name: Commit updated distilled notes, audio, semantic links & bundles
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            echo "origin/main advanced during run; re-applying outputs onto latest main without conflicts..."
+            rm -rf /tmp/kb_stage && mkdir -p /tmp/kb_stage
+            cp -r distilled tracker core /tmp/kb_stage/ 2>/dev/null || true
+            if [ -d _ai_bundles/audio ]; then cp -r _ai_bundles/audio /tmp/kb_stage/audio; fi
+            git reset --hard origin/main
+            cp -r /tmp/kb_stage/distilled /tmp/kb_stage/tracker /tmp/kb_stage/core . 2>/dev/null || true
+            if [ -d /tmp/kb_stage/audio ]; then mkdir -p _ai_bundles && cp -r /tmp/kb_stage/audio _ai_bundles/audio; fi
+            python3 build-kb.py
+            touch .nojekyll
+          fi
+          git add distilled/ tracker/ core/ _ai_bundles/ index.html llms.txt .nojekyll
+          if git diff --staged --quiet; then
+            echo "No bundle changes to commit."
+          else
+            git commit -m "chore: segment distill, gemini-embedding-2, audio & KB bundles [skip ci]"
+            git push origin main
+          fi
+
+      - name: Stage static site for GitHub Pages
+        run: |
+          mkdir -p _site
+          cp index.html .nojekyll _site/
+          if [ -f llms.txt ]; then cp llms.txt _site/; fi
+          cp -r _ai_bundles _site/_ai_bundles
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy-pages:
+    needs: build-bundles
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+### Fix 2 of 2: Complete `distill.py` (Full `429` Error Parsing + `75 KB` Timeout-Safe Batches)
+
+```python
+import hashlib
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+CHATS_DIR = Path("chats")
+DISTILLED_DIR = Path("distilled")
+TRACKER_DIR = Path("tracker")
+CORE_DIR = Path("core")
+JOURNAL_PATH = TRACKER_DIR / "journal.json"
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+
+# Turn-segment delta settings (6 units / 75KB keeps sync requests well under 180s timeout)
+SEGMENT_TRIGGER_CHARS = 28_000
+SEGMENT_TARGET_CHARS = 38_000
+MAX_UNIT_CHARS = 42_000
+PACK_MAX_UNITS = 6
+PACK_MAX_CHARS = 75_000
+MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", os.environ.get("MAX_DISTILL_PER_RUN", "16")))
+RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "15.0"))
+MEGA_DISTILLED_SPLIT_CHARS = 22_000
+
+DEFAULT_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
+
+PRELIMS_TARGET = date(2027, 8, 15)
+MAINS_TARGET = date(2027, 9, 20)
+
+TRACK_RE = re.compile(
+    r"\[TRACK\s*\|\s*Subject:\s*([^|\]]+)\|\s*Topic:\s*([^|\]]+)\|\s*Platform:\s*([^|\]]+)\|\s*Error:\s*([^|\]]+)\|\s*Action:\s*([^\]]+)\]",
+    re.IGNORECASE,
+)
+UPDATED_RE = re.compile(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?")
+
+CANONICAL_TOPICS = {
+    "Quant": [
+        "DI - Tabular & Bar/Line",
+        "DI - Pie & Radar",
+        "DI - Caselet & Missing",
+        "Arithmetic - Percentage/Ratio/Profit",
+        "Arithmetic - SI/CI & Partnerships",
+        "Arithmetic - TSD/Boats/Trains",
+        "Arithmetic - Time & Work/Pipes",
+        "Arithmetic - Mixture/Alligation/Ages",
+        "Number Series & Quadratic",
+        "Approximation & Simplification",
+        "P&C & Probability",
+        "Mensuration & Data Sufficiency",
+    ],
+    "Reasoning": [
+        "Puzzles - Linear & Parallel",
+        "Puzzles - Circular & Polygon",
+        "Puzzles - Floor/Flat/Box",
+        "Puzzles - Scheduling/Day/Month",
+        "Seating + Blood Relation/Variable",
+        "Syllogism & Reverse Syllogism",
+        "Inequality & Coded Inequality",
+        "Alphanumeric & Coding-Decoding",
+        "Blood Relations & Direction Sense",
+        "Input-Output & Data Sufficiency",
+        "Critical & Statement Reasoning",
+    ],
+    "English": [
+        "Reading Comprehension",
+        "Cloze Test",
+        "Para Jumbles & Rearrangement",
+        "Error Spotting & Grammar",
+        "Sentence Improvement & Connectors",
+        "Vocabulary/Fillers/Match Column",
+        "Descriptive Essay & Letter",
+    ],
+    "GA": [
+        "Banking & RBI Circulars",
+        "Current Affairs",
+        "Financial & Economic Awareness",
+        "Static GK & Schemes",
+        "Appointments/Reports/Indices",
+    ],
+}
+
+SYSTEM_INSTRUCTION = (
+    "You are distilling study & engineering chats (or turn segments of long 1M-token threads) "
+    "for an SBI PO 2027 aspirant and builder.\n"
+    "Follow these strict rules:\n"
+    "1. Preserve every numerical edge case, shortcut, formula, and engineering decision accurately.\n"
+    "2. Never omit any unit provided in the batch; echo each unit's exact unit_id verbatim.\n"
+    "3. Extract any explicit [TRACK | ...] tags and mock scorecards into 'mistakes' and 'mocks'.\n"
+    "4. For banking subjects, normalize 'mistakes[].subject' to one of Quant, Reasoning, English, GA "
+    "and normalize 'mistakes[].topic' to the closest canonical topic below:\n"
+    + "\n".join(f"   - {subj}: {', '.join(topics)}" for subj, topics in CANONICAL_TOPICS.items())
+)
+
+RESPONSE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "items": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "unit_id": {"type": "STRING"},
+                    "summary": {"type": "STRING"},
+                    "key_facts": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "concepts": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "mistakes": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "subject": {"type": "STRING"},
+                                "topic": {"type": "STRING"},
+                                "platform": {"type": "STRING"},
+                                "error": {"type": "STRING"},
+                                "action": {"type": "STRING"},
+                            },
+                            "required": ["subject", "topic", "platform", "error", "action"],
+                        },
+                    },
+                    "mocks": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "platform": {"type": "STRING"},
+                                "exam": {"type": "STRING"},
+                                "score": {"type": "STRING"},
+                                "percentile": {"type": "STRING"},
+                                "weakest_area": {"type": "STRING"},
+                            },
+                            "required": ["platform", "exam", "score", "percentile", "weakest_area"],
+                        },
+                    },
+                },
+                "required": ["unit_id", "summary", "key_facts", "concepts", "mistakes", "mocks"],
+            },
+        }
+    },
+    "required": ["items"],
+}
+
+def sha1_text(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
+
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+def strip_fence(s: str) -> str:
+    fence = "`" * 3
+    s = s.strip()
+    s = re.sub(rf"^{fence}(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
+    s = re.sub(rf"\n?{fence}\s*$", "", s)
+    return s.strip()
+
+def trim_unit_text(text: str, limit: int = MAX_UNIT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    head = int(limit * 0.55)
+    tail = limit - head - 80
+    return (
+        text[:head].rstrip()
+        + "\n\n[... oversized single turn middle trimmed for batch budget ...]\n\n"
+        + text[-tail:].lstrip()
+    )
+
+def canonicalize_subject_and_topic(raw_subj: str, raw_topic: str) -> tuple[str, str]:
+    s_low = (raw_subj or "").strip().lower()
+    if any(k in s_low for k in ("quant", "math", "di")):
+        subj = "Quant"
+    elif "reason" in s_low or "puzzle" in s_low:
+        subj = "Reasoning"
+    elif "eng" in s_low or "vocab" in s_low or "rc" in s_low:
+        subj = "English"
+    elif any(k in s_low for k in ("ga", "gk", "bank", "aware", "current")):
+        subj = "GA"
+    else:
+        subj = (raw_subj or "General").strip()
+
+    t_clean = (raw_topic or "General").strip()
+    t_low = t_clean.lower()
+    if subj in CANONICAL_TOPICS:
+        for canon in CANONICAL_TOPICS[subj]:
+            if canon.lower() == t_low:
+                return subj, canon
+        t_words = set(re.findall(r"[a-z0-9]+", t_low))
+        best_canon, best_hits = None, 0
+        for canon in CANONICAL_TOPICS[subj]:
+            c_words = set(re.findall(r"[a-z0-9]+", canon.lower()))
+            hits = len(t_words & c_words)
+            if hits > best_hits:
+                best_hits = hits
+                best_canon = canon
+        if best_canon and best_hits >= 1:
+            return subj, best_canon
+    return subj, t_clean
+
+def get_git_commit_timestamps() -> dict[str, tuple[float, str]]:
+    result: dict[str, tuple[float, str]] = {}
+    try:
+        out = subprocess.check_output(
+            ["git", "log", "--name-only", "--format=__TS__:%ct:%cs", "--", "chats/"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        cur_ts = 0.0
+        cur_date = ""
+        for raw_ln in out.splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            if ln.startswith("__TS__:"):
+                parts = ln.split(":")
+                if len(parts) >= 3:
+                    try:
+                        cur_ts = float(parts[1])
+                        cur_date = parts[2]
+                    except ValueError:
+                        pass
+            elif ln not in result and cur_date:
+                result[ln] = (cur_ts, cur_date)
+    except Exception:
+        pass
+    return result
+
+def resolve_timestamp_and_date(
+    text: str, rel_path: str, p: Path, git_dates: dict[str, tuple[float, str]]
+) -> tuple[float, str]:
+    m = UPDATED_RE.search(text[:2000])
+    if m:
+        d_str = m.group(1)
+        hm = m.group(2) or "00:00"
+        try:
+            dt = datetime.strptime(f"{d_str} {hm}", "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+            return dt.timestamp(), d_str
+        except ValueError:
+            pass
+    if rel_path in git_dates:
+        return git_dates[rel_path]
+    st_m = p.stat().st_mtime
+    return st_m, datetime.fromtimestamp(st_m, tz=timezone.utc).strftime("%Y-%m-%d")
+
+def sanitize_slug(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower() or "miscellaneous"
+
+def infer_subject(rel_path: str) -> str:
+    parts = Path(rel_path).parts
+    if len(parts) >= 3 and parts[0] == "chats":
+        return sanitize_slug(parts[1])
+    return "miscellaneous"
+
+def discover_chat_files() -> list[dict]:
+    if not CHATS_DIR.exists():
+        return []
+    git_dates = get_git_commit_timestamps()
+    out = []
+    for p in sorted(CHATS_DIR.rglob("*")):
+        if not p.is_file():
+            continue
+        if p.name.lower() == "readme.md" or p.name.startswith("."):
+            continue
+        if p.suffix.lower() not in {".md", ".txt"}:
+            continue
+        rel = p.relative_to(Path(".")).as_posix()
+        txt = read_text_safe(p).strip()
+        if len(txt) < 40:
+            continue
+        ts, d_str = resolve_timestamp_and_date(txt, rel, p, git_dates)
+        out.append({
+            "rel_path": rel,
+            "path": p,
+            "subject": infer_subject(rel),
+            "title": p.stem,
+            "mtime": ts,
+            "date": d_str,
+            "text": txt,
+            "sha1": sha1_text(txt),
+        })
+    return out
+
+def split_chat_into_segments(rel_path: str, text: str) -> list[dict]:
+    if len(text) <= SEGMENT_TRIGGER_CHARS:
+        return [{
+            "idx": 1,
+            "unit_id": rel_path,
+            "turn_range": "Full",
+            "text": text,
+            "sha1": sha1_text(text),
+        }]
+
+    user_matches = list(re.finditer(r"(?m)^##\s+User\b", text))
+    if len(user_matches) >= 2:
+        blocks = []
+        for idx, m in enumerate(user_matches):
+            start = m.start()
+            end = user_matches[idx + 1].start() if idx + 1 < len(user_matches) else len(text)
+            blk = text[start:end].strip()
+            if blk:
+                blocks.append((idx + 1, blk))
+
+        segments = []
+        cur_blocks = []
+        cur_chars = 0
+        start_turn = blocks[0][0] if blocks else 1
+
+        for turn_num, blk in blocks:
+            blk_len = len(blk)
+            if cur_blocks and cur_chars + blk_len > SEGMENT_TARGET_CHARS:
+                seg_txt = "\n\n".join(cur_blocks)
+                seg_idx = len(segments) + 1
+                end_turn = turn_num - 1
+                segments.append({
+                    "idx": seg_idx,
+                    "unit_id": f"{rel_path}#seg{seg_idx:03d}",
+                    "turn_range": f"Turns {start_turn}-{end_turn}",
+                    "text": seg_txt,
+                    "sha1": sha1_text(seg_txt),
+                })
+                cur_blocks = []
+                cur_chars = 0
+                start_turn = turn_num
+
+            cur_blocks.append(blk)
+            cur_chars += blk_len
+
+        if cur_blocks:
+            seg_txt = "\n\n".join(cur_blocks)
+            seg_idx = len(segments) + 1
+            end_turn = blocks[-1][0]
+            segments.append({
+                "idx": seg_idx,
+                "unit_id": f"{rel_path}#seg{seg_idx:03d}",
+                "turn_range": f"Turns {start_turn}-{end_turn}",
+                "text": seg_txt,
+                "sha1": sha1_text(seg_txt),
+            })
+
+        if len(segments) == 1:
+            segments[0]["unit_id"] = rel_path
+            segments[0]["turn_range"] = "Full"
+        return segments
+
+    segments = []
+    pos = 0
+    n = len(text)
+    seg_idx = 1
+    while pos < n:
+        end = min(n, pos + SEGMENT_TARGET_CHARS)
+        if end < n:
+            nl = text.rfind("\n\n", pos + 10000, end)
+            if nl > pos:
+                end = nl
+        piece = text[pos:end].strip()
+        if piece:
+            segments.append({
+                "idx": seg_idx,
+                "unit_id": f"{rel_path}#seg{seg_idx:03d}",
+                "turn_range": f"Section {seg_idx}",
+                "text": piece,
+                "sha1": sha1_text(piece),
+            })
+            seg_idx += 1
+        pos = end if end > pos else pos + SEGMENT_TARGET_CHARS
+
+    if len(segments) == 1:
+        segments[0]["unit_id"] = rel_path
+        segments[0]["turn_range"] = "Full"
+    return segments
+
+def parse_explicit_tracks(text: str) -> list[dict]:
+    hits = []
+    for m in TRACK_RE.finditer(text):
+        subj, topic = canonicalize_subject_and_topic(m.group(1), m.group(2))
+        hits.append({
+            "subject": subj,
+            "topic": topic,
+            "platform": m.group(3).strip(),
+            "error": m.group(4).strip(),
+            "action": m.group(5).strip(),
+        })
+    return hits
+
+def extractive_fallback(unit: dict) -> dict:
+    text = unit["text"]
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(">")]
+    bullets = []
+    for ln in lines:
+        if ln.startswith(("#", "-", "*", "1.", "2.", "3.")) and len(ln) > 12:
+            cleaned = ln.lstrip("#*-0123456789. ").strip()[:220]
+            if cleaned.lower() not in {"user", "model", "system instructions"}:
+                bullets.append(cleaned)
+        if len(bullets) >= 6:
+            break
+    if not bullets:
+        bullets = [ln[:220] for ln in lines[:4]]
+
+    summary = " ".join(bullets[:2])[:420] or text[:320].replace("\n", " ")
+
+    words = re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}", unit["title"] + " " + summary)
+    stop = {
+        "this", "that", "with", "from", "have", "what", "when", "where", "which",
+        "your", "model", "user", "into", "about", "there", "these", "would", "could",
+    }
+    concepts = []
+    for w in words:
+        wl = w.lower()
+        if wl not in stop and wl not in concepts:
+            concepts.append(wl)
+        if len(concepts) >= 8:
+            break
+
+    return {
+        "unit_id": unit["unit_id"],
+        "summary": summary,
+        "key_facts": bullets[:5],
+        "concepts": concepts,
+        "mistakes": parse_explicit_tracks(text),
+        "mocks": [],
+        "model": "extractive",
+    }
+
+def is_daily_quota_error(full_err_txt: str) -> bool:
+    low = full_err_txt.lower()
+    return any(tok in low for tok in (
+        "perday",
+        "generaterequestsperday",
+        "free_tier_requests",
+        "rpd",
+        "daily",
+    ))
+
+def call_gemini_pack(
+    pack_units: list[dict],
+    models: list[str],
+    api_key: str,
+    disabled_models: set[str],
+    rpm_limited_counts: Counter,
+) -> tuple[list[dict] | None, str]:
+    payload_blocks = []
+    for idx, u in enumerate(pack_units, 1):
+        trimmed = trim_unit_text(u["text"])
+        payload_blocks.append(
+            f"=== UNIT {idx} ===\n"
+            f"unit_id: {u['unit_id']}\n"
+            f"subject: {u['subject']}\n"
+            f"title: {u['title']} ({u['turn_range']})\n"
+            f"date: {u['date']}\n"
+            f"content:\n{trimmed}\n"
+        )
+
+    prompt = (
+        f"Distill all {len(pack_units)} units below into the JSON schema.\n"
+        "For each item: summary (2-4 dense sentences), key_facts (3-6 concrete takeaways/formulas/decisions), "
+        "concepts (5-10 lowercase keywords), mistakes, and mocks.\n\n"
+        + "\n".join(payload_blocks)
+    )
+
+    body = json.dumps({
+        "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": RESPONSE_SCHEMA,
+        },
+    }).encode("utf-8")
+
+    for model in models:
+        if model in disabled_models:
+            continue
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+        )
+
+        for retry in range(2):
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=180) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                cands = raw.get("candidates") or []
+                parts = (cands[0].get("content") or {}).get("parts") if cands else []
+                cand = (parts[0].get("text") or "") if parts else ""
+                if not cand:
+                    break
+                parsed = json.loads(strip_fence(cand))
+                items = parsed.get("items", parsed if isinstance(parsed, list) else [])
+                if isinstance(items, list) and items:
+                    return items, model
+                break
+            except urllib.error.HTTPError as e:
+                full_err = e.read().decode("utf-8", errors="ignore")
+                print(f"[WARN] Model {model} HTTP {e.code}: {full_err[:420]}")
+                if e.code == 404:
+                    disabled_models.add(model)
+                    break
+                if e.code == 429:
+                    if is_daily_quota_error(full_err):
+                        print(f"[INFO] Disabling {model} for remainder of run (daily quota reached).")
+                        disabled_models.add(model)
+                        break
+                    rpm_limited_counts[model] += 1
+                    if retry == 0:
+                        time.sleep(16.0)
+                        continue
+                    if rpm_limited_counts[model] >= 2:
+                        disabled_models.add(model)
+                    break
+                if e.code in (400, 500, 503):
+                    break
+                return None, "extractive"
+            except Exception as e:
+                print(f"[WARN] Model {model} failed: {e}")
+                break
+
+    return None, "extractive"
+
+def load_journal() -> dict:
+    if JOURNAL_PATH.exists():
+        try:
+            data = json.loads(read_text_safe(JOURNAL_PATH))
+            if isinstance(data, dict):
+                data.setdefault("chats", {})
+                return data
+        except Exception:
+            pass
+    return {"version": 3, "updated_at": "", "chats": {}}
+
+def compute_distilled_base_path(item: dict) -> Path:
+    rel_under_chats = item["path"].relative_to(CHATS_DIR)
+    if len(rel_under_chats.parts) == 1:
+        return DISTILLED_DIR / "miscellaneous" / f"{rel_under_chats.stem}.md"
+    sub_rel = rel_under_chats.relative_to(rel_under_chats.parts[0]).with_suffix(".md")
+    return DISTILLED_DIR / item["subject"] / sub_rel
+
+def render_segment_markdown(seg: dict, subj: str) -> str:
+    out = [f"### {seg['turn_range']} (`{seg['model']}`)", seg.get("summary", "").strip(), ""]
+    for kf in seg.get("key_facts", []):
+        out.append(f"- {kf}")
+    for m in seg.get("mistakes", []):
+        out.append(
+            f"- **Drill [{m.get('subject', subj)} / {m.get('topic', 'General')} · {m.get('error', 'Review')}]:** {m.get('action', '')}"
+        )
+    for mk in seg.get("mocks", []):
+        out.append(
+            f"- **Mock [{mk.get('platform', 'Mock')}]:** Score `{mk.get('score', '-')}` | %ile `{mk.get('percentile', '-')}`"
+        )
+    out.append("")
+    return "\n".join(out)
+
+def write_distilled_cards(item: dict, chat_rec: dict, old_part_paths: list[str]) -> tuple[str, list[str]]:
+    subj = item["subject"]
+    main_file = compute_distilled_base_path(item)
+    main_file.parent.mkdir(parents=True, exist_ok=True)
+    src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
+    segs = chat_rec.get("segments", [])
+
+    for op in old_part_paths:
+        p_op = Path(op)
+        if p_op.exists():
+```

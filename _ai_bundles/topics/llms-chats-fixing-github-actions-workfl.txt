@@ -1,8 +1,79 @@
-# Topic Cold Index: chats-fixing-github-actions-workfl (1 cold bundle(s), 350 KB/URL, Oldest-First)
+# Topic Cold Index: chats-fixing-github-actions-workfl (13 cold bundle(s), 350 KB/URL, Oldest-First)
 # Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl.md (289.3 KB)
-  Topic Group: chats-fixing-github-actions-workfl
-  - File: Fixing GitHub Actions Workflow Errors (2026-11-28)
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part1.md (21.2 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part1
+  - File: Fixing GitHub Actions Workflow Errors [Part 1/13] (2026-11-28)
     Questions: I needed GitHub to run the jobs that are sent by Google apps script to convert and save Google AI Studio chats... | But, all the re-runs are failed
     Sections: Fixing GitHub Actions Workflow Errors | 1. Why it failed (`libgdk-pixbuf2.0-0` error) | 2. Fix the next step too (prevent a second error on `pip install`) | 3. Updated `build-pdfs.yml`
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part2.md (26.4 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part2
+  - File: Fixing GitHub Actions Workflow Errors [Part 2/13] (2026-11-28)
+    Questions: Still, there are many errors appear in pdfs such as $, /etc
+    Sections: Let's inspect the Markdown/HTML logic so we fix all 3 at once | What I need to fix all of it cleanly | Designing the Math + Markdown pipeline in `render.py`:
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part3.md (25.5 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part3
+  - File: Fixing GitHub Actions Workflow Errors [Part 3/13] (2026-11-28)
+  Preview: 1. Step A: Fix missing-newline bullets (`:* `, `.* `, `).* `) BEFORE math extraction — wait: should  ... utting into `render.py` so there are zero syntax errors, zero missing imports, and zero regressions!
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part4.md (27.6 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part4
+  - File: Fixing GitHub Actions Workflow Errors [Part 4/13] (2026-11-28)
+    Sections: Why the PDF had errors | Fix: Render real publication-grade LaTeX equations + fix `:*` / `.*` bullets
+  Preview: Let's trace `preprocess_markdown(md_text)` line by line: 1. Imports at top: python import os, re, js ...  check why `$HS`/`$$S$$` happened in the first place, paste your Apps Script `.md` → `.json` code!).
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part5.md (25.8 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part5
+  - File: Fixing GitHub Actions Workflow Errors [Part 5/13] (2026-11-28)
+    Questions: It found one queued job(the current chat). What about the past chats? | /** * Syncs AI Studio chats -> Clean .md in Drive -> Private GitHub Actions -> PDFs via doPost * Reads GITHUB_...
+    Sections: Why `#43` only found 1 job (and where the past chats went) | Important check *before* you re-render past chats | How to re-generate all past chats with the new renderer | 2 Bugs Found in Your Apps Script
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part6.md (22.9 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part6
+  - File: Fixing GitHub Actions Workflow Errors [Part 6/13] (2026-11-28)
+    Questions: Just give me a complete updated script instead of editing between the lines
+    Sections: Order to run it | Why it exited in 1 second | What to do right now | What to do next
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part7.md (24.3 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part7
+  - File: Fixing GitHub Actions Workflow Errors [Part 7/13] (2026-11-28)
+    Questions: There are still errors | Give me complete updated YAML code and Python code for the GitHub repository
+    Sections: Why MathJax fell back (and how to fix it in 10 seconds) | Exact Fix | How to verify & re-generate | 1. `.github/workflows/build-pdfs.yml`
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part8.md (15.6 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part8
+  - File: Fixing GitHub Actions Workflow Errors [Part 8/13] (2026-11-28)
+    Questions: Execution limits on GitHub free tier
+    Sections: Check `.github/workflows/build-pdfs.yml` on GitHub | Next step once `build-pdfs.yml` is fixed | Fix it in 15 seconds on Mobile | Now run it!
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part9.md (25.7 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part9
+  - File: Fixing GitHub Actions Workflow Errors [Part 9/13] (2026-11-28)
+    Questions: Does it affect long session chats differently? | Let's say, I begin a new 10k token chat inside a 500k token session that has been processed already.
+    Sections: 1. GitHub Actions Free Tier Limits (Not usually the bottleneck, with small caveats) | 2. The **Real** Bottlenecks for Long Session Chats (File Size & API Limits!) | 1. GitHub Free Tier Limits (Time, RAM, Storage) | 2. Size Limits in Your Current Code (The Real Gotchas for Long Chats)
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part10.md (27.0 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part10
+  - File: Fixing GitHub Actions Workflow Errors [Part 10/13] (2026-11-28)
+    Questions: Is there a way to render only new 10k tokens instead of 500k tokens every single time? | Option A
+    Sections: Core idea (how Apps Script detects "only new turns") | Two ways to handle the PDF output | Let's Double-Check Every Line of `Code.gs`, `render.py`, and `build-pdfs.yml` | How it behaves on your 500k + 10k scenario
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part11.md (18.0 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part11
+  - File: Fixing GitHub Actions Workflow Errors [Part 11/13] (2026-11-28)
+    Sections: 2. GitHub: `render.py` | 3. Google Apps Script (`Code.gs`)
+  Preview: yaml name: Build AI Studio PDFs on: workflow_dispatch: permissions: contents: write concurrency: gro ... Delivered ({mode}): {pdf_name}") if __name__ == '__main__': main() 3. Google Apps Script (`Code.gs`)
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part12.md (23.5 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part12
+  - File: Fixing GitHub Actions Workflow Errors [Part 12/13] (2026-11-28)
+    Sections: Order to deploy
+  Preview: javascript / Syncs AI Studio chats -> Clean .md in Drive -> Private GitHub Actions -> Incremental PD ... `th`) — from then on, any follow-up tokens added to an existing chat will only render the new turns!
+
+- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/chats-fixing-github-actions-workfl/cold-chats-fixing-github-actions-workfl-part13.md (7.7 KB)
+  Topic Group: chats-fixing-github-actions-workfl-part13
+  - File: Fixing GitHub Actions Workflow Errors [Part 13/13] (2026-11-28)
+    Questions: I updated all the three files. How much are we going to save in comparison with previous method especially for...
+    Sections: 1. GitHub Actions Free Tier Minutes (2,000 min/month) | 2. GitHub Repository Size & Git History Bloat (Private Repo) | 3. Google Apps Script Quotas & Reliability
