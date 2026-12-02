@@ -3,5 +3,8 @@
 ## distilled-all (All Distilled Knowledge (All Subjects) | 1 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p1.md
 
+## distilled-english (Distilled — English | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-english-p1.md
+
 ## distilled-miscellaneous (Distilled — Miscellaneous | 1 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous-p1.md

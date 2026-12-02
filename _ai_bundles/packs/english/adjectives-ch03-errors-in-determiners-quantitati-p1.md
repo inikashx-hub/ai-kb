@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/Adjectives.md` [Part 3/5 · 3. Errors in Determiners & Quantitative Adjectives]
+## FILE: `chats/english/Adjectives.md` [Part 3/5 · 3. Errors in Determiners & Quantitative Adjectives]
 
 ## 3. Errors in Determiners & Quantitative Adjectives
 

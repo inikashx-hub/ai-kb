@@ -1,7 +1,9 @@
 # Inter-URL Semantic Concept Index
-> Updated `2026-12-02T04:23:36Z` | Cross-Folder Clusters: 2
+> Updated `2026-12-02T04:44:39Z` | Cross-Folder Clusters: 3
 > Use these URLs when a question spans multiple folders or dates.
 
 ## Semantic Concept Clusters
 - **Preparation / Timeline / Mock** (2 docs | folders: core): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/preparation-timeline-mock.md
 - **Weak / Areas / Mistake** (1 docs | folders: core): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/weak-areas-mistake.md
+- **Adjectives / Commonly Confused Words / Compound Adjectives** (1 docs | folders: english): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
+  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/adjectives-ch00-toc-p1.md

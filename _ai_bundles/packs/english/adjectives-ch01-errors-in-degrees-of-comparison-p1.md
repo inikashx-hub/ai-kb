@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/Adjectives.md` [Part 2/5 · 1. Errors in Degrees of Comparison]
+## FILE: `chats/english/Adjectives.md` [Part 2/5 · 1. Errors in Degrees of Comparison]
 
 ## 1. Errors in Degrees of Comparison
 

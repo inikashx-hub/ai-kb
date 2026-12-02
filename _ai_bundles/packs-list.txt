@@ -3,8 +3,29 @@
 ## distilled-all (All Distilled Knowledge (All Subjects) | 1 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p1.md
 
+## distilled-english (Distilled — English | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-english-p1.md
+
 ## distilled-miscellaneous (Distilled — Miscellaneous | 1 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous-p1.md
+
+## english (English (All · Oldest-First) | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/english-p1.md
+
+## adjectives-ch00-toc (English -> Adjectives[KB] -> Table of Contents | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/adjectives-ch00-toc-p1.md
+
+## adjectives-ch01-errors-in-degrees-of-comparison (English -> Adjectives[KB] -> 1. Errors in Degrees of Comparison | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/adjectives-ch01-errors-in-degrees-of-comparison-p1.md
+
+## adjectives-ch03-errors-in-determiners-quantitati (English -> Adjectives[KB] -> 3. Errors in Determiners & Quantitative Adjectives | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/adjectives-ch03-errors-in-determiners-quantitati-p1.md
+
+## adjectives-ch04-syntactic-and-positional-errors (English -> Adjectives[KB] -> 4. Syntactic and Positional Errors | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/adjectives-ch04-syntactic-and-positional-errors-p1.md
+
+## adjectives-ch06-commonly-confused-adjective-pair (English -> Adjectives[KB] -> 6. Commonly Confused Adjective Pairs | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/adjectives-ch06-commonly-confused-adjective-pair-p1.md
 
 ## miscellaneous (Miscellaneous (All · Oldest-First) | 9 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/miscellaneous-p1.md
@@ -22,21 +43,6 @@
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p2.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p3.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/chat-ai-knowledge-bundle-index-retrieva-l-p4.md
-
-## adjectives-ch00-toc (Miscellaneous -> Adjectives[KB] -> Table of Contents | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/adjectives-ch00-toc-p1.md
-
-## adjectives-ch01-errors-in-degrees-of-comparison (Miscellaneous -> Adjectives[KB] -> 1. Errors in Degrees of Comparison | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/adjectives-ch01-errors-in-degrees-of-comparison-p1.md
-
-## adjectives-ch03-errors-in-determiners-quantitati (Miscellaneous -> Adjectives[KB] -> 3. Errors in Determiners & Quantitative Adjectives | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/adjectives-ch03-errors-in-determiners-quantitati-p1.md
-
-## adjectives-ch04-syntactic-and-positional-errors (Miscellaneous -> Adjectives[KB] -> 4. Syntactic and Positional Errors | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/adjectives-ch04-syntactic-and-positional-errors-p1.md
-
-## adjectives-ch06-commonly-confused-adjective-pair (Miscellaneous -> Adjectives[KB] -> 6. Commonly Confused Adjective Pairs | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/adjectives-ch06-commonly-confused-adjective-pair-p1.md
 
 ## document-ch01-rbi-monetary-policy (Miscellaneous -> Banking & Insurance General Awareness Compendium -> 1. RBI & Monetary Policy | 1 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/miscellaneous/document-ch01-rbi-monetary-policy-p1.md

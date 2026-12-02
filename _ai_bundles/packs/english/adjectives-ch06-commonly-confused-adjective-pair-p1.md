@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/Adjectives.md` [Part 5/5 · 6. Commonly Confused Adjective Pairs]
+## FILE: `chats/english/Adjectives.md` [Part 5/5 · 6. Commonly Confused Adjective Pairs]
 
 ## 6. Commonly Confused Adjective Pairs
 

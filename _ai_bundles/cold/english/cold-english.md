@@ -1,8 +1,8 @@
-# Cold Knowledge Bundle: chats-adjectives (Oldest-First)
+# Cold Knowledge Bundle: english (Oldest-First)
 
 
 ---
-## FILE: `chats/Adjectives.md` [Part 1/5 · Header / TOC]
+## FILE: `chats/english/Adjectives.md` [Part 1/5 · Header / TOC]
 
 # Adjectives[KB]
 
@@ -24,7 +24,7 @@ Below is a comprehensive, analytical breakdown of the common errors in the usage
 
 
 ---
-## FILE: `chats/Adjectives.md` [Part 2/5 · 1. Errors in Degrees of Comparison]
+## FILE: `chats/english/Adjectives.md` [Part 2/5 · 1. Errors in Degrees of Comparison]
 
 ## 1. Errors in Degrees of Comparison
 
@@ -119,7 +119,7 @@ Because many adverbs end in *-ly*, learners mistakenly treat all *-ly* words as 
 
 
 ---
-## FILE: `chats/Adjectives.md` [Part 3/5 · 3. Errors in Determiners & Quantitative Adjectives]
+## FILE: `chats/english/Adjectives.md` [Part 3/5 · 3. Errors in Determiners & Quantitative Adjectives]
 
 ## 3. Errors in Determiners & Quantitative Adjectives
 
@@ -170,7 +170,7 @@ Mixing countable and uncountable categories—or missing the positive/negative i
 
 
 ---
-## FILE: `chats/Adjectives.md` [Part 4/5 · 4. Syntactic and Positional Errors]
+## FILE: `chats/english/Adjectives.md` [Part 4/5 · 4. Syntactic and Positional Errors]
 
 ## 4. Syntactic and Positional Errors
 
@@ -253,7 +253,7 @@ Present participles (*-ing*) and past participles (*-ed*) frequently function as
 
 
 ---
-## FILE: `chats/Adjectives.md` [Part 5/5 · 6. Commonly Confused Adjective Pairs]
+## FILE: `chats/english/Adjectives.md` [Part 5/5 · 6. Commonly Confused Adjective Pairs]
 
 ## 6. Commonly Confused Adjective Pairs
 

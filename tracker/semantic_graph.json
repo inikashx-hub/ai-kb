@@ -6,12 +6,12 @@
   "excluded_subjects": [
     "miscellaneous"
   ],
-  "updated_at": "2026-12-02T04:23:36Z",
-  "synthesis_hash": "36c3c44c0c3d2bf235065ff6378b14bc66dffb1b",
-  "doc_count": 3,
-  "embed_unit_count": 3,
-  "gemini_embedded_units": 3,
-  "embed_api_batches": 0,
+  "updated_at": "2026-12-02T04:44:39Z",
+  "synthesis_hash": "53a21c878dc2f02f39b17229e022e491bd2781e7",
+  "doc_count": 4,
+  "embed_unit_count": 4,
+  "gemini_embedded_units": 4,
+  "embed_api_batches": 1,
   "clusters": [
     {
       "cluster_id": "c001",
@@ -49,17 +49,40 @@
         "core/Weak Areas & Mistake Radar.md"
       ],
       "size": 1
+    },
+    {
+      "cluster_id": "c003",
+      "slug": "adjectives-commonly-confused-words-compound-adjectives",
+      "label": "Adjectives / Commonly Confused Words / Compound Adjectives",
+      "subjects": [
+        "english"
+      ],
+      "concepts": [
+        "adjectives",
+        "commonly confused words",
+        "compound adjectives",
+        "degrees of comparison",
+        "determiners and quantifiers",
+        "error spotting",
+        "latinate comparatives",
+        "linking verbs"
+      ],
+      "doc_ids": [
+        "chats/english/Adjectives.md"
+      ],
+      "size": 1
     }
   ],
   "duplicates": [],
   "neighbors": {
+    "chats/english/Adjectives.md": [],
     "core/Mock Scoreboard.md": [
       {
         "doc_id": "core/Preparation Timeline.md",
         "doc_type": "core",
         "subject": "core",
         "title": "Preparation Timeline",
-        "score": 0.7376,
+        "score": 0.7371,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
@@ -70,7 +93,7 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Weak Areas & Mistake Radar",
-        "score": 0.6539,
+        "score": 0.6546,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
@@ -83,7 +106,7 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Mock Scoreboard",
-        "score": 0.7376,
+        "score": 0.7371,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
@@ -94,7 +117,7 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Weak Areas & Mistake Radar",
-        "score": 0.6683,
+        "score": 0.6684,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
@@ -107,7 +130,7 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Preparation Timeline",
-        "score": 0.6683,
+        "score": 0.6684,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
@@ -118,7 +141,7 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Mock Scoreboard",
-        "score": 0.6539,
+        "score": 0.6546,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
@@ -127,6 +150,28 @@
     ]
   },
   "docs": {
+    "chats/english/Adjectives.md": {
+      "doc_type": "chat",
+      "subject": "english",
+      "title": "Adjectives",
+      "date": "2026-12-02",
+      "distilled_rel": "distilled/english/Adjectives.md",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/english/Adjectives.md",
+      "distilled_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/english/Adjectives.md",
+      "concepts": [
+        "adjectives",
+        "commonly confused words",
+        "compound adjectives",
+        "degrees of comparison",
+        "determiners and quantifiers",
+        "error spotting",
+        "latinate comparatives",
+        "linking verbs",
+        "osascomp order",
+        "participial adjectives"
+      ],
+      "summary": "This unit comprehensively covers adjective error spotting rules across degrees of comparison, adjective-adverb distinctions, determiners, syntax, participial forms, and commonly confused pairs. Key comparison rules enforce like-with-like comparisons (using 'that of'), excluding t"
+    },
     "core/Mock Scoreboard.md": {
       "doc_type": "core",
       "subject": "core",

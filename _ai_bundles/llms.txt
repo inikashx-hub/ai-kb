@@ -1,5 +1,5 @@
 # Knowledge Base Master Directory (2-Level + Semantic Index · 350 KB/URL Oldest-First)
-# Inter-URL Semantic Map (2 clusters): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt
+# Inter-URL Semantic Map (3 clusters): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt
 # Hot Core: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
 # Hot Recent (14d Study Digest): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
 # 1-Turn Static Packs List: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs-list.txt
@@ -9,10 +9,6 @@
 2. In Turn 2, read that Topic Index or Semantic Cluster to load the exact 1 to 8 URLs.
 
 ## Tier 2 Topic Sub-Indexes (5 groups)
-
-## Group: `chats-adjectives` (1 cold bundle(s))
-- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-adjectives.txt
-- Includes: Adjectives[KB] (2026-12-02)
 
 ## Group: `chats-ai-knowledge-bundle-index-re` (4 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-ai-knowledge-bundle-index-re.txt
@@ -29,3 +25,7 @@
 ## Group: `chats-optimizing-two-step-llm-rout` (2 cold bundle(s))
 - Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-optimizing-two-step-llm-rout.txt
 - Includes: Optimizing Two-Step LLM Routing (2026-11-27)
+
+## Group: `english` (1 cold bundle(s))
+- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-english.txt
+- Includes: Adjectives[KB] (2026-12-02)

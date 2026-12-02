@@ -41,7 +41,7 @@
 - **Days to Prelims (~Aug 2027):** **256 days**
 - **Days to Mains (~Sep 2027):** **292 days**
 - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI
-- **Total Study Distilled Chats:** 0
+- **Total Study Distilled Chats:** 1
 
 ## Weekly Focus Priorities
 - Clear `Due Today for Spaced Revision` drills before starting new mock tests.
@@ -53,10 +53,10 @@
 
 # Cross-URL Semantic Synthesis (Study Subjects)
 
-> Updated `2026-12-02 03:48 UTC` | Engine: `gemini-3.6-flash` | Clusters Synthesized: 1
+> Updated `2026-12-02 04:44 UTC` | Engine: `gemini-3.6-flash` | Clusters Synthesized: 1
 
 ## Preparation / Timeline / Mock
 
-* **(1) Common Concept Thread:** Establishing an early dual-track focus—building high-speed foundational accuracy for Prelims while simultaneously tackling complex Mains-level Puzzles and Data Interpretation (DI) across the 250+ day runway, paired with systematic multi-platform mock tracking (Oliveboard, PracticeMock, Guidely, Smartkeeda).
-* **(2) Recurring Bottlenecks or Mistakes:** Failing to consistently maintain the mock telemetry log (leaving scores and percentiles unrecorded) and neglecting post-mock error classification (confusing speed bottlenecks with conceptual gaps during early phase preparation).
-* **(3) Concrete Study Drill:** **Mock Post-Mortem & Telemetry Drill** — Within 2 hours of completing any full-length or sectional mock, spend 45 minutes categorizing every lost mark into a mandatory 3-bucket log: *Conceptual Gap*, *Execution Error*, or *Time Limit Penalty*. Assign the top 2 identified weak sub-topics directly to the upcoming week's revision schedule before taking the next test.
+* **Common Concept Thread Across Subjects/Dates:** Integrated dual-target preparation—building foundational speed for Prelims while simultaneously training high-level reasoning/DI for Mains during the early 250+ day window, backed by systematic tracking across multiple mock platforms (Oliveboard, PracticeMock, Guidely, Smartkeeda).
+* **Recurring Bottlenecks or Mistakes:** Compartmentalizing Prelims and Mains as sequential phases instead of parallel tracks, and failing to systematically log and diagnose weak areas immediately after taking mocks during Phase 1.
+* **Concrete Study Drill (Weekly Baseline Audit Drill):** Every Sunday, complete 1 sectional mock and 1 Mains-level Puzzle/DI set. Immediately update the Mock Scoreboard with score, percentile, and specific weak area, then spend the first 90 minutes of Monday re-solving every incorrect or unattempted question without a timer.

@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/Adjectives.md` [Part 1/5 · Header / TOC]
+## FILE: `chats/english/Adjectives.md` [Part 1/5 · Header / TOC]
 
 # Adjectives[KB]
 

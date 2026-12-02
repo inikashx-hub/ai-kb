@@ -2,7 +2,7 @@
 
 
 ---
-## FILE: `chats/Adjectives.md` [Part 4/5 · 4. Syntactic and Positional Errors]
+## FILE: `chats/english/Adjectives.md` [Part 4/5 · 4. Syntactic and Positional Errors]
 
 ## 4. Syntactic and Positional Errors
 
