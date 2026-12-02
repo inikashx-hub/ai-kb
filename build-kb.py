@@ -28,7 +28,7 @@ ALLOWED_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".ts", "
 MAX_PART_BYTES = int(os.environ.get("KB_MAX_PART_BYTES", "30000"))          # Safely under ~32 KB browse limit
 MAX_INDEX_BYTES = int(os.environ.get("KB_MAX_INDEX_BYTES", "28000"))        # Keeps Topic/llms indexes untruncated
 MAX_SEMANTIC_PACK_BYTES = int(os.environ.get("KB_MAX_SEMANTIC_BYTES", "28000"))
-MAX_SIDX_BYTES = int(os.environ.get("KB_MAX_SIDX_BYTES", "27500"))          # Hard cap per inverted search shard
+MAX_SIDX_BYTES = int(os.environ.get("KB_MAX_SIDX_BYTES", "27500"))          # Hard cap per search catalog/root
 MAX_URLS_PER_PROMPT = 20                                                    # Gemini URL Context cap
 MAX_RECENT_FILE_BYTES = 20_000
 MAX_RECENT_TOTAL_BYTES = 29_000
@@ -86,7 +86,7 @@ SIDX_STOPWORDS = {
     "their", "then", "than", "some", "such", "also", "only", "more", "most",
     "very", "just", "like", "been", "were", "they", "them", "here", "each",
     "file", "part", "chat", "model", "user", "using", "based", "given", "below",
-    "above", "following", "which", "among", "none", "both", "neither", "either",
+    "above", "following", "among", "none", "both", "neither", "either",
     "answer", "question", "questions", "option", "options", "correct", "incorrect",
     "statement", "statements", "exam", "shift", "mains", "prelims", "page",
     "http", "https", "raw", "github", "githubusercontent", "com", "main", "bundles",
@@ -335,7 +335,6 @@ def split_utf8_safe(text: str, max_bytes: int) -> list[str]:
 
 
 def split_plain_large_body(body: str, max_bytes: int, context_prefix: str = "") -> list[str]:
-    """Fence-aware ~28.5 KB splitter that prefers ## User, headings, and Q# boundaries."""
     if utf8_len(body) <= max_bytes and not context_prefix:
         return [body]
 
@@ -615,14 +614,12 @@ def resolve_pack_url(
     doc_to_pack_urls: dict[str, list[str]],
     part_records_by_doc: dict[str, list[dict]],
 ) -> str:
-    """Resolve granular #chNN / #segNNN unit IDs directly to the exact <=30KB pack/chapter URL."""
     records = part_records_by_doc.get(doc_id, [])
     if not records:
         cands = doc_to_pack_urls.get(doc_id, [])
         return cands[0] if cands else ""
 
     def pref_score(rec: dict) -> int:
-        # Prefer specific chapter/subtopic/mega-chat URLs over broad merged subject bundles
         return 2 if rec.get("kind") in {"subtopic", "distilled"} else 1
 
     if matched_unit_id and "#ch" in matched_unit_id:
@@ -1060,16 +1057,16 @@ def write_2level_llms_index(
         master_group_blocks.append("\n".join(g_lines))
 
     master_header = [
-        "# Knowledge Base Master Directory (2-Level + Inverted Search + Semantic Index · <=30KB/URL)",
-        f"# Mini Inverted Search Root (Fastest Lookup): {sidx_root_url}",
+        "# Knowledge Base Master Directory (2-Level + Mini Search + Semantic · <=30KB/URL)",
+        f"# Mini Search Catalog (Fastest Direct Lookup): {sidx_root_url}",
         f"# Inter-URL Semantic Map ({len(semantic_clusters)} clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
         f"# Hot Core: {' | '.join(hot_core_urls)}",
         f"# Hot Recent (14d Study Digest): {RAW_BASE}/_ai_bundles/hot-recent.md",
         f"# 1-Turn Static Packs List: {RAW_BASE}/_ai_bundles/packs-list.txt",
         "",
         "## Routing Instructions",
-        "1. Prefer Mini Inverted Search Root (`sidx/root.md`) for keyword/chapter lookup, or `llms-semantic.txt` for cross-subject concepts.",
-        "2. In Turn 2, load ONLY the exact 1 to 8 <=30KB target URLs returned.",
+        "1. Prefer Mini Search Catalog (`sidx/root.md`) for direct <=30KB pack/chapter lookup, or `llms-semantic.txt` for cross-subject concepts.",
+        "2. In Turn 2, load ONLY the exact 1 to 12 <=30KB target URLs returned.",
         "",
         f"## Tier 2 Topic Sub-Indexes ({len(cold_groups)} groups)",
         "",
@@ -1080,7 +1077,9 @@ def write_2level_llms_index(
         compact_blocks = [re.sub(r"\n- Includes:.*", "", b) for b in master_group_blocks]
         master_text = "\n".join(master_header + compact_blocks)
     if utf8_len(master_text) > MAX_INDEX_BYTES:
-        master_text = "\n".join(master_header + [b.splitlines()[0] + "\n" + b.splitlines()[1] + "\n" for b in master_group_blocks if len(b.splitlines()) >= 2])
+        master_text = "\n".join(
+            master_header + [b.splitlines()[0] + "\n" + b.splitlines()[1] + "\n" for b in master_group_blocks if len(b.splitlines()) >= 2]
+        )
 
     (OUT_DIR / "llms.txt").write_text(master_text, encoding="utf-8")
     Path("llms.txt").write_text(master_text, encoding="utf-8")
@@ -1127,7 +1126,7 @@ def write_pack_topic_index(
         fname = f"{pack_name}-index{suffix}.md"
         header = [
             f"# Topic Index: {pack_title} ({total} Parts · <=30 KB/URL · Oldest-First)",
-            f"# This pack has > {MAX_URLS_PER_PROMPT} parts. Output ONLY the 1 to 8 most relevant Part URLs below for the user's question.",
+            f"# This pack has > {MAX_URLS_PER_PROMPT} parts. Output ONLY the 1 to 12 most relevant Part URLs below for the user's question.",
             "",
         ]
         (subj_dir / fname).write_text("\n".join(header + blks), encoding="utf-8")
@@ -1211,19 +1210,15 @@ def write_static_packs(
             (subj_dir / filename).write_text(content, encoding="utf-8")
             kb_size = utf8_len(content) / 1024.0
 
-            titles, prompts, sections, previews, bolds = [], [], [], [], []
-            max_date = ""
+            titles, prompts, sections, previews = [], [], [], []
             for m in metas:
                 d = m["updated_date"].isoformat() if m.get("updated_date") else ""
-                if d and d > max_date:
-                    max_date = d
                 lbl = f"{m.get('title', m['path'].stem)} {m.get('part_label', '')}".strip()
                 full_t = f"{lbl} ({d})" if d else lbl
                 if full_t not in titles:
                     titles.append(full_t)
                 prompts.extend(m.get("prompts", []))
                 sections.extend(m.get("sections", []))
-                bolds.extend(m.get("bold_terms", []))
                 if m.get("preview"):
                     previews.append(m["preview"])
 
@@ -1240,6 +1235,8 @@ def write_static_packs(
                     "title": m.get("title", m["path"].stem),
                     "part_label": m.get("part_label", ""),
                     "chapter_num": m.get("chapter_num", 0),
+                    "chapter_name": m.get("chapter_name", ""),
+                    "is_compendium": bool(m.get("is_compendium", False)),
                     "date": d,
                     "prompts": m.get("prompts", []),
                     "sections": m.get("sections", []),
@@ -1288,19 +1285,6 @@ def sidx_tokenize(text: str) -> list[str]:
     return out
 
 
-def extract_bigrams(tokens: list[str], limit: int = 24) -> list[str]:
-    bigrams: list[str] = []
-    for i in range(len(tokens) - 1):
-        a, b = tokens[i], tokens[i + 1]
-        if a != b and not (a.isdigit() and b.isdigit()):
-            bg = f"{a}-{b}"
-            if len(bg) <= 36:
-                bigrams.append(bg)
-            if len(bigrams) >= limit:
-                break
-    return bigrams
-
-
 def build_index_units(
     all_pack_part_records: list[dict],
     journal: dict,
@@ -1308,26 +1292,20 @@ def build_index_units(
     hot_core_urls: list[str],
     semantic_clusters: list[dict],
 ) -> list[dict]:
-    """
-    Build deduplicated, leaf-level searchable units across ALL subjects (including Miscellaneous).
-    Every unit points to a guaranteed <=30KB URL.
-    """
+    """Build granular leaf searchable units across ALL subjects (including Miscellaneous)."""
     chats_j = journal.get("chats", {})
     docs_g = graph.get("docs", {})
 
-    # Deduplicate by (url, doc_id), preferring dedicated chapter/subtopic/distilled records over custom combos
     prio_rank = {"subtopic": 4, "distilled": 3, "subject": 2, "custom": 1}
     chosen: dict[tuple[str, str], dict] = {}
     for rec in all_pack_part_records:
         if rec["kind"] == "custom":
             continue
-        # If a doc has a dedicated subtopic/chapter pack, skip its redundant broad subject entry from sidx
         key = (rec["url"], rec["doc_id"])
         prev = chosen.get(key)
         if not prev or prio_rank.get(rec["kind"], 0) > prio_rank.get(prev["kind"], 0):
             chosen[key] = rec
 
-    # If a doc already appears in a dedicated chapter/mega-chat pack ('subtopic'), skip duplicate 'subject' copy for same doc+title
     doc_has_dedicated = {r["doc_id"] for r in chosen.values() if r["kind"] == "subtopic"}
     units: list[dict] = []
 
@@ -1344,316 +1322,330 @@ def build_index_units(
         if rec.get("part_label"):
             disp_title = f"{disp_title} {rec['part_label']}"
 
-        # Merge LLM concepts & mistake topics from journal.json
         j_concepts = list(jrec.get("concepts") or grec.get("concepts") or [])
         m_topics = [f"{m.get('subject', '')} {m.get('topic', '')}" for m in (jrec.get("mistakes") or [])]
 
-        z1_text = " ".join([disp_title, subj, *rec.get("sections", [])[:6]])
-        z2_text = " ".join([*j_concepts, *m_topics, *rec.get("prompts", [])[:4]])
-        z3_text = " ".join(rec.get("bold_terms", [])[:12])
-        z4_text = (rec.get("body") or "")[:9000]
+        # High-signal terms ONLY (no noisy raw body words!)
+        hi_toks = sidx_tokenize(" ".join([
+            disp_title, subj,
+            *rec.get("sections", [])[:8],
+            *j_concepts[:10],
+            *m_topics[:6],
+            *rec.get("prompts", [])[:4],
+            *rec.get("bold_terms", [])[:8],
+        ]))
+        top_kw = [t for t, _ in Counter(hi_toks).most_common(16)]
 
-        z1_toks = sidx_tokenize(z1_text)
-        z2_toks = sidx_tokenize(z2_text)
-        z3_toks = sidx_tokenize(z3_text)
-        z4_toks = sidx_tokenize(z4_text)
-
-        term_weights: Counter = Counter()
-        for t in z1_toks:
-            term_weights[t] += 6
-        for t in extract_bigrams(z1_toks, 18):
-            term_weights[t] += 7
-        for t in z2_toks:
-            term_weights[t] += 5
-        for t in extract_bigrams(z2_toks, 18):
-            term_weights[t] += 6
-        for t in z3_toks:
-            term_weights[t] += 3
-        for t in extract_bigrams(z3_toks, 12):
-            term_weights[t] += 4
-        for t, cnt in Counter(z4_toks).items():
-            term_weights[t] += min(4, cnt)
-
-        snippet_bits = rec.get("sections", [])[:2] or rec.get("prompts", [])[:1] or [rec.get("preview", "")]
-        snippet = " | ".join(s for s in snippet_bits if s)[:90] or disp_title[:90]
+        group_id = (
+            f"{rec['pack_name']}"
+            if rec.get("chapter_num", 0) > 0 or rec["kind"] == "subtopic"
+            else f"{subj}::{did}"
+        )
+        group_title = (
+            f"{rec['title']} -> Ch{rec['chapter_num']:02d}. {rec['chapter_name']}"
+            if rec.get("chapter_num", 0) > 0
+            else rec["title"]
+        )
 
         units.append({
             "unit_key": f"{did}::{rec['url']}",
+            "group_id": group_id,
+            "group_title": group_title,
+            "pack_name": rec["pack_name"],
             "doc_id": did,
             "url": rec["url"],
             "title": disp_title[:95],
             "subject": subj,
             "kind": rec["kind"],
+            "is_compendium": bool(rec.get("is_compendium", False)),
+            "chapter_num": rec.get("chapter_num", 0),
             "date": rec.get("date", ""),
             "kb_size": round(rec.get("kb_size", 0.0), 1),
             "concepts": [str(c) for c in j_concepts[:12]],
             "sections": rec.get("sections", [])[:8],
             "prompts": rec.get("prompts", [])[:3],
             "preview": (rec.get("preview") or jrec.get("summary") or "")[:200],
-            "snippet": snippet,
-            "term_weights": term_weights,
-            "top_keywords": [t for t, _ in term_weights.most_common(18)],
+            "top_keywords": top_kw,
         })
 
-    # Also include Semantic Cluster packs & Hot Core as high-signal units
     for cl in semantic_clusters:
-        z_toks = sidx_tokenize(f"{cl['label']} {' '.join(cl['concepts'])} {' '.join(cl['subjects'])}")
-        tw = Counter({t: 6 for t in z_toks})
-        for bg in extract_bigrams(z_toks, 12):
-            tw[bg] += 7
         units.append({
             "unit_key": f"cluster::{cl['slug']}",
+            "group_id": f"cluster::{cl['slug']}",
+            "group_title": f"Cluster: {cl['label']}",
+            "pack_name": cl["slug"],
             "doc_id": cl["url"],
             "url": cl["url"],
             "title": f"Cluster: {cl['label']}",
             "subject": "core-semantic",
             "kind": "semantic",
+            "is_compendium": False,
+            "chapter_num": 0,
             "date": TODAY.isoformat(),
             "kb_size": 0.0,
             "concepts": cl["concepts"][:10],
             "sections": cl["subjects"],
             "prompts": [],
-            "preview": f"Cross-subject semantic cluster ({cl['size']} docs): {', '.join(cl['concepts'][:6])}",
-            "snippet": f"Cluster ({cl['size']} docs): {', '.join(cl['concepts'][:4])}"[:90],
-            "term_weights": tw,
-            "top_keywords": [t for t, _ in tw.most_common(15)],
+            "preview": f"Cross-subject cluster ({cl['size']} docs): {', '.join(cl['concepts'][:6])}",
+            "top_keywords": sidx_tokenize(f"{cl['label']} {' '.join(cl['concepts'])}")[:14],
         })
 
     for idx, hu in enumerate(hot_core_urls, 1):
         units.append({
             "unit_key": f"hotcore::{idx}",
+            "group_id": f"hotcore::{idx}",
+            "group_title": f"Core Profile & Trackers (Part {idx})" if len(hot_core_urls) > 1 else "Core Profile, Mistake Radar & Mock Scoreboard",
+            "pack_name": f"hot-core-{idx}",
             "doc_id": hu,
             "url": hu,
             "title": f"Core Profile & Trackers (Part {idx})" if len(hot_core_urls) > 1 else "Core Profile, Mistake Radar & Mock Scoreboard",
             "subject": "core-semantic",
             "kind": "core",
+            "is_compendium": False,
+            "chapter_num": 0,
             "date": TODAY.isoformat(),
             "kb_size": 0.0,
             "concepts": ["mentor-profile", "weak-areas", "mistake-radar", "mock-scoreboard", "timeline", "semantic-synthesis"],
             "sections": ["Mentor Profile", "Weak Areas", "Mock Scoreboard", "Preparation Timeline"],
             "prompts": [],
             "preview": "Core SBI PO 2027 profile, spaced-repetition Due Today drills, and mock scores.",
-            "snippet": "Core Profile, Weak Areas & Mock Scoreboard",
-            "term_weights": Counter({
-                "mentor": 8, "profile": 8, "weak": 8, "areas": 8, "mistake": 8,
-                "radar": 8, "mock": 8, "scoreboard": 8, "timeline": 8, "synthesis": 8,
-            }),
             "top_keywords": ["mentor", "weak", "mistake", "radar", "mock", "scoreboard", "timeline", "synthesis"],
         })
 
     return units
 
 
-def render_sidx_shard_text(
+def render_grouped_catalog_text(
     title: str,
-    shard_terms: list[tuple[str, list[tuple[float, dict, str]]]],
-    compact_mode: bool = False,
+    groups: list[dict],
+    extra_header: list[str] | None = None,
+    subject_catalog_lines: list[str] | None = None,
 ) -> str:
-    # Collect only URLs actually referenced in this shard
-    seen_urls: dict[str, tuple[str, dict]] = {}
-    url_order: list[str] = []
-    for _, postings in shard_terms:
-        for _, unit, _ in postings:
-            u = unit["url"]
+    """Render compact <=27.5KB catalog with direct [URL_TABLE] + grouped [CATALOG] entries."""
+    seen_urls: dict[str, str] = {}
+    url_list: list[tuple[str, str]] = []
+
+    for g in groups:
+        for u in g["urls"]:
             if u not in seen_urls:
-                uid = f"U{len(url_order) + 1}"
-                seen_urls[u] = (uid, unit)
-                url_order.append(u)
+                uid = f"U{len(url_list) + 1}"
+                seen_urls[u] = uid
+                url_list.append((uid, u))
 
     lines = [
-        f"# Inverted Search Shard: {title}",
-        "# Output ONLY the 1 to 6 matching full URLs from [URL_TABLE] for the user's question.",
+        f"# {title}",
+        "# INSTRUCTIONS: Do NOT browse nested links yet. Output ONE code block with ONLY the 1 to 12 most relevant full URLs from [URL_TABLE] (or [SUBJECT_CATALOGS] if needed).",
         "",
-        "[URL_TABLE]",
     ]
-    for u in url_order:
-        uid, unit = seen_urls[u]
-        sz = f" ({unit['kb_size']:.0f}KB)" if unit.get("kb_size", 0) > 0 else ""
-        lines.append(f"{uid}: {u} | {unit['title'][:65]}{sz}")
+    if extra_header:
+        lines.extend(extra_header)
+        lines.append("")
 
-    lines.extend(["", "[TERMS]"])
-    for term, postings in shard_terms:
-        p_strs = []
-        for sc, unit, snip in postings:
-            uid = seen_urls[unit["url"]][0]
-            if compact_mode:
-                p_strs.append(f"{uid}[{int(round(sc))}]")
-            else:
-                clean_snip = snip.replace("(", "[").replace(")", "]")[:50]
-                p_strs.append(f"{uid}[{int(round(sc))}]({clean_snip})")
-        lines.append(f"{term}: {' | '.join(p_strs)}")
+    if subject_catalog_lines:
+        lines.append("[SUBJECT_CATALOGS]")
+        lines.extend(subject_catalog_lines)
+        lines.append("")
+
+    lines.append("[URL_TABLE]")
+    for uid, u in url_list:
+        lines.append(f"{uid}: {u}")
+
+    lines.extend(["", "[CATALOG]"])
+    for g in groups:
+        uids = [seen_urls[u] for u in g["urls"]]
+        u_str = ",".join(uids)
+        kw_str = ", ".join(g["keywords"][:8])
+        hint_parts = []
+        if g["sections"]:
+            hint_parts.append("Sec: " + "; ".join(g["sections"][:3]))
+        if g["prompts"]:
+            hint_parts.append("Q: " + " | ".join(g["prompts"][:2]))
+        elif kw_str:
+            hint_parts.append("KW: " + kw_str)
+        hint = " • ".join(hint_parts)[:150]
+        lines.append(f"- {u_str} | [{g['subject']}] {g['title']} ({g['meta']}) | {hint}")
 
     return "\n".join(lines) + "\n"
 
 
-def emit_sidx_shards_recursive(
+def emit_subject_catalogs_recursive(
     subj: str,
-    shard_label: str,
-    term_postings: list[tuple[str, list[tuple[float, dict, str]]]],
+    label: str,
+    groups: list[dict],
     out_files: list[dict],
     seq_counter: list[int],
 ) -> None:
-    if not term_postings:
+    if not groups:
         return
-    a_lbl = term_postings[0][0][:4]
-    z_lbl = term_postings[-1][0][:4]
-    txt = render_sidx_shard_text(f"{shard_label} ({a_lbl}..{z_lbl})", term_postings, compact_mode=False)
-
-    if utf8_len(txt) <= MAX_SIDX_BYTES:
+    txt = render_grouped_catalog_text(f"Subject Catalog: {label} (<=30KB Direct URLs)", groups)
+    if utf8_len(txt) <= MAX_SIDX_BYTES or len(groups) == 1:
         seq_counter[0] += 1
-        suffix = "" if seq_counter[0] == 1 and len(out_files) == 0 else f"-p{seq_counter[0]}"
-        fname = f"kw-{subj}{suffix}.md"
+        fname = f"cat-{subj}.md" if seq_counter[0] == 1 and len(groups) > 0 else f"cat-{subj}-p{seq_counter[0]}.md"
+        if utf8_len(txt) > MAX_SIDX_BYTES:
+            txt = txt[:MAX_SIDX_BYTES].rsplit("\n", 1)[0] + "\n"
         (SIDX_DIR / fname).write_text(txt, encoding="utf-8")
         out_files.append({
             "subject": subj,
-            "label": shard_label,
-            "range": f"{a_lbl}..{z_lbl}",
+            "label": label,
+            "range": f"{len(groups)} topic(s)",
             "fname": fname,
             "url": f"{RAW_BASE}/_ai_bundles/sidx/{fname}",
             "kb": round(utf8_len(txt) / 1024.0, 1),
-            "terms_count": len(term_postings),
-            "sample_terms": [t for t, _ in term_postings[:8]],
         })
         return
 
-    if len(term_postings) <= 12:
-        txt_c = render_sidx_shard_text(f"{shard_label} ({a_lbl}..{z_lbl})", term_postings, compact_mode=True)
-        if utf8_len(txt_c) > MAX_SIDX_BYTES and len(term_postings) > 1:
-            mid = len(term_postings) // 2
-            emit_sidx_shards_recursive(subj, shard_label, term_postings[:mid], out_files, seq_counter)
-            emit_sidx_shards_recursive(subj, shard_label, term_postings[mid:], out_files, seq_counter)
-            return
-        seq_counter[0] += 1
-        fname = f"kw-{subj}-p{seq_counter[0]}.md"
-        (SIDX_DIR / fname).write_text(txt_c[:MAX_SIDX_BYTES], encoding="utf-8")
-        out_files.append({
-            "subject": subj,
-            "label": shard_label,
-            "range": f"{a_lbl}..{z_lbl}",
-            "fname": fname,
-            "url": f"{RAW_BASE}/_ai_bundles/sidx/{fname}",
-            "kb": round(utf8_len(txt_c) / 1024.0, 1),
-            "terms_count": len(term_postings),
-            "sample_terms": [t for t, _ in term_postings[:8]],
-        })
-        return
-
-    # Bisect near midpoint, preferring boundary between different starting letters
-    mid = len(term_postings) // 2
-    split_at = mid
-    for delta in range(0, min(15, mid)):
-        if term_postings[mid + delta][0][0] != term_postings[mid + delta - 1][0][0]:
-            split_at = mid + delta
-            break
-        if mid - delta > 1 and term_postings[mid - delta][0][0] != term_postings[mid - delta - 1][0][0]:
-            split_at = mid - delta
-            break
-
-    emit_sidx_shards_recursive(subj, shard_label, term_postings[:split_at], out_files, seq_counter)
-    emit_sidx_shards_recursive(subj, shard_label, term_postings[split_at:], out_files, seq_counter)
+    mid = len(groups) // 2
+    emit_subject_catalogs_recursive(subj, label, groups[:mid], out_files, seq_counter)
+    emit_subject_catalogs_recursive(subj, label, groups[mid:], out_files, seq_counter)
 
 
 def build_sidx(
     index_units: list[dict],
     hot_core_urls: list[str],
     semantic_clusters: list[dict],
+    pack_index_urls: dict[str, list[str]],
 ) -> tuple[str, list[dict]]:
-    """Build static Google-style inverted search shards (<=27.5KB each) + root.md router."""
+    """Build grouped <=27.5KB direct-URL catalogs + Study-first sidx/root.md (2 turns max, zero 3-hop bloat)."""
     SIDX_DIR.mkdir(parents=True, exist_ok=True)
-    by_subj: dict[str, list[dict]] = defaultdict(list)
-    for u in index_units:
-        by_subj[u["subject"]].append(u)
 
-    all_shards: list[dict] = []
-    ordered_sidx_subjs = [s for s in ("maths", "reasoning", "english", "general-awareness", "distilled", "core-semantic", "miscellaneous") if s in by_subj] + sorted(
-        s for s in by_subj if s not in {"maths", "reasoning", "english", "general-awareness", "distilled", "core-semantic", "miscellaneous"}
+    # 1. Group units by logical document/chapter so multi-part chapters take 1 compact catalog line
+    grouped_map: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for u in index_units:
+        grouped_map[(u["subject"], u["group_id"])].append(u)
+
+    catalog_groups_by_subj: dict[str, list[dict]] = defaultdict(list)
+    for (subj, gid), g_units in grouped_map.items():
+        g_units.sort(key=lambda x: (x.get("chapter_num", 0), x["url"]))
+        p_name = g_units[0]["pack_name"]
+        idx_urls = pack_index_urls.get(p_name, [])
+
+        # If a single chat/chapter > 14 parts, point root to its -index.md in root.md, while keeping all parts in cat-*.md
+        all_urls = [u["url"] for u in g_units]
+        root_urls = idx_urls if (len(all_urls) > 14 and idx_urls) else all_urls
+
+        kws = []
+        seen_k = set()
+        secs = []
+        seen_s = set()
+        qs = []
+        seen_q = set()
+        for u in g_units:
+            for k in u["top_keywords"]:
+                if k not in seen_k:
+                    seen_k.add(k)
+                    kws.append(k)
+            for s in u["sections"]:
+                if s not in seen_s:
+                    seen_s.add(s)
+                    secs.append(s)
+            for q in u["prompts"]:
+                if q not in seen_q:
+                    seen_q.add(q)
+                    qs.append(q)
+
+        total_kb = sum(u.get("kb_size", 0.0) for u in g_units)
+        meta_lbl = f"{len(all_urls)} part(s)" + (f", {total_kb:.0f}KB" if total_kb > 0 else "")
+        base_entry = {
+            "subject": subj,
+            "group_id": gid,
+            "title": g_units[0]["group_title"][:85],
+            "meta": meta_lbl,
+            "is_compendium": any(u.get("is_compendium") for u in g_units),
+            "chapter_num": g_units[0].get("chapter_num", 0),
+            "keywords": kws[:12],
+            "sections": secs[:5],
+            "prompts": qs[:3],
+            "urls": all_urls,
+            "root_urls": root_urls,
+        }
+        catalog_groups_by_subj[subj].append(base_entry)
+
+    # Sort groups cleanly within each subject
+    for subj in catalog_groups_by_subj:
+        catalog_groups_by_subj[subj].sort(key=lambda g: (g["chapter_num"], g["title"]))
+
+    # 2. Emit compact per-subject catalogs (cat-*.md)
+    subj_order = [
+        s for s in ("core-semantic", "distilled", "general-awareness", "maths", "reasoning", "english", "miscellaneous")
+        if s in catalog_groups_by_subj
+    ] + sorted(
+        s for s in catalog_groups_by_subj
+        if s not in {"core-semantic", "distilled", "general-awareness", "maths", "reasoning", "english", "miscellaneous"}
     )
 
-    for subj in ordered_sidx_subjs:
-        s_units = by_subj[subj]
-        n_u = max(1, len(s_units))
-        df: Counter = Counter()
-        for u in s_units:
-            for t in u["term_weights"]:
-                df[t] += 1
+    cat_files: list[dict] = []
+    for subj in subj_order:
+        seq = [0]
+        emit_subject_catalogs_recursive(subj, prettify_label(subj), catalog_groups_by_subj[subj], cat_files, seq)
+        # Ensure clean p1 naming when multiple parts exist
+        subj_cats = [c for c in cat_files if c["subject"] == subj]
+        if len(subj_cats) > 1 and subj_cats[0]["fname"] == f"cat-{subj}.md":
+            old_p = SIDX_DIR / subj_cats[0]["fname"]
+            new_n = f"cat-{subj}-p1.md"
+            old_p.rename(SIDX_DIR / new_n)
+            subj_cats[0]["fname"] = new_n
+            subj_cats[0]["url"] = f"{RAW_BASE}/_ai_bundles/sidx/{new_n}"
 
-        term_map: dict[str, list[tuple[float, dict, str]]] = defaultdict(list)
-        for u in s_units:
-            for t, raw_w in u["term_weights"].items():
-                # Skip ultra-common boilerplate unless shard is tiny
-                if n_u >= 5 and df[t] > max(3, int(n_u * 0.65)) and "-" not in t:
-                    continue
-                idf = math.log((1.0 + n_u) / (1.0 + df[t])) + 1.0
-                score = min(99.0, raw_w * idf * 4.0)
-                term_map[t].append((score, u, u["snippet"]))
-
-        sorted_terms: list[tuple[str, list[tuple[float, dict, str]]]] = []
-        for t in sorted(term_map.keys()):
-            postings = sorted(term_map[t], key=lambda x: (x[0], x[1].get("date", "")), reverse=True)
-            # Deduplicate same URL inside a single term's postings, keep Top-6
-            seen_p_url: set[str] = set()
-            top_p = []
-            for sc, unit, snip in postings:
-                if unit["url"] in seen_p_url:
-                    continue
-                seen_p_url.add(unit["url"])
-                top_p.append((sc, unit, snip))
-                if len(top_p) >= 6:
-                    break
-            sorted_terms.append((t, top_p))
-
-        subj_shards: list[dict] = []
-        seq_counter = [0]
-        emit_sidx_shards_recursive(subj, prettify_label(subj), sorted_terms, subj_shards, seq_counter)
-        # Clean naming when only 1 shard was emitted
-        if len(subj_shards) == 1 and subj_shards[0]["fname"] != f"kw-{subj}.md":
-            old_p = SIDX_DIR / subj_shards[0]["fname"]
-            new_name = f"kw-{subj}.md"
-            old_p.rename(SIDX_DIR / new_name)
-            subj_shards[0]["fname"] = new_name
-            subj_shards[0]["url"] = f"{RAW_BASE}/_ai_bundles/sidx/{new_name}"
-        all_shards.extend(subj_shards)
-
-    # Build _ai_bundles/sidx/root.md (strictly <= MAX_SIDX_BYTES)
-    root_lines = [
-        "# Mini Inverted Search Root (Google-Style Static Router · <=28KB)",
-        "# Step 1: Pick the 1 to 3 matching [SHARDS] URLs (or [DIRECT_ANCHORS] if listed) for the user's question.",
-        "# Step 2: Output ONLY those 1 to 3 URLs so the user can load exact <=30KB content in Turn 2.",
-        "",
+    # 3. Build direct-URL sidx/root.md (Study + Compendium chapters FIRST; Misc fits if space remains)
+    extra_hdr = [
         "[HOT_BOOTSTRAP]",
         f"- Core Trackers & Profile: {' | '.join(hot_core_urls)}",
         f"- Recent Study (14d, No Misc): {RAW_BASE}/_ai_bundles/hot-recent.md",
-        f"- Semantic Cluster Map: {RAW_BASE}/_ai_bundles/llms-semantic.txt",
-        "",
-        "[SHARDS]",
+        f"- Semantic Cluster Map ({len(semantic_clusters)} clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
     ]
-    for idx, sh in enumerate(all_shards, 1):
-        sh_id = f"S{idx}"
-        sh["id"] = sh_id
-        root_lines.append(
-            f"{sh_id}: {sh['url']} | {sh['label']} ({sh['range']}, {sh['terms_count']} terms, {sh['kb']}KB)"
+    subj_cat_lines = [
+        f"- {c['label']} ({c['range']}, {c['kb']}KB): {c['url']}"
+        for c in cat_files
+    ]
+
+    # Prioritize Study subjects + Compendium chapters ahead of general Miscellaneous chats
+    prioritized_groups: list[dict] = []
+    for subj in subj_order:
+        if subj == "miscellaneous":
+            continue
+        for g in catalog_groups_by_subj[subj]:
+            prioritized_groups.append({**g, "urls": g["root_urls"]})
+
+    # Include Compendium chapters even if currently sitting in Miscellaneous (e.g. chats/document.md)
+    for g in catalog_groups_by_subj.get("miscellaneous", []):
+        if g["is_compendium"]:
+            prioritized_groups.append({**g, "urls": g["root_urls"]})
+    for g in catalog_groups_by_subj.get("miscellaneous", []):
+        if not g["is_compendium"]:
+            prioritized_groups.append({**g, "urls": g["root_urls"]})
+
+    # Fit as many prioritized direct content groups into root.md as fit cleanly under MAX_SIDX_BYTES
+    chosen_root_groups: list[dict] = []
+    for g in prioritized_groups:
+        candidate = chosen_root_groups + [g]
+        cand_txt = render_grouped_catalog_text(
+            "Mini Search Catalog (<=28KB Direct Content Router)",
+            candidate,
+            extra_header=extra_hdr,
+            subject_catalog_lines=subj_cat_lines,
+        )
+        if utf8_len(cand_txt) <= MAX_SIDX_BYTES:
+            chosen_root_groups = candidate
+        elif len(chosen_root_groups) == 0:
+            chosen_root_groups = candidate
+            break
+
+    root_text = render_grouped_catalog_text(
+        "Mini Search Catalog (<=28KB Direct Content Router)",
+        chosen_root_groups,
+        extra_header=extra_hdr,
+        subject_catalog_lines=subj_cat_lines,
+    )
+    if utf8_len(root_text) > MAX_SIDX_BYTES:
+        root_text = render_grouped_catalog_text(
+            "Mini Search Catalog (<=28KB Subject Router)",
+            [],
+            extra_header=extra_hdr,
+            subject_catalog_lines=subj_cat_lines,
         )
 
-    # Add high-signal direct chapter / mega-chat / cluster anchors within budget
-    anchor_lines = ["", "[DIRECT_ANCHORS]"]
-    seen_anchor_urls: set[str] = set()
-    anchor_candidates = sorted(
-        [u for u in index_units if u["kind"] in {"subtopic", "semantic", "core"}],
-        key=lambda x: (x["kind"] != "core", x["kind"] != "semantic", x["title"]),
-    )
-    for u in anchor_candidates:
-        if u["url"] in seen_anchor_urls:
-            continue
-        seen_anchor_urls.add(u["url"])
-        line = f"- [{u['subject']}] {u['title']}: {u['url']}"
-        if utf8_len("\n".join(root_lines + anchor_lines + [line])) > MAX_SIDX_BYTES - 120:
-            break
-        anchor_lines.append(line)
-
-    root_text = "\n".join(root_lines + anchor_lines) + "\n"
-    root_path = SIDX_DIR / "root.md"
-    root_path.write_text(root_text, encoding="utf-8")
-    return f"{RAW_BASE}/_ai_bundles/sidx/root.md", all_shards
+    (SIDX_DIR / "root.md").write_text(root_text, encoding="utf-8")
+    return f"{RAW_BASE}/_ai_bundles/sidx/root.md", cat_files
 
 
 def build_hot_recent_text(
@@ -1732,7 +1724,6 @@ def build_search_index(
     doc_to_pack_urls: dict[str, list[str]],
     part_records_by_doc: dict[str, list[dict]],
 ) -> list[dict]:
-    """Granular part/chapter search index covering ALL subjects including Miscellaneous."""
     neighbors = graph.get("neighbors", {})
     items = []
     for u in index_units:
@@ -2013,7 +2004,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     </section>
 
     <section id="view-search" class="hidden">
-      <input class="search" id="docSearchBox" type="search" placeholder="Search exact parts/chapters (e.g. 'important days', 'adjectives', '422 retry')..." />
+      <input class="search" id="docSearchBox" type="search" placeholder="Search exact parts/chapters (e.g. 'scheme', 'important days', 'adjectives')..." />
       <div class="tabs" id="docSearchSubjTabs"></div>
       <div id="docSearchRoot"></div>
     </section>
@@ -2131,8 +2122,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const DATA = JSON.parse(document.getElementById("kb-data").textContent);
     const MAX_URLS = DATA.max_urls || 20;
     const PROMPT_LINE = "Read every URL above via URL context and answer my question with exact FILE citations.";
-    const TOPIC_INDEX_LINE = "Read the Topic Index above via URL context and output a single text code block with ONLY the 1 to 8 most relevant Part URLs for my question, followed by:\n" + PROMPT_LINE;
-    const SIDX_LINE = "Search the Mini Search Index above via URL context and output ONLY the 1 to 6 most relevant full URLs from [URL_TABLE] / [SHARDS] for my question, followed by:\n" + PROMPT_LINE;
+    const TOPIC_INDEX_LINE = "Do NOT browse nested links or answer the main question yet. Read the Topic Index above via URL context and output ONE text code block containing ONLY the 1 to 12 most relevant Part URLs for my question, followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
+    const SIDX_LINE = "Do NOT browse nested links or answer the main question yet. Read ONLY the Mini Search Catalog URL above via URL context and output ONE copy-ready text code block containing ONLY the 1 to 12 most relevant full content URLs from [URL_TABLE] (or [SUBJECT_CATALOGS] if needed), followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
 
     let activeSubject = "all";
     let activeQuery = "";
@@ -2164,7 +2155,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     let liveMicChunks = [];
 
     document.getElementById("subInfo").textContent =
-      `${DATA.repo} • ${DATA.packs.length} pack(s) (<=30KB · Oldest-First) • ${(DATA.sidx_shards || []).length} search shards • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
+      `${DATA.repo} • ${DATA.packs.length} pack(s) (<=30KB · Oldest-First) • ${(DATA.sidx_shards || []).length} catalog(s) • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
 
     function esc(s) {
       return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -2216,7 +2207,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const root = document.getElementById("quickBar");
       root.innerHTML = "";
       const items = [
-        { label: "🔍 Copy Mini Search Root", cls: "chip ok", fn: b => copyText(DATA.quick.sidx_root + "\n\n" + SIDX_LINE, b) },
+        { label: "🔍 Copy Mini Search Catalog", cls: "chip ok", fn: b => copyText(DATA.quick.sidx_root + "\n\n" + SIDX_LINE, b) },
         { label: "⚡ Copy Core + Recent", cls: "chip", fn: b => copyText(DATA.quick.core_plus_recent.join("\n") + "\n\n" + PROMPT_LINE, b) },
         { label: "🧠 Copy Semantic Map", cls: "chip", fn: b => copyText(DATA.quick.llms_semantic + "\n\n" + PROMPT_LINE, b) },
         { label: "📚 Copy Master llms.txt", cls: "chip", fn: b => copyText(DATA.quick.llms + "\n\n" + PROMPT_LINE, b) },
@@ -2454,12 +2445,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const root = document.getElementById("docSearchRoot");
       root.innerHTML = "";
 
-      // Also expose AI-side Inverted Shards at top of Mini Search when query is empty
       const qRaw = activeDocQuery.trim().toLowerCase();
       if (!qRaw && (DATA.sidx_shards || []).length) {
         const shBox = document.createElement("div");
         shBox.className = "card";
-        shBox.innerHTML = `<div class="title">🔍 AI-Side Inverted Search Shards (&lt;=28 KB each)</div><div class="meta">Copy 1 subject shard to let Gemini locate exact URLs with minimal context bloat:</div><div class="parts"></div>`;
+        shBox.innerHTML = `<div class="title">🔍 Subject Search Catalogs (&lt;=28 KB, Direct URLs)</div><div class="meta">Or use the search box above to copy exact parts in 1 turn with 0 index bloat:</div><div class="parts"></div>`;
         const pWrap = shBox.querySelector(".parts");
         DATA.sidx_shards.forEach(sh => {
           const b = document.createElement("button");
@@ -3186,6 +3176,7 @@ def main() -> None:
                         "preview": ch_info["preview"],
                         "chapter_num": ch["num"],
                         "chapter_name": ch["raw_name"],
+                        "is_compendium": True,
                     })
             else:
                 chunks = split_plain_large_body(compacted_body, MAX_PART_BYTES - 900)
@@ -3206,6 +3197,7 @@ def main() -> None:
                         "sections": c_info["sections"],
                         "bold_terms": c_info["bold_terms"],
                         "preview": c_info["preview"],
+                        "is_compendium": False,
                     })
 
             if is_hot:
@@ -3224,7 +3216,6 @@ def main() -> None:
 
             rank = subject_rank_prefix(subj_slug)
             if known_chapters:
-                # Chapter-split compendiums live cleanly in dedicated Chapter Packs (prevents bloating Subject (All))
                 book_prefix = sanitize_slug(path.stem)[:14]
                 chapters_grouped: dict[tuple[int, str], list[dict]] = defaultdict(list)
                 for it in doc_items:
@@ -3314,7 +3305,7 @@ def main() -> None:
     index_units = build_index_units(
         all_pack_part_records, journal, graph, hot_core_urls, semantic_clusters
     )
-    sidx_root_url, sidx_shards = build_sidx(index_units, hot_core_urls, semantic_clusters)
+    sidx_root_url, sidx_shards = build_sidx(index_units, hot_core_urls, semantic_clusters, pack_index_urls)
 
     doc_to_cold_urls = write_2level_llms_index(
         cold_groups,
@@ -3408,8 +3399,8 @@ def main() -> None:
     Path(".nojekyll").write_text("", encoding="utf-8")
 
     print(
-        f"Built <=30KB oldest-first bundles + sidx: {len(packs_payload)} packs, "
-        f"{len(index_units)} searchable units, {len(sidx_shards)} sidx shards, "
+        f"Built <=30KB oldest-first bundles + grouped sidx: {len(packs_payload)} packs, "
+        f"{len(index_units)} searchable units, {len(sidx_shards)} catalog(s), "
         f"{len(semantic_clusters)} semantic clusters, {len(audio_manifest.get('tracks', []))} audio tracks."
     )
 
