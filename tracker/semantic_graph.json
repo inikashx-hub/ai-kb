@@ -1,12 +1,12 @@
 {
-  "version": 3,
+  "version": 4,
   "embed_model": "gemini-embedding-2",
   "embed_dims": 768,
   "numpy_accelerated": true,
   "excluded_subjects": [
     "miscellaneous"
   ],
-  "updated_at": "2026-12-02T08:05:36Z",
+  "updated_at": "2026-12-02T08:11:20Z",
   "synthesis_hash": "53a21c878dc2f02f39b17229e022e491bd2781e7",
   "doc_count": 4,
   "embed_unit_count": 4,
@@ -82,6 +82,8 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Preparation Timeline",
+        "matched_unit_id": "core/Preparation Timeline.md",
+        "matched_label": "",
         "score": 0.7371,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
@@ -93,6 +95,8 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Weak Areas & Mistake Radar",
+        "matched_unit_id": "core/Weak Areas & Mistake Radar.md",
+        "matched_label": "",
         "score": 0.6546,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
@@ -106,6 +110,8 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Mock Scoreboard",
+        "matched_unit_id": "core/Mock Scoreboard.md",
+        "matched_label": "",
         "score": 0.7371,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
@@ -117,6 +123,8 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Weak Areas & Mistake Radar",
+        "matched_unit_id": "core/Weak Areas & Mistake Radar.md",
+        "matched_label": "",
         "score": 0.6684,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
@@ -130,6 +138,8 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Preparation Timeline",
+        "matched_unit_id": "core/Preparation Timeline.md",
+        "matched_label": "",
         "score": 0.6684,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
@@ -141,6 +151,8 @@
         "doc_type": "core",
         "subject": "core",
         "title": "Mock Scoreboard",
+        "matched_unit_id": "core/Mock Scoreboard.md",
+        "matched_label": "",
         "score": 0.6546,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
@@ -170,7 +182,11 @@
         "osascomp order",
         "participial adjectives"
       ],
-      "summary": "This unit comprehensively covers adjective error spotting rules across degrees of comparison, adjective-adverb distinctions, determiners, syntax, participial forms, and commonly confused pairs. Key comparison rules enforce like-with-like comparisons (using 'that of'), excluding t"
+      "summary": "This unit comprehensively covers adjective error spotting rules across degrees of comparison, adjective-adverb distinctions, determiners, syntax, participial forms, and commonly confused pairs. Key comparison rules enforce like-with-like comparisons (using 'that of'), excluding t",
+      "unit_ids": [
+        "chats/english/Adjectives.md"
+      ],
+      "unit_labels": {}
     },
     "core/Mock Scoreboard.md": {
       "doc_type": "core",
@@ -184,7 +200,11 @@
         "mock",
         "scoreboard"
       ],
-      "summary": "# Mock Scoreboard (SBI PO 2027)  > Updated `2026-12-02` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda  | Date | Platform | Exam | Score | Percentile | Weakest Area | |---|---|---|---|---|---| | - | - | SBI PO | - | - | Log a scorecard in any chat "
+      "summary": "# Mock Scoreboard (SBI PO 2027)  > Updated `2026-12-02` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda  | Date | Platform | Exam | Score | Percentile | Weakest Area | |---|---|---|---|---|---| | - | - | SBI PO | - | - | Log a scorecard in any chat ",
+      "unit_ids": [
+        "core/Mock Scoreboard.md"
+      ],
+      "unit_labels": {}
     },
     "core/Preparation Timeline.md": {
       "doc_type": "core",
@@ -198,7 +218,11 @@
         "preparation",
         "timeline"
       ],
-      "summary": "# SBI PO 2027 Preparation Timeline  - **Current Date:** 2026-12-02 - **Days to Prelims (~Aug 2027):** **256 days** - **Days to Mains (~Sep 2027):** **292 days** - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI - **Total Study Dis"
+      "summary": "# SBI PO 2027 Preparation Timeline  - **Current Date:** 2026-12-02 - **Days to Prelims (~Aug 2027):** **256 days** - **Days to Mains (~Sep 2027):** **292 days** - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI - **Total Study Dis",
+      "unit_ids": [
+        "core/Preparation Timeline.md"
+      ],
+      "unit_labels": {}
     },
     "core/Weak Areas & Mistake Radar.md": {
       "doc_type": "core",
@@ -214,7 +238,11 @@
         "mistake",
         "radar"
       ],
-      "summary": "# Weak Areas & Mistake Radar  > Auto-generated on `2026-12-02` | Tracked Mistakes: **0**  ## 🔥 Due Today for Spaced Revision - No interval drills due today; focus on top recurring weak topics below.  ## Top Recurring Weak Topics - No `[TRACK | ...]` or mock er"
+      "summary": "# Weak Areas & Mistake Radar  > Auto-generated on `2026-12-02` | Tracked Mistakes: **0**  ## 🔥 Due Today for Spaced Revision - No interval drills due today; focus on top recurring weak topics below.  ## Top Recurring Weak Topics - No `[TRACK | ...]` or mock er",
+      "unit_ids": [
+        "core/Weak Areas & Mistake Radar.md"
+      ],
+      "unit_labels": {}
     }
   }
 }
