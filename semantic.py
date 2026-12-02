@@ -47,6 +47,8 @@ EMBED_SLEEP_SEC = float(os.environ.get("EMBED_SLEEP_SEC", "12.0"))
 MAX_EMBED_BATCHES = int(os.environ.get("EMBED_MAX_BATCHES", "20"))
 MAX_EMBED_TEXT_CHARS = 2400
 MAX_KB_CHAPTER_VECTORS = 35
+COMPENDIUM_MIN_CHARS = 40_000
+MAX_SYNTHESIS_CHARS = 24_000
 DUPLICATE_THRESHOLD = 0.90
 
 DEFAULT_SYNTH_MODELS = [
@@ -71,6 +73,7 @@ SUBJECT_ALIASES = {
     "banking-ga": "general-awareness",
     "gk": "general-awareness",
     "books": "general-awareness",
+    "kb": "general-awareness",
     "miscellaneous": "miscellaneous",
     "misc": "miscellaneous",
     "study-chats": "miscellaneous",
@@ -85,18 +88,28 @@ STOPWORDS = {
     "chat", "distilled", "summary", "takeaways", "model", "user", "using",
 }
 
+
 def sha1_text(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
+
 
 def read_text_safe(p: Path) -> str:
     return p.read_text(encoding="utf-8", errors="ignore")
 
+
+def clean_display_title(raw_title: str) -> str:
+    cleaned = re.sub(r"\[(kb|core)\]", "", str(raw_title or ""), flags=re.IGNORECASE)
+    return " ".join(cleaned.split()).strip() or str(raw_title or "Untitled")
+
+
 def sanitize_slug(name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower() or "miscellaneous"
+
 
 def canonical_subject(raw: str) -> str:
     s = sanitize_slug(raw)
     return SUBJECT_ALIASES.get(s, s)
+
 
 def encode_f16_b64(vec: list[float]) -> str:
     norm = math.sqrt(sum(v * v for v in vec)) or 1.0
@@ -104,10 +117,12 @@ def encode_f16_b64(vec: list[float]) -> str:
     raw = struct.pack(f"<{len(unit)}e", *unit)
     return base64.b64encode(raw).decode("ascii")
 
+
 def decode_f16_b64(b64: str) -> list[float]:
     raw = base64.b64decode(b64.encode("ascii"))
     n = len(raw) // 2
     return list(struct.unpack(f"<{n}e", raw))
+
 
 def cosine_dense_py(a: list[float], b: list[float]) -> float:
     if not a or not b or len(a) != len(b):
@@ -117,29 +132,125 @@ def cosine_dense_py(a: list[float], b: list[float]) -> float:
     nb = math.sqrt(sum(y * y for y in b))
     return dot / (na * nb) if (na > 0 and nb > 0) else 0.0
 
+
 def tokenize(text: str) -> list[str]:
     tokens = re.findall(r"[a-z0-9][a-z0-9_-]{2,}", text.lower())
     return [t for t in tokens if t not in STOPWORDS]
+
 
 def normalize_stem(rel_path: str) -> str:
     stem = Path(rel_path).stem.lower()
     stem = re.sub(r"[\s_-]*\(?(?:part|p)\s*\d+(?:\s*of\s*\d+)?\)?$", "", stem).strip()
     return stem
 
-def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[str, str]]:
+
+def strip_md_noise(line: str) -> str:
+    s = re.sub(r"<[^>]+>", " ", line)
+    s = re.sub(r"^[#>*`\-\s]+", "", s)
+    s = re.sub(r"[*`]+$", "", s)
+    return " ".join(s.replace("**", "").split())
+
+
+def extract_toc_chapters(body: str) -> list[tuple[int, str]]:
+    head = body[:25_000]
+    raw = re.findall(
+        r"\b(0?[1-9]|1\d|2[0-5])\.\s+([A-Z][A-Za-z0-9&,'/\-\s]{4,60}?)(?=\s*\(\d+\)|\s+\d{1,2}\.\s+[A-Z]|\n|$)",
+        head,
+    )
+    by_num: dict[int, str] = {}
+    for num_str, title_str in raw:
+        num = int(num_str)
+        clean = " ".join(title_str.split()).strip(" .:-")
+        low = clean.lower()
+        if len(clean) >= 6 and "answer:" not in low and "?" not in clean and " exam " not in low:
+            if num not in by_num or len(clean) > len(by_num[num]):
+                by_num[num] = clean
+    chapters = sorted(by_num.items())
+    return chapters if len(chapters) >= 3 else []
+
+
+def match_known_chapter(line: str, known_chapters: list[tuple[int, str]]) -> tuple[int, str] | None:
+    cleaned = strip_md_noise(line)
+    if not cleaned or len(cleaned) > 130:
+        return None
+    low = cleaned.lower()
+    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
+        return None
+
+    hits = []
+    for num, ch_name in known_chapters:
+        pat = rf"(?:^|\b)(?:0?{num}\.\s+)?{re.escape(ch_name)}(?:\s*\(\d+\)|\s*/\s*\d+\s*Qs.*)?(?=\s|$)"
+        if re.search(pat, cleaned, re.IGNORECASE):
+            hits.append((num, f"{num}. {ch_name}"))
+    return hits[0] if len(hits) == 1 else None
+
+
+def is_non_chat_compendium(text: str) -> bool:
+    if len(text) <= COMPENDIUM_MIN_CHARS:
+        return False
+    if re.search(r"(?m)^##\s+(User|Model)\b", text):
+        return False
+    head = text[:30_000]
+    head_low = head.lower()
+    if "table of contents" in head_low or "included topic chapters" in head_low:
+        return True
+    q_count = len(re.findall(r"(?m)^(?:\*\*?)?Q?\d{1,4}[.)]\s+\S", head))
+    ans_count = len(re.findall(r"(?mi)\bAnswer\s*:", head))
+    return q_count >= 8 and ans_count >= 5
+
+
+def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[int, str, str]]:
+    """Return list of (chapter_num, chapter_title, embed_text) aligned with build-kb.py."""
+    known_chapters = extract_toc_chapters(txt)
+    if known_chapters:
+        sections: list[tuple[int, str, str]] = []
+        cur_lines: list[str] = []
+        cur_num, cur_title = 0, "Header / TOC"
+        in_toc, seen_qa, in_fence = False, False, False
+
+        for line in txt.splitlines(keepends=True):
+            if line.lstrip().startswith("```"):
+                in_fence = not in_fence
+            low = line.lower()
+            if not in_fence:
+                if "included topic chapters" in low or "table of contents" in low:
+                    in_toc = True
+                if "answer:" in low:
+                    if not seen_qa and cur_num == 0:
+                        cur_num = known_chapters[0][0]
+                        cur_title = f"{cur_num}. {known_chapters[0][1]}"
+                    in_toc = False
+                    seen_qa = True
+                ch_hit = match_known_chapter(line, known_chapters)
+                if ch_hit and (seen_qa or not in_toc):
+                    if cur_lines and cur_num > 0:
+                        body = "".join(cur_lines).strip()
+                        sections.append((cur_num, cur_title, f"Book: {book_stem}\nChapter: {cur_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
+                    cur_num, cur_title = ch_hit
+                    cur_lines = [line]
+                    continue
+            cur_lines.append(line)
+
+        if cur_lines and cur_num > 0:
+            body = "".join(cur_lines).strip()
+            sections.append((cur_num, cur_title, f"Book: {book_stem}\nChapter: {cur_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
+        if sections:
+            return sections[:MAX_KB_CHAPTER_VECTORS]
+
     heading_re = re.compile(r"(?m)^(#{1,2}\s+.+|\d{1,2}\.\s+[A-Z][^\n]{4,80})$")
     matches = list(heading_re.finditer(txt))
-    chapters: list[tuple[str, str]] = []
+    chapters: list[tuple[int, str, str]] = []
 
     if len(matches) >= 3:
-        for i, m in enumerate(matches):
+        for idx, m in enumerate(matches):
             start = m.start()
-            end = matches[i + 1].start() if i + 1 < len(matches) else len(txt)
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(txt)
             body = txt[start:end].strip()
             if len(body) < 180:
                 continue
-            ch_title = m.group(1).lstrip("#").strip()[:70]
-            chapters.append((ch_title, f"Book: {book_stem}\nChapter: {ch_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
+            ch_title = strip_md_noise(m.group(1))[:70]
+            ch_idx = len(chapters) + 1
+            chapters.append((ch_idx, ch_title, f"Book: {book_stem}\nChapter: {ch_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
             if len(chapters) >= MAX_KB_CHAPTER_VECTORS:
                 break
 
@@ -148,15 +259,66 @@ def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[str, str]]:
         for idx, pos in enumerate(range(0, len(txt), step), 1):
             slice_txt = txt[pos : pos + MAX_EMBED_TEXT_CHARS].strip()
             if slice_txt:
-                chapters.append((f"Part {idx}", f"Book: {book_stem} (Part {idx})\n{slice_txt}"[:MAX_EMBED_TEXT_CHARS]))
+                chapters.append((idx, f"Part {idx}", f"Book: {book_stem} (Part {idx})\n{slice_txt}"[:MAX_EMBED_TEXT_CHARS]))
             if len(chapters) >= MAX_KB_CHAPTER_VECTORS:
                 break
 
-    return chapters or [("Overview", f"Reference Book: {book_stem}\n{txt}"[:MAX_EMBED_TEXT_CHARS])]
+    return chapters or [(1, "Overview", f"Reference Book: {book_stem}\n{txt}"[:MAX_EMBED_TEXT_CHARS])]
+
 
 def make_embed_payload(raw_text: str) -> tuple[str, str]:
     prefixed = EMBED_PREFIX + raw_text.strip()[:MAX_EMBED_TEXT_CHARS]
     return prefixed, sha1_text(prefixed)
+
+
+def add_compendium_doc(
+    rel: str,
+    p: Path,
+    subj: str,
+    txt: str,
+    docs: list[dict],
+    embed_units: list[dict],
+) -> None:
+    clean_title = clean_display_title(p.stem)
+    chapters = split_kb_chapters(txt, clean_title)
+    unit_ids = []
+    seen_uids: set[str] = set()
+
+    for idx, (ch_num, ch_title, ch_text) in enumerate(chapters, 1):
+        uid = f"{rel}#ch{ch_num:02d}"
+        if uid in seen_uids:
+            uid = f"{rel}#ch{ch_num:02d}_{idx:02d}"
+        seen_uids.add(uid)
+        prefixed, sha = make_embed_payload(ch_text)
+        unit_ids.append(uid)
+        embed_units.append({
+            "unit_id": uid,
+            "doc_id": rel,
+            "label": ch_title,
+            "date": "",
+            "text": prefixed,
+            "sha1": sha,
+        })
+
+    outline = ", ".join(c[1] for c in chapters[:8])
+    docs.append({
+        "doc_id": rel,
+        "doc_type": "kb",
+        "subject": subj,
+        "title": clean_title,
+        "date": "",
+        "source_rel": rel,
+        "distilled_rel": "",
+        "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+        "distilled_url": "",
+        "concepts": tokenize(clean_title + " " + outline)[:12],
+        "summary": f"Reference chapters: {outline}"[:260],
+        "embed_text": f"Reference Book: {clean_title}\n{outline}\n{txt[:1200]}",
+        "sha1": sha1_text(txt[:5000]),
+        "stem_norm": normalize_stem(rel),
+        "unit_ids": unit_ids,
+    })
+
 
 def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
     docs = []
@@ -173,7 +335,7 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
         if not dist_rel or not Path(dist_rel).exists():
             continue
         seen_chat_sources.add(chat_rel)
-        title = rec.get("title", Path(chat_rel).stem)
+        title = clean_display_title(rec.get("title", Path(chat_rel).stem))
         date_str = rec.get("date", "")
         segs = rec.get("segments") or []
 
@@ -260,7 +422,7 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
             "unit_ids": unit_ids,
         })
 
-    # 2. Un-distilled raw study chats (miscellaneous excluded)
+    # 2. Un-distilled raw study chats & compendiums inside chats/ (miscellaneous excluded)
     if CHATS_DIR.exists():
         for p in sorted(CHATS_DIR.rglob("*")):
             if (
@@ -280,19 +442,25 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
             txt = read_text_safe(p).strip()
             if len(txt) < 40:
                 continue
-            raw_txt = f"Title: {p.stem}\nSubject: {subj}\n{txt[:MAX_EMBED_TEXT_CHARS]}"
+
+            if is_non_chat_compendium(txt):
+                add_compendium_doc(rel, p, subj, txt, docs, embed_units)
+                continue
+
+            clean_title = clean_display_title(p.stem)
+            raw_txt = f"Title: {clean_title}\nSubject: {subj}\n{txt[:MAX_EMBED_TEXT_CHARS]}"
             prefixed, sha = make_embed_payload(raw_txt)
             doc = {
                 "doc_id": rel,
                 "doc_type": "chat",
                 "subject": subj,
-                "title": p.stem,
+                "title": clean_title,
                 "date": "",
                 "source_rel": rel,
                 "distilled_rel": "",
                 "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
                 "distilled_url": "",
-                "concepts": tokenize(p.stem)[:6],
+                "concepts": tokenize(clean_title)[:6],
                 "summary": txt[:260].replace("\n", " "),
                 "embed_text": raw_txt,
                 "sha1": sha,
@@ -313,19 +481,20 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
             txt = read_text_safe(p).strip()
             if not txt:
                 continue
-            raw_txt = f"Core Document: {p.stem}\n{txt[:MAX_EMBED_TEXT_CHARS]}"
+            clean_title = clean_display_title(p.stem)
+            raw_txt = f"Core Document: {clean_title}\n{txt[:MAX_EMBED_TEXT_CHARS]}"
             prefixed, sha = make_embed_payload(raw_txt)
             doc = {
                 "doc_id": rel,
                 "doc_type": "core",
                 "subject": "core",
-                "title": p.stem,
+                "title": clean_title,
                 "date": "",
                 "source_rel": rel,
                 "distilled_rel": rel,
                 "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
                 "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
-                "concepts": tokenize(p.stem)[:6],
+                "concepts": tokenize(clean_title)[:6],
                 "summary": txt[:260].replace("\n", " "),
                 "embed_text": raw_txt,
                 "sha1": sha,
@@ -335,7 +504,7 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
             docs.append(doc)
             embed_units.append({"unit_id": rel, "doc_id": rel, "label": "", "date": "", "text": prefixed, "sha1": sha})
 
-    # 4. KB compendiums
+    # 4. KB compendiums (respects kb/<subject>/ subfolders)
     if KB_DIR.exists():
         for p in sorted(KB_DIR.rglob("*")):
             if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
@@ -344,41 +513,14 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
             txt = read_text_safe(p).strip()
             if not txt:
                 continue
-            chapters = split_kb_chapters(txt, p.stem)
-            unit_ids = []
-            for idx, (ch_title, ch_text) in enumerate(chapters, 1):
-                uid = f"{rel}#ch{idx:02d}"
-                prefixed, sha = make_embed_payload(ch_text)
-                unit_ids.append(uid)
-                embed_units.append({
-                    "unit_id": uid,
-                    "doc_id": rel,
-                    "label": ch_title,
-                    "date": "",
-                    "text": prefixed,
-                    "sha1": sha,
-                })
-
-            outline = ", ".join(c[0] for c in chapters[:8])
-            docs.append({
-                "doc_id": rel,
-                "doc_type": "kb",
-                "subject": "general-awareness",
-                "title": p.stem,
-                "date": "",
-                "source_rel": rel,
-                "distilled_rel": "",
-                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
-                "distilled_url": "",
-                "concepts": tokenize(p.stem + " " + outline)[:10],
-                "summary": f"Reference chapters: {outline}"[:260],
-                "embed_text": f"Reference Book: {p.stem}\n{outline}\n{txt[:1200]}",
-                "sha1": sha1_text(txt[:5000]),
-                "stem_norm": normalize_stem(rel),
-                "unit_ids": unit_ids,
-            })
+            rel_kb = p.relative_to(KB_DIR).parts
+            subj = canonical_subject(rel_kb[0]) if len(rel_kb) >= 2 else "general-awareness"
+            if subj in EXCLUDED_SUBJECTS:
+                continue
+            add_compendium_doc(rel, p, subj, txt, docs, embed_units)
 
     return docs, embed_units
+
 
 def load_embeddings_cache() -> dict:
     if EMBEDDINGS_PATH.exists():
@@ -396,6 +538,7 @@ def load_embeddings_cache() -> dict:
         except Exception:
             pass
     return {"model": EMBED_MODEL, "dims": EMBED_DIMS, "items": {}}
+
 
 def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
     url = (
@@ -418,6 +561,7 @@ def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
         raw = json.loads(resp.read().decode("utf-8"))
     embs = raw.get("embeddings", [])
     return [e.get("values", []) for e in embs]
+
 
 def refresh_embeddings(embed_units: list[dict], cache: dict, api_key: str) -> tuple[dict[str, list[float]], int]:
     items = cache.get("items", {})
@@ -483,6 +627,7 @@ def refresh_embeddings(embed_units: list[dict], cache: dict, api_key: str) -> tu
     cache["items"] = items
     return dense_vecs, api_batches
 
+
 def build_tfidf_dicts(docs: list[dict]) -> tuple[list[dict[str, float]], list[str]]:
     n_docs = max(1, len(docs))
     doc_tokens = []
@@ -505,12 +650,13 @@ def build_tfidf_dicts(docs: list[dict]) -> tuple[list[dict[str, float]], list[st
         vecs.append({t: val / norm for t, val in w.items()})
     return vecs, sorted(df.keys())
 
+
 def compute_similarity_numpy(
     docs: list[dict], dense_vecs: dict[str, list[float]], unit_labels: dict[str, str]
 ) -> tuple:
     n_docs = len(docs)
     if n_docs == 0:
-        return [], [], [], []
+        return [], [], [], [], []
 
     tfidf_dicts, vocab = build_tfidf_dicts(docs)
     if vocab:
@@ -538,6 +684,7 @@ def compute_similarity_numpy(
         tag_sim = np.zeros((n_docs, n_docs), dtype=np.float32)
 
     valid_vecs = []
+    valid_unit_ids = []
     valid_unit_labels = []
     doc_unit_indices: dict[int, list[int]] = defaultdict(list)
 
@@ -547,6 +694,7 @@ def compute_similarity_numpy(
             if vec and len(vec) == EMBED_DIMS:
                 u_pos = len(valid_vecs)
                 valid_vecs.append(vec)
+                valid_unit_ids.append(uid)
                 valid_unit_labels.append(unit_labels.get(uid, ""))
                 doc_unit_indices[d_idx].append(u_pos)
 
@@ -578,7 +726,8 @@ def compute_similarity_numpy(
         np.clip(0.80 * gem_mat + 0.12 * tfidf_sim + 0.08 * tag_sim, 0.0, 1.0),
         np.clip(0.85 * tfidf_sim + 0.15 * tag_sim, 0.0, 1.0),
     )
-    return score_mat, has_both, best_u_idx, valid_unit_labels
+    return score_mat, has_both, best_u_idx, valid_unit_labels, valid_unit_ids
+
 
 def compute_similarity_pure(
     docs: list[dict], dense_vecs: dict[str, list[float]], unit_labels: dict[str, str]
@@ -597,11 +746,13 @@ def compute_similarity_pure(
     has_both = [[False] * n_docs for _ in range(n_docs)]
     best_u_idx = [[-1] * n_docs for _ in range(n_docs)]
     flat_labels = []
+    flat_ids = []
     uid_to_flat = {}
     for d in docs:
         for uid in d["unit_ids"]:
             if uid in dense_vecs and uid not in uid_to_flat:
                 uid_to_flat[uid] = len(flat_labels)
+                flat_ids.append(uid)
                 flat_labels.append(unit_labels.get(uid, ""))
 
     for i in range(n_docs):
@@ -640,7 +791,8 @@ def compute_similarity_pure(
                 sc = min(1.0, 0.85 * tf_sim + 0.15 * tag_sim)
             score_mat[i][j] = score_mat[j][i] = sc
 
-    return score_mat, has_both, best_u_idx, flat_labels
+    return score_mat, has_both, best_u_idx, flat_labels, flat_ids
+
 
 def cluster_documents(docs: list[dict], score_mat, mostly_dense: bool) -> list[dict]:
     order = sorted(
@@ -720,6 +872,7 @@ def cluster_documents(docs: list[dict], score_mat, mostly_dense: bool) -> list[d
     labeled.sort(key=lambda c: c["size"], reverse=True)
     return labeled
 
+
 def compute_synthesis_hash(clusters: list[dict], doc_map: dict) -> str:
     active = [c for c in clusters if c["size"] >= 2][:4]
     payload = [
@@ -730,6 +883,7 @@ def compute_synthesis_hash(clusters: list[dict], doc_map: dict) -> str:
         for c in active
     ]
     return sha1_text(json.dumps(payload, sort_keys=True))
+
 
 def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str, prev_graph: dict) -> tuple[str | None, str]:
     enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
@@ -793,12 +947,14 @@ def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str, prev_
                 parts = (cands[0].get("content") or {}).get("parts") if cands else []
                 txt = (parts[0].get("text") or "").strip() if parts else ""
                 if txt:
-                    return (
+                    out_md = (
                         "# Cross-URL Semantic Synthesis (Study Subjects)\n\n"
                         f"> Updated `{now_str}` | Engine: `{model}` | Clusters Synthesized: {len(active)}\n\n"
                         + txt
-                        + "\n"
-                    ), synth_hash
+                    )
+                    if len(out_md) > MAX_SYNTHESIS_CHARS:
+                        out_md = out_md[: MAX_SYNTHESIS_CHARS - 20].rstrip() + "\n"
+                    return out_md.rstrip() + "\n", synth_hash
             except urllib.error.HTTPError as e:
                 print(f"[WARN] Synthesis model {model} HTTP {e.code}")
                 continue
@@ -820,7 +976,11 @@ def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str, prev_
             d = doc_map[did]
             lines.append(f"  - `{d['doc_id']}` — {d['summary'][:160]}")
         lines.append("")
-    return "\n".join(lines), synth_hash
+    out_md = "\n".join(lines)
+    if len(out_md) > MAX_SYNTHESIS_CHARS:
+        out_md = out_md[: MAX_SYNTHESIS_CHARS - 20].rstrip() + "\n"
+    return out_md, synth_hash
+
 
 def main() -> None:
     TRACKER_DIR.mkdir(parents=True, exist_ok=True)
@@ -850,10 +1010,14 @@ def main() -> None:
     EMBEDDINGS_PATH.write_text(json.dumps(emb_cache, ensure_ascii=False), encoding="utf-8")
 
     if np is not None:
-        score_mat, has_both, best_u_idx, flat_labels = compute_similarity_numpy(docs, dense_vecs, unit_labels)
+        score_mat, has_both, best_u_idx, flat_labels, flat_ids = compute_similarity_numpy(
+            docs, dense_vecs, unit_labels
+        )
     else:
         print("[WARN] numpy not installed; using pure-Python similarity fallback.")
-        score_mat, has_both, best_u_idx, flat_labels = compute_similarity_pure(docs, dense_vecs, unit_labels)
+        score_mat, has_both, best_u_idx, flat_labels, flat_ids = compute_similarity_pure(
+            docs, dense_vecs, unit_labels
+        )
 
     dense_docs = sum(1 for d in docs if any(u in dense_vecs for u in d["unit_ids"]))
     mostly_dense = bool(docs) and (dense_docs >= len(docs) * 0.7)
@@ -907,18 +1071,21 @@ def main() -> None:
             cross_bonus = 0.02 if d1["subject"] != d2["subject"] else 0.0
             u_pos = int(best_u_idx[i][j])
             matched_lbl = flat_labels[u_pos] if 0 <= u_pos < len(flat_labels) else ""
+            matched_uid = flat_ids[u_pos] if 0 <= u_pos < len(flat_ids) else ""
             mode = "gemini2+hybrid" if bool(has_both[i][j]) else "tfidf"
-            scored.append((raw_sim + cross_bonus, raw_sim, d2, shared, mode, matched_lbl))
+            scored.append((raw_sim + cross_bonus, raw_sim, d2, shared, mode, matched_lbl, matched_uid))
 
         scored.sort(key=lambda x: x[0], reverse=True)
         top_links = []
-        for _, raw_sim, d2, shared, mode, matched_lbl in scored[:5]:
+        for _, raw_sim, d2, shared, mode, matched_lbl, matched_uid in scored[:5]:
             disp_title = f"{d2['title']} · {matched_lbl}" if matched_lbl else d2["title"]
             top_links.append({
                 "doc_id": d2["doc_id"],
                 "doc_type": d2["doc_type"],
                 "subject": d2["subject"],
                 "title": disp_title,
+                "matched_unit_id": matched_uid,
+                "matched_label": matched_lbl,
                 "score": raw_sim,
                 "shared_concepts": shared[:5],
                 "target_url": d2["distilled_url"] or d2["raw_url"],
@@ -933,7 +1100,7 @@ def main() -> None:
         SYNTHESIS_PATH.write_text(synth_md, encoding="utf-8")
 
     graph = {
-        "version": 3,
+        "version": 4,
         "embed_model": EMBED_MODEL,
         "embed_dims": EMBED_DIMS,
         "numpy_accelerated": np is not None,
@@ -958,6 +1125,8 @@ def main() -> None:
                 "distilled_url": d["distilled_url"],
                 "concepts": d["concepts"],
                 "summary": d["summary"][:280],
+                "unit_ids": d["unit_ids"],
+                "unit_labels": {uid: unit_labels.get(uid, "") for uid in d["unit_ids"] if unit_labels.get(uid)},
             }
             for d in docs
         },
@@ -969,6 +1138,7 @@ def main() -> None:
         f"units={len(embed_units)}, gemini_units={len(dense_vecs)}, embed_batches={embed_batches}, "
         f"clusters={len(clusters)}, duplicates={len(duplicates)}"
     )
+
 
 if __name__ == "__main__":
     main()
