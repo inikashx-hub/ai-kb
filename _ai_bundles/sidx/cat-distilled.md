@@ -11,8 +11,8 @@ U5: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/
 [CATALOG]
 - U1,U2 | [distilled] Adjectives (Distilled) (2 part(s), 25KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • KW: adjectives, key, formulas
 - U1,U3 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (2 part(s), 39KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: banking, insurance, general, awareness,
-- U1,U3 | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (2 part(s), 39KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: min, fixing, actions, workflow, errors, code, key,
+- U1,U3 | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (2 part(s), 39KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: fixing, actions, workflow, errors, min, code, key,
 - U1,U3 | [distilled] Knowledge Base (Distilled) (2 part(s), 39KB) | Sec: Knowledge Base (Distilled); Knowledge Base • KW: knowledge, base
 - U1,U3 | [distilled] Optimizing Two-Step LLM Routing (Distilled) (2 part(s), 39KB) | Sec: Optimizing Two-Step LLM Routing (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: optimizing, two-step, llm, routing, url, min, key, conce
 - U4,U5 | [distilled] document — Distilled Archive (Part 1/2) (2 part(s), 51KB) | Sec: document — Distilled Archive (Part 1/2); Section 1 (`gemini-3.6-flash`); Section 2 (`gemini-3.6-flash`) • KW: section, gemini-3, 6-flash, documen
-- U4,U5 | [distilled] document — Distilled Archive (Part 2/2) (2 part(s), 51KB) | Sec: document — Distilled Archive (Part 2/2); Section 13 (`gemini-4-hydrogen`); Section 14 (`gemini-4-hydrogen`) • KW: section, gemini-3, 6-flash, doc
+- U4,U5 | [distilled] document — Distilled Archive (Part 2/2) (2 part(s), 51KB) | Sec: document — Distilled Archive (Part 2/2); Section 13 (`gemini-4-hydrogen`); Section 14 (`gemini-4-hydrogen`) • KW: section, document, archive, gem
