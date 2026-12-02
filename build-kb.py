@@ -30,6 +30,7 @@ MAX_INDEX_BYTES = int(os.environ.get("KB_MAX_INDEX_BYTES", "28000"))        # Ke
 MAX_SEMANTIC_PACK_BYTES = int(os.environ.get("KB_MAX_SEMANTIC_BYTES", "28000"))
 MAX_SIDX_BYTES = int(os.environ.get("KB_MAX_SIDX_BYTES", "27500"))          # Hard cap per search catalog/root
 MAX_URLS_PER_PROMPT = 20                                                    # Gemini URL Context cap
+MEGA_SESSION_RAW_PARTS = 4                                                  # >4 raw parts (~120KB+) isolates from Subject (All) & slims sidx
 MAX_RECENT_FILE_BYTES = 20_000
 MAX_RECENT_TOTAL_BYTES = 29_000
 MAX_RECENT_DIGEST_BYTES = 22_000
@@ -246,6 +247,23 @@ def normalize_subject(raw_name: str, default_slug: str = "miscellaneous") -> tup
     if slug in SUBJECT_ALIASES:
         return SUBJECT_ALIASES[slug]
     return slug, prettify_label(raw_name or default_slug)
+
+
+def extract_topic_stem(path: Path, clean_title: str, base_root: str) -> tuple[str, str]:
+    """Derive canonical topic stem for grouping multi-session threads like 'Percentage Part 1..5'."""
+    parts = path.parts
+    # Subfolder inside subject (e.g. chats/maths/percentage/Session 1.md -> percentage)
+    if len(parts) > 3 and parts[0] == base_root:
+        raw_sub = " ".join(parts[2:-1])
+        return sanitize_slug(raw_sub), prettify_label(raw_sub)
+
+    t = clean_display_title(clean_title)
+    t = re.sub(r"\s*[-—–:]?\s*(?:Part|Pt|Session|Sess|Day|Class|Lec|Lecture|Vol|Set)\s*#?\s*\d+(?:\s*(?:of|/)\s*\d+)?\)?$", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s*\(\s*(?:Part|Session|Pt)?\s*#?\d+\s*\)$", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s*(?:#\d+|[-–—]\s*\d{1,2})$", "", t)
+    t = re.sub(r"\s+([1-9]|1\d|20)$", "", t)  # Preserves 4-digit years like 2027
+    t = " ".join(t.split()).strip(" -_:.") or clean_title
+    return sanitize_slug(t)[:40], t
 
 
 def subject_rank_prefix(subj_slug: str) -> str:
@@ -1227,6 +1245,8 @@ def write_static_packs(
                     "kind": meta_p["kind"],
                     "subject": m.get("source_subject", subj_slug),
                     "subject_label": meta_p["subject_label"],
+                    "topic_slug": m.get("topic_slug", ""),
+                    "topic_label": m.get("topic_label", ""),
                     "url": url,
                     "part_idx": idx,
                     "total_parts": total,
@@ -1238,6 +1258,7 @@ def write_static_packs(
                     "chapter_name": m.get("chapter_name", ""),
                     "is_compendium": bool(m.get("is_compendium", False)),
                     "date": d,
+                    "created_ts": float(m.get("created_ts", 0.0)),
                     "prompts": m.get("prompts", []),
                     "sections": m.get("sections", []),
                     "bold_terms": m.get("bold_terms", []),
@@ -1257,7 +1278,8 @@ def write_static_packs(
             })
 
         pack_related_urls[pack_name] = sorted(agg_pack_links.values(), key=lambda x: x["score"], reverse=True)[:5]
-        if len(pack_urls[pack_name]) > MAX_URLS_PER_PROMPT:
+        # Generate -index.md whenever > MAX_URLS_PER_PROMPT OR > MEGA_SESSION_RAW_PARTS (for slim sidx drill-down)
+        if len(pack_urls[pack_name]) > MAX_URLS_PER_PROMPT or (meta_p["kind"] == "subtopic" and len(pack_urls[pack_name]) > MEGA_SESSION_RAW_PARTS):
             pack_title = meta_p.get("title", pack_name)
             pack_index_urls[pack_name] = write_pack_topic_index(pack_name, subj_slug, pack_title, part_entries)
         else:
@@ -1292,7 +1314,6 @@ def build_index_units(
     hot_core_urls: list[str],
     semantic_clusters: list[dict],
 ) -> list[dict]:
-    """Build granular leaf searchable units across ALL subjects (including Miscellaneous)."""
     chats_j = journal.get("chats", {})
     docs_g = graph.get("docs", {})
 
@@ -1325,9 +1346,8 @@ def build_index_units(
         j_concepts = list(jrec.get("concepts") or grec.get("concepts") or [])
         m_topics = [f"{m.get('subject', '')} {m.get('topic', '')}" for m in (jrec.get("mistakes") or [])]
 
-        # High-signal terms ONLY (no noisy raw body words!)
         hi_toks = sidx_tokenize(" ".join([
-            disp_title, subj,
+            disp_title, subj, rec.get("topic_label", ""),
             *rec.get("sections", [])[:8],
             *j_concepts[:10],
             *m_topics[:6],
@@ -1357,8 +1377,10 @@ def build_index_units(
             "title": disp_title[:95],
             "subject": subj,
             "kind": rec["kind"],
+            "topic_slug": rec.get("topic_slug", ""),
             "is_compendium": bool(rec.get("is_compendium", False)),
             "chapter_num": rec.get("chapter_num", 0),
+            "part_idx": rec.get("part_idx", 1),
             "date": rec.get("date", ""),
             "kb_size": round(rec.get("kb_size", 0.0), 1),
             "concepts": [str(c) for c in j_concepts[:12]],
@@ -1379,8 +1401,10 @@ def build_index_units(
             "title": f"Cluster: {cl['label']}",
             "subject": "core-semantic",
             "kind": "semantic",
+            "topic_slug": "",
             "is_compendium": False,
             "chapter_num": 0,
+            "part_idx": 1,
             "date": TODAY.isoformat(),
             "kb_size": 0.0,
             "concepts": cl["concepts"][:10],
@@ -1401,8 +1425,10 @@ def build_index_units(
             "title": f"Core Profile & Trackers (Part {idx})" if len(hot_core_urls) > 1 else "Core Profile, Mistake Radar & Mock Scoreboard",
             "subject": "core-semantic",
             "kind": "core",
+            "topic_slug": "",
             "is_compendium": False,
             "chapter_num": 0,
+            "part_idx": idx,
             "date": TODAY.isoformat(),
             "kb_size": 0.0,
             "concepts": ["mentor-profile", "weak-areas", "mistake-radar", "mock-scoreboard", "timeline", "semantic-synthesis"],
@@ -1421,7 +1447,6 @@ def render_grouped_catalog_text(
     extra_header: list[str] | None = None,
     subject_catalog_lines: list[str] | None = None,
 ) -> str:
-    """Render compact <=27.5KB catalog with direct [URL_TABLE] + grouped [CATALOG] entries."""
     seen_urls: dict[str, str] = {}
     url_list: list[tuple[str, str]] = []
 
@@ -1480,7 +1505,7 @@ def emit_subject_catalogs_recursive(
     txt = render_grouped_catalog_text(f"Subject Catalog: {label} (<=30KB Direct URLs)", groups)
     if utf8_len(txt) <= MAX_SIDX_BYTES or len(groups) == 1:
         seq_counter[0] += 1
-        fname = f"cat-{subj}.md" if seq_counter[0] == 1 and len(groups) > 0 else f"cat-{subj}-p{seq_counter[0]}.md"
+        fname = f"cat-{subj}.md" if seq_counter[0] == 1 else f"cat-{subj}-p{seq_counter[0]}.md"
         if utf8_len(txt) > MAX_SIDX_BYTES:
             txt = txt[:MAX_SIDX_BYTES].rsplit("\n", 1)[0] + "\n"
         (SIDX_DIR / fname).write_text(txt, encoding="utf-8")
@@ -1504,31 +1529,41 @@ def build_sidx(
     hot_core_urls: list[str],
     semantic_clusters: list[dict],
     pack_index_urls: dict[str, list[str]],
+    distilled_pack_urls_by_doc: dict[str, str],
 ) -> tuple[str, list[dict]]:
-    """Build grouped <=27.5KB direct-URL catalogs + Study-first sidx/root.md (2 turns max, zero 3-hop bloat)."""
+    """
+    Build slim <=27.5KB catalogs.
+    For mega-sessions (>4 raw parts), emits ONLY [Distilled URL + Session -index.md + Latest Tail URL]
+    so 5+ 500K-token sessions never bloat [URL_TABLE].
+    """
     SIDX_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 1. Group units by logical document/chapter so multi-part chapters take 1 compact catalog line
     grouped_map: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for u in index_units:
         grouped_map[(u["subject"], u["group_id"])].append(u)
 
     catalog_groups_by_subj: dict[str, list[dict]] = defaultdict(list)
     for (subj, gid), g_units in grouped_map.items():
-        g_units.sort(key=lambda x: (x.get("chapter_num", 0), x["url"]))
+        g_units.sort(key=lambda x: (x.get("chapter_num", 0), x.get("part_idx", 1), x["url"]))
         p_name = g_units[0]["pack_name"]
         idx_urls = pack_index_urls.get(p_name, [])
-
-        # If a single chat/chapter > 14 parts, point root to its -index.md in root.md, while keeping all parts in cat-*.md
         all_urls = [u["url"] for u in g_units]
-        root_urls = idx_urls if (len(all_urls) > 14 and idx_urls) else all_urls
+        did = g_units[0]["doc_id"]
 
-        kws = []
-        seen_k = set()
-        secs = []
-        seen_s = set()
-        qs = []
-        seen_q = set()
+        if len(all_urls) > MEGA_SESSION_RAW_PARTS:
+            slim_urls: list[str] = []
+            d_url = distilled_pack_urls_by_doc.get(did)
+            if d_url:
+                slim_urls.append(d_url)
+            slim_urls.extend(idx_urls[:2])
+            slim_urls.append(all_urls[-1])  # Latest raw tail
+            compact_urls = list(dict.fromkeys(slim_urls))
+        else:
+            compact_urls = all_urls
+
+        kws, seen_k = [], set()
+        secs, seen_s = [], set()
+        qs, seen_q = [], set()
         for u in g_units:
             for k in u["top_keywords"]:
                 if k not in seen_k:
@@ -1545,7 +1580,10 @@ def build_sidx(
 
         total_kb = sum(u.get("kb_size", 0.0) for u in g_units)
         meta_lbl = f"{len(all_urls)} part(s)" + (f", {total_kb:.0f}KB" if total_kb > 0 else "")
-        base_entry = {
+        if len(all_urls) > MEGA_SESSION_RAW_PARTS:
+            meta_lbl += " · Distilled+Index+Tail"
+
+        catalog_groups_by_subj[subj].append({
             "subject": subj,
             "group_id": gid,
             "title": g_units[0]["group_title"][:85],
@@ -1555,16 +1593,12 @@ def build_sidx(
             "keywords": kws[:12],
             "sections": secs[:5],
             "prompts": qs[:3],
-            "urls": all_urls,
-            "root_urls": root_urls,
-        }
-        catalog_groups_by_subj[subj].append(base_entry)
+            "urls": compact_urls,
+        })
 
-    # Sort groups cleanly within each subject
     for subj in catalog_groups_by_subj:
         catalog_groups_by_subj[subj].sort(key=lambda g: (g["chapter_num"], g["title"]))
 
-    # 2. Emit compact per-subject catalogs (cat-*.md)
     subj_order = [
         s for s in ("core-semantic", "distilled", "general-awareness", "maths", "reasoning", "english", "miscellaneous")
         if s in catalog_groups_by_subj
@@ -1577,7 +1611,6 @@ def build_sidx(
     for subj in subj_order:
         seq = [0]
         emit_subject_catalogs_recursive(subj, prettify_label(subj), catalog_groups_by_subj[subj], cat_files, seq)
-        # Ensure clean p1 naming when multiple parts exist
         subj_cats = [c for c in cat_files if c["subject"] == subj]
         if len(subj_cats) > 1 and subj_cats[0]["fname"] == f"cat-{subj}.md":
             old_p = SIDX_DIR / subj_cats[0]["fname"]
@@ -1586,7 +1619,6 @@ def build_sidx(
             subj_cats[0]["fname"] = new_n
             subj_cats[0]["url"] = f"{RAW_BASE}/_ai_bundles/sidx/{new_n}"
 
-    # 3. Build direct-URL sidx/root.md (Study + Compendium chapters FIRST; Misc fits if space remains)
     extra_hdr = [
         "[HOT_BOOTSTRAP]",
         f"- Core Trackers & Profile: {' | '.join(hot_core_urls)}",
@@ -1598,23 +1630,18 @@ def build_sidx(
         for c in cat_files
     ]
 
-    # Prioritize Study subjects + Compendium chapters ahead of general Miscellaneous chats
     prioritized_groups: list[dict] = []
     for subj in subj_order:
         if subj == "miscellaneous":
             continue
-        for g in catalog_groups_by_subj[subj]:
-            prioritized_groups.append({**g, "urls": g["root_urls"]})
-
-    # Include Compendium chapters even if currently sitting in Miscellaneous (e.g. chats/document.md)
+        prioritized_groups.extend(catalog_groups_by_subj[subj])
     for g in catalog_groups_by_subj.get("miscellaneous", []):
         if g["is_compendium"]:
-            prioritized_groups.append({**g, "urls": g["root_urls"]})
+            prioritized_groups.append(g)
     for g in catalog_groups_by_subj.get("miscellaneous", []):
         if not g["is_compendium"]:
-            prioritized_groups.append({**g, "urls": g["root_urls"]})
+            prioritized_groups.append(g)
 
-    # Fit as many prioritized direct content groups into root.md as fit cleanly under MAX_SIDX_BYTES
     chosen_root_groups: list[dict] = []
     for g in prioritized_groups:
         candidate = chosen_root_groups + [g]
@@ -1877,7 +1904,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-  <title>AI KB — Packs (<=30 KB · Oldest-First), Mini Search, Semantic, Audio & SBI PO</title>
+  <title>AI KB — Packs (&lt;=30 KB · Oldest-First), Mini Search, Audio &amp; SBI PO</title>
   <style>
     :root {
       --bg: #0b1020; --card: #141b2d; --card2: #1b243b; --border: #283454;
@@ -2122,6 +2149,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const DATA = JSON.parse(document.getElementById("kb-data").textContent);
     const MAX_URLS = DATA.max_urls || 20;
     const PROMPT_LINE = "Read every URL above via URL context and answer my question with exact FILE citations.";
+    const RESUME_LINE = "These URLs contain my core Mentor Profile, consolidated Distilled history across previous sessions of this topic, and the verbatim tail of my latest session. Continue teaching smoothly without repeating already-covered basics.";
     const TOPIC_INDEX_LINE = "Do NOT browse nested links or answer the main question yet. Read the Topic Index above via URL context and output ONE text code block containing ONLY the 1 to 12 most relevant Part URLs for my question, followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
     const SIDX_LINE = "Do NOT browse nested links or answer the main question yet. Read ONLY the Mini Search Catalog URL above via URL context and output ONE copy-ready text code block containing ONLY the 1 to 12 most relevant full content URLs from [URL_TABLE] (or [SUBJECT_CATALOGS] if needed), followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
 
@@ -2258,12 +2286,25 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       meta.className = "meta";
       const badge = `<span class="badge">${esc(pack.subject_label)}</span>`;
       const idxBadge = (overLimit && hasIndex) ? `<span class="badge idx">Index: ${pack.index_urls.length} URL</span>` : "";
-      meta.innerHTML = `${badge}${idxBadge}${pack.urls.length} URL(s) • ${pack.kb.toFixed(1)} KB • ${pack.files.length} file(s)`;
+      const fTitles = pack.file_titles || [];
+      const topicPreview = fTitles.length
+        ? `<br><b>Topics:</b> ${esc(fTitles.slice(0, 5).join(", "))}${fTitles.length > 5 ? ` (+${fTitles.length - 5} more)` : ""}`
+        : "";
+      meta.innerHTML = `${badge}${idxBadge}${pack.urls.length} URL(s) • ${pack.kb.toFixed(1)} KB • ${pack.files.length} file(s)${topicPreview}`;
       left.appendChild(title);
       left.appendChild(meta);
 
       const btns = document.createElement("div");
       btns.className = "btns";
+
+      if (pack.resume_urls && pack.resume_urls.length > 0) {
+        const resBtn = document.createElement("button");
+        resBtn.className = "good-btn";
+        resBtn.title = "Copy Core + Consolidated Distilled + Latest Session Tail to start next session seamlessly";
+        resBtn.textContent = `🚀 Resume (${pack.resume_urls.length})`;
+        resBtn.onclick = () => copyText(pack.resume_urls.join("\n") + "\n\n" + RESUME_LINE, resBtn);
+        btns.appendChild(resBtn);
+      }
 
       if (overLimit && hasIndex) {
         const idxBtn = document.createElement("button");
@@ -2305,14 +2346,21 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       row.appendChild(btns);
       card.appendChild(row);
 
-      if (pack.urls.length > 1 || (pack.related && pack.related.length)) {
+      if (pack.urls.length > 1 || fTitles.length > 0 || (pack.related && pack.related.length)) {
         const det = document.createElement("details");
         if (overLimit) det.open = true;
         const sum = document.createElement("summary");
         sum.textContent = overLimit
           ? `Parts (${pack.urls.length} URLs — use Copy Index or copy 20-URL batch)`
-          : `Parts (${pack.urls.length} URLs) & Semantic Links`;
+          : `Files/Topics (${fTitles.length || pack.files.length}) • ${pack.urls.length} URL(s)`;
         det.appendChild(sum);
+
+        if (fTitles.length) {
+          const fList = document.createElement("div");
+          fList.className = "meta";
+          fList.innerHTML = `<b>Included:</b> ${esc(fTitles.join(" · "))}`;
+          det.appendChild(fList);
+        }
 
         if (overLimit) {
           const batchWrap = document.createElement("div");
@@ -2361,9 +2409,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       root.innerHTML = "";
       const q = activeQuery.trim().toLowerCase();
       const filtered = DATA.packs.filter(p => {
-        if (activeSubject !== "all" && p.subject !== activeSubject) return false;
+        if (activeSubject !== "all" && p.subject !== activeSubject && p.source_subject !== activeSubject) return false;
         if (!q) return true;
         return p.title.toLowerCase().includes(q) || p.subject_label.toLowerCase().includes(q) ||
+          (p.file_titles || []).some(t => t.toLowerCase().includes(q)) ||
           p.files.some(f => f.toLowerCase().includes(q));
       });
       if (!filtered.length) {
@@ -2372,8 +2421,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
       const sections = [
         ["distilled", "Distilled Knowledge"],
+        ["topic_rollup", "Multi-Session Topic Rollups (Resume Ready)"],
         ["subject", "Subject Packs (<=30 KB · Oldest-First)"],
-        ["subtopic", "Topic, Chapter & Mega-Chat Packs"],
+        ["subtopic", "Topic, Chapter & Mega-Session Packs"],
         ["custom", "Custom Combos (packs.json)"]
       ];
       sections.forEach(([kind, heading]) => {
@@ -3018,6 +3068,9 @@ def main() -> None:
     cold_groups: dict[str, list[dict]] = {}
     recent_docs: list[dict] = []
     distilled_by_source: dict[str, dict] = {}
+    distilled_by_topic: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    distilled_topic_labels: dict[tuple[str, str], str] = {}
+    raw_sources_by_topic: dict[tuple[str, str], list[dict]] = defaultdict(list)
     all_raw_items: list[dict] = []
 
     auto_packs: dict[str, list[dict]] = {}
@@ -3025,7 +3078,14 @@ def main() -> None:
     subject_seen: dict[str, str] = {slug: label for slug, label in CORE_SUBJECTS}
 
     def add_to_pack(
-        pack_name: str, item: dict, kind: str, title: str, subj_slug: str, subj_label: str, sort_key: str
+        pack_name: str,
+        item: dict,
+        kind: str,
+        title: str,
+        subj_slug: str,
+        subj_label: str,
+        sort_key: str,
+        source_subject: str | None = None,
     ) -> None:
         auto_packs.setdefault(pack_name, []).append(item)
         auto_pack_meta[pack_name] = {
@@ -3033,6 +3093,7 @@ def main() -> None:
             "title": title,
             "subject": subj_slug,
             "subject_slug": subj_slug,
+            "source_subject": source_subject or subj_slug,
             "subject_label": subj_label,
             "sort_key": sort_key,
         }
@@ -3058,6 +3119,8 @@ def main() -> None:
             rel_parts = path.relative_to("distilled").parts
             subj_slug, subj_label = normalize_subject(rel_parts[0], "miscellaneous") if len(rel_parts) >= 2 else ("miscellaneous", "Miscellaneous")
             cr_ts = git_created.get(Path(src_rel), git_created.get(path, path.stat().st_mtime)) if src_rel else git_created.get(path, path.stat().st_mtime)
+            t_slug, t_label = extract_topic_stem(Path(src_rel) if src_rel else path, info["title"], "chats" if src_rel else "distilled")
+
             item = {
                 "path": path,
                 "body": clean_body,
@@ -3065,6 +3128,8 @@ def main() -> None:
                 "part_idx": 0,
                 "created_ts": cr_ts,
                 "source_subject": subj_slug,
+                "topic_slug": t_slug,
+                "topic_label": t_label,
                 "title": info["title"],
                 "updated_date": info["updated_date"],
                 "prompts": info["prompts"],
@@ -3075,6 +3140,9 @@ def main() -> None:
             }
             if src_rel and " - Part " not in path.stem:
                 distilled_by_source[src_rel] = item
+            distilled_by_topic[(subj_slug, t_slug)].append(item)
+            distilled_topic_labels[(subj_slug, t_slug)] = t_label
+
             add_to_pack(
                 "distilled-all",
                 item,
@@ -3083,6 +3151,7 @@ def main() -> None:
                 "distilled",
                 "Distilled",
                 "00-distilled-00",
+                source_subject="distilled",
             )
             add_to_pack(
                 f"distilled-{subj_slug}",
@@ -3092,6 +3161,7 @@ def main() -> None:
                 "distilled",
                 "Distilled",
                 f"00-distilled-01-{subj_slug}",
+                source_subject=subj_slug,
             )
 
     # 2. Raw core/, chats/, kb/
@@ -3135,6 +3205,7 @@ def main() -> None:
             else:
                 subj_slug, subj_label = "miscellaneous", "Miscellaneous"
 
+            t_slug, t_label = extract_topic_stem(path, info["title"], folder)
             sort_d = info["updated_date"] or recent_dates.get(path) or date.min
             cr_ts = git_created.get(path, path.stat().st_mtime)
 
@@ -3168,6 +3239,8 @@ def main() -> None:
                         "part_idx": idx,
                         "created_ts": cr_ts,
                         "source_subject": subj_slug,
+                        "topic_slug": t_slug,
+                        "topic_label": t_label,
                         "title": info["title"],
                         "updated_date": info["updated_date"],
                         "prompts": ch_info["prompts"],
@@ -3191,6 +3264,8 @@ def main() -> None:
                         "part_idx": idx,
                         "created_ts": cr_ts,
                         "source_subject": subj_slug,
+                        "topic_slug": t_slug,
+                        "topic_label": t_label,
                         "title": info["title"],
                         "updated_date": info["updated_date"],
                         "prompts": c_info["prompts"],
@@ -3205,6 +3280,12 @@ def main() -> None:
                 continue
 
             all_raw_items.extend(doc_items)
+            if not known_chapters and parts[0] == "chats":
+                raw_sources_by_topic[(subj_slug, t_slug)].append({
+                    "rel_path": path.as_posix(),
+                    "created_ts": cr_ts,
+                    "title": info["title"],
+                })
 
             if len(parts) > 2:
                 group_key = f"{subj_slug}-{sanitize_slug(parts[2])}" if len(parts) > 3 else subj_slug
@@ -3235,16 +3316,18 @@ def main() -> None:
                             f"{rank}-{subj_slug}-02-{book_prefix}-{c_num:02d}",
                         )
             else:
-                for it in doc_items:
-                    add_to_pack(
-                        subj_slug,
-                        it,
-                        "subject",
-                        f"{subj_label} (All · Oldest-First)",
-                        subj_slug,
-                        subj_label,
-                        f"{rank}-{subj_slug}-00",
-                    )
+                # Only merge chats <= MEGA_SESSION_RAW_PARTS into Subject (All) to prevent mega-session bloat
+                if len(doc_items) <= MEGA_SESSION_RAW_PARTS:
+                    for it in doc_items:
+                        add_to_pack(
+                            subj_slug,
+                            it,
+                            "subject",
+                            f"{subj_label} (All · Oldest-First)",
+                            subj_slug,
+                            subj_label,
+                            f"{rank}-{subj_slug}-00",
+                        )
                 if len(parts) > 3:
                     topic_raw = " / ".join(parts[2:-1])
                     topic_slug = sanitize_slug("-".join(parts[2:-1]))
@@ -3259,7 +3342,7 @@ def main() -> None:
                             subj_label,
                             f"{rank}-{subj_slug}-01-{topic_slug}",
                         )
-                elif body_bytes > MAX_PART_BYTES:
+                elif len(doc_items) > 1 or body_bytes > MAX_PART_BYTES:
                     sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
                     for it in doc_items:
                         add_to_pack(
@@ -3271,6 +3354,30 @@ def main() -> None:
                             subj_label,
                             f"{rank}-{subj_slug}-01-{sub_pack}",
                         )
+
+    # 3. Auto-build Topic Distilled Rollups whenever >=2 sessions share a topic (e.g. Percentage Part 1..5)
+    topic_rollup_names: dict[tuple[str, str], str] = {}
+    for (subj_slug, t_slug), d_items in distilled_by_topic.items():
+        if subj_slug in EXCLUDED_HOT_SUBJECTS:
+            continue
+        raw_count = len(raw_sources_by_topic.get((subj_slug, t_slug), []))
+        if len(d_items) >= 2 or raw_count >= 2:
+            t_label = distilled_topic_labels.get((subj_slug, t_slug), prettify_label(t_slug))
+            rollup_name = f"topic-{subj_slug}-{t_slug}-distilled"[:55].strip("-")
+            topic_rollup_names[(subj_slug, t_slug)] = rollup_name
+            rank = subject_rank_prefix(subj_slug)
+            _, subj_label = normalize_subject(subj_slug)
+            for it in d_items:
+                add_to_pack(
+                    rollup_name,
+                    it,
+                    "topic_rollup",
+                    f"{subj_label} -> {t_label} (All Sessions Distilled)",
+                    subj_slug,
+                    subj_label,
+                    f"{rank}-{subj_slug}-00a-{t_slug}",
+                    source_subject=subj_slug,
+                )
 
     for raw_name, patterns in packs_cfg.items():
         if not isinstance(patterns, list) or not patterns:
@@ -3284,6 +3391,7 @@ def main() -> None:
                 "title": f"Custom: {raw_name}",
                 "subject": "custom",
                 "subject_slug": "custom",
+                "source_subject": "custom",
                 "subject_label": "Custom Combos",
                 "sort_key": f"99-{pname}",
             }
@@ -3299,13 +3407,26 @@ def main() -> None:
         all_pack_part_records,
     ) = write_static_packs(auto_packs, auto_pack_meta, graph)
 
+    # Map source raw doc_id -> single distilled URL for slim sidx pointers
+    distilled_pack_urls_by_doc: dict[str, str] = {}
+    for src_rel, d_item in distilled_by_source.items():
+        d_path_str = d_item["path"].as_posix()
+        d_recs = part_records_by_doc.get(d_path_str, [])
+        pref = [r["url"] for r in d_recs if r.get("kind") == "topic_rollup"] or [
+            r["url"] for r in d_recs if r.get("pack_name", "").startswith("distilled-") and r["pack_name"] != "distilled-all"
+        ]
+        if pref:
+            distilled_pack_urls_by_doc[src_rel] = pref[0]
+
     inject_links_into_distilled(graph, doc_to_pack_urls, part_records_by_doc)
     semantic_clusters = write_semantic_bundles(graph, doc_to_pack_urls, part_records_by_doc, journal)
 
     index_units = build_index_units(
         all_pack_part_records, journal, graph, hot_core_urls, semantic_clusters
     )
-    sidx_root_url, sidx_shards = build_sidx(index_units, hot_core_urls, semantic_clusters, pack_index_urls)
+    sidx_root_url, sidx_shards = build_sidx(
+        index_units, hot_core_urls, semantic_clusters, pack_index_urls, distilled_pack_urls_by_doc
+    )
 
     doc_to_cold_urls = write_2level_llms_index(
         cold_groups,
@@ -3320,7 +3441,6 @@ def main() -> None:
     recent_text = build_hot_recent_text(recent_docs, distilled_by_source, doc_to_pack_urls, doc_to_cold_urls)
     (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
 
-    # Manifest text lists
     list_lines = [f"# Static Pack Manifest ({REPO}) · <=30 KB/URL · Oldest-First", ""]
     by_subj_lines: dict[str, list[str]] = {}
     sorted_pack_names = sorted(pack_urls.keys(), key=lambda n: auto_pack_meta[n]["sort_key"])
@@ -3343,23 +3463,47 @@ def main() -> None:
             encoding="utf-8",
         )
 
+    # Compute 1-tap Resume URLs for topic_rollup packs (Core + Topic Distilled + Latest Session's last 2 raw parts)
+    topic_resume_map: dict[str, list[str]] = {}
+    for (subj_slug, t_slug), rollup_name in topic_rollup_names.items():
+        raw_srcs = sorted(
+            raw_sources_by_topic.get((subj_slug, t_slug), []),
+            key=lambda x: (x["created_ts"], x["rel_path"]),
+        )
+        tail_urls: list[str] = []
+        if raw_srcs:
+            latest_rel = raw_srcs[-1]["rel_path"]
+            lat_recs = sorted(
+                part_records_by_doc.get(latest_rel, []),
+                key=lambda r: (r["kind"] != "subtopic", r.get("part_idx", 1)),
+            )
+            # Keep last 2 raw part URLs of newest session
+            lat_urls_dedup = list(dict.fromkeys(r["url"] for r in lat_recs))
+            tail_urls = lat_urls_dedup[-2:]
+        r_urls = list(dict.fromkeys(hot_core_urls[:1] + pack_urls.get(rollup_name, [])[:3] + tail_urls))
+        topic_resume_map[rollup_name] = r_urls[:8]
+
     packs_payload = []
     for pname in sorted_pack_names:
         meta = auto_pack_meta[pname]
         items = auto_packs[pname]
         total_kb = sum(utf8_len(it["body"]) for it in items) / 1024.0
         files = sorted({it["path"].as_posix() for it in items})
+        file_titles = list(dict.fromkeys(it.get("title", it["path"].stem) for it in sort_items_oldest_first(items)))
         packs_payload.append({
             "name": pname,
             "title": meta["title"],
             "kind": meta["kind"],
             "subject": meta["subject_slug"],
+            "source_subject": meta.get("source_subject", meta["subject_slug"]),
             "subject_label": meta["subject_label"],
             "urls": pack_urls[pname],
             "index_urls": pack_index_urls.get(pname, []),
+            "resume_urls": topic_resume_map.get(pname, []),
             "related": pack_related_urls.get(pname, []),
             "kb": total_kb,
             "files": files,
+            "file_titles": file_titles,
         })
 
     subjects_list = [
@@ -3401,7 +3545,8 @@ def main() -> None:
     print(
         f"Built <=30KB oldest-first bundles + grouped sidx: {len(packs_payload)} packs, "
         f"{len(index_units)} searchable units, {len(sidx_shards)} catalog(s), "
-        f"{len(semantic_clusters)} semantic clusters, {len(audio_manifest.get('tracks', []))} audio tracks."
+        f"{len(topic_resume_map)} topic rollups, {len(semantic_clusters)} semantic clusters, "
+        f"{len(audio_manifest.get('tracks', []))} audio tracks."
     )
 
 
