@@ -2503,10 +2503,18 @@ def main() -> None:
 
             parts = path.parts
             is_hot = meta.get("tier") == "hot" or (len(parts) >= 2 and parts[0] == "core") or (len(parts) >= 3 and parts[0] == "kb" and parts[1] == "core")
-            known_chapters = extract_toc_chapters(body) if not is_hot else []
-            info = extract_doc_info(path, body, fallback_title=path.stem, known_chapters=known_chapters)
             compacted_body = compact_outside_fences(body)
             body_bytes = utf8_len(compacted_body)
+            prelim_info = extract_doc_info(path, body, fallback_title=path.stem)
+            allow_chapter_split = (
+                not is_hot
+                and parts[0] == "kb"
+                and not prelim_info["is_chat"]
+                and body_bytes > MAX_PART_BYTES
+            )
+            known_chapters = extract_toc_chapters(compacted_body) if allow_chapter_split else []
+            info = extract_doc_info(path, body, fallback_title=path.stem, known_chapters=known_chapters) if known_chapters else prelim_info
+            info["title"] = " ".join(re.sub(r"\[(kb|core)\]", "", info["title"], flags=re.IGNORECASE).split()) or path.stem
 
             sort_d = info["updated_date"] or recent_dates.get(path) or date.min
             cr_ts = git_created.get(path, path.stat().st_mtime)
