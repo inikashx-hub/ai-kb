@@ -2,26 +2,13 @@ name: Build AI Knowledge Bundles
 
 on:
   push:
-    branches: ["main"]
-    paths:
-      - "chats/**"
-      - "core/**"
-      - "kb/**"
-      - "distilled/**"
-      - "packs.json"
-      - "distill.py"
-      - "semantic.py"
-      - "audio.py"
-      - "build-kb.py"
-      - ".github/workflows/build-kb.yml"
-  schedule:
-    - cron: "0 22 * * *"
+    branches: [main]
+    paths-ignore:
+      - "_ai_bundles/**"
+      - "index.html"
+      - "llms.txt"
+      - ".nojekyll"
   workflow_dispatch:
-    inputs:
-      force_audio:
-        description: "Force regenerate today's Gemini TTS audio overviews"
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -29,127 +16,118 @@ permissions:
   id-token: write
 
 concurrency:
-  group: "build-and-pages"
+  group: build-and-pages
   cancel-in-progress: false
 
 jobs:
-  build-bundles:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository with history
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Sync to latest origin/main tip
-        run: |
-          git fetch origin main
-          git reset --hard origin/main
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install Python dependencies (numpy)
-        run: python3 -m pip install --no-cache-dir numpy
-
-      - name: Ensure ffmpeg is available when audio needs generating
-        run: |
-          TODAY=$(date -u +%F)
-          if [ "${{ inputs.force_audio }}" = "true" ] || ! ls _ai_bundles/audio/*"$TODAY"*.mp3 >/dev/null 2>&1; then
-            if ! command -v ffmpeg >/dev/null 2>&1; then
-              sudo apt-get update && sudo apt-get install -y ffmpeg
-            fi
-          else
-            echo "Today's MP3s already cached; skipping ffmpeg install."
-          fi
-
-      - name: Distill new/updated chats into distilled/ (segment-delta batches)
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash"
-          DISTILL_MAX_CALLS: "16"
-          DISTILL_SLEEP_SEC: "15.0"
-        run: python3 distill.py
-
-      - name: Build inter-URL semantic graph & synthesis (gemini-embedding-2 + numpy)
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ENABLE_CLUSTER_SYNTHESIS: "1"
-        run: python3 semantic.py
-
-      - name: Generate daily Gemini Audio Overviews (max 1x/day unless forced)
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_AUDIO_SCRIPT_MODELS: "gemini-3.8-flash,gemini-4-hydrogen,gemini-3.6-flash,gemini-3.5-flash-lite"
-          GEMINI_TTS_MODELS: "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts"
-          ENABLE_AUDIO_OVERVIEWS: "1"
-          FORCE_AUDIO: ${{ inputs.force_audio == true && '1' || '0' }}
-        run: python3 audio.py
-
-      - name: Build Hot/Cold bundles, semantic packs, llms.txt & UI
-        run: |
-          python3 build-kb.py
-          if [ ! -f index.html ] && [ -f _ai_bundles/packs.html ]; then
-            cp _ai_bundles/packs.html index.html
-          fi
-          touch .nojekyll
-
-      - name: Commit updated distilled notes, audio, semantic links & bundles
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
-            echo "origin/main advanced during run; re-applying outputs onto latest main cleanly..."
-            rm -rf /tmp/kb_stage && mkdir -p /tmp/kb_stage
-            cp -r distilled tracker core /tmp/kb_stage/ 2>/dev/null || true
-            if [ -d _ai_bundles/audio ]; then cp -r _ai_bundles/audio /tmp/kb_stage/audio; fi
-            git reset --hard origin/main
-            if [ -d /tmp/kb_stage/distilled ]; then rm -rf distilled && cp -r /tmp/kb_stage/distilled distilled; fi
-            if [ -d /tmp/kb_stage/tracker ]; then rm -rf tracker && cp -r /tmp/kb_stage/tracker tracker; fi
-            if [ -d /tmp/kb_stage/core ]; then
-              mkdir -p core
-              for f in "Weak Areas & Mistake Radar.md" "Mock Scoreboard.md" "Preparation Timeline.md" "Semantic Synthesis.md"; do
-                if [ -f "/tmp/kb_stage/core/$f" ]; then cp "/tmp/kb_stage/core/$f" "core/$f"; fi
-              done
-            fi
-            if [ -d /tmp/kb_stage/audio ]; then
-              rm -rf _ai_bundles/audio
-              mkdir -p _ai_bundles
-              cp -r /tmp/kb_stage/audio _ai_bundles/audio
-            fi
-            python3 build-kb.py
-            touch .nojekyll
-          fi
-          git add distilled/ tracker/ core/ _ai_bundles/ index.html llms.txt .nojekyll
-          if git diff --staged --quiet; then
-            echo "No bundle changes to commit."
-          else
-            git commit -m "chore: segment distill, gemini-embedding-2, audio & KB bundles [skip ci]"
-            git push origin main
-          fi
-
-      - name: Stage static site for GitHub Pages
-        run: |
-          rm -rf _site && mkdir -p _site
-          cp index.html .nojekyll _site/
-          if [ -f llms.txt ]; then cp llms.txt _site/; fi
-          cp -r _ai_bundles _site/_ai_bundles
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
-  deploy-pages:
-    needs: build-bundles
+  build-and-deploy:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+
     steps:
+      - name: Checkout repository (full history for oldest-first timestamps)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python & audio dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-cache-dir numpy
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+
+      - name: Run synchronized KB pipeline
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          KB_BRANCH: ${{ github.ref_name }}
+          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+          GEMINI_PRECACHE_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash"
+          GEMINI_AUDIO_SCRIPT_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash"
+          ENABLE_CLUSTER_SYNTHESIS: "1"
+          KB_MAX_PART_BYTES: "30000"
+        run: |
+          python distill.py
+          python precache.py
+          python semantic.py
+          if [ -f audio.py ]; then
+            python audio.py
+          fi
+          python build-kb.py
+
+      - name: Commit & push generated KB artifacts safely
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
+          if git diff --cached --quiet; then
+            echo "No generated KB changes to commit."
+            exit 0
+          fi
+
+          git commit -m "chore(kb): distill, precache, semantic, audio & build [skip ci]"
+
+          pushed=0
+          for attempt in 1 2 3; do
+            if git push origin HEAD:"${{ github.ref_name }}"; then
+              pushed=1
+              break
+            fi
+            echo "Push conflict on attempt $attempt — rebasing onto latest remote..."
+            mkdir -p /tmp/audio_bak
+            [ -d _ai_bundles/audio ] && cp -r _ai_bundles/audio/. /tmp/audio_bak/ || true
+
+            if ! git pull --rebase -X theirs origin "${{ github.ref_name }}"; then
+              git rebase --abort || true
+              git reset --hard "origin/${{ github.ref_name }}"
+              break
+            fi
+
+            python build-kb.py
+            git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
+            if ! git diff --cached --quiet; then
+              git commit --amend --no-edit || git commit -m "chore(kb): rebuild after concurrent sync [skip ci]"
+            fi
+          done
+
+          if [ "$pushed" -eq 0 ]; then
+            mkdir -p _ai_bundles/audio
+            [ -d /tmp/audio_bak ] && cp -r /tmp/audio_bak/. _ai_bundles/audio/ || true
+            python distill.py
+            python precache.py
+            python semantic.py
+            python build-kb.py
+            git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
+            git diff --cached --quiet || git commit -m "chore(kb): rebuild after rebase recovery [skip ci]"
+            git push origin HEAD:"${{ github.ref_name }}"
+          fi
+
+      - name: Stage GitHub Pages site
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          cp index.html .nojekyll llms.txt _site/
+          cp -r _ai_bundles _site/_ai_bundles
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact (1-day retention to stay under 500 MB pool)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+          retention-days: 1
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
