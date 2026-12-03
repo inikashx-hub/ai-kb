@@ -6,13 +6,13 @@
 
 # Weak Areas & Mistake Radar
 
-> Auto-generated on `2026-12-02` | Tracked Mistakes: **0**
+> Auto-generated on `2026-12-03` | Tracked Mistakes: **0**
 
 ## 🔥 Due Today for Spaced Revision
 - No interval drills due today; focus on top recurring weak topics below.
 
 ## Top Recurring Weak Topics
-- No `[TRACK | ...]` or mock errors logged yet.
+- No `[TRACK | ...]` or implicit cognitive traps logged yet.
 
 ## Error Type Breakdown
 - Pending first tracked session.
@@ -25,7 +25,7 @@
 
 # Mock Scoreboard (SBI PO 2027)
 
-> Updated `2026-12-02` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
+> Updated `2026-12-03` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
 
 | Date | Platform | Exam | Score | Percentile | Weakest Area |
 |---|---|---|---|---|---|
@@ -37,9 +37,9 @@
 
 # SBI PO 2027 Preparation Timeline
 
-- **Current Date:** 2026-12-02
-- **Days to Prelims (~Aug 2027):** **256 days**
-- **Days to Mains (~Sep 2027):** **292 days**
+- **Current Date:** 2026-12-03
+- **Days to Prelims (~Aug 2027):** **255 days**
+- **Days to Mains (~Sep 2027):** **291 days**
 - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI
 - **Total Study Distilled Chats:** 1
 
@@ -53,10 +53,10 @@
 
 # Cross-URL Semantic Synthesis (Study Subjects)
 
-> Updated `2026-12-02 04:44 UTC` | Engine: `gemini-3.6-flash` | Clusters Synthesized: 1
+> Updated `2026-12-03 05:14 UTC` | Engine: `gemini-3.5-flash-lite` | Clusters Synthesized: 1
 
 ## Preparation / Timeline / Mock
 
-* **Common Concept Thread Across Subjects/Dates:** Integrated dual-target preparation—building foundational speed for Prelims while simultaneously training high-level reasoning/DI for Mains during the early 250+ day window, backed by systematic tracking across multiple mock platforms (Oliveboard, PracticeMock, Guidely, Smartkeeda).
-* **Recurring Bottlenecks or Mistakes:** Compartmentalizing Prelims and Mains as sequential phases instead of parallel tracks, and failing to systematically log and diagnose weak areas immediately after taking mocks during Phase 1.
-* **Concrete Study Drill (Weekly Baseline Audit Drill):** Every Sunday, complete 1 sectional mock and 1 Mains-level Puzzle/DI set. Immediately update the Mock Scoreboard with score, percentile, and specific weak area, then spend the first 90 minutes of Monday re-solving every incorrect or unattempted question without a timer.
+* **Common Concept Thread:** Transitioning from the current Foundation Phase (December 2026) to high-frequency sectional mocks across platforms like Oliveboard and PracticeMock with ~255 days remaining until Prelims.
+* **Recurring Bottlenecks or Mistakes:** Delaying full-length mock integration until the completion of the syllabus, leading to poor time management and unaddressed weak areas in early attempts.
+* **Concrete Study Drill:** Take one sectional baseline mock every Sunday, immediately log the score, percentile, and weakest area into the scoreboard, and build a 3-day error-remediation log before attempting the next concept module.

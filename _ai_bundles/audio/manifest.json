@@ -1,6 +1,67 @@
 {
-  "last_generated_date": "2026-12-02",
+  "last_generated_date": "2026-12-03",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-03",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Interview and Group Exercise Initiation Drill",
+      "date": "2026-12-03",
+      "topics": [
+        "Interview Opening",
+        "Group Exercise Prompts",
+        "PREP Framework",
+        "Banking Current Affairs"
+      ],
+      "script_model": "gemini-3.5-flash-lite",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-03.mp3",
+      "pages_path": "_ai_bundles/audio/interview-drill-2026-12-03.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-12-03.mp3",
+      "transcript": [
+        "Panelist: Welcome to your SBI Probationary Officer interview simulation. Today we will practice initiating high-impact conversations for both your personal interview and the group exercise. Let us begin with your opening introduction.",
+        "Coach: Thank you for having me. I am ready to test my opening strategies using the PREP framework.",
+        "Panelist: Fantastic. Here is your first prompt. Imagine you are seated before the main interview panel and the chairperson asks you to introduce yourself. Pause your audio here, speak your response for thirty seconds, and then press play to hear our model opener.",
+        "Coach: I will pause right now and deliver my introduction focusing on my academic foundation in finance and my readiness for a public sector banking career.",
+        "Panelist: Here is a crisp model opener using PREP. My point is that my rigorous analytical background in commerce makes me an ideal fit for the fast-paced credit risk environment at State Bank of India. For instance, managing complex financial data during my graduation taught me attention to detail, which I can immediately apply to core retail banking operations.",
+        "Coach: That model opener was concise and impactful. I noticed how it tied personal background directly back to the bank's core operational needs.",
+        "Panelist: Moving to our second prompt, let us look at the group exercise round. The panel has given your group a topic on digital currency adoption and financial inclusion. Pause your audio here, speak your opening sentence to take the lead respectfully, and press play.",
+        "Coach: I am pausing now to deliver a structured initiation statement that frames the group discussion around accessibility and security.",
+        "Panelist: Here is a strong model opener for the group exercise. I propose we structure our discussion by first examining the rural reach of central bank digital currencies and then analyzing potential cybersecurity challenges. By dividing our agenda this way, we can ensure a comprehensive debate within our allotted time.",
+        "Coach: That sets a clear collaborative tone while establishing leadership without dominating the floor.",
+        "Panelist: Keep practicing these structured framework drills daily to build your natural conversational reflex for the upcoming SBI PO selection process."
+      ],
+      "size_kb": 1000.7
+    },
+    {
+      "id": "daily-briefing-2026-12-03",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Foundation Kickoff",
+      "date": "2026-12-03",
+      "topics": [
+        "Timeline and Prelims Countdown",
+        "Spaced Revision Drills",
+        "Sectional Baseline Mocks",
+        "English Adjectives Error Spotting"
+      ],
+      "script_model": "gemini-3.5-flash-lite",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-03.mp3",
+      "pages_path": "_ai_bundles/audio/daily-briefing-2026-12-03.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-12-03.mp3",
+      "transcript": [
+        "Host: Welcome back everyone to our daily SBI PO 2027 prep session. With two hundred fifty-five days left until prelims, how should we kick off today?",
+        "Mentor: Right into foundation phase execution. We have zero interval drills due today, so our absolute priority is transitioning smoothly from pure theory into high frequency sectional mocks.",
+        "Host: That makes total sense. I remember the common bottleneck is students waiting too long to start mocks. What is our concrete study drill for this week?",
+        "Mentor: Take one sectional baseline mock every Sunday without fail. Immediately log your scores, percentile, and weakest areas into the scoreboard before touching new modules.",
+        "Host: Building a three day error remediation log right after. And what about our recent distilled notes on English grammar?",
+        "Mentor: Spot on. We just wrapped up comprehensive adjective error spotting rules covering degrees of comparison, determiners, and participial forms. Master those like with like comparison rules.",
+        "Host: Such a solid framework for today. Clear out those baseline mocks, log every single mistake, and lock down our English syntax rules.",
+        "Mentor: Exactly right. Stay relentless with your daily mixed quant data interpretation and mains puzzles practice. Let us get to work."
+      ],
+      "size_kb": 593.1
+    },
     {
       "id": "interview-drill-2026-12-02",
       "kind": "interview",
@@ -184,5 +245,5 @@
       "size_kb": 848.7
     }
   ],
-  "updated_at": "2026-12-02T03:54:54Z"
+  "updated_at": "2026-12-03T05:20:55Z"
 }

@@ -1,12 +1,12 @@
 # Weak Areas & Mistake Radar
 
-> Auto-generated on `2026-12-02` | Tracked Mistakes: **0**
+> Auto-generated on `2026-12-03` | Tracked Mistakes: **0**
 
 ## 🔥 Due Today for Spaced Revision
 - No interval drills due today; focus on top recurring weak topics below.
 
 ## Top Recurring Weak Topics
-- No `[TRACK | ...]` or mock errors logged yet.
+- No `[TRACK | ...]` or implicit cognitive traps logged yet.
 
 ## Error Type Breakdown
 - Pending first tracked session.
