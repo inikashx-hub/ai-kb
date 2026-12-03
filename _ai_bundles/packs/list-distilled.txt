@@ -1,12 +1,14 @@
 # Subject Pack List: distilled (<=30 KB · Oldest-First)
 
-## distilled-all (All Distilled Knowledge (All Subjects) | 3 part(s))
+## distilled-all (All Distilled Knowledge (All Subjects) | 4 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p1.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p2.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p3.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p4.md
 
-## distilled-kb-patterns (KB Examiner Pattern Analyses (Pre-Cached) | 1 part(s))
+## distilled-kb-patterns (KB Examiner Pattern Analyses (Pre-Cached) | 2 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns-p2.md
 
 ## distilled-english (Distilled — English | 1 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-english-p1.md

@@ -1,4 +1,4 @@
-# Subject Pack: distilled-kb-patterns (Part 1/1 · Oldest-First)
+# Subject Pack: distilled-kb-patterns (Part 1/2 · Oldest-First)
 
 
 ---
@@ -160,11 +160,11 @@ Across all **642 entries**, questions fall into seven distinct examiner archetyp
 ---
 ## FILE: `distilled/kb/document-patterns-master.md`
 
-# Examiner Pattern Index: document (2/18 Chapters Ready)
+# Examiner Pattern Index: document (3/18 Chapters Ready)
 
 - **1. RBI & Monetary Policy:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md
 - **2. Banking & Financial Awareness:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md
-- **3. Indian Economy & Union Budget:** *(Queued for next run)*
+- **3. Indian Economy & Union Budget:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md
 - **4. Government Schemes & Initiatives:** *(Queued for next run)*
 - **5. Appointments & Resignations:** *(Queued for next run)*
 - **6. Awards & Honours:** *(Queued for next run)*

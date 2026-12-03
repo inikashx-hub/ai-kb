@@ -16,7 +16,13 @@
       "path": "distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
       "model": "gemini-4-hydrogen",
       "updated_at": "2026-12-03T06:21:10Z"
+    },
+    "document-ch03": {
+      "sha1": "cd7a82d6387cece9bb5eeafc279bbe6076f6e7c3",
+      "path": "distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
+      "model": "gemini-4-hydrogen",
+      "updated_at": "2026-12-03T09:29:24Z"
     }
   },
-  "updated_at": "2026-12-03T09:03:03Z"
+  "updated_at": "2026-12-03T09:29:25Z"
 }
