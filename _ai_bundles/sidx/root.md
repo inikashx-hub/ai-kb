@@ -7,8 +7,8 @@
 - Semantic Cluster Map (3 clusters): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt
 
 [KB_PATTERNS]
-- Pattern Analysis: 1. RBI & Monetary Policy (document) -> Ch01. : https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p3.md
-- Pattern Analysis: 1. RBI & Monetary Policy (document) -> Ch01. : https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns-p1.md
+- Pattern Analysis: 1. RBI & Monetary Policy (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns-p1.md
+- Pattern Analysis: 2. Banking & Financial Awareness (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns-p1.md
 
 [SUBJECT_CATALOGS]
 - Core Semantic (4 topic(s), 1.3KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-core-semantic.md
@@ -21,8 +21,8 @@ U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semant
 U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/preparation-timeline-mock.md
 U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/weak-areas-mistake.md
 U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
-U5: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p3.md
-U6: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns-p1.md
+U5: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns-p1.md
+U6: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p3.md
 U7: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p1.md
 U8: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-english-p1.md
 U9: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous-p1.md
@@ -72,11 +72,11 @@ U49: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 - U2 | [core-semantic] Cluster: Preparation / Timeline / Mock (1 part(s)) | Sec: core • KW: preparation, timeline, mock, scoreboard
 - U3 | [core-semantic] Cluster: Weak / Areas / Mistake (1 part(s)) | Sec: core • KW: weak, areas, mistake, radar
 - U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s)) | Sec: Mentor Profile; Weak Areas; Daily Practice Brief • KW: mentor, daily, brief, weak, mistake, radar, mock, scoreboard
-- U5,U5 | [distilled] Pattern Analysis: 1. RBI & Monetary Policy (document) -> Ch01.  (2 part(s), 41KB) | Sec: Pattern Analysis: 1. RBI & Monetary Policy (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); 2. Question-Setting Archetypes & Ex
-- U6,U6 | [distilled] Pattern Analysis: 1. RBI & Monetary Policy (document) -> Ch01.  (2 part(s), 41KB) | Sec: Pattern Analysis: 1. RBI & Monetary Policy (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); 2. Question-Setting Archetypes & Ex
+- U5,U6 | [distilled] Pattern Analysis: 1. RBI & Monetary Policy (document) (2 part(s), 41KB) | Sec: Pattern Analysis: 1. RBI & Monetary Policy (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); 2. Question-Setting Archetypes & Ex
+- U5,U6 | [distilled] Pattern Analysis: 2. Banking & Financial Awareness (document) (2 part(s), 41KB) | Sec: Pattern Analysis: 2. Banking & Financial Awareness (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); Key Multi-Year Trajectory •
 - U7,U8 | [distilled] Adjectives (Distilled) (2 part(s), 25KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • KW: adjectives, key, formulas
 - U7,U9 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (2 part(s), 39KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: banking, insurance, general, awareness,
-- U6,U5 | [distilled] Examiner Pattern Index: document (2/18 Chapters Ready) (2 part(s), 41KB) | Sec: Examiner Pattern Index: document (2/18 Chapters Ready) • KW: examiner, pattern, index, document, chapters, ready, kb, patterns
+- U5,U6 | [distilled] Examiner Pattern Index: document (2/18 Chapters Ready) (2 part(s), 41KB) | Sec: Examiner Pattern Index: document (2/18 Chapters Ready) • KW: examiner, pattern, index, document, chapters, ready, kb, patterns
 - U7,U9 | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (2 part(s), 39KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: fixing, actions, workflow, errors, min, code, key,
 - U7,U9 | [distilled] Knowledge Base (Distilled) (2 part(s), 39KB) | Sec: Knowledge Base (Distilled); Knowledge Base • KW: knowledge, base
 - U7,U9 | [distilled] Optimizing Two-Step LLM Routing (Distilled) (2 part(s), 39KB) | Sec: Optimizing Two-Step LLM Routing (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: optimizing, two-step, llm, routing, url, min, key, conce
