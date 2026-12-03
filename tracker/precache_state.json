@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "daily_brief_date": "",
+  "topics": {
+    "english-adjectives": {}
+  },
+  "kb_chapters": {
+    "document-ch01": {
+      "sha1": "df20b27318c1749261ef11c6a96bc90ea1be6246",
+      "path": "distilled/kb/document-ch01-rbi-monetary-policy-pattern.md",
+      "model": "gemini-4-hydrogen",
+      "updated_at": "2026-12-03T06:19:20Z"
+    },
+    "document-ch02": {
+      "sha1": "d2cfd4cb66458c4fe9374dcd14acf4ca5c790365",
+      "path": "distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
+      "model": "gemini-4-hydrogen",
+      "updated_at": "2026-12-03T06:21:10Z"
+    }
+  },
+  "updated_at": "2026-12-03T06:22:01Z"
+}

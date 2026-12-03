@@ -1,6 +1,8 @@
 {
   "pacific_date": "2026-12-02",
-  "counts": {},
+  "counts": {
+    "gemini-4-hydrogen": 2
+  },
   "exhausted": {},
-  "updated_at": "2026-12-03T05:48:41Z"
+  "updated_at": "2026-12-03T06:22:01Z"
 }
