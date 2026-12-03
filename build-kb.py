@@ -1916,11 +1916,7 @@ def build_journey_payload(journal: dict) -> dict:
         "error_breakdown": sorted(error_counts.items(), key=lambda x: x[1], reverse=True),
     }
 
-
-python
 DAILY_DECK_PATH = CORE_DIR / "Daily Rapid-Fire Deck.json"
-
-
 def build_interview_scenarios(journal: dict) -> list[dict]:
     deck = load_json_safe(DAILY_DECK_PATH, {})
     daily_items = [
