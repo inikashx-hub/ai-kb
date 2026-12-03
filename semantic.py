@@ -10,8 +10,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:
+    ZoneInfo = None
 
 try:
     import numpy as np
@@ -25,9 +30,11 @@ CORE_DIR = Path("core")
 TRACKER_DIR = Path("tracker")
 
 JOURNAL_PATH = TRACKER_DIR / "journal.json"
+QUOTA_PATH = TRACKER_DIR / "quota_today.json"
 EMBEDDINGS_PATH = TRACKER_DIR / "embeddings.json"
 GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
 SYNTHESIS_PATH = CORE_DIR / "Semantic Synthesis.md"
+DAILY_BRIEF_NAME = "Daily Practice Brief.md"
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
 BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
@@ -89,6 +96,47 @@ STOPWORDS = {
 }
 
 
+def pacific_today_str() -> str:
+    if ZoneInfo is not None:
+        try:
+            return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+        except Exception:
+            pass
+    return datetime.now(timezone(timedelta(hours=-8))).date().isoformat()
+
+
+def load_quota_state() -> dict:
+    p_day = pacific_today_str()
+    if QUOTA_PATH.exists():
+        try:
+            data = json.loads(read_text_safe(QUOTA_PATH))
+            if isinstance(data, dict) and data.get("pacific_date") == p_day:
+                data.setdefault("counts", {})
+                data.setdefault("exhausted", {})
+                return data
+        except Exception:
+            pass
+    return {"pacific_date": p_day, "counts": {}, "exhausted": {}}
+
+
+def save_quota_state(qstate: dict) -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    qstate["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    QUOTA_PATH.write_text(json.dumps(qstate, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def record_quota_hit(qstate: dict, model: str, exhausted: bool = False) -> None:
+    counts = qstate.setdefault("counts", {})
+    counts[model] = int(counts.get(model, 0)) + 1
+    if exhausted:
+        qstate.setdefault("exhausted", {})[model] = True
+
+
+def is_daily_quota_error(full_err_txt: str) -> bool:
+    low = full_err_txt.lower()
+    return any(tok in low for tok in ("perday", "generaterequestsperday", "free_tier_requests", "rpd", "daily"))
+
+
 def sha1_text(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
 
@@ -109,6 +157,14 @@ def sanitize_slug(name: str) -> str:
 def canonical_subject(raw: str) -> str:
     s = sanitize_slug(raw)
     return SUBJECT_ALIASES.get(s, s)
+
+
+def parse_topic_mastery_subject(stem: str) -> str:
+    low = stem.lower()
+    for prefix in ("general-awareness-", "reasoning-", "english-", "maths-"):
+        if low.startswith(prefix):
+            return prefix.rstrip("-")
+    return "core"
 
 
 def encode_f16_b64(vec: list[float]) -> str:
@@ -176,7 +232,6 @@ def match_known_chapter(line: str, known_chapters: list[tuple[int, str]]) -> tup
     low = cleaned.lower()
     if "answer:" in low or cleaned.endswith("?") or " exam " in low:
         return None
-
     hits = []
     for num, ch_name in known_chapters:
         pat = rf"(?:^|\b)(?:0?{num}\.\s+)?{re.escape(ch_name)}(?:\s*\(\d+\)|\s*/\s*\d+\s*Qs.*)?(?=\s|$)"
@@ -200,7 +255,6 @@ def is_non_chat_compendium(text: str) -> bool:
 
 
 def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[int, str, str]]:
-    """Return list of (chapter_num, chapter_title, embed_text) aligned with build-kb.py."""
     known_chapters = extract_toc_chapters(txt)
     if known_chapters:
         sections: list[tuple[int, str, str]] = []
@@ -325,7 +379,7 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
     embed_units = []
     chats_journal = journal.get("chats", {})
 
-    # 1. Distilled study chats (miscellaneous excluded)
+    # 1. Distilled study chats (miscellaneous excluded; preserves SHA-1 when thought_shifts are absent)
     seen_chat_sources = set()
     for chat_rel, rec in chats_journal.items():
         subj = canonical_subject(rec.get("subject", "miscellaneous"))
@@ -365,10 +419,21 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
                     f"Facts: {s_facts}\n"
                     f"Mistakes: {s_mistakes}"
                 )
+                s_shifts = [
+                    f"{ts.get('subtype', '')} {ts.get('habit', '')} -> {ts.get('trigger', '')}".strip()
+                    for ts in (s.get("thought_shifts") or [])
+                    if isinstance(ts, dict) and ts.get("habit") and ts.get("trigger")
+                ]
+                s_subtypes = [str(st).strip() for st in (s.get("solved_subtypes") or []) if str(st).strip()]
+                if s_shifts:
+                    raw_seg_txt += f"\nThoughtShifts: {' | '.join(s_shifts)}"
+                if s_subtypes:
+                    raw_seg_txt += f"\nSubtypes: {', '.join(s_subtypes)}"
+
                 prefixed, sha = make_embed_payload(raw_seg_txt)
                 uid = f"{chat_rel}#seg{s_idx:03d}"
                 unit_ids.append(uid)
-                all_seg_texts.append(raw_seg_txt[:500])
+                all_seg_texts.append(raw_seg_txt[:550])
                 embed_units.append({
                     "unit_id": uid,
                     "doc_id": chat_rel,
@@ -392,6 +457,17 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
                 f"Facts: {facts}\n"
                 f"Mistakes: {mistakes}"
             )
+            r_shifts = [
+                f"{ts.get('subtype', '')} {ts.get('habit', '')} -> {ts.get('trigger', '')}".strip()
+                for ts in (rec.get("thought_shifts") or [])
+                if isinstance(ts, dict) and ts.get("habit") and ts.get("trigger")
+            ]
+            r_subtypes = [str(st).strip() for st in (rec.get("solved_subtypes") or []) if str(st).strip()]
+            if r_shifts:
+                raw_txt += f"\nThoughtShifts: {' | '.join(r_shifts)}"
+            if r_subtypes:
+                raw_txt += f"\nSubtypes: {', '.join(r_subtypes)}"
+
             prefixed, sha = make_embed_payload(raw_txt)
             unit_ids.append(chat_rel)
             embed_units.append({
@@ -422,7 +498,7 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
             "unit_ids": unit_ids,
         })
 
-    # 2. Un-distilled raw study chats & compendiums inside chats/ (miscellaneous excluded)
+    # 2. Un-distilled raw study chats & compendiums inside chats/
     if CHATS_DIR.exists():
         for p in sorted(CHATS_DIR.rglob("*")):
             if (
@@ -470,31 +546,34 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
             docs.append(doc)
             embed_units.append({"unit_id": rel, "doc_id": rel, "label": "", "date": "", "text": prefixed, "sha1": sha})
 
-    # 3. Core study docs (excluding Semantic Synthesis itself)
+    # 3. Core study docs + topic-mastery cognitive profiles (skip Semantic Synthesis & Daily Practice Brief)
     if CORE_DIR.exists():
         for p in sorted(CORE_DIR.rglob("*")):
             if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
                 continue
-            rel = p.relative_to(Path(".")).as_posix()
-            if p.name == SYNTHESIS_PATH.name:
+            if p.name in {SYNTHESIS_PATH.name, DAILY_BRIEF_NAME}:
                 continue
+            rel = p.relative_to(Path(".")).as_posix()
             txt = read_text_safe(p).strip()
             if not txt:
                 continue
+            is_tm = "topic-mastery" in p.parts
             clean_title = clean_display_title(p.stem)
-            raw_txt = f"Core Document: {clean_title}\n{txt[:MAX_EMBED_TEXT_CHARS]}"
+            doc_type = "topic_mastery" if is_tm else "core"
+            subj = parse_topic_mastery_subject(p.stem) if is_tm else "core"
+            raw_txt = f"{'Topic Mastery' if is_tm else 'Core Document'}: {clean_title}\n{txt[:MAX_EMBED_TEXT_CHARS]}"
             prefixed, sha = make_embed_payload(raw_txt)
             doc = {
                 "doc_id": rel,
-                "doc_type": "core",
-                "subject": "core",
+                "doc_type": doc_type,
+                "subject": subj,
                 "title": clean_title,
                 "date": "",
                 "source_rel": rel,
                 "distilled_rel": rel,
                 "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
                 "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
-                "concepts": tokenize(clean_title)[:6],
+                "concepts": tokenize(clean_title)[:8],
                 "summary": txt[:260].replace("\n", " "),
                 "embed_text": raw_txt,
                 "sha1": sha,
@@ -504,7 +583,7 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
             docs.append(doc)
             embed_units.append({"unit_id": rel, "doc_id": rel, "label": "", "date": "", "text": prefixed, "sha1": sha})
 
-    # 4. KB compendiums (respects kb/<subject>/ subfolders)
+    # 4. KB compendiums
     if KB_DIR.exists():
         for p in sorted(KB_DIR.rglob("*")):
             if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
@@ -874,7 +953,7 @@ def cluster_documents(docs: list[dict], score_mat, mostly_dense: bool) -> list[d
 
 
 def compute_synthesis_hash(clusters: list[dict], doc_map: dict) -> str:
-    active = [c for c in clusters if c["size"] >= 2][:4]
+    active = [c for c in clusters if c["size"] >= 2][:8]
     payload = [
         {
             "slug": c["slug"],
@@ -885,9 +964,16 @@ def compute_synthesis_hash(clusters: list[dict], doc_map: dict) -> str:
     return sha1_text(json.dumps(payload, sort_keys=True))
 
 
-def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str, prev_graph: dict) -> tuple[str | None, str]:
+def synthesize_clusters(
+    clusters: list[dict],
+    doc_map: dict,
+    journal: dict,
+    api_key: str,
+    prev_graph: dict,
+    quota_state: dict,
+) -> tuple[str | None, str]:
     enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
-    active = [c for c in clusters if c["size"] >= 2][:4]
+    active = [c for c in clusters if c["size"] >= 2][:8]
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     synth_hash = compute_synthesis_hash(clusters, doc_map)
 
@@ -908,6 +994,7 @@ def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str, prev_
 
     env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
     models = env_models or DEFAULT_SYNTH_MODELS
+    chats_j = journal.get("chats", {})
 
     if enabled and api_key:
         blocks = []
@@ -915,19 +1002,26 @@ def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str, prev_
             member_notes = []
             for did in cl["doc_ids"][:8]:
                 d = doc_map[did]
-                member_notes.append(f"- [{d['subject']}] {d['title']}: {d['summary'][:240]}")
+                jrec = chats_j.get(did, {})
+                shifts = "; ".join(
+                    f"{ts.get('habit', '')} -> {ts.get('trigger', '')}"
+                    for ts in (jrec.get("thought_shifts") or [])[:2]
+                    if isinstance(ts, dict)
+                )
+                shift_str = f" | Shifts: {shifts}" if shifts else ""
+                member_notes.append(f"- [{d['subject']}] {d['title']}: {d['summary'][:200]}{shift_str}")
             blocks.append(
                 f"CLUSTER: {cl['label']} (slug: {cl['slug']}, subjects: {', '.join(cl['subjects'])})\n"
                 + "\n".join(member_notes)
             )
 
         prompt = (
-            "Synthesize cross-chat study patterns for an SBI PO 2027 aspirant.\n"
+            "Synthesize cross-chat study & cognitive patterns for an SBI PO 2027 aspirant.\n"
             "For each cluster below, write concise cross-URL insights: "
             "(1) common concept thread across subjects/dates, "
-            "(2) recurring bottlenecks or mistakes, and "
-            "(3) one concrete study drill.\n"
-            "Format cleanly in Markdown with ## headings per cluster.\n\n"
+            "(2) shared thought-process bottlenecks or recurring traps, and "
+            "(3) one concrete 5-second mental trigger / drill.\n"
+            "Format cleanly in Markdown with ## headings per cluster (keep total under 2,600 words).\n\n"
             + "\n\n".join(blocks)
         )
         body = json.dumps({
@@ -935,6 +1029,8 @@ def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str, prev_
         }).encode("utf-8")
 
         for model in models:
+            if quota_state.get("exhausted", {}).get(model):
+                continue
             url = (
                 f"https://generativelanguage.googleapis.com/v1beta/models/"
                 f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
@@ -943,6 +1039,7 @@ def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str, prev_
             try:
                 with urllib.request.urlopen(req, timeout=90) as resp:
                     raw = json.loads(resp.read().decode("utf-8"))
+                record_quota_hit(quota_state, model, exhausted=False)
                 cands = raw.get("candidates") or []
                 parts = (cands[0].get("content") or {}).get("parts") if cands else []
                 txt = (parts[0].get("text") or "").strip() if parts else ""
@@ -956,7 +1053,10 @@ def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str, prev_
                         out_md = out_md[: MAX_SYNTHESIS_CHARS - 20].rstrip() + "\n"
                     return out_md.rstrip() + "\n", synth_hash
             except urllib.error.HTTPError as e:
-                print(f"[WARN] Synthesis model {model} HTTP {e.code}")
+                err_txt = e.read().decode("utf-8", errors="ignore")
+                print(f"[WARN] Synthesis model {model} HTTP {e.code}: {err_txt[:220]}")
+                if e.code == 429:
+                    record_quota_hit(quota_state, model, exhausted=is_daily_quota_error(err_txt))
                 continue
             except Exception as e:
                 print(f"[WARN] Synthesis model {model} failed: {e}")
@@ -1000,6 +1100,7 @@ def main() -> None:
         except Exception:
             pass
 
+    quota_state = load_quota_state()
     docs, embed_units = collect_documents(journal)
     doc_map = {d["doc_id"]: d for d in docs}
     unit_labels = {u["unit_id"]: u["label"] for u in embed_units}
@@ -1095,7 +1196,7 @@ def main() -> None:
         neighbors[d1["doc_id"]] = top_links
 
     clusters = cluster_documents(docs, score_mat, mostly_dense)
-    synth_md, synth_hash = synthesize_clusters(clusters, doc_map, api_key, prev_graph)
+    synth_md, synth_hash = synthesize_clusters(clusters, doc_map, journal, api_key, prev_graph, quota_state)
     if synth_md is not None:
         SYNTHESIS_PATH.write_text(synth_md, encoding="utf-8")
 
@@ -1132,6 +1233,7 @@ def main() -> None:
         },
     }
     GRAPH_PATH.write_text(json.dumps(graph, indent=2, ensure_ascii=False), encoding="utf-8")
+    save_quota_state(quota_state)
 
     print(
         f"semantic.py complete ({EMBED_MODEL}, numpy={np is not None}): study_docs={len(docs)}, "
