@@ -8,14 +8,20 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:
+    ZoneInfo = None
 
 CHATS_DIR = Path("chats")
 DISTILLED_DIR = Path("distilled")
 TRACKER_DIR = Path("tracker")
 CORE_DIR = Path("core")
 JOURNAL_PATH = TRACKER_DIR / "journal.json"
+QUOTA_PATH = TRACKER_DIR / "quota_today.json"
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
 BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
@@ -53,8 +59,9 @@ MAX_UNIT_CHARS = 42_000
 PACK_MAX_UNITS = 6
 PACK_MAX_CHARS = 75_000
 MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", os.environ.get("MAX_DISTILL_PER_RUN", "16")))
+DISTILL_UPGRADE_CALLS = int(os.environ.get("DISTILL_UPGRADE_CALLS", "2"))
 RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "15.0"))
-MEGA_DISTILLED_SPLIT_CHARS = 22_000
+MEGA_DISTILLED_SPLIT_CHARS = 21_000
 COMPENDIUM_MIN_CHARS = 40_000
 
 DEFAULT_MODELS = [
@@ -121,14 +128,20 @@ CANONICAL_TOPICS = {
 }
 
 SYSTEM_INSTRUCTION = (
-    "You are distilling study chats (or turn segments of long 1M-token threads) "
-    "for an SBI PO 2027 aspirant.\n"
+    "You are distilling interactive problem-solving study segments for an SBI PO 2027 aspirant.\n"
+    "In each turn pair, the User typically shares a question PLUS their thought process/attempt, "
+    "and the Model diagnoses it and shares the optimal thought process.\n"
     "Follow these strict rules:\n"
-    "1. Preserve every numerical edge case, shortcut, formula, and concept nuance accurately.\n"
-    "2. Never omit any unit provided in the batch; echo each unit's exact unit_id verbatim.\n"
-    "3. Extract any explicit [TRACK | ...] tags and mock scorecards into 'mistakes' and 'mocks'.\n"
-    "4. Normalize 'mistakes[].subject' to one of Quant, Reasoning, English, GA "
-    "and normalize 'mistakes[].topic' to the closest canonical topic below:\n"
+    "1. Echo each unit's exact unit_id verbatim; never omit any unit.\n"
+    "2. Preserve every numerical edge case, shortcut, formula, and concept nuance accurately in key_facts.\n"
+    "3. Compare User's stated attempt vs. Model's method to extract:\n"
+    "   - thought_shifts (up to 4 high-signal items): subtype, User's mental habit/stumble, and optimal 5-second trigger.\n"
+    "   - solved_subtypes (up to 6 concise labels marked '(Clean)' or '(Struggled)').\n"
+    "   - active_recall (1-2 crisp trap check Q&As from problems where User stumbled).\n"
+    "4. Extract explicit [TRACK | ...] tags and mock scorecards into mistakes and mocks.\n"
+    "   Even WITHOUT [TRACK], extract up to 2-3 highest-signal implicit conceptual traps or slow brute-force habits "
+    "revealed in User's thought process into mistakes (skip trivial arithmetic typos unless recurring).\n"
+    "5. Normalize mistakes[].subject to Quant, Reasoning, English, or GA, and mistakes[].topic to the closest canonical topic:\n"
     + "\n".join(f"   - {subj}: {', '.join(topics)}" for subj, topics in CANONICAL_TOPICS.items())
 )
 
@@ -144,6 +157,30 @@ RESPONSE_SCHEMA = {
                     "summary": {"type": "STRING"},
                     "key_facts": {"type": "ARRAY", "items": {"type": "STRING"}},
                     "concepts": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "solved_subtypes": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "thought_shifts": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "subtype": {"type": "STRING"},
+                                "habit": {"type": "STRING"},
+                                "trigger": {"type": "STRING"},
+                            },
+                            "required": ["subtype", "habit", "trigger"],
+                        },
+                    },
+                    "active_recall": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "q": {"type": "STRING"},
+                                "a": {"type": "STRING"},
+                            },
+                            "required": ["q", "a"],
+                        },
+                    },
                     "mistakes": {
                         "type": "ARRAY",
                         "items": {
@@ -173,12 +210,58 @@ RESPONSE_SCHEMA = {
                         },
                     },
                 },
-                "required": ["unit_id", "summary", "key_facts", "concepts", "mistakes", "mocks"],
+                "required": [
+                    "unit_id",
+                    "summary",
+                    "key_facts",
+                    "concepts",
+                    "solved_subtypes",
+                    "thought_shifts",
+                    "active_recall",
+                    "mistakes",
+                    "mocks",
+                ],
             },
         }
     },
     "required": ["items"],
 }
+
+
+def pacific_today_str() -> str:
+    if ZoneInfo is not None:
+        try:
+            return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+        except Exception:
+            pass
+    return datetime.now(timezone(timedelta(hours=-8))).date().isoformat()
+
+
+def load_quota_state() -> dict:
+    p_day = pacific_today_str()
+    if QUOTA_PATH.exists():
+        try:
+            data = json.loads(QUOTA_PATH.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(data, dict) and data.get("pacific_date") == p_day:
+                data.setdefault("counts", {})
+                data.setdefault("exhausted", {})
+                return data
+        except Exception:
+            pass
+    return {"pacific_date": p_day, "counts": {}, "exhausted": {}}
+
+
+def save_quota_state(qstate: dict) -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    qstate["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    QUOTA_PATH.write_text(json.dumps(qstate, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def record_quota_hit(qstate: dict, model: str, exhausted: bool = False) -> None:
+    counts = qstate.setdefault("counts", {})
+    counts[model] = int(counts.get(model, 0)) + 1
+    if exhausted:
+        qstate.setdefault("exhausted", {})[model] = True
 
 
 def sha1_text(text: str) -> str:
@@ -306,7 +389,6 @@ def infer_subject(rel_path: str) -> str:
 
 
 def find_user_turn_offsets(text: str) -> list[int]:
-    """CommonMark fence-aware detector for ## User turn boundaries."""
     offsets: list[int] = []
     in_fence = False
     fence_char = ""
@@ -333,12 +415,10 @@ def find_user_turn_offsets(text: str) -> list[int]:
 
 
 def is_non_chat_compendium(text: str) -> bool:
-    """Detect oversized reference books/question banks accidentally placed in chats/."""
     if len(text) <= COMPENDIUM_MIN_CHARS:
         return False
     if find_user_turn_offsets(text) or re.search(r"(?m)^##\s+Model\b", text):
         return False
-
     head = text[:30_000]
     head_low = head.lower()
     if "table of contents" in head_low or "included topic chapters" in head_low:
@@ -368,7 +448,7 @@ def discover_chat_files() -> list[dict]:
         if len(txt) < 40:
             continue
         if is_non_chat_compendium(txt):
-            print(f"[INFO] Skipping non-chat compendium in chats/ (handled by semantic.py & build-kb.py): {rel}")
+            print(f"[INFO] Skipping non-chat compendium in chats/: {rel}")
             continue
         ts, d_str = resolve_timestamp_and_date(txt, rel, p, git_dates)
         out.append({
@@ -521,6 +601,9 @@ def extractive_fallback(unit: dict) -> dict:
         "summary": summary,
         "key_facts": bullets[:5],
         "concepts": concepts,
+        "solved_subtypes": [],
+        "thought_shifts": [],
+        "active_recall": [],
         "mistakes": parse_explicit_tracks(text),
         "mocks": [],
         "model": "extractive",
@@ -544,6 +627,7 @@ def call_gemini_pack(
     api_key: str,
     disabled_models: set[str],
     rpm_limited_counts: Counter,
+    quota_state: dict,
 ) -> tuple[list[dict] | None, str]:
     payload_blocks = []
     for idx, u in enumerate(pack_units, 1):
@@ -559,8 +643,15 @@ def call_gemini_pack(
 
     prompt = (
         f"Distill all {len(pack_units)} units below into the JSON schema.\n"
-        "For each item: summary (2-4 dense sentences), key_facts (3-6 concrete takeaways/formulas/shortcuts), "
-        "concepts (5-10 lowercase keywords), mistakes, and mocks.\n\n"
+        "For each item:\n"
+        "- summary: 2-4 dense sentences covering problems solved and core takeaways\n"
+        "- key_facts: 4-8 concrete shortcuts, formulas, rules, or edge cases\n"
+        "- concepts: 5-10 lowercase keywords/subtopic tags\n"
+        "- solved_subtypes: up to 6 concise archetypes marked '(Clean)' or '(Struggled)'\n"
+        "- thought_shifts: up to 4 {subtype, habit, trigger} comparing User's attempt vs Model's 5s optimal trigger\n"
+        "- active_recall: 1-2 crisp trap-check {q, a} pairs from stumbled questions\n"
+        "- mistakes: explicit [TRACK] + up to 2-3 highest-signal implicit traps/slow habits (no trivial typos)\n"
+        "- mocks: any logged mock scorecards\n\n"
         + "\n".join(payload_blocks)
     )
 
@@ -574,7 +665,7 @@ def call_gemini_pack(
     }).encode("utf-8")
 
     for model in models:
-        if model in disabled_models:
+        if model in disabled_models or quota_state.get("exhausted", {}).get(model):
             continue
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
@@ -591,6 +682,7 @@ def call_gemini_pack(
             try:
                 with urllib.request.urlopen(req, timeout=180) as resp:
                     raw = json.loads(resp.read().decode("utf-8"))
+                record_quota_hit(quota_state, model, exhausted=False)
                 cands = raw.get("candidates") or []
                 parts = (cands[0].get("content") or {}).get("parts") if cands else []
                 cand = (parts[0].get("text") or "") if parts else ""
@@ -609,9 +701,11 @@ def call_gemini_pack(
                     break
                 if e.code == 429:
                     if is_daily_quota_error(full_err):
-                        print(f"[INFO] Disabling {model} for remainder of run (daily quota reached).")
+                        print(f"[INFO] Disabling {model} for remainder of Pacific day (daily quota reached).")
                         disabled_models.add(model)
+                        record_quota_hit(quota_state, model, exhausted=True)
                         break
+                    record_quota_hit(quota_state, model, exhausted=False)
                     rpm_limited_counts[model] += 1
                     if retry == 0:
                         time.sleep(16.0)
@@ -638,7 +732,7 @@ def load_journal() -> dict:
                 return data
         except Exception:
             pass
-    return {"version": 3, "updated_at": "", "chats": {}}
+    return {"version": 4, "updated_at": "", "chats": {}}
 
 
 def compute_distilled_base_path(item: dict) -> Path:
@@ -651,8 +745,22 @@ def compute_distilled_base_path(item: dict) -> Path:
 
 def render_segment_markdown(seg: dict, subj: str) -> str:
     out = [f"### {seg['turn_range']} (`{seg['model']}`)", seg.get("summary", "").strip(), ""]
+    if seg.get("solved_subtypes"):
+        out.append(f"- **Subtypes:** {', '.join(seg['solved_subtypes'][:6])}")
     for kf in seg.get("key_facts", []):
         out.append(f"- {kf}")
+    for ts in seg.get("thought_shifts", []):
+        sub = str(ts.get("subtype", "")).strip()
+        hab = str(ts.get("habit", "")).strip()
+        trg = str(ts.get("trigger", "")).strip()
+        if hab and trg:
+            lbl = f"[{sub}] " if sub else ""
+            out.append(f"- **Thought Shift {lbl}:** `{hab}` → **{trg}**")
+    for ar in seg.get("active_recall", []):
+        q = str(ar.get("q", "")).strip()
+        a = str(ar.get("a", "")).strip()
+        if q and a:
+            out.append(f"- **Trap Check:** {q} *(Ans: {a})*")
     for m in seg.get("mistakes", []):
         out.append(
             f"- **Drill [{m.get('subject', subj)} / {m.get('topic', 'General')} · {m.get('error', 'Review')}]:** {m.get('action', '')}"
@@ -696,6 +804,18 @@ def write_distilled_cards(item: dict, chat_rec: dict, old_part_paths: list[str])
             lines.extend(["## Summary", chat_rec.get("summary", "").strip(), "", "## Key Takeaways & Formulas"])
             for kf in chat_rec.get("key_facts", []):
                 lines.append(f"- {kf}")
+            if chat_rec.get("solved_subtypes"):
+                lines.extend(["", "## Solved Subtypes", "- " + ", ".join(chat_rec["solved_subtypes"][:10])])
+            if chat_rec.get("thought_shifts"):
+                lines.extend(["", "## Thought-Process Shifts (Habit → 5s Trigger)"])
+                for ts in chat_rec["thought_shifts"][:8]:
+                    sub = str(ts.get("subtype", "")).strip()
+                    lbl = f"**[{sub}]** " if sub else ""
+                    lines.append(f"- {lbl}`{ts.get('habit', '')}` → **{ts.get('trigger', '')}**")
+            if chat_rec.get("active_recall"):
+                lines.extend(["", "## Active-Recall Trap Checks"])
+                for ar in chat_rec["active_recall"][:4]:
+                    lines.append(f"- **Q:** {ar.get('q', '')} — *Ans:* {ar.get('a', '')}")
             if chat_rec.get("mistakes"):
                 lines.extend(["", "## Mistakes & Drills"])
                 for m in chat_rec["mistakes"]:
@@ -721,7 +841,7 @@ def write_distilled_cards(item: dict, chat_rec: dict, old_part_paths: list[str])
     cur_buf = []
     cur_len = 0
     for blk in part_blocks:
-        if cur_buf and cur_len + len(blk) > 19_000:
+        if cur_buf and cur_len + len(blk) > 18_500:
             part_chunks.append(cur_buf)
             cur_buf = []
             cur_len = 0
@@ -774,12 +894,18 @@ def rebuild_core_trackers(journal: dict) -> None:
 
     all_mistakes = []
     all_mocks = []
+    recent_shifts = []
     topic_counts: Counter = Counter()
     error_counts: Counter = Counter()
     latest_topic_action: dict[tuple[str, str], dict] = {}
 
     for rel, rec in chats.items():
         d_str = rec.get("date", "")
+        r_subj = rec.get("subject", "general")
+        for ts in (rec.get("thought_shifts") or [])[:4]:
+            if ts.get("habit") and ts.get("trigger"):
+                recent_shifts.append((d_str, r_subj, ts.get("subtype", ""), ts["habit"], ts["trigger"]))
+
         for m in rec.get("mistakes", []):
             subj, topic = canonicalize_subject_and_topic(
                 m.get("subject") or rec.get("subject") or "General",
@@ -844,7 +970,7 @@ def rebuild_core_trackers(journal: dict) -> None:
         for (subj, topic), cnt in topic_counts.most_common(15):
             radar.append(f"- **{subj} → {topic}** ({cnt}x)")
     else:
-        radar.append("- No `[TRACK | ...]` or mock errors logged yet.")
+        radar.append("- No `[TRACK | ...]` or implicit cognitive traps logged yet.")
 
     radar.extend(["", "## Error Type Breakdown"])
     if error_counts:
@@ -852,6 +978,13 @@ def rebuild_core_trackers(journal: dict) -> None:
             radar.append(f"- **{err}:** {cnt}")
     else:
         radar.append("- Pending first tracked session.")
+
+    if recent_shifts:
+        radar.extend(["", "## Recent Thought-Process Shifts (Habit → 5s Trigger)"])
+        recent_shifts.sort(key=lambda x: x[0], reverse=True)
+        for d_s, sub_s, stype, hab, trg in recent_shifts[:12]:
+            lbl = f" ({stype})" if stype else ""
+            radar.append(f"- `{d_s}` **[{sub_s}]{lbl}** `{hab[:90]}` → **{trg[:120]}**")
 
     radar.extend(["", "## Recent Mistake Log & Action Drills"])
     for e in sorted(all_mistakes, key=lambda x: x["date"], reverse=True)[:30]:
@@ -919,6 +1052,9 @@ def migrate_legacy_entry(prev: dict | None, item: dict, segments: list[dict]) ->
             "summary": prev.get("summary", ""),
             "key_facts": prev.get("key_facts", []),
             "concepts": prev.get("concepts", []),
+            "solved_subtypes": prev.get("solved_subtypes", []),
+            "thought_shifts": prev.get("thought_shifts", []),
+            "active_recall": prev.get("active_recall", []),
             "mistakes": prev.get("mistakes", []),
             "mocks": prev.get("mocks", []),
             "distilled_at": prev.get("distilled_at", ""),
@@ -927,14 +1063,13 @@ def migrate_legacy_entry(prev: dict | None, item: dict, segments: list[dict]) ->
 
 
 def merge_chat_segments(item: dict, seg_records: list[dict]) -> dict:
-    concepts = []
-    seen_c = set()
-    key_facts = []
-    seen_kf = set()
-    mistakes = []
-    seen_m = set()
-    mocks = []
-    seen_mk = set()
+    concepts, seen_c = [], set()
+    key_facts, seen_kf = [], set()
+    solved_subtypes, seen_st = [], set()
+    thought_shifts, seen_ts = [], set()
+    active_recall, seen_ar = [], set()
+    mistakes, seen_m = [], set()
+    mocks, seen_mk = [], set()
     models_used = Counter()
 
     for s in reversed(seg_records):
@@ -949,6 +1084,29 @@ def merge_chat_segments(item: dict, seg_records: list[dict]) -> dict:
             if kfs and kfs not in seen_kf:
                 seen_kf.add(kfs)
                 key_facts.append(kfs)
+        for st in s.get("solved_subtypes", []):
+            sts = str(st).strip()
+            if sts and sts.lower() not in seen_st:
+                seen_st.add(sts.lower())
+                solved_subtypes.append(sts)
+        for ts in s.get("thought_shifts", []):
+            if not isinstance(ts, dict):
+                continue
+            key = (str(ts.get("subtype", "")).lower(), str(ts.get("habit", "")).lower()[:60])
+            if key not in seen_ts and ts.get("habit") and ts.get("trigger"):
+                seen_ts.add(key)
+                thought_shifts.append({
+                    "subtype": str(ts.get("subtype", "")).strip(),
+                    "habit": str(ts.get("habit", "")).strip(),
+                    "trigger": str(ts.get("trigger", "")).strip(),
+                })
+        for ar in s.get("active_recall", []):
+            if not isinstance(ar, dict):
+                continue
+            qk = str(ar.get("q", "")).strip()
+            if qk and qk.lower() not in seen_ar and ar.get("a"):
+                seen_ar.add(qk.lower())
+                active_recall.append({"q": qk, "a": str(ar.get("a", "")).strip()})
         for m in s.get("mistakes", []):
             mk_key = (m.get("subject", "").lower(), m.get("topic", "").lower(), m.get("error", "").lower(), m.get("action", "").lower())
             if mk_key not in seen_m:
@@ -989,11 +1147,83 @@ def merge_chat_segments(item: dict, seg_records: list[dict]) -> dict:
         "mtime": item["mtime"],
         "model": overall_model,
         "summary": summary,
-        "key_facts": key_facts[:8],
+        "key_facts": key_facts[:10],
         "concepts": concepts[:20],
+        "solved_subtypes": solved_subtypes[:16],
+        "thought_shifts": thought_shifts[:12],
+        "active_recall": active_recall[:8],
         "mistakes": mistakes,
         "mocks": mocks,
         "segments": seg_records,
+        "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def build_packs(units: list[dict]) -> list[list[dict]]:
+    packs, cur_pack, cur_chars = [], [], 0
+    for u in units:
+        sz = min(len(u["text"]), MAX_UNIT_CHARS)
+        if cur_pack and (len(cur_pack) >= PACK_MAX_UNITS or cur_chars + sz > PACK_MAX_CHARS):
+            packs.append(cur_pack)
+            cur_pack = []
+            cur_chars = 0
+        cur_pack.append(u)
+        cur_chars += sz
+    if cur_pack:
+        packs.append(cur_pack)
+    return packs
+
+
+def parse_llm_seg_record(u: dict, r: dict, used_model: str) -> dict:
+    norm_mistakes = []
+    seen_k = set()
+    for m in (r.get("mistakes") or []):
+        subj, topic = canonicalize_subject_and_topic(
+            str(m.get("subject") or u["subject"]),
+            str(m.get("topic") or "General"),
+        )
+        err = str(m.get("error") or "Review").strip()
+        key = (subj.lower(), topic.lower(), err.lower())
+        if key not in seen_k:
+            seen_k.add(key)
+            norm_mistakes.append({
+                "subject": subj,
+                "topic": topic,
+                "platform": str(m.get("platform") or "Self").strip(),
+                "error": err,
+                "action": str(m.get("action") or "").strip(),
+            })
+
+    shifts = []
+    for ts in (r.get("thought_shifts") or [])[:4]:
+        if isinstance(ts, dict) and ts.get("habit") and ts.get("trigger"):
+            shifts.append({
+                "subtype": str(ts.get("subtype", "")).strip(),
+                "habit": str(ts.get("habit", "")).strip(),
+                "trigger": str(ts.get("trigger", "")).strip(),
+            })
+
+    recalls = []
+    for ar in (r.get("active_recall") or [])[:2]:
+        if isinstance(ar, dict) and ar.get("q") and ar.get("a"):
+            recalls.append({
+                "q": str(ar.get("q", "")).strip(),
+                "a": str(ar.get("a", "")).strip(),
+            })
+
+    return {
+        "idx": u["seg_idx"],
+        "turn_range": u["turn_range"],
+        "sha1": u["sha1"],
+        "model": used_model,
+        "summary": str(r.get("summary", "")).strip(),
+        "key_facts": [str(k).strip() for k in (r.get("key_facts") or []) if str(k).strip()],
+        "concepts": [str(c).strip().lower() for c in (r.get("concepts") or []) if str(c).strip()],
+        "solved_subtypes": [str(s).strip() for s in (r.get("solved_subtypes") or []) if str(s).strip()][:6],
+        "thought_shifts": shifts,
+        "active_recall": recalls,
+        "mistakes": norm_mistakes,
+        "mocks": r.get("mocks") or [],
         "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
@@ -1006,13 +1236,14 @@ def main() -> None:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
     models = env_models or DEFAULT_MODELS
+    primary_model = models[0]
 
+    quota_state = load_quota_state()
     journal = load_journal()
     chats_map = journal["chats"]
     discovered = discover_chat_files()
     discovered_paths = {d["rel_path"] for d in discovered}
 
-    # Prune deleted, newly excluded (miscellaneous), or non-chat compendium entries
     for old_rel in list(chats_map.keys()):
         if old_rel not in discovered_paths:
             old_rec = chats_map[old_rel]
@@ -1025,7 +1256,8 @@ def main() -> None:
         if d.is_dir() and not any(d.iterdir()):
             d.rmdir()
 
-    pending_units = []
+    normal_pending = []
+    upgrade_pending = []
     chat_segments_plan: dict[str, tuple[dict, list[dict], dict[str, dict], bool]] = {}
 
     for item in discovered:
@@ -1050,42 +1282,33 @@ def main() -> None:
         for seg in segments:
             hit = cached_by_sha.get(seg["sha1"])
             is_new = hit is None
-            is_upgrade = bool(api_key and hit and hit.get("model") == "extractive")
-            if is_new or is_upgrade:
+            is_extractive = bool(api_key and hit and hit.get("model") == "extractive")
+            is_bg_upgrade = bool(
+                api_key
+                and hit
+                and hit.get("model") not in ("extractive", primary_model)
+                and not is_new
+            )
+            unit_obj = {
+                "unit_id": seg["unit_id"],
+                "rel_path": rel,
+                "seg_idx": seg["idx"],
+                "turn_range": seg["turn_range"],
+                "subject": item["subject"],
+                "title": item["title"],
+                "date": item["date"],
+                "text": seg["text"],
+                "sha1": seg["sha1"],
+            }
+            if is_new or is_extractive:
                 priority = 2 if (is_new and seg["idx"] == len(segments)) else (1 if is_new else 0)
-                pending_units.append((
-                    priority,
-                    item["mtime"],
-                    seg["idx"],
-                    {
-                        "unit_id": seg["unit_id"],
-                        "rel_path": rel,
-                        "seg_idx": seg["idx"],
-                        "turn_range": seg["turn_range"],
-                        "subject": item["subject"],
-                        "title": item["title"],
-                        "date": item["date"],
-                        "text": seg["text"],
-                        "sha1": seg["sha1"],
-                    },
-                ))
+                normal_pending.append((priority, item["mtime"], seg["idx"], unit_obj))
+            elif is_bg_upgrade:
+                upgrade_pending.append((item["mtime"], seg["idx"], unit_obj))
 
-    pending_units.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
-    ordered_units = [x[3] for x in pending_units]
-
-    packs = []
-    cur_pack = []
-    cur_chars = 0
-    for u in ordered_units:
-        sz = min(len(u["text"]), MAX_UNIT_CHARS)
-        if cur_pack and (len(cur_pack) >= PACK_MAX_UNITS or cur_chars + sz > PACK_MAX_CHARS):
-            packs.append(cur_pack)
-            cur_pack = []
-            cur_chars = 0
-        cur_pack.append(u)
-        cur_chars += sz
-    if cur_pack:
-        packs.append(cur_pack)
+    normal_pending.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+    ordered_normal = [x[3] for x in normal_pending]
+    normal_packs = build_packs(ordered_normal)
 
     api_calls = 0
     units_processed = 0
@@ -1093,60 +1316,32 @@ def main() -> None:
     rpm_limited_counts: Counter = Counter()
     new_seg_results: dict[str, dict[str, dict]] = {}
 
-    for pack in packs:
+    for pack in normal_packs:
         llm_results = None
         used_model = "extractive"
-        available_models = [m for m in models if m not in disabled_models]
+        available_models = [
+            m for m in models
+            if m not in disabled_models and not quota_state.get("exhausted", {}).get(m)
+        ]
 
         if api_key and available_models and api_calls < MAX_CALLS_PER_RUN:
             if api_calls > 0:
                 time.sleep(RPM_SLEEP_SEC)
             llm_results, used_model = call_gemini_pack(
-                pack, models, api_key, disabled_models, rpm_limited_counts
+                pack, models, api_key, disabled_models, rpm_limited_counts, quota_state
             )
             api_calls += 1
 
-        by_unit_id = {}
-        if llm_results:
-            for r in llm_results:
-                uid = str(r.get("unit_id", "")).strip()
-                if uid:
-                    by_unit_id[uid] = r
+        by_unit_id = {
+            str(r.get("unit_id", "")).strip(): r
+            for r in (llm_results or [])
+            if str(r.get("unit_id", "")).strip()
+        }
 
         for u in pack:
             r = by_unit_id.get(u["unit_id"])
             if r:
-                norm_mistakes = []
-                seen_k = set()
-                for m in (r.get("mistakes") or []):
-                    subj, topic = canonicalize_subject_and_topic(
-                        str(m.get("subject") or u["subject"]),
-                        str(m.get("topic") or "General"),
-                    )
-                    err = str(m.get("error") or "Review").strip()
-                    key = (subj.lower(), topic.lower(), err.lower())
-                    if key not in seen_k:
-                        seen_k.add(key)
-                        norm_mistakes.append({
-                            "subject": subj,
-                            "topic": topic,
-                            "platform": str(m.get("platform") or "Self").strip(),
-                            "error": err,
-                            "action": str(m.get("action") or "").strip(),
-                        })
-
-                seg_rec = {
-                    "idx": u["seg_idx"],
-                    "turn_range": u["turn_range"],
-                    "sha1": u["sha1"],
-                    "model": used_model,
-                    "summary": str(r.get("summary", "")).strip(),
-                    "key_facts": [str(k).strip() for k in (r.get("key_facts") or []) if str(k).strip()],
-                    "concepts": [str(c).strip().lower() for c in (r.get("concepts") or []) if str(c).strip()],
-                    "mistakes": norm_mistakes,
-                    "mocks": r.get("mocks") or [],
-                    "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                }
+                seg_rec = parse_llm_seg_record(u, r, used_model)
             else:
                 fb = extractive_fallback(u)
                 seg_rec = {
@@ -1157,6 +1352,9 @@ def main() -> None:
                     "summary": fb["summary"],
                     "key_facts": fb["key_facts"],
                     "concepts": fb["concepts"],
+                    "solved_subtypes": [],
+                    "thought_shifts": [],
+                    "active_recall": [],
                     "mistakes": fb["mistakes"],
                     "mocks": [],
                     "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1164,6 +1362,39 @@ def main() -> None:
 
             new_seg_results.setdefault(u["rel_path"], {})[u["sha1"]] = seg_rec
             units_processed += 1
+
+    # Lossless background upgrade of older flash-lite/3.6-flash segments ONLY when no new segments are pending
+    primary_used_today = int(quota_state.get("counts", {}).get(primary_model, 0))
+    if (
+        not normal_packs
+        and upgrade_pending
+        and api_key
+        and DISTILL_UPGRADE_CALLS > 0
+        and primary_model not in disabled_models
+        and not quota_state.get("exhausted", {}).get(primary_model)
+        and primary_used_today <= 12
+    ):
+        upgrade_pending.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        upgrade_packs = build_packs([x[2] for x in upgrade_pending])[:DISTILL_UPGRADE_CALLS]
+        for up_pack in upgrade_packs:
+            if api_calls > 0:
+                time.sleep(RPM_SLEEP_SEC)
+            llm_results, used_model = call_gemini_pack(
+                up_pack, [primary_model], api_key, disabled_models, rpm_limited_counts, quota_state
+            )
+            api_calls += 1
+            if not llm_results or used_model == "extractive":
+                break
+            by_unit_id = {
+                str(r.get("unit_id", "")).strip(): r
+                for r in llm_results
+                if str(r.get("unit_id", "")).strip()
+            }
+            for u in up_pack:
+                r = by_unit_id.get(u["unit_id"])
+                if r:
+                    new_seg_results.setdefault(u["rel_path"], {})[u["sha1"]] = parse_llm_seg_record(u, r, used_model)
+                    units_processed += 1
 
     chats_written = 0
     for rel, (item, segments, cached_by_sha, need_any_write) in chat_segments_plan.items():
@@ -1190,6 +1421,9 @@ def main() -> None:
                     "summary": fb["summary"],
                     "key_facts": fb["key_facts"],
                     "concepts": fb["concepts"],
+                    "solved_subtypes": [],
+                    "thought_shifts": [],
+                    "active_recall": [],
                     "mistakes": fb["mistakes"],
                     "mocks": [],
                     "distilled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1214,13 +1448,14 @@ def main() -> None:
         chats_map[rel] = chat_rec
         chats_written += 1
 
-    journal["version"] = 3
+    journal["version"] = 4
     journal["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     JOURNAL_PATH.write_text(json.dumps(journal, indent=2, ensure_ascii=False), encoding="utf-8")
+    save_quota_state(quota_state)
     rebuild_core_trackers(journal)
 
     print(
-        f"distill.py complete: study_chats={len(discovered)}, pending_segments={len(ordered_units)}, "
+        f"distill.py complete: study_chats={len(discovered)}, pending_segments={len(ordered_normal)}, "
         f"segments_processed={units_processed}, chats_written={chats_written}, "
         f"api_calls={api_calls}, total_journal={len(chats_map)}"
     )
