@@ -1917,39 +1917,51 @@ def build_journey_payload(journal: dict) -> dict:
     }
 
 
+python
+DAILY_DECK_PATH = CORE_DIR / "Daily Rapid-Fire Deck.json"
+
+
 def build_interview_scenarios(journal: dict) -> list[dict]:
+    deck = load_json_safe(DAILY_DECK_PATH, {})
+    daily_items = [
+        it for it in (deck.get("items") or [])
+        if isinstance(it, dict) and it.get("prompt")
+    ]
+    if len(daily_items) >= 4:
+        return daily_items[:6]
+
     base = [
         {
             "id": "ge-first-speaker",
             "category": "SBI PO Group Exercise",
             "title": "Be Speaker #1 in Group Exercise (GE)",
             "framework": "P-R-E-P: Point (1 crisp stance) -> Reason (why) -> Example (banking/economy) -> Point (invite group)",
-            "prompt": "Topic: 'Should public sector banks prioritize rural financial inclusion over short-term profitability?' Open the table as Speaker #1 in 30 seconds.",
-            "sample_opener": "Good morning everyone. To kick things off, I believe profitability and financial inclusion are complementary rather than mutually exclusive—sustainable branch economics enables deeper rural credit over time. Let's evaluate both operational cost and digital onboarding models.",
+            "prompt": "Should public sector banks prioritize rural financial inclusion over short-term profitability? Open the table as Speaker #1 in 25 seconds.",
+            "sample_opener": "Good morning everyone. I believe profitability and financial inclusion reinforce each other—sustainable branch economics enables deeper rural credit over time.",
         },
         {
             "id": "panel-intro",
             "category": "SBI PO Personal Interview",
-            "title": "Panel Entry & Bio Icebreaker",
-            "framework": "Past -> Present -> Future + Hook (give the panel 1 strong curiosity hook to ask next)",
-            "prompt": "Good morning, please have a seat. Tell us briefly about yourself and why you are shifting into banking as a Probationary Officer.",
-            "sample_opener": "Good morning Sir, good morning Ma'am. I'm from [City] with a background in [Field], and over the past year I've built systematic problem-solving habits around quantitative analysis and banking awareness—which drew me to SBI PO's blend of credit judgment and frontline leadership.",
+            "title": "Rapid-Fire Intro & Banking Motivation",
+            "framework": "Past -> Present -> Future + Hook (give 1 hook for the next question)",
+            "prompt": "Tell us briefly about yourself and why you are choosing SBI PO right now.",
+            "sample_opener": "Good morning Sir and Ma'am. I bring analytical problem-solving habits and focused banking awareness, and SBI PO combines credit judgment with frontline leadership.",
         },
         {
             "id": "casual-small-talk",
             "category": "Conversation Initiation",
-            "title": "Break the Ice With a Peer or Senior",
-            "framework": "O-B-Q: Observation (shared setting) -> Bridge (brief personal note) -> Open Question (how/what)",
-            "prompt": "You are waiting outside a seminar or mock-test center next to someone reviewing notes. Start a natural 2-sentence conversation without feeling awkward.",
-            "sample_opener": "Hey, I noticed you're working through PracticeMock Mains puzzles—their floor-based sets have been brutal lately. How are you pacing yourself on the 2-variable ones?",
+            "title": "Break the Ice With a Peer",
+            "framework": "O-B-Q: Observation -> Brief Note -> Open Question",
+            "prompt": "You are waiting outside a mock center next to someone revising notes. Start a natural 2-sentence conversation without freezing.",
+            "sample_opener": "Hey, I noticed you're working through PracticeMock Mains puzzles—how are you pacing yourself on the 2-variable sets?",
         },
         {
             "id": "unfamiliar-rbi",
             "category": "SBI PO Personal Interview",
-            "title": "Bridge an Unfamiliar Banking / RBI Question",
-            "framework": "Acknowledge Honestly -> Anchor Known Principle -> Ask/Frame Constructively",
-            "prompt": "Panelist asks: 'What is your view on the RBI's recent liquidity framework changes and NBFC co-lending norms?' Open smoothly even if you only recall the broad concept.",
-            "sample_opener": "Thank you for that question, Sir. While I don't want to guess exact circular numbers from memory, from a risk-management lens the RBI's priority is balancing credit flow through NBFC co-lending with stronger capital and liquidity buffers across banks.",
+            "title": "Bridge an Unfamiliar RBI Policy Question",
+            "framework": "Acknowledge Honestly -> Anchor Known Principle -> Frame Constructively",
+            "prompt": "What is your view on the RBI's recent liquidity framework changes and NBFC co-lending norms?",
+            "sample_opener": "I don't recall the exact circular figure from memory, Sir, but conceptually RBI balances credit reach via co-lending with stronger bank liquidity buffers.",
         },
     ]
 
@@ -1966,8 +1978,8 @@ def build_interview_scenarios(journal: dict) -> list[dict]:
                 "category": f"From Your Notes ({c.get('subject', 'GA')})",
                 "title": f"Explain: {c.get('title', 'Current Topic')[:55]}",
                 "framework": "O-B-Q / Headline -> Impact on Banks -> Your Takeaway",
-                "prompt": f"Summarize '{c.get('title', 'this topic')}' aloud in 30 seconds for an interview panel, then end with one follow-up angle.",
-                "sample_opener": f"Sure—at its core, {c.get('summary', '')[:200]}",
+                "prompt": f"Summarize '{c.get('title', 'this topic')}' aloud in 25 seconds for an interview panel.",
+                "sample_opener": f"At its core, {c.get('summary', '')[:190]}",
             })
             if len(base) >= 6:
                 break
@@ -1979,7 +1991,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-  <title>AI KB — Packs (&lt;=30 KB · Oldest-First), Mini Search, Semantic, Audio &amp; SBI PO</title>
+  <title>AI KB — Packs (&lt;=30 KB · Oldest-First), Mini Search, Audio &amp; SBI PO</title>
   <style>
     :root {
       --bg: #0b1020; --card: #141b2d; --card2: #1b243b; --border: #283454;
@@ -2006,7 +2018,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
     .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
     .chip.ok { background: var(--ok); border-color: var(--ok); color: #052e16; font-weight: 600; }
-    .search, input[type="password"], textarea, select {
+    .search, input[type="password"], input[type="text"], textarea, select {
       width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
       background: var(--card); color: var(--text); font-size: 0.92rem; margin-bottom: 10px;
     }
@@ -2023,19 +2035,21 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
     .title { font-size: 0.96rem; font-weight: 600; line-height: 1.3; }
     .meta { font-size: 0.78rem; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+    .meta.ok-txt { color: #6ee7b7; font-weight: 600; }
+    .meta.warn-txt { color: #fcd34d; font-weight: 600; }
     .badge {
       display: inline-block; font-size: 0.72rem; padding: 2px 7px; border-radius: 999px;
       background: #1e293b; color: #cbd5e1; margin-right: 6px;
     }
     .badge.idx { background: #312e81; color: #c7d2fe; border: 1px solid #4f46e5; }
-    .btns { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
+    .btns { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; align-items: center; }
     button {
       border: 1px solid var(--border); background: #223052; color: #fff;
       padding: 7px 11px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
     }
     button.copy-btn { background: var(--accent); border-color: var(--accent); }
     button.copy-btn.idx-btn { background: #4f46e5; border-color: #6366f1; }
-    button.copy-btn.copied { background: var(--ok); border-color: var(--ok); color: #052e16; }
+    button.copy-btn.copied, button.copied { background: var(--ok) !important; border-color: var(--ok) !important; color: #052e16 !important; }
     button.sel-btn.on { background: #1d4ed8; border-color: #60a5fa; }
     button.rec-btn { background: #b91c1c; border-color: #ef4444; }
     button.good-btn { background: #047857; border-color: #10b981; }
@@ -2046,7 +2060,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     .batch-btn { background: #1e293b; border-color: #475569; font-size: 0.75rem; padding: 5px 9px; border-radius: 6px; }
     .rel-list { margin: 6px 0 0; padding-left: 16px; font-size: 0.78rem; color: var(--muted); }
     .rel-list a { color: #93c5fd; text-decoration: none; }
-    .hidden { display: none; }
+    .hidden { display: none !important; }
     .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
     .stat-num { font-size: 1.45rem; font-weight: 700; margin-top: 4px; }
     table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
@@ -2069,7 +2083,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     input:checked + .slider:before { transform: translateX(20px); }
     .meter-wrap { height: 8px; background: #0f172a; border-radius: 99px; overflow: hidden; margin: 8px 0; }
     .meter-fill { height: 100%; width: 0%; background: var(--ok); transition: width 0.08s; }
-    .coach-box { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-top: 10px; font-size: 0.86rem; }
+    .coach-box { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-top: 10px; font-size: 0.86rem; white-space: pre-wrap; }
     .bar {
       position: fixed; left: 0; right: 0; bottom: 0; background: #0f172a;
       border-top: 1px solid var(--border); padding: 10px 12px; display: none;
@@ -2106,7 +2120,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     </section>
 
     <section id="view-search" class="hidden">
-      <input class="search" id="docSearchBox" type="search" placeholder="Search parts, subtypes, or thought-process traps (e.g. 'scheme', 'brute force', 'adjectives')..." />
+      <input class="search" id="docSearchBox" type="search" placeholder="Search parts, subtypes, or thought-process traps..." />
       <div class="tabs" id="docSearchSubjTabs"></div>
       <div id="docSearchRoot"></div>
     </section>
@@ -2124,8 +2138,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <section id="view-audio" class="hidden">
       <div class="toggle-pill">
         <div>
-          <div class="title">🗣️ Conversation Initiation Mode</div>
-          <div class="meta">Focus on the first 5–30s: 3-2-1 speak-first countdown, reaction-delay timer, and opener frameworks (O-B-Q / P-R-E-P).</div>
+          <div class="title">🗣️ Conversation Initiation Mode (Rapid-Fire)</div>
+          <div class="meta">Focus on the first 5s: 0 ms hardware TTS prompts, voice-onset delay timer, and <code>thinkingLevel: MINIMAL</code> (0.39s) when live.</div>
         </div>
         <label class="switch">
           <input type="checkbox" id="initiationToggle" checked />
@@ -2135,8 +2149,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       <div class="toggle-pill">
         <div>
-          <div class="title">🤖 Browser-Only Live AI Coach (Local API Key)</div>
-          <div class="meta">Optional: stays strictly inside your phone's <code>localStorage</code>—never synced to GitHub. Unlocks <code>gemini-3.8-flash</code> audio scoring &amp; <code>gemini-3.8-live</code> WebSocket voice roleplay.</div>
+          <div class="title">🤖 Browser-Only Live AI Coach (Local Key)</div>
+          <div class="meta">Stays strictly inside this browser. Unlocks 4G Ultra-Light SSE Coach (<code>gemini-3.8-flash-lite</code>), <code>gemini-4-live</code>, and optional <code>Phonic 1.1</code>.</div>
         </div>
         <label class="switch">
           <input type="checkbox" id="liveCoachToggle" />
@@ -2145,19 +2159,37 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       </div>
 
       <div class="card hidden" id="liveKeyCard">
-        <div class="title">Browser-Only Gemini API Key</div>
-        <div class="meta">Saved only in this browser's <code>localStorage</code>. Direct calls go from your browser to Google API.</div>
+        <div class="title">Browser-Only Gemini Key &amp; 4G Transport Mode</div>
+        <div class="meta">Auto-saves locally (with tab-memory fallback if Brave/browser clears storage).</div>
         <div style="margin-top:8px;">
-          <input type="password" id="browserApiKey" placeholder="Paste your Gemini API key (AIza...)" autocomplete="off" />
-          <div class="btns">
-            <button class="good-btn" id="saveBrowserKeyBtn">Save Key Locally</button>
-            <button id="clearBrowserKeyBtn">Forget Key</button>
-            <select id="liveModelSelect" style="width:auto;margin:0;padding:6px 10px;">
-              <option value="gemini-3.8-live">Live Voice: gemini-3.8-live</option>
-              <option value="gemini-3.1-flash-live-preview">Live Voice: gemini-3.1-flash-live-preview</option>
-            </select>
+          <input type="password" id="browserApiKey" placeholder="Paste Gemini API key (AIza...)" autocomplete="off" spellcheck="false" />
+          <div class="btns" style="margin-bottom:8px;">
+            <button type="button" class="good-btn" id="saveBrowserKeyBtn">Save Key Locally</button>
+            <button type="button" id="toggleShowKeyBtn">👁️ Show</button>
+            <button type="button" id="clearBrowserKeyBtn">Forget Key</button>
           </div>
-          <div class="meta" id="keyStatusMsg"></div>
+          <div class="meta" id="keyStatusMsg" style="margin-bottom:10px;"></div>
+
+          <label class="meta" for="coachModeSelect"><b>Transport Mode (Pick for 4G vs Wi-Fi):</b></label>
+          <select id="coachModeSelect" style="margin-top:4px;">
+            <option value="rapid-deck">⚡ Rapid-Fire Local Deck (0 ms on 4G · Batch AI Audit)</option>
+            <option value="lite-4g">💬 4G Ultra-Light Live (~2 KB/turn · flash-lite SSE + en-IN TTS)</option>
+            <option value="gemini4-live">🎧 Gemini 4 Live Voice (Wi-Fi/5G · Streaming + Hybrid VAD)</option>
+            <option value="phonic-11">🎙️ Phonic 1.1 Realism (Optional Paid · pcm_8000)</option>
+          </select>
+
+          <details id="phonicConfigDetails" class="hidden">
+            <summary>Phonic 1.1 Optional Session Token Config (Never puts API key in GitHub)</summary>
+            <div style="margin-top:8px;">
+              <input type="password" id="phonicSessionToken" placeholder="Paste short-lived ph_session_... token" autocomplete="off" />
+              <input type="text" id="phonicMinterUrl" placeholder="Optional: Token Minter Web App URL (if using Apps Script)" />
+              <div class="btns">
+                <button type="button" class="good-btn" id="savePhonicBtn">Save Phonic Config</button>
+                <button type="button" id="clearPhonicBtn">Clear Phonic</button>
+              </div>
+              <div class="meta" id="phonicStatusMsg"></div>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -2170,24 +2202,36 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <div class="meta" id="scenarioCat"></div>
           </div>
           <div class="btns">
-            <button id="nextScenarioBtn">Next Prompt</button>
-            <button id="toggleHintBtn">Show Framework</button>
+            <button type="button" id="speakPromptBtn">🔊 Ask Aloud</button>
+            <button type="button" id="nextScenarioBtn">Next Prompt</button>
+            <button type="button" id="toggleHintBtn">Show Framework</button>
           </div>
         </div>
         <div style="margin-top:10px;font-size:0.95rem;" id="scenarioPrompt"></div>
         <div class="coach-box hidden" id="scenarioHintBox"></div>
 
         <div style="margin-top:12px;">
-          <div class="btns">
-            <button class="copy-btn" id="startDrillBtn">▶ 3-2-1 Start Speaking</button>
-            <button class="rec-btn hidden" id="stopDrillBtn">⏹ Stop Recording</button>
-            <button class="good-btn hidden" id="aiAnalyzeBtn">🤖 Get Gemini 3.8 Feedback</button>
-            <button class="idx-btn copy-btn hidden" id="liveConnectBtn">📞 Start Live Roleplay</button>
-            <button class="rec-btn hidden" id="liveSendTurnBtn">🎙️ Record &amp; Send Turn</button>
-            <button class="hidden" id="liveDisconnectBtn">End Call</button>
+          <div class="btns" id="drillActionBtns">
+            <button type="button" class="copy-btn" id="startDrillBtn">▶ Rapid-Fire Go (0 ms)</button>
+            <button type="button" class="rec-btn hidden" id="stopDrillBtn">⏹ Done Answering</button>
+            <button type="button" class="good-btn hidden" id="aiAnalyzeBtn">🤖 Audit Answer (gemini-3.8-flash)</button>
+            <button type="button" class="idx-btn copy-btn hidden" id="blitzRunBtn">⚡ Start 6-Q Blitz (0 ms/Q)</button>
+            <button type="button" class="good-btn hidden" id="blitzAuditBtn">🤖 Audit All Blitz Answers</button>
+
+            <button type="button" class="idx-btn copy-btn hidden" id="lite4gStartBtn">💬 Start 4G Dynamic Panelist</button>
+            <button type="button" class="rec-btn hidden" id="lite4gTurnBtn">🎙️ Speak Reply (4G Lite)</button>
+            <button type="button" class="hidden" id="lite4gStopBtn">End 4G Round</button>
+
+            <button type="button" class="idx-btn copy-btn hidden" id="liveConnectBtn">📞 Connect Neural Voice</button>
+            <button type="button" class="rec-btn hidden" id="livePttBtn">🎙️ Push-to-Talk (Speak)</button>
+            <button type="button" class="hidden" id="liveDisconnectBtn">End Call</button>
+          </div>
+          <div class="btns hidden" id="lite4gFallbackRow" style="margin-top:8px;">
+            <input type="text" id="lite4gTextInput" placeholder="Optional quick reply if mic STT is blocked on Brave..." style="margin:0;flex:1;" />
+            <button type="button" class="copy-btn" id="lite4gSendTextBtn">Send</button>
           </div>
           <div class="meter-wrap"><div class="meter-fill" id="micMeter"></div></div>
-          <div class="meta" id="drillTimerLine">Ready. Tap Start Speaking (or toggle Browser-Only Live AI Coach above).</div>
+          <div class="meta" id="drillTimerLine">Ready. Pick Rapid-Fire Deck (0 ms on 4G) or enable Browser-Only Live AI Coach above.</div>
           <audio id="userPlayback" controls class="hidden"></audio>
         </div>
 
@@ -2196,12 +2240,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
           <div class="meta">Log Confidence (updates streak &amp; avg start delay):</div>
           <div class="parts" style="margin-top:6px;">
-            <button class="part-btn" onclick="logPracticeScore(1)">1 (Froze)</button>
-            <button class="part-btn" onclick="logPracticeScore(2)">2 (Hesitated)</button>
-            <button class="part-btn" onclick="logPracticeScore(3)">3 (Started OK)</button>
-            <button class="part-btn" onclick="logPracticeScore(4)">4 (Smooth)</button>
-            <button class="part-btn" onclick="logPracticeScore(5)">5 (Natural)</button>
-            <button class="batch-btn" id="copySpeakingTrackBtn">📋 Copy [TRACK] Log</button>
+            <button type="button" class="part-btn" onclick="logPracticeScore(1)">1 (Froze)</button>
+            <button type="button" class="part-btn" onclick="logPracticeScore(2)">2 (Hesitated)</button>
+            <button type="button" class="part-btn" onclick="logPracticeScore(3)">3 (Started OK)</button>
+            <button type="button" class="part-btn" onclick="logPracticeScore(4)">4 (Smooth)</button>
+            <button type="button" class="part-btn" onclick="logPracticeScore(5)">5 (Natural)</button>
+            <button type="button" class="batch-btn" id="copySpeakingTrackBtn">📋 Copy [TRACK] Log</button>
           </div>
         </div>
       </div>
@@ -2228,6 +2272,34 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const TOPIC_INDEX_LINE = "Do NOT browse nested links or answer the main question yet. Read the Topic Index above via URL context and output ONE text code block containing ONLY the 1 to 12 most relevant Part URLs for my question, followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
     const SIDX_LINE = "Do NOT browse nested links or answer the main question yet. Read ONLY the Mini Search Catalog URL above via URL context and output ONE copy-ready text code block containing ONLY the 1 to 12 most relevant full content URLs from [URL_TABLE] / [TOPIC_MASTERY] / [KB_PATTERNS] (or [SUBJECT_CATALOGS] if needed), followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
 
+    // Safe Storage wrapper (handles Brave / strict Android privacy storage errors gracefully)
+    const memStore = {};
+    let lsBlocked = false;
+    function safeGet(k, defVal = "") {
+      try {
+        const v = localStorage.getItem(k);
+        return v !== null ? v : (k in memStore ? memStore[k] : defVal);
+      } catch (e) {
+        lsBlocked = true;
+        return k in memStore ? memStore[k] : defVal;
+      }
+    }
+    function safeSet(k, v) {
+      memStore[k] = v;
+      try {
+        localStorage.setItem(k, v);
+        lsBlocked = false;
+        return true;
+      } catch (e) {
+        lsBlocked = true;
+        return false;
+      }
+    }
+    function safeDel(k) {
+      delete memStore[k];
+      try { localStorage.removeItem(k); } catch (e) {}
+    }
+
     let activeSubject = "all";
     let activeQuery = "";
     let activeSemQuery = "";
@@ -2241,6 +2313,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const BROWSER_KEY_STORE = "ai_kb_browser_gemini_key";
     const LIVE_TOGGLE_STORE = "ai_kb_live_coach_enabled";
     const INIT_TOGGLE_STORE = "ai_kb_initiation_mode";
+    const COACH_MODE_STORE = "ai_kb_coach_mode_v2";
+    const PHONIC_TOKEN_STORE = "ai_kb_phonic_session_token";
+    const PHONIC_MINTER_STORE = "ai_kb_phonic_minter_url";
+
     let scenarioIdx = 0;
     let mediaRec = null;
     let recChunks = [];
@@ -2252,16 +2328,47 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     let firstVoiceMs = null;
     let lastStartDelaySec = null;
     let lastDurationSec = 0;
+
+    // Rapid-fire 6-Q Blitz state
+    let blitzActive = false;
+    let blitzCount = 0;
+    let blitzNotes = [];
+
+    // 4G Ultra-Light dynamic coach state
+    let lite4gActive = false;
+    let lite4gHistory = [];
+    let speechRec = null;
+    let lite4gTurnRec = null;
+
+    // Neural WebSocket (Gemini 4 Live & Phonic 1.1) state
     let liveWs = null;
-    let liveReplyParts = [];
-    let liveMicRec = null;
-    let liveMicChunks = [];
+    let liveEngine = "";
+    let liveStreamCtx = null;
+    let liveStreamProc = null;
+    let liveStreamSrc = null;
+    let liveMicStream = null;
+    let livePttMuted = true;
+    let playCtx = null;
+    let nextPlayTime = 0;
+    let activePlayNodes = [];
 
     document.getElementById("subInfo").textContent =
       `${DATA.repo} • ${DATA.packs.length} pack(s) (<=30KB · Oldest-First) • ${(DATA.sidx_shards || []).length} catalog(s) • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
 
     function esc(s) {
       return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function flashBtn(btn, label) {
+      if (!btn) return;
+      const prev = btn.dataset.origLabel || btn.textContent;
+      btn.dataset.origLabel = prev;
+      btn.classList.add("copied");
+      btn.textContent = label;
+      setTimeout(() => {
+        btn.classList.remove("copied");
+        btn.textContent = btn.dataset.origLabel;
+      }, 1500);
     }
 
     async function copyText(txt, btn) {
@@ -2275,11 +2382,26 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         document.execCommand("copy");
         ta.remove();
       }
-      if (btn) {
-        const prev = btn.textContent;
-        btn.classList.add("copied");
-        btn.textContent = "Copied ✓";
-        setTimeout(() => { btn.classList.remove("copied"); btn.textContent = prev; }, 1400);
+      flashBtn(btn, "Copied ✓");
+    }
+
+    function speakLocal(text, onEnd) {
+      try {
+        if (!("speechSynthesis" in window)) {
+          if (onEnd) onEnd();
+          return;
+        }
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(String(text || ""));
+        const voices = window.speechSynthesis.getVoices() || [];
+        const enIn = voices.find(v => /en[-_]IN/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang));
+        if (enIn) u.voice = enIn;
+        u.lang = enIn ? enIn.lang : "en-IN";
+        u.rate = 1.06;
+        if (onEnd) u.onend = onEnd;
+        window.speechSynthesis.speak(u);
+      } catch (e) {
+        if (onEnd) onEnd();
       }
     }
 
@@ -2685,11 +2807,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function getSpeakLogs() {
-      try { return JSON.parse(localStorage.getItem(SPEAK_LOGS_KEY) || "[]"); } catch { return []; }
+      try { return JSON.parse(safeGet(SPEAK_LOGS_KEY, "[]")); } catch { return []; }
     }
 
     function saveSpeakLogs(logs) {
-      localStorage.setItem(SPEAK_LOGS_KEY, JSON.stringify(logs.slice(0, 200)));
+      safeSet(SPEAK_LOGS_KEY, JSON.stringify(logs.slice(0, 200)));
     }
 
     function renderSpeakingStats() {
@@ -2719,14 +2841,53 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     function refreshLiveCoachVisibility() {
       const enabled = document.getElementById("liveCoachToggle").checked;
-      localStorage.setItem(LIVE_TOGGLE_STORE, enabled ? "1" : "0");
+      safeSet(LIVE_TOGGLE_STORE, enabled ? "1" : "0");
       document.getElementById("liveKeyCard").classList.toggle("hidden", !enabled);
-      const hasKey = !!(localStorage.getItem(BROWSER_KEY_STORE) || "").trim();
-      document.getElementById("aiAnalyzeBtn").classList.toggle("hidden", !(enabled && hasKey && lastAudioBlob));
-      document.getElementById("liveConnectBtn").classList.toggle("hidden", !(enabled && hasKey));
-      document.getElementById("keyStatusMsg").textContent = hasKey
-        ? "Key saved locally in this browser (never pushed to GitHub)."
-        : "Paste your Gemini API key above to enable Browser-Only Live AI Coach.";
+
+      const key = safeGet(BROWSER_KEY_STORE, "").trim();
+      const hasKey = key.length >= 10;
+      const mode = document.getElementById("coachModeSelect").value;
+      safeSet(COACH_MODE_STORE, mode);
+
+      const statusEl = document.getElementById("keyStatusMsg");
+      if (hasKey) {
+        const mask = key.length > 10 ? `${key.slice(0, 6)}...${key.slice(-4)}` : "****";
+        statusEl.className = lsBlocked ? "meta warn-txt" : "meta ok-txt";
+        statusEl.textContent = lsBlocked
+          ? `✓ Key active for this tab (${mask}) — browser blocked persistent localStorage.`
+          : `✓ Saved locally (${mask}) — unlocked below!`;
+      } else {
+        statusEl.className = "meta";
+        statusEl.textContent = "Paste your Gemini API key above and tap Save Key Locally.";
+      }
+
+      document.getElementById("phonicConfigDetails").classList.toggle("hidden", mode !== "phonic-11");
+      const pToken = safeGet(PHONIC_TOKEN_STORE, "").trim();
+      const pMinter = safeGet(PHONIC_MINTER_STORE, "").trim();
+      const hasPhonic = !!(pToken || pMinter);
+      document.getElementById("phonicStatusMsg").textContent = hasPhonic
+        ? (pToken ? "✓ Phonic session token ready." : "✓ Phonic token minter URL saved.")
+        : "Optional: paste a short-lived ph_session_... token (or minter URL) to unlock Phonic 1.1.";
+
+      // Toggle action buttons cleanly by selected transport mode
+      const isRapid = !enabled || mode === "rapid-deck";
+      const isLite4g = enabled && mode === "lite-4g";
+      const isNeural = enabled && (mode === "gemini4-live" || mode === "phonic-11");
+
+      document.getElementById("startDrillBtn").classList.toggle("hidden", !isRapid);
+      document.getElementById("blitzRunBtn").classList.toggle("hidden", !isRapid);
+      document.getElementById("aiAnalyzeBtn").classList.toggle("hidden", !(enabled && hasKey && lastAudioBlob && isRapid));
+      document.getElementById("blitzAuditBtn").classList.toggle("hidden", !(enabled && hasKey && blitzNotes.length > 0 && isRapid));
+
+      document.getElementById("lite4gStartBtn").classList.toggle("hidden", !(isLite4g && hasKey && !lite4gActive));
+      document.getElementById("lite4gTurnBtn").classList.toggle("hidden", !(isLite4g && lite4gActive));
+      document.getElementById("lite4gStopBtn").classList.toggle("hidden", !(isLite4g && lite4gActive));
+      if (!isLite4g) document.getElementById("lite4gFallbackRow").classList.add("hidden");
+
+      const neuralReady = (mode === "gemini4-live" && hasKey) || (mode === "phonic-11" && hasPhonic);
+      document.getElementById("liveConnectBtn").classList.toggle("hidden", !(isNeural && neuralReady && !liveWs));
+      document.getElementById("livePttBtn").classList.toggle("hidden", !(isNeural && !!liveWs));
+      document.getElementById("liveDisconnectBtn").classList.toggle("hidden", !(isNeural && !!liveWs));
     }
 
     function renderAudioTracks() {
@@ -2757,30 +2918,92 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       audioUIInited = true;
 
       const initToggle = document.getElementById("initiationToggle");
-      initToggle.checked = localStorage.getItem(INIT_TOGGLE_STORE) !== "0";
+      initToggle.checked = safeGet(INIT_TOGGLE_STORE, "1") !== "0";
       initToggle.onchange = () => {
-        localStorage.setItem(INIT_TOGGLE_STORE, initToggle.checked ? "1" : "0");
+        safeSet(INIT_TOGGLE_STORE, initToggle.checked ? "1" : "0");
         renderScenario();
       };
 
       const liveToggle = document.getElementById("liveCoachToggle");
-      liveToggle.checked = localStorage.getItem(LIVE_TOGGLE_STORE) === "1";
+      liveToggle.checked = safeGet(LIVE_TOGGLE_STORE, "0") === "1";
       liveToggle.onchange = refreshLiveCoachVisibility;
 
-      const savedKey = localStorage.getItem(BROWSER_KEY_STORE) || "";
-      if (savedKey) document.getElementById("browserApiKey").value = savedKey;
-
-      document.getElementById("saveBrowserKeyBtn").onclick = () => {
-        const k = document.getElementById("browserApiKey").value.trim();
-        if (k) localStorage.setItem(BROWSER_KEY_STORE, k);
+      const modeSel = document.getElementById("coachModeSelect");
+      const savedMode = safeGet(COACH_MODE_STORE, "rapid-deck");
+      if ([...modeSel.options].some(o => o.value === savedMode)) modeSel.value = savedMode;
+      modeSel.onchange = () => {
+        closeLiveSession();
+        stopLite4gSession();
         refreshLiveCoachVisibility();
       };
+
+      const keyInput = document.getElementById("browserApiKey");
+      const savedKey = safeGet(BROWSER_KEY_STORE, "");
+      if (savedKey) keyInput.value = savedKey;
+
+      const saveKeyAction = (explicitBtn) => {
+        const k = keyInput.value.replace(/\s+/g, "").trim();
+        if (!k) {
+          const st = document.getElementById("keyStatusMsg");
+          st.className = "meta warn-txt";
+          st.textContent = "⚠️ Input is empty. Paste your AIza... Gemini key first.";
+          return;
+        }
+        keyInput.value = k;
+        safeSet(BROWSER_KEY_STORE, k);
+        flashBtn(explicitBtn, "Saved ✓");
+        refreshLiveCoachVisibility();
+      };
+
+      document.getElementById("saveBrowserKeyBtn").onclick = () => saveKeyAction(document.getElementById("saveBrowserKeyBtn"));
+      keyInput.addEventListener("input", () => {
+        const v = keyInput.value.replace(/\s+/g, "").trim();
+        if (v.length >= 25 && v.startsWith("AIza")) {
+          safeSet(BROWSER_KEY_STORE, v);
+          refreshLiveCoachVisibility();
+        }
+      });
+
+      document.getElementById("toggleShowKeyBtn").onclick = () => {
+        const showBtn = document.getElementById("toggleShowKeyBtn");
+        if (keyInput.type === "password") {
+          keyInput.type = "text";
+          showBtn.textContent = "🙈 Hide";
+        } else {
+          keyInput.type = "password";
+          showBtn.textContent = "👁️ Show";
+        }
+      };
+
       document.getElementById("clearBrowserKeyBtn").onclick = () => {
-        localStorage.removeItem(BROWSER_KEY_STORE);
-        document.getElementById("browserApiKey").value = "";
+        safeDel(BROWSER_KEY_STORE);
+        keyInput.value = "";
+        flashBtn(document.getElementById("clearBrowserKeyBtn"), "Cleared");
         refreshLiveCoachVisibility();
       };
 
+      const pTok = document.getElementById("phonicSessionToken");
+      const pMin = document.getElementById("phonicMinterUrl");
+      pTok.value = safeGet(PHONIC_TOKEN_STORE, "");
+      pMin.value = safeGet(PHONIC_MINTER_STORE, "");
+      document.getElementById("savePhonicBtn").onclick = () => {
+        safeSet(PHONIC_TOKEN_STORE, pTok.value.trim());
+        safeSet(PHONIC_MINTER_STORE, pMin.value.trim());
+        flashBtn(document.getElementById("savePhonicBtn"), "Saved ✓");
+        refreshLiveCoachVisibility();
+      };
+      document.getElementById("clearPhonicBtn").onclick = () => {
+        safeDel(PHONIC_TOKEN_STORE);
+        safeDel(PHONIC_MINTER_STORE);
+        pTok.value = ""; pMin.value = "";
+        refreshLiveCoachVisibility();
+      };
+
+      document.getElementById("speakPromptBtn").onclick = () => {
+        const list = DATA.interview_scenarios || [];
+        const sc = list[scenarioIdx % Math.max(1, list.length)];
+        if (sc) speakLocal(sc.prompt);
+      };
       document.getElementById("nextScenarioBtn").onclick = () => {
         scenarioIdx++;
         renderScenario();
@@ -2796,11 +3019,23 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         copyText(txt, document.getElementById("copySpeakingTrackBtn"));
       };
 
-      document.getElementById("startDrillBtn").onclick = startSpeakingDrill;
+      document.getElementById("startDrillBtn").onclick = () => { blitzActive = false; startSpeakingDrill(); };
       document.getElementById("stopDrillBtn").onclick = stopSpeakingDrill;
       document.getElementById("aiAnalyzeBtn").onclick = analyzeWithGemini38;
-      document.getElementById("liveConnectBtn").onclick = startLiveSession;
-      document.getElementById("liveSendTurnBtn").onclick = recordAndSendLiveTurn;
+      document.getElementById("blitzRunBtn").onclick = startSixQuestionBlitz;
+      document.getElementById("blitzAuditBtn").onclick = auditBlitzSession;
+
+      document.getElementById("lite4gStartBtn").onclick = startLite4gSession;
+      document.getElementById("lite4gTurnBtn").onclick = toggleLite4gTurn;
+      document.getElementById("lite4gStopBtn").onclick = stopLite4gSession;
+      document.getElementById("lite4gSendTextBtn").onclick = () => {
+        const inp = document.getElementById("lite4gTextInput");
+        const val = inp.value.trim();
+        if (val) { inp.value = ""; sendLite4gToGemini(val, null); }
+      };
+
+      document.getElementById("liveConnectBtn").onclick = startNeuralLiveSession;
+      document.getElementById("livePttBtn").onclick = toggleLivePushToTalk;
       document.getElementById("liveDisconnectBtn").onclick = closeLiveSession;
 
       renderScenario();
@@ -2809,37 +3044,69 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       refreshLiveCoachVisibility();
     }
 
+    // ===== MODE A: Zero-Lag 4G/Offline Rapid-Fire Deck =====
+    function startSixQuestionBlitz() {
+      blitzActive = true;
+      blitzCount = 0;
+      blitzNotes = [];
+      document.getElementById("aiFeedbackBox").classList.add("hidden");
+      startSpeakingDrill();
+    }
+
     async function startSpeakingDrill() {
       const timerLine = document.getElementById("drillTimerLine");
       const startBtn = document.getElementById("startDrillBtn");
       const stopBtn = document.getElementById("stopDrillBtn");
-      startBtn.disabled = true;
+      const list = DATA.interview_scenarios || [];
+      const sc = list[scenarioIdx % Math.max(1, list.length)] || { title: "Rapid-Fire", prompt: "Introduce yourself briefly." };
 
-      for (const n of ["3...", "2...", "1...", "SPEAK NOW!"]) {
-        timerLine.textContent = n;
-        if (n !== "SPEAK NOW!") await new Promise(r => setTimeout(r, 650));
-      }
+      startBtn.disabled = true;
+      timerLine.textContent = blitzActive ? `Blitz Q${blitzCount + 1}/6 — Listen & speak immediately...` : "Asking question aloud (0 ms)...";
+
+      await new Promise(resolve => speakLocal(sc.prompt, resolve));
 
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         recChunks = [];
-        lastAudioMime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
+        lastAudioMime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : (MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4");
         mediaRec = new MediaRecorder(stream, { mimeType: lastAudioMime });
         mediaRec.ondataavailable = e => { if (e.data.size > 0) recChunks.push(e.data); };
         mediaRec.onstop = () => {
           stream.getTracks().forEach(t => t.stop());
           if (meterRaf) cancelAnimationFrame(meterRaf);
+          try { if (audioCtx) audioCtx.close(); } catch (e) {}
           document.getElementById("micMeter").style.width = "0%";
           lastDurationSec = Number(((Date.now() - speechStartMs) / 1000).toFixed(1));
           lastAudioBlob = new Blob(recChunks, { type: lastAudioMime });
           const pb = document.getElementById("userPlayback");
           pb.src = URL.createObjectURL(lastAudioBlob);
           pb.classList.remove("hidden");
-          const delayTxt = lastStartDelaySec !== null ? `${lastStartDelaySec}s start delay` : "no voice onset detected";
-          timerLine.textContent = `Recorded ${lastDurationSec}s (${delayTxt}). Listen back or log score.`;
+
+          const delayTxt = lastStartDelaySec !== null ? `${lastStartDelaySec}s onset` : "no onset";
+          timerLine.textContent = `Recorded ${lastDurationSec}s (${delayTxt}).`;
           startBtn.disabled = false;
-          startBtn.classList.remove("hidden");
           stopBtn.classList.add("hidden");
+
+          if (blitzActive) {
+            blitzNotes.push({
+              prompt: sc.prompt,
+              title: sc.title,
+              delay: lastStartDelaySec,
+              duration: lastDurationSec,
+              blob: lastAudioBlob
+            });
+            blitzCount++;
+            if (blitzCount < Math.min(6, list.length)) {
+              scenarioIdx++;
+              renderScenario();
+              setTimeout(() => startSpeakingDrill(), 300);
+              return;
+            }
+            blitzActive = false;
+            timerLine.textContent = `6-Q Rapid-Fire Blitz complete! Avg delay & audio ready for optional 1-call audit.`;
+          }
           refreshLiveCoachVisibility();
         };
 
@@ -2855,6 +3122,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         lastStartDelaySec = null;
         mediaRec.start();
         startBtn.classList.add("hidden");
+        document.getElementById("blitzRunBtn").classList.add("hidden");
         stopBtn.classList.remove("hidden");
 
         const tick = () => {
@@ -2868,18 +3136,475 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             lastStartDelaySec = Number(((firstVoiceMs - speechStartMs) / 1000).toFixed(2));
           }
           const elapsed = ((Date.now() - speechStartMs) / 1000).toFixed(1);
-          timerLine.textContent = `Recording ${elapsed}s` + (lastStartDelaySec !== null ? ` • Voice onset: ${lastStartDelaySec}s` : " • Waiting for first word...");
+          timerLine.textContent = (blitzActive ? `Q${blitzCount + 1}/6 • ` : "") +
+            `Speak ${elapsed}s` + (lastStartDelaySec !== null ? ` • Onset: ${lastStartDelaySec}s` : " • Listening...");
           meterRaf = requestAnimationFrame(tick);
         };
         tick();
       } catch (err) {
         timerLine.textContent = "Microphone error: " + err.message;
         startBtn.disabled = false;
+        blitzActive = false;
+        refreshLiveCoachVisibility();
       }
     }
 
     function stopSpeakingDrill() {
       if (mediaRec && mediaRec.state !== "inactive") mediaRec.stop();
+    }
+
+    async function blobToBase64(blob) {
+      const ab = await blob.arrayBuffer();
+      let bin = "";
+      const bytes = new Uint8Array(ab);
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    }
+
+    async function analyzeWithGemini38() {
+      const key = safeGet(BROWSER_KEY_STORE, "").trim();
+      if (!key || !lastAudioBlob) return;
+      const box = document.getElementById("aiFeedbackBox");
+      box.classList.remove("hidden");
+      box.textContent = "Auditing answer clarity & 5s initiation with gemini-3.8-flash...";
+      const list = DATA.interview_scenarios || [];
+      const sc = list[scenarioIdx % list.length];
+      try {
+        const b64 = await blobToBase64(lastAudioBlob);
+        const prompt = `Evaluate this SBI PO candidate's spoken answer for: "${sc.prompt}". Measured start delay: ${lastStartDelaySec ?? "unknown"}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
+        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(key)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: lastAudioMime.split(";")[0], data: b64 } }] }]
+          })
+        });
+        const data = await resp.json();
+        box.textContent = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || JSON.stringify(data);
+      } catch (err) {
+        box.textContent = "Audit failed: " + err.message;
+      }
+    }
+
+    async function auditBlitzSession() {
+      const key = safeGet(BROWSER_KEY_STORE, "").trim();
+      if (!key || !blitzNotes.length) return;
+      const box = document.getElementById("aiFeedbackBox");
+      box.classList.remove("hidden");
+      box.textContent = `Uploading ${blitzNotes.length} compressed rapid-fire clips (~${Math.round(blitzNotes.reduce((a, b) => a + b.blob.size, 0)/1024)} KB) for 1-call SBI PO Panel Audit...`;
+      try {
+        const parts = [{
+          text: "You are an SBI PO Interview Panelist auditing a 6-question Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Banking/Logical sharpness, and give 1 better 2-sentence model reply:\n" +
+            blitzNotes.map((n, i) => `Q${i+1}: ${n.prompt} (Onset: ${n.delay ?? "-"}s, Dur: ${n.duration}s)`).join("\n")
+        }];
+        for (const n of blitzNotes) {
+          const b64 = await blobToBase64(n.blob);
+          parts.push({ inlineData: { mimeType: lastAudioMime.split(";")[0], data: b64 } });
+        }
+        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(key)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ contents: [{ role: "user", parts }] })
+        });
+        const data = await resp.json();
+        box.textContent = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || JSON.stringify(data);
+      } catch (err) {
+        box.textContent = "Blitz audit failed: " + err.message;
+      }
+    }
+
+    // ===== MODE B: 4G Ultra-Light Dynamic Panelist (<2 KB text/turn or ~25 KB Opus fallback) =====
+    function startLite4gSession() {
+      const list = DATA.interview_scenarios || [];
+      const sc = list[scenarioIdx % Math.max(1, list.length)];
+      lite4gActive = true;
+      lite4gHistory = [];
+      const box = document.getElementById("aiFeedbackBox");
+      box.classList.remove("hidden");
+      box.textContent = `Panelist: ${sc.prompt}\n`;
+      document.getElementById("lite4gFallbackRow").classList.remove("hidden");
+      document.getElementById("drillTimerLine").textContent = "4G Lite Panelist active. Tap 'Speak Reply (4G Lite)' or type below.";
+      speakLocal(sc.prompt);
+      refreshLiveCoachVisibility();
+    }
+
+    function stopLite4gSession() {
+      lite4gActive = false;
+      try { if (speechRec) speechRec.stop(); } catch (e) {}
+      try { if (lite4gTurnRec && lite4gTurnRec.state !== "inactive") lite4gTurnRec.stop(); } catch (e) {}
+      try { window.speechSynthesis.cancel(); } catch (e) {}
+      refreshLiveCoachVisibility();
+    }
+
+    function toggleLite4gTurn() {
+      const btn = document.getElementById("lite4gTurnBtn");
+      if (btn.dataset.listening === "1") {
+        btn.dataset.listening = "0";
+        btn.textContent = "🎙️ Speak Reply (4G Lite)";
+        try { if (speechRec) speechRec.stop(); } catch (e) {}
+        try { if (lite4gTurnRec && lite4gTurnRec.state !== "inactive") lite4gTurnRec.stop(); } catch (e) {}
+        return;
+      }
+
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (SpeechRec) {
+        let finalTranscript = "";
+        speechRec = new SpeechRec();
+        speechRec.lang = "en-IN";
+        speechRec.interimResults = true;
+        speechRec.continuous = true;
+        btn.dataset.listening = "1";
+        btn.textContent = "⏹ Send Spoken Reply";
+        document.getElementById("drillTimerLine").textContent = "Listening (4G text mode)... tap Send when finished.";
+
+        speechRec.onresult = ev => {
+          let txt = "";
+          for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript + " ";
+          finalTranscript = txt.trim();
+          document.getElementById("drillTimerLine").textContent = "Heard: " + finalTranscript.slice(-90);
+        };
+        speechRec.onerror = ev => {
+          btn.dataset.listening = "0";
+          btn.textContent = "🎙️ Speak Reply (4G Lite)";
+          // Brave/WebView often blocks Web Speech STT -> seamlessly switch to lightweight Opus audio recording!
+          document.getElementById("drillTimerLine").textContent = `Speech STT unavailable (${ev.error}) — recording compressed Opus audio (~25KB)...`;
+          recordCompressedOpusForLite4g();
+        };
+        speechRec.onend = () => {
+          btn.dataset.listening = "0";
+          btn.textContent = "🎙️ Speak Reply (4G Lite)";
+          if (finalTranscript.trim()) sendLite4gToGemini(finalTranscript.trim(), null);
+        };
+        try { speechRec.start(); return; } catch (e) {}
+      }
+      recordCompressedOpusForLite4g();
+    }
+
+    async function recordCompressedOpusForLite4g() {
+      const btn = document.getElementById("lite4gTurnBtn");
+      if (lite4gTurnRec && lite4gTurnRec.state === "recording") {
+        lite4gTurnRec.stop();
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const chunks = [];
+        const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/webm";
+        lite4gTurnRec = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 16000 });
+        lite4gTurnRec.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+        lite4gTurnRec.onstop = () => {
+          stream.getTracks().forEach(t => t.stop());
+          btn.dataset.listening = "0";
+          btn.textContent = "🎙️ Speak Reply (4G Lite)";
+          const blob = new Blob(chunks, { type: mime });
+          sendLite4gToGemini(null, { blob, mime: mime.split(";")[0] });
+        };
+        lite4gTurnRec.start();
+        btn.dataset.listening = "1";
+        btn.textContent = "⏹ Send Audio (16kbps)";
+        document.getElementById("drillTimerLine").textContent = "Recording 16kbps Opus... tap Send when done.";
+      } catch (err) {
+        document.getElementById("drillTimerLine").textContent = "Mic blocked: " + err.message + " (use text box below)";
+      }
+    }
+
+    async function sendLite4gToGemini(userText, audioObj) {
+      const key = safeGet(BROWSER_KEY_STORE, "").trim();
+      if (!key) return;
+      const box = document.getElementById("aiFeedbackBox");
+      box.classList.remove("hidden");
+      const list = DATA.interview_scenarios || [];
+      const sc = list[scenarioIdx % Math.max(1, list.length)];
+      const t0 = performance.now();
+
+      if (userText) {
+        box.textContent += `\nYou: ${userText}\nPanelist: `;
+        lite4gHistory.push({ role: "user", parts: [{ text: userText }] });
+      } else if (audioObj) {
+        box.textContent += `\nYou: [Voice turn ${(audioObj.blob.size/1024).toFixed(1)}KB]\nPanelist: `;
+        const b64 = await blobToBase64(audioObj.blob);
+        lite4gHistory.push({ role: "user", parts: [{ text: "Candidate spoken answer (transcribe internally if needed and respond):" }, { inlineData: { mimeType: audioObj.mime, data: b64 } }] });
+      }
+      lite4gHistory = lite4gHistory.slice(-6);
+
+      const sysText = `You are a sharp SBI PO Rapid-Fire Interviewer. Active topic: ${sc.prompt}. Give 1 brief reaction on clarity/logic + immediately ask 1 crisp rapid-fire follow-up question (MAX 40 words total, plain conversational text).`;
+
+      for (const model of ["gemini-3.8-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"]) {
+        try {
+          const resp = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: sysText }] },
+                contents: lite4gHistory
+              })
+            }
+          );
+          if (!resp.ok) continue;
+
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          let fullReply = "";
+          let firstSpoken = false;
+          let sentenceBuf = "";
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split("\n");
+            buf = lines.pop() || "";
+            for (const ln of lines) {
+              if (!ln.startsWith("data:")) continue;
+              const jStr = ln.slice(5).trim();
+              if (!jStr || jStr === "[DONE]") continue;
+              try {
+                const obj = JSON.parse(jStr);
+                const chunk = obj.candidates?.[0]?.content?.parts?.[0]?.text || "";
+                if (chunk) {
+                  fullReply += chunk;
+                  sentenceBuf += chunk;
+                  box.textContent += chunk;
+                  if (!firstSpoken && /[.?!]\s/.test(sentenceBuf)) {
+                    firstSpoken = true;
+                    const ms = Math.round(performance.now() - t0);
+                    document.getElementById("drillTimerLine").textContent = `4G Lite replied in ${ms} ms (${model})`;
+                  }
+                }
+              } catch (e) {}
+            }
+          }
+          if (fullReply.trim()) {
+            lite4gHistory.push({ role: "model", parts: [{ text: fullReply.trim() }] });
+            speakLocal(fullReply.trim());
+            box.textContent += "\n";
+            return;
+          }
+        } catch (e) {}
+      }
+      box.textContent += "(4G Lite request failed — check API key or network)\n";
+    }
+
+    // ===== MODE C: Streaming Neural Voice (Gemini 4 Live v1beta + Conditional Phonic 1.1) =====
+    function ensurePlayCtx(sampleRate) {
+      if (!playCtx || playCtx.state === "closed") {
+        playCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate });
+        nextPlayTime = 0;
+      }
+      if (playCtx.state === "suspended") playCtx.resume().catch(() => {});
+      return playCtx;
+    }
+
+    function playPcmChunkStream(b64, sampleRate) {
+      try {
+        const ctx = ensurePlayCtx(sampleRate);
+        const raw = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+        const view = new DataView(raw.buffer);
+        const samples = Math.floor(raw.byteLength / 2);
+        const f32 = new Float32Array(samples);
+        for (let i = 0; i < samples; i++) f32[i] = view.getInt16(i * 2, true) / 32768.0;
+        const buf = ctx.createBuffer(1, samples, sampleRate);
+        buf.copyToChannel(f32, 0);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        const now = ctx.currentTime;
+        if (nextPlayTime < now + 0.04) nextPlayTime = now + 0.06;
+        src.start(nextPlayTime);
+        nextPlayTime += buf.duration;
+        activePlayNodes.push(src);
+        src.onended = () => { activePlayNodes = activePlayNodes.filter(n => n !== src); };
+      } catch (e) {}
+    }
+
+    function clearPlayQueue() {
+      activePlayNodes.forEach(n => { try { n.stop(); } catch (e) {} });
+      activePlayNodes = [];
+      nextPlayTime = 0;
+    }
+
+    async function resolvePhonicToken() {
+      const direct = safeGet(PHONIC_TOKEN_STORE, "").trim();
+      if (direct) return direct;
+      const minter = safeGet(PHONIC_MINTER_STORE, "").trim();
+      if (!minter) return "";
+      const resp = await fetch(minter, { method: "POST" });
+      const data = await resp.json();
+      return data.session_token || data.token || "";
+    }
+
+    async function startNeuralLiveSession() {
+      const mode = document.getElementById("coachModeSelect").value;
+      const box = document.getElementById("aiFeedbackBox");
+      const status = document.getElementById("drillTimerLine");
+      const list = DATA.interview_scenarios || [];
+      const sc = list[scenarioIdx % Math.max(1, list.length)];
+      const initMode = document.getElementById("initiationToggle").checked;
+
+      box.classList.remove("hidden");
+      liveEngine = mode;
+      livePttMuted = true;
+
+      try {
+        if (mode === "phonic-11") {
+          const tok = await resolvePhonicToken();
+          if (!tok) { box.textContent = "Missing Phonic session_token (or minter URL)."; return; }
+          box.textContent = "Connecting to Phonic 1.1 (pcm_8000, push-to-talk)...";
+          liveWs = new WebSocket(`wss://api.phonic.ai/v1/sts/ws?session_token=${encodeURIComponent(tok)}`);
+          liveWs.onopen = async () => {
+            liveWs.send(JSON.stringify({
+              type: "config",
+              model: "phonic-1.1",
+              input_format: "pcm_8000",
+              output_format: "pcm_8000",
+              push_to_talk: true,
+              system_prompt: `You are an SBI PO Interview panelist & communication coach. Open briefly with this prompt and evaluate clarity, hesitation, and structure in 1-2 crisp sentences: ${sc.prompt}`
+            }));
+            await initMicStreamer(8000);
+            box.textContent = "Phonic 1.1 connected! Hold/tap Push-to-Talk to speak.";
+            refreshLiveCoachVisibility();
+          };
+          liveWs.onmessage = async ev => {
+            const msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
+            if (msg.type === "audio_chunk" && msg.audio) {
+              playPcmChunkStream(msg.audio, 8000);
+              if (msg.text) box.textContent += msg.text;
+            } else if (msg.type === "user_finished_speaking") {
+              status.textContent = "Phonic 1.1 responding...";
+            } else if (msg.type === "assistant_finished_speaking") {
+              box.textContent += "\n";
+              status.textContent = "Your turn — tap Push-to-Talk.";
+            } else if (msg.type === "interrupted") {
+              clearPlayQueue();
+            } else if (msg.type === "error") {
+              box.textContent += `\nPhonic error: ${JSON.stringify(msg)}`;
+            }
+          };
+        } else {
+          const key = safeGet(BROWSER_KEY_STORE, "").trim();
+          if (!key) return;
+          box.textContent = `Connecting to gemini-4-live (v1beta, thinking=${initMode ? "MINIMAL" : "MEDIUM"})...`;
+          liveWs = new WebSocket(`wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(key)}`);
+          liveWs.onopen = async () => {
+            liveWs.send(JSON.stringify({
+              setup: {
+                model: "models/gemini-4-live",
+                generationConfig: {
+                  responseModalities: ["AUDIO"],
+                  thinkingConfig: { thinkingLevel: initMode ? "MINIMAL" : "MEDIUM" }
+                },
+                realtimeInputConfig: {
+                  automaticActivityDetection: {
+                    disabled: false,
+                    endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
+                    silenceDurationMs: initMode ? 350 : 600
+                  }
+                },
+                contextWindowCompression: { slidingWindow: {} },
+                systemInstruction: {
+                  parts: [{
+                    text: `You are an SBI PO Rapid-Fire Interviewer & coach. Prompt: ${sc.prompt}. Wait for the candidate to speak first, then give sharp 1-2 sentence feedback + rapid follow-up.`
+                  }]
+                }
+              }
+            }));
+            await initMicStreamer(16000);
+            box.textContent = "Gemini 4 Live ready! Tap Push-to-Talk to speak.";
+            refreshLiveCoachVisibility();
+          };
+          liveWs.onmessage = async ev => {
+            const msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
+            if (msg.serverContent?.interrupted) clearPlayQueue();
+            const parts = msg.serverContent?.modelTurn?.parts || [];
+            for (const p of parts) {
+              if (p.inlineData?.data) playPcmChunkStream(p.inlineData.data, 24000);
+              if (p.text) box.textContent += p.text;
+            }
+            const istat = msg.serverContent?.interactionStatus;
+            if (istat === "IDLE" || (!istat && msg.serverContent?.turnComplete)) {
+              status.textContent = "Your turn — tap Push-to-Talk.";
+            } else if (istat && istat !== "IDLE") {
+              status.textContent = `Gemini 4 Live (${istat})...`;
+            }
+          };
+        }
+        liveWs.onerror = () => { box.textContent += "\nWebSocket error (check network/key/token)."; };
+        liveWs.onclose = () => closeLiveSession();
+      } catch (err) {
+        box.textContent = "Connection error: " + err.message;
+        closeLiveSession();
+      }
+    }
+
+    async function initMicStreamer(sampleRate) {
+      liveMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      liveStreamCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate });
+      liveStreamSrc = liveStreamCtx.createMediaStreamSource(liveMicStream);
+      liveStreamProc = liveStreamCtx.createScriptProcessor(2048, 1, 1);
+      liveStreamSrc.connect(liveStreamProc);
+      liveStreamProc.connect(liveStreamCtx.destination);
+
+      liveStreamProc.onaudioprocess = e => {
+        if (livePttMuted || !liveWs || liveWs.readyState !== WebSocket.OPEN) return;
+        const f32 = e.inputBuffer.getChannelData(0);
+        const i16 = new Int16Array(f32.length);
+        let peak = 0;
+        for (let i = 0; i < f32.length; i++) {
+          const s = Math.max(-1, Math.min(1, f32[i]));
+          peak = Math.max(peak, Math.abs(s));
+          i16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        }
+        document.getElementById("micMeter").style.width = Math.min(100, Math.round(peak * 180)) + "%";
+        const u8 = new Uint8Array(i16.buffer);
+        let bin = "";
+        for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+        const b64 = btoa(bin);
+
+        if (liveEngine === "phonic-11") {
+          liveWs.send(JSON.stringify({ type: "audio_chunk", audio: b64 }));
+        } else {
+          liveWs.send(JSON.stringify({
+            realtimeInput: { audio: { mimeType: `audio/pcm;rate=${sampleRate}`, data: b64 } }
+          }));
+        }
+      };
+    }
+
+    function toggleLivePushToTalk() {
+      const btn = document.getElementById("livePttBtn");
+      const status = document.getElementById("drillTimerLine");
+      if (!liveWs || liveWs.readyState !== WebSocket.OPEN) return;
+
+      if (livePttMuted) {
+        clearPlayQueue();
+        livePttMuted = false;
+        btn.textContent = "⏹ Done Speaking (Send)";
+        status.textContent = "Streaming live audio... tap Done when finished.";
+        if (liveEngine === "phonic-11") liveWs.send(JSON.stringify({ type: "unmute" }));
+      } else {
+        livePttMuted = true;
+        document.getElementById("micMeter").style.width = "0%";
+        btn.textContent = "🎙️ Push-to-Talk (Speak)";
+        status.textContent = "Waiting for reply...";
+        if (liveEngine === "phonic-11") liveWs.send(JSON.stringify({ type: "mute" }));
+        else liveWs.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+      }
+    }
+
+    function closeLiveSession() {
+      livePttMuted = true;
+      clearPlayQueue();
+      try { if (liveStreamProc) liveStreamProc.disconnect(); } catch (e) {}
+      try { if (liveStreamSrc) liveStreamSrc.disconnect(); } catch (e) {}
+      try { if (liveMicStream) liveMicStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+      try { if (liveStreamCtx) liveStreamCtx.close(); } catch (e) {}
+      liveStreamProc = liveStreamSrc = liveMicStream = liveStreamCtx = null;
+      if (liveWs) { try { liveWs.close(); } catch (e) {} liveWs = null; }
+      document.getElementById("micMeter").style.width = "0%";
+      refreshLiveCoachVisibility();
     }
 
     window.logPracticeScore = function(score) {
@@ -2897,149 +3622,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       renderSpeakingStats();
       document.getElementById("drillTimerLine").textContent = `Logged confidence ${score}/5!`;
     };
-
-    async function blobToBase64(blob) {
-      const ab = await blob.arrayBuffer();
-      let bin = "";
-      const bytes = new Uint8Array(ab);
-      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      return btoa(bin);
-    }
-
-    async function analyzeWithGemini38() {
-      const key = (localStorage.getItem(BROWSER_KEY_STORE) || "").trim();
-      if (!key || !lastAudioBlob) return;
-      const box = document.getElementById("aiFeedbackBox");
-      box.classList.remove("hidden");
-      box.textContent = "Analyzing speaking clarity & initiation with gemini-3.8-flash...";
-      const list = DATA.interview_scenarios || [];
-      const sc = list[scenarioIdx % list.length];
-      try {
-        const b64 = await blobToBase64(lastAudioBlob);
-        const prompt = `Evaluate this SBI PO candidate's spoken opener for: "${sc.prompt}". Measured start delay: ${lastStartDelaySec ?? "unknown"}s. Give crisp feedback on: (1) Hesitation/filler words in first 5s, (2) Structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
-        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(key)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: lastAudioMime, data: b64 } }] }]
-          })
-        });
-        const data = await resp.json();
-        const txt = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || JSON.stringify(data);
-        box.textContent = txt;
-      } catch (err) {
-        box.textContent = "Analysis failed: " + err.message;
-      }
-    }
-
-    function playPcm24k(chunksB64) {
-      const rawChunks = chunksB64.map(b => Uint8Array.from(atob(b), c => c.charCodeAt(0)));
-      const totalLen = rawChunks.reduce((a, b) => a + b.length, 0);
-      const pcm = new Uint8Array(totalLen);
-      let off = 0;
-      rawChunks.forEach(c => { pcm.set(c, off); off += c.length; });
-      const wav = new ArrayBuffer(44 + totalLen);
-      const v = new DataView(wav);
-      const wStr = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-      wStr(0, "RIFF"); v.setUint32(4, 36 + totalLen, true); wStr(8, "WAVE"); wStr(12, "fmt ");
-      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-      v.setUint32(24, 24000, true); v.setUint32(28, 48000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-      wStr(36, "data"); v.setUint32(40, totalLen, true);
-      new Uint8Array(wav, 44).set(pcm);
-      const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
-      new Audio(url).play().catch(() => {});
-    }
-
-    function startLiveSession() {
-      const key = (localStorage.getItem(BROWSER_KEY_STORE) || "").trim();
-      if (!key) return;
-      const model = document.getElementById("liveModelSelect").value;
-      const box = document.getElementById("aiFeedbackBox");
-      box.classList.remove("hidden");
-      box.textContent = `Connecting to ${model} Live API...`;
-      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(key)}`;
-      liveWs = new WebSocket(wsUrl);
-      liveReplyParts = [];
-
-      liveWs.onopen = () => {
-        const list = DATA.interview_scenarios || [];
-        const sc = list[scenarioIdx % list.length];
-        liveWs.send(JSON.stringify({
-          setup: {
-            model: `models/${model}`,
-            generationConfig: { responseModalities: ["AUDIO"] },
-            systemInstruction: { parts: [{ text: `You are an SBI PO Interview panelist & communication coach. Prompt the candidate briefly to speak first on: ${sc.prompt}. Give 2-sentence encouraging corrections after they speak.` }] }
-          }
-        }));
-        box.textContent = "Live connected! Tap 'Record & Send Turn' and speak first.";
-        document.getElementById("liveConnectBtn").classList.add("hidden");
-        document.getElementById("liveSendTurnBtn").classList.remove("hidden");
-        document.getElementById("liveDisconnectBtn").classList.remove("hidden");
-      };
-
-      liveWs.onmessage = async ev => {
-        const msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
-        const parts = msg.serverContent?.modelTurn?.parts || [];
-        for (const p of parts) {
-          if (p.inlineData?.data) liveReplyParts.push(p.inlineData.data);
-          if (p.text) box.textContent += "\n" + p.text;
-        }
-        if (msg.serverContent?.turnComplete && liveReplyParts.length) {
-          playPcm24k(liveReplyParts);
-          liveReplyParts = [];
-        }
-      };
-
-      liveWs.onerror = () => { box.textContent = "Live WebSocket error (check API key or model availability)."; };
-      liveWs.onclose = () => closeLiveSession();
-    }
-
-    async function recordAndSendLiveTurn() {
-      const btn = document.getElementById("liveSendTurnBtn");
-      if (liveMicRec && liveMicRec.state === "recording") {
-        liveMicRec.stop();
-        btn.textContent = "🎙️ Record & Send Turn";
-        return;
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      liveMicChunks = [];
-      const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-      const src = ctx.createMediaStreamSource(stream);
-      const proc = ctx.createScriptProcessor(4096, 1, 1);
-      src.connect(proc);
-      proc.connect(ctx.destination);
-      proc.onaudioprocess = e => {
-        const f32 = e.inputBuffer.getChannelData(0);
-        const i16 = new Int16Array(f32.length);
-        for (let i = 0; i < f32.length; i++) i16[i] = Math.max(-32768, Math.min(32767, f32[i] * 32767));
-        liveMicChunks.push(new Uint8Array(i16.buffer));
-      };
-      liveMicRec = {
-        state: "recording",
-        stop: async () => {
-          liveMicRec.state = "stopped";
-          proc.disconnect(); src.disconnect(); stream.getTracks().forEach(t => t.stop()); ctx.close();
-          const total = liveMicChunks.reduce((a, b) => a + b.length, 0);
-          const merged = new Uint8Array(total);
-          let off = 0; liveMicChunks.forEach(c => { merged.set(c, off); off += c.length; });
-          const b64 = await blobToBase64(new Blob([merged]));
-          if (liveWs && liveWs.readyState === WebSocket.OPEN) {
-            liveWs.send(JSON.stringify({
-              realtimeInput: { mediaChunks: [{ mimeType: "audio/pcm;rate=16000", data: b64 }] }
-            }));
-            liveWs.send(JSON.stringify({ clientContent: { turnComplete: true } }));
-          }
-        }
-      };
-      btn.textContent = "⏹ Send Spoken Turn";
-    }
-
-    function closeLiveSession() {
-      if (liveWs) { try { liveWs.close(); } catch {} liveWs = null; }
-      document.getElementById("liveSendTurnBtn").classList.add("hidden");
-      document.getElementById("liveDisconnectBtn").classList.add("hidden");
-      refreshLiveCoachVisibility();
-    }
 
     function getSelectedUrls() {
       const urls = [];
