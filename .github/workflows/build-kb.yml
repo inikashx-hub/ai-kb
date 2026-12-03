@@ -32,16 +32,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Python
+      - name: Setup Python 3.15
         uses: actions/setup-python@v5
         with:
           python-version: "3.15"
-         # or "3.14" for conservative stability
 
-      - name: Install Python & audio dependencies
+      - name: Install NumPy (binary wheel) & ffmpeg
         run: |
-          python -m pip install --upgrade pip
-          pip install --no-cache-dir numpy
+          pip install --no-cache-dir --only-binary=:all: numpy
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq ffmpeg
@@ -78,6 +76,12 @@ jobs:
 
           git commit -m "chore(kb): distill, precache, semantic, audio & build [skip ci]"
 
+          mkdir -p /tmp/kb_bak/audio /tmp/kb_bak/tracker /tmp/kb_bak/distilled /tmp/kb_bak/core
+          [ -d _ai_bundles/audio ] && cp -r _ai_bundles/audio/. /tmp/kb_bak/audio/ || true
+          [ -d tracker ] && cp -r tracker/. /tmp/kb_bak/tracker/ || true
+          [ -d distilled ] && cp -r distilled/. /tmp/kb_bak/distilled/ || true
+          [ -d core ] && cp -r core/. /tmp/kb_bak/core/ || true
+
           pushed=0
           for attempt in 1 2 3; do
             if git push origin HEAD:"${{ github.ref_name }}"; then
@@ -85,9 +89,6 @@ jobs:
               break
             fi
             echo "Push conflict on attempt $attempt — rebasing onto latest remote..."
-            mkdir -p /tmp/audio_bak
-            [ -d _ai_bundles/audio ] && cp -r _ai_bundles/audio/. /tmp/audio_bak/ || true
-
             if ! git pull --rebase -X theirs origin "${{ github.ref_name }}"; then
               git rebase --abort || true
               git reset --hard "origin/${{ github.ref_name }}"
@@ -102,8 +103,11 @@ jobs:
           done
 
           if [ "$pushed" -eq 0 ]; then
-            mkdir -p _ai_bundles/audio
-            [ -d /tmp/audio_bak ] && cp -r /tmp/audio_bak/. _ai_bundles/audio/ || true
+            mkdir -p _ai_bundles/audio tracker distilled core
+            cp -r /tmp/kb_bak/audio/. _ai_bundles/audio/ || true
+            cp -r /tmp/kb_bak/tracker/. tracker/ || true
+            cp -r /tmp/kb_bak/distilled/. distilled/ || true
+            cp -r /tmp/kb_bak/core/. core/ || true
             python distill.py
             python precache.py
             python semantic.py
@@ -123,7 +127,7 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload Pages artifact (1-day retention to stay under 500 MB pool)
+      - name: Upload Pages artifact (1-day retention to protect 500 MB pool)
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
