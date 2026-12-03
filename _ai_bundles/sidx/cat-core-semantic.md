@@ -11,4 +11,4 @@ U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-co
 - U1 | [core-semantic] Cluster: Adjectives / Commonly Confused Words / Compound Adjectives (1 part(s)) | Sec: english • KW: adjectives, commonly, confused, words, compound, degrees, comparison
 - U2 | [core-semantic] Cluster: Preparation / Timeline / Mock (1 part(s)) | Sec: core • KW: preparation, timeline, mock, scoreboard
 - U3 | [core-semantic] Cluster: Weak / Areas / Mistake (1 part(s)) | Sec: core • KW: weak, areas, mistake, radar
-- U4 | [core-semantic] Core Profile, Mistake Radar & Mock Scoreboard (1 part(s)) | Sec: Mentor Profile; Weak Areas; Mock Scoreboard • KW: mentor, weak, mistake, radar, mock, scoreboard, timeline, synthesis
+- U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s)) | Sec: Mentor Profile; Weak Areas; Daily Practice Brief • KW: mentor, daily, brief, weak, mistake, radar, mock, scoreboard

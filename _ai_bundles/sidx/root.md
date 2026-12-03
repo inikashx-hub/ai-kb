@@ -2,7 +2,7 @@
 # INSTRUCTIONS: Do NOT browse nested links yet. Output ONE code block with ONLY the 1 to 12 most relevant full URLs from [URL_TABLE] (or [SUBJECT_CATALOGS] if needed).
 
 [HOT_BOOTSTRAP]
-- Core Trackers & Profile: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
+- Core Trackers, Profile & Daily Brief: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
 - Recent Study (14d, No Misc): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
 - Semantic Cluster Map (3 clusters): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt
 
@@ -10,7 +10,7 @@
 - Core Semantic (4 topic(s), 1.3KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-core-semantic.md
 - Distilled (7 topic(s), 2.3KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-distilled.md
 - English (1 topic(s), 0.5KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-english.md
-- Miscellaneous (21 topic(s), 11.1KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-miscellaneous.md
+- Miscellaneous (21 topic(s), 11.0KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-miscellaneous.md
 
 [URL_TABLE]
 U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
@@ -65,7 +65,7 @@ U47: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 - U1 | [core-semantic] Cluster: Adjectives / Commonly Confused Words / Compound Adjectives (1 part(s)) | Sec: english • KW: adjectives, commonly, confused, words, compound, degrees, comparison
 - U2 | [core-semantic] Cluster: Preparation / Timeline / Mock (1 part(s)) | Sec: core • KW: preparation, timeline, mock, scoreboard
 - U3 | [core-semantic] Cluster: Weak / Areas / Mistake (1 part(s)) | Sec: core • KW: weak, areas, mistake, radar
-- U4 | [core-semantic] Core Profile, Mistake Radar & Mock Scoreboard (1 part(s)) | Sec: Mentor Profile; Weak Areas; Mock Scoreboard • KW: mentor, weak, mistake, radar, mock, scoreboard, timeline, synthesis
+- U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s)) | Sec: Mentor Profile; Weak Areas; Daily Practice Brief • KW: mentor, daily, brief, weak, mistake, radar, mock, scoreboard
 - U5,U6 | [distilled] Adjectives (Distilled) (2 part(s), 25KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • KW: adjectives, key, formulas
 - U5,U7 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (2 part(s), 39KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: banking, insurance, general, awareness,
 - U5,U7 | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (2 part(s), 39KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: fixing, actions, workflow, errors, min, code, key,
@@ -75,7 +75,7 @@ U47: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 - U8,U9 | [distilled] document — Distilled Archive (Part 2/2) (2 part(s), 51KB) | Sec: document — Distilled Archive (Part 2/2); Section 13 (`gemini-4-hydrogen`); Section 14 (`gemini-4-hydrogen`) • KW: section, document, archive, gem
 - U10 | [english] Adjectives (1 part(s), 20KB) | Sec: Adjectives[KB]; 1. Errors in Degrees of Comparison; 1.1 Double Comparatives and Superlatives • Q: Comprehensive analysis of the common errors in 
 - U11,U12,U13 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch01. RBI & Monetary Policy (3 part(s), 60KB) | Sec: Banking & Insurance General Awareness Compendium; AffairsCloud Self Evaluation Archive · Topic-Wise Previous Year Questions (2019 - 2026); Includ
-- U7,U14,U15 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch02. Banking & Financial Awarene (5 part(s), 139KB · Distilled+Index+Tail) | Sec: 2. Banking & Financial Awareness; [Chapter Context: 2. Banking & Financial Awareness] • KW: banking, awareness, financial, examinations, insuranc
+- U14,U15 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch02. Banking & Financial Awarene (5 part(s), 139KB · Distilled+Index+Tail) | Sec: 2. Banking & Financial Awareness; [Chapter Context: 2. Banking & Financial Awareness] • KW: banking, awareness, financial, examinations, insuranc
 - U16,U17 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch03. Indian Economy & Union Budg (2 part(s), 34KB) | Sec: 3. Indian Economy & Union Budget; [Chapter Context: 3. Indian Economy & Union Budget] • KW: examinations, indian, economy, union, budget, banking
 - U18,U19,U20 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch04. Government Schemes & Initia (3 part(s), 80KB) | Sec: 4. Government Schemes & Initiatives; [Chapter Context: 4. Government Schemes & Initiatives] • KW: government, schemes, initiatives, examinations,
 - U21 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch05. Appointments & Resignations (1 part(s), 27KB) | Sec: 5. Appointments & Resignations • KW: examinations, appointments, resignations, banking, insurance, general, awareness, compendium
@@ -93,5 +93,5 @@ U47: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 - U39 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch17. Art, Culture & Heritage (1 part(s), 17KB) | Sec: 17. Art, Culture & Heritage • KW: examinations, banking, insurance, general, awareness, compendium, art, culture
 - U40,U41 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch18. Countries, Capitals & Gener (2 part(s), 40KB) | Sec: 18. Countries, Capitals & General Static GK; [Chapter Context: 18. Countries, Capitals & General Static GK] • KW: examinations, general, banking,
 - U42,U43 | [miscellaneous] AI Knowledge Bundle Index Retrieval (40 part(s), 1016KB · Distilled+Index+Tail) | Sec: AI Knowledge Bundle Index Retrieva[KB]l; URL Context Status; Where Your Project Stands (Parts 21 → 37) • Q: Read every URL above via URL context 
-- U7,U44,U45 | [miscellaneous] Fixing GitHub Actions Workflow Errors (13 part(s), 291KB · Distilled+Index+Tail) | Sec: Fixing GitHub Actions Workflow Errors; 1. Why it failed (`libgdk-pixbuf2.0-0` error); 2. Fix the next step too (prevent a second error on `pip in
-- U7,U46,U47 | [miscellaneous] Optimizing Two-Step LLM Routing (19 part(s), 450KB · Distilled+Index+Tail) | Sec: Optimizing Two-Step LLM Routing; First, Two Crucial Rules for GitHub + URL Context; Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best fo
+- U44,U45 | [miscellaneous] Fixing GitHub Actions Workflow Errors (13 part(s), 291KB · Distilled+Index+Tail) | Sec: Fixing GitHub Actions Workflow Errors; 1. Why it failed (`libgdk-pixbuf2.0-0` error); 2. Fix the next step too (prevent a second error on `pip in
+- U46,U47 | [miscellaneous] Optimizing Two-Step LLM Routing (19 part(s), 450KB · Distilled+Index+Tail) | Sec: Optimizing Two-Step LLM Routing; First, Two Crucial Rules for GitHub + URL Context; Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best fo

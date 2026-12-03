@@ -6,7 +6,7 @@
 # 1-Turn Static Packs List: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs-list.txt
 
 ## Routing Instructions
-1. Prefer Mini Search Catalog (`sidx/root.md`) for direct <=30KB pack/chapter lookup, or `llms-semantic.txt` for cross-subject concepts.
+1. Prefer Mini Search Catalog (`sidx/root.md`) for direct <=30KB pack/pattern/mastery lookup, or `llms-semantic.txt` for cross-subject concepts.
 2. In Turn 2, load ONLY the exact 1 to 12 <=30KB target URLs returned.
 
 ## Tier 2 Topic Sub-Indexes (5 groups)
