@@ -6,12 +6,12 @@
   "excluded_subjects": [
     "miscellaneous"
   ],
-  "updated_at": "2026-12-03T05:16:31Z",
+  "updated_at": "2026-12-03T05:24:30Z",
   "synthesis_hash": "b9d69e37cb5637d4407e0763f79ed3d0b15fcd73",
   "doc_count": 4,
   "embed_unit_count": 4,
   "gemini_embedded_units": 4,
-  "embed_api_batches": 1,
+  "embed_api_batches": 0,
   "clusters": [
     {
       "cluster_id": "c001",
