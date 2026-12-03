@@ -6,15 +6,38 @@
   "excluded_subjects": [
     "miscellaneous"
   ],
-  "updated_at": "2026-12-03T09:29:25Z",
-  "synthesis_hash": "b9d69e37cb5637d4407e0763f79ed3d0b15fcd73",
-  "doc_count": 4,
-  "embed_unit_count": 4,
-  "gemini_embedded_units": 4,
-  "embed_api_batches": 0,
+  "updated_at": "2026-12-03T09:47:03Z",
+  "synthesis_hash": "af6bb2cf1062bf876185e7577047d7e87dcd483e",
+  "doc_count": 5,
+  "embed_unit_count": 5,
+  "gemini_embedded_units": 5,
+  "embed_api_batches": 1,
   "clusters": [
     {
       "cluster_id": "c001",
+      "slug": "english-adjectives-adjectives-commonly-confused-words",
+      "label": "English Adjectives / Adjectives / Commonly Confused Words",
+      "subjects": [
+        "english"
+      ],
+      "concepts": [
+        "english-adjectives",
+        "adjectives",
+        "commonly confused words",
+        "compound adjectives",
+        "degrees of comparison",
+        "determiners and quantifiers",
+        "error spotting",
+        "latinate comparatives"
+      ],
+      "doc_ids": [
+        "core/topic-mastery/english-adjectives.md",
+        "chats/english/Adjectives.md"
+      ],
+      "size": 2
+    },
+    {
+      "cluster_id": "c002",
       "slug": "preparation-timeline-mock",
       "label": "Preparation / Timeline / Mock",
       "subjects": [
@@ -33,7 +56,7 @@
       "size": 2
     },
     {
-      "cluster_id": "c002",
+      "cluster_id": "c003",
       "slug": "weak-areas-mistake",
       "label": "Weak / Areas / Mistake",
       "subjects": [
@@ -49,33 +72,25 @@
         "core/Weak Areas & Mistake Radar.md"
       ],
       "size": 1
-    },
-    {
-      "cluster_id": "c003",
-      "slug": "adjectives-commonly-confused-words-compound-adjectives",
-      "label": "Adjectives / Commonly Confused Words / Compound Adjectives",
-      "subjects": [
-        "english"
-      ],
-      "concepts": [
-        "adjectives",
-        "commonly confused words",
-        "compound adjectives",
-        "degrees of comparison",
-        "determiners and quantifiers",
-        "error spotting",
-        "latinate comparatives",
-        "linking verbs"
-      ],
-      "doc_ids": [
-        "chats/english/Adjectives.md"
-      ],
-      "size": 1
     }
   ],
   "duplicates": [],
   "neighbors": {
-    "chats/english/Adjectives.md": [],
+    "chats/english/Adjectives.md": [
+      {
+        "doc_id": "core/topic-mastery/english-adjectives.md",
+        "doc_type": "topic_mastery",
+        "subject": "english",
+        "title": "english-adjectives",
+        "matched_unit_id": "core/topic-mastery/english-adjectives.md",
+        "matched_label": "",
+        "score": 0.7768,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/english-adjectives.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/english-adjectives.md",
+        "mode": "gemini2+hybrid"
+      }
+    ],
     "core/Mock Scoreboard.md": [
       {
         "doc_id": "core/Preparation Timeline.md",
@@ -91,13 +106,26 @@
         "mode": "gemini2+hybrid"
       },
       {
+        "doc_id": "core/topic-mastery/english-adjectives.md",
+        "doc_type": "topic_mastery",
+        "subject": "english",
+        "title": "english-adjectives",
+        "matched_unit_id": "core/topic-mastery/english-adjectives.md",
+        "matched_label": "",
+        "score": 0.6237,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/english-adjectives.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/english-adjectives.md",
+        "mode": "gemini2+hybrid"
+      },
+      {
         "doc_id": "core/Weak Areas & Mistake Radar.md",
         "doc_type": "core",
         "subject": "core",
         "title": "Weak Areas & Mistake Radar",
         "matched_unit_id": "core/Weak Areas & Mistake Radar.md",
         "matched_label": "",
-        "score": 0.6398,
+        "score": 0.6401,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
@@ -125,10 +153,23 @@
         "title": "Weak Areas & Mistake Radar",
         "matched_unit_id": "core/Weak Areas & Mistake Radar.md",
         "matched_label": "",
-        "score": 0.661,
+        "score": 0.6613,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
+        "mode": "gemini2+hybrid"
+      },
+      {
+        "doc_id": "core/topic-mastery/english-adjectives.md",
+        "doc_type": "topic_mastery",
+        "subject": "english",
+        "title": "english-adjectives",
+        "matched_unit_id": "core/topic-mastery/english-adjectives.md",
+        "matched_label": "",
+        "score": 0.6403,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/english-adjectives.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/english-adjectives.md",
         "mode": "gemini2+hybrid"
       }
     ],
@@ -140,10 +181,23 @@
         "title": "Preparation Timeline",
         "matched_unit_id": "core/Preparation Timeline.md",
         "matched_label": "",
-        "score": 0.661,
+        "score": 0.6613,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
+        "mode": "gemini2+hybrid"
+      },
+      {
+        "doc_id": "core/topic-mastery/english-adjectives.md",
+        "doc_type": "topic_mastery",
+        "subject": "english",
+        "title": "english-adjectives",
+        "matched_unit_id": "core/topic-mastery/english-adjectives.md",
+        "matched_label": "",
+        "score": 0.6311,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/english-adjectives.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/english-adjectives.md",
         "mode": "gemini2+hybrid"
       },
       {
@@ -153,7 +207,61 @@
         "title": "Mock Scoreboard",
         "matched_unit_id": "core/Mock Scoreboard.md",
         "matched_label": "",
-        "score": 0.6398,
+        "score": 0.6401,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
+        "mode": "gemini2+hybrid"
+      }
+    ],
+    "core/topic-mastery/english-adjectives.md": [
+      {
+        "doc_id": "chats/english/Adjectives.md",
+        "doc_type": "chat",
+        "subject": "english",
+        "title": "Adjectives",
+        "matched_unit_id": "chats/english/Adjectives.md",
+        "matched_label": "",
+        "score": 0.7768,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/english/Adjectives.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/english/Adjectives.md",
+        "mode": "gemini2+hybrid"
+      },
+      {
+        "doc_id": "core/Preparation Timeline.md",
+        "doc_type": "core",
+        "subject": "core",
+        "title": "Preparation Timeline",
+        "matched_unit_id": "core/Preparation Timeline.md",
+        "matched_label": "",
+        "score": 0.6403,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
+        "mode": "gemini2+hybrid"
+      },
+      {
+        "doc_id": "core/Weak Areas & Mistake Radar.md",
+        "doc_type": "core",
+        "subject": "core",
+        "title": "Weak Areas & Mistake Radar",
+        "matched_unit_id": "core/Weak Areas & Mistake Radar.md",
+        "matched_label": "",
+        "score": 0.6311,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
+        "mode": "gemini2+hybrid"
+      },
+      {
+        "doc_id": "core/Mock Scoreboard.md",
+        "doc_type": "core",
+        "subject": "core",
+        "title": "Mock Scoreboard",
+        "matched_unit_id": "core/Mock Scoreboard.md",
+        "matched_label": "",
+        "score": 0.6237,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
@@ -241,6 +349,23 @@
       "summary": "# Weak Areas & Mistake Radar  > Auto-generated on `2026-12-03` | Tracked Mistakes: **0**  ## 🔥 Due Today for Spaced Revision - No interval drills due today; focus on top recurring weak topics below.  ## Top Recurring Weak Topics - No `[TRACK | ...]` or implici",
       "unit_ids": [
         "core/Weak Areas & Mistake Radar.md"
+      ],
+      "unit_labels": {}
+    },
+    "core/topic-mastery/english-adjectives.md": {
+      "doc_type": "topic_mastery",
+      "subject": "english",
+      "title": "english-adjectives",
+      "date": "",
+      "distilled_rel": "core/topic-mastery/english-adjectives.md",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/english-adjectives.md",
+      "distilled_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/english-adjectives.md",
+      "concepts": [
+        "english-adjectives"
+      ],
+      "summary": "<!-- topic-mastery: english/adjectives | sessions: 1 | model: gemini-4-hydrogen -->  # Topic Mastery Profile: Adjectives (english)  ## 1. Mastered Subtypes & Speed Baseline (Skip re-teaching basics on these) * **Session 1 Status:** Conceptual rule architecture",
+      "unit_ids": [
+        "core/topic-mastery/english-adjectives.md"
       ],
       "unit_labels": {}
     }

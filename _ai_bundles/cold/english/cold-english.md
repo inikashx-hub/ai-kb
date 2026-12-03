@@ -1,5 +1,8 @@
 # Cold Knowledge Bundle: english (Oldest-First)
 
+## 🔗 Related
+- [english] english-adjectives (`0.78`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/mastery-english-adjectives-p1.md
+
 
 ---
 ## FILE: `chats/english/Adjectives.md`

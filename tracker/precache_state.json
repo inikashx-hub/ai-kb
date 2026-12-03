@@ -2,7 +2,11 @@
   "version": 1,
   "daily_brief_date": "",
   "topics": {
-    "english-adjectives": {}
+    "english-adjectives": {
+      "output_sig": "1d72e151214961677e78da7bfae3bd0d01c126a9",
+      "path": "core/topic-mastery/english-adjectives.md",
+      "updated_at": "2026-12-03T09:45:52Z"
+    }
   },
   "kb_chapters": {
     "document-ch01": {
@@ -24,5 +28,5 @@
       "updated_at": "2026-12-03T09:29:24Z"
     }
   },
-  "updated_at": "2026-12-03T09:29:25Z"
+  "updated_at": "2026-12-03T09:46:48Z"
 }

@@ -2,3 +2,6 @@
 
 ## english (English (All · Oldest-First) | 1 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/english-p1.md
+
+## mastery-english-adjectives (English -> Adjectives (Cognitive Mastery Profile) | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/mastery-english-adjectives-p1.md

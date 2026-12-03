@@ -1,7 +1,11 @@
-# Semantic Cluster: Adjectives / Commonly Confused Words / Compound Adjectives
-> Cross-Folder Subjects: english | Docs: 1
-> Core Concepts: adjectives, commonly confused words, compound adjectives, degrees of comparison, determiners and quantifiers, error spotting, latinate comparatives, linking verbs
-> Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
+# Semantic Cluster: English Adjectives / Adjectives / Commonly Confused Words
+> Cross-Folder Subjects: english | Docs: 2
+> Core Concepts: english-adjectives, adjectives, commonly confused words, compound adjectives, degrees of comparison, determiners and quantifiers, error spotting, latinate comparatives
+> Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/english-adjectives-adjectives-commonly-confused-words.md
+
+## [english] english-adjectives
+- **Summary:** <!-- topic-mastery: english/adjectives | sessions: 1 | model: gemini-4-hydrogen -->  # Topic Mastery Profile: Adjectives (english)  ## 1. Mastered Subtypes & Speed Baseline (Skip re-teaching basics on these) * **Session 1 Status:** Conceptual rule architecture
+- **Links:** [Primary](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/english-adjectives.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/mastery-english-adjectives-p1.md)
 
 ## [english] Adjectives
 - **Summary:** This unit comprehensively covers adjective error spotting rules across degrees of comparison, adjective-adverb distinctions, determiners, syntax, participial forms, and commonly confused pairs. Key comparison rules enforce like-with-like comparisons (using 'that of'), excluding the subject with 'other/else', pairing Latin '-ior' adjectives and 'preferable' with 'to', using the positive degree after 'comparatively/relatively', and avoiding grading absolute adjectives like 'unique'. Syntactic rules cover OSASCOMP cumulative ordering, predicative-only 'a-' adjectives versus attributive-only adjectives, postpositive placement ('something interesting', 'adj + enough'), singularized hyphenated compounds ('five-year-old'), plural verbs for 'the + adjective', and predeterminer patterns like 'so/too/as + adj + a/an + noun'. Finally, it distinguishes countable/uncountable quantifiers ('few/little', 'fewer/less' with lump-sum exceptions), '-ing' versus '-ed' participles, and pairs such as 'elder/older', 'farther/further', 'later/latter', 'oral/verbal', and 'mutual/common'.
