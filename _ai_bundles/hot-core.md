@@ -266,49 +266,60 @@ In Statement II, $\sqrt{x + 24} = k \implies x + 24 = k^2 \implies x = k^2 - 24$
 
 # Cross-URL Semantic Synthesis (Study Subjects)
 
-> Updated `2026-12-04 08:47 UTC` | Engine: `gemini-4-hydrogen:high` | Clusters Synthesized: 3
+> Updated `2026-12-04 09:00 UTC` | Engine: `gemini-4-hydrogen:high` | Clusters Synthesized: 3
 
-## Document Ch06 Awards Honours Pattern / Document Ch05 Appointments Resignations Pattern / Document Ch04 Government Schemes Initiativ Pattern
+## Document Ch07 Summits Conferences Events Pattern / Document Ch06 Awards Honours Pattern / Document Ch05 Appointments Resignations Pattern
 
-*(Scope observed: Chapters 1–6 of `chats/document.md` — RBI & Monetary Policy, Banking & Financial Awareness [642 entries], Indian Economy & Union Budget, Government Schemes & Initiatives, Appointments & Resignations, and Awards & Honours — all framed around 2019–2026 chapter weightage and year-by-year shifts.)*
+### 1. Common Concept Thread Across Subjects/Dates
+Across Chapters 1 through 7 (`document.md`, spanning **2019–2026**, including **642 entries** referenced in the Banking & Financial Awareness dataset), these chats reflect a shift from rote current-affairs memorization toward **longitudinal pattern mapping** for SBI PO Mains General Awareness:
+- **Core vs. Peripheral GA:** Chapters 1–4 (*RBI & Monetary Policy*, *Banking & Financial Awareness*, *Indian Economy & Union Budget*, *Government Schemes & Initiatives*) anchor structural, policy-linked banking knowledge, while Chapters 5–7 (*Appointments & Resignations*, *Awards & Honours*, *Summits, Conferences & Events*) capture high-turnover factual updates.
+- **Temporal Shift Analysis:** Tracking year-by-year shifts (2019–2026) treats GA not as isolated monthly PDFs, but as an evolving exam blueprint—identifying which sub-themes persist (e.g., regulatory circulars, flagship schemes, major summits) versus which fade or pivot toward multi-statement, conceptual framing.
 
-1. **Common Concept Thread Across Subjects & Dates**
-   - Across all six General Awareness (GA) chapters, the underlying thread is **longitudinal trend analysis (2019–2026) over flat memorization**. Rather than treating current affairs as disposable monthly bulletins, these notes map how RBI policy, banking operations, Union Budget allocations, government schemes, institutional appointments, and awards shift in exam weightage over an 8-year cycle.
-   - Conceptually, Chapters 1–6 form a **policy-to-impact chain**: RBI/Budget decisions (Ch01, Ch03) drive banking regulations and financial awareness questions (Ch02), get operationalized through government schemes (Ch04), are led by key appointees (Ch05), and culminate in institutional/public recognition (Ch06).
+### 2. Shared Thought-Process Bottlenecks & Recurring Traps
+- **Equal-Effort Fallacy:** Spending the same revision bandwidth on volatile trivia (e.g., minor awards or short-lived appointments in Ch05–07) as on compounding frameworks (RBI policy tools, banking regulations, budget allocations in Ch01–04).
+- **Surface-Level Association:** Memorizing only *who/what/where* ("Person X appointed to Body Y" or "Summit Z held in City A") while missing the *RBI/Ministry linkage, tenure/eligibility criteria, theme, host-country rotation, or scheme outlay* that SBI PO Mains tests via statement-based eliminations.
+- **Recency vs. Pattern Blindness:** Over-indexing on the last 30 days of news while ignoring multi-year exam habits (e.g., recurring focus on banking/regulatory heads over generic corporate churn, or economic relevance behind summits and awards).
 
-2. **Shared Thought-Process Bottlenecks & Recurring Traps**
-   - **Siloed Rote Learning vs. Weightage Prioritization:** Studying low-yield static details in Awards or Appointments with the same time investment as high-density Banking/RBI/Scheme topics—ignoring the exact "weightage & year-by-year shift" signal the pattern files are designed to surface.
-   - **Headline Trap (Shallow Recall):** Remembering *what* was announced (a scheme name, an award winner, or a new appointee) without the **multi-statement anchors** SBI PO Mains tests—such as RBI limits/frameworks, budgetary outlays, tenure/preceding incumbent, eligibility criteria, or the awarding body.
-   - **Cross-Chapter Blindness:** Failing to connect an appointment (Ch05) or scheme (Ch04) back to its parent regulator, ministry, or budgetary mandate (Ch01–Ch03), which forces your brain to store six separate facts instead of one linked schema.
-
-3. **Concrete 5-Second Mental Trigger / Drill**
-   - **The "Anchor-Link" Check:** Whenever you read any GA line item, pause for 5 seconds and run three tags: **`[Regulator/Ministry] → [Number/Tenure/Limit] → [Year-Shift Relevance]`**. If you can't state the regulatory/budgetary anchor or numerical parameter attached to a name or scheme, you haven't learned the Mains-testable version of the fact.
+### 3. Concrete 5-Second Mental Trigger / Drill
+**The "Layer-3 Tag" Trigger:** Whenever reading any Ch01–07 news item, pause for 5 seconds and force a 3-part mental tag before moving on:
+1. **Regulator/Ministry?** *(RBI, SEBI, FinMin, or International Body?)*
+2. **Core Metric/Rule?** *(Tenure, outlay, percentage, theme, or host?)*
+3. **Exam Angle?** *(Direct 1-liner vs. 3-statement "correct/incorrect" trap?)*
+If an item has no clear banking/economic/policy hook, downgrade it to low-priority skim.
 
 ## Adjectives / Commonly Confused Words / Compound Adjectives
 
-*(Scope observed: `sbi-po/english/adjectives` topic mastery [1 session] and the `Adjectives` unit covering degrees of comparison, adjective-adverb distinctions, determiners, syntax, participial forms, and commonly confused pairs.)*
+### 1. Common Concept Thread Across Subjects/Dates
+Both `adjectives` (tracked at 1 mastery session) and the `Adjectives` unit consolidate English error-spotting under **functional grammar rather than isolated definitions**. Even though the cluster title highlights *Adjectives / Commonly Confused Words / Compound Adjectives*, the underlying unit ties together six interdependent modifiers and syntax rules:
+- **Comparison & Scale:** Degrees of comparison (positive/comparative/superlative boundaries, *than* vs. *to* with Latin comparatives, double comparatives).
+- **Modifier Role & Placement:** Adjective vs. adverb distinctions (linking verbs vs. action verbs) and word-order syntax (attributive vs. predicative position, order of cumulative adjectives, compound adjective hyphenation/singularization).
+- **Precision & Nuance:** Determiners, participial forms (*-ing* cause vs. *-ed* state), and commonly confused pairs (*farther/further*, *elder/older*, *few/a few/the few*, *little/a little/the little*).
 
-1. **Common Concept Thread Across Subjects & Dates**
-   - Every subtopic in this cluster revolves around **syntactic function and modifier precision**. Whether choosing between an adjective and an adverb, placing determiners, forming compound modifiers, or picking between participial forms (`-ing` vs. `-ed`) and confused pairs, the core principle is that a word's form is dictated by **what it attaches to in the sentence structure**, not how it sounds in isolation.
+### 2. Shared Thought-Process Bottlenecks & Recurring Traps
+- **"Sounds Right" Ear-Reading:** Relying on conversational intuition rather than syntactic parsing—causing misses on linking-verb traps (e.g., *smells sweet* vs. *sweetly*) or pluralized compound modifiers (*five-years plan* instead of *five-year plan*).
+- **Rule Isolation:** Knowing a single rule (e.g., *-er* for two items) in a vacuum, then failing when a sentence layers **two** traps simultaneously—such as a participial adjective paired with a determiner or a comparative paired with an absolute adjective (*more unique*).
+- **Confused-Pair Flip-Flops:** Under time pressure in SBI PO Prelims/Mains, rushing past subtle semantic switches (*fewer* countable vs. *less* uncountable; *later* time vs. *latter* order) because the sentence remains grammatically fluent on a fast skim.
 
-2. **Shared Thought-Process Bottlenecks & Recurring Traps**
-   - **Reading by "Ear" Instead of Parsing:** SBI PO error-spotting sentences deliberately sound fluent while violating structural rules—such as placing an adverb after a linking/sensory verb (*looks well* instead of *looks good*), misordering cumulative adjectives, or pluralizing nouns inside hyphenated compound adjectives (*a five-years plan*).
-   - **Degree & Comparison Missteps:** Falling for double comparatives/superlatives, applying *more/most* to absolute adjectives (*unique, preferable*), or using superlatives when comparing only two entities (*than any other* vs. *of the two*).
-   - **Determiner & Confused-Pair Collisions:** Mixing up countable vs. uncountable quantifiers (*fewer/less*, *many/much*), zero-vs-small-quantity nuances (*few/a few/the few*), and active-cause vs. passive-state participles (*confusing* vs. *confused*), especially under timed Prelims pressure.
-
-3. **Concrete 5-Second Mental Trigger / Drill**
-   - **The "Target & Count" Scan:** The moment you spot a descriptive word or determiner in an error-spotting sentence, point mentally to its target and ask in 5 seconds: **`(1) Noun or Verb? (2) Countable or Uncountable? (3) Comparing 2 or 3+?`** That single filter catches linking-verb traps, hyphenated compound plurals, determiner mismatches, and degree errors simultaneously.
+### 3. Concrete 5-Second Mental Trigger / Drill
+**The "Arrow & Test" Drill:** On every bolded or underlined modifier in an error-spotting question, spend 5 seconds running two checks:
+1. **Draw the mental arrow:** *What word does it modify?* (Noun/pronoun $\rightarrow$ needs Adjective; Verb/adjective/adverb $\rightarrow$ needs Adverb).
+2. **Check the boundary:** *Countable or uncountable? Two or three+? Compound modifier acting before a noun (keep singular)?*
+Never judge a sentence by rhythm until the arrow lands on its target word.
 
 ## Preparation / Timeline / Mock
 
-*(Scope observed: `Preparation Timeline` [anchored `2026-12-04`; 254 days to Prelims ~Aug 2027, 290 days to Mains ~Sep 2027] and `Mock Scoreboard` [updated `2026-12-04`; tracking Date, Platform, Exam, Score, Percentile, Weakest Area across Oliveboard, PracticeMock, Guidely, and Smartkeeda; no individual mock entries logged in the visible snippet].)*
+### 1. Common Concept Thread Across Subjects/Dates
+Anchored at **2026-12-04**, the `Preparation Timeline` and `Mock Scoreboard` form a unified **closed-loop execution system** for SBI PO 2027:
+- **Long-Runway Horizon:** With **254 days to Prelims (~Aug 2027)** and **290 days to Mains (~Sep 2027)**, preparation sits in an early foundational window rather than a last-minute sprint.
+- **Multi-Platform Calibration:** Tracking across four distinct mock ecosystems (**Oliveboard, PracticeMock, Guidely, Smartkeeda**) alongside structured columns (*Date, Platform, Exam, Score, Percentile, Weakest Area*) connects raw time remaining directly to measurable diagnostic output.
 
-1. **Common Concept Thread Across Subjects & Dates**
-   - Both artifacts share the same baseline date (`2026-12-04`) and represent the **macro-to-micro feedback loop** for the SBI PO 2027 cycle. The timeline establishes the runway—highlighting a crucial **36-day gap** between Prelims (254 days away) and Mains (290 days away)—while the scoreboard establishes the diagnostic mechanism across four major test platforms to convert daily study (like GA pattern analysis and English grammar mastery) into exam-ready percentiles.
+### 2. Shared Thought-Process Bottlenecks & Recurring Traps
+- **Score Chasing Over Percentile & Diagnosis:** Comparing raw scores across platforms with wildly different difficulty curves (e.g., Oliveboard vs. Smartkeeda) instead of anchoring on **Percentile** and the **Weakest Area** column.
+- **Timeline Complacency (The 254-Day Illusion):** Viewing ~8–9 months as abundant time, which often leads to passive content consumption (reading GA patterns or grammar rules without timed retrieval) and delayed mock-analysis loops.
+- **Unlogged Error Loops:** Recording *what* the weakest area was in a table without converting that tag into the next 48 hours' targeted drills—turning the scoreboard into a passive archive rather than a steering wheel.
 
-2. **Shared Thought-Process Bottlenecks & Recurring Traps**
-   - **The "Long Runway" Complacency Trap:** With ~8.5 months to Prelims, it is easy to postpone Mains-heavy depth (like the 2019–2026 GA shifts and high-level English/Reasoning) until after Prelims. Because only ~36 days separate Prelims and Mains, deferring Mains readiness creates an unrecoverable bottleneck later.
-   - **Platform Score Distortion & Unlogged Diagnostics:** Testing across four platforms with differing difficulty curves (Oliveboard, PracticeMock, Guidely, Smartkeeda) leads aspirants to overreact to raw **Scores** rather than **Percentiles**. Worse, an unpopulated or unreviewed **Weakest Area** column turns mocks into passive stamina drills instead of targeted remediation loops.
-
-3. **Concrete 5-Second Mental Trigger / Drill**
-   - **The "36-Day + Weakest Area" Gate:** Before starting any study block or opening a mock analysis, run a 5-second check: **`"Does today's session fix the #1 Weakest Area on my scoreboard, and is it built for the 36-day Prelims-to-Mains crunch?"`** If you finished a mock and haven't typed a specific *Weakest Area* entry (down to topic level, e.g., *adjective determiners* or *RBI norms*), the mock isn't finished yet.
+### 3. Concrete 5-Second Mental Trigger / Drill
+**The "One-Metric-One-Fix" Gate:** Immediately after logging any mock row on the Scoreboard, pause for 5 seconds before closing the sheet and ask:
+1. **Percentile reality check:** *Did my percentile move relative to this specific platform's difficulty, regardless of raw score?*
+2. **Next-session lock:** *What is the single specific sub-topic from "Weakest Area" (e.g., Adjective confused pairs, RBI policy traps) that I will drill for 20 minutes before taking the next test?*
+No next mock is unlocked until the previous row's weakest area gets one concrete repair session.

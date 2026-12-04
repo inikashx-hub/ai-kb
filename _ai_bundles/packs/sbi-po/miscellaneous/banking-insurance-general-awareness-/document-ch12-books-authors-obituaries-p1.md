@@ -1,5 +1,10 @@
 # Subject Pack: document-ch12-books-authors-obituaries (Part 1/1 · Oldest-First)
 
+## 🔗 Related
+- [miscellaneous] document-ch07-summits-conferences-events-pattern · Pattern Analysis (`0.68`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p5.md
+- [miscellaneous] document-ch05-appointments-resignations-pattern · Pattern Analysis (`0.68`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
+- [miscellaneous] document-ch04-government-schemes-initiativ-pattern · Pattern Analysis (`0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
+
 
 ---
 ## FILE: `chats/document.md` [Part 26/34 · 12. Books, Authors & Obituaries]

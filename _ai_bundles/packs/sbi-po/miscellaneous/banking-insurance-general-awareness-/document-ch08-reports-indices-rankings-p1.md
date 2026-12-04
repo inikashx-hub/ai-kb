@@ -1,5 +1,10 @@
 # Subject Pack: document-ch08-reports-indices-rankings (Part 1/2 · Oldest-First)
 
+## 🔗 Related
+- [miscellaneous] document-ch07-summits-conferences-events-pattern · Pattern Analysis (`0.68`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p5.md
+- [miscellaneous] document-ch05-appointments-resignations-pattern · Pattern Analysis (`0.68`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
+- [miscellaneous] document-ch04-government-schemes-initiativ-pattern · Pattern Analysis (`0.67`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
+
 
 ---
 ## FILE: `chats/document.md` [Part 18/34 · 8. Reports, Indices & Rankings]

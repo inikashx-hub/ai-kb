@@ -1,7 +1,11 @@
-# Semantic Cluster: Document Ch06 Awards Honours Pattern / Document Ch05 Appointments Resignations Pattern / Document Ch04 Government Schemes Initiativ Pattern
-> Cross-Folder Subjects: miscellaneous | Docs: 6
-> Core Concepts: document-ch06-awards-honours-pattern, document-ch05-appointments-resignations-pattern, document-ch04-government-schemes-initiativ-pattern, document-ch03-indian-economy-union-budget-pattern, document-ch02-banking-financial-awareness-pattern, document-ch01-rbi-monetary-policy-pattern
-> Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-ch06-awards-honours-pattern-document-ch05-appointments-resignations-pattern-document-ch04-government-schemes-initiativ-pattern.md
+# Semantic Cluster: Document Ch07 Summits Conferences Events Pattern / Document Ch06 Awards Honours Pattern / Document Ch05 Appointments Resignations Pattern
+> Cross-Folder Subjects: miscellaneous | Docs: 7
+> Core Concepts: document-ch07-summits-conferences-events-pattern, document-ch06-awards-honours-pattern, document-ch05-appointments-resignations-pattern, document-ch04-government-schemes-initiativ-pattern, document-ch03-indian-economy-union-budget-pattern, document-ch02-banking-financial-awareness-pattern, document-ch01-rbi-monetary-policy-pattern
+> Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-ch07-summits-conferences-events-pattern-document-ch06-awards-honours-pattern-document-ch05-appointments-resignations-pattern.md
+
+## [miscellaneous] document-ch07-summits-conferences-events-pattern
+- **Summary:** <!-- source-path: chats/document.md | chapter: 7 | pattern-analysis -->  # Pattern Analysis: 7. Summits, Conferences & Events (document)  ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)  Chapter 7 comprises **88 questions** spanning 2019–2026. The dis
+- **Links:** [Primary](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch07-summits-conferences-events-pattern.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p5.md)
 
 ## [miscellaneous] document-ch06-awards-honours-pattern
 - **Summary:** <!-- source-path: chats/document.md | chapter: 6 | pattern-analysis -->  # Pattern Analysis: 6. Awards & Honours (document)  ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)  * **Total Questions Analyzed:** 134 Qs across 8 exam cycles (2019–2026). * **

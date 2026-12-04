@@ -1,8 +1,9 @@
-# Subject Pack: distilled-all (Part 3/4 · Oldest-First)
+# Subject Pack: distilled-all (Part 3/5 · Oldest-First)
 
 ## 🔗 Related
 - [miscellaneous] document-ch02-banking-financial-awareness-pattern · Pattern Analysis (`0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md
 - [miscellaneous] document-ch05-appointments-resignations-pattern · Pattern Analysis (`0.73`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
+- [miscellaneous] document-ch07-summits-conferences-events-pattern · Pattern Analysis (`0.71`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p5.md
 
 
 ---

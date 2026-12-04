@@ -49,7 +49,13 @@
       "path": "distilled/kb/document-ch06-awards-honours-pattern.md",
       "model": "gemini-4-hydrogen:medium",
       "updated_at": "2026-12-04T08:46:19Z"
+    },
+    "document-ch07": {
+      "sha1": "8153474c910d5a708e0a46d80b36cc07c871b87e",
+      "path": "distilled/kb/document-ch07-summits-conferences-events-pattern.md",
+      "model": "gemini-4-hydrogen:medium",
+      "updated_at": "2026-12-04T09:00:01Z"
     }
   },
-  "updated_at": "2026-12-04T08:47:33Z"
+  "updated_at": "2026-12-04T09:00:05Z"
 }
