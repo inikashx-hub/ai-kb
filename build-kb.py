@@ -635,7 +635,7 @@ def extract_all_user_questions_from_chunk(chunk_text: str) -> list[str]:
                     questions.append(q_str)
             elif re.match(r"^(?:\*\*)?Q?\d{1,4}[.)]\s+\S", ln.strip()):
                 q_str = strip_md_noise(ln)[:78]
-                if q_str and len(questions) < 28:
+                if q_str and len(questions) < 56:
                     questions.append(q_str)
         else:
             if re.match(rf"^[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", ln):
@@ -643,7 +643,7 @@ def extract_all_user_questions_from_chunk(chunk_text: str) -> list[str]:
                 fence_char = ""
                 fence_len = 0
         i += 1
-    return questions[:32]
+    return questions[:60]
 
 
 def split_plain_large_body_rich(body: str, max_bytes: int, context_prefix: str = "") -> list[dict]:
