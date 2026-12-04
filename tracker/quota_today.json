@@ -3,11 +3,12 @@
   "counts": {
     "gemini-4-hydrogen": 8,
     "gemini-embedding-2": 19,
-    "gemini-3.6-flash": 4,
+    "gemini-3.6-flash": 5,
     "gemini-3.8-flash": 1
   },
   "exhausted": {
-    "gemini-4-hydrogen": true
+    "gemini-4-hydrogen": true,
+    "gemini-3.6-flash": true
   },
-  "updated_at": "2026-12-04T18:13:21Z"
+  "updated_at": "2026-12-04T18:14:29Z"
 }
