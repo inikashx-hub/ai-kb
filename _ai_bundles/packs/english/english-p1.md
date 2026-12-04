@@ -1,5 +1,8 @@
 # Subject Pack: english (Part 1/1 · Oldest-First)
 
+## 🔗 Related
+- [core] adjectives (`0.81`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness/mastery-general-awareness-adjectives-p1.md
+
 
 ---
 ## FILE: `chats/english/Adjectives.md`

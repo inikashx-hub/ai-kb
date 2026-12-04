@@ -8,7 +8,7 @@ U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semant
 U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
 
 [CATALOG]
-- U1 | [core-semantic] Cluster: Adjectives (1 part(s)) | Sec: english • KW: adjectives
+- U1 | [core-semantic] Cluster: Adjectives (1 part(s)) | Sec: core; english • KW: adjectives
 - U2 | [core-semantic] Cluster: Preparation / Timeline / Mock (1 part(s)) | Sec: core • KW: preparation, timeline, mock, scoreboard
 - U3 | [core-semantic] Cluster: Weak / Areas / Mistake (1 part(s)) | Sec: core • KW: weak, areas, mistake, radar
 - U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s)) | Sec: Mentor Profile; Weak Areas; Daily Practice Brief • KW: mentor, daily, brief, weak, mistake, radar, mock, scoreboard

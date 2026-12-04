@@ -1,0 +1,54 @@
+{
+  "date": "2026-12-04",
+  "model": "gemini-3.6-flash:high",
+  "items": [
+    {
+      "id": "sbi_oral_01",
+      "category": "Current Economic Policy",
+      "title": "CBDC vs Commercial Bank Deposits",
+      "framework": "Direct Sovereign Liability vs Commercial Liability",
+      "prompt": "If Retail Digital Rupee (e₹-R) pays zero interest, why would a retail customer transfer funds from a high-yield savings account into CBDC?",
+      "sample_opener": "Sir, while digital bank deposits offer interest yield, retail CBDC provides ultimate risk-free sovereign settlement finality without commercial bank credit risk..."
+    },
+    {
+      "id": "sbi_oral_02",
+      "category": "Banking Operations",
+      "title": "PCA Framework & Asset Quality",
+      "framework": "Mandatory Actions vs Discretionary Actions",
+      "prompt": "A bank under your branch network enters the RBI Prompt Corrective Action framework due to Net NPAs crossing 6%. How does this impact daily lending operations?",
+      "sample_opener": "Entering the PCA framework immediately triggers mandatory restrictions on dividend payouts, capital expenditure, and expansion, forcing the bank to pivot..."
+    },
+    {
+      "id": "sbi_oral_03",
+      "category": "Ethical Dilemma",
+      "title": "PSL Target vs Asset Quality Compromise",
+      "framework": "Strategic Risk Mitigation & Due Diligence",
+      "prompt": "It is March 25th and your branch is 15% short of its mandatory Agriculture PSL target. Your Regional Manager pressures you to sanction unverified loan applications. What do you do?",
+      "sample_opener": "I would prioritize long-term credit quality and compliance over short-term target completion, because sanctioning unverified loans violates credit policy..."
+    },
+    {
+      "id": "sbi_oral_04",
+      "category": "Group Discussion / Initiation",
+      "title": "Financial Inclusion: SFB Model vs Universal Banks",
+      "framework": "Structure, Mandate & Cost of Funds Comparison",
+      "prompt": "Initiate a group discussion on whether Small Finance Banks are outperforming Universal Banks in grassroots credit penetration.",
+      "sample_opener": "Friends, the core difference lies in structural mandate: while SFBs carry a 75% PSL requirement allowing hyper-local focus, universal banks possess a lower cost of funds..."
+    },
+    {
+      "id": "sbi_oral_05",
+      "category": "HR / Behavioral",
+      "title": "Handling Career Plateau in Spaced Preparation",
+      "framework": "Data-Driven Feedback Loops vs Volume-Driven Effort",
+      "prompt": "You have been preparing for SBI PO across a 250+ day runway and your mock scores plateau. How do you re-engineer your study routine without burning out?",
+      "sample_opener": "Sir, a score plateau signals an 'Accuracy-Velocity Paradox' where increasing mock volume yields diminishing returns. I would pivot to tracking cognitive traps..."
+    },
+    {
+      "id": "sbi_oral_06",
+      "category": "Situational Leadership",
+      "title": "Branch Operations Under NPA Stress",
+      "framework": "Early Warning Signals (EWS) & Preventive Recovery",
+      "prompt": "As a newly appointed Probationary Officer, you notice SMA-1 and SMA-2 accounts rising rapidly in your branch. What is your 30-day intervention plan?",
+      "sample_opener": "My immediate priority would be implementing an Early Warning Signal dashboard to engage borrowers at the Special Mention Account stage before accounts slip into NPA..."
+    }
+  ]
+}

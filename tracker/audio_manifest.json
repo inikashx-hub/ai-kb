@@ -2,69 +2,37 @@
   "last_generated_date": "2026-12-04",
   "tracks": [
     {
-      "id": "interview-drill-2026-12-04",
-      "kind": "interview",
-      "label": "SBI PO Initiation & Interview Drill",
-      "title": "SBI PO Interview and Group Exercise Conversation Initiation Drill",
-      "date": "2026-12-04",
-      "topics": [
-        "Group Exercise Openers",
-        "O-B-Q Framework",
-        "P-R-E-P Framework",
-        "Digital Rupee vs UPI",
-        "Asset Quality and Financial Inclusion"
-      ],
-      "script_model": "gemini-3.6-flash",
-      "tts_model": "gemini-3.8-flash-tts",
-      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-04.mp3",
-      "pages_path": "_ai_bundles/audio/interview-drill-2026-12-04.mp3",
-      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-12-04.mp3",
-      "transcript": [
-        "Panelist: Welcome candidate. In the SBI PO interview and group exercise, taking the initiative with a structured opening creates an immediate positive impact. Let us begin our initiation drill today.",
-        "Coach: Right. Using frameworks like Opinion Background Question or Point Reason Example Point helps you frame powerful two-sentence openers without rambling. Let us test your first prompt now.",
-        "Panelist: Here is your first group exercise prompt: Should artificial intelligence replace human credit officer approval for rural lending? Please initiate the discussion.",
-        "Coach: Here is your model two-sentence opener using Opinion Background Question: While artificial intelligence accelerates initial scoring, human credit officers remain essential to evaluate nuanced rural cash flows. Considering State Bank of India's commitment to inclusive growth, how can we best combine automated scoring with local officer insight?",
-        "Panelist: That was precise. Now, how can a candidate smoothly introduce our first key banking talking point, such as the Central Bank Digital Currency versus UPI?",
-        "Coach: You can highlight that while UPI is a payment transfer mechanism, the Central Bank Digital Currency is sovereign legal tender itself, which reduces cash distribution costs for public sector banks.",
-        "Panelist: Good point. Now for your second prompt: How should public sector banks balance aggressive retail loan expansion with asset quality control? Go ahead and initiate.",
-        "Coach: Here is your model opener using the PREP framework: Public sector banks must prioritize early warning cash flow tracking over post-default recovery. Proactive pre-delinquency monitoring prevents systemic retail slippages, as observed during recent micro-finance stress cycles. Therefore, strengthening predictive analytics is the key to sustainable credit growth.",
-        "Panelist: Excellent structure. What is our second banking talking point that candidates should weave into financial inclusion discussions?",
-        "Coach: Focus on green banking initiatives and priority sector lending targets. Linking digital access to climate-resilient agriculture shows the panel your comprehensive grasp of modern banking priorities. Practice these openers daily to lead any group exercise with confidence."
-      ],
-      "size_kb": 1046.5
-    },
-    {
       "id": "daily-briefing-2026-12-04",
       "kind": "briefing",
       "label": "Daily Study & Mistake Briefing",
-      "title": "SBI PO 2027 Strategy Baseline and Diagnostic Feedback Loops",
+      "title": "SBI PO 2027 Phase One Kickoff and Adjective Traps",
       "date": "2026-12-04",
       "topics": [
-        "Prelims and Mains Parallel Integration",
-        "Platform Normalized Percentiles",
-        "Diagnostic Mock Logging",
-        "Mental Drill Action"
+        "Clean Mistake Radar Baseline",
+        "Phase One Mixed Practice Strategy",
+        "Data-Driven Mock Feedback Loops",
+        "Adjectives and Like-to-Like Comparisons"
       ],
-      "script_model": "gemini-3.6-flash",
+      "script_model": "gemini-4-hydrogen",
       "tts_model": "gemini-3.8-flash-tts",
       "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-04.mp3",
       "pages_path": "_ai_bundles/audio/daily-briefing-2026-12-04.mp3",
       "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-12-04.mp3",
       "transcript": [
-        "Host: Welcome back to the SBI PO 2027 strategy breakdown! We have two hundred fifty-four days to Prelims and two hundred ninety days to Mains. Today we have a clean mistake slate, but we need to establish our core foundation. Mentor, where do we start?",
-        "Mentor: We are currently in Phase One, focused on foundation and concept depth. Even with zero due revision drills today, our main priority is preventing strategic drift, specifically avoiding the decoupling of Prelims and Mains preparation.",
-        "Host: Right, the classic Sequential Horizon Fallacy! A lot of aspirants assume the thirty-six day gap between Prelims and Mains is enough to pick up complex Data Interpretation and multi-variable puzzles, but that is a severe trap.",
-        "Mentor: Exactly. You cannot delay Mains level analytical practice. You need to run daily mixed Quant Data Interpretation and Mains puzzles alongside foundational speed drills right now.",
-        "Host: That makes total sense. Now, what about tracking mock test results across different test platforms? Absolute marks tend to fluctuate wildly depending on test difficulty.",
-        "Mentor: Avoid raw score fixation. Always evaluate platform-normalized percentiles instead. A score drop on a tougher platform is not regression if your overall percentile remains strong across the student pool.",
-        "Host: And we must stop treating scoreboards passively! We cannot just log past numbers into an archive without acting on them, right?",
-        "Mentor: Spot on. Scoreboards are diagnostic inputs for your next study cycle. Classify whether an error was a speed constraint, a concept gap, or poor question selection immediately after test completion.",
-        "Host: What is our quick five-second mental trigger to keep us disciplined after every single mock?",
-        "Mentor: Memorize this phrase: Percentile over Marks, Delta over Status. The moment a test ends, state your percentile aloud, name your top trap sub-topic, and complete three untimed fixes immediately.",
-        "Host: Completing three untimed fixes right away before opening the full solution set really turns passive score tracking into tangible growth. Thank you for setting this clear benchmark!",
-        "Mentor: Execute this feedback loop daily, clear your spaced revision drills, and build that Mains foundation early. Let us make every day count!"
+        "Host: Welcome back to the SBI PO 2027 Prep Brief! We are sitting at two hundred fifty-four days to Prelims and two hundred ninety days to Mains. Let us check our mistake radar first. Any spaced revision drills due today?",
+        "Mentor: Zero interval drills due today and zero tracked mistakes logged so far. We have a completely clean slate in Phase One, which makes this the ideal moment to lock in our core study baseline before heavy mock testing begins.",
+        "Host: Love a fresh start. Since our recurring weak-topic radar is still blank across Quant, Reasoning, English, and General Awareness, what should our daily focus look like right now?",
+        "Mentor: Keep your foundational engine steady. Pair daily mixed Quant Data Interpretation and Mains-level puzzles with editorial reading comprehension. And remember, treat your upcoming mocks across testing platforms as diagnostic feedback loops rather than pass-or-fail verdicts.",
+        "Host: Speaking of English, our semantic synthesis spotlighted Adjectives as a major recurring concept. Why do adjectives trip up so many banking aspirants?",
+        "Mentor: It comes down to the ear-test fallacy. Under Prelims time pressure, students pick whatever sounds right instead of checking strict grammar. They miss double comparatives or compare a city climate directly to another city without using that of.",
+        "Host: Ah, that classic false comparison trap! What about quantifiers? I always hesitate on few versus little or less versus fewer.",
+        "Mentor: Determiner polarity and noun countability completely flip sentence meaning. Also watch out for absolute adjectives like unique or supreme. Never attach more onto them, and keep your adjective sequencing sharp from opinion and size all the way to material and purpose.",
+        "Host: Got it. Give me a fast five-second mental trigger I can run whenever an adjective pops up in error spotting.",
+        "Mentor: Use the noun-count and like-to-like check. First ask, is the target noun countable or uncountable? Second, am I comparing identical categories? Run that trigger, start logging every slip into your mistake radar, and build your data-driven edge.",
+        "Host: Sharp, actionable, and zero fluff. Time to crush today's DI sets and editorial drills!",
+        "Mentor: Stay consistent, protect your accuracy, and I will catch you on the next brief."
       ],
-      "size_kb": 1151.1
+      "size_kb": 1061.5
     },
     {
       "id": "interview-drill-2026-12-03",
@@ -310,5 +278,5 @@
       "size_kb": 848.7
     }
   ],
-  "updated_at": "2026-12-04T07:01:55Z"
+  "updated_at": "2026-12-04T07:10:00Z"
 }
