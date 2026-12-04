@@ -1,5 +1,10 @@
 # Subject Pack: distilled-all (Part 4/4 · Oldest-First)
 
+## 🔗 Related
+- [miscellaneous] document-ch02-banking-financial-awareness-pattern · Pattern Analysis (`0.77`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p3.md
+- [core] Preparation Timeline (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
+- [core] Mock Scoreboard (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
+
 
 ---
 ## FILE: `distilled/kb/document-ch03-indian-economy-union-budget-pattern.md`

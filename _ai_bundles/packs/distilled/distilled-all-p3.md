@@ -1,5 +1,10 @@
 # Subject Pack: distilled-all (Part 3/4 · Oldest-First)
 
+## 🔗 Related
+- [miscellaneous] document-ch03-indian-economy-union-budget-pattern · Pattern Analysis (`0.77`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p4.md
+- [core] Preparation Timeline (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
+- [core] Mock Scoreboard (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
+
 
 ---
 ## FILE: `distilled/kb/document-ch01-rbi-monetary-policy-pattern.md`

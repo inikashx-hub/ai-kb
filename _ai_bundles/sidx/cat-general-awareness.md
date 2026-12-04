@@ -5,4 +5,4 @@
 U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness/mastery-general-awareness-adjectives-p1.md
 
 [CATALOG]
-- U1 | [general-awareness] Topic Mastery Profile: Adjectives (sbi-po · english) (1 part(s), 12KB) | Sec: Topic Mastery Profile: Adjectives (sbi-po · english); 1. Subtype Coverage Matrix; 2. Your Thought-Process Habits vs. 5-Second Optimal Triggers • 
+- U1 | [general-awareness] Topic Mastery Profile: Adjectives (sbi-po · english) (1 part(s), 12KB) | Sec: Topic Mastery Profile: Adjectives (sbi-po · english); 1. Subtype Coverage Matrix (Crushed >=90% Clean vs Needs Speed Drill vs Pending Blind Spot;

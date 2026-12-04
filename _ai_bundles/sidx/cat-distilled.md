@@ -15,7 +15,7 @@ U9: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/
 [CATALOG]
 - U1,U2 | [distilled] Pattern Analysis: 1. RBI & Monetary Policy (document) (2 part(s), 42KB) | Sec: Pattern Analysis: 1. RBI & Monetary Policy (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); 2. Question-Setting Archetypes & Ex
 - U1,U2 | [distilled] Pattern Analysis: 2. Banking & Financial Awareness (document) (2 part(s), 42KB) | Sec: Pattern Analysis: 2. Banking & Financial Awareness (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); Key Multi-Year Trajectory •
-- U3,U4 | [distilled] Pattern Analysis: 3. Indian Economy & Union Budget (document) (2 part(s), 27KB) | Sec: Pattern Analysis: 3. Indian Economy & Union Budget (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); 2. Question-Setting Archety
+- U3,U4 | [distilled] Pattern Analysis: 3. Indian Economy & Union Budget (document) (2 part(s), 28KB) | Sec: Pattern Analysis: 3. Indian Economy & Union Budget (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); 2. Question-Setting Archety
 - U5,U6 | [distilled] Adjectives (Distilled) (2 part(s), 25KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • KW: adjectives, key, formulas
 - U5,U7 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (2 part(s), 39KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: banking, insurance, general, awareness,
 - U1,U2 | [distilled] Examiner Pattern Index: document (3/18 Chapters Ready) (2 part(s), 42KB) | Sec: Examiner Pattern Index: document (3/18 Chapters Ready) • KW: examiner, pattern, index, document, chapters, ready, kb, patterns

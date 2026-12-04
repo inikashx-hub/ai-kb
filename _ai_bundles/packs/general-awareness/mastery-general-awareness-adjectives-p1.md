@@ -1,120 +1,114 @@
 # Subject Pack: mastery-general-awareness-adjectives (Part 1/1 · Oldest-First)
 
 ## 🔗 Related
-- [english] Adjectives (`0.81`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/english-p1.md
-- [core] Preparation Timeline (`0.65`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.64`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
+- [english] Adjectives · Concepts (`0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/english-p1.md
+- [core] Preparation Timeline (`0.59`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
+- [core] Mock Scoreboard (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
 
 
 ---
 ## FILE: `core/topic-mastery/sbi-po/english/adjectives.md`
 
-<!-- topic-mastery: sbi-po/english/adjectives | sessions: 1 | model: gemini-3.6-flash:high -->
+<!-- topic-mastery: sbi-po/english/adjectives | sessions: 1 | model: gemini-4-hydrogen:high -->
 <!-- mastery-meta: {"exam": "sbi-po", "subject": "english", "topic_slug": "adjectives", "topic_label": "Adjectives", "sessions": 1, "mastered_subtypes": []} -->
 
 # Topic Mastery Profile: Adjectives (sbi-po · english)
 
-## 1. Subtype Coverage Matrix
+**Cumulative Sessions Folded:** 1 (`[S1]` 2026-12-02) | **Current Baseline:** Conceptual rule taxonomy distilled; timed question-level accuracy not yet benchmarked.
 
-| Subtype / Rule Cluster | Current Mastery Tier | Signal / Status |
+## 1. Subtype Coverage Matrix (Crushed >=90% Clean vs Needs Speed Drill vs Pending Blind Spots)
+
+| Status Tier | Adjective Subtype / Rule Cluster | Evidence & Readiness State |
 | :--- | :--- | :--- |
-| **Degrees of Comparison & Illogical Comparisons** | Crushed (≥90% Clean) | Mastered *that of/those of* parallels and exclusive *other/else* comparatives. `[S1·T1]` |
-| **Quantifier Countable / Uncountable Rules** | Crushed (≥90% Clean) | Solid on *few/little*, *fewer/less*, and *many a* singular agreement syntax. `[S1·T3]` |
-| **Collective Class Adjectives (`the + Adj`)** | Crushed (≥90% Clean) | Plural verb agreement and elimination of plural `-s` on adjectives fully locked. `[S1·T5]` |
-| **Latinate & Absolute Adjectives** | Needs Speed Drill | Instant spotting of `-ior` / *preferable* + `to` is good; need faster recognition of ungradable absolutes (*unique*, *universal*). `[S1·T1]` |
-| **OSASCOMP Order & Compound Singularization** | Needs Speed Drill | Rule clarity high; speed drill required for multi-adjective cumulative ordering under time pressure. `[S1·T4]`, `[S1·T5]` |
-| **Confused Adjective Pairs** | Needs Speed Drill | Fine on *farther/further* & *elder/older*; speed drill needed on *historic/historical*, *economic/economical*, *mutual/common*. `[S1·T6]` |
-| **Lump-Sum 'Less Than' Exceptions** | Pending Blind Spot | Risk of false-correcting valid uncountable modifiers (*less*) used with plural units of time/money/distance. `[S1·T3]` |
-| **Postpositive & Predeterminer Syntax** | Pending Blind Spot | Tricky structures (*so/too/as + adj + a/an + noun*, *adj + enough*, `a-` predicative-only adjectives). `[S1·T4]`, `[S1·T5]` |
-| **Linking Verbs vs. `-ly` Adjective Manner Phrasing** | Pending Blind Spot | Need vigilance on sensation verbs taking predicate adjectives vs. converting `-ly` adjectives to *in a [...] manner*. `[S1·T2]` |
+| **Crushed (>=90% Clean)** | *(None verified yet)* | `[S1·T1]` covered full conceptual synthesis; timed SBI PO drill validation required before promoting subtypes here. |
+| **Needs Speed Drill** *(Rules learned; application fluency unverified)* | **1. Degrees of Comparison & Latinates** (`that of`, `other/else`, `the + comp`, `comparatively/relatively + pos`, `-ior/preferable + to`, absolute adjectives) | Rules captured `[S1·T1]`; needs rapid detection in multi-clause comparison errors. |
+| **Needs Speed Drill** | **2. Adjective vs. Adverb** (linking/sensation verbs, `-ly` adjectives via `in a ... manner/way`, `too` vs `very`) | Rules captured `[S1·T1]`; needs drill on spotting `-ly` traps after sensation verbs. |
+| **Needs Speed Drill** | **3. Quantifiers & Determiners** (`few/little`, `fewer/less` + lump-sum exception, `either/neither` vs `any/none`, `many a`) | Rules captured `[S1·T1]`; high-frequency SBI PO trap zone requiring automatic countability checks. |
+| **Needs Speed Drill** | **4. Syntax, Position & OSASCOMP Order** (OSASCOMP without commas, `a-` predicative vs attributive-only, postpositive `something + adj` & `adj + enough`) | Rules captured `[S1·T1]`; needs speed practice on multi-adjective strings & positional inversions. |
+| **Needs Speed Drill** | **5. Pre/Post-modifiers & Agreement** (`all/both` before determiner, `so/too/as/how + adj + a/an + noun`, singular hyphenated compounds, `the + adj` + plural verb) | Rules captured `[S1·T1]`; needs drill on embedded noun-phrase agreement errors. |
+| **Needs Speed Drill** | **6. Participles & Confused Pairs** (`-ing` vs `-ed`, `elder/older`, `farther/further`, `later/latter`, `nearest/next`, `historic/historical`, `economic/economical`, `mutual/common`, `oral/verbal`) | Rules captured `[S1·T1]`; needs contextual vocabulary discrimination in fillers/cloze. |
+| **Pending Blind Spots** | **Cross-Topic Mixed Error Spotting & Mains Phrase Replacement** (Adjectives combined with Parallelism, Modifiers, Tense, and SVA; Cloze/Double Fillers) | Not yet attempted in `[S1]`; no baseline error log or pacing telemetry recorded yet. |
 
-## 2. Your Thought-Process Habits vs. 5-Second Optimal Triggers
+## 2. Your Thought-Process Habits vs. 5-Second Optimal Triggers (cite [S#·T#])
 
-| Context / Trigger Words | Habitual / Flawed Thought Path | 5-Second Optimal Trigger (SBI PO Benchmark) |
+*Note: `[S1·T1]` was a rule-distillation session without Q&A logs; habits below reflect standard aspirant bottlenecks addressed by `[S1·T1]` frameworks.*
+
+| Common Slow / Intuitive Habit | 5-Second Optimal Trigger (SBI PO Exam Scan) | Source |
 | :--- | :--- | :--- |
-| **Latinate Comparatives** (`superior`, `junior`, `preferable`) `[S1·T1]` | Auditory reading; missing subtle *than* or redundant *more/less* added before the word. | **Trigger:** `-ior` ending or *preferable* $\rightarrow$ **Rule:** Instantly strip *more/less*, force preposition `to` (never `than`). |
-| **Comparative Modifier** (`comparatively`, `relatively`) `[S1·T1]` | Leaving the following adjective in comparative degree (*comparatively better*). | **Trigger:** Spot *comparatively* / *relatively* $\rightarrow$ **Rule:** Force Positive Degree immediately (*comparatively good*). |
-| **Quantity with Units** (*less than 10 miles / $50*) `[S1·T3]` | Flagging *less* as an error because miles/dollars are countable nouns. | **Trigger:** Plural noun representing a single lump-sum (distance, time, money, weight) $\rightarrow$ **Rule:** Validate *less than* as correct. |
-| **Distributive Structure** (`many a...`) `[S1·T3]` | Reading *many* and expecting a plural noun and plural verb. | **Trigger:** *many a* $\rightarrow$ **Rule:** Lock **Singular Noun + Singular Verb** instantly (*many a candidate has failed*). |
-| **Sensation / Linking Verbs** (`feel`, `smell`, `taste`, `look`, `seem`) `[S1·T2]` | Adding an `-ly` adverb to modify the verb (*feels badly*, *smells deliciously*). | **Trigger:** Linking/Sensation verb $\rightarrow$ **Rule:** Attach **Predicate Adjective** directly (*feels bad*, *smells delicious*). |
-| **Degree Modifier** (`enough`) `[S1·T4]` | Placing *enough* before an adjective (*enough strong to carry*). | **Trigger:** *enough* modifying Adj/Adv $\rightarrow$ **Rule:** Post-position (*strong enough*). If modifying Noun $\rightarrow$ pre-position (*enough money*). |
-| **Hyphenated Noun Modifiers** (`five-years-old plan`) `[S1·T5]` | Accepting pluralized measure nouns when modifying a following noun. | **Trigger:** Pre-nominal hyphenated compound measure $\rightarrow$ **Rule:** Force singular form (*five-year-old plan*). |
+| Reading sentences by "ear" and accepting *comparatively better* or *more senior than* | **Comparison Word Scan:** Spot `than`, `to`, `-er/-ior`, `preferable`, `comparatively`, `relatively`, or `unique`. Immediately check: (1) Latin `-ior`/`preferable` $\rightarrow$ `to` (no `more`), (2) `comparatively/relatively` $\rightarrow$ positive degree, (3) absolute adj $\rightarrow$ zero degree modifiers. | `[S1·T1]` |
+| Treating every `-ly` word as an adverb or auto-adding `-ly` after *feel/look/smell* | **Verb-Type Check:** Before judging an adjective/adverb, check if the main verb is a linking/sensation verb (`be, seem, look, feel, smell, taste, sound`). If yes $\rightarrow$ force adjective (`feel bad`). If the word is `friendly/cowardly/miserly/lonely` modifying an action $\rightarrow$ force `in a [adj] manner/way`. | `[S1·T1]` |
+| Checking `fewer` vs `less` solely by looking for a plural `-s` noun | **Countability + Lump-Sum Override:** Identify countable plural vs uncountable first; then check if `less than` precedes a **lump sum** of time, money, distance, or weight (where `less than` is valid). | `[S1·T1]` |
+| Translating phrase-by-phrase without checking determiner/noun placement | **Structural Anchor Scan:** On seeing `so/too/as/how`, `enough`, `all/both`, indefinite pronouns (`something`), or hyphens (`five-year-old`), verify fixed slot order (`so + adj + a/an + noun`, `adj + enough`, `both + my`, singular compound). | `[S1·T1]` |
+| Guessing `elder/older` or `mutual/common` by vague synonym sense | **Binary Context Tag:** Tag the sentence for **family vs general** (`elder/older`), **distance vs addition** (`farther/further`), **time vs sequence** (`later/latest` vs `latter/last`), **reciprocal vs shared** (`mutual/common`). | `[S1·T1]` |
 
-## 3. Standardized Shortcuts, Formulas & Edge-Case Rules
+## 3. Standardized Shortcuts, Formulas & Edge-Case Rules (cite [S#·T#])
 
-### A. Comparison Syntax & Illogicality `[S1·T1]`
-1. **Illogical Comparison Formula**:
-   $$\text{Subject A's Attribute} + \text{Verb} + \text{Comparative} + \text{than} + \mathbf{that\ of\ (singular)\ /\ those\ of\ (plural)} + \text{Subject B}$$
-   *Wrong:* "The roads of Delhi are wider than Mumbai."
-   *Right:* "The roads of Delhi are wider than **those of** Mumbai."
-2. **Exclusive Comparative Formula**:
-   $$\text{Item A} + \text{is [Comparative]} + \text{than} + \mathbf{any\ other} + \text{Singular Noun (in same group)}$$
-   *Rule:* **`other` / `else` MUST be present in Comparatives** when comparing an item to its own group to exclude itself.
-   *Trap:* **`other` is STRICTLY PROHIBITED in Superlatives** (*"He is the best of all boys"*, NOT *"all other boys"*).
-3. **Latinate Comparatives & Absolute Adjectives**:
-   - `superior, inferior, senior, junior, prior, anterior, posterior, preferable` $\rightarrow$ Take **`to`** (No `than`, No `more/less`).
-   - Absolute Adjectives (*unique, perfect, universal, dead, complete, extreme, ideal, eternal*) $\rightarrow$ **Cannot** take *more*, *most*, *very*, or comparative/superlative suffixes.
+### A. Degrees of Comparison & Absolute Adjectives `[S1·T1]`
+1. **Like-with-Like Comparison:** Compare matching entities using `that of` (e.g., *The climate of Pune is better than that of Mumbai*, not *...than Mumbai*). `[S1·T1]`
+2. **Exclusive Comparison (`other`/`else`):** Use `other` or `else` in comparative structures to exclude the subject from its own group; **never** use `other`/`else` with superlatives. `[S1·T1]`
+3. **Two-Item Selection:** Use `the + comparative` (not superlative) when selecting between exactly two items. `[S1·T1]`
+4. **Positive Degree Enforcers:** Always use the **positive degree** after `comparatively` or `relatively` (never comparative degree). `[S1·T1]`
+5. **Latin `-ior` & `preferable`:** `senior, junior, superior, inferior, prior, anterior, posterior` + `preferable` take **`to`**, never `than` and never `more`. `[S1·T1]`
+6. **Non-Gradable Absolutes:** Do not grade absolute adjectives (e.g., `unique`) with `more`/`most`. `[S1·T1]`
 
-### B. Modifier Ordering & Special Syntax `[S1·T4]`, `[S1·T5]`
-1. **OSASCOMP Cumulative Order** (No commas between cumulative adjectives):
-   $$\mathbf{D}\text{eterminer} \rightarrow \mathbf{O}\text{pinion} \rightarrow \mathbf{S}\text{ize} \rightarrow \mathbf{A}\text{ge} \rightarrow \mathbf{S}\text{hape} \rightarrow \mathbf{C}\text{olor} \rightarrow \mathbf{O}\text{rigin} \rightarrow \mathbf{M}\text{aterial} \rightarrow \mathbf{P}\text{urpose} + \text{Noun}$$
-2. **Predeterminer Intensity Formula**:
-   $$\mathbf{so\ /\ too\ /\ as\ /\ how} + \text{Adjective} + \mathbf{a\ /\ an} + \text{Singular Countable Noun}$$
-   *Example:* "He is **too honest a man** to accept a bribe." (NOT *"a too honest man"*).
-3. **Indefinite Pronoun Post-position**:
-   $$\text{Indefinite Pronoun (something/anything/someone/nobody)} + \mathbf{Adjective}$$
-   *Example:* "We need **something innovative**." (NOT *"innovative something"*).
+### B. Adjective vs. Adverb Boundaries `[S1·T1]`
+1. **Linking & Sensation Verbs:** `be, seem, look, feel, smell, taste, sound` take **predicate adjectives** (`feel bad`), not adverbs. `[S1·T1]`
+2. **Adjectives Ending in `-ly`:** `friendly, cowardly, miserly, lonely` are adjectives; to modify an action verb, expand to `in a [adj] manner/way`. `[S1·T1]`
+3. **Degree Nuance (`too` vs `very`):** `too` signals **negative excess** (beyond desirable limit); `very` signals **high degree** (neutral/positive). `[S1·T1]`
 
-### C. Quantifiers & Agreement Limits `[S1·T3]`, `[S1·T5]`
-1. **Countable vs. Uncountable Binary**:
-   - Plural Countable: `Few` (negligible), `A few` (some), `The few` (all that remain), `Fewer`.
-   - Uncountable: `Little` (negligible), `A little` (some), `The little` (all that remain), `Less`.
-   - *Lump-Sum Exception:* Use **`less than`** for plural countable nouns when referring to a total quantity of **time, money, distance, or weight** (*less than 50 kg*, *less than 10 miles*).
-2. **Collective Adjective Class**:
-   $$\mathbf{the} + \text{Adjective} \rightarrow \text{Plural Collective Noun (Takes Plural Verb, No '-s' added)}$$
-   *Example:* "The unemployed **are** demanding relief." (NOT *"The unemployed person is"* or *"The unemployed-s"*).
+### C. Quantifiers & Determiners `[S1·T1]`
+1. **Countable vs. Uncountable Split:**
+   - Plural countable: `few / a few / the few`, `fewer`.
+   - Uncountable: `little / a little / the little`, `less`. `[S1·T1]`
+2. **Lump-Sum Exception:** Use **`less than`** (not `fewer than`) for unified lump sums of **time, money, distance, or weight**. `[S1·T1]`
+3. **Group Size Determiners:** `either / neither` = **2 items**; `any / none` = **3+ items**. `[S1·T1]`
+4. **`many a` Formula:** `many a + singular countable noun + singular verb`. `[S1·T1]`
 
-### D. Predicative vs. Attributive Restrictions `[S1·T4]`
-1. **`a-` Adjectives (Predicative-Only)**: *asleep, afraid, alone, alive, alike, awake, afloat, ashamed*.
-   - Must follow a linking verb. Cannot directly precede a noun (*"The child is asleep"*, NEVER *"the asleep child"* $\rightarrow$ use *"the sleeping child"*).
-2. **Attributive-Only Adjectives**: *main, sheer, utter, former, elder*.
-   - Must directly precede a noun (*"utter nonsense"*, NEVER *"the nonsense was utter"*).
+### D. Syntax, Ordering & Structural Formulas `[S1·T1]`
+1. **OSASCOMP Cumulative Order (No Commas):** `Determiner – Opinion – Size – Age – Shape – Color – Origin – Material – Purpose` + Noun. `[S1·T1]`
+2. **Positional Restrictions:**
+   - **Predicative-only (`a-` adjectives):** `asleep, afraid, alone, alive` (cannot precede a noun).
+   - **Attributive-only:** `main, sheer, utter, former, elder` (must precede a noun). `[S1·T1]`
+3. **Postpositive Placement:**
+   - Indefinite pronoun + adjective (`something interesting`).
+   - Adjective/adverb + `enough` (never `enough + adj`). `[S1·T1]`
+4. **Predeterminer & `a/an` Split Formulas:**
+   - `all / both` + possessive/article (`both my friends`, not *my both friends*).
+   - `so / too / as / how + adj + a/an + singular noun`. `[S1·T1]`
+5. **Compound & Class Noun Agreement:**
+   - Hyphenated pre-nominal compounds stay **singular** (`five-year-old`, `hundred-rupee note`).
+   - `the + adjective` denoting a whole class (`the poor`) stays without `-s` and takes a **plural verb**. `[S1·T1]`
 
-### E. `-ly` Adjectives vs. Adverbs `[S1·T2]`
-- Noun + `-ly` = **Adjective** (*friendly, cowardly, miserly, brotherly, lonely, gentlemanly, scholarly*).
-- To modify a verb, you **cannot** use them directly as adverbs (*"He fought cowardly"* is WRONG).
-- **Mandatory Adverbial Conversion**:
-  $$\text{Verb} + \mathbf{in\ a\ +\ [Adjective]\ +\ manner\ /\ way}$$
-  *Right:* "He fought **in a cowardly manner**."
+### E. Participial Adjectives & Confused Pairs `[S1·T1]`
+1. **Participles:** `-ing` = **causative** (causes the state/feeling); `-ed` = **experiential** (experiences the state/feeling). `[S1·T1]`
+2. **High-Frequency Confused Pairs:** `[S1·T1]`
+   - `elder` (same family; **no `than`**) vs `older` (general age; takes `than`)
+   - `farther` (physical distance) vs `further` (additional)
+   - `later / latest` (time) vs `latter / last` (order/position)
+   - `nearest` (distance) vs `next` (sequence)
+   - `historic` (momentous/famous in history) vs `historical` (related to history/past)
+   - `economic` (related to economy) vs `economical` (thrifty/cost-efficient)
+   - `mutual` (reciprocal between parties) vs `common` (shared by parties)
+   - `oral` vs `verbal` (distinguish spoken vs word-based usage in context) `[S1·T1]`
 
-## 4. Active Trap & Mistake Ledger
+## 4. Active Trap & Mistake Ledger (Prioritize in Next Session)
 
-| Trap Type | Incorrect Construction | Corrected Construction | Core Rule & Target Vector `[S#·T#]` |
-| :--- | :--- | :--- | :--- |
-| **False Parallelism in Comparison** | "The salary of an officer is higher than a clerk." | "The salary of an officer is higher than **that of** a clerk." | Compare like with like; use *that of* for singular reference. `[S1·T1]` |
-| **Superlative Double Inclusion** | "She is the brightest of all **other** students in the class." | "She is the brightest of **all** students in the class." | Remove *other/else* in superlatives; inclusion of subject is mandatory. `[S1·T1]` |
-| **Double Comparative / Latinate** | "This course is **more preferable than** that one." | "This course is **preferable to** that one." | Never use *more/less* or *than* with *preferable* or Latin `-ior` adjectives. `[S1·T1]` |
-| **Hyphenated Compound Pluralization** | "He gave me a **five-hundreds-rupees** note." | "He gave me a **five-hundred-rupee** note." | Pre-nominal compound adjective nouns must remain singular. `[S1·T5]` |
-| **Sensation Verb + Adverb** | "The soup smells **deliciously**." | "The soup smells **delicious**." | Sensation verbs (*smell, taste, feel, look, sound*) take predicate adjectives. `[S1·T2]` |
-| **Misplaced 'Enough'** | "He is **enough wise** to understand the situation." | "He is **wise enough** to understand the situation." | *Enough* follows the adjective/adverb it modifies. `[S1·T4]` |
-| **Family Kinship Comparison** | "He is **elder than** his cousin." | "He is **older than** his cousin." OR "He is his **elder brother**." | *Elder* is attributive only and never paired with *than*; use *older than* for comparative syntax. `[S1·T6]` |
-| **Physical Distance vs. Extension** | "I have nothing **farther** to say on this topic." | "I have nothing **further** to say on this topic." | *Farther* = physical distance; *Further* = additional/extension. `[S1·T6]` |
-| **Reciprocal vs. Shared Relation** | "They parted ways due to a **mutual** friend's betrayal." | "They parted ways due to a **common** friend's betrayal." | *Mutual* = reciprocal between two; *Common* = shared by two or more. `[S1·T6]` |
+*No personal error count logged yet (`[S1]` was conceptual synthesis). The following top-yield SBI PO traps from `[S1·T1]` are flagged as mandatory stress-test targets in Session 2:*
 
-## 5. Session Handoff Bridge
+1. **Double Comparative / Latinate `than` Trap:** Spotting `more preferable than` or `senior than` instead of `preferable to` / `senior to`. `[S1·T1]`
+2. **Missing `other/else` & Superlative Contamination:** Accepting *stronger than any boy* (missing `other`) or inserting `other` into superlatives (*best of all other*). `[S1·T1]`
+3. **Omitted `that of` in Parallel Comparisons:** Missing mismatched subject-object comparisons (comparing an attribute directly to a noun). `[S1·T1]`
+4. **Sensation-Verb Adverb Trap:** Choosing `smells sweetly` or `feels badly` instead of predicate adjectives. `[S1·T1]`
+5. **`fewer` vs `less` Lump-Sum Override:** Over-applying plural countability to amounts of money/time/distance/weight where `less than` is required. `[S1·T1]`
+6. **Determiner-Adjective Inversion:** Overlooking `my both friends` (must be `both my friends`), `a so good idea` (must be `so good an idea`), or `enough tall`. `[S1·T1]`
+7. **Pluralized Hyphenated Modifiers & Class Verbs:** Missing `hundred-rupees note` (must be singular) or singular verbs after `the poor`. `[S1·T1]`
+8. **`mutual` vs `common` & `farther` vs `further`:** Context-swap traps in Phrase Replacement and Cloze items. `[S1·T1]`
 
-### A. Current Target Difficulty Tier
-- **Target Tier**: **SBI PO Mains / High-Complexity Error Spotting & Sentence Improvement**
-- **Status**: Core rules validated. Transitioning from isolated single-rule recognition to dense multi-clause error spotting.
+## 5. Session Handoff Bridge (Exact difficulty tier & next subtype to attempt)
 
-### B. Next Subtype & Topic Focus
-1. **Immediate Focus**: Advanced Modifier Interactions & Inversion Syntax (e.g., Adjective-Adverb clause placement, participle modifiers with dangling subjects).
-2. **Application Focus**: Cloze Test and Sentence Rearrangement integration testing OSASCOMP, determiner agreement, and postpositive structures under tight time constraints.
-
-### C. Actionable 5-Second Drill Objectives for Next Session
-- **Drill 1**: Instantly spot and fix missing *that of / those of* in split-clause comparison questions.
-- **Drill 2**: Rapidly discriminate between *less than* (lump sum) vs. *fewer than* (individual countables) in business/financial context passages.
-- **Drill 3**: Execute 100% clean detection of `-ly` adjective traps (*miserly*, *cowardly*) requiring *in a [...] manner* adverbial phrasing.
+- **Exact Difficulty Tier:** **SBI PO Prelims Moderate $\rightarrow$ Mains Transition (Timed Error Spotting & Phrase Replacement, 20–25 sec/question).**
+- **Immediate Next Action:** Run a **20-question diagnostic drill** covering Subtypes 1–3 first (**Degrees of Comparison & Latinates**, **Adjective vs. Adverb**, and **Quantifiers & Determiners**), followed immediately by a **15-question drill** on Subtypes 4–6 (**Syntax/OSASCOMP/Determiner Order** and **Participles/Confused Pairs**).
+- **Logging Goal for `[S2]`:** Record exact hit/miss counts per subtype and capture every misread trigger in Section 4 so Subtypes hitting $\ge 90\%$ clean at speed can be promoted to **Crushed**.
 
 - **Sessions Consolidated:** 1 (`S1:Adjectives`)
-- **Updated:** 2026-12-04 | **Engine:** `gemini-3.6-flash:high`
+- **Updated:** 2026-12-04 | **Engine:** `gemini-4-hydrogen:high`

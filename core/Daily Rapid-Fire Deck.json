@@ -1,54 +1,54 @@
 {
   "date": "2026-12-04",
-  "model": "gemini-3.6-flash:high",
+  "model": "gemini-3.8-flash:medium",
   "items": [
     {
-      "id": "sbi_oral_01",
-      "category": "Current Economic Policy",
-      "title": "CBDC vs Commercial Bank Deposits",
-      "framework": "Direct Sovereign Liability vs Commercial Liability",
-      "prompt": "If Retail Digital Rupee (e₹-R) pays zero interest, why would a retail customer transfer funds from a high-yield savings account into CBDC?",
-      "sample_opener": "Sir, while digital bank deposits offer interest yield, retail CBDC provides ultimate risk-free sovereign settlement finality without commercial bank credit risk..."
+      "id": "1",
+      "category": "Personal/HR",
+      "title": "Handling Quantitative Career Horizons & Strategy",
+      "framework": "PREP (Point, Reason, Example, Point)",
+      "prompt": "You are preparing for SBI PO with an extended runway of more than 250 days. How do you guard against complacency and test fatigue while managing multi-platform mock variances?",
+      "sample_opener": "Sir, I approach this 250-day runway not as a static waiting period, but as a three-phase diagnostic cycle where my benchmark is platform-normalized percentiles rather than absolute raw scores."
     },
     {
-      "id": "sbi_oral_02",
-      "category": "Banking Operations",
-      "title": "PCA Framework & Asset Quality",
-      "framework": "Mandatory Actions vs Discretionary Actions",
-      "prompt": "A bank under your branch network enters the RBI Prompt Corrective Action framework due to Net NPAs crossing 6%. How does this impact daily lending operations?",
-      "sample_opener": "Entering the PCA framework immediately triggers mandatory restrictions on dividend payouts, capital expenditure, and expansion, forcing the bank to pivot..."
+      "id": "2",
+      "category": "Banking Awareness",
+      "title": "Uncollateralized Absorption: SDF vs. Reverse Repo",
+      "framework": "Comparative Matrix (Objective -> Mechanism -> Balance Sheet Impact)",
+      "prompt": "Why did the Reserve Bank introduce the Standing Deposit Facility (SDF) when the fixed-rate Reverse Repo mechanism was already operational?",
+      "sample_opener": "The core rationale for operationalizing SDF was to decouple liquidity absorption from the availability of sovereign collateral, preventing RBI's balance sheet from getting constrained during severe systemic liquidity surpluses."
     },
     {
-      "id": "sbi_oral_03",
+      "id": "3",
+      "category": "Group Exercise / Decision Making",
+      "title": "Rural Branch Lead: Digital Push vs. Financial Exclusion",
+      "framework": "Stakeholder Balancing (Pragmatism -> Inclusion -> Risk Control)",
+      "prompt": "As a Scale-I Branch Manager in a semi-arid agrarian district, your regional office mandates 80% digital renewal of KCC via YONO. However, local elderly farmers express deep distrust of mobile OTP verification. How do you resolve this conflict?",
+      "sample_opener": "Rather than enforcing a blunt digital-only directive that risks farmer alienation and slippages, I would deploy a 'phased assisted-digital' model using our Business Correspondents."
+    },
+    {
+      "id": "4",
+      "category": "Macro-Economic Perspective",
+      "title": "Evaluating Priority Sector Lending Deficits & RIDF",
+      "framework": "Root-Cause -> Macro Impact -> Remedial Strategy",
+      "prompt": "Commercial banks that fail to achieve their PSL targets are required to park the shortfall in the Rural Infrastructure Development Fund (RIDF). Is this penalty structure sufficient, or does it disincentivize grassroots lending?",
+      "sample_opener": "While RIDF ensures that unlent capital is channeled into critical rural infrastructure via NABARD, the below-market yields earned on these deposits do penalize the bank's Net Interest Margin, serving as an effective regulatory stick."
+    },
+    {
+      "id": "5",
       "category": "Ethical Dilemma",
-      "title": "PSL Target vs Asset Quality Compromise",
-      "framework": "Strategic Risk Mitigation & Due Diligence",
-      "prompt": "It is March 25th and your branch is 15% short of its mandatory Agriculture PSL target. Your Regional Manager pressures you to sanction unverified loan applications. What do you do?",
-      "sample_opener": "I would prioritize long-term credit quality and compliance over short-term target completion, because sanctioning unverified loans violates credit policy..."
+      "title": "Target Pressure vs. Mis-selling of Bancassurance",
+      "framework": "Principal-Agent Accountability & Regulatory Compliance",
+      "prompt": "On the last day of the fiscal quarter, your branch is short of its non-interest fee income target. An assistant manager suggests bundling a single-premium life insurance policy with a tractor loan without explicitly seeking the borrower's written consent. What is your action?",
+      "sample_opener": "I would immediately veto the bundling. Coercive or deceptive add-on sales directly violate RBI and IRDAI fair practices codes, converting a short-term fee gain into a long-term reputation and compliance liability."
     },
     {
-      "id": "sbi_oral_04",
-      "category": "Group Discussion / Initiation",
-      "title": "Financial Inclusion: SFB Model vs Universal Banks",
-      "framework": "Structure, Mandate & Cost of Funds Comparison",
-      "prompt": "Initiate a group discussion on whether Small Finance Banks are outperforming Universal Banks in grassroots credit penetration.",
-      "sample_opener": "Friends, the core difference lies in structural mandate: while SFBs carry a 75% PSL requirement allowing hyper-local focus, universal banks possess a lower cost of funds..."
-    },
-    {
-      "id": "sbi_oral_05",
-      "category": "HR / Behavioral",
-      "title": "Handling Career Plateau in Spaced Preparation",
-      "framework": "Data-Driven Feedback Loops vs Volume-Driven Effort",
-      "prompt": "You have been preparing for SBI PO across a 250+ day runway and your mock scores plateau. How do you re-engineer your study routine without burning out?",
-      "sample_opener": "Sir, a score plateau signals an 'Accuracy-Velocity Paradox' where increasing mock volume yields diminishing returns. I would pivot to tracking cognitive traps..."
-    },
-    {
-      "id": "sbi_oral_06",
-      "category": "Situational Leadership",
-      "title": "Branch Operations Under NPA Stress",
-      "framework": "Early Warning Signals (EWS) & Preventive Recovery",
-      "prompt": "As a newly appointed Probationary Officer, you notice SMA-1 and SMA-2 accounts rising rapidly in your branch. What is your 30-day intervention plan?",
-      "sample_opener": "My immediate priority would be implementing an Early Warning Signal dashboard to engage borrowers at the Special Mention Account stage before accounts slip into NPA..."
+      "id": "6",
+      "category": "Current Affairs / Tech in Banking",
+      "title": "Central Bank Digital Currency (e-Rupee) vs. UPI",
+      "framework": "Categorization (Settlement Finality -> Architecture -> Monetary Policy)",
+      "prompt": "Given the astronomical success and ubiquity of UPI in India, what is the strategic necessity of the Digital Rupee (CBDC) for State Bank of India and the broader sovereign economy?",
+      "sample_opener": "UPI is an instant payment instruction overlay that settles across commercial bank ledgers, whereas the Digital Rupee is legal tender itself—offering final sovereign settlement without intermediation credit risk."
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "version": 5,
   "subject": "english",
-  "updated_at": "2026-12-04T07:03:29Z",
+  "updated_at": "2026-12-04T07:19:50Z",
   "chat_count": 1,
   "chats": {
     "chats/english/Adjectives.md": {
@@ -79,7 +79,7 @@
           "char_end": 19653
         }
       ],
-      "distilled_at": "2026-12-04T07:03:29Z",
+      "distilled_at": "2026-12-04T06:52:57Z",
       "distilled_path": "distilled/english/Adjectives.md",
       "part_paths": []
     }

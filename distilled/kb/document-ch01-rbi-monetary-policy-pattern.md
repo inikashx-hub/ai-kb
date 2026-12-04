@@ -107,3 +107,9 @@ Prioritize these high-frequency micro-topics verified across multiple years and 
 
 ---
 - **Source Compendium:** `chats/document.md` | **Analyzed:** 2026-12-03 | **Engine:** `gemini-4-hydrogen`
+
+<!-- SEMANTIC_LINKS_START -->
+## 🔗 Semantically Related URLs (Inter-URL Links)
+- **[miscellaneous] document-ch02-banking-financial-awareness-pattern · Pattern Analysis** (`sim=0.73`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md) | [Exact Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p3.md)
+- **[miscellaneous] document-ch03-indian-economy-union-budget-pattern · Pattern Analysis** (`sim=0.71`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md) | [Exact Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p4.md)
+<!-- SEMANTIC_LINKS_END -->
