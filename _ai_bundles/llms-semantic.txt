@@ -1,10 +1,10 @@
 # Inter-URL Semantic Concept Index
-> Updated `2026-12-04T07:48:17Z` | Cross-Folder Clusters: 4
+> Updated `2026-12-04T08:41:53Z` | Cross-Folder Clusters: 4
 > Use these URLs when a question spans multiple folders or dates.
 
 ## Semantic Concept Clusters
-- **Document Ch03 Indian Economy Union Budget Pattern / Document Ch02 Banking Financial Awareness Pattern / Document Ch01 Rbi Monetary Policy Pattern** (3 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-ch03-indian-economy-union-budget-pattern-document-ch02-banking-financial-awareness-pattern-document-ch01-rbi-monetary-policy-pattern.md
-  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
+- **Document Ch05 Appointments Resignations Pattern / Document Ch04 Government Schemes Initiativ Pattern / Document Ch03 Indian Economy Union Budget Pattern** (5 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-ch05-appointments-resignations-pattern-document-ch04-government-schemes-initiativ-pattern-document-ch03-indian-economy-union-budget-pattern.md
+  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
 - **Adjectives / Commonly Confused Words / Compound Adjectives** (2 docs | folders: english): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
   - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-p1.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
 - **Preparation / Timeline / Mock** (2 docs | folders: core): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/preparation-timeline-mock.md

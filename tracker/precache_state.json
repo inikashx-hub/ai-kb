@@ -31,7 +31,19 @@
       "path": "distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
       "model": "gemini-4-hydrogen",
       "updated_at": "2026-12-03T09:29:24Z"
+    },
+    "document-ch04": {
+      "sha1": "7035d78d45aaf53eb45cc0038bebd084a2fb8e44",
+      "path": "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+      "model": "gemini-4-hydrogen:medium",
+      "updated_at": "2026-12-04T08:40:42Z"
+    },
+    "document-ch05": {
+      "sha1": "c12534d00597672dcfe58453c979de6f26842b68",
+      "path": "distilled/kb/document-ch05-appointments-resignations-pattern.md",
+      "model": "gemini-4-hydrogen:medium",
+      "updated_at": "2026-12-04T08:41:24Z"
     }
   },
-  "updated_at": "2026-12-04T07:47:41Z"
+  "updated_at": "2026-12-04T08:41:29Z"
 }

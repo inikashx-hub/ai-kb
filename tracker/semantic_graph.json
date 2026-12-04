@@ -6,31 +6,35 @@
   "excluded_subjects": [
     "miscellaneous"
   ],
-  "updated_at": "2026-12-04T07:48:17Z",
-  "synthesis_hash": "f2ba93014dd17512f96a66a2af804bd76244a324",
-  "doc_count": 8,
-  "embed_unit_count": 8,
-  "gemini_embedded_units": 8,
+  "updated_at": "2026-12-04T08:41:53Z",
+  "synthesis_hash": "12c91092c18e99a5d8a02240baee3c8681cbfecd",
+  "doc_count": 10,
+  "embed_unit_count": 10,
+  "gemini_embedded_units": 10,
   "embed_api_batches": 1,
   "clusters": [
     {
       "cluster_id": "c001",
-      "slug": "document-ch03-indian-economy-union-budget-pattern-document-ch02-banking-financial-awareness-pattern-document-ch01-rbi-monetary-policy-pattern",
-      "label": "Document Ch03 Indian Economy Union Budget Pattern / Document Ch02 Banking Financial Awareness Pattern / Document Ch01 Rbi Monetary Policy Pattern",
+      "slug": "document-ch05-appointments-resignations-pattern-document-ch04-government-schemes-initiativ-pattern-document-ch03-indian-economy-union-budget-pattern",
+      "label": "Document Ch05 Appointments Resignations Pattern / Document Ch04 Government Schemes Initiativ Pattern / Document Ch03 Indian Economy Union Budget Pattern",
       "subjects": [
         "miscellaneous"
       ],
       "concepts": [
+        "document-ch05-appointments-resignations-pattern",
+        "document-ch04-government-schemes-initiativ-pattern",
         "document-ch03-indian-economy-union-budget-pattern",
         "document-ch02-banking-financial-awareness-pattern",
         "document-ch01-rbi-monetary-policy-pattern"
       ],
       "doc_ids": [
+        "distilled/kb/document-ch05-appointments-resignations-pattern.md",
+        "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
         "distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
         "distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
         "distilled/kb/document-ch01-rbi-monetary-policy-pattern.md"
       ],
-      "size": 3
+      "size": 5
     },
     {
       "cluster_id": "c002",
@@ -105,7 +109,7 @@
         "title": "adjectives",
         "matched_unit_id": "core/topic-mastery/sbi-po/english/adjectives.md#mastery",
         "matched_label": "",
-        "score": 0.7544,
+        "score": 0.755,
         "shared_concepts": [
           "adjectives"
         ],
@@ -124,7 +128,7 @@
         "title": "Preparation Timeline",
         "matched_unit_id": "core/Preparation Timeline.md#core",
         "matched_label": "",
-        "score": 0.6834,
+        "score": 0.6837,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
@@ -139,7 +143,7 @@
         "title": "adjectives",
         "matched_unit_id": "core/topic-mastery/sbi-po/english/adjectives.md#mastery",
         "matched_label": "",
-        "score": 0.5681,
+        "score": 0.568,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/sbi-po/english/adjectives.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/sbi-po/english/adjectives.md",
@@ -184,7 +188,7 @@
         "title": "Weak Areas & Mistake Radar",
         "matched_unit_id": "core/Weak Areas & Mistake Radar.md#core",
         "matched_label": "",
-        "score": 0.5782,
+        "score": 0.5783,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
@@ -201,7 +205,7 @@
         "title": "Mock Scoreboard",
         "matched_unit_id": "core/Mock Scoreboard.md#core",
         "matched_label": "",
-        "score": 0.6834,
+        "score": 0.6837,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
@@ -216,7 +220,7 @@
         "title": "adjectives",
         "matched_unit_id": "core/topic-mastery/sbi-po/english/adjectives.md#mastery",
         "matched_label": "",
-        "score": 0.5925,
+        "score": 0.5926,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/sbi-po/english/adjectives.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/sbi-po/english/adjectives.md",
@@ -261,7 +265,7 @@
         "title": "Weak Areas & Mistake Radar",
         "matched_unit_id": "core/Weak Areas & Mistake Radar.md#core",
         "matched_label": "",
-        "score": 0.5856,
+        "score": 0.5858,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md",
@@ -293,7 +297,7 @@
         "title": "Preparation Timeline",
         "matched_unit_id": "core/Preparation Timeline.md#core",
         "matched_label": "",
-        "score": 0.5856,
+        "score": 0.5858,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
@@ -308,7 +312,7 @@
         "title": "Mock Scoreboard",
         "matched_unit_id": "core/Mock Scoreboard.md#core",
         "matched_label": "",
-        "score": 0.5782,
+        "score": 0.5783,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
@@ -325,7 +329,7 @@
         "title": "Adjectives · Concepts",
         "matched_unit_id": "chats/english/Adjectives.md#c",
         "matched_label": "Concepts",
-        "score": 0.7544,
+        "score": 0.755,
         "shared_concepts": [
           "adjectives"
         ],
@@ -342,7 +346,7 @@
         "title": "Preparation Timeline",
         "matched_unit_id": "core/Preparation Timeline.md#core",
         "matched_label": "",
-        "score": 0.5925,
+        "score": 0.5926,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
@@ -357,7 +361,7 @@
         "title": "Mock Scoreboard",
         "matched_unit_id": "core/Mock Scoreboard.md#core",
         "matched_label": "",
-        "score": 0.5681,
+        "score": 0.568,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
@@ -389,10 +393,25 @@
         "title": "document-ch02-banking-financial-awareness-pattern · Pattern Analysis",
         "matched_unit_id": "distilled/kb/document-ch02-banking-financial-awareness-pattern.md#pattern",
         "matched_label": "Pattern Analysis",
-        "score": 0.7287,
+        "score": 0.7253,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
+        "mode": "gemini2+chamfer"
+      },
+      {
+        "doc_id": "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch04-government-schemes-initiativ-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.7164,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
         "mode": "gemini2+chamfer"
       },
       {
@@ -404,10 +423,25 @@
         "title": "document-ch03-indian-economy-union-budget-pattern · Pattern Analysis",
         "matched_unit_id": "distilled/kb/document-ch03-indian-economy-union-budget-pattern.md#pattern",
         "matched_label": "Pattern Analysis",
-        "score": 0.714,
+        "score": 0.7107,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
+        "mode": "gemini2+chamfer"
+      },
+      {
+        "doc_id": "distilled/kb/document-ch05-appointments-resignations-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch05-appointments-resignations-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch05-appointments-resignations-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.6908,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch05-appointments-resignations-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch05-appointments-resignations-pattern.md",
         "mode": "gemini2+chamfer"
       }
     ],
@@ -421,10 +455,25 @@
         "title": "document-ch03-indian-economy-union-budget-pattern · Pattern Analysis",
         "matched_unit_id": "distilled/kb/document-ch03-indian-economy-union-budget-pattern.md#pattern",
         "matched_label": "Pattern Analysis",
-        "score": 0.7685,
+        "score": 0.7638,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
+        "mode": "gemini2+chamfer"
+      },
+      {
+        "doc_id": "distilled/kb/document-ch05-appointments-resignations-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch05-appointments-resignations-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch05-appointments-resignations-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.7438,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch05-appointments-resignations-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch05-appointments-resignations-pattern.md",
         "mode": "gemini2+chamfer"
       },
       {
@@ -436,10 +485,25 @@
         "title": "document-ch01-rbi-monetary-policy-pattern · Pattern Analysis",
         "matched_unit_id": "distilled/kb/document-ch01-rbi-monetary-policy-pattern.md#pattern",
         "matched_label": "Pattern Analysis",
-        "score": 0.7287,
+        "score": 0.7253,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md",
+        "mode": "gemini2+chamfer"
+      },
+      {
+        "doc_id": "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch04-government-schemes-initiativ-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.7238,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
         "mode": "gemini2+chamfer"
       },
       {
@@ -456,21 +520,6 @@
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
         "mode": "gemini2+chamfer"
-      },
-      {
-        "doc_id": "core/Mock Scoreboard.md",
-        "doc_type": "core",
-        "exam": "sbi-po",
-        "subject": "core",
-        "topic_slug": "mock-scoreboard",
-        "title": "Mock Scoreboard",
-        "matched_unit_id": "core/Mock Scoreboard.md#core",
-        "matched_label": "",
-        "score": 0.5667,
-        "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
-        "mode": "gemini2+chamfer"
       }
     ],
     "distilled/kb/document-ch03-indian-economy-union-budget-pattern.md": [
@@ -483,10 +532,25 @@
         "title": "document-ch02-banking-financial-awareness-pattern · Pattern Analysis",
         "matched_unit_id": "distilled/kb/document-ch02-banking-financial-awareness-pattern.md#pattern",
         "matched_label": "Pattern Analysis",
-        "score": 0.7685,
+        "score": 0.7638,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
+        "mode": "gemini2+chamfer"
+      },
+      {
+        "doc_id": "distilled/kb/document-ch05-appointments-resignations-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch05-appointments-resignations-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch05-appointments-resignations-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.7277,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch05-appointments-resignations-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch05-appointments-resignations-pattern.md",
         "mode": "gemini2+chamfer"
       },
       {
@@ -498,10 +562,25 @@
         "title": "document-ch01-rbi-monetary-policy-pattern · Pattern Analysis",
         "matched_unit_id": "distilled/kb/document-ch01-rbi-monetary-policy-pattern.md#pattern",
         "matched_label": "Pattern Analysis",
-        "score": 0.714,
+        "score": 0.7107,
         "shared_concepts": [],
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md",
+        "mode": "gemini2+chamfer"
+      },
+      {
+        "doc_id": "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch04-government-schemes-initiativ-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.7098,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
         "mode": "gemini2+chamfer"
       },
       {
@@ -518,20 +597,144 @@
         "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
         "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
         "mode": "gemini2+chamfer"
+      }
+    ],
+    "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md": [
+      {
+        "doc_id": "distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch02-banking-financial-awareness-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch02-banking-financial-awareness-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.7238,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
+        "mode": "gemini2+chamfer"
       },
       {
-        "doc_id": "core/Mock Scoreboard.md",
+        "doc_id": "distilled/kb/document-ch01-rbi-monetary-policy-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch01-rbi-monetary-policy-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch01-rbi-monetary-policy-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.7164,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md",
+        "mode": "gemini2+chamfer"
+      },
+      {
+        "doc_id": "distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch03-indian-economy-union-budget-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch03-indian-economy-union-budget-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.7098,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
+        "mode": "gemini2+chamfer"
+      },
+      {
+        "doc_id": "distilled/kb/document-ch05-appointments-resignations-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch05-appointments-resignations-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch05-appointments-resignations-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.7008,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch05-appointments-resignations-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch05-appointments-resignations-pattern.md",
+        "mode": "gemini2+chamfer"
+      },
+      {
+        "doc_id": "core/Preparation Timeline.md",
         "doc_type": "core",
         "exam": "sbi-po",
         "subject": "core",
-        "topic_slug": "mock-scoreboard",
-        "title": "Mock Scoreboard",
-        "matched_unit_id": "core/Mock Scoreboard.md#core",
+        "topic_slug": "preparation-timeline",
+        "title": "Preparation Timeline",
+        "matched_unit_id": "core/Preparation Timeline.md#core",
         "matched_label": "",
-        "score": 0.5666,
+        "score": 0.5658,
         "shared_concepts": [],
-        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
-        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md",
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md",
+        "mode": "gemini2+chamfer"
+      }
+    ],
+    "distilled/kb/document-ch05-appointments-resignations-pattern.md": [
+      {
+        "doc_id": "distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch02-banking-financial-awareness-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch02-banking-financial-awareness-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.7438,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md",
+        "mode": "gemini2+chamfer"
+      },
+      {
+        "doc_id": "distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch03-indian-economy-union-budget-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch03-indian-economy-union-budget-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.7277,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md",
+        "mode": "gemini2+chamfer"
+      },
+      {
+        "doc_id": "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch04-government-schemes-initiativ-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.7008,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+        "mode": "gemini2+chamfer"
+      },
+      {
+        "doc_id": "distilled/kb/document-ch01-rbi-monetary-policy-pattern.md",
+        "doc_type": "kb_pattern",
+        "exam": "sbi-po",
+        "subject": "miscellaneous",
+        "topic_slug": "kb-patterns",
+        "title": "document-ch01-rbi-monetary-policy-pattern · Pattern Analysis",
+        "matched_unit_id": "distilled/kb/document-ch01-rbi-monetary-policy-pattern.md#pattern",
+        "matched_label": "Pattern Analysis",
+        "score": 0.6908,
+        "shared_concepts": [],
+        "target_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md",
+        "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md",
         "mode": "gemini2+chamfer"
       }
     ]
@@ -709,6 +912,48 @@
       ],
       "unit_labels": {
         "distilled/kb/document-ch03-indian-economy-union-budget-pattern.md#pattern": "Pattern Analysis"
+      }
+    },
+    "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md": {
+      "doc_type": "kb_pattern",
+      "exam": "sbi-po",
+      "subject": "miscellaneous",
+      "topic_slug": "kb-patterns",
+      "title": "document-ch04-government-schemes-initiativ-pattern",
+      "date": "",
+      "distilled_rel": "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+      "distilled_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
+      "concepts": [
+        "document-ch04-government-schemes-initiativ-pattern"
+      ],
+      "summary": "<!-- source-path: chats/document.md | chapter: 4 | pattern-analysis -->  # Pattern Analysis: 4. Government Schemes & Initiatives (document)  ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)  Chapter 4 comprises **342 questions** across eight examinatio",
+      "unit_ids": [
+        "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md#pattern"
+      ],
+      "unit_labels": {
+        "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md#pattern": "Pattern Analysis"
+      }
+    },
+    "distilled/kb/document-ch05-appointments-resignations-pattern.md": {
+      "doc_type": "kb_pattern",
+      "exam": "sbi-po",
+      "subject": "miscellaneous",
+      "topic_slug": "kb-patterns",
+      "title": "document-ch05-appointments-resignations-pattern",
+      "date": "",
+      "distilled_rel": "distilled/kb/document-ch05-appointments-resignations-pattern.md",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch05-appointments-resignations-pattern.md",
+      "distilled_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch05-appointments-resignations-pattern.md",
+      "concepts": [
+        "document-ch05-appointments-resignations-pattern"
+      ],
+      "summary": "<!-- source-path: chats/document.md | chapter: 5 | pattern-analysis -->  # Pattern Analysis: 5. Appointments & Resignations (document)  ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)  With **139 questions** spanning 2019 to 2026, *Appointments & Resi",
+      "unit_ids": [
+        "distilled/kb/document-ch05-appointments-resignations-pattern.md#pattern"
+      ],
+      "unit_labels": {
+        "distilled/kb/document-ch05-appointments-resignations-pattern.md#pattern": "Pattern Analysis"
       }
     }
   }
