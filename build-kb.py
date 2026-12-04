@@ -1605,6 +1605,9 @@ def build_index_units(
             *all_qs[:12],
             *rec.get("bold_terms", [])[:8],
         ]))
+        body_toks = sidx_tokenize(rec.get("body") or "")
+     body_top = [t for t, _ in Counter(body_toks).most_common(45)]
+     top_kw = list(dict.fromkeys([t for t, _ in Counter(hi_toks).most_common(22)] + body_top))[:55]
         top_kw = [t for t, _ in Counter(hi_toks).most_common(22)]
 
         sections_enriched = list(dict.fromkeys([
