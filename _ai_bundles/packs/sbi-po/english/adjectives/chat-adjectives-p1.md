@@ -6,7 +6,7 @@
 
 ---
 ## FILE: `chats/english/Adjectives.md`
-<!-- Q-MAP: Q1: Comprehensive analysis of the common errors in the usage of  | Q2: 1. They take the preposition to, never than. | Q3: 2. They never take *more* or *most*. | Q4: 1. Parallelism: When joining two adjectives comparing the sa | Q5: 2. Incomplete Double Comparisons: When combining *as...as* w | Q6: 1. All and Both: Must come before possessives (*my, his, the | Q7: 2. Whole vs. All: *Whole* follows *the* when modifying singu | Q8: 3. So, Too, As, How + Adjective + Article: When these adverb -->
+<!-- Q-MAP: Q1: Comprehensive analysis of the common errors in the usage of  | Q2: 1. Errors in Degrees of Comparison | Q3: 1. They take the preposition to, never than. | Q4: 2. They never take *more* or *most*. | Q5: 1. Parallelism: When joining two adjectives comparing the sa | Q6: 2. Incomplete Double Comparisons: When combining *as...as* w | Q7: 2. Adjective vs. Adverb Confusion | Q8: 3. Errors in Determiners & Quantitative Adjectives -->
 
 # Adjectives[KB]
 

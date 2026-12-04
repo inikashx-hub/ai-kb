@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 25/40]
-<!-- Q-MAP: Q1: Comprehensive analysis of the ways to make our hybrid even b | Q2: 1. First: Add canonical topic taxonomy + fail-fast `429` + ` | Q3: 2. Second: Add Spaced Repetition (`Due Today`) + 1-Tap Revis | Q4: 3. Third: Add Chapter-level embeddings (`semantic.py`) + `we | Q5: 4. Optional later: Private proxy / File Search Store (`gemin | Q6: First. I don't want to compromise on quality. Doesn't Gemini | Q7: 1. Implicit caching never reduces `RPD`: Every `generateCont | Q8: 2. Minimum `4,096`-token prefix + no hit guarantee: On Gemin -->
+<!-- Q-MAP: Q1: Comprehensive analysis of the ways to make our hybrid even b | Q2: 1. Make `distill.py` Quota-Proof Using Your Actual Free-Tier | Q3: 2. Canonical SBI PO Taxonomy (Stops Mistake Radar Fragmentat | Q4: 3. Spaced Repetition + 1-Tap "Quiz Me" in `Journey & Mistake | Q5: 4. Chapter-Granular Semantic Embeddings (`kb/` Compendiums & | Q6: 5. Eliminate the 4-Hour Sync Wait When Needed (`1-Tap Manual | Q7: 6. Batch Phase 2 PDF Jobs + Multi-Part Orphan Cleanup (`Unti | Q8: 7. Upgrade `index.html` Search to Client-Side BM25 + Clickab -->
 
 ## User
 

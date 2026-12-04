@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 3/40]
-<!-- Q-MAP: Q1: 1. `render.py` — Replace `delete_github_job` & add `18 MB` r | Q2: 2. `.github/workflows/build-pdfs.yml` — Add `has_jobs` early -->
+<!-- Q-MAP: Q1: 2. `inikashx-hub/AI-Studio-pdf-worker | Q2: 1. `render.py` — Replace `delete_github_job` & add `18 MB` r | Q3: 2. `.github/workflows/build-pdfs.yml` — Add `has_jobs` early | Q4: 3. `inikashx-hub/ai-kb` (Complete Files) -->
 
 ```javascript
   }

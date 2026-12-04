@@ -3,6 +3,7 @@
 
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 9/40]
+<!-- Q-MAP: Q1: 2. Google Apps Script — Complete `Untitled.gs` (100% Aligned -->
 
 ## 2. Google Apps Script — Complete `Untitled.gs` (100% Aligned with `render.py` + `_sync_state.json`)
 

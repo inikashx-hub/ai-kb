@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 15/19]
-<!-- Q-MAP: Q1: Updated it | Q2: Compare the 3 choices across various parameters | Q3: 1. Let your Apps Script keep converting all 50 chats/day int | Q4: 2. Auto-push only specific study folders (or chats with `[kb | Q5: 3. *(If you ever want to search one of your 10,000 raw non-` | Q6: Choice A | Q7: 1. Tag in filename: Add `[kb]` anywhere in the chat title/fi | Q8: 2. Core cheat sheets: Add `[core]` in the filename (e.g., `M -->
+<!-- Q-MAP: Q1: Updated it | Q2: 1. Quick Compute Check | Q3: 2. Next Up: Storage & Connecting to `ai-kb` (at 50 Chats/Day | Q4: Compare the 3 choices across various parameters | Q5: 1. Exam-Prep Accuracy (`Maths / Reasoning` vs. `General Awar | Q6: 2. The Hidden "No-API" Catch in Choice B | Q7: 3. 1-Turn Speed vs. Multi-Turn Search | Q8: 4. Privacy & Public Repo Safety -->
 
 ## User
 

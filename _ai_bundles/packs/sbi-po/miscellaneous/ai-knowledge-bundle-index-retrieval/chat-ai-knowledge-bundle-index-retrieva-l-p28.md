@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 28/40]
-<!-- Q-MAP: Q1: Gemini 4 hydrogen quota has ran out for today. Is there any  | Q2: 1. A 2nd key in the same project gives zero extra quota: Gem | Q3: 2. Rotating keys from multiple Google accounts/free projects | Q4: 1. Today's newest chats distill immediately via `gemini-4-hy | Q5: 2. Any older backlog beyond today's `60` calls gets a tempor | Q6: 3. After the next 1:30 PM IST reset, `distill.py` automatica | Q7: Can we include Latest Gemini audio models to get audio overv | Q8: 1. Keep each overview ~2–3.5 minutes (~400–500 words): Forum -->
+<!-- Q-MAP: Q1: Gemini 4 hydrogen quota has ran out for today. Is there any  | Q2: 1. A 2nd key in the same project gives zero extra quota: Gem | Q3: 2. Rotating keys from multiple Google accounts/free projects | Q4: 1. Make Sure Nothing Else Shares This Project's `20 RPD` (an | Q5: 2. Strictly Flagship-Only Auto-Upgrade Queue (Zero Quality C | Q6: 1. Today's newest chats distill immediately via `gemini-4-hy | Q7: 2. Any older backlog beyond today's `60` calls gets a tempor | Q8: 3. After the next 1:30 PM IST reset, `distill.py` automatica -->
 
 ```python
             })

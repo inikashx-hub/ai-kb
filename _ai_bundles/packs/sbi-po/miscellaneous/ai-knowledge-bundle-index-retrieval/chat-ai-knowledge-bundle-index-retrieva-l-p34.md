@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 34/40]
-<!-- Q-MAP: Q1: How can I manage appending [KB] to Google drive folders to o | Q2: 1. `Google AI Studio/` (Untagged default): All 70–80 daily c | Q3: 2. `Google AI Studio/KB/` (Single curated parent folder): Pu | Q4: 3. File-level `[kb]` / `[core]` tags: If a chat lives outsid | Q5: GitHub file directory constraints | Q6: I have .JSON, .md, and .pdf topic-wise chat files in Google  | Q7: 1. Never move/tag `.pdf` files or `AI Studio Markdown/*.md`  | Q8: 2. Never put `[KB]` on a folder AND its files—either move ke -->
+<!-- Q-MAP: Q1: How can I manage appending [KB] to Google drive folders to o | Q2: 1. Don't Put `[KB]` on Your Main `Google AI Studio/` Folder | Q3: 1. `Google AI Studio/` (Untagged default): All 70–80 daily c | Q4: 2. `Google AI Studio/KB/` (Single curated parent folder): Pu | Q5: 3. File-level `[kb]` / `[core]` tags: If a chat lives outsid | Q6: 2. Only Promote High-Signal Chats (~15–25/day, Not All 80) | Q7: 3. Keep `KB/` Folders Flat (1 Level Deep) Unless Necessary | Q8: 4. Batch Moves & Never Tag Active Chats Mid-Session -->
 
 ## User
 

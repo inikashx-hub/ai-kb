@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 33/40]
-<!-- Q-MAP: Q1: 1. Open `audio.py` in your `ai-kb` repo → tap Edit (pencil i | Q2: 2. Delete the blank line and ```` ```python ```` at the very | Q3: 3. Scroll to the very bottom and delete the closing ```` ``` | Q4: 4. *(Quick sanity check)* Make sure `build-kb.py` doesn't ha | Q5: 5. Commit changes—the workflow will automatically re-run fro | Q6: Do you hit any compute/storage limitations in the future? | Q7: 1. Be selective with `[kb]` (sync valuable study/error/mock  | Q8: 2. Swap `semantic.py`'s cosine loop to `numpy` (`M @ M.T`) o -->
+<!-- Q-MAP: Q1: 1. Open `audio.py` in your `ai-kb` repo → tap Edit (pencil i | Q2: 2. Delete the blank line and ```` ```python ```` at the very | Q3: 3. Scroll to the very bottom and delete the closing ```` ``` | Q4: 4. *(Quick sanity check)* Make sure `build-kb.py` doesn't ha | Q5: 5. Commit changes—the workflow will automatically re-run fro | Q6: Do you hit any compute/storage limitations in the future? | Q7: 1. Weeks 1–4: Gemini Free Tier `20 RPD` & Private PDF Worker | Q8: 2. Months 1–2 (~2,500–4,000 chats): `semantic.py` `O(N²)` Pu -->
 
 ```python
                     else:

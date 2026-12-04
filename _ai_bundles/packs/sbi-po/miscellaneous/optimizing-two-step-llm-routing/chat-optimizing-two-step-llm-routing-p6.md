@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 6/19]
-<!-- Q-MAP: Q1: 1. Static Launch Years (revived sharply in 2026): `AIF` (`20 | Q2: 2. Scheme Tenure / Period: `One Scientist One Product` (`5 y | Q3: 3. Cabinet Extension Deadlines: `PM-SGMBY` till `March 2027` | Q4: 4. Effective Dates & Policy Target Years: `SCSS` Rs 30L effe | Q5: 1. 2019–2020 (Direct Headline Recall): Short, single-fact qu | Q6: 2. 2021–2023 (Statement Bundles + Amendments + Evergreen Mec | Q7: 3. 2024–2026 (Sub-Component Granularity + Digital Platforms  | Q8: 1. Exact Acronym Expansion (watch the middle/last letters, e -->
+<!-- Q-MAP: Q1: 1. Volume, Year-Wise Consistency & Cross-Chapter Distributio | Q2: 2. The Nine Recurring Question-Setting Hooks | Q3: 1. Static Launch Years (revived sharply in 2026): `AIF` (`20 | Q4: 2. Scheme Tenure / Period: `One Scientist One Product` (`5 y | Q5: 3. Cabinet Extension Deadlines: `PM-SGMBY` till `March 2027` | Q6: 4. Effective Dates & Policy Target Years: `SCSS` Rs 30L effe | Q7: 3. Chronological Evolution (2019 -> 2026) & Exam-Tier Split | Q8: 1. 2019–2020 (Direct Headline Recall): Short, single-fact qu -->
 
 ## AI Studio
 

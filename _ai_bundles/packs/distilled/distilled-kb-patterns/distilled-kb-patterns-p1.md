@@ -1,9 +1,9 @@
-# Subject Pack: distilled-kb-patterns (Part 1/4 · Oldest-First)
+# Subject Pack: distilled-kb-patterns (Part 1/8 · Oldest-First)
 
 ## 🔗 Related
 - [miscellaneous] document-ch03-indian-economy-union-budget-pattern · Pattern Analysis (`0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
-- [miscellaneous] document-ch05-appointments-resignations-pattern · Pattern Analysis (`0.74`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
-- [miscellaneous] document-ch07-summits-conferences-events-pattern · Pattern Analysis (`0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p5.md
+- [miscellaneous] document-ch05-appointments-resignations-pattern · Pattern Analysis (`0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
+- [miscellaneous] document-ch04-government-schemes-init-2cc6-pattern · Pattern Analysis (`0.71`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p6.md
 
 
 ---
@@ -165,18 +165,18 @@ Across all **642 entries**, questions fall into seven distinct examiner archetyp
 ---
 ## FILE: `distilled/kb/document-patterns-master.md`
 
-# Examiner Pattern Index: document (7/18 Chapters Ready)
+# Examiner Pattern Index: document (10/18 Chapters Ready)
 
 - **1. RBI & Monetary Policy:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md
 - **2. Banking & Financial Awareness:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md
 - **3. Indian Economy & Union Budget:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md
-- **4. Government Schemes & Initiatives:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-initiativ-pattern.md
+- **4. Government Schemes & Initiatives:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-init-2cc6-pattern.md
 - **5. Appointments & Resignations:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch05-appointments-resignations-pattern.md
 - **6. Awards & Honours:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch06-awards-honours-pattern.md
 - **7. Summits, Conferences & Events:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch07-summits-conferences-events-pattern.md
-- **8. Reports, Indices & Rankings:** *(Queued for next run)*
-- **9. MoUs, Partnerships & Acquisitions:** *(Queued for next run)*
-- **10. Science, Technology & Defence:** *(Queued for next run)*
+- **8. Reports, Indices & Rankings:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch08-reports-indices-rankings-pattern.md
+- **9. MoUs, Partnerships & Acquisitions:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch09-mous-partnerships-acqui-a13d-pattern.md
+- **10. Science, Technology & Defence:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch10-science-technology-defence-pattern.md
 - **11. Sports & Championships:** *(Queued for next run)*
 - **12. Books, Authors & Obituaries:** *(Queued for next run)*
 - **13. Important Days & Themes:** *(Queued for next run)*

@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 1/40]
-<!-- Q-MAP: Q1: Read every URL above via URL context and answer my question  | Q2: 1. Confirm the PDF flood stop was run: | Q3: 2. Verify deployment & clean up temporary helpers: | Q4: 3. Fix the `cleanTextArtifacts_()` code-fence bug before syn | Q5: 4. Remaining deferred Apps Script polish (`FILE: chats/misce | Q6: 1. Patch `render.py` (`FILE: chats/miscellaneous/Optimizing  | Q7: 2. Patch `.github/workflows/build-pdfs.yml` (`FILE: chats/mi | Q8: 3. Harden your existing `Squash Git History` workflow (`FILE -->
+<!-- Q-MAP: Q1: Read every URL above via URL context and answer my question  | Q2: 1. Stabilize & Patch Google Apps Script (`Untitled.gs`) Firs | Q3: 1. Confirm the PDF flood stop was run: | Q4: 2. Verify deployment & clean up temporary helpers: | Q5: 3. Fix the `cleanTextArtifacts_()` code-fence bug before syn | Q6: 4. Remaining deferred Apps Script polish (`FILE: chats/misce | Q7: 2. Apply Pending Hardening Edits in `inikashx-hub/AI-Studio- | Q8: 1. Patch `render.py` (`FILE: chats/miscellaneous/Optimizing  -->
 
 # AI Knowledge Bundle Index Retrieva[KB]l
 

@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/Optimizing Two-Step LLM Routing.md` [Part 12/19]
-<!-- Q-MAP: Q1: Before automate the pipeline, I just want to know any comput | Q2: 1. Batch pushes to `ai-kb` (2–4×/day)—or set `build-kb.yml`  | Q3: 2. Never push `.pdf` files to GitHub (keep only `.md`). | Q4: 3. Start a fresh archive repo (or squash old history) every  | Q5: Let's resolve compute issue first. | Q6: 1. How does your Apps Script send jobs to your private repo  | Q7: 2. What does your private repo’s workflow use to convert `.m | Q8: The reason for creating Google AI Studio - Google drive- Goo -->
+<!-- Q-MAP: Q1: Before automate the pipeline, I just want to know any comput | Q2: 1. Private Repo Compute: GitHub Actions 2,000-Minute Cap *(W | Q3: 2. `ai-kb` Storage & Git History Bloat *(Silent Repo Killer! | Q4: 1. Batch pushes to `ai-kb` (2–4×/day)—or set `build-kb.yml`  | Q5: 2. Never push `.pdf` files to GitHub (keep only `.md`). | Q6: 3. Start a fresh archive repo (or squash old history) every  | Q7: 3. Google Apps Script Quotas *(90 Min/Day Trigger Limit) | Q8: 4. The Biggest Obstacle: Your AI Studio URL Context Index Br -->
 
 ## User
 

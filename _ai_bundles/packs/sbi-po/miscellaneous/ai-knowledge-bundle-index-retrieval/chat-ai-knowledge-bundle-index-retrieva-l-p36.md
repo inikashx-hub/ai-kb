@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 36/40]
-<!-- Q-MAP: Q1: Before upgrading semantic.py. Let us think of including the  | Q2: 1. Automatic Full Cache Reset Once: Vectors from `gemini-emb | Q3: 2. Drop `taskType` and Add Mandatory Text Prefixes: `gemini- | Q4: 3. REST Batch Schema: Uses `gemini-embedding-2:batchEmbedCon | Q5: 1. Dense segment matrix (`N_units × 768`, `float32`) → singl | Q6: 2. Normalized TF-IDF matrix → `T @ T.T`. | Q7: 3. Binary concept-tag matrix → vectorized Jaccard `(C @ C.T) | Q8: 1. Dimensions: Stick with `768` dims (recommended: 99.7% qua -->
+<!-- Q-MAP: Q1: Before upgrading semantic.py. Let us think of including the  | Q2: 1. Upgrading to `gemini-embedding-2` (from `gemini-embedding | Q3: 1. Automatic Full Cache Reset Once: Vectors from `gemini-emb | Q4: 2. Drop `taskType` and Add Mandatory Text Prefixes: `gemini- | Q5: 3. REST Batch Schema: Uses `gemini-embedding-2:batchEmbedCon | Q6: 2. Adding `numpy` (Vectorizing the Full Hybrid Score) | Q7: 1. Dense segment matrix (`N_units × 768`, `float32`) → singl | Q8: 2. Normalized TF-IDF matrix → `T @ T.T`. -->
 
 ```python
             age = (today - d_obj).days

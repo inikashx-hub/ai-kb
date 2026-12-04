@@ -8,9 +8,9 @@
       "folded_active_rel": "chats/english/Adjectives.md",
       "folded_active_seg_count": 1,
       "folded_active_sha1": "74313c55ee7a38bff936aa83794a61c7fa36db99",
-      "output_sig": "1d72e151214961677e78da7bfae3bd0d01c126a9",
+      "output_sig": "06eb06f7067b0b5cc053e36514b726bc5ae3e4b5",
       "path": "core/topic-mastery/sbi-po/english/adjectives.md",
-      "updated_at": "2026-12-04T07:11:25Z"
+      "updated_at": "2026-12-04T12:00:45Z"
     }
   },
   "kb_chapters": {
@@ -34,9 +34,9 @@
     },
     "document-ch04": {
       "sha1": "7035d78d45aaf53eb45cc0038bebd084a2fb8e44",
-      "path": "distilled/kb/document-ch04-government-schemes-initiativ-pattern.md",
-      "model": "gemini-4-hydrogen:medium",
-      "updated_at": "2026-12-04T08:40:42Z"
+      "path": "distilled/kb/document-ch04-government-schemes-init-2cc6-pattern.md",
+      "model": "gemini-3.6-flash:medium",
+      "updated_at": "2026-12-04T12:05:08Z"
     },
     "document-ch05": {
       "sha1": "c12534d00597672dcfe58453c979de6f26842b68",
@@ -55,7 +55,25 @@
       "path": "distilled/kb/document-ch07-summits-conferences-events-pattern.md",
       "model": "gemini-4-hydrogen:medium",
       "updated_at": "2026-12-04T09:00:01Z"
+    },
+    "document-ch08": {
+      "sha1": "8bad32559c83c98d0164ad93de97c60e4be95257",
+      "path": "distilled/kb/document-ch08-reports-indices-rankings-pattern.md",
+      "model": "gemini-3.6-flash:medium",
+      "updated_at": "2026-12-04T12:06:24Z"
+    },
+    "document-ch09": {
+      "sha1": "6eaaee5095947660720411bd3458232ddf96c575",
+      "path": "distilled/kb/document-ch09-mous-partnerships-acqui-a13d-pattern.md",
+      "model": "gemini-3.6-flash:medium",
+      "updated_at": "2026-12-04T12:07:26Z"
+    },
+    "document-ch10": {
+      "sha1": "8b4c69929a4e2bb8c97edfc5909f0b66c53241dc",
+      "path": "distilled/kb/document-ch10-science-technology-defence-pattern.md",
+      "model": "gemini-3.8-flash:medium",
+      "updated_at": "2026-12-04T12:10:11Z"
     }
   },
-  "updated_at": "2026-12-04T09:18:12Z"
+  "updated_at": "2026-12-04T12:10:11Z"
 }

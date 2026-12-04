@@ -3,6 +3,7 @@
 
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 8/40]
+<!-- Q-MAP: Q1: 1. `inikashx-hub/AI-Studio-pdf-worker` — Complete `render.py -->
 
 ## 1. `inikashx-hub/AI-Studio-pdf-worker` — Complete `render.py`
 

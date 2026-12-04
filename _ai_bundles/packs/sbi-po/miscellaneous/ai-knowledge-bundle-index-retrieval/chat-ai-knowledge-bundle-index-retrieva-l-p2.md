@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 2/40]
-<!-- Q-MAP: Q1: Go ahead with the recommended defaults. But, give me complet -->
+<!-- Q-MAP: Q1: Go ahead with the recommended defaults. But, give me complet | Q2: 1. Google Apps Script — `Untitled.gs -->
 
 ## User
 

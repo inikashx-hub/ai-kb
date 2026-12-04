@@ -4,46 +4,46 @@
 [URL_TABLE]
 U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-index.md
 U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p40.md
-U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-error/chat-fixing-github-actions-workflow-error-index.md
-U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-error/chat-fixing-github-actions-workflow-error-p13.md
+U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-workflow-fddd-index.md
+U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-workflow-fddd-p13.md
 U5: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-routing-index.md
 U6: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-routing-p19.md
-U7: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch01-rbi-monetary-policy-p1.md
-U8: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch01-rbi-monetary-policy-p2.md
-U9: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch01-rbi-monetary-policy-p3.md
-U10: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch02-banking-financial-awareness-index.md
-U11: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch02-banking-financial-awareness-p5.md
-U12: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch03-indian-economy-union-budget-p1.md
-U13: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch03-indian-economy-union-budget-p2.md
-U14: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch04-government-schemes-initiatives-p1.md
-U15: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch04-government-schemes-initiatives-p2.md
-U16: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch04-government-schemes-initiatives-p3.md
-U17: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch05-appointments-resignations-p1.md
-U18: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch06-awards-honours-p1.md
-U19: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch06-awards-honours-p2.md
-U20: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch07-summits-conferences-events-p1.md
-U21: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch08-reports-indices-rankings-p1.md
-U22: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch08-reports-indices-rankings-p2.md
-U23: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch09-mous-partnerships-acquisitions-p1.md
-U24: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch09-mous-partnerships-acquisitions-p2.md
-U25: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch10-science-technology-defence-p1.md
-U26: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch10-science-technology-defence-p2.md
-U27: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch11-sports-championships-p1.md
-U28: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch11-sports-championships-p2.md
-U29: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch12-books-authors-obituaries-p1.md
-U30: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch13-important-days-themes-p1.md
-U31: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch14-international-organisations-hq-p1.md
-U32: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch14-international-organisations-hq-p2.md
-U33: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch15-indian-polity-constitution-p1.md
-U34: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch16-geography-national-parks-ramsar-p1.md
-U35: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch17-art-culture-heritage-p1.md
-U36: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch18-countries-capitals-general-stati-p1.md
-U37: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-awareness-/document-ch18-countries-capitals-general-stati-p2.md
+U7: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch01-rbi-monetary-policy-p1.md
+U8: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch01-rbi-monetary-policy-p2.md
+U9: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch01-rbi-monetary-policy-p3.md
+U10: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch02-banking-financial-awareness-index.md
+U11: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch02-banking-financial-awareness-p5.md
+U12: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch03-indian-economy-union-budget-p1.md
+U13: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch03-indian-economy-union-budget-p2.md
+U14: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch04-government-schemes-initiatives-p1.md
+U15: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch04-government-schemes-initiatives-p2.md
+U16: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch04-government-schemes-initiatives-p3.md
+U17: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch05-appointments-resignations-p1.md
+U18: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch06-awards-honours-p1.md
+U19: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch06-awards-honours-p2.md
+U20: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch07-summits-conferences-events-p1.md
+U21: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch08-reports-indices-rankings-p1.md
+U22: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch08-reports-indices-rankings-p2.md
+U23: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch09-mous-partnerships-acquisitions-p1.md
+U24: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch09-mous-partnerships-acquisitions-p2.md
+U25: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch10-science-technology-defence-p1.md
+U26: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch10-science-technology-defence-p2.md
+U27: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch11-sports-championships-p1.md
+U28: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch11-sports-championships-p2.md
+U29: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch12-books-authors-obituaries-p1.md
+U30: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch13-important-days-themes-p1.md
+U31: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch14-international-organisations-hq-p1.md
+U32: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch14-international-organisations-hq-p2.md
+U33: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch15-indian-polity-constitution-p1.md
+U34: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch16-geography-national-parks-ramsar-p1.md
+U35: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch17-art-culture-heritage-p1.md
+U36: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch18-countries-capitals-general-30ab-p1.md
+U37: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch18-countries-capitals-general-30ab-p2.md
 
 [CATALOG]
 - U1,U2 | [miscellaneous] AI Knowledge Bundle Index Retrieval (40 part(s), 1023KB · Distilled+Index+Tail) | Sec: AI Knowledge Bundle Index Retrieva[KB]l; URL Context Status; Where Your Project Stands (Parts 21 → 37) • Q: Read every URL above via URL context 
 - U3,U4 | [miscellaneous] Fixing GitHub Actions Workflow Errors (13 part(s), 297KB · Distilled+Index+Tail) | Sec: Fixing GitHub Actions Workflow Errors; 1. Why it failed (`libgdk-pixbuf2.0-0` error); 2. Fix the next step too (prevent a second error on `pip in
-- U5,U6 | [miscellaneous] Optimizing Two-Step LLM Routing (19 part(s), 456KB · Distilled+Index+Tail) | Sec: Optimizing Two-Step LLM Routing; First, Two Crucial Rules for GitHub + URL Context; Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best fo
+- U5,U6 | [miscellaneous] Optimizing Two-Step LLM Routing (19 part(s), 457KB · Distilled+Index+Tail) | Sec: Optimizing Two-Step LLM Routing; First, Two Crucial Rules for GitHub + URL Context; Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best fo
 - U7,U8,U9 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch01. RBI & Monetary Policy (3 part(s), 64KB) | Sec: Banking & Insurance General Awareness Compendium; AffairsCloud Self Evaluation Archive · Topic-Wise Previous Year Questions (2019 - 2026); Includ
 - U10,U11 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch02. Banking & Financial Awarene (5 part(s), 145KB · Distilled+Index+Tail) | Sec: 2. Banking & Financial Awareness; [Chapter Context: 2. Banking & Financial Awareness] • Q: 2. Banking & Financial Awareness 642 Qs | 1. Which of 
 - U12,U13 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch03. Indian Economy & Union Budg (2 part(s), 36KB) | Sec: 3. Indian Economy & Union Budget; [Chapter Context: 3. Indian Economy & Union Budget] • Q: 3. Indian Economy & Union Budget 156 Qs | 1. Which cat

@@ -4,19 +4,19 @@
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p1.md
   Part: 1/40 (16.0 KB)
   Files/Parts: AI Knowledge Bundle Index Retrieval [Part 1/40] (2026-12-01)
-  User Questions: Read every URL above via URL context and answer my question with exact FILE ci | 1. Confirm the PDF flood stop was run: | 2. Verify deployment & clean up temporary helpers: | 3. Fix the `cleanTextArtifacts_()` code-fence bug before syncing code-heavy ch
+  User Questions: Read every URL above via URL context and answer my question with exact FILE ci | 1. Stabilize & Patch Google Apps Script (`Untitled.gs`) First | 1. Confirm the PDF flood stop was run: | 2. Verify deployment & clean up temporary helpers:
   Topics/Chapters: AI Knowledge Bundle Index Retrieva[KB]l | URL Context Status | Where Your Project Stands (Parts 21 → 37) | 1. Stabilize & Patch Google Apps Script (`Untitled.gs`) First | 2. Apply Pending Hardening Edits in `inikashx-hub/AI-Studio-pdf-worker
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p2.md
   Part: 2/40 (28.6 KB)
   Files/Parts: AI Knowledge Bundle Index Retrieval [Part 2/40] (2026-12-01)
-  User Questions: Go ahead with the recommended defaults. But, give me complete code files.
+  User Questions: Go ahead with the recommended defaults. But, give me complete code files. | 1. Google Apps Script — `Untitled.gs
   Topics/Chapters: 1. Google Apps Script — `Untitled.gs
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p3.md
   Part: 3/40 (28.7 KB)
   Files/Parts: AI Knowledge Bundle Index Retrieval [Part 3/40] (2026-12-01)
-  User Questions: 1. `render.py` — Replace `delete_github_job` & add `18 MB` rollover guard: | 2. `.github/workflows/build-pdfs.yml` — Add `has_jobs` early-exit & `/tmp/apt-
+  User Questions: 2. `inikashx-hub/AI-Studio-pdf-worker | 1. `render.py` — Replace `delete_github_job` & add `18 MB` rollover guard: | 2. `.github/workflows/build-pdfs.yml` — Add `has_jobs` early-exit & `/tmp/apt- | 3. `inikashx-hub/ai-kb` (Complete Files)
   Topics/Chapters: 2. `inikashx-hub/AI-Studio-pdf-worker | Complete File: `.github/workflows/squash-history.yml | Surgical Patches for `render.py` and `.github/workflows/build-pdfs.yml | 3. `inikashx-hub/ai-kb` (Complete Files) | Complete File 1: `core/Mentor Profile.md
   Preview: javascript } if (inFence && fenceBuf.length > 0) { codeBlocks.push(fenceBuf.join('\n')); rebuilt.pus ... umps(journal, indent=2, ensure_ascii=False), encoding="utf-8") rebuild_core_trackers(journal) print(
 
@@ -44,14 +44,16 @@
   User Questions: import os, io, re, json, base64, html, time, subprocess, requests from bs4 imp | 1. Complete `render.py` (`inikashx-hub/AI-Studio-pdf-worker`) — merged directl | 2. Complete `Untitled.gs` (Google Apps Script) — rebuilt on your exact `p21`–`
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p8.md
-  Part: 8/40 (18.3 KB)
+  Part: 8/40 (18.4 KB)
   Files/Parts: AI Knowledge Bundle Index Retrieval [Part 8/40] (2026-12-01)
+  User Questions: 1. `inikashx-hub/AI-Studio-pdf-worker` — Complete `render.py
   Topics/Chapters: 1. `inikashx-hub/AI-Studio-pdf-worker` — Complete `render.py
   Preview: 1. `inikashx-hub/AI-Studio-pdf-worker` — Complete `render.py python import os, io, re, json, base64, ... thub_job(f'jobs/{fname}') print(f"Delivered ({mode}): {pdf_name}") if __name__ == '__main__': main()
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p9.md
   Part: 9/40 (28.5 KB)
   Files/Parts: AI Knowledge Bundle Index Retrieval [Part 9/40] (2026-12-01)
+  User Questions: 2. Google Apps Script — Complete `Untitled.gs` (100% Aligned with `render.py` 
   Topics/Chapters: 2. Google Apps Script — Complete `Untitled.gs` (100% Aligned with `render.py` + `_sync_sta
   Preview: 2. Google Apps Script — Complete `Untitled.gs` (100% Aligned with `render.py` + `_sync_state.json`)  ... rCreateFolder_(CONFIG.MD_FOLDER_NAME); const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
 
@@ -135,13 +137,13 @@
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p24.md
   Part: 24/40 (27.6 KB)
   Files/Parts: AI Knowledge Bundle Index Retrieval [Part 24/40] (2026-12-01)
-  User Questions: Compare our hybrid architecture with Claude, Chatgpt, NotebookLM project featu | 1. Closed-loop memory at high volume (70–80 chats/day): | 2. Transparent, non-lossy routing for huge KBs: | 3. Cross-folder synthesis + duplicate control:
+  User Questions: Compare our hybrid architecture with Claude, Chatgpt, NotebookLM project featu | 1. Side-by-Side Architecture Comparison | 2. Where Your Hybrid Architecture Wins Decisively | 1. Closed-loop memory at high volume (70–80 chats/day):
   Topics/Chapters: File 5 of 5 (Optional / Final File): `core/Mentor Profile.md | 1. Side-by-Side Architecture Comparison | 2. Where Your Hybrid Architecture Wins Decisively | 3. Where Claude, ChatGPT, and NotebookLM Still Beat Your Hybrid | 4. Practical Verdict: Use Your Hybrid as the "Factory," Not Just the Chat UI
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p25.md
   Part: 25/40 (29.0 KB)
   Files/Parts: AI Knowledge Bundle Index Retrieval [Part 25/40] (2026-12-01)
-  User Questions: Comprehensive analysis of the ways to make our hybrid even better | 1. First: Add canonical topic taxonomy + fail-fast `429` + `gemma-4` fallback  | 2. Second: Add Spaced Repetition (`Due Today`) + 1-Tap Revision Quiz in `disti | 3. Third: Add Chapter-level embeddings (`semantic.py`) + `weekly-study-digest.
+  User Questions: Comprehensive analysis of the ways to make our hybrid even better | 1. Make `distill.py` Quota-Proof Using Your Actual Free-Tier Profile | 2. Canonical SBI PO Taxonomy (Stops Mistake Radar Fragmentation) | 3. Spaced Repetition + 1-Tap "Quiz Me" in `Journey & Mistakes
   Topics/Chapters: Tier 1 — Immediate High-ROI Upgrades (Minimal Code, Zero New Infra) | Tier 2 — Architecture & Workflow Smoothness | Tier 3 — Ecosystem & Next-Gen Upgrades (Late-2026 Capabilities) | Recommended Order to Tackle Next (After Confirming Today's Build Runs Cleanly) | How to Keep 100% Flagship Quality (`gemini-4-hydrogen`) on the Free Tier
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p26.md
@@ -158,7 +160,7 @@
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p28.md
   Part: 28/40 (28.9 KB)
   Files/Parts: AI Knowledge Bundle Index Retrieval [Part 28/40] (2026-12-01)
-  User Questions: Gemini 4 hydrogen quota has ran out for today. Is there any any workaround to  | 1. A 2nd key in the same project gives zero extra quota: Gemini API limits (`R | 2. Rotating keys from multiple Google accounts/free projects violates Google's | 1. Today's newest chats distill immediately via `gemini-4-hydrogen` → `3.8-fla
+  User Questions: Gemini 4 hydrogen quota has ran out for today. Is there any any workaround to  | 1. A 2nd key in the same project gives zero extra quota: Gemini API limits (`R | 2. Rotating keys from multiple Google accounts/free projects violates Google's | 1. Make Sure Nothing Else Shares This Project's `20 RPD` (and Note the Reset T
   Topics/Chapters: Next Step | 3 Compliant Ways to Handle This Without Compromising Quality | 1. Audio Overviews (`gemini-3.8-flash-tts` + `gemini-3.8-flash-lite-tts`) | 2. Dedicated Conversation Initiation & Interview Practice Toggle (`index.html`) | Clean Integration Into Your Pipeline (`build-kb.yml`)
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p29.md
@@ -188,9 +190,9 @@
   Topics/Chapters: File 3 of 3 (Updated): `.github/workflows/build-kb.yml | Quick Setup Note | Fix (10 seconds on GitHub Mobile) | Timeline of Bottlenecks (Earliest → Latest) | Bottom Line: What You Should Actually Do
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p34.md
-  Part: 34/40 (20.3 KB)
+  Part: 34/40 (20.4 KB)
   Files/Parts: AI Knowledge Bundle Index Retrieval [Part 34/40] (2026-12-01)
-  User Questions: How can I manage appending [KB] to Google drive folders to optimise GitHub pus | 1. `Google AI Studio/` (Untagged default): All 70–80 daily chats land here fir | 2. `Google AI Studio/KB/` (Single curated parent folder): Put flat subject fol | 3. File-level `[kb]` / `[core]` tags: If a chat lives outside `KB/` (or you wa
+  User Questions: How can I manage appending [KB] to Google drive folders to optimise GitHub pus | 1. Don't Put `[KB]` on Your Main `Google AI Studio/` Folder | 1. `Google AI Studio/` (Untagged default): All 70–80 daily chats land here fir | 2. `Google AI Studio/KB/` (Single curated parent folder): Put flat subject fol
   Topics/Chapters: 1. Don't Put `[KB]` on Your Main `Google AI Studio/` Folder | 2. Only Promote High-Signal Chats (~15–25/day, Not All 80) | 3. Keep `KB/` Folders Flat (1 Level Deep) Unless Necessary | 4. Batch Moves & Never Tag Active Chats Mid-Session | 5. Use an `Archive/` Folder Outside `KB/` as Your Storage Valve
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p35.md
@@ -202,7 +204,7 @@
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p36.md
   Part: 36/40 (21.0 KB)
   Files/Parts: AI Knowledge Bundle Index Retrieval [Part 36/40] (2026-12-01)
-  User Questions: Before upgrading semantic.py. Let us think of including the latest embeddings  | 1. Automatic Full Cache Reset Once: Vectors from `gemini-embedding-001` and `g | 2. Drop `taskType` and Add Mandatory Text Prefixes: `gemini-embedding-2` rejec | 3. REST Batch Schema: Uses `gemini-embedding-2:batchEmbedContents` with `outpu
+  User Questions: Before upgrading semantic.py. Let us think of including the latest embeddings  | 1. Upgrading to `gemini-embedding-2` (from `gemini-embedding-001`) | 1. Automatic Full Cache Reset Once: Vectors from `gemini-embedding-001` and `g | 2. Drop `taskType` and Add Mandatory Text Prefixes: `gemini-embedding-2` rejec
   Topics/Chapters: 1. Upgrading to `gemini-embedding-2` (from `gemini-embedding-001`) | 2. Adding `numpy` (Vectorizing the Full Hybrid Score) | Confirm 2 Quick Defaults Before I Write `semantic.py` + `build-kb.yml
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-retrieva-l-p37.md

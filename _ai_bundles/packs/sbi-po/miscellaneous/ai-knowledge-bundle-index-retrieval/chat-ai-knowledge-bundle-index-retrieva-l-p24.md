@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/AI Knowledge Bundle Index Retrieva l.md` [Part 24/40]
-<!-- Q-MAP: Q1: Compare our hybrid architecture with Claude, Chatgpt, Notebo | Q2: 1. Closed-loop memory at high volume (70–80 chats/day): | Q3: 2. Transparent, non-lossy routing for huge KBs: | Q4: 3. Cross-folder synthesis + duplicate control: | Q5: 4. Print-ready archival (`AI-Studio-pdf-worker`): | Q6: 1. Zero-click UX & real-time indexing: | Q7: 2. Privacy by default: | Q8: 3. Maintenance burden & API quota babysitting: -->
+<!-- Q-MAP: Q1: Compare our hybrid architecture with Claude, Chatgpt, Notebo | Q2: 1. Side-by-Side Architecture Comparison | Q3: 2. Where Your Hybrid Architecture Wins Decisively | Q4: 1. Closed-loop memory at high volume (70–80 chats/day): | Q5: 2. Transparent, non-lossy routing for huge KBs: | Q6: 3. Cross-folder synthesis + duplicate control: | Q7: 4. Print-ready archival (`AI-Studio-pdf-worker`): | Q8: 3. Where Claude, ChatGPT, and NotebookLM Still Beat Your Hyb -->
 
 ```python
                 for idx, ch in enumerate(ch_chunks, start=1):

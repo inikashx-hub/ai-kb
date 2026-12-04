@@ -34,7 +34,7 @@
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-routing-p6.md
   Part: 6/19 (17.9 KB)
   Files/Parts: Optimizing Two-Step LLM Routing [Part 6/19] (2026-11-27)
-  User Questions: 1. Static Launch Years (revived sharply in 2026): `AIF` (`2020`, Ch 4 Q7, RRB  | 2. Scheme Tenure / Period: `One Scientist One Product` (`5 years`, Ch 4 Q95);  | 3. Cabinet Extension Deadlines: `PM-SGMBY` till `March 2027` (Ch 4 Q11); `RoDT | 4. Effective Dates & Policy Target Years: `SCSS` Rs 30L effective date (`1st A
+  User Questions: 1. Volume, Year-Wise Consistency & Cross-Chapter Distribution | 2. The Nine Recurring Question-Setting Hooks | 1. Static Launch Years (revived sharply in 2026): `AIF` (`2020`, Ch 4 Q7, RRB  | 2. Scheme Tenure / Period: `One Scientist One Product` (`5 years`, Ch 4 Q95); 
   Topics/Chapters: AI Studio | Evidence Scope & Archive Structure | 1. Volume, Year-Wise Consistency & Cross-Chapter Distribution | 2. The Nine Recurring Question-Setting Hooks | 3. Chronological Evolution (2019 -> 2026) & Exam-Tier Split
   Preview: AI Studio Evidence Scope & Archive Structure This analysis is grounded in `FILE: chats/document.md [ ...  Cluster Locations & Multi-Statement Components (especially for PO Mains component/exclusion traps).
 
@@ -71,7 +71,7 @@
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-routing-p12.md
   Part: 12/19 (28.7 KB)
   Files/Parts: Optimizing Two-Step LLM Routing [Part 12/19] (2026-11-27)
-  User Questions: Before automate the pipeline, I just want to know any compute or storage obsta | 1. Batch pushes to `ai-kb` (2–4×/day)—or set `build-kb.yml` to run on a `cron` | 2. Never push `.pdf` files to GitHub (keep only `.md`). | 3. Start a fresh archive repo (or squash old history) every 6–12 months.
+  User Questions: Before automate the pipeline, I just want to know any compute or storage obsta | 1. Private Repo Compute: GitHub Actions 2,000-Minute Cap *(Will Hit Mid-Month! | 2. `ai-kb` Storage & Git History Bloat *(Silent Repo Killer!) | 1. Batch pushes to `ai-kb` (2–4×/day)—or set `build-kb.yml` to run on a `cron`
   Topics/Chapters: 1. Private Repo Compute: GitHub Actions 2,000-Minute Cap *(Will Hit Mid-Month!) | 2. `ai-kb` Storage & Git History Bloat *(Silent Repo Killer!) | 3. Google Apps Script Quotas *(90 Min/Day Trigger Limit) | 4. The Biggest Obstacle: Your AI Studio URL Context Index Breaks at 50 Chats/Day! | How to Design Around This Before Automating
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-routing-p13.md
@@ -89,7 +89,7 @@
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-routing-p15.md
   Part: 15/19 (28.9 KB)
   Files/Parts: Optimizing Two-Step LLM Routing [Part 15/19] (2026-11-27)
-  User Questions: Updated it | Compare the 3 choices across various parameters | 1. Let your Apps Script keep converting all 50 chats/day into clean `.md` + `. | 2. Auto-push only specific study folders (or chats with `[kb]` in the name, pl
+  User Questions: Updated it | 1. Quick Compute Check | 2. Next Up: Storage & Connecting to `ai-kb` (at 50 Chats/Day) | Compare the 3 choices across various parameters
   Topics/Chapters: 1. Quick Compute Check | 2. Next Up: Storage & Connecting to `ai-kb` (at 50 Chats/Day) | Side-by-Side Comparison | How They Compare on the 5 Things That Matter Most | Practical Recommendation for Your Setup
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-routing-p16.md
@@ -99,9 +99,9 @@
   Topics/Chapters: Quick Test to Verify End-to-End | Step 1: Check Your Token Prefix in Apps Script | Step 2: Grant Access to `ai-kb` on GitHub | How to Run Your First `ai-kb` Sync Test | What to Look For in the Execution Log
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-routing-p17.md
-  Part: 17/19 (28.7 KB)
+  Part: 17/19 (28.8 KB)
   Files/Parts: Optimizing Two-Step LLM Routing [Part 17/19] (2026-11-27)
-  User Questions: I renamed it in drive. But, app script still shows 0 processed | 1. Unlike GitHub, Google Drive does not create nested folders when you type `/ | 2. Because that folder sits at `My Drive` root (outside `Google AI Studio`) an
+  User Questions: I renamed it in drive. But, app script still shows 0 processed | 1. Unlike GitHub, Google Drive does not create nested folders when you type `/ | 2. Because that folder sits at `My Drive` root (outside `Google AI Studio`) an | 1. (Optional Tidy-Up in Drive)
   Topics/Chapters: Quick 2-Step Fix
 
 - URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-routing-p18.md

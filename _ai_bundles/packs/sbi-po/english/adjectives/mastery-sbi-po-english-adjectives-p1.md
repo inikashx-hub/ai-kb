@@ -3,14 +3,14 @@
 ## 🔗 Related
 - [english] Adjectives · Concepts (`0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-p1.md
 - [core] Preparation Timeline (`0.59`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
+- [core] Mock Scoreboard (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
 
 
 ---
 ## FILE: `core/topic-mastery/sbi-po/english/adjectives.md`
-<!-- Q-MAP: Q1: 1. Like-with-Like Comparison: Compare matching entities usin | Q2: 2. Exclusive Comparison (`other`/`else`): Use `other` or `el | Q3: 3. Two-Item Selection: Use `the + comparative` (not superlat | Q4: 4. Positive Degree Enforcers: Always use the positive degree | Q5: 5. Latin `-ior` & `preferable`: `senior, junior, superior, i | Q6: 6. Non-Gradable Absolutes: Do not grade absolute adjectives  | Q7: 1. Linking & Sensation Verbs: `be, seem, look, feel, smell,  | Q8: 2. Adjectives Ending in `-ly`: `friendly, cowardly, miserly, -->
+<!-- Q-MAP: Q1: 1. Subtype Coverage Matrix (Crushed >=90% Clean vs Needs Spe | Q2: 2. Your Thought-Process Habits vs. 5-Second Optimal Triggers | Q3: 3. Standardized Shortcuts, Formulas & Edge-Case Rules (cite  | Q4: 1. Like-with-Like Comparison: Compare matching entities usin | Q5: 2. Exclusive Comparison (`other`/`else`): Use `other` or `el | Q6: 3. Two-Item Selection: Use `the + comparative` (not superlat | Q7: 4. Positive Degree Enforcers: Always use the positive degree | Q8: 5. Latin `-ior` & `preferable`: `senior, junior, superior, i -->
 
-<!-- topic-mastery: sbi-po/english/adjectives | sessions: 1 | model: gemini-4-hydrogen:high -->
+<!-- topic-mastery: sbi-po/english/adjectives | sessions: 1 | model: gemini-4-hydrogen:high+0rpd-tail -->
 <!-- mastery-meta: {"exam": "sbi-po", "subject": "english", "topic_slug": "adjectives", "topic_label": "Adjectives", "sessions": 1, "mastered_subtypes": []} -->
 
 # Topic Mastery Profile: Adjectives (sbi-po · english)
@@ -110,6 +110,10 @@
 - **Exact Difficulty Tier:** **SBI PO Prelims Moderate $\rightarrow$ Mains Transition (Timed Error Spotting & Phrase Replacement, 20–25 sec/question).**
 - **Immediate Next Action:** Run a **20-question diagnostic drill** covering Subtypes 1–3 first (**Degrees of Comparison & Latinates**, **Adjective vs. Adverb**, and **Quantifiers & Determiners**), followed immediately by a **15-question drill** on Subtypes 4–6 (**Syntax/OSASCOMP/Determiner Order** and **Participles/Confused Pairs**).
 - **Logging Goal for `[S2]`:** Record exact hit/miss counts per subtype and capture every misread trigger in Section 4 so Subtypes hitting $\ge 90\%$ clean at speed can be promoted to **Crushed**.
+## Live Active Session Tail (0-RPD Delta · S1)
+- **[S1·Full] Rule:** Comparison rules: Use 'that of' for like-with-like comparisons, 'other/else' in exclusive comparatives (never with superlatives), 'the + comparative'
+- **[S1·Full] Rule:** Adjective vs Adverb: Linking and sensation verbs (be, seem, look, feel, smell, taste, sound) take predicate adjectives ('feel bad'), while '-ly' adjec
+- **[S1·Full] Rule:** Quantifiers & Determiners: 'Few/a few/the few' and 'fewer' take plural countables, while 'little/a little/the little' and 'less' take uncountables (ex
 
 - **Sessions Consolidated:** 1 (`S1:Adjectives`)
-- **Updated:** 2026-12-04 | **Engine:** `gemini-4-hydrogen:high`
+- **Updated:** 2026-12-04 | **Engine:** `gemini-4-hydrogen:high+0rpd-tail`
