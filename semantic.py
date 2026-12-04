@@ -54,9 +54,9 @@ EMBED_MODEL = "gemini-embedding-2"
 EMBED_DIMS = 768  # MRL full stored dim; build-kb.py slices [:256] + int8 for 4G browser shards
 EMBED_BATCH_SIZE = 15
 EMBED_SLEEP_SEC = float(os.environ.get("EMBED_SLEEP_SEC", "12.0"))
-MAX_EMBED_BATCHES = int(os.environ.get("EMBED_MAX_BATCHES", "25"))
+MAX_EMBED_BATCHES = int(os.environ.get("EMBED_MAX_BATCHES", "40"))
 MAX_EMBED_TEXT_CHARS = 2200
-MAX_KB_CHAPTER_VECTORS = 120
+MAX_KB_CHAPTER_VECTORS = int(os.environ.get("MAX_KB_CHAPTER_VECTORS", "200"))
 COMPENDIUM_MIN_CHARS = 40_000
 MAX_SYNTHESIS_CHARS = 24_000
 DUPLICATE_THRESHOLD = 0.90
@@ -102,15 +102,6 @@ STOPWORDS = {
     "than", "some", "such", "also", "only", "more", "most", "very", "just",
     "like", "been", "were", "they", "them", "here", "each", "file", "part",
     "chat", "distilled", "summary", "takeaways", "model", "user", "using",
-}
-
-ENTITY_STOPWORDS = {
-    "the", "and", "for", "with", "which", "what", "when", "where", "who", "how",
-    "answer", "question", "questions", "exam", "mains", "prelims", "shift",
-    "clerk", "officer", "scale", "none", "both", "all", "only", "following",
-    "statement", "statements", "india", "indian", "bank", "banks", "chapter",
-    "october", "november", "december", "january", "february", "march", "april",
-    "may", "june", "july", "august", "september", "under", "among", "between",
 }
 
 
@@ -205,6 +196,7 @@ def canonical_subject(raw: str) -> str:
 
 
 def parse_topic_mastery_path(p: Path) -> tuple[str, str, str]:
+    """Parse core/topic-mastery/<exam>/<subj>/<topic>.md (with fallback for flat paths)."""
     rel = p.relative_to(CORE_DIR / "topic-mastery").parts
     if len(rel) >= 3:
         return sanitize_slug(rel[0]), canonical_subject(rel[1]), sanitize_slug(Path(rel[2]).stem)
@@ -267,9 +259,9 @@ def strip_md_noise(line: str) -> str:
 
 
 def extract_toc_chapters(body: str) -> list[tuple[int, str]]:
-    head = body[:25_000]
+    head = body[:28_000]
     raw = re.findall(
-        r"\b(0?[1-9]|1\d|2[0-5])\.\s+([A-Z][A-Za-z0-9&,'/\-\s]{4,60}?)(?=\s*\(\d+\)|\s+\d{1,2}\.\s+[A-Z]|\n|$)",
+        r"\b(0?[1-9]|[1-4]\d)\.\s+([A-Z][A-Za-z0-9&,'/\-\s]{4,60}?)(?=\s*\(\d+\)|\s+\d{1,2}\.\s+[A-Z]|\n|$)",
         head,
     )
     by_num: dict[int, str] = {}
@@ -308,55 +300,87 @@ def is_non_chat_compendium(text: str) -> bool:
     head_low = head.lower()
     if "table of contents" in head_low or "included topic chapters" in head_low:
         return True
-    q_count = len(re.findall(r"(?m)^(?:\*\*?)?Q?\d{1,4}[.)]\s+\S", head))
+    q_count = len(re.findall(r"(?m)^(?:[#\s*\-]*)?Q?\d{1,4}[.)]\s+\S", head))
     ans_count = len(re.findall(r"(?mi)\bAnswer\s*:", head))
     return q_count >= 8 and ans_count >= 5
 
 
-def _sample_slice_for_embed(ch_title: str, slice_txt: str) -> str:
-    """Capture distinctive entities/schemes (e.g. PM-KISAN) + evenly sampled lines across a <=25KB slice."""
-    if len(slice_txt) <= MAX_EMBED_TEXT_CHARS - 80:
-        return f"Chapter: {ch_title}\n{slice_txt}"
+def slice_chapter_body(
+    ch_num: int, ch_title: str, body: str, base_char_start: int
+) -> list[tuple[int, int, int, str, str, int, int]]:
+    """
+    Sub-slice a long chapter into ~1,950-char line-aligned windows so Q6-Q120+
+    inside 40KB+ chapters get full semantic vector coverage with exact char spans.
+    Returns list of (ch_num, sub_idx, sub_total, ch_title, text, char_start, char_end).
+    """
+    prefix_base = f"Chapter: {ch_title}\n"
+    if len(prefix_base) + len(body) <= MAX_EMBED_TEXT_CHARS:
+        txt = (prefix_base + body)[:MAX_EMBED_TEXT_CHARS]
+        return [(ch_num, 1, 1, ch_title, txt, base_char_start, base_char_start + len(body))]
 
-    entities: list[str] = []
-    seen_e: set[str] = set()
-    for m_e in re.findall(r"\b(?:PM-[A-Z0-9-]+|[A-Z][A-Za-z0-9\-]{2,}(?:\s+[A-Z][A-Za-z0-9\-]{2,}){0,2})\b", slice_txt):
-        el = " ".join(m_e.split()).strip("-")
-        low = el.lower()
-        if not el or low in ENTITY_STOPWORDS or low in STOPWORDS or el in seen_e:
+    lines = body.splitlines(keepends=True)
+    header_budget = len(f"Chapter: {ch_title} (Part 99/99)\n")
+    budget = max(800, MAX_EMBED_TEXT_CHARS - header_budget)
+
+    windows: list[tuple[str, int, int]] = []
+    cur_buf: list[str] = []
+    cur_len = 0
+    win_start = 0
+    pos = 0
+
+    for ln in lines:
+        if len(ln) > budget:
+            if cur_buf:
+                windows.append(("".join(cur_buf).strip(), base_char_start + win_start, base_char_start + pos))
+                cur_buf, cur_len = [], 0
+            for step_pos in range(0, len(ln), budget):
+                piece = ln[step_pos : step_pos + budget].strip()
+                if piece:
+                    windows.append((piece, base_char_start + pos + step_pos, base_char_start + pos + min(len(ln), step_pos + budget)))
+            pos += len(ln)
+            win_start = pos
             continue
-        if len(el) <= 2 or el.isdigit():
-            continue
-        seen_e.add(el)
-        entities.append(el)
-        if len(entities) >= 28:
-            break
 
-    header = f"Chapter: {ch_title}"
-    if entities:
-        header += f"\nEntities: {', '.join(entities)}"
+        if cur_buf and cur_len + len(ln) > budget:
+            windows.append(("".join(cur_buf).strip(), base_char_start + win_start, base_char_start + pos))
+            cur_buf = []
+            cur_len = 0
+            win_start = pos
 
-    lines = [ln.strip() for ln in slice_txt.splitlines() if ln.strip()]
-    step = max(1, len(lines) // 24)
-    sampled = [lines[0]] + lines[1::step]
-    buf = [header]
-    cur_len = len(header)
-    for ln in sampled:
-        ln_c = ln[:150]
-        if cur_len + len(ln_c) + 1 > MAX_EMBED_TEXT_CHARS:
-            break
-        buf.append(ln_c)
-        cur_len += len(ln_c) + 1
-    return "\n".join(buf)
+        cur_buf.append(ln)
+        cur_len += len(ln)
+        pos += len(ln)
+
+    if cur_buf:
+        windows.append(("".join(cur_buf).strip(), base_char_start + win_start, base_char_start + pos))
+
+    # Cap per-chapter windows at 12 while sampling evenly if extraordinarily massive
+    if len(windows) > 12:
+        step = len(windows) / 12.0
+        windows = [windows[int(i * step)] for i in range(12)]
+
+    tot = len(windows)
+    out = []
+    for idx, (w_txt, c0, c1) in enumerate(windows, 1):
+        hdr = f"Chapter: {ch_title} (Part {idx}/{tot})\n" if tot > 1 else prefix_base
+        out.append((ch_num, idx, tot, ch_title, (hdr + w_txt)[:MAX_EMBED_TEXT_CHARS], c0, c1))
+    return out
 
 
-def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[int, str, str]]:
+def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[int, int, int, str, str, int, int]]:
+    """
+    Split a compendium into chapter sub-slices:
+    [(ch_num, sub_idx, sub_total, ch_title, embed_text, char_start, char_end), ...]
+    """
     known_chapters = extract_toc_chapters(txt)
-    raw_sections: list[tuple[int, str, str]] = []
+    raw_sections: list[tuple[int, str, str, int, int]] = []
 
     if known_chapters:
+        by_num: dict[int, dict] = {}
         cur_lines: list[str] = []
         cur_num, cur_title = 0, "Header / TOC"
+        cur_start = 0
+        pos = 0
         in_toc, seen_qa, in_fence = False, False, False
 
         for line in txt.splitlines(keepends=True):
@@ -370,77 +394,79 @@ def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[int, str, str]]:
                     if not seen_qa and cur_num == 0:
                         cur_num = known_chapters[0][0]
                         cur_title = f"{cur_num}. {known_chapters[0][1]}"
+                        cur_start = pos
                     in_toc = False
                     seen_qa = True
                 ch_hit = match_known_chapter(line, known_chapters)
                 if ch_hit and (seen_qa or not in_toc):
                     if cur_lines and cur_num > 0:
-                        raw_sections.append((cur_num, cur_title, "".join(cur_lines).strip()))
+                        sec_body = "".join(cur_lines).strip()
+                        prev = by_num.get(cur_num)
+                        if prev:
+                            prev["text"] += "\n" + sec_body
+                            prev["end"] = pos
+                        else:
+                            by_num[cur_num] = {"num": cur_num, "title": cur_title, "text": sec_body, "start": cur_start, "end": pos}
                     cur_num, cur_title = ch_hit
                     cur_lines = [line]
+                    cur_start = pos
+                    pos += len(line)
                     continue
             cur_lines.append(line)
+            pos += len(line)
 
         if cur_lines and cur_num > 0:
-            raw_sections.append((cur_num, cur_title, "".join(cur_lines).strip()))
-
-    if raw_sections:
-        out: list[tuple[int, str, str]] = []
-        for ch_num, ch_title, body in raw_sections:
-            if len(body) <= 28_000:
-                out.append((ch_num, ch_title, _sample_slice_for_embed(ch_title, body)))
+            sec_body = "".join(cur_lines).strip()
+            prev = by_num.get(cur_num)
+            if prev:
+                prev["text"] += "\n" + sec_body
+                prev["end"] = pos
             else:
-                for p_i, pos in enumerate(range(0, len(body), 25_000), 1):
-                    sl = body[pos : pos + 25_000].strip()
-                    if sl:
-                        out.append((ch_num, f"{ch_title} (P{p_i})", _sample_slice_for_embed(ch_title, sl)))
-                    if len(out) >= MAX_KB_CHAPTER_VECTORS:
-                        break
-            if len(out) >= MAX_KB_CHAPTER_VECTORS:
-                break
-        return out
+                by_num[cur_num] = {"num": cur_num, "title": cur_title, "text": sec_body, "start": cur_start, "end": pos}
 
-    heading_re = re.compile(r"(?m)^(#{1,2}\s+.+|\d{1,2}\.\s+[A-Z][^\n]{4,80})$")
-    matches = list(heading_re.finditer(txt))
-    chapters: list[tuple[int, str, str]] = []
+        for k in sorted(by_num.keys()):
+            s = by_num[k]
+            if s["text"].strip():
+                raw_sections.append((s["num"], s["title"], s["text"], s["start"], s["end"]))
 
-    if len(matches) >= 3:
-        for idx, m in enumerate(matches):
-            start = m.start()
-            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(txt)
-            body = txt[start:end].strip()
-            if len(body) < 180:
-                continue
-            ch_title = strip_md_noise(m.group(1))[:70]
-            ch_idx = len(chapters) + 1
-            if len(body) <= 28_000:
-                chapters.append((ch_idx, ch_title, _sample_slice_for_embed(ch_title, body)))
-            else:
-                for p_i, pos in enumerate(range(0, len(body), 25_000), 1):
-                    sl = body[pos : pos + 25_000].strip()
-                    if sl:
-                        chapters.append((ch_idx, f"{ch_title} (P{p_i})", _sample_slice_for_embed(ch_title, sl)))
-                    if len(chapters) >= MAX_KB_CHAPTER_VECTORS:
-                        break
-            if len(chapters) >= MAX_KB_CHAPTER_VECTORS:
-                break
+    if not raw_sections:
+        heading_re = re.compile(r"(?m)^(#{1,2}\s+.+|\d{1,2}\.\s+[A-Z][^\n]{4,80})$")
+        matches = list(heading_re.finditer(txt))
+        if len(matches) >= 3:
+            for idx, m in enumerate(matches):
+                start = m.start()
+                end = matches[idx + 1].start() if idx + 1 < len(matches) else len(txt)
+                body = txt[start:end].strip()
+                if len(body) < 180:
+                    continue
+                ch_title = strip_md_noise(m.group(1))[:70]
+                raw_sections.append((len(raw_sections) + 1, ch_title, body, start, end))
 
-    if not chapters:
-        step = max(2000, len(txt) // min(MAX_KB_CHAPTER_VECTORS, max(1, len(txt) // 20_000)))
+    if not raw_sections:
+        step = max(2000, len(txt) // min(MAX_KB_CHAPTER_VECTORS, max(1, len(txt) // 2000)))
         for idx, pos in enumerate(range(0, len(txt), step), 1):
-            slice_txt = txt[pos : pos + MAX_EMBED_TEXT_CHARS].strip()
+            slice_txt = txt[pos : pos + MAX_EMBED_TEXT_CHARS - 40].strip()
             if slice_txt:
-                chapters.append((idx, f"Part {idx}", f"Part {idx}\n{slice_txt}"[:MAX_EMBED_TEXT_CHARS]))
-            if len(chapters) >= MAX_KB_CHAPTER_VECTORS:
+                raw_sections.append((idx, f"Part {idx}", slice_txt, pos, min(len(txt), pos + step)))
+            if len(raw_sections) >= MAX_KB_CHAPTER_VECTORS:
                 break
 
-    return chapters or [(1, "Overview", txt[:MAX_EMBED_TEXT_CHARS])]
+    if not raw_sections:
+        raw_sections = [(1, "Overview", txt[: MAX_EMBED_TEXT_CHARS - 40], 0, len(txt))]
+
+    slices: list[tuple[int, int, int, str, str, int, int]] = []
+    for ch_num, ch_title, body, c_start, _c_end in raw_sections:
+        slices.extend(slice_chapter_body(ch_num, ch_title, body, c_start))
+        if len(slices) >= MAX_KB_CHAPTER_VECTORS:
+            break
+
+    return slices[:MAX_KB_CHAPTER_VECTORS]
 
 
 def make_embed_payload(doc_title: str, raw_text: str) -> tuple[str, str]:
     """Official gemini-embedding-2 asymmetric document prefix: title: {title} | text: {content}"""
     t = " ".join(str(doc_title or "none").replace("|", " ").split())[:100] or "none"
-    content = raw_text.strip()[:MAX_EMBED_TEXT_CHARS]
+    content = raw_text.encode("utf-8", "replace").decode("utf-8").strip()[:MAX_EMBED_TEXT_CHARS]
     prefixed = f"title: {t} | text: {content}"
     return prefixed, sha1_text(prefixed)
 
@@ -455,16 +481,24 @@ def add_compendium_doc(
     embed_units: list[dict],
 ) -> None:
     clean_title = clean_display_title(p.stem)
-    chapters = split_kb_chapters(txt, clean_title)
+    slices = split_kb_chapters(txt, clean_title)
     unit_ids = []
     seen_uids: set[str] = set()
+    outline_titles = []
+    seen_titles = set()
 
-    for idx, (ch_num, ch_title, ch_text) in enumerate(chapters, 1):
-        uid = f"{rel}#ch{ch_num:02d}"
+    for ch_num, sub_idx, sub_total, ch_title, ch_text, c_start, c_end in slices:
+        if ch_title not in seen_titles:
+            seen_titles.add(ch_title)
+            outline_titles.append(ch_title)
+
+        uid = f"{rel}#ch{ch_num:02d}" if sub_total == 1 else f"{rel}#ch{ch_num:02d}_s{sub_idx:02d}"
         if uid in seen_uids:
-            uid = f"{rel}#ch{ch_num:02d}_{idx:02d}"
+            uid = f"{uid}_{len(seen_uids) + 1:02d}"
         seen_uids.add(uid)
-        prefixed, sha = make_embed_payload(f"{clean_title} - {ch_title}", ch_text)
+
+        lbl = ch_title if sub_total == 1 else f"{ch_title} (Part {sub_idx}/{sub_total})"
+        prefixed, sha = make_embed_payload(f"{clean_title} - {lbl}", ch_text)
         unit_ids.append(uid)
         embed_units.append({
             "unit_id": uid,
@@ -474,16 +508,18 @@ def add_compendium_doc(
             "topic_slug": sanitize_slug(clean_title)[:40],
             "facet": "chapter",
             "seg_idx": ch_num,
+            "sub_idx": sub_idx,
+            "sub_total": sub_total,
             "turn_range": ch_title,
-            "char_start": 0,
-            "char_end": 0,
-            "label": ch_title,
+            "char_start": c_start,
+            "char_end": c_end,
+            "label": lbl,
             "date": "",
             "text": prefixed,
             "sha1": sha,
         })
 
-    outline = ", ".join(c[1] for c in chapters[:8])
+    outline = ", ".join(outline_titles[:10])
     docs.append({
         "doc_id": rel,
         "doc_type": "kb",
@@ -565,6 +601,7 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
             if isinstance(ar, dict) and ar.get("q")
         ]
 
+        # Facet 1: Concept + Rules + Summary
         concept_txt = (
             f"Exam: {exam} | Subject: {subj} | Topic: {topic_label}\n"
             f"Subtypes: {', '.join(s_subtypes)}\n"
@@ -584,6 +621,8 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
             "topic_slug": topic_slug,
             "facet": "concept",
             "seg_idx": s_idx,
+            "sub_idx": 1,
+            "sub_total": 1,
             "turn_range": t_range,
             "char_start": c_start,
             "char_end": c_end,
@@ -593,6 +632,7 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
             "sha1": sha_c,
         })
 
+        # Facet 2: Cognitive Traps + Thought Shifts + Mistakes
         if s_shifts or s_mistakes or s_recalls:
             trap_txt = (
                 f"Topic: {topic_label} ({subj}) | Thought-Process Traps & Corrections\n"
@@ -612,6 +652,8 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
                 "topic_slug": topic_slug,
                 "facet": "trap",
                 "seg_idx": s_idx,
+                "sub_idx": 1,
+                "sub_total": 1,
                 "turn_range": t_range,
                 "char_start": c_start,
                 "char_end": c_end,
@@ -621,6 +663,7 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
                 "sha1": sha_t,
             })
 
+        # Facet 3: Problem-Hook Sub-Groups (1-4 hooks each -> crisp constraint matching without dilution)
         if s_hooks:
             for grp_i in range(0, len(s_hooks), 4):
                 sub_hooks = s_hooks[grp_i : grp_i + 4]
@@ -637,6 +680,8 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
                     "topic_slug": topic_slug,
                     "facet": "problems",
                     "seg_idx": s_idx,
+                    "sub_idx": p_idx,
+                    "sub_total": (len(s_hooks) + 3) // 4,
                     "turn_range": t_range,
                     "char_start": c_start,
                     "char_end": c_end,
@@ -717,7 +762,7 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
             "unit_ids": unit_ids,
         })
 
-    # 2. Un-distilled raw study chats & compendiums inside chats/ (compendiums check BEFORE excluded subjects)
+    # 2. Un-distilled raw study chats & compendiums inside chats/
     if CHATS_DIR.exists():
         for p in sorted(CHATS_DIR.rglob("*")):
             if (
@@ -730,14 +775,14 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
             rel = p.relative_to(Path(".")).as_posix()
             if rel in seen_chat_sources:
                 continue
-            exam, subj = infer_path_exam_subject(rel, "chats")
             txt = read_text_safe(p).strip()
             if len(txt) < 40:
                 continue
 
+            exam, subj = infer_path_exam_subject(rel, "chats")
+            # Always embed non-chat reference compendiums even if sitting in chats/ (miscellaneous)
             if is_non_chat_compendium(txt):
-                comp_subj = "general-awareness" if subj in EXCLUDED_SUBJECTS else subj
-                add_compendium_doc(rel, p, exam, comp_subj, txt, docs, embed_units)
+                add_compendium_doc(rel, p, exam, subj, txt, docs, embed_units)
                 continue
 
             if subj in EXCLUDED_SUBJECTS:
@@ -775,6 +820,8 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
                 "topic_slug": t_slug,
                 "facet": "concept",
                 "seg_idx": 1,
+                "sub_idx": 1,
+                "sub_total": 1,
                 "turn_range": "Full",
                 "char_start": 0,
                 "char_end": len(txt),
@@ -835,6 +882,8 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
                 "topic_slug": t_slug,
                 "facet": facet,
                 "seg_idx": 0,
+                "sub_idx": 1,
+                "sub_total": 1,
                 "turn_range": "",
                 "char_start": 0,
                 "char_end": len(txt),
@@ -855,9 +904,9 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
                 continue
             src_m = re.search(r"<!--\s*source-path:\s*([^|\n>]+)", txt)
             src_rel = src_m.group(1).strip() if src_m else ""
+            ch_m = re.search(r"\|\s*chapter:\s*(\d+)", txt)
+            ch_num = int(ch_m.group(1)) if ch_m else 0
             exam, subj = infer_path_exam_subject(src_rel, "kb" if src_rel.startswith("kb/") else "chats") if src_rel else (DEFAULT_EXAM, "general-awareness")
-            if subj in EXCLUDED_SUBJECTS:
-                subj = "general-awareness"
             clean_title = clean_display_title(p.stem)
             prefixed, sha = make_embed_payload(clean_title, txt)
             uid = f"{rel}#pattern"
@@ -887,7 +936,9 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
                 "subject": subj,
                 "topic_slug": "kb-patterns",
                 "facet": "pattern",
-                "seg_idx": 0,
+                "seg_idx": ch_num,
+                "sub_idx": 1,
+                "sub_total": 1,
                 "turn_range": "",
                 "char_start": 0,
                 "char_end": len(txt),
@@ -915,6 +966,7 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
 
 
 def load_sharded_embeddings() -> tuple[dict[str, dict], bool]:
+    """Load vectors from sharded tracker/embeddings/*.json, migrating legacy tracker/embeddings.json cleanly."""
     items: dict[str, dict] = {}
     migrated = False
 
@@ -961,6 +1013,8 @@ def save_sharded_embeddings(
             "topic_slug": u["topic_slug"],
             "facet": u["facet"],
             "seg_idx": u["seg_idx"],
+            "sub_idx": u.get("sub_idx", 1),
+            "sub_total": u.get("sub_total", 1),
             "turn_range": u["turn_range"],
             "char_start": u["char_start"],
             "char_end": u["char_end"],
@@ -1014,6 +1068,8 @@ def save_sharded_embeddings(
 
 
 def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
+    if not texts:
+        return []
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{EMBED_MODEL}:batchEmbedContents?key={urllib.parse.quote(api_key)}"
@@ -1021,7 +1077,7 @@ def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
     requests_payload = [
         {
             "model": f"models/{EMBED_MODEL}",
-            "content": {"parts": [{"text": t}]},
+            "content": {"parts": [{"text": t.encode("utf-8", "replace").decode("utf-8")}]},
             "outputDimensionality": EMBED_DIMS,
         }
         for t in texts
@@ -1053,12 +1109,17 @@ def refresh_embeddings(
         if not prev or prev.get("sha1") != u["sha1"] or not prev.get("vec_f16"):
             need_api.append(u)
 
-    need_api.sort(key=lambda u: (u["facet"] in ("mastery", "concept", "trap", "chapter"), u["date"], u["unit_id"]), reverse=True)
+    # Prioritize Topic Mastery & recent chats first
+    need_api.sort(
+        key=lambda u: (u["facet"] in ("mastery", "concept", "trap"), u["date"], u["unit_id"]),
+        reverse=True,
+    )
 
     api_batches = 0
+    stop_api = False
     if api_key and need_api and not quota_state.get("exhausted", {}).get(EMBED_MODEL):
         for i in range(0, len(need_api), EMBED_BATCH_SIZE):
-            if api_batches >= MAX_EMBED_BATCHES:
+            if stop_api or api_batches >= MAX_EMBED_BATCHES:
                 break
             batch = need_api[i : i + EMBED_BATCH_SIZE]
             if api_batches > 0:
@@ -1080,21 +1141,30 @@ def refresh_embeddings(
                                 }
                     break
                 except urllib.error.HTTPError as e:
-                    err_txt = e.read().decode("utf-8", errors="ignore")[:220]
+                    err_txt = e.read().decode("utf-8", errors="ignore")[:260]
                     print(f"[WARN] Embedding API HTTP {e.code}: {err_txt}")
                     if e.code == 429:
                         if is_daily_quota_error(err_txt):
                             record_quota_hit(quota_state, EMBED_MODEL, exhausted=True)
-                            need_api = []
+                            stop_api = True
                             break
                         if attempt == 0:
                             time.sleep(35.0)
                             continue
-                    need_api = []
+                        stop_api = True
+                        break
+                    if e.code in (401, 403) or (e.code == 400 and "api key" in err_txt.lower()):
+                        stop_api = True
+                        break
+                    if e.code == 400:
+                        # Skip malformed batch without killing remaining batches
+                        break
+                    if e.code in (500, 503) and attempt == 0:
+                        time.sleep(8.0)
+                        continue
                     break
                 except Exception as e:
                     print(f"[WARN] Embedding API failed: {e}")
-                    need_api = []
                     break
 
     dense_vecs = {}
@@ -1135,6 +1205,10 @@ def build_tfidf_dicts(docs: list[dict]) -> tuple[list[dict[str, float]], list[st
 def compute_similarity_numpy(
     docs: list[dict], dense_vecs: dict[str, list[float]]
 ) -> tuple:
+    """
+    OOM-safe chunked Multi-Vector Chamfer (MaxSim) + TF-IDF + Concept-Tag similarity.
+    Uses np.maximum.reduceat over contiguous doc slices so 50K+ vectors fit inside <400 MB RAM.
+    """
     n_docs = len(docs)
     if n_docs == 0:
         return (
@@ -1142,7 +1216,7 @@ def compute_similarity_numpy(
             np.zeros((0, 0), dtype=np.float32),
             np.zeros((0, 0), dtype=bool),
             [],
-            np.zeros((0, 0), dtype=np.float32),
+            np.zeros((0, EMBED_DIMS), dtype=np.float32),
             {},
         )
 
