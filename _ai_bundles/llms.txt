@@ -1,32 +1,20 @@
-# Knowledge Base Master Directory (2-Level + Mini Search + Semantic · <=30KB/URL)
-# Mini Search Catalog (Fastest Direct Lookup): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/root.md
+# Knowledge Base Master Directory (5-Layer · <=30KB/URL · Zero Raw Duplication)
+# Mini Search Catalog (Fastest Lookup): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/root.md
 # Inter-URL Semantic Map (4 clusters): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt
-# Hot Core: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
+# Hot Core: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md | https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core-p2.md
 # Hot Recent (14d Study Digest): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
 # 1-Turn Static Packs List: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs-list.txt
 
 ## Routing Instructions
-1. Prefer Mini Search Catalog (`sidx/root.md`) for direct <=30KB pack/pattern/mastery lookup, or `llms-semantic.txt` for cross-subject concepts.
-2. In Turn 2, load ONLY the exact 1 to 12 <=30KB target URLs returned.
+1. Prefer Mini Search Catalog (`sidx/root.md`) for direct <=30KB lookup, or `Topic Raw Index` URLs below for 10M-token topics.
+2. Load L1 Mastery + L2 Digests + top L3 Raw Parts (<=18 URLs total).
 
-## Tier 2 Topic Sub-Indexes (5 groups)
+## Multi-Session Study Topics (1 topics)
+- **[sbi-po/english] Adjectives** (1 sess, 1 parts)
+  - L1 Mastery: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
+  - L2 Digests: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/topic-sbi-po-english-adjectives-digest-p1.md
 
-## Group: `chats-ai-knowledge-bundle-index-re` (40 cold bundle(s))
-- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-ai-knowledge-bundle-index-re.txt
-- Includes: AI Knowledge Bundle Index Retrieval (2026-12-01)
-
-## Group: `chats-document` (31 cold bundle(s))
-- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-document.txt
-- Includes: Banking & Insurance General Awareness Compendium
-
-## Group: `chats-fixing-github-actions-workfl` (13 cold bundle(s))
-- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-fixing-github-actions-workfl.txt
-- Includes: Fixing GitHub Actions Workflow Errors (2026-11-28)
-
-## Group: `chats-optimizing-two-step-llm-rout` (19 cold bundle(s))
-- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-chats-optimizing-two-step-llm-rout.txt
-- Includes: Optimizing Two-Step LLM Routing (2026-11-27)
-
-## Group: `english` (1 cold bundle(s))
-- Topic Index: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-english.txt
-- Includes: Adjectives (2026-12-02)
+## Subject & Compendium Indexes
+- **distilled** (4 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-distilled.txt
+- **english** (3 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-english.txt
+- **miscellaneous** (21 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-miscellaneous.txt

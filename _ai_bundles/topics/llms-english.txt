@@ -1,8 +1,5 @@
-# Topic Cold Index: english (1 cold bundle(s), <=30 KB/URL, Oldest-First)
-# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.
+# Subject Index: english
 
-- URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/english/cold-english.md (19.7 KB)
-  Topic Group: english
-  - File: Adjectives (2026-12-02)
-    Questions: Comprehensive analysis of the common errors in the usage of adjectives in detail
-    Sections: Adjectives[KB] | 1. Errors in Degrees of Comparison | 1.1 Double Comparatives and Superlatives | 1.2 Faulty (Illogical) Comparisons
+- Adjectives (1 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-p1.md
+- English -> Adjectives (L1 Cognitive Mastery) (1 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
+- English -> Adjectives (L2 All Sessions Digest) (1 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/topic-sbi-po-english-adjectives-digest-p1.md

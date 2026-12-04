@@ -2,38 +2,6 @@
   "last_generated_date": "2026-12-04",
   "tracks": [
     {
-      "id": "interview-drill-2026-12-04",
-      "kind": "interview",
-      "label": "SBI PO Initiation & Interview Drill",
-      "title": "SBI PO Interview and Group Exercise Conversation Initiation Drill",
-      "date": "2026-12-04",
-      "topics": [
-        "Group Exercise Openers",
-        "O-B-Q Framework",
-        "P-R-E-P Framework",
-        "Digital Rupee vs UPI",
-        "Asset Quality and Financial Inclusion"
-      ],
-      "script_model": "gemini-3.6-flash",
-      "tts_model": "gemini-3.8-flash-tts",
-      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-04.mp3",
-      "pages_path": "_ai_bundles/audio/interview-drill-2026-12-04.mp3",
-      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-12-04.mp3",
-      "transcript": [
-        "Panelist: Welcome candidate. In the SBI PO interview and group exercise, taking the initiative with a structured opening creates an immediate positive impact. Let us begin our initiation drill today.",
-        "Coach: Right. Using frameworks like Opinion Background Question or Point Reason Example Point helps you frame powerful two-sentence openers without rambling. Let us test your first prompt now.",
-        "Panelist: Here is your first group exercise prompt: Should artificial intelligence replace human credit officer approval for rural lending? Please initiate the discussion.",
-        "Coach: Here is your model two-sentence opener using Opinion Background Question: While artificial intelligence accelerates initial scoring, human credit officers remain essential to evaluate nuanced rural cash flows. Considering State Bank of India's commitment to inclusive growth, how can we best combine automated scoring with local officer insight?",
-        "Panelist: That was precise. Now, how can a candidate smoothly introduce our first key banking talking point, such as the Central Bank Digital Currency versus UPI?",
-        "Coach: You can highlight that while UPI is a payment transfer mechanism, the Central Bank Digital Currency is sovereign legal tender itself, which reduces cash distribution costs for public sector banks.",
-        "Panelist: Good point. Now for your second prompt: How should public sector banks balance aggressive retail loan expansion with asset quality control? Go ahead and initiate.",
-        "Coach: Here is your model opener using the PREP framework: Public sector banks must prioritize early warning cash flow tracking over post-default recovery. Proactive pre-delinquency monitoring prevents systemic retail slippages, as observed during recent micro-finance stress cycles. Therefore, strengthening predictive analytics is the key to sustainable credit growth.",
-        "Panelist: Excellent structure. What is our second banking talking point that candidates should weave into financial inclusion discussions?",
-        "Coach: Focus on green banking initiatives and priority sector lending targets. Linking digital access to climate-resilient agriculture shows the panel your comprehensive grasp of modern banking priorities. Practice these openers daily to lead any group exercise with confidence."
-      ],
-      "size_kb": 1046.5
-    },
-    {
       "id": "daily-briefing-2026-12-04",
       "kind": "briefing",
       "label": "Daily Study & Mistake Briefing",

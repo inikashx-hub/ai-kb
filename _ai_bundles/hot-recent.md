@@ -1,14 +1,13 @@
 # Tier 1: Recent Study Summaries + Activity Digest (Last 14 Days · Excludes Miscellaneous)
-Covers 1 recently updated study file(s) with distilled takeaways and direct Pack/Cold links.
+Covers 1 recently updated study file(s) with distilled takeaways and direct Pack links.
 
 ## Recent Activity Digest
 
 - **Adjectives** (`chats/english/Adjectives.md`, 19.4 KB, Updated: 2026-12-02)
-  - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/english-p1.md
-  - Cold: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/cold/english/cold-english.md
+  - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-p1.md
   - Prompts: Comprehensive analysis of the common errors in the usage of adjectives in detail
 
-## Recent Distilled & Compact Notes (Full Inline)
+## Recent Distilled Digests (Full Inline)
 
 
 ---

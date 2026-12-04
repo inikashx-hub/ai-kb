@@ -42,8 +42,8 @@ Across all **642 entries**, questions fall into seven distinct examiner archetyp
 
 <!-- SEMANTIC_LINKS_START -->
 ## 🔗 Semantically Related URLs (Inter-URL Links)
-- **[miscellaneous] document-ch03-indian-economy-union-budget-pattern · Pattern Analysis** (`sim=0.77`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md) | [Exact Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p4.md)
-- **[miscellaneous] document-ch01-rbi-monetary-policy-pattern · Pattern Analysis** (`sim=0.73`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md) | [Exact Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all-p3.md)
+- **[miscellaneous] document-ch03-indian-economy-union-budget-pattern · Pattern Analysis** (`sim=0.77`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md) | [Exact Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md)
+- **[miscellaneous] document-ch01-rbi-monetary-policy-pattern · Pattern Analysis** (`sim=0.73`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md) | [Exact Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md)
 - **[core] Preparation Timeline** (`sim=0.58`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md)
 - **[core] Mock Scoreboard** (`sim=0.57`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md)
 <!-- SEMANTIC_LINKS_END -->

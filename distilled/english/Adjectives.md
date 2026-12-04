@@ -20,5 +20,5 @@ This unit comprehensively covers adjective error spotting rules across degrees o
 
 <!-- SEMANTIC_LINKS_START -->
 ## 🔗 Semantically Related URLs (Inter-URL Links)
-- **[english] adjectives** (`sim=0.77` · shared: `adjectives`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/sbi-po/english/adjectives.md) | [Exact Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness/mastery-general-awareness-adjectives-p1.md)
+- **[english] adjectives** (`sim=0.75` · shared: `adjectives`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/sbi-po/english/adjectives.md) | [Exact Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md)
 <!-- SEMANTIC_LINKS_END -->
