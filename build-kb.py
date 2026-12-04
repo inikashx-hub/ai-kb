@@ -1,14 +1,21 @@
+import base64
 import json
 import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import urllib.parse
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from fnmatch import fnmatch
 from pathlib import Path
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 CORE_DIR = Path("core")
 OUT_DIR = Path("_ai_bundles")
@@ -17,10 +24,16 @@ TOPICS_DIR = OUT_DIR / "topics"
 PACKS_DIR = OUT_DIR / "packs"
 SEMANTIC_DIR = OUT_DIR / "semantic"
 SIDX_DIR = OUT_DIR / "sidx"
+IDX_DIR = OUT_DIR / "idx"
+VECS_DIR = OUT_DIR / "vecs"
 AUDIO_DIR = OUT_DIR / "audio"
 TRACKER_DIR = Path("tracker")
 PACKS_CONFIG = Path("packs.json")
-JOURNAL_PATH = TRACKER_DIR / "journal.json"
+
+JOURNAL_SHARDS_DIR = TRACKER_DIR / "journal"
+LEGACY_JOURNAL_PATH = TRACKER_DIR / "journal.json"
+EMBED_SHARDS_DIR = TRACKER_DIR / "embeddings"
+LEGACY_EMBEDDINGS_PATH = TRACKER_DIR / "embeddings.json"
 GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
 DAILY_DECK_PATH = CORE_DIR / "Daily Rapid-Fire Deck.json"
 AUDIO_MANIFEST_PATH = AUDIO_DIR / "manifest.json"
@@ -32,22 +45,31 @@ MAX_INDEX_BYTES = int(os.environ.get("KB_MAX_INDEX_BYTES", "28000"))        # Ke
 MAX_SEMANTIC_PACK_BYTES = int(os.environ.get("KB_MAX_SEMANTIC_BYTES", "28000"))
 MAX_SIDX_BYTES = int(os.environ.get("KB_MAX_SIDX_BYTES", "27500"))          # Hard cap per search catalog/root
 MAX_URLS_PER_PROMPT = 20                                                    # Gemini URL Context cap
-MEGA_SESSION_RAW_PARTS = 4                                                  # >4 parts (~120KB+) isolates from Subject (All) & slims sidx
+MEGA_SESSION_RAW_PARTS = 4                                                  # >4 parts isolates from Subject (All)
 MAX_RECENT_FILE_BYTES = 20_000
 MAX_RECENT_TOTAL_BYTES = 29_000
 MAX_RECENT_DIGEST_BYTES = 22_000
 RECENT_DAYS = 14
+
+# MUVERA & MRL-256 int8 parameters (deterministic PRNG seed shared with index.html JS)
+MRL_DIM = 256
+MUVERA_SEED = 0x9E3779B9
+MUVERA_REPS = 16
+MUVERA_KSIM = 5       # 32 SimHash buckets per rep
+MUVERA_PROJ = 2       # 16 * 32 * 2 = 1024-dim int8 FDE
+MUVERA_FDE_DIM = MUVERA_REPS * (1 << MUVERA_KSIM) * MUVERA_PROJ
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
+BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+DEFAULT_EXAM = re.sub(r"[^a-z0-9_-]+", "-", os.environ.get("KB_DEFAULT_EXAM", "sbi-po").lower()).strip("-") or "sbi-po"
+TODAY = date.today()
 
 EXCLUDED_HOT_SUBJECTS = {
     s.strip().lower()
     for s in os.environ.get("KB_EXCLUDE_HOT_SUBJECTS", "miscellaneous").split(",")
     if s.strip()
 }
-
-REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
-BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
-RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
-TODAY = date.today()
 
 FENCE = "`" * 3
 SEMANTIC_HEADER_START = "<!-- SEMANTIC_LINKS_START -->"
@@ -115,6 +137,192 @@ def load_json_safe(p: Path, default):
         except Exception:
             pass
     return default
+
+
+def load_all_journal_chats() -> dict[str, dict]:
+    chats: dict[str, dict] = {}
+    if JOURNAL_SHARDS_DIR.exists():
+        for p in sorted(JOURNAL_SHARDS_DIR.glob("*.json")):
+            if p.name == "manifest.json":
+                continue
+            data = load_json_safe(p, {})
+            for rel, rec in (data.get("chats") or {}).items():
+                if isinstance(rec, dict):
+                    chats[rel] = rec
+    if not chats and LEGACY_JOURNAL_PATH.exists():
+        leg = load_json_safe(LEGACY_JOURNAL_PATH, {})
+        for rel, rec in (leg.get("chats") or {}).items():
+            if isinstance(rec, dict):
+                chats[rel] = rec
+    return chats
+
+
+def decode_f16_to_mrl256(b64: str) -> list[float] | None:
+    try:
+        raw = base64.b64decode(b64.encode("ascii"))
+        n = min(MRL_DIM, len(raw) // 2)
+        if n < MRL_DIM:
+            return None
+        vals = list(struct.unpack(f"<{n}e", raw[: n * 2]))
+        norm = math.sqrt(sum(v * v for v in vals)) or 1.0
+        return [v / norm for v in vals]
+    except Exception:
+        return None
+
+
+def quantize_int8_b64(vec: list[float]) -> tuple[str, float]:
+    max_abs = max((abs(v) for v in vec), default=0.0)
+    scale = (max_abs / 127.0) if max_abs > 1e-8 else 1.0
+    q = bytes(((int(round(max(-127.0, min(127.0, v / scale)))) + 256) % 256) for v in vec)
+    return base64.b64encode(q).decode("ascii"), round(scale, 8)
+
+
+def load_sharded_mrl256_vectors() -> tuple[dict[str, list[float]], dict[str, dict]]:
+    """Read semantic.py's 768d f16 shards and slice/L2-normalize top 256 MRL dims."""
+    vecs_256: dict[str, list[float]] = {}
+    unit_meta: dict[str, dict] = {}
+
+    manifest = load_json_safe(EMBED_SHARDS_DIR / "manifest.json", {})
+    if isinstance(manifest, dict):
+        unit_meta = manifest.get("unit_meta") or {}
+
+    loaded = False
+    if EMBED_SHARDS_DIR.exists():
+        for p in sorted(EMBED_SHARDS_DIR.glob("*.json")):
+            if p.name == "manifest.json":
+                continue
+            data = load_json_safe(p, {})
+            for uid, rec in (data.get("items") or {}).items():
+                if isinstance(rec, dict) and rec.get("vec_f16"):
+                    v = decode_f16_to_mrl256(rec["vec_f16"])
+                    if v is not None:
+                        vecs_256[uid] = v
+            loaded = True
+
+    if not loaded and LEGACY_EMBEDDINGS_PATH.exists():
+        leg = load_json_safe(LEGACY_EMBEDDINGS_PATH, {})
+        for uid, rec in (leg.get("items") or {}).items():
+            if isinstance(rec, dict) and rec.get("vec_f16"):
+                v = decode_f16_to_mrl256(rec["vec_f16"])
+                if v is not None:
+                    vecs_256[uid] = v
+
+    return vecs_256, unit_meta
+
+
+def build_muvera_projections():
+    """Deterministic bit-identical PRNG projection tables shared with browser JS."""
+    state = MUVERA_SEED & 0xFFFFFFFF
+
+    def next_u32() -> int:
+        nonlocal state
+        state ^= (state << 13) & 0xFFFFFFFF
+        state ^= state >> 17
+        state ^= (state << 5) & 0xFFFFFFFF
+        return state & 0xFFFFFFFF
+
+    h_mats = []
+    s_vecs = []
+    p_maps = []
+    for _ in range(MUVERA_REPS):
+        h_rep = []
+        for _ in range(MUVERA_KSIM):
+            h_rep.append([1.0 if (next_u32() & 1) else -1.0 for _ in range(MRL_DIM)])
+        h_mats.append(h_rep)
+        s_vecs.append([1.0 if (next_u32() & 1) else -1.0 for _ in range(MRL_DIM)])
+        p_maps.append([next_u32() & 1 for _ in range(MRL_DIM)])
+    return h_mats, s_vecs, p_maps
+
+
+def compute_doc_muvera_fde(vecs_256: list[list[float]], proj_tables) -> tuple[str, float] | None:
+    if not vecs_256:
+        return None
+    h_mats, s_vecs, p_maps = proj_tables
+    n_buckets = 1 << MUVERA_KSIM
+    fde = [0.0] * MUVERA_FDE_DIM
+
+    if np is not None:
+        v_mat = np.array(vecs_256, dtype=np.float32)  # (N, 256)
+        for r in range(MUVERA_REPS):
+            h_np = np.array(h_mats[r], dtype=np.float32)  # (5, 256)
+            bits = (v_mat @ h_np.T) >= 0.0  # (N, 5)
+            b_ids = np.zeros(len(vecs_256), dtype=np.int32)
+            for k in range(MUVERA_KSIM):
+                b_ids |= bits[:, k].astype(np.int32) << k
+
+            signed = v_mat * np.array(s_vecs[r], dtype=np.float32)  # (N, 256)
+            p_arr = np.array(p_maps[r], dtype=np.int32)
+            sk0 = signed[:, p_arr == 0].sum(axis=1)
+            sk1 = signed[:, p_arr == 1].sum(axis=1)
+
+            b_sums = np.zeros((n_buckets, MUVERA_PROJ), dtype=np.float32)
+            b_cnts = np.zeros(n_buckets, dtype=np.int32)
+            np.add.at(b_sums[:, 0], b_ids, sk0)
+            np.add.at(b_sums[:, 1], b_ids, sk1)
+            np.add.at(b_cnts, b_ids, 1)
+
+            non_empty = np.where(b_cnts > 0)[0]
+            if len(non_empty) == 0:
+                continue
+            b_sums[non_empty] /= b_cnts[non_empty, None]
+
+            # fill_empty_clusters via smallest Hamming distance on SimHash key
+            empty = np.where(b_cnts == 0)[0]
+            for eb in empty:
+                best_nb = int(non_empty[0])
+                best_hd = 99
+                for nb in non_empty:
+                    hd = (int(eb) ^ int(nb)).bit_count()
+                    if hd < best_hd:
+                        best_hd = hd
+                        best_nb = int(nb)
+                b_sums[eb] = b_sums[best_nb]
+
+            base_off = r * n_buckets * MUVERA_PROJ
+            fde[base_off : base_off + n_buckets * MUVERA_PROJ] = b_sums.reshape(-1).tolist()
+    else:
+        for r in range(MUVERA_REPS):
+            h_r = h_mats[r]
+            s_r = s_vecs[r]
+            p_r = p_maps[r]
+            b_sums = [[0.0, 0.0] for _ in range(n_buckets)]
+            b_cnts = [0] * n_buckets
+            for v in vecs_256:
+                b = 0
+                for k in range(MUVERA_KSIM):
+                    if sum(h_r[k][j] * v[j] for j in range(MRL_DIM)) >= 0.0:
+                        b |= (1 << k)
+                sk0 = 0.0
+                sk1 = 0.0
+                for j in range(MRL_DIM):
+                    val = s_r[j] * v[j]
+                    if p_r[j] == 0:
+                        sk0 += val
+                    else:
+                        sk1 += val
+                b_sums[b][0] += sk0
+                b_sums[b][1] += sk1
+                b_cnts[b] += 1
+
+            non_empty = [b for b in range(n_buckets) if b_cnts[b] > 0]
+            if not non_empty:
+                continue
+            for b in non_empty:
+                b_sums[b][0] /= b_cnts[b]
+                b_sums[b][1] /= b_cnts[b]
+            for eb in range(n_buckets):
+                if b_cnts[eb] == 0:
+                    best_nb = min(non_empty, key=lambda nb: (eb ^ nb).bit_count())
+                    b_sums[eb] = list(b_sums[best_nb])
+
+            base_off = r * n_buckets * MUVERA_PROJ
+            for b in range(n_buckets):
+                fde[base_off + b * 2] = b_sums[b][0]
+                fde[base_off + b * 2 + 1] = b_sums[b][1]
+
+    norm = math.sqrt(sum(x * x for x in fde)) or 1.0
+    fde_unit = [x / norm for x in fde]
+    return quantize_int8_b64(fde_unit)
 
 
 def get_git_created_timestamps() -> dict[Path, float]:
@@ -232,14 +440,14 @@ def strip_md_noise(line: str) -> str:
 
 
 def sanitize_slug(name: str) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower()
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(name or "")).strip("-").lower()
     return slug or "general"
 
 
 def prettify_label(name: str) -> str:
     s = re.sub(r"[-_]+", " ", str(name or "")).strip()
     return " ".join(
-        w.upper() if w.lower() in {"kb", "ga", "rbi", "ai", "pdf", "hq"} else w.capitalize()
+        w.upper() if w.lower() in {"kb", "ga", "rbi", "ai", "pdf", "hq", "di", "sbi", "po", "ibps"} else w.capitalize()
         for w in s.split()
     ) or "General"
 
@@ -251,29 +459,61 @@ def normalize_subject(raw_name: str, default_slug: str = "miscellaneous") -> tup
     return slug, prettify_label(raw_name or default_slug)
 
 
-def parse_topic_mastery_stem(stem: str) -> tuple[str, str, str]:
-    low = stem.lower()
+def parse_topic_mastery_path(p: Path) -> tuple[str, str, str, str]:
+    rel = p.relative_to(CORE_DIR / "topic-mastery").parts
+    if len(rel) >= 3:
+        exam = sanitize_slug(rel[0])
+        subj = normalize_subject(rel[1], "general-awareness")[0]
+        t_slug = sanitize_slug(Path(rel[2]).stem)
+        return exam, subj, t_slug, prettify_label(t_slug)
+    stem = p.stem.lower()
     for prefix in ("general-awareness-", "reasoning-", "english-", "maths-", "miscellaneous-"):
-        if low.startswith(prefix):
+        if stem.startswith(prefix):
             subj = prefix.rstrip("-")
-            t_slug = sanitize_slug(low[len(prefix) :])
-            return subj, t_slug, prettify_label(t_slug)
-    return "general-awareness", sanitize_slug(stem), prettify_label(stem)
+            t_slug = sanitize_slug(stem[len(prefix) :])
+            return DEFAULT_EXAM, subj, t_slug, prettify_label(t_slug)
+    return DEFAULT_EXAM, "general-awareness", sanitize_slug(stem), prettify_label(stem)
 
 
-def extract_topic_stem(path: Path, clean_title: str, base_root: str) -> tuple[str, str]:
+def infer_exam_subject_topic(
+    path: Path, clean_title: str, base_root: str, fm_meta: dict[str, str] | None = None
+) -> tuple[str, str, str, str, str]:
+    fm = fm_meta or {}
     parts = path.parts
-    if len(parts) > 3 and parts[0] == base_root:
-        raw_sub = " ".join(parts[2:-1])
-        return sanitize_slug(raw_sub), prettify_label(raw_sub)
+    exam = sanitize_slug(fm["exam"]) if fm.get("exam") else DEFAULT_EXAM
+    topic_folder = ""
 
-    t = clean_display_title(clean_title)
-    t = re.sub(r"\s*\(\s*(?:Part|Pt|Session|Sess|Day|Class|Lec|Lecture|Vol|Set)?\s*#?\d+(?:\s*(?:of|/)\s*\d+)?\s*\)$", "", t, flags=re.IGNORECASE)
-    t = re.sub(r"\s*[-—–:]?\s*(?:Part|Pt|Session|Sess|Day|Class|Lec|Lecture|Vol|Set)\s*#?\s*\d+(?:\s*(?:of|/)\s*\d+)?$", "", t, flags=re.IGNORECASE)
-    t = re.sub(r"\s*(?:#\d+|[-–—]\s*\d{1,2})$", "", t)
-    t = re.sub(r"\s+([1-9]|1\d|20)$", "", t)
-    t = " ".join(t.split()).strip(" -_:.") or clean_title
-    return sanitize_slug(t)[:40], t
+    if len(parts) >= 4 and parts[0] == base_root and sanitize_slug(parts[1]) == "exams":
+        exam = sanitize_slug(parts[2])
+        raw_subj = parts[3] if len(parts) >= 5 else ("general-awareness" if base_root == "kb" else "miscellaneous")
+        subj_slug, subj_label = normalize_subject(raw_subj, "general-awareness" if base_root == "kb" else "miscellaneous")
+        if len(parts) >= 6:
+            topic_folder = " ".join(parts[4:-1])
+    elif len(parts) > 2 and parts[0] == base_root:
+        subj_slug, subj_label = normalize_subject(parts[1], "general-awareness" if base_root == "kb" else "miscellaneous")
+        if len(parts) > 3:
+            topic_folder = " ".join(parts[2:-1])
+    elif base_root == "kb":
+        subj_slug, subj_label = "general-awareness", "General Awareness"
+    else:
+        subj_slug, subj_label = "miscellaneous", "Miscellaneous"
+
+    if fm.get("topic"):
+        t_label = " ".join(fm["topic"].split())
+        t_slug = sanitize_slug(t_label)[:40]
+    elif topic_folder:
+        t_label = prettify_label(topic_folder)
+        t_slug = sanitize_slug(topic_folder)[:40]
+    else:
+        t = clean_display_title(clean_title)
+        t = re.sub(r"\s*\(\s*(?:Part|Pt|Session|Sess|Day|Class|Lec|Lecture|Vol|Set)?\s*#?\d+(?:\s*(?:of|/)\s*\d+)?\s*\)$", "", t, flags=re.IGNORECASE)
+        t = re.sub(r"\s*[-—–:]?\s*(?:Part|Pt|Session|Sess|Day|Class|Lec|Lecture|Vol|Set)\s*#?\s*\d+(?:\s*(?:of|/)\s*\d+)?$", "", t, flags=re.IGNORECASE)
+        t = re.sub(r"\s*(?:#\d+|[-–—]\s*\d{1,2})$", "", t)
+        t = re.sub(r"\s+([1-9]|1\d|20)$", "", t)
+        t_label = " ".join(t.split()).strip(" -_:.") or clean_title
+        t_slug = sanitize_slug(t_label)[:40]
+
+    return exam, subj_slug, subj_label, t_slug, t_label
 
 
 def subject_rank_prefix(subj_slug: str) -> str:
@@ -362,24 +602,88 @@ def split_utf8_safe(text: str, max_bytes: int) -> list[str]:
     return out
 
 
-def split_plain_large_body(body: str, max_bytes: int, context_prefix: str = "") -> list[str]:
+def extract_all_user_questions_from_chunk(chunk_text: str) -> list[str]:
+    """Extract compact 70-char fingerprints of EVERY ## User turn (or Q#) in a <=30KB chunk."""
+    lines = chunk_text.splitlines()
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    questions: list[str] = []
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        if not in_fence:
+            m_f = re.match(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$", ln)
+            if m_f and not (m_f.group(1).startswith("`") and "`" in (m_f.group(2) or "")):
+                in_fence = True
+                fence_char = m_f.group(1)[0]
+                fence_len = len(m_f.group(1))
+                i += 1
+                continue
+            if re.match(r"^##\s+User\s*$", ln):
+                j = i + 1
+                buf = []
+                while j < len(lines) and not re.match(r"^(---|##\s+(Model|User|Other)\b)", lines[j].strip()):
+                    s = lines[j].strip()
+                    if s and not s.startswith("[Attachment:") and not s.startswith("<!--"):
+                        buf.append(strip_md_noise(s))
+                        if len(" ".join(buf)) >= 85:
+                            break
+                    j += 1
+                q_str = " ".join(" ".join(buf).split())[:78]
+                if q_str:
+                    questions.append(q_str)
+            elif re.match(r"^(?:\*\*)?Q?\d{1,4}[.)]\s+\S", ln.strip()):
+                q_str = strip_md_noise(ln)[:78]
+                if q_str and len(questions) < 28:
+                    questions.append(q_str)
+        else:
+            if re.match(rf"^[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", ln):
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+        i += 1
+    return questions[:32]
+
+
+def split_plain_large_body_rich(body: str, max_bytes: int, context_prefix: str = "") -> list[dict]:
+    """
+    Fence-aware <=30KB splitter tracking exact turn ranges, fraction spans, and all User questions.
+    Returns list of dicts: {text, turn_start, turn_end, frac_start, frac_end, questions}.
+    """
+    total_len = max(1, len(body))
     if utf8_len(body) <= max_bytes and not context_prefix:
-        return [body]
+        qs = extract_all_user_questions_from_chunk(body)
+        turns = len(re.findall(r"(?m)^##\s+User\s*$", body))
+        return [{
+            "text": body,
+            "turn_start": 1 if turns >= 1 else 0,
+            "turn_end": turns,
+            "frac_start": 0.0,
+            "frac_end": 1.0,
+            "questions": qs,
+        }]
 
     budget = max(4_000, max_bytes - utf8_len(context_prefix) - 64)
     lines = body.splitlines(keepends=True)
     n = len(lines)
     if n == 0:
-        return [body]
+        return [{"text": body, "turn_start": 0, "turn_end": 0, "frac_start": 0.0, "frac_end": 1.0, "questions": []}]
 
     in_fence_at: list[bool] = []
     fence_hdr_at: list[str] = []
+    line_char_start: list[int] = []
+    line_turn_num: list[int] = []
     in_fence = False
     fence_char = ""
     fence_len = 0
     active_hdr = ""
+    char_pos = 0
+    turn_counter = 0
 
     for ln in lines:
+        line_char_start.append(char_pos)
+        char_pos += len(ln)
         in_fence_at.append(in_fence)
         fence_hdr_at.append(active_hdr if in_fence else "")
         s = ln.rstrip("\r\n")
@@ -390,14 +694,17 @@ def split_plain_large_body(body: str, max_bytes: int, context_prefix: str = "") 
                 fence_char = m.group(1)[0]
                 fence_len = len(m.group(1))
                 active_hdr = s
+            elif re.match(r"^##\s+User\s*$", s):
+                turn_counter += 1
         else:
             if re.match(rf"^[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", s):
                 in_fence = False
                 fence_char = ""
                 fence_len = 0
                 active_hdr = ""
+        line_turn_num.append(turn_counter)
 
-    chunks: list[str] = []
+    chunks: list[dict] = []
     start = 0
     soft_floor = int(budget * 0.50)
 
@@ -417,7 +724,15 @@ def split_plain_large_body(body: str, max_bytes: int, context_prefix: str = "") 
                 if in_fence_at[start]:
                     part += f"\n{FENCE}"
                 if part:
-                    chunks.append(part)
+                    t_num = line_turn_num[start]
+                    chunks.append({
+                        "text": part,
+                        "turn_start": t_num,
+                        "turn_end": t_num,
+                        "frac_start": line_char_start[start] / total_len,
+                        "frac_end": (line_char_start[start] + len(raw_ln)) / total_len,
+                        "questions": extract_all_user_questions_from_chunk(part),
+                    })
             start += 1
             continue
 
@@ -446,22 +761,29 @@ def split_plain_large_body(body: str, max_bytes: int, context_prefix: str = "") 
             cur_bytes += lb
             end += 1
 
-        if end >= n:
-            chunk = (prefix + "".join(lines[start:n])).strip()
-            if chunk:
-                chunks.append(chunk)
-            break
-
-        split_idx = next((c for c in (best_turn, best_head, best_qa, best_blank, best_line, end) if c > start), end)
-        chunk = (prefix + "".join(lines[start:split_idx])).rstrip()
+        split_idx = n if end >= n else next((c for c in (best_turn, best_head, best_qa, best_blank, best_line, end) if c > start), end)
+        chunk_txt = (prefix + "".join(lines[start:split_idx])).rstrip()
         if split_idx < n and in_fence_at[split_idx]:
             tok = (fence_hdr_at[split_idx].lstrip()[:3]) if fence_hdr_at[split_idx] else FENCE
-            chunk += f"\n{tok}"
-        if chunk.strip():
-            chunks.append(chunk.strip())
+            chunk_txt += f"\n{tok}"
+
+        if chunk_txt.strip():
+            # Compute exact turn span inside [start : split_idx)
+            ts = next((line_turn_num[k] for k in range(start, split_idx) if line_turn_num[k] > 0), line_turn_num[start])
+            te = max(line_turn_num[start:split_idx] or [0])
+            c0 = line_char_start[start]
+            c1 = line_char_start[split_idx] if split_idx < n else total_len
+            chunks.append({
+                "text": chunk_txt.strip(),
+                "turn_start": ts,
+                "turn_end": te,
+                "frac_start": c0 / total_len,
+                "frac_end": c1 / total_len,
+                "questions": extract_all_user_questions_from_chunk(chunk_txt),
+            })
         start = split_idx
 
-    return chunks or [body]
+    return chunks or [{"text": body, "turn_start": 0, "turn_end": 0, "frac_start": 0.0, "frac_end": 1.0, "questions": []}]
 
 
 def split_compendium_by_chapters(
@@ -475,7 +797,6 @@ def split_compendium_by_chapters(
     for line in body.splitlines(keepends=True):
         if line.lstrip().startswith(FENCE):
             in_fence = not in_fence
-
         low = line.lower()
         if not in_fence:
             if "included topic chapters" in low or "table of contents" in low:
@@ -511,12 +832,24 @@ def split_compendium_by_chapters(
         if not text:
             continue
         if utf8_len(text) <= max_bytes:
-            chunks.append(sec)
+            chunks.append({
+                "num": sec["num"],
+                "title": sec["title"],
+                "raw_name": sec["raw_name"],
+                "text": text,
+                "questions": extract_all_user_questions_from_chunk(text),
+            })
             continue
 
         ctx = f"## [Chapter Context: {sec['title']}]" if sec["num"] > 0 else ""
-        for piece in split_plain_large_body(text, max_bytes, context_prefix=ctx):
-            chunks.append({"num": sec["num"], "title": sec["title"], "raw_name": sec["raw_name"], "text": piece})
+        for piece in split_plain_large_body_rich(text, max_bytes, context_prefix=ctx):
+            chunks.append({
+                "num": sec["num"],
+                "title": sec["title"],
+                "raw_name": sec["raw_name"],
+                "text": piece["text"],
+                "questions": piece["questions"],
+            })
 
     return chunks
 
@@ -587,19 +920,19 @@ def extract_doc_info(
 
             if re.match(r"^##\s+(User|Model)\s*$", ln):
                 is_chat = True
-                if re.match(r"^##\s+User\s*$", ln) and len(prompts) < 6:
+                if re.match(r"^##\s+User\s*$", ln) and len(prompts) < 8:
                     j = i + 1
                     p_buf: list[str] = []
                     while j < len(lines) and not re.match(r"^(---|##\s+(Model|User|Other)\b)", lines[j].strip()):
                         s = lines[j].strip()
                         if s and not s.startswith("[Attachment:"):
                             p_buf.append(s)
-                            if len(" ".join(p_buf)) >= 120:
+                            if len(" ".join(p_buf)) >= 110:
                                 break
                         j += 1
                     compact = " ".join(" ".join(p_buf).split())
                     if compact:
-                        prompts.append(compact[:110] + ("..." if len(compact) > 110 else ""))
+                        prompts.append(compact[:95] + ("..." if len(compact) > 95 else ""))
             elif re.match(r"^#{2,3}\s+(.+)$", ln):
                 h3 = strip_md_noise(ln)
                 if h3 and h3.lower() not in skip_h3 and h3.lower() not in {"user", "model", "other", "system instructions"} and h3 not in seen_sec and len(sections) < 12:
@@ -622,7 +955,7 @@ def extract_doc_info(
     return {
         "title": title,
         "updated_date": updated_date,
-        "prompts": prompts[:4],
+        "prompts": prompts[:6],
         "sections": sections[:12],
         "bold_terms": bold_terms[:16],
         "preview": make_preview(text) if not is_chat else "",
@@ -630,9 +963,13 @@ def extract_doc_info(
     }
 
 
-def format_file_block(rel_path: Path, body: str, part_label: str = "") -> str:
+def format_file_block(rel_path: Path, body: str, part_label: str = "", q_map: list[str] | None = None) -> str:
     label = f" {part_label}" if part_label else ""
-    return f"\n\n---\n## FILE: `{rel_path.as_posix()}`{label}\n\n{body}\n"
+    q_hdr = ""
+    if q_map:
+        q_str = " | ".join(f"Q{i}: {q[:60]}" for i, q in enumerate(q_map[:8], 1))
+        q_hdr = f"<!-- Q-MAP: {q_str} -->\n"
+    return f"\n\n---\n## FILE: `{rel_path.as_posix()}`{label}\n{q_hdr}\n{body}\n"
 
 
 def resolve_pack_url(
@@ -833,100 +1170,16 @@ def sort_items_oldest_first(items: list[dict]) -> list[dict]:
     )
 
 
-def write_cold_chunks(
-    group_name: str,
-    items: list[dict],
-    graph: dict,
-    doc_to_pack_urls: dict[str, list[str]],
-    part_records_by_doc: dict[str, list[dict]],
-) -> tuple[list[dict], dict[str, list[str]]]:
-    ordered_items = sort_items_oldest_first(items)
-    group_dir = COLD_DIR / group_name
-    group_dir.mkdir(parents=True, exist_ok=True)
-
-    chunks, current_blocks, current_meta, current_size = [], [], [], 0
-    for item in ordered_items:
-        block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
-        block_size = utf8_len(block)
-        if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1500):
-            chunks.append((current_blocks, current_meta))
-            current_blocks, current_meta, current_size = [], [], 0
-        current_blocks.append(block)
-        current_meta.append(item)
-        current_size += block_size
-    if current_blocks:
-        chunks.append((current_blocks, current_meta))
-
-    written = []
-    doc_cold_map: dict[str, list[str]] = {}
-    for idx, (blocks, metas) in enumerate(chunks, start=1):
-        suffix = f"-part{idx}" if len(chunks) > 1 else ""
-        doc_ids = [m["path"].as_posix() for m in metas]
-        cross_links = aggregate_inter_urls(doc_ids, "", graph, doc_to_pack_urls, part_records_by_doc)
-        link_lines = []
-        if cross_links:
-            link_lines.append("\n## 🔗 Related")
-            for ln in cross_links[:3]:
-                link_lines.append(f"- [{ln['subject']}] {ln['title']} (`{ln['score']:.2f}`): {ln['url']}")
-            link_lines.append("")
-
-        content = f"# Cold Knowledge Bundle: {group_name}{suffix} (Oldest-First)\n" + "\n".join(link_lines) + "".join(blocks)
-        filename = f"cold-{group_name}{suffix}.md"
-        (group_dir / filename).write_text(content, encoding="utf-8")
-        url = f"{RAW_BASE}/_ai_bundles/cold/{group_name}/{filename}"
-
-        titles, prompts, sections, previews = [], [], [], []
-        per_doc_details = []
-        seen_rel = set()
-        for m in metas:
-            rel_str = m["path"].as_posix()
-            doc_cold_map.setdefault(rel_str, [])
-            if url not in doc_cold_map[rel_str]:
-                doc_cold_map[rel_str].append(url)
-
-            d = m["updated_date"].isoformat() if m.get("updated_date") else ""
-            lbl = f"{m.get('title', m['path'].stem)} {m.get('part_label', '')}".strip()
-            full_t = f"{lbl} ({d})" if d else lbl
-            if full_t not in titles:
-                titles.append(full_t)
-            prompts.extend(m.get("prompts", []))
-            sections.extend(m.get("sections", []))
-            if m.get("preview"):
-                previews.append(m["preview"])
-
-            if rel_str not in seen_rel:
-                seen_rel.add(rel_str)
-                per_doc_details.append({
-                    "title": full_t,
-                    "prompts": m.get("prompts", [])[:2],
-                    "sections": m.get("sections", [])[:4],
-                })
-
-        written.append({
-            "url": url,
-            "group": group_name,
-            "bundle_name": f"{group_name}{suffix}",
-            "kb_size": utf8_len(content) / 1024.0,
-            "titles": titles,
-            "prompts": list(dict.fromkeys(prompts))[:10],
-            "sections": list(dict.fromkeys(sections))[:12],
-            "preview": previews[0] if previews else "",
-            "per_doc_details": per_doc_details,
-        })
-    return written, doc_cold_map
-
-
 def write_semantic_bundles(
     graph: dict,
     doc_to_pack_urls: dict[str, list[str]],
     part_records_by_doc: dict[str, list[dict]],
-    journal: dict,
+    chats_journal: dict[str, dict],
 ) -> list[dict]:
     SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
     docs_meta = graph.get("docs", {})
     clusters = graph.get("clusters", [])
     duplicates = graph.get("duplicates", [])
-    chats_j = journal.get("chats", {})
 
     cluster_outputs = []
     llms_sem_lines = [
@@ -952,7 +1205,7 @@ def write_semantic_bundles(
         source_packs_seen = set()
         for did in cl["doc_ids"]:
             dm = docs_meta.get(did, {})
-            jrec = chats_j.get(did, {})
+            jrec = chats_journal.get(did, {})
             summary = jrec.get("summary") or dm.get("summary", "")
             facts = jrec.get("key_facts", [])[:4]
             exact_pack = resolve_pack_url(did, "", cl["label"], doc_to_pack_urls, part_records_by_doc)
@@ -1003,120 +1256,22 @@ def write_semantic_bundles(
     return cluster_outputs
 
 
-def write_2level_llms_index(
-    cold_groups: dict[str, list[dict]],
-    hot_core_urls: list[str],
-    graph: dict,
-    doc_to_pack_urls: dict[str, list[str]],
-    part_records_by_doc: dict[str, list[dict]],
-    semantic_clusters: list[dict],
-    sidx_root_url: str,
-) -> dict[str, list[str]]:
-    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
-    doc_to_cold_urls: dict[str, list[str]] = {}
-    master_group_blocks: list[str] = []
-
-    for group_name, items in sorted(cold_groups.items()):
-        entries, g_map = write_cold_chunks(
-            group_name, items, graph, doc_to_pack_urls, part_records_by_doc
-        )
-        for rel_k, urls_v in g_map.items():
-            doc_to_cold_urls.setdefault(rel_k, [])
-            for u in urls_v:
-                if u not in doc_to_cold_urls[rel_k]:
-                    doc_to_cold_urls[rel_k].append(u)
-
-        entry_blocks = []
-        for ent in entries:
-            el = [f"- URL: {ent['url']} ({ent['kb_size']:.1f} KB)", f"  Topic Group: {ent['bundle_name']}"]
-            for doc_det in ent["per_doc_details"]:
-                el.append(f"  - File: {doc_det['title']}")
-                if doc_det["prompts"]:
-                    el.append(f"    Questions: {' | '.join(doc_det['prompts'])}")
-                if doc_det["sections"]:
-                    el.append(f"    Sections: {' | '.join(doc_det['sections'])}")
-            if ent["preview"]:
-                el.append(f"  Preview: {ent['preview']}")
-            el.append("")
-            entry_blocks.append("\n".join(el))
-
-        shards: list[list[str]] = []
-        cur, cur_size = [], 0
-        header_base = [
-            f"# Topic Cold Index: {group_name} ({len(entries)} cold bundle(s), <=30 KB/URL, Oldest-First)",
-            "# Output ONLY the 1 to 8 most relevant Cold Bundle URLs below for the user's question.",
-            "",
-        ]
-        header_bytes = utf8_len("\n".join(header_base)) + 16
-        for blk in entry_blocks:
-            b_size = utf8_len(blk) + 2
-            if cur and (header_bytes + cur_size + b_size > MAX_INDEX_BYTES):
-                shards.append(cur)
-                cur, cur_size = [], 0
-            cur.append(blk)
-            cur_size += b_size
-        if cur:
-            shards.append(cur)
-
-        topic_urls: list[str] = []
-        for s_idx, blks in enumerate(shards, start=1):
-            suffix = f"-p{s_idx}" if len(shards) > 1 else ""
-            fname = f"llms-{group_name}{suffix}.txt"
-            (TOPICS_DIR / fname).write_text("\n".join(header_base + blks), encoding="utf-8")
-            topic_urls.append(f"{RAW_BASE}/_ai_bundles/topics/{fname}")
-
-        sample_titles = []
-        for ent in entries:
-            for t in ent["titles"]:
-                base_t = re.sub(r"\s*\[Part \d+/\d+.*?\]", "", t)
-                if base_t not in sample_titles:
-                    sample_titles.append(base_t)
-                if len(sample_titles) >= 5:
-                    break
-            if len(sample_titles) >= 5:
-                break
-
-        g_lines = [
-            f"## Group: `{group_name}` ({len(entries)} cold bundle(s))",
-            f"- Topic Index: {' | '.join(topic_urls)}",
-        ]
-        if sample_titles:
-            g_lines.append(f"- Includes: {', '.join(sample_titles)}")
-        g_lines.append("")
-        master_group_blocks.append("\n".join(g_lines))
-
-    master_header = [
-        "# Knowledge Base Master Directory (2-Level + Mini Search + Semantic · <=30KB/URL)",
-        f"# Mini Search Catalog (Fastest Direct Lookup): {sidx_root_url}",
-        f"# Inter-URL Semantic Map ({len(semantic_clusters)} clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
-        f"# Hot Core: {' | '.join(hot_core_urls)}",
-        f"# Hot Recent (14d Study Digest): {RAW_BASE}/_ai_bundles/hot-recent.md",
-        f"# 1-Turn Static Packs List: {RAW_BASE}/_ai_bundles/packs-list.txt",
-        "",
-        "## Routing Instructions",
-        "1. Prefer Mini Search Catalog (`sidx/root.md`) for direct <=30KB pack/pattern/mastery lookup, or `llms-semantic.txt` for cross-subject concepts.",
-        "2. In Turn 2, load ONLY the exact 1 to 12 <=30KB target URLs returned.",
-        "",
-        f"## Tier 2 Topic Sub-Indexes ({len(cold_groups)} groups)",
-        "",
-    ]
-
-    master_text = "\n".join(master_header + master_group_blocks)
-    if utf8_len(master_text) > MAX_INDEX_BYTES:
-        compact_blocks = [re.sub(r"\n- Includes:.*", "", b) for b in master_group_blocks]
-        master_text = "\n".join(master_header + compact_blocks)
-    if utf8_len(master_text) > MAX_INDEX_BYTES:
-        master_text = "\n".join(
-            master_header + [b.splitlines()[0] + "\n" + b.splitlines()[1] + "\n" for b in master_group_blocks if len(b.splitlines()) >= 2]
-        )
-
-    (OUT_DIR / "llms.txt").write_text(master_text, encoding="utf-8")
-    Path("llms.txt").write_text(master_text, encoding="utf-8")
-    return doc_to_cold_urls
+def pack_dir_for_meta(meta_p: dict) -> tuple[Path, str]:
+    """5-layer directory sharding inside _ai_bundles/packs/ (<exam>/<subj>/<topic_or_pack>/) keeps every folder <= ~400 files."""
+    exam = meta_p.get("exam") or DEFAULT_EXAM
+    subj = meta_p["subject_slug"]
+    t_slug = meta_p.get("topic_slug") or ""
+    if subj == "distilled":
+        rel_dir = Path("distilled") / sanitize_slug(meta_p["pack_name"])[:42]
+    elif t_slug and meta_p["kind"] in {"topic_rollup", "subtopic"}:
+        rel_dir = Path(exam) / subj / t_slug[:36]
+    else:
+        rel_dir = Path(exam) / subj / sanitize_slug(meta_p["pack_name"])[:36]
+    return PACKS_DIR / rel_dir, rel_dir.as_posix()
 
 
 def write_pack_topic_index(
-    pack_name: str, subj_slug: str, pack_title: str, part_entries: list[dict]
+    pack_name: str, out_dir: Path, rel_dir_str: str, pack_title: str, part_entries: list[dict]
 ) -> list[str]:
     entry_blocks = []
     total = len(part_entries)
@@ -1126,10 +1281,10 @@ def write_pack_topic_index(
             f"  Part: {idx}/{total} ({ent['kb_size']:.1f} KB)",
             f"  Files/Parts: {' | '.join(ent['titles'])}",
         ]
-        if ent["prompts"]:
-            el.append(f"  User Questions: {' | '.join(ent['prompts'])}")
+        if ent["questions"]:
+            el.append(f"  User Questions: {' | '.join(ent['questions'][:4])}")
         if ent["sections"]:
-            el.append(f"  Topics/Chapters: {' | '.join(ent['sections'])}")
+            el.append(f"  Topics/Chapters: {' | '.join(ent['sections'][:5])}")
         if ent["preview"]:
             el.append(f"  Preview: {ent['preview']}")
         el.append("")
@@ -1146,9 +1301,7 @@ def write_pack_topic_index(
     if cur:
         chunks.append(cur)
 
-    subj_dir = PACKS_DIR / subj_slug
-    subj_dir.mkdir(parents=True, exist_ok=True)
-
+    out_dir.mkdir(parents=True, exist_ok=True)
     index_urls = []
     for idx, blks in enumerate(chunks, start=1):
         suffix = f"-p{idx}" if len(chunks) > 1 else ""
@@ -1158,8 +1311,8 @@ def write_pack_topic_index(
             f"# This pack has > {MAX_URLS_PER_PROMPT} parts. Output ONLY the 1 to 12 most relevant Part URLs below for the user's question.",
             "",
         ]
-        (subj_dir / fname).write_text("\n".join(header + blks), encoding="utf-8")
-        index_urls.append(f"{RAW_BASE}/_ai_bundles/packs/{subj_slug}/{fname}")
+        (out_dir / fname).write_text("\n".join(header + blks), encoding="utf-8")
+        index_urls.append(f"{RAW_BASE}/_ai_bundles/packs/{rel_dir_str}/{fname}")
     return index_urls
 
 
@@ -1173,17 +1326,19 @@ def write_static_packs(
     part_records_by_doc: dict[str, list[dict]] = defaultdict(list)
     all_pack_part_records: list[dict] = []
 
-    planned_chunks: dict[str, list[tuple[list[str], list[dict], str, str, str]]] = {}
+    planned_chunks: dict[str, tuple[Path, str, list[tuple[list[str], list[dict], str, str]]]] = {}
 
-    # Pass 1: Plan all pack chunks & pre-register part_records_by_doc BEFORE resolving inter-URL links
+    # Pass 1: Plan every pack & register all records BEFORE writing cross-links
     for pack_name, items in sorted(pack_items.items()):
-        meta_p = pack_meta[pack_name]
+        meta_p = dict(pack_meta[pack_name])
+        meta_p["pack_name"] = pack_name
+        out_dir, rel_dir_str = pack_dir_for_meta(meta_p)
         subj_slug = meta_p["subject_slug"]
         ordered_items = sort_items_oldest_first(items)
 
         chunks, current_blocks, current_meta, current_size = [], [], [], 0
         for item in ordered_items:
-            block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+            block = format_file_block(item["path"], item["body"], item.get("part_label", ""), item.get("questions"))
             block_size = utf8_len(block)
             if current_blocks and (current_size + block_size > MAX_PART_BYTES - 700):
                 chunks.append((current_blocks, current_meta))
@@ -1199,9 +1354,9 @@ def write_static_packs(
         total = len(chunks)
         for idx, (blocks, metas) in enumerate(chunks, start=1):
             filename = f"{pack_name}-p{idx}.md"
-            url = f"{RAW_BASE}/_ai_bundles/packs/{subj_slug}/{filename}"
+            url = f"{RAW_BASE}/_ai_bundles/packs/{rel_dir_str}/{filename}"
             urls.append(url)
-            pack_entries.append((blocks, metas, subj_slug, filename, url))
+            pack_entries.append((blocks, metas, filename, url))
             est_kb = sum(utf8_len(b) for b in blocks) / 1024.0
             for m in metas:
                 rel_str = m["path"].as_posix()
@@ -1212,6 +1367,7 @@ def write_static_packs(
                 rec = {
                     "pack_name": pack_name,
                     "kind": meta_p["kind"],
+                    "exam": m.get("exam") or meta_p.get("exam") or DEFAULT_EXAM,
                     "subject": m.get("source_subject", subj_slug),
                     "subject_label": meta_p["subject_label"],
                     "topic_slug": m.get("topic_slug", ""),
@@ -1223,13 +1379,19 @@ def write_static_packs(
                     "doc_id": rel_str,
                     "title": m.get("title", m["path"].stem),
                     "part_label": m.get("part_label", ""),
+                    "turn_start": int(m.get("turn_start", 0) or 0),
+                    "turn_end": int(m.get("turn_end", 0) or 0),
+                    "frac_start": float(m.get("frac_start", 0.0) or 0.0),
+                    "frac_end": float(m.get("frac_end", 1.0) or 1.0),
                     "chapter_num": m.get("chapter_num", 0),
                     "chapter_name": m.get("chapter_name", ""),
                     "is_compendium": bool(m.get("is_compendium", False)),
                     "is_kb_pattern": bool(m.get("is_kb_pattern", False)),
                     "is_topic_mastery": bool(m.get("is_topic_mastery", False)),
+                    "is_l2_digest": bool(m.get("is_l2_digest", False)),
                     "date": d,
                     "created_ts": float(m.get("created_ts", 0.0)),
+                    "questions": m.get("questions", []),
                     "prompts": m.get("prompts", []),
                     "sections": m.get("sections", []),
                     "bold_terms": m.get("bold_terms", []),
@@ -1240,20 +1402,18 @@ def write_static_packs(
                 all_pack_part_records.append(rec)
 
         pack_urls[pack_name] = urls
-        planned_chunks[pack_name] = pack_entries
+        planned_chunks[pack_name] = (out_dir, rel_dir_str, pack_entries)
 
-    # Pass 2: Write pack files with complete cross-links & update exact kb_size
+    # Pass 2: Write pack files + -index.md
     rec_by_url_doc = {(r["url"], r["doc_id"]): r for r in all_pack_part_records}
-    for pack_name, pack_entries in planned_chunks.items():
+    for pack_name, (out_dir, rel_dir_str, pack_entries) in planned_chunks.items():
+        out_dir.mkdir(parents=True, exist_ok=True)
         part_entries = []
         total = len(pack_entries)
         agg_pack_links: dict[str, dict] = {}
         meta_p = pack_meta[pack_name]
-        subj_slug = meta_p["subject_slug"]
-        subj_dir = PACKS_DIR / subj_slug
-        subj_dir.mkdir(parents=True, exist_ok=True)
 
-        for idx, (blocks, metas, s_slug, filename, url) in enumerate(pack_entries, start=1):
+        for idx, (blocks, metas, filename, url) in enumerate(pack_entries, start=1):
             doc_ids = [m["path"].as_posix() for m in metas]
             cross_links = aggregate_inter_urls(doc_ids, url, graph, doc_to_pack_urls, part_records_by_doc)
             for ln in cross_links:
@@ -1273,10 +1433,10 @@ def write_static_packs(
                 + "\n".join(link_lines)
                 + "".join(blocks)
             )
-            (subj_dir / filename).write_text(content, encoding="utf-8")
+            (out_dir / filename).write_text(content, encoding="utf-8")
             kb_size = utf8_len(content) / 1024.0
 
-            titles, prompts, sections, previews = [], [], [], []
+            titles, questions, sections, previews = [], [], [], []
             for m in metas:
                 rel_str = m["path"].as_posix()
                 if (url, rel_str) in rec_by_url_doc:
@@ -1286,7 +1446,7 @@ def write_static_packs(
                 full_t = f"{lbl} ({d})" if d else lbl
                 if full_t not in titles:
                     titles.append(full_t)
-                prompts.extend(m.get("prompts", []))
+                questions.extend(m.get("questions") or m.get("prompts", []))
                 sections.extend(m.get("sections", []))
                 if m.get("preview"):
                     previews.append(m["preview"])
@@ -1295,7 +1455,7 @@ def write_static_packs(
                 "url": url,
                 "kb_size": kb_size,
                 "titles": titles,
-                "prompts": list(dict.fromkeys(prompts))[:6],
+                "questions": list(dict.fromkeys(questions))[:8],
                 "sections": list(dict.fromkeys(sections))[:8],
                 "preview": previews[0] if previews else "",
             })
@@ -1303,25 +1463,62 @@ def write_static_packs(
         pack_related_urls[pack_name] = sorted(agg_pack_links.values(), key=lambda x: x["score"], reverse=True)[:5]
         if len(pack_urls[pack_name]) > MAX_URLS_PER_PROMPT or (meta_p["kind"] == "subtopic" and len(pack_urls[pack_name]) > MEGA_SESSION_RAW_PARTS):
             pack_title = meta_p.get("title", pack_name)
-            pack_index_urls[pack_name] = write_pack_topic_index(pack_name, subj_slug, pack_title, part_entries)
+            pack_index_urls[pack_name] = write_pack_topic_index(pack_name, out_dir, rel_dir_str, pack_title, part_entries)
         else:
             pack_index_urls[pack_name] = []
 
     return pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls, part_records_by_doc, all_pack_part_records
 
 
+def match_journal_segments_for_part(jrec: dict, rec: dict) -> list[dict]:
+    """Exact turn-span and fraction overlap mapping between distill.py segments and <=30KB raw parts."""
+    segs = jrec.get("segments") or []
+    if not segs:
+        return []
+    if len(segs) == 1 or rec.get("total_parts", 1) <= 1:
+        return segs
+
+    p_ts = int(rec.get("turn_start", 0) or 0)
+    p_te = int(rec.get("turn_end", 0) or 0)
+    matched = []
+    if p_ts > 0 and p_te > 0:
+        for s in segs:
+            s_ts = int(s.get("turn_start", 0) or 0)
+            s_te = int(s.get("turn_end", 0) or 0)
+            if s_ts > 0 and s_te > 0 and not (p_te < s_ts or p_ts > s_te):
+                matched.append(s)
+        if matched:
+            return matched
+
+    clean_chars = max(1, int(jrec.get("clean_chars", 0) or max((int(s.get("char_end", 0) or 0) for s in segs), default=1)))
+    f0 = float(rec.get("frac_start", 0.0) or 0.0)
+    f1 = float(rec.get("frac_end", 1.0) or 1.0)
+    for s in segs:
+        sf0 = float(s.get("char_start", 0) or 0) / clean_chars
+        sf1 = float(s.get("char_end", 0) or 0) / clean_chars
+        if sf1 > sf0 and not (f1 <= sf0 or f0 >= sf1):
+            matched.append(s)
+    if matched:
+        return matched
+
+    n = len(segs)
+    idx = rec.get("part_idx", 1)
+    tot = rec.get("total_parts", 1)
+    start = int(((idx - 1) / tot) * n)
+    end = max(start + 1, int((idx / tot) * n))
+    return segs[start:end]
+
+
 def sidx_tokenize(text: str) -> list[str]:
-    raw_tokens = re.findall(r"[a-z0-9][a-z0-9_-]*", text.lower())
+    raw_tokens = re.findall(r"[a-z0-9][a-z0-9_.\-%]*", text.lower())
     out: list[str] = []
     for tok in raw_tokens:
-        t = tok.strip("_-")
+        t = tok.strip("_.-")
         if not t:
             continue
-        if t.isdigit():
-            if len(t) == 4 and t.startswith("20"):
-                out.append(t)
+        if t.isdigit() and len(t) == 1:
             continue
-        if len(t) < 3 and t not in SIDX_SHORT_WHITELIST:
+        if len(t) < 3 and not t.isdigit() and t not in SIDX_SHORT_WHITELIST:
             continue
         if t in SIDX_STOPWORDS:
             continue
@@ -1329,24 +1526,18 @@ def sidx_tokenize(text: str) -> list[str]:
     return out
 
 
-def slice_journal_segments_for_part(jrec: dict, part_idx: int, total_parts: int) -> list[dict]:
-    segs = jrec.get("segments") or []
-    if not segs or total_parts <= 1:
-        return segs
-    n = len(segs)
-    start = int(((part_idx - 1) / total_parts) * n)
-    end = max(start + 1, int((part_idx / total_parts) * n))
-    return segs[start:end]
+def extract_numbers_and_ratios(text: str) -> list[str]:
+    hits = re.findall(r"\b\d{1,6}(?:\.\d+)?%|\b\d{1,4}:\d{1,4}\b|\b\d{2,6}\b", text)
+    return list(dict.fromkeys(hits))[:24]
 
 
 def build_index_units(
     all_pack_part_records: list[dict],
-    journal: dict,
+    chats_journal: dict[str, dict],
     graph: dict,
     hot_core_urls: list[str],
     semantic_clusters: list[dict],
 ) -> list[dict]:
-    chats_j = journal.get("chats", {})
     docs_g = graph.get("docs", {})
 
     prio_rank = {"topic_rollup": 5, "subtopic": 4, "distilled": 3, "subject": 2, "custom": 1}
@@ -1367,50 +1558,60 @@ def build_index_units(
             continue
 
         did = rec["doc_id"]
-        jrec = chats_j.get(did, {})
+        jrec = chats_journal.get(did, {})
         grec = docs_g.get(did, {})
+        exam = rec.get("exam") or jrec.get("exam") or DEFAULT_EXAM
         subj = rec["subject"] if rec["kind"] != "distilled" else "distilled"
+        topic_slug = rec.get("topic_slug") or jrec.get("topic_slug") or ""
+        topic_label = rec.get("topic_label") or jrec.get("topic_label") or ""
 
         disp_title = rec["title"]
         if rec.get("part_label"):
             disp_title = f"{disp_title} {rec['part_label']}"
 
-        part_segs = slice_journal_segments_for_part(jrec, rec.get("part_idx", 1), rec.get("total_parts", 1))
+        part_segs = match_journal_segments_for_part(jrec, rec)
         if part_segs:
             j_concepts = list(dict.fromkeys(c for s in part_segs for c in (s.get("concepts") or [])))
             seg_subtypes = list(dict.fromkeys(st for s in part_segs for st in (s.get("solved_subtypes") or [])))
+            seg_hooks = list(dict.fromkeys(h for s in part_segs for h in (s.get("problem_hooks") or [])))
             seg_shifts = [ts for s in part_segs for ts in (s.get("thought_shifts") or []) if isinstance(ts, dict)]
             m_topics = [f"{m.get('subject', '')} {m.get('topic', '')}" for s in part_segs for m in (s.get("mistakes") or [])]
-            seg_sum = " ".join(s.get("summary", "") for s in part_segs if s.get("summary"))[:200]
+            seg_sum = " ".join(s.get("summary", "") for s in part_segs if s.get("summary"))[:220]
+            seg_indices = [int(s.get("idx", 1)) for s in part_segs]
         else:
             j_concepts = list(jrec.get("concepts") or grec.get("concepts") or [])
             seg_subtypes = list(jrec.get("solved_subtypes") or [])
+            seg_hooks = list(jrec.get("problem_hooks") or [])
             seg_shifts = list(jrec.get("thought_shifts") or [])
             m_topics = [f"{m.get('subject', '')} {m.get('topic', '')}" for m in (jrec.get("mistakes") or [])]
-            seg_sum = (jrec.get("summary") or "")[:200]
+            seg_sum = (jrec.get("summary") or "")[:220]
+            seg_indices = []
 
-        shift_phrases = [
-            f"{ts.get('subtype', '')} {ts.get('habit', '')} {ts.get('trigger', '')}".strip()
-            for ts in seg_shifts[:4]
+        shift_strs = [
+            f"{ts.get('habit', '')[:45]} -> {ts.get('trigger', '')[:55]}"
+            for ts in seg_shifts[:4] if ts.get("habit") and ts.get("trigger")
         ]
+        all_qs = list(dict.fromkeys(rec.get("questions") or rec.get("prompts") or []))
+        numbers = extract_numbers_and_ratios(" ".join([*all_qs, *seg_hooks, *rec.get("sections", [])]))
 
         hi_toks = sidx_tokenize(" ".join([
-            disp_title, subj, rec.get("topic_label", ""),
+            disp_title, subj, topic_label,
             *rec.get("sections", [])[:8],
             *j_concepts[:10],
             *seg_subtypes[:6],
-            *shift_phrases[:4],
+            *seg_hooks[:8],
+            *shift_strs[:4],
             *m_topics[:6],
-            *rec.get("prompts", [])[:4],
+            *all_qs[:12],
             *rec.get("bold_terms", [])[:8],
         ]))
-        top_kw = [t for t, _ in Counter(hi_toks).most_common(18)]
+        top_kw = [t for t, _ in Counter(hi_toks).most_common(22)]
 
         sections_enriched = list(dict.fromkeys([
             *rec.get("sections", [])[:6],
             *seg_subtypes[:4],
-            *[f"{ts.get('habit', '')[:35]} -> {ts.get('trigger', '')[:45]}" for ts in seg_shifts[:2] if ts.get("habit") and ts.get("trigger")],
-        ]))[:8]
+            *shift_strs[:2],
+        ]))[:10]
 
         if rec.get("is_kb_pattern"):
             group_id = f"kbpat::{rec.get('chapter_num', 0):02d}::{did}"
@@ -1430,21 +1631,34 @@ def build_index_units(
             "group_title": group_title,
             "pack_name": rec["pack_name"],
             "doc_id": did,
+            "session_title": rec["title"],
             "url": rec["url"],
             "title": disp_title[:95],
+            "exam": exam,
             "subject": subj,
+            "topic_slug": topic_slug,
+            "topic_label": topic_label,
+            "topic_key": f"{exam}/{subj}/{topic_slug}" if topic_slug else "",
             "kind": rec["kind"],
-            "topic_slug": rec.get("topic_slug", ""),
             "is_compendium": bool(rec.get("is_compendium", False)),
             "is_kb_pattern": bool(rec.get("is_kb_pattern", False)),
             "is_topic_mastery": bool(rec.get("is_topic_mastery", False)),
+            "is_l2_digest": bool(rec.get("is_l2_digest", False)),
             "chapter_num": rec.get("chapter_num", 0),
             "part_idx": rec.get("part_idx", 1),
+            "total_parts": rec.get("total_parts", 1),
+            "turn_range": f"T{rec['turn_start']}-{rec['turn_end']}" if rec.get("turn_start", 0) > 0 else "",
+            "seg_indices": seg_indices,
             "date": rec.get("date", ""),
             "kb_size": round(rec.get("kb_size", 0.0), 1),
             "concepts": [str(c) for c in j_concepts[:12]],
+            "subtypes": seg_subtypes[:8],
+            "hooks": seg_hooks[:8],
+            "shifts": shift_strs[:4],
+            "numbers": numbers,
             "sections": sections_enriched,
-            "prompts": rec.get("prompts", [])[:3],
+            "questions": all_qs[:28],
+            "prompts": all_qs[:4],
             "preview": (seg_sum or rec.get("preview") or "")[:200],
             "top_keywords": top_kw,
         })
@@ -1456,23 +1670,36 @@ def build_index_units(
             "group_title": f"Cluster: {cl['label']}",
             "pack_name": cl["slug"],
             "doc_id": cl["url"],
+            "session_title": f"Cluster: {cl['label']}",
             "url": cl["url"],
             "title": f"Cluster: {cl['label']}",
+            "exam": DEFAULT_EXAM,
             "subject": "core-semantic",
-            "kind": "semantic",
             "topic_slug": "",
+            "topic_label": "",
+            "topic_key": "",
+            "kind": "semantic",
             "is_compendium": False,
             "is_kb_pattern": False,
             "is_topic_mastery": False,
+            "is_l2_digest": False,
             "chapter_num": 0,
             "part_idx": 1,
+            "total_parts": 1,
+            "turn_range": "",
+            "seg_indices": [],
             "date": TODAY.isoformat(),
             "kb_size": 0.0,
             "concepts": cl["concepts"][:10],
+            "subtypes": [],
+            "hooks": [],
+            "shifts": [],
+            "numbers": [],
             "sections": cl["subjects"],
+            "questions": [],
             "prompts": [],
             "preview": f"Cross-subject cluster ({cl['size']} docs): {', '.join(cl['concepts'][:6])}",
-            "top_keywords": sidx_tokenize(f"{cl['label']} {' '.join(cl['concepts'])}")[:14],
+            "top_keywords": sidx_tokenize(f"{cl['label']} {' '.join(cl['concepts'])}")[:16],
         })
 
     for idx, hu in enumerate(hot_core_urls, 1):
@@ -1482,20 +1709,33 @@ def build_index_units(
             "group_title": f"Core Profile, Brief & Trackers (Part {idx})" if len(hot_core_urls) > 1 else "Core Profile, Daily Brief, Mistake Radar & Mocks",
             "pack_name": f"hot-core-{idx}",
             "doc_id": hu,
+            "session_title": "Core Trackers",
             "url": hu,
             "title": f"Core Profile, Brief & Trackers (Part {idx})" if len(hot_core_urls) > 1 else "Core Profile, Daily Brief, Mistake Radar & Mocks",
+            "exam": DEFAULT_EXAM,
             "subject": "core-semantic",
-            "kind": "core",
             "topic_slug": "",
+            "topic_label": "",
+            "topic_key": "",
+            "kind": "core",
             "is_compendium": False,
             "is_kb_pattern": False,
             "is_topic_mastery": False,
+            "is_l2_digest": False,
             "chapter_num": 0,
             "part_idx": idx,
+            "total_parts": len(hot_core_urls),
+            "turn_range": "",
+            "seg_indices": [],
             "date": TODAY.isoformat(),
             "kb_size": 0.0,
             "concepts": ["mentor-profile", "daily-brief", "weak-areas", "mistake-radar", "mock-scoreboard", "timeline", "semantic-synthesis"],
+            "subtypes": [],
+            "hooks": [],
+            "shifts": [],
+            "numbers": [],
             "sections": ["Mentor Profile", "Weak Areas", "Daily Practice Brief", "Mock Scoreboard"],
+            "questions": [],
             "prompts": [],
             "preview": "Core SBI PO 2027 profile, daily think-first trap brief, Due Today drills, and mock scores.",
             "top_keywords": ["mentor", "daily", "brief", "weak", "mistake", "radar", "mock", "scoreboard", "timeline", "synthesis"],
@@ -1522,7 +1762,7 @@ def render_grouped_catalog_text(
 
     lines = [
         f"# {title}",
-        "# INSTRUCTIONS: Do NOT browse nested links yet. Output ONE code block with ONLY the 1 to 12 most relevant full URLs from [URL_TABLE] (or [SUBJECT_CATALOGS] if needed).",
+        "# INSTRUCTIONS: Do NOT browse nested links yet. Output ONE code block with ONLY the 1 to 14 most relevant full URLs from [URL_TABLE] / [TOPIC_MASTERY] / [KB_PATTERNS] / [SUBJECT_CATALOGS].",
         "",
     ]
     if extra_header:
@@ -1587,12 +1827,84 @@ def emit_subject_catalogs_recursive(
     emit_subject_catalogs_recursive(subj, label, groups[mid:], out_files, seq_counter)
 
 
+def write_topic_raw_indexes(
+    topic_cards: list[dict],
+    index_units: list[dict],
+) -> dict[str, list[str]]:
+    """
+    Build compact <=28KB topic-raw-index-p{N}.md per topic so AI Studio can inspect
+    all ~100-350 parts of a 10M-token topic in 1-2 turns when searching directly.
+    """
+    units_by_topic: dict[str, list[dict]] = defaultdict(list)
+    for u in index_units:
+        if u["topic_key"] and u["kind"] in {"subtopic", "subject"}:
+            units_by_topic[u["topic_key"]].append(u)
+
+    topic_raw_idx_urls: dict[str, list[str]] = {}
+    for tc in topic_cards:
+        tkey = tc["topic_key"]
+        t_units = sorted(units_by_topic.get(tkey, []), key=lambda x: (x.get("date", ""), x["doc_id"], x["part_idx"]))
+        if len(t_units) <= 2:
+            topic_raw_idx_urls[tkey] = []
+            continue
+
+        out_dir = PACKS_DIR / tc["exam"] / tc["subject"] / tc["topic_slug"][:36]
+        out_dir.mkdir(parents=True, exist_ok=True)
+        rel_dir = f"{tc['exam']}/{tc['subject']}/{tc['topic_slug'][:36]}"
+
+        # Shard into <=27KB index files (typically 1 file covers ~150-220 parts via U# aliases!)
+        shards: list[list[dict]] = []
+        cur: list[dict] = []
+        cur_bytes = 500
+        for u in t_units:
+            est = 120 + len(u["url"])
+            if cur and cur_bytes + est > MAX_SIDX_BYTES:
+                shards.append(cur)
+                cur, cur_bytes = [], 500
+            cur.append(u)
+            cur_bytes += est
+        if cur:
+            shards.append(cur)
+
+        urls = []
+        for s_idx, sh_units in enumerate(shards, 1):
+            suffix = f"-p{s_idx}" if len(shards) > 1 else ""
+            fname = f"topic-raw-index{suffix}.md"
+            lines = [
+                f"# Raw Part Index: {tc['title']} ({tc['exam']} · {tc['subject']} · Part {s_idx}/{len(shards)})",
+                f"# L1 Mastery: {tc['l1_url'] or 'pending'}",
+                f"# L2 Digests: {' | '.join(tc['l2_urls'][:3]) or 'pending'}",
+                "# Output ONLY L1 + L2 + top 8-12 U# URLs from [URL_TABLE] for your question.",
+                "",
+                "[URL_TABLE]",
+            ]
+            u_map: dict[str, str] = {}
+            for u in sh_units:
+                if u["url"] not in u_map:
+                    uid = f"U{len(u_map) + 1}"
+                    u_map[u["url"]] = uid
+                    lines.append(f"{uid}: {u['url']}")
+            lines.extend(["", "[PARTS]"])
+            for u in sh_units:
+                uid = u_map[u["url"]]
+                tr = f" {u['turn_range']}" if u.get("turn_range") else ""
+                hooks = "; ".join((u.get("hooks") or u.get("questions") or [])[:3])[:110]
+                lines.append(f"- {uid} | {u['session_title']} P{u['part_idx']}/{u['total_parts']}{tr} | {hooks}")
+
+            (out_dir / fname).write_text("\n".join(lines) + "\n", encoding="utf-8")
+            urls.append(f"{RAW_BASE}/_ai_bundles/packs/{rel_dir}/{fname}")
+
+        topic_raw_idx_urls[tkey] = urls
+    return topic_raw_idx_urls
+
+
 def build_sidx(
     index_units: list[dict],
     hot_core_urls: list[str],
     semantic_clusters: list[dict],
     pack_index_urls: dict[str, list[str]],
     distilled_pack_urls_by_doc: dict[str, str],
+    topic_cards: list[dict],
 ) -> tuple[str, list[dict]]:
     SIDX_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -1604,6 +1916,12 @@ def build_sidx(
     mastery_lines: list[str] = []
     kb_pattern_lines: list[str] = []
 
+    for tc in topic_cards:
+        if tc.get("l1_url"):
+            mastery_lines.append(f"- [{tc['exam']}/{tc['subject']}] {tc['title']} ({tc['sessions_count']} sess): {tc['l1_url']}")
+        elif tc.get("l2_urls"):
+            mastery_lines.append(f"- [{tc['exam']}/{tc['subject']}] {tc['title']} L2 Digest: {tc['l2_urls'][0]}")
+
     for (subj, gid), g_units in grouped_map.items():
         g_units.sort(key=lambda x: (x.get("chapter_num", 0), x.get("part_idx", 1), x["url"]))
         p_name = g_units[0]["pack_name"]
@@ -1611,9 +1929,7 @@ def build_sidx(
         all_urls = list(dict.fromkeys(u["url"] for u in g_units))
         did = g_units[0]["doc_id"]
 
-        if g_units[0].get("is_topic_mastery"):
-            mastery_lines.append(f"- [{subj}] {g_units[0]['group_title']}: {all_urls[0]}")
-        elif g_units[0].get("is_kb_pattern"):
+        if g_units[0].get("is_kb_pattern"):
             kb_pattern_lines.append(f"- {g_units[0]['group_title']}: {all_urls[0]}")
 
         if len(all_urls) > MEGA_SESSION_RAW_PARTS:
@@ -1696,7 +2012,7 @@ def build_sidx(
         f"- Semantic Cluster Map ({len(semantic_clusters)} clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
     ]
     if mastery_lines:
-        extra_hdr.extend(["", "[TOPIC_MASTERY]"] + mastery_lines[:20])
+        extra_hdr.extend(["", "[TOPIC_MASTERY]"] + mastery_lines[:25])
     if kb_pattern_lines:
         extra_hdr.extend(["", "[KB_PATTERNS]"] + sorted(kb_pattern_lines)[:25])
 
@@ -1751,11 +2067,63 @@ def build_sidx(
     return f"{RAW_BASE}/_ai_bundles/sidx/root.md", cat_files
 
 
+def write_2level_llms_index(
+    topic_cards: list[dict],
+    hot_core_urls: list[str],
+    semantic_clusters: list[dict],
+    sidx_root_url: str,
+    pack_urls: dict[str, list[str]],
+    pack_meta: dict[str, dict],
+) -> None:
+    """Zero-duplication 2-level llms.txt pointing directly to Topic L1+L2+RawIndexes & Subject Packs (no cold/ raw bloat)."""
+    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
+    master_lines = [
+        "# Knowledge Base Master Directory (5-Layer · <=30KB/URL · Zero Raw Duplication)",
+        f"# Mini Search Catalog (Fastest Lookup): {sidx_root_url}",
+        f"# Inter-URL Semantic Map ({len(semantic_clusters)} clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
+        f"# Hot Core: {' | '.join(hot_core_urls)}",
+        f"# Hot Recent (14d Study Digest): {RAW_BASE}/_ai_bundles/hot-recent.md",
+        f"# 1-Turn Static Packs List: {RAW_BASE}/_ai_bundles/packs-list.txt",
+        "",
+        "## Routing Instructions",
+        "1. Prefer Mini Search Catalog (`sidx/root.md`) for direct <=30KB lookup, or `Topic Raw Index` URLs below for 10M-token topics.",
+        "2. Load L1 Mastery + L2 Digests + top L3 Raw Parts (<=18 URLs total).",
+        "",
+        f"## Multi-Session Study Topics ({len(topic_cards)} topics)",
+    ]
+
+    for tc in topic_cards:
+        t_lines = [f"- **[{tc['exam']}/{tc['subject']}] {tc['title']}** ({tc['sessions_count']} sess, {tc['parts_count']} parts)"]
+        if tc.get("l1_url"):
+            t_lines.append(f"  - L1 Mastery: {tc['l1_url']}")
+        if tc.get("l2_urls"):
+            t_lines.append(f"  - L2 Digests: {' | '.join(tc['l2_urls'][:3])}")
+        if tc.get("raw_index_urls"):
+            t_lines.append(f"  - L3 Raw Index: {' | '.join(tc['raw_index_urls'][:3])}")
+        master_lines.extend(t_lines)
+
+    master_lines.extend(["", "## Subject & Compendium Indexes"])
+    by_subj: dict[str, list[str]] = defaultdict(list)
+    for pname, urls in sorted(pack_urls.items()):
+        m = pack_meta[pname]
+        s = m["subject_slug"]
+        by_subj[s].append(f"- {m['title']} ({len(urls)} part(s)): {urls[0]}")
+    for s, s_lines in sorted(by_subj.items()):
+        fname = f"llms-{s}.txt"
+        (TOPICS_DIR / fname).write_text("\n".join([f"# Subject Index: {s}", ""] + s_lines) + "\n", encoding="utf-8")
+        master_lines.append(f"- **{s}** ({len(s_lines)} pack(s)): {RAW_BASE}/_ai_bundles/topics/{fname}")
+
+    master_txt = "\n".join(master_lines) + "\n"
+    if utf8_len(master_txt) > MAX_INDEX_BYTES:
+        master_txt = master_txt[:MAX_INDEX_BYTES].rsplit("\n", 1)[0] + "\n"
+    (OUT_DIR / "llms.txt").write_text(master_txt, encoding="utf-8")
+    Path("llms.txt").write_text(master_txt, encoding="utf-8")
+
+
 def build_hot_recent_text(
     recent_docs: list[dict],
     distilled_by_source: dict[str, dict],
     doc_to_pack_urls: dict[str, list[str]],
-    doc_to_cold_urls: dict[str, list[str]],
 ) -> str:
     if not recent_docs:
         return f"# Tier 1: Recent Study Changes\nNo study files updated in the last {RECENT_DAYS} days.\n"
@@ -1764,7 +2132,7 @@ def build_hot_recent_text(
 
     header = (
         f"# Tier 1: Recent Study Summaries + Activity Digest (Last {RECENT_DAYS} Days · Excludes Miscellaneous)\n"
-        f"Covers {len(recent_docs)} recently updated study file(s) with distilled takeaways and direct Pack/Cold links.\n\n"
+        f"Covers {len(recent_docs)} recently updated study file(s) with distilled takeaways and direct Pack links.\n\n"
         "## Recent Activity Digest\n\n"
     )
     digest_blocks: list[str] = []
@@ -1775,15 +2143,11 @@ def build_hot_recent_text(
         kb_sz = doc["body_bytes"] / 1024.0
         d_str = doc["sort_d"].isoformat() if doc["sort_d"] != date.min else "recent"
         packs = doc_to_pack_urls.get(rel_str, [])
-        colds = doc_to_cold_urls.get(rel_str, [])
 
         lines = [f"- **{doc['title']}** (`{rel_str}`, {kb_sz:.1f} KB, Updated: {d_str})"]
         if packs:
             p_ref = packs[0] if len(packs) == 1 else f"{packs[0]} .. ({len(packs)} parts)"
             lines.append(f"  - Pack: {p_ref}")
-        if colds:
-            c_ref = colds[0] if len(colds) == 1 else f"{colds[0]} .. ({len(colds)} bundles)"
-            lines.append(f"  - Cold: {c_ref}")
         if doc["prompts"]:
             lines.append(f"  - Prompts: {' | '.join(doc['prompts'][:2])}")
         elif doc["sections"]:
@@ -1797,7 +2161,7 @@ def build_hot_recent_text(
         cur_bytes += utf8_len(blk)
 
     inline_blocks: list[str] = []
-    inline_header = "\n## Recent Distilled & Compact Notes (Full Inline)\n"
+    inline_header = "\n## Recent Distilled Digests (Full Inline)\n"
     inline_bytes = utf8_len(inline_header)
     for doc in recent_docs:
         rel_str = doc["path"].as_posix()
@@ -1821,16 +2185,41 @@ def build_hot_recent_text(
     return "".join(out)
 
 
-def build_search_index(
+def build_sharded_search_and_muvera_vectors(
     index_units: list[dict],
+    topic_cards: list[dict],
     graph: dict,
     doc_to_pack_urls: dict[str, list[str]],
     part_records_by_doc: dict[str, list[dict]],
     kb_pattern_by_doc_ch: dict[tuple[str, int], str],
-) -> list[dict]:
+    vecs_256: dict[str, list[float]],
+    unit_meta: dict[str, dict],
+) -> None:
+    """
+    Build the complete 2-stage Google MUVERA + MRL-256 int8 + BM25F sharded index inside:
+    - _ai_bundles/idx/catalog.json   (lightweight Topics + Sessions router)
+    - _ai_bundles/idx/general.json   (Core, KB Patterns, Semantic Clusters, Short Packs, Misc)
+    - _ai_bundles/idx/<exam>/<subj>/<topic>.json (Per-part BM25F + ALL User question fingerprints)
+    - _ai_bundles/vecs/fde-router.json (1024-dim int8 MUVERA FDEs for Topics + Sessions + Patterns)
+    - _ai_bundles/vecs/<exam>/<subj>/<topic>.json (MRL-256 int8 point clouds + part->vecs mapping)
+    """
+    IDX_DIR.mkdir(parents=True, exist_ok=True)
+    VECS_DIR.mkdir(parents=True, exist_ok=True)
     neighbors = graph.get("neighbors", {})
-    items = []
-    for u in index_units:
+    proj_tables = build_muvera_projections()
+
+    # Group semantic vectors by doc_id and seg_idx / chapter_num
+    vecs_by_doc: dict[str, list[tuple[str, dict, list[float]]]] = defaultdict(list)
+    for uid, v256 in vecs_256.items():
+        um = unit_meta.get(uid)
+        if um and um.get("doc_id"):
+            vecs_by_doc[um["doc_id"]].append((uid, um, v256))
+        else:
+            # Legacy vector fallback
+            doc_id = uid.split("#")[0]
+            vecs_by_doc[doc_id].append((uid, {"doc_id": doc_id, "facet": "concept", "seg_idx": 0}, v256))
+
+    def related_for_unit(u: dict) -> list[dict]:
         did = u["doc_id"]
         nbs = []
         if u.get("is_compendium") and u.get("chapter_num", 0) > 0:
@@ -1856,37 +2245,252 @@ def build_search_index(
                 "score": nb["score"],
                 "url": resolved or nb.get("target_url") or nb.get("raw_url"),
             })
-        items.append({
-            "doc_id": did,
+        return nbs
+
+    def compact_idx_item(u: dict) -> dict:
+        return {
+            "url": u["url"],
+            "doc_id": u["doc_id"],
+            "session": u["session_title"],
             "kind": u["kind"],
+            "exam": u["exam"],
             "subject": u["subject"],
+            "topic_key": u["topic_key"],
             "title": u["title"],
+            "part_idx": u["part_idx"],
+            "total_parts": u["total_parts"],
+            "turn_range": u["turn_range"],
             "date": u["date"],
             "kb": u["kb_size"],
-            "url": u["url"],
-            "concepts": u["concepts"],
-            "keywords": u["top_keywords"],
-            "sections": u["sections"],
-            "prompts": u["prompts"],
+            "concepts": u["concepts"][:10],
+            "subtypes": u["subtypes"][:6],
+            "hooks": u["hooks"][:6],
+            "shifts": u["shifts"][:4],
+            "questions": u["questions"][:24],
+            "numbers": u["numbers"][:16],
+            "keywords": u["top_keywords"][:20],
+            "sections": u["sections"][:6],
             "summary": u["preview"],
-            "related": nbs,
+            "related": related_for_unit(u),
+        }
+
+    # Partition index_units into Topic shards vs General shard
+    topic_key_set = {tc["topic_key"] for tc in topic_cards}
+    units_by_topic: dict[str, list[dict]] = defaultdict(list)
+    general_units: list[dict] = []
+
+    for u in index_units:
+        if u["topic_key"] in topic_key_set and not u.get("is_compendium") and not u.get("is_kb_pattern"):
+            units_by_topic[u["topic_key"]].append(u)
+        else:
+            general_units.append(u)
+
+    # Write per-topic idx/ and vecs/ shards + compute Topic & Session MUVERA FDEs
+    fde_entries: list[dict] = []
+    topic_catalog_entries: list[dict] = []
+    session_catalog_entries: list[dict] = []
+
+    for tc in topic_cards:
+        tkey = tc["topic_key"]
+        exam, subj, tslug = tc["exam"], tc["subject"], tc["topic_slug"]
+        t_units = units_by_topic.get(tkey, [])
+
+        # Order parts cleanly
+        t_units.sort(key=lambda x: (x.get("is_topic_mastery", False) is False, x.get("is_l2_digest", False) is False, x.get("date", ""), x["doc_id"], x["part_idx"]))
+
+        idx_rel = f"_ai_bundles/idx/{exam}/{subj}/{tslug}.json"
+        vecs_rel = f"_ai_bundles/vecs/{exam}/{subj}/{tslug}.json"
+        idx_path = Path(idx_rel)
+        vecs_path = Path(vecs_rel)
+        idx_path.parent.mkdir(parents=True, exist_ok=True)
+        vecs_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # Collect point cloud vectors for this topic (mastery + all session segment facets)
+        vec_list: list[dict] = []
+        vec_uid_to_idx: dict[str, int] = {}
+        topic_raw_vecs_256: list[list[float]] = []
+        sess_raw_vecs_256: dict[str, list[list[float]]] = defaultdict(list)
+        sess_meta: dict[str, dict] = {}
+
+        # Include L1 Topic Mastery vector if present
+        if tc.get("l1_rel_path") and tc["l1_rel_path"] in vecs_by_doc:
+            for uid, um, v256 in vecs_by_doc[tc["l1_rel_path"]]:
+                if uid not in vec_uid_to_idx:
+                    b64, sc = quantize_int8_b64(v256)
+                    vec_uid_to_idx[uid] = len(vec_list)
+                    vec_list.append({"f": um.get("facet", "mastery"), "b": b64, "s": sc})
+                    topic_raw_vecs_256.append(v256)
+
+        # Register session-level vectors + part->vector mappings
+        part_items = []
+        part_to_vec_indices: list[list[int]] = []
+        all_topic_kw = Counter()
+
+        for u in t_units:
+            for k in u["top_keywords"]:
+                all_topic_kw[k] += 1
+            did = u["doc_id"]
+            if u["kind"] == "subtopic" or (u["kind"] == "subject" and did.startswith("chats/")):
+                s_rec = sess_meta.setdefault(did, {
+                    "doc_id": did,
+                    "topic_key": tkey,
+                    "title": u["session_title"],
+                    "date": u["date"],
+                    "parts_count": 0,
+                    "kw": Counter(),
+                })
+                s_rec["parts_count"] = max(s_rec["parts_count"], u["total_parts"])
+                for k in u["top_keywords"][:10]:
+                    s_rec["kw"][k] += 1
+
+            doc_v = vecs_by_doc.get(did, [])
+            matched_v_idxs: list[int] = []
+            seg_set = set(u.get("seg_indices") or [])
+
+            for uid, um, v256 in doc_v:
+                s_i = int(um.get("seg_idx", 0) or 0)
+                if not seg_set or s_i == 0 or s_i in seg_set:
+                    if uid not in vec_uid_to_idx:
+                        b64, sc = quantize_int8_b64(v256)
+                        vec_uid_to_idx[uid] = len(vec_list)
+                        vec_list.append({"f": um.get("facet", "concept"), "b": b64, "s": sc})
+                        topic_raw_vecs_256.append(v256)
+                        sess_raw_vecs_256[did].append(v256)
+                    matched_v_idxs.append(vec_uid_to_idx[uid])
+
+            part_items.append(compact_idx_item(u))
+            part_to_vec_indices.append(matched_v_idxs)
+
+        idx_path.write_text(json.dumps({"topic_key": tkey, "items": part_items}, ensure_ascii=False), encoding="utf-8")
+        vecs_path.write_text(json.dumps({
+            "topic_key": tkey,
+            "dim": MRL_DIM,
+            "vecs": vec_list,
+            "p2v": part_to_vec_indices,
+        }, ensure_ascii=False), encoding="utf-8")
+
+        # Build Stage-1 Topic MUVERA FDE
+        if topic_raw_vecs_256:
+            t_fde = compute_doc_muvera_fde(topic_raw_vecs_256[:180], proj_tables)
+            if t_fde:
+                fde_entries.append({
+                    "id": tkey,
+                    "kind": "topic",
+                    "topic_key": tkey,
+                    "exam": exam,
+                    "subject": subj,
+                    "title": tc["title"],
+                    "b": t_fde[0],
+                    "s": t_fde[1],
+                })
+
+        # Build Stage-1 Session MUVERA FDEs & catalog entries
+        for did, sm in sorted(sess_meta.items(), key=lambda x: (x[1]["date"], x[0])):
+            sv = sess_raw_vecs_256.get(did, [])
+            if sv:
+                s_fde = compute_doc_muvera_fde(sv[:64], proj_tables)
+                if s_fde:
+                    fde_entries.append({
+                        "id": did,
+                        "kind": "session",
+                        "topic_key": tkey,
+                        "exam": exam,
+                        "subject": subj,
+                        "title": sm["title"],
+                        "b": s_fde[0],
+                        "s": s_fde[1],
+                    })
+            session_catalog_entries.append({
+                "doc_id": did,
+                "topic_key": tkey,
+                "title": sm["title"],
+                "date": sm["date"],
+                "parts_count": sm["parts_count"],
+                "keywords": [k for k, _ in sm["kw"].most_common(10)],
+            })
+
+        topic_catalog_entries.append({
+            **tc,
+            "idx_path": idx_rel,
+            "vecs_path": vecs_rel,
+            "keywords": [k for k, _ in all_topic_kw.most_common(20)],
         })
 
-    (OUT_DIR / "search-index.json").write_text(
-        json.dumps({"updated_at": TODAY.isoformat(), "items": items}, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    return items
+    # Write general.json (Core, KB Patterns, Compendium Chapters, Short Packs, Clusters, Misc)
+    gen_items = [compact_idx_item(u) for u in general_units]
+    gen_idx_rel = "_ai_bundles/idx/general.json"
+    Path(gen_idx_rel).write_text(json.dumps({"items": gen_items}, ensure_ascii=False), encoding="utf-8")
+
+    # Add general MRL-256 vectors + FDEs for KB patterns, Compendiums, and Core
+    gen_vec_list: list[dict] = []
+    gen_uid_to_idx: dict[str, int] = {}
+    gen_p2v: list[list[int]] = []
+    for u in general_units:
+        did = u["doc_id"]
+        doc_v = vecs_by_doc.get(did, [])
+        matched_v: list[int] = []
+        raw_for_fde: list[list[float]] = []
+        for uid, um, v256 in doc_v:
+            if u.get("is_compendium") and u.get("chapter_num", 0) > 0 and int(um.get("seg_idx", 0) or 0) != u["chapter_num"]:
+                continue
+            if uid not in gen_uid_to_idx:
+                b64, sc = quantize_int8_b64(v256)
+                gen_uid_to_idx[uid] = len(gen_vec_list)
+                gen_vec_list.append({"f": um.get("facet", "concept"), "b": b64, "s": sc})
+            matched_v.append(gen_uid_to_idx[uid])
+            raw_for_fde.append(v256)
+        gen_p2v.append(matched_v)
+        if raw_for_fde and (u.get("is_kb_pattern") or u.get("is_compendium")):
+            g_fde = compute_doc_muvera_fde(raw_for_fde[:12], proj_tables)
+            if g_fde:
+                fde_entries.append({
+                    "id": u["unit_key"],
+                    "kind": "general",
+                    "topic_key": "__general__",
+                    "exam": u["exam"],
+                    "subject": u["subject"],
+                    "title": u["title"],
+                    "b": g_fde[0],
+                    "s": g_fde[1],
+                })
+
+    gen_vecs_rel = "_ai_bundles/vecs/general.json"
+    Path(gen_vecs_rel).write_text(json.dumps({
+        "topic_key": "__general__",
+        "dim": MRL_DIM,
+        "vecs": gen_vec_list,
+        "p2v": gen_p2v,
+    }, ensure_ascii=False), encoding="utf-8")
+
+    Path(VECS_DIR / "fde-router.json").write_text(json.dumps({
+        "version": 5,
+        "seed": MUVERA_SEED,
+        "mrl_dim": MRL_DIM,
+        "reps": MUVERA_REPS,
+        "ksim": MUVERA_KSIM,
+        "proj": MUVERA_PROJ,
+        "fde_dim": MUVERA_FDE_DIM,
+        "entries": fde_entries,
+    }, ensure_ascii=False), encoding="utf-8")
+
+    Path(IDX_DIR / "catalog.json").write_text(json.dumps({
+        "version": 5,
+        "built": TODAY.isoformat(),
+        "general_idx": gen_idx_rel,
+        "general_vecs": gen_vecs_rel,
+        "fde_router": "_ai_bundles/vecs/fde-router.json",
+        "topics": topic_catalog_entries,
+        "sessions": session_catalog_entries,
+    }, ensure_ascii=False), encoding="utf-8")
 
 
-def build_journey_payload(journal: dict) -> dict:
-    chats = journal.get("chats", {})
+def build_journey_payload(chats_journal: dict[str, dict]) -> dict:
     mistakes = []
     mocks = []
     topic_counts: dict[str, int] = {}
     error_counts: dict[str, int] = {}
 
-    for rel, rec in chats.items():
+    for rel, rec in chats_journal.items():
         for m in rec.get("mistakes", []):
             subj = (m.get("subject") or rec.get("subject") or "General").strip()
             topic = (m.get("topic") or "General").strip()
@@ -1920,7 +2524,7 @@ def build_journey_payload(journal: dict) -> dict:
     return {
         "prelims_days": prelims_days,
         "mains_days": mains_days,
-        "total_distilled": len(chats),
+        "total_distilled": len(chats_journal),
         "mistakes": sorted(mistakes, key=lambda x: x["date"], reverse=True),
         "mocks": sorted(mocks, key=lambda x: x["date"], reverse=True),
         "top_topics": sorted(topic_counts.items(), key=lambda x: x[1], reverse=True)[:12],
@@ -1928,7 +2532,7 @@ def build_journey_payload(journal: dict) -> dict:
     }
 
 
-def build_interview_scenarios(journal: dict) -> list[dict]:
+def build_interview_scenarios(chats_journal: dict[str, dict]) -> list[dict]:
     deck = load_json_safe(DAILY_DECK_PATH, {})
     daily_items = [
         it for it in (deck.get("items") or [])
@@ -1942,7 +2546,7 @@ def build_interview_scenarios(journal: dict) -> list[dict]:
             "id": "ge-first-speaker",
             "category": "SBI PO Group Exercise",
             "title": "Be Speaker #1 in Group Exercise (GE)",
-            "framework": "P-R-E-P: Point (1 crisp stance) -> Reason (why) -> Example (banking/economy) -> Point (invite group)",
+            "framework": "P-R-E-P: Point -> Reason -> Example -> Point",
             "prompt": "Should public sector banks prioritize rural financial inclusion over short-term profitability? Open the table as Speaker #1 in 25 seconds.",
             "sample_opener": "Good morning everyone. I believe profitability and financial inclusion reinforce each other—sustainable branch economics enables deeper rural credit over time.",
         },
@@ -1950,7 +2554,7 @@ def build_interview_scenarios(journal: dict) -> list[dict]:
             "id": "panel-intro",
             "category": "SBI PO Personal Interview",
             "title": "Rapid-Fire Intro & Banking Motivation",
-            "framework": "Past -> Present -> Future + Hook (give 1 hook for the next question)",
+            "framework": "Past -> Present -> Future + Hook",
             "prompt": "Tell us briefly about yourself and why you are choosing SBI PO right now.",
             "sample_opener": "Good morning Sir and Ma'am. I bring analytical problem-solving habits and focused banking awareness, and SBI PO combines credit judgment with frontline leadership.",
         },
@@ -1973,8 +2577,8 @@ def build_interview_scenarios(journal: dict) -> list[dict]:
     ]
 
     chats = sorted(
-        journal.get("chats", {}).values(),
-        key=lambda c: (c.get("date", ""), c.get("mtime", 0)),
+        chats_journal.values(),
+        key=lambda c: (c.get("date", ""), float(c.get("mtime", 0) or 0)),
         reverse=True,
     )
     for idx, c in enumerate(chats[:25]):
@@ -1998,7 +2602,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-  <title>AI KB — Packs (&lt;=30 KB · Oldest-First), Mini Search, Audio &amp; SBI PO</title>
+  <title>AI KB — 5-Layer MUVERA Search, Topic Continuity &amp; SBI PO</title>
   <style>
     :root {
       --bg: #0b1020; --card: #141b2d; --card2: #1b243b; --border: #283454;
@@ -2009,19 +2613,19 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       background: var(--bg); color: var(--text); padding: 14px 12px 96px;
     }
-    .wrap { max-width: 860px; margin: 0 auto; }
-    h1 { font-size: 1.25rem; margin: 0 0 4px; }
-    .sub { font-size: 0.84rem; color: var(--muted); margin-bottom: 12px; }
+    .wrap { max-width: 880px; margin: 0 auto; }
+    h1 { font-size: 1.22rem; margin: 0 0 4px; }
+    .sub { font-size: 0.82rem; color: var(--muted); margin-bottom: 12px; }
     .mode-nav { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
     .mode-btn {
       border: 1px solid var(--border); background: var(--card); color: var(--text);
-      padding: 8px 12px; border-radius: 10px; font-size: 0.83rem; font-weight: 600; cursor: pointer;
+      padding: 8px 12px; border-radius: 10px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
     }
     .mode-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
     .quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
     .chip {
       border: 1px solid var(--border); background: var(--card); color: var(--text);
-      padding: 6px 10px; border-radius: 999px; font-size: 0.8rem; cursor: pointer; white-space: nowrap;
+      padding: 6px 10px; border-radius: 999px; font-size: 0.79rem; cursor: pointer; white-space: nowrap;
     }
     .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
     .chip.ok { background: var(--ok); border-color: var(--ok); color: #052e16; font-weight: 600; }
@@ -2031,7 +2635,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
     .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 10px; }
     .section-title {
-      font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em;
+      font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.06em;
       color: #93c5fd; margin: 16px 2px 8px; font-weight: 700;
     }
     .card {
@@ -2039,20 +2643,25 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       padding: 12px; margin-bottom: 10px;
     }
     .card.selected { border-color: var(--accent); background: var(--card2); }
+    .bundle-banner {
+      background: linear-gradient(135deg, #064e3b, #0f172a);
+      border: 1px solid #10b981; border-radius: 12px; padding: 12px; margin-bottom: 12px;
+    }
     .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-    .title { font-size: 0.96rem; font-weight: 600; line-height: 1.3; }
+    .title { font-size: 0.95rem; font-weight: 600; line-height: 1.3; }
     .meta { font-size: 0.78rem; color: var(--muted); margin-top: 4px; line-height: 1.4; }
     .meta.ok-txt { color: #6ee7b7; font-weight: 600; }
     .meta.warn-txt { color: #fcd34d; font-weight: 600; }
     .badge {
-      display: inline-block; font-size: 0.72rem; padding: 2px 7px; border-radius: 999px;
-      background: #1e293b; color: #cbd5e1; margin-right: 6px;
+      display: inline-block; font-size: 0.71rem; padding: 2px 7px; border-radius: 999px;
+      background: #1e293b; color: #cbd5e1; margin-right: 5px; margin-top: 2px;
     }
     .badge.idx { background: #312e81; color: #c7d2fe; border: 1px solid #4f46e5; }
+    .badge.hit { background: #065f46; color: #a7f3d0; border: 1px solid #10b981; }
     .btns { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; align-items: center; }
     button {
       border: 1px solid var(--border); background: #223052; color: #fff;
-      padding: 7px 11px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+      padding: 7px 11px; border-radius: 8px; font-size: 0.81rem; font-weight: 600; cursor: pointer;
     }
     button.copy-btn { background: var(--accent); border-color: var(--accent); }
     button.copy-btn.idx-btn { background: #4f46e5; border-color: #6366f1; }
@@ -2063,8 +2672,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     details { margin-top: 8px; }
     summary { font-size: 0.78rem; color: var(--muted); cursor: pointer; }
     .parts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
-    .part-btn { background: #0f172a; font-size: 0.75rem; padding: 4px 8px; border-radius: 6px; }
-    .batch-btn { background: #1e293b; border-color: #475569; font-size: 0.75rem; padding: 5px 9px; border-radius: 6px; }
+    .part-btn { background: #0f172a; font-size: 0.74rem; padding: 4px 8px; border-radius: 6px; }
+    .batch-btn { background: #1e293b; border-color: #475569; font-size: 0.74rem; padding: 5px 9px; border-radius: 6px; }
     .rel-list { margin: 6px 0 0; padding-left: 16px; font-size: 0.78rem; color: var(--muted); }
     .rel-list a { color: #93c5fd; text-decoration: none; }
     .hidden { display: none !important; }
@@ -2090,7 +2699,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     input:checked + .slider:before { transform: translateX(20px); }
     .meter-wrap { height: 8px; background: #0f172a; border-radius: 99px; overflow: hidden; margin: 8px 0; }
     .meter-fill { height: 100%; width: 0%; background: var(--ok); transition: width 0.08s; }
-    .coach-box { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-top: 10px; font-size: 0.86rem; white-space: pre-wrap; }
+    .coach-box { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-top: 10px; font-size: 0.85rem; white-space: pre-wrap; }
+    .search-bar-row { display: flex; gap: 6px; margin-bottom: 8px; align-items: center; }
+    .search-bar-row input { margin-bottom: 0; flex: 1; }
     .bar {
       position: fixed; left: 0; right: 0; bottom: 0; background: #0f172a;
       border-top: 1px solid var(--border); padding: 10px 12px; display: none;
@@ -2103,33 +2714,42 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 </head>
 <body>
   <div class="wrap">
-    <h1>AI KB — Packs (&lt;=30 KB), Mini Search, Audio &amp; SBI PO</h1>
+    <h1>AI KB — 5-Layer MUVERA Search, Topic Packs &amp; SBI PO</h1>
     <div class="sub" id="subInfo"></div>
     <div class="quick" id="quickBar"></div>
+    <div class="tabs hidden" id="examTabs"></div>
 
     <div class="mode-nav">
       <button class="mode-btn active" data-mode="packs">📚 Subject Packs</button>
+      <button class="mode-btn" data-mode="search">🔎 Mini Search (MUVERA)</button>
       <button class="mode-btn" data-mode="semantic">🧠 Semantic Clusters</button>
-      <button class="mode-btn" data-mode="search">🔎 Mini Search</button>
       <button class="mode-btn" data-mode="journey">🎯 Journey &amp; Mistakes</button>
       <button class="mode-btn" data-mode="audio">🎙️ Audio &amp; Interview</button>
     </div>
 
     <section id="view-packs">
-      <input class="search" id="searchBox" type="search" placeholder="Search subject, chapter, or chat..." />
+      <input class="search" id="searchBox" type="search" placeholder="Filter topics, chapters, or sessions..." />
       <div class="tabs" id="subjectTabs"></div>
       <div id="listRoot"></div>
+    </section>
+
+    <section id="view-search" class="hidden">
+      <div class="search-bar-row">
+        <input class="search" id="docSearchBox" type="search" placeholder="Ask or search (e.g. 'commission >20k where x=100 fails', 'important days')..." />
+        <button type="button" class="idx-btn copy-btn" id="deepSearchBtn" title="Run MUVERA FDE + Multi-Vector Chamfer + RRF + MMR">🧠 Deep</button>
+        <button type="button" id="photoSearchBtn" title="Search using a question photo/screenshot">📷</button>
+        <input type="file" id="photoSearchInput" accept="image/*" class="hidden" />
+      </div>
+      <div class="tabs" id="docSearchSubjTabs"></div>
+      <div class="tabs" id="docSearchTopicTabs"></div>
+      <div class="meta" id="searchStatusLine" style="margin-bottom:8px;"></div>
+      <div id="smartBundleBanner" class="hidden"></div>
+      <div id="docSearchRoot"></div>
     </section>
 
     <section id="view-semantic" class="hidden">
       <input class="search" id="semanticSearchBox" type="search" placeholder="Filter cross-folder semantic clusters..." />
       <div id="semanticRoot"></div>
-    </section>
-
-    <section id="view-search" class="hidden">
-      <input class="search" id="docSearchBox" type="search" placeholder="Search parts, subtypes, or thought-process traps..." />
-      <div class="tabs" id="docSearchSubjTabs"></div>
-      <div id="docSearchRoot"></div>
     </section>
 
     <section id="view-journey" class="hidden">
@@ -2157,7 +2777,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div class="toggle-pill">
         <div>
           <div class="title">🤖 Browser-Only Live AI Coach (Local Key)</div>
-          <div class="meta">Stays strictly inside this browser. Unlocks 4G Ultra-Light SSE Coach (<code>gemini-3.8-flash-lite</code>), <code>gemini-4-live</code>, and optional <code>Phonic 1.1</code>.</div>
+          <div class="meta">Stays strictly inside this browser. Unlocks <code>gemini-3.5-flash-lite</code> (4.5s TTFT) 4G SSE Coach, <code>gemini-4-live</code>, Photo Search &amp; MUVERA Deep Search.</div>
         </div>
         <label class="switch">
           <input type="checkbox" id="liveCoachToggle" />
@@ -2167,7 +2787,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       <div class="card hidden" id="liveKeyCard">
         <div class="title">Browser-Only Gemini Key &amp; 4G Transport Mode</div>
-        <div class="meta">Auto-saves locally (with tab-memory fallback if Brave/browser clears storage).</div>
+        <div class="meta">Auto-saves locally (also powers 🧠 MUVERA Deep Search &amp; 📷 Photo Search).</div>
         <div style="margin-top:8px;">
           <input type="password" id="browserApiKey" placeholder="Paste Gemini API key (AIza...)" autocomplete="off" spellcheck="false" />
           <div class="btns" style="margin-bottom:8px;">
@@ -2177,19 +2797,27 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           </div>
           <div class="meta" id="keyStatusMsg" style="margin-bottom:10px;"></div>
 
-          <label class="meta" for="coachModeSelect"><b>Transport Mode (Pick for 4G vs Wi-Fi):</b></label>
+          <label class="meta" for="coachModeSelect"><b>Transport Mode (4G vs Wi-Fi):</b></label>
           <select id="coachModeSelect" style="margin-top:4px;">
             <option value="rapid-deck">⚡ Rapid-Fire Local Deck (0 ms on 4G · Batch AI Audit)</option>
-            <option value="lite-4g">💬 4G Ultra-Light Live (~2 KB/turn · flash-lite SSE + en-IN TTS)</option>
-            <option value="gemini4-live">🎧 Gemini 4 Live Voice (Wi-Fi/5G · Streaming + Hybrid VAD)</option>
+            <option value="lite-4g">💬 4G Ultra-Light Live (~2 KB/turn · 3.5-flash-lite MINIMAL)</option>
+            <option value="gemini4-live">🎧 Gemini 4 Live Voice (Streaming + Hybrid VAD)</option>
             <option value="phonic-11">🎙️ Phonic 1.1 Realism (Optional Paid · pcm_8000)</option>
           </select>
+
+          <div id="g4RateWrap" class="hidden" style="margin-bottom:8px;">
+            <label class="meta" for="g4SampleRateSelect"><b>Gemini 4 Live Mic Rate (use 8 kHz to halve 4G upload):</b></label>
+            <select id="g4SampleRateSelect" style="margin-top:4px;">
+              <option value="16000">16 kHz (Standard)</option>
+              <option value="8000">8 kHz (Low-Bandwidth 4G Mode)</option>
+            </select>
+          </div>
 
           <details id="phonicConfigDetails" class="hidden">
             <summary>Phonic 1.1 Optional Session Token Config (Never puts API key in GitHub)</summary>
             <div style="margin-top:8px;">
               <input type="password" id="phonicSessionToken" placeholder="Paste short-lived ph_session_... token" autocomplete="off" />
-              <input type="text" id="phonicMinterUrl" placeholder="Optional: Token Minter Web App URL (if using Apps Script)" />
+              <input type="text" id="phonicMinterUrl" placeholder="Optional: Token Minter Web App URL" />
               <div class="btns">
                 <button type="button" class="good-btn" id="savePhonicBtn">Save Phonic Config</button>
                 <button type="button" id="clearPhonicBtn">Clear Phonic</button>
@@ -2222,7 +2850,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <button type="button" class="copy-btn" id="startDrillBtn">▶ Rapid-Fire Go (0 ms)</button>
             <button type="button" class="rec-btn hidden" id="stopDrillBtn">⏹ Done Answering</button>
             <button type="button" class="hidden" id="stopBlitzBtn">⏹ Stop Blitz</button>
-            <button type="button" class="good-btn hidden" id="aiAnalyzeBtn">🤖 Audit Answer (gemini-3.8-flash)</button>
+            <button type="button" class="good-btn hidden" id="aiAnalyzeBtn">🤖 Audit Answer (4-hydrogen LOW)</button>
             <button type="button" class="idx-btn copy-btn hidden" id="blitzRunBtn">⚡ Start 6-Q Blitz (0 ms/Q)</button>
             <button type="button" class="good-btn hidden" id="blitzAuditBtn">🤖 Audit Answered Blitz</button>
 
@@ -2235,7 +2863,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <button type="button" class="hidden" id="liveDisconnectBtn">End Call</button>
           </div>
           <div class="btns hidden" id="lite4gFallbackRow" style="margin-top:8px;">
-            <input type="text" id="lite4gTextInput" placeholder="Optional quick reply if mic STT is blocked on Brave..." style="margin:0;flex:1;" />
+            <input type="text" id="lite4gTextInput" placeholder="Optional quick reply if mic STT is blocked..." style="margin:0;flex:1;" />
             <button type="button" class="copy-btn" id="lite4gSendTextBtn">Send</button>
           </div>
           <div class="meter-wrap"><div class="meter-fill" id="micMeter"></div></div>
@@ -2276,9 +2904,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const DATA = JSON.parse(document.getElementById("kb-data").textContent);
     const MAX_URLS = DATA.max_urls || 20;
     const PROMPT_LINE = "Read every URL above via URL context and answer my question with exact FILE citations.";
-    const RESUME_LINE = "Read every URL above via URL context. They contain my Mentor Profile, cognitive Topic Mastery state (mastered subtypes vs. recurring thought-process traps), and the final solved problems from my previous session. Skip basics I already crush, watch for my habitual blind spots, and get ready for my next question + thought process.";
-    const TOPIC_INDEX_LINE = "Do NOT browse nested links or answer the main question yet. Read the Topic Index above via URL context and output ONE text code block containing ONLY the 1 to 12 most relevant Part URLs for my question, followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
-    const SIDX_LINE = "Do NOT browse nested links or answer the main question yet. Read ONLY the Mini Search Catalog URL above via URL context and output ONE copy-ready text code block containing ONLY the 1 to 12 most relevant full content URLs from [URL_TABLE] / [TOPIC_MASTERY] / [KB_PATTERNS] (or [SUBJECT_CATALOGS] if needed), followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
+    const RESUME_LINE = "Read every URL above via URL context. They contain my Mentor Profile, cognitive Topic Mastery state (L1), and final solved turns from my previous session. Skip basics I already crush, watch for my habitual blind spots, and get ready for my next question + thought process.";
+    const SMART_BUNDLE_LINE = "Read every URL above via URL context (L1 Topic Mastery + L2 Session Digests + Top L3 Exact Raw Parts). Answer precisely with exact FILE & Q-MAP citations for my question:";
+    const TOPIC_INDEX_LINE = "Do NOT browse nested links or answer the main question yet. Read the Topic Index above via URL context and output ONE text code block containing ONLY the 1 to 14 most relevant Part URLs for my question, followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
+    const SIDX_LINE = "Do NOT browse nested links or answer the main question yet. Read ONLY the Mini Search Catalog URL above via URL context and output ONE copy-ready text code block containing ONLY the 1 to 14 most relevant full content URLs from [URL_TABLE] / [TOPIC_MASTERY] / [KB_PATTERNS] / [SUBJECT_CATALOGS], followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
 
     const memStore = {};
     let lsBlocked = false;
@@ -2286,41 +2915,42 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       try {
         const v = localStorage.getItem(k);
         return v !== null ? v : (k in memStore ? memStore[k] : defVal);
-      } catch (e) {
-        lsBlocked = true;
-        return k in memStore ? memStore[k] : defVal;
-      }
+      } catch (e) { lsBlocked = true; return k in memStore ? memStore[k] : defVal; }
     }
     function safeSet(k, v) {
       memStore[k] = v;
-      try {
-        localStorage.setItem(k, v);
-        lsBlocked = false;
-        return true;
-      } catch (e) {
-        lsBlocked = true;
-        return false;
-      }
+      try { localStorage.setItem(k, v); lsBlocked = false; return true; }
+      catch (e) { lsBlocked = true; return false; }
     }
     function safeDel(k) {
       delete memStore[k];
       try { localStorage.removeItem(k); } catch (e) {}
     }
 
+    let activeExam = (DATA.exams && DATA.exams[0]) || "sbi-po";
     let activeSubject = "all";
     let activeQuery = "";
     let activeSemQuery = "";
     let activeDocQuery = "";
     let activeSearchSubj = "all-study";
-    let searchItems = null;
+    let activeSearchTopicKey = "";
     const selectedPacks = new Set();
     const selectedExtraUrls = new Set();
+
+    // Lazy shard cache (backed by Browser Cache API keyed by DATA.build_id -> 0 KB repeat 4G loads!)
+    const shardCache = {};
+    let catalogObj = null;
+    let fdeRouterObj = null;
+    let muveraTables = null;
+    let lastDeepPhotoVecs = null;
+    let lastSmartBundlePayload = null;
 
     const SPEAK_LOGS_KEY = "ai_kb_speaking_logs_v1";
     const BROWSER_KEY_STORE = "ai_kb_browser_gemini_key";
     const LIVE_TOGGLE_STORE = "ai_kb_live_coach_enabled";
     const INIT_TOGGLE_STORE = "ai_kb_initiation_mode";
     const COACH_MODE_STORE = "ai_kb_coach_mode_v2";
+    const G4_RATE_STORE = "ai_kb_g4_sample_rate";
     const PHONIC_TOKEN_STORE = "ai_kb_phonic_session_token";
     const PHONIC_MINTER_STORE = "ai_kb_phonic_minter_url";
 
@@ -2335,16 +2965,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     let firstVoiceMs = null;
     let lastStartDelaySec = null;
     let lastDurationSec = 0;
-
     let blitzActive = false;
     let blitzCount = 0;
     let blitzNotes = [];
-
     let lite4gActive = false;
     let lite4gHistory = [];
     let speechRec = null;
     let lite4gTurnRec = null;
-
     let liveWs = null;
     let liveEngine = "";
     let liveStreamCtx = null;
@@ -2357,7 +2984,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     let activePlayNodes = [];
 
     document.getElementById("subInfo").textContent =
-      `${DATA.repo} • ${DATA.packs.length} pack(s) (<=30KB · Oldest-First) • ${(DATA.sidx_shards || []).length} catalog(s) • Prelims in ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
+      `${DATA.repo} • ${(DATA.topics || []).length} study topic(s) • ${DATA.packs.length} pack(s) (<=30KB) • Prelims ${DATA.journey.prelims_days}d • Built ${DATA.built}`;
 
     function esc(s) {
       return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -2369,40 +2996,63 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       btn.dataset.origLabel = prev;
       btn.classList.add("copied");
       btn.textContent = label;
-      setTimeout(() => {
-        btn.classList.remove("copied");
-        btn.textContent = btn.dataset.origLabel;
-      }, 1500);
+      setTimeout(() => { btn.classList.remove("copied"); btn.textContent = btn.dataset.origLabel; }, 1500);
     }
 
     async function copyText(txt, btn) {
-      try {
-        await navigator.clipboard.writeText(txt);
-      } catch {
+      try { await navigator.clipboard.writeText(txt); }
+      catch {
         const ta = document.createElement("textarea");
-        ta.value = txt;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
+        ta.value = txt; document.body.appendChild(ta); ta.select();
+        document.execCommand("copy"); ta.remove();
       }
       flashBtn(btn, "Copied ✓");
     }
 
+    async function fetchJsonCached(relPath) {
+      if (!relPath) return null;
+      if (shardCache[relPath]) return shardCache[relPath];
+      const verUrl = `${relPath}?v=${encodeURIComponent(DATA.build_id || DATA.built)}`;
+      try {
+        if ("caches" in window) {
+          const cache = await caches.open("ai-kb-v5-" + (DATA.build_id || DATA.built));
+          const hit = await cache.match(verUrl);
+          if (hit) {
+            const j = await hit.json();
+            shardCache[relPath] = j;
+            return j;
+          }
+          const resp = await fetch(verUrl);
+          if (resp.ok) {
+            cache.put(verUrl, resp.clone()).catch(() => {});
+            const j = await resp.json();
+            shardCache[relPath] = j;
+            return j;
+          }
+        } else {
+          const resp = await fetch(verUrl);
+          if (resp.ok) {
+            const j = await resp.json();
+            shardCache[relPath] = j;
+            return j;
+          }
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    async function ensureSearchBootstrap() {
+      if (!catalogObj) catalogObj = await fetchJsonCached("_ai_bundles/idx/catalog.json");
+      if (!shardCache["_ai_bundles/idx/general.json"]) await fetchJsonCached("_ai_bundles/idx/general.json");
+      if (!fdeRouterObj && catalogObj?.fde_router) fdeRouterObj = await fetchJsonCached(catalogObj.fde_router);
+    }
+
     function speakLocal(text, onEnd, cancelPrev = true) {
       let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        if (onEnd) onEnd();
-      };
+      const finish = () => { if (done) return; done = true; if (onEnd) onEnd(); };
       const clean = String(text || "").trim();
-      if (!clean || !("speechSynthesis" in window)) {
-        finish();
-        return;
-      }
-      const fallbackMs = Math.min(9000, Math.max(1600, clean.length * 75));
-      const guard = setTimeout(finish, fallbackMs);
+      if (!clean || !("speechSynthesis" in window)) { finish(); return; }
+      const guard = setTimeout(finish, Math.min(9000, Math.max(1600, clean.length * 75)));
       try {
         if (cancelPrev) window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(clean);
@@ -2414,34 +3064,37 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         u.onend = () => { clearTimeout(guard); finish(); };
         u.onerror = () => { clearTimeout(guard); finish(); };
         window.speechSynthesis.speak(u);
-      } catch (e) {
-        clearTimeout(guard);
-        finish();
-      }
+      } catch (e) { clearTimeout(guard); finish(); }
+    }
+
+    function switchMode(mode) {
+      document.querySelectorAll(".mode-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
+      ["packs", "search", "semantic", "journey", "audio"].forEach(m => {
+        document.getElementById("view-" + m).classList.toggle("hidden", m !== mode);
+      });
+      if (mode === "search") openSearchTab();
+      if (mode === "audio") initAudioAndSpeakingUI();
     }
 
     document.querySelectorAll(".mode-btn").forEach(btn => {
-      btn.onclick = async () => {
-        document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
-        btn.classList.add("active");
-        const mode = btn.dataset.mode;
-        ["packs", "semantic", "search", "journey", "audio"].forEach(m => {
-          document.getElementById("view-" + m).classList.toggle("hidden", m !== mode);
-        });
-        if (mode === "search") {
-          if (!searchItems) {
-            try {
-              const resp = await fetch("_ai_bundles/search-index.json");
-              const payload = await resp.json();
-              searchItems = payload.items || [];
-            } catch { searchItems = []; }
-          }
-          renderSearchSubjTabs();
-          renderDocSearch();
-        }
-        if (mode === "audio") initAudioAndSpeakingUI();
-      };
+      btn.onclick = () => switchMode(btn.dataset.mode);
     });
+
+    async function openSearchTab() {
+      const st = document.getElementById("searchStatusLine");
+      st.textContent = "Loading search catalog...";
+      await ensureSearchBootstrap();
+      if (activeSearchTopicKey) {
+        const tc = (catalogObj?.topics || []).find(t => t.topic_key === activeSearchTopicKey);
+        if (tc) {
+          await fetchJsonCached(tc.idx_path);
+          if (tc.vecs_path) fetchJsonCached(tc.vecs_path);
+        }
+      }
+      renderSearchSubjTabs();
+      renderSearchTopicTabs();
+      runHybridSearch(false);
+    }
 
     function renderQuick() {
       const root = document.getElementById("quickBar");
@@ -2455,10 +3108,24 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       ];
       items.forEach(it => {
         const btn = document.createElement("button");
-        btn.className = it.cls;
-        btn.textContent = it.label;
+        btn.className = it.cls; btn.textContent = it.label;
         btn.onclick = () => it.fn(btn);
         root.appendChild(btn);
+      });
+    }
+
+    function renderExamTabs() {
+      const box = document.getElementById("examTabs");
+      const exams = DATA.exams || [];
+      if (exams.length <= 1) { box.classList.add("hidden"); return; }
+      box.classList.remove("hidden");
+      box.innerHTML = "";
+      exams.forEach(ex => {
+        const b = document.createElement("button");
+        b.className = "chip" + (activeExam === ex ? " active" : "");
+        b.textContent = "Exam: " + ex.toUpperCase();
+        b.onclick = () => { activeExam = ex; renderExamTabs(); renderList(); };
+        box.appendChild(b);
       });
     }
 
@@ -2478,6 +3145,101 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         b.onclick = () => { activeSubject = s.slug; renderTabs(); renderList(); };
         tabs.appendChild(b);
       });
+    }
+
+    function buildTopicCard(tc) {
+      const card = document.createElement("div");
+      card.className = "card";
+      const sessList = (DATA.packs || []).filter(p => p.topic_key === tc.topic_key && p.kind === "subtopic");
+      const l1l2 = [...(tc.l1_url ? [tc.l1_url] : []), ...(tc.l2_urls || [])].slice(0, 6);
+
+      const row = document.createElement("div");
+      row.className = "row";
+      const left = document.createElement("div");
+      left.innerHTML = `
+        <div class="title">${esc(tc.title)}</div>
+        <div class="meta">
+          <span class="badge">${esc(tc.subject_label)}</span>
+          ${tc.sessions_count} session(s) • ${tc.parts_count} raw part(s) • ~${tc.est_tokens_k}K tokens
+        </div>`;
+
+      const btns = document.createElement("div");
+      btns.className = "btns";
+      if (tc.resume_urls && tc.resume_urls.length) {
+        const rb = document.createElement("button");
+        rb.className = "good-btn";
+        rb.textContent = `🚀 Resume (${tc.resume_urls.length})`;
+        rb.onclick = () => copyText(tc.resume_urls.join("\n") + "\n\n" + RESUME_LINE, rb);
+        btns.appendChild(rb);
+      }
+      if (l1l2.length) {
+        const lb = document.createElement("button");
+        lb.className = "copy-btn";
+        lb.textContent = `📚 L1+L2 (${l1l2.length})`;
+        lb.onclick = () => copyText(l1l2.join("\n") + "\n\n" + PROMPT_LINE, lb);
+        btns.appendChild(lb);
+      }
+      const sb = document.createElement("button");
+      sb.className = "idx-btn copy-btn";
+      sb.textContent = "🔎 Search";
+      sb.onclick = () => {
+        activeSearchSubj = tc.subject;
+        activeSearchTopicKey = tc.topic_key;
+        switchMode("search");
+      };
+      btns.appendChild(sb);
+
+      row.appendChild(left);
+      row.appendChild(btns);
+      card.appendChild(row);
+
+      if (sessList.length || (tc.raw_index_urls && tc.raw_index_urls.length)) {
+        const det = document.createElement("details");
+        const sum = document.createElement("summary");
+        sum.textContent = `Sessions (${sessList.length}) & Topic Raw Index ▾`;
+        det.appendChild(sum);
+
+        if (tc.raw_index_urls && tc.raw_index_urls.length) {
+          const idxDiv = document.createElement("div");
+          idxDiv.className = "parts";
+          const b = document.createElement("button");
+          b.className = "batch-btn";
+          b.textContent = `Copy Topic Raw Index (${tc.raw_index_urls.length} URL)`;
+          b.onclick = () => copyText(tc.raw_index_urls.join("\n") + "\n\n" + TOPIC_INDEX_LINE, b);
+          idxDiv.appendChild(b);
+          det.appendChild(idxDiv);
+        }
+
+        sessList.forEach((sp, i) => {
+          const sRow = document.createElement("div");
+          sRow.className = "row";
+          sRow.style.marginTop = "8px";
+          sRow.style.paddingTop = "6px";
+          sRow.style.borderTop = "1px solid var(--border)";
+          sRow.innerHTML = `<div><div class="meta"><b>S${i + 1}:</b> ${esc(sp.title)} (${sp.urls.length} parts, ${sp.kb.toFixed(0)} KB)</div></div>`;
+          const sBtns = document.createElement("div");
+          sBtns.className = "btns";
+          if (sp.urls.length > MAX_URLS && sp.index_urls?.length) {
+            const bi = document.createElement("button");
+            bi.className = "batch-btn"; bi.textContent = "Index";
+            bi.onclick = () => copyText(sp.index_urls.join("\n") + "\n\n" + TOPIC_INDEX_LINE, bi);
+            sBtns.appendChild(bi);
+          } else {
+            const bc = document.createElement("button");
+            bc.className = "batch-btn"; bc.textContent = `Copy (${sp.urls.length})`;
+            bc.onclick = () => copyText(sp.urls.join("\n") + "\n\n" + PROMPT_LINE, bc);
+            sBtns.appendChild(bc);
+          }
+          const bTail = document.createElement("button");
+          bTail.className = "part-btn"; bTail.textContent = "Tail";
+          bTail.onclick = () => copyText(sp.urls.slice(-2).join("\n") + "\n\n" + PROMPT_LINE, bTail);
+          sBtns.appendChild(bTail);
+          sRow.appendChild(sBtns);
+          det.appendChild(sRow);
+        });
+        card.appendChild(det);
+      }
+      return card;
     }
 
     function buildCard(pack) {
@@ -2508,33 +3270,26 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       const btns = document.createElement("div");
       btns.className = "btns";
-
       if (pack.resume_urls && pack.resume_urls.length > 0) {
         const resBtn = document.createElement("button");
         resBtn.className = "good-btn";
-        resBtn.title = "Copy Mentor Core + Topic Mastery + Latest Session Tail to resume seamlessly";
         resBtn.textContent = `🚀 Resume (${pack.resume_urls.length})`;
         resBtn.onclick = () => copyText(pack.resume_urls.join("\n") + "\n\n" + RESUME_LINE, resBtn);
         btns.appendChild(resBtn);
       }
-
       if (overLimit && hasIndex) {
         const idxBtn = document.createElement("button");
-        idxBtn.className = "copy-btn idx-btn";
-        idxBtn.textContent = "Copy Index";
+        idxBtn.className = "copy-btn idx-btn"; idxBtn.textContent = "Copy Index";
         idxBtn.onclick = () => copyText(pack.index_urls.join("\n") + "\n\n" + TOPIC_INDEX_LINE, idxBtn);
         btns.appendChild(idxBtn);
       } else {
         const copyBtn = document.createElement("button");
-        copyBtn.className = "copy-btn";
-        copyBtn.textContent = "Copy";
+        copyBtn.className = "copy-btn"; copyBtn.textContent = "Copy";
         copyBtn.onclick = () => copyText(pack.urls.join("\n") + "\n\n" + PROMPT_LINE, copyBtn);
         btns.appendChild(copyBtn);
       }
-
       if (pack.related && pack.related.length > 0) {
         const linkBtn = document.createElement("button");
-        linkBtn.title = "Copy pack + top semantic cross-folder links";
         linkBtn.textContent = "+Links";
         linkBtn.onclick = () => {
           const combined = Array.from(new Set([...pack.urls.slice(0, 15), ...pack.related.map(r => r.url)])).slice(0, MAX_URLS);
@@ -2542,15 +3297,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         };
         btns.appendChild(linkBtn);
       }
-
       const selBtn = document.createElement("button");
       selBtn.className = "sel-btn" + (isSel ? " on" : "");
       selBtn.textContent = isSel ? "✓ Added" : "+";
       selBtn.onclick = () => {
         if (selectedPacks.has(pack.name)) selectedPacks.delete(pack.name);
         else selectedPacks.add(pack.name);
-        renderList();
-        updateMixBar();
+        renderList(); updateMixBar();
       };
       btns.appendChild(selBtn);
 
@@ -2563,44 +3316,38 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         if (overLimit) det.open = true;
         const sum = document.createElement("summary");
         sum.textContent = overLimit
-          ? `Parts (${pack.urls.length} URLs — use Copy Index or copy 20-URL batch)`
+          ? `Parts (${pack.urls.length} URLs — use Copy Index or 20-URL batch)`
           : `Files/Topics (${fTitles.length || pack.files.length}) • ${pack.urls.length} URL(s)`;
         det.appendChild(sum);
-
         if (fTitles.length) {
           const fList = document.createElement("div");
           fList.className = "meta";
           fList.innerHTML = `<b>Included:</b> ${esc(fTitles.join(" · "))}`;
           det.appendChild(fList);
         }
-
         if (overLimit) {
           const batchWrap = document.createElement("div");
           batchWrap.className = "parts";
           for (let start = 0; start < pack.urls.length; start += MAX_URLS) {
             const slice = pack.urls.slice(start, start + MAX_URLS);
             const b = document.createElement("button");
-            b.className = "batch-btn";
-            b.textContent = `Batch P${start + 1}–P${start + slice.length}`;
+            b.className = "batch-btn"; b.textContent = `Batch P${start + 1}–P${start + slice.length}`;
             b.onclick = () => copyText(slice.join("\n") + "\n\n" + PROMPT_LINE, b);
             batchWrap.appendChild(b);
           }
           det.appendChild(batchWrap);
         }
-
         if (pack.urls.length > 1) {
           const partsDiv = document.createElement("div");
           partsDiv.className = "parts";
           pack.urls.forEach((u, i) => {
             const pb = document.createElement("button");
-            pb.className = "part-btn";
-            pb.textContent = `P${i + 1}`;
+            pb.className = "part-btn"; pb.textContent = `P${i + 1}`;
             pb.onclick = () => copyText(u + "\n\n" + PROMPT_LINE, pb);
             partsDiv.appendChild(pb);
           });
           det.appendChild(partsDiv);
         }
-
         if (pack.related && pack.related.length) {
           const ul = document.createElement("ul");
           ul.className = "rel-list";
@@ -2620,22 +3367,37 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const root = document.getElementById("listRoot");
       root.innerHTML = "";
       const q = activeQuery.trim().toLowerCase();
+
+      // 1. Clean 2-Level Topic Cards first
+      const topics = (DATA.topics || []).filter(tc => {
+        if (tc.exam && tc.exam !== activeExam) return false;
+        if (activeSubject !== "all" && tc.subject !== activeSubject) return false;
+        if (!q) return true;
+        return tc.title.toLowerCase().includes(q) || tc.subject_label.toLowerCase().includes(q);
+      });
+      if (topics.length) {
+        const h = document.createElement("div");
+        h.className = "section-title";
+        h.textContent = `Study Topics (${topics.length} · 2-Level Continuity)`;
+        root.appendChild(h);
+        topics.forEach(tc => root.appendChild(buildTopicCard(tc)));
+      }
+
+      const topicOwnedKeys = new Set((DATA.topics || []).map(t => t.topic_key));
       const filtered = DATA.packs.filter(p => {
+        if (p.exam && p.exam !== activeExam && p.subject !== "distilled" && p.subject !== "miscellaneous") return false;
+        if (p.kind === "subtopic" && p.topic_key && topicOwnedKeys.has(p.topic_key) && !q) return false;
         if (activeSubject !== "all" && p.subject !== activeSubject && p.source_subject !== activeSubject) return false;
         if (!q) return true;
         return p.title.toLowerCase().includes(q) || p.subject_label.toLowerCase().includes(q) ||
           (p.file_titles || []).some(t => t.toLowerCase().includes(q)) ||
           p.files.some(f => f.toLowerCase().includes(q));
       });
-      if (!filtered.length) {
-        root.innerHTML = `<div class="card"><div class="meta">No matching packs found.</div></div>`;
-        return;
-      }
+
       const sections = [
-        ["topic_rollup", "Topic Mastery & Session Continuity (🚀 Resume Ready)"],
-        ["distilled", "Distilled Knowledge & KB Patterns"],
-        ["subject", "Subject Packs (<=30 KB · Oldest-First)"],
-        ["subtopic", "Topic, Chapter & Mega-Session Packs"],
+        ["distilled", "Distilled Digests & KB Examiner Patterns"],
+        ["subject", "Subject Bundles (Compact & Short Chats)"],
+        ["subtopic", "Compendium Chapters & Standalone Packs"],
         ["custom", "Custom Combos (packs.json)"]
       ];
       sections.forEach(([kind, heading]) => {
@@ -2646,6 +3408,542 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         h.textContent = `${heading} (${items.length})`;
         root.appendChild(h);
         items.forEach(p => root.appendChild(buildCard(p)));
+      });
+
+      if (!topics.length && !filtered.length) {
+        root.innerHTML = `<div class="card"><div class="meta">No matching topics or packs found.</div></div>`;
+      }
+    }
+
+    // ===== 2-Stage MUVERA + Multi-Vector Chamfer + BM25F + Fuzzy + RRF + MMR Search Engine =====
+    const SYNONYMS = {
+      "rbi": ["reserve", "bank", "monetary", "mpc"],
+      "di": ["data", "interpretation", "chart", "table", "graph"],
+      "si": ["simple", "interest"],
+      "ci": ["compound", "interest"],
+      "tsd": ["time", "speed", "distance", "train", "boat"],
+      "nbfc": ["non", "banking", "co-lending", "finance"],
+      "rc": ["reading", "comprehension", "passage"],
+      "ga": ["general", "awareness", "banking", "current"],
+      "ge": ["group", "exercise", "discussion"],
+      "pct": ["percentage", "percent"],
+      "percent": ["percentage", "pct"],
+      "p&l": ["profit", "loss", "discount", "markup"]
+    };
+
+    function tokenizeQuery(q) {
+      const raw = String(q || "").toLowerCase().split(/[^a-z0-9_.\-%]+/).filter(Boolean);
+      const out = [];
+      raw.forEach(t => {
+        out.push(t);
+        if (SYNONYMS[t]) SYNONYMS[t].forEach(s => out.push(s));
+      });
+      return Array.from(new Set(out));
+    }
+
+    function editDistLE(a, b, maxD) {
+      if (Math.abs(a.length - b.length) > maxD) return false;
+      const dp = Array(b.length + 1).fill(0).map((_, i) => i);
+      for (let i = 1; i <= a.length; i++) {
+        let prev = i - 1;
+        dp[0] = i;
+        let rowMin = i;
+        for (let j = 1; j <= b.length; j++) {
+          const tmp = dp[j];
+          dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+          prev = tmp;
+          if (dp[j] < rowMin) rowMin = dp[j];
+        }
+        if (rowMin > maxD) return false;
+      }
+      return dp[b.length] <= maxD;
+    }
+
+    function bm25fScore(item, tokens, rawQ) {
+      if (!tokens.length) return { score: item.kind === "topic_rollup" ? 12 : (item.kind === "core" ? 10 : 1), hits: [] };
+      const fTitle = `${item.title} ${(item.subtypes || []).join(" ")} ${(item.hooks || []).join(" ")}`.toLowerCase();
+      const fQs = (item.questions || []).join(" | ").toLowerCase();
+      const fMeta = `${(item.shifts || []).join(" ")} ${(item.concepts || []).join(" ")} ${(item.keywords || []).join(" ")}`.toLowerCase();
+      const fBody = `${(item.numbers || []).join(" ")} ${item.summary || ""}`.toLowerCase();
+      const allWords = `${fTitle} ${fQs} ${fMeta}`.split(/[^a-z0-9_.\-%]+/).filter(w => w.length >= 3);
+
+      let sc = 0;
+      const hits = [];
+      if (rawQ.length >= 4 && fTitle.includes(rawQ)) { sc += 32; hits.push("Title/Hook Phrase"); }
+      if (rawQ.length >= 4 && fQs.includes(rawQ)) { sc += 26; hits.push("Exact Question Phrase"); }
+
+      tokens.forEach(t => {
+        let matched = false;
+        if (fTitle.includes(t)) { sc += 4.5 * 3; matched = true; }
+        if (fQs.includes(t)) {
+          sc += 3.5 * 3;
+          matched = true;
+          if (hits.length < 3) {
+            const qm = (item.questions || []).find(q => q.toLowerCase().includes(t));
+            if (qm) hits.push(`Q: "${qm.slice(0, 42)}..."`);
+          }
+        }
+        if (fMeta.includes(t)) { sc += 3.0 * 2.5; matched = true; }
+        if (fBody.includes(t)) { sc += 2.0 * 2; matched = true; }
+        if (!matched && t.length >= 4) {
+          const maxD = t.length >= 7 ? 2 : 1;
+          if (allWords.some(w => Math.abs(w.length - t.length) <= maxD && editDistLE(t, w, maxD))) {
+            sc += 4.5;
+          }
+        }
+      });
+      if (sc > 0 && item.kind === "topic_rollup") sc += 2.5;
+      return { score: sc, hits };
+    }
+
+    function getMuveraTables() {
+      if (muveraTables) return muveraTables;
+      const cfg = fdeRouterObj || {};
+      const dim = cfg.mrl_dim || 256, reps = cfg.reps || 16, ksim = cfg.ksim || 5, proj = cfg.proj || 2;
+      let state = (cfg.seed || 0x9E3779B9) >>> 0;
+      function nextU32() {
+        state = (state ^ ((state << 13) >>> 0)) >>> 0;
+        state = (state ^ (state >>> 17)) >>> 0;
+        state = (state ^ ((state << 5) >>> 0)) >>> 0;
+        return state >>> 0;
+      }
+      const hMats = [], sVecs = [], pMaps = [];
+      for (let r = 0; r < reps; r++) {
+        const hr = [];
+        for (let k = 0; k < ksim; k++) {
+          const row = new Float32Array(dim);
+          for (let j = 0; j < dim; j++) row[j] = (nextU32() & 1) ? 1.0 : -1.0;
+          hr.push(row);
+        }
+        hMats.push(hr);
+        const sv = new Float32Array(dim);
+        for (let j = 0; j < dim; j++) sv[j] = (nextU32() & 1) ? 1.0 : -1.0;
+        sVecs.push(sv);
+        const pm = new Uint8Array(dim);
+        for (let j = 0; j < dim; j++) pm[j] = nextU32() & 1;
+        pMaps.push(pm);
+      }
+      muveraTables = { dim, reps, ksim, proj, nBuckets: 1 << ksim, fdeDim: reps * (1 << ksim) * proj, hMats, sVecs, pMaps };
+      return muveraTables;
+    }
+
+    function decodeInt8B64(b64, scale) {
+      const bin = atob(b64);
+      const out = new Float32Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        let v = bin.charCodeAt(i);
+        if (v > 127) v -= 256;
+        out[i] = v * scale;
+      }
+      return out;
+    }
+
+    function dotFloat(a, b) {
+      let s = 0;
+      for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+      return s;
+    }
+
+    function ballCarving(vecs, cosThresh = 0.85) {
+      const kept = [];
+      for (const v of vecs) {
+        if (!kept.some(k => dotFloat(k, v) >= cosThresh)) kept.push(v);
+      }
+      return kept;
+    }
+
+    function buildQueryMuveraFDE(queryVecs256) {
+      const mt = getMuveraTables();
+      const fde = new Float32Array(mt.fdeDim);
+      for (let r = 0; r < mt.reps; r++) {
+        const hr = mt.hMats[r], sr = mt.sVecs[r], pr = mt.pMaps[r];
+        const base = r * mt.nBuckets * mt.proj;
+        for (const q of queryVecs256) {
+          let b = 0;
+          for (let k = 0; k < mt.ksim; k++) {
+            if (dotFloat(hr[k], q) >= 0) b |= (1 << k);
+          }
+          let sk0 = 0, sk1 = 0;
+          for (let j = 0; j < mt.dim; j++) {
+            const val = sr[j] * q[j];
+            if (pr[j] === 0) sk0 += val; else sk1 += val;
+          }
+          fde[base + b * 2] += sk0;
+          fde[base + b * 2 + 1] += sk1;
+        }
+      }
+      let nrm = 0;
+      for (let i = 0; i < fde.length; i++) nrm += fde[i] * fde[i];
+      nrm = Math.sqrt(nrm) || 1.0;
+      for (let i = 0; i < fde.length; i++) fde[i] /= nrm;
+      return fde;
+    }
+
+    function decomposeQueryClauses(qText) {
+      const clauses = [qText];
+      const parts = qText.split(/[,;+]|(?:\s+(?:where|and|vs|with|but)\s+)/i).map(s => s.trim()).filter(s => s.length >= 4);
+      parts.slice(0, 3).forEach(p => { if (!clauses.includes(p)) clauses.push(p); });
+      if (/trap|mistake|fail|wrong|slow|habit|x=100|assum/i.test(qText) && clauses.length < 5) {
+        clauses.push("thought process habit trap mistake correction: " + qText);
+      }
+      return clauses.slice(0, 5);
+    }
+
+    async function embedQueryFanOut(qText, photoObj) {
+      const key = safeGet(BROWSER_KEY_STORE, "").trim();
+      if (!key) return null;
+
+      if (photoObj) {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent?key=${encodeURIComponent(key)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: "models/gemini-embedding-2",
+              content: {
+                parts: [
+                  { text: `task: search result | query: ${qText || "Find matching SBI PO problem, formula, shortcut, or solution"}` },
+                  { inlineData: { mimeType: photoObj.mime, data: photoObj.b64 } }
+                ]
+              },
+              outputDimensionality: 256
+            })
+          }
+        );
+        const data = await resp.json();
+        const vals = data.embedding?.values;
+        if (!vals) return null;
+        let nrm = Math.sqrt(vals.reduce((a, b) => a + b * b, 0)) || 1.0;
+        return [new Float32Array(vals.map(v => v / nrm))];
+      }
+
+      const clauses = decomposeQueryClauses(qText);
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:batchEmbedContents?key=${encodeURIComponent(key)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            requests: clauses.map(c => ({
+              model: "models/gemini-embedding-2",
+              content: { parts: [{ text: `task: search result | query: ${c}` }] },
+              outputDimensionality: 256
+            }))
+          })
+        }
+      );
+      const data = await resp.json();
+      const rawVecs = (data.embeddings || []).map(e => {
+        const v = e.values || [];
+        let nrm = Math.sqrt(v.reduce((a, b) => a + b * b, 0)) || 1.0;
+        return new Float32Array(v.map(x => x / nrm));
+      }).filter(v => v.length === 256);
+      return rawVecs.length ? ballCarving(rawVecs, 0.85) : null;
+    }
+
+    function renderSearchSubjTabs() {
+      const box = document.getElementById("docSearchSubjTabs");
+      box.innerHTML = "";
+      const opts = [["all-study", "All Study (No Misc)"], ["all", "Everything"]];
+      DATA.subjects.forEach(s => { if (s.slug !== "custom" && s.slug !== "distilled") opts.push([s.slug, s.label]); });
+      opts.forEach(([key, label]) => {
+        const b = document.createElement("button");
+        b.className = "chip" + (activeSearchSubj === key ? " active" : "");
+        b.textContent = label;
+        b.onclick = () => {
+          activeSearchSubj = key;
+          activeSearchTopicKey = "";
+          renderSearchSubjTabs();
+          renderSearchTopicTabs();
+          runHybridSearch(false);
+        };
+        box.appendChild(b);
+      });
+    }
+
+    function renderSearchTopicTabs() {
+      const box = document.getElementById("docSearchTopicTabs");
+      box.innerHTML = "";
+      const topics = (catalogObj?.topics || DATA.topics || []).filter(t => {
+        if (activeSearchSubj === "all" || activeSearchSubj === "all-study") return true;
+        return t.subject === activeSearchSubj;
+      });
+      if (!topics.length) return;
+      const allT = document.createElement("button");
+      allT.className = "chip" + (!activeSearchTopicKey ? " active" : "");
+      allT.textContent = "All Topics";
+      allT.onclick = () => { activeSearchTopicKey = ""; renderSearchTopicTabs(); runHybridSearch(false); };
+      box.appendChild(allT);
+
+      topics.forEach(tc => {
+        const b = document.createElement("button");
+        b.className = "chip" + (activeSearchTopicKey === tc.topic_key ? " active" : "");
+        b.textContent = tc.title;
+        b.onclick = async () => {
+          activeSearchTopicKey = tc.topic_key;
+          renderSearchTopicTabs();
+          await fetchJsonCached(tc.idx_path);
+          if (tc.vecs_path) fetchJsonCached(tc.vecs_path);
+          runHybridSearch(false);
+        };
+        box.appendChild(b);
+      });
+    }
+
+    async function runHybridSearch(useDeepVectors, photoObj = null) {
+      await ensureSearchBootstrap();
+      const qRaw = activeDocQuery.trim();
+      const qLow = qRaw.toLowerCase();
+      const tokens = tokenizeQuery(qLow);
+      const st = document.getElementById("searchStatusLine");
+      const root = document.getElementById("docSearchRoot");
+      const banner = document.getElementById("smartBundleBanner");
+
+      let queryVecs = photoObj ? lastDeepPhotoVecs : null;
+      if (useDeepVectors && (qRaw || photoObj)) {
+        const key = safeGet(BROWSER_KEY_STORE, "").trim();
+        if (!key) {
+          st.textContent = "Save your Browser-Only Gemini Key in 🎙️ Audio & Interview to unlock MUVERA Deep Search (offline BM25F active).";
+        } else {
+          st.textContent = photoObj ? "Embedding question photo via gemini-embedding-2..." : "Running Query Fan-Out + Ball Carving + Stage 1 MUVERA FDE...";
+          try {
+            queryVecs = await embedQueryFanOut(qRaw, photoObj);
+            if (photoObj) lastDeepPhotoVecs = queryVecs;
+          } catch (e) {
+            st.textContent = "Embedding error (" + e.message + ") — showing offline BM25F results.";
+          }
+        }
+      }
+
+      // Stage 1: Pick matching Topic shards
+      let targetTopics = [];
+      const allTopics = (catalogObj?.topics || DATA.topics || []).filter(t => {
+        if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && t.subject !== activeSearchSubj) return false;
+        return true;
+      });
+
+      if (activeSearchTopicKey) {
+        targetTopics = allTopics.filter(t => t.topic_key === activeSearchTopicKey);
+      } else if (queryVecs && fdeRouterObj?.entries?.length) {
+        const fq = buildQueryMuveraFDE(queryVecs);
+        const fdeScores = {};
+        for (const e of fdeRouterObj.entries) {
+          if (e.topic_key === "__general__") continue;
+          if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && e.subject !== activeSearchSubj) continue;
+          const fd = decodeInt8B64(e.b, e.s);
+          const sim = dotFloat(fq, fd);
+          fdeScores[e.topic_key] = Math.max(fdeScores[e.topic_key] || -1, sim);
+        }
+        targetTopics = [...allTopics]
+          .map(t => ({ t, sc: fdeScores[t.topic_key] || 0 }))
+          .sort((a, b) => b.sc - a.sc)
+          .slice(0, 3)
+          .map(x => x.t);
+      } else if (tokens.length) {
+        targetTopics = [...allTopics]
+          .map(t => {
+            const hay = `${t.title} ${t.subject} ${(t.keywords || []).join(" ")}`.toLowerCase();
+            let hits = 0;
+            tokens.forEach(tok => { if (hay.includes(tok)) hits++; });
+            return { t, sc: hits };
+          })
+          .sort((a, b) => b.sc - a.sc)
+          .slice(0, 2)
+          .map(x => x.t);
+      } else {
+        targetTopics = allTopics.slice(0, 2);
+      }
+
+      // Lazy-fetch selected Topic idx + vecs shards in parallel
+      await Promise.all(targetTopics.map(async t => {
+        await fetchJsonCached(t.idx_path);
+        if (queryVecs && t.vecs_path) await fetchJsonCached(t.vecs_path);
+      }));
+      if (queryVecs && catalogObj?.general_vecs) await fetchJsonCached(catalogObj.general_vecs);
+
+      // Gather candidates + compute BM25F and Stage-2 Exact Chamfer (MaxSim)
+      const candidates = [];
+      const addShardCandidates = (idxPath, vecsPath) => {
+        const idxData = shardCache[idxPath];
+        if (!idxData?.items) return;
+        const vecData = vecsPath ? shardCache[vecsPath] : null;
+        let decodedVecs = null;
+        if (queryVecs && vecData?.vecs) {
+          decodedVecs = vecData.vecs.map(v => ({ f: v.f, d: decodeInt8B64(v.b, v.s) }));
+        }
+        idxData.items.forEach((it, idx) => {
+          if (activeSearchSubj === "all-study" && it.subject === "miscellaneous") return;
+          if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && it.subject !== activeSearchSubj) return;
+
+          const bm = bm25fScore(it, tokens, qLow);
+          let chamfer = 0;
+          let vecReason = "";
+          if (queryVecs && decodedVecs && vecData?.p2v?.[idx]?.length) {
+            const pIdxs = vecData.p2v[idx];
+            let bestFacet = "";
+            let bestFacetSim = -1;
+            for (const qv of queryVecs) {
+              let maxP = 0;
+              for (const vi of pIdxs) {
+                const dv = decodedVecs[vi];
+                const sim = Math.max(0, dotFloat(qv, dv.d));
+                if (sim > maxP) maxP = sim;
+                if (sim > bestFacetSim) { bestFacetSim = sim; bestFacet = dv.f; }
+              }
+              chamfer += maxP;
+            }
+            chamfer = chamfer / queryVecs.length;
+            if (bestFacet === "trap") vecReason = "Trap Match";
+            else if (bestFacet === "problems") vecReason = "Problem-Hook Match";
+            else if (bestFacet === "mastery") vecReason = "L1 Mastery Match";
+          }
+          if (tokens.length === 0 && !queryVecs && it.kind !== "topic_rollup" && it.kind !== "core" && !it.is_kb_pattern) {
+            // Keep initial empty view crisp unless topic explicitly selected
+            if (!activeSearchTopicKey && idx > 8) return;
+          }
+          if (!tokens.length || bm.score > 0 || chamfer > 0.35) {
+            candidates.push({ it, bm: bm.score, chamfer, hits: bm.hits, vecReason });
+          }
+        });
+      };
+
+      targetTopics.forEach(t => addShardCandidates(t.idx_path, t.vecs_path));
+      if (!activeSearchTopicKey && catalogObj?.general_idx) {
+        addShardCandidates(catalogObj.general_idx, catalogObj.general_vecs);
+      }
+
+      // Stage 3: Reciprocal Rank Fusion (RRF)
+      const byBm = [...candidates].sort((a, b) => b.bm - a.bm);
+      const byCh = [...candidates].sort((a, b) => b.chamfer - a.chamfer);
+      const bmRank = new Map(byBm.map((c, i) => [c.it.url + "::" + c.it.doc_id, i + 1]));
+      const chRank = new Map(byCh.map((c, i) => [c.it.url + "::" + c.it.doc_id, i + 1]));
+
+      candidates.forEach(c => {
+        const k = c.it.url + "::" + c.it.doc_id;
+        const rB = c.bm > 0 ? (1 / (60 + (bmRank.get(k) || 999))) : 0;
+        const rC = c.chamfer > 0 ? (1 / (60 + (chRank.get(k) || 999))) : 0;
+        c.rrf = rB + (queryVecs ? rC * 1.15 : 0);
+      });
+      candidates.sort((a, b) => b.rrf - a.rrf || b.bm - a.bm || (b.it.date || "").localeCompare(a.it.date || ""));
+
+      // Build 1-Tap L1 + L2 + L3 Bundle with MMR Session Diversity
+      const leadTopic = targetTopics[0] || (catalogObj?.topics || [])[0];
+      if (leadTopic && (candidates.length > 0 || activeSearchTopicKey)) {
+        const l1 = leadTopic.l1_url ? [leadTopic.l1_url] : [];
+        const l2 = (leadTopic.l2_urls || []).slice(0, 3);
+        const maxL3 = Math.max(6, 18 - l1.length - l2.length);
+        const sessCounts = {};
+        const l3Picked = [];
+
+        // MMR-style session diversity dampening so 1 session doesn't steal all L3 slots
+        const pool = candidates
+          .filter(c => (c.it.kind === "subtopic" || c.it.kind === "subject") && !l1.includes(c.it.url) && !l2.includes(c.it.url))
+          .map(c => ({ ...c }));
+
+        while (l3Picked.length < maxL3 && pool.length) {
+          pool.sort((a, b) => {
+            const pa = (sessCounts[a.it.session] || 0) >= 2 ? 0.72 : 1.0;
+            const pb = (sessCounts[b.it.session] || 0) >= 2 ? 0.72 : 1.0;
+            return (b.rrf * pb) - (a.rrf * pa);
+          });
+          const best = pool.shift();
+          if (!l3Picked.some(x => x.it.url === best.it.url)) {
+            l3Picked.push(best);
+            sessCounts[best.it.session] = (sessCounts[best.it.session] || 0) + 1;
+          }
+        }
+
+        // Order L3 with TOP-SCORING parts LAST (right above user's question to prevent lost-in-the-middle!)
+        const l3Urls = l3Picked.reverse().map(x => x.it.url);
+        const allSmart = Array.from(new Set([...l1, ...l2, ...l3Urls])).slice(0, MAX_URLS);
+        lastSmartBundlePayload = allSmart.join("\n") + "\n\n" + SMART_BUNDLE_LINE + "\n" + (qRaw || `Analyze ${leadTopic.title}`);
+
+        banner.classList.remove("hidden");
+        banner.className = "bundle-banner";
+        banner.innerHTML = `
+          <div class="row">
+            <div>
+              <div class="title">⚡ Smart L1+L2+L3 Bundle (${allSmart.length} URLs · ${Object.keys(sessCounts).length} sessions)</div>
+              <div class="meta" style="color:#d1fae5;">
+                <b>${l1.length}</b> L1 Mastery + <b>${l2.length}</b> L2 Digest(s) + <b>${l3Urls.length}</b> Exact Raw Parts (top matches placed last)
+              </div>
+            </div>
+            <div class="btns">
+              <button type="button" class="good-btn" id="copySmartBundleBtn">Copy ${allSmart.length} URLs</button>
+            </div>
+          </div>`;
+        document.getElementById("copySmartBundleBtn").onclick = (ev) => copyText(lastSmartBundlePayload, ev.target);
+      } else {
+        banner.classList.add("hidden");
+      }
+
+      st.textContent = queryVecs
+        ? `MUVERA Stage 1 (${targetTopics.length} topic shards) + Exact Chamfer MaxSim + BM25F RRF (${candidates.length} matches)`
+        : `BM25F + Fuzzy + Question Fingerprints (${candidates.length} matches across ${targetTopics.length} topic shard(s)) — tap 🧠 Deep for vector Chamfer`;
+
+      root.innerHTML = "";
+      if (!qRaw && !queryVecs && (DATA.sidx_shards || []).length) {
+        const shBox = document.createElement("div");
+        shBox.className = "card";
+        shBox.innerHTML = `<div class="title">🔍 AI-Side Catalogs (&lt;=28 KB, Direct URLs)</div><div class="meta">Let AI Studio itself choose URLs in Turn 1:</div><div class="parts"></div>`;
+        const pWrap = shBox.querySelector(".parts");
+        DATA.sidx_shards.forEach(sh => {
+          const b = document.createElement("button");
+          b.className = "batch-btn"; b.textContent = `${sh.label} (${sh.range}, ${sh.kb}KB)`;
+          b.onclick = () => copyText(sh.url + "\n\n" + SIDX_LINE, b);
+          pWrap.appendChild(b);
+        });
+        root.appendChild(shBox);
+      }
+
+      if (!candidates.length) {
+        root.innerHTML += `<div class="card"><div class="meta">No matching parts or chapters found.</div></div>`;
+        return;
+      }
+
+      candidates.slice(0, 30).forEach(({it, chamfer, hits, vecReason }) => {
+        const isSel = selectedExtraUrls.has(it.url);
+        const card = document.createElement("div");
+        card.className = "card" + (isSel ? " selected" : "");
+        const kbStr = it.kb ? ` • ${it.kb} KB` : "";
+        const trStr = it.turn_range ? ` • ${it.turn_range}` : "";
+        const badges = [
+          `<span class="badge">${esc(it.subject)}</span>`,
+          `<span class="badge idx">${esc(it.kind)}</span>`,
+          vecReason ? `<span class="badge hit">${esc(vecReason)} (${chamfer.toFixed(2)})</span>` : "",
+          ...(hits || []).slice(0, 2).map(h => `<span class="badge hit">${esc(h)}</span>`)
+        ].filter(Boolean).join("");
+        const previewLine = (it.hooks && it.hooks.length)
+          ? it.hooks.slice(0, 2).join(" | ")
+          : ((it.sections && it.sections.length) ? it.sections.slice(0, 3).join(" · ") : (it.summary || "").slice(0, 170));
+
+        card.innerHTML = `
+          <div class="row">
+            <div>
+              <div class="title">${esc(it.title)}</div>
+              <div class="meta">${badges} ${esc(it.date)}${trStr}${kbStr}</div>
+              <div class="meta">${esc(previewLine)}</div>
+            </div>
+            <div class="btns">
+              <button type="button" class="copy-btn">Copy</button>
+              <button type="button" class="idx-btn copy-btn">+Related</button>
+              <button type="button" class="sel-btn ${isSel ? "on" : ""}">${isSel ? "✓ Added" : "+"}</button>
+            </div>
+          </div>`;
+        const btns = card.querySelectorAll("button");
+        btns[0].onclick = () => copyText(it.url + "\n\n" + PROMPT_LINE, btns[0]);
+        btns[1].onclick = () => {
+          const urls = Array.from(new Set([it.url, ...(it.related || []).map(r => r.url)])).slice(0, MAX_URLS);
+          copyText(urls.join("\n") + "\n\n" + PROMPT_LINE, btns[1]);
+        };
+        btns[2].onclick = () => {
+          if (selectedExtraUrls.has(it.url)) selectedExtraUrls.delete(it.url);
+          else selectedExtraUrls.add(it.url);
+          runHybridSearch(false);
+          updateMixBar();
+        };
+        root.appendChild(card);
       });
     }
 
@@ -2682,114 +3980,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         btns[1].onclick = () => {
           const all = [c.url, ...(c.source_pack_urls || [])].slice(0, MAX_URLS);
           copyText(all.join("\n") + "\n\n" + PROMPT_LINE, btns[1]);
-        };
-        root.appendChild(card);
-      });
-    }
-
-    function renderSearchSubjTabs() {
-      const box = document.getElementById("docSearchSubjTabs");
-      box.innerHTML = "";
-      const opts = [["all-study", "All Study (No Misc)"], ["all", "Everything"]];
-      DATA.subjects.forEach(s => {
-        if (s.slug !== "custom") opts.push([s.slug, s.label]);
-      });
-      opts.forEach(([key, label]) => {
-        const b = document.createElement("button");
-        b.className = "chip" + (activeSearchSubj === key ? " active" : "");
-        b.textContent = label;
-        b.onclick = () => { activeSearchSubj = key; renderSearchSubjTabs(); renderDocSearch(); };
-        box.appendChild(b);
-      });
-    }
-
-    function renderDocSearch() {
-      const root = document.getElementById("docSearchRoot");
-      root.innerHTML = "";
-
-      const qRaw = activeDocQuery.trim().toLowerCase();
-      if (!qRaw && (DATA.sidx_shards || []).length) {
-        const shBox = document.createElement("div");
-        shBox.className = "card";
-        shBox.innerHTML = `<div class="title">🔍 Subject Search Catalogs (&lt;=28 KB, Direct URLs)</div><div class="meta">Or search above to copy exact parts/patterns/traps in 1 turn with 0 index bloat:</div><div class="parts"></div>`;
-        const pWrap = shBox.querySelector(".parts");
-        DATA.sidx_shards.forEach(sh => {
-          const b = document.createElement("button");
-          b.className = "batch-btn";
-          b.textContent = `${sh.label} (${sh.range}, ${sh.kb}KB)`;
-          b.onclick = () => copyText(sh.url + "\n\n" + SIDX_LINE, b);
-          pWrap.appendChild(b);
-        });
-        root.appendChild(shBox);
-      }
-
-      if (!searchItems) return;
-      const tokens = qRaw ? qRaw.split(/[^a-z0-9_-]+/).filter(Boolean) : [];
-      const scored = [];
-      searchItems.forEach(it => {
-        if (activeSearchSubj === "all-study" && it.subject === "miscellaneous") return;
-        if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && it.subject !== activeSearchSubj) return;
-
-        if (!tokens.length) {
-          scored.push({ sc: it.kind === "topic_rollup" ? 12 : (it.kind === "core" ? 10 : 1), it });
-          return;
-        }
-        const fTitle = `${it.title} ${(it.sections || []).join(" ")}`.toLowerCase();
-        const fKey = `${(it.keywords || []).join(" ")} ${(it.concepts || []).join(" ")} ${(it.prompts || []).join(" ")}`.toLowerCase();
-        const fSum = (it.summary || "").toLowerCase();
-        let sc = 0;
-        let matchedCount = 0;
-        if (qRaw.length >= 4 && fTitle.includes(qRaw)) sc += 30;
-        if (qRaw.length >= 4 && fKey.includes(qRaw)) sc += 18;
-        tokens.forEach(t => {
-          let hit = false;
-          if (fTitle.includes(t)) { sc += 12; hit = true; }
-          if (fKey.includes(t)) { sc += 7; hit = true; }
-          if (fSum.includes(t)) { sc += 2; hit = true; }
-          if (hit) matchedCount++;
-        });
-        if (matchedCount > 0) {
-          sc += matchedCount * 8;
-          if (it.kind === "topic_rollup") sc += 5;
-          else if (it.kind === "subtopic") sc += 3;
-          scored.push({ sc, it });
-        }
-      });
-
-      scored.sort((a, b) => b.sc - a.sc || (b.it.date || "").localeCompare(a.it.date || ""));
-      if (!scored.length) {
-        root.innerHTML += `<div class="card"><div class="meta">No matching parts, patterns, or chapters found.</div></div>`;
-        return;
-      }
-      scored.slice(0, 35).forEach(({ it }) => {
-        const isSel = selectedExtraUrls.has(it.url);
-        const card = document.createElement("div");
-        card.className = "card" + (isSel ? " selected" : "");
-        const kbStr = it.kb ? ` • ${it.kb} KB` : "";
-        card.innerHTML = `
-          <div class="row">
-            <div>
-              <div class="title">${esc(it.title)}</div>
-              <div class="meta"><span class="badge">${esc(it.subject)}</span><span class="badge idx">${esc(it.kind)}</span>${esc(it.date)}${kbStr}</div>
-              <div class="meta">${esc((it.sections || []).slice(0, 3).join(" · ") || (it.summary || "").slice(0, 180))}</div>
-            </div>
-            <div class="btns">
-              <button class="copy-btn">Copy</button>
-              <button class="idx-btn copy-btn">+Related</button>
-              <button class="sel-btn ${isSel ? "on" : ""}">${isSel ? "✓ Added" : "+"}</button>
-            </div>
-          </div>`;
-        const btns = card.querySelectorAll("button");
-        btns[0].onclick = () => copyText(it.url + "\n\n" + PROMPT_LINE, btns[0]);
-        btns[1].onclick = () => {
-          const urls = Array.from(new Set([it.url, ...(it.related || []).map(r => r.url)])).slice(0, MAX_URLS);
-          copyText(urls.join("\n") + "\n\n" + PROMPT_LINE, btns[1]);
-        };
-        btns[2].onclick = () => {
-          if (selectedExtraUrls.has(it.url)) selectedExtraUrls.delete(it.url);
-          else selectedExtraUrls.add(it.url);
-          renderDocSearch();
-          updateMixBar();
         };
         root.appendChild(card);
       });
@@ -2869,13 +4059,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const mask = key.length > 10 ? `${key.slice(0, 6)}...${key.slice(-4)}` : "****";
         statusEl.className = lsBlocked ? "meta warn-txt" : "meta ok-txt";
         statusEl.textContent = lsBlocked
-          ? `✓ Key active for this tab (${mask}) — browser blocked persistent localStorage.`
-          : `✓ Saved locally (${mask}) — unlocked below!`;
+          ? `✓ Key active for this tab (${mask}) — browser blocked persistent storage.`
+          : `✓ Saved locally (${mask}) — Deep Search, Photo Search & Live Coach unlocked!`;
       } else {
         statusEl.className = "meta";
         statusEl.textContent = "Paste your Gemini API key above and tap Save Key Locally.";
       }
 
+      document.getElementById("g4RateWrap").classList.toggle("hidden", mode !== "gemini4-live");
       document.getElementById("phonicConfigDetails").classList.toggle("hidden", mode !== "phonic-11");
       const pToken = safeGet(PHONIC_TOKEN_STORE, "").trim();
       const pMinter = safeGet(PHONIC_MINTER_STORE, "").trim();
@@ -2909,7 +4100,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const root = document.getElementById("audioTracksRoot");
       const tracks = (DATA.audio && DATA.audio.tracks) || [];
       if (!tracks.length) {
-        root.innerHTML = `<div class="card"><div class="meta">No Gemini Audio Overviews generated yet. Run the GitHub workflow to build today's MP3 briefings.</div></div>`;
+        root.innerHTML = `<div class="card"><div class="meta">No Gemini Audio Overviews generated yet. Run the workflow to build today's MP3 briefings.</div></div>`;
         return;
       }
       root.innerHTML = "";
@@ -2946,11 +4137,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const modeSel = document.getElementById("coachModeSelect");
       const savedMode = safeGet(COACH_MODE_STORE, "rapid-deck");
       if ([...modeSel.options].some(o => o.value === savedMode)) modeSel.value = savedMode;
-      modeSel.onchange = () => {
-        closeLiveSession();
-        stopLite4gSession();
-        refreshLiveCoachVisibility();
-      };
+      modeSel.onchange = () => { closeLiveSession(); stopLite4gSession(); refreshLiveCoachVisibility(); };
+
+      const rateSel = document.getElementById("g4SampleRateSelect");
+      rateSel.value = safeGet(G4_RATE_STORE, "16000");
+      rateSel.onchange = () => safeSet(G4_RATE_STORE, rateSel.value);
 
       const keyInput = document.getElementById("browserApiKey");
       const savedKey = safeGet(BROWSER_KEY_STORE, "");
@@ -2981,13 +4172,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       document.getElementById("toggleShowKeyBtn").onclick = () => {
         const showBtn = document.getElementById("toggleShowKeyBtn");
-        if (keyInput.type === "password") {
-          keyInput.type = "text";
-          showBtn.textContent = "🙈 Hide";
-        } else {
-          keyInput.type = "password";
-          showBtn.textContent = "👁️ Show";
-        }
+        keyInput.type = keyInput.type === "password" ? "text" : "password";
+        showBtn.textContent = keyInput.type === "text" ? "🙈 Hide" : "👁️ Show";
       };
 
       document.getElementById("clearBrowserKeyBtn").onclick = () => {
@@ -3008,8 +4194,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         refreshLiveCoachVisibility();
       };
       document.getElementById("clearPhonicBtn").onclick = () => {
-        safeDel(PHONIC_TOKEN_STORE);
-        safeDel(PHONIC_MINTER_STORE);
+        safeDel(PHONIC_TOKEN_STORE); safeDel(PHONIC_MINTER_STORE);
         pTok.value = ""; pMin.value = "";
         refreshLiveCoachVisibility();
       };
@@ -3037,7 +4222,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       document.getElementById("startDrillBtn").onclick = () => { blitzActive = false; startSpeakingDrill(); };
       document.getElementById("stopDrillBtn").onclick = stopSpeakingDrill;
       document.getElementById("stopBlitzBtn").onclick = () => { blitzActive = false; stopSpeakingDrill(); };
-      document.getElementById("aiAnalyzeBtn").onclick = analyzeWithGemini38;
+      document.getElementById("aiAnalyzeBtn").onclick = analyzeSingleClip;
       document.getElementById("blitzRunBtn").onclick = startSixQuestionBlitz;
       document.getElementById("blitzAuditBtn").onclick = auditBlitzSession;
 
@@ -3061,9 +4246,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function startSixQuestionBlitz() {
-      blitzActive = true;
-      blitzCount = 0;
-      blitzNotes = [];
+      blitzActive = true; blitzCount = 0; blitzNotes = [];
       document.getElementById("aiFeedbackBox").classList.add("hidden");
       refreshLiveCoachVisibility();
       startSpeakingDrill();
@@ -3078,7 +4261,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       startBtn.disabled = true;
       timerLine.textContent = blitzActive ? `Blitz Q${blitzCount + 1}/6 — Listen & speak immediately...` : "Asking question aloud (0 ms)...";
-
       await new Promise(resolve => speakLocal(sc.prompt, resolve));
 
       try {
@@ -3106,22 +4288,15 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           stopBtn.classList.add("hidden");
 
           if (blitzNotes.length < 6 && (blitzActive || blitzCount > 0)) {
-            blitzNotes.push({
-              prompt: sc.prompt,
-              title: sc.title,
-              delay: lastStartDelaySec,
-              duration: lastDurationSec,
-              blob: lastAudioBlob
-            });
+            blitzNotes.push({ prompt: sc.prompt, title: sc.title, delay: lastStartDelaySec, duration: lastDurationSec, blob: lastAudioBlob });
             blitzCount++;
             if (blitzActive && blitzCount < Math.min(6, list.length)) {
-              scenarioIdx++;
-              renderScenario();
+              scenarioIdx++; renderScenario();
               setTimeout(() => startSpeakingDrill(), 300);
               return;
             }
             blitzActive = false;
-            timerLine.textContent = `Rapid-Fire Blitz ended (${blitzNotes.length} clip(s) saved for audit).`;
+            timerLine.textContent = `Rapid-Fire Blitz ended (${blitzNotes.length} clip(s) ready for audit).`;
           }
           refreshLiveCoachVisibility();
         };
@@ -3146,8 +4321,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           analyser.getByteTimeDomainData(buf);
           let peak = 0;
           for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i] - 128));
-          const pct = Math.min(100, Math.round((peak / 45) * 100));
-          document.getElementById("micMeter").style.width = pct + "%";
+          document.getElementById("micMeter").style.width = Math.min(100, Math.round((peak / 45) * 100)) + "%";
           if (firstVoiceMs === null && peak > 11) {
             firstVoiceMs = Date.now();
             lastStartDelaySec = Number(((firstVoiceMs - speechStartMs) / 1000).toFixed(2));
@@ -3160,8 +4334,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         tick();
       } catch (err) {
         timerLine.textContent = "Microphone error: " + err.message;
-        startBtn.disabled = false;
-        blitzActive = false;
+        startBtn.disabled = false; blitzActive = false;
         refreshLiveCoachVisibility();
       }
     }
@@ -3178,29 +4351,38 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return btoa(bin);
     }
 
-    async function analyzeWithGemini38() {
+    function extractNonThoughtText(data) {
+      const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+      return parts.filter(p => p.text && !p.thought).map(p => p.text).join("") || parts[0]?.text || "";
+    }
+
+    async function analyzeSingleClip() {
       const key = safeGet(BROWSER_KEY_STORE, "").trim();
       if (!key || !lastAudioBlob) return;
       const box = document.getElementById("aiFeedbackBox");
       box.classList.remove("hidden");
-      box.textContent = "Auditing answer clarity & 5s initiation with gemini-3.8-flash...";
+      box.textContent = "Auditing answer clarity & 5s initiation (gemini-4-hydrogen LOW)...";
       const list = DATA.interview_scenarios || [];
       const sc = list[scenarioIdx % list.length];
-      try {
-        const b64 = await blobToBase64(lastAudioBlob);
-        const prompt = `Evaluate this SBI PO candidate's spoken answer for: "${sc.prompt}". Measured start delay: ${lastStartDelaySec ?? "unknown"}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
-        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(key)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: lastAudioMime.split(";")[0], data: b64 } }] }]
-          })
-        });
-        const data = await resp.json();
-        box.textContent = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || JSON.stringify(data);
-      } catch (err) {
-        box.textContent = "Audit failed: " + err.message;
+      const b64 = await blobToBase64(lastAudioBlob);
+      const prompt = `Evaluate this SBI PO candidate's spoken answer for: "${sc.prompt}". Measured start delay: ${lastStartDelaySec ?? "unknown"}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
+
+      for (const [m, lvl] of [["gemini-4-hydrogen", "LOW"], ["gemini-3.6-flash", "LOW"], ["gemini-3.8-flash", "MEDIUM"]]) {
+        try {
+          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: lastAudioMime.split(";")[0], data: b64 } }] }],
+              generationConfig: { thinkingConfig: { thinkingLevel: lvl } }
+            })
+          });
+          if (!resp.ok) continue;
+          const txt = extractNonThoughtText(await resp.json());
+          if (txt) { box.textContent = txt; return; }
+        } catch (e) {}
       }
+      box.textContent = "Audit failed — check API key or network.";
     }
 
     async function auditBlitzSession() {
@@ -3208,38 +4390,41 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (!key || !blitzNotes.length) return;
       const box = document.getElementById("aiFeedbackBox");
       box.classList.remove("hidden");
-      box.textContent = `Uploading ${blitzNotes.length} compressed rapid-fire clips (~${Math.round(blitzNotes.reduce((a, b) => a + b.blob.size, 0)/1024)} KB) for 1-call SBI PO Panel Audit...`;
-      try {
-        const parts = [{
-          text: "You are an SBI PO Interview Panelist auditing a Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Banking/Logical sharpness, and give 1 better 2-sentence model reply:\n" +
-            blitzNotes.map((n, i) => `Q${i+1}: ${n.prompt} (Onset: ${n.delay ?? "-"}s, Dur: ${n.duration}s)`).join("\n")
-        }];
-        for (const n of blitzNotes) {
-          const b64 = await blobToBase64(n.blob);
-          parts.push({ inlineData: { mimeType: lastAudioMime.split(";")[0], data: b64 } });
-        }
-        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(key)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ contents: [{ role: "user", parts }] })
-        });
-        const data = await resp.json();
-        box.textContent = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || JSON.stringify(data);
-      } catch (err) {
-        box.textContent = "Blitz audit failed: " + err.message;
+      box.textContent = `Uploading ${blitzNotes.length} compressed clips (~${Math.round(blitzNotes.reduce((a, b) => a + b.blob.size, 0)/1024)} KB) for SBI PO Panel Audit (gemini-4-hydrogen MEDIUM)...`;
+      const parts = [{
+        text: "You are an SBI PO Interview Panelist auditing a Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Banking/Logical sharpness, and give 1 sharper 2-sentence model reply:\n" +
+          blitzNotes.map((n, i) => `Q${i+1}: ${n.prompt} (Onset: ${n.delay ?? "-"}s, Dur: ${n.duration}s)`).join("\n")
+      }];
+      for (const n of blitzNotes) {
+        parts.push({ inlineData: { mimeType: lastAudioMime.split(";")[0], data: await blobToBase64(n.blob) } });
       }
+      for (const [m, lvl] of [["gemini-4-hydrogen", "MEDIUM"], ["gemini-3.8-flash", "MEDIUM"], ["gemini-3.6-flash", "MEDIUM"]]) {
+        try {
+          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts }],
+              generationConfig: { thinkingConfig: { thinkingLevel: lvl } }
+            })
+          });
+          if (!resp.ok) continue;
+          const txt = extractNonThoughtText(await resp.json());
+          if (txt) { box.textContent = txt; return; }
+        } catch (e) {}
+      }
+      box.textContent = "Blitz audit failed — check API key or network.";
     }
 
     function startLite4gSession() {
       const list = DATA.interview_scenarios || [];
       const sc = list[scenarioIdx % Math.max(1, list.length)];
-      lite4gActive = true;
-      lite4gHistory = [];
+      lite4gActive = true; lite4gHistory = [];
       const box = document.getElementById("aiFeedbackBox");
       box.classList.remove("hidden");
       box.textContent = `Panelist: ${sc.prompt}\n`;
       document.getElementById("lite4gFallbackRow").classList.remove("hidden");
-      document.getElementById("drillTimerLine").textContent = "4G Lite Panelist active. Tap 'Speak Reply (4G Lite)' or type below.";
+      document.getElementById("drillTimerLine").textContent = "4G Lite Panelist active (gemini-3.5-flash-lite MINIMAL · 4.5s TTFT). Tap Speak Reply.";
       speakLocal(sc.prompt);
       refreshLiveCoachVisibility();
     }
@@ -3255,24 +4440,18 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     function toggleLite4gTurn() {
       const btn = document.getElementById("lite4gTurnBtn");
       if (btn.dataset.listening === "1") {
-        btn.dataset.listening = "0";
-        btn.textContent = "🎙️ Speak Reply (4G Lite)";
+        btn.dataset.listening = "0"; btn.textContent = "🎙️ Speak Reply (4G Lite)";
         try { if (speechRec) speechRec.stop(); } catch (e) {}
         try { if (lite4gTurnRec && lite4gTurnRec.state !== "inactive") lite4gTurnRec.stop(); } catch (e) {}
         return;
       }
-
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (SpeechRec) {
         let finalTranscript = "";
         speechRec = new SpeechRec();
-        speechRec.lang = "en-IN";
-        speechRec.interimResults = true;
-        speechRec.continuous = true;
-        btn.dataset.listening = "1";
-        btn.textContent = "⏹ Send Spoken Reply";
+        speechRec.lang = "en-IN"; speechRec.interimResults = true; speechRec.continuous = true;
+        btn.dataset.listening = "1"; btn.textContent = "⏹ Send Spoken Reply";
         document.getElementById("drillTimerLine").textContent = "Listening (4G text mode)... tap Send when finished.";
-
         speechRec.onresult = ev => {
           let txt = "";
           for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript + " ";
@@ -3280,14 +4459,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           document.getElementById("drillTimerLine").textContent = "Heard: " + finalTranscript.slice(-90);
         };
         speechRec.onerror = ev => {
-          btn.dataset.listening = "0";
-          btn.textContent = "🎙️ Speak Reply (4G Lite)";
-          document.getElementById("drillTimerLine").textContent = `Speech STT unavailable (${ev.error}) — recording compressed Opus audio (~25KB)...`;
+          btn.dataset.listening = "0"; btn.textContent = "🎙️ Speak Reply (4G Lite)";
+          document.getElementById("drillTimerLine").textContent = `STT unavailable (${ev.error}) — recording 16kbps Opus...`;
           recordCompressedOpusForLite4g();
         };
         speechRec.onend = () => {
-          btn.dataset.listening = "0";
-          btn.textContent = "🎙️ Speak Reply (4G Lite)";
+          btn.dataset.listening = "0"; btn.textContent = "🎙️ Speak Reply (4G Lite)";
           if (finalTranscript.trim()) sendLite4gToGemini(finalTranscript.trim(), null);
         };
         try { speechRec.start(); return; } catch (e) {}
@@ -3297,10 +4474,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     async function recordCompressedOpusForLite4g() {
       const btn = document.getElementById("lite4gTurnBtn");
-      if (lite4gTurnRec && lite4gTurnRec.state === "recording") {
-        lite4gTurnRec.stop();
-        return;
-      }
+      if (lite4gTurnRec && lite4gTurnRec.state === "recording") { lite4gTurnRec.stop(); return; }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         const chunks = [];
@@ -3309,14 +4483,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         lite4gTurnRec.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
         lite4gTurnRec.onstop = () => {
           stream.getTracks().forEach(t => t.stop());
-          btn.dataset.listening = "0";
-          btn.textContent = "🎙️ Speak Reply (4G Lite)";
-          const blob = new Blob(chunks, { type: mime });
-          sendLite4gToGemini(null, { blob, mime: mime.split(";")[0] });
+          btn.dataset.listening = "0"; btn.textContent = "🎙️ Speak Reply (4G Lite)";
+          sendLite4gToGemini(null, { blob: new Blob(chunks, { type: mime }), mime: mime.split(";")[0] });
         };
         lite4gTurnRec.start();
-        btn.dataset.listening = "1";
-        btn.textContent = "⏹ Send Audio (16kbps)";
+        btn.dataset.listening = "1"; btn.textContent = "⏹ Send Audio (16kbps)";
         document.getElementById("drillTimerLine").textContent = "Recording 16kbps Opus... tap Send when done.";
       } catch (err) {
         document.getElementById("drillTimerLine").textContent = "Mic blocked: " + err.message + " (use text box below)";
@@ -3336,15 +4507,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         box.textContent += `\nYou: ${userText}\nPanelist: `;
         lite4gHistory.push({ role: "user", parts: [{ text: userText }] });
       } else if (audioObj) {
-        box.textContent += `\nYou: [Voice turn ${(audioObj.blob.size/1024).toFixed(1)}KB]\nPanelist: `;
+        box.textContent += `\nYou: [Voice ${(audioObj.blob.size/1024).toFixed(1)}KB]\nPanelist: `;
         const b64 = await blobToBase64(audioObj.blob);
-        lite4gHistory.push({ role: "user", parts: [{ text: "Candidate spoken answer (transcribe internally if needed and respond):" }, { inlineData: { mimeType: audioObj.mime, data: b64 } }] });
+        lite4gHistory.push({ role: "user", parts: [{ text: "Candidate spoken answer:" }, { inlineData: { mimeType: audioObj.mime, data: b64 } }] });
       }
       lite4gHistory = lite4gHistory.slice(-6);
 
       const sysText = `You are a sharp SBI PO Rapid-Fire Interviewer. Active topic: ${sc.prompt}. Give 1 brief reaction on clarity/logic + immediately ask 1 crisp rapid-fire follow-up question (MAX 40 words total, plain conversational text).`;
 
-      for (const model of ["gemini-3.8-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"]) {
+      // AA-verified 4G speed chain: 3.5-flash-lite MINIMAL (4.5s, 321 tok/s) -> 3.6-flash MINIMAL -> 4-hydrogen LOW (no MINIMAL on Hydrogen!)
+      for (const [model, lvl] of [["gemini-3.5-flash-lite", "MINIMAL"], ["gemini-3.6-flash", "MINIMAL"], ["gemini-4-hydrogen", "LOW"]]) {
         try {
           const resp = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`,
@@ -3353,19 +4525,15 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 systemInstruction: { parts: [{ text: sysText }] },
-                contents: lite4gHistory
+                contents: lite4gHistory,
+                generationConfig: { thinkingConfig: { thinkingLevel: lvl } }
               })
             }
           );
           if (!resp.ok) continue;
-
           const reader = resp.body.getReader();
           const decoder = new TextDecoder();
-          let buf = "";
-          let fullReply = "";
-          let firstSpoken = false;
-          let sentenceBuf = "";
-
+          let buf = "", fullReply = "", firstSpoken = false, sentenceBuf = "";
           while (true) {
             const { value, done } = await reader.read();
             if (done) break;
@@ -3378,30 +4546,24 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               if (!jStr || jStr === "[DONE]") continue;
               try {
                 const obj = JSON.parse(jStr);
-                const chunk = obj.candidates?.[0]?.content?.parts?.[0]?.text || "";
+                const cparts = obj.candidates?.[0]?.content?.parts || [];
+                const chunk = cparts.filter(p => p.text && !p.thought).map(p => p.text).join("");
                 if (chunk) {
-                  fullReply += chunk;
-                  sentenceBuf += chunk;
-                  box.textContent += chunk;
+                  fullReply += chunk; sentenceBuf += chunk; box.textContent += chunk;
                   const matchSent = sentenceBuf.match(/^([\s\S]*?[.?!])\s+([\s\S]*)$/);
                   if (matchSent) {
                     if (!firstSpoken) {
                       firstSpoken = true;
-                      const ms = Math.round(performance.now() - t0);
-                      document.getElementById("drillTimerLine").textContent = `4G Lite replied in ${ms} ms (${model})`;
+                      document.getElementById("drillTimerLine").textContent = `4G Lite replied in ${Math.round(performance.now() - t0)} ms (${model}:${lvl.toLowerCase()})`;
                       speakLocal(matchSent[1], null, true);
-                    } else {
-                      speakLocal(matchSent[1], null, false);
-                    }
+                    } else { speakLocal(matchSent[1], null, false); }
                     sentenceBuf = matchSent[2];
                   }
                 }
               } catch (e) {}
             }
           }
-          if (sentenceBuf.trim()) {
-            speakLocal(sentenceBuf.trim(), null, !firstSpoken);
-          }
+          if (sentenceBuf.trim()) speakLocal(sentenceBuf.trim(), null, !firstSpoken);
           if (fullReply.trim()) {
             lite4gHistory.push({ role: "model", parts: [{ text: fullReply.trim() }] });
             box.textContent += "\n";
@@ -3432,8 +4594,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const buf = ctx.createBuffer(1, samples, sampleRate);
         buf.copyToChannel(f32, 0);
         const src = ctx.createBufferSource();
-        src.buffer = buf;
-        src.connect(ctx.destination);
+        src.buffer = buf; src.connect(ctx.destination);
         const now = ctx.currentTime;
         if (nextPlayTime < now + 0.04) nextPlayTime = now + 0.06;
         src.start(nextPlayTime);
@@ -3445,8 +4606,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     function clearPlayQueue() {
       activePlayNodes.forEach(n => { try { n.stop(); } catch (e) {} });
-      activePlayNodes = [];
-      nextPlayTime = 0;
+      activePlayNodes = []; nextPlayTime = 0;
     }
 
     function downsampleFloat32(f32, srcRate, dstRate) {
@@ -3458,9 +4618,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const pos = i * ratio;
         const idx = Math.floor(pos);
         const frac = pos - idx;
-        const a = f32[idx] || 0;
-        const b = f32[Math.min(idx + 1, f32.length - 1)] || 0;
-        out[i] = a + (b - a) * frac;
+        out[i] = (f32[idx] || 0) + ((f32[Math.min(idx + 1, f32.length - 1)] || 0) - (f32[idx] || 0)) * frac;
       }
       return out;
     }
@@ -3482,10 +4640,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const list = DATA.interview_scenarios || [];
       const sc = list[scenarioIdx % Math.max(1, list.length)];
       const initMode = document.getElementById("initiationToggle").checked;
+      const g4Rate = Number(document.getElementById("g4SampleRateSelect").value || 16000);
 
       box.classList.remove("hidden");
-      liveEngine = mode;
-      livePttMuted = true;
+      liveEngine = mode; livePttMuted = true;
 
       try {
         if (mode === "phonic-11") {
@@ -3495,12 +4653,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           liveWs = new WebSocket(`wss://api.phonic.ai/v1/sts/ws?session_token=${encodeURIComponent(tok)}`);
           liveWs.onopen = async () => {
             liveWs.send(JSON.stringify({
-              type: "config",
-              model: "phonic-1.1",
-              input_format: "pcm_8000",
-              output_format: "pcm_8000",
-              push_to_talk: true,
-              system_prompt: `You are an SBI PO Interview panelist & communication coach. Open briefly with this prompt and evaluate clarity, hesitation, and structure in 1-2 crisp sentences: ${sc.prompt}`
+              type: "config", model: "phonic-1.1", input_format: "pcm_8000", output_format: "pcm_8000", push_to_talk: true,
+              system_prompt: `You are an SBI PO Interview panelist & coach. Open briefly with this prompt and evaluate clarity, hesitation, and structure in 1-2 crisp sentences: ${sc.prompt}`
             }));
             await initMicStreamer(8000);
             box.textContent = "Phonic 1.1 connected! Tap Push-to-Talk to speak.";
@@ -3508,49 +4662,28 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           };
           liveWs.onmessage = async ev => {
             const msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
-            if (msg.type === "audio_chunk" && msg.audio) {
-              playPcmChunkStream(msg.audio, 8000);
-              if (msg.text) box.textContent += msg.text;
-            } else if (msg.type === "user_finished_speaking") {
-              status.textContent = "Phonic 1.1 responding...";
-            } else if (msg.type === "assistant_finished_speaking") {
-              box.textContent += "\n";
-              status.textContent = "Your turn — tap Push-to-Talk.";
-            } else if (msg.type === "interrupted") {
-              clearPlayQueue();
-            } else if (msg.type === "error") {
-              box.textContent += `\nPhonic error: ${JSON.stringify(msg)}`;
-            }
+            if (msg.type === "audio_chunk" && msg.audio) { playPcmChunkStream(msg.audio, 8000); if (msg.text) box.textContent += msg.text; }
+            else if (msg.type === "user_finished_speaking") status.textContent = "Phonic 1.1 responding...";
+            else if (msg.type === "assistant_finished_speaking") { box.textContent += "\n"; status.textContent = "Your turn — tap Push-to-Talk."; }
+            else if (msg.type === "interrupted") clearPlayQueue();
+            else if (msg.type === "error") box.textContent += `\nPhonic error: ${JSON.stringify(msg)}`;
           };
         } else {
           const key = safeGet(BROWSER_KEY_STORE, "").trim();
           if (!key) return;
-          box.textContent = `Connecting to gemini-4-live (v1beta, thinking=${initMode ? "MINIMAL" : "MEDIUM"})...`;
+          box.textContent = `Connecting to gemini-4-live (v1beta, ${g4Rate}Hz, thinking=${initMode ? "MINIMAL" : "MEDIUM"})...`;
           liveWs = new WebSocket(`wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(key)}`);
           liveWs.onopen = async () => {
             liveWs.send(JSON.stringify({
               setup: {
                 model: "models/gemini-4-live",
-                generationConfig: {
-                  responseModalities: ["AUDIO"],
-                  thinkingConfig: { thinkingLevel: initMode ? "MINIMAL" : "MEDIUM" }
-                },
-                realtimeInputConfig: {
-                  automaticActivityDetection: {
-                    disabled: false,
-                    endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
-                    silenceDurationMs: initMode ? 350 : 600
-                  }
-                },
+                generationConfig: { responseModalities: ["AUDIO"], thinkingConfig: { thinkingLevel: initMode ? "MINIMAL" : "MEDIUM" } },
+                realtimeInputConfig: { automaticActivityDetection: { disabled: false, endOfSpeechSensitivity: "END_SENSITIVITY_HIGH", silenceDurationMs: initMode ? 350 : 600 } },
                 contextWindowCompression: { slidingWindow: {} },
-                systemInstruction: {
-                  parts: [{
-                    text: `You are an SBI PO Rapid-Fire Interviewer & coach. Prompt: ${sc.prompt}. Wait for the candidate to speak first, then give sharp 1-2 sentence feedback + rapid follow-up.`
-                  }]
-                }
+                systemInstruction: { parts: [{ text: `You are an SBI PO Rapid-Fire Interviewer & coach. Prompt: ${sc.prompt}. Wait for the candidate to speak first, then give sharp 1-2 sentence feedback + rapid follow-up.` }] }
               }
             }));
-            await initMicStreamer(16000);
+            await initMicStreamer(g4Rate);
             box.textContent = "Gemini 4 Live ready! Tap Push-to-Talk to speak.";
             refreshLiveCoachVisibility();
           };
@@ -3560,22 +4693,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             const parts = msg.serverContent?.modelTurn?.parts || [];
             for (const p of parts) {
               if (p.inlineData?.data) playPcmChunkStream(p.inlineData.data, 24000);
-              if (p.text) box.textContent += p.text;
+              if (p.text && !p.thought) box.textContent += p.text;
             }
             const istat = msg.serverContent?.interactionStatus;
-            if (istat === "IDLE" || (!istat && msg.serverContent?.turnComplete)) {
-              status.textContent = "Your turn — tap Push-to-Talk.";
-            } else if (istat && istat !== "IDLE") {
-              status.textContent = `Gemini 4 Live (${istat})...`;
-            }
+            if (istat === "IDLE" || (!istat && msg.serverContent?.turnComplete)) status.textContent = "Your turn — tap Push-to-Talk.";
+            else if (istat && istat !== "IDLE") status.textContent = `Gemini 4 Live (${istat})...`;
           };
         }
         liveWs.onerror = () => { box.textContent += "\nWebSocket error (check network/key/token)."; };
         liveWs.onclose = () => closeLiveSession();
-      } catch (err) {
-        box.textContent = "Connection error: " + err.message;
-        closeLiveSession();
-      }
+      } catch (err) { box.textContent = "Connection error: " + err.message; closeLiveSession(); }
     }
 
     async function initMicStreamer(targetSampleRate) {
@@ -3584,13 +4711,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const actualRate = liveStreamCtx.sampleRate || targetSampleRate;
       liveStreamSrc = liveStreamCtx.createMediaStreamSource(liveMicStream);
       liveStreamProc = liveStreamCtx.createScriptProcessor(4096, 1, 1);
-      liveStreamSrc.connect(liveStreamProc);
-      liveStreamProc.connect(liveStreamCtx.destination);
-
+      liveStreamSrc.connect(liveStreamProc); liveStreamProc.connect(liveStreamCtx.destination);
       liveStreamProc.onaudioprocess = e => {
         if (livePttMuted || !liveWs || liveWs.readyState !== WebSocket.OPEN) return;
-        const rawF32 = e.inputBuffer.getChannelData(0);
-        const f32 = downsampleFloat32(rawF32, actualRate, targetSampleRate);
+        const f32 = downsampleFloat32(e.inputBuffer.getChannelData(0), actualRate, targetSampleRate);
         const i16 = new Int16Array(f32.length);
         let peak = 0;
         for (let i = 0; i < f32.length; i++) {
@@ -3600,44 +4724,30 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         }
         document.getElementById("micMeter").style.width = Math.min(100, Math.round(peak * 180)) + "%";
         const u8 = new Uint8Array(i16.buffer);
-        let bin = "";
-        for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+        let bin = ""; for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
         const b64 = btoa(bin);
-
-        if (liveEngine === "phonic-11") {
-          liveWs.send(JSON.stringify({ type: "audio_chunk", audio: b64 }));
-        } else {
-          liveWs.send(JSON.stringify({
-            realtimeInput: { audio: { mimeType: `audio/pcm;rate=${targetSampleRate}`, data: b64 } }
-          }));
-        }
+        if (liveEngine === "phonic-11") liveWs.send(JSON.stringify({ type: "audio_chunk", audio: b64 }));
+        else liveWs.send(JSON.stringify({ realtimeInput: { audio: { mimeType: `audio/pcm;rate=${targetSampleRate}`, data: b64 } } }));
       };
     }
 
     function toggleLivePushToTalk() {
-      const btn = document.getElementById("livePttBtn");
-      const status = document.getElementById("drillTimerLine");
+      const btn = document.getElementById("livePttBtn"), status = document.getElementById("drillTimerLine");
       if (!liveWs || liveWs.readyState !== WebSocket.OPEN) return;
-
       if (livePttMuted) {
-        clearPlayQueue();
-        livePttMuted = false;
-        btn.textContent = "⏹ Done Speaking (Send)";
+        clearPlayQueue(); livePttMuted = false; btn.textContent = "⏹ Done Speaking (Send)";
         status.textContent = "Streaming live audio... tap Done when finished.";
         if (liveEngine === "phonic-11") liveWs.send(JSON.stringify({ type: "unmute" }));
       } else {
-        livePttMuted = true;
-        document.getElementById("micMeter").style.width = "0%";
-        btn.textContent = "🎙️ Push-to-Talk (Speak)";
-        status.textContent = "Waiting for reply...";
+        livePttMuted = true; document.getElementById("micMeter").style.width = "0%";
+        btn.textContent = "🎙️ Push-to-Talk (Speak)"; status.textContent = "Waiting for reply...";
         if (liveEngine === "phonic-11") liveWs.send(JSON.stringify({ type: "mute" }));
         else liveWs.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
       }
     }
 
     function closeLiveSession() {
-      livePttMuted = true;
-      clearPlayQueue();
+      livePttMuted = true; clearPlayQueue();
       try { if (liveStreamProc) liveStreamProc.disconnect(); } catch (e) {}
       try { if (liveStreamSrc) liveStreamSrc.disconnect(); } catch (e) {}
       try { if (liveMicStream) liveMicStream.getTracks().forEach(t => t.stop()); } catch (e) {}
@@ -3652,15 +4762,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const list = DATA.interview_scenarios || [];
       const sc = list[scenarioIdx % Math.max(1, list.length)] || { title: "Initiation Drill" };
       const logs = getSpeakLogs();
-      logs.unshift({
-        date: new Date().toISOString().slice(0, 10),
-        topic: sc.title,
-        score: score,
-        delay: lastStartDelaySec,
-        duration: lastDurationSec
-      });
-      saveSpeakLogs(logs);
-      renderSpeakingStats();
+      logs.unshift({ date: new Date().toISOString().slice(0, 10), topic: sc.title, score, delay: lastStartDelaySec, duration: lastDurationSec });
+      saveSpeakLogs(logs); renderSpeakingStats();
       document.getElementById("drillTimerLine").textContent = `Logged confidence ${score}/5!`;
     };
 
@@ -3676,8 +4779,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function updateMixBar() {
-      const bar = document.getElementById("mixBar");
-      const info = document.getElementById("mixInfo");
+      const bar = document.getElementById("mixBar"), info = document.getElementById("mixInfo");
       const urls = getSelectedUrls();
       if (!selectedPacks.size && !selectedExtraUrls.size) { bar.classList.remove("show"); return; }
       bar.classList.add("show");
@@ -3687,17 +4789,35 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         : `${urls.length} / ${MAX_URLS} URLs selected`;
     }
 
-    function clearMix() { selectedPacks.clear(); selectedExtraUrls.clear(); renderList(); renderDocSearch(); updateMixBar(); }
+    function clearMix() { selectedPacks.clear(); selectedExtraUrls.clear(); renderList(); if (catalogObj) runHybridSearch(false); updateMixBar(); }
     function copyMix() {
       const urls = getSelectedUrls();
       if (urls.length) copyText(urls.join("\n") + "\n\n" + PROMPT_LINE, document.getElementById("copyMixBtn"));
     }
 
+    let searchDebounce = null;
     document.getElementById("searchBox").addEventListener("input", e => { activeQuery = e.target.value; renderList(); });
     document.getElementById("semanticSearchBox").addEventListener("input", e => { activeSemQuery = e.target.value; renderSemantic(); });
-    document.getElementById("docSearchBox").addEventListener("input", e => { activeDocQuery = e.target.value; renderDocSearch(); });
+    document.getElementById("docSearchBox").addEventListener("input", e => {
+      activeDocQuery = e.target.value;
+      clearTimeout(searchDebounce);
+      searchDebounce = setTimeout(() => runHybridSearch(false), 120);
+    });
+    document.getElementById("docSearchBox").addEventListener("keydown", e => {
+      if (e.key === "Enter") { e.preventDefault(); runHybridSearch(true); }
+    });
+    document.getElementById("deepSearchBtn").onclick = () => runHybridSearch(true);
+    document.getElementById("photoSearchBtn").onclick = () => document.getElementById("photoSearchInput").click();
+    document.getElementById("photoSearchInput").onchange = async ev => {
+      const f = ev.target.files?.[0];
+      if (!f) return;
+      const b64 = await blobToBase64(f);
+      runHybridSearch(true, { mime: f.type || "image/jpeg", b64 });
+      ev.target.value = "";
+    };
 
     renderQuick();
+    renderExamTabs();
     renderTabs();
     renderList();
     renderSemantic();
@@ -3710,6 +4830,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
 def build_one_tap_html(
     packs: list[dict],
+    topics: list[dict],
+    exams: list[str],
     quick_urls: dict,
     subjects: list[dict],
     semantic_clusters: list[dict],
@@ -3718,25 +4840,23 @@ def build_one_tap_html(
     interview_scenarios: list[dict],
     sidx_shards: list[dict],
 ) -> None:
+    build_id = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     payload = {
         "repo": REPO,
         "built": TODAY.isoformat(),
+        "build_id": build_id,
         "max_urls": MAX_URLS_PER_PROMPT,
+        "exams": exams,
         "quick": quick_urls,
         "subjects": subjects,
+        "topics": topics,
         "packs": packs,
         "semantic_clusters": semantic_clusters,
         "journey": journey,
         "audio": audio_manifest,
         "interview_scenarios": interview_scenarios,
         "sidx_shards": [
-            {
-                "id": sh.get("id", ""),
-                "label": sh["label"],
-                "range": sh["range"],
-                "kb": sh["kb"],
-                "url": sh["url"],
-            }
+            {"id": sh.get("id", ""), "label": sh["label"], "range": sh["range"], "kb": sh["kb"], "url": sh["url"]}
             for sh in sidx_shards
         ],
     }
@@ -3748,12 +4868,14 @@ def build_one_tap_html(
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    for d in (COLD_DIR, TOPICS_DIR, PACKS_DIR, SEMANTIC_DIR, SIDX_DIR):
+    # Remove cold/ duplication and refresh generated bundles while keeping audio/ intact
+    for d in (COLD_DIR, TOPICS_DIR, PACKS_DIR, SEMANTIC_DIR, SIDX_DIR, IDX_DIR, VECS_DIR):
         shutil.rmtree(d, ignore_errors=True)
-        d.mkdir(parents=True, exist_ok=True)
+        if d is not COLD_DIR:
+            d.mkdir(parents=True, exist_ok=True)
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
-    journal = load_json_safe(JOURNAL_PATH, {"chats": {}})
+    chats_journal = load_all_journal_chats()
     graph = load_json_safe(GRAPH_PATH, {"docs": {}, "clusters": [], "neighbors": {}, "duplicates": []})
     audio_manifest = load_json_safe(
         AUDIO_MANIFEST_PATH if AUDIO_MANIFEST_PATH.exists() else AUDIO_MANIFEST_TRACKER,
@@ -3762,17 +4884,19 @@ def main() -> None:
     packs_cfg = load_json_safe(PACKS_CONFIG, {})
     recent_dates = get_git_recent_dates(RECENT_DAYS)
     git_created = get_git_created_timestamps()
+    vecs_256, unit_meta = load_sharded_mrl256_vectors()
 
     hot_core_items: list[dict] = []
-    cold_groups: dict[str, list[dict]] = {}
     recent_docs: list[dict] = []
     distilled_by_source: dict[str, dict] = {}
-    distilled_by_topic: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    distilled_topic_labels: dict[tuple[str, str], str] = {}
-    raw_sources_by_topic: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    topic_mastery_keys: set[tuple[str, str]] = set()
+    distilled_by_topic: dict[tuple[str, str, str], list[dict]] = defaultdict(list)
+    topic_labels: dict[tuple[str, str, str], str] = {}
+    raw_sources_by_topic: dict[tuple[str, str, str], list[dict]] = defaultdict(list)
+    topic_mastery_map: dict[tuple[str, str, str], str] = {}
     kb_pattern_meta: dict[str, tuple[str, int]] = {}
+    exams_seen: set[str] = {DEFAULT_EXAM}
     all_raw_items: list[dict] = []
+    raw_doc_entries: list[dict] = []
 
     auto_packs: dict[str, list[dict]] = {}
     auto_pack_meta: dict[str, dict] = {}
@@ -3786,21 +4910,27 @@ def main() -> None:
         subj_slug: str,
         subj_label: str,
         sort_key: str,
+        exam: str = DEFAULT_EXAM,
+        topic_slug: str = "",
+        topic_key: str = "",
         source_subject: str | None = None,
     ) -> None:
         auto_packs.setdefault(pack_name, []).append(item)
         auto_pack_meta[pack_name] = {
             "kind": kind,
             "title": title,
+            "exam": exam,
             "subject": subj_slug,
             "subject_slug": subj_slug,
             "source_subject": source_subject or subj_slug,
             "subject_label": subj_label,
+            "topic_slug": topic_slug,
+            "topic_key": topic_key,
             "sort_key": sort_key,
         }
         subject_seen[subj_slug] = subj_label
 
-    # 1. Distilled knowledge cards & pre-cached KB examiner-pattern cards
+    # 1. Distilled knowledge cards (<=4.5KB L2 Digests + KB Examiner Patterns)
     if Path("distilled").exists():
         for path in sorted(Path("distilled").rglob("*")):
             if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS or path.name.startswith("."):
@@ -3814,6 +4944,7 @@ def main() -> None:
             ch_m = re.search(r"\|\s*chapter:\s*(\d+)", raw_text)
             ch_num_meta = int(ch_m.group(1)) if ch_m else 0
             is_kb_pat = "pattern-analysis" in raw_text[:400]
+            is_archive_part = " - Part " in path.stem and "<!-- source-segment:" in raw_text[:400]
 
             clean_body = re.sub(r"<!--\s*source-(?:path|segment):[^>]+-->\s*", "", raw_text)
             clean_body = re.sub(
@@ -3825,10 +4956,12 @@ def main() -> None:
             rel_parts = path.relative_to("distilled").parts
 
             if len(rel_parts) >= 2 and rel_parts[0] == "kb":
-                if src_rel.startswith(("kb/", "chats/")) and len(Path(src_rel).parts) >= 3:
-                    subj_slug, subj_label = normalize_subject(Path(src_rel).parts[1], "general-awareness")
+                if src_rel:
+                    exam, subj_slug, subj_label, _, _ = infer_exam_subject_topic(
+                        Path(src_rel), info["title"], "kb" if src_rel.startswith("kb/") else "chats"
+                    )
                 else:
-                    subj_slug, subj_label = "general-awareness", "General Awareness"
+                    exam, subj_slug, subj_label = DEFAULT_EXAM, "general-awareness", "General Awareness"
                 cr_ts = git_created.get(path, path.stat().st_mtime)
                 item = {
                     "path": path,
@@ -3836,6 +4969,7 @@ def main() -> None:
                     "part_label": "",
                     "part_idx": 0,
                     "created_ts": cr_ts,
+                    "exam": exam,
                     "source_subject": subj_slug,
                     "topic_slug": "kb-patterns",
                     "topic_label": "KB Examiner Patterns",
@@ -3844,6 +4978,7 @@ def main() -> None:
                     "chapter_name": info["title"],
                     "is_kb_pattern": is_kb_pat,
                     "updated_date": info["updated_date"] or TODAY,
+                    "questions": [],
                     "prompts": info["prompts"],
                     "sections": info["sections"],
                     "bold_terms": info["bold_terms"],
@@ -3853,75 +4988,66 @@ def main() -> None:
                 if is_kb_pat and src_rel and ch_num_meta > 0:
                     kb_pattern_meta[path.as_posix()] = (src_rel, ch_num_meta)
                 add_to_pack(
-                    "distilled-kb-patterns",
-                    item,
-                    "distilled",
-                    "KB Examiner Pattern Analyses (Pre-Cached)",
-                    "distilled",
-                    "Distilled",
-                    "00-distilled-00a-kb",
-                    source_subject=subj_slug,
+                    "distilled-kb-patterns", item, "distilled", "KB Examiner Pattern Analyses (Pre-Cached)",
+                    "distilled", "Distilled", "00-distilled-00a-kb", exam=exam, source_subject=subj_slug,
                 )
                 add_to_pack(
-                    "distilled-all",
-                    item,
-                    "distilled",
-                    "All Distilled Knowledge (All Subjects)",
-                    "distilled",
-                    "Distilled",
-                    "00-distilled-00",
-                    source_subject="distilled",
+                    "distilled-all", item, "distilled", "All Distilled Knowledge (All Subjects)",
+                    "distilled", "Distilled", "00-distilled-00", exam=exam, source_subject="distilled",
                 )
                 continue
 
-            subj_slug, subj_label = normalize_subject(rel_parts[0], "miscellaneous") if len(rel_parts) >= 2 else ("miscellaneous", "Miscellaneous")
-            cr_ts = git_created.get(Path(src_rel), git_created.get(path, path.stat().st_mtime)) if src_rel else git_created.get(path, path.stat().st_mtime)
-            t_slug, t_label = extract_topic_stem(Path(src_rel) if src_rel else path, info["title"], "chats" if src_rel else "distilled")
+            jrec = chats_journal.get(src_rel, {}) if src_rel else {}
+            if jrec:
+                exam = sanitize_slug(jrec.get("exam") or DEFAULT_EXAM)
+                subj_slug, subj_label = normalize_subject(jrec.get("subject", "miscellaneous"))
+                t_slug = sanitize_slug(jrec.get("topic_slug") or info["title"])[:36]
+                t_label = jrec.get("topic_label") or prettify_label(t_slug)
+            else:
+                exam, subj_slug, subj_label, t_slug, t_label = infer_exam_subject_topic(
+                    Path(src_rel) if src_rel else path, info["title"], "chats" if src_rel else "distilled"
+                )
+                t_slug = t_slug[:36]
 
+            exams_seen.add(exam)
+            cr_ts = git_created.get(Path(src_rel), git_created.get(path, path.stat().st_mtime)) if src_rel else git_created.get(path, path.stat().st_mtime)
             item = {
                 "path": path,
                 "body": clean_body,
                 "part_label": "",
                 "part_idx": 0,
                 "created_ts": cr_ts,
+                "exam": exam,
                 "source_subject": subj_slug,
                 "topic_slug": t_slug,
                 "topic_label": t_label,
                 "title": info["title"],
                 "updated_date": info["updated_date"],
+                "questions": [],
                 "prompts": info["prompts"],
                 "sections": info["sections"],
                 "bold_terms": info["bold_terms"],
                 "preview": info["preview"],
                 "body_bytes": utf8_len(clean_body),
+                "is_l2_digest": not is_archive_part,
             }
-            if src_rel and " - Part " not in path.stem:
+            if src_rel and not is_archive_part:
                 distilled_by_source[src_rel] = item
-            distilled_by_topic[(subj_slug, t_slug)].append(item)
-            distilled_topic_labels[(subj_slug, t_slug)] = t_label
+                distilled_by_topic[(exam, subj_slug, t_slug)].append(item)
+                topic_labels[(exam, subj_slug, t_slug)] = t_label
 
-            add_to_pack(
-                "distilled-all",
-                item,
-                "distilled",
-                "All Distilled Knowledge (All Subjects)",
-                "distilled",
-                "Distilled",
-                "00-distilled-00",
-                source_subject="distilled",
-            )
-            add_to_pack(
-                f"distilled-{subj_slug}",
-                item,
-                "distilled",
-                f"Distilled — {subj_label}",
-                "distilled",
-                "Distilled",
-                f"00-distilled-01-{subj_slug}",
-                source_subject=subj_slug,
-            )
+            # Keep distilled-all / distilled-<subj> lean by only including <=4.5KB L2 digests (skip verbose Part 01 archives)
+            if not is_archive_part:
+                add_to_pack(
+                    "distilled-all", item, "distilled", "All Distilled Digests (All Subjects)",
+                    "distilled", "Distilled", "00-distilled-00", exam=exam, source_subject="distilled",
+                )
+                add_to_pack(
+                    f"distilled-{subj_slug}", item, "distilled", f"Distilled — {subj_label}",
+                    "distilled", "Distilled", f"00-distilled-01-{subj_slug}", exam=exam, source_subject=subj_slug,
+                )
 
-    # 2. Raw core/, chats/, kb/
+    # 2. Discover raw core/, chats/, kb/
     for folder in ("core", "chats", "kb"):
         root_dir = Path(folder)
         if not root_dir.exists():
@@ -3966,19 +5092,21 @@ def main() -> None:
             known_chapters = extract_toc_chapters(compacted_body) if allow_chapter_split else []
             info = extract_doc_info(path, body, fallback_title=path.stem, known_chapters=known_chapters) if known_chapters else prelim_info
 
+            rel_str = path.as_posix()
+            jrec = chats_journal.get(rel_str, {})
             if is_topic_mastery:
-                subj_slug, t_slug, t_label = parse_topic_mastery_stem(path.stem)
+                exam, subj_slug, t_slug, t_label = parse_topic_mastery_path(path)
                 _, subj_label = normalize_subject(subj_slug)
-            elif len(parts) > 2:
-                subj_slug, subj_label = normalize_subject(parts[1], "general-awareness" if parts[0] == "kb" else "miscellaneous")
-                t_slug, t_label = extract_topic_stem(path, info["title"], folder)
-            elif parts[0] == "kb":
-                subj_slug, subj_label = "general-awareness", "General Awareness"
-                t_slug, t_label = extract_topic_stem(path, info["title"], folder)
+            elif jrec:
+                exam = sanitize_slug(jrec.get("exam") or DEFAULT_EXAM)
+                subj_slug, subj_label = normalize_subject(jrec.get("subject", "miscellaneous"))
+                t_slug = sanitize_slug(jrec.get("topic_slug") or info["title"])[:36]
+                t_label = jrec.get("topic_label") or prettify_label(t_slug)
             else:
-                subj_slug, subj_label = "miscellaneous", "Miscellaneous"
-                t_slug, t_label = extract_topic_stem(path, info["title"], folder)
+                exam, subj_slug, subj_label, t_slug, t_label = infer_exam_subject_topic(path, info["title"], folder, meta)
+                t_slug = t_slug[:36]
 
+            exams_seen.add(exam)
             sort_d = info["updated_date"] or recent_dates.get(path) or date.min
             cr_ts = git_created.get(path, path.stat().st_mtime)
 
@@ -4011,12 +5139,15 @@ def main() -> None:
                         "body": part_text,
                         "part_label": f"[Part {idx}/{total_parts} · {ch['title']}]",
                         "part_idx": idx,
+                        "total_parts": total_parts,
                         "created_ts": cr_ts,
+                        "exam": exam,
                         "source_subject": subj_slug,
                         "topic_slug": t_slug,
                         "topic_label": t_label,
                         "title": info["title"],
                         "updated_date": info["updated_date"],
+                        "questions": ch["questions"],
                         "prompts": ch_info["prompts"],
                         "sections": ch_info["sections"] or [ch["title"]],
                         "bold_terms": ch_info["bold_terms"],
@@ -4027,22 +5158,29 @@ def main() -> None:
                         "is_topic_mastery": False,
                     })
             else:
-                chunks = split_plain_large_body(compacted_body, MAX_PART_BYTES - 900)
-                total_parts = len(chunks)
+                rich_chunks = split_plain_large_body_rich(compacted_body, MAX_PART_BYTES - 900)
+                total_parts = len(rich_chunks)
                 doc_items = []
-                for idx, chunk in enumerate(chunks, start=1):
-                    c_info = info if total_parts == 1 else extract_doc_info(path, chunk, fallback_title=info["title"])
+                for idx, ch in enumerate(rich_chunks, start=1):
+                    c_info = info if total_parts == 1 else extract_doc_info(path, ch["text"], fallback_title=info["title"])
                     doc_items.append({
                         "path": path,
-                        "body": chunk,
+                        "body": ch["text"],
                         "part_label": f"[Part {idx}/{total_parts}]" if total_parts > 1 else "",
                         "part_idx": idx,
+                        "total_parts": total_parts,
+                        "turn_start": ch["turn_start"],
+                        "turn_end": ch["turn_end"],
+                        "frac_start": ch["frac_start"],
+                        "frac_end": ch["frac_end"],
                         "created_ts": cr_ts,
+                        "exam": exam,
                         "source_subject": subj_slug,
                         "topic_slug": t_slug,
                         "topic_label": t_label,
                         "title": info["title"],
                         "updated_date": info["updated_date"] or (TODAY if is_topic_mastery else None),
+                        "questions": ch["questions"],
                         "prompts": c_info["prompts"],
                         "sections": c_info["sections"],
                         "bold_terms": c_info["bold_terms"],
@@ -4057,122 +5195,110 @@ def main() -> None:
 
             if is_topic_mastery:
                 rank = subject_rank_prefix(subj_slug)
-                pname = f"mastery-{subj_slug}-{t_slug}"[:55].strip("-")
-                topic_mastery_keys.add((subj_slug, t_slug))
+                tkey = f"{exam}/{subj_slug}/{t_slug}"
+                pname = f"mastery-{exam}-{subj_slug}-{t_slug}"[:55].strip("-")
+                topic_mastery_map[(exam, subj_slug, t_slug)] = rel_str
+                topic_labels[(exam, subj_slug, t_slug)] = t_label
                 for it in doc_items:
                     add_to_pack(
-                        pname,
-                        it,
-                        "topic_rollup",
-                        f"{subj_label} -> {t_label} (Cognitive Mastery Profile)",
-                        subj_slug,
-                        subj_label,
-                        f"{rank}-{subj_slug}-000-{t_slug}",
-                        source_subject=subj_slug,
+                        pname, it, "topic_rollup", f"{subj_label} -> {t_label} (L1 Cognitive Mastery)",
+                        subj_slug, subj_label, f"{rank}-{subj_slug}-000-{t_slug}",
+                        exam=exam, topic_slug=t_slug, topic_key=tkey, source_subject=subj_slug,
                     )
                 continue
 
             all_raw_items.extend(doc_items)
-            if not known_chapters and parts[0] == "chats":
-                raw_sources_by_topic[(subj_slug, t_slug)].append({
-                    "rel_path": path.as_posix(),
+            raw_doc_entries.append({
+                "path": path,
+                "rel_path": rel_str,
+                "exam": exam,
+                "subj_slug": subj_slug,
+                "subj_label": subj_label,
+                "t_slug": t_slug,
+                "t_label": t_label,
+                "title": info["title"],
+                "body_bytes": body_bytes,
+                "created_ts": cr_ts,
+                "known_chapters": known_chapters,
+                "doc_items": doc_items,
+            })
+
+            if not known_chapters and parts[0] == "chats" and subj_slug not in EXCLUDED_HOT_SUBJECTS:
+                raw_sources_by_topic[(exam, subj_slug, t_slug)].append({
+                    "rel_path": rel_str,
                     "created_ts": cr_ts,
                     "title": info["title"],
+                    "bytes": body_bytes,
+                    "parts": len(doc_items),
                 })
+                topic_labels[(exam, subj_slug, t_slug)] = t_label
 
-            if len(parts) > 2:
-                group_key = f"{subj_slug}-{sanitize_slug(parts[2])}" if len(parts) > 3 else subj_slug
-            elif parts[0] == "kb":
-                group_key = f"kb-{sanitize_slug(path.stem)[:28]}"
-            else:
-                group_key = f"{parts[0]}-{sanitize_slug(path.stem)[:28]}"
-            cold_groups.setdefault(group_key, []).extend(doc_items)
+    # Identify all study topics (>=2 sessions OR >=3 parts)
+    study_topic_keys = {
+        k for k in set(raw_sources_by_topic.keys()) | set(topic_mastery_map.keys()) | set(distilled_by_topic.keys())
+        if k[1] not in EXCLUDED_HOT_SUBJECTS and (len(raw_sources_by_topic.get(k, [])) >= 2 or k in topic_mastery_map or sum(x["parts"] for x in raw_sources_by_topic.get(k, [])) >= 3)
+    }
 
-            rank = subject_rank_prefix(subj_slug)
-            if known_chapters:
-                book_prefix = sanitize_slug(path.stem)[:14]
-                chapters_grouped: dict[tuple[int, str], list[dict]] = defaultdict(list)
+    # Register raw packs cleanly (consistent topic grouping even for Session 1!)
+    for entry in raw_doc_entries:
+        exam, subj_slug, subj_label = entry["exam"], entry["subj_slug"], entry["subj_label"]
+        t_slug, t_label = entry["t_slug"], entry["t_label"]
+        tkey = f"{exam}/{subj_slug}/{t_slug}"
+        rank = subject_rank_prefix(subj_slug)
+        doc_items = entry["doc_items"]
+
+        if entry["known_chapters"]:
+            book_prefix = sanitize_slug(entry["path"].stem)[:14]
+            chapters_grouped: dict[tuple[int, str], list[dict]] = defaultdict(list)
+            for it in doc_items:
+                chapters_grouped[(it.get("chapter_num", 0), it.get("chapter_name", "Overview"))].append(it)
+            for (c_num, c_name), c_items in chapters_grouped.items():
+                c_slug = make_chapter_slug(c_num, c_name) if c_num > 0 else "ch00-toc"
+                c_title = f"{c_num}. {c_name}" if c_num > 0 else "Table of Contents"
+                sub_pack = f"{book_prefix}-{c_slug}"
+                for it in c_items:
+                    add_to_pack(
+                        sub_pack, it, "subtopic", f"{subj_label} -> {entry['title']} -> {c_title}",
+                        subj_slug, subj_label, f"{rank}-{subj_slug}-02-{book_prefix}-{c_num:02d}",
+                        exam=exam, topic_slug=t_slug, topic_key=tkey,
+                    )
+        else:
+            is_multi_topic = (exam, subj_slug, t_slug) in study_topic_keys
+            if len(doc_items) <= MEGA_SESSION_RAW_PARTS and not is_multi_topic:
+                subj_pack = f"{exam}-{subj_slug}" if exam != DEFAULT_EXAM else subj_slug
                 for it in doc_items:
-                    chapters_grouped[(it.get("chapter_num", 0), it.get("chapter_name", "Overview"))].append(it)
-                for (c_num, c_name), c_items in chapters_grouped.items():
-                    c_slug = make_chapter_slug(c_num, c_name) if c_num > 0 else "ch00-toc"
-                    c_title = f"{c_num}. {c_name}" if c_num > 0 else "Table of Contents"
-                    sub_pack = f"{book_prefix}-{c_slug}"
-                    for it in c_items:
-                        add_to_pack(
-                            sub_pack,
-                            it,
-                            "subtopic",
-                            f"{subj_label} -> {info['title']} -> {c_title}",
-                            subj_slug,
-                            subj_label,
-                            f"{rank}-{subj_slug}-02-{book_prefix}-{c_num:02d}",
-                        )
-            else:
-                if len(doc_items) <= MEGA_SESSION_RAW_PARTS:
-                    for it in doc_items:
-                        add_to_pack(
-                            subj_slug,
-                            it,
-                            "subject",
-                            f"{subj_label} (All · Oldest-First)",
-                            subj_slug,
-                            subj_label,
-                            f"{rank}-{subj_slug}-00",
-                        )
-                if len(parts) > 3:
-                    topic_raw = " / ".join(parts[2:-1])
-                    topic_slug = sanitize_slug("-".join(parts[2:-1]))
-                    sub_pack = f"{subj_slug}-{topic_slug}"
-                    for it in doc_items:
-                        add_to_pack(
-                            sub_pack,
-                            it,
-                            "subtopic",
-                            f"{subj_label} -> {prettify_label(topic_raw)}",
-                            subj_slug,
-                            subj_label,
-                            f"{rank}-{subj_slug}-01-{topic_slug}",
-                        )
-                elif len(doc_items) > 1 or body_bytes > MAX_PART_BYTES:
-                    sub_pack = f"chat-{sanitize_slug(path.stem)[:36]}"
-                    for it in doc_items:
-                        add_to_pack(
-                            sub_pack,
-                            it,
-                            "subtopic",
-                            f"{subj_label} -> {info['title']}",
-                            subj_slug,
-                            subj_label,
-                            f"{rank}-{subj_slug}-01-{sub_pack}",
-                        )
+                    add_to_pack(
+                        subj_pack, it, "subject", f"{subj_label} (Short Chats · Oldest-First)",
+                        subj_slug, subj_label, f"{rank}-{subj_slug}-00",
+                        exam=exam, topic_slug=t_slug, topic_key=tkey,
+                    )
+            if len(doc_items) > 1 or is_multi_topic or entry["body_bytes"] > MAX_PART_BYTES:
+                sub_pack = f"chat-{sanitize_slug(entry['path'].stem)[:36]}"
+                for it in doc_items:
+                    add_to_pack(
+                        sub_pack, it, "subtopic", f"{entry['title']}",
+                        subj_slug, subj_label, f"{rank}-{subj_slug}-01-{t_slug}-{sub_pack}",
+                        exam=exam, topic_slug=t_slug, topic_key=tkey,
+                    )
 
-    # 3. Fallback concatenated Topic Distilled Rollup ONLY if precache.py hasn't built core/topic-mastery/ yet
-    topic_rollup_names: dict[tuple[str, str], str] = {}
-    for (subj_slug, t_slug) in topic_mastery_keys:
-        topic_rollup_names[(subj_slug, t_slug)] = f"mastery-{subj_slug}-{t_slug}"[:55].strip("-")
-
-    for (subj_slug, t_slug), d_items in distilled_by_topic.items():
-        if subj_slug in EXCLUDED_HOT_SUBJECTS or (subj_slug, t_slug) in topic_mastery_keys:
+    # 3. Consolidated L2 Topic Digests (<=28KB each covering 100% of sessions in a topic!)
+    l2_digest_pack_names: dict[tuple[str, str, str], str] = {}
+    for t_tuple in sorted(study_topic_keys):
+        exam, subj_slug, t_slug = t_tuple
+        d_items = distilled_by_topic.get(t_tuple, [])
+        if not d_items:
             continue
-        raw_count = len(raw_sources_by_topic.get((subj_slug, t_slug), []))
-        if len(d_items) >= 2 or raw_count >= 2:
-            t_label = distilled_topic_labels.get((subj_slug, t_slug), prettify_label(t_slug))
-            rollup_name = f"topic-{subj_slug}-{t_slug}-distilled"[:55].strip("-")
-            topic_rollup_names[(subj_slug, t_slug)] = rollup_name
-            rank = subject_rank_prefix(subj_slug)
-            _, subj_label = normalize_subject(subj_slug)
-            for it in d_items:
-                add_to_pack(
-                    rollup_name,
-                    it,
-                    "topic_rollup",
-                    f"{subj_label} -> {t_label} (All Sessions Distilled)",
-                    subj_slug,
-                    subj_label,
-                    f"{rank}-{subj_slug}-00a-{t_slug}",
-                    source_subject=subj_slug,
-                )
+        t_label = topic_labels.get(t_tuple, prettify_label(t_slug))
+        _, subj_label = normalize_subject(subj_slug)
+        digest_pack = f"topic-{exam}-{subj_slug}-{t_slug}-digest"[:56].strip("-")
+        l2_digest_pack_names[t_tuple] = digest_pack
+        rank = subject_rank_prefix(subj_slug)
+        for it in d_items:
+            add_to_pack(
+                digest_pack, it, "topic_rollup", f"{subj_label} -> {t_label} (L2 All Sessions Digest)",
+                subj_slug, subj_label, f"{rank}-{subj_slug}-00a-{t_slug}",
+                exam=exam, topic_slug=t_slug, topic_key=f"{exam}/{subj_slug}/{t_slug}", source_subject=subj_slug,
+            )
 
     for raw_name, patterns in packs_cfg.items():
         if not isinstance(patterns, list) or not patterns:
@@ -4182,13 +5308,9 @@ def main() -> None:
         if matched:
             auto_packs[pname] = matched
             auto_pack_meta[pname] = {
-                "kind": "custom",
-                "title": f"Custom: {raw_name}",
-                "subject": "custom",
-                "subject_slug": "custom",
-                "source_subject": "custom",
-                "subject_label": "Custom Combos",
-                "sort_key": f"99-{pname}",
+                "kind": "custom", "title": f"Custom: {raw_name}", "exam": DEFAULT_EXAM,
+                "subject": "custom", "subject_slug": "custom", "source_subject": "custom",
+                "subject_label": "Custom Combos", "topic_slug": "", "topic_key": "", "sort_key": f"99-{pname}",
             }
             subject_seen["custom"] = "Custom Combos"
 
@@ -4219,28 +5341,77 @@ def main() -> None:
             distilled_pack_urls_by_doc[src_rel] = pref[0]
 
     inject_links_into_distilled(graph, doc_to_pack_urls, part_records_by_doc)
-    semantic_clusters = write_semantic_bundles(graph, doc_to_pack_urls, part_records_by_doc, journal)
+    semantic_clusters = write_semantic_bundles(graph, doc_to_pack_urls, part_records_by_doc, chats_journal)
 
     index_units = build_index_units(
-        all_pack_part_records, journal, graph, hot_core_urls, semantic_clusters
+        all_pack_part_records, chats_journal, graph, hot_core_urls, semantic_clusters
     )
+
+    # Assemble 2-Level Topic Cards (with L1, L2, Resume URLs)
+    topic_cards: list[dict] = []
+    for t_tuple in sorted(study_topic_keys):
+        exam, subj_slug, t_slug = t_tuple
+        tkey = f"{exam}/{subj_slug}/{t_slug}"
+        t_label = topic_labels.get(t_tuple, prettify_label(t_slug))
+        _, subj_label = normalize_subject(subj_slug)
+        raw_srcs = sorted(raw_sources_by_topic.get(t_tuple, []), key=lambda x: (x["created_ts"], x["rel_path"]))
+
+        l1_rel = topic_mastery_map.get(t_tuple, "")
+        l1_pname = f"mastery-{exam}-{subj_slug}-{t_slug}"[:55].strip("-")
+        l1_url = (pack_urls.get(l1_pname) or [""])[0]
+        l2_pname = l2_digest_pack_names.get(t_tuple, "")
+        l2_urls = pack_urls.get(l2_pname, []) if l2_pname else []
+
+        tail_urls: list[str] = []
+        if raw_srcs:
+            latest_rel = raw_srcs[-1]["rel_path"]
+            lat_recs = sorted(part_records_by_doc.get(latest_rel, []), key=lambda r: (r["kind"] != "subtopic", r.get("part_idx", 1)))
+            tail_urls = list(dict.fromkeys(r["url"] for r in lat_recs))[-2:]
+
+        sister_urls: list[str] = []
+        if l1_rel:
+            for nb in (graph.get("neighbors", {}).get(l1_rel) or [])[:2]:
+                if nb.get("doc_type") == "topic_mastery" and nb.get("score", 0) >= 0.72:
+                    u_nb = resolve_pack_url(nb["doc_id"], "", "", doc_to_pack_urls, part_records_by_doc)
+                    if u_nb:
+                        sister_urls.append(u_nb)
+                        break
+
+        resume_urls = list(dict.fromkeys(hot_core_urls[:1] + ([l1_url] if l1_url else l2_urls[:2]) + tail_urls + sister_urls))[:6]
+        total_bytes = sum(x["bytes"] for x in raw_srcs)
+        total_parts = sum(x["parts"] for x in raw_srcs)
+
+        topic_cards.append({
+            "topic_key": tkey,
+            "exam": exam,
+            "subject": subj_slug,
+            "subject_label": subj_label,
+            "topic_slug": t_slug,
+            "title": t_label,
+            "sessions_count": len(raw_srcs),
+            "parts_count": total_parts,
+            "est_tokens_k": max(1, round(total_bytes / 3800.0)) if total_bytes else 0,
+            "l1_rel_path": l1_rel,
+            "l1_url": l1_url,
+            "l2_urls": l2_urls,
+            "raw_index_urls": [],
+            "resume_urls": resume_urls,
+        })
+
+    topic_raw_idx_urls = write_topic_raw_indexes(topic_cards, index_units)
+    for tc in topic_cards:
+        tc["raw_index_urls"] = topic_raw_idx_urls.get(tc["topic_key"], [])
+
     sidx_root_url, sidx_shards = build_sidx(
-        index_units, hot_core_urls, semantic_clusters, pack_index_urls, distilled_pack_urls_by_doc
+        index_units, hot_core_urls, semantic_clusters, pack_index_urls, distilled_pack_urls_by_doc, topic_cards
     )
-
-    doc_to_cold_urls = write_2level_llms_index(
-        cold_groups,
-        hot_core_urls,
-        graph,
-        doc_to_pack_urls,
-        part_records_by_doc,
-        semantic_clusters,
-        sidx_root_url,
+    write_2level_llms_index(
+        topic_cards, hot_core_urls, semantic_clusters, sidx_root_url, pack_urls, auto_pack_meta
     )
-
-    recent_text = build_hot_recent_text(recent_docs, distilled_by_source, doc_to_pack_urls, doc_to_cold_urls)
+    recent_text = build_hot_recent_text(recent_docs, distilled_by_source, doc_to_pack_urls)
     (OUT_DIR / "hot-recent.md").write_text(recent_text, encoding="utf-8")
 
+    # Manifest text lists
     list_lines = [f"# Static Pack Manifest ({REPO}) · <=30 KB/URL · Oldest-First", ""]
     by_subj_lines: dict[str, list[str]] = {}
     sorted_pack_names = sorted(pack_urls.keys(), key=lambda n: auto_pack_meta[n]["sort_key"])
@@ -4263,34 +5434,6 @@ def main() -> None:
             encoding="utf-8",
         )
 
-    topic_resume_map: dict[str, list[str]] = {}
-    for (subj_slug, t_slug), rollup_name in topic_rollup_names.items():
-        raw_srcs = sorted(
-            raw_sources_by_topic.get((subj_slug, t_slug), []),
-            key=lambda x: (x["created_ts"], x["rel_path"]),
-        )
-        tail_urls: list[str] = []
-        if raw_srcs:
-            latest_rel = raw_srcs[-1]["rel_path"]
-            lat_recs = sorted(
-                part_records_by_doc.get(latest_rel, []),
-                key=lambda r: (r["kind"] != "subtopic", r.get("part_idx", 1)),
-            )
-            lat_urls_dedup = list(dict.fromkeys(r["url"] for r in lat_recs))
-            tail_urls = lat_urls_dedup[-2:]
-
-        tm_raw_rel = f"core/topic-mastery/{subj_slug}-{t_slug}.md"
-        sister_urls: list[str] = []
-        for nb in (graph.get("neighbors", {}).get(tm_raw_rel) or [])[:2]:
-            if nb.get("doc_type") == "topic_mastery" and nb.get("score", 0) >= 0.72:
-                u_nb = resolve_pack_url(nb["doc_id"], "", "", doc_to_pack_urls, part_records_by_doc)
-                if u_nb:
-                    sister_urls.append(u_nb)
-                    break
-
-        r_urls = list(dict.fromkeys(hot_core_urls[:1] + pack_urls.get(rollup_name, [])[:2] + tail_urls + sister_urls))
-        topic_resume_map[rollup_name] = r_urls[:6]
-
     packs_payload = []
     for pname in sorted_pack_names:
         meta = auto_pack_meta[pname]
@@ -4298,48 +5441,51 @@ def main() -> None:
         total_kb = sum(utf8_len(it["body"]) for it in items) / 1024.0
         files = sorted({it["path"].as_posix() for it in items})
         file_titles = list(dict.fromkeys(it.get("title", it["path"].stem) for it in sort_items_oldest_first(items)))
+        tkey = meta.get("topic_key", "")
+        tc_match = next((t for t in topic_cards if t["topic_key"] == tkey), None)
         packs_payload.append({
             "name": pname,
             "title": meta["title"],
             "kind": meta["kind"],
+            "exam": meta.get("exam", DEFAULT_EXAM),
             "subject": meta["subject_slug"],
             "source_subject": meta.get("source_subject", meta["subject_slug"]),
             "subject_label": meta["subject_label"],
+            "topic_key": tkey,
             "urls": pack_urls[pname],
             "index_urls": pack_index_urls.get(pname, []),
-            "resume_urls": topic_resume_map.get(pname, []),
+            "resume_urls": tc_match["resume_urls"] if (tc_match and meta["kind"] == "topic_rollup") else [],
             "related": pack_related_urls.get(pname, []),
             "kb": total_kb,
             "files": files,
             "file_titles": file_titles,
         })
 
-    subjects_list = [
-        {"slug": slug, "label": subject_seen[slug]}
-        for slug, _ in CORE_SUBJECTS
-        if slug in subject_seen
-    ]
+    subjects_list = [{"slug": slug, "label": subject_seen[slug]} for slug, _ in CORE_SUBJECTS if slug in subject_seen]
     for slug in sorted(subject_seen.keys()):
         if slug not in SUBJECT_RANK and slug != "custom":
             subjects_list.append({"slug": slug, "label": subject_seen[slug]})
     if "custom" in subject_seen:
         subjects_list.append({"slug": "custom", "label": subject_seen["custom"]})
 
+    distilled_all_first = (pack_urls.get("distilled-all") or [hot_core_urls[0]])[0]
     quick_urls = {
         "sidx_root": sidx_root_url,
         "core_plus_recent": hot_core_urls + [f"{RAW_BASE}/_ai_bundles/hot-recent.md"],
         "llms": f"{RAW_BASE}/_ai_bundles/llms.txt",
         "llms_semantic": f"{RAW_BASE}/_ai_bundles/llms-semantic.txt",
-        "llms_mentor": f"{RAW_BASE}/_ai_bundles/packs/distilled/distilled-all-p1.md"
-        if "distilled-all" in pack_urls
-        else hot_core_urls[0],
+        "llms_mentor": distilled_all_first,
     }
 
-    build_search_index(index_units, graph, doc_to_pack_urls, part_records_by_doc, kb_pattern_by_doc_ch)
-    journey = build_journey_payload(journal)
-    interview_scenarios = build_interview_scenarios(journal)
+    build_sharded_search_and_muvera_vectors(
+        index_units, topic_cards, graph, doc_to_pack_urls, part_records_by_doc, kb_pattern_by_doc_ch, vecs_256, unit_meta
+    )
+    journey = build_journey_payload(chats_journal)
+    interview_scenarios = build_interview_scenarios(chats_journal)
     build_one_tap_html(
         packs_payload,
+        topic_cards,
+        sorted(exams_seen),
         quick_urls,
         subjects_list,
         semantic_clusters,
@@ -4351,10 +5497,9 @@ def main() -> None:
     Path(".nojekyll").write_text("", encoding="utf-8")
 
     print(
-        f"Built <=30KB synchronized bundles: {len(packs_payload)} packs, "
-        f"{len(index_units)} searchable units, {len(sidx_shards)} catalog(s), "
-        f"{len(topic_resume_map)} resume-ready topics, {len(kb_pattern_meta)} KB pattern docs, "
-        f"{len(semantic_clusters)} semantic clusters, {len(audio_manifest.get('tracks', []))} audio tracks."
+        f"Built 5-layer MUVERA bundles: {len(topic_cards)} topics, {len(packs_payload)} packs, "
+        f"{len(index_units)} units, {len(vecs_256)} MRL256 vectors, {len(sidx_shards)} sidx catalogs, "
+        f"{len(semantic_clusters)} clusters, {len(audio_manifest.get('tracks', []))} audio tracks."
     )
 
 
