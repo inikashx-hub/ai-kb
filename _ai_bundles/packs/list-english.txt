@@ -6,5 +6,5 @@
 ## topic-sbi-po-english-adjectives-digest (English -> Adjectives (L2 All Sessions Digest) | 1 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/topic-sbi-po-english-adjectives-digest-p1.md
 
-## chat-adjectives (Adjectives | 1 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-p1.md
+## chat-adjectives-1863 (Adjectives | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md

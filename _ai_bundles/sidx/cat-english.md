@@ -3,7 +3,7 @@
 
 [URL_TABLE]
 U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
-U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-p1.md
+U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
 U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/topic-sbi-po-english-adjectives-digest-p1.md
 
 [CATALOG]

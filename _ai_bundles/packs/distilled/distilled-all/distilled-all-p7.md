@@ -1,9 +1,9 @@
 # Subject Pack: distilled-all (Part 7/9 · Oldest-First)
 
 ## 🔗 Related
-- [miscellaneous] document-ch07-summits-conferences-events-pattern · Pattern Analysis (`0.70`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p5.md
-- [miscellaneous] document-ch02-banking-financial-awareness-pattern · Pattern Analysis (`0.70`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md
-- [miscellaneous] document-ch04-government-schemes-init-2cc6-pattern · Pattern Analysis (`0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p6.md
+- [miscellaneous] document-ch07-summits-conferences-events-pattern · Pattern A (`0.70`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p5.md
+- [miscellaneous] document-ch02-banking-financial-awareness-pattern · Pattern  (`0.70`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md
+- [miscellaneous] document-ch04-government-schemes-init-2cc6-pattern · Pattern (`0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p6.md
 
 
 ---

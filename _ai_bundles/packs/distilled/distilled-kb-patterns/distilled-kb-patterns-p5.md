@@ -1,9 +1,9 @@
 # Subject Pack: distilled-kb-patterns (Part 5/8 · Oldest-First)
 
 ## 🔗 Related
-- [miscellaneous] document-ch04-government-schemes-initiativ-pattern · Pattern Analysis (`0.82`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
-- [miscellaneous] document-ch02-banking-financial-awareness-pattern · Pattern Analysis (`0.71`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md
-- [miscellaneous] document-ch09-mous-partnerships-acqui-a13d-pattern · Pattern Analysis (`0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p8.md
+- [miscellaneous] document-ch04-government-schemes-initiativ-pattern · Pattern (`0.82`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
+- [miscellaneous] document-ch02-banking-financial-awareness-pattern · Pattern  (`0.71`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md
+- [miscellaneous] document-ch09-mous-partnerships-acqui-a13d-pattern · Pattern (`0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p8.md
 
 
 ---

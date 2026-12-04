@@ -1,9 +1,9 @@
 # Subject Pack: distilled-kb-patterns (Part 1/8 · Oldest-First)
 
 ## 🔗 Related
-- [miscellaneous] document-ch03-indian-economy-union-budget-pattern · Pattern Analysis (`0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
-- [miscellaneous] document-ch05-appointments-resignations-pattern · Pattern Analysis (`0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
-- [miscellaneous] document-ch04-government-schemes-init-2cc6-pattern · Pattern Analysis (`0.71`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p6.md
+- [miscellaneous] document-ch03-indian-economy-union-budget-pattern · Pattern  (`0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
+- [miscellaneous] document-ch05-appointments-resignations-pattern · Pattern An (`0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
+- [miscellaneous] document-ch04-government-schemes-init-2cc6-pattern · Pattern (`0.71`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p6.md
 
 
 ---

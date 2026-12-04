@@ -1,14 +1,14 @@
 # Subject Pack: mastery-sbi-po-english-adjectives (Part 1/1 · Oldest-First)
 
 ## 🔗 Related
-- [english] Adjectives · Concepts (`0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-p1.md
+- [english] Adjectives · Concepts (`0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
 - [core] Preparation Timeline (`0.59`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 - [core] Mock Scoreboard (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
 
 
 ---
 ## FILE: `core/topic-mastery/sbi-po/english/adjectives.md`
-<!-- Q-MAP: Q1: 1. Subtype Coverage Matrix (Crushed >=90% Clean vs Needs Spe | Q2: 2. Your Thought-Process Habits vs. 5-Second Optimal Triggers | Q3: 3. Standardized Shortcuts, Formulas & Edge-Case Rules (cite  | Q4: 1. Like-with-Like Comparison: Compare matching entities usin | Q5: 2. Exclusive Comparison (`other`/`else`): Use `other` or `el | Q6: 3. Two-Item Selection: Use `the + comparative` (not superlat | Q7: 4. Positive Degree Enforcers: Always use the positive degree | Q8: 5. Latin `-ior` & `preferable`: `senior, junior, superior, i -->
+<!-- Q-MAP: Q1: 1. Subtype Coverage Matrix (Crushed >=90% Clean vs N | Q2: 2. Your Thought-Process Habits vs. 5-Second Optimal  | Q3: 3. Standardized Shortcuts, Formulas & Edge-Case Rule | Q4: 1. Like-with-Like Comparison: Compare matching entit | Q5: 2. Exclusive Comparison (`other`/`else`): Use `other | Q6: 3. Two-Item Selection: Use `the + comparative` (not  | Q7: 4. Positive Degree Enforcers: Always use the positiv | Q8: 5.  -->
 
 <!-- topic-mastery: sbi-po/english/adjectives | sessions: 1 | model: gemini-4-hydrogen:high+0rpd-tail -->
 <!-- mastery-meta: {"exam": "sbi-po", "subject": "english", "topic_slug": "adjectives", "topic_label": "Adjectives", "sessions": 1, "mastered_subtypes": []} -->

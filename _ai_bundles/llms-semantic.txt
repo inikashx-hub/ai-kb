@@ -1,5 +1,5 @@
 # Inter-URL Semantic Concept Index
-> Updated `2026-12-04T12:16:38Z` | Cross-Folder Clusters: 6
+> Updated `2026-12-04T18:13:21Z` | Cross-Folder Clusters: 6
 > Use these URLs when a question spans multiple folders or dates.
 
 ## Semantic Concept Clusters
@@ -8,8 +8,8 @@
 - **Document Ch10 Science Technology Defence Pattern / Document Ch09 Mous Partnerships Acqui A13D Pattern / Document Ch08 Reports Indices Rankings Pattern** (4 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-ch10-science-technology-defence-pattern-document-ch09-mous-partnerships-acqui-a13d-pattern-document-ch08-reports-indices-rankings-pattern.md
   - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p5.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p7.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p8.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p9.md
 - **Adjectives / Commonly Confused Words / Compound Adjectives** (2 docs | folders: english): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
-  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-p1.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
+  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
 - **Preparation / Timeline / Mock** (2 docs | folders: core): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/preparation-timeline-mock.md
 - **Weak / Areas / Mistake** (1 docs | folders: core): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/weak-areas-mistake.md
 - **Document / Rbi / Monetary** (1 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-rbi-monetary.md
-  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-ch01-rbi-monetary-policy-p1.md
+  - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-bf3f-ch01-rbi-monetary-policy-p1.md

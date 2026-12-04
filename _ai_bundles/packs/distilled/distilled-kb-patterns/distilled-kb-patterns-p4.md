@@ -1,9 +1,9 @@
 # Subject Pack: distilled-kb-patterns (Part 4/8 · Oldest-First)
 
 ## 🔗 Related
-- [miscellaneous] document-ch04-government-schemes-initiativ-pattern · Pattern Analysis (`0.70`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
-- [miscellaneous] document-ch08-reports-indices-rankings-pattern · Pattern Analysis (`0.70`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p7.md
-- [miscellaneous] document-ch05-appointments-resignations-pattern · Pattern Analysis (`0.70`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
+- [miscellaneous] document-ch04-government-schemes-initiativ-pattern · Pattern (`0.70`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
+- [miscellaneous] document-ch08-reports-indices-rankings-pattern · Pattern Ana (`0.70`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p7.md
+- [miscellaneous] document-ch05-appointments-resignations-pattern · Pattern An (`0.70`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
 
 
 ---
