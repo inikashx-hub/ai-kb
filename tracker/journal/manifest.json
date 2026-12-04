@@ -1,0 +1,12 @@
+{
+  "version": 5,
+  "updated_at": "2026-12-04T06:52:57Z",
+  "total_chats": 1,
+  "shards": {
+    "english": {
+      "path": "tracker/journal/english.json",
+      "chat_count": 1,
+      "size_kb": 8.2
+    }
+  }
+}

@@ -1,6 +1,6 @@
 # Weak Areas & Mistake Radar
 
-> Auto-generated on `2026-12-03` | Tracked Mistakes: **0**
+> Auto-generated on `2026-12-04` | Tracked Mistakes: **0**
 
 ## 🔥 Due Today for Spaced Revision
 - No interval drills due today; focus on top recurring weak topics below.

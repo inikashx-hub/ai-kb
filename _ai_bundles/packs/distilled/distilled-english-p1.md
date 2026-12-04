@@ -6,7 +6,8 @@
 
 # Adjectives (Distilled)
 
-- **Subject:** `english` | **Updated:** 2026-12-02 | **Engine:** `gemini-4-hydrogen` | **Segments:** 1
+- **Exam/Subj/Topic:** `sbi-po` / `english` / `Adjectives`
+- **Updated:** 2026-12-02 | **Engine:** `gemini-4-hydrogen` | **Segments:** 1
 - **Source:** `chats/english/Adjectives.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/english/Adjectives.md))
 - **Concepts:** adjectives, degrees of comparison, latinate comparatives, osascomp order, determiners and quantifiers, participial adjectives, compound adjectives, error spotting, linking verbs, commonly confused words
 

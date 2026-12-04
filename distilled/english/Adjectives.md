@@ -1,8 +1,9 @@
-<!-- source-path: chats/english/Adjectives.md -->
+<!-- source-path: chats/english/Adjectives.md | exam: sbi-po | topic: adjectives -->
 
 # Adjectives (Distilled)
 
-- **Subject:** `english` | **Updated:** 2026-12-02 | **Engine:** `gemini-4-hydrogen` | **Segments:** 1
+- **Exam/Subj/Topic:** `sbi-po` / `english` / `Adjectives`
+- **Updated:** 2026-12-02 | **Engine:** `gemini-4-hydrogen` | **Segments:** 1
 - **Source:** `chats/english/Adjectives.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/english/Adjectives.md))
 - **Concepts:** adjectives, degrees of comparison, latinate comparatives, osascomp order, determiners and quantifiers, participial adjectives, compound adjectives, error spotting, linking verbs, commonly confused words
 
@@ -16,8 +17,3 @@ This unit comprehensively covers adjective error spotting rules across degrees o
 - Syntax & Order: Cumulative adjectives follow OSASCOMP (Determiner-Opinion-Size-Age-Shape-Color-Origin-Material-Purpose) without commas; 'a-' adjectives (asleep, afraid, alone, alive) are predicative-only while 'main, sheer, utter, former, elder' are attributive-only; adjectives follow indefinite pronouns and 'enough' follows adjectives/adverbs.
 - Pre/Post-modifiers & Agreement: Place 'all/both' before possessives/articles ('both my friends'); use 'so/too/as/how + adj + a/an + noun'; keep hyphenated pre-nominal compounds singular ('hundred-rupee note'); treat 'the + adjective' classes ('the poor') as plural without '-s' + plural verb.
 - Participles & Confused Pairs: '-ing' is causative while '-ed' is experiential; distinguish 'elder' (same family, no 'than') vs 'older', 'farther' (distance) vs 'further' (additional), 'later/latest' (time) vs 'latter/last' (order), 'nearest' (distance) vs 'next' (sequence), 'historic' (momentous) vs 'historical', 'economic' vs 'economical', and 'mutual' (reciprocal) vs 'common' (shared).
-
-<!-- SEMANTIC_LINKS_START -->
-## 🔗 Semantically Related URLs (Inter-URL Links)
-- **[english] english-adjectives** (`sim=0.78`) → [Summary/Doc](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/english-adjectives.md) | [Exact Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/english/mastery-english-adjectives-p1.md)
-<!-- SEMANTIC_LINKS_END -->

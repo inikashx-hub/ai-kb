@@ -1,13 +1,20 @@
 {
-  "version": 4,
-  "updated_at": "2026-12-03T09:45:25Z",
+  "version": 5,
+  "subject": "english",
+  "updated_at": "2026-12-04T06:52:57Z",
+  "chat_count": 1,
   "chats": {
     "chats/english/Adjectives.md": {
       "sha1": "74313c55ee7a38bff936aa83794a61c7fa36db99",
+      "exam": "sbi-po",
       "subject": "english",
+      "topic_slug": "adjectives",
+      "topic_label": "Adjectives",
+      "canonical_topic_llm": "Adjectives",
       "title": "Adjectives",
       "date": "2026-12-02",
       "mtime": 1796185140.0,
+      "clean_chars": 19653,
       "model": "gemini-4-hydrogen",
       "summary": "This unit comprehensively covers adjective error spotting rules across degrees of comparison, adjective-adverb distinctions, determiners, syntax, participial forms, and commonly confused pairs. Key comparison rules enforce like-with-like comparisons (using 'that of'), excluding the subject with 'other/else', pairing Latin '-ior' adjectives and 'preferable' with 'to', using the positive degree after 'comparatively/relatively', and avoiding grading absolute adjectives like 'unique'. Syntactic rules cover OSASCOMP cumulative ordering, predicative-only 'a-' adjectives versus attributive-only adjectives, postpositive placement ('something interesting', 'adj + enough'), singularized hyphenated compounds ('five-year-old'), plural verbs for 'the + adjective', and predeterminer patterns like 'so/too/as + adj + a/an + noun'. Finally, it distinguishes countable/uncountable quantifiers ('few/little', 'fewer/less' with lump-sum exceptions), '-ing' versus '-ed' participles, and pairs such as 'elder/older', 'farther/further', 'later/latter', 'oral/verbal', and 'mutual/common'.",
       "key_facts": [
@@ -30,6 +37,10 @@
         "linking verbs",
         "commonly confused words"
       ],
+      "problem_hooks": [],
+      "solved_subtypes": [],
+      "thought_shifts": [],
+      "active_recall": [],
       "mistakes": [],
       "mocks": [],
       "segments": [
@@ -61,10 +72,14 @@
           ],
           "mistakes": [],
           "mocks": [],
-          "distilled_at": "2026-12-02T04:44:12Z"
+          "distilled_at": "2026-12-02T04:44:12Z",
+          "turn_start": 1,
+          "turn_end": 1,
+          "char_start": 0,
+          "char_end": 19653
         }
       ],
-      "distilled_at": "2026-12-02T04:44:12Z",
+      "distilled_at": "2026-12-04T06:52:57Z",
       "distilled_path": "distilled/english/Adjectives.md",
       "part_paths": []
     }

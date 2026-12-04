@@ -1,38 +1,31 @@
 # Cross-URL Semantic Synthesis (Study Subjects)
 
-> Updated `2026-12-03 09:46 UTC` | Engine: `gemini-3.1-flash-lite` | Clusters Synthesized: 2
+> Updated `2026-12-04 06:57 UTC` | Engine: `gemini-3.6-flash` | Clusters Synthesized: 1
 
-This synthesis serves as your strategic roadmap for the SBI PO 2027 cycle, condensing high-level cognitive patterns into actionable execution drills.
+## Cluster: Preparation / Timeline / Mock
 
----
+### 1. Common Concept Thread Across Subjects/Dates
+The overarching concept thread is **Macro-Pacing Synced with Micro-Diagnostic Feedback Loops**. With a 254-day horizon to Prelims and 290 days to Mains (as of late 2026), preparation cannot rely on static daily schedules. Instead, it requires mapping long-horizon timeline checkpoints against multi-platform mock telemetry (Oliveboard, PracticeMock, Guidely, Smartkeeda). 
 
-## CLUSTER: English Adjectives / Adjectives / Commonly Confused Words
-
-**1. Common Concept Thread:**
-Across degrees of comparison, participial forms, and commonly confused words, the thread is **"Precision vs. Proliferation."** Errors consistently arise not from a lack of vocabulary, but from "over-adjectivizing"—using double comparatives or confusing functional modifiers (e.g., *latter/later*, *further/farther*). The core linguistic logic for SBI PO is identifying the *relational anchor* (are you comparing two items, or emphasizing a singular quality?).
-
-**2. Shared Thought-Process Bottlenecks:**
-The recurring trap is **"Semantic Intuition Override."** Aspirants often choose adjectives that *sound* correct in a spoken context but violate specific syntax rules (e.g., using "more unique" or confusing "elder/older"). You are prone to slowing down on "Commonly Confused Words" because you analyze them as vocabulary gaps rather than grammatical structural errors.
-
-**3. The 5-Second Mental Trigger:**
-*   **The "Noun-Anchor Drill":** When you see an adjective in a sentence, immediately point to the noun it modifies. If the adjective is a comparative/superlative, ask: "Are there exactly two entities or more than two?" If the answer isn't clear, mark it as the potential error point.
+The underlying thread unifies time allocation with dynamic calibration: tracking raw percentile variances across platforms normalizes test difficulty, ensuring that foundational learning, speed-building, and high-level Mains problem-solving evolve in tandem rather than in isolated, linear blocks.
 
 ---
 
-## CLUSTER: Preparation / Timeline / Mock
+### 2. Shared Thought-Process Bottlenecks & Recurring Traps
 
-**1. Common Concept Thread:**
-The thread is **"Compound Interest on Cognitive Load."** The 255-day runway to Prelims is your greatest asset, but it creates a "false sense of security" trap. The Mock Scoreboard data shows a direct correlation between identifying the "Weakest Area" and subsequent score jumps, proving that *tracking* is more important than *volume* of questions.
-
-**2. Shared Thought-Process Bottlenecks:**
-The primary bottleneck is **"The Accuracy-Velocity Paradox."** When a mock score plateaus, your tendency is to increase *volume* (more mocks) rather than *diagnostic deep-dives*. You are currently prioritizing the "finish" of the mock over the "deconstruction" of the errors. You treat the mock as an *assessment* rather than a *training environment*.
-
-**3. The 5-Second Mental Trigger:**
-*   **The "Post-Mock Red-Flag Drill":** Before closing a mock result page, force yourself to identify **one** specific rule you broke that was also the cause of an error in your *previous* mock. If you can’t name the recurring trap, you aren’t allowed to start the next practice set.
+*   **Raw Score Fixation vs. Platform-Normalized Percentiles:**
+    *   *Bottleneck:* Interpreting a drop in absolute marks on higher-difficulty platforms (e.g., Guidely/Smartkeeda) as a regression in preparation, leading to ungrounded strategy pivots.
+    *   *Mechanism:* Absolute scores fluctuate with test variance; only platform-relative percentiles reflect true competitive standing across changing difficulty baselines.
+*   **The Sequential Horizon Fallacy (Prelims-Mains Decoupling):**
+    *   *Bottleneck:* Delaying Mains-level analytical practice (high-level DI, complex critical reasoning, descriptive writing) until the post-Prelims window due to the apparent 36-day gap between exams.
+    *   *Mechanism:* Prelims speed drills build intuitive pattern recognition, but Mains demands deep algorithmic breakdown. Neglecting Mains concepts during the 254-day runway creates a cognitive bottleneck when transitioning to complex multi-variable puzzles.
+*   **Passive Scoreboard Logging:**
+    *   *Bottleneck:* Treating the mock scoreboard as an archive of past results rather than an immediate input vector for the next study cycle.
+    *   *Mechanism:* Logging metrics without categorizing *why* a weak area failed (e.g., speed constraint vs. concept gap vs. poor question selection) leads to repeating identical operational errors in subsequent mocks.
 
 ---
 
-### Strategic Synthesis Summary
-To bridge these clusters: **Apply the linguistic precision of the English cluster to your Mock Analysis.** 
+### 3. Concrete 5-Second Mental Trigger / Drill
 
-Just as you avoid "double comparatives" in grammar, avoid "double-effort" in your study plan—don't study a weak area twice; study it once with total focus, then move to the next. You have 255 days; shift from "content consumption" to "systematic bottleneck eradication."
+*   **Mental Trigger:** *"Percentile over Marks; Delta over Status."*
+*   **5-Second Action Drill:** The moment a mock ends, state aloud: **"[Percentile] % | Top Trap: [Specific Sub-topic] | Action: 3 Untimed Fixes."** Immediately log the platform-adjusted percentile and flag exactly one error-type to remediate before opening the full solution set.
