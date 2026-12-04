@@ -7,7 +7,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 try:
@@ -104,6 +104,15 @@ def pacific_today_str() -> str:
     return datetime.now(timezone(timedelta(hours=-8))).date().isoformat()
 
 
+def ist_today_str() -> str:
+    if ZoneInfo is not None:
+        try:
+            return datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+        except Exception:
+            pass
+    return datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+
+
 def load_json_safe(p: Path, default):
     if p.exists():
         try:
@@ -192,6 +201,13 @@ def sanitize_slug(name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]+", "-", str(name or "")).strip("-").lower() or "general"
 
 
+def short_slug(name: str, max_len: int = 36) -> str:
+    s = sanitize_slug(name)
+    if len(s) <= max_len:
+        return s
+    return f"{s[: max(8, max_len - 5)].rstrip('-')}-{sha1_text(s)[:4]}"
+
+
 def clean_display_title(raw_title: str) -> str:
     cleaned = re.sub(r"\[(kb|core)\]", "", str(raw_title or ""), flags=re.IGNORECASE)
     return " ".join(cleaned.split()).strip() or str(raw_title or "Untitled")
@@ -214,10 +230,10 @@ def extract_topic_stem(path: Path, clean_title: str, base_root: str = "chats") -
     parts = path.parts
     if len(parts) >= 6 and parts[0] == base_root and sanitize_slug(parts[1]) == "exams":
         raw_sub = " ".join(parts[4:-1])
-        return sanitize_slug(raw_sub)[:40], prettify_label(raw_sub)
+        return short_slug(raw_sub, 36), prettify_label(raw_sub)
     if len(parts) > 3 and parts[0] == base_root and sanitize_slug(parts[1]) != "exams":
         raw_sub = " ".join(parts[2:-1])
-        return sanitize_slug(raw_sub)[:40], prettify_label(raw_sub)
+        return short_slug(raw_sub, 36), prettify_label(raw_sub)
 
     t = clean_display_title(clean_title)
     t = re.sub(r"\s*\(\s*(?:Part|Pt|Session|Sess|Day|Class|Lec|Lecture|Vol|Set)?\s*#?\d+(?:\s*(?:of|/)\s*\d+)?\s*\)$", "", t, flags=re.IGNORECASE)
@@ -225,7 +241,21 @@ def extract_topic_stem(path: Path, clean_title: str, base_root: str = "chats") -
     t = re.sub(r"\s*(?:#\d+|[-–—]\s*\d{1,2})$", "", t)
     t = re.sub(r"\s+([1-9]|1\d|20)$", "", t)
     t = " ".join(t.split()).strip(" -_:.") or clean_title
-    return sanitize_slug(t)[:40], t
+    return short_slug(t, 36), t
+
+
+def rec_content_sig(rec: dict) -> str:
+    """Signature capturing BOTH raw file sha1 AND distill.py cognitive quality upgrades."""
+    payload = {
+        "sha1": rec.get("sha1", ""),
+        "model": rec.get("model", ""),
+        "summary": (rec.get("summary") or "")[:160],
+        "shifts": len(rec.get("thought_shifts") or []),
+        "hooks": len(rec.get("problem_hooks") or []),
+        "mistakes": len(rec.get("mistakes") or []),
+        "segs": len(rec.get("segments") or []),
+    }
+    return sha1_text(json.dumps(payload, sort_keys=True))
 
 
 def is_daily_quota_error(full_err_txt: str) -> bool:
@@ -292,6 +322,8 @@ def call_gemini_text(
             except urllib.error.HTTPError as e:
                 err_txt = e.read().decode("utf-8", errors="ignore")
                 print(f"[WARN] precache {model} ({thinking_lvl}) HTTP {e.code}: {err_txt[:300]}")
+                if e.code in (401, 403) or (e.code == 400 and "api key" in err_txt.lower()):
+                    return None, ""
                 if e.code == 404:
                     disabled_models.add(model)
                     break
@@ -335,7 +367,6 @@ def format_session_digest_for_fold(s_idx: int, rel: str, rec: dict) -> str:
         for kf in rec["key_facts"][:8]:
             lines.append(f"  - {kf}")
 
-    # Segment-level [S#·T#] provenance for shifts & problem hooks
     for s in segs[-10:]:
         tr = s.get("turn_range", f"Seg {s.get('idx', 1)}")
         prov = f"[{tag}·{tr}]"
@@ -465,7 +496,7 @@ def write_topic_mastery_file(
         "",
         "---",
         f"- **Sessions Consolidated:** {len(sess_list)} (`{', '.join(f'S{i}:{Path(r).stem}' for i, (r, _) in enumerate(sess_list, 1))}`)",
-        f"- **Updated:** {date.today().isoformat()} | **Engine:** `{used_model}`",
+        f"- **Updated:** {ist_today_str()} | **Engine:** `{used_model}`",
     ]
     full_doc = header_meta + body_md.strip() + (("\n" + tail_md.strip()) if tail_md.strip() else "") + "\n" + "\n".join(footer_links) + "\n"
     if len(full_doc) > MAX_TOPIC_MD_CHARS:
@@ -494,7 +525,7 @@ def run_topic_mastery_folding(
         if subj in EXCLUDED_SUBJECTS:
             continue
         if rec.get("topic_slug"):
-            t_slug = sanitize_slug(rec["topic_slug"])[:40]
+            t_slug = short_slug(rec["topic_slug"], 36)
             t_label = rec.get("topic_label") or prettify_label(t_slug)
         else:
             t_slug, t_label = extract_topic_stem(Path(rel), rec.get("title", Path(rel).stem), "chats")
@@ -518,7 +549,6 @@ def run_topic_mastery_folding(
         out_path = TOPIC_MASTERY_DIR / exam / subj / f"{t_slug}.md"
         t_rec = topics_state.setdefault(t_key, {})
 
-        # Migrate old flat state if present under legacy key f"{subj}-{t_slug}"[:52]
         legacy_key = f"{subj}-{t_slug}"[:52].strip("-")
         if not t_rec and legacy_key in topics_state and isinstance(topics_state[legacy_key], dict):
             t_rec.update(topics_state[legacy_key])
@@ -527,8 +557,11 @@ def run_topic_mastery_folding(
         active_rel, active_rec = sess_list[-1]
         active_segs = active_rec.get("segments") or []
         active_seg_count = len(active_segs)
-        frozen_sig = sha1_text(json.dumps([(r, rec.get("sha1", "")) for r, rec in frozen_list])) if frozen_list else ""
-        active_sig = sha1_text(f"{frozen_sig}::{active_rel}::{active_rec.get('sha1', '')}")
+        active_model = str(active_rec.get("model", "extractive"))
+        active_csig = rec_content_sig(active_rec)
+
+        frozen_sig = sha1_text(json.dumps([(r, rec_content_sig(rec)) for r, rec in frozen_list])) if frozen_list else ""
+        active_sig = sha1_text(f"{frozen_sig}::{active_rel}::{active_csig}")
 
         if t_rec.get("output_sig") == active_sig and out_path.exists():
             continue
@@ -539,11 +572,10 @@ def run_topic_mastery_folding(
 
         if frozen_changed:
             prev_frozen_count = int(t_rec.get("frozen_count", 0))
-            # 0-RPD promotion when Session 1 already had a clean full LLM fold and becomes frozen[0]
             if (
                 len(frozen_list) == 1
                 and t_rec.get("folded_active_rel") == frozen_list[0][0]
-                and t_rec.get("folded_active_sha1") == frozen_list[0][1].get("sha1")
+                and t_rec.get("folded_active_csig") == rec_content_sig(frozen_list[0][1])
                 and t_rec.get("last_llm_md")
             ):
                 base_master_md = t_rec["last_llm_md"]
@@ -613,20 +645,26 @@ def run_topic_mastery_folding(
         # 2. Decide between full active LLM fold vs 0-RPD tail append
         prev_folded_rel = t_rec.get("folded_active_rel", "")
         prev_folded_segs = int(t_rec.get("folded_active_seg_count", 0))
+        prev_folded_src_model = str(t_rec.get("folded_active_src_model", ""))
         prev_llm_md = t_rec.get("last_llm_md", "")
         delta_segs = active_seg_count - prev_folded_segs
 
+        upgraded_from_extractive = ("extractive" in prev_folded_src_model) and ("extractive" not in active_model)
         need_llm_active = (
             not prev_llm_md
             or not out_path.exists()
             or frozen_changed
             or prev_folded_rel != active_rel
+            or upgraded_from_extractive
             or delta_segs >= FOLD_DELTA_SEGMENTS
         )
 
         if not need_llm_active:
-            # 0-RPD incremental update: append only newly added segments onto cached LLM body
-            new_tail_segs = active_segs[prev_folded_segs:] if prev_folded_segs < active_seg_count else []
+            # 0-RPD incremental update: cover newly added segments OR updated tail segment when delta_segs == 0
+            if prev_folded_segs < active_seg_count:
+                new_tail_segs = active_segs[prev_folded_segs:]
+            else:
+                new_tail_segs = active_segs[-1:]
             tail_md = render_active_tail_delta(len(sess_list), active_rec, new_tail_segs)
             write_topic_mastery_file(
                 out_path, exam, subj, t_slug, topic_labels[(exam, subj, t_slug)],
@@ -657,12 +695,13 @@ def run_topic_mastery_folding(
         t_rec["last_model"] = used_model
         t_rec["folded_active_rel"] = active_rel
         t_rec["folded_active_seg_count"] = active_seg_count
+        t_rec["folded_active_src_model"] = active_model
+        t_rec["folded_active_csig"] = active_csig
         t_rec["folded_active_sha1"] = active_rec.get("sha1", "")
         t_rec["output_sig"] = active_sig
         t_rec["path"] = out_path.as_posix()
         t_rec["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    # Prune deleted or migrated flat topic mastery files
     expected_paths = {Path(topics_state[k].get("path", "")).resolve() for k in active_keys if topics_state[k].get("path")}
     for old_k in list(topics_state.keys()):
         if old_k not in active_keys:
@@ -690,9 +729,9 @@ def strip_md_noise(line: str) -> str:
 
 
 def extract_toc_chapters(body: str) -> list[tuple[int, str]]:
-    head = body[:25_000]
+    head = body[:28_000]
     raw = re.findall(
-        r"\b(0?[1-9]|1\d|2[0-5])\.\s+([A-Z][A-Za-z0-9&,'/\-\s]{4,60}?)(?=\s*\(\d+\)|\s+\d{1,2}\.\s+[A-Z]|\n|$)",
+        r"\b(0?[1-9]|[1-4]\d)\.\s+([A-Z][A-Za-z0-9&,'/\-\s]{4,60}?)(?=\s*\(\d+\)|\s+\d{1,2}\.\s+[A-Z]|\n|$)",
         head,
     )
     by_num: dict[int, str] = {}
@@ -731,7 +770,7 @@ def is_non_chat_compendium(text: str) -> bool:
     head_low = head.lower()
     if "table of contents" in head_low or "included topic chapters" in head_low:
         return True
-    q_count = len(re.findall(r"(?m)^(?:\*\*?)?Q?\d{1,4}[.)]\s+\S", head))
+    q_count = len(re.findall(r"(?m)^(?:[#\s*\-]*)?Q?\d{1,4}[.)]\s+\S", head))
     ans_count = len(re.findall(r"(?mi)\bAnswer\s*:", head))
     return q_count >= 8 and ans_count >= 5
 
@@ -773,6 +812,15 @@ def split_compendium_chapters_full(text: str, known_chapters: list[tuple[int, st
     return [sections[k] for k in sorted(sections.keys()) if sections[k]["text"].strip()]
 
 
+def infer_compendium_subject(p: Path, root_dir: Path) -> str:
+    parts = p.relative_to(root_dir).parts
+    if len(parts) >= 3 and sanitize_slug(parts[0]) == "exams":
+        return canonical_subject(parts[2])
+    if len(parts) >= 2:
+        return canonical_subject(parts[0])
+    return "general-awareness"
+
+
 def run_kb_compendium_analyzer(
     state: dict,
     pattern_specs: list[tuple[str, str]],
@@ -789,17 +837,13 @@ def run_kb_compendium_analyzer(
         for p in sorted(KB_DIR.rglob("*")):
             if p.is_file() and p.suffix.lower() in {".md", ".txt"} and p.stat().st_size > 30_000:
                 txt = read_text_safe(p)
-                rel_kb = p.relative_to(KB_DIR).parts
-                subj = canonical_subject(rel_kb[0]) if len(rel_kb) >= 2 else "general-awareness"
-                compendiums.append((p, subj, txt))
+                compendiums.append((p, infer_compendium_subject(p, KB_DIR), txt))
     if CHATS_DIR.exists():
         for p in sorted(CHATS_DIR.rglob("*")):
             if p.is_file() and p.suffix.lower() in {".md", ".txt"} and p.stat().st_size > COMPENDIUM_MIN_CHARS:
                 txt = read_text_safe(p)
                 if is_non_chat_compendium(txt):
-                    rel_c = p.relative_to(CHATS_DIR).parts
-                    subj = canonical_subject(rel_c[0]) if len(rel_c) >= 2 else "general-awareness"
-                    compendiums.append((p, subj, txt))
+                    compendiums.append((p, infer_compendium_subject(p, CHATS_DIR), txt))
 
     active_keys: set[str] = set()
     pending_chapters: list[dict] = []
@@ -809,14 +853,14 @@ def run_kb_compendium_analyzer(
         known = extract_toc_chapters(txt)
         if not known:
             continue
-        book_prefix = sanitize_slug(p.stem)[:14]
+        book_prefix = short_slug(p.stem, 16)
         book_title = clean_display_title(p.stem)
         chapters = split_compendium_chapters_full(txt, known)
 
         for ch in chapters:
             c_num = ch["num"]
             c_raw = ch["raw_name"]
-            c_slug = sanitize_slug(c_raw)[:28].strip("-") or "chapter"
+            c_slug = short_slug(c_raw, 28)
             ch_key = f"{book_prefix}-ch{c_num:02d}"
             active_keys.add(ch_key)
             out_path = DISTILLED_KB_DIR / f"{book_prefix}-ch{c_num:02d}-{c_slug}-pattern.md"
@@ -848,19 +892,26 @@ def run_kb_compendium_analyzer(
                 "out_path": out_path,
             })
 
-    primary_model, primary_lvl = pattern_specs[0]
+    primary_model, _ = pattern_specs[0]
     calls_made = 0
 
     for item in pending_chapters[:PRECACHE_KB_CHAPTERS_PER_RUN]:
-        used_primary = int(quota_state.get("counts", {}).get(primary_model, 0))
         if not api_key:
             break
-        if (
+        used_primary = int(quota_state.get("counts", {}).get(primary_model, 0))
+        primary_blocked = (
             primary_model in disabled_models
             or quota_state.get("exhausted", {}).get(primary_model)
             or used_primary >= PRIMARY_SAFE_RPD_CEILING
-        ):
-            print(f"[INFO] Deferring remaining {len(pending_chapters) - calls_made} KB pattern chapter(s) to protect daily {primary_model} headroom.")
+        )
+        # Protect Hydrogen's 20 RPD headroom by smoothly switching to 3.8-flash:MEDIUM (81.3% AA-LCR) / 3.6-flash
+        active_specs = [
+            (m, lvl)
+            for m, lvl in (pattern_specs[1:] if primary_blocked else pattern_specs)
+            if m not in disabled_models and not quota_state.get("exhausted", {}).get(m)
+        ]
+        if not active_specs:
+            print(f"[INFO] Deferring remaining {len(pending_chapters) - calls_made} KB pattern chapter(s) (daily quota reached).")
             break
 
         ch_body = item["text"]
@@ -886,7 +937,7 @@ def run_kb_compendium_analyzer(
         )
 
         txt, used_model = call_gemini_text(
-            prompt, sys_inst, [(primary_model, primary_lvl)], api_key, quota_state, disabled_models, last_call_ts
+            prompt, sys_inst, active_specs, api_key, quota_state, disabled_models, last_call_ts
         )
         calls_made += 1
         if not txt:
@@ -896,7 +947,7 @@ def run_kb_compendium_analyzer(
             txt = txt[: MAX_PATTERN_MD_CHARS - 200].rsplit("\n", 1)[0]
 
         header = f"<!-- source-path: {item['source_rel']} | chapter: {item['ch_num']} | pattern-analysis -->\n\n"
-        footer = f"\n\n---\n- **Source Compendium:** `{item['source_rel']}` | **Analyzed:** {date.today().isoformat()} | **Engine:** `{used_model}`\n"
+        footer = f"\n\n---\n- **Source Compendium:** `{item['source_rel']}` | **Analyzed:** {ist_today_str()} | **Engine:** `{used_model}`\n"
         item["out_path"].write_text(header + txt.strip() + footer, encoding="utf-8")
 
         kb_state[item["ch_key"]] = {
@@ -946,7 +997,7 @@ def run_daily_practice_brief(
     disabled_models: set[str],
     last_call_ts: list[float],
 ) -> int:
-    today_str = date.today().isoformat()
+    today_str = ist_today_str()
     force = os.environ.get("FORCE_DAILY_BRIEF", "0").strip() == "1"
     if (
         not force
@@ -1070,7 +1121,7 @@ def main() -> None:
     brief_calls = run_daily_practice_brief(
         chats_map, state, synth_specs, api_key, quota_state, disabled_models, last_call_ts
     )
-    # Priority 3: Background KB Compendium Chapter Pattern Analyzer (leftover headroom only)
+    # Priority 3: Background KB Compendium Chapter Pattern Analyzer (with Flash fallback)
     kb_calls = run_kb_compendium_analyzer(
         state, pattern_specs, api_key, quota_state, disabled_models, last_call_ts
     )
