@@ -25,20 +25,24 @@ except ImportError:
 
 CHATS_DIR = Path("chats")
 DISTILLED_DIR = Path("distilled")
+DISTILLED_KB_DIR = DISTILLED_DIR / "kb"
 KB_DIR = Path("kb")
 CORE_DIR = Path("core")
 TRACKER_DIR = Path("tracker")
 
-JOURNAL_PATH = TRACKER_DIR / "journal.json"
+JOURNAL_SHARDS_DIR = TRACKER_DIR / "journal"
+LEGACY_JOURNAL_PATH = TRACKER_DIR / "journal.json"
+EMBED_SHARDS_DIR = TRACKER_DIR / "embeddings"
+LEGACY_EMBEDDINGS_PATH = TRACKER_DIR / "embeddings.json"
 QUOTA_PATH = TRACKER_DIR / "quota_today.json"
-EMBEDDINGS_PATH = TRACKER_DIR / "embeddings.json"
 GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
 SYNTHESIS_PATH = CORE_DIR / "Semantic Synthesis.md"
-DAILY_BRIEF_NAME = "Daily Practice Brief.md"
+SKIP_CORE_FILES = {"Semantic Synthesis.md", "Daily Practice Brief.md", "Daily Rapid-Fire Deck.json"}
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
 BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+DEFAULT_EXAM = re.sub(r"[^a-z0-9_-]+", "-", os.environ.get("KB_DEFAULT_EXAM", "sbi-po").lower()).strip("-") or "sbi-po"
 
 EXCLUDED_SUBJECTS = {
     s.strip().lower()
@@ -47,24 +51,29 @@ EXCLUDED_SUBJECTS = {
 }
 
 EMBED_MODEL = "gemini-embedding-2"
-EMBED_PREFIX = "task: clustering | query: "
-EMBED_DIMS = 768
+EMBED_DIMS = 768  # MRL full stored dim; build-kb.py slices [:256] + int8 for 4G browser shards
 EMBED_BATCH_SIZE = 15
 EMBED_SLEEP_SEC = float(os.environ.get("EMBED_SLEEP_SEC", "12.0"))
-MAX_EMBED_BATCHES = int(os.environ.get("EMBED_MAX_BATCHES", "20"))
-MAX_EMBED_TEXT_CHARS = 2400
+MAX_EMBED_BATCHES = int(os.environ.get("EMBED_MAX_BATCHES", "25"))
+MAX_EMBED_TEXT_CHARS = 2200
 MAX_KB_CHAPTER_VECTORS = 35
 COMPENDIUM_MIN_CHARS = 40_000
 MAX_SYNTHESIS_CHARS = 24_000
 DUPLICATE_THRESHOLD = 0.90
 
-DEFAULT_SYNTH_MODELS = [
-    "gemini-4-hydrogen",
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
+SYNTH_SPECS_DEFAULT = [
+    ("gemini-4-hydrogen", "HIGH"),
+    ("gemini-3.8-flash", "MEDIUM"),
+    ("gemini-3.6-flash", "HIGH"),
 ]
+
+MODEL_ALLOWED_LEVELS = {
+    "gemini-4-hydrogen": {"LOW", "MEDIUM", "HIGH", "XHIGH"},
+    "gemini-3.8-flash": {"LOW", "MEDIUM", "HIGH"},
+    "gemini-3.6-flash": {"MINIMAL", "LOW", "MEDIUM", "HIGH"},
+    "gemini-3.5-flash-lite": {"MINIMAL", "LOW", "MEDIUM", "HIGH"},
+    "gemini-3.1-flash-lite": {"MINIMAL", "LOW", "MEDIUM", "HIGH"},
+}
 
 SUBJECT_ALIASES = {
     "distilled": "distilled",
@@ -105,17 +114,22 @@ def pacific_today_str() -> str:
     return datetime.now(timezone(timedelta(hours=-8))).date().isoformat()
 
 
-def load_quota_state() -> dict:
-    p_day = pacific_today_str()
-    if QUOTA_PATH.exists():
+def load_json_safe(p: Path, default):
+    if p.exists():
         try:
-            data = json.loads(read_text_safe(QUOTA_PATH))
-            if isinstance(data, dict) and data.get("pacific_date") == p_day:
-                data.setdefault("counts", {})
-                data.setdefault("exhausted", {})
-                return data
+            return json.loads(p.read_text(encoding="utf-8", errors="ignore"))
         except Exception:
             pass
+    return default
+
+
+def load_quota_state() -> dict:
+    p_day = pacific_today_str()
+    data = load_json_safe(QUOTA_PATH, {})
+    if isinstance(data, dict) and data.get("pacific_date") == p_day:
+        data.setdefault("counts", {})
+        data.setdefault("exhausted", {})
+        return data
     return {"pacific_date": p_day, "counts": {}, "exhausted": {}}
 
 
@@ -137,6 +151,28 @@ def is_daily_quota_error(full_err_txt: str) -> bool:
     return any(tok in low for tok in ("perday", "generaterequestsperday", "free_tier_requests", "rpd", "daily"))
 
 
+def parse_synth_specs() -> list[tuple[str, str]]:
+    raw = os.environ.get("GEMINI_SYNTH_MODELS", "").strip()
+    if not raw:
+        return list(SYNTH_SPECS_DEFAULT)
+    out: list[tuple[str, str]] = []
+    for tok in raw.split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        if ":" in tok:
+            m, lvl = tok.split(":", 1)
+            m, lvl = m.strip(), lvl.strip().upper()
+        else:
+            m = tok
+            lvl = dict(SYNTH_SPECS_DEFAULT).get(m, "MEDIUM")
+        allowed = MODEL_ALLOWED_LEVELS.get(m)
+        if allowed and lvl not in allowed:
+            lvl = "LOW" if lvl == "MINIMAL" and "LOW" in allowed else "MEDIUM"
+        out.append((m, lvl))
+    return out or list(SYNTH_SPECS_DEFAULT)
+
+
 def sha1_text(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
 
@@ -151,7 +187,7 @@ def clean_display_title(raw_title: str) -> str:
 
 
 def sanitize_slug(name: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower() or "miscellaneous"
+    return re.sub(r"[^a-zA-Z0-9_-]+", "-", str(name or "")).strip("-").lower() or "miscellaneous"
 
 
 def canonical_subject(raw: str) -> str:
@@ -159,12 +195,27 @@ def canonical_subject(raw: str) -> str:
     return SUBJECT_ALIASES.get(s, s)
 
 
-def parse_topic_mastery_subject(stem: str) -> str:
-    low = stem.lower()
+def parse_topic_mastery_path(p: Path) -> tuple[str, str, str]:
+    """Parse core/topic-mastery/<exam>/<subj>/<topic>.md (with fallback for flat paths)."""
+    rel = p.relative_to(CORE_DIR / "topic-mastery").parts
+    if len(rel) >= 3:
+        return sanitize_slug(rel[0]), canonical_subject(rel[1]), sanitize_slug(Path(rel[2]).stem)
+    stem = p.stem.lower()
     for prefix in ("general-awareness-", "reasoning-", "english-", "maths-"):
-        if low.startswith(prefix):
-            return prefix.rstrip("-")
-    return "core"
+        if stem.startswith(prefix):
+            return DEFAULT_EXAM, prefix.rstrip("-"), sanitize_slug(stem[len(prefix) :])
+    return DEFAULT_EXAM, "core", sanitize_slug(stem)
+
+
+def infer_path_exam_subject(rel: str, root_name: str) -> tuple[str, str]:
+    parts = Path(rel).parts
+    if len(parts) >= 4 and parts[0] == root_name and sanitize_slug(parts[1]) == "exams":
+        exam = sanitize_slug(parts[2])
+        subj = canonical_subject(parts[3]) if len(parts) >= 5 else ("general-awareness" if root_name == "kb" else "miscellaneous")
+        return exam, subj
+    if len(parts) >= 3 and parts[0] == root_name:
+        return DEFAULT_EXAM, canonical_subject(parts[1])
+    return DEFAULT_EXAM, ("general-awareness" if root_name == "kb" else "miscellaneous")
 
 
 def encode_f16_b64(vec: list[float]) -> str:
@@ -279,7 +330,7 @@ def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[int, str, str]]:
                 if ch_hit and (seen_qa or not in_toc):
                     if cur_lines and cur_num > 0:
                         body = "".join(cur_lines).strip()
-                        sections.append((cur_num, cur_title, f"Book: {book_stem}\nChapter: {cur_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
+                        sections.append((cur_num, cur_title, f"Chapter: {cur_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
                     cur_num, cur_title = ch_hit
                     cur_lines = [line]
                     continue
@@ -287,7 +338,7 @@ def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[int, str, str]]:
 
         if cur_lines and cur_num > 0:
             body = "".join(cur_lines).strip()
-            sections.append((cur_num, cur_title, f"Book: {book_stem}\nChapter: {cur_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
+            sections.append((cur_num, cur_title, f"Chapter: {cur_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
         if sections:
             return sections[:MAX_KB_CHAPTER_VECTORS]
 
@@ -304,30 +355,34 @@ def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[int, str, str]]:
                 continue
             ch_title = strip_md_noise(m.group(1))[:70]
             ch_idx = len(chapters) + 1
-            chapters.append((ch_idx, ch_title, f"Book: {book_stem}\nChapter: {ch_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
+            chapters.append((ch_idx, ch_title, f"Chapter: {ch_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
             if len(chapters) >= MAX_KB_CHAPTER_VECTORS:
                 break
 
     if not chapters:
-        step = max(2000, len(txt) // min(MAX_KB_CHAPTER_VECTORS, max(1, len(txt) // 20000)))
+        step = max(2000, len(txt) // min(MAX_KB_CHAPTER_VECTORS, max(1, len(txt) // 20_000)))
         for idx, pos in enumerate(range(0, len(txt), step), 1):
             slice_txt = txt[pos : pos + MAX_EMBED_TEXT_CHARS].strip()
             if slice_txt:
-                chapters.append((idx, f"Part {idx}", f"Book: {book_stem} (Part {idx})\n{slice_txt}"[:MAX_EMBED_TEXT_CHARS]))
+                chapters.append((idx, f"Part {idx}", f"Part {idx}\n{slice_txt}"[:MAX_EMBED_TEXT_CHARS]))
             if len(chapters) >= MAX_KB_CHAPTER_VECTORS:
                 break
 
-    return chapters or [(1, "Overview", f"Reference Book: {book_stem}\n{txt}"[:MAX_EMBED_TEXT_CHARS])]
+    return chapters or [(1, "Overview", txt[:MAX_EMBED_TEXT_CHARS])]
 
 
-def make_embed_payload(raw_text: str) -> tuple[str, str]:
-    prefixed = EMBED_PREFIX + raw_text.strip()[:MAX_EMBED_TEXT_CHARS]
+def make_embed_payload(doc_title: str, raw_text: str) -> tuple[str, str]:
+    """Official gemini-embedding-2 asymmetric document prefix: title: {title} | text: {content}"""
+    t = " ".join(str(doc_title or "none").replace("|", " ").split())[:100] or "none"
+    content = raw_text.strip()[:MAX_EMBED_TEXT_CHARS]
+    prefixed = f"title: {t} | text: {content}"
     return prefixed, sha1_text(prefixed)
 
 
 def add_compendium_doc(
     rel: str,
     p: Path,
+    exam: str,
     subj: str,
     txt: str,
     docs: list[dict],
@@ -343,11 +398,19 @@ def add_compendium_doc(
         if uid in seen_uids:
             uid = f"{rel}#ch{ch_num:02d}_{idx:02d}"
         seen_uids.add(uid)
-        prefixed, sha = make_embed_payload(ch_text)
+        prefixed, sha = make_embed_payload(f"{clean_title} - {ch_title}", ch_text)
         unit_ids.append(uid)
         embed_units.append({
             "unit_id": uid,
             "doc_id": rel,
+            "exam": exam,
+            "subject": subj,
+            "topic_slug": sanitize_slug(clean_title)[:40],
+            "facet": "chapter",
+            "seg_idx": ch_num,
+            "turn_range": ch_title,
+            "char_start": 0,
+            "char_end": 0,
             "label": ch_title,
             "date": "",
             "text": prefixed,
@@ -358,7 +421,9 @@ def add_compendium_doc(
     docs.append({
         "doc_id": rel,
         "doc_type": "kb",
+        "exam": exam,
         "subject": subj,
+        "topic_slug": sanitize_slug(clean_title)[:40],
         "title": clean_title,
         "date": "",
         "source_rel": rel,
@@ -374,14 +439,154 @@ def add_compendium_doc(
     })
 
 
-def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
+def load_all_journal_chats() -> dict[str, dict]:
+    chats: dict[str, dict] = {}
+    if JOURNAL_SHARDS_DIR.exists():
+        for p in sorted(JOURNAL_SHARDS_DIR.glob("*.json")):
+            if p.name == "manifest.json":
+                continue
+            data = load_json_safe(p, {})
+            for rel, rec in (data.get("chats") or {}).items():
+                if isinstance(rec, dict):
+                    chats[rel] = rec
+    if not chats and LEGACY_JOURNAL_PATH.exists():
+        leg = load_json_safe(LEGACY_JOURNAL_PATH, {})
+        for rel, rec in (leg.get("chats") or {}).items():
+            if isinstance(rec, dict):
+                chats[rel] = rec
+    return chats
+
+
+def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[dict]]:
     docs = []
     embed_units = []
-    chats_journal = journal.get("chats", {})
 
-    # 1. Distilled study chats (miscellaneous excluded; preserves SHA-1 when thought_shifts are absent)
+    def add_seg_point_cloud(
+        chat_rel: str,
+        exam: str,
+        subj: str,
+        topic_slug: str,
+        topic_label: str,
+        title: str,
+        date_str: str,
+        seg: dict,
+        is_single: bool,
+        unit_ids: list[str],
+        doc_texts: list[str],
+    ) -> None:
+        s_idx = int(seg.get("idx", 1))
+        t_range = seg.get("turn_range", f"Segment {s_idx}")
+        c_start = int(seg.get("char_start", 0) or 0)
+        c_end = int(seg.get("char_end", 0) or 0)
+        base_uid = chat_rel if is_single else f"{chat_rel}#seg{s_idx:03d}"
+
+        s_concepts = [str(c).strip().lower() for c in (seg.get("concepts") or []) if str(c).strip()]
+        s_subtypes = [str(st).strip() for st in (seg.get("solved_subtypes") or []) if str(st).strip()]
+        s_facts = " | ".join(seg.get("key_facts") or [])
+        s_hooks = [str(h).strip() for h in (seg.get("problem_hooks") or []) if str(h).strip()]
+        s_shifts = [
+            f"{ts.get('subtype', '')}: {ts.get('habit', '')} -> {ts.get('trigger', '')}".strip()
+            for ts in (seg.get("thought_shifts") or [])
+            if isinstance(ts, dict) and ts.get("habit") and ts.get("trigger")
+        ]
+        s_mistakes = [
+            f"{m.get('topic', '')} ({m.get('error', '')}): {m.get('action', '')}"
+            for m in (seg.get("mistakes") or [])
+        ]
+        s_recalls = [
+            f"Q: {ar.get('q', '')} | A: {ar.get('a', '')}"
+            for ar in (seg.get("active_recall") or [])
+            if isinstance(ar, dict) and ar.get("q")
+        ]
+
+        # Facet 1: Concept + Rules + Summary
+        concept_txt = (
+            f"Exam: {exam} | Subject: {subj} | Topic: {topic_label}\n"
+            f"Subtypes: {', '.join(s_subtypes)}\n"
+            f"Concepts: {', '.join(s_concepts)}\n"
+            f"Summary: {seg.get('summary', '')}\n"
+            f"Rules/Shortcuts: {s_facts}"
+        )
+        p_c, sha_c = make_embed_payload(f"{title} ({t_range})", concept_txt)
+        uid_c = f"{base_uid}#c"
+        unit_ids.append(uid_c)
+        doc_texts.append(concept_txt[:450])
+        embed_units.append({
+            "unit_id": uid_c,
+            "doc_id": chat_rel,
+            "exam": exam,
+            "subject": subj,
+            "topic_slug": topic_slug,
+            "facet": "concept",
+            "seg_idx": s_idx,
+            "turn_range": t_range,
+            "char_start": c_start,
+            "char_end": c_end,
+            "label": t_range if not is_single else "Concepts",
+            "date": date_str,
+            "text": p_c,
+            "sha1": sha_c,
+        })
+
+        # Facet 2: Cognitive Traps + Thought Shifts + Mistakes
+        if s_shifts or s_mistakes or s_recalls:
+            trap_txt = (
+                f"Topic: {topic_label} ({subj}) | Thought-Process Traps & Corrections\n"
+                + ("Shifts: " + " | ".join(s_shifts) + "\n" if s_shifts else "")
+                + ("Mistakes: " + " | ".join(s_mistakes) + "\n" if s_mistakes else "")
+                + ("Trap Checks: " + " | ".join(s_recalls) if s_recalls else "")
+            )
+            p_t, sha_t = make_embed_payload(f"{title} ({t_range} Traps)", trap_txt)
+            uid_t = f"{base_uid}#t"
+            unit_ids.append(uid_t)
+            doc_texts.append(trap_txt[:350])
+            embed_units.append({
+                "unit_id": uid_t,
+                "doc_id": chat_rel,
+                "exam": exam,
+                "subject": subj,
+                "topic_slug": topic_slug,
+                "facet": "trap",
+                "seg_idx": s_idx,
+                "turn_range": t_range,
+                "char_start": c_start,
+                "char_end": c_end,
+                "label": f"{t_range} · Traps" if not is_single else "Traps & Shifts",
+                "date": date_str,
+                "text": p_t,
+                "sha1": sha_t,
+            })
+
+        # Facet 3: Problem-Hook Sub-Groups (1-4 hooks each -> crisp constraint matching without dilution)
+        if s_hooks:
+            for grp_i in range(0, len(s_hooks), 4):
+                sub_hooks = s_hooks[grp_i : grp_i + 4]
+                p_idx = (grp_i // 4) + 1
+                prob_txt = f"Topic: {topic_label} ({subj}) | Solved Problems ({t_range}):\n" + "\n".join(f"- {h}" for h in sub_hooks)
+                p_p, sha_p = make_embed_payload(f"{title} ({t_range} Problems {p_idx})", prob_txt)
+                uid_p = f"{base_uid}#p{p_idx}"
+                unit_ids.append(uid_p)
+                embed_units.append({
+                    "unit_id": uid_p,
+                    "doc_id": chat_rel,
+                    "exam": exam,
+                    "subject": subj,
+                    "topic_slug": topic_slug,
+                    "facet": "problems",
+                    "seg_idx": s_idx,
+                    "turn_range": t_range,
+                    "char_start": c_start,
+                    "char_end": c_end,
+                    "label": f"{t_range} · Problems" if not is_single else "Problems",
+                    "date": date_str,
+                    "text": p_p,
+                    "sha1": sha_p,
+                })
+
+    # 1. Distilled study chats (miscellaneous excluded)
     seen_chat_sources = set()
     for chat_rel, rec in chats_journal.items():
+        exam = sanitize_slug(rec.get("exam") or DEFAULT_EXAM)
         subj = canonical_subject(rec.get("subject", "miscellaneous"))
         if subj in EXCLUDED_SUBJECTS:
             continue
@@ -390,6 +595,8 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
             continue
         seen_chat_sources.add(chat_rel)
         title = clean_display_title(rec.get("title", Path(chat_rel).stem))
+        topic_slug = sanitize_slug(rec.get("topic_slug") or title)[:40]
+        topic_label = rec.get("topic_label") or title
         date_str = rec.get("date", "")
         segs = rec.get("segments") or []
 
@@ -399,91 +606,40 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
             if t_norm and t_norm != "general":
                 concepts.add(t_norm)
 
-        unit_ids = []
-        if len(segs) >= 2:
-            all_seg_texts = []
+        unit_ids: list[str] = []
+        doc_texts: list[str] = []
+        if segs:
+            is_single = len(segs) == 1
             for s in segs:
-                s_idx = int(s.get("idx", len(unit_ids) + 1))
-                t_range = s.get("turn_range", f"Segment {s_idx}")
-                s_concepts = [str(c).strip().lower() for c in (s.get("concepts") or []) if str(c).strip()]
-                s_facts = " | ".join(s.get("key_facts") or [])
-                s_mistakes = " ".join(
-                    f"{m.get('subject', '')} {m.get('topic', '')} {m.get('error', '')} {m.get('action', '')}"
-                    for m in (s.get("mistakes") or [])
+                add_seg_point_cloud(
+                    chat_rel, exam, subj, topic_slug, topic_label, title, date_str, s, is_single, unit_ids, doc_texts
                 )
-                raw_seg_txt = (
-                    f"Subject: {subj}\n"
-                    f"Title: {title} ({t_range})\n"
-                    f"Concepts: {', '.join(s_concepts)}\n"
-                    f"Summary: {s.get('summary', '')}\n"
-                    f"Facts: {s_facts}\n"
-                    f"Mistakes: {s_mistakes}"
-                )
-                s_shifts = [
-                    f"{ts.get('subtype', '')} {ts.get('habit', '')} -> {ts.get('trigger', '')}".strip()
-                    for ts in (s.get("thought_shifts") or [])
-                    if isinstance(ts, dict) and ts.get("habit") and ts.get("trigger")
-                ]
-                s_subtypes = [str(st).strip() for st in (s.get("solved_subtypes") or []) if str(st).strip()]
-                if s_shifts:
-                    raw_seg_txt += f"\nThoughtShifts: {' | '.join(s_shifts)}"
-                if s_subtypes:
-                    raw_seg_txt += f"\nSubtypes: {', '.join(s_subtypes)}"
-
-                prefixed, sha = make_embed_payload(raw_seg_txt)
-                uid = f"{chat_rel}#seg{s_idx:03d}"
-                unit_ids.append(uid)
-                all_seg_texts.append(raw_seg_txt[:550])
-                embed_units.append({
-                    "unit_id": uid,
-                    "doc_id": chat_rel,
-                    "label": t_range,
-                    "date": date_str,
-                    "text": prefixed,
-                    "sha1": sha,
-                })
-            combined_doc_text = "\n".join(all_seg_texts)[:6000]
         else:
-            facts = " | ".join(rec.get("key_facts") or [])
-            mistakes = " ".join(
-                f"{m.get('subject', '')} {m.get('topic', '')} {m.get('error', '')} {m.get('action', '')}"
-                for m in (rec.get("mistakes") or [])
+            synth_seg = {
+                "idx": 1,
+                "turn_range": "Full",
+                "char_start": 0,
+                "char_end": int(rec.get("clean_chars", 0) or 0),
+                "summary": rec.get("summary", ""),
+                "key_facts": rec.get("key_facts") or [],
+                "concepts": sorted(concepts),
+                "problem_hooks": rec.get("problem_hooks") or [],
+                "solved_subtypes": rec.get("solved_subtypes") or [],
+                "thought_shifts": rec.get("thought_shifts") or [],
+                "mistakes": rec.get("mistakes") or [],
+                "active_recall": rec.get("active_recall") or [],
+            }
+            add_seg_point_cloud(
+                chat_rel, exam, subj, topic_slug, topic_label, title, date_str, synth_seg, True, unit_ids, doc_texts
             )
-            raw_txt = (
-                f"Subject: {subj}\n"
-                f"Title: {title}\n"
-                f"Concepts: {', '.join(sorted(concepts))}\n"
-                f"Summary: {rec.get('summary', '')}\n"
-                f"Facts: {facts}\n"
-                f"Mistakes: {mistakes}"
-            )
-            r_shifts = [
-                f"{ts.get('subtype', '')} {ts.get('habit', '')} -> {ts.get('trigger', '')}".strip()
-                for ts in (rec.get("thought_shifts") or [])
-                if isinstance(ts, dict) and ts.get("habit") and ts.get("trigger")
-            ]
-            r_subtypes = [str(st).strip() for st in (rec.get("solved_subtypes") or []) if str(st).strip()]
-            if r_shifts:
-                raw_txt += f"\nThoughtShifts: {' | '.join(r_shifts)}"
-            if r_subtypes:
-                raw_txt += f"\nSubtypes: {', '.join(r_subtypes)}"
 
-            prefixed, sha = make_embed_payload(raw_txt)
-            unit_ids.append(chat_rel)
-            embed_units.append({
-                "unit_id": chat_rel,
-                "doc_id": chat_rel,
-                "label": "",
-                "date": date_str,
-                "text": prefixed,
-                "sha1": sha,
-            })
-            combined_doc_text = raw_txt
-
+        combined_doc_text = "\n".join(doc_texts)[:6000]
         docs.append({
             "doc_id": chat_rel,
             "doc_type": "chat",
+            "exam": exam,
             "subject": subj,
+            "topic_slug": topic_slug,
             "title": title,
             "date": date_str,
             "source_rel": chat_rel,
@@ -511,8 +667,7 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
             rel = p.relative_to(Path(".")).as_posix()
             if rel in seen_chat_sources:
                 continue
-            parts = p.relative_to(CHATS_DIR).parts
-            subj = canonical_subject(parts[0]) if len(parts) >= 2 else "miscellaneous"
+            exam, subj = infer_path_exam_subject(rel, "chats")
             if subj in EXCLUDED_SUBJECTS:
                 continue
             txt = read_text_safe(p).strip()
@@ -520,16 +675,20 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
                 continue
 
             if is_non_chat_compendium(txt):
-                add_compendium_doc(rel, p, subj, txt, docs, embed_units)
+                add_compendium_doc(rel, p, exam, subj, txt, docs, embed_units)
                 continue
 
             clean_title = clean_display_title(p.stem)
-            raw_txt = f"Title: {clean_title}\nSubject: {subj}\n{txt[:MAX_EMBED_TEXT_CHARS]}"
-            prefixed, sha = make_embed_payload(raw_txt)
-            doc = {
+            t_slug = sanitize_slug(clean_title)[:40]
+            raw_txt = f"Subject: {subj}\n{txt[:MAX_EMBED_TEXT_CHARS]}"
+            prefixed, sha = make_embed_payload(clean_title, raw_txt)
+            uid = f"{rel}#c"
+            docs.append({
                 "doc_id": rel,
                 "doc_type": "chat",
+                "exam": exam,
                 "subject": subj,
+                "topic_slug": t_slug,
                 "title": clean_title,
                 "date": "",
                 "source_rel": rel,
@@ -541,17 +700,31 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
                 "embed_text": raw_txt,
                 "sha1": sha,
                 "stem_norm": normalize_stem(rel),
-                "unit_ids": [rel],
-            }
-            docs.append(doc)
-            embed_units.append({"unit_id": rel, "doc_id": rel, "label": "", "date": "", "text": prefixed, "sha1": sha})
+                "unit_ids": [uid],
+            })
+            embed_units.append({
+                "unit_id": uid,
+                "doc_id": rel,
+                "exam": exam,
+                "subject": subj,
+                "topic_slug": t_slug,
+                "facet": "concept",
+                "seg_idx": 1,
+                "turn_range": "Full",
+                "char_start": 0,
+                "char_end": len(txt),
+                "label": "",
+                "date": "",
+                "text": prefixed,
+                "sha1": sha,
+            })
 
-    # 3. Core study docs + topic-mastery cognitive profiles (skip Semantic Synthesis & Daily Practice Brief)
+    # 3. Core study docs + 5-layer topic-mastery L1 profiles
     if CORE_DIR.exists():
         for p in sorted(CORE_DIR.rglob("*")):
             if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
                 continue
-            if p.name in {SYNTHESIS_PATH.name, DAILY_BRIEF_NAME}:
+            if p.name in SKIP_CORE_FILES:
                 continue
             rel = p.relative_to(Path(".")).as_posix()
             txt = read_text_safe(p).strip()
@@ -559,14 +732,23 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
                 continue
             is_tm = "topic-mastery" in p.parts
             clean_title = clean_display_title(p.stem)
-            doc_type = "topic_mastery" if is_tm else "core"
-            subj = parse_topic_mastery_subject(p.stem) if is_tm else "core"
-            raw_txt = f"{'Topic Mastery' if is_tm else 'Core Document'}: {clean_title}\n{txt[:MAX_EMBED_TEXT_CHARS]}"
-            prefixed, sha = make_embed_payload(raw_txt)
-            doc = {
+            if is_tm:
+                exam, subj, t_slug = parse_topic_mastery_path(p)
+                doc_type = "topic_mastery"
+                facet = "mastery"
+            else:
+                exam, subj, t_slug = DEFAULT_EXAM, "core", sanitize_slug(p.stem)
+                doc_type = "core"
+                facet = "core"
+
+            prefixed, sha = make_embed_payload(clean_title, txt)
+            uid = f"{rel}#{facet}"
+            docs.append({
                 "doc_id": rel,
                 "doc_type": doc_type,
+                "exam": exam,
                 "subject": subj,
+                "topic_slug": t_slug,
                 "title": clean_title,
                 "date": "",
                 "source_rel": rel,
@@ -575,15 +757,80 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
                 "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
                 "concepts": tokenize(clean_title)[:8],
                 "summary": txt[:260].replace("\n", " "),
-                "embed_text": raw_txt,
+                "embed_text": txt[:MAX_EMBED_TEXT_CHARS],
                 "sha1": sha,
                 "stem_norm": normalize_stem(rel),
-                "unit_ids": [rel],
-            }
-            docs.append(doc)
-            embed_units.append({"unit_id": rel, "doc_id": rel, "label": "", "date": "", "text": prefixed, "sha1": sha})
+                "unit_ids": [uid],
+            })
+            embed_units.append({
+                "unit_id": uid,
+                "doc_id": rel,
+                "exam": exam,
+                "subject": subj,
+                "topic_slug": t_slug,
+                "facet": facet,
+                "seg_idx": 0,
+                "turn_range": "",
+                "char_start": 0,
+                "char_end": len(txt),
+                "label": "",
+                "date": "",
+                "text": prefixed,
+                "sha1": sha,
+            })
 
-    # 4. KB compendiums
+    # 4. Pre-cached KB Examiner Pattern cards (distilled/kb/*-pattern.md)
+    if DISTILLED_KB_DIR.exists():
+        for p in sorted(DISTILLED_KB_DIR.glob("*-pattern.md")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            src_m = re.search(r"<!--\s*source-path:\s*([^|\n>]+)", txt)
+            src_rel = src_m.group(1).strip() if src_m else ""
+            exam, subj = infer_path_exam_subject(src_rel, "kb" if src_rel.startswith("kb/") else "chats") if src_rel else (DEFAULT_EXAM, "general-awareness")
+            clean_title = clean_display_title(p.stem)
+            prefixed, sha = make_embed_payload(clean_title, txt)
+            uid = f"{rel}#pattern"
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "kb_pattern",
+                "exam": exam,
+                "subject": subj,
+                "topic_slug": "kb-patterns",
+                "title": clean_title,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": rel,
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "concepts": tokenize(clean_title)[:8],
+                "summary": txt[:260].replace("\n", " "),
+                "embed_text": txt[:MAX_EMBED_TEXT_CHARS],
+                "sha1": sha,
+                "stem_norm": normalize_stem(rel),
+                "unit_ids": [uid],
+            })
+            embed_units.append({
+                "unit_id": uid,
+                "doc_id": rel,
+                "exam": exam,
+                "subject": subj,
+                "topic_slug": "kb-patterns",
+                "facet": "pattern",
+                "seg_idx": 0,
+                "turn_range": "",
+                "char_start": 0,
+                "char_end": len(txt),
+                "label": "Pattern Analysis",
+                "date": "",
+                "text": prefixed,
+                "sha1": sha,
+            })
+
+    # 5. KB compendiums
     if KB_DIR.exists():
         for p in sorted(KB_DIR.rglob("*")):
             if not p.is_file() or p.suffix.lower() not in {".md", ".txt"}:
@@ -592,31 +839,112 @@ def collect_documents(journal: dict) -> tuple[list[dict], list[dict]]:
             txt = read_text_safe(p).strip()
             if not txt:
                 continue
-            rel_kb = p.relative_to(KB_DIR).parts
-            subj = canonical_subject(rel_kb[0]) if len(rel_kb) >= 2 else "general-awareness"
+            exam, subj = infer_path_exam_subject(rel, "kb")
             if subj in EXCLUDED_SUBJECTS:
                 continue
-            add_compendium_doc(rel, p, subj, txt, docs, embed_units)
+            add_compendium_doc(rel, p, exam, subj, txt, docs, embed_units)
 
     return docs, embed_units
 
 
-def load_embeddings_cache() -> dict:
-    if EMBEDDINGS_PATH.exists():
-        try:
-            data = json.loads(read_text_safe(EMBEDDINGS_PATH))
-            if isinstance(data, dict):
-                if data.get("model") != EMBED_MODEL or int(data.get("dims", 0)) != EMBED_DIMS:
-                    print(
-                        f"[INFO] Embedding spec changed ({data.get('model')}:{data.get('dims')} -> "
-                        f"{EMBED_MODEL}:{EMBED_DIMS}); resetting vector cache cleanly."
-                    )
-                    return {"model": EMBED_MODEL, "dims": EMBED_DIMS, "items": {}}
-                data.setdefault("items", {})
-                return data
-        except Exception:
-            pass
-    return {"model": EMBED_MODEL, "dims": EMBED_DIMS, "items": {}}
+def load_sharded_embeddings() -> tuple[dict[str, dict], bool]:
+    """Load vectors from sharded tracker/embeddings/*.json, migrating legacy tracker/embeddings.json cleanly."""
+    items: dict[str, dict] = {}
+    migrated = False
+
+    if LEGACY_EMBEDDINGS_PATH.exists():
+        leg = load_json_safe(LEGACY_EMBEDDINGS_PATH, {})
+        if isinstance(leg, dict) and leg.get("model") == EMBED_MODEL and int(leg.get("dims", 0)) == EMBED_DIMS:
+            for uid, rec in (leg.get("items") or {}).items():
+                if isinstance(rec, dict):
+                    items[uid] = rec
+            migrated = True
+
+    if EMBED_SHARDS_DIR.exists():
+        for p in sorted(EMBED_SHARDS_DIR.glob("*.json")):
+            if p.name == "manifest.json":
+                continue
+            data = load_json_safe(p, {})
+            if isinstance(data, dict) and data.get("model") == EMBED_MODEL and int(data.get("dims", 0)) == EMBED_DIMS:
+                for uid, rec in (data.get("items") or {}).items():
+                    if isinstance(rec, dict):
+                        items[uid] = rec
+
+    return items, migrated
+
+
+def save_sharded_embeddings(
+    items: dict[str, dict],
+    embed_units: list[dict],
+) -> None:
+    EMBED_SHARDS_DIR.mkdir(parents=True, exist_ok=True)
+    unit_by_id = {u["unit_id"]: u for u in embed_units}
+    by_subj: dict[str, dict[str, dict]] = defaultdict(dict)
+    unit_meta_index: dict[str, dict] = {}
+
+    for uid, rec in sorted(items.items()):
+        u = unit_by_id.get(uid)
+        if not u:
+            continue
+        subj = sanitize_slug(u.get("subject", "general"))
+        by_subj[subj][uid] = rec
+        unit_meta_index[uid] = {
+            "doc_id": u["doc_id"],
+            "exam": u["exam"],
+            "subject": subj,
+            "topic_slug": u["topic_slug"],
+            "facet": u["facet"],
+            "seg_idx": u["seg_idx"],
+            "turn_range": u["turn_range"],
+            "char_start": u["char_start"],
+            "char_end": u["char_end"],
+            "label": u["label"],
+        }
+
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    written_files = []
+    shard_summary = {}
+
+    for subj, s_items in sorted(by_subj.items()):
+        p = EMBED_SHARDS_DIR / f"{subj}.json"
+        p.write_text(
+            json.dumps({
+                "version": 5,
+                "model": EMBED_MODEL,
+                "dims": EMBED_DIMS,
+                "subject": subj,
+                "updated_at": now_str,
+                "count": len(s_items),
+                "items": s_items,
+            }, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        written_files.append(p.name)
+        shard_summary[subj] = {
+            "path": p.as_posix(),
+            "count": len(s_items),
+            "size_kb": round(p.stat().st_size / 1024.0, 1),
+        }
+
+    for stale in EMBED_SHARDS_DIR.glob("*.json"):
+        if stale.name != "manifest.json" and stale.name not in written_files:
+            stale.unlink()
+
+    (EMBED_SHARDS_DIR / "manifest.json").write_text(
+        json.dumps({
+            "version": 5,
+            "model": EMBED_MODEL,
+            "dims": EMBED_DIMS,
+            "updated_at": now_str,
+            "total_vectors": sum(len(v) for v in by_subj.values()),
+            "shards": shard_summary,
+            "unit_meta": unit_meta_index,
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    if LEGACY_EMBEDDINGS_PATH.exists():
+        LEGACY_EMBEDDINGS_PATH.unlink()
 
 
 def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
@@ -642,8 +970,12 @@ def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
     return [e.get("values", []) for e in embs]
 
 
-def refresh_embeddings(embed_units: list[dict], cache: dict, api_key: str) -> tuple[dict[str, list[float]], int]:
-    items = cache.get("items", {})
+def refresh_embeddings(
+    embed_units: list[dict],
+    items: dict[str, dict],
+    api_key: str,
+    quota_state: dict,
+) -> tuple[dict[str, list[float]], int]:
     active_ids = {u["unit_id"] for u in embed_units}
     for k in list(items.keys()):
         if k not in active_ids:
@@ -655,21 +987,25 @@ def refresh_embeddings(embed_units: list[dict], cache: dict, api_key: str) -> tu
         if not prev or prev.get("sha1") != u["sha1"] or not prev.get("vec_f16"):
             need_api.append(u)
 
-    need_api.sort(key=lambda u: (u["date"], u["unit_id"]), reverse=True)
+    # Prioritize Topic Mastery & recent chats first
+    need_api.sort(key=lambda u: (u["facet"] in ("mastery", "concept", "trap"), u["date"], u["unit_id"]), reverse=True)
 
     api_batches = 0
-    if api_key and need_api:
+    if api_key and need_api and not quota_state.get("exhausted", {}).get(EMBED_MODEL):
         for i in range(0, len(need_api), EMBED_BATCH_SIZE):
             if api_batches >= MAX_EMBED_BATCHES:
                 break
             batch = need_api[i : i + EMBED_BATCH_SIZE]
             if api_batches > 0:
-                time.sleep(EMBED_SLEEP_SEC)
+                est_tokens = sum(len(b["text"]) for b in batch) // 3.5
+                sleep_s = max(EMBED_SLEEP_SEC, 18.0 if est_tokens > 8500 else EMBED_SLEEP_SEC)
+                time.sleep(sleep_s)
 
             for attempt in range(2):
                 try:
                     vecs = batch_embed_gemini([b["text"] for b in batch], api_key)
                     api_batches += 1
+                    record_quota_hit(quota_state, EMBED_MODEL, exhausted=False)
                     if len(vecs) == len(batch):
                         for unit, vec in zip(batch, vecs):
                             if vec:
@@ -681,9 +1017,14 @@ def refresh_embeddings(embed_units: list[dict], cache: dict, api_key: str) -> tu
                 except urllib.error.HTTPError as e:
                     err_txt = e.read().decode("utf-8", errors="ignore")[:220]
                     print(f"[WARN] Embedding API HTTP {e.code}: {err_txt}")
-                    if e.code == 429 and attempt == 0:
-                        time.sleep(30.0)
-                        continue
+                    if e.code == 429:
+                        if is_daily_quota_error(err_txt):
+                            record_quota_hit(quota_state, EMBED_MODEL, exhausted=True)
+                            need_api = []
+                            break
+                        if attempt == 0:
+                            time.sleep(35.0)
+                            continue
                     need_api = []
                     break
                 except Exception as e:
@@ -700,10 +1041,6 @@ def refresh_embeddings(embed_units: list[dict], cache: dict, api_key: str) -> tu
             except Exception:
                 pass
 
-    cache["model"] = EMBED_MODEL
-    cache["dims"] = EMBED_DIMS
-    cache["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    cache["items"] = items
     return dense_vecs, api_batches
 
 
@@ -731,11 +1068,24 @@ def build_tfidf_dicts(docs: list[dict]) -> tuple[list[dict[str, float]], list[st
 
 
 def compute_similarity_numpy(
-    docs: list[dict], dense_vecs: dict[str, list[float]], unit_labels: dict[str, str]
+    docs: list[dict], dense_vecs: dict[str, list[float]]
 ) -> tuple:
+    """
+    OOM-safe chunked Multi-Vector Chamfer (MaxSim) + TF-IDF + Concept-Tag similarity.
+    Uses np.maximum.reduceat over contiguous doc slices so 50K+ vectors fit inside <400 MB RAM.
+    """
     n_docs = len(docs)
     if n_docs == 0:
-        return [], [], [], [], []
+        return (
+            np.zeros((0, 0), dtype=np.float32),
+            np.zeros((0, 0), dtype=np.float32),
+            np.zeros((0, 0), dtype=bool),
+            [],
+            np.zeros((0, 0), dtype=np.float32),
+            [],
+            [],
+            {},
+        )
 
     tfidf_dicts, vocab = build_tfidf_dicts(docs)
     if vocab:
@@ -762,55 +1112,93 @@ def compute_similarity_numpy(
     else:
         tag_sim = np.zeros((n_docs, n_docs), dtype=np.float32)
 
+    # Order vectors contiguously per doc_idx for fast reduceat
     valid_vecs = []
     valid_unit_ids = []
-    valid_unit_labels = []
-    doc_unit_indices: dict[int, list[int]] = defaultdict(list)
+    active_docs = []
+    doc_slices: dict[int, tuple[int, int]] = {}
 
     for d_idx, d in enumerate(docs):
+        start_u = len(valid_vecs)
         for uid in d["unit_ids"]:
             vec = dense_vecs.get(uid)
             if vec and len(vec) == EMBED_DIMS:
-                u_pos = len(valid_vecs)
                 valid_vecs.append(vec)
                 valid_unit_ids.append(uid)
-                valid_unit_labels.append(unit_labels.get(uid, ""))
-                doc_unit_indices[d_idx].append(u_pos)
+        end_u = len(valid_vecs)
+        if end_u > start_u:
+            active_docs.append(d_idx)
+            doc_slices[d_idx] = (start_u, end_u)
 
-    gem_mat = np.full((n_docs, n_docs), -1.0, dtype=np.float32)
-    best_u_idx = np.full((n_docs, n_docs), -1, dtype=np.int32)
+    gem_peak = np.full((n_docs, n_docs), -1.0, dtype=np.float32)
+    dir_chamfer = np.full((n_docs, n_docs), -1.0, dtype=np.float32)
 
     m_units = len(valid_vecs)
-    if m_units > 0:
+    u_mat = np.zeros((0, EMBED_DIMS), dtype=np.float32)
+    if m_units > 0 and active_docs:
         u_mat = np.array(valid_vecs, dtype=np.float32)
         norms = np.linalg.norm(u_mat, axis=1, keepdims=True)
         norms = np.where(norms > 1e-8, norms, 1.0)
         u_mat /= norms
-        unit_sim = np.clip(u_mat @ u_mat.T, 0.0, 1.0)
 
-        doc_unit_sim = np.full((n_docs, m_units), -1.0, dtype=np.float32)
-        for d_idx, u_rows in doc_unit_indices.items():
-            doc_unit_sim[d_idx] = unit_sim[u_rows].max(axis=0)
+        doc_starts = np.array([doc_slices[d_idx][0] for d_idx in active_docs], dtype=np.int64)
+        active_arr = np.array(active_docs, dtype=np.int64)
 
-        row_ar = np.arange(n_docs)
-        for d_idx, u_cols in doc_unit_indices.items():
-            sub = doc_unit_sim[:, u_cols]
-            best_local = np.argmax(sub, axis=1)
-            gem_mat[:, d_idx] = sub[row_ar, best_local]
-            best_u_idx[:, d_idx] = np.array(u_cols, dtype=np.int32)[best_local]
+        # Process active_docs in small batches so matrix stays tiny (< 256MB)
+        batch_start = 0
+        while batch_start < len(active_docs):
+            batch_docs = []
+            unit_count = 0
+            while batch_start < len(active_docs) and (not batch_docs or unit_count < 384):
+                d_i = active_docs[batch_start]
+                s_i, e_i = doc_slices[d_i]
+                batch_docs.append((d_i, s_i, e_i))
+                unit_count += (e_i - s_i)
+                batch_start += 1
 
-    has_both = gem_mat >= 0.0
-    score_mat = np.where(
+            u_lo = batch_docs[0][1]
+            u_hi = batch_docs[-1][2]
+            sub_sim = np.clip(u_mat[u_lo:u_hi] @ u_mat.T, 0.0, 1.0)
+            u_to_doc_max = np.maximum.reduceat(sub_sim, doc_starts, axis=1)
+
+            for d_i, s_i, e_i in batch_docs:
+                block = u_to_doc_max[s_i - u_lo : e_i - u_lo]
+                dir_chamfer[d_i, active_arr] = block.mean(axis=0)
+                gem_peak[d_i, active_arr] = block.max(axis=0)
+
+    has_both = (gem_peak >= 0.0) & (gem_peak.T >= 0.0)
+    sym_chamfer = np.where(has_both, 0.5 * (dir_chamfer + dir_chamfer.T), 0.0)
+    subset_chamfer = np.where(has_both, np.maximum(dir_chamfer, dir_chamfer.T), 0.0)
+
+    neighbor_gem = 0.55 * np.maximum(gem_peak, 0.0) + 0.30 * subset_chamfer + 0.15 * sym_chamfer
+    cluster_gem = 0.50 * np.maximum(gem_peak, 0.0) + 0.50 * sym_chamfer
+
+    neighbor_mat = np.where(
         has_both,
-        np.clip(0.80 * gem_mat + 0.12 * tfidf_sim + 0.08 * tag_sim, 0.0, 1.0),
+        np.clip(0.80 * neighbor_gem + 0.12 * tfidf_sim + 0.08 * tag_sim, 0.0, 1.0),
         np.clip(0.85 * tfidf_sim + 0.15 * tag_sim, 0.0, 1.0),
     )
-    return score_mat, has_both, best_u_idx, valid_unit_labels, valid_unit_ids
+    cluster_mat = np.where(
+        has_both,
+        np.clip(0.80 * cluster_gem + 0.12 * tfidf_sim + 0.08 * tag_sim, 0.0, 1.0),
+        np.clip(0.85 * tfidf_sim + 0.15 * tag_sim, 0.0, 1.0),
+    )
+    return neighbor_mat, cluster_mat, has_both, valid_unit_ids, u_mat, doc_slices
 
 
-def compute_similarity_pure(
-    docs: list[dict], dense_vecs: dict[str, list[float]], unit_labels: dict[str, str]
-) -> tuple:
+def find_best_matched_unit_numpy(
+    d_i: int, d_j: int, u_mat, doc_slices: dict[int, tuple[int, int]], valid_unit_ids: list[str]
+) -> str:
+    if d_i not in doc_slices or d_j not in doc_slices:
+        return ""
+    s_i, e_i = doc_slices[d_i]
+    s_j, e_j = doc_slices[d_j]
+    sub = u_mat[s_i:e_i] @ u_mat[s_j:e_j].T
+    best_j_local = int(np.unravel_index(np.argmax(sub), sub.shape)[1])
+    return valid_unit_ids[s_j + best_j_local]
+
+
+def compute_similarity_pure(docs: list[dict], dense_vecs: dict[str, list[float]]) -> tuple:
     n_docs = len(docs)
     tfidf_dicts, _ = build_tfidf_dicts(docs)
 
@@ -821,56 +1209,52 @@ def compute_similarity_pure(
             a, b = b, a
         return sum(val * b.get(k, 0.0) for k, val in a.items())
 
-    score_mat = [[0.0] * n_docs for _ in range(n_docs)]
+    neighbor_mat = [[0.0] * n_docs for _ in range(n_docs)]
+    cluster_mat = [[0.0] * n_docs for _ in range(n_docs)]
     has_both = [[False] * n_docs for _ in range(n_docs)]
-    best_u_idx = [[-1] * n_docs for _ in range(n_docs)]
-    flat_labels = []
-    flat_ids = []
-    uid_to_flat = {}
-    for d in docs:
-        for uid in d["unit_ids"]:
-            if uid in dense_vecs and uid not in uid_to_flat:
-                uid_to_flat[uid] = len(flat_labels)
-                flat_ids.append(uid)
-                flat_labels.append(unit_labels.get(uid, ""))
+    best_uid_map: dict[tuple[int, int], str] = {}
 
     for i in range(n_docs):
         sa = set(docs[i]["concepts"])
+        u1_list = [(u, dense_vecs[u]) for u in docs[i]["unit_ids"] if u in dense_vecs]
         for j in range(i, n_docs):
             if i == j:
-                score_mat[i][j] = 1.0
+                neighbor_mat[i][j] = cluster_mat[i][j] = 1.0
                 continue
             tf_sim = cos_sp(tfidf_dicts[i], tfidf_dicts[j])
             sb = set(docs[j]["concepts"])
             tag_sim = (len(sa & sb) / len(sa | sb)) if (sa and sb) else 0.0
+            u2_list = [(u, dense_vecs[u]) for u in docs[j]["unit_ids"] if u in dense_vecs]
 
-            best_g = -1.0
-            best_j_uid = ""
-            best_i_uid = ""
-            for u1 in docs[i]["unit_ids"]:
-                v1 = dense_vecs.get(u1)
-                if not v1:
-                    continue
-                for u2 in docs[j]["unit_ids"]:
-                    v2 = dense_vecs.get(u2)
-                    if not v2:
-                        continue
-                    sim = cosine_dense_py(v1, v2)
-                    if sim > best_g:
-                        best_g = sim
-                        best_j_uid = u2
-                        best_i_uid = u1
+            if u1_list and u2_list:
+                sims = [[max(0.0, cosine_dense_py(v1, v2)) for _, v2 in u2_list] for _, v1 in u1_list]
+                row_max = [max(r) for r in sims]
+                col_max = [max(sims[r][c] for r in range(len(u1_list))) for c in range(len(u2_list))]
+                peak = max(row_max)
+                dir_ij = sum(row_max) / len(row_max)
+                dir_ji = sum(col_max) / len(col_max)
+                sym_c = 0.5 * (dir_ij + dir_ji)
+                sub_c = max(dir_ij, dir_ji)
 
-            if best_g >= 0.0:
-                sc = min(1.0, 0.80 * best_g + 0.12 * tf_sim + 0.08 * tag_sim)
+                n_gem = 0.55 * peak + 0.30 * sub_c + 0.15 * sym_c
+                c_gem = 0.50 * peak + 0.50 * sym_c
+                neighbor_mat[i][j] = neighbor_mat[j][i] = min(1.0, 0.80 * n_gem + 0.12 * tf_sim + 0.08 * tag_sim)
+                cluster_mat[i][j] = cluster_mat[j][i] = min(1.0, 0.80 * c_gem + 0.12 * tf_sim + 0.08 * tag_sim)
                 has_both[i][j] = has_both[j][i] = True
-                best_u_idx[i][j] = uid_to_flat.get(best_j_uid, -1)
-                best_u_idx[j][i] = uid_to_flat.get(best_i_uid, -1)
+
+                best_r, best_c = 0, 0
+                best_v = -1.0
+                for r_i, row in enumerate(sims):
+                    for c_i, val in enumerate(row):
+                        if val > best_v:
+                            best_v, best_r, best_c = val, r_i, c_i
+                best_uid_map[(i, j)] = u2_list[best_c][0]
+                best_uid_map[(j, i)] = u1_list[best_r][0]
             else:
                 sc = min(1.0, 0.85 * tf_sim + 0.15 * tag_sim)
-            score_mat[i][j] = score_mat[j][i] = sc
+                neighbor_mat[i][j] = neighbor_mat[j][i] = cluster_mat[i][j] = cluster_mat[j][i] = sc
 
-    return score_mat, has_both, best_u_idx, flat_labels, flat_ids
+    return neighbor_mat, cluster_mat, has_both, best_uid_map
 
 
 def cluster_documents(docs: list[dict], score_mat, mostly_dense: bool) -> list[dict]:
@@ -881,7 +1265,7 @@ def cluster_documents(docs: list[dict], score_mat, mostly_dense: bool) -> list[d
     )
     clusters = []
     max_cluster_size = 12
-    sim_threshold = 0.70 if mostly_dense else 0.24
+    sim_threshold = 0.68 if mostly_dense else 0.24
 
     for idx in order:
         best_cl = -1
@@ -967,10 +1351,11 @@ def compute_synthesis_hash(clusters: list[dict], doc_map: dict) -> str:
 def synthesize_clusters(
     clusters: list[dict],
     doc_map: dict,
-    journal: dict,
+    chats_journal: dict[str, dict],
     api_key: str,
     prev_graph: dict,
     quota_state: dict,
+    synth_specs: list[tuple[str, str]],
 ) -> tuple[str | None, str]:
     enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
     active = [c for c in clusters if c["size"] >= 2][:8]
@@ -992,17 +1377,13 @@ def synthesize_clusters(
             synth_hash,
         )
 
-    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
-    models = env_models or DEFAULT_SYNTH_MODELS
-    chats_j = journal.get("chats", {})
-
     if enabled and api_key:
         blocks = []
         for cl in active:
             member_notes = []
             for did in cl["doc_ids"][:8]:
                 d = doc_map[did]
-                jrec = chats_j.get(did, {})
+                jrec = chats_journal.get(did, {})
                 shifts = "; ".join(
                     f"{ts.get('habit', '')} -> {ts.get('trigger', '')}"
                     for ts in (jrec.get("thought_shifts") or [])[:2]
@@ -1016,7 +1397,7 @@ def synthesize_clusters(
             )
 
         prompt = (
-            "Synthesize cross-chat study & cognitive patterns for an SBI PO 2027 aspirant.\n"
+            "Synthesize cross-chat study & cognitive patterns for an SBI PO / Banking aspirant.\n"
             "For each cluster below, write concise cross-URL insights: "
             "(1) common concept thread across subjects/dates, "
             "(2) shared thought-process bottlenecks or recurring traps, and "
@@ -1024,43 +1405,56 @@ def synthesize_clusters(
             "Format cleanly in Markdown with ## headings per cluster (keep total under 2,600 words).\n\n"
             + "\n\n".join(blocks)
         )
-        body = json.dumps({
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        }).encode("utf-8")
 
-        for model in models:
+        for model, thinking_lvl in synth_specs:
             if quota_state.get("exhausted", {}).get(model):
                 continue
             url = (
                 f"https://generativelanguage.googleapis.com/v1beta/models/"
                 f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
             )
-            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-            try:
-                with urllib.request.urlopen(req, timeout=90) as resp:
-                    raw = json.loads(resp.read().decode("utf-8"))
-                record_quota_hit(quota_state, model, exhausted=False)
-                cands = raw.get("candidates") or []
-                parts = (cands[0].get("content") or {}).get("parts") if cands else []
-                txt = (parts[0].get("text") or "").strip() if parts else ""
-                if txt:
-                    out_md = (
-                        "# Cross-URL Semantic Synthesis (Study Subjects)\n\n"
-                        f"> Updated `{now_str}` | Engine: `{model}` | Clusters Synthesized: {len(active)}\n\n"
-                        + txt
-                    )
-                    if len(out_md) > MAX_SYNTHESIS_CHARS:
-                        out_md = out_md[: MAX_SYNTHESIS_CHARS - 20].rstrip() + "\n"
-                    return out_md.rstrip() + "\n", synth_hash
-            except urllib.error.HTTPError as e:
-                err_txt = e.read().decode("utf-8", errors="ignore")
-                print(f"[WARN] Synthesis model {model} HTTP {e.code}: {err_txt[:220]}")
-                if e.code == 429:
-                    record_quota_hit(quota_state, model, exhausted=is_daily_quota_error(err_txt))
-                continue
-            except Exception as e:
-                print(f"[WARN] Synthesis model {model} failed: {e}")
-                continue
+            use_thinking = True
+            for _ in range(2):
+                payload: dict = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
+                if use_thinking and thinking_lvl:
+                    payload["generationConfig"] = {"thinkingConfig": {"thinkingLevel": thinking_lvl}}
+                body = json.dumps(payload).encode("utf-8")
+                req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+                try:
+                    with urllib.request.urlopen(req, timeout=120) as resp:
+                        raw = json.loads(resp.read().decode("utf-8"))
+                    record_quota_hit(quota_state, model, exhausted=False)
+                    cands = raw.get("candidates") or []
+                    parts = (cands[0].get("content") or {}).get("parts") if cands else []
+                    txt = ""
+                    for p in (parts or []):
+                        if p.get("text") and not p.get("thought"):
+                            txt = p["text"].strip()
+                            break
+                    if not txt and parts:
+                        txt = (parts[0].get("text") or "").strip()
+                    if txt:
+                        out_md = (
+                            "# Cross-URL Semantic Synthesis (Study Subjects)\n\n"
+                            f"> Updated `{now_str}` | Engine: `{model}:{thinking_lvl.lower()}` | Clusters Synthesized: {len(active)}\n\n"
+                            + txt
+                        )
+                        if len(out_md) > MAX_SYNTHESIS_CHARS:
+                            out_md = out_md[: MAX_SYNTHESIS_CHARS - 20].rstrip() + "\n"
+                        return out_md.rstrip() + "\n", synth_hash
+                    break
+                except urllib.error.HTTPError as e:
+                    err_txt = e.read().decode("utf-8", errors="ignore")
+                    print(f"[WARN] Synthesis model {model} ({thinking_lvl}) HTTP {e.code}: {err_txt[:220]}")
+                    if e.code == 400 and use_thinking and "thinking" in err_txt.lower():
+                        use_thinking = False
+                        continue
+                    if e.code == 429:
+                        record_quota_hit(quota_state, model, exhausted=is_daily_quota_error(err_txt))
+                    break
+                except Exception as e:
+                    print(f"[WARN] Synthesis model {model} failed: {e}")
+                    break
 
     lines = [
         "# Cross-URL Semantic Synthesis (Study Subjects)",
@@ -1084,45 +1478,36 @@ def synthesize_clusters(
 
 def main() -> None:
     TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    EMBED_SHARDS_DIR.mkdir(parents=True, exist_ok=True)
     CORE_DIR.mkdir(parents=True, exist_ok=True)
 
-    journal = {"chats": {}}
-    if JOURNAL_PATH.exists():
-        try:
-            journal = json.loads(read_text_safe(JOURNAL_PATH))
-        except Exception:
-            pass
-
-    prev_graph = {}
-    if GRAPH_PATH.exists():
-        try:
-            prev_graph = json.loads(read_text_safe(GRAPH_PATH))
-        except Exception:
-            pass
-
+    chats_journal = load_all_journal_chats()
+    prev_graph = load_json_safe(GRAPH_PATH, {})
     quota_state = load_quota_state()
-    docs, embed_units = collect_documents(journal)
+    synth_specs = parse_synth_specs()
+
+    docs, embed_units = collect_documents(chats_journal)
     doc_map = {d["doc_id"]: d for d in docs}
     unit_labels = {u["unit_id"]: u["label"] for u in embed_units}
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
-    emb_cache = load_embeddings_cache()
-    dense_vecs, embed_batches = refresh_embeddings(embed_units, emb_cache, api_key)
-    EMBEDDINGS_PATH.write_text(json.dumps(emb_cache, ensure_ascii=False), encoding="utf-8")
+    emb_items, _ = load_sharded_embeddings()
+    dense_vecs, embed_batches = refresh_embeddings(embed_units, emb_items, api_key, quota_state)
+    save_sharded_embeddings(emb_items, embed_units)
 
     if np is not None:
-        score_mat, has_both, best_u_idx, flat_labels, flat_ids = compute_similarity_numpy(
-            docs, dense_vecs, unit_labels
+        neighbor_mat, cluster_mat, has_both, valid_unit_ids, u_mat, doc_slices = compute_similarity_numpy(
+            docs, dense_vecs
         )
+        pure_uid_map = None
     else:
-        print("[WARN] numpy not installed; using pure-Python similarity fallback.")
-        score_mat, has_both, best_u_idx, flat_labels, flat_ids = compute_similarity_pure(
-            docs, dense_vecs, unit_labels
-        )
+        print("[WARN] numpy not installed; using pure-Python Chamfer fallback.")
+        neighbor_mat, cluster_mat, has_both, pure_uid_map = compute_similarity_pure(docs, dense_vecs)
+        valid_unit_ids, u_mat, doc_slices = [], None, {}
 
     dense_docs = sum(1 for d in docs if any(u in dense_vecs for u in d["unit_ids"]))
     mostly_dense = bool(docs) and (dense_docs >= len(docs) * 0.7)
-    min_threshold = 0.60 if mostly_dense else 0.18
+    min_threshold = 0.56 if mostly_dense else 0.18
 
     neighbors = {}
     duplicates = []
@@ -1139,7 +1524,7 @@ def main() -> None:
             if i == j:
                 continue
             d2 = docs[j]
-            raw_sim = round(float(score_mat[i][j]), 4)
+            raw_sim = round(float(neighbor_mat[i][j]), 4)
             shared = sorted(c1 & set(d2["concepts"]))
 
             if (
@@ -1170,20 +1555,23 @@ def main() -> None:
                 same_stem_kept += 1
 
             cross_bonus = 0.02 if d1["subject"] != d2["subject"] else 0.0
-            u_pos = int(best_u_idx[i][j])
-            matched_lbl = flat_labels[u_pos] if 0 <= u_pos < len(flat_labels) else ""
-            matched_uid = flat_ids[u_pos] if 0 <= u_pos < len(flat_ids) else ""
-            mode = "gemini2+hybrid" if bool(has_both[i][j]) else "tfidf"
-            scored.append((raw_sim + cross_bonus, raw_sim, d2, shared, mode, matched_lbl, matched_uid))
+            scored.append((raw_sim + cross_bonus, raw_sim, j, d2, shared, bool(has_both[i][j])))
 
         scored.sort(key=lambda x: x[0], reverse=True)
         top_links = []
-        for _, raw_sim, d2, shared, mode, matched_lbl, matched_uid in scored[:5]:
+        for _, raw_sim, j, d2, shared, used_dense in scored[:5]:
+            if pure_uid_map is not None:
+                matched_uid = pure_uid_map.get((i, j), "")
+            else:
+                matched_uid = find_best_matched_unit_numpy(i, j, u_mat, doc_slices, valid_unit_ids)
+            matched_lbl = unit_labels.get(matched_uid, "")
             disp_title = f"{d2['title']} · {matched_lbl}" if matched_lbl else d2["title"]
             top_links.append({
                 "doc_id": d2["doc_id"],
                 "doc_type": d2["doc_type"],
+                "exam": d2["exam"],
                 "subject": d2["subject"],
+                "topic_slug": d2["topic_slug"],
                 "title": disp_title,
                 "matched_unit_id": matched_uid,
                 "matched_label": matched_lbl,
@@ -1191,17 +1579,19 @@ def main() -> None:
                 "shared_concepts": shared[:5],
                 "target_url": d2["distilled_url"] or d2["raw_url"],
                 "raw_url": d2["raw_url"],
-                "mode": mode,
+                "mode": "gemini2+chamfer" if used_dense else "tfidf",
             })
         neighbors[d1["doc_id"]] = top_links
 
-    clusters = cluster_documents(docs, score_mat, mostly_dense)
-    synth_md, synth_hash = synthesize_clusters(clusters, doc_map, journal, api_key, prev_graph, quota_state)
+    clusters = cluster_documents(docs, cluster_mat, mostly_dense)
+    synth_md, synth_hash = synthesize_clusters(
+        clusters, doc_map, chats_journal, api_key, prev_graph, quota_state, synth_specs
+    )
     if synth_md is not None:
         SYNTHESIS_PATH.write_text(synth_md, encoding="utf-8")
 
     graph = {
-        "version": 4,
+        "version": 5,
         "embed_model": EMBED_MODEL,
         "embed_dims": EMBED_DIMS,
         "numpy_accelerated": np is not None,
@@ -1218,7 +1608,9 @@ def main() -> None:
         "docs": {
             d["doc_id"]: {
                 "doc_type": d["doc_type"],
+                "exam": d["exam"],
                 "subject": d["subject"],
+                "topic_slug": d["topic_slug"],
                 "title": d["title"],
                 "date": d["date"],
                 "distilled_rel": d["distilled_rel"],
@@ -1236,8 +1628,8 @@ def main() -> None:
     save_quota_state(quota_state)
 
     print(
-        f"semantic.py complete ({EMBED_MODEL}, numpy={np is not None}): study_docs={len(docs)}, "
-        f"units={len(embed_units)}, gemini_units={len(dense_vecs)}, embed_batches={embed_batches}, "
+        f"semantic.py complete ({EMBED_MODEL}, Chamfer+MRL768): study_docs={len(docs)}, "
+        f"point_cloud_units={len(embed_units)}, gemini_units={len(dense_vecs)}, embed_batches={embed_batches}, "
         f"clusters={len(clusters)}, duplicates={len(duplicates)}"
     )
 
