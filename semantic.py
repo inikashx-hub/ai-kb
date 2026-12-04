@@ -696,6 +696,14 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
             if rel in seen_chat_sources:
                 continue
             exam, subj = infer_path_exam_subject(rel, "chats")
+            txt = read_text_safe(p).strip()
+            if len(txt) < 40:
+                continue
+
+            if is_non_chat_compendium(txt):
+                comp_subj = "general-awareness" if subj in EXCLUDED_SUBJECTS else subj
+                add_compendium_doc(rel, p, exam, comp_subj, txt, docs, embed_units)
+                continue
             if subj in EXCLUDED_SUBJECTS:
                 continue
             txt = read_text_safe(p).strip()
