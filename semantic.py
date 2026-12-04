@@ -305,10 +305,29 @@ def is_non_chat_compendium(text: str) -> bool:
     return q_count >= 8 and ans_count >= 5
 
 
+def _sample_slice_for_embed(ch_title: str, slice_txt: str) -> str:
+    """Keep chapter header + evenly sampled distinctive lines across a <=28KB slice."""
+    if len(slice_txt) <= MAX_EMBED_TEXT_CHARS - 80:
+        return f"Chapter: {ch_title}\n{slice_txt}"
+    lines = [ln.strip() for ln in slice_txt.splitlines() if ln.strip()]
+    step = max(1, len(lines) // 28)
+    sampled = [lines[0]] + lines[1::step]
+    buf = [f"Chapter: {ch_title}"]
+    cur_len = len(buf[0])
+    for ln in sampled:
+        ln_c = ln[:160]
+        if cur_len + len(ln_c) + 1 > MAX_EMBED_TEXT_CHARS:
+            break
+        buf.append(ln_c)
+        cur_len += len(ln_c) + 1
+    return "\n".join(buf)
+
+
 def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[int, str, str]]:
     known_chapters = extract_toc_chapters(txt)
+    raw_sections: list[tuple[int, str, str]] = []
+
     if known_chapters:
-        sections: list[tuple[int, str, str]] = []
         cur_lines: list[str] = []
         cur_num, cur_title = 0, "Header / TOC"
         in_toc, seen_qa, in_fence = False, False, False
@@ -329,33 +348,43 @@ def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[int, str, str]]:
                 ch_hit = match_known_chapter(line, known_chapters)
                 if ch_hit and (seen_qa or not in_toc):
                     if cur_lines and cur_num > 0:
-                        body = "".join(cur_lines).strip()
-                        sections.append((cur_num, cur_title, f"Chapter: {cur_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
+                        raw_sections.append((cur_num, cur_title, "".join(cur_lines).strip()))
                     cur_num, cur_title = ch_hit
                     cur_lines = [line]
                     continue
             cur_lines.append(line)
 
         if cur_lines and cur_num > 0:
-            body = "".join(cur_lines).strip()
-            sections.append((cur_num, cur_title, f"Chapter: {cur_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
-        if sections:
-            return sections[:MAX_KB_CHAPTER_VECTORS]
+            raw_sections.append((cur_num, cur_title, "".join(cur_lines).strip()))
+
+    if raw_sections:
+        out: list[tuple[int, str, str]] = []
+        for ch_num, ch_title, body in raw_sections:
+            if len(body) <= 28_000:
+                out.append((ch_num, ch_title, _sample_slice_for_embed(ch_title, body)))
+            else:
+                for p_i, pos in enumerate(range(0, len(body), 25_000), 1):
+                    sl = body[pos : pos + 25_000].strip()
+                    if sl:
+                        out.append((ch_num, f"{ch_title} (P{p_i})", _sample_slice_for_embed(ch_title, sl)))
+                    if len(out) >= MAX_KB_CHAPTER_VECTORS:
+                        break
+            if len(out) >= MAX_KB_CHAPTER_VECTORS:
+                break
+        return out
 
     heading_re = re.compile(r"(?m)^(#{1,2}\s+.+|\d{1,2}\.\s+[A-Z][^\n]{4,80})$")
     matches = list(heading_re.finditer(txt))
     chapters: list[tuple[int, str, str]] = []
-
     if len(matches) >= 3:
-        for idx, m in enumerate(matches):
+        for m_i, m in enumerate(matches):
             start = m.start()
-            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(txt)
+            end = matches[m_i + 1].start() if m_i + 1 < len(matches) else len(txt)
             body = txt[start:end].strip()
             if len(body) < 180:
                 continue
             ch_title = strip_md_noise(m.group(1))[:70]
-            ch_idx = len(chapters) + 1
-            chapters.append((ch_idx, ch_title, f"Chapter: {ch_title}\n{body}"[:MAX_EMBED_TEXT_CHARS]))
+            chapters.append((len(chapters) + 1, ch_title, _sample_slice_for_embed(ch_title, body)))
             if len(chapters) >= MAX_KB_CHAPTER_VECTORS:
                 break
 
@@ -369,7 +398,6 @@ def split_kb_chapters(txt: str, book_stem: str) -> list[tuple[int, str, str]]:
                 break
 
     return chapters or [(1, "Overview", txt[:MAX_EMBED_TEXT_CHARS])]
-
 
 def make_embed_payload(doc_title: str, raw_text: str) -> tuple[str, str]:
     """Official gemini-embedding-2 asymmetric document prefix: title: {title} | text: {content}"""
