@@ -45,13 +45,15 @@ jobs:
             sudo apt-get install -y -qq ffmpeg
           fi
 
-      - name: Run synchronized KB pipeline
+      - name: Run 5-layer synchronized KB pipeline
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           KB_BRANCH: ${{ github.ref_name }}
-          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
-          GEMINI_PRECACHE_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash"
-          GEMINI_AUDIO_SCRIPT_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash"
+          GEMINI_MODEL_SPECS: "gemini-4-hydrogen:MEDIUM,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:MEDIUM,gemini-3.5-flash-lite:HIGH"
+          GEMINI_PRECACHE_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:HIGH"
+          GEMINI_PATTERN_MODELS: "gemini-4-hydrogen:MEDIUM,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:MEDIUM"
+          GEMINI_SYNTH_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:HIGH"
+          GEMINI_AUDIO_SCRIPT_MODELS: "gemini-3.6-flash:LOW,gemini-3.5-flash-lite:MEDIUM,gemini-3.8-flash:LOW"
           ENABLE_CLUSTER_SYNTHESIS: "1"
           KB_MAX_PART_BYTES: "30000"
         run: |
@@ -74,7 +76,7 @@ jobs:
             exit 0
           fi
 
-          git commit -m "chore(kb): distill, precache, semantic, audio & build [skip ci]"
+          git commit -m "chore(kb): 5-layer distill, precache, semantic, audio & MUVERA build [skip ci]"
 
           mkdir -p /tmp/kb_bak/audio /tmp/kb_bak/tracker /tmp/kb_bak/distilled /tmp/kb_bak/core
           [ -d _ai_bundles/audio ] && cp -r _ai_bundles/audio/. /tmp/kb_bak/audio/ || true
@@ -117,17 +119,17 @@ jobs:
             git push origin HEAD:"${{ github.ref_name }}"
           fi
 
-      - name: Stage GitHub Pages site
+      - name: Stage GitHub Pages site (excludes raw packs/ & cold/ to keep _site < 1 GB)
         run: |
           rm -rf _site
-          mkdir -p _site
+          mkdir -p _site/_ai_bundles
           cp index.html .nojekyll llms.txt _site/
-          cp -r _ai_bundles _site/_ai_bundles
+          tar -C _ai_bundles --exclude='packs' --exclude='cold' -cf - . | tar -C _site/_ai_bundles -xf -
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload Pages artifact (1-day retention to protect 500 MB pool)
+      - name: Upload Pages artifact (1-day retention to stay under 500 MB pool)
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
