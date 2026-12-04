@@ -266,184 +266,76 @@ In Statement II, $\sqrt{x + 24} = k \implies x + 24 = k^2 \implies x = k^2 - 24$
 
 # Cross-URL Semantic Synthesis (Study Subjects)
 
-> Updated `2026-12-04 07:17 UTC` | Engine: `gemini-3.6-flash:high` | Clusters Synthesized: 3
+> Updated `2026-12-04 07:20 UTC` | Engine: `gemini-3.8-flash:medium` | Clusters Synthesized: 3
 
-## Cluster 1: Macro-Financial Framework (RBI Policy, Banking Awareness & Union Budget)
+## Document Ch03 Indian Economy Union Budget / Document Ch02 Banking Financial Awareness / Document Ch01 RBI Monetary Policy
 
-### 1. Common Concept Thread Across Subjects
-The core thread unifying RBI Monetary Policy, Banking Awareness, and the Union Budget is **Macroeconomic Liquidity and Capital Allocation**. These three modules govern how monetary and fiscal policies control money supply, manage inflation, sustain systemic stability, and drive economic growth:
+### 1. Common Concept Thread Across Subjects/Dates
+The unified thread across these three chapters is the **Macro-Monetary-Fiscal Transmission Loop**:
+- **Monetary Policy (Ch01)** dictates system liquidity, policy interest rates (Repo, SDF, MSF), and regulatory liquidity ratios (CRR, SLR).
+- **Banking Operations & Regulations (Ch02)** act as the conduit; transmission efficiency depends on bank balance-sheet health (NPA provisioning, capital buffers like CRAR/CET-1 under Basel III, and lending benchmark models like MCLR and EBLR).
+- **Union Budget & Macro Economy (Ch03)** represents fiscal demand; government borrowing programs (market borrowings through dated G-Secs, Ways and Means Advances) absorb banking liquidity and shape yield curves, while fiscal deficit targets ($FD = \text{Total Expenditure} - \text{Total Receipts excluding Borrowings}$) govern macroeconomic stability and inflation expectations.
 
-*   **RBI Monetary Policy** manages systemic liquidity using direct and indirect tools (Repo, Reverse Repo, SDF, MSF, CRR, SLR, OMOs) to balance inflation targeting (4% ± 2% CPI band) with economic growth.
-*   **Banking Awareness** examines the structural channels through which policy rates transmit into real-economy lending—such as bank balance sheet health, NPA provisioning, Capital Adequacy Ratios (CRAR under Basel III), Priority Sector Lending (PSL) mandates, and digital payment infrastructure (NPCI, CBDC).
-*   **Union Budget & Indian Economy** reflects fiscal policy—how government revenue and expenditure (Revenue Deficit, Fiscal Deficit, Capital Expenditure/Capex) interact with market borrowings, crowd-in private investment, and complement RBI's monetary stance.
-
-Understanding how a shift in one pillar creates ripple effects across the others is central to mastering SBI PO Mains General Awareness questions.
-
-```
-[RBI Monetary Policy] ----(Rate Shifts/Liquidity Ops)----> [Banking System]
-        |                                                       |
-  (Debt Issuance/ Borrowing)                              (PSL & Capex Credit)
-        v                                                       v
-[Union Budget & Fiscal Policy] <----(Growth & Revenue)---- [Real Economy]
-```
+Understanding a single change in the repo rate requires tracking its path through bank deposit/lending rates (Ch02) to its eventual impact on government borrowing costs and capex financing in the Union Budget (Ch03).
 
 ### 2. Shared Thought-Process Bottlenecks & Recurring Traps
-
-#### Trap 1: Confusing Monetary vs. Fiscal Mechanics & Deficit Metrics
-*   **Cognitive Blunder:** Mixing up monetary metrics managed by RBI with fiscal deficit calculations managed by the Ministry of Finance.
-*   **Exam Error:** Confusing **Fiscal Deficit** with **Primary Deficit**.
-    $$\text{Primary Deficit} = \text{Fiscal Deficit} - \text{Net Interest Payments}$$
-*   *Distractor Strategy:* Option choices often swap Revenue Deficit with Effective Revenue Deficit, or frame an RBI open market operation (OMO) as a fiscal deficit control measure.
-
-#### Trap 2: Terminology Overlap in Rates and Reserves
-*   **Cognitive Blunder:** Conflating reserve requirements with liquidity adjustments.
-*   **Exam Error:** Confusing **Cash Reserve Ratio (CRR)** (cash parked strictly with RBI, earning no interest) with **Statutory Liquidity Ratio (SLR)** (maintained by banks themselves in liquid assets like G-Secs, cash, or gold, earning interest).
-*   *Distractor Strategy:* Questions frequently test edge cases—such as whether MSF (Marginal Standing Facility) allows dipping into SLR quotas (*SLR-dipping allowance via LAF/MSF corridors*).
-
-#### Trap 3: Static Memorization vs. Dynamic Context
-*   **Cognitive Blunder:** Rote-memorizing static budget allocations without linking them to monetary targets or policy themes.
-*   **Exam Error:** Memorizing scheme outlay numbers (e.g., PM Awas Yojana allocation) while missing the underlying financial mechanism (e.g., interest subvention, NABARD refinance window, or fiscal target updates like the FRBM deficit path target of below 4.5% by FY26).
+- **Static Memorization vs. Dynamic Mechanism Trap:** Aspirants routinely memorize isolated data points (e.g., current Repo Rate = 6.5%, Fiscal Deficit target = 4.9% of GDP, Capex allocation = ₹11.11 lakh crore) without grasping how a change in one ripples through the others. In SBI PO Mains (General/Financial Awareness), questions rarely test bare numbers; they test secondary impacts (e.g., how an increase in SDF rate limits commercial bank lending to priority sectors).
+- **Fiscal vs. Monetary Boundary Confusion:** Blurring fiscal instruments with monetary tools—attributing market liquidity absorption to the Union Budget rather than open market operations (OMO) or reverse repo/SDF, or confusing government debt management with the RBI's balance sheet actions.
+- **Ratio & Base Dilution:** Mixing nominal outlays with percentages of GDP (e.g., Revenue Deficit vs. Effective Revenue Deficit vs. Primary Deficit), or confusing Basel III risk-weighted asset (RWA) denominators with gross advance totals when computing CRAR and Capital Conservation Buffers.
 
 ### 3. Concrete 5-Second Mental Trigger / Drill
+- **The "Source $\rightarrow$ Intermediary $\rightarrow$ Impact" Drill:**
+  When reviewing any macro or regulatory update, run the 5-second chain:
+  $$\text{Policy Instrument} \longrightarrow \text{Bank Balance Sheet / Spread} \longrightarrow \text{Fiscal / Credit Outcome}$$
+  *Example Trigger:* See **"Repo hike"** $\rightarrow$ Instantly think: *EBLR resets upward $\rightarrow$ Bank cost of funds shifts $\rightarrow$ G-Sec yields rise $\rightarrow$ Govt borrowing cost increases.*
 
-*   **Trigger Word:** `R-L-F Chain` *(Rate $\rightarrow$ Liquidity $\rightarrow$ Fiscal)*
-*   **Mental Drill:** Whenever a policy question appears, run this 5-second check before picking an option:
+## Adjectives / Commonly Confused Words / Compound Adjectives
 
-$$\text{Repo Rate } \uparrow \; \Rightarrow \; \text{Liquidity } \downarrow \; \Rightarrow \; \text{Bond Yields } \uparrow \; \Rightarrow \; \text{Bank Borrowing Cost } \uparrow$$
-
-$$\text{Primary Deficit} = \text{Fiscal Deficit} - \text{Interest Payments}$$
-
-$$\text{CRR} = \text{Cash ONLY with RBI (No Interest)} \quad \vert \quad \text{SLR} = \text{Liquid Assets WITH Bank (Yields Interest)}$$
-
-## Cluster 2: Modifier Precision & Lexical Syntax (Adjectives & Compound Structures)
-
-### 1. Common Concept Thread Across Subjects
-This cluster focuses on **syntactic modification, structural hierarchy, and modifier boundaries** in sentence correction, error spotting, and phrase replacement.
-
-Whether evaluating simple adjectives, degree comparisons, compound modifiers, or easily confused lexical pairs, the underlying principle remains constant: **an adjective must modify a noun/pronoun correctly without introducing ambiguity, structural imbalance, or redundancy.**
-
-Key areas tested in SBI PO English include:
-*   *Degree Parity & Comparative Syntactical Balance* (*"superior to"*, not *"superior than"*).
-*   *Compound Adjective Hyphenation & Plurality Traps* (*"a three-year-old child"*, not *"a three-years-old child"*).
-*   *Modifier vs. Adverb Distinctions* (*"feel bad"* vs. *"feel badly"*).
-*   *Lexical Distinction Traps* (*"fewer"* vs. *"less"*, *"farther"* vs. *"further"*, *"elder"* vs. *"older"*).
+### 1. Common Concept Thread Across Subjects/Dates
+The structural thread across these topics is **Modifier Constraint and Semantic Precision**:
+- Adjectives qualify nouns, but their syntactic behavior depends strictly on position (attributive vs. predicative), gradability (absolute vs. relative), and morphological constraints.
+- In Compound Adjectives and Commonly Confused Words (paronyms/homophones), English enforces strict rules against double-marking plurality on pre-nominal modifiers (hyphenated unit modifiers) and requires exact semantic demarcation between lookalike words derived from the same Latin or Germanic roots.
 
 ### 2. Shared Thought-Process Bottlenecks & Recurring Traps
-
-#### Trap 1: The Plural-Noun Compound Adjective Trap
-*   **Cognitive Blunder:** Auditory bias—relying on how phrases sound rather than recognizing that nouns acting as adjectives in compound modifiers **cannot be pluralized**.
-*   **Exam Error:** Accepting *"a five-members committee"* or *"a ten-feet pole"*.
-*   *Correct Form:* *"a five-member committee"*, *"a ten-foot pole"*.
-*   *Distractor Strategy:* Test-setters insert complex units of measurement (*"a twenty-thousand-dollars loan"*) to overwhelm reading focus.
-
-#### Trap 2: Double Comparisons and Asymmetrical Latin Adjectives
-*   **Cognitive Blunder:** Combining explicit comparatives (*more, most*) with built-in comparative adjectives, or pairing Latin comparative adjectives with *"than"*.
-*   **Exam Error:** Marking *"more preferable than"* as correct, or writing *"prior than"* instead of *"prior to"*.
-*   *Rule:* Adjectives ending in *-ior* (*superior, inferior, prior, anterior, posterior, senior, junior*) take the preposition **"to"**, never *"than"*, and never accept *"more"* or *"most"*.
-
-#### Trap 3: Countable vs. Uncountable Modifier Mismatch
-*   **Cognitive Blunder:** Failing to classify the modified noun as countable or uncountable before applying determiners.
-*   **Exam Error:** Using *"less"* for countable items or *"fewer"* for non-countable quantities.
-*   *Rule:* **Fewer / Number / Many** $\rightarrow$ Countable Nouns *(e.g., fewer Non-Performing Assets)*. **Less / Amount / Much** $\rightarrow$ Uncountable Nouns *(e.g., less liquidity)*.
-
-```
-       ┌── Countable (NPAs, Accounts, Days) ───────► Fewer / Many / Number of
-Noun ──┤
-       └── Uncountable (Liquidity, Gold, Time) ────► Less / Much / Amount of
-```
-
-#### Trap 4: Predicate Adjective vs. Adverb Confusion (Linking Verbs)
-*   **Cognitive Blunder:** Treating linking verbs (*taste, smell, sound, feel, look, seem, appear, remain*) as action verbs requiring adverbs.
-*   **Exam Error:** Changing *"The asset quality remains solid"* to *"remains solidly"*, or *"The inflation news sounds grim"* to *"grimly"*.
+- **The Pluralized Unit Modifier Trap:** Reverting to colloquial intuition when a noun adjunct functions as an adjective in a compound structure:
+  - *Incorrect:* *"A five-days orientation program"*, *"A three-crores loan sanction"*.
+  - *Correct:* *"A five-day orientation program"*, *"A three-crore loan sanction"*.
+  - *Cognitive Cause:* The brain identifies the plural quantity ("five", "three") and reflexively forces the modifying noun into plural form, ignoring that attributive modifiers cannot take plural inflections.
+- **Non-Gradable Redundancy Trap:** Combining comparative/superlative markers with inherently absolute adjectives (e.g., *"more unique"*, *"most perfect"*, *"more preferable"* instead of *"preferable to"*).
+- **Linking Verb vs. Action Verb Misattribution:** Using an adverb instead of a predicate adjective after copular/linking verbs of sensory perception:
+  - *Trap:* Writing *"The financial forecast looks gloomily"* instead of *"The financial forecast looks gloomy"*.
+- **Paronymic Near-Collisions:** Confusing semantic boundaries in high-frequency banking contexts:
+  - *Economic* (profitable/macroeconomic) vs. *Economical* (frugal/cost-efficient).
+  - *Historic* (monumental/momentous) vs. *Historical* (pertaining to the past).
+  - *Complement* (completing counterpart) vs. *Compliment* (praise/courtesy).
 
 ### 3. Concrete 5-Second Mental Trigger / Drill
+- **The "Hyphen-Strip-Singular" Check:**
+  Whenever you spot a number-noun combination placed directly before another noun:
+  1. *Look for hyphens or attributive position.*
+  2. *Instantly drop any trailing `-s` on the modifying noun.*
+  $$\text{"A [Number] + [Noun} \mathbf{\underline{-s}} \text{] + [Head Noun]"} \implies \textbf{STRIKE THE 'S'}$$
+  *(e.g., "A 10-miles hike" $\rightarrow$ "A 10-mile hike"; "A 20-years tenure" $\rightarrow$ "A 20-year tenure".)*
 
-*   **Trigger Word:** `STRIP-THE-S & TO-NOT-THAN`
-*   **Mental Drill:** When encountering any adjective or comparative question, execute these three rapid checks:
+## Preparation / Timeline / Mock
 
-```
-1. Is it a compound modifier with a number? 
-   --> Strip the 'S' from the internal noun! 
-   ("10-page report", NOT "10-pages report")
-
-2. Is it a Latin adjective (Superior/Inferior/Prior/Preferable)?
-   --> Strike "MORE/MOST" and change "THAN" to "TO".
-
-3. Is the noun countable? 
-   --> Countable = FEWER | Uncountable = LESS.
-```
-
-## Cluster 3: Strategic Execution & Metric Tracking (Timeline, Mocks & Performance Analysis)
-
-### 1. Common Concept Thread Across Subjects
-The unifying thread across preparation strategy, timeline management, and mock performance analysis is **Data-Driven Iterative Optimization**.
-
-Clearing SBI PO requires treating exam preparation like an engineering pipeline:
-1.  **Time-to-Exam Mapping:** Translating total available days into balanced preparation phases (Foundation $\rightarrow$ Sectional Mastery $\rightarrow$ Full-Length Mock Acceleration).
-2.  **Platform Normalization:** Realizing that raw scores across platforms (Oliveboard, PracticeMock, Guidely, Smartkeeda) are uncalibrated due to varying difficulty curves. Percentile and accuracy metrics are the true measures of performance.
-3.  **Root-Cause Failure Diagnosis:** Converting raw error counts into actionable diagnostic buckets (*Knowledge Gap*, *Execution/Time Leak*, or *Silly/Conceptual Trap*).
-
-```
-   [Time-to-Exam Mapping] (Days Remaining)
-             │
-             ▼
- [Mock Execution Platform] (Raw Score / Difficulty)
-             │
-             ▼
-[Percentile Normalization] (%ile > 90% Target)
-             │
-             ▼
-   [Diagnostic Error Audit] (Gap vs. Leak vs. Trap)
-```
+### 1. Common Concept Thread Across Subjects/Dates
+The common thread linking long-range timelines (~250–290 days to Prelims/Mains) to multi-platform mock scoreboards (Oliveboard, PracticeMock, Guidely, Smartkeeda) is **Empirical Calibration & Asymmetric Preparation**:
+- Long runway planning requires decoupling raw test scores from competitive **percentiles**.
+- Success depends on synchronizing two divergent cognitive modes:
+  1. *High-speed, low-friction pattern recognition* for Prelims (60 minutes, 100 questions).
+  2. *High-endurance, deep-analytical parsing* for Mains (Data Analysis & Interpretation, Advanced Reasoning, and General Awareness).
+- Mock tracking serves as a continuous root-cause logging engine rather than a measure of self-worth.
 
 ### 2. Shared Thought-Process Bottlenecks & Recurring Traps
-
-#### Trap 1: Raw Score Obsession over Percentile Normalization
-*   **Cognitive Blunder:** Feeling overly confident after scoring 65/100 on an easy mock, or feeling discouraged after a 45/100 on an extremely difficult test.
-*   **Exam Error:** Measuring progress by raw marks instead of **Percentile rank across the cohort**.
-*   *Reality Check:* A 50/100 on a high-difficulty Oliveboard test can represent a **96th percentile**, whereas a 68/100 on an easy mock might only reach the **78th percentile**.
-
-#### Trap 2: The "Attempt-Volume Trap" (Sacrificing Accuracy for Speed)
-*   **Cognitive Blunder:** Believing high attempt counts are necessary to clear high cutoffs, leading to speculative guessing in Prelims Reasoning/Quant or English.
-*   **Exam Error:** Attempting 78 questions with 70% accuracy instead of 62 questions with 95% accuracy.
-*   *Mathematical Impact:*
-
-$$\text{Strategy A: } 78 \text{ attempts} \times 70\% \text{ accuracy } \Rightarrow 54.6 \text{ correct} - 5.85 \text{ negative} = \mathbf{48.75 \text{ net score}}$$
-
-$$\text{Strategy B: } 62 \text{ attempts} \times 95\% \text{ accuracy } \Rightarrow 58.9 \text{ correct} - 0.77 \text{ negative} = \mathbf{58.13 \text{ net score}}$$
-
-#### Trap 3: Delaying Mains Integration Until Post-Prelims
-*   **Cognitive Blunder:** Treating Prelims and Mains as sequential preparation phases rather than parallel tracks.
-*   **Exam Error:** Pausing General Awareness, high-level DI, and complex Puzzles until the Prelims results are declared, leaving insufficient time (~20–25 days) to cover Mains-level requirements.
-
-#### Trap 4: Passive Mock Review
-*   **Cognitive Blunder:** Reviewing mocks by simply reading solutions to incorrect questions without re-attempting them unassisted.
-*   **Exam Error:** Repeating the same mistake types on subsequent mocks because the underlying cognitive flaw was never addressed.
+- **The "Score-over-Percentile" Delusion:** Experiencing anxiety over a score drop on a high-difficulty mock (e.g., Oliveboard/Smartkeeda Mains) despite maintaining an 88–92 percentile, or conversely, taking false solace in an 80+ raw score on an easy mock where the percentile sits below 75.
+- **The "Mock-and-Run" Trap:** Spending 120 minutes taking a full mock but allocating only 20 minutes to post-test review. A mock without exhaustive error-tagging produces zero marginal learning gains.
+- **The Prelims-Only Inertia Trap:** Treating the preparation timeline sequentially (Prelims first, then Mains). In an SBI PO timeline with ~250 days to Prelims and ~290 days to Mains, preparing only for speed during the first 180 days leaves the aspirant cognitively unprepared for the complex multi-statement DI sets and high-level puzzles that define Mains.
+- **Cross-Platform Diagnostic Inconsistency:** Comparing raw scores across platforms without normalizing for platform-specific design variance (e.g., Guidely's calculation-dense quant vs. Smartkeeda's convoluted puzzle framing).
 
 ### 3. Concrete 5-Second Mental Trigger / Drill
-
-*   **Trigger Word:** `PERCENTILE-FIRST AUDIT`
-*   **Mental Drill:** Before opening your mock analytics dashboard, recite and apply this 3-step evaluation rule:
-
-$$\textbf{Metric 1: } \text{Percentile } \ge 90\% \quad \left[\text{If } <90\%, \text{ Freeze Speed } \rightarrow \text{ Fix Accuracy to } \ge 90\%\right]$$
-
-$$\textbf{Metric 2: } \text{Overall Accuracy } \ge 90\% \quad \left[\text{If } <90\%, \text{ Eliminate All Guesswork}\right]$$
-
-$$\textbf{Metric 3: Error Classification Drill (Post-Mock):}$$
-
-$$\text{Incorrect Question} \;\Rightarrow\; \text{Classify as: }
-\begin{cases}
-\text{\textbf{K-Gap}} & (\text{Concept Unknown}) \\
-\text{\textbf{T-Leak}} & (\text{Poor Time Allocation}) \\
-\text{\textbf{C-Trap}} & (\text{Misread Question/Option})
-\end{cases}$$
-
-## Synthesis: Integrated Weekly Operational Model
-
-To connect macro-knowledge, syntactic accuracy, and mock strategy into a daily routine:
-
-| Phase / Day Split | Core Focus Module | Tactical Execution Action | Operational Metric Target |
-| :--- | :--- | :--- | :--- |
-| **Mon / Wed / Fri** | **Macro-Financial Framework** | Read RBI Press Releases, Banking News & Budget Schemes. Map rate changes to bank balance sheet impacts. | 100% clarity on RBI-Banking-Fiscal transmission mechanisms. |
-| **Tue / Thu / Sat** | **Modifier Precision & English Syntax** | Solve 30 Error Spotting / Sentence Correction drills focusing on compound adjectives and comparative structures. | $\ge 90\%$ accuracy in English section drills. |
-| **Weekly Benchmark (Sun)** | **Mock Execution & Metric Audit** | Take 1 Full-Length Mock (Prelims or Mains). Run the 5-second Percentile-First Audit. | **Percentile $\ge 90\%$**, Accuracy $\ge 90\%$, zero unclassified errors. |
+- **The "Tag-It-in-5" Post-Mock Triage:**
+  Within 5 seconds of seeing any unattempted or incorrect question during mock analysis, assign it to one of exactly three diagnostic tags—never leave it unlabeled:
+  1. **`[GAP]`** = Conceptual ignorance (Did not know the rule, formula, or concept $\rightarrow$ *Requires study notebook entry*).
+  2. **`[TRAP]`** = Selection/comprehension error (Misread condition, fell for distractor option $\rightarrow$ *Requires review of question selection discipline*).
+  3. **`[SLIP]`** = Mechanical/calculation error (Right approach, arithmetic breakdown under clock pressure $\rightarrow$ *Requires 2-minute clean re-solve without looking at the solution*).

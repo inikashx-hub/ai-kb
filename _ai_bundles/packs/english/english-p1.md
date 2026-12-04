@@ -1,7 +1,7 @@
 # Subject Pack: english (Part 1/1 · Oldest-First)
 
 ## 🔗 Related
-- [english] adjectives (`0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness/mastery-general-awareness-adjectives-p1.md
+- [english] adjectives (`0.77`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/general-awareness/mastery-general-awareness-adjectives-p1.md
 
 
 ---

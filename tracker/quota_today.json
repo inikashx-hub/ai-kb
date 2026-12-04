@@ -4,11 +4,11 @@
     "gemini-4-hydrogen": 4,
     "gemini-3.1-flash-lite": 1,
     "gemini-3.6-flash": 3,
-    "gemini-3.8-flash": 1,
-    "gemini-embedding-2": 1
+    "gemini-embedding-2": 1,
+    "gemini-3.8-flash": 1
   },
   "exhausted": {
     "gemini-4-hydrogen": true
   },
-  "updated_at": "2026-12-04T07:19:51Z"
+  "updated_at": "2026-12-04T07:22:42Z"
 }
