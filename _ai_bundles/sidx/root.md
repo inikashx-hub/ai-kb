@@ -15,16 +15,17 @@
 - Pattern Analysis: 3. Indian Economy & Union Budget (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p2.md
 - Pattern Analysis: 4. Government Schemes & Initiatives (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p2.md
 - Pattern Analysis: 5. Appointments & Resignations (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p3.md
+- Pattern Analysis: 6. Awards & Honours (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p3.md
 
 [SUBJECT_CATALOGS]
 - Core Semantic (5 topic(s), 1.8KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-core-semantic.md
-- Distilled (11 topic(s), 3.9KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-distilled.md
+- Distilled (12 topic(s), 4.1KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-distilled.md
 - English (3 topic(s), 1.3KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-english.md
 - Miscellaneous (21 topic(s), 12.7KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-miscellaneous.md
 
 [URL_TABLE]
 U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
-U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-ch05-appointments-resignations-pattern-document-ch04-government-schemes-initiativ-pattern-document-ch03-indian-economy-union-budget-pattern.md
+U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-ch06-awards-honours-pattern-document-ch05-appointments-resignations-pattern-document-ch04-government-schemes-initiativ-pattern.md
 U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/preparation-timeline-mock.md
 U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/weak-areas-mistake.md
 U5: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
@@ -80,7 +81,7 @@ U54: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 
 [CATALOG]
 - U1 | [core-semantic] Cluster: Adjectives / Commonly Confused Words / Compound Adjectives (1 part(s)) | Sec: english • KW: adjectives, commonly, confused, words, compound, degrees, comparison, determiners
-- U2 | [core-semantic] Cluster: Document Ch05 Appointments Resignations Pattern / Document Ch04 Government S (1 part(s)) | Sec: miscellaneous • KW: document, ch05, appointments, resignations, pattern, ch04, government, schemes
+- U2 | [core-semantic] Cluster: Document Ch06 Awards Honours Pattern / Document Ch05 Appointments Resignatio (1 part(s)) | Sec: miscellaneous • KW: document, ch06, awards, honours, pattern, ch05, appointments, resignations
 - U3 | [core-semantic] Cluster: Preparation / Timeline / Mock (1 part(s)) | Sec: core • KW: preparation, timeline, mock, scoreboard
 - U4 | [core-semantic] Cluster: Weak / Areas / Mistake (1 part(s)) | Sec: core • KW: weak, areas, mistake, radar
 - U5 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s)) | Sec: Mentor Profile; Weak Areas; Daily Practice Brief • KW: mentor, daily, brief, weak, mistake, radar, mock, scoreboard
@@ -88,10 +89,11 @@ U54: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 - U6,U7 | [distilled] Pattern Analysis: 2. Banking & Financial Awareness (document) (2 part(s), 43KB) | Sec: Pattern Analysis: 2. Banking & Financial Awareness (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); Key Multi-Year Trajectory •
 - U8,U9 | [distilled] Pattern Analysis: 3. Indian Economy & Union Budget (document) (2 part(s), 56KB) | Sec: Pattern Analysis: 3. Indian Economy & Union Budget (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); 2. Question-Setting Archety
 - U8,U9 | [distilled] Pattern Analysis: 4. Government Schemes & Initiatives (document) (2 part(s), 56KB) | Sec: Pattern Analysis: 4. Government Schemes & Initiatives (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); 2. Question-Setting Arch
-- U10,U11 | [distilled] Pattern Analysis: 5. Appointments & Resignations (document) (2 part(s), 32KB) | Sec: Pattern Analysis: 5. Appointments & Resignations (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); 2. Question-Setting Archetype
+- U10,U11 | [distilled] Pattern Analysis: 5. Appointments & Resignations (document) (2 part(s), 52KB) | Sec: Pattern Analysis: 5. Appointments & Resignations (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); 2. Question-Setting Archetype
+- U10,U11 | [distilled] Pattern Analysis: 6. Awards & Honours (document) (2 part(s), 52KB) | Sec: Pattern Analysis: 6. Awards & Honours (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); 2. Question-Setting Archetypes & Exact S
 - U12,U13 | [distilled] Adjectives (Distilled) (2 part(s), 25KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • KW: adjectives, key, formulas
 - U12,U14 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (2 part(s), 39KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: banking, insurance, general, awareness,
-- U6,U7 | [distilled] Examiner Pattern Index: document (5/18 Chapters Ready) (2 part(s), 43KB) | Sec: Examiner Pattern Index: document (5/18 Chapters Ready) • KW: examiner, pattern, index, document, 18, chapters, ready, kb
+- U6,U7 | [distilled] Examiner Pattern Index: document (6/18 Chapters Ready) (2 part(s), 43KB) | Sec: Examiner Pattern Index: document (6/18 Chapters Ready) • KW: examiner, pattern, index, document, 18, chapters, ready, kb
 - U12,U14 | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (2 part(s), 39KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: fixing, actions, workflow, errors, min, key, conce
 - U12,U14 | [distilled] Knowledge Base (Distilled) (2 part(s), 39KB) | Sec: Knowledge Base (Distilled); Knowledge Base • KW: knowledge, base
 - U12,U14 | [distilled] Optimizing Two-Step LLM Routing (Distilled) (2 part(s), 39KB) | Sec: Optimizing Two-Step LLM Routing (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: optimizing, two-step, llm, routing, url, min, key, conce

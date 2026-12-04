@@ -1,7 +1,11 @@
-# Semantic Cluster: Document Ch05 Appointments Resignations Pattern / Document Ch04 Government Schemes Initiativ Pattern / Document Ch03 Indian Economy Union Budget Pattern
-> Cross-Folder Subjects: miscellaneous | Docs: 5
-> Core Concepts: document-ch05-appointments-resignations-pattern, document-ch04-government-schemes-initiativ-pattern, document-ch03-indian-economy-union-budget-pattern, document-ch02-banking-financial-awareness-pattern, document-ch01-rbi-monetary-policy-pattern
-> Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-ch05-appointments-resignations-pattern-document-ch04-government-schemes-initiativ-pattern-document-ch03-indian-economy-union-budget-pattern.md
+# Semantic Cluster: Document Ch06 Awards Honours Pattern / Document Ch05 Appointments Resignations Pattern / Document Ch04 Government Schemes Initiativ Pattern
+> Cross-Folder Subjects: miscellaneous | Docs: 6
+> Core Concepts: document-ch06-awards-honours-pattern, document-ch05-appointments-resignations-pattern, document-ch04-government-schemes-initiativ-pattern, document-ch03-indian-economy-union-budget-pattern, document-ch02-banking-financial-awareness-pattern, document-ch01-rbi-monetary-policy-pattern
+> Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-ch06-awards-honours-pattern-document-ch05-appointments-resignations-pattern-document-ch04-government-schemes-initiativ-pattern.md
+
+## [miscellaneous] document-ch06-awards-honours-pattern
+- **Summary:** <!-- source-path: chats/document.md | chapter: 6 | pattern-analysis -->  # Pattern Analysis: 6. Awards & Honours (document)  ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)  * **Total Questions Analyzed:** 134 Qs across 8 exam cycles (2019–2026). * **
+- **Links:** [Primary](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch06-awards-honours-pattern.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md)
 
 ## [miscellaneous] document-ch05-appointments-resignations-pattern
 - **Summary:** <!-- source-path: chats/document.md | chapter: 5 | pattern-analysis -->  # Pattern Analysis: 5. Appointments & Resignations (document)  ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)  With **139 questions** spanning 2019 to 2026, *Appointments & Resi

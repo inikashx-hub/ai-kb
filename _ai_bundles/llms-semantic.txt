@@ -1,9 +1,9 @@
 # Inter-URL Semantic Concept Index
-> Updated `2026-12-04T08:41:53Z` | Cross-Folder Clusters: 4
+> Updated `2026-12-04T08:48:05Z` | Cross-Folder Clusters: 4
 > Use these URLs when a question spans multiple folders or dates.
 
 ## Semantic Concept Clusters
-- **Document Ch05 Appointments Resignations Pattern / Document Ch04 Government Schemes Initiativ Pattern / Document Ch03 Indian Economy Union Budget Pattern** (5 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-ch05-appointments-resignations-pattern-document-ch04-government-schemes-initiativ-pattern-document-ch03-indian-economy-union-budget-pattern.md
+- **Document Ch06 Awards Honours Pattern / Document Ch05 Appointments Resignations Pattern / Document Ch04 Government Schemes Initiativ Pattern** (6 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-ch06-awards-honours-pattern-document-ch05-appointments-resignations-pattern-document-ch04-government-schemes-initiativ-pattern.md
   - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
 - **Adjectives / Commonly Confused Words / Compound Adjectives** (2 docs | folders: english): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
   - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-p1.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md

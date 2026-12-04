@@ -43,7 +43,13 @@
       "path": "distilled/kb/document-ch05-appointments-resignations-pattern.md",
       "model": "gemini-4-hydrogen:medium",
       "updated_at": "2026-12-04T08:41:24Z"
+    },
+    "document-ch06": {
+      "sha1": "355cf098dbb4343c4eb18b9db20074136dd88e67",
+      "path": "distilled/kb/document-ch06-awards-honours-pattern.md",
+      "model": "gemini-4-hydrogen:medium",
+      "updated_at": "2026-12-04T08:46:19Z"
     }
   },
-  "updated_at": "2026-12-04T08:41:29Z"
+  "updated_at": "2026-12-04T08:47:33Z"
 }

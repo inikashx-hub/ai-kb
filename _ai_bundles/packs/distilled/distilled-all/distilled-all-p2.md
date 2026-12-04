@@ -3,7 +3,6 @@
 ## 🔗 Related
 - [miscellaneous] document-ch03-indian-economy-union-budget-pattern · Pattern Analysis (`0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
 - [miscellaneous] document-ch05-appointments-resignations-pattern · Pattern Analysis (`0.74`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
-- [core] Preparation Timeline (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---
@@ -165,14 +164,14 @@ Across all **642 entries**, questions fall into seven distinct examiner archetyp
 ---
 ## FILE: `distilled/kb/document-patterns-master.md`
 
-# Examiner Pattern Index: document (5/18 Chapters Ready)
+# Examiner Pattern Index: document (6/18 Chapters Ready)
 
 - **1. RBI & Monetary Policy:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md
 - **2. Banking & Financial Awareness:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md
 - **3. Indian Economy & Union Budget:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch03-indian-economy-union-budget-pattern.md
 - **4. Government Schemes & Initiatives:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch04-government-schemes-initiativ-pattern.md
 - **5. Appointments & Resignations:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch05-appointments-resignations-pattern.md
-- **6. Awards & Honours:** *(Queued for next run)*
+- **6. Awards & Honours:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch06-awards-honours-pattern.md
 - **7. Summits, Conferences & Events:** *(Queued for next run)*
 - **8. Reports, Indices & Rankings:** *(Queued for next run)*
 - **9. MoUs, Partnerships & Acquisitions:** *(Queued for next run)*

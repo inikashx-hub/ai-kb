@@ -3,7 +3,6 @@
 ## 🔗 Related
 - [miscellaneous] document-ch02-banking-financial-awareness-pattern · Pattern Analysis (`0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md
 - [miscellaneous] document-ch05-appointments-resignations-pattern · Pattern Analysis (`0.73`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
-- [core] Preparation Timeline (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---
