@@ -1,0 +1,162 @@
+name: Build AI Knowledge Bundles
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "_ai_bundles/**"
+      - "index.html"
+      - "llms.txt"
+      - ".nojekyll"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: build-and-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for oldest-first timestamps)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      - name: Install NumPy (binary wheel) & ffmpeg
+        run: |
+          pip install --no-cache-dir --only-binary=:all: numpy
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+
+      - name: Run 5-layer synchronized KB pipeline
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          KB_BRANCH: ${{ github.ref_name }}
+          GEMINI_MODEL_SPECS: "gemini-4-hydrogen:MEDIUM,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:MEDIUM,gemini-3.5-flash-lite:HIGH"
+          GEMINI_PRECACHE_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:HIGH"
+          GEMINI_PATTERN_MODELS: "gemini-4-hydrogen:MEDIUM,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:MEDIUM"
+          GEMINI_SYNTH_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:HIGH"
+          GEMINI_AUDIO_SCRIPT_MODELS: "gemini-3.6-flash:LOW,gemini-3.5-flash-lite:MEDIUM,gemini-3.8-flash:LOW"
+          ENABLE_CLUSTER_SYNTHESIS: "1"
+          KB_MAX_PART_BYTES: "30000"
+        run: |
+          python distill.py
+          python precache.py
+          python semantic.py
+          if [ -f audio.py ]; then
+            python audio.py
+          fi
+          python build-kb.py
+
+      - name: Commit & push generated KB artifacts safely
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
+          if git diff --cached --quiet; then
+            echo "No generated KB changes to commit."
+            exit 0
+          fi
+
+          git commit -m "chore(kb): 5-layer distill, precache, semantic, audio & MUVERA build [skip ci]"
+
+          mkdir -p /tmp/kb_bak/audio /tmp/kb_bak/tracker /tmp/kb_bak/distilled /tmp/kb_bak/core
+          [ -d _ai_bundles/audio ] && cp -r _ai_bundles/audio/. /tmp/kb_bak/audio/ || true
+          [ -d tracker ] && cp -r tracker/. /tmp/kb_bak/tracker/ || true
+          [ -d distilled ] && cp -r distilled/. /tmp/kb_bak/distilled/ || true
+          [ -d core ] && cp -r core/. /tmp/kb_bak/core/ || true
+
+          pushed=0
+          for attempt in 1 2 3; do
+            if git push origin HEAD:"${{ github.ref_name }}"; then
+              pushed=1
+              break
+            fi
+            echo "Push conflict on attempt $attempt — rebasing onto latest remote..."
+            if ! git pull --rebase -X theirs origin "${{ github.ref_name }}"; then
+              git rebase --abort || true
+              git reset --hard "origin/${{ github.ref_name }}"
+              break
+            fi
+
+            python build-kb.py
+            git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
+            if ! git diff --cached --quiet; then
+              git commit --amend --no-edit || git commit -m "chore(kb): rebuild after concurrent sync [skip ci]"
+            fi
+          done
+
+          if [ "$pushed" -eq 0 ]; then
+            mkdir -p _ai_bundles/audio tracker distilled core
+            cp -r /tmp/kb_bak/audio/. _ai_bundles/audio/ || true
+            cp -r /tmp/kb_bak/tracker/. tracker/ || true
+            cp -r /tmp/kb_bak/distilled/. distilled/ || true
+            cp -r /tmp/kb_bak/core/. core/ || true
+            python distill.py
+            python precache.py
+            python semantic.py
+            if [ -f audio.py ]; then
+              python audio.py
+            fi
+            python build-kb.py
+            git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
+            git diff --cached --quiet || git commit -m "chore(kb): rebuild after rebase recovery [skip ci]"
+            git push origin HEAD:"${{ github.ref_name }}"
+          fi
+
+      - name: Stage GitHub Pages site (excludes raw packs/ & cold/ to keep _site < 1 GB)
+        run: |
+          rm -rf _site
+          mkdir -p _site/_ai_bundles
+          cp index.html .nojekyll llms.txt _site/
+          if [ -d _ai_bundles ]; then
+            tar -C _ai_bundles --exclude='packs' --exclude='cold' -cf - . | tar -C _site/_ai_bundles -xf -
+          fi
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact (1-day retention to stay under 500 MB pool)
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+          retention-days: 1
+          include-hidden-files: true
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
+    steps:
+      - name: Wait briefly for Pages artifact indexing
+        run: sleep 5
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Wait before retrying Pages deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 15
+
+      - name: Deploy to GitHub Pages (retry)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v5

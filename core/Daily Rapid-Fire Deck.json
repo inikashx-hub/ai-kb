@@ -1,0 +1,54 @@
+{
+  "date": "2026-12-05",
+  "model": "gemini-3.8-flash:medium",
+  "items": [
+    {
+      "id": "sbi-po-oral-01",
+      "category": "Regulatory Policy & Macroeconomics",
+      "title": "Uncollateralized Liquidity Absorption: The SDF Imperative",
+      "framework": "What – Why – Strategic Implication",
+      "prompt": "Why did the Reserve Bank of India introduce the Standing Deposit Facility (SDF) as the floor of the LAF corridor instead of relying solely on the Fixed Reverse Repo Rate?",
+      "sample_opener": "Sir, the introduction of the Standing Deposit Facility addressed an institutional collateral bottleneck: during liquidity overhangs, reverse repo required the RBI to pledge government securities, whereas SDF absorbs liquidity without locking sovereign paper."
+    },
+    {
+      "id": "sbi-po-oral-02",
+      "category": "Group Exercise / Debate Initiation",
+      "title": "Central Bank Digital Currency vs Commercial Bank Deposits",
+      "framework": "Problem – Trade-off – Balanced Consensus",
+      "prompt": "If the RBI were to allow interest payments on Retail CBDC (e₹-R), what structural risk would it pose to commercial banks like SBI?",
+      "sample_opener": "Members of the panel, paying interest on retail CBDC would trigger severe bank disintermediation; depositors would move low-cost CASA funds straight to the central bank's zero-risk balance sheet, driving up commercial lending costs."
+    },
+    {
+      "id": "sbi-po-oral-03",
+      "category": "Banking Operations & Risk Handling",
+      "title": "Resolving Branch-Level Priority Sector Lending Deficits",
+      "framework": "Root Cause – Operational Action – Alternative Mitigation",
+      "prompt": "As an SBI Branch Manager, you find your branch falling short of the mandatory 10% sub-target for Small and Marginal Farmers (SMF) at the end of Q3. What is your action plan?",
+      "sample_opener": "I would immediately conduct a cluster mapping of local FPOs and SHGs for tie-up lending, while scrutinizing our Kisan Credit Card renewals; if an organic deficit remains, I would alert the regional office to utilize RIDF contributions or PSLC purchases before fiscal close."
+    },
+    {
+      "id": "sbi-po-oral-04",
+      "category": "Situational Leadership & Conflict Management",
+      "title": "Customer Resistance to Digital Transition",
+      "framework": "Acknowledge – De-escalate – Bridge",
+      "prompt": "A long-time senior citizen customer is agitated at your branch counter, loudly alleging that SBI's push for the YONO app is a deliberate tactic to deny physical passbook printing to pensioners. How do you intervene?",
+      "sample_opener": "I would first step out of my cabin, offer the senior citizen a seat in my office with water, validate their concern by getting the passbook printed immediately, and then gently explain how YONO can be a safety backup rather than a replacement."
+    },
+    {
+      "id": "sbi-po-oral-05",
+      "category": "Financial Inclusion & Government Schemes",
+      "title": "Evaluating Credit Risk in PM Vishwakarma",
+      "framework": "Objective – Underwriting Metric – Value Addition",
+      "prompt": "Under PM Vishwakarma, loans are collateral-free with a concessional 5% interest rate. How should a bank ensure asset quality does not degenerate into NPAs?",
+      "sample_opener": "Rather than relying on conventional collateral, underwriting must focus on skill certification verification, monitoring post-training toolkit utilization, and verifying cash-flow through digital transaction adoption incentivized under the scheme."
+    },
+    {
+      "id": "sbi-po-oral-06",
+      "category": "Personal Motivation & SBI Fit",
+      "title": "The Scale of SBI vs Fintech Agility",
+      "framework": "Self-Awareness – Institutional Advantage – Forward Vision",
+      "prompt": "With nimble fintech startups revolutionizing retail credit, why choose an SBI PO career instead of joining a fast-paced fintech product team?",
+      "sample_opener": "While fintechs excel at user interface and niche distribution, SBI provides the sovereign scale, systemic stability, and nationwide infrastructure that truly drives financial inclusion at the grassroots; I seek to build solutions where depth meets nationwide execution."
+    }
+  ]
+}

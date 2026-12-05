@@ -1,0 +1,20 @@
+# Knowledge Base Master Directory (5-Layer · <=30KB/URL · Zero Raw Duplication)
+# Mini Search Catalog (Fastest Lookup): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/root.md
+# Inter-URL Semantic Map (3 clusters): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt
+# Hot Core: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
+# Hot Recent (14d Study Digest): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
+# 1-Turn Static Packs List: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs-list.txt
+
+## Routing Instructions
+1. Prefer Mini Search Catalog (`sidx/root.md`) for direct <=30KB lookup, or `Topic Raw Index` URLs below for 10M-token topics.
+2. Load L1 Mastery + L2 Digests + top L3 Raw Parts (<=18 URLs total).
+
+## Multi-Session Study Topics (1 topics)
+- **[sbi-po/english] Adjectives** (1 sess, 1 parts)
+  - L1 Mastery: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
+  - L2 Digests: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/topic-sbi-po-english-adjectives-digest-p1.md
+
+## Subject & Compendium Indexes
+- **distilled** (5 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-distilled.txt
+- **english** (3 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-english.txt
+- **general-awareness** (18 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-general-awareness.txt

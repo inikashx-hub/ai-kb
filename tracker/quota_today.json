@@ -1,0 +1,11 @@
+{
+  "pacific_date": "2026-12-05",
+  "counts": {
+    "gemini-3.8-flash": 3,
+    "gemini-4-hydrogen": 5,
+    "gemini-embedding-2": 340
+  },
+  "exhausted": {},
+  "updated_at": "2026-12-05T15:13:45Z",
+  "rpm_429s": {}
+}
