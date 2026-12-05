@@ -20,12 +20,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
     steps:
       - name: Checkout repository (full history for oldest-first timestamps)
         uses: actions/checkout@v4
@@ -113,6 +109,9 @@ jobs:
             python distill.py
             python precache.py
             python semantic.py
+            if [ -f audio.py ]; then
+              python audio.py
+            fi
             python build-kb.py
             git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
             git diff --cached --quiet || git commit -m "chore(kb): rebuild after rebase recovery [skip ci]"
@@ -124,17 +123,40 @@ jobs:
           rm -rf _site
           mkdir -p _site/_ai_bundles
           cp index.html .nojekyll llms.txt _site/
-          tar -C _ai_bundles --exclude='packs' --exclude='cold' -cf - . | tar -C _site/_ai_bundles -xf -
+          if [ -d _ai_bundles ]; then
+            tar -C _ai_bundles --exclude='packs' --exclude='cold' -cf - . | tar -C _site/_ai_bundles -xf -
+          fi
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact (1-day retention to stay under 500 MB pool)
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: _site
           retention-days: 1
+          include-hidden-files: true
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
+    steps:
+      - name: Wait briefly for Pages artifact indexing
+        run: sleep 5
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Wait before retrying Pages deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 15
+
+      - name: Deploy to GitHub Pages (retry)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v5
