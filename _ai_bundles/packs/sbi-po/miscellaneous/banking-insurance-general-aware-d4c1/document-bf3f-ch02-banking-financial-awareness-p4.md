@@ -1,8 +1,7 @@
 # Subject Pack: document-bf3f-ch02-banking-financial-awareness (Part 4/6 · Oldest-First)
 
 ## 🔗 Related
-- [core] Preparation Timeline (`0.59`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
+- [core] Preparation Timeline (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
 
 
 ---

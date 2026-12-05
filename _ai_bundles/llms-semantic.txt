@@ -1,10 +1,10 @@
 # Inter-URL Semantic Concept Index
-> Updated `2026-12-05T06:38:57Z` | Cross-Folder Clusters: 3
+> Updated `2026-12-05T07:21:36Z` | Cross-Folder Clusters: 3
 > Use these URLs when a question spans multiple folders or dates.
 
 ## Semantic Concept Clusters
-- **Weak / Areas / Mistake** (3 docs | folders: core): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/weak-areas-mistake.md
 - **Adjectives / Commonly Confused Words / Compound Adjectives** (2 docs | folders: english): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
   - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md, https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
-- **Document / Rbi / Monetary** (1 docs | folders: miscellaneous): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/document-rbi-monetary.md
+- **Core · Unclustered** (3 docs | folders: core): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/core-unclustered.md
+- **General Awareness · Unclustered** (1 docs | folders: general-awareness): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/general-awareness-unclustered.md
   - Source Packs: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-bf3f-ch01-rbi-monetary-policy-p1.md

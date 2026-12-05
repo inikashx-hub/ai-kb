@@ -1,7 +1,7 @@
-# Semantic Cluster: Weak / Areas / Mistake
+# Semantic Cluster: Core · Unclustered
 > Cross-Folder Subjects: core | Docs: 3
 > Core Concepts: weak, areas, mistake, radar, preparation, timeline, mock, scoreboard
-> Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/weak-areas-mistake.md
+> Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/core-unclustered.md
 
 ## [core] Weak Areas & Mistake Radar
 - **Summary:** # Weak Areas & Mistake Radar  > Auto-generated on `2026-12-05` | Tracked Mistakes: **0**  ## 🔥 Due Today for Spaced Revision - No interval drills due today; focus on top recurring weak topics below.  ## Top Recurring Weak Topics - No `[TRACK | ...]` or implici
