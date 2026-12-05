@@ -45,21 +45,6 @@
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-bdb1-p41.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-bdb1-p42.md
 
-## chat-fixing-github-actions-wor-fddd-bddb (Fixing GitHub Actions Workflow Errors | 13 part(s))
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p1.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p2.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p3.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p4.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p5.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p6.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p7.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p8.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p9.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p10.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p11.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p12.md
-- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p13.md
-
 ## chat-optimizing-two-step-llm-r-631d-04cc (Optimizing Two-Step LLM Routing | 20 part(s))
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-r-631d-04cc-p1.md
 - https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-r-631d-04cc-p2.md
