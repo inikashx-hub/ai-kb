@@ -8,14 +8,21 @@
       "folded_active_rel": "chats/english/Adjectives.md",
       "folded_active_seg_count": 1,
       "folded_active_sha1": "74313c55ee7a38bff936aa83794a61c7fa36db99",
-      "output_sig": "2e990c00ef864ea2ba067ee394a7806d6cd694d4",
+      "output_sig": "d79ee4f066e52ee8ff187417e736837a07dd0441",
       "path": "core/topic-mastery/sbi-po/english/adjectives.md",
-      "updated_at": "2026-12-05T07:21:01Z",
+      "updated_at": "2026-12-05T08:04:24Z",
       "base_master_md": "",
       "frozen_sig": "",
       "frozen_count": 0
     }
   },
-  "kb_chapters": {},
-  "updated_at": "2026-12-05T07:21:01Z"
+  "kb_chapters": {
+    "document-bf3fcd-ch01": {
+      "sha1": "56638ac150ad75fc546cebe3bb021652ce124f95",
+      "path": "distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-pattern.md",
+      "model": "gemini-3.8-flash:medium",
+      "updated_at": "2026-12-05T08:08:48Z"
+    }
+  },
+  "updated_at": "2026-12-05T08:08:48Z"
 }

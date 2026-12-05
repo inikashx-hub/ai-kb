@@ -1,18 +1,10 @@
 {
-  "pacific_date": "2026-12-04",
+  "pacific_date": "2026-12-05",
   "counts": {
-    "gemini-4-hydrogen": 8,
-    "gemini-embedding-2": 55,
-    "gemini-3.6-flash": 5,
-    "gemini-3.8-flash": 5,
-    "gemini-3.5-flash-lite": 2,
-    "gemini-3.8-flash-tts": 2
+    "gemini-3.8-flash": 1,
+    "gemini-4-hydrogen": 1
   },
-  "exhausted": {
-    "gemini-4-hydrogen": true,
-    "gemini-3.6-flash": true,
-    "gemini-3.8-flash": true
-  },
-  "updated_at": "2026-12-05T07:21:36Z",
+  "exhausted": {},
+  "updated_at": "2026-12-05T08:09:01Z",
   "rpm_429s": {}
 }

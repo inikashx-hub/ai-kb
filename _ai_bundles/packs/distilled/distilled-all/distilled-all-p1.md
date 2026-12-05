@@ -1,4 +1,4 @@
-# Subject Pack: distilled-all (Part 1/1 · Oldest-First)
+# Subject Pack: distilled-all (Part 1/2 · Oldest-First)
 
 
 ---
@@ -292,6 +292,6 @@ This unit comprehensively covers adjective error spotting rules across degrees o
 ---
 ## FILE: `distilled/kb/document-bf3fcd-patterns-master.md`
 
-# Examiner Pattern Index: document (0/1 Chapters Ready)
+# Examiner Pattern Index: document (1/1 Chapters Ready)
 
-- **1. RBI & Monetary Policy:** *(Queued for next run)*
+- **1. RBI & Monetary Policy:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-pattern.md

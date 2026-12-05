@@ -9,9 +9,12 @@
 [TOPIC_MASTERY]
 - [sbi-po/english] Adjectives (1 sess): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
 
+[KB_PATTERNS]
+- Pattern Analysis: 1. RBI & Monetary Policy (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p1.md
+
 [SUBJECT_CATALOGS]
 - Core Semantic (4 topic(s), 1.4KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-core-semantic.md
-- Distilled (6 topic(s), 2.0KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-distilled.md
+- Distilled (7 topic(s), 2.2KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-distilled.md
 - English (3 topic(s), 1.3KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-english.md
 - Miscellaneous (21 topic(s), 13.0KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-miscellaneous.md
 
@@ -20,9 +23,9 @@ U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semant
 U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/core-unclustered.md
 U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/general-awareness-unclustered.md
 U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
-U5: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-english/distilled-english-p1.md
-U6: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous/distilled-miscellaneous-p1.md
-U7: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p1.md
+U5: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p1.md
+U6: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-english/distilled-english-p1.md
+U7: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous/distilled-miscellaneous-p1.md
 U8: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
 U9: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
 U10: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/topic-sbi-po-english-adjectives-digest-p1.md
@@ -69,17 +72,18 @@ U47: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 - U2 | [core-semantic] Cluster: Core · Unclustered (1 part(s)) | Sec: core • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
 - U3 | [core-semantic] Cluster: General Awareness · Unclustered (1 part(s)) | Sec: general-awareness • KW: general, awareness, unclustered, document, rbi, monetary, policy, banking
 - U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s)) | Sec: Mentor Profile; Weak Areas; Daily Practice Brief • KW: mentor, daily, brief, weak, mistake, radar, mock, scoreboard
-- U5 | [distilled] Adjectives (Distilled) (1 part(s), 4KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • KW: adjectives, comparison, verbs, osascomp, order, determiners, quantifiers, confused
-- U6 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (1 part(s), 18KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: crore, lakh, min, banking, rbi, capital
-- U7 | [distilled] Examiner Pattern Index: document (0/1 Chapters Ready) (1 part(s), 0KB) | Sec: Examiner Pattern Index: document (0/1 Chapters Ready) • KW: examiner, document, pattern, index, chapters, ready, rbi, monetary
-- U6 | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (1 part(s), 18KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: actions, min, workflow, errors, code, run, fixing,
-- U6 | [distilled] Knowledge Base (Distilled) (1 part(s), 18KB) | Sec: Knowledge Base (Distilled); Knowledge Base • KW: knowledge, base, source-sha256, a5a3a81cdc9800977f2a30c5281ffca0, distill-mode, compact, distill
-- U6 | [distilled] Optimizing Two-Step LLM Routing (Distilled) (1 part(s), 18KB) | Sec: Optimizing Two-Step LLM Routing (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: kb, min, url, ai-kb, urls, ai, llm, config
+- U5 | [distilled] Pattern Analysis: 1. RBI & Monetary Policy (document) (1 part(s), 20KB) | Sec: Pattern Analysis: 1. RBI & Monetary Policy (document); 1. Chapter Weightage & Year-by-Year Shift (2019–2026); Key Evolutionary Shifts: • KW: rbi,
+- U6 | [distilled] Adjectives (Distilled) (1 part(s), 4KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • KW: adjectives, comparison, verbs, osascomp, order, determiners, quantifiers, confused
+- U7 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (1 part(s), 18KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: crore, lakh, min, banking, rbi, capital
+- U5 | [distilled] Examiner Pattern Index: document (1/1 Chapters Ready) (1 part(s), 20KB) | Sec: Examiner Pattern Index: document (1/1 Chapters Ready) • KW: examiner, document, pattern, index, chapters, ready, kb, rbi
+- U7 | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (1 part(s), 18KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: actions, min, workflow, errors, code, run, fixing,
+- U7 | [distilled] Knowledge Base (Distilled) (1 part(s), 18KB) | Sec: Knowledge Base (Distilled); Knowledge Base • KW: knowledge, base, source-sha256, a5a3a81cdc9800977f2a30c5281ffca0, distill-mode, compact, distill
+- U7 | [distilled] Optimizing Two-Step LLM Routing (Distilled) (1 part(s), 18KB) | Sec: Optimizing Two-Step LLM Routing (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: kb, min, url, ai-kb, urls, ai, llm, config
 - U8 | [english] Topic Mastery Profile: Adjectives (sbi-po · english) (1 part(s), 13KB) | Sec: Topic Mastery Profile: Adjectives (sbi-po · english); 1. Subtype Coverage Matrix (Crushed >=90% Clean vs Needs Speed Drill vs Pending Blind Spot;
 - U9 | [english] Adjectives (1 part(s), 20KB) | Sec: Adjectives[KB]; 1. Errors in Degrees of Comparison; 1.1 Double Comparatives and Superlatives • Q: Comprehensive analysis of the common errors in 
 - U10 | [english] Adjectives (Distilled) (1 part(s), 4KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • KW: adjectives, comparison, verbs, english, osascomp, order, determiners, quantifiers
 - U11,U12,U13 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch01. RBI & Monetary Policy (3 part(s), 62KB) | Sec: Banking & Insurance General Awareness Compendium; AffairsCloud Self Evaluation Archive · Topic-Wise Previous Year Questions (2019 - 2026); Includ
-- U6,U14,U15 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch02. Banking & Financial Awarene (6 part(s), 143KB · Distilled+Index+Tail) | Sec: 2. Banking & Financial Awareness; [Chapter Context: 2. Banking & Financial Awareness] • Q: 2. Banking & Financial Awareness 642 Qs | 1. Which of 
+- U7,U14,U15 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch02. Banking & Financial Awarene (6 part(s), 143KB · Distilled+Index+Tail) | Sec: 2. Banking & Financial Awareness; [Chapter Context: 2. Banking & Financial Awareness] • Q: 2. Banking & Financial Awareness 642 Qs | 1. Which of 
 - U16,U17 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch03. Indian Economy & Union Budg (2 part(s), 35KB) | Sec: 3. Indian Economy & Union Budget; [Chapter Context: 3. Indian Economy & Union Budget] • Q: 3. Indian Economy & Union Budget 156 Qs | 1. Which cat
 - U18,U19,U20 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch04. Government Schemes & Initia (3 part(s), 82KB) | Sec: 4. Government Schemes & Initiatives; [Chapter Context: 4. Government Schemes & Initiatives] • Q: 4. Government Schemes & Initiatives 342 Qs | 1. 
 - U21 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch05. Appointments & Resignations (1 part(s), 28KB) | Sec: 5. Appointments & Resignations • Q: 5. Appointments & Resignations 139 Qs | 1. Who is the present Chairman of NABARD?
@@ -97,5 +101,5 @@ U47: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 - U39 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch17. Art, Culture & Heritage (1 part(s), 18KB) | Sec: 17. Art, Culture & Heritage • Q: 17. Art, Culture & Heritage 88 Qs | 1. As of July 2026, after the Ancient Buddhist Site of Sarnath was inscribed
 - U40,U41 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch18. Countries, Capitals & Gener (2 part(s), 41KB) | Sec: 18. Countries, Capitals & General Static GK; [Chapter Context: 18. Countries, Capitals & General Static GK] • Q: 18. Countries, Capitals & Genera
 - U42,U43 | [miscellaneous] AI Knowledge Bundle Index Retrieval (42 part(s), 1023KB · Distilled+Index+Tail) | Sec: AI Knowledge Bundle Index Retrieva[KB]l; URL Context Status; Where Your Project Stands (Parts 21 → 37) • Q: Read every URL above via URL context 
-- U6,U44,U45 | [miscellaneous] Fixing GitHub Actions Workflow Errors (13 part(s), 296KB · Distilled+Index+Tail) | Sec: Fixing GitHub Actions Workflow Errors; 1. Why it failed (`libgdk-pixbuf2.0-0` error); 2. Fix the next step too (prevent a second error on `pip in
-- U6,U46,U47 | [miscellaneous] Optimizing Two-Step LLM Routing (20 part(s), 456KB · Distilled+Index+Tail) | Sec: Optimizing Two-Step LLM Routing; First, Two Crucial Rules for GitHub + URL Context; Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best fo
+- U7,U44,U45 | [miscellaneous] Fixing GitHub Actions Workflow Errors (13 part(s), 296KB · Distilled+Index+Tail) | Sec: Fixing GitHub Actions Workflow Errors; 1. Why it failed (`libgdk-pixbuf2.0-0` error); 2. Fix the next step too (prevent a second error on `pip in
+- U7,U46,U47 | [miscellaneous] Optimizing Two-Step LLM Routing (20 part(s), 456KB · Distilled+Index+Tail) | Sec: Optimizing Two-Step LLM Routing; First, Two Crucial Rules for GitHub + URL Context; Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best fo
