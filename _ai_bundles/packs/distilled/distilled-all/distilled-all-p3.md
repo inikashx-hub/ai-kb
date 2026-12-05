@@ -1,9 +1,9 @@
-# Subject Pack: distilled-all (Part 3/9 · Oldest-First)
+# Subject Pack: distilled-all (Part 3/11 · Oldest-First)
 
 ## 🔗 Related
 - [miscellaneous] document-ch04-government-schemes-init-2cc6-pattern · Pattern (`0.82`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p6.md
 - [miscellaneous] document-ch02-banking-financial-awareness-pattern · Pattern  (`0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md
-- [miscellaneous] document-ch05-appointments-resignations-pattern · Pattern An (`0.73`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
+- [miscellaneous] document-ch11-sports-championships-pattern · Pattern Analysi (`0.74`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p10.md
 
 
 ---

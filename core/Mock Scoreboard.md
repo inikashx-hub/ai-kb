@@ -1,6 +1,6 @@
-# Mock Scoreboard (SBI PO 2027)
+# Mock Scoreboard (SBI PO)
 
-> Updated `2026-12-04` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
+> Updated `2026-12-05` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
 
 | Date | Platform | Exam | Score | Percentile | Weakest Area |
 |---|---|---|---|---|---|

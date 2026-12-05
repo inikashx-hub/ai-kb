@@ -1,4 +1,4 @@
-# Subject Pack: distilled-kb-patterns (Part 8/8 · Oldest-First)
+# Subject Pack: distilled-kb-patterns (Part 8/10 · Oldest-First)
 
 ## 🔗 Related
 - [miscellaneous] document-ch09-mous-partnerships-acqui-a13d-pattern · Pattern (`0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p8.md

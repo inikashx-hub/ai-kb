@@ -1,4 +1,4 @@
-# Subject Pack: distilled-all (Part 8/9 · Oldest-First)
+# Subject Pack: distilled-all (Part 8/11 · Oldest-First)
 
 ## 🔗 Related
 - [miscellaneous] document-ch02-banking-financial-awareness-pattern · Pattern  (`0.71`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md

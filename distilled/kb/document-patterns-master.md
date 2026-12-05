@@ -1,6 +1,6 @@
 <!-- source-path: chats/document.md | patterns-master -->
 
-# Examiner Pattern Index: document (10/18 Chapters Ready)
+# Examiner Pattern Index: document (12/18 Chapters Ready)
 
 - **1. RBI & Monetary Policy:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch01-rbi-monetary-policy-pattern.md
 - **2. Banking & Financial Awareness:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch02-banking-financial-awareness-pattern.md
@@ -12,8 +12,8 @@
 - **8. Reports, Indices & Rankings:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch08-reports-indices-rankings-pattern.md
 - **9. MoUs, Partnerships & Acquisitions:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch09-mous-partnerships-acqui-a13d-pattern.md
 - **10. Science, Technology & Defence:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch10-science-technology-defence-pattern.md
-- **11. Sports & Championships:** *(Queued for next run)*
-- **12. Books, Authors & Obituaries:** *(Queued for next run)*
+- **11. Sports & Championships:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch11-sports-championships-pattern.md
+- **12. Books, Authors & Obituaries:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-ch12-books-authors-obituaries-pattern.md
 - **13. Important Days & Themes:** *(Queued for next run)*
 - **14. International Organisations & HQ:** *(Queued for next run)*
 - **15. Indian Polity & Constitution:** *(Queued for next run)*

@@ -1,9 +1,9 @@
-# Subject Pack: distilled-kb-patterns (Part 6/8 · Oldest-First)
+# Subject Pack: distilled-kb-patterns (Part 6/10 · Oldest-First)
 
 ## 🔗 Related
 - [miscellaneous] document-ch07-summits-conferences-events-pattern · Pattern A (`0.70`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p5.md
 - [miscellaneous] document-ch02-banking-financial-awareness-pattern · Pattern  (`0.70`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md
-- [miscellaneous] document-ch04-government-schemes-init-2cc6-pattern · Pattern (`0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p6.md
+- [miscellaneous] document-ch11-sports-championships-pattern · Pattern Analysi (`0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p10.md
 
 
 ---

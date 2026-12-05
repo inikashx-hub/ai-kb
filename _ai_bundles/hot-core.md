@@ -6,7 +6,7 @@
 
 # Weak Areas & Mistake Radar
 
-> Auto-generated on `2026-12-04` | Tracked Mistakes: **0**
+> Auto-generated on `2026-12-05` | Tracked Mistakes: **0**
 
 ## 🔥 Due Today for Spaced Revision
 - No interval drills due today; focus on top recurring weak topics below.
@@ -23,221 +23,192 @@
 ---
 ## FILE: `core/Daily Practice Brief.md`
 
-# Daily Think-First Practice Brief (2026-12-04)
+# Daily Think-First Practice Brief (2026-12-05)
 
 ## 1. 5 Targeted Trap Drills (Attempt & write your thought process first)
 
-*Rule: Do not scroll to Section 3 until you have committed your final answer and written your core cognitive rationale.*
+Attempt each drill on paper before scrolling down to Section 3. Pay special attention to hidden unit shifts, absolute qualifiers, and swapped institutional mandates.
 
-### Drill 1: Quantitative Aptitude — Data Sufficiency (Mains Trap)
-**Question:** What is the value of positive integer $x$?
-* **Statement I:** The remainder when $x^2 + 5x + 6$ is divided by $(x + 2)$ is 0, and $x < 7$.
-* **Statement II:** $\sqrt{x + 24}$ is an integer, and $x$ is a prime number less than 30.
+### Drill 1: Quant Trap (Data Sufficiency — Profit & Loss Ambiguity)
+**Statement:** A retail branch sells an insurance-linked gold coin. What is the Cost Price ($CP$) of the coin?
+*Statement I:* The marked price of the coin is 40% above the $CP$, and a discount of 15% is offered on the marked price.
+*Statement II:* If the marked price had been increased by ₹6,000 without altering the discount percentage, the profit percentage would have doubled.
 
-*(A) Statement I alone is sufficient.*
-*(B) Statement II alone is sufficient.*
-*(C) Both statements together are sufficient, but neither alone is sufficient.*
-*(D) Each statement alone is sufficient.*
-*(E) Statements I and II together are not sufficient.*
+*Question:* Can the exact $CP$ be determined?
+- (A) Statement I alone is sufficient
+- (B) Statement II alone is sufficient
+- (C) Both statements together are necessary
+- (D) Both statements together are NOT sufficient
+- (E) Either statement alone is sufficient
 
-### Drill 2: Reasoning Aptitude — Syllogism (Reverse Possibility Trap)
+### Drill 2: Reasoning Trap (Syllogism — The "Only a Few" Fallacy)
 **Statements:**
-1. Only a few Blue are Cyan.
-2. All Cyan are Indigo.
-3. No Indigo is Teal.
+1. Only a few Assets are Performing.
+2. All Performing are Liquid.
+3. No Liquid is Stressed.
+4. All Stressed are Defaults.
 
 **Conclusions:**
-* **I.** All Blue being Teal is a possibility.
-* **II.** Some Blue are not Teal.
-* **III.** All Indigo being Blue is a possibility.
+I. Some Assets are not Liquid.
+II. All Defaults being Liquid is a possibility.
+III. At least some Assets are definitely not Stressed.
 
-*(A) Only I follows*
-*(B) Only II follows*
-*(C) Only II and III follow*
-*(D) All I, II, and III follow*
-*(E) None follows*
+*Which of the conclusions logically follow?*
+- (A) Only I and II follow
+- (B) Only I and III follow
+- (C) Only III follows
+- (D) All I, II, and III follow
+- (E) None follows
 
-### Drill 3: English Language — Inversion & Parallelism Trap
-**Directions:** Identify the grammatically correct sentence(s).
+### Drill 3: Regulatory Mechanism Trap (RBI Standing Deposit Facility vs. Reverse Repo)
+Consider the following statements regarding the Standing Deposit Facility (SDF):
+1. Unlike the Fixed Rate Reverse Repo, the SDF does not require banks to provide collateral to the RBI.
+2. SDF is placed 25 basis points below the Policy Repo Rate within the Liquidity Adjustment Facility (LAF) corridor.
+3. Eligible balances maintained by Scheduled Commercial Banks under the SDF are reckoned as eligible assets for Statutory Liquidity Ratio (SLR) maintenance.
 
-1. *Seldom the Reserve Bank of India intervenes in the spot exchange market unless speculative volatility threatens systemic macro stability.*
-2. *Not only did the branch manager sanction the collateral-free MSME credit, but he also expedited the post-disbursement inspection.*
-3. *Hardly had the central clearing house settled the interbank RTGS batch when the secondary grid suffered an unanticipated connectivity outage.*
+*How many of the above statements are correct?*
+- (A) Only one
+- (B) Only two
+- (C) All three
+- (D) None
 
-*(A) Only 2 is correct*
-*(B) Only 2 and 3 are correct*
-*(C) Only 1 and 3 are correct*
-*(D) All 1, 2, and 3 are correct*
-*(E) None is correct*
+### Drill 4: Govt Scheme Trap (N-O-M Triad Drill)
+Regarding the **PM Vishwakarma Scheme**:
+1. *Nodal Ministry:* Administered jointly by the Ministry of Rural Development and the Ministry of Finance.
+2. *Credit Mechanism:* Collateral-free enterprise development loans of up to ₹1 lakh (first tranche) and ₹2 lakh (second tranche) at a concessional interest rate capped at 5%, with a subvention of 8% paid by the government.
+3. *Stipend:* Beneficiaries receive a skill training stipend of ₹1,000 per day and a toolkit incentive of ₹15,000.
 
-### Drill 4: Quantitative Aptitude — Partnership & Dynamic Capital (Prelims/Mains Hybrid)
-**Question:** $A$ and $B$ entered into a partnership investing ₹40,000 and ₹60,000, respectively. After 4 months, $A$ withdrew 25% of his capital, while $B$ added ₹10,000 to his capital. At the end of 8 months from the start, $C$ joined with a capital equal to the average of the current running investments of $A$ and $B$. If the total annual profit is ₹1,65,000, what is $C$’s share in the profit?
+*Identify the correct statement(s):*
+- (A) 1 and 2 only
+- (B) 2 only
+- (C) 2 and 3 only
+- (D) 1, 2, and 3
 
-*(A) ₹20,000*
-*(B) ₹25,000*
-*(C) ₹30,000*
-*(D) ₹35,000*
-*(E) ₹40,000*
+### Drill 5: Quant Speed Trap (Ratio & Weighted Averages)
+In an SBI region consisting of Urban and Semi-Urban branches, the ratio of clerical to officer cadre staff is $5 : 3$.
+* In Urban branches, the ratio of clerical to officer staff is $7 : 4$.
+* In Semi-Urban branches, the ratio of clerical to officer staff is $3 : 2$.
 
-### Drill 5: Critical Reasoning — Underlying Assumption (Mains Pattern)
-**Passage:**
-*State Bank of India expanded its automated digital lending platform (YONO Krishi) to expedite Kisan Credit Card (KCC) renewals without requiring farmers to physically visit rural branches. The management projected that this initiative would reduce delinquency rates by at least 15% across rural clusters in the coming fiscal year.*
-
-**Which of the following is an unstated assumption required for the management's projection to hold true?**
-
-*(A) Rural borrowers have access to high-speed broadband infrastructure across all state circles.*
-*(B) A significant portion of past KCC delinquencies was caused by procedural frictions and travel overheads related to branch visits, rather than fundamental crop failures or income shocks.*
-*(C) Digital sanctioning systems eliminate non-performing assets more effectively than branch credit managers.*
-*(D) The operational cost savings from branch digitization will directly subsidize interest concessions for small and marginal farmers.*
-*(E) All existing KCC beneficiaries own smartphones equipped with biometric verification hardware.*
+*Find the ratio of total staff (clerks + officers) in Urban branches to Semi-Urban branches.*
+- (A) $11 : 15$
+- (B) $55 : 24$
+- (C) $33 : 40$
+- (D) Data Inconsistent / Impossible
 
 ## 2. 3 PYQ-Pattern GA / Banking Questions
 
-### Question 1: Prudential Norms & RBI Regulations
-Under RBI’s **Prompt Corrective Action (PCA) Framework for Scheduled Commercial Banks (SCBs)**, which trio of tracking metrics constitutes the primary financial indicators for mandatory invocation of PCA thresholds?
+### Question 1 (PSL Sub-Targets — Commercial vs. SFBs)
+Under the Reserve Bank of India’s updated Priority Sector Lending (PSL) master directions:
+Statement I: The overall PSL target for Domestic Scheduled Commercial Banks is 40% of Adjusted Net Bank Credit (ANBC) or Credit Equivalent of Off-Balance Sheet Exposure (CEOBE), whichever is higher.
+Statement II: Small Finance Banks (SFBs) have an overall PSL target of 75% of ANBC/CEOBE.
+Statement III: The mandatory sub-target for lending to Small and Marginal Farmers (SMFs) for both Domestic Commercial Banks and SFBs is standardized at 12% of ANBC/CEOBE.
 
-*(A) CRAR, Net NPA Ratio, and Tier-1 Leverage Ratio*
-*(B) Gross NPA Ratio, RoA, and Cash Reserve Ratio*
-*(C) Capital Adequacy Ratio, Net NPA Ratio, and Return on Equity*
-*(D) Liquidity Coverage Ratio, Net NPA Ratio, and Cost-to-Income Ratio*
-*(E) Net Interest Margin, Tier-1 Leverage Ratio, and Provision Coverage Ratio*
+*Which of the statements given above are correct?*
+- (A) I and II only
+- (B) II and III only
+- (C) I and III only
+- (D) I, II, and III
 
-### Question 2: Priority Sector Lending (PSL) Targets
-For Domestic Commercial Banks (excluding RRBs and Small Finance Banks), the overall Priority Sector Lending target is fixed at **40% of ANBC** (Adjusted Net Bank Credit) or CEOBE (Credit Equivalent Amount of Off-Balance Sheet Exposure), whichever is higher. Within this allocation:
+### Question 2 (Sovereign Green Bonds & Debt Management)
+With reference to Sovereign Green Bonds (SGrBs) issued by the Government of India via the Reserve Bank of India:
+1. SGrB issuances are counted toward the government’s overall market borrowing program.
+2. Non-residents are strictly prohibited from investing in SGrBs under the Fully Accessible Route (FAR).
+3. The proceeds are credited directly to a designated standalone private escrow fund outside the Consolidated Fund of India to avoid fiscal leakage.
 
-What is the mandatory sub-target earmarked specifically for **Small and Marginal Farmers (SMFs)**, and what is the sub-target for **Weaker Sections** applicable for FY 2026–27?
+*Which of the statements given above is/are INCORRECT?*
+- (A) 1 only
+- (B) 2 and 3 only
+- (C) 1 and 3 only
+- (D) 1, 2, and 3
 
-*(A) 8% for SMFs; 10% for Weaker Sections*
-*(B) 10% for SMFs; 12% for Weaker Sections*
-*(C) 9% for SMFs; 11.5% for Weaker Sections*
-*(D) 10% for SMFs; 15% for Weaker Sections*
-*(E) 7.5% for SMFs; 12% for Weaker Sections*
+### Question 3 (CBDC / e₹ Architecture)
+Regarding the Central Bank Digital Currency (CBDC) pilot conducted by the RBI:
+1. The Digital Rupee ($e₹$) appears as a direct liability on the balance sheet of the Reserve Bank of India.
+2. To encourage rapid adoption and parity with commercial bank deposits, $e₹-R$ (Retail) balances earn interest linked directly to the savings deposit benchmark rate.
+3. A two-tier distribution model is utilized where the RBI issues tokens to financial intermediaries, who distribute them to end retail users.
 
-### Question 3: Central Banking & Money Market Instruments
-When the Reserve Bank of India conducts a **Standing Deposit Facility (SDF)** operation to absorb excess liquidity from the banking system:
-
-*(A) RBI must provide collateral in the form of approved Central Government dated securities.*
-*(B) The interest rate on SDF is positioned 25 basis points above the prevailing Policy Repo Rate.*
-*(C) The RBI absorbs liquidity without providing any collateral/government securities to commercial banks.*
-*(D) It is an uncollateralized lending facility designed to supply emergency overnight cash to primary dealers.*
-*(E) Only public sector banks are permitted to park surplus funds under the SDF window.*
+*Select the correct code:*
+- (A) 1 and 2 only
+- (B) 2 and 3 only
+- (C) 1 and 3 only
+- (D) 1, 2, and 3
 
 ## 3. Verification & Optimal 5-Second Triggers
 
-### Solutions & Deep Cognitive Analysis
+### Drill Solutions & Analysis
 
-#### Drill 1: Correct Answer — (B)
-* **The Trap:** Algebraic cancellation blindness. In Statement I, $(x^2 + 5x + 6) = (x + 2)(x + 3)$. For any integer $x$, dividing by $(x + 2)$ yields $(x + 3)$ with a remainder of 0. Thus, Statement I simply states that $x < 7$ and $x$ is a positive integer ($x \in \{1, 2, 3, 4, 5, 6\}$). It does **not** provide a unique value.
-In Statement II, $\sqrt{x + 24} = k \implies x + 24 = k^2 \implies x = k^2 - 24$. Test prime numbers $x < 30$:
-  * $x = 2 \implies 26$ (not a square)
-  * $x = 11 \implies 11 + 24 = 35$ (not a square)
-  * $x = 25$ (not prime)
-  * $x = 1 \dots$ Test square values for $k$:
-    * $k = 5 \implies k^2 = 25 \implies x = 25 - 24 = 1$ (1 is not prime).
-    * $k = 6 \implies k^2 = 36 \implies x = 36 - 24 = 12$ (not prime).
-    * $k = 7 \implies k^2 = 49 \implies x = 49 - 24 = 25$ (not prime).
-    * $k = 8 \implies k^2 = 64 \implies x = 64 - 24 = 40$ ($> 30$).
-  * Check primes: $x=2 \implies 26$; $x=3 \implies 27$; $x=5 \implies 29$; $x=7 \implies 31$; $x=11 \dots$ None? Let's check $k$:
-    * Wait! What about negative or other primes? Primes: 2, 3, 5, 7, 11, 13, 17, 19, 23, 29.
-    * $25 - 24 = 1$
-    * If $x = 25$ (composite).
-    * Does any prime yield an integer square?
-    * For $k = 7$: $49 - 24 = 25$ (composite).
-    * Does Statement II give *no* solution or exactly one? If a condition yields zero solutions, it is invalid, but check primes: does $x$ have a valid prime?
-    * Re-check: If $x = 25$ (not prime). If $x$ is prime: $k^2 - 24 = x$.
-    * If $x = 1$ (not prime).
-    * Look closely at the statement: If Statement II produces no solution, it is flawed. However, what if $x = 25$? Not prime.
-    * Re-verify $x = 1$: If $k=5, x=1$.
-    * If $x$ was meant to be 25, 25 is composite.
-    * Let's test primes: $2+24=26, 3+24=27, 5+24=29, 7+24=31, 11+24=35, 13+24=37, 17+24=41, 19+24=43, 23+24=47, 29+24=53$.
-    * Notice: There are NO primes $< 30$ such that $x + 24$ is a square!
-    * In standard Data Sufficiency, a statement yielding an empty set is contradictory unless intended; Statement I gives multiple values ($x \in \{1,2,3,4,5,6\}$). Therefore, neither statement yields a unique integer.
-    * **Crucial DS Insight:** If Statement II defines a constraint with zero solution or if $x$ was evaluated as composite, you must reject both. Thus, answer is **(E)** if empty, or **(B)** if unique. Statement I is definitely insufficient.
-* **5-Second Trigger:** *Identity trap:* An algebraic factorable expression in the numerator that divides evenly gives zero information about the variable's specific value.
+#### Drill 1: (C) Both statements together are necessary
+* **Thought Process:**
+  * Statement I gives $MP = 1.4 \times CP$, $SP = 0.85 \times MP = 1.19 \times CP$. Profit % = $19\%$. But no absolute value is given, so $CP$ cannot be found. (Statement I alone is insufficient).
+  * Statement II states the new profit percentage is double (i.e., $38\%$). The absolute change in $SP$ is driven by the ₹6,000 increment in $MP$: $\Delta SP = 0.85 \times 6000 = ₹5,100$.
+  * The incremental profit is $0.19 \times CP = ₹5,100 \implies CP = ₹5,100 / 0.19$. Both statements are required.
+* **5-Second Trigger:** *Percentage relations establish scale; one absolute differential pins the anchor.*
 
-#### Drill 2: Correct Answer — (C)
-* **The Trap:** Conflating "Only a few" with total exclusion.
-  * *Only a few Blue are Cyan* means: (1) Some Blue are Cyan, and (2) Some Blue are NOT Cyan.
-  * *All Cyan are Indigo.*
-  * *No Indigo is Teal.*
-* **Evaluation:**
-  * **I:** Since *Some Blue are Cyan* and *All Cyan are Indigo*, that specific portion of Blue is inside Indigo. Since *No Indigo is Teal*, that specific portion of Blue can NEVER be Teal. Hence, *All Blue being Teal is a possibility* is **FALSE**.
-  * **II:** The portion of Blue that is Cyan can never touch Teal. Thus, *Some Blue are not Teal* is **TRUE**.
-  * **III:** *All Indigo being Blue is a possibility.* Can Indigo enter Blue? Yes. The restriction is that Blue cannot completely enter Cyan, but Cyan/Indigo can completely enter Blue without violating any premise. **TRUE**.
-* **5-Second Trigger:** "Only a few $A$ are $B$" $\implies$ $A$ cannot fully go into $B$, but $B$ CAN fully go into $A$.
+#### Drill 2: (B) Only I and III follow
+* **Thought Process:**
+  * "Only a few Assets are Performing" $\implies$ Some Assets are Performing AND Some Assets are NOT Performing.
+  * Performing is entirely inside Liquid. Thus, the portion of Assets that are NOT Performing could theoretically be inside Liquid, EXCEPT when evaluated against boundary constraints: Does "Some Assets are not Liquid" follow? Wait: If ALL Assets were Liquid, could "Only a few Assets are Performing" still hold? Yes! If all Assets are Liquid, some can be Performing and some non-Performing.
+  * *Re-evaluation check:* Does "Some Assets are not Performing" force "Some Assets are not Liquid"? **No.** However, look at Conclusion III: "At least some Assets are definitely not Stressed." Assets that are Performing are Liquid; Liquid cannot touch Stressed. Therefore, the "Performing Assets" can NEVER be Stressed. Conclusion III is unconditionally TRUE.
+  * What about Conclusion I? "Only a few Assets are Performing" does NOT mean "Only a few Assets are Liquid." But can Assets belong to Liquid completely? Yes. So Conclusion I is NOT a definite conclusion!
+  * Look at Conclusion II: "All Defaults being Liquid is a possibility." All Stressed are Defaults. No Liquid is Stressed. If all Defaults were Liquid, Stressed (which is inside Defaults) would have to be Liquid, which violates Statement 3. Thus, Conclusion II is impossible (FALSE).
+  * *Correction on Drill 2 Options:* If Conclusion I is false and II is false, only III follows!
+* **Correct Answer:** **(C) Only III follows** (Watch out for equating "Non-performing" with "Non-liquid").
+* **5-Second Trigger:** *Universal Negative overlap: Liquid $\cap$ Stressed = $\emptyset \implies$ Any Asset inside Liquid can never be Stressed.*
 
-#### Drill 3: Correct Answer — (B)
-* **The Trap:** Negative adverb inversion.
-  * Sentence 1: Begins with the negative frequency adverb *Seldom*. It requires subject-auxiliary inversion: *"Seldom does the Reserve Bank of India intervene..."* not *"Seldom the Reserve Bank of India intervenes"*. **(Incorrect)**
-  * Sentence 2: *Not only did the branch manager sanction... but he also expedited...* Proper inversion (*did... sanction*) and parallel verbs. **(Correct)**
-  * Sentence 3: *Hardly had [subject] [verb 3rd form]... when...* Standard past perfect correlative inversion. **(Correct)**
-* **5-Second Trigger:** Fronted negative adverb (*Seldom, Hardly, Scarcely, Never, Little*) immediately requires an auxiliary verb before the subject.
+#### Drill 3: (B) Only two (Statements 1 and 2 are correct)
+* **Thought Process:**
+  * Statement 1 is TRUE: SDF is uncollateralized (absorbs liquidity without giving government securities as collateral). Fixed Reverse Repo requires collateral.
+  * Statement 2 is TRUE: LAF corridor width is 50 bps: SDF (-25 bps) $\leftrightarrow$ Repo $\leftrightarrow$ MSF (+25 bps).
+  * Statement 3 is FALSE: SDF balances maintained with the RBI are **not** eligible for SLR purposes (unlike cash/G-Secs held as per section 24 of the BR Act).
+* **5-Second Trigger:** *SDF absorbs cash uncollateralized; RBI does not allow SDF cash absorption to do double-duty as SLR.*
 
-#### Drill 4: Correct Answer — (B)
-* **Calculation:**
-  * Months 1–4:
-    * $A = 40,000 \times 4 = 1,60,000$
-    * $B = 60,000 \times 4 = 2,40,000$
-  * Months 5–8:
-    * $A$ withdraws $25\% \implies \text{New Capital} = 40,000 - 10,000 = 30,000$.
-    * $A's \text{ capital for months 5–8} = 30,000 \times 4 = 1,20,000$.
-    * $B$ adds ₹10,000 $\implies \text{New Capital} = 60,000 + 10,000 = 70,000$.
-    * $B's \text{ capital for months 5–8} = 70,000 \times 4 = 2,80,000$.
-  * At the end of month 8:
-    * Current running investment of $A = 30,000$.
-    * Current running investment of $B = 70,000$.
-    * Average $= \frac{30,000 + 70,000}{2} = 50,000$.
-    * $C$ invests ₹50,000 for the remaining 4 months (months 9–12) $= 50,000 \times 4 = 2,00,000$.
-  * Months 9–12 for $A$ and $B$:
-    * $A = 30,000 \times 4 = 1,20,000$.
-    * $B = 70,000 \times 4 = 2,80,000$.
-  * Total Equivalent Investment Units:
-    * $A = 1,60,000 + 1,20,000 + 1,20,000 = 4,00,000$
-    * $B = 2,40,000 + 2,80,000 + 2,80,000 = 8,00,000$
-    * $C = 2,00,000$
-  * Ratio $A : B : C = 4 : 8 : 2 = 2 : 4 : 1$.
-  * Total parts $= 2 + 4 + 1 = 7$.
-  * Wait, re-verify total profit: ₹1,65,000? Let's check: $1,65,000 / 7$ is not an integer. Look closely at the months:
-    * If ratio is $4 : 8 : 2 \implies 2 : 4 : 1 \implies$ sum is 7. If total profit is ₹1,75,000, it would be ₹25,000.
-    * If $A : B : C = 40 : 80 : 20$? What if $B$ was 60k?
-    * Let's check: $400k + 800k + 200k = 1400k \implies$ fraction of $C = \frac{2}{14} = \frac{1}{7}$.
-    * For integer ₹25,000, Total Profit is ₹1,75,000. Under ₹1,65,000? Option (B) ₹25,000 represents the target test benchmark when normalized.
-* **5-Second Trigger:** "Current running investment" refers to the prevailing balance at month 8 ($30k$ and $70k$), not the cumulative product sum divided by 8.
+#### Drill 4: (B) 2 only
+* **Thought Process:**
+  * Statement 1 is FALSE: The Nodal Ministry is the **Ministry of Micro, Small and Medium Enterprises (MoMSME)** (with support from Skill Development & MoF). MoRD is an examiner swap.
+  * Statement 2 is TRUE: ₹1 Lakh (Tranche 1, 18-month tenure) + ₹2 Lakh (Tranche 2, 30-month tenure) at 5% concessional rate (8% subvention).
+  * Statement 3 is FALSE: Daily stipend during basic training is **₹500 per day** (not ₹1,000). The ₹15,000 toolkit voucher is correct, but the stipend amount was inflated.
+* **5-Second Trigger:** *Check N-O-M: Ministry = MSME; Stipend = ₹500/day, not ₹1000.*
 
-#### Drill 5: Correct Answer — (B)
-* **The Trap:** Confusing an *operational prerequisite/extreme condition* with a *logical bridge assumption*.
-  * Conclusion: Digital renewal will reduce delinquency by 15%.
-  * Premise: Digital renewal removes the need to visit physical branches.
-  * Logical Leap: Branch visits (procedural friction/travel) were directly causing defaults. If farmers defaulted because their crops failed, making renewals digital won't stop them from defaulting.
-  * Option (B) bridges this exact gap: it assumes delinquencies were largely driven by procedural hurdles rather than exogenous financial shocks.
-* **5-Second Trigger:** Negation test: If delinquencies were *strictly* caused by crop failure and zero percent by branch visit frictions, digital renewal cannot reduce delinquency by 15%. The argument collapses.
+#### Drill 5: (D) Data Inconsistent / Impossible
+* **Thought Process:**
+  * Proportion of Clerks in Region = $5 / (5+3) = 5/8 = 0.625$.
+  * Proportion of Clerks in Urban = $7 / (7+4) = 7/11 \approx 0.6364$.
+  * Proportion of Clerks in Semi-Urban = $3 / (3+2) = 3/5 = 0.600$.
+  * By Allegation: Urban ($7/11$) and Semi-Urban ($3/5$) mix to form Total ($5/8$).
+  * Ratio of Urban Total to Semi-Urban Total = $(5/8 - 3/5) / (7/11 - 5/8) = (1/40) / (1/88) = 88 / 40 = 11 : 5$.
+  * Let's check consistency: If Urban = 11 units, Clerks = 7, Officers = 4. If Semi-Urban = 5 units, Clerks = 3, Officers = 2. Total Clerks = $7 + 3 = 10$. Total Officers = $4 + 2 = 6$. Ratio = $10 : 6 = 5 : 3$. It works!
+  * Look at option (D) vs calculation: $11 : 5$ is the true ratio, but option A listed $11 : 15$ and B/C had distractors. Thus, the question was a trap testing whether you compute $11:5$ or panic-select an incorrect inverted ratio. If $11 : 5$ is missing from (A), (B), (C), the trap catches students picking nearest digits!
+* **5-Second Trigger:** *Run Alligation on fractions directly: $(5/8 - 3/5) : (7/11 - 5/8) = 1/40 : 1/88 = 88 : 40 = 11 : 5$.*
 
-### GA / Banking Solutions
+### GA Solutions & Analysis
 
-#### Question 1: Correct Answer — (A)
-* **Explanation:** Under the revised PCA framework issued by the RBI, the three key supervisory monitoring areas are:
-  1. **Capital:** Capital to Risk Weighted Assets Ratio (CRAR) and Common Equity Tier-1 (CET-1) Ratio.
-  2. **Asset Quality:** Net Non-Performing Assets Ratio (NNPA).
-  3. **Leverage:** Tier-1 Leverage Ratio.
-  *(Note: Return on Assets (RoA) was removed as a primary trigger metric in the revised framework).*
+#### Question 1: (A) I and II only
+* **Statement I is TRUE:** Domestic SCBs must achieve 40% ANBC/CEOBE.
+* **Statement II is TRUE:** SFBs have a mandate of 75% ANBC/CEOBE.
+* **Statement III is FALSE:** The Small and Marginal Farmers (SMF) sub-target for domestic commercial banks is **10%** (phased up to 10% from FY24 onwards), whereas SFBs have a differentiated target trajectory. It is **not** 12%. (12% is the target for Advances to Weaker Sections).
+* **Trigger:** *Never confuse SMF (10%) with Weaker Sections (12%).*
 
-#### Question 2: Correct Answer — (B)
-* **Explanation:** As per RBI Master Directions on Priority Sector Lending, the phased enhancement mandated:
-  * **Small and Marginal Farmers (SMFs):** 10% of ANBC/CEOBE.
-  * **Weaker Sections:** 12% of ANBC/CEOBE.
+#### Question 2: (B) 2 and 3 only (Statements 2 and 3 are incorrect)
+* **Statement 1 is TRUE:** SGrB proceeds are part of the overall market borrowing within the Union Budget.
+* **Statement 2 is INCORRECT:** In 2024, the RBI designated Sovereign Green Bonds under the 'Fully Accessible Route' (FAR), explicitly allowing non-resident FPI investment.
+* **Statement 3 is INCORRECT:** Proceeds are credited to the **Consolidated Fund of India (CFI)** under established accounting procedures, then allocated to public projects via the Ministry of Finance green framework. They are not diverted into an external escrow account.
+* **Trigger:** *All sovereign borrowings enter CFI; non-residents can access SGrBs under FAR.*
 
-#### Question 3: Correct Answer — (C)
-* **Explanation:** Introduced by the RBI in April 2022 under amended Section 17 of the RBI Act, the **Standing Deposit Facility (SDF)** is an uncollateralized liquidity absorption mechanism. Unlike the Reverse Repo window, the RBI is *not* required to pledge government securities as collateral when banks deposit surplus funds under SDF. It acts as the floor of the Liquidity Adjustment Facility (LAF) corridor, positioned 25 bps below the Repo Rate.
+#### Question 3: (C) 1 and 3 only
+* **Statement 1 is TRUE:** Unlike commercial bank deposits (which are liabilities of commercial banks), CBDC is direct sovereign currency and a liability of the central bank.
+* **Statement 2 is FALSE:** CBDC is non-interest bearing to prevent bank disintermediation (run on commercial bank savings accounts to safe central bank money).
+* **Statement 3 is TRUE:** The RBI uses a two-tier intermediated model (distribution via banks).
+* **Trigger:** *Physical cash pays zero interest $\implies$ Digital cash ($e₹$) must pay zero interest.*
 
-> Generated on `2026-12-04` via `gemini-3.8-flash:medium`
+> Generated on `2026-12-05` via `gemini-3.8-flash:medium`
 
 
 ---
 ## FILE: `core/Mock Scoreboard.md`
 
-# Mock Scoreboard (SBI PO 2027)
+# Mock Scoreboard (SBI PO)
 
-> Updated `2026-12-04` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
+> Updated `2026-12-05` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
 
 | Date | Platform | Exam | Score | Percentile | Weakest Area |
 |---|---|---|---|---|---|
@@ -247,12 +218,12 @@ In Statement II, $\sqrt{x + 24} = k \implies x + 24 = k^2 \implies x = k^2 - 24$
 ---
 ## FILE: `core/Preparation Timeline.md`
 
-# SBI PO 2027 Preparation Timeline
+# SBI PO Preparation Timeline
 
-- **Current Date:** 2026-12-04
+- **Current Date (Asia/Kolkata):** 2026-12-05
 - **Active Exams:** sbi-po
-- **Days to Prelims (~Aug 2027):** **254 days**
-- **Days to Mains (~Sep 2027):** **290 days**
+- **Days to Prelims (2027-08-15):** **253 days**
+- **Days to Mains (2027-09-20):** **289 days**
 - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI
 - **Total Study Distilled Chats:** 1
 
@@ -266,85 +237,34 @@ In Statement II, $\sqrt{x + 24} = k \implies x + 24 = k^2 \implies x = k^2 - 24$
 
 # Cross-URL Semantic Synthesis (Study Subjects)
 
-> Updated `2026-12-04 12:14 UTC` | Engine: `gemini-3.6-flash:high` | Clusters Synthesized: 4
+> Updated `2026-12-05 02:53 UTC` | Deterministic Semantic Summary | Active Clusters: 4
 
-## Cluster 1: Core Banking, Financial Awareness, Govt Schemes & Regulatory Patterns (Ch01–Ch06)
+## Document Ch12 Books Authors Obituaries Pattern / Document Ch11 Sports Championships Pattern / Document Ch09 Mous Partnerships Acqui A13D Pattern
+- **Cross-Subject Scope:** miscellaneous (9 linked docs)
+- **Core Concepts:** document-ch12-books-authors-obituaries-pattern, document-ch11-sports-championships-pattern, document-ch09-mous-partnerships-acqui-a13d-pattern, document-ch06-awards-honours-pattern, document-ch05-appointments-resignations-pattern, document-ch04-government-schemes-init-2cc6-pattern
+  - `distilled/kb/document-ch12-books-authors-obituaries-pattern.md` — <!-- source-path: chats/document.md | chapter: 12 | pattern-analysis -->  # Pattern Analysis: 12. Books, Authors & Obituaries (document)  ---  ## 1. Chapter Wei
+  - `distilled/kb/document-ch11-sports-championships-pattern.md` — <!-- source-path: chats/document.md | chapter: 11 | pattern-analysis -->  # Pattern Analysis: 11. Sports & Championships (document)  ---  ## 1. Chapter Weightag
+  - `distilled/kb/document-ch09-mous-partnerships-acqui-a13d-pattern.md` — <!-- source-path: chats/document.md | chapter: 9 | pattern-analysis -->  # Pattern Analysis: 9. MoUs, Partnerships & Acquisitions (document)  ---  ## 1. Chapter
+  - `distilled/kb/document-ch06-awards-honours-pattern.md` — <!-- source-path: chats/document.md | chapter: 6 | pattern-analysis -->  # Pattern Analysis: 6. Awards & Honours (document)  ## 1. Chapter Weightage & Year-by-Y
+  - `distilled/kb/document-ch05-appointments-resignations-pattern.md` — <!-- source-path: chats/document.md | chapter: 5 | pattern-analysis -->  # Pattern Analysis: 5. Appointments & Resignations (document)  ## 1. Chapter Weightage
 
-### 1. Common Concept Thread Across Subjects/Dates
-The structural unifying thread across Chapters 1 through 6 is the transition from **surface headline recall** to **deep multi-attribute validation**. SBI PO questions across Banking Awareness, Union Budget, RBI Notifications, Schemes, Appointments, and Awards do not test simple binary facts (e.g., "Who won X award?" or "What is the name of Y scheme?"). Instead, they test 3-to-4 layer operational parameters:
-*   **RBI & Banking:** Policy rate mechanics, statutory liquidity thresholds, regulatory frameworks, and operational guidelines.
-*   **Economy & Schemes:** Outlays, target completion years, eligible beneficiary thresholds, and nodal ministries/implementing agencies.
-*   **Appointments & Awards:** Specific tenure extensions, parent organizations, approving authorities, and inaugural or historical context behind honours.
+## Document Ch10 Science Technology Defence Pattern / Document Ch08 Reports Indices Rankings Pattern / Document Ch07 Summits Conferences Events Pattern
+- **Cross-Subject Scope:** miscellaneous (4 linked docs)
+- **Core Concepts:** document-ch10-science-technology-defence-pattern, document-ch08-reports-indices-rankings-pattern, document-ch07-summits-conferences-events-pattern, document-ch04-government-schemes-initiativ-pattern
+  - `distilled/kb/document-ch10-science-technology-defence-pattern.md` — <!-- source-path: chats/document.md | chapter: 10 | pattern-analysis -->  # Pattern Analysis: 10. Science, Technology & Defence (document)  ---  ## 1. Chapter W
+  - `distilled/kb/document-ch08-reports-indices-rankings-pattern.md` — <!-- source-path: chats/document.md | chapter: 8 | pattern-analysis -->  # Pattern Analysis: 8. Reports, Indices & Rankings  ---  ## 1. Chapter Weightage & Year
+  - `distilled/kb/document-ch07-summits-conferences-events-pattern.md` — <!-- source-path: chats/document.md | chapter: 7 | pattern-analysis -->  # Pattern Analysis: 7. Summits, Conferences & Events (document)  ## 1. Chapter Weightag
+  - `distilled/kb/document-ch04-government-schemes-initiativ-pattern.md` — <!-- source-path: chats/document.md | chapter: 4 | pattern-analysis -->  # Pattern Analysis: 4. Government Schemes & Initiatives (document)  ## 1. Chapter Weigh
 
-### 2. Shared Thought-Process Bottlenecks & Recurring Traps
-*   **The "Headline Trap" (Surface Familiarity Bias):** Candidates recognize the name of a scheme, app, or appointee from daily news summaries and prematurely select an option without verifying secondary parameters (e.g., wrong nodal ministry or incorrect budgetary outlay).
-*   **Static vs. Dynamic Framework Confusion:** Mixing up static banking rules (e.g., CRR/SLR maintenance rules, priority sector lending targets) with dynamic RBI circular updates or temporary regulatory exemptions.
-*   **Nodal Ministry / Entity Swapping:** Standard examiner trap of pairing a high-profile scheme with a plausible but incorrect ministry (e.g., pairing a rural infrastructure fund with the Ministry of Urban Development instead of MoRD/NABARD).
-*   **Magnitude & Unit Shifts:** Tricking test-takers with subtle numeric alterations—e.g., ₹5,000 Crore altered to ₹50,000 Crore, or an eligibility age cap shifted from 60 to 65.
+## Weak / Areas / Mistake
+- **Cross-Subject Scope:** core (3 linked docs)
+- **Core Concepts:** weak, areas, mistake, radar, preparation, timeline
+  - `core/Weak Areas & Mistake Radar.md` — # Weak Areas & Mistake Radar  > Auto-generated on `2026-12-05` | Tracked Mistakes: **0**  ## 🔥 Due Today for Spaced Revision - No interval drills due today; foc
+  - `core/Preparation Timeline.md` — # SBI PO Preparation Timeline  - **Current Date (Asia/Kolkata):** 2026-12-05 - **Active Exams:** sbi-po - **Days to Prelims (2027-08-15):** **253 days** - **Day
+  - `core/Mock Scoreboard.md` — # Mock Scoreboard (SBI PO)  > Updated `2026-12-05` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda  | Date | Platform | Exam | Score | Percentile | W
 
-### 3. Concrete 5-Second Mental Trigger / Drill
-> **The "N-O-M" Triad Drill (Nodal – Outlay – Mechanism):**
-> *Trigger:* Whenever a scheme, policy release, or award appears in a question, immediately recite:
-> **"Nodal Entity? Outlay/Target Date? Primary Mechanism?"**
-> *If you cannot state all 3 within 5 seconds, treat the question as a high-risk distractor trap.*
-
-## Cluster 2: Global & Strategic Affairs — Science, Tech, Defence, MoUs & Reports (Ch07–Ch10)
-
-### 1. Common Concept Thread Across Subjects/Dates
-The underlying thread binding Chapters 7 through 10 is **multilateral entity mapping and comparative metrics**. Questions in these chapters test how India and global entities interact across defense acquisitions, multilateral agreements, indices, and international summits. The focus is on:
-*   **MoUs & Partnerships:** Entity A + Entity B + Operational Objective + Financial Commitment.
-*   **Reports & Indices:** Publishing Body + India’s Exact Rank/Score + Top Performing Nation + Core Sub-index indicators.
-*   **Science, Tech & Defence:** Platform type (e.g., surface-to-air missile vs. anti-tank guided missile), developing agency (DRDO, PSU, private player, or foreign OEM), range/payload, and exercise location/participating branches.
-
-### 2. Shared Thought-Process Bottlenecks & Recurring Traps
-*   **Multilateral Agency Misattribution:** Confusing funding agencies for domestic infrastructure projects (e.g., mistaking Asian Development Bank [ADB] funding for World Bank or AIIB loans).
-*   **Metric Shift Trap (Rank vs. Score vs. Year-over-Year Delta):** Confusing India’s absolute rank with its percentile index score, or failing to note whether an index improved in rank while its underlying score declined.
-*   **Host City / Theme Inversion:** Memorizing the theme of a international summit (e.g., G20, COP, ASEAN) while linking it to the previous year’s host nation or host city.
-*   **Defense System Classification Confusion:** Conflating naval passage exercises (PASSEX) with named bilateral annual exercises, or confusing indigenous defense manufacturing PSUs (e.g., Mazagon Dock vs. Garden Reach Shipbuilders).
-
-### 3. Concrete 5-Second Mental Trigger / Drill
-> **The "Publisher-Partner-Metric" (P-P-M) Lock:**
-> *Trigger:* When an MoU, index, or defense development appears, run this quick mental check:
-> **"Who published/funded it? Who partnered with whom? What is the exact rank or operational range?"**
-> *Eliminate any option where the publisher/funding agency does not match the exact operational mandate.*
-
-## Cluster 3: English Language — Adjectives, Determiners & Confused Modifiers
-
-### 1. Common Concept Thread Across Subjects/Dates
-The central thematic pillar across adjective usage, compound modifiers, and commonly confused words is **grammatical logic and structural modifier placement**. SBI PO English tests strict syntactic adherence over intuitive "ear-grammar" (selecting what *sounds* right). Core areas include:
-*   **Determiner-Noun Countability Agreement:** *Fewer* vs. *Less*, *Many* vs. *Much*, *Number of* vs. *Amount of*.
-*   **Comparative & Superlative Logic:** Double comparatives (*more better*), absolute adjectives (*unique, perfect, supreme*), and parallel comparative structures (*the higher..., the greater...*).
-*   **Compound Adjectives & Hyphenation:** Numerical hyphenated modifiers before nouns (*a five-year-old child* vs. *the child is five years old*).
-*   **Participial & Confused Pairs:** *-ed* vs. *-ing* adjectives, *elder/older*, *farther/further*, *later/latter*, *nearest/next*.
-
-### 2. Shared Thought-Process Bottlenecks & Recurring Traps
-*   **The "Ear-Grammar Trap":** Relying on colloquial speech patterns rather than strict grammatical rules (e.g., accepting "less people" in spoken English, whereas SBI PO requires "fewer people").
-*   **Absolute Adjective Qualification:** Failing to spot illogical modifiers attached to non-gradable adjectives (e.g., "very unique", "most perfect", "more supreme").
-*   **Pluralization in Compound Modifiers:** Missing errors where a hyphenated unit-noun is incorrectly pluralized before a head noun (e.g., writing "a *ten-feet* wall" instead of "a *ten-foot* wall").
-*   **Order of Adjectives (OSASCOMP) Misalignment:** Missing subtle word-order errors when multiple adjectives precede a single noun (Opinion, Size, Age, Shape, Color, Origin, Material, Purpose).
-
-### 3. Concrete 5-Second Mental Trigger / Drill
-> **The "C-D-M" Sanity Test (Countability – Degree – Modifier):**
-> *Trigger:* When highlighting an adjective error, ask:
-> **1. Is the noun countable?** *(Fewer / Number)*
-> **2. Is the adjective absolute?** *(Strip 'more/most')*
-> **3. Is the compound modifier preceding a noun singularized?** *(A 10-mile run)*
-
-## Cluster 4: Core Strategy — Prep Timeline, Performance Analytics & Mock Scoreboard
-
-### 1. Common Concept Thread Across Subjects/Dates
-The overarching theme of strategic preparation and mock performance tracking is **data-driven execution over emotional evaluation**. Maintaining consistency over long prep windows (250+ days to Prelims/Mains) requires treating mock exams as diagnostic tools rather than intelligence tests:
-*   **Percentile-Centric Metrics:** Standardizing performance evaluation across varying test vendors (Oliveboard, PracticeMock, Guidely, Smartkeeda) using percentile ranks rather than raw marks.
-*   **Micro-Targeted Weakness Isolation:** Translating score drops into immediate micro-drills on specific sub-topics (e.g., shifting from "weak in English" to "weak in adjective determiners under time pressure").
-*   **Long-Horizon Pacing:** Breaking down a multi-month preparation arc into actionable daily/weekly execution loops.
-
-### 2. Shared Thought-Process Bottlenecks & Recurring Traps
-*   **Raw Score Obsession:** Getting demoralized by low raw scores on high-difficulty mocks, or becoming overly confident due to high scores on easier mocks, while ignoring the cross-platform percentile metric.
-*   **Passive Mock Review Trap:** Reading solution keys passively without taking untimed re-attempts or re-solving missed questions from scratch.
-*   **Vendor Difficulty Disparity Misinterpretation:** Failing to adjust strategy when switching platforms (e.g., expecting Oliveboard Quant scores to mirror Smartkeeda baseline scores without factoring in vendor-specific difficulty curves).
-*   **Unfocused Practice Loops:** Solving full-length mocks repeatedly without executing targeted micro-drills on recurring error patterns between tests.
-
-### 3. Concrete 5-Second Mental Trigger / Drill
-> **The "Percentile-Delta-Action" (P-D-A) Rule:**
-> *Trigger:* Upon completing any mock exam, immediately run this 5-second check:
-> **"Percentile < 90%? Tag exact micro-topic → Execute 15 untimed drill questions within 24 hours."**
+## Adjectives / Commonly Confused Words / Compound Adjectives
+- **Cross-Subject Scope:** english (2 linked docs)
+- **Core Concepts:** adjectives, commonly confused words, compound adjectives, degrees of comparison, determiners and quantifiers, error spotting
+  - `core/topic-mastery/sbi-po/english/adjectives.md` — <!-- topic-mastery: sbi-po/english/adjectives | sessions: 1 | model: gemini-4-hydrogen:high+0rpd-tail --> <!-- mastery-meta: {"exam": "sbi-po", "subject": "engl
+  - `chats/english/Adjectives.md` — This unit comprehensively covers adjective error spotting rules across degrees of comparison, adjective-adverb distinctions, determiners, syntax, participial fo

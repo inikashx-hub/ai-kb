@@ -1,4 +1,4 @@
-# Subject Pack: distilled-all (Part 6/9 · Oldest-First)
+# Subject Pack: distilled-all (Part 6/11 · Oldest-First)
 
 ## 🔗 Related
 - [miscellaneous] document-ch04-government-schemes-initiativ-pattern · Pattern (`0.82`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
