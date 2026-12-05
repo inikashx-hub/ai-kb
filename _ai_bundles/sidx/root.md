@@ -16,7 +16,7 @@
 - Core Semantic (4 topic(s), 1.4KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-core-semantic.md
 - Distilled (7 topic(s), 2.2KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-distilled.md
 - English (3 topic(s), 1.3KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-english.md
-- Miscellaneous (20 topic(s), 12.4KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-miscellaneous.md
+- Miscellaneous (19 topic(s), 11.8KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-miscellaneous.md
 
 [URL_TABLE]
 U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
@@ -62,8 +62,6 @@ U40: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 U41: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-bf3f-ch18-countries-capitals-general-30ab-p2.md
 U42: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-bdb1-index.md
 U43: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-bdb1-p42.md
-U44: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-r-631d-04cc-index.md
-U45: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-r-631d-04cc-p20.md
 
 [CATALOG]
 - U1 | [core-semantic] Cluster: Adjectives / Commonly Confused Words / Compound Adjectives (1 part(s)) | Sec: english • KW: adjectives, commonly, confused, words, compound, degrees, comparison, determiners
@@ -99,4 +97,3 @@ U45: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 - U39 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch17. Art, Culture & Heritage (1 part(s), 18KB) | Sec: 17. Art, Culture & Heritage • Q: 17. Art, Culture & Heritage 88 Qs | 1. As of July 2026, after the Ancient Buddhist Site of Sarnath was inscribed
 - U40,U41 | [miscellaneous] Banking & Insurance General Awareness Compendium -> Ch18. Countries, Capitals & Gener (2 part(s), 41KB) | Sec: 18. Countries, Capitals & General Static GK; [Chapter Context: 18. Countries, Capitals & General Static GK] • Q: 18. Countries, Capitals & Genera
 - U42,U43 | [miscellaneous] AI Knowledge Bundle Index Retrieval (42 part(s), 1023KB · Distilled+Index+Tail) | Sec: AI Knowledge Bundle Index Retrieva[KB]l; URL Context Status; Where Your Project Stands (Parts 21 → 37) • Q: Read every URL above via URL context 
-- U7,U44,U45 | [miscellaneous] Optimizing Two-Step LLM Routing (20 part(s), 456KB · Distilled+Index+Tail) | Sec: Optimizing Two-Step LLM Routing; First, Two Crucial Rules for GitHub + URL Context; Method 1: The "Saved Prompt + Sharded Bundles" Setup (Best fo

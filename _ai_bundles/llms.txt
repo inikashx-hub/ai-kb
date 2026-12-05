@@ -17,4 +17,4 @@
 ## Subject & Compendium Indexes
 - **distilled** (4 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-distilled.txt
 - **english** (3 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-english.txt
-- **miscellaneous** (20 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-miscellaneous.txt
+- **miscellaneous** (19 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-miscellaneous.txt

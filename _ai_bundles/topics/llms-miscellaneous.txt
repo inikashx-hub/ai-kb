@@ -1,7 +1,6 @@
 # Subject Index: miscellaneous
 
 - AI Knowledge Bundle Index Retrieval (42 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-bdb1-p1.md
-- Optimizing Two-Step LLM Routing (20 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-r-631d-04cc-p1.md
 - Miscellaneous -> Banking & Insurance General Awareness Compendium -> 1. RBI & Monetary Policy (3 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-bf3f-ch01-rbi-monetary-policy-p1.md
 - Miscellaneous -> Banking & Insurance General Awareness Compendium -> 2. Banking & Financial Awareness (6 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-bf3f-ch02-banking-financial-awareness-p1.md
 - Miscellaneous -> Banking & Insurance General Awareness Compendium -> 3. Indian Economy & Union Budget (2 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-bf3f-ch03-indian-economy-union-budget-p1.md
