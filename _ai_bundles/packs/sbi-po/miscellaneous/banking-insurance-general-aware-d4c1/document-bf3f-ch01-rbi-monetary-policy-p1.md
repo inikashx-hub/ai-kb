@@ -1,9 +1,8 @@
 # Subject Pack: document-bf3f-ch01-rbi-monetary-policy (Part 1/3 · Oldest-First)
 
 ## 🔗 Related
-- [miscellaneous] document-ch01-rbi-monetary-policy-pattern · Pattern Analysis (`0.69`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md
-- [miscellaneous] document-ch09-mous-partnerships-acqui-a13d-pattern · Pattern (`0.68`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p8.md
-- [miscellaneous] document-ch04-government-schemes-initiativ-pattern · Pattern (`0.68`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
+- [core] Preparation Timeline (`0.59`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
+- [core] Mock Scoreboard (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
 
 
 ---

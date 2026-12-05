@@ -112,7 +112,6 @@
 - **[S1·Full] Rule:** Comparison rules: Use 'that of' for like-with-like comparisons, 'other/else' in exclusive comparatives (never with superlatives), 'the + comparative' 
 - **[S1·Full] Rule:** Adjective vs Adverb: Linking and sensation verbs (be, seem, look, feel, smell, taste, sound) take predicate adjectives ('feel bad'), while '-ly' adjec
 - **[S1·Full] Rule:** Quantifiers & Determiners: 'Few/a few/the few' and 'fewer' take plural countables, while 'little/a little/the little' and 'less' take uncountables (ex
-
 ---
 - **Sessions Consolidated:** 1 (`S1:Adjectives`)
-- **Updated:** 2026-12-04 | **Engine:** `gemini-4-hydrogen:high+0rpd-tail`
+- **Updated:** 2026-12-05 | **Engine:** `gemini-4-hydrogen:high+0rpd-tail`

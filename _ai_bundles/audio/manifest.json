@@ -1,6 +1,70 @@
 {
-  "last_generated_date": "2026-12-04",
+  "last_generated_date": "2026-12-05",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-05",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Interview and Conversation Initiation Drill",
+      "date": "2026-12-05",
+      "topics": [
+        "SBI PO Interview",
+        "Group Exercise Prompts",
+        "OBQ and PREP Frameworks",
+        "Banking Current Affairs"
+      ],
+      "script_model": "gemini-3.5-flash-lite:medium",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-05.mp3",
+      "pages_path": "_ai_bundles/audio/interview-drill-2026-12-05.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-12-05.mp3",
+      "transcript": [
+        "Panelist: Welcome to your SBI PO interview drill. Let us practice opening strong on group exercises and current banking topics.",
+        "Coach: Exactly. First, we will tackle two rapid-fire opening prompts where you pause and speak first.",
+        "Panelist: Here is your first prompt on group discussions. You have thirty seconds to open a discussion on whether digital banking inclusion leaves rural senior citizens behind. Pause, speak now, and use the opinion-background-question framework.",
+        "Coach: That was a great setup for the listener. A strong model response would state that financial inclusion must bridge the digital divide, add context on rural banking adoption rates, and ask how fintech can adapt.",
+        "Panelist: Excellent. Let us move to the second prompt regarding central bank liquidity tools. Explain the operational difference between the Standing Deposit Facility and the traditional Reverse Repo rate. Pause, speak now, and use the point-reason-example-point framework.",
+        "Coach: A brilliant prompt for testing core banking awareness. A model answer would state that SDF requires no collateral unlike reverse repo, explain that it helps RBI absorb excess liquidity instantly, and cite its role in the corridor.",
+        "Panelist: That covers the regulatory nuance cleanly. How should aspirants handle unexpected interview questions on current economic policies?",
+        "Coach: They should always structure their thoughts instantly using a clear framework rather than hesitating. Confidence and crisp delivery matter more than knowing every single technical detail.",
+        "Panelist: Splendid advice for our future probationary officers. Let us remind the listeners to practice these short drills daily.",
+        "Coach: Absolutely. Pause the audio whenever prompted, speak your lines out loud, and build that vital interview reflex."
+      ],
+      "size_kb": 856.4
+    },
+    {
+      "id": "daily-briefing-2026-12-05",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Study Pulse: Foundation and Trap Drills",
+      "date": "2026-12-05",
+      "topics": [
+        "SBI PO 2027 Preparation",
+        "Data Sufficiency Profit and Loss",
+        "Syllogism Only a Few Fallacy",
+        "RBI Standing Deposit Facility",
+        "English Adjectives Mastery"
+      ],
+      "script_model": "gemini-3.5-flash-lite:medium",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-05.mp3",
+      "pages_path": "_ai_bundles/audio/daily-briefing-2026-12-05.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-12-05.mp3",
+      "transcript": [
+        "Host: Welcome back to your SBI PO 2027 daily prep brief. We are two hundred and fifty-three days away from Prelims, and today we are focusing on building rock-solid foundations. What is our core priority for this session?",
+        "Mentor: Our primary focus today is mastering core concepts and tackling high-yield trap drills across Quant, Reasoning, and Banking Awareness. Since we have no backlog on spaced revision drills right now, we can channel our full energy into fresh conceptual depth.",
+        "Host: That is a huge relief on the revision front. Let us dive straight into the Quant trap drill involving data sufficiency on profit and loss. How should aspirants approach price and markup ambiguities?",
+        "Mentor: The five-second optimal trigger here is to avoid assuming linear relationships when markups and discounts interact with variable price shifts. Test whether both statements together establish a concrete ratio or absolute value before marking sufficiency.",
+        "Host: Got it. Moving to Reasoning, the syllogism drill features the infamous only a few fallacy and liquid asset loops. How do we prevent losing marks there?",
+        "Mentor: Always remember that only a few implies both some are and some are not. When negative conclusions follow from possibility clauses, verify the overlapping boundaries mentally without sketching messy diagrams.",
+        "Host: That shortcut saves precious seconds in the exam hall. What about the banking awareness trap regarding the Reserve Bank of India Standing Deposit Facility versus reverse repo?",
+        "Mentor: Focus on collateral requirements and statutory liquidity ratio eligibility. The Standing Deposit Facility does not require banks to provide collateral, which is a classic exam bait statement designed to trip you up.",
+        "Host: And we also touched upon English adjectives and commonly confused words today. Any quick tip for error spotting in that section?",
+        "Mentor: Watch out for degrees of comparison and participial forms. Always check whether determiners align correctly with countable and uncountable nouns in compound structures.",
+        "Host: Fantastic insights. Let us grab pen and paper, attempt those five targeted trap drills right now, and lock in our foundation for SBI PO success."
+      ],
+      "size_kb": 1010.3
+    },
     {
       "id": "daily-briefing-2026-12-04",
       "kind": "briefing",
@@ -278,5 +342,5 @@
       "size_kb": 848.7
     }
   ],
-  "updated_at": "2026-12-04T07:01:55Z"
+  "updated_at": "2026-12-05T03:29:28Z"
 }

@@ -1,7 +1,7 @@
 # Subject Pack: chat-adjectives-1863 (Part 1/1 · Oldest-First)
 
 ## 🔗 Related
-- [english] adjectives (`0.76`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
+- [english] adjectives (`0.75`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
 
 
 ---
