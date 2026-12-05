@@ -8,7 +8,7 @@ U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semant
 U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
 
 [CATALOG]
-- U1 | [core-semantic] Cluster: Adjectives / Commonly Confused Words / Compound Adjectives (1 part(s)) | Sec: english • KW: adjectives, commonly, confused, words, compound, degrees, comparison, determiners
-- U2 | [core-semantic] Cluster: Core · Unclustered (1 part(s)) | Sec: core • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
-- U3 | [core-semantic] Cluster: General Awareness · Unclustered (1 part(s)) | Sec: general-awareness • KW: general, awareness, unclustered, document, rbi, monetary, policy, banking
-- U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s)) | Sec: Mentor Profile; Weak Areas; Daily Practice Brief • KW: mentor, daily, brief, weak, mistake, radar, mock, scoreboard
+- U1 | [core-semantic] Cluster: Adjectives / Commonly Confused Words / Compound Adjectives (1 part(s), 4KB) | Sec: english • KW: adjectives, commonly, confused, words, compound, degrees, comparison, determiners
+- U2 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
+- U3 | [core-semantic] Cluster: General Awareness · Unclustered (1 part(s), 1KB) | Sec: general-awareness • KW: general, awareness, unclustered, document, rbi, monetary, policy, banking
+- U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s), 16KB) | Sec: Daily Think-First Practice Brief (2026-12-05); 1. 5 Targeted Trap Drills (Attempt & write your thought process first); Drill 1: Quant Trap (Data 

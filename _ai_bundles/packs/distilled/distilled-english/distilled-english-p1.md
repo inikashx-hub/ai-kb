@@ -3,6 +3,7 @@
 
 ---
 ## FILE: `distilled/english/Adjectives.md`
+<!-- Q-MAP: Q1: Key Takeaways & Formulas -->
 
 # Adjectives (Distilled)
 

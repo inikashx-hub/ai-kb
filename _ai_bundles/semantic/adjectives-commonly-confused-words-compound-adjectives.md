@@ -14,3 +14,4 @@
 ## [english] adjectives
 - **Summary:** <!-- topic-mastery: sbi-po/english/adjectives | sessions: 1 | model: gemini-4-hydrogen:high+0rpd-tail --> <!-- mastery-meta: {"exam": "sbi-po", "subject": "english", "topic_slug": "adjectives", "topic_label": "Adjectives", "sessions": 1, "mastered_subtypes": [
 - **Links:** [Primary](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/sbi-po/english/adjectives.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md)
+

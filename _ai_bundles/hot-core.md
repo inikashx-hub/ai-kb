@@ -25,9 +25,13 @@
 
 # Daily Think-First Practice Brief (2026-12-05)
 
+---
+
 ## 1. 5 Targeted Trap Drills (Attempt & write your thought process first)
 
 Attempt each drill on paper before scrolling down to Section 3. Pay special attention to hidden unit shifts, absolute qualifiers, and swapped institutional mandates.
+
+---
 
 ### Drill 1: Quant Trap (Data Sufficiency — Profit & Loss Ambiguity)
 **Statement:** A retail branch sells an insurance-linked gold coin. What is the Cost Price ($CP$) of the coin?
@@ -40,6 +44,8 @@ Attempt each drill on paper before scrolling down to Section 3. Pay special atte
 - (C) Both statements together are necessary
 - (D) Both statements together are NOT sufficient
 - (E) Either statement alone is sufficient
+
+---
 
 ### Drill 2: Reasoning Trap (Syllogism — The "Only a Few" Fallacy)
 **Statements:**
@@ -60,6 +66,8 @@ III. At least some Assets are definitely not Stressed.
 - (D) All I, II, and III follow
 - (E) None follows
 
+---
+
 ### Drill 3: Regulatory Mechanism Trap (RBI Standing Deposit Facility vs. Reverse Repo)
 Consider the following statements regarding the Standing Deposit Facility (SDF):
 1. Unlike the Fixed Rate Reverse Repo, the SDF does not require banks to provide collateral to the RBI.
@@ -71,6 +79,8 @@ Consider the following statements regarding the Standing Deposit Facility (SDF):
 - (B) Only two
 - (C) All three
 - (D) None
+
+---
 
 ### Drill 4: Govt Scheme Trap (N-O-M Triad Drill)
 Regarding the **PM Vishwakarma Scheme**:
@@ -84,6 +94,8 @@ Regarding the **PM Vishwakarma Scheme**:
 - (C) 2 and 3 only
 - (D) 1, 2, and 3
 
+---
+
 ### Drill 5: Quant Speed Trap (Ratio & Weighted Averages)
 In an SBI region consisting of Urban and Semi-Urban branches, the ratio of clerical to officer cadre staff is $5 : 3$.
 * In Urban branches, the ratio of clerical to officer staff is $7 : 4$.
@@ -94,6 +106,8 @@ In an SBI region consisting of Urban and Semi-Urban branches, the ratio of cleri
 - (B) $55 : 24$
 - (C) $33 : 40$
 - (D) Data Inconsistent / Impossible
+
+---
 
 ## 2. 3 PYQ-Pattern GA / Banking Questions
 
@@ -109,6 +123,8 @@ Statement III: The mandatory sub-target for lending to Small and Marginal Farmer
 - (C) I and III only
 - (D) I, II, and III
 
+---
+
 ### Question 2 (Sovereign Green Bonds & Debt Management)
 With reference to Sovereign Green Bonds (SGrBs) issued by the Government of India via the Reserve Bank of India:
 1. SGrB issuances are counted toward the government’s overall market borrowing program.
@@ -121,6 +137,8 @@ With reference to Sovereign Green Bonds (SGrBs) issued by the Government of Indi
 - (C) 1 and 3 only
 - (D) 1, 2, and 3
 
+---
+
 ### Question 3 (CBDC / e₹ Architecture)
 Regarding the Central Bank Digital Currency (CBDC) pilot conducted by the RBI:
 1. The Digital Rupee ($e₹$) appears as a direct liability on the balance sheet of the Reserve Bank of India.
@@ -132,6 +150,8 @@ Regarding the Central Bank Digital Currency (CBDC) pilot conducted by the RBI:
 - (B) 2 and 3 only
 - (C) 1 and 3 only
 - (D) 1, 2, and 3
+
+---
 
 ## 3. Verification & Optimal 5-Second Triggers
 
@@ -180,6 +200,8 @@ Regarding the Central Bank Digital Currency (CBDC) pilot conducted by the RBI:
   * Look at option (D) vs calculation: $11 : 5$ is the true ratio, but option A listed $11 : 15$ and B/C had distractors. Thus, the question was a trap testing whether you compute $11:5$ or panic-select an incorrect inverted ratio. If $11 : 5$ is missing from (A), (B), (C), the trap catches students picking nearest digits!
 * **5-Second Trigger:** *Run Alligation on fractions directly: $(5/8 - 3/5) : (7/11 - 5/8) = 1/40 : 1/88 = 88 : 40 = 11 : 5$.*
 
+---
+
 ### GA Solutions & Analysis
 
 #### Question 1: (A) I and II only
@@ -199,6 +221,8 @@ Regarding the Central Bank Digital Currency (CBDC) pilot conducted by the RBI:
 * **Statement 2 is FALSE:** CBDC is non-interest bearing to prevent bank disintermediation (run on commercial bank savings accounts to safe central bank money).
 * **Statement 3 is TRUE:** The RBI uses a two-tier intermediated model (distribution via banks).
 * **Trigger:** *Physical cash pays zero interest $\implies$ Digital cash ($e₹$) must pay zero interest.*
+
+---
 
 > Generated on `2026-12-05` via `gemini-3.8-flash:medium`
 
@@ -246,6 +270,8 @@ Your prompt appears to be **truncated**, leaving too little session data to perf
 3. **Missing cognitive/mistake logs:** Without the rest of the unit summaries or error logs, specific personal thought-process bottlenecks cannot be verified from your chats—only general domain patterns implied by the topic labels can be noted below.
 
 If you paste the full untruncated cluster list and summaries, I can synthesize the complete cross-chat patterns. Based strictly on the visible fragment for the one provided cluster:
+
+---
 
 ## Adjectives / Commonly Confused Words / Compound Adjectives
 

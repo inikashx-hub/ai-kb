@@ -8,7 +8,7 @@
 
 ---
 ## FILE: `core/topic-mastery/sbi-po/english/adjectives.md`
-<!-- Q-MAP: Q1: 1. Subtype Coverage Matrix (Crushed >=90% Clean vs N | Q2: 2. Your Thought-Process Habits vs. 5-Second Optimal  | Q3: 3. Standardized Shortcuts, Formulas & Edge-Case Rule | Q4: 1. Like-with-Like Comparison: Compare matching entit | Q5: 2. Exclusive Comparison (`other`/`else`): Use `other | Q6: 3. Two-Item Selection: Use `the + comparative` (not  | Q7: 4. Positive Degree Enforcers: Always use the positiv | Q8: 5.  -->
+<!-- Q-MAP: Q1: 1. Subtype Coverage Matrix (Crushed >=90% Clean vs N | Q2: 2. Your Thought-Process Habits vs. 5-Second Optimal  | Q3: 3. Standardized Shortcuts, Formulas & Edge-Case Rule | Q4: A. Degrees of Comparison & Absolute Adjectives `[S1· | Q5: 1. Like-with-Like Comparison: Compare matching entit | Q6: 2. Exclusive Comparison (`other`/`else`): Use `other | Q7: 3. Two-Item Selection: Use `the + comparative` (not  | Q8: 4.  -->
 
 <!-- topic-mastery: sbi-po/english/adjectives | sessions: 1 | model: gemini-4-hydrogen:high+0rpd-tail -->
 <!-- mastery-meta: {"exam": "sbi-po", "subject": "english", "topic_slug": "adjectives", "topic_label": "Adjectives", "sessions": 1, "mastered_subtypes": []} -->
@@ -16,6 +16,8 @@
 # Topic Mastery Profile: Adjectives (sbi-po · english)
 
 **Cumulative Sessions Folded:** 1 (`[S1]` 2026-12-02) | **Current Baseline:** Conceptual rule taxonomy distilled; timed question-level accuracy not yet benchmarked.
+
+---
 
 ## 1. Subtype Coverage Matrix (Crushed >=90% Clean vs Needs Speed Drill vs Pending Blind Spots)
 
@@ -30,6 +32,8 @@
 | **Needs Speed Drill** | **6. Participles & Confused Pairs** (`-ing` vs `-ed`, `elder/older`, `farther/further`, `later/latter`, `nearest/next`, `historic/historical`, `economic/economical`, `mutual/common`, `oral/verbal`) | Rules captured `[S1·T1]`; needs contextual vocabulary discrimination in fillers/cloze. |
 | **Pending Blind Spots** | **Cross-Topic Mixed Error Spotting & Mains Phrase Replacement** (Adjectives combined with Parallelism, Modifiers, Tense, and SVA; Cloze/Double Fillers) | Not yet attempted in `[S1]`; no baseline error log or pacing telemetry recorded yet. |
 
+---
+
 ## 2. Your Thought-Process Habits vs. 5-Second Optimal Triggers (cite [S#·T#])
 
 *Note: `[S1·T1]` was a rule-distillation session without Q&A logs; habits below reflect standard aspirant bottlenecks addressed by `[S1·T1]` frameworks.*
@@ -41,6 +45,8 @@
 | Checking `fewer` vs `less` solely by looking for a plural `-s` noun | **Countability + Lump-Sum Override:** Identify countable plural vs uncountable first; then check if `less than` precedes a **lump sum** of time, money, distance, or weight (where `less than` is valid). | `[S1·T1]` |
 | Translating phrase-by-phrase without checking determiner/noun placement | **Structural Anchor Scan:** On seeing `so/too/as/how`, `enough`, `all/both`, indefinite pronouns (`something`), or hyphens (`five-year-old`), verify fixed slot order (`so + adj + a/an + noun`, `adj + enough`, `both + my`, singular compound). | `[S1·T1]` |
 | Guessing `elder/older` or `mutual/common` by vague synonym sense | **Binary Context Tag:** Tag the sentence for **family vs general** (`elder/older`), **distance vs addition** (`farther/further`), **time vs sequence** (`later/latest` vs `latter/last`), **reciprocal vs shared** (`mutual/common`). | `[S1·T1]` |
+
+---
 
 ## 3. Standardized Shortcuts, Formulas & Edge-Case Rules (cite [S#·T#])
 
@@ -92,6 +98,8 @@
    - `mutual` (reciprocal between parties) vs `common` (shared by parties)
    - `oral` vs `verbal` (distinguish spoken vs word-based usage in context) `[S1·T1]`
 
+---
+
 ## 4. Active Trap & Mistake Ledger (Prioritize in Next Session)
 
 *No personal error count logged yet (`[S1]` was conceptual synthesis). The following top-yield SBI PO traps from `[S1·T1]` are flagged as mandatory stress-test targets in Session 2:*
@@ -105,6 +113,8 @@
 7. **Pluralized Hyphenated Modifiers & Class Verbs:** Missing `hundred-rupees note` (must be singular) or singular verbs after `the poor`. `[S1·T1]`
 8. **`mutual` vs `common` & `farther` vs `further`:** Context-swap traps in Phrase Replacement and Cloze items. `[S1·T1]`
 
+---
+
 ## 5. Session Handoff Bridge (Exact difficulty tier & next subtype to attempt)
 
 - **Exact Difficulty Tier:** **SBI PO Prelims Moderate $\rightarrow$ Mains Transition (Timed Error Spotting & Phrase Replacement, 20–25 sec/question).**
@@ -114,5 +124,6 @@
 - **[S1·Full] Rule:** Comparison rules: Use 'that of' for like-with-like comparisons, 'other/else' in exclusive comparatives (never with superlatives), 'the + comparative'
 - **[S1·Full] Rule:** Adjective vs Adverb: Linking and sensation verbs (be, seem, look, feel, smell, taste, sound) take predicate adjectives ('feel bad'), while '-ly' adjec
 - **[S1·Full] Rule:** Quantifiers & Determiners: 'Few/a few/the few' and 'fewer' take plural countables, while 'little/a little/the little' and 'less' take uncountables (ex
+---
 - **Sessions Consolidated:** 1 (`S1:Adjectives`)
 - **Updated:** 2026-12-05 | **Engine:** `gemini-4-hydrogen:high+0rpd-tail`

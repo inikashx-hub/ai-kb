@@ -1,0 +1,7 @@
+{
+  "name": "AI KB — 5-Layer MUVERA Search, Topic Continuity & SBI PO",
+  "description": "5-Layer MUVERA Search, Topic Continuity, Semantic Clusters, Journey & Mistake Tracker, and SBI PO Audio & Interview Practice.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}

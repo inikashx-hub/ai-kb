@@ -6,25 +6,33 @@
 
 ---
 ## FILE: `chats/english/Adjectives.md`
-<!-- Q-MAP: Q1: Comprehensive analysis of the common errors in the u | Q2: 1. Errors in Degrees of Comparison | Q3: 1. They take the preposition to, never than. | Q4: 2. They never take *more* or *most*. | Q5: 1. Parallelism: When joining two adjectives comparin | Q6: 2. Incomplete Double Comparisons: When combining *as | Q7: 2. Adjective vs. Adverb Confusion | Q8: 3. Errors in Determiners & Quantitative Adjectives -->
+<!-- Q-MAP: Q1: System Instructions | Q2: Comprehensive analysis of the common errors in the u | Q3: 1. Errors in Degrees of Comparison | Q4: 1.1 Double Comparatives and Superlatives | Q5: 1.2 Faulty (Illogical) Comparisons | Q6: 1.3 Omission of "Other" or "Else" in Exclusive Compa | Q7: 1.4 Confusing Comparative and Superlative for Two En | Q8: 1.5 Latinate Comparatives and "Preferable" -->
 
 # Adjectives[KB]
 
 > **Model:** gemini-4-hydrogen | **Updated:** 2026-12-02 04:19 UTC
 
+---
+
 ## System Instructions
 
 Role: Teacher Subject: English Topic: Adjectives
 
+---
+
 ## User
 
 Comprehensive analysis of the common errors in the usage of adjectives in detail
+
+---
 
 ## Model
 
 Adjectives are essential for adding precision, detail, and nuance to nouns and pronouns. However, because adjectives interact closely with adverbs, determiners, syntax, and idiomatic comparisons, they are one of the most frequent sources of grammatical errors—even among advanced speakers.
 
 Below is a comprehensive, analytical breakdown of the common errors in the usage of adjectives, categorized by grammatical function, along with the underlying rules and clear corrections.
+
+---
 
 ## 1. Errors in Degrees of Comparison
 
@@ -85,6 +93,8 @@ The adverbs *comparatively* and *relatively* already establish a comparison. The
    * ✗ *She is **as intelligent, if not more intelligent than**, her peers.*
    * ✓ *She is **as intelligent as**, if not more intelligent than, her peers.*
 
+---
+
 ## 2. Adjective vs. Adverb Confusion
 
 Adjectives modify nouns and pronouns; adverbs modify verbs, adjectives, and other adverbs. Confusion arises primarily around verbs of perception and words ending in *-ly*.
@@ -116,6 +126,8 @@ Because many adverbs end in *-ly*, learners mistakenly treat all *-ly* words as 
   * ✗ *The movie was **too** good!* *(Incorrect if you simply mean it was wonderful.)*
   * ✓ *The movie was **very** good!*
   * ✓ *The coffee is **too** hot to drink.* *(Excessive heat prevents drinking.)*
+
+---
 
 ## 3. Errors in Determiners & Quantitative Adjectives
 
@@ -163,6 +175,8 @@ Mixing countable and uncountable categories—or missing the positive/negative i
 * **Many a** takes a **singular noun** and a **singular verb**, whereas **A great many** takes a **plural noun** and a **plural verb**.
   * ✗ *Many a **soldiers were** killed.*
   * ✓ *Many a **soldier was** killed.*
+
+---
 
 ## 4. Syntactic and Positional Errors
 
@@ -231,6 +245,8 @@ An introductory participial or adjectival phrase must logically modify the **sub
 * ✗ *Covered in mud, the owner finally washed the dog.* *(Implies the owner was covered in mud.)*
 * ✓ *Covered in mud, the dog was finally washed by its owner.*
 
+---
+
 ## 5. Errors with Participial Adjectives (*-ing* vs. *-ed*)
 
 Present participles (*-ing*) and past participles (*-ed*) frequently function as adjectives, but reversing them swaps the cause and the experiencer:
@@ -242,6 +258,8 @@ Present participles (*-ing*) and past participles (*-ed*) frequently function as
 * ✓ *The lecture is very **boring**.* *(The lecture is causing boredom.)*
 
 *(Bonus nuance: Normally, **very** modifies present participles [✓ "very interesting"], while **much / very much** modifies past participles [✗ "very surprised" in strict traditional usage, though "very tired," "very pleased," and "very surprised" have become fully accepted in modern English because these participles act as pure adjectives].)*
+
+---
 
 ## 6. Commonly Confused Adjective Pairs
 
@@ -258,6 +276,8 @@ Many errors arise from choosing an adjective whose meaning is close to, but dist
 | **Economic**<br>vs.<br>**Economical** | *Economic* relates to the **economy/finances**. *Economical* means **thrifty or cost-effective**. | ✗ *This hybrid car is very **economic**.*<br>✓ *This hybrid car is very **economical**.*<br>✓ *The country faces an **economic** crisis.* |
 | **Childlike**<br>vs.<br>**Childish** | *Childlike* is positive (**innocent, pure**). *Childish* is negative (**immature, silly**). | ✗ *Stop throwing **childlike** tantrums.*<br>✓ *Stop throwing **childish** tantrums.*<br>✓ *She has a **childlike** sense of wonder.* |
 | **Mutual**<br>vs.<br>**Common** | *Mutual* means **reciprocal** (felt by A toward B and B toward A). *Common* means **shared** by two or more parties. | ✗ *John is our **mutual** friend.* *(Strict formal rule)*<br>✓ *John is our **common** friend.*<br>✓ *We share **mutual** respect.* |
+
+---
 
 ### Summary Checklist for Error-Free Adjective Usage
 When editing your writing or analyzing sentences for errors, ask yourself these five diagnostic questions:

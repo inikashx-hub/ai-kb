@@ -15,6 +15,6 @@
   - L2 Digests: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/topic-sbi-po-english-adjectives-digest-p1.md
 
 ## Subject & Compendium Indexes
-- **distilled** (4 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-distilled.txt
+- **distilled** (5 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-distilled.txt
 - **english** (3 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-english.txt
-- **miscellaneous** (18 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-miscellaneous.txt
+- **general-awareness** (18 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-general-awareness.txt

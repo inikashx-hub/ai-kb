@@ -136,6 +136,17 @@ def clean_display_title(raw_title: str) -> str:
     return " ".join(cleaned.split()).strip() or str(raw_title or "Untitled")
 
 
+def smart_truncate(text: str, max_len: int = 110) -> str:
+    s = " ".join(str(text or "").split())
+    if len(s) <= max_len:
+        return s
+    cut = s[: max_len - 1]
+    sp = cut.rfind(" ")
+    if sp >= int(max_len * 0.55):
+        cut = cut[:sp]
+    return cut.rstrip(" .,:;-") + "…"
+
+
 def load_json_safe(p: Path, default):
     if p.exists():
         try:
@@ -285,14 +296,18 @@ def compute_doc_muvera_fde(vecs_256: list[list[float]], proj_tables) -> tuple[st
             non_empty = np.where(b_cnts > 0)[0]
             if len(non_empty) == 0:
                 continue
-            b_sums[non_empty] /= b_cnts[non_empty, None]
+            # Sub-linear pooling preserves rare facets (e.g. trap) alongside dense concept vectors
+            b_sums[non_empty] /= np.sqrt(b_cnts[non_empty, None].astype(np.float32))
 
+            # Soft 1-bit Hamming neighbor fill (0.18 decay) instead of 1.0x cloning all 16 buckets,
+            # preserving SimHash bucket selectivity while keeping 1-bit boundary tolerance.
             non_empty_list = [int(nb) for nb in non_empty]
             empty = np.where(b_cnts == 0)[0]
             for eb in empty:
                 eb_i = int(eb)
-                best_nb = min(non_empty_list, key=lambda nb: BIT_COUNT_TABLE[eb_i ^ nb])
-                b_sums[eb_i] = b_sums[best_nb]
+                hd1_nbs = [nb for nb in non_empty_list if BIT_COUNT_TABLE[eb_i ^ nb] == 1]
+                if hd1_nbs:
+                    b_sums[eb_i] = 0.18 * (np.sum(b_sums[hd1_nbs], axis=0) / len(hd1_nbs))
 
             base_off = r * n_buckets * MUVERA_PROJ
             fde[base_off : base_off + n_buckets * MUVERA_PROJ] = b_sums.reshape(-1).tolist()
@@ -317,12 +332,14 @@ def compute_doc_muvera_fde(vecs_256: list[list[float]], proj_tables) -> tuple[st
             if not non_empty:
                 continue
             for b in non_empty:
-                cnt = b_cnts[b]
-                b_sums[b] = [x / cnt for x in b_sums[b]]
+                denom = math.sqrt(b_cnts[b])
+                b_sums[b] = [x / denom for x in b_sums[b]]
             for eb in range(n_buckets):
                 if b_cnts[eb] == 0:
-                    best_nb = min(non_empty, key=lambda nb: BIT_COUNT_TABLE[eb ^ nb])
-                    b_sums[eb] = list(b_sums[best_nb])
+                    hd1_nbs = [nb for nb in non_empty if BIT_COUNT_TABLE[eb ^ nb] == 1]
+                    if hd1_nbs:
+                        scale = 0.18 / len(hd1_nbs)
+                        b_sums[eb] = [sum(b_sums[nb][pj] for nb in hd1_nbs) * scale for pj in range(MUVERA_PROJ)]
 
             base_off = r * n_buckets * MUVERA_PROJ
             for b in range(n_buckets):
@@ -412,6 +429,7 @@ def compact_outside_fences(text: str) -> str:
     fence_len = 0
     blank_streak = 0
 
+    prev_rule = False
     for ln in lines:
         if not in_fence:
             m = re.match(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$", ln)
@@ -420,10 +438,15 @@ def compact_outside_fences(text: str) -> str:
                 fence_char = m.group(1)[0]
                 fence_len = len(m.group(1))
                 blank_streak = 0
+                prev_rule = False
                 out.append(ln)
                 continue
             s = ln.strip()
             if s in {"---", "***", "___"}:
+                if out and not prev_rule:
+                    out.append("---")
+                    prev_rule = True
+                blank_streak = 0
                 continue
             if not s:
                 blank_streak += 1
@@ -431,6 +454,7 @@ def compact_outside_fences(text: str) -> str:
                     out.append("")
             else:
                 blank_streak = 0
+                prev_rule = False
                 out.append(ln.rstrip())
         else:
             out.append(ln)
@@ -438,6 +462,8 @@ def compact_outside_fences(text: str) -> str:
                 in_fence = False
                 fence_char = ""
                 fence_len = 0
+    while out and out[-1] in {"", "---"}:
+        out.pop()
     return "\n".join(out).strip()
 
 
@@ -546,7 +572,7 @@ def make_chapter_slug(num: int, title: str) -> str:
 
 
 def extract_toc_chapters(body: str) -> list[tuple[int, str]]:
-    head = body[:28_000]
+    head = body[:40_000]
     raw = re.findall(
         r"\b(0?[1-9]|[1-4]\d)\.\s+([A-Z][A-Za-z0-9&,'/\-\s]{4,60}?)(?=\s*\(\d+\)|\s+\d{1,2}\.\s+[A-Z]|\n|$)",
         head,
@@ -640,12 +666,13 @@ def truncate_lines_to_bytes(text: str, max_bytes: int) -> str:
 
 
 def extract_all_user_questions_from_chunk(chunk_text: str) -> list[str]:
-    """Extract compact 78-char fingerprints of ## User turns or Q# items in a <=30KB chunk."""
+    """Extract compact <=115-char fingerprints of ## User turns, Q# items, or top-level rule headings."""
     lines = chunk_text.splitlines()
     in_fence = False
     fence_char = ""
     fence_len = 0
     questions: list[str] = []
+    seen_q: set[str] = set()
     i = 0
     while i < len(lines):
         ln = lines[i]
@@ -664,23 +691,33 @@ def extract_all_user_questions_from_chunk(chunk_text: str) -> list[str]:
                     s = lines[j].strip()
                     if s and not s.startswith("[Attachment:") and not s.startswith("<!--"):
                         buf.append(strip_md_noise(s))
-                        if len(" ".join(buf)) >= 85:
+                        if len(" ".join(buf)) >= 125:
                             break
                     j += 1
-                q_str = " ".join(" ".join(buf).split())[:78]
-                if q_str:
+                q_str = smart_truncate(" ".join(buf), 115)
+                if q_str and q_str not in seen_q:
+                    seen_q.add(q_str)
                     questions.append(q_str)
-            elif re.match(r"^(?:[#\s*\-]*)?Q?\d{1,4}[.)]\s+\S", ln.strip()):
-                q_str = strip_md_noise(ln)[:78]
-                if q_str and len(questions) < 60:
-                    questions.append(q_str)
+            else:
+                stripped = ln.strip()
+                is_q_item = bool(re.match(r"^(?:[#\s*\-]*)?Q\d{1,4}[.):]\s+\S", stripped))
+                is_heading_item = bool(re.match(r"^#{2,3}\s+(?:\d{1,3}[.)]\s+|\S)", stripped)) and not re.match(r"^#{2,3}\s+(User|Model|Other|Summary|Conclusion|Table of Contents)\b", stripped, re.I)
+                is_top_numbered_q = (
+                    bool(re.match(r"^\d{1,4}[.)]\s+\S", ln))
+                    and ("?" in stripped or "answer" in (lines[i + 1].lower() if i + 1 < len(lines) else "") or len(stripped) >= 24)
+                )
+                if is_q_item or is_heading_item or is_top_numbered_q:
+                    q_str = smart_truncate(strip_md_noise(ln), 115)
+                    if q_str and q_str not in seen_q and len(questions) < 90:
+                        seen_q.add(q_str)
+                        questions.append(q_str)
         else:
             if re.match(rf"^[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", ln):
                 in_fence = False
                 fence_char = ""
                 fence_len = 0
         i += 1
-    return questions[:60]
+    return questions[:90]
 
 
 def split_plain_large_body_rich(body: str, max_bytes: int, context_prefix: str = "") -> list[dict]:
@@ -709,11 +746,13 @@ def split_plain_large_body_rich(body: str, max_bytes: int, context_prefix: str =
     fence_tok_at: list[str] = []
     line_char_start: list[int] = []
     line_turn_num: list[int] = []
+    line_heading_at: list[str] = []
     in_fence = False
     fence_char = ""
     fence_len = 0
     active_hdr = ""
     active_tok = ""
+    active_heading = ""
     char_pos = 0
     turn_counter = 0
 
@@ -723,6 +762,7 @@ def split_plain_large_body_rich(body: str, max_bytes: int, context_prefix: str =
         in_fence_at.append(in_fence)
         fence_hdr_at.append(active_hdr if in_fence else "")
         fence_tok_at.append(active_tok if in_fence else "")
+        line_heading_at.append(active_heading)
         s = ln.rstrip("\r\n")
         if not in_fence:
             m = re.match(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$", s)
@@ -734,6 +774,13 @@ def split_plain_large_body_rich(body: str, max_bytes: int, context_prefix: str =
                 active_tok = m.group(1)
             elif re.match(r"^##\s+User\s*$", s):
                 turn_counter += 1
+                active_heading = ""
+            else:
+                mh = re.match(r"^#{1,3}\s+(.+)$", s)
+                if mh:
+                    htxt = strip_md_noise(mh.group(1))
+                    if htxt and htxt.lower() not in {"user", "model", "other"}:
+                        active_heading = htxt[:72]
         else:
             if re.match(rf"^[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", s):
                 in_fence = False
@@ -746,11 +793,14 @@ def split_plain_large_body_rich(body: str, max_bytes: int, context_prefix: str =
     chunks: list[dict] = []
     start = 0
     soft_floor = int(budget * 0.50)
+    pref_floor = int(budget * 0.68)
 
     while start < n:
         prefix = ""
         if chunks and context_prefix:
             prefix += context_prefix + "\n\n"
+        elif chunks and not in_fence_at[start] and line_heading_at[start] and not lines[start].lstrip().startswith("#"):
+            prefix += f"## [Continued: {line_heading_at[start]}]\n\n"
         if in_fence_at[start]:
             hdr = fence_hdr_at[start] or FENCE
             prefix += hdr + "\n"
@@ -777,11 +827,8 @@ def split_plain_large_body_rich(body: str, max_bytes: int, context_prefix: str =
             start += 1
             continue
 
-        best_turn = -1
-        best_head = -1
-        best_qa = -1
-        best_blank = -1
-        best_line = -1
+        pref_turn = pref_head = pref_qa = pref_blank = pref_line = -1
+        best_turn = best_head = best_qa = best_blank = best_line = -1
         end = start
 
         while end < n:
@@ -790,19 +837,33 @@ def split_plain_large_body_rich(body: str, max_bytes: int, context_prefix: str =
             if end > start and cur_bytes + lb > budget:
                 break
             if end > start and cur_bytes >= soft_floor and not in_fence_at[end]:
+                is_pref = cur_bytes >= pref_floor
                 if re.match(r"^##\s+User\b", ln):
                     best_turn = end
+                    if is_pref:
+                        pref_turn = end
                 elif re.match(r"^#{1,2}\s+\S", ln):
                     best_head = end
+                    if is_pref:
+                        pref_head = end
                 elif re.match(r"^(?:[#\s*\-]*)?(?:Q?\d{1,4}[.)])\s+\S", ln.strip()):
                     best_qa = end
+                    if is_pref:
+                        pref_qa = end
                 elif ln.strip() == "":
                     best_blank = end + 1
+                    if is_pref:
+                        pref_blank = end + 1
                 best_line = end
+                if is_pref:
+                    pref_line = end
             cur_bytes += lb
             end += 1
 
-        split_idx = n if end >= n else next((c for c in (best_turn, best_head, best_qa, best_blank, best_line, end) if c > start), end)
+        split_idx = n if end >= n else next(
+            (c for c in (pref_turn, pref_head, pref_qa, pref_blank, pref_line, best_turn, best_head, best_qa, best_blank, best_line, end) if c > start),
+            end,
+        )
         chunk_txt = (prefix + "".join(lines[start:split_idx])).rstrip()
         if split_idx < n and in_fence_at[split_idx]:
             tok = fence_tok_at[split_idx] or FENCE
@@ -833,6 +894,7 @@ def split_compendium_by_chapters(
     cur_lines: list[str] = []
     cur_num, cur_title, cur_raw_name = 0, "Header / TOC", "header"
     in_toc, seen_qa, in_fence = False, False, False
+    toc_lines_seen = 0
     fence_char, fence_len = "", 0
 
     for line in body.splitlines(keepends=True):
@@ -853,6 +915,14 @@ def split_compendium_by_chapters(
         if not in_fence:
             if "included topic chapters" in low or "table of contents" in low:
                 in_toc = True
+                toc_lines_seen = 0
+            if in_toc:
+                if s_line.strip() in {"---", "***", "___"} and toc_lines_seen >= 2:
+                    in_toc = False
+                elif re.match(r"^#{1,3}\s+\S", s_line) and toc_lines_seen >= 2:
+                    in_toc = False
+                elif re.search(r"\b\d{1,2}\.\s+[A-Z]", s_line):
+                    toc_lines_seen += 1
             if "answer:" in low:
                 if not seen_qa and cur_num == 0 and known_chapters:
                     cur_num = known_chapters[0][0]
@@ -862,7 +932,8 @@ def split_compendium_by_chapters(
                 seen_qa = True
 
             ch_hit = match_known_chapter(line, known_chapters)
-            if ch_hit and (seen_qa or not in_toc):
+            if ch_hit and (seen_qa or not in_toc or (re.match(r"^#{1,3}\s+", s_line) and toc_lines_seen >= 1)):
+                in_toc = False
                 if cur_lines:
                     sections.append(
                         {"num": cur_num, "title": cur_title, "raw_name": cur_raw_name, "text": "".join(cur_lines).strip()}
@@ -1044,12 +1115,30 @@ def resolve_pack_url(
         return 3 if rec.get("kind") == "topic_rollup" else (2 if rec.get("kind") in {"subtopic", "distilled"} else 1)
 
     if matched_unit_id and "#ch" in matched_unit_id:
-        m = re.search(r"#ch0*(\d+)", matched_unit_id)
+        m = re.search(r"#ch0*(\d+)(?:_s0*(\d+))?", matched_unit_id)
         if m:
             ch_num = int(m.group(1))
+            sub_idx = int(m.group(2)) if m.group(2) else 0
+            sub_tot = 0
+            if matched_label:
+                mp = re.search(r"\bPart\s+(\d+)\s*/\s*(\d+)", matched_label, re.IGNORECASE)
+                if mp:
+                    sub_idx = sub_idx or int(mp.group(1))
+                    sub_tot = int(mp.group(2))
             hits = [r for r in records if r.get("chapter_num") == ch_num]
             if hits:
-                hits.sort(key=lambda r: (pref_score(r), -r.get("part_idx", 0)), reverse=True)
+                if sub_idx > 0 and len(hits) > 1:
+                    eff_tot = max(sub_tot, sub_idx, len(hits))
+                    target_frac = (sub_idx - 0.5) / eff_tot
+                    def ch_slice_key(r: dict):
+                        f0 = float(r.get("frac_start", 0.0) or 0.0)
+                        f1 = float(r.get("frac_end", 1.0) or 1.0)
+                        in_span = 1 if (f0 - 0.05) <= target_frac <= (f1 + 0.05) else 0
+                        dist = abs(((f0 + f1) * 0.5) - target_frac)
+                        return (pref_score(r), in_span, -dist, -r.get("part_idx", 0))
+                    hits.sort(key=ch_slice_key, reverse=True)
+                else:
+                    hits.sort(key=lambda r: (pref_score(r), -r.get("part_idx", 0)), reverse=True)
                 return hits[0]["url"]
 
     if matched_label:
@@ -1091,6 +1180,7 @@ def aggregate_inter_urls(
     graph: dict,
     doc_to_pack_urls: dict[str, list[str]],
     part_records_by_doc: dict[str, list[dict]],
+    chapter_num: int = 0,
 ) -> list[dict]:
     neighbors = graph.get("neighbors", {})
     doc_set = set(doc_ids)
@@ -1100,6 +1190,8 @@ def aggregate_inter_urls(
         for nb in neighbors.get(did, []):
             nid = nb["doc_id"]
             if nid in doc_set:
+                continue
+            if chapter_num > 0 and float(nb.get("score", 0.0)) < 0.65:
                 continue
             resolved_pack = resolve_pack_url(
                 nid,
@@ -1252,16 +1344,16 @@ def write_semantic_bundles(
 
     for cl in clusters:
         slug = cl["slug"]
-        rel_pack = f"_ai_bundles/semantic/{slug}.md"
-        pack_url = f"{RAW_BASE}/{rel_pack}"
-
-        pack_lines = [
+        base_header = [
             f"# Semantic Cluster: {cl['label']}",
             f"> Cross-Folder Subjects: {', '.join(cl['subjects'])} | Docs: {cl['size']}",
             f"> Core Concepts: {', '.join(cl['concepts'])}",
-            f"> Cluster URL: {pack_url}",
             "",
         ]
+        hdr_txt = "\n".join(base_header)
+        hdr_bytes = utf8_len(hdr_txt)
+
+        doc_blocks: list[str] = []
         source_packs_seen = set()
         for did in cl["doc_ids"]:
             dm = docs_meta.get(did, {})
@@ -1282,15 +1374,45 @@ def write_semantic_bundles(
                 u_parts.append(f"[Full Pack]({exact_pack})")
                 source_packs_seen.add(exact_pack)
             block.append(f"- **Links:** {' | '.join(u_parts)}\n")
-            block_txt = "\n".join(block)
+            doc_blocks.append("\n".join(block))
 
-            if utf8_len("\n".join(pack_lines) + block_txt) <= MAX_SEMANTIC_PACK_BYTES:
-                pack_lines.append(block_txt)
+        shards: list[list[str]] = []
+        cur_blocks: list[str] = []
+        cur_bytes = hdr_bytes + 80
+        for blk in doc_blocks:
+            b_len = utf8_len(blk) + 1
+            if cur_blocks and cur_bytes + b_len > MAX_SEMANTIC_PACK_BYTES:
+                shards.append(cur_blocks)
+                cur_blocks = []
+                cur_bytes = hdr_bytes + 80
+            cur_blocks.append(blk)
+            cur_bytes += b_len
+        if cur_blocks:
+            shards.append(cur_blocks)
+        if not shards:
+            shards = [[]]
 
-        (SEMANTIC_DIR / f"{slug}.md").write_text("\n".join(pack_lines), encoding="utf-8")
+        shard_urls: list[str] = []
+        all_cluster_text_parts: list[str] = []
+        total_shards = len(shards)
+        for s_idx, blk_list in enumerate(shards, start=1):
+            fname = f"{slug}.md" if total_shards == 1 else f"{slug}-p{s_idx}.md"
+            part_url = f"{RAW_BASE}/_ai_bundles/semantic/{fname}"
+            part_hdr = [
+                f"# Semantic Cluster: {cl['label']}" + (f" (Part {s_idx}/{total_shards})" if total_shards > 1 else ""),
+                f"> Cross-Folder Subjects: {', '.join(cl['subjects'])} | Docs: {cl['size']}",
+                f"> Core Concepts: {', '.join(cl['concepts'])}",
+                f"> Cluster URL: {part_url}",
+                "",
+            ]
+            full_txt = truncate_lines_to_bytes("\n".join(part_hdr + blk_list) + "\n", MAX_SEMANTIC_PACK_BYTES)
+            (SEMANTIC_DIR / fname).write_text(full_txt, encoding="utf-8")
+            shard_urls.append(part_url)
+            all_cluster_text_parts.append(full_txt)
 
+        pack_url = shard_urls[0]
         llms_sem_lines.append(
-            f"- **{cl['label']}** ({cl['size']} docs | folders: {', '.join(cl['subjects'])}): {pack_url}"
+            f"- **{cl['label']}** ({cl['size']} docs | folders: {', '.join(cl['subjects'])}): {' | '.join(shard_urls)}"
         )
         if source_packs_seen:
             llms_sem_lines.append(f"  - Source Packs: {', '.join(sorted(source_packs_seen)[:4])}")
@@ -1303,8 +1425,10 @@ def write_semantic_bundles(
             "concepts": cl["concepts"],
             "size": cl["size"],
             "url": pack_url,
+            "urls": shard_urls,
             "doc_ids": cl["doc_ids"],
             "source_pack_urls": sorted(source_packs_seen),
+            "_bundle_text": "\n".join(all_cluster_text_parts),
         })
 
     if duplicates:
@@ -1473,7 +1597,9 @@ def write_static_packs(
 
         for idx, (blocks, metas, filename, url) in enumerate(pack_entries, start=1):
             doc_ids = [m["path"].as_posix() for m in metas]
-            cross_links = aggregate_inter_urls(doc_ids, url, graph, doc_to_pack_urls, part_records_by_doc)
+            ch_nums = {int(m.get("chapter_num", 0) or 0) for m in metas if int(m.get("chapter_num", 0) or 0) > 0}
+            ch_filter = next(iter(ch_nums)) if len(ch_nums) == 1 and all(m.get("is_compendium") for m in metas) else 0
+            cross_links = aggregate_inter_urls(doc_ids, url, graph, doc_to_pack_urls, part_records_by_doc, chapter_num=ch_filter)
             for ln in cross_links:
                 prev = agg_pack_links.get(ln["url"])
                 if not prev or ln["score"] > prev["score"]:
@@ -1590,9 +1716,10 @@ def sidx_tokenize(text: str) -> list[str]:
 
 
 def extract_numbers_and_ratios(text: str) -> list[str]:
-    norm = normalize_comma_numbers(text)
-    hits = re.findall(r"\b\d{1,6}(?:\.\d+)?%|\b\d{1,4}:\d{1,4}\b|\b\d{1,6}\.\d+\b|\b\d{2,6}\b", norm)
-    return list(dict.fromkeys(hits))[:28]
+    cleaned = re.sub(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}(?::\d{2})?\b", " ", text)
+    norm = normalize_comma_numbers(cleaned)
+    hits = re.findall(r"(?:₹|rs\.?\s*|\$)\d{1,7}(?:\.\d+)?|\b\d{1,6}(?:\.\d+)?%|\b\d{1,4}:\d{1,4}\b|\b\d{1,6}\.\d+\b|\b\d{2,6}\b", norm, flags=re.IGNORECASE)
+    return list(dict.fromkeys("".join(h.split()) for h in hits))[:40]
 
 
 def build_index_units(
@@ -1602,6 +1729,7 @@ def build_index_units(
     hot_core_urls: list[str],
     semantic_clusters: list[dict],
     distilled_doc_to_source: dict[str, str],
+    hot_core_items: list[dict] | None = None,
 ) -> list[dict]:
     docs_g = graph.get("docs", {})
 
@@ -1633,7 +1761,8 @@ def build_index_units(
         jrec = chats_journal.get(src_chat_rel or did, {})
         grec = docs_g.get(src_chat_rel or did, {})
         exam = rec.get("exam") or jrec.get("exam") or DEFAULT_EXAM
-        subj = rec["subject"] if rec["kind"] != "distilled" else "distilled"
+        src_subj = rec["subject"]
+        subj = src_subj if (rec["kind"] != "distilled" or rec.get("is_kb_pattern")) else "distilled"
         topic_slug = rec.get("topic_slug") or jrec.get("topic_slug") or ""
         topic_label = rec.get("topic_label") or jrec.get("topic_label") or ""
 
@@ -1665,25 +1794,25 @@ def build_index_units(
         ]
         all_qs = list(dict.fromkeys(rec.get("questions") or rec.get("prompts") or []))
         body_raw = rec.get("body", "")
-        numbers = extract_numbers_and_ratios(" ".join([*all_qs, *seg_hooks, *rec.get("sections", []), body_raw[:16000]]))
+        numbers = extract_numbers_and_ratios(" ".join([*all_qs, *seg_hooks, *rec.get("sections", []), body_raw]))
 
-        # Keep first 350 unique tokens in reading order + top-TF remaining tokens up to 750 for full-chunk recall
+        # Keep first 450 unique tokens in reading order + top-TF remaining tokens up to 1400 for full-chunk recall
         body_toks = sidx_tokenize(body_raw)
         body_tf = Counter(body_toks)
-        lead_vocab = list(dict.fromkeys(body_toks))[:350]
+        lead_vocab = list(dict.fromkeys(body_toks))[:450]
         lead_set = set(lead_vocab)
-        tail_vocab = [t for t, _ in body_tf.most_common() if t not in lead_set][:400]
+        tail_vocab = [t for t, _ in body_tf.most_common() if t not in lead_set][:950]
         unique_body_vocab = lead_vocab + tail_vocab
 
         hi_toks = sidx_tokenize(" ".join([
-            disp_title, subj, topic_label,
+            disp_title, subj, src_subj, topic_label,
             *rec.get("sections", [])[:8],
             *j_concepts[:10],
             *seg_subtypes[:6],
             *seg_hooks[:8],
             *shift_strs[:4],
             *m_topics[:6],
-            *all_qs[:20],
+            *all_qs[:25],
             *rec.get("bold_terms", [])[:12],
         ]))
         top_kw = [t for t, _ in (Counter(hi_toks) + body_tf).most_common(28)]
@@ -1715,9 +1844,10 @@ def build_index_units(
             "source_chat_rel": src_chat_rel,
             "session_title": rec["title"],
             "url": rec["url"],
-            "title": disp_title[:95],
+            "title": smart_truncate(disp_title, 110),
             "exam": exam,
             "subject": subj,
+            "source_subject": src_subj,
             "topic_slug": topic_slug,
             "topic_label": topic_label,
             "topic_key": f"{exam}/{subj}/{topic_slug}" if topic_slug else "",
@@ -1741,7 +1871,7 @@ def build_index_units(
             "shifts": shift_strs[:4],
             "numbers": numbers,
             "sections": sections_enriched,
-            "questions": all_qs[:45],
+            "questions": all_qs[:75],
             "prompts": all_qs[:4],
             "preview": (seg_sum or rec.get("preview") or "")[:200],
             "top_keywords": top_kw,
@@ -1749,18 +1879,23 @@ def build_index_units(
         })
 
     for cl in semantic_clusters:
+        cl_text = cl.pop("_bundle_text", "")
+        cl_toks = sidx_tokenize(cl_text)
+        cl_vocab = list(dict.fromkeys(cl_toks))[:800]
         units.append({
             "unit_key": f"cluster::{cl['slug']}",
             "group_id": f"cluster::{cl['slug']}",
             "group_title": f"Cluster: {cl['label']}",
             "pack_name": cl["slug"],
             "doc_id": cl["url"],
+            "vec_doc_ids": list(cl.get("doc_ids") or []),
             "source_chat_rel": "",
             "session_title": f"Cluster: {cl['label']}",
             "url": cl["url"],
             "title": f"Cluster: {cl['label']}",
             "exam": DEFAULT_EXAM,
             "subject": "core-semantic",
+            "source_subject": "core-semantic",
             "topic_slug": "",
             "topic_label": "",
             "topic_key": "",
@@ -1771,25 +1906,32 @@ def build_index_units(
             "is_l2_digest": False,
             "chapter_num": 0,
             "part_idx": 1,
-            "total_parts": 1,
+            "total_parts": len(cl.get("urls") or [cl["url"]]),
             "frac_start": 0.0,
             "frac_end": 1.0,
             "turn_range": "",
             "seg_indices": [],
             "date": TODAY.isoformat(),
-            "kb_size": 0.0,
+            "kb_size": round(utf8_len(cl_text) / 1024.0, 1) if cl_text else 0.0,
             "concepts": cl["concepts"][:10],
             "subtypes": [],
             "hooks": [],
             "shifts": [],
-            "numbers": [],
+            "numbers": extract_numbers_and_ratios(cl_text)[:20] if cl_text else [],
             "sections": cl["subjects"],
             "questions": [],
             "prompts": [],
             "preview": f"Cross-subject cluster ({cl['size']} docs): {', '.join(cl['concepts'][:6])}",
             "top_keywords": sidx_tokenize(f"{cl['label']} {' '.join(cl['concepts'])}")[:16],
-            "body_vocab": "",
+            "body_vocab": " ".join(cl_vocab),
         })
+
+    core_doc_ids = [it["path"].as_posix() for it in (hot_core_items or []) if it.get("path")]
+    core_text = "\n".join(it.get("body", "") for it in (hot_core_items or []))
+    core_toks = sidx_tokenize(core_text)
+    core_vocab = list(dict.fromkeys(core_toks))[:800]
+    core_nums = extract_numbers_and_ratios(core_text)[:24] if core_text else []
+    core_secs = list(dict.fromkeys(s for it in (hot_core_items or []) for s in (it.get("sections") or [])))[:8]
 
     for idx, hu in enumerate(hot_core_urls, 1):
         units.append({
@@ -1798,12 +1940,14 @@ def build_index_units(
             "group_title": f"Core Profile, Brief & Trackers (Part {idx})" if len(hot_core_urls) > 1 else "Core Profile, Daily Brief, Mistake Radar & Mocks",
             "pack_name": f"hot-core-{idx}",
             "doc_id": hu,
+            "vec_doc_ids": core_doc_ids,
             "source_chat_rel": "",
             "session_title": "Core Trackers",
             "url": hu,
             "title": f"Core Profile, Brief & Trackers (Part {idx})" if len(hot_core_urls) > 1 else "Core Profile, Daily Brief, Mistake Radar & Mocks",
             "exam": DEFAULT_EXAM,
             "subject": "core-semantic",
+            "source_subject": "core-semantic",
             "topic_slug": "",
             "topic_label": "",
             "topic_key": "",
@@ -1820,18 +1964,18 @@ def build_index_units(
             "turn_range": "",
             "seg_indices": [],
             "date": TODAY.isoformat(),
-            "kb_size": 0.0,
+            "kb_size": round(utf8_len(core_text) / 1024.0, 1) if core_text else 0.0,
             "concepts": ["mentor-profile", "daily-brief", "weak-areas", "mistake-radar", "mock-scoreboard", "timeline", "semantic-synthesis"],
             "subtypes": [],
             "hooks": [],
             "shifts": [],
-            "numbers": [],
-            "sections": ["Mentor Profile", "Weak Areas", "Daily Practice Brief", "Mock Scoreboard"],
+            "numbers": core_nums,
+            "sections": core_secs or ["Mentor Profile", "Weak Areas", "Daily Practice Brief", "Mock Scoreboard"],
             "questions": [],
             "prompts": [],
             "preview": "Core SBI PO 2027 profile, daily think-first trap brief, Due Today drills, and mock scores.",
             "top_keywords": ["mentor", "daily", "brief", "weak", "mistake", "radar", "mock", "scoreboard", "timeline", "synthesis"],
-            "body_vocab": "",
+            "body_vocab": " ".join(core_vocab),
         })
 
     return units
@@ -2342,16 +2486,19 @@ def build_sharded_search_and_muvera_vectors(
     def related_for_unit(u: dict) -> list[dict]:
         did = u.get("source_chat_rel") or u["doc_id"]
         nbs = []
-        if u.get("is_compendium") and u.get("chapter_num", 0) > 0:
-            pat_u = kb_pattern_by_doc_ch.get((u["doc_id"], u["chapter_num"]))
+        ch_n = int(u.get("chapter_num", 0) or 0)
+        if u.get("is_compendium") and ch_n > 0:
+            pat_u = kb_pattern_by_doc_ch.get((u["doc_id"], ch_n))
             if pat_u:
                 nbs.append({
-                    "title": f"Examiner Pattern Analysis (Ch{u['chapter_num']:02d})",
+                    "title": f"Examiner Pattern Analysis (Ch{ch_n:02d})",
                     "subject": u["subject"],
                     "score": 1.0,
                     "url": pat_u,
                 })
         for nb in neighbors.get(did, [])[:4]:
+            if u.get("is_compendium") and ch_n > 0 and float(nb.get("score", 0.0)) < 0.65:
+                continue
             resolved = resolve_pack_url(
                 nb["doc_id"],
                 nb.get("matched_unit_id", ""),
@@ -2375,6 +2522,7 @@ def build_sharded_search_and_muvera_vectors(
             "kind": u["kind"],
             "exam": u["exam"],
             "subject": u["subject"],
+            "source_subject": u.get("source_subject", u["subject"]),
             "topic_key": u["topic_key"],
             "title": u["title"],
             "is_kb_pattern": bool(u.get("is_kb_pattern", False)),
@@ -2387,8 +2535,8 @@ def build_sharded_search_and_muvera_vectors(
             "subtypes": u["subtypes"][:6],
             "hooks": u["hooks"][:6],
             "shifts": u["shifts"][:4],
-            "questions": u["questions"][:45],
-            "numbers": u["numbers"][:20],
+            "questions": u["questions"][:75],
+            "numbers": u["numbers"][:32],
             "keywords": u["top_keywords"][:28],
             "body_vocab": u.get("body_vocab", ""),
             "sections": u["sections"][:6],
@@ -2470,17 +2618,27 @@ def build_sharded_search_and_muvera_vectors(
                 for k in u["top_keywords"][:12]:
                     s_rec["kw"][k] += 1
 
-            doc_v = vecs_by_doc.get(src_chat, []) if u.get("is_l2_digest") else vecs_by_doc.get(did, [])
+            direct_v = vecs_by_doc.get(did, [])
+            doc_v = direct_v if direct_v else (vecs_by_doc.get(src_chat, []) if u.get("is_l2_digest") else [])
             seg_set = set(u.get("seg_indices") or [])
 
             seg_specific: list[tuple[str, dict, list[float]]] = []
             doc_level: list[tuple[str, dict, list[float]]] = []
+            f0 = float(u.get("frac_start", 0.0) or 0.0)
+            f1 = float(u.get("frac_end", 1.0) or 1.0)
             for uid, um, v256 in doc_v:
-                if u.get("is_l2_digest") and um.get("facet") == "problems":
+                if u.get("is_l2_digest") and not direct_v and um.get("facet") == "problems":
                     continue
                 s_i = int(um.get("seg_idx", 0) or 0)
+                sub_tot = int(um.get("sub_total", 1) or 1)
+                sub_idx = int(um.get("sub_idx", 1) or 1)
                 if u.get("is_l2_digest") or not seg_set or u.get("total_parts", 1) <= 1:
-                    seg_specific.append((uid, um, v256))
+                    if sub_tot > 1 and u.get("total_parts", 1) > 1 and not u.get("is_l2_digest"):
+                        v_frac = (sub_idx - 0.5) / sub_tot
+                        if (f0 - 0.06) <= v_frac <= (f1 + 0.06):
+                            seg_specific.append((uid, um, v256))
+                    else:
+                        seg_specific.append((uid, um, v256))
                 elif s_i in seg_set:
                     seg_specific.append((uid, um, v256))
                 elif s_i == 0:
@@ -2511,7 +2669,6 @@ def build_sharded_search_and_muvera_vectors(
             "p2v": part_to_vec_indices,
         }, ensure_ascii=False), encoding="utf-8")
 
-        # 100% coverage MUVERA FDE across ALL vectors in a topic & ALL vectors in each session
         if topic_raw_vecs_256:
             t_fde = compute_doc_muvera_fde(topic_raw_vecs_256, proj_tables)
             if t_fde:
@@ -2557,7 +2714,7 @@ def build_sharded_search_and_muvera_vectors(
             "keywords": [k for k, _ in all_topic_kw.most_common(24)],
         })
 
-    # Write general.json + general vecs (with sub-slice alignment on multi-part compendium chapters)
+    # Write general.json + general vecs (with chapter/sub-slice alignment, core/cluster vecs, and general FDE entries)
     gen_items = [compact_idx_item(u) for u in general_units]
     gen_idx_rel = "_ai_bundles/idx/general.json"
     Path(gen_idx_rel).write_text(json.dumps({"items": gen_items}, ensure_ascii=False), encoding="utf-8")
@@ -2565,10 +2722,30 @@ def build_sharded_search_and_muvera_vectors(
     gen_vec_list: list[dict] = []
     gen_uid_to_idx: dict[str, int] = {}
     gen_p2v: list[list[int]] = []
+    gen_group_vecs: dict[str, tuple[dict, list[list[float]]]] = {}
 
     for u in general_units:
-        did = u.get("source_chat_rel") or u["doc_id"]
-        doc_v = vecs_by_doc.get(did, [])
+        vec_dids = u.get("vec_doc_ids") or []
+        if vec_dids:
+            doc_v = []
+            seen_v_u: set[str] = set()
+            for vdid in vec_dids:
+                for uid, um, v256 in vecs_by_doc.get(vdid, []):
+                    if uid not in seen_v_u:
+                        seen_v_u.add(uid)
+                        doc_v.append((uid, um, v256))
+        else:
+            direct_v = vecs_by_doc.get(u["doc_id"], [])
+            if direct_v:
+                doc_v = direct_v
+            elif u.get("source_chat_rel"):
+                if u["doc_id"].endswith("-patterns-master.md"):
+                    doc_v = []
+                else:
+                    doc_v = vecs_by_doc.get(u["source_chat_rel"], [])
+            else:
+                doc_v = []
+
         ch_num = int(u.get("chapter_num", 0) or 0)
         f0 = float(u.get("frac_start", 0.0) or 0.0)
         f1 = float(u.get("frac_end", 1.0) or 1.0)
@@ -2576,7 +2753,7 @@ def build_sharded_search_and_muvera_vectors(
         ch_candidates = []
         aligned_candidates = []
         for uid, um, v256 in doc_v:
-            if u.get("is_compendium") and ch_num > 0 and int(um.get("seg_idx", 0) or 0) != ch_num:
+            if ch_num > 0 and int(um.get("seg_idx", 0) or 0) != ch_num:
                 continue
             ch_candidates.append((uid, um, v256))
             sub_tot = int(um.get("sub_total", 1) or 1)
@@ -2589,16 +2766,40 @@ def build_sharded_search_and_muvera_vectors(
                     aligned_candidates.append((uid, um, v256))
 
         chosen_vecs = aligned_candidates if aligned_candidates else ch_candidates
-        matched_v: list[int] = []
+        if vec_dids and len(chosen_vecs) > 12:
+            chosen_vecs = chosen_vecs[:12]
 
+        matched_v: list[int] = []
+        raw_vecs_u: list[list[float]] = []
         for uid, um, v256 in chosen_vecs:
             if uid not in gen_uid_to_idx:
                 b64, sc = quantize_int8_b64(v256)
                 gen_uid_to_idx[uid] = len(gen_vec_list)
                 gen_vec_list.append({"f": um.get("facet", "concept"), "b": b64, "s": sc})
             matched_v.append(gen_uid_to_idx[uid])
+            raw_vecs_u.append(v256)
 
         gen_p2v.append(matched_v)
+        if raw_vecs_u:
+            gid = u["group_id"]
+            if gid not in gen_group_vecs:
+                gen_group_vecs[gid] = (u, [])
+            gen_group_vecs[gid][1].extend(raw_vecs_u)
+
+    for gid, (u_rep, g_vecs) in gen_group_vecs.items():
+        if g_vecs:
+            g_fde = compute_doc_muvera_fde(g_vecs, proj_tables)
+            if g_fde:
+                fde_entries.append({
+                    "id": gid,
+                    "kind": "general",
+                    "topic_key": "__general__",
+                    "exam": u_rep["exam"],
+                    "subject": u_rep["subject"],
+                    "title": u_rep["group_title"][:90],
+                    "b": g_fde[0],
+                    "s": g_fde[1],
+                })
 
     gen_vecs_rel = "_ai_bundles/vecs/general.json"
     Path(gen_vecs_rel).write_text(json.dumps({
@@ -2607,6 +2808,18 @@ def build_sharded_search_and_muvera_vectors(
         "vecs": gen_vec_list,
         "p2v": gen_p2v,
     }, ensure_ascii=False), encoding="utf-8")
+
+    global_df: Counter = Counter()
+    for u in index_units:
+        u_toks = set(sidx_tokenize(" ".join([
+            u["title"], u["subject"], u.get("source_subject", ""),
+            *u.get("concepts", []), *u.get("subtypes", []), *u.get("hooks", []),
+            *u.get("sections", []), *u.get("questions", [])[:25],
+            *u.get("top_keywords", []), u.get("body_vocab", ""),
+        ])))
+        for tok in u_toks:
+            global_df[tok] += 1
+    compact_global_df = {t: c for t, c in global_df.items() if c >= 2}
 
     Path(VECS_DIR / "fde-router.json").write_text(json.dumps({
         "version": 6,
@@ -2625,6 +2838,8 @@ def build_sharded_search_and_muvera_vectors(
         "general_idx": gen_idx_rel,
         "general_vecs": gen_vecs_rel,
         "fde_router": "_ai_bundles/vecs/fde-router.json",
+        "total_units": len(index_units),
+        "global_df": compact_global_df,
         "topics": topic_catalog_entries,
         "sessions": session_catalog_entries,
     }, ensure_ascii=False), encoding="utf-8")
@@ -3583,7 +3798,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       "pct": ["percentage", "percent"],
       "percent": ["percentage", "pct"],
       "p&l": ["profit", "loss", "discount", "markup"],
-      "pnl": ["profit", "loss", "discount", "markup"]
+      "pnl": ["profit", "loss", "discount", "markup"],
+      "slr": ["statutory", "liquidity", "ratio"],
+      "crr": ["cash", "reserve", "ratio"],
+      "msf": ["marginal", "standing", "facility"],
+      "sdf": ["standing", "deposit", "facility"],
+      "mpc": ["monetary", "policy", "committee"],
+      "psl": ["priority", "sector", "lending"],
+      "crar": ["capital", "adequacy", "risk"],
+      "lrs": ["liberalised", "remittance", "scheme"],
+      "cbdc": ["digital", "rupee", "wholesale", "retail"]
     };
 
     function normalizeCommaNumsJs(str) {
@@ -3592,6 +3816,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     function splitLexWords(str) {
       return normalizeCommaNumsJs(str).toLowerCase().split(/[^a-z0-9_.\-%]+/).filter(Boolean);
+    }
+
+    function simpleStem(w) {
+      if (w.length <= 4) return w;
+      if (w.endsWith("ies") && w.length >= 6) return w.slice(0, -3) + "y";
+      if (w.endsWith("ing") && w.length >= 7) return w.slice(0, -3);
+      if (w.endsWith("ed") && w.length >= 6) return w.slice(0, -2);
+      if (w.endsWith("es") && w.length >= 6) return w.slice(0, -2);
+      if (w.endsWith("s") && !w.endsWith("ss") && w.length >= 5) return w.slice(0, -1);
+      return w;
     }
 
     function tokenizeQuery(q) {
@@ -3645,27 +3879,30 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const metaWords = new Set(splitLexWords(metaStr));
       const bodyWords = new Set(splitLexWords(bodyStr));
       const allWordArr = Array.from(new Set([...titleWords, ...qWords, ...metaWords, ...bodyWords])).filter(w => w.length >= 3);
+      const docLen = Math.max(20, bodyWords.size + metaWords.size);
 
-      it._bm = { titleStr, qStr, titleWords, qWords, metaWords, bodyWords, allWordArr };
+      it._bm = { titleStr, qStr, titleWords, qWords, metaWords, bodyWords, allWordArr, docLen };
       return it._bm;
     }
 
-    function bm25fScore(item, qTokObj, rawQ, idfMap) {
+    function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280) {
       const { origTokens, synTokens } = qTokObj;
       if (!origTokens.length) {
         return { score: item.kind === "topic_rollup" ? 12 : (item.is_kb_pattern ? 11 : (item.kind === "core" ? 10 : 1)), hits: [] };
       }
       const bm = prepItemBm25(item);
+      const lenNorm = 0.72 + 0.28 * (bm.docLen / Math.max(40, avgDocLen));
       let sc = 0;
       let origMatched = 0;
       const hits = [];
 
-      if (rawQ.length >= 4 && bm.titleStr.includes(rawQ)) { sc += 28; hits.push("Title/Hook Phrase"); }
-      if (rawQ.length >= 4 && bm.qStr.includes(rawQ)) { sc += 22; hits.push("Exact Question Phrase"); }
+      if (rawQ.length >= 4 && bm.titleStr.includes(rawQ)) { sc += 24; hits.push("Title/Hook Phrase"); }
+      if (rawQ.length >= 4 && bm.qStr.includes(rawQ)) { sc += 18; hits.push("Exact Question Phrase"); }
 
       const scoreGroup = (toks, mult, isOrig) => {
         toks.forEach(t => {
           const idf = idfMap[t] || 1.2;
+          const tRoot = simpleStem(t);
           let maxW = 0;
           let fieldCount = 0;
           if (bm.titleWords.has(t)) { maxW = Math.max(maxW, 4.2); fieldCount++; }
@@ -3682,17 +3919,20 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             if (isOrig && !hits.length) hits.push(`Body: ${t}`);
           }
           if (fieldCount > 0) {
-            const sat = maxW + Math.min(1.5, (fieldCount - 1) * 0.45);
+            const sat = (maxW + Math.min(1.5, (fieldCount - 1) * 0.45)) / lenNorm;
             sc += sat * idf * mult;
             if (isOrig) origMatched++;
-          } else if (t.length >= 5) {
-            if (bm.allWordArr.some(w => w.startsWith(t) || (t.length >= 6 && w.includes(t)))) {
-              sc += 1.6 * idf * mult;
+          } else if (t.length >= 4) {
+            const prefixMatch = bm.allWordArr.some(w =>
+              (t.length === 4 ? (w.startsWith(t) && w.length <= 8) : (w.startsWith(t) || (tRoot.length >= 4 && w.startsWith(tRoot)) || (t.length >= 6 && w.includes(t))))
+            );
+            if (prefixMatch) {
+              sc += (1.6 / lenNorm) * idf * mult;
               if (isOrig) origMatched += 0.7;
-            } else {
+            } else if (t.length >= 5) {
               const maxD = t.length >= 7 ? 2 : 1;
               if (bm.allWordArr.some(w => Math.abs(w.length - t.length) <= maxD && editDistLE(t, w, maxD))) {
-                sc += 1.0 * idf * mult;
+                sc += (1.0 / lenNorm) * idf * mult;
                 if (isOrig) origMatched += 0.5;
               }
             }
@@ -3989,14 +4229,15 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         }
         targetTopics = [...allTopics]
           .map(t => {
-            const fSc = (t.topic_key in fdeScores) ? fdeScores[t.topic_key] : -999;
+            const fSc = (t.topic_key in fdeScores) ? Math.max(0, fdeScores[t.topic_key]) : 0.0;
             const hay = `${t.title} ${t.subject} ${(t.keywords || []).join(" ")}`.toLowerCase();
             let lexHits = sessLexByTopic[t.topic_key] || 0;
             qTokObj.origTokens.forEach(tok => { if (hay.includes(tok)) lexHits++; });
+            qTokObj.synTokens.forEach(tok => { if (hay.includes(tok)) lexHits += 0.5; });
             return { t, sc: fSc + lexHits * 0.08 };
           })
           .sort((a, b) => b.sc - a.sc)
-          .slice(0, 3)
+          .slice(0, 4)
           .map(x => x.t);
       } else if (tokens.length) {
         targetTopics = [...allTopics]
@@ -4008,7 +4249,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             return { t, sc: hits };
           })
           .sort((a, b) => b.sc - a.sc)
-          .slice(0, 3)
+          .slice(0, 4)
           .map(x => x.t);
       } else {
         targetTopics = allTopics.slice(0, 2);
@@ -4034,38 +4275,48 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const vecData = vecsPath ? shardCache[vecsPath] : null;
         const decodedVecs = queryVecs ? getDecodedShardVecs(vecData) : null;
         idxData.items.forEach((it, idx) => {
-          if (activeSearchSubj === "all-study" && it.subject === "miscellaneous") return;
-          if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && it.subject !== activeSearchSubj) return;
+          if (activeSearchSubj === "all-study" && (it.subject === "miscellaneous" || (it.subject === "distilled" && it.source_subject === "miscellaneous"))) return;
+          if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && it.subject !== activeSearchSubj && it.source_subject !== activeSearchSubj) return;
           rawItems.push({ it, idx, vecData, decodedVecs });
         });
       });
 
       const idfMap = {};
-      if (tokens.length && rawItems.length) {
+      let avgDocLen = 280;
+      if (rawItems.length) {
+        let sumLen = 0;
         const df = {};
-        const nItems = rawItems.length;
+        const nItems = Math.max(catalogObj?.total_units || 0, rawItems.length);
+        const globalDf = catalogObj?.global_df || {};
         rawItems.forEach(({ it }) => {
           const bm = prepItemBm25(it);
-          tokens.forEach(t => {
-            if (bm.titleWords.has(t) || bm.qWords.has(t) || bm.metaWords.has(t) || bm.bodyWords.has(t)) {
-              df[t] = (df[t] || 0) + 1;
-            }
-          });
+          sumLen += bm.docLen;
+          if (tokens.length) {
+            tokens.forEach(t => {
+              if (bm.titleWords.has(t) || bm.qWords.has(t) || bm.metaWords.has(t) || bm.bodyWords.has(t)) {
+                df[t] = (df[t] || 0) + 1;
+              }
+            });
+          }
         });
+        avgDocLen = sumLen / rawItems.length;
         tokens.forEach(t => {
-          idfMap[t] = Math.log((nItems + 1) / ((df[t] || 0) + 0.5)) + 0.5;
+          const effDf = Math.max(globalDf[t] || 0, df[t] || 0);
+          idfMap[t] = Math.log((nItems + 1) / (effDf + 0.5)) + 0.5;
         });
       }
 
       const candidates = [];
       rawItems.forEach(({ it, idx, vecData, decodedVecs }) => {
-        const bm = bm25fScore(it, qTokObj, qLow, idfMap);
+        const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
         let chamfer = 0;
         let vecReason = "";
         if (queryVecs && decodedVecs && vecData?.p2v?.[idx]?.length) {
           const pIdxs = vecData.p2v[idx];
           let bestFacet = "";
           let bestFacetSim = -1;
+          let chamferSum = 0;
+          let peakSim = 0;
           for (const qv of queryVecs) {
             let maxP = 0;
             for (const vi of pIdxs) {
@@ -4075,9 +4326,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               if (sim > maxP) maxP = sim;
               if (sim > bestFacetSim) { bestFacetSim = sim; bestFacet = dv.f; }
             }
-            chamfer += maxP;
+            chamferSum += maxP;
+            if (maxP > peakSim) peakSim = maxP;
           }
-          chamfer = chamfer / queryVecs.length;
+          const meanMax = chamferSum / queryVecs.length;
+          chamfer = queryVecs.length > 1 ? (0.45 * peakSim + 0.55 * meanMax) : peakSim;
           if (bestFacet === "trap") vecReason = "Trap Match";
           else if (bestFacet === "problems") vecReason = "Problem-Hook Match";
           else if (bestFacet === "mastery") vecReason = "L1 Mastery Match";
@@ -4087,12 +4340,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         if (tokens.length === 0 && !queryVecs && it.kind !== "topic_rollup" && it.kind !== "core" && !it.is_kb_pattern) {
           if (!activeSearchTopicKey && idx > 8) return;
         }
-        if (!tokens.length || bm.score > 0 || chamfer > 0.34) {
+        if (!tokens.length || bm.score > 0 || chamfer > 0.24) {
           candidates.push({ it, bm: bm.score, chamfer, hits: bm.hits, vecReason });
         }
       });
 
-      // Stage 3: Hybrid RRF (k=15) + normalized score tie-breaker
+      // Stage 3: Hybrid RRF (k=15) + bounded normalized tie-breaker
       const byBm = [...candidates].sort((a, b) => b.bm - a.bm);
       const byCh = [...candidates].sort((a, b) => b.chamfer - a.chamfer);
       const maxBm = byBm[0]?.bm || 1;
@@ -4102,27 +4355,27 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       candidates.forEach(c => {
         const k = c.it.url + "::" + c.it.doc_id;
-        const rB = c.bm > 0 ? (1 / (15 + (bmRank.get(k) || 999))) + 0.02 * (c.bm / maxBm) : 0;
-        const rC = c.chamfer > 0 ? (1 / (15 + (chRank.get(k) || 999))) + 0.02 * (c.chamfer / maxCh) : 0;
+        const rB = c.bm > 0 ? (1 / (15 + (bmRank.get(k) || 999))) + 0.004 * (c.bm / maxBm) : 0;
+        const rC = c.chamfer > 0 ? (1 / (15 + (chRank.get(k) || 999))) + 0.004 * (c.chamfer / maxCh) : 0;
         c.rrf = rB + (queryVecs ? rC * 1.15 : 0);
       });
       candidates.sort((a, b) => b.rrf - a.rrf || b.bm - a.bm || (b.it.date || "").localeCompare(a.it.date || ""));
 
-      // Smart Bundle Banner: pick #1 candidate's topic first
-      const candTopicKeys = candidates.slice(0, 3).map(c => c.it.topic_key).filter(Boolean);
-      const preferredTopicKey = activeSearchTopicKey || candTopicKeys[0] || "";
+      // Smart Bundle Banner: trigger L1+L2+L3 only if topic tab is active or #1 hit owns that topic
+      const topTopicKey = candidates[0]?.it?.topic_key || "";
+      const preferredTopicKey = activeSearchTopicKey || topTopicKey;
       const leadTopic = preferredTopicKey ? (allTopics.find(t => t.topic_key === preferredTopicKey) || null) : null;
 
       if (leadTopic && (candidates.length > 0 || activeSearchTopicKey)) {
         const l1 = leadTopic.l1_url ? [leadTopic.l1_url] : [];
         const l2 = (leadTopic.l2_urls || []).slice(0, 3);
-        const maxL3 = Math.max(6, 18 - l1.length - l2.length);
+        const maxL3 = Math.max(6, MAX_URLS - l1.length - l2.length);
         const sessCounts = {};
         const l3Picked = [];
         const seenL3Urls = new Set([...l1, ...l2]);
 
         const pool = candidates.filter(
-          c => (c.it.kind === "subtopic" || c.it.kind === "subject") && !seenL3Urls.has(c.it.url)
+          c => (c.it.kind === "subtopic" || c.it.kind === "subject") && c.it.topic_key === leadTopic.topic_key && !seenL3Urls.has(c.it.url)
         );
 
         while (l3Picked.length < maxL3 && pool.length) {
@@ -4172,9 +4425,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             }
           }
         }
+        const maxRefParts = Math.max(8, MAX_URLS - patUrls.length);
         const pool = candidates.filter(c => !patUrls.includes(c.it.url));
         for (const c of pool) {
-          if (refParts.length >= 12) break;
+          if (refParts.length >= maxRefParts) break;
           const dk = c.it.doc_id || c.it.url;
           if ((docCounts[dk] || 0) >= 6) continue;
           if (!refParts.some(x => x.it.url === c.it.url)) {
@@ -4182,7 +4436,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             docCounts[dk] = (docCounts[dk] || 0) + 1;
           }
         }
-        const refUrls = Array.from(new Set([...patUrls, ...refParts.reverse().map(x => x.it.url)])).slice(0, 15);
+        const refUrls = Array.from(new Set([...patUrls, ...refParts.reverse().map(x => x.it.url)])).slice(0, MAX_URLS);
         lastSmartBundlePayload = refUrls.join("\n") + "\n\n" + REF_BUNDLE_LINE + "\n" + (qRaw || "Summarize top matching items");
 
         banner.classList.remove("hidden");
@@ -4306,7 +4560,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const btns = card.querySelectorAll("button");
         btns[0].onclick = () => copyText(c.url + "\n\n" + PROMPT_LINE, btns[0]);
         btns[1].onclick = () => {
-          const all = [c.url, ...(c.source_pack_urls || [])].slice(0, MAX_URLS);
+          const cUrls = (c.urls && c.urls.length) ? c.urls : [c.url];
+          const all = Array.from(new Set([...cUrls, ...(c.source_pack_urls || [])])).slice(0, MAX_URLS);
           copyText(all.join("\n") + "\n\n" + PROMPT_LINE, btns[1]);
         };
         root.appendChild(card);
@@ -5332,6 +5587,7 @@ def main() -> None:
             if src_rel:
                 distilled_doc_to_source[path.as_posix()] = src_rel
 
+            subj_meta_m = re.search(r"\|\s*subject:\s*([a-z0-9_-]+)", raw_text[:400], re.IGNORECASE)
             ch_m = re.search(r"\|\s*chapter:\s*(\d+)", raw_text)
             ch_num_meta = int(ch_m.group(1)) if ch_m else 0
             is_kb_pat = "pattern-analysis" in raw_text[:400]
@@ -5347,10 +5603,15 @@ def main() -> None:
             rel_parts = path.relative_to("distilled").parts
 
             if len(rel_parts) >= 2 and rel_parts[0] == "kb":
-                if src_rel:
+                if subj_meta_m:
+                    exam = DEFAULT_EXAM
+                    subj_slug, subj_label = normalize_subject(subj_meta_m.group(1), "general-awareness")
+                elif src_rel:
                     exam, subj_slug, subj_label, _, _ = infer_exam_subject_topic(
                         Path(src_rel), info["title"], "kb" if src_rel.startswith("kb/") else "chats"
                     )
+                    if subj_slug in EXCLUDED_HOT_SUBJECTS:
+                        subj_slug, subj_label = "general-awareness", "General Awareness"
                 else:
                     exam, subj_slug, subj_label = DEFAULT_EXAM, "general-awareness", "General Awareness"
                 cr_ts = git_created.get(path, path.stat().st_mtime)
@@ -5369,7 +5630,7 @@ def main() -> None:
                     "chapter_name": info["title"],
                     "is_kb_pattern": is_kb_pat,
                     "updated_date": info["updated_date"] or TODAY,
-                    "questions": [],
+                    "questions": extract_all_user_questions_from_chunk(clean_body),
                     "prompts": info["prompts"],
                     "sections": info["sections"],
                     "bold_terms": info["bold_terms"],
@@ -5398,6 +5659,10 @@ def main() -> None:
                 exam, subj_slug, subj_label, t_slug, t_label = infer_exam_subject_topic(
                     Path(src_rel) if src_rel else path, info["title"], "chats" if src_rel else "distilled"
                 )
+                if subj_slug in EXCLUDED_HOT_SUBJECTS and src_rel and Path(src_rel).exists():
+                    src_txt_peek = Path(src_rel).read_text(encoding="utf-8", errors="ignore")
+                    if utf8_len(src_txt_peek) > MAX_PART_BYTES and extract_toc_chapters(src_txt_peek):
+                        subj_slug, subj_label = "general-awareness", "General Awareness"
                 t_slug = short_slug(t_slug, 36)
 
             exams_seen.add(exam)
@@ -5414,7 +5679,7 @@ def main() -> None:
                 "topic_label": t_label,
                 "title": info["title"],
                 "updated_date": info["updated_date"],
-                "questions": [],
+                "questions": extract_all_user_questions_from_chunk(clean_body),
                 "prompts": info["prompts"],
                 "sections": info["sections"],
                 "bold_terms": info["bold_terms"],
@@ -5494,6 +5759,8 @@ def main() -> None:
                 t_label = jrec.get("topic_label") or prettify_label(t_slug)
             else:
                 exam, subj_slug, subj_label, t_slug, t_label = infer_exam_subject_topic(path, info["title"], folder, meta)
+                if known_chapters and subj_slug in EXCLUDED_HOT_SUBJECTS:
+                    subj_slug, subj_label = "general-awareness", "General Awareness"
                 t_slug = short_slug(t_slug, 36)
 
             exams_seen.add(exam)
@@ -5740,7 +6007,7 @@ def main() -> None:
     semantic_clusters = write_semantic_bundles(graph, doc_to_pack_urls, part_records_by_doc, chats_journal)
 
     index_units = build_index_units(
-        all_pack_part_records, chats_journal, graph, hot_core_urls, semantic_clusters, distilled_doc_to_source
+        all_pack_part_records, chats_journal, graph, hot_core_urls, semantic_clusters, distilled_doc_to_source, hot_core_items=hot_core_items
     )
 
     topic_cards: list[dict] = []
