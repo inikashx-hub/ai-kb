@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 26/35 · 11. Sports & Championships]
-<!-- Q-MAP: Q1: [Chapter Context: 11. Sports & Championships] | Q2: 140. Manju Rani belongs to which of the following sp | Q3: 141. Ben Stokes belongs to which sports | Q4: 142. Which country is hosting the summer Olympic for | Q5: 143. Which Indian women cricketer recently completed | Q6: 144. Li Xuerui, former Olympic champion has announce | Q7: 145. The frank Worrell trophy is a bilateral series  | Q8: 146. Jenny Gunn retires -->
+<!-- Q-MAP: Q1: [Chapter Context: 11. Sports & Championships] | Q2: 140. Manju Rani belongs to which of the following sp | Q3: 141. Ben Stokes belongs to which sports → Cricket | Q4: 142. Which country is hosting the summer Olympic for | Q5: 143. Which Indian women cricketer recently completed | Q6: 144. Li Xuerui, former Olympic champion has announce | Q7: 145. The frank Worrell trophy is a bilateral series  | Q8: 146. Jenny Gu -->
 
 ## [Chapter Context: 11. Sports & Championships]
 

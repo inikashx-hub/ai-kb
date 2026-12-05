@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 15/35 · 5. Appointments & Resignations]
-<!-- Q-MAP: Q1: 5. Appointments & Resignations 139 Qs | Q2: 1. Who is the present Chairman of NABARD? | Q3: 2. Which actor was serving as the Brand Ambassador o | Q4: 3. Who is the current Union Minister of New and Rene | Q5: 4. Who is the current Managing Director (MD) and Chi | Q6: 5. Who has been appointed as the Executive Director  | Q7: 6. Chandrapuram Ponnusamy (C.P.) Radhakrishnan, swor | Q8: 7. Who was appointed as the C -->
+<!-- Q-MAP: Q1: 5. Appointments & Resignations 139 Qs | Q2: 1. Who is the present Chairman of NABARD? → Shaji K. | Q3: 2. Which actor was serving as the Brand Ambassador o | Q4: 3. Who is the current Union Minister of New and Rene | Q5: 4. Who is the current Managing Director (MD) and Chi | Q6: 5. Who has been appointed as the Executive Director  | Q7: 6. Chandrapuram Ponnusamy (C.P.) Radhakrishnan, swor | Q8: 7. Who was appoint -->
 
 5. **Appointments & Resignations** **139 Qs**
 

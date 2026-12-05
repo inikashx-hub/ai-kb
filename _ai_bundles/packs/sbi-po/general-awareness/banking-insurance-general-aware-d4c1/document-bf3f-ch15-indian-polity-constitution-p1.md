@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 31/35 · 15. Indian Polity & Constitution]
-<!-- Q-MAP: Q1: 15. Indian Polity & Constitution 75 Qs | Q2: 1. How many Union Territories in India have their ow | Q3: 2. Who administers the oath of office to the Preside | Q4: 3. Which authority is appointed by the President of  | Q5: 4. Under which Schedule of the Constitution of India | Q6: 5. Nirmala Sitharaman is the minister of which depar | Q7: 6. 2nd longest serving Prime Minister | Q8: 7. The tenure of the Legislative -->
+<!-- Q-MAP: Q1: 15. Indian Polity & Constitution 75 Qs | Q2: 1. How many Union Territories in India have their ow | Q3: 2. Who administers the oath of office to the Preside | Q4: 3. Which authority is appointed by the President of  | Q5: 4. Under which Schedule of the Constitution of India | Q6: 5. Nirmala Sitharaman is the minister of which depar | Q7: 6. 2nd longest serving Prime Minister → Narendra Mod | Q8: 7. The tenure of  -->
 
 15. **Indian Polity & Constitution** **75 Qs**
 

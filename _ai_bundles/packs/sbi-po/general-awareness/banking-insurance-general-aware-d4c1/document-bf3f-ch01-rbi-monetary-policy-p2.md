@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 2/35 · 1. RBI & Monetary Policy]
-<!-- Q-MAP: Q1: [Chapter Context: 1. RBI & Monetary Policy] | Q2: 101. The Reserve Bank of India (RBI) increased the m | Q3: 102. The Reserve Bank of India (RBI) has imposed a p | Q4: 103. The RBI has asked which type of banks to ensure | Q5: 104. Statement Question based RBI tokenization. | Q6: 105. In April 2022, RBI's MPC released the 1st bi-mo | Q7: 106. Which of the following can issue Certificate of | Q8: 107. According to -->
+<!-- Q-MAP: Q1: [Chapter Context: 1. RBI & Monetary Policy] | Q2: 101. The Reserve Bank of India (RBI) increased the m | Q3: 102. The Reserve Bank of India (RBI) has imposed a p | Q4: 103. The RBI has asked which type of banks to ensure | Q5: 104. Statement Question based RBI tokenization. → No | Q6: 105. In April 2022, RBI's MPC released the 1st bi-mo | Q7: 106. Which of the following can issue Certificate of | Q8: 107. Accordi -->
 
 ## [Chapter Context: 1. RBI & Monetary Policy]
 

@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 9/35 · 2. Banking & Financial Awareness]
-<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 622. According to the Insurance regulator, IRDAI dat | Q3: 623. The Reserve Bank of India has allowed Asset Rec | Q4: 624. A type of risk that is not under your control a | Q5: 625. Which bank becomes the first foreign bank to op | Q6: 626. Which of the following bank to set up 50bn 'bad | Q7: 627. In SFIO, F stands for | Q8: 628. Which of the following is -->
+<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 622. According to the Insurance regulator, IRDAI dat | Q3: 623. The Reserve Bank of India has allowed Asset Rec | Q4: 624. A type of risk that is not under your control a | Q5: 625. Which bank becomes the first foreign bank to op | Q6: 626. Which of the following bank to set up 50bn 'bad | Q7: 627. In SFIO, F stands for → Serious Fraud Investiga | Q8: 628. -->
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
 

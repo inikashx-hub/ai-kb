@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 8/35 · 2. Banking & Financial Awareness]
-<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 506. General Awareness and Insurance Awareness Quest | Q3: 507. Which of the following became the second-larges | Q4: 508. IGMS stands for | Q5: 509. Who among the following is considered as the pr | Q6: 513. 4P's of marketing | Q7: 514. Origins of modern insurance business can be tra | Q8: 515. The Life Insurance Companies Act and the Provid -->
+<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 506. General Awareness and Insurance Awareness Quest | Q3: 507. Which of the following became the second-larges | Q4: 508. IGMS stands for → Integrated Grievance Manageme | Q5: 509. Who among the following is considered as the pr | Q6: 510. TPA stands for → Third-Party Administrator | Q7: 511. NAV stands for → Net Asset Value | Q8: 512. FPR stands for → Fi -->
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
 

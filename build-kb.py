@@ -666,15 +666,16 @@ def truncate_lines_to_bytes(text: str, max_bytes: int) -> str:
 
 
 def extract_all_user_questions_from_chunk(chunk_text: str) -> list[str]:
-    """Extract compact <=115-char fingerprints of ## User turns, Q# items, or top-level rule headings."""
+    """Extract compact Q&A fingerprints of ## User turns, Q# items, numbered Qs (+ Answer), and rule headings."""
     lines = chunk_text.splitlines()
     in_fence = False
     fence_char = ""
     fence_len = 0
     questions: list[str] = []
     seen_q: set[str] = set()
+    max_items = 260
     i = 0
-    while i < len(lines):
+    while i < len(lines) and len(questions) < max_items:
         ln = lines[i]
         if not in_fence:
             m_f = re.match(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$", ln)
@@ -691,10 +692,10 @@ def extract_all_user_questions_from_chunk(chunk_text: str) -> list[str]:
                     s = lines[j].strip()
                     if s and not s.startswith("[Attachment:") and not s.startswith("<!--"):
                         buf.append(strip_md_noise(s))
-                        if len(" ".join(buf)) >= 125:
+                        if len(" ".join(buf)) >= 145:
                             break
                     j += 1
-                q_str = smart_truncate(" ".join(buf), 115)
+                q_str = smart_truncate(" ".join(buf), 135)
                 if q_str and q_str not in seen_q:
                     seen_q.add(q_str)
                     questions.append(q_str)
@@ -702,13 +703,39 @@ def extract_all_user_questions_from_chunk(chunk_text: str) -> list[str]:
                 stripped = ln.strip()
                 is_q_item = bool(re.match(r"^(?:[#\s*\-]*)?Q\d{1,4}[.):]\s+\S", stripped))
                 is_heading_item = bool(re.match(r"^#{2,3}\s+(?:\d{1,3}[.)]\s+|\S)", stripped)) and not re.match(r"^#{2,3}\s+(User|Model|Other|Summary|Conclusion|Table of Contents)\b", stripped, re.I)
+                nxt_non_blank = ""
+                if re.match(r"^\d{1,4}[.)]\s+\S", ln):
+                    for k in range(i + 1, min(len(lines), i + 5)):
+                        ns = lines[k].strip()
+                        if not ns:
+                            continue
+                        if re.match(r"^(?:---|\d{1,4}[.)]\s+|#{1,3}\s+|##\s+(?:User|Model|Other)\b)", ns):
+                            break
+                        nxt_non_blank = ns
+                        break
                 is_top_numbered_q = (
                     bool(re.match(r"^\d{1,4}[.)]\s+\S", ln))
-                    and ("?" in stripped or "answer" in (lines[i + 1].lower() if i + 1 < len(lines) else "") or len(stripped) >= 24)
+                    and ("?" in stripped or "answer" in nxt_non_blank.lower() or len(stripped) >= 24)
                 )
                 if is_q_item or is_heading_item or is_top_numbered_q:
-                    q_str = smart_truncate(strip_md_noise(ln), 115)
-                    if q_str and q_str not in seen_q and len(questions) < 90:
+                    q_base = smart_truncate(strip_md_noise(ln), 135)
+                    ans_suffix = ""
+                    if is_q_item or is_top_numbered_q:
+                        for k in range(i + 1, min(len(lines), i + 5)):
+                            ns = lines[k].strip()
+                            if not ns:
+                                continue
+                            if re.match(r"^(?:---|\d{1,4}[.)]\s+|#{1,3}\s+|##\s+(?:User|Model|Other)\b)", ns):
+                                break
+                            ns_clean = strip_md_noise(ns)
+                            m_ans = re.match(r"^(?:Answer|Ans)\s*[:\-]\s*(.+)$", ns_clean, re.IGNORECASE)
+                            if m_ans:
+                                ans_clean = smart_truncate(m_ans.group(1), 65)
+                                if ans_clean:
+                                    ans_suffix = f" → {ans_clean}"
+                                break
+                    q_str = f"{q_base}{ans_suffix}" if q_base else ""
+                    if q_str and q_str not in seen_q:
                         seen_q.add(q_str)
                         questions.append(q_str)
         else:
@@ -717,7 +744,7 @@ def extract_all_user_questions_from_chunk(chunk_text: str) -> list[str]:
                 fence_char = ""
                 fence_len = 0
         i += 1
-    return questions[:90]
+    return questions[:max_items]
 
 
 def split_plain_large_body_rich(body: str, max_bytes: int, context_prefix: str = "") -> list[dict]:
@@ -1796,12 +1823,12 @@ def build_index_units(
         body_raw = rec.get("body", "")
         numbers = extract_numbers_and_ratios(" ".join([*all_qs, *seg_hooks, *rec.get("sections", []), body_raw]))
 
-        # Keep first 450 unique tokens in reading order + top-TF remaining tokens up to 1400 for full-chunk recall
+        # Keep first 600 unique tokens in reading order + top-TF remaining tokens up to 2200 for full-chunk recall
         body_toks = sidx_tokenize(body_raw)
         body_tf = Counter(body_toks)
-        lead_vocab = list(dict.fromkeys(body_toks))[:450]
+        lead_vocab = list(dict.fromkeys(body_toks))[:600]
         lead_set = set(lead_vocab)
-        tail_vocab = [t for t, _ in body_tf.most_common() if t not in lead_set][:950]
+        tail_vocab = [t for t, _ in body_tf.most_common() if t not in lead_set][:1600]
         unique_body_vocab = lead_vocab + tail_vocab
 
         hi_toks = sidx_tokenize(" ".join([
@@ -1812,7 +1839,7 @@ def build_index_units(
             *seg_hooks[:8],
             *shift_strs[:4],
             *m_topics[:6],
-            *all_qs[:25],
+            *all_qs[:80],
             *rec.get("bold_terms", [])[:12],
         ]))
         top_kw = [t for t, _ in (Counter(hi_toks) + body_tf).most_common(28)]
@@ -1871,7 +1898,7 @@ def build_index_units(
             "shifts": shift_strs[:4],
             "numbers": numbers,
             "sections": sections_enriched,
-            "questions": all_qs[:75],
+            "questions": all_qs[:260],
             "prompts": all_qs[:4],
             "preview": (seg_sum or rec.get("preview") or "")[:200],
             "top_keywords": top_kw,
@@ -1971,7 +1998,7 @@ def build_index_units(
             "shifts": [],
             "numbers": core_nums,
             "sections": core_secs or ["Mentor Profile", "Weak Areas", "Daily Practice Brief", "Mock Scoreboard"],
-            "questions": [],
+            "questions": extract_all_user_questions_from_chunk(core_text)[:40] if core_text else [],
             "prompts": [],
             "preview": "Core SBI PO 2027 profile, daily think-first trap brief, Due Today drills, and mock scores.",
             "top_keywords": ["mentor", "daily", "brief", "weak", "mistake", "radar", "mock", "scoreboard", "timeline", "synthesis"],
@@ -2535,7 +2562,7 @@ def build_sharded_search_and_muvera_vectors(
             "subtypes": u["subtypes"][:6],
             "hooks": u["hooks"][:6],
             "shifts": u["shifts"][:4],
-            "questions": u["questions"][:75],
+            "questions": u["questions"][:260],
             "numbers": u["numbers"][:32],
             "keywords": u["top_keywords"][:28],
             "body_vocab": u.get("body_vocab", ""),
@@ -3064,6 +3091,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     .coach-box { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-top: 10px; font-size: 0.85rem; white-space: pre-wrap; }
     .search-bar-row { display: flex; gap: 6px; margin-bottom: 8px; align-items: center; }
     .search-bar-row input { margin-bottom: 0; flex: 1; }
+    .q-hit-box { margin-top: 8px; padding: 8px 10px; background: #0f172a; border: 1px solid #263554; border-radius: 8px; font-size: 0.81rem; line-height: 1.45; }
+    .q-hit-item { padding: 4px 0; border-bottom: 1px dashed #1e293b; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .q-hit-item:last-child { border-bottom: none; padding-bottom: 0; }
+    .q-copy-btn { padding: 3px 7px; font-size: 0.72rem; border-radius: 6px; flex-shrink: 0; }
+    mark.qhl { background: #fde04733; color: #fde68a; padding: 0 2px; border-radius: 3px; font-weight: 600; }
+    .ctx-box { margin-top: 8px; padding: 8px 10px; background: #090e1c; border: 1px solid #334155; border-radius: 8px; font-size: 0.79rem; white-space: pre-wrap; color: #cbd5e1; max-height: 260px; overflow-y: auto; }
     .bar {
       position: fixed; left: 0; right: 0; bottom: 0; background: #0f172a;
       border-top: 1px solid var(--border); padding: 10px 12px; display: none;
@@ -3828,9 +3861,22 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return w;
     }
 
+    const SEARCH_STOPWORDS = new Set([
+      "the", "and", "for", "with", "that", "this", "from", "have", "has", "had",
+      "what", "when", "where", "which", "who", "whom", "whose", "why", "how",
+      "is", "are", "was", "were", "am", "be", "been", "being", "do", "does", "did",
+      "a", "an", "of", "in", "on", "at", "to", "by", "as", "or", "into", "about",
+      "there", "these", "those", "their", "then", "than", "some", "such", "also",
+      "only", "more", "most", "very", "just", "like", "they", "them", "here", "each",
+      "among", "none", "both", "neither", "either", "following", "answer", "question",
+      "questions", "option", "options", "correct", "incorrect", "statement", "statements"
+    ]);
+
     function tokenizeQuery(q) {
       const low = String(q || "").toLowerCase();
-      const orig = splitLexWords(low);
+      const rawOrig = splitLexWords(low);
+      const filtered = rawOrig.filter(w => !SEARCH_STOPWORDS.has(w) && (w.length >= 2 || /\d/.test(w)));
+      const orig = filtered.length ? filtered : rawOrig;
       const origSet = new Set(orig);
       const synSet = new Set();
 
@@ -3867,6 +3913,57 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return dp[b.length] <= maxD;
     }
 
+    function highlightTermsHtml(text, toks) {
+      const s = String(text || "");
+      const cleanToks = (toks || []).filter(t => t.length >= 2).sort((a, b) => b.length - a.length);
+      if (!cleanToks.length) return esc(s);
+      const pat = cleanToks.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+      const re = new RegExp(`(${pat})`, "gi");
+      return s.split(re).map((seg, i) => (i % 2 === 1 ? `<mark class="qhl">${esc(seg)}</mark>` : esc(seg))).join("");
+    }
+
+    function scoreItemQuestions(item, qTokObj, rawQ, idfMap) {
+      const qs = item.questions || [];
+      if (!qs.length || !qTokObj.origTokens.length) return [];
+      const { origTokens, synTokens } = qTokObj;
+      const cleanPhrase = origTokens.join(" ");
+      const out = [];
+      for (let idx = 0; idx < qs.length; idx++) {
+        const qText = qs[idx];
+        const qLow = normalizeCommaNumsJs(qText).toLowerCase();
+        const qWords = splitLexWords(qLow);
+        const qWordSet = new Set(qWords);
+        let sc = 0;
+        let matched = 0;
+        if (rawQ.length >= 4 && qLow.includes(rawQ)) sc += 25;
+        else if (origTokens.length >= 2 && cleanPhrase.length >= 4 && qLow.includes(cleanPhrase)) sc += 18;
+
+        for (const t of origTokens) {
+          const idf = idfMap[t] || 1.2;
+          const tRoot = simpleStem(t);
+          if (qWordSet.has(t)) {
+            sc += 4.2 * idf;
+            matched += 1;
+          } else if (t.length >= 4 && qWords.some(w => (t.length === 4 ? (w.startsWith(t) && w.length <= 8) : (w.startsWith(t) || (tRoot.length >= 4 && w.startsWith(tRoot)) || (t.length >= 6 && w.includes(t)))))) {
+            sc += 2.3 * idf;
+            matched += 0.75;
+          } else if (t.length >= 5 && qWords.some(w => Math.abs(w.length - t.length) <= (t.length >= 7 ? 2 : 1) && editDistLE(t, w, t.length >= 7 ? 2 : 1))) {
+            sc += 1.2 * idf;
+            matched += 0.5;
+          }
+        }
+        for (const t of synTokens) {
+          if (qWordSet.has(t)) sc += 1.1 * (idfMap[t] || 1.1);
+        }
+        if (sc > 0 && matched > 0) {
+          if (origTokens.length > 1) sc *= (0.55 + matched / origTokens.length);
+          out.push({ q: qText, sc, matched, idx });
+        }
+      }
+      out.sort((a, b) => b.sc - a.sc || b.matched - a.matched || a.idx - b.idx);
+      return out.slice(0, 10);
+    }
+
     function prepItemBm25(it) {
       if (it._bm) return it._bm;
       const titleStr = normalizeCommaNumsJs(`${it.title || ""} ${(it.subtypes || []).join(" ")} ${(it.hooks || []).join(" ")}`).toLowerCase();
@@ -3888,16 +3985,21 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280) {
       const { origTokens, synTokens } = qTokObj;
       if (!origTokens.length) {
-        return { score: item.kind === "topic_rollup" ? 12 : (item.is_kb_pattern ? 11 : (item.kind === "core" ? 10 : 1)), hits: [] };
+        return { score: item.kind === "topic_rollup" ? 12 : (item.is_kb_pattern ? 11 : (item.kind === "core" ? 10 : 1)), hits: [], matchedQs: [] };
       }
       const bm = prepItemBm25(item);
       const lenNorm = 0.72 + 0.28 * (bm.docLen / Math.max(40, avgDocLen));
+      const matchedQs = scoreItemQuestions(item, qTokObj, rawQ, idfMap);
       let sc = 0;
       let origMatched = 0;
       const hits = [];
 
       if (rawQ.length >= 4 && bm.titleStr.includes(rawQ)) { sc += 24; hits.push("Title/Hook Phrase"); }
       if (rawQ.length >= 4 && bm.qStr.includes(rawQ)) { sc += 18; hits.push("Exact Question Phrase"); }
+      if (matchedQs.length) {
+        sc += Math.min(18, matchedQs[0].sc * 0.45);
+        hits.push(`Q: "${matchedQs[0].q.slice(0, 46)}..."`);
+      }
 
       const scoreGroup = (toks, mult, isOrig) => {
         toks.forEach(t => {
@@ -3906,13 +4008,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           let maxW = 0;
           let fieldCount = 0;
           if (bm.titleWords.has(t)) { maxW = Math.max(maxW, 4.2); fieldCount++; }
-          if (bm.qWords.has(t)) {
-            maxW = Math.max(maxW, 3.6); fieldCount++;
-            if (isOrig && hits.length < 3) {
-              const qm = (item.questions || []).find(q => splitLexWords(q).includes(t));
-              if (qm) hits.push(`Q: "${qm.slice(0, 42)}..."`);
-            }
-          }
+          if (bm.qWords.has(t)) { maxW = Math.max(maxW, 3.8); fieldCount++; }
           if (bm.metaWords.has(t)) { maxW = Math.max(maxW, 2.8); fieldCount++; }
           if (bm.bodyWords.has(t)) {
             maxW = Math.max(maxW, 2.0); fieldCount++;
@@ -3949,7 +4045,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
       if (sc > 0 && item.kind === "topic_rollup") sc += 2.2;
       if (sc > 0 && item.is_kb_pattern) sc += 1.5;
-      return { score: sc, hits };
+      return { score: sc, hits, matchedQs };
     }
 
     function getMuveraTables() {
@@ -4341,7 +4437,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           if (!activeSearchTopicKey && idx > 8) return;
         }
         if (!tokens.length || bm.score > 0 || chamfer > 0.24) {
-          candidates.push({ it, bm: bm.score, chamfer, hits: bm.hits, vecReason });
+          candidates.push({ it, bm: bm.score, chamfer, hits: bm.hits, matchedQs: bm.matchedQs || [], vecReason });
         }
       });
 
@@ -4484,7 +4580,95 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         return;
       }
 
-      candidates.slice(0, 30).forEach(({ it, chamfer, hits, vecReason }) => {
+      const packTextCache = window.__kbPackTextCache || (window.__kbPackTextCache = {});
+      async function loadPackText(rawUrl) {
+        if (packTextCache[rawUrl]) return packTextCache[rawUrl];
+        const relMatch = rawUrl.match(/\/(_ai_bundles\/.+)$/);
+        const tryUrls = (window.location.protocol !== "file:" && relMatch) ? [relMatch[1], rawUrl] : [rawUrl];
+        for (const u of tryUrls) {
+          try {
+            const resp = await fetch(u);
+            if (resp.ok) {
+              const txt = await resp.text();
+              packTextCache[rawUrl] = txt;
+              return txt;
+            }
+          } catch (e) {}
+        }
+        return "";
+      }
+
+      function extractPackExcerpts(mdText, qToks) {
+        const lines = String(mdText || "").split(/\r?\n/);
+        const blocks = [];
+        const cleanToks = (qToks || []).filter(t => t.length >= 2);
+        const isHeadingOrQ = ln => /^(?:\d{1,4}[.)]\s+|Q\d{1,4}[.):]\s+|#{1,3}\s+)/.test(ln.trim());
+        const seenRanges = [];
+        for (let i = 0; i < lines.length; i++) {
+          const low = lines[i].toLowerCase();
+          if (!cleanToks.length) {
+            if (isHeadingOrQ(lines[i])) {
+              blocks.push(lines.slice(i, Math.min(lines.length, i + 5)).join("\n"));
+              if (blocks.length >= 4) break;
+            }
+            continue;
+          }
+          const hitCnt = cleanToks.filter(t => low.includes(t)).length;
+          if (!hitCnt) continue;
+          let start = i;
+          while (start > Math.max(0, i - 6) && lines[start].trim() !== "" && !isHeadingOrQ(lines[start])) start--;
+          if (start > 0 && !isHeadingOrQ(lines[start])) start = Math.max(0, i - 2);
+          let end = i + 1;
+          while (end < Math.min(lines.length, i + 7)) {
+            const s = lines[end].trim();
+            if (s === "---" || (end > i + 1 && isHeadingOrQ(lines[end]))) break;
+            end++;
+          }
+          if (seenRanges.some(([a, b]) => !(end <= a || start >= b))) continue;
+          seenRanges.push([start, end]);
+          const snippet = lines.slice(start, end).join("\n").trim();
+          if (snippet) blocks.push({ hitCnt, snippet });
+          if (blocks.length >= 12) break;
+        }
+        if (cleanToks.length && blocks.length && typeof blocks[0] === "object") {
+          blocks.sort((a, b) => b.hitCnt - a.hitCnt);
+          return blocks.slice(0, 5).map(b => b.snippet);
+        }
+        return (typeof blocks[0] === "string") ? blocks : [];
+      }
+
+      // Top Direct Question Matches panel (aggregates highest-scoring exact Q&As across top units)
+      if (qTokObj.origTokens.length) {
+        const topDirectQs = [];
+        const seenDirect = new Set();
+        candidates.slice(0, 12).forEach(({ it, matchedQs }) => {
+          (matchedQs || []).slice(0, 4).forEach(mq => {
+            if (seenDirect.has(mq.q)) return;
+            seenDirect.add(mq.q);
+            topDirectQs.push({ mq, it });
+          });
+        });
+        topDirectQs.sort((a, b) => b.mq.sc - a.mq.sc || b.mq.matched - a.mq.matched);
+        if (topDirectQs.length) {
+          const qPanel = document.createElement("div");
+          qPanel.className = "card";
+          qPanel.style.borderColor = "#10b981";
+          qPanel.innerHTML = `<div class="title">🎯 Exact Question Matches (${Math.min(8, topDirectQs.length)})</div><div class="q-hit-box"></div>`;
+          const qBox = qPanel.querySelector(".q-hit-box");
+          topDirectQs.slice(0, 8).forEach(({ mq, it }) => {
+            const row = document.createElement("div");
+            row.className = "q-hit-item";
+            row.innerHTML = `<div><div>${highlightTermsHtml(mq.q, qTokObj.origTokens)}</div><div class="meta" style="margin-top:2px;">${esc(it.title)}</div></div><div class="btns"><button type="button" class="q-copy-btn">Copy Q</button><button type="button" class="q-copy-btn copy-btn">Copy URL</button></div>`;
+            const [cqBtn, cuBtn] = row.querySelectorAll("button");
+            cqBtn.onclick = () => copyText(mq.q, cqBtn);
+            cuBtn.onclick = () => copyText(it.url + "\n\n" + PROMPT_LINE + "\nQuestion: " + mq.q, cuBtn);
+            qBox.appendChild(row);
+          });
+          root.appendChild(qPanel);
+        }
+      }
+
+      candidates.slice(0, 30).forEach(({ it, chamfer, hits, matchedQs, vecReason }, candIdx) => {
         const isSel = selectedExtraUrls.has(it.url);
         const card = document.createElement("div");
         card.className = "card" + (isSel ? " selected" : "");
@@ -4502,7 +4686,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
         card.innerHTML = `
           <div class="row">
-            <div>
+            <div style="min-width:0;flex:1;">
               <div class="title">${esc(it.title)}</div>
               <div class="meta">${badges} ${esc(it.date)}${trStr}${kbStr}</div>
               <div class="meta">${esc(previewLine)}</div>
@@ -4510,21 +4694,79 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <div class="btns">
               <button type="button" class="copy-btn">Copy</button>
               <button type="button" class="idx-btn copy-btn">+Related</button>
+              <button type="button">🔎 Context</button>
               <button type="button" class="sel-btn ${isSel ? "on" : ""}">${isSel ? "✓ Added" : "+"}</button>
             </div>
           </div>`;
-        const btns = card.querySelectorAll("button");
+
+        if (matchedQs && matchedQs.length) {
+          const qBox = document.createElement("div");
+          qBox.className = "q-hit-box";
+          matchedQs.slice(0, 3).forEach(mq => {
+            const qi = document.createElement("div");
+            qi.className = "q-hit-item";
+            qi.innerHTML = `<span>${highlightTermsHtml(mq.q, qTokObj.origTokens)}</span><button type="button" class="q-copy-btn">Copy Q</button>`;
+            qi.querySelector("button").onclick = (ev) => copyText(mq.q, ev.target);
+            qBox.appendChild(qi);
+          });
+          if (matchedQs.length > 3) {
+            const det = document.createElement("details");
+            det.innerHTML = `<summary>Show +${matchedQs.length - 3} more matched question(s)</summary>`;
+            matchedQs.slice(3).forEach(mq => {
+              const qi = document.createElement("div");
+              qi.className = "q-hit-item";
+              qi.innerHTML = `<span>${highlightTermsHtml(mq.q, qTokObj.origTokens)}</span><button type="button" class="q-copy-btn">Copy Q</button>`;
+              qi.querySelector("button").onclick = (ev) => copyText(mq.q, ev.target);
+              det.appendChild(qi);
+            });
+            qBox.appendChild(det);
+          }
+          card.appendChild(qBox);
+        }
+
+        const ctxBox = document.createElement("div");
+        ctxBox.className = "ctx-box hidden";
+        card.appendChild(ctxBox);
+
+        async function showLiveContext(autoTrigger = false) {
+          if (!autoTrigger && !ctxBox.classList.contains("hidden")) {
+            ctxBox.classList.add("hidden");
+            return;
+          }
+          ctxBox.classList.remove("hidden");
+          ctxBox.textContent = "Loading exact passage...";
+          const md = await loadPackText(it.url);
+          if (mySeq !== searchSeq) return;
+          if (!md) {
+            if (autoTrigger) ctxBox.classList.add("hidden");
+            else ctxBox.textContent = "Unable to load pack text (open via HTTP/GitHub Pages or copy URL above).";
+            return;
+          }
+          const excerpts = extractPackExcerpts(md, qTokObj.origTokens);
+          if (!excerpts.length) {
+            if (autoTrigger) ctxBox.classList.add("hidden");
+            else ctxBox.textContent = md.slice(0, 1400);
+            return;
+          }
+          ctxBox.innerHTML = excerpts.map(ex => `<div style="margin-bottom:8px;padding-bottom:6px;border-bottom:1px dashed #1e293b;">${highlightTermsHtml(ex, qTokObj.origTokens)}</div>`).join("");
+        }
+
+        const btns = card.querySelectorAll(".btns button");
         btns[0].onclick = () => copyText(it.url + "\n\n" + PROMPT_LINE, btns[0]);
         btns[1].onclick = () => {
           const urls = Array.from(new Set([it.url, ...(it.related || []).map(r => r.url)])).slice(0, MAX_URLS);
           copyText(urls.join("\n") + "\n\n" + PROMPT_LINE, btns[1]);
         };
-        btns[2].onclick = () => {
+        btns[2].onclick = () => showLiveContext(false);
+        btns[3].onclick = () => {
           if (selectedExtraUrls.has(it.url)) selectedExtraUrls.delete(it.url);
           else selectedExtraUrls.add(it.url);
           runHybridSearch(false);
           updateMixBar();
         };
+        if (candIdx < 2 && (!matchedQs || !matchedQs.length) && (tokens.length > 0 || queryVecs)) {
+          showLiveContext(true);
+        }
         root.appendChild(card);
       });
     }

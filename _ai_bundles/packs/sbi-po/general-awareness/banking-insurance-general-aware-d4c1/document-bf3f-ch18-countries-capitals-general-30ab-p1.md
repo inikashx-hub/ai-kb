@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 34/35 · 18. Countries, Capitals & General Static GK]
-<!-- Q-MAP: Q1: 18. Countries, Capitals & General Static GK 237 Qs | Q2: 1. Gangtok is the capital of which Indian state? | Q3: 2. Keir Starmer, who visited India on 8-9 October 20 | Q4: 3. Sanae Takaichi Becomes 1st Female Prime Minister  | Q5: 4. Which of the following countries' flag is not in  | Q6: 5. Kohima Capital Which State? | Q7: 6. How many Postal Circles does India Post have for  | Q8: 7. In which year did the Intern -->
+<!-- Q-MAP: Q1: 18. Countries, Capitals & General Static GK 237 Qs | Q2: 1. Gangtok is the capital of which Indian state? → S | Q3: 2. Keir Starmer, who visited India on 8-9 October 20 | Q4: 3. Sanae Takaichi Becomes 1st Female Prime Minister  | Q5: 4. Which of the following countries' flag is not in  | Q6: 5. Kohima Capital Which State? → Nagaland | Q7: 6. How many Postal Circles does India Post have for  | Q8: 7. In which year -->
 
 18. **Countries, Capitals & General Static GK** **237 Qs**
 

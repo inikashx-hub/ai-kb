@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 6/35 · 2. Banking & Financial Awareness]
-<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 237. Negotiable Instrument Act | Q3: 238. Nation housing Act | Q4: 239. Which of the following launched India's first t | Q5: 240. The minimum capital requirements of Foreign Rei | Q6: 241. The Walk-in / Non-customer can remit upto \_\_\ | Q7: 242. Under the notified changes in the prevention of | Q8: 243. Mutual funds have moved the RBI to enhance the  -->
+<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 237. Negotiable Instrument Act → Not provided in sou | Q3: 238. Nation housing Act → Not provided in source | Q4: 239. Which of the following launched India's first t | Q5: 240. The minimum capital requirements of Foreign Rei | Q6: 241. The Walk-in / Non-customer can remit upto \_\_\ | Q7: 242. Under the notified changes in the prevention of | Q8: 243. Mut -->
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
 

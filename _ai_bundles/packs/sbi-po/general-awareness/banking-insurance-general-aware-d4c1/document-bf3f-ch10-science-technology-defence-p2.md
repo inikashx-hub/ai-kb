@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 24/35 · 10. Science, Technology & Defence]
-<!-- Q-MAP: Q1: [Chapter Context: 10. Science, Technology & Defence] | Q2: 120. WHO assigns Greek letters to COVID-19 variants, | Q3: 121. Who is the Comet C/2021 A1 that recently (in De | Q4: 122. Which of the following technologies is used in  | Q5: 123. What is the name of India's 1st Indigenous pist | Q6: 124. Which country is planning to set-up a Nuclear r | Q7: 125. Question related to CNG Tractor | Q8: 126. Which country  -->
+<!-- Q-MAP: Q1: [Chapter Context: 10. Science, Technology & Defence] | Q2: 120. WHO assigns Greek letters to COVID-19 variants, | Q3: 121. Who is the Comet C/2021 A1 that recently (in De | Q4: 122. Which of the following technologies is used in  | Q5: 123. What is the name of India's 1st Indigenous pist | Q6: 124. Which country is planning to set-up a Nuclear r | Q7: 125. Question related to CNG Tractor → Content - htt | Q8: 126 -->
 
 ## [Chapter Context: 10. Science, Technology & Defence]
 

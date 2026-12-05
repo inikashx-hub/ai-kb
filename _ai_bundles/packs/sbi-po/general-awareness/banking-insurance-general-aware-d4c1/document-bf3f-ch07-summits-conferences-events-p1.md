@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 18/35 · 7. Summits, Conferences & Events]
-<!-- Q-MAP: Q1: 7. Summits, Conferences & Events 88 Qs | Q2: 1. Which country hosted the inaugural International  | Q3: 2. In which city was the 17th BRICS Summit, held und | Q4: 3. World Green Economy Summit 2025 held in \_\_\_\_\ | Q5: 4. Maritime week 2025 held in which state? | Q6: 5. What is the theme of the 55th Annual Meeting of t | Q7: 6. The G20 summit in 2025 is held in \_\_\_\_\_\_\_\ | Q8: 7. Which country was electe -->
+<!-- Q-MAP: Q1: 7. Summits, Conferences & Events 88 Qs | Q2: 1. Which country hosted the inaugural International  | Q3: 2. In which city was the 17th BRICS Summit, held und | Q4: 3. World Green Economy Summit 2025 held in \_\_\_\_\ | Q5: 4. Maritime week 2025 held in which state? → Mumbai, | Q6: 5. What is the theme of the 55th Annual Meeting of t | Q7: 6. The G20 summit in 2025 is held in \_\_\_\_\_\_\_\ | Q8: 7. Which country  -->
 
 7. **Summits, Conferences & Events** **88 Qs**
 

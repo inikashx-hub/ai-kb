@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 30/35 · 14. International Organisations & HQ]
-<!-- Q-MAP: Q1: [Chapter Context: 14. International Organisations &  | Q2: 133. Which of the following country is not part of G | Q3: 134. Australia. Answer | Q4: 135. UIIC Headquarters located in | Q5: 136. Where is the headquarters of The International  | Q6: 137. Where is the headquarters of UN-Habitat? | Q7: 138. The headquarters of UNESCO is located in | Q8: 139. Where is the headquarters of the "International -->
+<!-- Q-MAP: Q1: [Chapter Context: 14. International Organisations &  | Q2: 133. Which of the following country is not part of G | Q3: 134. Australia. Answer → 5. Australia; G7 Countries\ | Q4: 135. UIIC Headquarters located in → Chennai | Q5: 136. Where is the headquarters of The International  | Q6: 137. Where is the headquarters of UN-Habitat? → Nair | Q7: 138. The headquarters of UNESCO is located in → Pari | Q8: 139. Where i -->
 
 ## [Chapter Context: 14. International Organisations & HQ]
 

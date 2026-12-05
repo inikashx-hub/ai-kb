@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 3/35 · 1. RBI & Monetary Policy]
-<!-- Q-MAP: Q1: [Chapter Context: 1. RBI & Monetary Policy] | Q2: 201. The current Bank rate? | Q3: 202. The maximum number of Deputy Governors that can | Q4: 203. The Reserve Bank of India (RBI) banned 500 and  | Q5: 204. The bi-monthly policy is decided by which of th | Q6: 205. General Awareness Questions asked in RBI Grade  | Q7: 206. The Reserve Bank of India (RBI) announced a min | Q8: 207. The reserve bank of India has in -->
+<!-- Q-MAP: Q1: [Chapter Context: 1. RBI & Monetary Policy] | Q2: 201. The current Bank rate? → 6% - Covered in ACThe  | Q3: 202. The maximum number of Deputy Governors that can | Q4: 203. The Reserve Bank of India (RBI) banned 500 and  | Q5: 204. The bi-monthly policy is decided by which of th | Q6: 205. General Awareness Questions asked in RBI Grade  | Q7: 206. The Reserve Bank of India (RBI) announced a min | Q8: 207. The res -->
 
 ## [Chapter Context: 1. RBI & Monetary Policy]
 

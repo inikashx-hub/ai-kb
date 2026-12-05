@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 7/35 · 2. Banking & Financial Awareness]
-<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 373. Cross cheque is payable by whom? | Q3: 374. Electronic holding of Shares replaced in paper  | Q4: 375. What was the net profit gained by Public Sector | Q5: 376. The condition when cash is not available in an  | Q6: 377. Which organisation cleared the 'Kalrock-Jalan p | Q7: 378. Which type of code is used in Cheque? | Q8: 379. Which bank launched "Sal -->
+<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 373. Cross cheque is payable by whom? → Darwee | Q3: 374. Electronic holding of Shares replaced in paper  | Q4: 375. What was the net profit gained by Public Sector | Q5: 376. The condition when cash is not available in an  | Q6: 377. Which organisation cleared the 'Kalrock-Jalan p | Q7: 378. Which type of code is used in Cheque? → MICR (M | Q8: 379. Which -->
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
 

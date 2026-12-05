@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 25/35 · 11. Sports & Championships]
-<!-- Q-MAP: Q1: 11. Sports & Championships 159 Qs | Q2: 1. Who among the following Indian archers won the me | Q3: 2. Which country was defeated by India in the Women' | Q4: 3. Which sport is associated with the Irani Cup? | Q5: 4. Which of the following tournaments is NOT associa | Q6: 5. Which city will host the 2030 Commonwealth Games, | Q7: 6. How many medals did India win at the 22nd Asian U | Q8: 7. What was India's final  -->
+<!-- Q-MAP: Q1: 11. Sports & Championships 159 Qs | Q2: 1. Who among the following Indian archers won the me | Q3: 2. Which country was defeated by India in the Women' | Q4: 3. Which sport is associated with the Irani Cup? → C | Q5: 4. Which of the following tournaments is NOT associa | Q6: 5. Which city will host the 2030 Commonwealth Games, | Q7: 6. How many medals did India win at the 22nd Asian U | Q8: 7. What was India's fi -->
 
 11. **Sports & Championships** **159 Qs**
 

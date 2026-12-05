@@ -2,14 +2,6 @@
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-patterns-master.md`
-
-# Examiner Pattern Index: document (1/1 Chapters Ready)
-
-- **1. RBI & Monetary Policy:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-pattern.md
-
-
----
 ## FILE: `distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-pattern.md`
 <!-- Q-MAP: Q1: 1. Chapter Weightage & Year-by-Year Shift (2019–2026 | Q2: Key Evolutionary Shifts: | Q3: 2. Question-Setting Archetypes & Exact Share (cite e | Q4: Archetype 1: Quantitative Thresholds, Prudential Rat | Q5: Archetype 2: Regulatory Tech Platforms, DPI, Portals | Q6: Archetype 3: Monetary Policy Mechanics, Liquidity To | Q7: Archetype 4: Governance, Statutory Acts, Mandates &  | Q8: Archetype 5: RBI Committees, Ro -->
 
@@ -198,3 +190,11 @@ Based directly on recurring themes across all 224 questions, master these 15 hig
 
 ---
 - **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-3.8-flash:medium`
+
+
+---
+## FILE: `distilled/kb/document-bf3fcd-patterns-master.md`
+
+# Examiner Pattern Index: document (1/1 Chapters Ready)
+
+- **1. RBI & Monetary Policy:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-pattern.md

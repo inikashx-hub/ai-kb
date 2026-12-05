@@ -3,7 +3,7 @@
 
 ---
 ## FILE: `chats/document.md` [Part 35/35 · 18. Countries, Capitals & General Static GK]
-<!-- Q-MAP: Q1: [Chapter Context: 18. Countries, Capitals & General  | Q2: 161. Quiz - https://affairscloud.com/current-affairs | Q3: 162. Where is Serum Institute of India located? | Q4: 163. Quiz - https://affairscloud.com/current-affairs | Q5: 164. Quiz - https://affairscloud.com/current-affairs | Q6: 165. Quiz - https://affairscloud.com/current-affairs | Q7: 166. Quiz - https://affairscloud.com/current-affairs | Q8: 167. Qui -->
+<!-- Q-MAP: Q1: [Chapter Context: 18. Countries, Capitals & General  | Q2: 161. Quiz - https://affairscloud.com/current-affairs | Q3: 162. Where is Serum Institute of India located? → Pu | Q4: 163. Quiz - https://affairscloud.com/current-affairs | Q5: 164. Quiz - https://affairscloud.com/current-affairs | Q6: 165. Quiz - https://affairscloud.com/current-affairs | Q7: 166. Quiz - https://affairscloud.com/current-affairs | Q8: 167 -->
 
 ## [Chapter Context: 18. Countries, Capitals & General Static GK]
 
