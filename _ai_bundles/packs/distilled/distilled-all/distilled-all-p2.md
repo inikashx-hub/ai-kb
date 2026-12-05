@@ -2,236 +2,191 @@
 
 
 ---
-## FILE: `distilled/english/Adjectives.md`
-<!-- Q-MAP: Q1: Key Takeaways & Formulas -->
+## FILE: `distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-pattern.md`
+<!-- Q-MAP: Q1: 1. Chapter Weightage & Year-by-Year Shift (2019–2026 | Q2: Key Evolutionary Shifts: | Q3: 2. Question-Setting Archetypes & Exact Share (cite e | Q4: Archetype 1: Quantitative Thresholds, Prudential Rat | Q5: Archetype 2: Regulatory Tech Platforms, DPI, Portals | Q6: Archetype 3: Monetary Policy Mechanics, Liquidity To | Q7: Archetype 4: Governance, Statutory Acts, Mandates &  | Q8: Archetype 5: RBI Committees, Ro -->
 
-# Adjectives (Distilled)
-
-- **Exam/Subj/Topic:** `sbi-po` / `english` / `Adjectives`
-- **Updated:** 2026-12-02 | **Engine:** `gemini-4-hydrogen` | **Segments:** 1
-- **Source:** `chats/english/Adjectives.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/english/Adjectives.md))
-- **Concepts:** adjectives, degrees of comparison, latinate comparatives, osascomp order, determiners and quantifiers, participial adjectives, compound adjectives, error spotting, linking verbs, commonly confused words
-
-## Summary
-This unit comprehensively covers adjective error spotting rules across degrees of comparison, adjective-adverb distinctions, determiners, syntax, participial forms, and commonly confused pairs. Key comparison rules enforce like-with-like comparisons (using 'that of'), excluding the subject with 'other/else', pairing Latin '-ior' adjectives and 'preferable' with 'to', using the positive degree after 'comparatively/relatively', and avoiding grading absolute adjectives like 'unique'. Syntactic rules cover OSASCOMP cumulative ordering, predicative-only 'a-' adjectives versus attributive-only adjectives, postpositive placement ('something interesting', 'adj + enough'), singularized hyphenated compounds ('five-year-old'), plural verbs for 'the + adjective', and predeterminer patterns like 'so/too/as + adj + a/an + noun'. Finally, it distinguishes countable/uncountable quantifiers ('few/little', 'fewer/less' with lump-sum exceptions), '-ing' versus '-ed' participles, and pairs such as 'elder/older', 'farther/further', 'later/latter', 'oral/verbal', and 'mutual/common'.
-
-## Key Takeaways & Formulas
-- Comparison rules: Use 'that of' for like-with-like comparisons, 'other/else' in exclusive comparatives (never with superlatives), 'the + comparative' for two items, positive degree after 'comparatively/relatively', and 'to' (not 'than'/'more') after 'preferable' and Latin '-ior' adjectives (senior, junior, superior, inferior, prior, anterior, posterior).
-- Adjective vs Adverb: Linking and sensation verbs (be, seem, look, feel, smell, taste, sound) take predicate adjectives ('feel bad'), while '-ly' adjectives (friendly, cowardly, miserly, lonely) require 'in a [adj] manner/way' to modify verbs; 'too' denotes negative excess whereas 'very' denotes high degree.
-- Quantifiers & Determiners: 'Few/a few/the few' and 'fewer' take plural countables, while 'little/a little/the little' and 'less' take uncountables (exception: 'less than' for lump sums of time, money, distance, or weight); 'either/neither' apply to two and 'any/none' to three+; 'many a' takes singular noun + singular verb.
-- Syntax & Order: Cumulative adjectives follow OSASCOMP (Determiner-Opinion-Size-Age-Shape-Color-Origin-Material-Purpose) without commas; 'a-' adjectives (asleep, afraid, alone, alive) are predicative-only while 'main, sheer, utter, former, elder' are attributive-only; adjectives follow indefinite pronouns and 'enough' follows adjectives/adverbs.
-- Pre/Post-modifiers & Agreement: Place 'all/both' before possessives/articles ('both my friends'); use 'so/too/as/how + adj + a/an + noun'; keep hyphenated pre-nominal compounds singular ('hundred-rupee note'); treat 'the + adjective' classes ('the poor') as plural without '-s' + plural verb.
-- Participles & Confused Pairs: '-ing' is causative while '-ed' is experiential; distinguish 'elder' (same family, no 'than') vs 'older', 'farther' (distance) vs 'further' (additional), 'later/latest' (time) vs 'latter/last' (order), 'nearest' (distance) vs 'next' (sequence), 'historic' (momentous) vs 'historical', 'economic' vs 'economical', and 'mutual' (reciprocal) vs 'common' (shared).
-
-
----
-## FILE: `distilled/kb/document-bf3fcd-patterns-master.md`
-
-# Examiner Pattern Index: document (1/1 Chapters Ready)
-
-- **1. RBI & Monetary Policy:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-pattern.md
-
-
----
-## FILE: `distilled/Fixing GitHub Actions Workflow Errors.md`
-<!-- Q-MAP: Q1: TL;DR | Q2: Key Concepts, Rules & Formulas | Q3: Final Working Code / Config / Decisions ONLY | Q4: 1. `.github/workflows/build-pdfs.yml | Q5: 2. `render.py` (Tokenization, Merge, >1 MB Delete &  | Q6: 3. `Code.gs` & Deploy Order | Q7: Gotchas & Pitfalls -->
-
-<!-- source-sha256: 50c28dfe5e9dbcaa40afb7026a6edcccf1670ebd86f274ba25f32278e69b2372 -->
-<!-- distill-mode: llm -->
-<!-- distill-model: gemini-4-hydrogen -->
-
-# Fixing GitHub Actions Workflow Errors (Distilled)
-
-> **Source:** `chats/Fixing GitHub Actions Workflow Errors.md` | **Updated:** 2026-11-28 | **Engine:** `gemini-4-hydrogen`
+# Pattern Analysis: 1. RBI & Monetary Policy (document)
 
 ---
 
-## TL;DR
-Fixes a GitHub Actions + Google Apps Script (GAS) AI Studio PDF pipeline—resolving Ubuntu 26.04 WeasyPrint deprecations, PEP 668 errors, GAS lock starvation, and MathJax v3 SVG rendering—and upgrades it to incremental turn-only rendering (`Option A`). By hashing turn prefixes and merging deltas via `pypdf`, follow-up renders cut GitHub Actions minutes by **75%–90%+** and Git history bloat by **~98%**.
+## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
----
+The compendium collates **224 questions** dedicated to **RBI & Monetary Policy** across 64 exam papers between 2019 and 2026. This topic consistently ranks as the single most critical conceptual pillar within Banking General Awareness, averaging 15–20% of banking-specific GA sections.
 
-## Key Concepts, Rules & Formulas
-
-* **Platform Quotas & Limits:**
-  * **GitHub Actions (Free, Private):** **2,000 min/month**, **500 MB** artifacts, **20** concurrent jobs, **4 vCPUs / 16 GB RAM / 14 GB SSD**, **1,000 req/hr** (`GITHUB_TOKEN`). `GET /contents/{path}` fails (`403 too_large`) **> 1 MB** (`PUT` allows 100 MB).
-  * **GAS (Consumer):** **6 min/exec** (220s time guard), **90 min/day** triggers, **20,000 URL Fetch/day**, **50 MB** `UrlFetchApp`/`DriveApp` cap (~**20–35 MB** practical `doPost` JSON/base64 V8 ceiling).
-* **Ubuntu 26.04 & PEP 668:** `libgdk-pixbuf2.0-0` is removed. Install `libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola` + `fc-cache -f`, and pass `--break-system-packages` to `pip` in CI.
-* **GAS Auth & Lock Optimization:** Deploy as **Execute as: Me**, **Who has access: Anyone** via `/exec` (never `/dev`). Use `CacheService` (300s TTL) for scan exclusivity; restrict `LockService` (`waitLock(10000)`) to atomic `PropertiesService` writes.
-* **LaTeX & MathJax v3:** Pin `mathjax-full@3` with `SVG({ fontCache: 'none' })`. Keep `height: auto` off inline math SVGs to preserve `ex` alignment. Stash code blocks and math (`$$...$$`, `\(...\)`, `$...$`) into `\uE000M{i}\uE001` tokens *before* text regexes or CommonMark parsing.
-* **Incremental Turn Hashing (`Option A`):** GAS stores `tc` (turn count) and `th` (SHA-256 of `turns[0..tc-1]`):
-  * `prefixHash === th` & `fullTc === tc` → rename/timestamp update only (**0 GH min**).
-  * `prefixHash === th` & `fullTc > tc` & PDF **< 15 MB** → `mode: 'append'` (renders `turns.slice(tc)`, fetches old PDF, merges with `pypdf`; **~0.7 min** vs. 2.5–9+ min).
-  * Existing PDF **>= 15 MB** → `mode: 'new_part'` (keeps `Part 1`, writes `Part 2.pdf`).
-  * `prefixHash !== th` or missing PDF → `mode: 'full'`.
-
----
-
-## Final Working Code / Config / Decisions ONLY
-
-### 1. `.github/workflows/build-pdfs.yml`
-```yaml
-name: Build AI Studio PDFs
-on:
-  workflow_dispatch:
-permissions:
-  contents: write
-concurrency:
-  group: ai-studio-pdf-renderer
-  cancel-in-progress: false
-jobs:
-  render:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola
-          fc-cache -f
-      - run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests pypdf
-      - run: npm install --no-save --prefix /tmp/mj mathjax-full@3
-      - env:
-          GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }}
-          GAS_SECRET: ${{ secrets.GAS_SECRET }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPO: ${{ github.repository }}
-        run: python3 render.py
+```
++--------------------+------+------+------+------+------+------+------+------+-------+
+| Year               | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Total |
++--------------------+------+------+------+------+------+------+------+------+-------+
+| Questions Collated |  41  |  17  |  23  |  39  |  29  |  33  |  25  |  17  |  224  |
++--------------------+------+------+------+------+------+------+------+------+-------+
 ```
 
-### 2. `render.py` (Tokenization, Merge, >1 MB Delete & Retry)
-* **MathJax Node bridge:** `TeX({ packages: AllPackages })` + `SVG({ fontCache: 'none' })`; log `proc.returncode`/`proc.stderr` on failure (`timeout=120`).
-* **Tokenize safely:** Stash fenced/inline code first, then `$$...$$`, `\( ... \)`, and `$...$` (`(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)`), then restore code before Markdown parsing.
-* **Incremental merge & >1 MB deletion:** Fetch `existingPdfId` via `doPost` (`action: 'get_pdf'`), stitch with `PdfWriter().append(old)` + `append(delta)`, and use `"Cont. · Page " counter(page) " of " counter(pages)` footers. Resolve large job SHAs locally before `DELETE`:
-```python
-p = subprocess.run(['git', 'rev-parse', f'HEAD:{rel_path}'], text=True, capture_output=True, timeout=10)
-sha = p.stdout.strip() if p.returncode == 0 else None
+### Key Evolutionary Shifts:
+- **2019–2021 (Foundational Static & Basic Policy Metrics):** Focus was heavily split between statutory fundamentals (RBI establishment, nationalization year, Deputy Governor counts: **Q145, Q180, Q202**) and introductory operational concepts (NEFT 24×7 batches: **Q169**; MSF: **Q147**; ATM cash-out penalties: **Q158**).
+- **2022–2023 (Prudential Frameworks & Financial Architecture):** A sharp pivot toward systemic risk and regulatory tools—Prompt Corrective Action (PCA) parameters (**Q86, Q117**), CRILC thresholds (**Q113**), Wholesale/Retail CBDC pilots (**Q82, Q92, Q133**), card tokenization (**Q90, Q104**), and strategic frameworks (*Utkarsh 2022/2.0*: **Q93, Q164, Q220**).
+- **2024–2026 (Digital Public Infrastructure, Dynamic Limits & FinTech Governance):** Heavy concentration on operational platforms launched or managed by the RBI—**UDGAM** (**Q57, Q62, Q65, Q76, Q80**), **e-Kuber** (**Q6**), **PRAVAAH** (**Q18**), **ULI** (**Q4**), **NDS-OM** (**Q3**), and **SORR** benchmarks (**Q28, Q33**). Concurrently, micro-numerical adjustments in circulars became primary testing triggers (bulk deposit thresholds: **Q42, Q44, Q58**; coin distribution incentives: **Q1**; UPI Lite & tax limits: **Q46, Q47**; AI ethics via FREE-AI: **Q21, Q29**).
+
+---
+
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
+
+Across the 224 questions, examiner inquiry falls into 5 primary archetypes:
+
 ```
-* **Webhook retries (`timeout=180`):** Retry up to 4× with `attempt * 15`s backoff on `lock timeout` / `timed out`; wrap `resp.json()` in `try/except`.
-
-### 3. `Code.gs` & Deploy Order
-* **`cleanTextArtifacts_`:** Stash code/math tokens, apply `text.replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')`, then restore.
-* **`doPost` guards:** Verify `expectedTc === prev.tc` on `append` to reject stale deltas; skip trashing `prev.p` when `payload.mode === 'new_part'`.
-* **Deploy order:** Commit workflow + `render.py` → update `Code.gs` → **Deploy → Manage deployments → Edit → New version** → run `requeueAllPastChats()` once.
-
----
-
-## Gotchas & Pitfalls
-* **Path & YAML Casing:** Path must be exact lowercase `.github/workflows/build-pdfs.yml` with `workflow_dispatch:` indented 2 spaces; `.github/build-pdfs.yml` or `.GitHub/` causes `422` trigger errors.
-* **Workflow Re-runs (`↻`):** Re-running an old run executes its original commit SHA; trigger a **new** `workflow_dispatch` after committing fixes.
-* **Unpinned `mathjax-full`:** Installing v4 breaks `/js/` requires (moved to `cjs/`/`mjs/`), silently producing gray `.math-fallback` boxes.
-* **Regex & Currency:** Using `\s+\*` instead of `[ \t]+\*` collapses newlines (`:\n* item` → `:* item`). Omitting `(?!\d)` or space lookarounds breaks `$50`–`$100` currency text.
-* **>1 MB Jobs & Part 1 Deletion:** Without `git rev-parse`, >1 MB `jobs/*.json` fail deletion and re-render forever. Unconditionally trashing `prev.p` in `doPost` deletes `Part 1` on `new_part` rollover.
-
-
----
-## FILE: `distilled/Optimizing Two-Step LLM Routing.md`
-<!-- Q-MAP: Q1: TL;DR | Q2: Key Concepts, Rules & Formulas | Q3: Final Working Code / Config / Decisions ONLY | Q4: Gotchas & Pitfalls -->
-
-<!-- source-sha256: 245dda5749c1d74c19a7f19f33edee0f54b0d48313259761029329718697863d -->
-<!-- distill-mode: llm -->
-<!-- distill-model: gemini-4-hydrogen -->
-
-# Optimizing Two-Step LLM Routing (Distilled)
-
-> **Source:** `chats/Optimizing Two-Step LLM Routing.md` | **Updated:** 2026-11-27 | **Engine:** `gemini-4-hydrogen`
-
----
-
-## TL;DR
-Build a $0, unlimited-file RAG pipeline in Google AI Studio Playground by pairing a public GitHub repo (`inikashx-hub/ai-kb`) with **URL Context** in a **Tiered Hybrid** architecture (1-turn static Subject Packs or 2-turn `llms.txt` → content-hashed Cold bundles `<=35 KB`). Automate ingestion from Google Drive via a 3-phase Google Apps Script (GAS) pipeline that converts chats to Markdown, batches private GitHub Actions PDF builds, and debounces `[kb]`/`[core]` syncs every 4 hours.
-
----
-
-## Key Concepts, Rules & Formulas
-
-* **AI Studio URL Context Ceilings:**
-  * **20 URLs max/request**; **34 MB/URL** hard cap, but Playground truncates files above **~35–45 KB**. Never auto-crawls URLs found inside another URL in the same turn.
-  * GitHub Raw CDN caches `/main/` URLs for **~5 minutes**; content-hashing Cold files (`cold-<group>.<8-char-md5>.md`) forces fresh fetches once `llms.txt` updates.
-* **Bundle & Indexing Thresholds (`build-kb.py`):**
-  * `MAX_COLD_BYTES = 35_000` (split target `MAX_PART_BYTES - 1500`), `MAX_RECENT_FILE_BYTES = 25_000`, `MAX_RECENT_TOTAL_BYTES = 40_000`, `RECENT_DAYS = 14`. Allowed: `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, `.py`, `.ts`, `.js`.
-  * **1-Turn Packs (`packs-list.txt`):** Hash-free `_ai_bundles/packs/<name>-p<idx>.md` (`<250 KB`, `~3–7` URLs, always `<20`). **2-Turn Routing:** Turn 1 pins `hot-core.md`, `hot-recent.md`, `llms.txt` → model outputs **1–8** Cold URLs in one fenced `text` block → paste in Turn 2.
-  * **Chapter-Aware Splitting:** Extracts `(num, title)` TOC from first `25,000` chars; `match_known_chapter()` updates active chapter only after `answer:` appears and only when `len(hits) == 1` (excluding `answer:`, `?`, ` exam `), carrying `## [Chapter Context: <title>]` onto continuation chunks.
-* **Scaling, Quotas & GAS 3-Phase Debouncing:**
-  * **Quotas:** Public `ai-kb` Actions = unlimited; private `AI-Studio-pdf-worker` = **2,000 min/mo** (jobs round up to full minutes; batching + `actions/cache` cuts 50 chats/day from `3,000` to `~180–360 min/mo`). GAS = **90 min/day**, **6 min/run**, **20,000 UrlFetch/day**, **500 KB** `ScriptProperties` (~230 B/chat ≈ 2,000 chats).
-  * **Phase 1 (MD, 120s guard):** Incremental scan (`modifiedDate > sinceIso` with **5-min overlap**); parses `chunkedPrompt.chunks` or `contents`, merges consecutive same-role/type items, wraps thoughts in `<details>`, formats timestamps `YYYY-MM-DD HH:MM UTC`.
-  * **Phase 2 (PDF, 190s guard):** **25 min** idle debounce, **4h** batch dispatch (max 6 runs/day), `MAX_SINGLE_PDF_BYTES = 15 MB`.
-  * **Phase 3 (KB Sync, 240s guard):** **15 min** idle debounce, **4h** batch commit (`KB_MAX_BATCH_FILES = 25`). `[kb]` → `chats/<path>/<name>.md`, `[core]` → `core/<name>.md`; any `KB`/`[KB]` folder syncs all nested items.
-
----
-
-## Final Working Code / Config / Decisions ONLY
-
-**Playground & Turn-1 Pin:** Set **URL context = ON**, **Grounding with Google Search = OFF**. Paste in User Turn 1:
-```text
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms.txt
++--------------------------------------------------------------+----------+------------+
+| Question Archetype                                           |  Count   | Percentage |
++--------------------------------------------------------------+----------+------------+
+| 1. Quantitative Thresholds, Prudential Ratios & Directives   |  71 Qs   |   31.7%    |
+| 2. Regulatory Tech Platforms, DPI, Portals & Digital Rupee   |  48 Qs   |   21.4%    |
+| 3. Monetary Policy Mechanics, Liquidity Tools & Benchmarks   |  38 Qs   |   17.0%    |
+| 4. Governance, Statutory Acts, Mandates & Penalties          |  36 Qs   |   16.1%    |
+| 5. RBI Committees, Roadmaps, Macro Surveys & Publications    |  31 Qs   |   13.8%    |
+| Total                                                        | 224 Qs   |   100.0%   |
++--------------------------------------------------------------+----------+------------+
 ```
 
-**Custom Packs (`packs.json`, strict JSON `fnmatch` wildcards) + Workflow (`.github/workflows/build-kb.yml`):**
-```json
-{
-  "economy-and-schemes": ["ch01-*", "ch03-*", "ch04-*"],
-  "math-and-core": ["core", "study-chats"]
-}
-```
-```yaml
-on:
-  push:
-    branches: ["main"]
-    paths: ["chats/**", "core/**", "build-kb.py", "packs.json"]
-  workflow_dispatch:
-permissions: { contents: write }
-jobs:
-  build-bundles:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - run: python3 build-kb.py
-      - run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add _ai_bundles/
-          git diff --staged --quiet || (git commit -m "chore: rebuild AI knowledge bundles [skip ci]" && git push)
-```
+### Archetype 1: Quantitative Thresholds, Prudential Ratios & Directives (31.7%, 71 Qs)
+The examiner tests the exact numerical parameters published in RBI circulars and statutory guidelines.
+- **PSL & Priority Credit Targets:** UCB target of 60% (**Q5**), SFB target of 75% (**Q53**), weaker sections eligibility (**Q155**), PSL non-applicability/applicability (**Q40**), PSL shortfall non-allocation to MUDRA (**Q132**).
+- **Deposit & Remittance Thresholds:** Liberalised Remittance Scheme (LRS) USD 250,000 ceiling (**Q19, Q54, Q60, Q108**); bulk deposit revisions to Rs 3 crore for SCBs (**Q44, Q58**) vs. Rs 1 crore for LABs (**Q42**); non-callable term deposits Rs 1 crore (**Q101**); Indo-Nepal remittance limit of Rs 50,000 (**Q56**); unclaimed deposit inactivity duration of 10 years (**Q65**).
+- **Statutory Liquidity & Capital Norms:** Daily maintenance of SLR (**Q12**); maximum statutory SLR cap of 40% (**Q55**); prevailing SLR rate 18% (**Q118**); NBFC CRAR of 9% (**Q116**); RRB CRAR of 9% (**Q175**); Small Finance Bank on-tap licensing capital of Rs 200 crore (**Q153, Q206**); UCB voluntary conversion capital of Rs 100 crore (**Q168**); Infrastructure Finance Company Net Owned Fund (NOF) requirement of Rs 300 crore (**Q30**).
+- **Operational Fee & Incentive Directives:** Coin distribution scheme incentive of Rs 65 per bag (**Q1**); soiled note exchange incentive (**Q25**); free metro other-bank ATM transactions set at 3 (**Q11**); ATM cash-out penalty of Rs 10,000 for outages exceeding 10 hours/month (**Q158**); ATM interchange hike to Rs 17 (**Q148**); property documents return timeline within 30 days of loan payoff (**Q64**); DRI housing loan top-up of Rs 20,000 for SC/ST beneficiaries (**Q8**).
+- **Other representative Qs:** **Q13, Q39, Q46, Q47, Q69, Q77, Q84, Q85, Q96, Q109, Q113, Q141, Q151, Q154, Q165, Q166, Q170, Q171, Q172, Q173, Q174, Q190, Q191, Q198, Q201, Q213, Q224**.
 
-**PDF Worker Cache (`.github/workflows/build-pdfs.yml`):** Cache `/tmp/apt-cache`, `~/.cache/pip`, and `/tmp/mj/node_modules` (`mathjax-full@3`) via `actions/cache@v4`, installing WeasyPrint/Pango/Emoji fonts with `apt-get -o Dir::Cache::Archives=/tmp/apt-cache`.
+### Archetype 2: Regulatory Tech Platforms, DPI, Portals & Digital Rupee (21.4%, 48 Qs)
+Tests the architecture, operating systems, and technological infrastructure created or supervised by the RBI.
+- **Portals & Infrastructure Ownership:** Unified Lending Interface (ULI) owned by RBI (**Q4**); Negotiated Dealing System - Order Matching (NDS-OM) owned by RBI (**Q3**); e-Kuber utilized for DEAF transfers (**Q6**); PRAVAAH portal for licensing/approvals (**Q18**); UDGAM portal for tracing unclaimed deposits (**Q57, Q62, Q76, Q80**); DAKSH SupTech platform (**Q128**); CMS (Complaint Management System) (**Q221**); CISBI for co-operative banks (**Q207**).
+- **CBDC (Digital Rupee - e₹):** Participating pilot banks (**Q10, Q92**); wallet rules (no minimum balance required: **Q24**); wholesale segment (e₹-W) restricted to secondary trade in G-Secs (**Q133**); general CBDC statements (**Q82, Q139**).
+- **Digital Infrastructure & Cybersecurity:** ReBIT as the IT/cyber-security arm (**Q9**); Digital Payments Index (DPI) base year March 2018 and parameters (**Q66, Q78**); Tokenization guidelines (**Q90, Q104**); FREE-AI 7-sutra framework (**Q21**); RegTech/AI-ML adoption (**Q97**); PIDF scheme extension (**Q98, Q161**).
+- **Other representative Qs:** **Q48, Q51, Q72, Q74, Q167, Q178, Q197, Q210, Q212, Q215, Q223**.
 
-**GAS Config, Secrets & Entrypoints:** Store `GITHUB_TOKEN`, `AI_KB_TOKEN` (`Contents: Read & write` on `ai-kb`), and `CALLBACK_SECRET` in `ScriptProperties`. Manual triggers: `flushPendingPdfsNow()`, `flushKbSyncNow()`, `requeueAllPastChats()`.
-```javascript
-const CONFIG = {
-  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
-  MD_FOLDER_NAME: 'AI Studio Markdown', PDF_FOLDER_NAME: 'AI Studio PDF',
-  GITHUB_OWNER: 'inikashx-hub', GITHUB_REPO: 'AI-Studio-pdf-worker', GITHUB_BRANCH: 'main',
-  KB_GITHUB_OWNER: 'inikashx-hub', KB_GITHUB_REPO: 'ai-kb', KB_GITHUB_BRANCH: 'main',
-  KB_FOLDER_NAME: 'KB', KB_TAG_REGEX: /\[kb\]/i, KB_CORE_TAG_REGEX: /\[core\]/i,
-  KB_IDLE_MINUTES: 15, KB_BATCH_HOURS: 4, KB_MAX_BATCH_FILES: 25,
-  PDF_IDLE_MINUTES: 25, PDF_BATCH_HOURS: 4, MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024
-};
-```
+### Archetype 3: Monetary Policy Mechanics, Liquidity Tools & Benchmarks (17.0%, 38 Qs)
+Focuses on operational monetary instruments, transmission channels, and committee mandates.
+- **Policy Tools & Overnight Facilities:** Reverse Repo as liquidity absorption mechanism (**Q2**); Standing Deposit Facility (SDF) overnight parking tenure (**Q15**); Marginal Standing Facility (MSF) for overnight commercial bank borrowing (**Q147**); Incremental CRR (I-CRR) phased release mechanics (**Q77**); Bank Rate adjustments (**Q85, Q127, Q201**).
+- **Benchmarks & Inflation Targets:** Secured Overnight Rupee Rate (SORR) acronym ("O" = Overnight) and committee linkage (**Q28, Q33**); CPI inflation target band of 4% ± 2% (**Q70**); external benchmark interest rate 3-month revision cycle (**Q173**); bi-monthly policy mandate (**Q204**).
+- **MPC Governance & Macro Forecasts:** MPC chairperson (RBI Governor: **Q192**); MPC meeting schedules (**Q105, Q152**); GDP growth revisions and rationale (**Q16, Q144**); Consumer inflation levels (**Q179**); TLTRO operations (**Q183**).
+- **Other representative Qs:** **Q89, Q100, Q119, Q120, Q121, Q122, Q123, Q194, Q208, Q209**.
+
+### Archetype 4: Governance, Statutory Acts, Mandates & Penalties (16.1%, 36 Qs)
+Tests the legal architecture of banking regulation, board composition, and punitive actions.
+- **Statutory Law & Capital Structure:** Reserve Bank of India Act, 1934 Section 42 governing CRR (**Q181**); Second Schedule inclusion criteria (**Q124, Q136, Q177**); Payment and Settlement Systems Act, 2007 designation (**Q26**); FEMA regulation under RBI and ED investigation (**Q37**); RBI initial paid-up capital of Rs 5 crore (**Q52**); RBI nationalization year 1949 (**Q145**); RBI accounting year alignment to April–March (**Q149**).
+- **Board Structure & Governance:** Maximum number of Deputy Governors = 4 (**Q180, Q202**); Board of Directors tenure = 4 years (**Q31, Q61**); mandate for at least 2 Whole Time Directors (MD & CEO) on private bank boards (**Q103**).
+- **Ombudsman Jurisdiction:** Regulated entity exclusions from Ombudsman (Local Area Banks: **Q71**); branch count thresholds for Internal Ombudsman (**Q195**); Internal Ombudsman for CICs (**Q134**) and large NBFCs (**Q125**); CRPC Chandigarh location (**Q142**).
+- **Regulatory Penalties & Crackdowns:** Ban on onboarding customers for Paytm Payments Bank (**Q91, Q99**); Rs 12.19 crore fine on ICICI Bank (**Q102**); Rs 5 crore on Bank of Baroda for soiled note remittance shortfalls (**Q67**); penalties on NBFCs (Navi, Asirvad, Arohan, DMI) (**Q50**); penalties on White Label ATM deployers (TCPSL: **Q126**; Vakrangee: **Q129**).
+- **Other representative Qs:** **Q20, Q22, Q23, Q110, Q115, Q135, Q137, Q186, Q211, Q216**.
+
+### Archetype 5: RBI Committees, Roadmaps, Macro Surveys & Publications (13.8%, 31 Qs)
+Evaluates high-level working groups, institutional roadmaps, and recurring official publications.
+- **Committees & Working Group Heads:** Pushpak Bhattacharyya (FREE-AI: **Q29**); Ramanathan Subramanian (MIBOR/SORR: **Q33**); K.V. Kamath (Covid-19 Stress Resolution: **Q59, Q143**); VG Kannan (ATM Interchange: **Q184**); U.K. Sinha (MSME Framework: **Q185**); T.N. Manoharan (Secondary Market for Corporate Loans: **Q187, Q189, Q218**); Dr. Harsh Vardhan (Housing Finance Securitisation: **Q188, Q219**); Tapan Ray (Core Investment Companies: **Q214**).
+- **Institutional Strategy Roadmaps:** Utkarsh 2022 and Utkarsh 2.0 medium-term strategic frameworks (**Q93, Q164, Q220**); Payments Vision 2025 anchor goalposts and 4Es (**Q51, Q72**); National Strategy for Financial Inclusion / Education (**Q49, Q94, Q156**).
+- **Surveys & Routine Publications:** Inflation Expectations Survey of Households (IESH) covering 19 cities (**Q35, Q88**); Consumer Confidence Survey (**Q95**); OBICUS (Order Books, Inventories and Capacity Utilisation Survey) (**Q140**); Report on Trend and Progress of Banking in India published annually (**Q7, Q63**); Report on Currency and Finance (**Q17**); Financial Stability Report (FSR) frequency and findings (**Q112, Q200**); KLEMS database K=Capital (**Q87**).
 
 ---
 
-## Gotchas & Pitfalls
-* **URL Context Constraints:** URLs placed only in System Instructions are never fetched—always include them in a **User** message. Use `raw.githubusercontent.com` (never `/blob/`), and never push private data to public `ai-kb`.
-* **Action Loops & Repo Bloat:** Enable *Read and write permissions* in Repo Settings → Actions; keep `paths:` + `[skip ci]`, batch commits (4h), and never commit `.pdf` files.
-* **Index & JSON Limits:** If `llms.txt` nears `~30–35 KB`, drop `Preview:` lines or use a 2-level index; `packs.json` disallows comments and trailing commas.
-* **GAS & Drive Quirks:** Drive treats `/` in a folder name literally (`.split('/')` required). `formatTurnsMd_` drops `image_b64`/`image_drive` items; PDFs/Google Docs inside `[KB]` folders do not sync. Never use `Deploy → New deployment` (breaks `GAS_WEBHOOK_URL`)—always edit the existing deployment.
+## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
+The 224 questions exhibit distinct structural filters based on target cadre and institution:
+
+```
++---------------------------+-----------------------------------+-----------------------------------+-----------------------------------+
+| Metric                    | SBI PO / IBPS PO Mains            | SBI Clerk / IBPS Clerk Mains      | RRB Officer / Clerk Mains         |
++---------------------------+-----------------------------------+-----------------------------------+-----------------------------------+
+| Complexity & Framing      | Multi-statement, contextual rationale| Single-parameter, specific term   | Direct statutory definitions,     |
+|                           | (e.g., Q16, Q130, Q134)           | or limit recall (e.g., Q44, Q47)  | acronyms & dates (e.g., Q9, Q26)  |
++---------------------------+-----------------------------------+-----------------------------------+-----------------------------------+
+| Numeric vs Conceptual     | 40% Numerical / 60% Frameworks    | 65% Numerical / 35% Procedural    | 50% Statutory / 50% Basic Limits  |
++---------------------------+-----------------------------------+-----------------------------------+-----------------------------------+
+| Primary Focus Sub-topics  | - Digital Public Infra (ULI, NDS) | - Operational limits (UPI, LRS)   | - Institutional architecture      |
+|                           | - Basel III & Prudential Norms    | - Product specs (Bonds, Deposits) | - Priority Sector Lending targets |
+|                           | - Board governance & SupTech      | - Ombudsman & Unclaimed funds     | - Basic currency management       |
++---------------------------+-----------------------------------+-----------------------------------+-----------------------------------+
+```
+
+### 1. SBI PO & IBPS PO Mains: Rationale, Governance & Systemic Infrastructure
+- Focuses on structural reforms, governance, and macroeconomic mechanisms rather than mere static facts.
+- Probes the *purpose* behind changes: *Why* RBI raised the GDP forecast (**Q16: Expected domestic economic activity**); *Who owns* financial market backbones (**Q3: NDS-OM; Q4: ULI**); *What exact segment* CBDC-Wholesale covers (**Q133: Secondary trade in G-Secs**); *Where* shortfall in PSL cannot be parked (**Q132: Not MUDRA**).
+- Probes detailed board governance mandates: requiring at least two Whole Time Directors (WTDs) on private bank boards (**Q103**) and exact terms under Unhedged Foreign Currency Exposure (UFCE) directions (**Q130**).
+
+### 2. SBI Clerk & IBPS Clerk Mains: Thresholds, Acronyms & Transaction Rules
+- Focuses heavily on customer-facing thresholds, micro-limits, and definitions.
+- Direct limit questions: Bulk deposit ceiling raised from Rs 2 cr to Rs 3 cr (**Q44**); offline UPI Lite upper limit of Rs 500 (**Q46**); UPI tax transaction limit of Rs 5 lakh (**Q47**); spread of Floating Rate Savings Bonds over NSC of 0.35% (**Q69**); 10-year period for unclaimed deposit classification (**Q65**); maximum SLR rate of 40% (**Q55**).
+- Acronym and feature drilling: Expansion of letters in SORR (**Q28: "O" = Overnight**); KLEMS (**Q87: "K" = Capital**); DEAF (**Q159: "A" = Awareness**); and anchor pillars of Payments Vision (**Q51, Q72**).
+
+### 3. RRB Officer Scale-I & Office Assistant Mains: Statutory Basics & Rural Banking Alignment
+- Heavy concentration on PSL categorizations, institutional mandates, and foundational operational knowledge.
+- Agricultural loan collateral-free ceiling of Rs 1.6 lakh (**Q154**); weaker section compositions under PSL (**Q155**); RRB CRAR norm of 9% (**Q175**); payment systems regulator under PSS Act 2007 (**Q26**); RBI IT subsidiary ReBIT (**Q9**); and defining physical note conditions such as soiled notes (**Q138**).
 
 ---
-## FILE: `distilled/README.md`
 
-<!-- source-sha256: a5a3a81cdc9800977f2a30c5281ffca0fadf5b42593efdf76fa0697670c2b3d5 -->
-<!-- distill-mode: compact -->
-<!-- distill-model: none -->
+## 4. Recurring Examiner Traps & Elimination Rules
 
-# Knowledge Base (Distilled)
+Analysis of the 224 questions reveals systematic traps engineered into answer options:
 
-> **Source:** `chats/README.md` | **Engine:** `none`
+### 1. The Entity Ownership Confusion Trap
+- **The Trap:** Conflating infrastructure developed/promoted by RBI with entities operated by NPCI, CCIL, or SEBI.
+- **Evidence:** 
+  - **Q3:** NDS-OM is owned by **RBI**, not CCIL.
+  - **Q4:** ULI is owned by **RBI**, not NPCI or MeitY.
+  - **Q26:** PSS Act 2007 regulator is **RBI**, not NPCI.
+- **Elimination Rule:** Any Core Digital Public Credit Infrastructure (ULI, Public Credit Registry) or Wholesale Sovereign Debt Settlement platform (NDS-OM, e-Kuber) is directly attributable to **RBI**. Retail payment settlement rails (UPI, IMPS, AePS, NETC) belong to **NPCI**.
+
+### 2. The Granular Acronym Dissection Trap
+- **The Trap:** Asking for a specific interior letter rather than the full acronym, inserting plausible financial words.
+- **Evidence:**
+  - **Q28 (SORR):** "O" stands for **Overnight** (Secured Overnight Rupee Rate), not "Open" or "Official".
+  - **Q87 (KLEMS):** "K" stands for **Capital** (from German/economic notation *Kapital*), not "Knowledge".
+  - **Q159 (DEAF):** "A" stands for **Awareness**, not "Administration" or "Action".
+- **Elimination Rule:** In central bank metrics, "O" almost uniformly denotes **Overnight** (SORR, OMO, Overnight LAF). "E" in developmental acronyms denotes **Education** or **Empowerment**.
+
+### 3. The Entity-Tier Limit Divergence Trap
+- **The Trap:** Testing differential regulatory thresholds where numbers changed for commercial banks but remained distinct for cooperative/local banks.
+- **Evidence:**
+  - **Q5 vs Q53:** PSL target for Urban Co-operative Banks is **60%** (**Q5**), whereas for Small Finance Banks it is **75%** (**Q53**).
+  - **Q42 vs Q44/Q58:** Bulk deposit threshold was revised to **Rs 3 crore** for Scheduled Commercial Banks (**Q44, Q58**), but fixed at **Rs 1 crore** for Local Area Banks (LABs) (**Q42**).
+- **Elimination Rule:** When answering bulk deposit or PSL questions, immediately check the regulated entity prefix: Scheduled Commercial Banks (SCBs) get the higher threshold (Rs 3 cr / 40%), while SFBs have elevated priority quotas (75%) and LABs retain smaller base thresholds (Rs 1 cr).
+
+### 4. Ombudsman Jurisdiction Exclusions
+- **The Trap:** Framing questions asking which entity is *excluded* from the Integrated Ombudsman Scheme.
+- **Evidence:**
+  - **Q71:** RBI Ombudsman does *not* cover **Local Area Banks (LABs)**.
+  - **Q195:** Internal Ombudsman requirement is mandatory only for banks with **10 or more** banking outlets (excluding RRBs).
+  - **Q125:** NBFC Internal Ombudsman applies strictly to deposit-taking NBFCs or non-deposit NBFCs with asset size **≥ Rs 5,000 crore**.
+- **Elimination Rule:** If "Local Area Bank" or "Regional Rural Bank" appears in an Ombudsman application question, it is almost certainly the exempt entity.
+
+### 5. Temporal / Periodic Recurrence Distortions
+- **The Trap:** Testing publication frequency or survey coverage where candidates confuse quarterly, bi-monthly, and annual periods.
+- **Evidence:**
+  - **Q7:** *Trend and Progress of Banking in India* is **Annual**, not bi-monthly.
+  - **Q17:** *Report on Currency and Finance* is **Annual**.
+  - **Q173:** External Benchmark lending rate adjustments must occur at least once every **3 months**.
+  - **Q35 & Q88:** Inflation Expectations Survey of Households (IESH) is conducted across **19 cities**, not 15 or 25.
 
 ---
 
-# Knowledge Base
+## 5. High-Yield Revision Checklist
+
+Based directly on recurring themes across all 224 questions, master these 15 high-frequency nodes:
+
+- [ ] **Quantitative Benchmarks & Thresholds:**
+  - Bulk Deposit definition: **Rs 3 Crore** for SCBs (**Q44, Q58**); **Rs 1 Crore** for LABs (**Q42**).
+  - LRS Annual Limit: **USD 250,000** per financial year for resident individuals (**Q19, Q54, Q108**).
+  - CD Minimum Maturity: **7 days** (**Q13**); Non-callable Term Deposit minimum: **Rs 1 Crore** (**Q101**).
+  - Collateral-Free Agricultural Credit: **Rs 1.6 Lakh** (**Q154**); Unclaimed Deposit definition: **10 years** unoperated (**Q65**).
+  - Clean Note Policy/ATM: Cash-out penalty of **Rs 10,000** per ATM for outages > **10 hours/month** (**Q158**); Soiled coin bag distribution incentive: **Rs 65/bag** (**Q1**).
+
+- [ ] **Key Committees & Chairpersons:**
+  - **Pushpak Bhattacharyya:** Framework for Ethical Artificial Intelligence (FREE-AI) (**Q29**).
+  - **Ramanathan Subramanian:** MIBOR Benchmark Replacement / SORR Introduction (**Q33**).
+  - **K.V. Kamath:** Covid-19 Stress Resolution Framework Committee (**Q59, Q143**).
+  - **U.K. Sinha:** MSME Economic/Regulatory Review Panel (**Q185**).
+  - **T.N. Manoharan:** Secondary Market for Corporate Loans Development Task Force (**Q187, Q189, Q218**).
+  - **Dr. Harsh Vardhan:** Housing Finance Securitisation Market (**Q188, Q219**).
+  - **VG Kannan:** ATM Interchange Fee Structure Review (**Q184**).
+  - **Tapan Ray:** Core Investment Companies (CIC) Regulatory Framework (**Q214**).
+
+- [ ] **Key Digital Platforms & Portals:**
+  - **UDGAM Portal:** Centralized portal to track Unclaimed Deposits across multiple banks (**Q57, Q62, Q76, Q80**).
+  - **PRAVAAH:** Web-based portal for regulatory approvals, licenses, and authorisations (**Q18**).
+
+---
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-3.8-flash:medium`
