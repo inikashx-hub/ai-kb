@@ -57,8 +57,8 @@ U38: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 U39: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-bf3f-ch17-art-culture-heritage-p1.md
 U40: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-bf3f-ch18-countries-capitals-general-30ab-p1.md
 U41: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/banking-insurance-general-aware-d4c1/document-bf3f-ch18-countries-capitals-general-30ab-p2.md
-U42: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-e301-index.md
-U43: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-e301-p42.md
+U42: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-bdb1-index.md
+U43: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-bdb1-p42.md
 U44: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-index.md
 U45: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p13.md
 U46: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/optimizing-two-step-llm-routing/chat-optimizing-two-step-llm-r-631d-04cc-index.md

@@ -2,8 +2,8 @@
 # INSTRUCTIONS: Do NOT browse nested links yet. Output ONE code block with ONLY the 1 to 14 most relevant full URLs from [URL_TABLE] / [TOPIC_MASTERY] / [KB_PATTERNS] / [SUBJECT_CATALOGS].
 
 [URL_TABLE]
-U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-e301-index.md
-U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-e301-p42.md
+U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-bdb1-index.md
+U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieval/chat-ai-knowledge-bundle-index-f37c-bdb1-p42.md
 U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous/distilled-miscellaneous-p1.md
 U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-index.md
 U5: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/fixing-github-actions-workflow-fddd/chat-fixing-github-actions-wor-fddd-bddb-p13.md
