@@ -16,6 +16,8 @@ try:
 except ImportError:
     ZoneInfo = None
 
+from gemini_keys import GeminiKeyRing, is_auth_or_key_error
+
 
 def env_str(name: str, default: str = "") -> str:
     val = os.environ.get(name)
@@ -1171,11 +1173,15 @@ def classify_429_error(full_err_txt: str) -> tuple[bool, float]:
 def call_gemini_pack(
     pack_units: list[dict],
     model_specs: list[tuple[str, str]],
-    api_key: str,
+    api_key: str | GeminiKeyRing,
     disabled_models: set[str],
     rpm_limited_counts: Counter,
     quota_state: dict,
 ) -> tuple[list[dict] | None, str]:
+    key_ring = GeminiKeyRing.coerce(api_key)
+    if not key_ring.has_usable_keys():
+        return None, "extractive"
+
     payload_blocks = []
     for idx, u in enumerate(pack_units, 1):
         trimmed = trim_unit_text(u["text"])
@@ -1204,102 +1210,126 @@ def call_gemini_pack(
             f"{urllib.parse.quote(model)}:generateContent"
         )
 
-        use_thinking = True
-        transient_retries = 0
-        max_attempts = 4
-        for _ in range(max_attempts):
-            gen_cfg: dict = {
-                "responseMimeType": "application/json",
-                "responseSchema": RESPONSE_SCHEMA,
-            }
-            if use_thinking and thinking_lvl:
-                gen_cfg["thinkingConfig"] = {"thinkingLevel": thinking_lvl}
+        candidate_indices = key_ring.iter_candidate_indices(model)
+        if not candidate_indices:
+            disabled_models.add(model)
+            continue
 
-            body = json.dumps({
-                "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": gen_cfg,
-            }).encode("utf-8")
+        model_not_found = False
+        for k_pos, key_idx in enumerate(candidate_indices):
+            cur_key = key_ring.key_at(key_idx)
+            use_thinking = True
+            transient_retries = 0
+            max_attempts = 4
+            for _ in range(max_attempts):
+                gen_cfg: dict = {
+                    "responseMimeType": "application/json",
+                    "responseSchema": RESPONSE_SCHEMA,
+                }
+                if use_thinking and thinking_lvl:
+                    gen_cfg["thinkingConfig"] = {"thinkingLevel": thinking_lvl}
 
-            req = urllib.request.Request(
-                url,
-                data=body,
-                headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-                method="POST",
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=180) as resp:
-                    raw = json.loads(resp.read().decode("utf-8"))
-                record_quota_hit(quota_state, model, exhausted=False)
+                body = json.dumps({
+                    "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": gen_cfg,
+                }).encode("utf-8")
 
-                cands = raw.get("candidates") or []
-                c0 = cands[0] if cands and isinstance(cands[0], dict) else {}
-                finish_reason = str(c0.get("finishReason", ""))
-                parts = (c0.get("content") or {}).get("parts") or []
-                cand = "".join(
-                    p["text"]
-                    for p in parts
-                    if isinstance(p, dict) and p.get("text") and not p.get("thought")
+                req = urllib.request.Request(
+                    url,
+                    data=body,
+                    headers={"Content-Type": "application/json", "x-goog-api-key": cur_key},
+                    method="POST",
                 )
-                if not cand or finish_reason == "MAX_TOKENS":
-                    print(f"[WARN] Model {model} incomplete response (finishReason={finish_reason!r}, chars={len(cand)})")
+                try:
+                    with urllib.request.urlopen(req, timeout=180) as resp:
+                        raw = json.loads(resp.read().decode("utf-8"))
+                    key_ring.mark_success(key_idx, model)
+                    record_quota_hit(quota_state, model, exhausted=False)
+
+                    cands = raw.get("candidates") or []
+                    c0 = cands[0] if cands and isinstance(cands[0], dict) else {}
+                    finish_reason = str(c0.get("finishReason", ""))
+                    parts = (c0.get("content") or {}).get("parts") or []
+                    cand = "".join(
+                        p["text"]
+                        for p in parts
+                        if isinstance(p, dict) and p.get("text") and not p.get("thought")
+                    )
+                    if not cand or finish_reason == "MAX_TOKENS":
+                        print(f"[WARN] Model {model} incomplete response (finishReason={finish_reason!r}, chars={len(cand)})")
+                        break
+
+                    parsed = extract_json_payload(cand)
+                    if isinstance(parsed, dict):
+                        items = parsed.get("items") or []
+                    elif isinstance(parsed, list):
+                        items = parsed
+                    else:
+                        items = []
+                    if isinstance(items, list) and items:
+                        return items, f"{model}:{thinking_lvl.lower()}" if use_thinking else model
+                    break
+                except urllib.error.HTTPError as e:
+                    full_err = e.read().decode("utf-8", errors="ignore")
+                    print(f"[WARN] Model {model} ({thinking_lvl}, {key_ring.label(key_idx)}) HTTP {e.code}: {full_err[:420]}")
+                    if is_auth_or_key_error(e.code, full_err):
+                        key_ring.mark_auth_failed(key_idx)
+                        if key_ring.all_auth_failed():
+                            print("[ERROR] All configured Gemini API keys failed authentication; disabling API calls for this run.")
+                            for m_all, _ in model_specs:
+                                disabled_models.add(m_all)
+                            return None, "extractive"
+                        break
+                    if e.code == 404:
+                        disabled_models.add(model)
+                        model_not_found = True
+                        break
+                    if e.code == 400 and use_thinking and any(tok in full_err.lower() for tok in ("thinking", "budget", "level")):
+                        use_thinking = False
+                        continue
+                    if e.code == 429:
+                        is_daily, retry_sec = classify_429_error(full_err)
+                        if is_daily:
+                            all_keys_done = key_ring.mark_model_exhausted(key_idx, model)
+                            if all_keys_done:
+                                print(f"[INFO] Disabling {model} for remainder of Pacific day (daily quota reached on all keys).")
+                                disabled_models.add(model)
+                                record_quota_hit(quota_state, model, exhausted=True)
+                            else:
+                                print(f"[INFO] Rotating away from {key_ring.label(key_idx)} on {model} (daily quota reached).")
+                            break
+                        record_quota_hit(quota_state, model, exhausted=False)
+                        has_more_keys = k_pos + 1 < len(candidate_indices)
+                        if has_more_keys:
+                            key_ring.mark_cooldown(key_idx, model, retry_sec)
+                            break
+                        rpm_limited_counts[model] += 1
+                        if transient_retries == 0:
+                            transient_retries += 1
+                            time.sleep(retry_sec)
+                            continue
+                        if rpm_limited_counts[model] >= 2:
+                            disabled_models.add(model)
+                        break
+                    if e.code in (500, 502, 503, 504):
+                        if transient_retries == 0:
+                            transient_retries += 1
+                            time.sleep(3.0)
+                            continue
+                        break
+                    if e.code == 400:
+                        break
+                    break
+                except Exception as e:
+                    print(f"[WARN] Model {model} ({key_ring.label(key_idx)}) failed: {e}")
+                    if transient_retries == 0:
+                        transient_retries += 1
+                        time.sleep(2.0)
+                        continue
                     break
 
-                parsed = extract_json_payload(cand)
-                if isinstance(parsed, dict):
-                    items = parsed.get("items") or []
-                elif isinstance(parsed, list):
-                    items = parsed
-                else:
-                    items = []
-                if isinstance(items, list) and items:
-                    return items, f"{model}:{thinking_lvl.lower()}" if use_thinking else model
-                break
-            except urllib.error.HTTPError as e:
-                full_err = e.read().decode("utf-8", errors="ignore")
-                print(f"[WARN] Model {model} ({thinking_lvl}) HTTP {e.code}: {full_err[:420]}")
-                if e.code in (401, 403):
-                    print("[ERROR] Gemini API authentication/permission failure; disabling API calls for this run.")
-                    for m_all, _ in model_specs:
-                        disabled_models.add(m_all)
-                    return None, "extractive"
-                if e.code == 404:
-                    disabled_models.add(model)
-                    break
-                if e.code == 400 and use_thinking and any(tok in full_err.lower() for tok in ("thinking", "budget", "level")):
-                    use_thinking = False
-                    continue
-                if e.code == 429:
-                    is_daily, retry_sec = classify_429_error(full_err)
-                    if is_daily:
-                        print(f"[INFO] Disabling {model} for remainder of Pacific day (daily quota reached).")
-                        disabled_models.add(model)
-                        record_quota_hit(quota_state, model, exhausted=True)
-                        break
-                    record_quota_hit(quota_state, model, exhausted=False)
-                    rpm_limited_counts[model] += 1
-                    if transient_retries == 0:
-                        transient_retries += 1
-                        time.sleep(retry_sec)
-                        continue
-                    if rpm_limited_counts[model] >= 2:
-                        disabled_models.add(model)
-                    break
-                if e.code in (500, 502, 503, 504):
-                    if transient_retries == 0:
-                        transient_retries += 1
-                        time.sleep(3.0)
-                        continue
-                    break
-                if e.code == 400:
-                    break
-                break
-            except Exception as e:
-                print(f"[WARN] Model {model} failed: {e}")
-                if transient_retries == 0:
-                    transient_retries += 1
-                    time.sleep(2.0)
-                    continue
+            if model_not_found:
                 break
 
     return None, "extractive"
@@ -2346,11 +2376,14 @@ def main() -> None:
     DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
     CORE_DIR.mkdir(parents=True, exist_ok=True)
 
-    api_key = env_str("GEMINI_API_KEY", "")
+    api_key = GeminiKeyRing.from_env()
     model_specs = parse_model_specs()
     primary_model, primary_lvl = model_specs[0]
 
     quota_state = load_quota_state()
+    api_key.sync_quota_state(quota_state)
+    if len(api_key) > 1:
+        print(f"distill.py: loaded {len(api_key)} Gemini API key(s) for automatic fallback.")
     chats_map, migrated_legacy = load_sharded_journals()
     discovered = discover_chat_files(prev_chats=chats_map)
     discovered_paths = {d["rel_path"] for d in discovered}

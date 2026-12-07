@@ -18,6 +18,8 @@ try:
 except ImportError:
     ZoneInfo = None
 
+from gemini_keys import GeminiKeyRing, is_auth_or_key_error
+
 OUT_AUDIO_DIR = Path("_ai_bundles") / "audio"
 TRACKER_DIR = Path("tracker")
 CORE_DIR = Path("core")
@@ -241,9 +243,13 @@ def generate_dialogue_script(
     speaker_a: str,
     speaker_b: str,
     script_specs: list[tuple[str, str]],
-    api_key: str,
+    api_key: str | GeminiKeyRing,
     quota_state: dict,
 ) -> dict | None:
+    key_ring = GeminiKeyRing.coerce(api_key)
+    if not key_ring.has_usable_keys():
+        return None
+
     if kind == "briefing":
         goal = (
             f"Write an energetic, high-signal 2-speaker SBI PO 2027 study podcast script between '{speaker_a}' (curious peer/host) "
@@ -273,73 +279,90 @@ def generate_dialogue_script(
             continue
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+            f"{urllib.parse.quote(model)}:generateContent"
         )
-        use_thinking = True
-        for retry in range(2):
-            gen_cfg: dict = {
-                "responseMimeType": "application/json",
-                "responseSchema": SCRIPT_SCHEMA,
-            }
-            if use_thinking and thinking_lvl:
-                gen_cfg["thinkingConfig"] = {"thinkingLevel": thinking_lvl}
+        candidate_indices = key_ring.iter_candidate_indices(model)
+        for k_pos, key_idx in enumerate(candidate_indices):
+            cur_key = key_ring.key_at(key_idx)
+            use_thinking = True
+            for retry in range(2):
+                gen_cfg: dict = {
+                    "responseMimeType": "application/json",
+                    "responseSchema": SCRIPT_SCHEMA,
+                }
+                if use_thinking and thinking_lvl:
+                    gen_cfg["thinkingConfig"] = {"thinkingLevel": thinking_lvl}
 
-            body = json.dumps({
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": gen_cfg,
-            }).encode("utf-8")
+                body = json.dumps({
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": gen_cfg,
+                }).encode("utf-8")
 
-            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-            try:
-                with urllib.request.urlopen(req, timeout=90) as resp:
-                    raw = json.loads(resp.read().decode("utf-8"))
-                record_quota_hit(quota_state, model, exhausted=False)
-                cands = raw.get("candidates") or []
-                parts = (cands[0].get("content") or {}).get("parts") if cands else []
-                txt = ""
-                for p in (parts or []):
-                    if p.get("text") and not p.get("thought"):
-                        txt = p["text"]
-                        break
-                if not txt and parts:
-                    txt = parts[0].get("text") or ""
-                if not txt:
-                    break
-                parsed = json.loads(strip_fence(txt))
-                turns = parsed.get("turns") or []
-                if turns:
-                    clean_turns = []
-                    for idx, t in enumerate(turns[:12]):
-                        sp = str(t.get("speaker", "")).strip()
-                        if sp not in (speaker_a, speaker_b):
-                            sp = speaker_a if idx % 2 == 0 else speaker_b
-                        clean_turns.append({
-                            "speaker": sp,
-                            "style": str(t.get("style", "clear and conversational")).strip()[:40],
-                            "text": str(t.get("text", "")).strip()[:420],
-                        })
-                    parsed["turns"] = [t for t in clean_turns if t["text"]]
-                    parsed["script_model"] = f"{model}:{thinking_lvl.lower()}" if use_thinking else model
-                    return parsed
-                break
-            except urllib.error.HTTPError as e:
-                err_txt = e.read().decode("utf-8", errors="ignore")
-                print(f"[WARN] Audio script model {model} ({thinking_lvl}) HTTP {e.code}: {err_txt[:180]}")
-                if e.code == 400 and use_thinking and "thinking" in err_txt.lower():
-                    use_thinking = False
-                    continue
-                if e.code == 429:
-                    if is_daily_quota_error(err_txt):
-                        record_quota_hit(quota_state, model, exhausted=True)
-                        break
+                req = urllib.request.Request(
+                    url,
+                    data=body,
+                    headers={"Content-Type": "application/json", "x-goog-api-key": cur_key},
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=90) as resp:
+                        raw = json.loads(resp.read().decode("utf-8"))
+                    key_ring.mark_success(key_idx, model)
                     record_quota_hit(quota_state, model, exhausted=False)
-                    if retry == 0:
-                        time.sleep(16.0)
+                    cands = raw.get("candidates") or []
+                    parts = (cands[0].get("content") or {}).get("parts") if cands else []
+                    txt = ""
+                    for p in (parts or []):
+                        if p.get("text") and not p.get("thought"):
+                            txt = p["text"]
+                            break
+                    if not txt and parts:
+                        txt = parts[0].get("text") or ""
+                    if not txt:
+                        break
+                    parsed = json.loads(strip_fence(txt))
+                    turns = parsed.get("turns") or []
+                    if turns:
+                        clean_turns = []
+                        for idx, t in enumerate(turns[:12]):
+                            sp = str(t.get("speaker", "")).strip()
+                            if sp not in (speaker_a, speaker_b):
+                                sp = speaker_a if idx % 2 == 0 else speaker_b
+                            clean_turns.append({
+                                "speaker": sp,
+                                "style": str(t.get("style", "clear and conversational")).strip()[:40],
+                                "text": str(t.get("text", "")).strip()[:420],
+                            })
+                        parsed["turns"] = [t for t in clean_turns if t["text"]]
+                        parsed["script_model"] = f"{model}:{thinking_lvl.lower()}" if use_thinking else model
+                        return parsed
+                    break
+                except urllib.error.HTTPError as e:
+                    err_txt = e.read().decode("utf-8", errors="ignore")
+                    print(f"[WARN] Audio script model {model} ({thinking_lvl}, {key_ring.label(key_idx)}) HTTP {e.code}: {err_txt[:180]}")
+                    if is_auth_or_key_error(e.code, err_txt):
+                        key_ring.mark_auth_failed(key_idx)
+                        break
+                    if e.code == 400 and use_thinking and "thinking" in err_txt.lower():
+                        use_thinking = False
                         continue
-                break
-            except Exception as e:
-                print(f"[WARN] Audio script model {model} failed: {e}")
-                break
+                    if e.code == 429:
+                        if is_daily_quota_error(err_txt):
+                            all_done = key_ring.mark_model_exhausted(key_idx, model)
+                            if all_done:
+                                record_quota_hit(quota_state, model, exhausted=True)
+                            break
+                        record_quota_hit(quota_state, model, exhausted=False)
+                        if k_pos + 1 < len(candidate_indices):
+                            key_ring.mark_cooldown(key_idx, model, 16.0)
+                            break
+                        if retry == 0:
+                            time.sleep(16.0)
+                            continue
+                    break
+                except Exception as e:
+                    print(f"[WARN] Audio script model {model} ({key_ring.label(key_idx)}) failed: {e}")
+                    break
     return None
 
 
@@ -349,9 +372,13 @@ def synthesize_multispeaker_wav(
     voice_a: str,
     speaker_b: str,
     voice_b: str,
-    api_key: str,
+    api_key: str | GeminiKeyRing,
     quota_state: dict,
 ) -> tuple[bytes | None, str]:
+    key_ring = GeminiKeyRing.coerce(api_key)
+    if not key_ring.has_usable_keys():
+        return None, ""
+
     parts = [
         {
             "text": t["text"],
@@ -387,46 +414,63 @@ def synthesize_multispeaker_wav(
             continue
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+            f"{urllib.parse.quote(model)}:generateContent"
         )
-        for retry in range(2):
-            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-            try:
-                with urllib.request.urlopen(req, timeout=150) as resp:
-                    raw = json.loads(resp.read().decode("utf-8"))
-                record_quota_hit(quota_state, model, exhausted=False)
-                cands = raw.get("candidates") or []
-                cparts = (cands[0].get("content") or {}).get("parts") if cands else []
-                for p in cparts:
-                    inline = p.get("inlineData") or {}
-                    b64 = inline.get("data")
-                    if b64:
-                        audio_bytes = base64.b64decode(b64)
-                        if not audio_bytes.startswith(b"RIFF"):
-                            buf = io.BytesIO()
-                            with wave.open(buf, "wb") as wf:
-                                wf.setnchannels(1)
-                                wf.setsampwidth(2)
-                                wf.setframerate(24000)
-                                wf.writeframes(audio_bytes)
-                            audio_bytes = buf.getvalue()
-                        return audio_bytes, model
-                break
-            except urllib.error.HTTPError as e:
-                err_txt = e.read().decode("utf-8", errors="ignore")
-                print(f"[WARN] TTS model {model} HTTP {e.code}: {err_txt[:220]}")
-                if e.code == 429:
-                    if is_daily_quota_error(err_txt):
-                        record_quota_hit(quota_state, model, exhausted=True)
-                        break
+        candidate_indices = key_ring.iter_candidate_indices(model)
+        for k_pos, key_idx in enumerate(candidate_indices):
+            cur_key = key_ring.key_at(key_idx)
+            for retry in range(2):
+                req = urllib.request.Request(
+                    url,
+                    data=body,
+                    headers={"Content-Type": "application/json", "x-goog-api-key": cur_key},
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=150) as resp:
+                        raw = json.loads(resp.read().decode("utf-8"))
+                    key_ring.mark_success(key_idx, model)
                     record_quota_hit(quota_state, model, exhausted=False)
-                    if retry == 0:
-                        time.sleep(24.0)
-                        continue
-                break
-            except Exception as e:
-                print(f"[WARN] TTS model {model} failed: {e}")
-                break
+                    cands = raw.get("candidates") or []
+                    cparts = (cands[0].get("content") or {}).get("parts") if cands else []
+                    for p in cparts:
+                        inline = p.get("inlineData") or {}
+                        b64 = inline.get("data")
+                        if b64:
+                            audio_bytes = base64.b64decode(b64)
+                            if not audio_bytes.startswith(b"RIFF"):
+                                buf = io.BytesIO()
+                                with wave.open(buf, "wb") as wf:
+                                    wf.setnchannels(1)
+                                    wf.setsampwidth(2)
+                                    wf.setframerate(24000)
+                                    wf.writeframes(audio_bytes)
+                                audio_bytes = buf.getvalue()
+                            return audio_bytes, model
+                    break
+                except urllib.error.HTTPError as e:
+                    err_txt = e.read().decode("utf-8", errors="ignore")
+                    print(f"[WARN] TTS model {model} ({key_ring.label(key_idx)}) HTTP {e.code}: {err_txt[:220]}")
+                    if is_auth_or_key_error(e.code, err_txt):
+                        key_ring.mark_auth_failed(key_idx)
+                        break
+                    if e.code == 429:
+                        if is_daily_quota_error(err_txt):
+                            all_done = key_ring.mark_model_exhausted(key_idx, model)
+                            if all_done:
+                                record_quota_hit(quota_state, model, exhausted=True)
+                            break
+                        record_quota_hit(quota_state, model, exhausted=False)
+                        if k_pos + 1 < len(candidate_indices):
+                            key_ring.mark_cooldown(key_idx, model, 24.0)
+                            break
+                        if retry == 0:
+                            time.sleep(24.0)
+                            continue
+                    break
+                except Exception as e:
+                    print(f"[WARN] TTS model {model} ({key_ring.label(key_idx)}) failed: {e}")
+                    break
     return None, ""
 
 
@@ -479,20 +523,24 @@ def main() -> None:
     today_str = date.today().isoformat()
     force_audio = os.environ.get("FORCE_AUDIO", "0").strip() == "1"
     enabled = os.environ.get("ENABLE_AUDIO_OVERVIEWS", "1").strip() == "1"
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    api_key = GeminiKeyRing.from_env()
 
     script_specs = parse_script_specs()
     quota_state = load_quota_state()
+    api_key.sync_quota_state(quota_state)
     manifest = load_json_safe(
         AUDIO_MANIFEST_TRACKER,
         {"last_generated_date": "", "tracks": []},
     )
 
-    if not enabled or not api_key:
+    if not enabled or not api_key.has_usable_keys():
         print("audio.py: skipped (disabled or missing GEMINI_API_KEY).")
         prune_old_audio(manifest)
         AUDIO_MANIFEST_OUT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
         return
+
+    if len(api_key) > 1:
+        print(f"audio.py: loaded {len(api_key)} Gemini API key(s) for automatic fallback.")
 
     already_today = manifest.get("last_generated_date") == today_str and any(
         t.get("date") == today_str and Path(t.get("rel_path", "")).is_file()

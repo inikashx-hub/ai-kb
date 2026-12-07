@@ -18,6 +18,8 @@ try:
 except ImportError:
     ZoneInfo = None
 
+from gemini_keys import GeminiKeyRing, is_auth_or_key_error
+
 
 def env_str(name: str, default: str) -> str:
     val = os.environ.get(name)
@@ -539,7 +541,7 @@ def call_gemini_text(
     prompt: str,
     system_instruction: str,
     model_specs: list[tuple[str, str]],
-    api_key: str,
+    api_key: str | GeminiKeyRing,
     quota_state: dict,
     disabled_models: set[str],
     last_call_ts: dict[str, float] | list[float],
@@ -548,7 +550,8 @@ def call_gemini_text(
     response_schema: dict | None = None,
     api_state: dict | None = None,
 ) -> tuple[str | None, str]:
-    if not api_key or (api_state and api_state.get("auth_failed")):
+    key_ring = GeminiKeyRing.coerce(api_key)
+    if not key_ring.has_usable_keys() or (api_state and api_state.get("auth_failed")):
         return None, ""
 
     per_model_ts = last_call_ts if isinstance(last_call_ts, dict) else None
@@ -557,128 +560,149 @@ def call_gemini_text(
         if model in disabled_models or quota_state.get("exhausted", {}).get(model):
             continue
 
-        use_thinking = bool(thinking_lvl)
-        rate_retries = 0
-        server_retries = 0
-        thinking_fallback_used = False
-
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{urllib.parse.quote(model)}:generateContent"
         )
 
-        while True:
-            prev_ts = per_model_ts.get(model, 0.0) if per_model_ts is not None else float(last_call_ts[0])
-            elapsed = time.time() - prev_ts
-            if prev_ts > 0 and elapsed < PRECACHE_SLEEP_SEC:
-                time.sleep(PRECACHE_SLEEP_SEC - elapsed)
+        candidate_indices = key_ring.iter_candidate_indices(model)
+        if not candidate_indices:
+            disabled_models.add(model)
+            continue
 
-            gen_cfg: dict = {"maxOutputTokens": PRECACHE_MAX_OUTPUT_TOKENS}
-            if use_thinking and thinking_lvl:
-                gen_cfg["thinkingConfig"] = {
-                    "thinkingLevel": thinking_lvl,
-                    "includeThoughts": False,
+        model_not_found = False
+        for k_pos, key_idx in enumerate(candidate_indices):
+            cur_key = key_ring.key_at(key_idx)
+            use_thinking = bool(thinking_lvl)
+            rate_retries = 0
+            server_retries = 0
+            thinking_fallback_used = False
+
+            while True:
+                prev_ts = per_model_ts.get(model, 0.0) if per_model_ts is not None else float(last_call_ts[0])
+                elapsed = time.time() - prev_ts
+                if prev_ts > 0 and elapsed < PRECACHE_SLEEP_SEC and k_pos == 0:
+                    time.sleep(PRECACHE_SLEEP_SEC - elapsed)
+
+                gen_cfg: dict = {"maxOutputTokens": PRECACHE_MAX_OUTPUT_TOKENS}
+                if use_thinking and thinking_lvl:
+                    gen_cfg["thinkingConfig"] = {
+                        "thinkingLevel": thinking_lvl,
+                        "includeThoughts": False,
+                    }
+                if response_mime_type:
+                    gen_cfg["responseMimeType"] = response_mime_type
+                if response_schema:
+                    gen_cfg["responseSchema"] = response_schema
+
+                payload: dict = {
+                    "systemInstruction": {"parts": [{"text": system_instruction}]},
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": gen_cfg,
                 }
-            if response_mime_type:
-                gen_cfg["responseMimeType"] = response_mime_type
-            if response_schema:
-                gen_cfg["responseSchema"] = response_schema
 
-            payload: dict = {
-                "systemInstruction": {"parts": [{"text": system_instruction}]},
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": gen_cfg,
-            }
+                body = json.dumps(payload).encode("utf-8")
+                req = urllib.request.Request(
+                    url,
+                    data=body,
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": cur_key,
+                    },
+                    method="POST",
+                )
+                try:
+                    now_ts = time.time()
+                    if per_model_ts is not None:
+                        per_model_ts[model] = now_ts
+                    else:
+                        last_call_ts[0] = now_ts
 
-            body = json.dumps(payload).encode("utf-8")
-            req = urllib.request.Request(
-                url,
-                data=body,
-                headers={
-                    "Content-Type": "application/json",
-                    "x-goog-api-key": api_key,
-                },
-                method="POST",
-            )
-            try:
-                now_ts = time.time()
-                if per_model_ts is not None:
-                    per_model_ts[model] = now_ts
-                else:
-                    last_call_ts[0] = now_ts
+                    with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                        raw = json.loads(resp.read().decode("utf-8"))
 
-                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-                    raw = json.loads(resp.read().decode("utf-8"))
-
-                record_quota_hit(quota_state, model, exhausted=False, rate_limited=False)
-                block_reason = (raw.get("promptFeedback") or {}).get("blockReason")
-                if block_reason:
-                    print(f"[WARN] precache {model} blocked prompt ({block_reason})")
-                    break
-
-                cands = raw.get("candidates") or []
-                if not cands:
-                    print(f"[WARN] precache {model} returned 0 candidates")
-                    break
-
-                finish_reason = cands[0].get("finishReason", "")
-                parts = (cands[0].get("content") or {}).get("parts") or []
-                text_chunks = [
-                    p["text"]
-                    for p in parts
-                    if isinstance(p, dict) and p.get("text") and not p.get("thought")
-                ]
-                txt = "".join(text_chunks).strip()
-                if txt:
-                    if finish_reason and finish_reason not in {"STOP", "MAX_TOKENS"}:
-                        print(f"[WARN] precache {model} finishReason={finish_reason}")
-                    tag = f"{model}:{thinking_lvl.lower()}" if (use_thinking and thinking_lvl) else model
-                    return txt, tag
-
-                print(f"[WARN] precache {model} returned no non-thought text (finishReason={finish_reason})")
-                break
-
-            except urllib.error.HTTPError as e:
-                err_txt = e.read().decode("utf-8", errors="ignore")
-                print(f"[WARN] precache {model} ({thinking_lvl}) HTTP {e.code}: {err_txt[:300]}")
-                if _is_fatal_auth_error(e.code, err_txt):
-                    if api_state is not None:
-                        api_state["auth_failed"] = True
-                    return None, ""
-                if e.code in (403, 404):
-                    disabled_models.add(model)
-                    break
-                if e.code == 400 and use_thinking and not thinking_fallback_used and "thinking" in err_txt.lower():
-                    use_thinking = False
-                    thinking_fallback_used = True
-                    continue
-                if e.code == 429:
-                    if is_daily_quota_error(err_txt):
-                        disabled_models.add(model)
-                        record_quota_hit(quota_state, model, exhausted=True, rate_limited=False)
+                    key_ring.mark_success(key_idx, model)
+                    record_quota_hit(quota_state, model, exhausted=False, rate_limited=False)
+                    block_reason = (raw.get("promptFeedback") or {}).get("blockReason")
+                    if block_reason:
+                        print(f"[WARN] precache {model} blocked prompt ({block_reason})")
                         break
-                    record_quota_hit(quota_state, model, exhausted=False, rate_limited=True)
-                    if rate_retries < 2:
-                        rate_retries += 1
-                        retry_after_raw = e.headers.get("Retry-After") if e.headers else None
-                        wait_s = 20.0 * rate_retries
-                        if retry_after_raw:
-                            try:
-                                wait_s = min(65.0, max(5.0, float(retry_after_raw)))
-                            except ValueError:
-                                pass
-                        time.sleep(wait_s)
-                        continue
+
+                    cands = raw.get("candidates") or []
+                    if not cands:
+                        print(f"[WARN] precache {model} returned 0 candidates")
+                        break
+
+                    finish_reason = cands[0].get("finishReason", "")
+                    parts = (cands[0].get("content") or {}).get("parts") or []
+                    text_chunks = [
+                        p["text"]
+                        for p in parts
+                        if isinstance(p, dict) and p.get("text") and not p.get("thought")
+                    ]
+                    txt = "".join(text_chunks).strip()
+                    if txt:
+                        if finish_reason and finish_reason not in {"STOP", "MAX_TOKENS"}:
+                            print(f"[WARN] precache {model} finishReason={finish_reason}")
+                        tag = f"{model}:{thinking_lvl.lower()}" if (use_thinking and thinking_lvl) else model
+                        return txt, tag
+
+                    print(f"[WARN] precache {model} returned no non-thought text (finishReason={finish_reason})")
                     break
-                if e.code in (408, 500, 502, 503, 504):
-                    if server_retries < 1:
-                        server_retries += 1
-                        time.sleep(6.0)
+
+                except urllib.error.HTTPError as e:
+                    err_txt = e.read().decode("utf-8", errors="ignore")
+                    print(f"[WARN] precache {model} ({thinking_lvl}, {key_ring.label(key_idx)}) HTTP {e.code}: {err_txt[:300]}")
+                    if _is_fatal_auth_error(e.code, err_txt) or is_auth_or_key_error(e.code, err_txt):
+                        key_ring.mark_auth_failed(key_idx)
+                        if key_ring.all_auth_failed():
+                            if api_state is not None:
+                                api_state["auth_failed"] = True
+                            return None, ""
+                        break
+                    if e.code == 404:
+                        disabled_models.add(model)
+                        model_not_found = True
+                        break
+                    if e.code == 400 and use_thinking and not thinking_fallback_used and "thinking" in err_txt.lower():
+                        use_thinking = False
+                        thinking_fallback_used = True
                         continue
+                    if e.code == 429:
+                        if is_daily_quota_error(err_txt):
+                            all_keys_done = key_ring.mark_model_exhausted(key_idx, model)
+                            if all_keys_done:
+                                disabled_models.add(model)
+                                record_quota_hit(quota_state, model, exhausted=True, rate_limited=False)
+                            break
+                        record_quota_hit(quota_state, model, exhausted=False, rate_limited=True)
+                        if k_pos + 1 < len(candidate_indices):
+                            key_ring.mark_cooldown(key_idx, model, 20.0)
+                            break
+                        if rate_retries < 2:
+                            rate_retries += 1
+                            retry_after_raw = e.headers.get("Retry-After") if e.headers else None
+                            wait_s = 20.0 * rate_retries
+                            if retry_after_raw:
+                                try:
+                                    wait_s = min(65.0, max(5.0, float(retry_after_raw)))
+                                except ValueError:
+                                    pass
+                            time.sleep(wait_s)
+                            continue
+                        break
+                    if e.code in (408, 500, 502, 503, 504):
+                        if server_retries < 1:
+                            server_retries += 1
+                            time.sleep(6.0)
+                            continue
+                        break
                     break
-                break
-            except Exception as e:
-                print(f"[WARN] precache {model} failed: {e}")
+                except Exception as e:
+                    print(f"[WARN] precache {model} ({key_ring.label(key_idx)}) failed: {e}")
+                    break
+
+            if model_not_found:
                 break
 
     return None, ""
@@ -1799,7 +1823,7 @@ def main() -> None:
     TOPIC_MASTERY_DIR.mkdir(parents=True, exist_ok=True)
     DISTILLED_KB_DIR.mkdir(parents=True, exist_ok=True)
 
-    api_key = env_str("GEMINI_API_KEY", "")
+    api_key = GeminiKeyRing.from_env()
     synth_specs = parse_model_specs("GEMINI_PRECACHE_MODELS", SYNTH_SPECS_DEFAULT)
     pattern_specs = parse_model_specs("GEMINI_PATTERN_MODELS", PATTERN_SPECS_DEFAULT)
 
@@ -1815,6 +1839,9 @@ def main() -> None:
     state.setdefault("kb_chapters", {})
 
     quota_state = load_quota_state()
+    api_key.sync_quota_state(quota_state)
+    if len(api_key) > 1:
+        print(f"precache.py: loaded {len(api_key)} Gemini API key(s) for automatic fallback.")
     disabled_models: set[str] = set()
     last_call_ts: dict[str, float] = {}
     api_state = {"auth_failed": False}

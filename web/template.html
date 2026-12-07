@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en" data-root="__SITE_ROOT__">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI KB — 5-Layer MUVERA Search, Topic Continuity &amp; SBI PO</title>
+  <meta name="description" content="5-Layer MUVERA Search, Topic Continuity, Semantic Clusters, Active Recall Studio, Journey &amp; Mistake Tracker, and SBI PO Audio &amp; Interview Practice." />
+  <meta property="og:title" content="AI KB — 5-Layer MUVERA Search, Topic Continuity &amp; SBI PO" />
+  <meta property="og:description" content="5-Layer MUVERA Search, Topic Continuity, Active Recall Flashcards, Timed Practice Briefs, and SBI PO Interview Companion." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="__ASSET_BASE__web/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark">AI KB · SBI PO 2027</span>
+        <span class="brand-sub" id="subInfo"></span>
+      </div>
+
+      <nav class="mode-nav" aria-label="Workspace navigation">
+        <button type="button" class="mode-btn active" data-mode="packs">Packs</button>
+        <button type="button" class="mode-btn" data-mode="tutor" id="navTutorBtn">Project</button>
+        <button type="button" class="mode-btn" data-mode="studio" id="navStudioBtn">Studio</button>
+        <button type="button" class="mode-btn" data-mode="search">Search</button>
+        <button type="button" class="mode-btn" data-mode="semantic">Clusters</button>
+        <button type="button" class="mode-btn" data-mode="journey">Journey</button>
+        <button type="button" class="mode-btn" data-mode="audio">Audio</button>
+      </nav>
+
+      <div class="topbar-cta">
+        <button type="button" class="primary-btn" id="quickStudioBtn">Daily Practice</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="workspace-bar">
+      <div class="quick" id="quickBar"></div>
+      <div class="tabs hidden" id="examTabs" style="margin-bottom:0;"></div>
+    </div>
+
+    <section id="view-packs">
+      <input class="search" id="searchBox" type="search" placeholder="Filter topics, chapters, or sessions..." aria-label="Filter packs and topics" />
+      <div class="tabs" id="subjectTabs"></div>
+      <div id="listRoot"></div>
+    </section>
+
+    <section id="view-tutor" class="hidden">
+      <div class="tutor-header-bar">
+        <div class="tutor-header-left">
+          <div class="tutor-title-row">
+            <div class="title" id="tutorActiveThreadTitle">Project Coordinator</div>
+            <span class="meta-tag accent" id="tutorThreadRoleStatus">Coordinator · Idle</span>
+          </div>
+          <div class="meta tabular" id="tutorStatusSummary">Checking server AI availability...</div>
+        </div>
+        <div class="tutor-header-controls">
+          <select id="tutorDepthSelect" aria-label="Reasoning depth">
+            <option value="LOW">Fast (LOW)</option>
+            <option value="MEDIUM" selected>Balanced (MEDIUM)</option>
+            <option value="HIGH">Deep (HIGH)</option>
+          </select>
+          <button type="button" class="batch-btn" id="tutorToggleSideBtn" aria-expanded="false">/btw Side Q</button>
+          <button type="button" class="batch-btn" id="tutorForkThreadBtn">Fork</button>
+          <button type="button" class="batch-btn" id="tutorResolveBtn">Resolve</button>
+          <button type="button" class="batch-btn" id="tutorExportThreadBtn">Export .md</button>
+          <button type="button" class="primary-btn" id="tutorNewThreadBtn">+ New Worker</button>
+        </div>
+      </div>
+
+      <div class="tutor-mobile-tabs segmented" id="tutorMobileTabs" role="tablist" aria-label="Project workspace panes">
+        <button type="button" class="seg-btn active" data-pane="chat" role="tab" aria-selected="true">Chat</button>
+        <button type="button" class="seg-btn" data-pane="knowledge" role="tab" aria-selected="false">Overview &amp; Files</button>
+        <button type="button" class="seg-btn" data-pane="artifacts" role="tab" aria-selected="false" id="tutorMobileArtTab">Artifacts</button>
+      </div>
+
+      <div class="tutor-grid" id="tutorGrid" data-active-pane="chat">
+        <!-- Left Rail: Coordinator Overview, Shared Memory, Instructions & Knowledge Sources -->
+        <aside class="tutor-sidebar" id="tutorSidebarPane">
+          <div class="tutor-panel">
+            <div class="tutor-panel-head">
+              <span class="section-title" style="margin:0;">Thread Overview</span>
+              <div class="btns">
+                <span class="meta-tag tabular" id="tutorThreadCount">1</span>
+                <button type="button" class="batch-btn" id="tutorOpenBatchBtn" aria-expanded="false">+ Parallel</button>
+              </div>
+            </div>
+            <div class="segmented tutor-overview-filter" id="tutorOverviewFilter" role="tablist" aria-label="Filter threads by status">
+              <button type="button" class="seg-btn active" data-filter="all" role="tab" aria-selected="true">All</button>
+              <button type="button" class="seg-btn" data-filter="active" role="tab" aria-selected="false">Active</button>
+              <button type="button" class="seg-btn" data-filter="resolved" role="tab" aria-selected="false">Resolved</button>
+            </div>
+            <div class="tutor-thread-list" id="tutorThreadList"></div>
+          </div>
+
+          <div class="tutor-panel">
+            <div class="tutor-panel-head">
+              <span class="section-title" style="margin:0;">Shared Project Memory</span>
+              <span class="meta-tag tabular" id="tutorMemBadge">0 notes</span>
+            </div>
+            <div class="meta" id="tutorMemPreview" style="margin-top:6px;">No shared cross-thread notes yet.</div>
+            <div class="btns" style="margin-top:8px;">
+              <button type="button" class="batch-btn" id="tutorToggleMemBtn" aria-expanded="false">Edit Memory</button>
+            </div>
+            <div id="tutorMemEditorWrap" class="hidden" style="margin-top:10px;">
+              <textarea id="tutorMemTextarea" rows="5" placeholder="- Quant blind spot: forgets total vs remaining ratio denominator..." aria-label="Shared project memory across threads"></textarea>
+              <div class="btns">
+                <button type="button" class="good-btn" id="tutorSaveMemBtn">Save Memory</button>
+                <button type="button" class="batch-btn" id="tutorClearMemBtn">Clear</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="tutor-panel">
+            <div class="tutor-panel-head">
+              <span class="section-title" style="margin:0;">Project Instructions</span>
+              <span class="meta-tag" id="tutorInstBadge">Mentor Profile</span>
+            </div>
+            <div class="meta" id="tutorInstPreview" style="margin-top:6px;"></div>
+            <div class="btns" style="margin-top:8px;">
+              <button type="button" class="batch-btn" id="tutorToggleInstBtn">Edit Instructions</button>
+            </div>
+            <div id="tutorInstEditorWrap" class="hidden" style="margin-top:10px;">
+              <textarea id="tutorInstTextarea" rows="7" aria-label="Custom project system instructions"></textarea>
+              <div class="btns">
+                <button type="button" class="good-btn" id="tutorSaveInstBtn">Save</button>
+                <button type="button" class="batch-btn" id="tutorResetInstBtn">Reset Default</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="tutor-panel">
+            <div class="tutor-panel-head">
+              <span class="section-title" style="margin:0;">Project Knowledge</span>
+              <span class="meta-tag accent tabular" id="tutorBudgetTag">0 KB</span>
+            </div>
+            <div class="meta" style="margin-top:4px;">Pinned core files + automatic BM25F retrieval per turn:</div>
+            <div class="tutor-pin-list" id="tutorPinList"></div>
+            <div class="tutor-retrieved-list" id="tutorRetrievedList"></div>
+          </div>
+        </aside>
+
+        <!-- Center Stage: Coordinator & Grounded Parallel Worker Chat -->
+        <section class="tutor-chat-stage" id="tutorChatPane">
+          <div class="tutor-batch-panel hidden" id="tutorBatchPanel">
+            <div class="tutor-panel-head">
+              <strong>Dispatch Parallel Worker Threads</strong>
+              <button type="button" class="batch-btn" id="tutorCloseBatchBtn">Close</button>
+            </div>
+            <div class="meta" style="margin-top:4px;">
+              Enter a multi-subject goal for Coordinator AI auto-split, or list 2–4 tasks separated by new lines or <code class="inline-code">||</code> to launch workers concurrently.
+            </div>
+            <textarea id="tutorBatchInput" rows="3" style="margin-top:8px;margin-bottom:8px;" placeholder="Example:&#10;1. Adjectives: Build a comparison trap table&#10;2. Ratio: 3 Mains shortcut drills&#10;3. Banking GA: Summarize recent RBI/Kisan takeaways" aria-label="Parallel worker tasks or coordinator goal"></textarea>
+            <div class="btns">
+              <button type="button" class="primary-btn" id="tutorBatchAiBtn">Coordinator Auto-Split (AI)</button>
+              <button type="button" class="good-btn" id="tutorBatchManualBtn">Launch Listed Tasks Now</button>
+            </div>
+          </div>
+
+          <div class="tutor-messages" id="tutorMessages"></div>
+
+          <div class="tutor-side-drawer hidden" id="tutorSideDrawer">
+            <div class="tutor-panel-head" style="margin-bottom:6px;">
+              <div>
+                <span class="meta-tag accent">/btw SIDE THREAD</span>
+                <span class="meta" style="margin-left:8px;">Quick background lookup without cluttering this thread</span>
+              </div>
+              <button type="button" class="batch-btn" id="tutorCloseSideBtn" style="min-height:28px;padding:3px 8px;">Close</button>
+            </div>
+            <div class="tutor-side-messages" id="tutorSideMessages"></div>
+            <div class="tutor-input-row" style="margin-top:8px;">
+              <input type="text" id="tutorSideInput" style="margin-bottom:0;" placeholder="Ask a quick /btw side question..." aria-label="Ask a quick side question" />
+              <button type="button" class="primary-btn" id="tutorSideSendBtn">Ask /btw</button>
+            </div>
+          </div>
+
+          <div class="tutor-citation-drawer hidden" id="tutorCitationDrawer"></div>
+
+          <div class="tutor-composer">
+            <div class="tutor-composer-meta">
+              <select id="tutorTopicScope" aria-label="Scope retrieval to topic">
+                <option value="">Auto-Retrieve All Topics</option>
+              </select>
+              <label class="checkbox-label" style="min-height:34px;padding:4px 10px;">
+                <input type="checkbox" id="tutorArtifactModeCheck" />
+                Artifact Output
+              </label>
+              <button type="button" class="batch-btn" id="tutorSlashBtwBtn" title="Open /btw side question drawer">/btw</button>
+              <button type="button" class="batch-btn" id="tutorSlashDispatchBtn" title="Open parallel worker launcher">/dispatch</button>
+              <button type="button" class="batch-btn" id="tutorCopyPromptBtn" title="Copy Instructions + Memory + Retrieved Sources + Question">Copy Grounded Prompt</button>
+            </div>
+            <div class="tutor-input-row">
+              <textarea id="tutorInputBox" rows="2" placeholder="Ask a doubt, type /btw for a quick side question, /fork to branch, or /dispatch to split parallel study tasks..." aria-label="Ask your project tutor"></textarea>
+              <div class="tutor-send-col">
+                <button type="button" class="primary-btn" id="tutorSendBtn">Send</button>
+                <button type="button" class="rec-btn hidden" id="tutorStopBtn">Stop</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Pane: Interactive Artifacts Workspace -->
+        <aside class="tutor-artifacts-pane" id="tutorArtifactsPane">
+          <div class="tutor-panel-head" style="padding-bottom:10px;border-bottom:1px solid var(--border);">
+            <div>
+              <div class="section-title" style="margin:0;">Artifacts Workspace</div>
+              <div class="title" id="artifactTitleDisplay" style="margin-top:3px;font-size:0.94rem;">No artifact selected</div>
+            </div>
+            <div class="segmented" style="padding:2px;">
+              <button type="button" class="seg-btn active" id="artModePreviewBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Preview</button>
+              <button type="button" class="seg-btn" id="artModeSourceBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Source</button>
+            </div>
+          </div>
+
+          <div class="tutor-artifact-bar">
+            <select id="artifactSelect" aria-label="Select workspace artifact"></select>
+            <button type="button" class="batch-btn" id="artifactCopyBtn">Copy</button>
+            <button type="button" class="batch-btn" id="artifactDownloadBtn">Download</button>
+          </div>
+
+          <div class="artifact-viewer" id="artifactViewerBody"></div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="view-studio" class="hidden">
+      <div class="stats-grid" id="studioStats"></div>
+
+      <div class="studio-subnav">
+        <div class="segmented" role="tablist" aria-label="Studio modes">
+          <button type="button" class="seg-btn active" id="tabFlashcardsBtn" role="tab" aria-selected="true">Active Recall Flashcards</button>
+          <button type="button" class="seg-btn" id="tabQuizBtn" role="tab" aria-selected="false">Daily Brief Timed Quiz</button>
+        </div>
+        <div class="btns" id="studioExportWrap">
+          <button type="button" class="batch-btn" id="studioCopyWeakBtn">Copy Weak [TRACK]</button>
+        </div>
+      </div>
+
+      <div id="studioFlashcardsPane">
+        <div class="studio-toolbar">
+          <select id="fcSubjectFilter" aria-label="Filter flashcards by subject">
+            <option value="all">All Subjects</option>
+          </select>
+          <select id="fcTypeFilter" aria-label="Filter flashcards by type">
+            <option value="all">All Card Types</option>
+            <option value="habit">5-Second Triggers</option>
+            <option value="trap">Active Traps</option>
+            <option value="recall">Active Recall</option>
+            <option value="mistake">Mistake Fixes</option>
+          </select>
+          <label class="checkbox-label">
+            <input type="checkbox" id="fcDueOnlyCheck" checked />
+            Due Only
+          </label>
+          <button type="button" class="batch-btn" id="fcShuffleBtn">Shuffle Queue</button>
+          <button type="button" class="batch-btn" id="fcResetBtn">Reset Schedule</button>
+        </div>
+
+        <div class="sandbox-grid">
+          <div class="stage-card" id="fcStageCard"></div>
+          <aside class="deck-panel" id="fcQueuePanel"></aside>
+        </div>
+      </div>
+
+      <div id="studioQuizPane" class="hidden">
+        <div class="studio-toolbar">
+          <select id="quizSectionFilter" aria-label="Filter daily brief questions">
+            <option value="all">All Brief Items</option>
+            <option value="drill">Trap Drills Only</option>
+            <option value="ga">GA PYQ Only</option>
+          </select>
+          <button type="button" class="batch-btn" id="quizSummaryToggleBtn">Session Summary</button>
+          <button type="button" class="batch-btn" id="quizResetBtn">Restart Quiz</button>
+        </div>
+
+        <div class="sandbox-grid">
+          <div class="stage-card" id="quizStageCard"></div>
+          <aside class="deck-panel" id="quizSidebarPanel"></aside>
+        </div>
+
+        <div id="quizSummaryContainer" class="hidden" style="margin-top:14px;"></div>
+      </div>
+    </section>
+
+    <section id="view-search" class="hidden">
+      <div class="search-bar-row">
+        <input class="search" id="docSearchBox" type="search" placeholder="Ask or search (e.g. 'commission >20k where x=100 fails', 'Kisan')..." aria-label="Search study repository" />
+        <button type="button" class="idx-btn copy-btn" id="deepSearchBtn" title="Run MUVERA FDE + Multi-Vector Chamfer + RRF + MMR">Deep Search</button>
+        <button type="button" id="photoSearchBtn" title="Search using a question photo or screenshot">Photo</button>
+        <input type="file" id="photoSearchInput" accept="image/*" class="hidden" />
+      </div>
+      <div class="tabs" id="docSearchSubjTabs"></div>
+      <div class="tabs" id="docSearchTopicTabs"></div>
+      <div class="meta" id="searchStatusLine" style="margin-bottom:8px;"></div>
+      <div id="smartBundleBanner" class="hidden"></div>
+      <div id="docSearchRoot"></div>
+    </section>
+
+    <section id="view-semantic" class="hidden">
+      <input class="search" id="semanticSearchBox" type="search" placeholder="Filter cross-folder semantic clusters..." aria-label="Filter semantic clusters" />
+      <div id="semanticRoot"></div>
+    </section>
+
+    <section id="view-journey" class="hidden">
+      <div class="stats-grid" id="journeyStats"></div>
+      <div class="section-title">Top Recurring Weak Topics</div>
+      <div class="card" id="weakTopicsBox"></div>
+      <div class="section-title">Recent Mistakes &amp; Drills</div>
+      <div class="card" style="overflow-x:auto;"><table id="mistakesTable"></table></div>
+      <div class="section-title">Mock Scoreboard</div>
+      <div class="card" style="overflow-x:auto;"><table id="mocksTable"></table></div>
+    </section>
+
+    <section id="view-audio" class="hidden">
+      <div class="toggle-row">
+        <div>
+          <div class="title">Conversation Initiation Mode (Rapid-Fire)</div>
+          <div class="meta">Focus on the first 5s: 0 ms hardware TTS prompts, voice-onset delay timer, and <code class="inline-code">thinkingLevel: MINIMAL</code> when live.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="initiationToggle" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="toggle-row">
+        <div>
+          <div class="title">Browser-Only Live AI Coach (Local Key)</div>
+          <div class="meta">Stays strictly inside this browser. Unlocks 4G SSE Coach, Gemini Live Voice, Photo Search, and MUVERA Deep Search.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="liveCoachToggle" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="card hidden" id="liveKeyCard">
+        <div class="title">Browser-Only Gemini Key &amp; 4G Transport Mode</div>
+        <div class="meta">Auto-saves locally in this browser (also powers MUVERA Deep Search &amp; Photo Search).</div>
+        <div style="margin-top:10px;">
+          <input type="password" id="browserApiKey" placeholder="Paste Gemini API key (AIza...)" autocomplete="off" spellcheck="false" />
+          <div class="btns" style="margin-bottom:8px;">
+            <button type="button" class="good-btn" id="saveBrowserKeyBtn">Save Key Locally</button>
+            <button type="button" id="toggleShowKeyBtn">Show</button>
+            <button type="button" id="clearBrowserKeyBtn">Forget Key</button>
+          </div>
+          <div class="meta" id="keyStatusMsg" style="margin-bottom:10px;"></div>
+
+          <label class="meta" for="coachModeSelect"><strong>Transport Mode (4G vs Wi-Fi):</strong></label>
+          <select id="coachModeSelect" style="margin-top:4px;">
+            <option value="rapid-deck">Rapid-Fire Local Deck (0 ms on 4G · Batch AI Audit)</option>
+            <option value="lite-4g">4G Ultra-Light Live (~2 KB/turn · MINIMAL)</option>
+            <option value="gemini4-live">Gemini Live Voice (Streaming + Hybrid VAD)</option>
+            <option value="phonic-11">Phonic 1.1 Realism (Optional Paid · pcm_8000)</option>
+          </select>
+
+          <div id="g4RateWrap" class="hidden" style="margin-bottom:8px;">
+            <label class="meta" for="g4SampleRateSelect"><strong>Live Mic Sample Rate (use 8 kHz to halve 4G upload):</strong></label>
+            <select id="g4SampleRateSelect" style="margin-top:4px;">
+              <option value="16000">16 kHz (Standard)</option>
+              <option value="8000">8 kHz (Low-Bandwidth 4G Mode)</option>
+            </select>
+          </div>
+
+          <details id="phonicConfigDetails" class="hidden">
+            <summary>Phonic 1.1 Optional Session Token Config</summary>
+            <div style="margin-top:8px;">
+              <input type="password" id="phonicSessionToken" placeholder="Paste short-lived ph_session_... token" autocomplete="off" />
+              <input type="text" id="phonicMinterUrl" placeholder="Optional: Token Minter Web App URL" />
+              <div class="btns">
+                <button type="button" class="good-btn" id="savePhonicBtn">Save Phonic Config</button>
+                <button type="button" id="clearPhonicBtn">Clear Phonic</button>
+              </div>
+              <div class="meta" id="phonicStatusMsg"></div>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div class="stats-grid" id="speakingStats"></div>
+
+      <div class="card">
+        <div class="row">
+          <div>
+            <div class="title" id="scenarioTitle">Practice Drill</div>
+            <div class="meta" id="scenarioCat"></div>
+          </div>
+          <div class="btns">
+            <button type="button" id="speakPromptBtn">Ask Aloud</button>
+            <button type="button" id="nextScenarioBtn">Next Prompt</button>
+            <button type="button" id="toggleHintBtn">Show Framework</button>
+          </div>
+        </div>
+        <div style="margin-top:10px;font-size:0.95rem;" id="scenarioPrompt"></div>
+        <div class="coach-box hidden" id="scenarioHintBox"></div>
+
+        <div style="margin-top:12px;">
+          <div class="btns" id="drillActionBtns">
+            <button type="button" class="copy-btn" id="startDrillBtn">Rapid-Fire Go (0 ms)</button>
+            <button type="button" class="rec-btn hidden" id="stopDrillBtn">Done Answering</button>
+            <button type="button" class="hidden" id="stopBlitzBtn">Stop Blitz</button>
+            <button type="button" class="good-btn hidden" id="aiAnalyzeBtn">Audit Answer</button>
+            <button type="button" class="idx-btn copy-btn hidden" id="blitzRunBtn">Start 6-Q Blitz</button>
+            <button type="button" class="good-btn hidden" id="blitzAuditBtn">Audit Answered Blitz</button>
+
+            <button type="button" class="idx-btn copy-btn hidden" id="lite4gStartBtn">Start 4G Panelist</button>
+            <button type="button" class="rec-btn hidden" id="lite4gTurnBtn">Speak Reply (4G Lite)</button>
+            <button type="button" class="hidden" id="lite4gStopBtn">End 4G Round</button>
+
+            <button type="button" class="idx-btn copy-btn hidden" id="liveConnectBtn">Connect Voice</button>
+            <button type="button" class="rec-btn hidden" id="livePttBtn">Push-to-Talk</button>
+            <button type="button" class="hidden" id="liveDisconnectBtn">End Call</button>
+          </div>
+          <div class="btns hidden" id="lite4gFallbackRow" style="margin-top:8px;">
+            <input type="text" id="lite4gTextInput" placeholder="Optional quick reply if mic STT is blocked..." style="margin:0;flex:1;" />
+            <button type="button" class="copy-btn" id="lite4gSendTextBtn">Send</button>
+          </div>
+          <div class="meter-wrap"><div class="meter-fill" id="micMeter"></div></div>
+          <div class="meta" id="drillTimerLine">Ready. Pick Rapid-Fire Deck (0 ms on 4G) or enable Browser-Only Live AI Coach above.</div>
+          <audio id="userPlayback" controls class="hidden"></audio>
+        </div>
+
+        <div class="coach-box hidden" id="aiFeedbackBox"></div>
+
+        <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
+          <div class="meta">Log Confidence (updates streak &amp; avg start delay):</div>
+          <div class="parts" style="margin-top:6px;">
+            <button type="button" class="part-btn" data-score="1">1 (Froze)</button>
+            <button type="button" class="part-btn" data-score="2">2 (Hesitated)</button>
+            <button type="button" class="part-btn" data-score="3">3 (Started OK)</button>
+            <button type="button" class="part-btn" data-score="4">4 (Smooth)</button>
+            <button type="button" class="part-btn" data-score="5">5 (Natural)</button>
+            <button type="button" class="batch-btn" id="copySpeakingTrackBtn">Copy [TRACK] Log</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-title">Daily Gemini Audio Overviews (Zero-Quota Listening)</div>
+      <div id="audioTracksRoot"></div>
+    </section>
+  </main>
+
+  <div class="bar" id="mixBar">
+    <div class="bar-info" id="mixInfo">0 URLs selected</div>
+    <div class="btns">
+      <button type="button" id="clearMixBtn">Clear</button>
+      <button type="button" class="copy-btn" id="copyMixBtn">Copy Mix</button>
+    </div>
+  </div>
+
+  <script id="kb-data" type="application/json">__DATA_JSON__</script>
+  <script type="module" src="__ASSET_BASE__web/app.js"></script>
+</body>
+</html>

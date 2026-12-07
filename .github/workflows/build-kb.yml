@@ -44,6 +44,12 @@ jobs:
       - name: Run 5-layer synchronized KB pipeline
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
+          GEMINI_API_KEY_4: ${{ secrets.GEMINI_API_KEY_4 }}
+          GEMINI_API_KEY_5: ${{ secrets.GEMINI_API_KEY_5 }}
           KB_BRANCH: ${{ github.ref_name }}
           GEMINI_MODEL_SPECS: "gemini-4-hydrogen:MEDIUM,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:MEDIUM,gemini-3.5-flash-lite:HIGH"
           GEMINI_PRECACHE_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:HIGH"
@@ -118,13 +124,22 @@ jobs:
             git push origin HEAD:"${{ github.ref_name }}"
           fi
 
-      - name: Stage GitHub Pages site (excludes raw packs/ & cold/ to keep _site < 1 GB)
+      - name: Stage GitHub Pages site (includes web/ + compact packs; excludes cold/ & oversized raw files)
         run: |
           rm -rf _site
-          mkdir -p _site/_ai_bundles
+          mkdir -p _site/_ai_bundles _site/_ai_bundles/packs
           cp index.html .nojekyll llms.txt _site/
+          [ -d web ] && cp -r web _site/web || true
+          for dir in core distilled; do
+            if [ -d "$dir" ]; then
+              find "$dir" -type f -size -500k -print0 | tar --null -T - -cf - | tar -C _site -xf -
+            fi
+          done
           if [ -d _ai_bundles ]; then
             tar -C _ai_bundles --exclude='packs' --exclude='cold' -cf - . | tar -C _site/_ai_bundles -xf -
+            if [ -d _ai_bundles/packs ]; then
+              (cd _ai_bundles/packs && find . -type f -size -150k -print0 | tar --null -T - -cf -) | tar -C _site/_ai_bundles/packs -xf -
+            fi
           fi
 
       - name: Configure Pages

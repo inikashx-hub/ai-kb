@@ -3,5 +3,8 @@
   "description": "5-Layer MUVERA Search, Topic Continuity, Semantic Clusters, Journey & Mistake Tracker, and SBI PO Audio & Interview Practice.",
   "requestFramePermissions": [
     "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]
 }
