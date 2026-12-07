@@ -1478,6 +1478,14 @@ def write_static_packs(
         planned_chunks[pack_name] = (out_dir, rel_dir_str, pack_entries)
 
     rec_by_url_doc = {(r["url"], r["doc_id"]): r for r in all_pack_part_records}
+    subtopic_recs_by_topic: dict[str, list[dict]] = defaultdict(list)
+    for r in all_pack_part_records:
+        r_tkey = r.get("topic_key") or (
+            f"{r.get('exam', '')}/{r.get('subject', '')}/{r.get('topic_slug', '')}" if r.get("topic_slug") else ""
+        )
+        if r.get("kind") == "subtopic" and r_tkey:
+            subtopic_recs_by_topic[r_tkey].append(r)
+
     for pack_name, (out_dir, rel_dir_str, pack_entries) in planned_chunks.items():
         out_dir.mkdir(parents=True, exist_ok=True)
         part_entries = []
@@ -1505,9 +1513,33 @@ def write_static_packs(
                 cand_links.append("")
                 cand_txt = "\n".join(cand_links)
                 if utf8_len(hdr) + utf8_len(cand_txt) + utf8_len(body_joined) <= MAX_PART_BYTES:
-                    link_lines = cand_links
+                    link_lines = cand_txt.splitlines()
 
-            content = hdr + "\n".join(link_lines) + body_joined
+            teleport_txt = ""
+            if meta_p.get("kind") == "topic_rollup" and any(m.get("is_l2_digest") for m in metas) and meta_p.get("topic_key"):
+                t_subs = subtopic_recs_by_topic.get(meta_p["topic_key"], [])
+                if t_subs:
+                    seen_turls: set[str] = set()
+                    t_lines = ["\n## 🎯 [L3_SOURCE_PARTS] Direct Raw Part Teleports"]
+                    budget_left = MAX_PART_BYTES - (utf8_len(hdr) + utf8_len("\n".join(link_lines)) + utf8_len(body_joined) + 64)
+                    cur_t_bytes = utf8_len(t_lines[0]) + 1
+                    for sr in sorted(t_subs, key=lambda r: (r.get("date", ""), r["doc_id"], r.get("part_idx", 1))):
+                        su = sr["url"]
+                        if su in seen_turls:
+                            continue
+                        seen_turls.add(su)
+                        tr = f" T{sr['turn_start']}-{sr['turn_end']}" if sr.get("turn_start", 0) > 0 else ""
+                        stitle = smart_truncate(sr.get("title", ""), 28)
+                        line = f"- P{sr.get('part_idx', 1)}/{sr.get('total_parts', 1)}{tr} ({stitle}): {su}"
+                        lb = utf8_len(line) + 1
+                        if cur_t_bytes + lb > budget_left:
+                            break
+                        t_lines.append(line)
+                        cur_t_bytes += lb
+                    if len(t_lines) > 1:
+                        teleport_txt = "\n".join(t_lines) + "\n"
+
+            content = hdr + ("\n".join(link_lines) + "\n" if link_lines else "") + body_joined + teleport_txt
             (out_dir / filename).write_text(content, encoding="utf-8")
             kb_size = utf8_len(content) / 1024.0
 
@@ -1866,12 +1898,31 @@ def render_grouped_catalog_text(
     groups: list[dict],
     extra_header: list[str] | None = None,
     subject_catalog_lines: list[str] | None = None,
+    skip_predeclared_groups: bool = False,
 ) -> str:
+    predeclared_urls: set[str] = set()
+    if extra_header:
+        for ln in extra_header:
+            for u in re.findall(r"https://[^\s|]+", ln):
+                predeclared_urls.add(u)
+    if subject_catalog_lines:
+        for ln in subject_catalog_lines:
+            for u in re.findall(r"https://[^\s|]+", ln):
+                predeclared_urls.add(u)
+
+    filtered_groups: list[dict] = []
+    for g in groups:
+        if skip_predeclared_groups and g["urls"] and all(u in predeclared_urls for u in g["urls"]):
+            continue
+        filtered_groups.append(g)
+
     seen_urls: dict[str, str] = {}
     url_list: list[tuple[str, str]] = []
+    url_ref_counts: Counter = Counter()
 
-    for g in groups:
+    for g in filtered_groups:
         for u in g["urls"]:
+            url_ref_counts[u] += 1
             if u not in seen_urls:
                 uid = f"U{len(url_list) + 1}"
                 seen_urls[u] = uid
@@ -1879,7 +1930,9 @@ def render_grouped_catalog_text(
 
     lines = [
         f"# {title}",
-        "# INSTRUCTIONS: Do NOT browse nested links yet. Output ONE code block with ONLY the 1 to 14 most relevant full URLs from [URL_TABLE] / [TOPIC_MASTERY] / [KB_PATTERNS] / [SUBJECT_CATALOGS].",
+        "# INSTRUCTIONS (2-BRANCH PROTOCOL): Do NOT browse blindly.",
+        "# - BRANCH A (Direct/Synthesis): If [HOT_BOOTSTRAP]/[TOPIC_MASTERY]/[TOPIC_ROUTERS] L1+L2 or <=14 [URL_TABLE] rows answer the question, output ONLY those 1 to 14 full URLs + answer instruction.",
+        "# - BRANCH B (Mega-Topic Raw Drill): If raw Q&A/proof is inside a multi-part topic, output L1 Mastery + <=2 L2 Digests + ONLY the 1 to 2 matching Cluster Index URLs from [TOPIC_ROUTERS] to drill down in 1 hop.",
         "",
     ]
     if extra_header:
@@ -1896,18 +1949,30 @@ def render_grouped_catalog_text(
         lines.append(f"{uid}: {u}")
 
     lines.extend(["", "[CATALOG]"])
-    for g in groups:
-        uids = [seen_urls[u] for u in g["urls"]]
-        u_str = ",".join(uids)
+    for g in filtered_groups:
+        part_hints = g.get("part_hints") or {}
+        u_tokens = []
+        for u in g["urls"]:
+            uid = seen_urls[u]
+            ph = part_hints.get(u, "")
+            if ph:
+                u_tokens.append(f"{uid}[{ph}]")
+            elif url_ref_counts[u] > 1:
+                u_tokens.append(f"{uid}§{short_slug(g['title'], 18)}")
+            else:
+                u_tokens.append(uid)
+        u_str = ",".join(u_tokens)
         kw_str = ", ".join(g["keywords"][:8])
         hint_parts = []
         if g["sections"]:
             hint_parts.append("Sec: " + "; ".join(g["sections"][:3]))
+        if g.get("numbers"):
+            hint_parts.append("Num: " + ", ".join(g["numbers"][:5]))
         if g["prompts"]:
             hint_parts.append("Q: " + " | ".join(g["prompts"][:2]))
         elif kw_str:
             hint_parts.append("KW: " + kw_str)
-        hint = " • ".join(hint_parts)[:150]
+        hint = smart_truncate(" • ".join(hint_parts), 185)
         lines.append(f"- {u_str} | [{g['subject']}] {g['title']} ({g['meta']}) | {hint}")
 
     return "\n".join(lines) + "\n"
@@ -1944,89 +2009,315 @@ def emit_subject_catalogs_recursive(
     emit_subject_catalogs_recursive(subj, label, groups[mid:], out_files, seq_counter)
 
 
+def _mean_unit_vec_for_index_unit(
+    u: dict,
+    vecs_256: dict[str, list[tuple[str, dict, list[float]]]] | None,
+) -> tuple[list[float] | None, list[list[float]]]:
+    if not vecs_256:
+        return None, []
+    did = u.get("doc_id", "")
+    src_chat = u.get("source_chat_rel") or did
+    doc_v = vecs_256.get(did, []) or vecs_256.get(src_chat, [])
+    if not doc_v:
+        return None, []
+
+    seg_set = set(u.get("seg_indices") or [])
+    f0 = float(u.get("frac_start", 0.0) or 0.0)
+    f1 = float(u.get("frac_end", 1.0) or 1.0)
+    matched: list[list[float]] = []
+    for _, um, v256 in doc_v:
+        s_i = int(um.get("seg_idx", 0) or 0)
+        sub_tot = int(um.get("sub_total", 1) or 1)
+        sub_idx = int(um.get("sub_idx", 1) or 1)
+        if not seg_set or u.get("total_parts", 1) <= 1:
+            if sub_tot > 1 and u.get("total_parts", 1) > 1:
+                v_frac = (sub_idx - 0.5) / sub_tot
+                if (f0 - 0.06) <= v_frac <= (f1 + 0.06):
+                    matched.append(v256)
+            else:
+                matched.append(v256)
+        elif s_i in seg_set or s_i == 0:
+            matched.append(v256)
+    if not matched:
+        matched = [v256 for _, _, v256 in doc_v[:6]]
+    dim = len(matched[0])
+    mean_v = [0.0] * dim
+    for v in matched:
+        for i in range(dim):
+            mean_v[i] += v[i]
+    nrm = math.sqrt(sum(x * x for x in mean_v)) or 1.0
+    return [x / nrm for x in mean_v], matched
+
+
+def _cluster_units_muvera(
+    t_units: list[dict],
+    unit_mean_vecs: list[list[float] | None],
+    k: int,
+) -> list[list[int]]:
+    n = len(t_units)
+    if k <= 1 or n <= 3:
+        return [list(range(n))]
+    valid_idxs = [i for i, v in enumerate(unit_mean_vecs) if v is not None]
+    if len(valid_idxs) < k + 1:
+        # Fallback: deterministic lexical/session balanced partitioning
+        buckets: list[list[int]] = [[] for _ in range(k)]
+        tok_sets = [set((u.get("concepts") or [])[:6] + (u.get("top_keywords") or [])[:10]) for u in t_units]
+        seeds: list[int] = [0]
+        while len(seeds) < k:
+            best_i, best_min_sim = 0, 2.0
+            for i in range(n):
+                if i in seeds:
+                    continue
+                ms = max(
+                    (len(tok_sets[i] & tok_sets[s]) / max(1, len(tok_sets[i] | tok_sets[s])))
+                    for s in seeds
+                )
+                if ms < best_min_sim:
+                    best_min_sim, best_i = ms, i
+            seeds.append(best_i)
+        max_cap = max(2, math.ceil(n * 1.35 / k))
+        for i in range(n):
+            sims = sorted(
+                (
+                    (len(tok_sets[i] & tok_sets[seeds[ci]]) / max(1, len(tok_sets[i] | tok_sets[seeds[ci]])), -len(buckets[ci]), ci)
+                    for ci in range(k)
+                ),
+                reverse=True,
+            )
+            chosen = next((ci for _, _, ci in sims if len(buckets[ci]) < max_cap), sims[0][2])
+            buckets[chosen].append(i)
+        return [b for b in buckets if b]
+
+    def _cos(a: list[float], b: list[float]) -> float:
+        return sum(x * y for x, y in zip(a, b))
+
+    # Farthest-first deterministic initialization on cosine similarity
+    centers: list[list[float]] = [list(unit_mean_vecs[valid_idxs[0]])]
+    chosen_seed_set = {valid_idxs[0]}
+    while len(centers) < k:
+        best_idx, lowest_max_sim = valid_idxs[0], 2.0
+        for idx in valid_idxs:
+            if idx in chosen_seed_set:
+                continue
+            v = unit_mean_vecs[idx]
+            ms = max(_cos(v, c) for c in centers)
+            if ms < lowest_max_sim:
+                lowest_max_sim, best_idx = ms, idx
+        chosen_seed_set.add(best_idx)
+        centers.append(list(unit_mean_vecs[best_idx]))
+
+    assigns = [0] * n
+    dim = len(centers[0])
+    for _ in range(8):
+        changed = False
+        new_sums = [[0.0] * dim for _ in range(k)]
+        counts = [0] * k
+        for i in range(n):
+            v = unit_mean_vecs[i]
+            if v is not None:
+                best_c = max(range(k), key=lambda ci: _cos(v, centers[ci]))
+                if assigns[i] != best_c:
+                    assigns[i] = best_c
+                    changed = True
+                counts[best_c] += 1
+                sv = new_sums[best_c]
+                for d in range(dim):
+                    sv[d] += v[d]
+        for ci in range(k):
+            if counts[ci] > 0:
+                nrm = math.sqrt(sum(x * x for x in new_sums[ci])) or 1.0
+                centers[ci] = [x / nrm for x in new_sums[ci]]
+        if not changed:
+            break
+
+    # Assign vectorless units by keyword overlap with cluster members
+    for i in range(n):
+        if unit_mean_vecs[i] is None:
+            u_kw = set(t_units[i].get("top_keywords", [])[:10])
+            best_c = 0
+            best_ov = -1
+            for ci in range(k):
+                c_kw = set()
+                for j in range(n):
+                    if unit_mean_vecs[j] is not None and assigns[j] == ci:
+                        c_kw.update(t_units[j].get("top_keywords", [])[:6])
+                ov = len(u_kw & c_kw)
+                if ov > best_ov:
+                    best_ov, best_c = ov, ci
+            assigns[i] = best_c
+
+    buckets = [[i for i in range(n) if assigns[i] == ci] for ci in range(k)]
+    return [b for b in buckets if b]
+
+
 def write_topic_raw_indexes(
     topic_cards: list[dict],
     index_units: list[dict],
+    vecs_256: dict[str, list[tuple[str, dict, list[float]]]] | None = None,
 ) -> dict[str, list[str]]:
     units_by_topic: dict[str, list[dict]] = defaultdict(list)
     for u in index_units:
         if u["topic_key"] and u["kind"] in {"subtopic", "subject"}:
             units_by_topic[u["topic_key"]].append(u)
 
+    proj_tables = build_muvera_projections()
     topic_raw_idx_urls: dict[str, list[str]] = {}
+
     for tc in topic_cards:
         tkey = tc["topic_key"]
         t_units = sorted(units_by_topic.get(tkey, []), key=lambda x: (x.get("date", ""), x["doc_id"], x["part_idx"]))
         if len(t_units) <= 2:
             topic_raw_idx_urls[tkey] = []
+            tc["raw_cluster_shards"] = []
             continue
 
         rel_dir = f"{tc['exam']}/{tc['subject']}/{short_slug(tc['topic_slug'], 36)}"
         out_dir = PACKS_DIR / rel_dir
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        header_sample = [
-            f"# Raw Part Index: {tc['title']} ({tc['exam']} · {tc['subject']} · Part 10/10)",
-            f"# L1 Mastery: {tc['l1_url'] or 'pending'}",
-            f"# L2 Digests: {' | '.join(tc['l2_urls'][:3]) or 'pending'}",
-            "# Output ONLY L1 + L2 + top 8-12 U# URLs from [URL_TABLE] for your question.",
-            "",
-            "[URL_TABLE]",
-            "",
-            "[PARTS]",
-        ]
-        base_bytes = utf8_len("\n".join(header_sample)) + 64
-
-        shards: list[list[dict]] = []
-        cur: list[dict] = []
-        cur_urls: set[str] = set()
-        cur_bytes = base_bytes
+        unit_mean_vecs: list[list[float] | None] = []
+        unit_raw_vecs: list[list[list[float]]] = []
         for u in t_units:
-            tr = f" {u['turn_range']}" if u.get("turn_range") else ""
-            hooks = "; ".join((u.get("hooks") or u.get("questions") or [])[:3])[:110]
-            part_line_len = utf8_len(f"- U999 | {u['session_title']} P{u['part_idx']}/{u['total_parts']}{tr} | {hooks}\n")
-            url_line_len = 0 if u["url"] in cur_urls else utf8_len(f"U999: {u['url']}\n")
-            add_bytes = part_line_len + url_line_len
-            if cur and cur_bytes + add_bytes > MAX_SIDX_BYTES:
-                shards.append(cur)
-                cur, cur_urls, cur_bytes = [], set(), base_bytes
-                add_bytes = part_line_len + utf8_len(f"U999: {u['url']}\n")
-            cur.append(u)
-            cur_urls.add(u["url"])
-            cur_bytes += add_bytes
-        if cur:
-            shards.append(cur)
+            mv, rvs = _mean_unit_vec_for_index_unit(u, vecs_256)
+            unit_mean_vecs.append(mv)
+            unit_raw_vecs.append(rvs)
 
-        urls = []
-        for s_idx, sh_units in enumerate(shards, 1):
-            suffix = f"-p{s_idx}" if len(shards) > 1 else ""
-            fname = f"topic-raw-index{suffix}.md"
-            lines = [
-                f"# Raw Part Index: {tc['title']} ({tc['exam']} · {tc['subject']} · Part {s_idx}/{len(shards)})",
+        est_total_bytes = sum(utf8_len(u["url"]) + 180 for u in t_units) + 450
+        use_clusters = len(t_units) >= 6 or est_total_bytes > MAX_SIDX_BYTES
+        if use_clusters:
+            k_target = min(6, max(2, math.ceil(est_total_bytes / (MAX_SIDX_BYTES * 0.72)), math.ceil(len(t_units) / 30)))
+            clusters = _cluster_units_muvera(t_units, unit_mean_vecs, min(k_target, len(t_units) // 2 or 1))
+        else:
+            clusters = [list(range(len(t_units)))]
+
+        urls: list[str] = []
+        cluster_meta_list: list[dict] = []
+        shard_counter = 0
+
+        for c_num, c_idxs in enumerate(clusters, 1):
+            c_units = [t_units[i] for i in c_idxs]
+            kw_freq: Counter = Counter()
+            c_vecs_all: list[list[float]] = []
+            for i in c_idxs:
+                u = t_units[i]
+                for kw in (u.get("concepts") or [])[:4] + (u.get("subtypes") or [])[:3] + (u.get("top_keywords") or [])[:8]:
+                    if len(str(kw)) >= 3:
+                        kw_freq[str(kw)] += 1
+                c_vecs_all.extend(unit_raw_vecs[i])
+
+            cluster_kws = [k for k, _ in kw_freq.most_common(8)]
+            cluster_label = smart_truncate(", ".join(cluster_kws[:4]) or f"Cluster {c_num}", 56)
+
+            # Compute role tags ([Canonical] / [Trap]) inside cluster
+            c_mvs = [unit_mean_vecs[i] for i in c_idxs if unit_mean_vecs[i] is not None]
+            centroid = None
+            if c_mvs:
+                dim = len(c_mvs[0])
+                centroid = [sum(v[d] for v in c_mvs) for d in range(dim)]
+                cn = math.sqrt(sum(x * x for x in centroid)) or 1.0
+                centroid = [x / cn for x in centroid]
+
+            role_by_uid: dict[str, str] = {}
+            scored_roles = []
+            for i in c_idxs:
+                mv = unit_mean_vecs[i]
+                sim = sum(x * y for x, y in zip(mv, centroid)) if (mv and centroid) else 0.0
+                has_trap = bool(t_units[i].get("shifts") or any("trap" in h.lower() or "mistake" in h.lower() for h in (t_units[i].get("hooks") or [])))
+                scored_roles.append((sim, has_trap, t_units[i]["unit_key"]))
+            scored_roles.sort(reverse=True)
+            top_canon_keys = {k for _, _, k in scored_roles[: max(1, len(c_idxs) // 5)]}
+            for _, has_trap, uk in scored_roles:
+                tags = []
+                if uk in top_canon_keys:
+                    tags.append("Canonical")
+                if has_trap:
+                    tags.append("Trap")
+                role_by_uid[uk] = f"[{'/'.join(tags)}] " if tags else ""
+
+            header_sample = [
+                f"# Raw Part Index: {tc['title']} — {cluster_label} ({tc['exam']} · {tc['subject']} · Cluster {c_num}/{len(clusters)})",
                 f"# L1 Mastery: {tc['l1_url'] or 'pending'}",
                 f"# L2 Digests: {' | '.join(tc['l2_urls'][:3]) or 'pending'}",
-                "# Output ONLY L1 + L2 + top 8-12 U# URLs from [URL_TABLE] for your question.",
+                "# Output ONLY L1 + L2 + top 6-12 U# URLs from [URL_TABLE] for your question.",
                 "",
                 "[URL_TABLE]",
+                "",
+                "[PARTS]",
             ]
-            u_map: dict[str, str] = {}
-            for u in sh_units:
-                if u["url"] not in u_map:
-                    uid = f"U{len(u_map) + 1}"
-                    u_map[u["url"]] = uid
-                    lines.append(f"{uid}: {u['url']}")
-            lines.extend(["", "[PARTS]"])
-            for u in sh_units:
-                uid = u_map[u["url"]]
-                tr = f" {u['turn_range']}" if u.get("turn_range") else ""
-                hooks = "; ".join((u.get("hooks") or u.get("questions") or [])[:3])[:110]
-                lines.append(f"- {uid} | {u['session_title']} P{u['part_idx']}/{u['total_parts']}{tr} | {hooks}")
+            base_bytes = utf8_len("\n".join(header_sample)) + 80
 
-            rendered = truncate_lines_to_bytes("\n".join(lines) + "\n", MAX_SIDX_BYTES)
-            (out_dir / fname).write_text(rendered, encoding="utf-8")
-            urls.append(f"{RAW_BASE}/_ai_bundles/packs/{rel_dir}/{fname}")
+            sub_shards: list[list[dict]] = []
+            cur: list[dict] = []
+            cur_urls: set[str] = set()
+            cur_bytes = base_bytes
+            for u in c_units:
+                tr = f" {u['turn_range']}" if u.get("turn_range") else ""
+                role = role_by_uid.get(u["unit_key"], "")
+                q_cnt = len(u.get("questions") or [])
+                q_tag = f"{q_cnt}Q · " if q_cnt > 0 else ""
+                hooks = smart_truncate("; ".join((u.get("hooks") or u.get("questions") or u.get("sections") or [])[:3]), 135)
+                part_line_len = utf8_len(f"- U999 | {role}{u['session_title']} P{u['part_idx']}/{u['total_parts']}{tr} ({q_tag}{u['kb_size']:.0f}KB) | {hooks}\n")
+                url_line_len = 0 if u["url"] in cur_urls else utf8_len(f"U999: {u['url']}\n")
+                add_bytes = part_line_len + url_line_len
+                if cur and cur_bytes + add_bytes > MAX_SIDX_BYTES:
+                    sub_shards.append(cur)
+                    cur, cur_urls, cur_bytes = [], set(), base_bytes
+                    add_bytes = part_line_len + utf8_len(f"U999: {u['url']}\n")
+                cur.append(u)
+                cur_urls.add(u["url"])
+                cur_bytes += add_bytes
+            if cur:
+                sub_shards.append(cur)
+
+            cluster_fde = compute_doc_muvera_fde(c_vecs_all, proj_tables) if c_vecs_all else None
+
+            for sub_idx, sh_units in enumerate(sub_shards, 1):
+                shard_counter += 1
+                if len(clusters) > 1:
+                    sub_sfx = f"-p{sub_idx}" if len(sub_shards) > 1 else ""
+                    fname = f"topic-raw-index-c{c_num}{sub_sfx}.md"
+                else:
+                    fname = f"topic-raw-index{'-p' + str(sub_idx) if len(sub_shards) > 1 else ''}.md"
+
+                lines = [
+                    f"# Raw Part Index: {tc['title']} — {cluster_label} ({tc['exam']} · {tc['subject']} · Cluster {c_num}/{len(clusters)})",
+                    f"# L1 Mastery: {tc['l1_url'] or 'pending'}",
+                    f"# L2 Digests: {' | '.join(tc['l2_urls'][:3]) or 'pending'}",
+                    "# Output ONLY L1 + L2 + top 6-12 U# URLs from [URL_TABLE] for your question.",
+                    "",
+                    "[URL_TABLE]",
+                ]
+                u_map: dict[str, str] = {}
+                for u in sh_units:
+                    if u["url"] not in u_map:
+                        uid = f"U{len(u_map) + 1}"
+                        u_map[u["url"]] = uid
+                        lines.append(f"{uid}: {u['url']}")
+                lines.extend(["", "[PARTS]"])
+                for u in sh_units:
+                    uid = u_map[u["url"]]
+                    tr = f" {u['turn_range']}" if u.get("turn_range") else ""
+                    role = role_by_uid.get(u["unit_key"], "")
+                    q_cnt = len(u.get("questions") or [])
+                    q_tag = f"{q_cnt}Q · " if q_cnt > 0 else ""
+                    hooks = smart_truncate("; ".join((u.get("hooks") or u.get("questions") or u.get("sections") or [])[:3]), 135)
+                    lines.append(f"- {uid} | {role}{u['session_title']} P{u['part_idx']}/{u['total_parts']}{tr} ({q_tag}{u['kb_size']:.0f}KB) | {hooks}")
+
+                rendered = truncate_lines_to_bytes("\n".join(lines) + "\n", MAX_SIDX_BYTES)
+                (out_dir / fname).write_text(rendered, encoding="utf-8")
+                sh_url = f"{RAW_BASE}/_ai_bundles/packs/{rel_dir}/{fname}"
+                urls.append(sh_url)
+                cluster_meta_list.append({
+                    "cluster_id": f"c{shard_counter}",
+                    "url": sh_url,
+                    "label": cluster_label + (f" ({sub_idx}/{len(sub_shards)})" if len(sub_shards) > 1 else ""),
+                    "parts_count": len(sh_units),
+                    "keywords": cluster_kws,
+                    "fde": cluster_fde,
+                })
 
         topic_raw_idx_urls[tkey] = urls
+        tc["raw_cluster_shards"] = cluster_meta_list
     return topic_raw_idx_urls
 
 
@@ -2046,10 +2337,26 @@ def build_sidx(
 
     catalog_groups_by_subj: dict[str, list[dict]] = defaultdict(list)
     mastery_lines: list[str] = []
+    topic_router_lines: list[str] = []
+    mega_topic_keys: set[str] = set()
     kb_pattern_lines: list[str] = []
 
     for tc in topic_cards:
-        if tc.get("l1_url"):
+        shards = tc.get("raw_cluster_shards") or []
+        has_mega_raw = bool(shards or tc.get("raw_index_urls") or tc.get("sessions_count", 0) >= 2)
+        if has_mega_raw:
+            mega_topic_keys.add(tc["topic_key"])
+            t_hdr = f"- [{tc['exam']}/{tc['subject']}] {tc['title']} ({tc['sessions_count']} sess, {tc['parts_count']} parts):"
+            if tc.get("l1_url"):
+                t_hdr += f" L1={tc['l1_url']}"
+            if tc.get("l2_urls"):
+                t_hdr += f" | L2={' , '.join(tc['l2_urls'][:3])}"
+            topic_router_lines.append(t_hdr)
+            for csh in shards[:6]:
+                topic_router_lines.append(f"  - Cluster [{csh['label']} · {csh['parts_count']}p]: {csh['url']}")
+            if not shards and tc.get("raw_index_urls"):
+                topic_router_lines.append(f"  - RawIndex: {' | '.join(tc['raw_index_urls'][:3])}")
+        elif tc.get("l1_url"):
             mastery_lines.append(f"- [{tc['exam']}/{tc['subject']}] {tc['title']} ({tc['sessions_count']} sess): {tc['l1_url']}")
         elif tc.get("l2_urls"):
             mastery_lines.append(f"- [{tc['exam']}/{tc['subject']}] {tc['title']} L2 Digest: {tc['l2_urls'][0]}")
@@ -2060,9 +2367,25 @@ def build_sidx(
         idx_urls = pack_index_urls.get(p_name, [])
         all_urls = list(dict.fromkeys(u["url"] for u in g_units))
         did = g_units[0]["doc_id"]
+        tkey = g_units[0].get("topic_key", "")
+        is_subtopic_mega = (tkey in mega_topic_keys) and g_units[0]["kind"] == "subtopic"
 
         if g_units[0].get("is_kb_pattern"):
             kb_pattern_lines.append(f"- {g_units[0]['group_title']}: {all_urls[0]}")
+
+        part_hints: dict[str, str] = {}
+        for u in g_units:
+            if len(all_urls) > 1 and u["url"] not in part_hints:
+                p_lbl = f"P{u.get('part_idx', 1)}"
+                clean_secs = [
+                    s for s in (u.get("sections") or [])
+                    if s and not s.startswith("[Chapter Context") and "Archive" not in s and s != "Included Topic Chapters"
+                ]
+                top_sec = clean_secs[0] if clean_secs else ""
+                top_kw = "/".join((u.get("concepts") or u.get("top_keywords") or [])[:2])
+                top_q = (u.get("prompts") or [""])[0]
+                frag = smart_truncate(top_kw or top_sec or top_q, 24)
+                part_hints[u["url"]] = f"{p_lbl}:{frag}" if frag else p_lbl
 
         if len(all_urls) > MEGA_SESSION_RAW_PARTS:
             slim_urls: list[str] = []
@@ -2078,6 +2401,7 @@ def build_sidx(
         kws, seen_k = [], set()
         secs, seen_s = [], set()
         qs, seen_q = [], set()
+        nums, seen_n = [], set()
         for u in g_units:
             for k in u["top_keywords"]:
                 if k not in seen_k:
@@ -2091,6 +2415,10 @@ def build_sidx(
                 if q not in seen_q:
                     seen_q.add(q)
                     qs.append(q)
+            for nm in u.get("numbers", [])[:6]:
+                if nm not in seen_n:
+                    seen_n.add(nm)
+                    nums.append(nm)
 
         total_kb = sum(u.get("kb_size", 0.0) for u in g_units)
         meta_lbl = f"{len(all_urls)} part(s)" + (f", {total_kb:.0f}KB" if total_kb > 0 else "")
@@ -2105,11 +2433,14 @@ def build_sidx(
             "is_compendium": any(u.get("is_compendium") for u in g_units),
             "is_kb_pattern": any(u.get("is_kb_pattern") for u in g_units),
             "is_topic_mastery": any(u.get("is_topic_mastery") for u in g_units),
+            "is_subtopic_mega": is_subtopic_mega,
             "chapter_num": g_units[0].get("chapter_num", 0),
             "keywords": kws[:12],
             "sections": secs[:5],
             "prompts": qs[:3],
+            "numbers": nums[:6],
             "urls": compact_urls,
+            "part_hints": part_hints if len(compact_urls) > 1 else {},
         })
 
     for subj in catalog_groups_by_subj:
@@ -2143,6 +2474,8 @@ def build_sidx(
         f"- Recent Study (14d, No Misc): {RAW_BASE}/_ai_bundles/hot-recent.md",
         f"- Semantic Cluster Map ({len(semantic_clusters)} clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
     ]
+    if topic_router_lines:
+        extra_hdr.extend(["", "[TOPIC_ROUTERS]"] + topic_router_lines[:45])
     if mastery_lines:
         extra_hdr.extend(["", "[TOPIC_MASTERY]"] + mastery_lines[:25])
     if kb_pattern_lines:
@@ -2157,7 +2490,10 @@ def build_sidx(
     for subj in subj_order:
         if subj == "miscellaneous":
             continue
-        prioritized_groups.extend(catalog_groups_by_subj[subj])
+        for g in catalog_groups_by_subj[subj]:
+            if g.get("is_subtopic_mega"):
+                continue  # Routed cleanly via [TOPIC_ROUTERS] + Cluster Indexes in root.md (still kept in cat-*.md)
+            prioritized_groups.append(g)
     for g in catalog_groups_by_subj.get("miscellaneous", []):
         if g["is_compendium"]:
             prioritized_groups.append(g)
@@ -2173,6 +2509,7 @@ def build_sidx(
             candidate,
             extra_header=extra_hdr,
             subject_catalog_lines=subj_cat_lines,
+            skip_predeclared_groups=True,
         )
         if utf8_len(cand_txt) <= MAX_SIDX_BYTES:
             chosen_root_groups = candidate
@@ -2182,13 +2519,18 @@ def build_sidx(
         chosen_root_groups,
         extra_header=extra_hdr,
         subject_catalog_lines=subj_cat_lines,
+        skip_predeclared_groups=True,
     )
     if utf8_len(root_text) > MAX_SIDX_BYTES:
+        fallback_hdr = list(extra_hdr[:4])
+        if topic_router_lines:
+            fallback_hdr.extend(["", "[TOPIC_ROUTERS]"] + topic_router_lines[:24])
         root_text = render_grouped_catalog_text(
             "Mini Search Catalog (<=28KB Subject Router)",
             [],
-            extra_header=extra_hdr[:6],
+            extra_header=fallback_hdr,
             subject_catalog_lines=subj_cat_lines,
+            skip_predeclared_groups=True,
         )
         if utf8_len(root_text) > MAX_SIDX_BYTES:
             root_text = truncate_lines_to_bytes(root_text, MAX_SIDX_BYTES)
@@ -2661,8 +3003,34 @@ def build_sharded_search_and_muvera_vectors(
                 "keywords": [k for k, _ in sm["kw"].most_common(12)],
             })
 
+        public_clusters = []
+        for csh in (tc.get("raw_cluster_shards") or []):
+            c_fde = csh.get("fde")
+            if c_fde:
+                fde_entries.append({
+                    "id": f"{tkey}::{csh['cluster_id']}",
+                    "kind": "topic_cluster",
+                    "topic_key": tkey,
+                    "cluster_url": csh["url"],
+                    "label": csh["label"],
+                    "exam": exam,
+                    "subject": subj,
+                    "title": f"{tc['title']} — {csh['label']}",
+                    "b": c_fde[0],
+                    "s": c_fde[1],
+                })
+            public_clusters.append({
+                "cluster_id": csh["cluster_id"],
+                "url": csh["url"],
+                "label": csh["label"],
+                "parts_count": csh["parts_count"],
+                "keywords": csh.get("keywords", [])[:6],
+            })
+
+        tc_clean = {k: v for k, v in tc.items() if k != "raw_cluster_shards"}
         topic_catalog_entries.append({
-            **tc,
+            **tc_clean,
+            "raw_cluster_shards": public_clusters,
             "idx_path": idx_rel,
             "vecs_path": vecs_rel,
             "keywords": [k for k, _ in all_topic_kw.most_common(24)],
@@ -3008,6 +3376,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       background: linear-gradient(135deg, #064e3b, #0f172a);
       border: 1px solid #10b981; border-radius: 12px; padding: 12px; margin-bottom: 12px;
     }
+    .bundle-banner .row { flex-wrap: wrap; }
+    .bundle-banner .btns { max-width: 100%; }
+    .sidx-strip {
+      background: #11192e; border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 10px; margin-bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    }
     .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
     .title { font-size: 0.95rem; font-weight: 600; line-height: 1.3; }
     .meta { font-size: 0.78rem; color: var(--muted); margin-top: 4px; line-height: 1.4; }
@@ -3275,7 +3649,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const SMART_BUNDLE_LINE = "Read every URL above via URL context (L1 Topic Mastery + L2 Session Digests + Top L3 Exact Raw Parts). Answer precisely with exact FILE & Q-MAP citations for my question:";
     const REF_BUNDLE_LINE = "Read every URL above via URL context (Examiner Pattern Analysis + Top Matching Compendium / Study Parts). Answer precisely with exact FILE & Q# citations for my question:";
     const TOPIC_INDEX_LINE = "Do NOT browse nested links or answer the main question yet. Read the Topic Index above via URL context and output ONE text code block containing ONLY the 1 to 14 most relevant Part URLs for my question, followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
-    const SIDX_LINE = "Do NOT browse nested links or answer the main question yet. Read ONLY the Mini Search Catalog URL above via URL context and output ONE copy-ready text code block containing ONLY the 1 to 14 most relevant full content URLs from [URL_TABLE] / [TOPIC_MASTERY] / [KB_PATTERNS] / [SUBJECT_CATALOGS], followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
+    const DRILL_LINE = "Search [PARTS] in these Cluster Index / L2 URLs for the exact concepts/entities/numbers below, and output ONE copy-ready text code block containing ONLY the L1 Mastery URL (if helpful) + top 6 to 12 exact matching Part URLs, followed inside that code block by:\n" + PROMPT_LINE;
+    const SIDX_LINE = "Read ONLY the Mini Search Catalog URL above via URL context (do NOT browse nested links blindly yet). Choose Branch A or Branch B:\n- BRANCH A (Direct/Synthesis): If [HOT_BOOTSTRAP]/[TOPIC_MASTERY]/[TOPIC_ROUTERS] L1+L2 or <=14 [URL_TABLE] rows answer my question, output ONE copy-ready code block with ONLY those 1 to 14 full URLs, followed inside that code block by:\n" + PROMPT_LINE + "\n- BRANCH B (Mega-Topic Raw Drill): If raw Q&As/examples live inside a multi-part topic in [TOPIC_ROUTERS], output ONE copy-ready code block with L1 Mastery + up to 2 L2 Digests + ONLY the 1 to 2 matching Cluster Index URLs, followed inside that code block by:\n" + DRILL_LINE + "\nQuestion: ";
+    const VIRTUAL_CATALOG_LINE = "Above is a MUVERA+BM25F pre-filtered Virtual Mini-Catalog for my exact question ([CORE_ANCHORS] + [URL_TABLE] + [MUVERA_RANKED_PARTS]). Either read the exact top 6 to 14 matching URLs from [CORE_ANCHORS]/[URL_TABLE] via URL context and answer directly, OR if selecting first, output ONE copy-ready code block of ONLY the 6 to 14 optimal full URLs followed by:\n" + PROMPT_LINE;
 
     const memStore = {};
     let lsBlocked = false;
@@ -3313,6 +3689,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     let muveraTables = null;
     let lastDeepPhotoVecs = null;
     let lastSmartBundlePayload = null;
+    let lastVirtualCatalogObj = null;
     let searchSeq = 0;
 
     const SPEAK_LOGS_KEY = "ai_kb_speaking_logs_v1";
@@ -3478,7 +3855,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const root = document.getElementById("quickBar");
       root.innerHTML = "";
       const items = [
-        { label: "🔍 Copy Mini Search Catalog", cls: "chip ok", fn: b => copyText(DATA.quick.sidx_root + "\n\n" + SIDX_LINE, b) },
+        { label: "🔍 Copy Mini Search Catalog", cls: "chip ok", fn: b => copyText(DATA.quick.sidx_root + "\n\n" + SIDX_LINE + (activeDocQuery.trim() || ""), b) },
         { label: "⚡ Copy Core + Recent", cls: "chip", fn: b => copyText(DATA.quick.core_plus_recent.join("\n") + "\n\n" + PROMPT_LINE, b) },
         { label: "🧠 Copy Semantic Map", cls: "chip", fn: b => copyText(DATA.quick.llms_semantic + "\n\n" + PROMPT_LINE, b) },
         { label: "📚 Copy Master llms.txt", cls: "chip", fn: b => copyText(DATA.quick.llms + "\n\n" + PROMPT_LINE, b) },
@@ -4309,15 +4686,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     function selectStage1Shards({ allTopics, generalShards, fdeEntries, queryVecs, qTokObj, sessLexByTopic, activeExam, activeSearchSubj, activeSearchTopicKey }) {
       const hasQuery = qTokObj.origTokens.length > 0 || !!queryVecs;
-      if (activeSearchTopicKey) {
-        return {
-          targetTopics: allTopics.filter(t => t.topic_key === activeSearchTopicKey),
-          targetGeneral: []
-        };
-      }
-
       const fdeTopic = {};
       const fdeGeneral = {};
+      const bestClusterByTopic = {};
       if (queryVecs && fdeEntries?.length) {
         const fq = buildQueryMuveraFDE(queryVecs);
         for (const e of fdeEntries) {
@@ -4331,9 +4702,25 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           } else {
             if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && e.subject !== activeSearchSubj) continue;
             const sim = dotFloat(fq, getDecodedFde(e));
-            fdeTopic[e.topic_key] = (e.topic_key in fdeTopic) ? Math.max(fdeTopic[e.topic_key], sim) : sim;
+            if (e.kind === "topic_cluster" && e.topic_key) {
+              const prevC = bestClusterByTopic[e.topic_key];
+              if (!prevC || sim > prevC.score) {
+                bestClusterByTopic[e.topic_key] = { label: e.label || "", url: e.cluster_url || "", score: sim };
+              }
+            }
+            if (e.topic_key) {
+              fdeTopic[e.topic_key] = (e.topic_key in fdeTopic) ? Math.max(fdeTopic[e.topic_key], sim) : sim;
+            }
           }
         }
+      }
+
+      if (activeSearchTopicKey) {
+        return {
+          targetTopics: allTopics.filter(t => t.topic_key === activeSearchTopicKey),
+          targetGeneral: [],
+          bestClusterByTopic
+        };
       }
 
       let targetTopics = [];
@@ -4384,7 +4771,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         targetGeneral = eligibleGen;
       }
 
-      return { targetTopics, targetGeneral };
+      return { targetTopics, targetGeneral, bestClusterByTopic };
     }
 
     function candidateTokenSet(it) {
@@ -4558,6 +4945,152 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       };
     }
 
+    function composeVirtualCatalog({ candidates, leadTopic, qRaw, quickUrls, activeSearchTopicKey, bestCluster = null, maxCandidates = 36, maxBytes = 8200 }) {
+      const coreAll = (quickUrls?.core_plus_recent || []).filter(u => /hot-core(?:-p\d+)?\.md$/.test(u));
+      const anchorLines = [];
+      const anchorUrls = [];
+      const seenUrls = new Set();
+
+      if (coreAll[0]) {
+        anchorLines.push(`- Core Trackers & Profile: ${coreAll[0]}`);
+        anchorUrls.push(coreAll[0]); seenUrls.add(coreAll[0]);
+      }
+      if (leadTopic) {
+        if (leadTopic.l1_url && !seenUrls.has(leadTopic.l1_url)) {
+          anchorLines.push(`- L1 Mastery (${leadTopic.title}): ${leadTopic.l1_url}`);
+          anchorUrls.push(leadTopic.l1_url); seenUrls.add(leadTopic.l1_url);
+        }
+        (leadTopic.l2_urls || []).slice(0, 3).forEach((u, i) => {
+          if (!seenUrls.has(u)) {
+            anchorLines.push(`- L2 Digest #${i + 1}: ${u}`);
+            anchorUrls.push(u); seenUrls.add(u);
+          }
+        });
+        if (bestCluster?.url && !seenUrls.has(bestCluster.url)) {
+          anchorLines.push(`- Cluster Raw Index (${bestCluster.label}): ${bestCluster.url}`);
+          anchorUrls.push(bestCluster.url); seenUrls.add(bestCluster.url);
+        }
+      }
+
+      const pool = (candidates || []).slice(0, maxCandidates);
+      const distinctSessions = new Set(pool.map(c => c.it.session || c.it.doc_id || c.it.url)).size;
+      const topRrf = Math.max(1e-9, pool[0]?.rrf || 1e-9);
+      const tailRrf = pool[Math.min(pool.length - 1, 14)]?.rrf || 0;
+      const flatTailRatio = pool.length >= 16 ? (tailRrf / topRrf) : 0;
+      const recommendCatalog = (candidates || []).length > 16 || distinctSessions >= 4 || flatTailRatio >= 0.45;
+
+      const uMap = {};
+      const urlTableLines = [];
+      const partRows = [];
+      const urls = [...anchorUrls];
+      let byteEst = 650 + anchorLines.join("\n").length;
+
+      for (const c of pool) {
+        const it = c.it || {};
+        const u = it.url;
+        if (!u) continue;
+        let uid = uMap[u];
+        let newUrlLine = "";
+        if (!uid) {
+          if (seenUrls.has(u) && it.kind === "topic_rollup") continue;
+          uid = "U" + (urlTableLines.length + 1);
+          uMap[u] = uid;
+          newUrlLine = `${uid}: ${u}`;
+          if (!seenUrls.has(u)) { seenUrls.add(u); urls.push(u); }
+        }
+        const loc = it.turn_range ? `P${it.part_idx || 1}/${it.total_parts || 1} ${it.turn_range}` : (it.total_parts > 1 ? `P${it.part_idx || 1}/${it.total_parts}` : it.kind);
+        const sig = [c.vecReason, c.hits && c.hits[0]].filter(Boolean).join(" + ") || "BM25F";
+        const snippet = ((c.matchedQs && c.matchedQs[0]?.q) || (it.hooks && it.hooks[0]) || (it.sections && it.sections[0]) || it.summary || it.title || "").replace(/\s+/g, " ").slice(0, 96);
+        const rowLine = `- ${uid} | ${(it.session || it.title || "").slice(0, 26)} (${loc}) | ${sig} | ${snippet}`;
+        const addLen = rowLine.length + (newUrlLine ? newUrlLine.length + 1 : 0) + 2;
+        if (partRows.length >= 8 && byteEst + addLen > maxBytes) break;
+        if (newUrlLine) urlTableLines.push(newUrlLine);
+        partRows.push(rowLine);
+        byteEst += addLen;
+      }
+
+      const qPrompt = qRaw || (leadTopic ? `Targeted analysis for ${leadTopic.title}` : "Answer using the best matching parts");
+      const scopeLabel = leadTopic ? `${leadTopic.title} (${(candidates || []).length} matches across ${distinctSessions} session(s))` : `${(candidates || []).length} matches across ${distinctSessions} session(s)`;
+      const sections = [
+        `# MUVERA Virtual Mini-Catalog — ${scopeLabel}`,
+        ...(anchorLines.length ? ["[CORE_ANCHORS]", ...anchorLines, ""] : []),
+        "[URL_TABLE]",
+        ...urlTableLines,
+        "",
+        `[MUVERA_RANKED_PARTS — Pre-pruned Top ${partRows.length} of ${(candidates || []).length}]`,
+        ...partRows,
+        "",
+        VIRTUAL_CATALOG_LINE,
+        `Question: ${qPrompt}`,
+      ];
+      const payload = sections.join("\n");
+      return {
+        payload,
+        count: partRows.length,
+        kb: Math.max(0.5, Math.round(payload.length / 102.4) / 10),
+        urls,
+        uMap,
+        anchorUrls,
+        distinctSessions,
+        recommendCatalog,
+      };
+    }
+
+    function parseAiPickIds(rawText, uMap) {
+      const rev = {};
+      Object.entries(uMap || {}).forEach(([url, uid]) => { rev[uid.toUpperCase()] = url; });
+      const picked = [];
+      const addUrl = (u) => { if (u && !picked.includes(u)) picked.push(u); };
+      try {
+        const cleanJson = String(rawText || "").replace(/^```(?:json)?\s*|\s*```$/gim, "").trim();
+        const parsed = JSON.parse(cleanJson);
+        const list = Array.isArray(parsed) ? parsed : (parsed.selected_uids || parsed.uids || parsed.urls || []);
+        for (const x of list) {
+          const s = String(x || "").trim();
+          if (rev[s.toUpperCase()]) addUrl(rev[s.toUpperCase()]);
+          else if (/^https:\/\//i.test(s)) addUrl(s);
+        }
+      } catch (e) {}
+      if (!picked.length) {
+        const matches = String(rawText || "").match(/\bU\d+\b/gi) || [];
+        for (const m of matches) {
+          if (rev[m.toUpperCase()]) addUrl(rev[m.toUpperCase()]);
+        }
+      }
+      return picked.slice(0, 14);
+    }
+
+    async function aiPickFromVirtualCatalog(vCat, qRaw, leadTopic, key) {
+      const prompt = `Select ONLY the 4 to 14 optimal candidate U# IDs from [URL_TABLE] + [MUVERA_RANKED_PARTS] needed to completely answer this question with zero fluff.\nReturn strictly JSON: {"selected_uids":["U1","U4"],"reason":"short 1-line why"}.\n\n${vCat.payload}`;
+      for (const [model, lvl] of [["gemini-3.5-flash-lite", "MINIMAL"], ["gemini-4-hydrogen", "LOW"], ["gemini-3.8-flash", "MINIMAL"]]) {
+        try {
+          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: [{ text: prompt }] }],
+              generationConfig: {
+                responseMimeType: "application/json",
+                thinkingConfig: { thinkingLevel: lvl }
+              }
+            })
+          });
+          if (!resp.ok) continue;
+          const txt = extractNonThoughtText(await resp.json());
+          const pickedParts = parseAiPickIds(txt, vCat.uMap);
+          if (pickedParts.length) {
+            const finalUrls = Array.from(new Set([...(vCat.anchorUrls || []).slice(0, 4), ...pickedParts])).slice(0, MAX_URLS);
+            const baseLine = leadTopic ? SMART_BUNDLE_LINE : REF_BUNDLE_LINE;
+            return {
+              urls: finalUrls,
+              payload: `${finalUrls.join("\n")}\n\n${baseLine}\n${qRaw || "Analyze selected references"}`
+            };
+          }
+        } catch (e) {}
+      }
+      return null;
+    }
+
     async function runHybridSearch(useDeepVectors, photoObj = null) {
       const mySeq = ++searchSeq;
       await ensureSearchBootstrap();
@@ -4610,7 +5143,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
 
       // Stage 1: Unified MUVERA FDE + lexical shard routing across BOTH topics AND sharded general/ shards
-      const { targetTopics, targetGeneral } = selectStage1Shards({
+      const { targetTopics, targetGeneral, bestClusterByTopic } = selectStage1Shards({
         allTopics,
         generalShards,
         fdeEntries: fdeRouterObj?.entries || [],
@@ -4741,6 +5274,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const topTopicKey = candidates[0]?.it?.topic_key || "";
       const preferredTopicKey = activeSearchTopicKey || topTopicKey;
       const leadTopic = preferredTopicKey ? (allTopics.find(t => t.topic_key === preferredTopicKey) || null) : null;
+      const bestCluster = (preferredTopicKey && bestClusterByTopic[preferredTopicKey]) || null;
 
       if ((leadTopic && (candidates.length > 0 || activeSearchTopicKey)) || (candidates.length > 0 && (tokens.length > 0 || queryVecs))) {
         const bundle = composeSmartBundle({
@@ -4751,13 +5285,29 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           activeSearchTopicKey,
           maxUrls: MAX_URLS
         });
+        const vCat = composeVirtualCatalog({
+          candidates,
+          leadTopic,
+          qRaw,
+          quickUrls: DATA.quick,
+          activeSearchTopicKey,
+          bestCluster,
+          maxCandidates: 36
+        });
         lastSmartBundlePayload = bundle.payload;
+        lastVirtualCatalogObj = vCat;
 
         const partsSummary = [];
         if (bundle.counts.core) partsSummary.push(`<b>${bundle.counts.core}</b> Core`);
         if (bundle.counts.topic) partsSummary.push(`<b>${bundle.counts.topic}</b> L1+L2`);
         if (bundle.counts.patterns) partsSummary.push(`<b>${bundle.counts.patterns}</b> Pattern/Cluster`);
         partsSummary.push(`<b>${bundle.counts.detail}</b> MMR Detail Hits (best last + Hints)`);
+        if (bestCluster?.label) partsSummary.push(`Cluster: <b>${esc(bestCluster.label)}</b>`);
+
+        const hasKey = !!safeGet(BROWSER_KEY_STORE, "").trim();
+        const catBtnClass = vCat.recommendCatalog ? "good-btn" : "batch-btn";
+        const directBtnClass = vCat.recommendCatalog ? "batch-btn" : "good-btn";
+        const catTitleSuffix = vCat.recommendCatalog ? " · Recommended for broad hits" : "";
 
         banner.classList.remove("hidden");
         banner.className = "bundle-banner";
@@ -4765,14 +5315,35 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div class="row">
             <div>
               <div class="title">⚡ ${bundle.isTopicBundle ? `Smart L1+L2+L3 Bundle — ${esc(leadTopic.title)}` : "Smart Reference Bundle"} (${bundle.urls.length} URLs)</div>
-              <div class="meta" style="color:#d1fae5;">${partsSummary.join(" + ")}</div>
+              <div class="meta" style="color:#d1fae5;">${partsSummary.join(" + ")}${catTitleSuffix}</div>
             </div>
             <div class="btns">
-              <button type="button" class="good-btn" id="copySmartBundleBtn">Copy ${bundle.urls.length} URLs + Hints</button>
+              <button type="button" class="${directBtnClass}" id="copySmartBundleBtn">Copy ${bundle.urls.length} URLs + Hints</button>
+              <button type="button" class="${catBtnClass}" id="copyVirtualCatalogBtn">🧭 Copy MUVERA Catalog (Top ${vCat.count} · ${vCat.kb}KB)</button>
+              ${hasKey ? `<button type="button" class="idx-btn copy-btn" id="aiPickCatalogBtn">✨ AI Pick &lt;=14</button>` : ""}
             </div>
           </div>`;
         document.getElementById("copySmartBundleBtn").onclick = (ev) => copyText(lastSmartBundlePayload, ev.target);
+        document.getElementById("copyVirtualCatalogBtn").onclick = (ev) => copyText(lastVirtualCatalogObj.payload, ev.target);
+        const aiBtn = document.getElementById("aiPickCatalogBtn");
+        if (aiBtn) {
+          aiBtn.onclick = async (ev) => {
+            const btn = ev.target;
+            const prevTxt = btn.textContent;
+            btn.disabled = true; btn.textContent = "Picking via 3.5-lite...";
+            const picked = await aiPickFromVirtualCatalog(lastVirtualCatalogObj, qRaw, leadTopic, safeGet(BROWSER_KEY_STORE, "").trim());
+            btn.disabled = false; btn.textContent = prevTxt;
+            if (picked) {
+              await copyText(picked.payload, btn);
+              st.textContent = `AI Pick selected ${picked.urls.length} causal URLs from Top ${lastVirtualCatalogObj.count} MUVERA Catalog.`;
+            } else {
+              await copyText(lastSmartBundlePayload, btn);
+              st.textContent = "AI Pick fallback: copied deterministic Smart Bundle.";
+            }
+          };
+        }
       } else {
+        lastVirtualCatalogObj = null;
         banner.classList.add("hidden");
       }
 
@@ -4784,15 +5355,25 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       );
 
       root.innerHTML = "";
-      if (!qRaw && !queryVecs && (DATA.sidx_shards || []).length) {
+      if ((DATA.sidx_shards || []).length) {
+        const scopedShards = (activeSearchSubj !== "all" && activeSearchSubj !== "all-study")
+          ? DATA.sidx_shards.filter(sh => sh.subject === activeSearchSubj)
+          : DATA.sidx_shards;
+        const shownShards = scopedShards.length ? scopedShards : DATA.sidx_shards;
         const shBox = document.createElement("div");
-        shBox.className = "card";
-        shBox.innerHTML = `<div class="title">🔍 AI-Side Catalogs (&lt;=28 KB, Direct URLs)</div><div class="meta">Let AI Studio itself choose URLs in Turn 1:</div><div class="parts"></div>`;
+        if (!qRaw && !queryVecs) {
+          shBox.className = "card";
+          shBox.innerHTML = `<div class="title">🔍 AI-Side Catalogs (&lt;=28 KB, Direct URLs)</div><div class="meta">Let AI Studio itself choose URLs (Branch A Direct or Branch B Cluster Drill):</div><div class="parts"></div>`;
+        } else {
+          shBox.className = "sidx-strip";
+          shBox.innerHTML = `<span class="meta" style="margin-top:0;">🔍 Static sidx:</span><div class="parts" style="margin-top:0;"></div>`;
+        }
         const pWrap = shBox.querySelector(".parts");
-        DATA.sidx_shards.forEach(sh => {
+        shownShards.forEach(sh => {
           const b = document.createElement("button");
+          b.type = "button";
           b.className = "batch-btn"; b.textContent = `${sh.label} (${sh.range}, ${sh.kb}KB)`;
-          b.onclick = () => copyText(sh.url + "\n\n" + SIDX_LINE, b);
+          b.onclick = () => copyText(sh.url + "\n\n" + SIDX_LINE + (qRaw ? qRaw : ""), b);
           pWrap.appendChild(b);
         });
         root.appendChild(shBox);
@@ -6434,7 +7015,7 @@ def main() -> None:
                         exam=exam, topic_slug=t_slug, topic_key=tkey,
                     )
             if len(doc_items) > 1 or is_multi_topic or entry["body_bytes"] > MAX_PART_BYTES:
-                sub_pack = f"chat-{short_slug(entry['path'].stem, 30)}-{path_hash}"
+                sub_pack = f"c-{short_slug(entry['path'].stem, 16)}-{path_hash}"
                 for it in doc_items:
                     add_to_pack(
                         sub_pack, it, "subtopic", f"{entry['title']}",
@@ -6559,7 +7140,7 @@ def main() -> None:
             "resume_urls": resume_urls,
         })
 
-    topic_raw_idx_urls = write_topic_raw_indexes(topic_cards, index_units)
+    topic_raw_idx_urls = write_topic_raw_indexes(topic_cards, index_units, vecs_256=vecs_256)
     for tc in topic_cards:
         tc["raw_index_urls"] = topic_raw_idx_urls.get(tc["topic_key"], [])
 

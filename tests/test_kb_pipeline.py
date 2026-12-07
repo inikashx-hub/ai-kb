@@ -133,6 +133,80 @@ class TestBuiltBundlesAndPipeline(unittest.TestCase):
         self.assertIsNotNone(res)
         self.assertEqual(len(build_kb.base64.b64decode(res[0])), build_kb.MUVERA_FDE_DIM)
 
+    def test_l2_digest_has_l3_source_teleport_and_sidx_deduplicates(self):
+        l2_txt = Path("_ai_bundles/packs/sbi-po/english/adjectives/topic-sbi-po-english-adjectives-digest-p1.md").read_text(encoding="utf-8")
+        self.assertIn("[L3_SOURCE_PARTS]", l2_txt)
+        self.assertIn("c-adjectives-1863-p1.md", l2_txt)
+
+        root_txt = Path("_ai_bundles/sidx/root.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(root_txt.encode("utf-8")), build_kb.MAX_SIDX_BYTES)
+        self.assertIn("BRANCH A", root_txt)
+        self.assertIn("BRANCH B", root_txt)
+        url_table_part = root_txt.split("\n[URL_TABLE]\n", 1)[1].split("\n[CATALOG]\n", 1)[0]
+        self.assertNotIn("hot-core.md", url_table_part)
+        self.assertNotIn("mastery-sbi-po-english-adjectives", url_table_part)
+        self.assertNotIn("distilled-kb-patterns-p1.md", url_table_part)
+
+    def test_write_topic_raw_indexes_muvera_semantic_clusters(self):
+        import tempfile
+        orig_packs_dir = build_kb.PACKS_DIR
+        with tempfile.TemporaryDirectory() as tmp:
+            build_kb.PACKS_DIR = Path(tmp)
+            try:
+                v_a = [1.0 if i == 0 else 0.0 for i in range(build_kb.MRL_DIM)]
+                v_b = [1.0 if i == 1 else 0.0 for i in range(build_kb.MRL_DIM)]
+                tkey = "sbi-po/general-awareness/test-mega"
+                tc = {
+                    "topic_key": tkey,
+                    "exam": "sbi-po",
+                    "subject": "general-awareness",
+                    "topic_slug": "test-mega",
+                    "title": "Test Mega Topic",
+                    "l1_url": "https://example.com/l1.md",
+                    "l2_urls": ["https://example.com/l2.md"],
+                    "sessions_count": 10,
+                    "parts_count": 10,
+                }
+                units = []
+                vecs_256 = {}
+                for i in range(10):
+                    is_a = i < 5
+                    did = f"chats/s{i}.md"
+                    units.append({
+                        "unit_key": f"{did}::u{i}",
+                        "doc_id": did,
+                        "topic_key": tkey,
+                        "kind": "subtopic",
+                        "date": f"2026-0{(i % 9) + 1}-01",
+                        "part_idx": 1,
+                        "total_parts": 1,
+                        "session_title": f"Session {i}",
+                        "url": f"https://example.com/c-s{i}-p1.md",
+                        "turn_range": f"T{i*10+1}-{i*10+10}",
+                        "kb_size": 25.0,
+                        "concepts": ["repo", "mpc"] if is_a else ["upi", "npci"],
+                        "subtypes": ["Policy"] if is_a else ["Payments"],
+                        "top_keywords": ["repo", "mpc", "sdf"] if is_a else ["upi", "npci", "cbdc"],
+                        "hooks": ["Trap: SDF vs MSF"] if i == 0 else [f"Hook {i}"],
+                        "questions": [f"Q{i}. Sample question?"],
+                        "sections": [f"Sec {i}"],
+                        "shifts": [{"habit": "x", "trigger": "y"}] if i == 0 else [],
+                        "seg_indices": [1],
+                    })
+                    vecs_256[did] = [(f"v{i}", {"seg_idx": 1, "facet": "concept"}, v_a if is_a else v_b)]
+
+                out_urls = build_kb.write_topic_raw_indexes([tc], units, vecs_256=vecs_256)
+                self.assertEqual(len(out_urls[tkey]), 2, f"Expected 2 MUVERA semantic cluster shards, got {out_urls[tkey]}")
+                c1_txt = (Path(tmp) / "sbi-po/general-awareness/test-mega/topic-raw-index-c1.md").read_text(encoding="utf-8")
+                c2_txt = (Path(tmp) / "sbi-po/general-awareness/test-mega/topic-raw-index-c2.md").read_text(encoding="utf-8")
+                # Cluster 1 and Cluster 2 must cleanly separate the 5 repo/mpc units from the 5 upi/npci units
+                self.assertTrue(("c-s0-p1.md" in c1_txt and "c-s5-p1.md" in c2_txt) or ("c-s5-p1.md" in c1_txt and "c-s0-p1.md" in c2_txt))
+                self.assertIn("[Canonical", c1_txt + c2_txt)
+                self.assertEqual(len(tc["raw_cluster_shards"]), 2)
+                self.assertIsNotNone(tc["raw_cluster_shards"][0]["fde"])
+            finally:
+                build_kb.PACKS_DIR = orig_packs_dir
+
 
 if __name__ == "__main__":
     unittest.main()

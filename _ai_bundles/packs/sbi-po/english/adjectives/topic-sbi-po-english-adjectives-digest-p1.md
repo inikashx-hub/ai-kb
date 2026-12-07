@@ -21,3 +21,6 @@ This unit comprehensively covers adjective error spotting rules across degrees o
 - Syntax & Order: Cumulative adjectives follow OSASCOMP (Determiner-Opinion-Size-Age-Shape-Color-Origin-Material-Purpose) without commas; 'a-' adjectives (asleep, afraid, alone, alive) are predicative-only while 'main, sheer, utter, former, elder' are attributive-only; adjectives follow indefinite pronouns and 'enough' follows adjectives/adverbs.
 - Pre/Post-modifiers & Agreement: Place 'all/both' before possessives/articles ('both my friends'); use 'so/too/as/how + adj + a/an + noun'; keep hyphenated pre-nominal compounds singular ('hundred-rupee note'); treat 'the + adjective' classes ('the poor') as plural without '-s' + plural verb.
 - Participles & Confused Pairs: '-ing' is causative while '-ed' is experiential; distinguish 'elder' (same family, no 'than') vs 'older', 'farther' (distance) vs 'further' (additional), 'later/latest' (time) vs 'latter/last' (order), 'nearest' (distance) vs 'next' (sequence), 'historic' (momentous) vs 'historical', 'economic' vs 'economical', and 'mutual' (reciprocal) vs 'common' (shared).
+
+## 🎯 [L3_SOURCE_PARTS] Direct Raw Part Teleports
+- P1/1 T1-1 (Adjectives): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/c-adjectives-1863-p1.md

@@ -71,7 +71,9 @@ function loadKbJsRuntime() {
     Number,
     RegExp,
   };
-  vm.runInNewContext(mainJs, sandbox, { filename: 'index-inline.js' });
+  vm.createContext(sandbox);
+  vm.runInContext(mainJs, sandbox, { filename: 'index-inline.js' });
+  Object.assign(sandbox, vm.runInContext('({ SIDX_LINE, DRILL_LINE, VIRTUAL_CATALOG_LINE })', sandbox));
   return sandbox;
 }
 
@@ -245,3 +247,76 @@ test('composeSmartBundle respects <=20 URL limit, includes hot-core + RETRIEVAL_
   assert.ok(bundle.payload.includes('[RETRIEVAL_HINTS]'));
   assert.ok(bundle.payload.includes('part-p1.md (T1-5 | Trap Match)'));
 });
+
+test('composeVirtualCatalog synthesizes compact <=8.5KB MUVERA Micro-Catalog and detects broad spread', () => {
+  const catalog = JSON.parse(fs.readFileSync('_ai_bundles/idx/catalog.json', 'utf8'));
+  const kbData = JSON.parse(fs.readFileSync('index.html', 'utf8').match(/<script id="kb-data"[^>]*>([\s\S]*?)<\/script>/)[1]);
+
+  const broadCands = [];
+  for (let i = 1; i <= 32; i++) {
+    broadCands.push({
+      it: {
+        url: `https://raw.githubusercontent.com/u/r/main/_ai_bundles/packs/s${i % 8}/c-s${i}-p1.md`,
+        doc_id: `doc${i}`,
+        session: `Sess ${i % 8}`,
+        topic_key: catalog.topics[0].topic_key,
+        kind: 'subtopic',
+        turn_range: `T${i}-${i + 5}`,
+        part_idx: i,
+        total_parts: 32,
+        title: `Mega Session Part ${i}`,
+        hooks: [`Hook ${i}`],
+      },
+      rrf: 0.1 - i * 0.001,
+      matchedQs: [{ q: `Q${i}. Sample question?`, sc: 8 }],
+      vecReason: i === 1 ? 'Trap Match' : 'Problem-Hook Match',
+      hits: ['Title: repo'],
+    });
+  }
+
+  const vBroad = kb.composeVirtualCatalog({
+    candidates: broadCands,
+    leadTopic: catalog.topics[0],
+    qRaw: 'Compare SDF vs MSF traps across sessions',
+    quickUrls: kbData.quick,
+    activeSearchTopicKey: '',
+    bestCluster: { label: 'Monetary Tools', url: 'https://raw.githubusercontent.com/u/r/main/idx-c1.md', score: 0.88 },
+    maxCandidates: 36,
+    maxBytes: 8200,
+  });
+
+  assert.equal(vBroad.recommendCatalog, true);
+  assert.ok(vBroad.count >= 20);
+  assert.ok(vBroad.payload.length <= 8350);
+  assert.ok(vBroad.payload.includes('[CORE_ANCHORS]'));
+  assert.ok(vBroad.payload.includes('Cluster Raw Index (Monetary Tools)'));
+  assert.ok(vBroad.payload.includes('[MUVERA_RANKED_PARTS'));
+  assert.ok(vBroad.payload.includes('Trap Match'));
+
+  const vNarrow = kb.composeVirtualCatalog({
+    candidates: broadCands.slice(0, 4).map((c, idx) => ({ ...c, it: { ...c.it, session: 'Sess 1' }, rrf: idx === 0 ? 0.2 : 0.05 })),
+    leadTopic: catalog.topics[0],
+    qRaw: 'Single narrow rule',
+    quickUrls: kbData.quick,
+  });
+  assert.equal(vNarrow.recommendCatalog, false);
+});
+
+test('parseAiPickIds & SIDX_LINE 2-branch protocol behave cleanly', () => {
+  const uMap = {
+    'https://ex.com/p1.md': 'U1',
+    'https://ex.com/p2.md': 'U2',
+    'https://ex.com/p3.md': 'U3',
+  };
+  assert.deepEqual(
+    Array.from(kb.parseAiPickIds('```json\n{"selected_uids":["U3","U1"],"reason":"best"}\n```', uMap)),
+    ['https://ex.com/p3.md', 'https://ex.com/p1.md']
+  );
+  assert.deepEqual(Array.from(kb.parseAiPickIds('Pick U2 and U1 please', uMap)), ['https://ex.com/p2.md', 'https://ex.com/p1.md']);
+  assert.ok(kb.SIDX_LINE.includes('BRANCH A'));
+  assert.ok(kb.SIDX_LINE.includes('BRANCH B'));
+  assert.ok(kb.DRILL_LINE.includes('[PARTS]'));
+  assert.ok(kb.DRILL_LINE.includes('Cluster Index'));
+  assert.ok(kb.VIRTUAL_CATALOG_LINE.includes('[MUVERA_RANKED_PARTS]'));
+});
+

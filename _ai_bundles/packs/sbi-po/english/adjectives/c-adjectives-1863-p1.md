@@ -1,4 +1,4 @@
-# Subject Pack: chat-adjectives-1863 (Part 1/1 · Oldest-First)
+# Subject Pack: c-adjectives-1863 (Part 1/1 · Oldest-First)
 
 ## 🔗 Related
 - [english] adjectives · Part 1/6 (`0.73`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
