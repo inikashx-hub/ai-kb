@@ -1,54 +1,54 @@
 {
-  "date": "2026-12-05",
-  "model": "gemini-3.8-flash:medium",
+  "date": "2026-12-07",
+  "model": "gemini-4-hydrogen:high",
   "items": [
     {
-      "id": "sbi-po-oral-01",
-      "category": "Regulatory Policy & Macroeconomics",
-      "title": "Uncollateralized Liquidity Absorption: The SDF Imperative",
-      "framework": "What – Why – Strategic Implication",
-      "prompt": "Why did the Reserve Bank of India introduce the Standing Deposit Facility (SDF) as the floor of the LAF corridor instead of relying solely on the Fixed Reverse Repo Rate?",
-      "sample_opener": "Sir, the introduction of the Standing Deposit Facility addressed an institutional collateral bottleneck: during liquidity overhangs, reverse repo required the RBI to pledge government securities, whereas SDF absorbs liquidity without locking sovereign paper."
+      "id": "sbi-int-01",
+      "category": "Personal / Strategy & Consistency",
+      "title": "Long-Horizon Discipline (250+ Days Out)",
+      "framework": "Diagnose -> Structure -> Habit Loop",
+      "prompt": "You are starting your SBI PO preparation well ahead of the 2027 cycle. How do you ensure this early head start doesn't turn into burnout or passive reading without measurable score improvement?",
+      "sample_opener": "Sir/Ma'am, starting early gives me the luxury of building depth before speed, provided I anchor every week to measurable output. I break my cycle into three phases—starting right now with foundational accuracy and error-logging in English, DI, and Puzzles before introducing timed mock pressure."
     },
     {
-      "id": "sbi-po-oral-02",
-      "category": "Group Exercise / Debate Initiation",
-      "title": "Central Bank Digital Currency vs Commercial Bank Deposits",
-      "framework": "Problem – Trade-off – Balanced Consensus",
-      "prompt": "If the RBI were to allow interest payments on Retail CBDC (e₹-R), what structural risk would it pose to commercial banks like SBI?",
-      "sample_opener": "Members of the panel, paying interest on retail CBDC would trigger severe bank disintermediation; depositors would move low-cost CASA funds straight to the central bank's zero-risk balance sheet, driving up commercial lending costs."
+      "id": "sbi-int-02",
+      "category": "Communication & Precision",
+      "title": "Clarity Under Ambiguity (Branch Leadership)",
+      "framework": "Context -> Precision -> Customer Trust",
+      "prompt": "In your study notes you've focused on modifier precision and commonly confused words. Why does exactness of language matter on the ground for an SBI Probationary Officer handling customers or staff?",
+      "sample_opener": "In banking, imprecise wording creates financial or compliance risk—whether explaining loan moratorium terms to a farmer or drafting a credit appraisal note. Saying a fee is 'disinterested' versus 'uninterested', or misstating conditional clauses, directly erodes institutional trust."
     },
     {
-      "id": "sbi-po-oral-03",
-      "category": "Banking Operations & Risk Handling",
-      "title": "Resolving Branch-Level Priority Sector Lending Deficits",
-      "framework": "Root Cause – Operational Action – Alternative Mitigation",
-      "prompt": "As an SBI Branch Manager, you find your branch falling short of the mandatory 10% sub-target for Small and Marginal Farmers (SMF) at the end of Q3. What is your action plan?",
-      "sample_opener": "I would immediately conduct a cluster mapping of local FPOs and SHGs for tie-up lending, while scrutinizing our Kisan Credit Card renewals; if an organic deficit remains, I would alert the regional office to utilize RIDF contributions or PSLC purchases before fiscal close."
+      "id": "sbi-int-03",
+      "category": "Banking & RBI Awareness",
+      "title": "Why PCA Exists & Depositor Confidence",
+      "framework": "Definition -> Mechanism -> Systemic Impact",
+      "prompt": "Suppose a customer walks into your SBI branch panicking after seeing news that another bank has been put under RBI's Prompt Corrective Action (PCA). How would you explain PCA calmly without causing panic?",
+      "sample_opener": "I would reassure the customer that PCA is a preventive health check-up by the RBI, not a shutdown or bank failure. It restricts risky lending and dividend payouts based on capital, asset quality, and leverage so that depositors' money stays protected while the bank recovers."
     },
     {
-      "id": "sbi-po-oral-04",
-      "category": "Situational Leadership & Conflict Management",
-      "title": "Customer Resistance to Digital Transition",
-      "framework": "Acknowledge – De-escalate – Bridge",
-      "prompt": "A long-time senior citizen customer is agitated at your branch counter, loudly alleging that SBI's push for the YONO app is a deliberate tactic to deny physical passbook printing to pensioners. How do you intervene?",
-      "sample_opener": "I would first step out of my cabin, offer the senior citizen a seat in my office with water, validate their concern by getting the passbook printed immediately, and then gently explain how YONO can be a safety backup rather than a replacement."
+      "id": "sbi-ge-01",
+      "category": "Group Exercise (Prioritization)",
+      "title": "Branch Turnaround: Recovering NPAs vs. Onboarding Digital Accounts",
+      "framework": "Anchor Goal -> Weigh Trade-off -> Consensus Bridge",
+      "prompt": "Your group is the management team of a semi-urban SBI branch with limited staff. You must prioritize ONE major drive for Q1: (1) Aggressive NPA recovery, (2) YONO digital onboarding, (3) Priority Sector agri-credit expansion, or (4) CASA deposit mobilization. Defend your top two priorities.",
+      "sample_opener": "Colleagues, before picking a single drive, let's anchor on branch sustainability: profitability and compliance. I propose prioritizing CASA mobilization first because low-cost deposits directly fund our lending margin, paired closely with NPA recovery so recovered capital can safely fuel Priority Sector credit."
     },
     {
-      "id": "sbi-po-oral-05",
-      "category": "Financial Inclusion & Government Schemes",
-      "title": "Evaluating Credit Risk in PM Vishwakarma",
-      "framework": "Objective – Underwriting Metric – Value Addition",
-      "prompt": "Under PM Vishwakarma, loans are collateral-free with a concessional 5% interest rate. How should a bank ensure asset quality does not degenerate into NPAs?",
-      "sample_opener": "Rather than relying on conventional collateral, underwriting must focus on skill certification verification, monitoring post-training toolkit utilization, and verifying cash-flow through digital transaction adoption incentivized under the scheme."
+      "id": "sbi-int-04",
+      "category": "Situational / Ethical Dilemma",
+      "title": "PSL Target Pressure vs. Credit Quality",
+      "framework": "Acknowledge Pressure -> Policy Guardrail -> Constructive Solution",
+      "prompt": "It is March 25th, and your branch is short of its Priority Sector Lending target for Weaker Sections. A senior colleague suggests approving two borderline applications quickly without complete field verification. What do you do?",
+      "sample_opener": "While I respect the urgency of meeting annual PSL targets, bypassing field verification turns today's target achievement into tomorrow's NPA. I would politely decline unverified sanctioning, fast-track physical verification on the most viable files myself over the next 48 hours, and transparently update the regional office."
     },
     {
-      "id": "sbi-po-oral-06",
-      "category": "Personal Motivation & SBI Fit",
-      "title": "The Scale of SBI vs Fintech Agility",
-      "framework": "Self-Awareness – Institutional Advantage – Forward Vision",
-      "prompt": "With nimble fintech startups revolutionizing retail credit, why choose an SBI PO career instead of joining a fast-paced fintech product team?",
-      "sample_opener": "While fintechs excel at user interface and niche distribution, SBI provides the sovereign scale, systemic stability, and nationwide infrastructure that truly drives financial inclusion at the grassroots; I seek to build solutions where depth meets nationwide execution."
+      "id": "sbi-int-05",
+      "category": "Conversation Initiation / Economy",
+      "title": "Digital Lending vs. Financial Inclusion",
+      "framework": "Hook -> Balanced View -> SBI's Role",
+      "prompt": "Initiate a 60-second discussion on whether rapid digital lending is genuinely deepening financial inclusion or merely creating a new cycle of retail over-indebtedness.",
+      "sample_opener": "Digital lending has undoubtedly solved the 'access' problem by bringing credit to thin-file borrowers in minutes, yet speed without financial literacy risks over-leveraging households. The real bridge lies in institutions like SBI combining digital underwriting with transparent disclosures and responsible credit counseling."
     }
   ]
 }

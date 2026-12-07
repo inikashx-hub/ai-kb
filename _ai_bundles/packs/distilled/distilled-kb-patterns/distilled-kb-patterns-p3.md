@@ -1,184 +1,112 @@
-# Subject Pack: distilled-kb-patterns (Part 3/6 · Oldest-First)
+# Subject Pack: distilled-kb-patterns (Part 3/8 · Oldest-First)
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | #2: Evolution of Examiner Focus | Q2: Question-Setting Archetypes & Exact Share | #4: Archetype 1: Numerical Limits, Thresholds, Tenures &… | #5: Archetype 2: Portals, Systems, Indices &… | #6: Archetype 3: Prudential Regulations, Licensing Norms… | #7: Archetype 4: Committees, Advisory Panels &… | #8: Archetype 5: Monetary Policy Tools, Liquidity &… | #9: Archetype 6: Statutory Laws, Currency Management &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q1: SBI PO Mains & IBPS PO Mains (Deep Policy &… | Q2: SBI Clerk Mains & IBPS Clerk Mains (Transaction… | Q3: RRB Officer Scale 1 & RRB Office Assistant… | Q4: Recurring Examiner Traps & Elimination Rules | #15: Trap 1: The Acronym False-Decoy Trap | #16: Trap 2: Bulk Deposit Bifurcation Trap | #17: Trap 3: Institutional Regulatory vs. Investigative… | #18: Trap 4: Portal & Platform Jurisdiction Clashes | #19: Trap 5: Exclusion / Entity Ineligibility Traps -->
+## FILE: `distilled/kb/document-bf3fcd-ch04-government-schemes-in-2cc6f0-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Numerical Parameters: Outlays, Limits, Targets… | Q2: Digital Portals, Apps & Scheme Identification (~17%… | Q3: Beneficiary Scope, Eligibility, Components &… | Q4: Nodal Ministry, Implementing Agency & Institutional… | Q5: Geographic Location, State-First Milestones &… | Q6: Acronym Expansion & Letter-Specific Decoding (~5% |… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Single-Letter Acronym" Trap: | Q2: The "Exception / Negative-Filter" Trap: | Q3: Revised vs. Original Figures Trap: | Q4: Ministry vs. Implementing Agency Confusion: | Q5: Outlay vs. State Share vs. Sub-Scheme Outlay: | Q5: High-Yield Revision Checklist -->
 
-# Pattern Analysis: 1. RBI & Monetary Policy (document)
-
----
+# Pattern Analysis: 4. Government Schemes & Initiatives (document)
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-Across the 224 questions analyzed in the 2019–2026 cycle, **RBI & Monetary Policy** remains the foundational anchor of the General Awareness section across all banking mains examinations, contributing an average of 15% to 28% of all pure banking/financial awareness questions.
+With **342 questions** across 2019–2026, *Government Schemes & Initiatives* is one of the highest-yielding pillars of General Awareness in banking and insurance Mains exams.
 
-```
-╔═════════╦═══════════════════════════════════════════════════════════════════════════════╗
-║ Year    ║ Total Qs & Key Structural Shift                                               ║
-╠═════════╬═══════════════════════════════════════════════════════════════════════════════╣
-║ 2019    ║ 41 Qs (Q184–Q224): Heavy reliance on External Working Groups, committee heads║
-║         ║ (T.N. Manoharan, U.K. Sinha, Harsh Vardhan), static definitions (NDTL, CRR),  ║
-║         ║ and early digital roadmap initiatives (Utkarsh, Vision 2019–2021).            ║
-╠═════════╬═══════════════════════════════════════════════════════════════════════════════╣
-║ 2020    ║ 17 Qs (Q167–Q183): Focus on pandemic-era liquidity windows (TLTRO), NEFT 24x7║
-║         ║ batch mechanics, external benchmarking rules, and UCB exposure curbs.        ║
-╠═════════╬═══════════════════════════════════════════════════════════════════════════════╣
-║ 2021    ║ 23 Qs (Q144–Q166): Transition toward prudential norms (Resolution Framework  ║
-║         ║ 2.0), Payment Bank limits, ATM cash-out penalty formulas, and PIDF rollouts.  ║
-╠═════════╬═══════════════════════════════════════════════════════════════════════════════╣
-║ 2022    ║ 39 Qs (Q105–Q143): Emergence of digital sovereign currency pilots (CBDC-W),  ║
-║         ║ White Label ATM enforcement/penalties, SupTech deployments (DAKSH), and CICs.║
-╠═════════╬═══════════════════════════════════════════════════════════════════════════════╣
-║ 2023    ║ 29 Qs (Q76–Q104): Dominance of unclaimed asset tracking (UDGAM launch), retail║
-║         ║ access to G-Secs (Retail Direct), Green Deposit frameworks, and PCA triggers. ║
-╠═════════╬═══════════════════════════════════════════════════════════════════════════════╣
-║ 2024    ║ 33 Qs (Q43–Q75): Fine-grained circulars—Bulk Deposit upward revisions, LRS    ║
-║         ║ permissible/non-permissible remittances, and direct penal curbs on NBFCs.     ║
-╠═════════╬═══════════════════════════════════════════════════════════════════════════════╣
-║ 2025    ║ 25 Qs (Q18–Q42): Next-gen frameworks (FREE-AI 7 Sutras, SORR alternative     ║
-║         ║ benchmark), regulatory authorization portals (PRAVAAH), and macro CAD data.   ║
-╠═════════╬═══════════════════════════════════════════════════════════════════════════════╣
-║ 2026    ║ 17 Qs (Q1–Q17): Operational micro-rules—CDES coin distribution incentives,    ║
-║         ║ ULI DPI architecture, DEAF e-Kuber mechanics, and UCB-specific PSL trajectories║
-╚═════════╩═══════════════════════════════════════════════════════════════════════════════╝
-```
+| Year | Question Count | Q# Range | Share of Chapter | Key Thematic & Structural Shift |
+| :--- | :---: | :--- | :---: | :--- |
+| **2026** | 16 | Q1–Q16 | 4.7% | Clean transport/offshore energy (Q1, Q3, Q14), geriatric/transgender welfare (Q2, Q8), digital governance (Q9, Q10, Q16), and static flagship dates/limits (Q4, Q6, Q7, Q13). |
+| **2025** | 48 | Q17–Q64 | 14.0% | Sharp focus on Cabinet-approved outlays/extensions (Q23, Q35, Q43, Q45, Q46, Q53), digital health/crop/startup registries (Q37, Q38, Q42, Q56, Q57), and targeted welfare (Q36, Q55). |
+| **2024** | 48 | Q65–Q112 | 14.0% | Multi-scheme budget allocations (Q77, Q78), mission durations/targets (Q72, Q95, Q96, Q106, Q111), rural/artisan inclusion (Q89, Q91, Q102, Q104, Q105), and savings/pension rules (Q66, Q70, Q110). |
+| **2023** | 50 | Q113–Q162 | 14.6% | Heavy emphasis on Green Hydrogen/Ethanol/Net-Zero targets (Q120, Q132, Q137, Q157, Q158, Q161), MSME/logistics credit rules (Q143–Q146, Q149, Q150), and citizen portals (Q125, Q135, Q162). |
+| **2022** | 44 | Q163–Q206 | 12.9% | PLI sector outlays (Q172, Q182, Q202), post-pandemic extensions (Q167, Q173), infrastructure milestones (Q174, Q192, Q193, Q196), and statement-based scheme audits (Q176–Q178, Q189, Q203, Q204). |
+| **2021** | 53 | Q207–Q259 | 15.5% | Classic static-banking-plus-scheme blend: Jan Dhan/PMFBY/Mudra/APY/NULM limits (Q216, Q221, Q222, Q238, Q243, Q248, Q252) alongside Covid-era relief & Agri Infra Fund (Q213, Q218, Q233, Q247, Q258, Q259). |
+| **2020** | 13 | Q260–Q272 | 3.8% | Compressed exam cycle; focused on PM-KISAN, PM-KUSUM, Mudra, CLCSS, and 2022–2025 macro targets (Q260–Q264, Q266, Q268). |
+| **2019** | 70 | Q273–Q342 | 20.5% | Highest volume, driven by State-specific welfare schemes (Q273, Q275, Q279, Q293, Q294, Q317, Q319, Q322, Q334, Q336, Q339–Q341), LIC/banking-linked plans (Q288, Q306, Q314), and newly launched 2019 central schemes (Q286, Q313, Q327, Q331). |
 
-### Evolution of Examiner Focus
-* **From Basic Nomenclature to Deep Circular Rules:** In 2019, the examiner tested broad awareness (e.g., Q192: MPC Chairperson; Q200: Who issues FSR). By 2024–2026, questions targeted operational granularities within circulars (e.g., Q1: CDES Rs 65/bag coin distribution incentive; Q8: DRI scheme Rs 20,000 housing loan add-on; Q30: Rs 300 crore IFC Net Owned Fund).
-* **Supervisory Technology & Digital Public Infrastructure (DPI):** Systematic shift toward tech-driven compliance platforms: CMS (Q221) $\to$ DAKSH (Q128) $\to$ UDGAM (Q57, Q62, Q65, Q76, Q80) $\to$ PRAVAAH (Q18) $\to$ ULI (Q4).
-* **De-emphasis on Static Policy Rates, Surge in Structural Liquidity Tools:** Simple "What is the repo rate?" has been superseded by non-standard liquidity/regulatory tools: Standing Deposit Facility (Q15), Incremental CRR unwinding tranches (Q77), and Alternative Reference Rates like SORR (Q28, Q33).
+**Macro Trend (2019 → 2026):**
+- **State Schemes → Central Digital & Mission-Mode Governance:** In 2019, state-level schemes accounted for a large share (e.g., Sikkim's UBI and *One Family, One Job* in Q317, Q319; Karnataka's *Jalamrutha* and *Pink Sarathi* in Q336, Q340). From 2022–2026, examiners pivoted sharply toward **Central Sector/Sponsored Missions, digital platforms** (e.g., *BHAVISHYA* Q25, *BHASKAR* Q42, *Zoowin* Q56, *CDP-SURAKSHA* Q89, *Sanchar Saathi* Q125, *Jan Samarth* Q188), and **exact Cabinet-approved financial outlays**.
+- **Resurgence of Static Flagship Rules:** Between 2023 and 2026, 2015–2020 flagship schemes (PMMY, DAY-NRLM, AIF, PMKVY, PMJJBY, PMGSY, MGNREGA) continue to be tested via **granular operational rules** rather than launch headlines (Q4, Q6, Q7, Q13, Q19, Q54, Q98, Q100).
 
 ---
 
 ## 2. Question-Setting Archetypes & Exact Share
 
-```
-┌────────────────────────────────────────────────────────┬───────────┬─────────────┐
-│ Archetype Category                                     │ Frequency │ Share (%)   │
-├────────────────────────────────────────────────────────┼───────────┼─────────────┤
-│ 1. Numerical Limits, Thresholds, Tenures & Ratios      │ 67 Qs     │ 29.9%       │
-│ 2. Portals, Systems, Indices & Technological Platforms │ 44 Qs     │ 19.6%       │
-│ 3. Prudential Regulations, Licensing Norms & Penalties │ 42 Qs     │ 18.8%       │
-│ 4. Committees, Advisory Panels & Institutional Heads   │ 27 Qs     │ 12.1%       │
-│ 5. Monetary Policy Tools, Liquidity & Macro Benchmarks │ 24 Qs     │ 10.7%       │
-│ 6. Statutory Laws, Currency Management & Governance    │ 20 Qs     │  8.9%       │
-└────────────────────────────────────────────────────────┴───────────┴─────────────┘
-```
+Classifying all 342 questions reveals six distinct examiner archetypes:
 
-### Archetype 1: Numerical Limits, Thresholds, Tenures & Ratios (29.9%)
-* **Core Formula:** Direct retrieval of mandated limits, lock-in periods, balance caps, and reserve percentages specified in recent RBI Master Directions.
-* **Representative Questions:**
-  * *Money Market / Deposits:* CD minimum maturity of 7 days (Q13: SBI PO Mains 2026); Revised bulk deposit threshold of Rs 3 crore for SCBs (Q44: IBPS Clerk Mains 2024; Q58: IBPS RRB Scale 1 2024) and Rs 1 crore for LABs (Q42: SBI PO Mains 2025); Non-callable deposit floor raised to Rs 1 crore (Q101: SBI PO Mains 2023).
-  * *Foreign Exchange & Remittance Limits:* LRS ceiling of USD 250,000 (Q19: IBPS PO Mains 2025; Q54: IBPS PO Mains 2024; Q108: IBPS Clerk Mains 2022); Indo-Nepal remittance cap of Rs 50,000 (Q56: IBPS PO Mains 2024).
-  * *Retail / Payment Limits:* UPI Lite offline limit Rs 500 (Q46: IBPS Clerk Mains 2024); Tax payment UPI limit Rs 5 lakh (Q47: IBPS Clerk Mains 2024); Payments Bank daily end-of-day balance limit of Rs 2 lakh (Q151: IBPS RRB PO Mains 2021); IMPS hike to Rs 5 lakh (Q141: SBI PO Mains 2022).
-  * *Reserve & Capital Ratios:* SLR maximum statutory ceiling of 40% (Q55: IBPS PO Mains 2024); CRAR for NBFCs at 9% (Q116: IBPS Clerk Mains 2022); CRAR of RRBs at 9% (Q175: IBPS RRB Scale II 2020); PSL overall targets for UCBs (60% progressing to 75%, Q5: IBPS PO Mains 2026) and SFBs at 75% (Q53: IBPS PO Mains 2024).
+1. **Numerical Parameters: Outlays, Limits, Targets, Digits & Dates (~39% | ~133 Qs)**
+   - *Budgetary Outlays & Corpus:* Q23 (Rs. 7,332 cr), Q35 (Rs. 8,314 cr), Q43 (Rs. 2,481 cr), Q45 (Rs. 67,000 cr), Q46 (Rs. 6,839 cr), Q53 (Rs. 1,600 cr), Q69 (Rs. 200 cr), Q78 (Rs. 1 lakh cr state share), Q87 (Rs. 10,000 cr), Q148 (Rs. 3.91 lakh cr), Q182 (Rs. 76,000 cr), Q213 (Rs. 22,810 cr), Q247 (Rs. 1 lakh cr).
+   - *Loan, Subsidy, Fine & Premium Limits:* Q33 (Rs. 2,250/quintal), Q47 (25%), Q54/Q191 (Rs. 436), Q66 (14% NPS), Q68 (75% guarantee), Q70 (8.2% SSY), Q88 (30% TREAD), Q107 (Rs. 25,000 fine), Q110 (40% MSSC), Q118 (Rs. 1 lakh PMSBY), Q142 (Rs. 200 PM-SYM), Q144 (75% CGSS), Q145 (Rs. 50 lakh PMEGP), Q159 (Rs. 30 lakh SCSS), Q216 (Rs. 20 lakh NULM), Q221/Q243 (Rs. 10,000 PMJDY OD), Q238 (Rs. 5–10 lakh Tarun), Q262 (Rs. 5 lakh Kishore).
+   - *Age, Tenure, Target Years & ID Digits:* Q5 (0–18 yrs), Q11 (March 2027), Q19 (50 yrs), Q22 (18 digits UDID), Q36 (18–70 yrs Bima Sakhi), Q38/Q65 (14 digits ABHA), Q72/Q120/Q137/Q150/Q175 (2030 targets), Q106 (8 yrs NQM), Q111 (2021–2026 PRITHVI), Q160 (10 yrs ATPL/CPL), Q220 (15–35 yrs DDU-GKY), Q248 (5 APY plans).
 
-### Archetype 2: Portals, Systems, Indices & Technological Platforms (19.6%)
-* **Core Formula:** Identifying platform ownership, operational objectives, parameter weights, or index base years.
-* **Representative Questions:**
-  * *Digital Credit & Approvals Infrastructure:* Unified Lending Interface ownership (Q4: IBPS PO Mains 2026); PRAVAAH Portal for regulatory authorizations (Q18: IBPS PO Mains 2025); NDS-OM ownership (Q3: IBPS PO Mains 2026); e-Kuber as DEAF settlement platform (Q6: IBPS PO Mains 2026); DAKSH SupTech app (Q128: IBPS PO Mains 2022).
-  * *Unclaimed Deposits:* UDGAM Portal functions and rules (Q57: IBPS RRB Scale 1 2024; Q62, Q65: SBI Clerk Mains 2024; Q76: IBPS Clerk Mains 2023; Q80: IBPS RRB Scale 1 2023).
-  * *Indices & Surveys:* RBI Digital Payments Index (DPI) base year March 2018 (Q66: SBI Clerk Mains 2024; Q78: IBPS PO Mains 2023); Inflation Expectations Survey of Households spanning 19 cities (Q35: SBI Clerk Mains 2025; Q88: SBI Clerk Mains 2023); OBICUS full form (Q140: RBI Assistant Mains 2022); India KLEMS "K" for Capital (Q87: SBI Clerk Mains 2023).
+2. **Digital Portals, Apps & Scheme Identification (~17% | ~58 Qs)**
+   - Matching a specific function or initiative to its exact portal/app/scheme name: Q10 (*Mobile Seva*), Q12 (*SARAS/e-SARAS*), Q14 (*PM Surya Sarovar*), Q16 (*DigiLocker*), Q17 (*Jeevan Pramaan*), Q25 (*BHAVISHYA*), Q29 (*E-Upahaar*), Q32 (*Bharat Gaurav*), Q42 (*BHASKAR*), Q82 (*e-Jagriti*), Q89 (*CDP-SURAKSHA*), Q103/Q136 (*Mission Karmayogi*), Q113 (*SAKSHAM*), Q117 (*ULLAS*), Q125 (*Sanchar Saathi*), Q135 (*Digi Yatra*), Q162 (*PRANA*), Q185 (*AVSAR*), Q188 (*Jan Samarth*), Q201 (*MSME Sambandh*), Q235 (*CHAMPIONS*), Q251 (*SWAYAM*), Q253 (*Mera Ration*), Q270 (*Chunauti*), Q305 (*PMJDY*).
 
-### Archetype 3: Prudential Regulations, Licensing Norms & Penalties (18.8%)
-* **Core Formula:** Punitive supervisory actions against commercial banks/NBFCs, eligibility criteria for new bank/NBFC models, and consumer protection directives.
-* **Representative Questions:**
-  * *Enforcement & Penalties:* Barring lending operations of 4 NBFCs—Navi, Asirvad, Arohan, DMI (Q50: IBPS PO Mains 2024); Penalty on BoB for soiled note shortages (Q67: SBI Clerk Mains 2024); Penalties on Paytm Payments Bank (Q91, Q99) and ICICI Bank (Q102: SBI PO Mains 2023).
-  * *Licensing & Ownership Rules:* Minimum capital for on-tap SFB licensing at Rs 200 crore (Q153: IBPS RRB PO Mains 2021; Q206: RBI Grade B 2019); UCB voluntary conversion to SFB at Rs 100 crore (Q168: IBPS Clerk Mains 2020); Perpetual AD-II licence to EbixCash (Q14: SBI PO Mains 2026); Promoter voting share ceiling increased to 26% (Q96: SBI PO Mains 2023); Release of property title deeds strictly within 30 days of loan payoff (Q64: SBI Clerk Mains 2024).
+3. **Beneficiary Scope, Eligibility, Components & Statement Audits (~15% | ~51 Qs)**
+   - Testing who is covered, what is excluded, or multi-statement accuracy: Q4 (PMMY borrowers), Q8/Q55 (Transgender persons under SMILE & Garima Greh), Q20 (Producer Organization members), Q26 (Soil Health Card), Q58 (Green Hydrogen SDGs), Q59 (PM VIKAS 5 schemes), Q77 (7 agri schemes allocation), Q83 (PM-KISAN), Q91 (Coir weavers as Artisans), Q98 (PMGSY), Q104 (Svamitva Record of Rights), Q116 (Banks NOT issuing MSSC), Q124 (DBT schemes), Q131 (PMFBY land tenancy), Q151 (PM CARES), Q154 (GeM), Q158 (Green Credit *NOT true*), Q176 (PMKSY *NOT a component*), Q177–Q178 (RuPay/BHIM-UPI), Q189 (NRLM SHGs), Q194 (Donate-a-Pension), Q203 (PM MITRA), Q204 (PMAY), Q227 (Poshan Abhiyan), Q236 (PRASAD not education), Q237 (MGNREGA 100 days).
 
-### Archetype 4: Committees, Advisory Panels & Institutional Heads (12.1%)
-* **Core Formula:** Identifying the chairperson or key recommendation of expert committees set up under RBI supervision.
-* **Representative Questions:**
-  * *AI & Digital Frameworks:* 8-member FREE-AI framework committee chaired by Pushpak Bhattacharyya (Q29: SBI Clerk Mains 2025).
-  * *Benchmark & Markets:* Committee on MIBOR replacement / Secured Overnight Rupee Rate (SORR) chaired by Ramanathan Subramanian (Q33: SBI Clerk Mains 2025); Secondary Corporate Loan Market task force chaired by T.N. Manoharan (Q187, Q189, Q218: 2019).
-  * *Debt Resolution & Sector Reviews:* Resolution Framework for COVID-19 stress chaired by K.V. Kamath (Q59: SBI Clerk Mains 2024; Q143: SBI PO Mains 2022); MSME expert committee chaired by U.K. Sinha (Q185: 2019); Housing Finance Securitisation committee chaired by Harsh Vardhan (Q188, Q219: 2019).
+4. **Nodal Ministry, Implementing Agency & Institutional Ownership (~12% | ~41 Qs)**
+   - Testing *who* runs or co-develops the scheme: Q1 (NITI Aayog), Q3 (MoPNG), Q44 (NeGD for DigiLocker), Q49 (IEPFA for Niveshak Didi), Q56 (UNDP for Zoowin), Q57 (Dept. of Agri & Farmers' Welfare), Q71 (MoRD for Lakhpati Didi), Q112 (MoIB & MoHUA), Q114 (MoHI for FAME), Q128 (Jal Shakti for GOBARDHAN), Q129 (DFS for APY), Q168/Q226 (REC for Saubhagya), Q171/Q184/Q244/Q329 (MSME), Q219 (MoRD for PM-FME), Q228 (SIDBI), Q229 (SFAC for eNAM), Q234 (NSIC for SC/ST Hub), Q277/Q306 (LIC), Q299 (MoHUA), Q314 (Allahabad Bank for PAiSA).
 
-### Archetype 5: Monetary Policy Tools, Liquidity & Macro Benchmarks (10.7%)
-* **Core Formula:** Questions focusing on LAF corridor operations, reserve requirements, and macroeconomic indicators.
-* **Representative Questions:**
-  * *Operational Mechanics:* Reverse Repo absorbing liquidity under LAF (Q2: IBPS PO Mains 2026); Standing Deposit Facility parking funds overnight without collateral (Q15: SBI PO Mains 2026); Incremental CRR (I-CRR) phased release ratio (25%-25%-50%) (Q77: IBPS PO Mains 2023); Marginal Standing Facility for overnight liquidity access (Q147: IBPS PO Mains 2021).
-  * *Mandates & Forecasting:* Medium-term CPI target of 4% (+/- 2% tolerance band) (Q70: SBI Clerk Mains 2024); Floating Rate Savings Bonds (FRSB) 0.35% spread over NSC (Q69: SBI Clerk Mains 2024); WMA limits for Central Government (Q39: SBI PO Mains 2025; Q165: SBI PO Mains 2021).
+5. **Geographic Location, State-First Milestones & Infrastructure Mapping (~12% | ~41 Qs)**
+   - *State-first / Project-site questions:* Q9 (HP FaceAuth PDS), Q34 (Mizoram exception in NER PMMSY), Q37 (4 states 100% Digital Crop Survey), Q39 (Soreng, Sikkim organic fisheries), Q60/Q64 (Highway/Railway states), Q174 (Arunachal Pradesh Donyi Polo), Q183 (Kalol Nano Urea), Q187 (Rajasthan urban employment), Q192 (MP & UP Ken-Betwa), Q193 (Dholera), Q196 (Karnataka MMLP), Q198 (Gwalior Drone School), Q209 (Koppal Toy Cluster), Q210 (6 Lighthouse cities), Q246 (Puri 24x7 water), Q265 (HP Luhri Hydro), Q279 (Rajasthan biofuel), Q294 (Odisha ABADHA), Q317/Q319 (Sikkim), Q336/Q339/Q340 (Karnataka), Q341 (Telangana).
 
-### Archetype 6: Statutory Laws, Currency Management & Governance (8.9%)
-* **Core Formula:** Provisions of the RBI Act 1934, BR Act 1949, PSS Act 2007, FEMA 1999, coin/note rules, and central board structure.
-* **Representative Questions:**
-  * *Statutory Roots:* Payment system regulation under PSS Act 2007 (Q26: RRB PO Mains 2025); FEMA administration by RBI vs investigation by ED (Q37: SBI Clerk Mains 2025); Section 42 of RBI Act governing CRR (Q181: SBI Clerk Mains 2020); Second Schedule inclusion (Q124: IBPS Clerk Mains 2022; Q177: RBI Assistant Mains 2020).
-  * *Governance & Currency:* RBI Paid-up capital at Rs 5 crore (Q52: IBPS PO Mains 2024); 4-year tenure of Central Board Non-Official Directors (Q61: SBI Clerk Mains 2024); Currency printing location Dewas (Q160: SBI Clerk Mains 2021); Coin thematic series (Nritya, Shikhara, Kartari, Mushti Mudras) (Q27: RRB PO Mains 2025).
+6. **Acronym Expansion & Letter-Specific Decoding (~5% | ~17 Qs)**
+   - Q2 (SHATAYU – **H**olistic), Q15 (BHAVYA – **V**ikas), Q27 (PM-ABHIM – **H**ealth), Q31 (PM-JUGA – **U**nnat), Q67 (Bio**E3** – Economy, Environment, Employment), Q94 (PRAYAS – **R**egular), Q147 (SHRESHTA – **T**argeted), Q156 (ACABC – **C**linic), Q202 (MMF – **M**ade), Q225 (ASHA – **A**ccredited), Q231 (RAFTAAR – **R**ejuvenation), Q242 (TOPS – **P**odium), Q302 (SHREYAS), Q315 (KUSUM – **S**uraksha), Q338 (EQuIP – **I**ndustrial).
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-The data exposes clear behavioral patterns among exam-setting bodies (SBI vs. IBPS vs. RRB):
-
-```
-                       PO MAINS (SBI / IBPS)
-                     ┌────────────────────────┐
-                     │ Multi-clause circulars │
-                     │ Macro data / Deficits  │
-                     │ Phased transitions     │
-                     └───────────┬────────────┘
-                                 │
-                 ┌───────────────┴───────────────┐
-                 ▼                               ▼
-       CLERK MAINS (SBI / IBPS)             RRB MAINS (Scale 1 / OA)
-     ┌──────────────────────────┐         ┌──────────────────────────┐
-     │ Operational acronyms     │         │ Statutory institutional  │
-     │ Portal names & base yrs  │         │ identity; Simple caps    │
-     │ Consumer dispute limits  │         │ Direct priority targets  │
-     └──────────────────────────┘         └──────────────────────────┘
-```
-
-### 1. SBI PO Mains & IBPS PO Mains (Deep Policy & Structural Rules)
-* Demands exhaustive knowledge of circular fine print, multi-statement verification, and administrative mechanics.
-* Tests structural architecture and macroeconomic reports: e.g., identifying e-Kuber as the specific transfer channel for the DEAF fund (Q6), DRI scheme SC/ST housing loan enhancements (Q8), I-CRR percentage tranches (Q77), and Current Account Deficit exact quarterly metrics (Q41).
-* Negative framing and multi-layered exceptions: Questions like *"Which of the following banks is not applicable to PSL guidelines?"* (Q40) or identifying unhedged foreign exposure dates (Q130).
-
-### 2. SBI Clerk Mains & IBPS Clerk Mains (Transaction Limits, Acronyms & Portals)
-* Emphasizes direct user-facing figures, acronym expansions, portal identification, and retail banking rules.
-* Prominent patterns: Expansions in financial acronyms (SORR "O" $\to$ Overnight, Q28; India KLEMS "K" $\to$ Capital, Q87; DEAF "A" $\to$ Awareness, Q159); base years (DPI $\to$ March 2018, Q66); precise penalty figures (Bank of Baroda Rs 5 crore, Q67); and property document release periods (30 days, Q64).
-
-### 3. RRB Officer Scale 1 & RRB Office Assistant (Statutory Foundations & Rural/PSL Focus)
-* Tests primary authority definitions, rural-credit limits, and straightforward statutory mandates.
-* Typical targets: Regulatory authority behind PSS Act 2007 (Q26); Collateral-free agricultural loan threshold at Rs 1.6 lakh (Q154); Identification of PSL weaker section components (Q155); Capital adequacy for RRBs (9%, Q175); and primary coin themes (Q27).
+| Dimension | PO Mains (IBPS PO, SBI PO) | Clerk Mains (IBPS Clerk, SBI Clerk) | RRB (Scale 1 PO & Clerk/OA) |
+| :--- | :--- | :--- | :--- |
+| **Question Format** | Heavy use of **multi-statement, exception ("NOT true / NOT a component"), and multi-layered questions** (Q26, Q58, Q59, Q77, Q83, Q154, Q158, Q176, Q177–Q178, Q203, Q204, Q257). | Predominantly **single-line factual recall** targeting exact numbers, limits, digits, and dates (Q19, Q22, Q33, Q35–Q39, Q43, Q46, Q53, Q54, Q65–Q69, Q107, Q110, Q142–Q150). | Mix of **direct one-liners** and **rural/agri-focused statement questions** (Q98, Q99, Q131, Q189, Q237). |
+| **Core Subject Skew** | **Policy architecture & macro-finance:** SDG alignments (Q58, Q161), VGF/State-share splits (Q78, Q122), TReDS/Gati-Shakti pillars (Q80, Q81), SHAKTI power policy (Q153), and cabinet infra approvals (Q1, Q3, Q60, Q64). | **Retail banking, IDs & granular outlays:** Insurance premiums/ages (Q19, Q36, Q54, Q118), ABHA/UDID digits (Q22, Q38, Q65), MSSC issuing banks (Q116), and exact crore outlays (Q35, Q43, Q53, Q69, Q148). | **Agriculture, MSME, SHGs & Financial Inclusion:** DAY-NRLM (Q6, Q86, Q189), PMGSY (Q98), MGNREGA (Q96, Q100, Q237), PMFBY (Q131, Q222), PM-KUSUM/eNAM/RAFTAAR (Q229, Q231, Q315), SHG branding/loans (Q12, Q185, Q216), and MSME/Mudra (Q184, Q228, Q238). |
+| **Acronym & Static Depth** | Tests nuanced static rules (e.g., DAY-NRLM 5-member remote SHG rule in Q6; PMMY non-corporate non-farm borrowers in Q4) and newly coined acronyms (Q2, Q15). | Tests older/newer acronyms (Q147, Q242) and basic static launch years (Q45, Q248, Q252). | Frequently tests **acronym letters** (Q27, Q31, Q94, Q225, Q231) and **launch years** (Q7, Q28). |
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-### Trap 1: The Acronym False-Decoy Trap
-* *Examiner Tactic:* Asking for a specific letter inside an acronym where multiple banking terms begin with the identical letter.
-* *Observed Examples:*
-  * In **SORR** (Secured Overnight Rupee Rate), "O" is tested (Q28). Decoys include *Official*, *Outright*, *Open*.
-  * In **KLEMS** (Capital, Labour, Energy, Materials, Services), "K" represents *Capital* (from the German *Kapital* / classical economic notation), not *Knowledge* or *Kinetics* (Q87).
-  * In **DEAF** (Depositor Education and Awareness Fund), "A" stands for *Awareness*, not *Administration* or *Assessment* (Q159).
-* *Elimination Rule:* If the acronym stems from statistical/economic survey models (e.g., KLEMS, OBICUS), eliminate administrative bank terminology.
+1. **The "Single-Letter Acronym" Trap:**
+   Examiners rarely ask for the full expansion of a 6-word scheme; they isolate **one ambiguous letter** (e.g., *H* in SHATAYU [Q2], *V* in BHAVYA [Q15], *U* in PM-JUGA [Q31], *R* in PRAYAS [Q94], *T* in SHRESHTA [Q147], *C* in ACABC [Q156], *2nd M* in MMF [Q202]). *Rule:* When revising any new scheme acronym, specifically memorize the middle/ambiguous letters rather than just the first and last words.
 
-### Trap 2: Bulk Deposit Bifurcation Trap
-* *Examiner Tactic:* Quoting bulk deposit cutoffs without aligning them to the underlying financial institution class.
-* *Corpus Evidence:*
-  * For **Scheduled Commercial Banks (SCBs)**: Bulk deposit threshold was revised from Rs 2 crore to **Rs 3 crore** (Q44, Q58).
-  * For **Local Area Banks (LABs)**: The threshold remains **Rs 1 crore** (Q42).
-* *Elimination Rule:* Whenever a bulk deposit question appears, immediately check the regulated entity: If LAB $\to$ Rs 1 crore; if SCB $\to$ Rs 3 crore.
+2. **The "Exception / Negative-Filter" Trap:**
+   Questions deliberately invert expectations by asking for **what is excluded**: *all NE states EXCEPT Arunachal Pradesh and \_\_\_\_* (Q34: Mizoram), *which banks do NOT issue MSSC* (Q116: private/IDBI banks), *which is NOT a component of PMKSY* (Q176), *which is NOT related to education* (Q236: PRASAD), *which is NOT true about Green Credit* (Q158). *Rule:* Flag "Except / Not / Incorrect" in the stem immediately and test each option for sectoral mismatch (e.g., PRASAD is Tourism, not Education).
 
-### Trap 3: Institutional Regulatory vs. Investigative Separation Trap
-* *Examiner Tactic:* Conflating the regulator of an act with its investigating/enforcing agency.
-* *Observed Example:* Foreign Exchange Management Act (FEMA). Regulated by **RBI**, but penal/criminal investigations are handled exclusively by the **Enforcement Directorate (ED)** (Q37).
-* *Elimination Rule:* For infractions of cross-border currency regulations under FEMA, eliminate RBI as the *investigating* agency; RBI makes the rules, the ED investigates.
+3. **Revised vs. Original Figures Trap:**
+   Examiners target **updated limits and extended deadlines** over original launch figures: PM SVANidhi revised outlay Rs. 7,332 cr & March 2030 (Q23) vs. Dec 2024 (Q167); PMJJBY revised premium Rs. 436 (Q54, Q191) vs. old Rs. 330; SCSS enhanced deposit limit Rs. 30 lakh (Q159) vs. old Rs. 15 lakh; PMEGP manufacturing cap Rs. 50 lakh (Q145); NPS private-sector employer share 14% (Q66); PM-SGMBY extension to March 2027 (Q11); JJM extension to 2028 (Q45). *Rule:* Always discard pre-amendment numbers when a scheme has been modified in the current or preceding fiscal year.
 
-### Trap 4: Portal & Platform Jurisdiction Clashes
-* *Examiner Tactic:* Offering NPCI as a decoy for digital infrastructure owned directly by the Reserve Bank.
-* *Observed Examples:*
-  * **Unified Lending Interface (ULI):** Owned by **RBI**, not NPCI (Q4).
-  * **NDS-OM:** Electronic G-Sec trading platform owned by **RBI**, not CCIL or BSE/NSE (Q3).
-  * **UDGAM Portal:** Built by Reserve Bank of India Information Technology (ReBIT) and owned by **RBI** for unclaimed bank balances (Q57, Q76).
+4. **Ministry vs. Implementing Agency Confusion:**
+   A scheme's parent ministry often differs from its **channelizing/implementing body**: e.g., *Saubhagya* → REC (Q168, Q226); *eNAM* → SFAC (Q229); *National SC/ST Hub* → NSIC (Q234); *DigiLocker* → NeGD (Q44); *Niveshak Didi* → IEPFA (Q49); *Zoowin* → UNDP co-developed (Q56); *ACABC* → NABARD channelizing agency (Q156); *GOBARDHAN* → Ministry of Jal Shakti (Q128), not New & Renewable Energy. *Rule:* Separate "Nodal Ministry" from "Implementing/Nodal Agency" in your notes.
 
-### Trap 5: Exclusion / Entity Ineligibility Traps
-* *Examiner Tactic:* Testing omissions in RBI master circulars using "Which is NOT included/eligible" questions.
-* *Observed Examples:*
-  * *Banking Ombudsman Exclusion:* The RBI Ombudsman does NOT cover **Local Area Banks (LABs)** (Q71).
-  * *PSL Shortfall Allocation:* PSL shortfalls of domestic commercial banks cannot be directed to **MUDRA Ltd**; they are allocated to RIDF (NABARD), SIDBI, NHB (Q132).
+5. **Outlay vs. State Share vs. Sub-Scheme Outlay:**
+   In PO Mains, examiners split total outlay from **state share** (PMAY-G Rs. 3,06,137 cr total vs. Rs. 1 lakh cr state share in Q78) or **sub-component outlay** (M-CADWM Rs. 1,600 cr under PMKSY in Q53; WDC-PMKSY 2.0 Rs. 8,314 cr in Q35). *Rule:* Check whether the stem asks for the *umbrella* budget or a *sub-scheme/state-share* slice.
 
 ---
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-3.8-flash:medium`
+
+## 5. High-Yield Revision Checklist
+
+- [ ] **Flagship Static Rules (Asked Repeatedly Across 2019–2026):**
+  - *PMMY (Mudra):* Non-corporate, non-farm micro/small enterprises (Q4); Kishore max Rs. 5 lakh (Q262), Tarun Rs. 5–10 lakh (Q238).
+  - *PMJJBY & PMSBY:* PMJJBY age 18–50 yrs (Q19), premium Rs. 436/yr (Q54, Q191); PMSBY partial disability Rs. 1 lakh (Q118).
+  - *PMJDY & APY:* PMJDY OD limit Rs. 10,000 (Q221, Q243); APY 5 pension slabs Rs. 1,000–5,000 (Q248), under DFS/MoF (Q129).
+  - *DAY-NRLM / NULM / SHGs:* 5-member minimum in remote/tribal areas (Q6); NULM SHG max loan Rs. 20 lakh (Q216); *SARAS/e-SARAS* (Q12) & *AVSAR* (Q185) for SHG marketing.
+  - *Small Savings & Pensions:* SCSS limit Rs. 30 lakh (Q159), 5-yr maturity (Q208); SSY 8.2% (Q70); MSSC 40% partial withdrawal (Q110); PM-SYM Rs. 200/month under 40 yrs, income < Rs. 15,000 (Q142, Q215); PMLVMDY age 18–40, GST turnover < Rs. 1.5 cr (Q276, Q313, Q331).
+  - *Agri & Rural Core:* AIF launched 2020, Rs. 1 lakh cr corpus, FY 2020–2029 (Q7, Q115, Q247, Q258, Q259); PMFBY 2% Kharif (Q222) & land tenancy eligibility (Q131); DDU-GKY age 15–35 yrs (Q152, Q214, Q220); RSETI age 18–45 yrs (Q223); MGNREGA 100 days (Q237).
+
+- [ ] **2024–2026 Cabinet Outlays, Extensions & Deadlines:**
+  - *PM SVANidhi:* Rs. 7,332 cr outlay, extended to 31 March 2030 (Q23).
+  - *PM-SGMBY:* Extended till March 2027 (Q11); *Jal Jeevan Mission:* Extended till 2028, Rs. 67,000 cr (Q45).
+  - *Vibrant Villages Programme (VVP-II):* 17 States/UTs (Q24), Rs. 6,839 cr outlay (Q46).
+  - *PMAY-G (2024–29):* Rs. 3,06,137 cr total, Rs. 1 lakh cr state share (Q78).
+  - *National Mission on Natural Farming (NMNF):* Rs. 2,481 cr (Q43); *M-CADWM (PMKSY):* Rs. 1,600 cr (Q53); *WDC-PMKSY 2.0:* Rs. 8,314 cr (Q35).
+  - *Bima Sakhi Yojana:* Women aged 18–70 yrs (Q36); *RBSK 2.0:* 0–18 yrs (Q5).
+
+- [ ] **High-Frequency Portals, Apps & ID Digit Counts:**
+  - *Digit Counts:* ABHA = 14 digits (Q38, Q65); UDID = 18 digits (Q22).
+  - *Portals/Apps:* *BHAVISHYA* (Pension tracking, Q25), *E-Upahaar* (President's gifts auction, Q29), *BHASKAR* (DPIIT startup registry, Q42), *Zoowin* (MoHFW + UNDP, Q56), *e-Jagriti* (Consumer Affairs, Q82), *CDP-SURAKSHA* (Horticulture subsidy, Q89), *Sanchar Saathi* (Lost phones, Q125), *Digi Yatra* (Airports, Q135), *Jan Samarth* (Govt loans/subsidies, Q188), *Mobile Seva* (Govt SMS, Q10).
+
+- [ ] **2030 & Long-Term Targets:**
+  - National Logistics Policy (Top 25 LPI, Q150, Q175), Indian Railways Net-Zero (Q120), National Green Hydrogen Mission 5 MMT (Q137) & NMH (Q72), India Carbon Emission cut 30–35% (Q290).
+
+---
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-4-hydrogen:medium`

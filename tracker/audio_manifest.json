@@ -1,6 +1,68 @@
 {
-  "last_generated_date": "2026-12-05",
+  "last_generated_date": "2026-12-07",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-07",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Interview & Group Exercise Conversation Initiation Audio Drill",
+      "date": "2026-12-07",
+      "topics": [
+        "Group Exercise Initiations",
+        "OBQ and PREP Frameworks",
+        "Digital Rupee CBDC Integration",
+        "Financial Inclusion and RBI Priority Sector Lending"
+      ],
+      "script_model": "gemini-3.6-flash:low",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-07.mp3",
+      "pages_path": "_ai_bundles/audio/interview-drill-2026-12-07.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-12-07.mp3",
+      "transcript": [
+        "Panelist: Welcome candidate. Let us simulate your SBI PO Group Exercise opening. Prompt one: Should public sector banks prioritize central bank digital currencies over traditional rural branch expansion? Pause the recording right here, initiate the discussion first, and then unpause.",
+        "Coach: Here is a crisp model opener using the PREP framework. Good morning team, I believe integrating the Digital Rupee offers unprecedented speed and lower transactional overhead for financial inclusion. While physical branches provide necessary trust, digital settlement removes physical barriers seamlessly. Therefore, leveraging central bank digital currency infrastructure must take precedence in our long-term retail ban",
+        "Panelist: That was structured effectively. Now let us pivot to our current affairs talking point. How exactly does retail CBDC adoption enhance monetary policy transmission compared to conventional digital payments?",
+        "Coach: Retail CBDC allows direct programmatic disbursement without intermediary clearing house delays, which significantly reduces settlement friction. Furthermore, real-time transaction visibility provides the Reserve Bank of India precise velocity metrics to adjust liquidity management far more responsively.",
+        "Panelist: Good point. Let us move immediately to prompt two for your second initiation drill. Prompt two: Is strict priority sector lending compliance aiding rural economic growth, or is it burdening public sector bank balance sheets? Pause the audio, take the lead, and then resume.",
+        "Coach: Here is a strong initiation utilizing the OBQ framework. Hello everyone, over forty percent of bank credit is channeled into priority sectors, which raises a vital question for today's discussion. Are mandatory agricultural quotas creating structural non-performing assets, or are they driving essential grassroots capital formation? I suggest we first analyze risk-mitigated credit guarantee schemes before evaluating b",
+        "Panelist: That framing sets a constructive tone for the group. Following up on that topic, what modern banking mechanisms can State Bank of India implement to manage rural credit default risks effectively?",
+        "Coach: SBI can expand co-lending partnerships with technology-driven non-banking financial companies to leverage localized underwriting expertise. Additionally, utilizing satellite crop imagery and automated cash-flow monitoring allows proactive credit assessment before default cycles occur.",
+        "Panelist: That completes our mock drill. Notice how clear frameworks prevent hesitation and establish immediate leadership during group dynamics.",
+        "Coach: Exactly. Rehearse these openers daily using PREP for structural point-making and OBQ for engaging group discussions to maximize your interview score."
+      ],
+      "size_kb": 1273.4
+    },
+    {
+      "id": "daily-briefing-2026-12-07",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Mastery: Cracking English Modifier Traps",
+      "date": "2026-12-07",
+      "topics": [
+        "Compound Modifiers",
+        "Sense Verbs vs Adverbs",
+        "Non-Gradable Absolutes",
+        "Disinterested vs Uninterested"
+      ],
+      "script_model": "gemini-3.6-flash:low",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-07.mp3",
+      "pages_path": "_ai_bundles/audio/daily-briefing-2026-12-07.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-12-07.mp3",
+      "transcript": [
+        "Host: Welcome back listeners! With 251 days to SBI PO Prelims, we are diving deep into English modifier precision today. Mentor, what is the biggest trap students fall into?",
+        "Mentor: It is trusting their ear instead of syntactic parsing! Take sense verbs like looked, felt, or seemed. Students naturally want to attach ly adverbs, but sense verbs require predicate adjectives.",
+        "Host: Ah, like saying the manager looked calmly during the audit instead of looked calm! That subtle shift changes everything.",
+        "Mentor: Exactly. And Drill 1 has two more classic traps: pluralizing hyphenated modifiers like five years old instead of five year old, and double comparatives like far more stricter.",
+        "Host: That is three traps in a single sentence! What about vocabulary traps like disinterested versus uninterested in Drill 2?",
+        "Mentor: Disinterested means impartial, like an auditor. Uninterested means lacking interest, which fits Rohan avoiding the credit desk. Always check sentence context before picking.",
+        "Host: Makes total sense. And in Drill 3, we spotted the phrase most unique. Why is that an absolute red flag?",
+        "Mentor: Unique is a non gradable absolute. Something is either unique or it is not; it can never be more or most unique.",
+        "Host: So the core takeaway today is to active-parse modifier slots rather than reading by sound.",
+        "Mentor: Spot on. Shift from reading by feel to a five second structural trigger, and you will secure every English mark!"
+      ],
+      "size_kb": 741.2
+    },
     {
       "id": "interview-drill-2026-12-05",
       "kind": "interview",
@@ -342,5 +404,5 @@
       "size_kb": 848.7
     }
   ],
-  "updated_at": "2026-12-05T03:29:28Z"
+  "updated_at": "2026-12-07T03:07:03Z"
 }

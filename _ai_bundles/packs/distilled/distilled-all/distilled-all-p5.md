@@ -1,115 +1,104 @@
-# Subject Pack: distilled-all (Part 5/6 · Oldest-First)
+# Subject Pack: distilled-all (Part 5/9 · Oldest-First)
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch03-indian-economy-union-budget-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Union Budget Outlays, Schemes, Targets &… | Q2: Foreign Trade, Exports/Imports, PLI & Sectoral… | Q3: Taxation, GST Council & Fiscal Policy — 23 Qs (14.7%) | Q4: Macroeconomic Indicators, GDP, Inflation & FDI — 23… | Q5: Static Economics, Definitions & Acronyms — 22 Qs… | Q6: Economic Institutions, Ministries, SEZs, CPSEs &… | Q7: Agricultural Pricing (MSP/FRP), Census &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: Negative / Exclusion Traps ("NOT included" / "NOT… | Q2: Incremental Delta vs. Total Figure Swaps: | Q3: Single-Letter Acronym Traps: | Q4: Ministry Jurisdiction Confusion (MoCI vs… | Q5: GST Council Slab-Transition Traps: | Q6: Time-Anchored Trade & Ranking Traps: | Q5: High-Yield Revision Checklist -->
+## FILE: `distilled/kb/document-bf3fcd-ch05-appointments-resignations-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Direct Post-to-Person Recall — 86 Qs (61.9%) | Q2: Reverse / Attribution / Previous-Role Mapping — 25… | Q3: Numeric, Ordinal, Date & "First-Ever" Milestones —… | Q4: Multi-Entity / Match-the-Following / Odd-One-Out — 6… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Previous Designation" Trap (PO Mains Favorite): | Q2: Cabinet vs. Minister of State (MoS) Confusion: | Q3: Ordinal Rank & Tenure Precision: | Q4: "First Woman / First-Ever" Overlap: | Q5: Corporate Role Swaps (Chair vs. MD & CEO vs. Founder): | Q5: High-Yield Revision Checklist -->
 
-# Pattern Analysis: 3. Indian Economy & Union Budget (document)
+# Pattern Analysis: 5. Appointments & Resignations (document)
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-This chapter comprises **156 questions** across 2019–2026, making it one of the core pillars of Banking & Insurance Mains General Awareness. The year-by-year distribution reflects a sharp structural evolution in how examiners test economic awareness:
+This chapter comprises **139 questions** across 2019–2026, making Appointments & Resignations one of the highest-frequency pillars of Banking & Insurance General Awareness. However, the **volume and depth** of questions have shifted significantly over time:
 
-* **2019 (45 Qs | 28.8%):** Heavily inflated by static, textbook economics from the *IDBI PGDBF Assistant Manager 2019* exam (Q131–Q146: perfect competition, Adam Smith, recession, equilibrium price, socialism), alongside foundational Budget 2019–20 facts (Q118, Q152, Q154) and Census/GDP basics (Q115–Q121).
-* **2020 (8 Qs | 5.1%):** Transitioned toward Budget 2020–21 themes and macro-definitions (Q104 MSME limits, Q105 *Ease of Living*, Q109 fiscal deficit formula, Q110 total budget outlay, Q111 fish production).
-* **2021 (24 Qs | 15.4%):** Dominated by Budget 2020–21/2021–22 allocations, disinvestment, and regulatory tweaks (Q80 OPC 120-day residency, Q82 PSB recapitalization ₹20,000 cr, Q83 SARFAESI ₹20 lakh limit, Q92 IDBI 45.5% disinvestment, Q95 74% Defence FDI) plus basic acronyms (Q84, Q87, Q88, Q90).
-* **2022 (13 Qs | 8.3%):** Shifted to post-COVID macro recovery indicators, Sovereign Green Bonds (Q71), NSO GDP estimates (Q67, Q79), WPI spikes (Q78), and digital/GST taxation (Q68 hotel GST, Q70 2% equalisation levy).
-* **2023 (26 Qs | 16.7%):** Marked a major spike in **taxation & trade geopolitics**—Windfall Tax on crude oil (Q56, Q66), Russia overtaking Iraq as top oil supplier (Q61), GST Council rate changes (Q44, Q52, Q60), Budget 2023–24 schemes (Q46–Q48), and early **statement-based questions** (Q58 sugar production).
-* **2024 (13 Qs | 8.3%):** Focused on forward-looking projections and granular fiscal/employment data—RBI 54% private capex projection (Q29), PLFS 78.5 lakh non-farm jobs/year (Q35), ₹19.58 lakh cr direct tax collection (Q33), 40% global millet share (Q34), and statement-based Budget items (Q39 UIDF).
-* **2025 (21 Qs | 13.5%):** High-density **data & deadline testing**—55th GST Council revisions (Q7, Q16), record defence exports (Q11), wheat output delta (Q12), BUR-4 GHG reduction of 7.93% (Q17), FDI of USD 81 bn (Q18), PLI electronics ₹9.52 lakh cr (Q22), Urban Challenge Fund ₹1 lakh cr (Q23), and Kharif P&K subsidy ₹37,216 cr (Q25).
-* **2026 (6 Qs | 3.8%):** Reflects the newest policy architecture—revised 40% GST on luxury/sin goods (Q1), Indian Carbon Market administrator BEE (Q2), Budget 2026–27 High-Speed Rail corridors (Q3), windfall tax reduction on petroleum/crude (Q5), and the 28th Navratna CPSE (Q6).
+| Year | Question Count | Share (%) | Dominant Thematic & Structural Shift |
+| :--- | :---: | :---: | :--- |
+| **2019** | 63 | 45.3% | **Post-Election Cabinet & First-Ever Surge:** Driven by the 2019 Lok Sabha reshuffle (Union Ministers, CMs, Governors, Ladakh's 1st LG) and landmark "firsts" (1st Lokpal, 1st BCCI Ombudsman, 1st woman INSA/JMI/ICC officials). |
+| **2020** | 11 | 7.9% | **Pandemic Governance & Bank/Committee Heads:** Shift toward TRAI, NIPFP, National Medical Commission (Q74), RBI Internal Working Group (Q76), and bank liquidator/CEO roles (Q66, Q68, Q75). |
+| **2021** | 11 | 7.9% | **Health, Statistics & Corporate/Aviation Static:** Focus on NHA (Q55), EAC-PM (Q61), CSI (Q62), SAIL's 1st woman chair (Q65), and corporate-founder links (HCL Q58, Akasa Q59). |
+| **2022** | 24 | 17.3% | **Global Churn, G20 & Diplomatic/Defence:** Surge in international leadership (57th UK PM Q35, 23rd Pakistan PM Q40, ILO DG Q49), G20 Sherpa (Q32), Foreign/Ukraine Envoys (Q43–Q44), and Tech CEOs (Q51–Q54). |
+| **2023** | 9 | 6.5% | **Indian-Origin Global CEOs & G20/B20:** Concentrated on Indian-origin tech/finance leaders (Q25–Q26), G20/B20 chairs (Q27, Q30), and bank/trust boards (Q22, Q28, Q29). |
+| **2024** | 5 | 3.6% | **Low Volume, High Depth:** Fewer direct questions; shift to **previous-role mapping** (Partha Pratim Sengupta's prior bank Q17, Arvind Panagariya's NITI Aayog role Q21) and global events (Pavel Durov Q19, Nita Ambani IOC Q18). |
+| **2025** | 11 | 7.9% | **Post-2024 Cabinet, MoS & Regulatory/Fintech:** Covers new Union/MoS portfolios (Q9, Q13), VP's former Governor state (Q6), Fintech committee (Q16), CCI (Q8), DGCA (Q10), and WIPO (Q7). |
+| **2026** | 5 | 3.6% | **Financial Institutions & Core Cabinet:** Sharp focus on NABARD (Q1), LIC MD & CEO (Q4), World Bank ED (Q5), MNRE (Q3), and Brand Ambassadors (Q2). |
 
-**Net Shift:** Between 2019 and 2026, pure textbook economics (16 Qs in 2019 alone) virtually disappeared, replaced by **granular Union Budget outlays, GST Council decisions, exact trade/production deltas, and regulatory deadlines**.
+**Key Trend:** Between 2019 and 2026, examiners moved away from bulk, surface-level Cabinet/Governor lists toward **fewer, higher-value questions** that test **prior designations, international financial/regulatory bodies, and Ministry of State (MoS) portfolios**.
 
 ---
 
-## 2. Question-Setting Archetypes & Exact Share
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
 
-Every question in the 156-question bank maps to one of seven distinct examiner archetypes:
+Every question in this chapter falls into one of four distinct structural archetypes:
 
-1. **Union Budget Outlays, Schemes, Targets & Disinvestment — 31 Qs (19.9%)**
-   * *Scope:* Specific rupee allocations, new funds, disinvestment percentages, and statutory Budget amendments.
-   * *Citations:* Q3, Q23, Q25, Q39, Q46–Q48, Q57, Q64, Q71, Q73, Q80–Q83, Q85, Q92–Q94, Q96, Q98–Q99, Q101, Q105–Q106, Q110, Q114, Q124, Q126, Q147, Q154.
-2. **Foreign Trade, Exports/Imports, PLI & Sectoral Production — 29 Qs (18.6%)**
-   * *Scope:* Commodity-wise export/import leaders, PLI output, extension deadlines (RoDTEP, FTP), and crop/industrial production targets.
-   * *Citations:* Q4, Q10–Q14, Q19, Q21–Q22, Q26, Q30–Q31, Q34, Q45, Q49, Q53–Q54, Q58, Q61, Q65, Q69, Q72, Q74, Q76, Q89, Q108, Q111, Q129, Q156.
-3. **Taxation, GST Council & Fiscal Policy — 23 Qs (14.7%)**
-   * *Scope:* GST slab revisions, GST Council meeting outcomes, Windfall Tax (SAED), ITR eligibility, TDS thresholds, and tax collection growth.
-   * *Citations:* Q1, Q5, Q7, Q16, Q28, Q32–Q33, Q37, Q43–Q44, Q50, Q52, Q56, Q60, Q62, Q66, Q68, Q70, Q107, Q118, Q123, Q152, Q155.
-4. **Macroeconomic Indicators, GDP, Inflation & FDI — 23 Qs (14.7%)**
-   * *Scope:* NSO GDP estimates, WPI/CPI trends, FDI sectoral caps and top source countries, global GDP rankings, and employment projections.
-   * *Citations:* Q18, Q27, Q29, Q35, Q38, Q40, Q51, Q55, Q67, Q77–Q79, Q91, Q95, Q102, Q112, Q115–Q117, Q127, Q130, Q149, Q153.
-5. **Static Economics, Definitions & Acronyms — 22 Qs (14.1%)**
-   * *Scope:* Conceptual macro/microeconomics, fiscal deficit formulas, MSME/company turnover thresholds, and single-letter acronym expansions.
-   * *Citations:* Q75, Q84, Q86–Q88, Q90, Q104, Q109, Q119, Q122, Q131–Q134, Q136–Q137, Q139, Q141–Q143, Q145–Q146.
-6. **Economic Institutions, Ministries, SEZs, CPSEs & Green Bodies — 16 Qs (10.3%)**
-   * *Scope:* Parent ministries of boards/corporations, carbon/emission frameworks, Navratna status, SEZ counts, and statutory bodies.
-   * *Citations:* Q2, Q6, Q8, Q15, Q17, Q24, Q41, Q97, Q113, Q128, Q135, Q138, Q140, Q148, Q150–Q151.
-7. **Agricultural Pricing (MSP/FRP), Census & Rural/Cooperative Policy — 12 Qs (7.7%)**
-   * *Scope:* Sugarcane FRP, Rabi/Kharif MSP hikes, Swaminathan formula, landholding definitions, and Agriculture/Irrigation/Economic censuses.
-   * *Citations:* Q9, Q20, Q36, Q42, Q59, Q63, Q100, Q103, Q120–Q121, Q125, Q144.
+### 1. Direct Post-to-Person Recall — **86 Qs (61.9%)**
+* **Pattern:** *"Who is the current/newly appointed [Post/Organization]?"*
+* **Coverage:**
+  * **Union Cabinet & Political:** Q3 (MNRE), Q9 (Rural Dev), Q13 (MoS Jal Shakti), Q14 (Odisha CM), Q80–Q82, Q85–Q87, Q92, Q97, Q104, Q107, Q116, Q120, Q123.
+  * **Banking, Insurance & Regulatory:** Q1 (NABARD), Q4 (LIC MD & CEO), Q8 (CCI), Q16 (IMICF), Q22 (HDFC Bank), Q63 (ICICI), Q68 (HDFC), Q69 (TRAI), Q75 (BoB), Q76 (RBI IWG), Q99 (IBA), Q100 (HDFC Chair), Q105 (SEBI), Q115 (FSDC), Q118 (LIC), Q135 (NHB), Q136 (Yes Bank).
+  * **Constitutional, Statutory, Defence & Diplomatic:** Q10 (DGCA), Q15 (AIIA), Q20 (Census Commissioner), Q27 (G20 Sherpa), Q28 (PM CARES), Q30 (B20), Q36 (IN-SPACe), Q37 (Delimitation Comm.), Q42/Q112/Q139 (CEA), Q43 (Foreign Secy), Q44 (Ukraine Envoy), Q61 (EAC-PM), Q62 (CSI), Q70 (Finance Standing Comm.), Q72 (NIPFP), Q91/Q93 (NSA), Q94/Q137 (Navy Chief), Q109/Q121 (NGT), Q122 (CIC).
+  * **International & Corporate:** Q5 (World Bank ED), Q7 (WIPO), Q18 (IOC), Q24 (Vedanta), Q45 (Jio), Q46 (Infosys), Q47 (Zomato), Q49 (ILO), Q56 (Twitter), Q57 (SpaceX), Q71 (Japan PM), Q73 (MakeMyTrip), Q78 (Mongolia), Q79 (World Bank CFO), Q83 (UK PM), Q98 (UN Women), Q110/Q131 (World Bank Pres.), Q119 (Truecaller), Q127 (Malaysia PM), Q133 (Japan Emperor).
+
+### 2. Reverse / Attribution / Previous-Role Mapping — **25 Qs (18.0%)**
+* **Pattern:** The person's name is given in the stem; the candidate must identify their **country, state, organization, sport, constituency, or previous role/predecessor**.
+* **Sub-types & Q#s:**
+  * **Previous Role / Predecessor:** Q6 (C.P. Radhakrishnan — former Governor of Maharashtra), Q17 (Partha Pratim Sengupta — former MD & CEO of IOB), Q21 (Arvind Panagariya — former Vice Chairman NITI Aayog), Q26 (Ajay Banga — former CEO of Mastercard), Q34 (Ruchir Sharma — resigned from Morgan Stanley), Q55 (R S Sharma — succeeded Indu Bhushan), Q102 (Karnam Sekar — former MD & CEO of Dena Bank).
+  * **Country / State / Constituency Mapping:** Q12 (Mark Carney — Canada), Q23 (Doraiswami — UK), Q67 (Hemant Soren — Jharkhand), Q77 (Arif Mohammad Khan — Kerala), Q124 (Lalji Tandon — MP), Q126 (Edgar Lungu — Zambia), Q128 (Ram Vilas Paswan — Bihar constituency), Q129 (Jagdeep Dhankhar — West Bengal).
+  * **Organization / Sport / Company Link:** Q11 (Bahadur Singh Sagoo — Shot Put), Q19 (Pavel Durov — Telegram), Q32 (Amitabh Kant — G20 Sherpa), Q38 (Sanjiv Mehta — FICCI), Q58 (Shiv Nadar — HCL), Q59 (Rakesh Jhunjhunwala — Akasa), Q64 (Narinder Batra — FIH), Q66 (Vijay Kumar Iyer — Aditya Birla Idea Payments Bank), Q111 (Vikramjit Singh Sahney — ICC-India), Q134 (Anshula Kant — World Bank).
+
+### 3. Numeric, Ordinal, Date & "First-Ever" Milestones — **22 Qs (15.8%)**
+* **Pattern:** Explicitly tests rank/edition numbers, tenure length, exact dates, or "First Woman / First-Ever" tags.
+* **Exact Q#s:**
+  * **Exact Number / Tenure / Date:** Q29 (R Gandhi Yes Bank tenure — 3 years), Q33 (Shinzo Abe 1st PM date — 26 Sep 2006), Q35 (Rishi Sunak — 57th UK PM), Q60 (N Rangaswamy — 4th time CM).
+  * **Ordinal Rank in Stem:** Q39 (29th Army Chief), Q40 (23rd Pakistan PM), Q41 (22nd Delhi LG), Q101 (47th CJI), Q113 (23rd CEC).
+  * **"First-Ever" / "First Woman" / "Youngest":** Q31 (1st woman SEBI Chair), Q48 (1st woman combat aviator), Q65 (1st woman SAIL Chair), Q74 (1st NMC Chair), Q84 (1st woman INSA head), Q89 (1st BCCI Ombudsman), Q95 (1st Lokpal), Q106 (1st woman ICC match referee), Q108 & Q114 (1st lady VC JMI), Q125 (1st LG Ladakh), Q130 (Myntra's 1st brand ambassadors), Q138 (youngest RBI Deputy Governor).
+
+### 4. Multi-Entity / Match-the-Following / Odd-One-Out — **6 Qs (4.3%)**
+* **Pattern:** Tests 3–4 appointments simultaneously within a single question frame.
+* **Exact Q#s:** Q25 (multi-select Indian-origin global CEOs — IBPS RRB Scale 1 2023), Q51–Q54 (4-part Match-the-Following Companies & CEOs — SBI PO Mains 2022), Q96 ("Which option is wrong?" Cabinet Ministers — LIC ADO Mains 2019).
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-* **PO Mains (IBPS PO, SBI PO, RBI Grade B, IDBI AM/PGDBF):**
-  * **Policy Mechanics & Big-Ticket Reforms:** PO papers test *why* or *how* a framework works alongside major numbers—e.g., revised 40% GST framework (Q1, IBPS PO 2026), Indian Carbon Market administrator BEE (Q2, IBPS PO 2026), windfall tax impact on crude oil companies (Q5, SBI PO 2026; Q66, SBI PO 2023), and PLI electronics jump from ₹1.90 lakh cr to ₹9.52 lakh cr (Q22, SBI PO 2025).
-  * **High-Precision Macro & Budget:** SBI PO Mains consistently asks exact Budget funds and subsidies—Urban Challenge Fund ₹1 lakh cr (Q23), Kharif P&K subsidy ₹37,216 cr (Q25), Masur MSP ₹425 hike (Q63), and Sovereign Green Bonds ₹16,000 cr (Q71).
-  * *Historical Outlier:* IDBI PGDBF 2019 (Q131–Q146) tested pure academic economics, a pattern not replicated in recent IBPS/SBI PO Mains.
-
-* **Clerk Mains (IBPS Clerk, SBI Clerk, RBI Assistant):**
-  * **Granular Data, Dates & Deadlines:** Clerk Mains—especially SBI Clerk Mains—packs questions with exact dates, percentages, and static-meets-current trivia: Defence exports ₹21,083 cr / 32.5% (Q11), Wheat +21.38 LMT (Q12), National Income Committee 1949 (Q15), BUR-4 7.93% GHG drop (Q17), cotton import duty deadline Dec 31, 2025 (Q19), RoDTEP deadline March 31, 2026 (Q21), and ITR-1 ₹50 lakh limit (Q28).
-  * **Statement-Based & Exclusion Format:** SBI Clerk Mains increasingly uses multi-statement questions on Budget/production stats (Q39 UIDF, Q58 Sugar production 35.8 MT) and "Which is NOT" filters (Q40 Top 5 FDI inflows).
-
-* **RRB (IBPS RRB PO/Scale 1, RRB Clerk/OA, Scale II GBO):**
-  * **Rural, Agri & Core Banking Basics:** RRB Mains skews toward agriculture, employment, and foundational concepts: highest rice-producing state (Q4), 1st Irrigation Census 1986–87 (Q9), 40% global millet share (Q34), PLFS 78.5 lakh jobs/yr (Q35), Swaminathan MSP committee (Q36), 332 MT foodgrain target (Q49), and Budget rural/tribal schemes like Agri Accelerator Fund (Q47) and EMRS (Q48).
-  * **Acronyms & Definitions:** RRB Clerk/PO tests direct expansions and textbook definitions more often than IBPS/SBI—e.g., Fiscal Deficit definition (Q75), HAM (Q87), OPC (Q88), MSP (Q90), and MSME turnover limits (Q104).
+| Parameter | PO Mains (SBI PO, IBPS PO, RBI Gr B, NABARD, NIACL AO) | Clerk Mains (SBI Clerk, IBPS Clerk, RBI Asst, ESIC, EPFO) | RRB (RRB PO/Scale 1 & RRB Clerk/OA Mains) |
+| :--- | :--- | :--- | :--- |
+| **Cognitive Depth** | **High:** Tests **previous roles** (Q17, Q102), **former governorships** (Q6), **committees** (Q16, Q103), **minister constituencies** (Q128), and **Match/Multi-select** (Q51–Q54). | **Moderate / Direct:** Heavy on one-liner current appointments, **exact numbers/tenures/dates** (Q29, Q33, Q60), and **corporate founders** (Q58, Q59, Q73). | **Targeted / Practical:** Mix of direct recall and **multi-option/reverse** items (Q25 Indian-origin CEOs, Q39 29th Army Chief, Q48 1st woman aviator). |
+| **Preferred Domains** | **Global Financial Orgs** (World Bank ED Q5, WB CFO Q79), **Insurance/Banking** (LIC Q4, IOB Q17), **Cabinet & Commissions** (MNRE Q3, Delimitation Q37, B20 Q30). | **MoS & State CMs** (MoS Jal Shakti Q13, Odisha CM Q14), **Sports/Health/Stats** (AFI sport Q11, DGCA Q10, AIIA Q15, CSI Q62, NHA Q55), **Private Bank CEOs** (Q63, Q68). | **Rural/Agri & Regulatory** (NABARD Q1, Rural Dev Q9, CCI Q8), **Diplomacy & Defence** (UK Envoy Q23, Ukraine Envoy Q44, Foreign Secy Q43, Army Chief Q39), **WIPO/Tech** (Q7, Q45–Q47). |
+| **2024–2026 Focus** | SBI PO 2026 (Q3–Q5), SBI PO 2024–25 (Q16), IBPS PO 2025 (Q6), IBPS PO 2024 (Q17–Q19). | SBI Clerk 2025 (Q10–Q15), SBI Clerk 2023–24 (Q21), RRB Clerk 2024 (Q20). | RRB Clerk 2025–26 (Q1–Q2), RRB PO 2025 (Q7–Q9). |
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-1. **Negative / Exclusion Traps ("NOT included" / "NOT implemented"):**
-   * *Evidence:* Q40 (Germany not in Top 5 FDI inflows), Q50 (United States has not implemented GST), Q51 (France not in Top 4 economies).
-   * *Elimination Rule:* Always lock in the **Top 5** lists (FDI sources, global GDP, trading partners). When a major G7 economy like Germany or France appears in an options list, verify whether it sits just outside the Top 4/5 cutoff.
-2. **Incremental Delta vs. Total Figure Swaps:**
-   * *Evidence:* Q12 asks for the *estimated increase* in wheat production (**21.38 LMT**), not total output; Q63 asks for the *highest increase* in Rabi MSP (**₹425** for Masur), not the final MSP; Q11 pairs **₹21,083 cr** with a **32.5%** YoY rise.
-   * *Elimination Rule:* Read the verb in the stem (*increased by* vs. *stood at* vs. *total*) before selecting between smaller delta numbers and larger aggregate numbers.
-3. **Single-Letter Acronym Traps:**
-   * *Evidence:* Q24 asks what **'A'** stands for in NCAER (*Applied*), Q87 asks **'A'** in HAM (*Annuity*), and Q88 asks **'P'** in OPC (*Person*).
-   * *Elimination Rule:* Never skim acronym questions assuming the first word is being asked; match the exact position of the queried letter.
-4. **Ministry Jurisdiction Confusion (MoCI vs. Agriculture/Finance):**
-   * *Evidence:* Q41 (Spice Board), Q113 (GI Tag), and Q150 (State Trading Corporation) all fall under the **Ministry of Commerce & Industry (MoCI)**, while CPSEs fall under the **Department of Public Enterprises** (Q97).
-   * *Elimination Rule:* Commodity boards (Spice, Coffee, Tea, Rubber), GI tags, and export rebate schemes (RoDTEP, FTP) belong to **MoCI**, not the Ministry of Agriculture or MSME.
-5. **GST Council Slab-Transition Traps:**
-   * *Evidence:* Q1 (special **40%** rate on luxury/sin goods), Q7 & Q16 (55th GST Council raising old & used vehicles including EVs from **12% to 18%**), Q52 (**18%** on corporate guarantees), Q60 (47th GST Council taxing cheques from **Nil**).
-   * *Elimination Rule:* Pair every GST Council meeting number (e.g., 47th, 55th) with the *direction* of the rate change (Nil → 5%/18%, or 12% → 18%).
-6. **Time-Anchored Trade & Ranking Traps:**
-   * *Evidence:* Top FDI source (Singapore in FY21, Q102), top trading partner (US in FY22, Q69), and top oil supplier (Russia in Nov 2022 at 22%, Q61) shift across fiscal years.
-   * *Elimination Rule:* Anchor every trade/FDI/ranking fact to the exact **FY or month** cited in the question stem.
+1. **The "Previous Designation" Trap (PO Mains Favorite):**
+   * Examiners increasingly name the *newly appointed* head in the question and ask for their **immediate prior post**—e.g., C.P. Radhakrishnan's former state as Governor (Q6), Partha Pratim Sengupta's former bank (Q17), Arvind Panagariya's former NITI Aayog role (Q21), Ajay Banga's former company (Q26), and Karnam Sekar's former bank (Q102).
+   * *Rule:* Never memorize a high-profile appointment in isolation; always log **"From Where → To Where"**.
+2. **Cabinet vs. Minister of State (MoS) Confusion:**
+   * While Cabinet Ministers are standard (Q3, Q9), Clerk Mains now probes **Ministers of State (MoS)**—e.g., MoS for Jal Shakti (Q13: Raj Bhushan Choudhary & V. Somanna)—and **Minister Constituencies** (Q128).
+   * *Rule:* Check whether the question specifies *Cabinet* or *MoS* before eliminating options.
+3. **Ordinal Rank & Tenure Precision:**
+   * Questions like Q29 (3 years), Q35 (57th UK PM), Q39 (29th Army Chief), Q40 (23rd Pakistan PM), Q41 (22nd Delhi LG), Q60 (4th time CM), Q101 (47th CJI), and Q113 (23rd CEC) punish vague familiarity.
+   * *Rule:* Pair every constitutional/global head with their **exact ordinal number** and **standard tenure** (3 vs. 5 years).
+4. **"First Woman / First-Ever" Overlap:**
+   * Examiners repeatedly test "Firsts" across years (Q31, Q48, Q65, Q74, Q84, Q89, Q95, Q106, Q108/Q114, Q125).
+   * *Rule:* Maintain a dedicated "First-Ever" micro-list; if an option is a male incumbent or a second-term appointee, eliminate immediately.
+5. **Corporate Role Swaps (Chair vs. MD & CEO vs. Founder):**
+   * Questions distinguish between **Chairman** (Q24 Vedanta, Q45 Jio, Q100 HDFC Bank) and **MD & CEO** (Q4 LIC, Q22 HDFC Bank, Q46 Infosys, Q63 ICICI, Q75 BoB), as well as **Founders** (Q19 Telegram, Q47 Zomato, Q73 MakeMyTrip).
+   * *Rule:* Verify the exact corporate title—especially in Banking (PSB/Private Bank Chairman vs. MD & CEO) and Tech.
 
 ---
 
 ## 5. High-Yield Revision Checklist
 
-* **Latest Union Budget (2025–26 & 2026–27):**
-  * New funds & corridors: Urban Challenge Fund (**₹1 lakh crore**, Q23), 7 High-Speed Rail growth connectors (**Hyderabad–Chennai**, Q3), Kharif P&K fertiliser subsidy (**₹37,216 crore**, Q25), Fiscal Health Index parameters (Q27).
-  * Historical Budget anchors still tested: Feb 1 presentation started in **2017** (Q73), 1st Gender Budget state **Andhra Pradesh** (Q98).
-* **Taxation, GST & Windfall Tax:**
-  * Revised GST special **40%** slab on luxury and sin goods (Q1); 55th GST Council **18%** on old/used vehicles & EVs (Q16); **18%** on corporate guarantees (Q52).
-  * Windfall Tax (levied as **Special Additional Excise Duty**, Q37) on **Petroleum & Crude Oil** (Q5, Q56, Q66).
-  * Direct Tax collection (**₹19.58 lakh cr**, Q33), ITR-1 eligibility (**up to ₹50 lakh**, Q28), GST Council members (Q32).
-* **Foreign Trade, FDI, PLI & Deadlines:**
-  * Overall Exports (**USD 682.59 bn**, Q26), Total FDI 2024–25 (**USD 81 bn**, Q18), Defence exports (**₹21,083 cr / +32.5%**, Q11), PLI electronics output (**₹9.52 lakh cr**, Q22).
-  * Policy deadlines: Cotton import duty removal (**Dec 31, 2025**, Q19), RoDTEP rate report extension (**March 31, 2026**, Q21).
-  * Top commodity/partner links: Coffee importer (**Italy**, Q10), Top trading partner (**USA**, Q69/Q89), Top oil supplier (**Russia 22%**, Q61).
-* **Agriculture, Census & Cooperative Policy:**
-  * National Cooperative Policy 2025 credit sectors (**Dairy, Housing**, Q20); Global millet share (**40%**, Q34); Wheat output rise (**21.38 LMT**, Q12); MSP committee (**M.S. Swaminathan**, Q36); Sugarcane FRP (**₹315/quintal**, Q42); Small farmer landholding (**up to 2.0 hectares**, Q103).
-  * Census milestones: 1st Minor Irrigation Census (**1986–87**, Q9), 10th Agricultural Census base year (**2015–16**, Q59), Child Sex Ratio 2011 (**919**, Q121).
-* **Institutions, Carbon Market & CPSEs:**
-  * Indian Carbon Market (ICM) administrator (**BEE**, Q2); BUR-4 GHG emission drop (**7.93%**, Q17); 28th Navratna CPSE (**CPCL**, Q6); State with maximum operational SEZs (**Tamil Nadu**, Q8); National Income Committee (**1949**, Q15); NCAER full form (Q24).
+Use this prioritized checklist for final revision before Mains:
+
+- [ ] **Union Council of Ministers:** All Cabinet Ministers (especially newly reshuffled portfolios like MNRE Q3, Rural Dev Q9) + key **MoS** (Q13) + **Chief Ministers & Governors** (especially recently changed states/UTs and former states of newly elevated leaders like VP Q6).
+- [ ] **Financial & Regulatory Chiefs:** RBI (Governor & Dy Governors), SEBI, NABARD (Q1), LIC (Q4), CCI (Q8), TRAI, PFRDA, IRDAI, and **MD & CEOs of major Public/Private Banks** (with their **previous bank**, Q17).
+- [ ] **Constitutional, Judicial & Statutory Heads:** CJI (with ordinal #, Q101), CEC (with ordinal #), Lokpal, NGT, CIC, CEA, Foreign Secretary, Census Commissioner (Q20), Finance Commission Chair (with prior role, Q21), and **1st-ever appointees** in any statutory/defence body.
+- [ ] **Committees & Commissions:** Recent GoI/RBI/SEBI committees (e.g., IMICF Fintech Committee Q16, Delimitation Commission, Social Stock Exchange panel) — **Chairperson + Purpose**.
+- [ ] **International Orgs & Indian-Origin Global Leaders:** World Bank (President, MD/CFO, ED representing India-Bangladesh-Bhutan-Sri Lanka Q5), IMF, WIPO (Q7), ILO, UN bodies, and **Indian-origin CEOs** of Fortune 500 tech/finance firms (Q25–Q26, Q51–Q54).
+- [ ] **World Leaders & Envoys:** Newly elected PMs/Presidents of G7/G20/neighbouring nations (e.g., Canada Q12, UK, Pakistan) + **Indian Ambassadors/High Commissioners** to key nations (UK, USA, Ukraine, Russia).
+- [ ] **Sports Federations & Brand Ambassadors:** Heads of IOC/IOA, AFI (plus their **associated sport**, Q11), BCCI/ICC, FIH, and major national/corporate **Brand Ambassadors** (Q2, Q130).
 
 ---
 - **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-4-hydrogen:medium`

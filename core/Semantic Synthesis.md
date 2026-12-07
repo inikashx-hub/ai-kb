@@ -1,32 +1,26 @@
 # Cross-URL Semantic Synthesis (Study Subjects)
 
-> Updated `2026-12-05 08:08 UTC` | Engine: `gemini-4-hydrogen:high` | Clusters Synthesized: 1
-
-### Input Gaps Identified
-Your prompt appears to be **truncated**, leaving too little session data to perform a genuine cross-chat, cross-date, or cross-subject synthesis:
-1. **Only one cluster was included**, and both bullets cut off mid-text (`Key co...` and `..."topic`).
-2. **Missing cross-chat / cross-URL / date metadata:** No URLs, timestamps/dates, or multi-subject links are present (only `english` is listed, with `sessions: 1`).
-3. **Missing cognitive/mistake logs:** Without the rest of the unit summaries or error logs, specific personal thought-process bottlenecks cannot be verified from your chats—only general domain patterns implied by the topic labels can be noted below.
-
-If you paste the full untruncated cluster list and summaries, I can synthesize the complete cross-chat patterns. Based strictly on the visible fragment for the one provided cluster:
-
----
+> Updated `2026-12-07 03:04 UTC` | Engine: `gemini-4-hydrogen:high` | Clusters Synthesized: 1
 
 ## Adjectives / Commonly Confused Words / Compound Adjectives
 
-1. **Common Concept Thread (Across Visible Entries)**
-   - Both entries map to the same SBI PO English error-spotting unit (`sbi-po/english/adjectives`, 1 recorded session).
-   - The core grammatical thread is **modifier precision**: choosing and placing the right modifying form across degrees of comparison, adjective-vs.-adverb roles, determiners, syntax/order, participial adjectives (`-ing` vs. `-ed`), compound adjectives, and commonly confused word pairs.
-   - *Gap:* Cross-subject and cross-date threads cannot be established because only one subject (`english`) and no dates are included.
+*(Note: The input provided for this cluster appears truncated—containing only one subject (`english`), two brief entries with `sessions: 1` metadata, and no cross-chat URLs, dates, or specific error logs. The synthesis below is anchored strictly to the curriculum themes present in the cluster title and unit summary, without fabricating unseen session history.)*
 
-2. **Shared Thought-Process Bottlenecks / Recurring Traps (Inferred from Topic Scope Only)**
-   - *Note: Specific personal error logs were truncated from your prompt; in SBI PO error spotting for these subtopics, standard traps include:*
-     - **Adjective vs. Adverb after linking/sense verbs:** Modifying sense/copular verbs (*look, seem, feel, taste*) with adverbs instead of adjectives, or vice versa with action verbs.
-     - **Degree & comparison errors:** Double comparatives/superlatives, non-gradable absolutes (*unique, ideal*), and `than` + *any other* vs. *all* mismatches.
-     - **Participial & compound modifier slips:** Confusing active (`-ing`) vs. passive/experienced (`-ed`) participles, or pluralizing nouns inside hyphenated compound adjectives (e.g., *a five-year plan*, not *five-years*).
-     - **Determiner & confused-pair traps:** *Few/a few/the few*, *little/a little/the little*, *later/latter*, *farther/further*, *older/elder*.
+### 1. Common Concept Thread
+* **Functional Modification & Boundary Control:** Across degrees of comparison, adjective-adverb distinctions, determiners, participial forms, compound modifiers, and commonly confused pairs, the unifying rule in SBI PO error spotting is **identifying exactly what a word modifies and preserving its grammatical slot**.
+* **Structural Alignment:** Whether placing multiple modifiers in standard syntactic order, pairing non-gradable/Latin comparatives (*senior/inferior/preferable* + *to*), hyphenating pre-nominal compound adjectives (*a five-year-old plan*, singular noun inside the modifier), or choosing between `-ing` (active/cause) and `-ed` (passive/experiencer) participles, every rule tests whether the modifier matches the **noun/pronoun vs. verb/linking-verb** relationship in the clause.
 
-3. **5-Second Mental Trigger / Drill**
-   - **"Find the Target + Test the Slot":** Point to the underlined/suspect modifier and ask in 5 seconds:
-     1. *What word does it modify?* (Noun/pronoun or linking verb $\rightarrow$ **Adjective**; action verb/adjective/adverb $\rightarrow$ **Adverb**.)
-     2. *Does it sit inside a comparison, hyphenated compound, or quantity determiner?* (If hyphenated before a noun $\rightarrow$ keep singular; if comparing 2 $\rightarrow$ `-er`/`more`, never `-est`/`most`; if *little/few* $\rightarrow$ check countability + positive vs. negative meaning.)
+### 2. Shared Thought-Process Bottlenecks & Recurring Traps
+* **Sound-Based ("Ear") Checking Over Syntactic Parsing:** Banking aspirants frequently misread linking verbs (verbs of sensation/state like *feel, seem, look, smell, taste*) as action verbs, mistakenly attaching `-ly` adverbs (*"feels badly"*) instead of predicate adjectives (*"feels bad"*).
+* **Double Marking & Illogical Comparison:** Under time pressure, it is easy to miss redundant degree markers (*more better*, *most unique*) or apples-to-oranges comparisons lacking *that of / those of*.
+* **Countable vs. Uncountable & Polarity Blindness:** Determiners (*few/a few/the few*, *little/a little/the little*, *fewer/less*, *some/any*) and commonly confused pairs (*farther/further*, *later/latter*, *elder/older*, *economic/economical*) fail when readers skim past the head noun's countability or sentence polarity (positive vs. negative/interrogative).
+* **Pluralizing Compound Modifiers:** Treating a hyphenated pre-noun modifier as a standalone noun phrase (e.g., writing *"a ten-days tour"* instead of *"a ten-day tour"*).
+
+### 3. Concrete 5-Second Mental Trigger / Drill
+**The "Target + Slot" 3-Step Scan** (run whenever you spot a descriptive word, determiner, or `-ed/-ing`/hyphenated phrase in an Error Spotting or Phrase Replacement question):
+1. **Point to the Target (1.5s):** Ask *"What word does this modify?"* — If it's a noun/pronoun (even after *be/seem/feel/look*), lock **Adjective**; if it's an action verb, adjective, or clause, lock **Adverb**.
+2. **Check Boundary & Count (2s):** Scan for *than / to* (comparative validity & parallel comparison targets), noun countability (*few/fewer* = countable vs. *little/less* = uncountable), and hyphens before a noun (strip plural `-s` inside pre-nominal compounds).
+3. **Flip Confusables (1.5s):** If a pair word appears (*later/latter, farther/further, -ing/-ed*), substitute its literal anchor (*time vs. order*, *distance vs. additional*, *causing vs. feeling*).
+
+---
+*If you have the remaining clusters or the un-truncated chat logs/URLs, paste them in and I can synthesize the full cross-subject and cross-date patterns within your 2,600-word limit.*

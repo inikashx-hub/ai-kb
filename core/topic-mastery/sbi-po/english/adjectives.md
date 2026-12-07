@@ -114,4 +114,4 @@
 - **[S1·Full] Rule:** Quantifiers & Determiners: 'Few/a few/the few' and 'fewer' take plural countables, while 'little/a little/the little' and 'less' take uncountables (ex
 ---
 - **Sessions Consolidated:** 1 (`S1:Adjectives`)
-- **Updated:** 2026-12-05 | **Engine:** `gemini-4-hydrogen:high+0rpd-tail`
+- **Updated:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:high+0rpd-tail`
