@@ -128,6 +128,10 @@ PACK_MAX_CHARS = 75_000
 MAX_CALLS_PER_RUN = max(0, env_int("DISTILL_MAX_CALLS", 16, alt_name="MAX_DISTILL_PER_RUN"))
 DISTILL_UPGRADE_CALLS = max(0, env_int("DISTILL_UPGRADE_CALLS", 2))
 UPGRADE_QUOTA_CAP = max(0, env_int("DISTILL_UPGRADE_QUOTA_CAP", 10))
+DECISIONS_MODEL = "gemini-decision-1"
+DISTILL_DECISIONS_GATE = env_str("DISTILL_DECISIONS_GATE", "1") not in {"0", "false", "no"}
+DECISIONS_QUOTA_CAP = max(0, env_int("DISTILL_DECISIONS_QUOTA_CAP", 400))
+GENERIC_TOPIC_SLUGS = {"untitled", "general", "chat", "study", "practice"}
 RPM_SLEEP_SEC = max(0.0, env_float("DISTILL_SLEEP_SEC", 15.0))
 DIGEST_MAIN_MAX_CHARS = 4_500
 ARCHIVE_PART_MAX_CHARS = 18_500
@@ -1301,6 +1305,192 @@ def call_gemini_pack(
     return None, "extractive"
 
 
+def _decision_subject_key(raw_subj: str) -> str:
+    canon, _ = canonicalize_subject_and_topic(raw_subj, "General")
+    return canon if canon in CANONICAL_TOPICS else ""
+
+
+def build_chat_gate_request(item: dict) -> dict:
+    body = str(item.get("clean_body") or "")
+    if len(body) <= 4400:
+        preview = body
+    else:
+        preview = body[:2800].rstrip() + "\n\n[... middle omitted ...]\n\n" + body[-1400:].lstrip()
+
+    meta = {
+        "rel_path": item.get("rel_path", ""),
+        "title": item.get("title", ""),
+        "subject": item.get("subject", ""),
+        "topic_label": item.get("topic_label", ""),
+        "has_topic_folder": bool(item.get("has_topic_folder")),
+        "chars": len(body),
+    }
+
+    questions: dict = {
+        "is_exam_study": {
+            "type": "noul",
+            "instructions": (
+                "Is this file Banking/SBI PO exam study material (Quant, Reasoning, English, "
+                "General Awareness, Banking/Finance, or Study Strategy), rather than an unrelated "
+                "software code, HTML/JS UI, or CI debugging chat?"
+            ),
+            "criteria": {
+                "true_description": "Contains exam questions, concepts, solutions, grammar, RC, GK/banking notes, or exam strategy.",
+                "false_description": "Primarily software engineering, GitHub Actions, HTML/CSS/JS debugging, or unrelated non-exam chatter.",
+            },
+        },
+        "content_kind": {
+            "type": "choice",
+            "instructions": "Which category best describes the structure and purpose of this file?",
+            "criteria": {
+                "interactive_practice": "Back-and-forth study chat where user solves questions, asks doubts, or reviews mock mistakes.",
+                "concept_notes": "Structured concept notes, formulas, vocabulary, or solved examples without conversational turns.",
+                "off_topic_meta": "Off-topic software debugging, repository tooling, UI edits, or non-study conversation.",
+                "reference_compendium": "Standalone large Q&A compendium or chapter archive rather than a conversational study session.",
+                "other": "Any content outside these categories.",
+            },
+        },
+    }
+
+    canon_subj = _decision_subject_key(item.get("subject", ""))
+    if canon_subj and canon_subj in CANONICAL_TOPICS:
+        topic_criteria = {t: f"Primary study topic fits {canon_subj}: {t}" for t in CANONICAL_TOPICS[canon_subj]}
+        topic_criteria["other"] = f"Fits outside listed {canon_subj} subtopics."
+        questions["canonical_topic"] = {
+            "type": "choice",
+            "instructions": f"Pick the single best canonical {canon_subj} topic for this study file.",
+            "criteria": topic_criteria,
+        }
+
+    return {
+        "model": DECISIONS_MODEL,
+        "input": [
+            {"type": "text", "text": json.dumps(meta, ensure_ascii=False) + "\n"},
+            {"type": "text", "text": preview},
+        ],
+        "questions": questions,
+    }
+
+
+def interpret_chat_gate_answers(answers: dict | None, item: dict) -> dict:
+    if not isinstance(answers, dict) or not answers:
+        return {"skip_reason": None, "canonical_topic": None}
+
+    is_study = answers.get("is_exam_study") or {}
+    kind = answers.get("content_kind") or {}
+    topic_ans = answers.get("canonical_topic") or {}
+
+    skip_reason = None
+    if (
+        is_study.get("type") == "noul"
+        and isinstance(is_study.get("noul"), (int, float))
+        and is_study["noul"] < 0.25
+        and float(is_study.get("confidence", 0.0)) >= 0.75
+    ):
+        skip_reason = "off_topic_meta"
+    elif (
+        kind.get("type") == "choice"
+        and kind.get("choice") == "off_topic_meta"
+        and float(kind.get("confidence", 0.0)) >= 0.80
+    ):
+        skip_reason = "off_topic_meta"
+    elif (
+        kind.get("type") == "choice"
+        and kind.get("choice") == "reference_compendium"
+        and float(kind.get("confidence", 0.0)) >= 0.85
+        and not find_user_turn_offsets(str(item.get("clean_body") or ""))
+    ):
+        skip_reason = "reference_compendium"
+
+    picked_topic = None
+    if (
+        skip_reason is None
+        and topic_ans.get("type") == "choice"
+        and float(topic_ans.get("confidence", 0.0)) >= 0.65
+    ):
+        ch = str(topic_ans.get("choice") or "").strip()
+        if ch and ch != "other":
+            picked_topic = ch
+
+    return {
+        "skip_reason": skip_reason,
+        "canonical_topic": picked_topic,
+    }
+
+
+def call_gemini_decisions(
+    payload: dict,
+    api_key: str,
+    disabled_models: set[str],
+    quota_state: dict,
+) -> dict | None:
+    if not api_key or DECISIONS_MODEL in disabled_models or quota_state.get("exhausted", {}).get(DECISIONS_MODEL):
+        return None
+    if int(quota_state.get("counts", {}).get(DECISIONS_MODEL, 0)) >= DECISIONS_QUOTA_CAP:
+        return None
+
+    url = "https://generativelanguage.googleapis.com/v1beta/decisions"
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+    for attempt in range(2):
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+                "User-Agent": "aistudio-build",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            record_quota_hit(quota_state, DECISIONS_MODEL, exhausted=False)
+            answers = raw.get("answers")
+            if isinstance(answers, dict) and answers:
+                return answers
+            return None
+        except urllib.error.HTTPError as e:
+            full_err = e.read().decode("utf-8", errors="ignore")
+            print(f"[WARN] {DECISIONS_MODEL} HTTP {e.code}: {full_err[:300]}")
+            if e.code in (401, 403, 404):
+                disabled_models.add(DECISIONS_MODEL)
+                return None
+            if e.code == 429:
+                is_daily, retry_sec = classify_429_error(full_err)
+                record_quota_hit(quota_state, DECISIONS_MODEL, exhausted=is_daily)
+                if is_daily:
+                    disabled_models.add(DECISIONS_MODEL)
+                    return None
+                if attempt == 0:
+                    time.sleep(min(retry_sec, 10.0))
+                    continue
+                return None
+            if e.code in (500, 502, 503, 504) and attempt == 0:
+                time.sleep(2.0)
+                continue
+            return None
+        except Exception as e:
+            print(f"[WARN] {DECISIONS_MODEL} failed: {e}")
+            if attempt == 0:
+                time.sleep(1.5)
+                continue
+            return None
+    return None
+
+
+def evaluate_chat_gate_decision(
+    item: dict,
+    api_key: str,
+    disabled_models: set[str],
+    quota_state: dict,
+) -> dict:
+    payload = build_chat_gate_request(item)
+    answers = call_gemini_decisions(payload, api_key, disabled_models, quota_state)
+    return interpret_chat_gate_answers(answers, item)
+
+
 def load_sharded_journals() -> tuple[dict[str, dict], bool]:
     """Load sharded tracker/journal/<subj>.json files, migrating legacy tracker/journal.json cleanly."""
     all_chats: dict[str, dict] = {}
@@ -1985,8 +2175,11 @@ def merge_chat_segments(item: dict, seg_records: list[dict]) -> dict:
 
     if item["has_topic_folder"]:
         t_slug, t_label = item["topic_slug"], item["topic_label"]
-    elif llm_topics and item["topic_slug"] in {"untitled", "general", "chat", "study", "practice"}:
+    elif llm_topics and item["topic_slug"] in GENERIC_TOPIC_SLUGS:
         t_label = llm_topics.most_common(1)[0][0]
+        t_slug = sanitize_slug(t_label)[:40]
+    elif item.get("decision_topic") and item["topic_slug"] in GENERIC_TOPIC_SLUGS:
+        t_label = str(item["decision_topic"])
         t_slug = sanitize_slug(t_label)[:40]
     else:
         t_slug, t_label = item["topic_slug"], item["topic_label"]
@@ -2174,10 +2367,26 @@ def main() -> None:
     used_distilled_targets: set[str] = set()
     chat_segments_plan: dict[str, tuple[dict, list[dict], dict[str, dict], bool, Path]] = {}
 
+    disabled_models: set[str] = set()
+    decision_gated_skips = 0
+
     for item in discovered:
         rel = item["rel_path"]
         prev = chats_map.get(rel)
         segments, _ = split_chat_into_segments(rel, item["clean_body"])
+
+        if api_key and not prev and DISTILL_DECISIONS_GATE and segments:
+            gate = evaluate_chat_gate_decision(item, api_key, disabled_models, quota_state)
+            if gate.get("skip_reason"):
+                decision_gated_skips += 1
+                print(f"[INFO] Decision-1 gate skipped {rel} ({gate['skip_reason']})")
+                continue
+            if gate.get("canonical_topic"):
+                item["decision_topic"] = gate["canonical_topic"]
+                if not item["has_topic_folder"] and item["topic_slug"] in GENERIC_TOPIC_SLUGS:
+                    item["topic_label"] = gate["canonical_topic"]
+                    item["topic_slug"] = sanitize_slug(gate["canonical_topic"])[:40]
+
         cached_by_sha = migrate_legacy_entry(prev, item, segments)
 
         target_path = compute_distilled_base_path(item, used_targets=used_distilled_targets)
@@ -2246,7 +2455,6 @@ def main() -> None:
 
     api_calls = 0
     units_processed = 0
-    disabled_models: set[str] = set()
     rpm_limited_counts: Counter = Counter()
     new_seg_results: dict[str, dict[str, dict]] = {}
 

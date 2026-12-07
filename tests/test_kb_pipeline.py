@@ -208,5 +208,109 @@ class TestBuiltBundlesAndPipeline(unittest.TestCase):
                 build_kb.PACKS_DIR = orig_packs_dir
 
 
+class TestDistillDecisionsGating(unittest.TestCase):
+    def setUp(self):
+        import distill
+        self.distill = distill
+
+    def test_build_chat_gate_request_contains_v1beta_questions_and_other_catchall(self):
+        item = {
+            "rel_path": "chats/maths/chat.md",
+            "title": "Untitled Practice",
+            "subject": "maths",
+            "topic_label": "Chat",
+            "has_topic_folder": False,
+            "clean_body": "A shopkeeper marks goods 40% above CP and gives 20% discount. Find profit percent.",
+        }
+        req = self.distill.build_chat_gate_request(item)
+        self.assertEqual(req["model"], "gemini-decision-1")
+        self.assertIn("is_exam_study", req["questions"])
+        self.assertIn("content_kind", req["questions"])
+        self.assertIn("canonical_topic", req["questions"])
+        crit = req["questions"]["canonical_topic"]["criteria"]
+        self.assertIn("other", crit)
+        self.assertIn("Arithmetic - Percentage/Ratio/Profit", crit)
+
+    def test_interpret_chat_gate_answers_skips_off_topic_and_routes_canonical_topic(self):
+        item = {"clean_body": "User discussed workflow YAML error in GitHub Actions."}
+        meta_ans = {
+            "is_exam_study": {"type": "noul", "noul": 0.08, "confidence": 0.92},
+            "content_kind": {"type": "choice", "choice": "off_topic_meta", "confidence": 0.91},
+        }
+        res_skip = self.distill.interpret_chat_gate_answers(meta_ans, item)
+        self.assertEqual(res_skip["skip_reason"], "off_topic_meta")
+        self.assertIsNone(res_skip["canonical_topic"])
+
+        study_ans = {
+            "is_exam_study": {"type": "noul", "noul": 0.96, "confidence": 0.96},
+            "content_kind": {"type": "choice", "choice": "interactive_practice", "confidence": 0.89},
+            "canonical_topic": {
+                "type": "choice",
+                "choice": "Arithmetic - Percentage/Ratio/Profit",
+                "confidence": 0.83,
+            },
+        }
+        res_keep = self.distill.interpret_chat_gate_answers(study_ans, item)
+        self.assertIsNone(res_keep["skip_reason"])
+        self.assertEqual(res_keep["canonical_topic"], "Arithmetic - Percentage/Ratio/Profit")
+
+        low_conf_topic = {
+            "is_exam_study": {"type": "noul", "noul": 0.85, "confidence": 0.85},
+            "content_kind": {"type": "choice", "choice": "concept_notes", "confidence": 0.8},
+            "canonical_topic": {
+                "type": "choice",
+                "choice": "DI - Pie & Radar",
+                "confidence": 0.41,
+            },
+        }
+        self.assertIsNone(self.distill.interpret_chat_gate_answers(low_conf_topic, item)["canonical_topic"])
+
+    def test_call_gemini_decisions_records_quota_and_handles_http_errors(self):
+        from unittest import mock
+        import io
+        import urllib.error
+
+        quota_state = {"counts": {}, "exhausted": {}}
+        disabled = set()
+
+        class FakeResp:
+            def __init__(self, body: bytes):
+                self._body = body
+
+            def read(self):
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        payload = {"model": "gemini-decision-1", "input": "hi", "questions": {"q": {"type": "noul", "instructions": "x"}}}
+        ok_body = json.dumps({"answers": {"q": {"type": "noul", "noul": 0.9, "confidence": 0.9}}}).encode("utf-8")
+
+        with mock.patch.object(self.distill.urllib.request, "urlopen", return_value=FakeResp(ok_body)) as m_open:
+            ans = self.distill.call_gemini_decisions(payload, "fake-key", disabled, quota_state)
+            self.assertEqual(ans["q"]["noul"], 0.9)
+            self.assertEqual(quota_state["counts"]["gemini-decision-1"], 1)
+            called_req = m_open.call_args[0][0]
+            self.assertEqual(called_req.full_url, "https://generativelanguage.googleapis.com/v1beta/decisions")
+            self.assertEqual(called_req.get_header("User-agent"), "aistudio-build")
+
+        err_429 = urllib.error.HTTPError(
+            "https://generativelanguage.googleapis.com/v1beta/decisions",
+            429,
+            "Too Many Requests",
+            {},
+            io.BytesIO(b'{"error": {"details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaId": "GenerateRequestsPerDay"}]}]}}'),
+        )
+        with mock.patch.object(self.distill.urllib.request, "urlopen", side_effect=err_429):
+            ans2 = self.distill.call_gemini_decisions(payload, "fake-key", disabled, quota_state)
+            self.assertIsNone(ans2)
+            self.assertIn("gemini-decision-1", disabled)
+            self.assertTrue(quota_state["exhausted"].get("gemini-decision-1"))
+
+
 if __name__ == "__main__":
     unittest.main()
+

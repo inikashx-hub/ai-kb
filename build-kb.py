@@ -3443,6 +3443,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     .q-copy-btn { padding: 3px 7px; font-size: 0.72rem; border-radius: 6px; flex-shrink: 0; }
     mark.qhl { background: #fde04733; color: #fde68a; padding: 0 2px; border-radius: 3px; font-weight: 600; }
     .ctx-box { margin-top: 8px; padding: 8px 10px; background: #090e1c; border: 1px solid #334155; border-radius: 8px; font-size: 0.79rem; white-space: pre-wrap; color: #cbd5e1; max-height: 260px; overflow-y: auto; }
+    .coach-box.rubric-mode { white-space: normal; }
+    .rubric-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+    .rubric-score-pill { background: #1e293b; border: 1px solid var(--ok); color: #6ee7b7; padding: 4px 10px; border-radius: 8px; font-weight: 700; font-size: 0.9rem; }
+    .rubric-grid { display: grid; gap: 8px; margin-bottom: 10px; }
+    .rubric-row { background: #141b2d; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+    .rubric-row-top { display: flex; justify-content: space-between; gap: 8px; font-size: 0.82rem; font-weight: 600; margin-bottom: 4px; }
+    .rubric-bar-track { height: 6px; background: #0b1020; border-radius: 999px; overflow: hidden; margin: 4px 0; }
+    .rubric-bar-fill { height: 100%; background: linear-gradient(90deg, #3b82f6, #10b981); border-radius: 999px; }
+    .rubric-flags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .rubric-err { color: #fca5a5; font-weight: 600; }
     .bar {
       position: fixed; left: 0; right: 0; bottom: 0; background: #0f172a;
       border-top: 1px solid var(--border); padding: 10px 12px; display: none;
@@ -3592,8 +3602,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <button type="button" class="rec-btn hidden" id="stopDrillBtn">⏹ Done Answering</button>
             <button type="button" class="hidden" id="stopBlitzBtn">⏹ Stop Blitz</button>
             <button type="button" class="good-btn hidden" id="aiAnalyzeBtn">🤖 Audit Answer (4-hydrogen LOW)</button>
+            <button type="button" class="idx-btn copy-btn hidden" id="decisionScoreBtn">🎯 Rubric Score (Decision-1)</button>
             <button type="button" class="idx-btn copy-btn hidden" id="blitzRunBtn">⚡ Start 6-Q Blitz (0 ms/Q)</button>
             <button type="button" class="good-btn hidden" id="blitzAuditBtn">🤖 Audit Answered Blitz</button>
+            <button type="button" class="idx-btn copy-btn hidden" id="decisionBlitzBtn">🎯 Score Blitz (Decision-1)</button>
 
             <button type="button" class="idx-btn copy-btn hidden" id="lite4gStartBtn">💬 Start 4G Dynamic Panelist</button>
             <button type="button" class="rec-btn hidden" id="lite4gTurnBtn">🎙️ Speak Reply (4G Lite)</button>
@@ -5712,7 +5724,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       document.getElementById("blitzRunBtn").classList.toggle("hidden", !isRapid || blitzActive);
       document.getElementById("stopBlitzBtn").classList.toggle("hidden", !blitzActive);
       document.getElementById("aiAnalyzeBtn").classList.toggle("hidden", !(enabled && hasKey && lastAudioBlob && isRapid && !blitzActive));
+      document.getElementById("decisionScoreBtn").classList.toggle("hidden", !(lastAudioBlob && isRapid && !blitzActive));
       document.getElementById("blitzAuditBtn").classList.toggle("hidden", !(enabled && hasKey && blitzNotes.length > 0 && isRapid && !blitzActive));
+      document.getElementById("decisionBlitzBtn").classList.toggle("hidden", !(blitzNotes.length > 0 && isRapid && !blitzActive));
 
       document.getElementById("lite4gStartBtn").classList.toggle("hidden", !(isLite4g && hasKey && !lite4gActive));
       document.getElementById("lite4gTurnBtn").classList.toggle("hidden", !(isLite4g && lite4gActive));
@@ -5861,8 +5875,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       document.getElementById("stopDrillBtn").onclick = stopSpeakingDrill;
       document.getElementById("stopBlitzBtn").onclick = () => { blitzActive = false; stopSpeakingDrill(); };
       document.getElementById("aiAnalyzeBtn").onclick = analyzeSingleClip;
+      document.getElementById("decisionScoreBtn").onclick = scoreSingleWithDecision1;
       document.getElementById("blitzRunBtn").onclick = startSixQuestionBlitz;
       document.getElementById("blitzAuditBtn").onclick = auditBlitzSession;
+      document.getElementById("decisionBlitzBtn").onclick = scoreBlitzWithDecision1;
 
       document.getElementById("lite4gStartBtn").onclick = startLite4gSession;
       document.getElementById("lite4gTurnBtn").onclick = toggleLite4gTurn;
@@ -6016,7 +6032,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const key = safeGet(BROWSER_KEY_STORE, "").trim();
       if (!key || !lastAudioBlob) return;
       const box = document.getElementById("aiFeedbackBox");
-      box.classList.remove("hidden");
+      box.classList.remove("hidden", "rubric-mode");
       box.textContent = "Auditing answer clarity & 5s initiation (gemini-4-hydrogen LOW)...";
       const list = DATA.interview_scenarios || [];
       const sc = list[scenarioIdx % list.length];
@@ -6041,11 +6057,163 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       box.textContent = "Audit failed — check API key or network.";
     }
 
+    function renderDecisionRubricCard(box, payload) {
+      box.classList.remove("hidden");
+      box.classList.add("rubric-mode");
+      const dims = Object.values(payload.dimensions || {});
+      const dimRows = dims.map(d => {
+        const pct = Math.max(0, Math.min(100, Math.round(((d.score5 - 1) / 4) * 100)));
+        const confPct = Math.round((d.confidence || 0) * 100);
+        return `
+          <div class="rubric-row">
+            <div class="rubric-row-top">
+              <span>${esc(d.label)}</span>
+              <span>${esc(d.score5.toFixed(2))}/5 · Conf ${confPct}%</span>
+            </div>
+            <div class="rubric-bar-track"><div class="rubric-bar-fill" style="width:${pct}%"></div></div>
+            ${d.topLevelLabel ? `<div class="meta">${esc(d.topLevelLabel)}</div>` : ""}
+          </div>`;
+      }).join("");
+      const chks = Object.values(payload.checks || {});
+      const flagHtml = chks.map(c => {
+        const isGood = c.key === "direct_answer_first" ? c.detected : !c.detected;
+        const pPct = Math.round((c.probability || 0) * 100);
+        return `<span class="badge ${isGood ? "hit" : ""}">${esc(c.label)}: ${c.detected ? "Yes" : "No"} (${pPct}%)</span>`;
+      }).join("");
+      box.innerHTML = `
+        <div class="rubric-head">
+          <div>
+            <div class="title">Calibrated Rubric Evaluation (${esc(payload.model || "gemini-decision-1")})</div>
+            <div class="meta">${esc(payload.title || "Practice Drill")} · Onset: ${payload.onsetDelaySec ?? "-"}s · Dur: ${payload.durationSec ?? "-"}s</div>
+          </div>
+          <div class="rubric-score-pill">${esc(Number(payload.overallScore5 || 0).toFixed(2))}/5.0</div>
+        </div>
+        <div class="rubric-grid">${dimRows}</div>
+        <div class="rubric-flags">${flagHtml}</div>
+        <div class="btns">
+          <button type="button" class="good-btn" id="applyCalibratedScoreBtn">✅ Log Calibrated Score (${esc(payload.recommendedLogScore)}/5)</button>
+        </div>`;
+      const applyBtn = document.getElementById("applyCalibratedScoreBtn");
+      if (applyBtn) {
+        applyBtn.onclick = () => {
+          window.logPracticeScore(payload.recommendedLogScore);
+          flashBtn(applyBtn, "Logged ✓");
+        };
+      }
+    }
+
+    async function scoreSingleWithDecision1() {
+      if (!lastAudioBlob) return;
+      const box = document.getElementById("aiFeedbackBox");
+      const btn = document.getElementById("decisionScoreBtn");
+      box.classList.remove("hidden", "rubric-mode");
+      box.textContent = "Scoring audio against calibrated rubric (gemini-decision-1)...";
+      btn.disabled = true;
+      try {
+        const list = DATA.interview_scenarios || [];
+        const sc = list[scenarioIdx % Math.max(1, list.length)] || { title: "Rapid-Fire", prompt: "Introduce yourself briefly." };
+        const audioB64 = await blobToBase64(lastAudioBlob);
+        const resp = await fetch("/api/decisions/score-audio", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: sc.title,
+            prompt: sc.prompt,
+            mimeType: lastAudioMime,
+            audioB64,
+            onsetDelaySec: lastStartDelaySec,
+            durationSec: lastDurationSec,
+            initiationFocus: document.getElementById("initiationToggle").checked
+          })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          box.innerHTML = `<div class="rubric-err">${esc(data.error || `Server returned HTTP ${resp.status}. Decision-1 requires the Node server with GEMINI_API_KEY configured.`)}</div>`;
+          box.classList.add("rubric-mode");
+          return;
+        }
+        renderDecisionRubricCard(box, data);
+      } catch (e) {
+        box.textContent = `Rubric scoring failed: ${e.message || "Network error"}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function scoreBlitzWithDecision1() {
+      if (!blitzNotes.length) return;
+      const box = document.getElementById("aiFeedbackBox");
+      const btn = document.getElementById("decisionBlitzBtn");
+      box.classList.remove("hidden", "rubric-mode");
+      box.textContent = `Scoring ${blitzNotes.length} Blitz clip(s) on calibrated rubric (gemini-decision-1)...`;
+      btn.disabled = true;
+      try {
+        const clips = [];
+        for (const n of blitzNotes) {
+          clips.push({
+            title: n.title,
+            prompt: n.prompt,
+            mimeType: n.mime || lastAudioMime,
+            audioB64: await blobToBase64(n.blob),
+            onsetDelaySec: n.delay,
+            durationSec: n.duration
+          });
+        }
+        const resp = await fetch("/api/decisions/score-blitz", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            clips,
+            initiationFocus: document.getElementById("initiationToggle").checked
+          })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          box.innerHTML = `<div class="rubric-err">${esc(data.error || `Server returned HTTP ${resp.status}.`)}</div>`;
+          box.classList.add("rubric-mode");
+          return;
+        }
+        box.classList.remove("hidden");
+        box.classList.add("rubric-mode");
+        const rows = (data.clips || []).map(c => `
+          <div class="rubric-row">
+            <div class="rubric-row-top">
+              <span>Q${esc(c.index)}: ${esc(c.title)}</span>
+              <span>${esc(Number(c.overallScore5 || 0).toFixed(2))}/5</span>
+            </div>
+            <div class="meta">Onset: ${c.onsetDelaySec ?? "-"}s · Initiation: ${esc(c.dimensions?.initiation_clarity?.score5?.toFixed?.(1) ?? "-")}/5 · Structure: ${esc(c.dimensions?.structure_obq_prep?.score5?.toFixed?.(1) ?? "-")}/5 · Sharpness: ${esc(c.dimensions?.domain_sharpness?.score5?.toFixed?.(1) ?? "-")}/5</div>
+          </div>`).join("");
+        box.innerHTML = `
+          <div class="rubric-head">
+            <div>
+              <div class="title">Blitz Calibrated Audit (${esc(data.clipCount)} clips · ${esc(data.model || "gemini-decision-1")})</div>
+              <div class="meta">Probability-weighted average across all recorded clips</div>
+            </div>
+            <div class="rubric-score-pill">${esc(Number(data.averageScore5 || 0).toFixed(2))}/5.0</div>
+          </div>
+          <div class="rubric-grid">${rows}</div>
+          <div class="btns">
+            <button type="button" class="good-btn" id="applyBlitzScoreBtn">✅ Log Blitz Calibrated Score (${esc(data.recommendedLogScore)}/5)</button>
+          </div>`;
+        const applyBtn = document.getElementById("applyBlitzScoreBtn");
+        if (applyBtn) {
+          applyBtn.onclick = () => {
+            window.logPracticeScore(data.recommendedLogScore);
+            flashBtn(applyBtn, "Logged ✓");
+          };
+        }
+      } catch (e) {
+        box.textContent = `Blitz rubric scoring failed: ${e.message || "Network error"}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     async function auditBlitzSession() {
       const key = safeGet(BROWSER_KEY_STORE, "").trim();
       if (!key || !blitzNotes.length) return;
       const box = document.getElementById("aiFeedbackBox");
-      box.classList.remove("hidden");
+      box.classList.remove("hidden", "rubric-mode");
       box.textContent = `Uploading ${blitzNotes.length} compressed clips (~${Math.round(blitzNotes.reduce((a, b) => a + b.blob.size, 0)/1024)} KB) for SBI PO Panel Audit (gemini-4-hydrogen MEDIUM)...`;
       const parts = [{
         text: "You are an SBI PO Interview Panelist auditing a Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Banking/Logical sharpness, and give 1 sharper 2-sentence model reply:\n" +
