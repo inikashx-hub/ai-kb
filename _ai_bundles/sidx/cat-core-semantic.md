@@ -1,5 +1,7 @@
 # Subject Catalog: Core Semantic (<=30KB Direct URLs)
-# INSTRUCTIONS: Do NOT browse nested links yet. Output ONE code block with ONLY the 1 to 14 most relevant full URLs from [URL_TABLE] / [TOPIC_MASTERY] / [KB_PATTERNS] / [SUBJECT_CATALOGS].
+# INSTRUCTIONS (2-BRANCH PROTOCOL): Do NOT browse blindly.
+# - BRANCH A (Direct/Synthesis): If [HOT_BOOTSTRAP]/[TOPIC_MASTERY]/[TOPIC_ROUTERS] L1+L2 or <=14 [URL_TABLE] rows answer the question, output ONLY those 1 to 14 full URLs + answer instruction.
+# - BRANCH B (Mega-Topic Raw Drill): If raw Q&A/proof is inside a multi-part topic, output L1 Mastery + <=2 L2 Digests + ONLY the 1 to 2 matching Cluster Index URLs from [TOPIC_ROUTERS] to drill down in 1 hop.
 
 [URL_TABLE]
 U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
@@ -9,6 +11,6 @@ U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-co
 
 [CATALOG]
 - U1 | [core-semantic] Cluster: Adjectives / Commonly Confused Words / Compound Adjectives (1 part(s), 4KB) | Sec: english • KW: adjectives, commonly, confused, words, compound, degrees, comparison, determiners
-- U2 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
-- U3 | [core-semantic] Cluster: General Awareness · Unclustered (1 part(s), 1KB) | Sec: general-awareness • KW: general, awareness, unclustered, document, rbi, monetary, policy, 224
-- U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s), 18KB) | Sec: Target Profile; Coaching & Tracking Protocol (Paste into AI Studio System Instructions); Daily Think-First Practice Brief (2026-12-07) • KW: ment
+- U2 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 251, 287 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
+- U3 | [core-semantic] Cluster: General Awareness · Unclustered (1 part(s), 1KB) | Sec: general-awareness • Num: 224 • KW: general, awareness, unclustered, document, rbi, monetary, policy, 224
+- U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s), 18KB) | Sec: Target Profile; Coaching & Tracking Protocol (Paste into AI Studio System Instructions); Daily Think-First Practice Brief (2026-12-07) • Num: 2027, 251, 287, $25, $20 • KW…

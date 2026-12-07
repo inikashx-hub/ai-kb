@@ -8,9 +8,9 @@
       "folded_active_rel": "chats/english/Adjectives.md",
       "folded_active_seg_count": 1,
       "folded_active_sha1": "74313c55ee7a38bff936aa83794a61c7fa36db99",
-      "output_sig": "6ff2cc103608924da416d480aaf67e29f3a57d58",
+      "output_sig": "52e1fd691e112b3a045fe9d80f659a7beb8462cf",
       "path": "core/topic-mastery/sbi-po/english/adjectives.md",
-      "updated_at": "2026-12-07T02:56:51Z",
+      "updated_at": "2026-12-07T05:27:50Z",
       "base_master_md": "",
       "frozen_sig": "",
       "frozen_count": 0
@@ -82,7 +82,43 @@
       "path": "distilled/kb/document-bf3fcd-ch11-sports-championships-pattern.md",
       "model": "gemini-4-hydrogen:medium",
       "updated_at": "2026-12-07T03:03:44Z"
+    },
+    "document-bf3fcd-ch12": {
+      "sha1": "34be13218f639e39e1d6c33d21f063498b4c60dd",
+      "path": "distilled/kb/document-bf3fcd-ch12-books-authors-obituaries-pattern.md",
+      "model": "gemini-4-hydrogen:medium",
+      "updated_at": "2026-12-07T05:29:25Z"
+    },
+    "document-bf3fcd-ch13": {
+      "sha1": "7ef264839f35d8349976f9baa64d64d185b8e91a",
+      "path": "distilled/kb/document-bf3fcd-ch13-important-days-themes-pattern.md",
+      "model": "gemini-4-hydrogen:medium",
+      "updated_at": "2026-12-07T05:30:02Z"
+    },
+    "document-bf3fcd-ch14": {
+      "sha1": "2cf55ba515a3defefdf726282ba06cef39fe223d",
+      "path": "distilled/kb/document-bf3fcd-ch14-international-organis-154fd8-pattern.md",
+      "model": "gemini-3.8-flash:medium",
+      "updated_at": "2026-12-07T05:33:35Z"
+    },
+    "document-bf3fcd-ch15": {
+      "sha1": "e57f3071aa3ce418a3114d609f3d8dc0b55473d9",
+      "path": "distilled/kb/document-bf3fcd-ch15-indian-polity-constitution-pattern.md",
+      "model": "gemini-4-hydrogen:medium",
+      "updated_at": "2026-12-07T05:34:04Z"
+    },
+    "document-bf3fcd-ch16": {
+      "sha1": "51d53c0fd2f69e925d93ff5ccc59a7406e1f910b",
+      "path": "distilled/kb/document-bf3fcd-ch16-geography-national-pa-e9cc71-pattern.md",
+      "model": "gemini-4-hydrogen:medium",
+      "updated_at": "2026-12-07T05:34:35Z"
+    },
+    "document-bf3fcd-ch17": {
+      "sha1": "4523f6c7a39c62af6bf68d9e485ddd44e72b25ea",
+      "path": "distilled/kb/document-bf3fcd-ch17-art-culture-heritage-pattern.md",
+      "model": "gemini-4-hydrogen:medium",
+      "updated_at": "2026-12-07T05:35:07Z"
     }
   },
-  "updated_at": "2026-12-07T03:03:44Z"
+  "updated_at": "2026-12-07T05:35:07Z"
 }

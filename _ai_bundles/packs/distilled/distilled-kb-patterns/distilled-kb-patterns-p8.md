@@ -1,4 +1,4 @@
-# Subject Pack: distilled-kb-patterns (Part 8/8 · Oldest-First)
+# Subject Pack: distilled-kb-patterns (Part 8/12 · Oldest-First)
 
 
 ---

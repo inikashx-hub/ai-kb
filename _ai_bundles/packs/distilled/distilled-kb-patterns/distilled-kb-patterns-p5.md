@@ -1,4 +1,4 @@
-# Subject Pack: distilled-kb-patterns (Part 5/8 · Oldest-First)
+# Subject Pack: distilled-kb-patterns (Part 5/12 · Oldest-First)
 
 
 ---
@@ -224,7 +224,7 @@ Use this checklist during final revisions for Banking Mains examinations:
 ---
 ## FILE: `distilled/kb/document-bf3fcd-patterns-master.md`
 
-# Examiner Pattern Index: document (11/18 Chapters Ready)
+# Examiner Pattern Index: document (17/18 Chapters Ready)
 
 - **1. RBI & Monetary Policy 224 Qs:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-224-qs-pattern.md
 - **2. Banking & Financial Awareness:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch02-banking-financial-awareness-pattern.md
@@ -237,10 +237,10 @@ Use this checklist during final revisions for Banking Mains examinations:
 - **9. MoUs, Partnerships & Acquisitions:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch09-mous-partnerships-acq-a13df2-pattern.md
 - **10. Science, Technology & Defence:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch10-science-technology-defence-pattern.md
 - **11. Sports & Championships:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch11-sports-championships-pattern.md
-- **12. Books, Authors & Obituaries:** *(Queued for next run)*
-- **13. Important Days & Themes:** *(Queued for next run)*
-- **14. International Organisations & HQ:** *(Queued for next run)*
-- **15. Indian Polity & Constitution:** *(Queued for next run)*
-- **16. Geography, National Parks & Ramsar:** *(Queued for next run)*
-- **17. Art, Culture & Heritage:** *(Queued for next run)*
+- **12. Books, Authors & Obituaries:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch12-books-authors-obituaries-pattern.md
+- **13. Important Days & Themes:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch13-important-days-themes-pattern.md
+- **14. International Organisations & HQ:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch14-international-organis-154fd8-pattern.md
+- **15. Indian Polity & Constitution:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch15-indian-polity-constitution-pattern.md
+- **16. Geography, National Parks & Ramsar:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch16-geography-national-pa-e9cc71-pattern.md
+- **17. Art, Culture & Heritage:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch17-art-culture-heritage-pattern.md
 - **18. Countries, Capitals & General Static GK:** *(Queued for next run)*
