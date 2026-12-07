@@ -1,6 +1,6 @@
 <!-- source-path: chats/document.md | subject: general-awareness | patterns-master -->
 
-# Examiner Pattern Index: document (17/18 Chapters Ready)
+# Examiner Pattern Index: document (18/18 Chapters Ready)
 
 - **1. RBI & Monetary Policy 224 Qs:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-224-qs-pattern.md
 - **2. Banking & Financial Awareness:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch02-banking-financial-awareness-pattern.md
@@ -19,4 +19,4 @@
 - **15. Indian Polity & Constitution:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch15-indian-polity-constitution-pattern.md
 - **16. Geography, National Parks & Ramsar:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch16-geography-national-pa-e9cc71-pattern.md
 - **17. Art, Culture & Heritage:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch17-art-culture-heritage-pattern.md
-- **18. Countries, Capitals & General Static GK:** *(Queued for next run)*
+- **18. Countries, Capitals & General Static GK:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch18-countries-capitals-ge-30ab33-pattern.md

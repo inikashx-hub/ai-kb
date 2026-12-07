@@ -21,6 +21,7 @@
 - Pattern Analysis: 15. Indian Polity & Constitution (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p11.md
 - Pattern Analysis: 16. Geography, National Parks & Ramsar (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p11.md
 - Pattern Analysis: 17. Art, Culture & Heritage (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p12.md
+- Pattern Analysis: 18. Countries, Capitals & General Static GK (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p12.md
 - Pattern Analysis: 2. Banking & Financial Awareness (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p1.md
 - Pattern Analysis: 3. Indian Economy & Union Budget (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p2.md
 - Pattern Analysis: 4. Government Schemes & Initiatives (document): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p3.md
@@ -33,8 +34,9 @@
 [SUBJECT_CATALOGS]
 - Core Semantic (4 topic(s), 1.8KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-core-semantic.md
 - Distilled (6 topic(s), 2.5KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-distilled.md
-- General Awareness (35 topic(s), 19.4KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-general-awareness.md
+- General Awareness (36 topic(s), 19.7KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-general-awareness.md
 - English (3 topic(s), 1.6KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-english.md
+- Miscellaneous (1 topic(s), 1.2KB): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/cat-miscellaneous.md
 
 [URL_TABLE]
 U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
@@ -76,6 +78,8 @@ U36: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 U37: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch18-countries-capitals-general-30ab-p2.md
 U38: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/c-adjectives-1863-p1.md
 U39: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/topic-sbi-po-english-adjectives-digest-p1.md
+U40: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-index.md
+U41: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p42.md
 
 [CATALOG]
 - U1 | [core-semantic] Cluster: Adjectives / Commonly Confused Words / Compound Adjectives (1 part(s), 4KB) | Sec: english • KW: adjectives, commonly, confused, words, compound, degrees, comparison, determiners
@@ -106,3 +110,4 @@ U39: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 - U36[P1:document/rbi],U37[P2:document/rbi] | [general-awareness] Banking & Insurance General Awareness Compendium -> Ch18. Countries, Capitals & Gener (2 part(s), 43KB) | Sec: 18. Countries, Capitals & General Static GK; [Chapter Context: 18. Countries, Capitals & General Static GK] • Num: 18, 237, 2025, 23, 2006 • Q: 18. Countries, Capitals & General…
 - U38 | [english] Adjectives (1 part(s), 21KB) | Sec: Adjectives[KB]; 1. Errors in Degrees of Comparison; 1.1 Double Comparatives and Superlatives • Num: 1.1, 1.2, 1.3, 1.4, 1.5 • Q: System Instructions | Comprehensive analysis of…
 - U39 | [english] Adjectives (Distilled) (1 part(s), 4KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • KW: adjectives, comparison, verbs, osascomp, order, determiners, quantifiers, confused
+- U40,U41[P42:item/sha1] | [miscellaneous] AI Knowledge Bundle Index Retrieva l (42 part(s), 1035KB · Distilled+Index+Tail) | Sec: AI Knowledge Bundle Index Retrieva l; URL Context Status; Where Your Project Stands (Parts 21 → 37) • Num: 21, 37, 1/14, 8/14, 9/14 • Q: Read every URL above via URL context and…

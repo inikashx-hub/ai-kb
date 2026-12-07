@@ -18,3 +18,4 @@
 - **distilled** (5 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-distilled.txt
 - **english** (3 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-english.txt
 - **general-awareness** (18 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-general-awareness.txt
+- **miscellaneous** (1 pack(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/topics/llms-miscellaneous.txt

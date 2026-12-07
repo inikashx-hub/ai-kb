@@ -8,9 +8,9 @@
       "folded_active_rel": "chats/english/Adjectives.md",
       "folded_active_seg_count": 1,
       "folded_active_sha1": "74313c55ee7a38bff936aa83794a61c7fa36db99",
-      "output_sig": "52e1fd691e112b3a045fe9d80f659a7beb8462cf",
+      "output_sig": "554c406daf2ca694447c7ed8b4ab0ccdda82144d",
       "path": "core/topic-mastery/sbi-po/english/adjectives.md",
-      "updated_at": "2026-12-07T05:27:50Z",
+      "updated_at": "2026-12-07T05:53:51Z",
       "base_master_md": "",
       "frozen_sig": "",
       "frozen_count": 0
@@ -118,7 +118,13 @@
       "path": "distilled/kb/document-bf3fcd-ch17-art-culture-heritage-pattern.md",
       "model": "gemini-4-hydrogen:medium",
       "updated_at": "2026-12-07T05:35:07Z"
+    },
+    "document-bf3fcd-ch18": {
+      "sha1": "2b35e1e46692279803ed401de77e5ef8cedb3362",
+      "path": "distilled/kb/document-bf3fcd-ch18-countries-capitals-ge-30ab33-pattern.md",
+      "model": "gemini-4-hydrogen:medium",
+      "updated_at": "2026-12-07T05:54:32Z"
     }
   },
-  "updated_at": "2026-12-07T05:35:07Z"
+  "updated_at": "2026-12-07T05:54:32Z"
 }
