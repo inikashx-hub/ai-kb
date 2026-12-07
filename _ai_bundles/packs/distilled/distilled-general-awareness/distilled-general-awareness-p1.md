@@ -3,11 +3,7 @@
 
 ---
 ## FILE: `distilled/document.md`
-<!-- Q-MAP: Q1: TL;DR | Q2: Key Concepts, Rules & Formulas | Q3: Monetary Policy & Liquidity Norms | Q4: Capital Requirements & Net Owned Funds (NOF) | Q5: PSL Targets & Financial Ceilings | Q6: Flagship Pension & Inclusion Schemes | Q7: Final Working Code / Config / Decisions ONLY | Q8: RBI Digital Infrastructure & Subsidiaries -->
-
-<!-- source-sha256: 25425f8181baef2b801d7660b9664fff5adf02f5b381ed9e0ac1cf2a445e2b07 -->
-<!-- distill-mode: llm -->
-<!-- distill-model: gemini-3.6-flash -->
+<!-- Q-MAP: #1: Monetary Policy & Liquidity Norms | #2: Capital Requirements & Net Owned Funds (NOF) | #3: PSL Targets & Financial Ceilings | #4: Flagship Pension & Inclusion Schemes | #5: RBI Digital Infrastructure & Subsidiaries | #6: Consolidated Entities & Joint Ventures | #7: Corporate, Tax & International HQ Quick-Map -->
 
 # Banking & Insurance General Awareness Compendium (Distilled)
 

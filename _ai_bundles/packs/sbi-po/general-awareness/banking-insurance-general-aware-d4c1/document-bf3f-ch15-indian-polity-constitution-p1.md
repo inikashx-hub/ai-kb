@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch15-indian-polity-constitution (Part 1/1 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [english] Adjectives · Concepts (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-- [core] Mock Scoreboard (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 31/35 · 15. Indian Polity & Constitution]
-<!-- Q-MAP: Q1: 15. Indian Polity & Constitution 75 Qs | Q2: 1. How many Union Territories in India have their ow | Q3: 2. Who administers the oath of office to the Preside | Q4: 3. Which authority is appointed by the President of  | Q5: 4. Under which Schedule of the Constitution of India | Q6: 5. Nirmala Sitharaman is the minister of which depar | Q7: 6. 2nd longest serving Prime Minister → Narendra Mod | Q8: 7. The tenure of  -->
+<!-- Q-MAP: Q15: Indian Polity & Constitution 75 Qs | Q4: Under which Schedule of the Constitution…→Fourth Schedule | Q9: In the Lok Sabha, how many seats are…→47 | Q13: Which of the following is/are Members of…→Alladi Krishnaswami… | Q18: How many votes can be recorded in an EVM…→2000 | Q22: Which of the following Is/are true about…→Not provided in source | Q26: The Union Cabinet approved the extension…→Not provided in source | Q31: Who among the following is not appointed…→Solicitor General of… | Q35: In which Article of Indian Constitution…→Article 112 | Q40: Which state government has recently…→Tamil Nadu | Q44: Statement-based questions about the…→Not provided in source | Q49: The Ministry of Labour & Employment…→Not provided in source | Q53: What is the maximum time allocated for a…→30 days | Q57: The Indian National Congress party won…→52 seats | Q62: Public Sector Enterprises (PSEs) comes…→Ministry of Heavy… | Q66: How many Rajya Sabha members retire…→1/3 | Q71: The Constituency of Piyush Goyal, the…→- Rajya Sabha… | Q75: The youngest Member of Parliament to the…→Chandrani Murmu -->
 
 15. **Indian Polity & Constitution** **75 Qs**
 

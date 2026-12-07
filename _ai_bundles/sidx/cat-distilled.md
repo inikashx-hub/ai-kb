@@ -8,9 +8,9 @@ U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/
 U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous/distilled-miscellaneous-p1.md
 
 [CATALOG]
-- U1 | [distilled] Adjectives (Distilled) (1 part(s), 4KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • Q: Key Takeaways & Formulas
-- U2 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (1 part(s), 6KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • Q: TL;DR | Key Concepts, Rules & Formulas
-- U3 | [distilled] Examiner Pattern Index: document (6/18 Chapters Ready) (1 part(s), 22KB) | Sec: Examiner Pattern Index: document (6/18 Chapters Ready) • KW: queued, next, run, kb, raw.githubusercontent.com, inikashx-hub, ai-kb, examiner
-- U4 | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (1 part(s), 13KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • Q: TL;DR | Key Concepts, Rules & Formulas
-- U4 | [distilled] Knowledge Base (Distilled) (1 part(s), 13KB) | Sec: Knowledge Base (Distilled); Knowledge Base • KW: knowledge, base, miscellaneous, source-sha256, a5a3a81cdc9800977f2a30c5281ffca0, distill-mode, c
-- U4 | [distilled] Optimizing Two-Step LLM Routing (Distilled) (1 part(s), 13KB) | Sec: Optimizing Two-Step LLM Routing (Distilled); TL;DR; Key Concepts, Rules & Formulas • Q: TL;DR | Key Concepts, Rules & Formulas
+- U1 | [distilled] Adjectives (Distilled) (1 part(s), 4KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • KW: adjectives, comparison, verbs, osascomp, order, determiners, quantifiers, confused
+- U2 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (1 part(s), 5KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • Q: Monetary Policy & Liquidity Norms | Capi
+- U3 | [distilled] Examiner Pattern Index: document (6/18 Chapters Ready) (1 part(s), 15KB) | Sec: Examiner Pattern Index: document (6/18 Chapters Ready) • KW: queued, next, run, examiner, document, pattern, index, 6/18
+- U4 | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (1 part(s), 12KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • Q: 1. `.github/workflows/build-pdfs.yml | 2. `render.p
+- U4 | [distilled] Knowledge Base (Distilled) (1 part(s), 12KB) | Sec: Knowledge Base (Distilled); Knowledge Base • KW: knowledge, base, miscellaneous
+- U4 | [distilled] Optimizing Two-Step LLM Routing (Distilled) (1 part(s), 12KB) | Sec: Optimizing Two-Step LLM Routing (Distilled); TL;DR; Key Concepts, Rules & Formulas • KW: kb, min, url, urls, ai, config, context, google

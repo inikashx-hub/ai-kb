@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch08-reports-indices-rankings (Part 2/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 20/35 · 8. Reports, Indices & Rankings]
-<!-- Q-MAP: Q1: [Chapter Context: 8. Reports, Indices & Rankings] | Q2: 117. Which city was adjudged as the cleanest city as | Q3: 118. Which organization released The Future of Jobs  | Q4: 119. What is the rank of India in Economic Freedom I | Q5: 120. According to Hurun India rich list 2020, Who is | Q6: 121. Which Indian Organization featured in the 2020  | Q7: 122. According to Fortune Global 500 list 2020, Whic | Q8: 123. A -->
+<!-- Q-MAP: #1: [Chapter Context: 8. Reports, Indices & Rankings] | Q119: What is the rank of India in Economic…→105th | Q122: According to Fortune Global 500 list…→Reliance | Q124: Under swachh survekshan 2020. Which…→Surat | Q127: Which organization released the report…→World Meteorological… | Q130: How many Indian universities have been…→Three (IIT-Bombay, IIT… | Q133: Which state has emerged as the…→Kerala | Q135: Which has topped the Centre's ranking of…→The Indian Institute… | Q138: Rank of India in terms of number of…→Second after China | Q141: Which institute has emerged as the top…→IIT Bombay | Q144: The World Economic Outlook (WEO) is a…→International Monetary… | Q147: Which of the following country tops in…→India | Q149: Planning commission published NHD report…→2001 | Q152: India's rank in Global Corruption Index…→78 | Q155: India comprehensive national nutrition…→UNICEF | Q158: Who has topped the Edel Give Hurun India…→Shiv Nadar | Q160: The 2019 State of the Education Report…→UNESCO | Q163: Which of the following is No 1 in…→Flipkart | Q166: Which of the following country's data…→India -->
 
 ## [Chapter Context: 8. Reports, Indices & Rankings]
 

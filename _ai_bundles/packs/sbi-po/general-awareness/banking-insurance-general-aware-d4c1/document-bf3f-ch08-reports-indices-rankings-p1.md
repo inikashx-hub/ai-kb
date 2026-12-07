@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch08-reports-indices-rankings (Part 1/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 19/35 · 8. Reports, Indices & Rankings]
-<!-- Q-MAP: Q1: 8. Reports, Indices & Rankings 166 Qs | Q2: 1. Which city secured the 1st rank in the category o | Q3: 2. According to the International Monetary Fund (IMF | Q4: 3. National Water Informatics centre has been set up | Q5: 4. Which international organisation publishes the Gl | Q6: 5. 20.According to the Sustainable Development Repor | Q7: 6. What position does India hold globally in the sup | Q8: 7. To which rating -->
+<!-- Q-MAP: Q8: Reports, Indices & Rankings 166 Qs | Q6: What position does India hold globally…→2nd | Q13: Which Indian states achieved the 7…→Not provided in source | Q19: According to the World Bank's Logistics…→6 key parameters… | Q26: Which state ranks highest in battery…→Maharashtra | Q32: Which State emerged as the best…→Himachal Pradesh | Q39: Reliance Industries Limited (RIL) and…→Tata | Q45: Name the report that was released by…→Not provided in source | Q52: Question related to the National Family…→Not provided in source | Q58: Which of the following personalities…→Nita Ambani(Roshni… | Q64: Which state topped in overall National…→Madhya Pradesh | Q71: Which Organisation launched (in…→Food and Agriculture… | Q77: Name the top three states among the…→Not provided in source | Q84: What is Union Bank of India's rank in…→-3rd | Q90: Who is the Richest Woman in the world…→Francois Meyers (Loreal) | Q97: What is India's rank in the '2020 Global…→10th | Q103: What was India's rank in the World…→2nd | Q110: What was the Gross Enrollment Ratio…→27.1% | Q116: India's tree and forest cover which is…→24.39% -->
 
 8. **Reports, Indices & Rankings** **166 Qs**
 

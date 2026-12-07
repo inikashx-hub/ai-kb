@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch09-mous-partnerships-acquisitions (Part 1/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 21/35 · 9. MoUs, Partnerships & Acquisitions]
-<!-- Q-MAP: Q1: 9. MoUs, Partnerships & Acquisitions 135 Qs | Q2: 1. In September 2026, the Reserve Bank of India (RBI | Q3: 2. Which bank recently (in August 2026) entered into | Q4: 3. In August 2026, NPCI International Payments Limit | Q5: 4. e-AMRIT portal is a one-stop portal for electric  | Q6: 5. Which Public Sector Bank (PSB) signed a Memorandu | Q7: 6. Digital India BHASHINI (BHASha INterface for Indi | Q8: 7. IEPFA and -->
+<!-- Q-MAP: Q9: MoUs, Partnerships & Acquisitions 135 Qs | Q6: Digital India BHASHINI (BHASha INterface…→Punjab National Bank | Q13: Total project cost of India-EU Marine…→Rs.391 cr | Q19: The Investor Education and Protection…→India Post Payments Bank | Q25: Tata Power Solar Systems Limited…→ICICI Bank | Q31: Ministry of Jal Shakti partners with…→IISc Bangalore | Q38: Which bank has signed an MoU with the…→Bank of Baroda | Q44: SIDBI signed an MoU with IPPB programme…→Not provided in source | Q50: Which company has agreed with the United…→Tata Steel | Q57: Which country has approved the Economic…→Australia | Q63: Which company will manufacture India's…→Tata Group | Q69: Name the Organisation that partnered…→Not provided in source | Q76: U.S. International Development Finance…→Not provided in source | Q82: NSDL Payments Bank Partnered with which…→HDFC ERGO | Q88: Which organization launched Bharat…→SBI | Q94: Which University partnered with Maruti…→Savitribai Phule Pune… | Q101: Which hospital has acquired Columbia…→Bengaluru-based… | Q107: Sri Lanka \_\_\_\_\_\_ signed an…→Japan and India -->
 
 9. **MoUs, Partnerships & Acquisitions** **135 Qs**
 

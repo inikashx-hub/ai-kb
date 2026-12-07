@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch17-art-culture-heritage (Part 1/1 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.59`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 33/35 · 17. Art, Culture & Heritage]
-<!-- Q-MAP: Q1: 17. Art, Culture & Heritage 88 Qs | Q2: 1. As of July 2026, after the Ancient Buddhist Site  | Q3: 2. Where is 'Shabdalok (The Museum of Word)', India' | Q4: 3. In August 2026, Parichha Dam, recognised as a Wor | Q5: 4. Which Indian city was designated as a 'Creative C | Q6: 5. Which State is popularly called the Land of Festi | Q7: 6. GI Tagged Arani Silk is linked with which Indian  | Q8: 7. Mahamaham festival  -->
+<!-- Q-MAP: Q17: Art, Culture & Heritage 88 Qs | Q5: Which State is popularly called the Land…→Nagaland | Q9: Which site became India's 45th United…→Sarnath | Q14: Which state is associated with the…→Karnataka | Q19: In which state is the Karthumbi…→Kerala | Q23: State and its folk dance are the correct…→Bihar | Q28: Along with cotton, which of the…→Not provided in source | Q32: Which state tableau won the 3rd prize in…→Uttar Pradesh | Q37: Since 2004, starting with the 35th…→What is the prize… | Q42: In which beach in Odisha, the…→Chandrabhaga Beach in… | Q46: In Which state Dhanu Jatra or Dhanu…→Odisha | Q51: Ankor Vat Temple is situated in Which…→cambodia | Q56: "Marakkar: Lion of the Arabian Sea"…→Malayalam | Q60: The Indian Museum is located in?→Kolkata | Q65: Which railway station renamed after…→Chennai Central | Q69: Who among the following is a Sarod Player?→Amjad Ali Khan | Q74: Puthandu festival celebrated in which…→Tamil Nadu | Q79: Who is the director of the Movie Gully Boy→Zoya Akhtar | Q83: Bali Yatra, one of the biggest trade…→Odisha | Q88: Which city named in the Unesco World…→Jaipur -->
 
 17. **Art, Culture & Heritage** **88 Qs**
 

@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch04-government-schemes-initiatives (Part 2/3 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 13/35 · 4. Government Schemes & Initiatives]
-<!-- Q-MAP: Q1: [Chapter Context: 4. Government Schemes & Initiative | Q2: 109. Sustainable Alternative Towards Affordable Tran | Q3: 110. Under the Mahila Samman Savings Certificate Sch | Q4: 111. What is the scheme period of PRITHvi VIgyan (PR | Q5: 112. The nodal ministry of "Viksit Bharat Sankalp Ya | Q6: 113. In May 2023,the Ministry of Health and Family W | Q7: 114. Which ministry implemented the Fame India Schem | Q8: 115 -->
+<!-- Q-MAP: #1: [Chapter Context: 4. Government Schemes & Initiatives] | Q115: Agri Infrastructure fund 1 lakh crore…→Not provided in source | Q123: State Bank India (RBI) to enrol in Which…→Aadhaar | Q130: Question related to Mahila Samman…→Not provided in source | Q138: What is the Minimum age limit for Grade…→six years | Q145: The Prime Minister's Employment…→50lakhs | Q152: Under the Deen Dayal Upadhyaya Grameen…→between 15 and 35 years | Q160: The validity of the Airline Transport…→Not provided in source | Q167: The Prime Minister Street Vendor's…→Not provided in source | Q174: In which state, PM Narendra Modi…→Arunachal Pradesh | Q182: What was the Total Financial Outlay…→-Rs. 76,000 crores | Q189: Statement type Qs about Self Help Group…→Not provided in source | Q196: In which state PM Narendra Modi lays…→-Karnataka | Q204: Statement based question→PM Awas Yojana | Q211: Where did PM Modi laid the foundation…→Gujarat | Q219: Which Ministry partnered with MoFPI to…→Ministry of Rural… | Q226: SAUBHAGYA scheme implemented by which…→Rural Electrical… -->
 
 ## [Chapter Context: 4. Government Schemes & Initiatives]
 

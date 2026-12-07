@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch02-banking-financial-awareness (Part 2/6 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 5/35 · 2. Banking & Financial Awareness]
-<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 115. What is the time limit to claim the refund from | Q3: 116. Question related to IRDAI regulation 2024 on Li | Q4: 117. \_\_\_\_\_\_\_\_\_\_ became the First South Ame | Q5: 118. A savings/ current account will be treated as i | Q6: 119. Which Banks Are Allowed to Become Universal Ban | Q7: 120. Statement Based Question related to Alternative | Q8: 121. -->
+<!-- Q-MAP: #1: [Chapter Context: 2. Banking & Financial Awareness] | Q121: Who issues surety bonds in India to…→Insurance company | Q128: How many unicorns are in 2021 and 2022?→Not provided in source | Q136: The transaction limit for UPI payments…→Not provided in source | Q143: Mudra loan can not be extended by which…→RRB / Payment Bank/… | Q150: Name the app that has launched by YES…→Not provided in source | Q157: Number of credit information companies…→Four | Q164: Which of the following companies are Top…→Zeroda angel and grow | Q171: Which of the following launched India's…→Axis Bank and Fibe… | Q179: What is the Abbreviation of ESG?→Environmental, Social… | Q186: Question based on updates rules for…→Not provided in source | Q193: What is the limit of Near Field…→Rs5000 | Q200: How many scheduled commercial banks are…→-12 | Q207: Which bank has partnered with…→Yes Bank | Q214: How many NBFCs are identified as…→-16 | Q222: Which bank doesn't have a share in UTI…→Canara Bank | Q229: Shares of Paytm's parent One97…→Not provided in source | Q236: Banking regulation Act→Not provided in source -->
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
 

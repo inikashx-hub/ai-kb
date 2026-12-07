@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch05-appointments-resignations (Part 1/1 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.59`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 15/35 · 5. Appointments & Resignations]
-<!-- Q-MAP: Q1: 5. Appointments & Resignations 139 Qs | Q2: 1. Who is the present Chairman of NABARD? → Shaji K. | Q3: 2. Which actor was serving as the Brand Ambassador o | Q4: 3. Who is the current Union Minister of New and Rene | Q5: 4. Who is the current Managing Director (MD) and Chi | Q6: 5. Who has been appointed as the Executive Director  | Q7: 6. Chandrapuram Ponnusamy (C.P.) Radhakrishnan, swor | Q8: 7. Who was appoint -->
+<!-- Q-MAP: Q5: Appointments & Resignations 139 Qs | Q8: Who is the Chairman of the Competition…→Ravneet Kaur | Q16: In March 2025, the Government of India…→Nagaraju Maddirala | Q25: Which of the following international…→a) Alphabet b) IBM c)… | Q33: When did Shinzo Abe become Prime…→26 September 2006 | Q41: Who was appointed as the 22nd Lieutenant…→Vinai Kumar Saxena | Q49: Who was elected (in March'22) as the…→Gilbert Houngbo | Q57: Name of the Indian American US Air force…→Raja Chari | Q65: Who is the 1st women chairperson of SAIL…→Soma Mondal | Q74: Who is the first chairman of the…→Suresh Chandra Sharma | Q82: The Minister of Labour and Employment is→Santosh Gangwar | Q90: The new President of Federation of…→Sharad Kumar Saraf | Q98: Executive Director for UN Women→Anita Bhatia | Q106: Who has become the first-ever woman to…→GS Lakshmi | Q114: The first woman vice-chancellor of Jamia…→Najma Akhtar | Q123: Women and Child Development Minister→Maneka Gandhi | Q131: The new World Bank President→David Malpass | Q139: Chief Economic Adviser to the Government…→Krishnamurthy… -->
 
 5. **Appointments & Resignations** **139 Qs**
 

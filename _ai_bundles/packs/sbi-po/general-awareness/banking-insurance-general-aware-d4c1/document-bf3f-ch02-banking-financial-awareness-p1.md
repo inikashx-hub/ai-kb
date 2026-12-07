@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch02-banking-financial-awareness (Part 1/6 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 4/35 · 2. Banking & Financial Awareness]
-<!-- Q-MAP: Q1: 2. Banking & Financial Awareness 642 Qs | Q2: 1. Which of the following public sector banks does n | Q3: 2. Tax Deducted at Source (TDS) is applicable to whi | Q4: 3. Which type of online scam, highlighted by the Ind | Q5: 4. Which of the following Indian currency denominati | Q6: 5. Which of the following Central Public Sector Ente | Q7: 6. Which organisation maintains the Central KYC Reco | Q8: 7. The headquart -->
+<!-- Q-MAP: Q2: Banking & Financial Awareness 642 Qs | Q6: Which organisation maintains the Central…→Central Registry of… | Q13: The Liquidity Coverage Ratio (LCR)…→Basel III | Q19: What happened to the banking sector when…→Asset quality and bank… | Q25: The Employees' Provident Fund…→5 lakh | Q32: The SCORES Portal, an online platform…→SEBI | Q38: What are the committees under the Lead…→Content - Not Covered | Q44: How much capital infusion was released…→Rs.500 crore | Q51: What is the minimum sum assured under…→5 Lakh | Q57: Under the Senior Citizens' Saving…→3 Years | Q63: Under the financial literacy initiatives…→18-60 years | Q70: Which of the following is not Priority…→Not provided in source | Q76: Local area banks paid up capital?→5cr | Q82: RBI directs deposit taking HFCs to…→14% | Q89: Question related to the Finance ministry…→Not provided in source | Q95: What is the maximum financial assistance…→-Rs 15,000 | Q101: Which of the following has introduced…→DICGC | Q108: Monetary limit for filing cases in DRT?→20 Lakhs | Q114: NABARD Partners with Reserve Bank…→District & State… -->
 
 2. **Banking & Financial Awareness** **642 Qs**
 

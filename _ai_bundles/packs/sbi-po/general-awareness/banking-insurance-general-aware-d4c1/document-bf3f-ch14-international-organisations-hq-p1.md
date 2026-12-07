@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch14-international-organisations-hq (Part 1/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 29/35 · 14. International Organisations & HQ]
-<!-- Q-MAP: Q1: 14. International Organisations & HQ 146 Qs | Q2: 1. Where is the headquarters of the United Nations E | Q3: 2. 1 . Where is the headquarters of the Internationa | Q4: 3. What is the headquarters location of NALSA (Natio | Q5: 4. Under the Paris Agreement, countries agreed to ho | Q6: 5. The IUCN World Conservation Congress is held once | Q7: 6. For how many years has India been elected to the  | Q8: 7. Which hos -->
+<!-- Q-MAP: Q14: International Organisations & HQ 146 Qs | Q8: Which country is supplying 200,000…→India | Q16: Which two international organizations…→The International… | Q23: Where is the headquarters of the United…→Nairobi, Kenya | Q31: Which of the following is not a partner…→Not provided in source | Q39: Which anniversary did NATO recently…→75 | Q47: Who is the current 77th United Nations…→Csaba Korosi | Q54: Which organisation has provided a $2.9…→-International… | Q62: GE-BIZ based in which country?→Singapore | Q70: How is the BRICS Bank formally referred…→-New Development Bank | Q78: Where is the headquarters of the World…→Cologny, Switzerland | Q85: IFSC headquarters are located in?→Gandhinagar | Q93: WHO's a global strategy towards…→2030 | Q101: Where is the Headquarters of…→New Delhi | Q109: Which country has been removed from the…→Sri Lanka | Q116: BOND-I is launched by→World Bank | Q124: Which of the following country is not a…→Sri Lanka | Q132: The headquarters of UN-Habitat→Nairobi, Kenya -->
 
 14. **International Organisations & HQ** **146 Qs**
 

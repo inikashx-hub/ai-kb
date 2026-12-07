@@ -1,0 +1,138 @@
+import json
+import os
+import unittest
+from pathlib import Path
+
+import kb_parse
+import semantic
+import precache
+import importlib.util
+
+
+def load_build_kb():
+    spec = importlib.util.spec_from_file_location("build_kb", Path("build-kb.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+build_kb = load_build_kb()
+
+
+class TestKbParse(unittest.TestCase):
+    def test_document_md_all_18_chapters_extracted(self):
+        doc_path = Path("chats/document.md")
+        self.assertTrue(doc_path.exists(), "chats/document.md must exist")
+        text = doc_path.read_text(encoding="utf-8", errors="ignore")
+        chaps = kb_parse.extract_toc_chapters(text)
+        self.assertEqual(len(chaps), 18, f"Expected 18 chapters, got {len(chaps)}: {chaps}")
+        self.assertEqual(chaps[0][0], 1)
+        self.assertEqual(chaps[-1][0], 18)
+
+    def test_match_known_chapter_rejects_qa_and_matches_headings(self):
+        known = [(1, "RBI & Monetary Policy"), (5, "Appointments & Resignations")]
+        hit = kb_parse.match_known_chapter("1. **RBI & Monetary Policy** **224 Qs**", known)
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit[0], 1)
+        self.assertIsNone(kb_parse.match_known_chapter("1. What is RBI repo rate?", known))
+        self.assertIsNone(kb_parse.match_known_chapter("**Answer:** RBI raised the rate", known))
+
+        # semantic.py wrapper keeps 2-tuple contract
+        shit = semantic.match_known_chapter("1. **RBI & Monetary Policy** **224 Qs**", known)
+        self.assertEqual(shit, (1, "1. RBI & Monetary Policy"))
+        self.assertEqual(precache.match_known_chapter("1. **RBI & Monetary Policy**", known)[0], 1)
+
+    def test_strip_distiller_comments_and_url_noise(self):
+        sample = (
+            "<!-- source-path: chats/foo.md | source-sha256: abcdef0123456789 | distill-mode: auto -->\n"
+            "<!-- SEMANTIC_LINKS_START -->\n[link](https://example.com)\n<!-- SEMANTIC_LINKS_END -->\n"
+            "**Source:** [raw](https://raw.githubusercontent.com/u/r/main/chats/foo.md)\n"
+            "Actual concept: Repo rate is 6.50%."
+        )
+        cleaned = kb_parse.strip_distiller_comments(sample)
+        self.assertNotIn("source-sha256", cleaned)
+        self.assertNotIn("SEMANTIC_LINKS", cleaned)
+        no_url = kb_parse.strip_source_url_noise(cleaned)
+        self.assertNotIn("raw.githubusercontent", no_url)
+        self.assertIn("Repo rate is 6.50%", no_url)
+
+    def test_tokenize_preserves_currency_ratio_fraction_pct(self):
+        toks = kb_parse.tokenize_search_terms(
+            "Ratio 3:4, fraction 1/4, growth 29.9%, bonus ₹500 and Rs. 20,000 at 10:15:30 sha deadbeef0123456789",
+            build_kb.SIDX_STOPWORDS,
+            build_kb.SIDX_SHORT_WHITELIST,
+        )
+        for expected in ("3:4", "1/4", "29.9%", "rs500", "500", "rs20000", "20000"):
+            self.assertIn(expected, toks, f"Missing {expected} in {toks}")
+        self.assertNotIn("10:15:30", toks)
+        self.assertNotIn("deadbeef0123456789", toks)
+
+    def test_compact_qmap_uniform_sampling(self):
+        qs = [f"Q{i}. Question number {i} about SBI PO maths" for i in range(1, 51)]
+        qmap = kb_parse.build_compact_qmap(qs, max_bytes=350)
+        self.assertIn("Q1:", qmap)
+        self.assertIn("Q50:", qmap)
+        self.assertLessEqual(len(qmap.encode("utf-8")), 350)
+
+
+class TestBuiltBundlesAndPipeline(unittest.TestCase):
+    def test_distilled_not_modified_by_build_kb(self):
+        dist_files = sorted(Path("distilled").rglob("*.md"))
+        self.assertTrue(dist_files)
+        for p in dist_files:
+            # Verify distilled/ files are older than newly built _ai_bundles/hot-core.md
+            self.assertLess(
+                p.stat().st_mtime,
+                Path("_ai_bundles/hot-core.md").stat().st_mtime + 0.001,
+                f"{p} appears modified during latest build",
+            )
+
+    def test_hot_core_has_mentor_profile_and_sharded_catalog(self):
+        hc = Path("_ai_bundles/hot-core.md").read_text(encoding="utf-8")
+        self.assertIn("mentor-profile.md", hc)
+        self.assertIn("Banking Exam Mentor Profile", hc)
+
+        self.assertFalse(Path("_ai_bundles/idx/general.json").exists(), "Monolithic general.json should be cleaned")
+        self.assertFalse(Path("_ai_bundles/search-index.json").exists(), "Legacy search-index.json should be cleaned")
+
+        cat = json.loads(Path("_ai_bundles/idx/catalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(cat["version"], 7)
+        shard_ids = {s["shard_id"] for s in cat["general_shards"]}
+        self.assertTrue({"core", "patterns", "compendiums", "distilled"}.issubset(shard_ids))
+
+        gdf = cat["global_df"]
+        for bad in ("source-sha256", "githubusercontent", "distill-mode", "distill-model", "q-map"):
+            self.assertFalse(any(bad in k for k in gdf), f"Unexpected noise key containing {bad}")
+
+    def test_bidirectional_pattern_compendium_and_clean_neighbors(self):
+        comp = json.loads(Path("_ai_bundles/idx/general/compendiums.json").read_text(encoding="utf-8"))
+        pat = json.loads(Path("_ai_bundles/idx/general/patterns.json").read_text(encoding="utf-8"))
+
+        ch1 = next(it for it in comp["items"] if "RBI" in it["title"])
+        pat_links = [r for r in ch1["related"] if "Examiner Pattern" in r["title"]]
+        self.assertTrue(pat_links, "Compendium chapter should link to Examiner Pattern Analysis")
+        self.assertIn("distilled-kb-patterns", pat_links[0]["url"])
+
+        # Generic low-sim core docs (<0.72 without shared concepts) must be filtered out
+        core_leaks = [r for r in ch1["related"] if "Preparation Timeline" in r["title"] or "Mock Scoreboard" in r["title"]]
+        self.assertEqual(core_leaks, [], f"Low-sim core links leaked: {core_leaks}")
+
+        pat1 = pat["items"][0]
+        comp_links = [r for r in pat1["related"] if "Compendium Chapter" in r["title"]]
+        self.assertTrue(comp_links, "KB pattern should link back to Compendium Chapter")
+
+    def test_neighbor_filter_and_muvera_fde_consistency(self):
+        self.assertFalse(build_kb.is_meaningful_neighbor({"doc_id": "core/Mock Scoreboard.md", "score": 0.61, "shared_concepts": []}))
+        self.assertFalse(build_kb.is_meaningful_neighbor({"doc_id": "chats/other.md", "score": 0.59, "shared_concepts": ["rbi"]}, is_chapter_exact=False))
+        self.assertTrue(build_kb.is_meaningful_neighbor({"doc_id": "chats/other.md", "score": 0.61, "shared_concepts": ["rbi"]}, is_chapter_exact=False))
+
+        proj = build_kb.build_muvera_projections()
+        v1 = [1.0 if i == 0 else 0.0 for i in range(build_kb.MRL_DIM)]
+        v2 = [1.0 if i == 1 else 0.0 for i in range(build_kb.MRL_DIM)]
+        res = build_kb.compute_doc_muvera_fde([v1, v2], proj)
+        self.assertIsNotNone(res)
+        self.assertEqual(len(build_kb.base64.b64decode(res[0])), build_kb.MUVERA_FDE_DIM)
+
+
+if __name__ == "__main__":
+    unittest.main()

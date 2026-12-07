@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch03-indian-economy-union-budget (Part 1/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.59`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 10/35 · 3. Indian Economy & Union Budget]
-<!-- Q-MAP: Q1: 3. Indian Economy & Union Budget 156 Qs | Q2: 1. Which category of products attracts the special 4 | Q3: 2. Which authority acts as the administrator of the  | Q4: 3. Which of the following city pairs was included am | Q5: 4. Which state is the highest Rice Production state  | Q6: 5. India recently reduced the windfall tax imposed p | Q7: 6. Which Central Public Sector Enterprise (CPSE) was | Q8: 7. Which of the  -->
+<!-- Q-MAP: Q3: Indian Economy & Union Budget 156 Qs | Q7: Which of the following items now attract…→All the above | Q15: In which year was the National Income…→1949 | Q22: Under Production Linked Incentive (PLI)…→Rs.9.52 lakh crore | Q29: RBI also projects \_\_\_\_\_\_\_\_…→54% | Q37: Windfall tax levied in the form of…→Not provided in source | Q44: Which month is the Highest GST from…→April | Q51: India is the 5th economy, Which country…→France | Q59: What is the base year of the Tenth…→2015-16. | Q66: The windfall tax for domestically…→Which of the following… | Q74: Which Organisation recently (in Dec'21)…→-Vedanta | Q81: Quiz - 91st Union Budget Quiz→Q27 | Q88: As per the 2021 Budget the residency…→Person (One Person… | Q96: How much amount has been allocated for…→2.83 lakh crore | Q103: What is the land size (in hectares) for…→upto 2.0 hectares | Q110: What is the total amount of the union…→30,42,230 | Q118: The Budget 2019-20 has proposed to levy…→2% | Q125: The minimum Support price of Kharif…→-50% -->
 
 3. **Indian Economy & Union Budget** **156 Qs**
 

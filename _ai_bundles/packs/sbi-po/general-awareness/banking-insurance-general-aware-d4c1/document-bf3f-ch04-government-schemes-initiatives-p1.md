@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch04-government-schemes-initiatives (Part 1/3 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 12/35 · 4. Government Schemes & Initiatives]
-<!-- Q-MAP: Q1: 4. Government Schemes & Initiatives 342 Qs | Q2: 1. Which institution recently (in September 2026) la | Q3: 2. In May 2026, the Ministry of Social Justice and E | Q4: 3. Which ministry is implementing the 'Samudra Manth | Q5: 4. Under the Pradhan Mantri MUDRA Yojana (PMMY), lau | Q6: 5. Under the Rashtriya Bal Swasthya Karyakram (RBSK) | Q7: 6. Under the Deendayal Antyodaya Yojana-National Rur | Q8: 7. In which y -->
+<!-- Q-MAP: Q4: Government Schemes & Initiatives 342 Qs | Q6: Under the Deendayal Antyodaya…→5 members | Q12: What is the name of the…→SARAS (or e-SARAS) | Q18: Who is the Brand Ambassador for the…→Shubhanshu Shukla | Q24: In April 2025, the Union Cabinet…→17 | Q30: National critical mission launched year ?→2025 | Q36: What is the maximum age limit for women…→18 to 70 years | Q42: "Bharat Startup Knowledge Access…→related question | Q48: Udyam Registration Number (URN) related…→Not provided in source | Q54: What is the annual premium for the…→Rs.436 per annum. | Q60: Cabinet approves construction of 6- lane…→Not provided in source | Q66: National Pension System (NPS), the share…→14% | Q72: What is the National Mission for…→2029-2030 | Q78: Cabinet approves the implementation of…→Rs 1 Lakh crore | Q84: Self Help groups Loan upto 10 lakhs?→Not provided in source | Q90: Employees' Deposit Linked Insurance…→Question related to… | Q96: Which of the projects under MNREGA is…→Project Unnati | Q102: Question related to Drone Didi, an…→Not provided in source | Q108: Under the Member of Parliament Local…→Not provided in source -->
 
 4. **Government Schemes & Initiatives** **342 Qs**
 

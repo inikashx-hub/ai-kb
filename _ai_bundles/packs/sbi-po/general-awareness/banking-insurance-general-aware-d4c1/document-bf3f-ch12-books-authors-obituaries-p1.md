@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch12-books-authors-obituaries (Part 1/1 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 27/35 · 12. Books, Authors & Obituaries]
-<!-- Q-MAP: Q1: 12. Books, Authors & Obituaries 74 Qs | Q2: 1. Who was the first Indian author to win the Intern | Q3: 2. Who wrote The Secret Gratitude Book, a companion  | Q4: 3. Which book won the International Booker Prize in  | Q5: 4. Which veteran Indian actor announced his fourth b | Q6: 5. Who is author of the book 'the safekeep' which wo | Q7: 6. A nation in Making is the autobiography of \_\_\_ | Q8: 7. \_\_\_\_\_\_\_  -->
+<!-- Q-MAP: Q12: Books, Authors & Obituaries 74 Qs | Q4: Which veteran Indian actor announced his…→Anupam Kher | Q9: "The Golden Road:How ancient India…→Willaim Dalrymple | Q13: Who is the author of "A Suitable Boy"?→Vikram Seth | Q17: Who authored the Autobiography, "Wrist…→G.R. Vishwanath | Q22: The Book "Forks in the Road: My days at…→C.Rangarajan | Q26: Who authored the book, 'By Many a Happy…→Mohammad Hamid Ansari | Q30: Who authored the book titled 'Lockdown…→Shobhaa De | Q35: Who authored a book Titled "A Song of…→Ruskin Bond | Q39: Who is the author of the book titled…→Barack Obama | Q44: Which former union minister H. R…→Law Minister | Q48: Who is the author of Regaining India's…→Subramanian Swamy | Q52: The author of dreams from my father→Barack Obama | Q57: Stan Lee, a comic writer passed away…→Marvel Comics | Q61: Dinyar Contractor who recently passed…→Veteran comedian… | Q65: The author of the book "Moving On…→A Year in Office"… | Q70: Who is the author of the book "how to…→Bill gates | Q74: Basant Kumar Birla was passed away in…→Bussiness man -->
 
 12. **Books, Authors & Obituaries** **74 Qs**
 

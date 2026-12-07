@@ -1,9 +1,9 @@
-# Subject Pack: distilled-kb-patterns (Part 4/4 · Oldest-First)
+# Subject Pack: distilled-kb-patterns (Part 4/6 · Oldest-First)
 
 
 ---
 ## FILE: `distilled/kb/document-bf3fcd-ch06-awards-honours-pattern.md`
-<!-- Q-MAP: Q1: 1. Chapter Weightage & Year-by-Year Shift (2019–2026 | Q2: Evolution of Examiner Focus: | Q3: 2. Question-Setting Archetypes & Exact Share | Q4: Archetype 1: Deep Anatomy of Nobel Prizes (19 Qs | 1 | Q5: Archetype 2: National Civilian, Science & Gallantry  | Q6: Archetype 3: Literary Honours: Language, Prize Money | Q7: Archetype 4: Cinema & Entertainment Granularities (2 | Q8: Archetype 5: Corporate, Banking, Go -->
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | #2: Evolution of Examiner Focus: | Q2: Question-Setting Archetypes & Exact Share | #4: Archetype 1: Deep Anatomy of Nobel Prizes (19 Qs |… | #5: Archetype 2: National Civilian, Science & Gallantry… | #6: Archetype 3: Literary Honours: Language, Prize Money… | #7: Archetype 4: Cinema & Entertainment Granularities… | #8: Archetype 5: Corporate, Banking, Governance &… | #9: Archetype 6: Global Sports, Laurels & Individual… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q1: SBI PO Mains & IBPS PO Mains (High Complexity) | Q2: SBI Clerk Mains & IBPS Clerk Mains (Granular Nuance… | Q3: RRB Officer Scale-I & Office Assistant (Breadth &… | Q4: Recurring Examiner Traps & Elimination Rules | #15: Trap 1: The "Original vs. Translated" Language Trap | #16: Trap 2: The "Subject Equivalence" Static Trap | #17: Trap 3: The Posthumous Civilian Award Policy Trap | #18: Trap 4: Direct Recipient vs. Director / Producer… | Q5: High-Yield Revision Checklist | #20: A. The Nobel Prize Master Matrix (Mandatory for SBI… | #21: B. Indian Honors & State Awards Frameworks -->
 
 # Pattern Analysis: 6. Awards & Honours (document)
 

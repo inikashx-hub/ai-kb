@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch16-geography-national-parks-ramsar (Part 1/1 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 32/35 · 16. Geography, National Parks & Ramsar]
-<!-- Q-MAP: Q1: 16. Geography, National Parks & Ramsar 148 Qs | Q2: 1. How many digits are there in Bhu-Aadhaar, also kn | Q3: 2. Identify the state where the Alluri Sitarama Raju | Q4: 3. Udaipur Jheel recently Declared Ramsar Site is si | Q5: 4. Kamlang Wildlife Reserve is situated in which Ind | Q6: 5. Which Indian state is Mount Kamet (Kamet Parvat), | Q7: 6. Which strategically important strait, a major glo | Q8: 7. Which o -->
+<!-- Q-MAP: Q16: Geography, National Parks & Ramsar 148 Qs | Q8: Under Project Cheetah, the first batch…→Kuno National Park | Q16: In which state is the Pachmarhi…→Madhya Pradesh | Q25: Identify the inhabited Island in…→Not provided in source | Q33: Which of the following is not among the…→Mexico | Q41: Coastal mangroves in \_\_\_\_\_\_\_\_\_…→Tamil Nadu (South India) | Q49: India's first Night Sky Sanctuary is…→Changthang Wildlife… | Q58: Namdapha National Park touches which…→Myanmar | Q66: In which year was the Bengal Tiger…→-1973 | Q74: In which year the Ramsar Convention was…→1971 | Q82: World's largest floating solar power…→Omkareshwar dam | Q90: What is the height of the World's…→19,300 feet | Q99: Which National Park has been declared as…→Panna National Park… | Q107: The Sahyadri Tiger Reserve is located in…→Kathi, Maharashtra | Q115: Damdama lake is located in→Haryana | Q123: Volcano Eruption recently held in Mount…→Indonesia | Q132: Kamlang tiger reserve is located in…→Arunachal Pradesh | Q140: Padmaja Naidu Himalayan zoological park…→Not provided in source | Q148: Indira Gandhi Memorial Tulip Garden…→J & K -->
 
 16. **Geography, National Parks & Ramsar** **148 Qs**
 

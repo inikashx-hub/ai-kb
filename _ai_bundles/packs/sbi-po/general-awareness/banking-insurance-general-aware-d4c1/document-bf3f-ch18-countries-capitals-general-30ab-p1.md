@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch18-countries-capitals-general-30ab (Part 1/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 34/35 · 18. Countries, Capitals & General Static GK]
-<!-- Q-MAP: Q1: 18. Countries, Capitals & General Static GK 237 Qs | Q2: 1. Gangtok is the capital of which Indian state? → S | Q3: 2. Keir Starmer, who visited India on 8-9 October 20 | Q4: 3. Sanae Takaichi Becomes 1st Female Prime Minister  | Q5: 4. Which of the following countries' flag is not in  | Q6: 5. Kohima Capital Which State? → Nagaland | Q7: 6. How many Postal Circles does India Post have for  | Q8: 7. In which year -->
+<!-- Q-MAP: Q18: Countries, Capitals & General Static GK 237 Qs | Q8: Which country introduced the world's…→Bhutan | Q17: Which Indian city is also known as the…→Surat | Q25: Company Alibaba is based in which country?→China | Q34: Two balls in the Mastercard logo were in…→Red and Orange | Q42: Added in Excluded News July 2022→https://docs.google.com… | Q51: Bhawana Kanth became the 1st Indian…→Bihar | Q59: SBI to launch SBI rupay JCB platinum…→Japan | Q67: Quiz - https://affairscloud.com/current-a…→Q3 | Q76: Quiz - Jan 3&4 quiz→Q18 | Q84: Quiz - https://affairscloud.com/current-a…→Q18 | Q93: Quiz - https://affairscloud.com/current-a…→Q21 | Q101: Quiz - https://affairscloud.com/current-a…→Q4 | Q109: Which is the country of origin of the…→India | Q118: Brasilia is the capital of which country?→Federative Republic of… | Q126: Quiz- https://affairscloud.com/current-af…→Q11 | Q135: Quiz- https://affairscloud.com/current-af…→Q1 | Q143: Quiz - https://affairscloud.com/current-a…→Q21 | Q152: Excluded New→Covered - September… | Q160: Quiz - https://affairscloud.com/current-a…→Static Q4 -->
 
 18. **Countries, Capitals & General Static GK** **237 Qs**
 

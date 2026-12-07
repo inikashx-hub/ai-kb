@@ -2,13 +2,11 @@
 
 ## 🔗 Related
 - [english] Adjectives · Concepts (`0.73`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-- [core] Preparation Timeline (`0.59`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Weak Areas & Mistake Radar (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
 
 
 ---
 ## FILE: `core/topic-mastery/sbi-po/english/adjectives.md`
-<!-- Q-MAP: Q1: 1. Subtype Coverage Matrix (Crushed >=90% Clean vs N | Q2: 2. Your Thought-Process Habits vs. 5-Second Optimal  | Q3: 3. Standardized Shortcuts, Formulas & Edge-Case Rule | Q4: A. Degrees of Comparison & Absolute Adjectives `[S1· | Q5: 1. Like-with-Like Comparison: Compare matching entit | Q6: 2. Exclusive Comparison (`other`/`else`): Use `other | Q7: 3. Two-Item Selection: Use `the + comparative` (not  | Q8: 4.  -->
+<!-- Q-MAP: Q1: Subtype Coverage Matrix (Crushed >=90% Clean vs… | Q3: Standardized Shortcuts, Formulas & Edge-Case Rules… | Q1: Like-with-Like Comparison: Compare matching entities… | Q3: Two-Item Selection: Use `the + comparative` (not… | Q5: Latin `-ior` & `preferable`: `senior, junior… | #11: B. Adjective vs. Adverb Boundaries `[S1·T1] | Q1: Linking & Sensation Verbs: `be, seem, look, feel… | Q3: Degree Nuance (`too` vs `very`): `too` signals… | Q1: Countable vs. Uncountable Split: | Q3: Group Size Determiners: `either / neither` = 2… | #20: D. Syntax, Ordering & Structural Formulas `[S1·T1] | Q2: Positional Restrictions: | Q4: Predeterminer & `a/an` Split Formulas: | #26: E. Participial Adjectives & Confused Pairs `[S1·T1] | Q2: High-Frequency Confused Pairs: `[S1·T1] | Q4: Active Trap & Mistake Ledger (Prioritize in Next… | Q2: Missing `other/else` & Superlative Contamination… | Q4: Sensation-Verb Adverb Trap: Choosing `smells… | Q6: Determiner-Adjective Inversion: Overlooking `my both… | Q8: `mutual` vs `common` & `farther` vs `further`… | #39: Live Active Session Tail (0-RPD Delta · S1) -->
 
 <!-- topic-mastery: sbi-po/english/adjectives | sessions: 1 | model: gemini-4-hydrogen:high+0rpd-tail -->
 <!-- mastery-meta: {"exam": "sbi-po", "subject": "english", "topic_slug": "adjectives", "topic_label": "Adjectives", "sessions": 1, "mastered_subtypes": []} -->

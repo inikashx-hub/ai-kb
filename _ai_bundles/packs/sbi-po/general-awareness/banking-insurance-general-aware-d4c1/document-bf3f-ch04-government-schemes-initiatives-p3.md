@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch04-government-schemes-initiatives (Part 3/3 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 14/35 · 4. Government Schemes & Initiatives]
-<!-- Q-MAP: Q1: [Chapter Context: 4. Government Schemes & Initiative | Q2: 227. In Poshan abhiyan Who are all included? → Child | Q3: 228. Which government organization recently launched | Q4: 229. Which is the lead agency for implementing eNAM? | Q5: 230. What is the Maximum validity period of marks sc | Q6: 231. "RAFTAAR" is a Centrally sponsored Agriculture  | Q7: 232. NABH is a constituent board under the Quality C | Q8: 233 -->
+<!-- Q-MAP: #1: [Chapter Context: 4. Government Schemes & Initiatives] | Q233: NITI Aayog and Piramal Foundation…→112 districts | Q240: What is the loan amount for 'PSB Loans…→Rs. 1 Lakh to Rs. 5… | Q246: Which is the 1st Indian City to provide…→Puri | Q253: Name the mobile app launched by the…→Mera Ration app | Q260: By which year India will achieve target…→2022. | Q267: Mission Karmayogi scheme is launched for?→Civil Services reform | Q274: Which committee submits the Draft…→K. Kasturirangan… | Q281: The Ministry of New and Renewable Energy…→175 GW | Q287: The Chairman of the Committee for Draft…→Dr. K. Kasturirangan | Q294: Which state government has launched the…→Odisha | Q301: Electric Vehicles to get which color…→Green | Q308: 'Hawa Ane De' is a campaign launched by…→Ministry of Environment… | Q315: 'S' in Kusum Scheme stands for→Suraksha. | Q322: Which state government would set up a…→Kerala | Q328: One woman in every Self Help Group(SHG)…→Rs 1 lakh | Q335: Which company has launched Project…→Microsoft | Q342: An \_\_\_\_\_ can avail business loan…→MSME -->
 
 ## [Chapter Context: 4. Government Schemes & Initiatives]
 

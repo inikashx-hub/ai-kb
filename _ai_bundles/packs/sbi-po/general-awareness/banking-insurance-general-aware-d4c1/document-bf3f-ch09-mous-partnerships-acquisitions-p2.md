@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch09-mous-partnerships-acquisitions (Part 2/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 22/35 · 9. MoUs, Partnerships & Acquisitions]
-<!-- Q-MAP: Q1: [Chapter Context: 9. MoUs, Partnerships & Acquisitio | Q2: 108. Which bank has partnered with Srei Equipment Fi | Q3: 109. For the purpose of decarbonization, which compa | Q4: 110. In which state the Asian Development Bank (ADB) | Q5: 111. India and ADB (Asian Development Bank) signed a | Q6: 112. Which of the following will become a wholly-own | Q7: 113. Which of the following firm signs a multi-year  | Q8: 114 -->
+<!-- Q-MAP: #1: [Chapter Context: 9. MoUs, Partnerships &… | Q109: For the purpose of decarbonization…→Siemens Limited | Q110: In which state the Asian Development…→Tamil Nadu | Q112: Which of the following will become a…→Careem | Q114: Which company partners with India Post…→TCS | Q115: National Aluminium Company (NALCO)…→mineral assets | Q117: E-Governance based on Public-private…→Infosys. | Q119: Which company has signed up world…→Visa | Q120: Lakshmi Vilas Bank has merged with which…→India Bulls Housing… | Q122: India hands over the second pair of…→Afghanistan | Q123: Which company along with cricketer…→Mastercard | Q125: In 2019, India announced humanitarian…→Bahamas | Q127: Home credit India (HCIN), a local arm of…→Karur Vysya Bank | Q128: Which bank merged with Indiabulls…→Lakshmi Vilas Bank(LVB) | Q130: IndusInd Bank Merges with Bharat…→Microfinance Lender | Q132: Which bank to buy a stake in BSE…→ICICI Bank | Q133: Which bank partners with M1Xchange for…→Bank of Maharashtra(BoM) | Q135: Which of the following bank and the…→World Bank -->
 
 ## [Chapter Context: 9. MoUs, Partnerships & Acquisitions]
 

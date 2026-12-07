@@ -2,6 +2,28 @@
 
 
 ---
+## FILE: `mentor-profile.md`
+
+# Banking Exam Mentor Profile (SBI PO 2027)
+
+## Target Profile
+- **Primary Benchmark:** SBI PO (covers IBPS PO, IBPS Clerk, SBI Clerk, RRB PO/Clerk automatically)
+- **Target Prelims:** August 2027
+- **Target Mains:** September 2027
+- **Primary Mock Platforms:** Oliveboard, PracticeMock, Guidely, Smartkeeda
+- **Subjects:** Quantitative Aptitude & DI, Reasoning & Puzzles, English Language, General/Banking Awareness & Descriptive
+
+---
+
+## Coaching & Tracking Protocol (Paste into AI Studio System Instructions)
+1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
+2. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end of your response so the automated tracker captures it cleanly:
+   `[TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]`
+3. For mock scorecards, summarize Section-wise Score / Attempts / Accuracy / Percentile and emit `[TRACK | ...]` tags for the bottom 2 accuracy/speed drags.
+4. Keep formulas, approximation tricks, and puzzle conditions crisp so weekly distillation preserves every numerical edge case
+
+
+---
 ## FILE: `core/Weak Areas & Mistake Radar.md`
 
 # Weak Areas & Mistake Radar
@@ -18,6 +40,72 @@
 - Pending first tracked session.
 
 ## Recent Mistake Log & Action Drills
+
+
+---
+## FILE: `core/Mock Scoreboard.md`
+
+# Mock Scoreboard (SBI PO)
+
+> Updated `2026-12-05` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
+
+| Date | Platform | Exam | Score | Percentile | Weakest Area |
+|---|---|---|---|---|---|
+| - | - | SBI PO | - | - | Log a scorecard in any chat to populate |
+
+
+---
+## FILE: `core/Semantic Synthesis.md`
+
+# Cross-URL Semantic Synthesis (Study Subjects)
+
+> Updated `2026-12-05 08:08 UTC` | Engine: `gemini-4-hydrogen:high` | Clusters Synthesized: 1
+
+### Input Gaps Identified
+Your prompt appears to be **truncated**, leaving too little session data to perform a genuine cross-chat, cross-date, or cross-subject synthesis:
+1. **Only one cluster was included**, and both bullets cut off mid-text (`Key co...` and `..."topic`).
+2. **Missing cross-chat / cross-URL / date metadata:** No URLs, timestamps/dates, or multi-subject links are present (only `english` is listed, with `sessions: 1`).
+3. **Missing cognitive/mistake logs:** Without the rest of the unit summaries or error logs, specific personal thought-process bottlenecks cannot be verified from your chats—only general domain patterns implied by the topic labels can be noted below.
+
+If you paste the full untruncated cluster list and summaries, I can synthesize the complete cross-chat patterns. Based strictly on the visible fragment for the one provided cluster:
+
+---
+
+## Adjectives / Commonly Confused Words / Compound Adjectives
+
+1. **Common Concept Thread (Across Visible Entries)**
+   - Both entries map to the same SBI PO English error-spotting unit (`sbi-po/english/adjectives`, 1 recorded session).
+   - The core grammatical thread is **modifier precision**: choosing and placing the right modifying form across degrees of comparison, adjective-vs.-adverb roles, determiners, syntax/order, participial adjectives (`-ing` vs. `-ed`), compound adjectives, and commonly confused word pairs.
+   - *Gap:* Cross-subject and cross-date threads cannot be established because only one subject (`english`) and no dates are included.
+
+2. **Shared Thought-Process Bottlenecks / Recurring Traps (Inferred from Topic Scope Only)**
+   - *Note: Specific personal error logs were truncated from your prompt; in SBI PO error spotting for these subtopics, standard traps include:*
+     - **Adjective vs. Adverb after linking/sense verbs:** Modifying sense/copular verbs (*look, seem, feel, taste*) with adverbs instead of adjectives, or vice versa with action verbs.
+     - **Degree & comparison errors:** Double comparatives/superlatives, non-gradable absolutes (*unique, ideal*), and `than` + *any other* vs. *all* mismatches.
+     - **Participial & compound modifier slips:** Confusing active (`-ing`) vs. passive/experienced (`-ed`) participles, or pluralizing nouns inside hyphenated compound adjectives (e.g., *a five-year plan*, not *five-years*).
+     - **Determiner & confused-pair traps:** *Few/a few/the few*, *little/a little/the little*, *later/latter*, *farther/further*, *older/elder*.
+
+3. **5-Second Mental Trigger / Drill**
+   - **"Find the Target + Test the Slot":** Point to the underlined/suspect modifier and ask in 5 seconds:
+     1. *What word does it modify?* (Noun/pronoun or linking verb $\rightarrow$ **Adjective**; action verb/adjective/adverb $\rightarrow$ **Adverb**.)
+     2. *Does it sit inside a comparison, hyphenated compound, or quantity determiner?* (If hyphenated before a noun $\rightarrow$ keep singular; if comparing 2 $\rightarrow$ `-er`/`more`, never `-est`/`most`; if *little/few* $\rightarrow$ check countability + positive vs. negative meaning.)
+
+
+---
+## FILE: `core/Preparation Timeline.md`
+
+# SBI PO Preparation Timeline
+
+- **Current Date (Asia/Kolkata):** 2026-12-05
+- **Active Exams:** sbi-po
+- **Days to Prelims (2027-08-15):** **253 days**
+- **Days to Mains (2027-09-20):** **289 days**
+- **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI
+- **Total Study Distilled Chats:** 1
+
+## Weekly Focus Priorities
+- Clear `Due Today for Spaced Revision` drills before starting new mock tests.
+- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.
 
 
 ---
@@ -225,69 +313,3 @@ Regarding the Central Bank Digital Currency (CBDC) pilot conducted by the RBI:
 ---
 
 > Generated on `2026-12-05` via `gemini-3.8-flash:medium`
-
-
----
-## FILE: `core/Mock Scoreboard.md`
-
-# Mock Scoreboard (SBI PO)
-
-> Updated `2026-12-05` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
-
-| Date | Platform | Exam | Score | Percentile | Weakest Area |
-|---|---|---|---|---|---|
-| - | - | SBI PO | - | - | Log a scorecard in any chat to populate |
-
-
----
-## FILE: `core/Preparation Timeline.md`
-
-# SBI PO Preparation Timeline
-
-- **Current Date (Asia/Kolkata):** 2026-12-05
-- **Active Exams:** sbi-po
-- **Days to Prelims (2027-08-15):** **253 days**
-- **Days to Mains (2027-09-20):** **289 days**
-- **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI
-- **Total Study Distilled Chats:** 1
-
-## Weekly Focus Priorities
-- Clear `Due Today for Spaced Revision` drills before starting new mock tests.
-- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.
-
-
----
-## FILE: `core/Semantic Synthesis.md`
-
-# Cross-URL Semantic Synthesis (Study Subjects)
-
-> Updated `2026-12-05 08:08 UTC` | Engine: `gemini-4-hydrogen:high` | Clusters Synthesized: 1
-
-### Input Gaps Identified
-Your prompt appears to be **truncated**, leaving too little session data to perform a genuine cross-chat, cross-date, or cross-subject synthesis:
-1. **Only one cluster was included**, and both bullets cut off mid-text (`Key co...` and `..."topic`).
-2. **Missing cross-chat / cross-URL / date metadata:** No URLs, timestamps/dates, or multi-subject links are present (only `english` is listed, with `sessions: 1`).
-3. **Missing cognitive/mistake logs:** Without the rest of the unit summaries or error logs, specific personal thought-process bottlenecks cannot be verified from your chats—only general domain patterns implied by the topic labels can be noted below.
-
-If you paste the full untruncated cluster list and summaries, I can synthesize the complete cross-chat patterns. Based strictly on the visible fragment for the one provided cluster:
-
----
-
-## Adjectives / Commonly Confused Words / Compound Adjectives
-
-1. **Common Concept Thread (Across Visible Entries)**
-   - Both entries map to the same SBI PO English error-spotting unit (`sbi-po/english/adjectives`, 1 recorded session).
-   - The core grammatical thread is **modifier precision**: choosing and placing the right modifying form across degrees of comparison, adjective-vs.-adverb roles, determiners, syntax/order, participial adjectives (`-ing` vs. `-ed`), compound adjectives, and commonly confused word pairs.
-   - *Gap:* Cross-subject and cross-date threads cannot be established because only one subject (`english`) and no dates are included.
-
-2. **Shared Thought-Process Bottlenecks / Recurring Traps (Inferred from Topic Scope Only)**
-   - *Note: Specific personal error logs were truncated from your prompt; in SBI PO error spotting for these subtopics, standard traps include:*
-     - **Adjective vs. Adverb after linking/sense verbs:** Modifying sense/copular verbs (*look, seem, feel, taste*) with adverbs instead of adjectives, or vice versa with action verbs.
-     - **Degree & comparison errors:** Double comparatives/superlatives, non-gradable absolutes (*unique, ideal*), and `than` + *any other* vs. *all* mismatches.
-     - **Participial & compound modifier slips:** Confusing active (`-ing`) vs. passive/experienced (`-ed`) participles, or pluralizing nouns inside hyphenated compound adjectives (e.g., *a five-year plan*, not *five-years*).
-     - **Determiner & confused-pair traps:** *Few/a few/the few*, *little/a little/the little*, *later/latter*, *farther/further*, *older/elder*.
-
-3. **5-Second Mental Trigger / Drill**
-   - **"Find the Target + Test the Slot":** Point to the underlined/suspect modifier and ask in 5 seconds:
-     1. *What word does it modify?* (Noun/pronoun or linking verb $\rightarrow$ **Adjective**; action verb/adjective/adverb $\rightarrow$ **Adverb**.)
-     2. *Does it sit inside a comparison, hyphenated compound, or quantity determiner?* (If hyphenated before a noun $\rightarrow$ keep singular; if comparing 2 $\rightarrow$ `-er`/`more`, never `-est`/`most`; if *little/few* $\rightarrow$ check countability + positive vs. negative meaning.)

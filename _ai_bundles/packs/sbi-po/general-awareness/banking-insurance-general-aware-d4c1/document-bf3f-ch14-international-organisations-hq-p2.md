@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch14-international-organisations-hq (Part 2/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 30/35 · 14. International Organisations & HQ]
-<!-- Q-MAP: Q1: [Chapter Context: 14. International Organisations &  | Q2: 133. Which of the following country is not part of G | Q3: 134. Australia. Answer → 5. Australia; G7 Countries\ | Q4: 135. UIIC Headquarters located in → Chennai | Q5: 136. Where is the headquarters of The International  | Q6: 137. Where is the headquarters of UN-Habitat? → Nair | Q7: 138. The headquarters of UNESCO is located in → Pari | Q8: 139. Where i -->
+<!-- Q-MAP: #1: [Chapter Context: 14. International Organisations &… | Q133: Which of the following country is not…→Options: 1. France | Q134: Australia. Answer→5. Australia; G7… | Q135: UIIC Headquarters located in→Chennai | Q136: Where is the headquarters of The…→Vienna, Austria | Q137: Where is the headquarters of UN-Habitat?→Nairobi, Kenya | Q138: The headquarters of UNESCO is located in→Paris, France | Q139: Where is the headquarters of the…→Gurugram | Q140: The headquarters of Interpol is located in→Lyon, France | Q141: Which country has announced to abolish…→Qatar | Q142: Where is the headquarters of the…→Lausanne, Switzerland. | Q143: Which country organizing the 2019 World…→India | Q144: The World Economic Situation and…→United Nations | Q145: The Headquarters of National Institute…→Hyderabad | Q146: The number of countries in BIMSTEC (Bay…→7; The BIMSTEC… -->
 
 ## [Chapter Context: 14. International Organisations & HQ]
 

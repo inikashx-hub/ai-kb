@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch11-sports-championships (Part 1/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 25/35 · 11. Sports & Championships]
-<!-- Q-MAP: Q1: 11. Sports & Championships 159 Qs | Q2: 1. Who among the following Indian archers won the me | Q3: 2. Which country was defeated by India in the Women' | Q4: 3. Which sport is associated with the Irani Cup? → C | Q5: 4. Which of the following tournaments is NOT associa | Q6: 5. Which city will host the 2030 Commonwealth Games, | Q7: 6. How many medals did India win at the 22nd Asian U | Q8: 7. What was India's fi -->
+<!-- Q-MAP: Q11: Sports & Championships 159 Qs | Q7: What was India's final ranking at the…→10th | Q15: Who was recently (in December '24)…→Sachin Tendulkar | Q22: The Dhyan Chand Trophy is associated…→Hockey. | Q29: IPL 2024 franchise Twenty20(T20) cricket…→Ruturaj Gaikwad - CSK | Q37: Name the company that has been named as…→Amul | Q44: New Zealand cricket team defeated…→Not provided in source | Q51: How many gold medals won by Achanta…→3 | Q59: Which city will host the 2028 Summer…→Los Angeles | Q66: Who won the Silver medal in the 57 Kg…→Anshu Malik | Q73: Name the Indian-American who recently…→Abhimanyu Mishra | Q80: Which State is the Official sponsor of…→Odisha | Q88: Recently who won the rapid chess…→Koneru Humpy. | Q95: Who is the World's Number 1 Chess Player?→Magnus Carlsen | Q102: Chirag Shetty, he belongs to which sports?→Badminton | Q110: Santosh Trophy related to→Football | Q117: FIFA U20 World Cup Winner→Ukraine | Q124: Aarohi Pandit became the world's first…→The Atlantic Ocean | Q132: Who is the winner of the Japan Open…→Novak Djokovic | Q139: AIBA Women's World Boxing Championships…→Ulan-Ude, Russia -->
 
 11. **Sports & Championships** **159 Qs**
 

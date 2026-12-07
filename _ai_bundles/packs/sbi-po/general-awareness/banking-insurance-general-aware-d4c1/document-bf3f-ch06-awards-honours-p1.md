@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch06-awards-honours (Part 1/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 16/35 · 6. Awards & Honours]
-<!-- Q-MAP: Q1: 6. Awards & Honours 134 Qs | Q2: 1. Where were the 72nd National Film Awards presente | Q3: 2. Ustad Bismillah Khan Yuva Puraskar is associated  | Q4: 3. Which of the following personalities has not been | Q5: 4. Which film won an award at the 72nd National Film | Q6: 5. Which of the following is a gallantry award in In | Q7: 6. Which bank became the first Southeast Asian bank  | Q8: 7. Which of the following fie -->
+<!-- Q-MAP: Q6: Awards & Honours 134 Qs | Q7: Which of the following field the nobel…→Mathematics | Q15: Question related to Book: Bal puraskar…→Not provided in source | Q22: Nobel prize winner Peter Higgs won the…→God's Particle | Q30: Indian-origin scientist Joyeeta Gupta…→Climate Change field | Q37: Which country established the Abel Prize?→-Norway | Q45: The French author Annie Ernaux became…→Not provided in source | Q52: Maryna Viazovska (ukraine) got…→Field Medal | Q60: In Dadasaheb Phalke International Film…→Not provided in source | Q67: When did Kailash Satyarthi receive the…→2014 | Q75: The total number of Indians who won the…→Six | Q82: Which state wins the Most Film Friendly…→Uttarakhand | Q90: Who has been chosen for the 'Yashwantrao…→Former RBI Governor… | Q97: Which bank bagged the Rajbhasha Kirti…→-Punjab National Bank | Q105: Glenfiddich's Emerging Artist of the…→Raju Baraiya | Q112: Which company has been conferred with…→Bharti AXA General. | Q120: Who is the winner of the PCA Award 2019?→Ben Stokes | Q127: Who along with AyushmanKhurana won the…→Vicky Kaushal -->
 
 6. **Awards & Honours** **134 Qs**
 

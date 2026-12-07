@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch06-awards-honours (Part 2/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 17/35 · 6. Awards & Honours]
-<!-- Q-MAP: Q1: [Chapter Context: 6. Awards & Honours] | Q2: 128. Nobel prize for medicine was won by William G.  | Q3: 129. Who bagged the International Cricketer and Bats | Q4: 130. Who became the world's first woman to cross the | Q5: 131. Railway's 'Plan Bee' Using Amplified Version Of | Q6: 132. Who was felicitated with the 54th Jnanpith Awar | Q7: 133. Who among the following honored with VK Krishna | Q8: 134. Who receives -->
+<!-- Q-MAP: #1: [Chapter Context: 6. Awards & Honours] | Q128: Nobel prize for medicine was won by…→For their discoveries… | Q129: Who bagged the International Cricketer…→Virat Kohli | Q130: Who became the world's first woman to…→Captain Aarohi Pandit… | Q131: Railway's 'Plan Bee' Using Amplified…→The Northeast Frontier… | Q132: Who was felicitated with the 54th…→Author Amitav Ghosh | Q133: Who among the following honored with VK…→GD Robert Govender | Q134: Who receives 'Compassionate Kid Award'…→Derek C Lalchhanhima -->
 
 ## [Chapter Context: 6. Awards & Honours]
 

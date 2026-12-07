@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch10-science-technology-defence (Part 1/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [core] Weak Areas & Mistake Radar (`0.54`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 23/35 · 10. Science, Technology & Defence]
-<!-- Q-MAP: Q1: 10. Science, Technology & Defence 216 Qs | Q2: 1. Which space agency is jointly developing the Ther | Q3: 2. Which Central Armed Police Force is primarily res | Q4: 3. Which company designed, engineered and constructe | Q5: 4. Which of the following railway zones had achieved | Q6: 5. Blockchain technology is primarily associated wit | Q7: 6. In which year did ISRO launch the Chandrayaan-1 m | Q8: 7. Where is the -->
+<!-- Q-MAP: Q10: Science, Technology & Defence 216 Qs | Q7: Where is the Headquarter of Vikram…→Thiruvananthapuram… | Q13: Which company developed the Arattai…→Zoho | Q20: Bright star exercise held in which…→Egypt | Q26: Bhashini (BHASHa INterface for India)…→-22 | Q33: The Indian Navy's First Training…→Not provided in source | Q40: \_\_\_\_\_\_\_ Become First Coal PSU to…→Not provided in source | Q46: Llama 3.1 related question→Not provided in source | Q53: What is the name of the moon mission…→SLIM | Q60: Name the DRDO Multi-Barrel Rocket…→Not provided in source | Q66: Question about Antarctica Mission…→Not provided in source | Q73: The National Aeronautics and Space…→Not provided in source | Q79: The Kavach System, which was introduced…→Automatic Train… | Q86: Indian Space Research Organization's…→Sriharikota, Andhra… | Q93: Russian woman Anna Kikina, travelled…→-408 km | Q99: Which institute has recently (in Dec…→IIT Madras | Q106: Which country recently (in March '22)…→China | Q112: The Indian Navy commissioned INS Vela…→Not provided in source | Q119: In which state India's 1st and largest…→-Karnataka -->
 
 10. **Science, Technology & Defence** **216 Qs**
 

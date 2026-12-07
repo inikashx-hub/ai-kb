@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch02-banking-financial-awareness (Part 4/6 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 7/35 · 2. Banking & Financial Awareness]
-<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 373. Cross cheque is payable by whom? → Darwee | Q3: 374. Electronic holding of Shares replaced in paper  | Q4: 375. What was the net profit gained by Public Sector | Q5: 376. The condition when cash is not available in an  | Q6: 377. Which organisation cleared the 'Kalrock-Jalan p | Q7: 378. Which type of code is used in Cheque? → MICR (M | Q8: 379. Which -->
+<!-- Q-MAP: #1: [Chapter Context: 2. Banking & Financial Awareness] | Q379: Which bank launched "Salute Doctors" - a…→ICICI Bank | Q387: Central Vigilance Commission sets up…→50 crore | Q394: 5 PSB merged with?→13 | Q402: Which of the following Companies is not…→LIC | Q409: When was the General Insurance business…→1972 | Q416: Centralized KYC registry (CKYCR) will be…→1st April 2021 | Q424: What does M stand for in MDR?→Merchant Discount Rate. | Q431: Current Banking/Financial Affairs242419→Not provided in source | Q438: February 4, 2020→Current Banking/Financi… | Q446: A CD (Certificate of Deposit) can be…→1 Lakh | Q453: Which bank launched Shaurya KGC card?→HDFC | Q461: Atal Pension Yojana is regulated by?→PFRDA | Q468: Which Bank has launched Insta Flexi Cash…→ICICI Bank | Q475: Indian bank will be merged with…→Second Schedule | Q483: i.Pledge ii.Mortgage iii.Hypothecation…→Subvention | Q490: IRDAI has set up a nine-member working…→Atul Sahai | Q498: The corporate headquarters of SBI is…→Mumbai | Q505: Chairman of SEBI→Ajay Tyagi -->
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
 

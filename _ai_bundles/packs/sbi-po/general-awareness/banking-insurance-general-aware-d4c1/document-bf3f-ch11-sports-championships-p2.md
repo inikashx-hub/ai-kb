@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch11-sports-championships (Part 2/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 26/35 · 11. Sports & Championships]
-<!-- Q-MAP: Q1: [Chapter Context: 11. Sports & Championships] | Q2: 140. Manju Rani belongs to which of the following sp | Q3: 141. Ben Stokes belongs to which sports → Cricket | Q4: 142. Which country is hosting the summer Olympic for | Q5: 143. Which Indian women cricketer recently completed | Q6: 144. Li Xuerui, former Olympic champion has announce | Q7: 145. The frank Worrell trophy is a bilateral series  | Q8: 146. Jenny Gu -->
+<!-- Q-MAP: #1: [Chapter Context: 11. Sports & Championships] | Q140: Manju Rani belongs to which of the…→Boxing | Q141: Ben Stokes belongs to which sports→Cricket | Q142: Which country is hosting the summer…→Japan | Q143: Which Indian women cricketer recently…→Mithali Raj | Q145: The frank Worrell trophy is a bilateral…→West Indies | Q146: Jenny Gunn retires from International…→England | Q147: The official sponsor of the Afghanistan…→Amul | Q148: Which team rises to No 1 in ICC ODI…→India | Q149: The 21st Commonwealth Table Tennis…→Cuttack, Odisha | Q150: In which of the following sports did…→Martial Art (Karate) | Q151: AIFF -Men's footballer of the year title…→Sunil Chhetri | Q152: AIFF - Women's footballer of the year…→Ashalata Devi | Q153: Dutee Chand, the Indian sprinter won…→Naples, Italy. | Q155: Abhijeet Gupta related to which sport→Chess | Q156: Who Wins 100-Metre Gold in Naples→Dutee Chand | Q157: Who became the first Indian woman to…→Priyanka Mohite, a… | Q158: The first world cup hat trick was taken by→Chetan Sharma of India… | Q159: Badminton Player Lee Chong Wei who…→Malaysia -->
 
 ## [Chapter Context: 11. Sports & Championships]
 

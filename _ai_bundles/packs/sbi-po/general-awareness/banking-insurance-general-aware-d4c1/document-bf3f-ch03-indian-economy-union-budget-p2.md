@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch03-indian-economy-union-budget (Part 2/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.59`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 11/35 · 3. Indian Economy & Union Budget]
-<!-- Q-MAP: Q1: [Chapter Context: 3. Indian Economy & Union Budget] | Q2: 126. The government announced to set up an alternati | Q3: 127. The CSO has estimated Gross Domestic Product (G | Q4: 128. According to the New Motor Vehicle Act, what is | Q5: 129. Which has become the single largest rail coach  | Q6: 130. How many individuals declared an income of more | Q7: 131. In which of the following market forms a firm d | Q8: 132. -->
+<!-- Q-MAP: #1: [Chapter Context: 3. Indian Economy & Union Budget] | Q127: The CSO has estimated Gross Domestic…→7.2% | Q129: Which has become the single largest rail…→Integral Coach Factory… | Q130: How many individuals declared an income…→61 | Q132: The study of the behavior of the economy…→macroeconomics | Q134: Which of the following is the most…→Low Per Capita Income… | Q136: A period of a significant decline in…→recession | Q138: Which of the following is established as…→NITI Aayog | Q140: Think tank of the Government of India?→NITI Aayog | Q141: Socialism is the middle ground between…→communism | Q143: The rise in the price level of a…→inflation | Q145: Most of the world's population lives→Developing countries | Q147: Trying to meet the disinvestment target…→DIPAM (Department of… | Q149: As per the latest data release which…→Bengali | Q151: Who is the present Minister of Chemicals…→DV Sadananda Gowda | Q152: The government will charge a…→2% | Q154: Govt cuts FY20 fiscal deficit target to→3.3% of GDP | Q156: India Extends Ban on Import of Milk…→China -->
 
 ## [Chapter Context: 3. Indian Economy & Union Budget]
 

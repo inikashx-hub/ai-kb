@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch18-countries-capitals-general-30ab (Part 2/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 35/35 · 18. Countries, Capitals & General Static GK]
-<!-- Q-MAP: Q1: [Chapter Context: 18. Countries, Capitals & General  | Q2: 161. Quiz - https://affairscloud.com/current-affairs | Q3: 162. Where is Serum Institute of India located? → Pu | Q4: 163. Quiz - https://affairscloud.com/current-affairs | Q5: 164. Quiz - https://affairscloud.com/current-affairs | Q6: 165. Quiz - https://affairscloud.com/current-affairs | Q7: 166. Quiz - https://affairscloud.com/current-affairs | Q8: 167 -->
+<!-- Q-MAP: #1: [Chapter Context: 18. Countries, Capitals & General… | Q164: Quiz - https://affairscloud.com/current-a…→Q9 | Q167: Quiz - https://affairscloud.com/banking-a…→Q9 | Q171: Quiz - https://affairscloud.com/current-a…→Q17 | Q175: Quiz - https://affairscloud.com/current-a…→Q16 | Q178: Quiz - https://affairscloud.com/current-a…→Q18 | Q182: Quiz - https://affairscloud.com/current-a…→Q2 | Q186: The Hollongi airport is situated in…→Arunachal Pradesh | Q189: The first Indian woman governor→Sarojini Naidu | Q193: Which of the following city is known as…→Chennai | Q197: The Capital of Iran→Tehran | Q200: The capital of Egypt→Cairo | Q204: Angelique Kerber hails from→Germany | Q208: Vikram Solar Limited is an Indian…→Kolkata | Q211: General Awareness Questions asked in…→October 13 | Q215: The second-largest tobacco-producing…→India | Q219: The Capital of Laos→Vientiane | Q222: Indian Institute of Biotechnology is…→Hyderabad | Q226: PLA is the name of the Army of which…→China (PLA- People's… | Q230: Indonesia capital→Jakarta | Q233: Indian Institute of Astrophysics→Bengauluru | Q237: The name of Odisha Cyclone→Fani -->
 
 ## [Chapter Context: 18. Countries, Capitals & General Static GK]
 

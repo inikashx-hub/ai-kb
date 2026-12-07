@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch10-science-technology-defence (Part 2/2 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [core] Weak Areas & Mistake Radar (`0.54`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Weak%20Areas%20%26%20Mistake%20Radar.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 24/35 · 10. Science, Technology & Defence]
-<!-- Q-MAP: Q1: [Chapter Context: 10. Science, Technology & Defence] | Q2: 120. WHO assigns Greek letters to COVID-19 variants, | Q3: 121. Who is the Comet C/2021 A1 that recently (in De | Q4: 122. Which of the following technologies is used in  | Q5: 123. What is the name of India's 1st Indigenous pist | Q6: 124. Which country is planning to set-up a Nuclear r | Q7: 125. Question related to CNG Tractor → Content - htt | Q8: 126 -->
+<!-- Q-MAP: #1: [Chapter Context: 10. Science, Technology & Defence] | Q124: Which country is planning to set-up a…→USA | Q130: Prime Minister Narendra Modi launched…→Kevadia | Q135: Which technology is used in the arogya…→Bluetooth and GPS… | Q141: The FAME II Scheme was launched by the…→Internal Combustion… | Q146: Which organisation will build 5 young…→DRDO. | Q151: The Indian Coast Guard ship CGS C-452…→Larsen & Toubro Limited | Q157: Which becomes India's first metro to…→Delhi Metro | Q162: Mission Sakthi is a Project of DRDO with→ISRO | Q167: OPERATION SUNRISE→2, a three-week-long… | Q173: Akademik Lomonosov, the world's first…→Russia. | Q178: The Simbex exercise was held between→Indian Navy and the… | Q184: What is the name of Chandrayaan 2 lander?→Vikram | Q189: The second edition of the India-Myanmar…→Chandigarh. | Q194: Recently, INS Khanderi was commissioned…→Mazagaon Docks, Mumbai | Q200: Which country tested an unarmed…→USA | Q205: The Indian Navy launched fourth Stealth…→'INS Vela' at… | Q211: India has signed Rs.200 crore deal with…→Russia | Q216: Which has become the first-ever metro…→Delhi Metro -->
 
 ## [Chapter Context: 10. Science, Technology & Defence]
 

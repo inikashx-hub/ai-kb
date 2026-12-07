@@ -1,16 +1,11 @@
-# Subject Pack: document-bf3f-ch01-rbi-monetary-policy (Part 3/3 · Oldest-First)
-
-## 🔗 Related
-- [core] Preparation Timeline (`0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
+# Subject Pack: document-bf3f-ch01-rbi-monetary-policy-224-qs (Part 3/3 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 3/35 · 1. RBI & Monetary Policy]
-<!-- Q-MAP: Q1: [Chapter Context: 1. RBI & Monetary Policy] | Q2: 201. The current Bank rate? → 6% - Covered in ACThe  | Q3: 202. The maximum number of Deputy Governors that can | Q4: 203. The Reserve Bank of India (RBI) banned 500 and  | Q5: 204. The bi-monthly policy is decided by which of th | Q6: 205. General Awareness Questions asked in RBI Grade  | Q7: 206. The Reserve Bank of India (RBI) announced a min | Q8: 207. The res -->
+## FILE: `chats/document.md` [Part 3/35 · 1. RBI & Monetary Policy 224 Qs]
+<!-- Q-MAP: #1: [Chapter Context: 1. RBI & Monetary Policy 224 Qs] | Q201: The current Bank rate?→6% - Covered in ACThe… | Q203: The Reserve Bank of India (RBI) banned…→demonetization | Q204: The bi-monthly policy is decided by…→RBI | Q205: General Awareness Questions asked in RBI…→November 9, 2019 Exam… | Q207: The reserve bank of India has introduced…→Central Information… | Q208: Which will be India's 1st bank to link…→SBI | Q209: Repo rate is decided by which of the…→RBI | Q211: Which of the following is to regulate…→RBI | Q212: In dPCR, C stands for→Credit, digital Public… | Q213: An Internal Working Group of Reserve…→6 PM | Q215: In PCR, P stands for→Public Credit Registry | Q216: Which of the following is to regulate…→RBI | Q217: Residential Asset Price Monitoring…→RBI | Q219: RBI sets up committee for the…→-Harsh Vardan | Q220: The Reserve Bank of India (RBI) board…→for improving… | Q221: Reserve Bank of India (RBI) has launched…→Complaint Management… | Q223: Which of the following has recently…→RBI | Q224: The leverage ratio stands reduced to how…→4%(3.5% for other banks) -->
 
-## [Chapter Context: 1. RBI & Monetary Policy]
+## [Chapter Context: 1. RBI & Monetary Policy 224 Qs]
 
 201. **The current Bank rate?**
 

@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch02-banking-financial-awareness (Part 3/6 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 6/35 · 2. Banking & Financial Awareness]
-<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 237. Negotiable Instrument Act → Not provided in sou | Q3: 238. Nation housing Act → Not provided in source | Q4: 239. Which of the following launched India's first t | Q5: 240. The minimum capital requirements of Foreign Rei | Q6: 241. The Walk-in / Non-customer can remit upto \_\_\ | Q7: 242. Under the notified changes in the prevention of | Q8: 243. Mut -->
+<!-- Q-MAP: #1: [Chapter Context: 2. Banking & Financial Awareness] | Q244: With regards to Deposit Insurance and…→Not provided in source | Q251: AMFI is an association of \_\_\_ AMC?→43 | Q259: USSD is a popular mobile banking…→-Unstructured… | Q266: Which is the 1st Small Finance Bank…→-AU SFB | Q274: Which of the following can't open a…→(Options: Municipal… | Q281: As per the new SEBI guidelines on…→1/3rd | Q289: Affairscloud Excluded News→1 (Q27) | Q296: What is the other name of NARCL?→Bad Bank | Q304: The Term 'TREDS' related to\_\_\_\_\_…→Not provided in source | Q312: General Awareness Questions: 50 Collected→40 Covered - Level: Easy | Q319: Which Bank recently (in Dec'20) opened…→ICICI | Q327: Quiz - Feb 9 Quiz→Q9 | Q334: Quiz - CA Quiz Feb 2→Q10 | Q342: Which is the New Health Insurance Policy…→Mashak rakshak | Q349: What is the name of the App launched by…→DakPay | Q357: What percent of the total Project Cost…→Not provided in source | Q364: The National Asset Reconstruction…→Bad Loan (NPA) | Q372: Which company is part of the Hinduja…→Ashok Leyland -->
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
 

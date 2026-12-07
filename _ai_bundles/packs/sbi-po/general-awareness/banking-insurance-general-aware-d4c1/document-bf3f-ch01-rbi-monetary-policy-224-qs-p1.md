@@ -1,14 +1,9 @@
-# Subject Pack: document-bf3f-ch01-rbi-monetary-policy (Part 1/3 · Oldest-First)
-
-## 🔗 Related
-- [core] Preparation Timeline (`0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
+# Subject Pack: document-bf3f-ch01-rbi-monetary-policy-224-qs (Part 1/3 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 1/35 · 1. RBI & Monetary Policy]
-<!-- Q-MAP: Q1: AffairsCloud Self Evaluation Archive · Topic-Wise Pr | Q2: Included Topic Chapters | Q3: 1. RBI & Monetary Policy (224) 02. Banking & Financi | Q4: 3. Indian Economy & Union Budget (156) 04. Governmen | Q5: 5. Appointments & Resignations (139) 06. Awards & Ho | Q6: 7. Summits, Conferences & Events (88) 08. Reports, I | Q7: 9. MoUs, Partnerships & Acquisitions (135) 10. Scien | Q8: 11. Sports & Championships (159) -->
+## FILE: `chats/document.md` [Part 1/35 · 1. RBI & Monetary Policy 224 Qs]
+<!-- Q-MAP: #1: AffairsCloud Self Evaluation Archive · Topic-Wise… | Q13: Important Days & Themes (77) 14. International… | Q4: Government Schemes & Initiatives | Q12: Books, Authors & Obituaries | Q1: RBI & Monetary Policy 224 Qs | Q7: At what frequency does the Reserve Bank…→Annually | Q13: What is the minimum maturity period of a…→7 days | Q20: RBI guidelines on Guarantee and…→Not provided in source | Q27: Reserve Bank of India put into…→\`All of the Above… | Q34: Under the Retail Direct Scheme how many…→1 | Q40: Which of the following banks is not…→Applicable to… | Q46: RBI increased upper limit offline…→Rs.500 | Q53: What is the target for the Small Finance…→75% of total credit | Q60: Which of the following is not included…→Gift or donation… | Q66: What is the Base Year of Digital…→March 2018 | Q73: Question related to Statutory Liquidity…→Content - Covered… | Q80: What is the aim of the Udgam Portal that…→Settle the Unclaimed… | Q87: RBI released an update on measuring…→Capital | Q93: Which of the following statements…→The Reserve Bank of… | Q100: RBI has expanded the range of products…→For how many years the… -->
 
 **AFFAIRSCLOUD SELF EVALUATION ARCHIVE**
 

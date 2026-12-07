@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch02-banking-financial-awareness (Part 6/6 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 9/35 · 2. Banking & Financial Awareness]
-<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 622. According to the Insurance regulator, IRDAI dat | Q3: 623. The Reserve Bank of India has allowed Asset Rec | Q4: 624. A type of risk that is not under your control a | Q5: 625. Which bank becomes the first foreign bank to op | Q6: 626. Which of the following bank to set up 50bn 'bad | Q7: 627. In SFIO, F stands for → Serious Fraud Investiga | Q8: 628. -->
+<!-- Q-MAP: #1: [Chapter Context: 2. Banking & Financial Awareness] | Q622: According to the Insurance regulator…→Rs 15,166.47 crore | Q623: The Reserve Bank of India has allowed…→Cash | Q625: Which bank becomes the first foreign…→Standard Chartered Bank | Q626: Which of the following bank to set up…→Deutsche Bank | Q627: In SFIO, F stands for→Serious Fraud… | Q628: Which of the following is a pooled…→Fund of Funds (FOF) | Q630: The chance that an unexpected change in…→Interest rate risk | Q631: A person buys or sells stock based on…→Insider trading | Q632: Which of the following is a situation…→Contango | Q633: The fifth character of IFSC Code is 0…→future use. | Q635: NCLAT order on Essar Steel has rewritten…→National Company Law… | Q636: The Priority Sector Lending…→e-Kuber | Q637: Eligible investors to invest in SGB…→individuals, HUFs… | Q638: A \_\_\_\_ will be set up in the current…→Credit Guarantee… | Q640: Which bank introduces home loans linked…→SBI | Q641: Interest rates on small saving schemes…→before the end of… | Q642: The name of Facebook's cryptocurrency…→Libra -->
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
 

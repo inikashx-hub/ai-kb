@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch13-important-days-themes (Part 1/1 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.55`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 28/35 · 13. Important Days & Themes]
-<!-- Q-MAP: Q1: 13. Important Days & Themes 77 Qs | Q2: 1. When is World Water Day observed every year to ra | Q3: 2. National Youth Day is celebrated on which date ?  | Q4: 3. When is Human Rights Day observed annually to com | Q5: 4. On which date is the United Nations' Internationa | Q6: 5. UN State Day - Which day is observed for the Inta | Q7: 6. International women's day ? → 8 March | Q8: 7. On which date was the first Fou -->
+<!-- Q-MAP: Q13: Important Days & Themes 77 Qs | Q4: On which date is the United Nations'…→December 20 | Q8: What was the theme of the 18th Pravasi…→"Diaspora's contributio… | Q12: On which date is World Football Day…→25th May | Q16: When will be World Bee Day annually…→May 20, 2024. | Q20: Which country's girls and women is the…→-Afghanistan | Q24: When was Bihar Diwas 2022 observed?→22nd March 2022 | Q28: Rashtriya Ekta Diwas (National Unity…→Not provided in source | Q32: When is the National Statistics Day…→29th June | Q36: World Population Day is observed…→11th July | Q41: The Civil Services Day observed on ?→21st April | Q45: National Air Force Day was Observed on…→88th Anniversary | Q49: The World Students Day is celebrated on…→15th October | Q53: National Youth Day→January 12 | Q57: International day of drug abuse and…→26 June | Q61: World Piano Day→March 29 | Q65: The theme of World Teacher's Day 2019?→Young Teacher: The… | Q69: International diabetes day is celebrated…→November 14th | Q73: The theme for Road Safety Week 2019→"Sadak Suraksha-Jeevan… | Q77: International Workers' Day→May 1 -->
 
 13. **Important Days & Themes** **77 Qs**
 

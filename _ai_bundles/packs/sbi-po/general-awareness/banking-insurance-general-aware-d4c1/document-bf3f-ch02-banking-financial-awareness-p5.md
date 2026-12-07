@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch02-banking-financial-awareness (Part 5/6 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 8/35 · 2. Banking & Financial Awareness]
-<!-- Q-MAP: Q1: [Chapter Context: 2. Banking & Financial Awareness] | Q2: 506. General Awareness and Insurance Awareness Quest | Q3: 507. Which of the following became the second-larges | Q4: 508. IGMS stands for → Integrated Grievance Manageme | Q5: 509. Who among the following is considered as the pr | Q6: 510. TPA stands for → Third-Party Administrator | Q7: 511. NAV stands for → Net Asset Value | Q8: 512. FPR stands for → Fi -->
+<!-- Q-MAP: #1: [Chapter Context: 2. Banking & Financial Awareness] | Q512: FPR stands for→First Premium Receipt | Q519: Which among the following can be…→A. Bank deposits B… | Q525: The committee head of the merger of the…→Finance Minister Arun… | Q532: The validity of a cheque→3 months | Q539: Bharosa Saving Accounts is launched by…→Airtel Payments Bank | Q546: I in "CIC" stands for→Investment, Core… | Q553: A type of long-term debt issued by a…→Convertible debentures | Q560: Name the bank that has 3 joint owners…→Regional Rural… | Q566: Name the Act under which Private Banks…→Banking Regulation… | Q573: Retail Banking refers to the provision…→individual customers | Q580: Airbnb will invest $100mn in Indian…→Hospitality service. | Q587: Where is the headquarters of Credit…→Bengaluru | Q594: Among the following which bank is about…→OBC & United Bank of… | Q601: The unified payments interface-based…→50 crores | Q607: The Digi smart card is launched from…→Standard Chartered Bank | Q614: Commercial paper, in the global…→270 days | Q621: A bond with no maturity date is known as→Perpetual bond -->
 
 ## [Chapter Context: 2. Banking & Financial Awareness]
 

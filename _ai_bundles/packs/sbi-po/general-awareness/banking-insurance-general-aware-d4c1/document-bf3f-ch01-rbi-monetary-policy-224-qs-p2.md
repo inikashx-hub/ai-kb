@@ -1,16 +1,11 @@
-# Subject Pack: document-bf3f-ch01-rbi-monetary-policy (Part 2/3 · Oldest-First)
-
-## 🔗 Related
-- [core] Preparation Timeline (`0.61`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.60`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.57`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
+# Subject Pack: document-bf3f-ch01-rbi-monetary-policy-224-qs (Part 2/3 · Oldest-First)
 
 
 ---
-## FILE: `chats/document.md` [Part 2/35 · 1. RBI & Monetary Policy]
-<!-- Q-MAP: Q1: [Chapter Context: 1. RBI & Monetary Policy] | Q2: 101. The Reserve Bank of India (RBI) increased the m | Q3: 102. The Reserve Bank of India (RBI) has imposed a p | Q4: 103. The RBI has asked which type of banks to ensure | Q5: 104. Statement Question based RBI tokenization. → No | Q6: 105. In April 2022, RBI's MPC released the 1st bi-mo | Q7: 106. Which of the following can issue Certificate of | Q8: 107. Accordi -->
+## FILE: `chats/document.md` [Part 2/35 · 1. RBI & Monetary Policy 224 Qs]
+<!-- Q-MAP: #1: [Chapter Context: 1. RBI & Monetary Policy 224 Qs] | Q106: Which of the following can issue…→Options are SFB, AIFI… | Q111: RBI observes Financial Literacy Week…→2016 | Q117: Which is the only bank that is currently…→-Central Bank of India | Q122: State Development Loans (SDLs)→Not provided in source | Q128: Name of the SupTech app that has…→to improve the… | Q133: RBI implemented Central Bank Digital…→Secondary trade in… | Q139: Statement type question about e-rupee→Not provided in source | Q144: What is the GDP growth estimated by RBI…→10.5% | Q150: Under the Resolution Framework 2.0, RBI…→Rs 50 crore | Q156: Which organisation released the National…→RBI | Q161: Related to features of PIDF (Payment…→-Tier-3 to Tier-6… | Q167: As per Payments system vision 2019-2021…→8707 crore. | Q172: RBI has increased the timeline for the…→the | Q178: RBI released a draft framework for…→Payment Systems… | Q183: On tap Long term repo rate(TLTRO) ?→Rs 1 lakh cr | Q189: Who heads the 6-member taskforce on the…→TN Manoharan | Q194: Reverse repo rate of RBI→6.25% | Q200: Financial Stability Report is issued by→RBI -->
 
-## [Chapter Context: 1. RBI & Monetary Policy]
+## [Chapter Context: 1. RBI & Monetary Policy 224 Qs]
 
 101. **The Reserve Bank of India (RBI) increased the minimum amount for offering Non-Callable Term Deposits (TDs) from Rs 15 lakh to \_\_\_\_\_\_\_.-Rs 1 crore**
 

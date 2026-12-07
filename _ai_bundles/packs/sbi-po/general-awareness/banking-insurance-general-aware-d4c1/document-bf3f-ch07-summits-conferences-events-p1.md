@@ -1,14 +1,9 @@
 # Subject Pack: document-bf3f-ch07-summits-conferences-events (Part 1/1 · Oldest-First)
 
-## 🔗 Related
-- [core] Preparation Timeline (`0.58`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Preparation%20Timeline.md
-- [core] Mock Scoreboard (`0.56`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/Mock%20Scoreboard.md
-- [english] Adjectives · Concepts (`0.54`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/chat-adjectives-1863-p1.md
-
 
 ---
 ## FILE: `chats/document.md` [Part 18/35 · 7. Summits, Conferences & Events]
-<!-- Q-MAP: Q1: 7. Summits, Conferences & Events 88 Qs | Q2: 1. Which country hosted the inaugural International  | Q3: 2. In which city was the 17th BRICS Summit, held und | Q4: 3. World Green Economy Summit 2025 held in \_\_\_\_\ | Q5: 4. Maritime week 2025 held in which state? → Mumbai, | Q6: 5. What is the theme of the 55th Annual Meeting of t | Q7: 6. The G20 summit in 2025 is held in \_\_\_\_\_\_\_\ | Q8: 7. Which country  -->
+<!-- Q-MAP: Q7: Summits, Conferences & Events 88 Qs | Q5: What is the theme of the 55th Annual…→"Collaboration for the… | Q10: Where is 1st Nuclear Energy Summit 2024…→Brussels, Belgium | Q15: The 3rd global initiative led by India…→Biofuels Alliance | Q20: Which country will host the COP29?→Azerbaijan | Q24: Which city is the Cultural & Tourism…→-Varanasi, Uttar Pradesh | Q29: The G-20 summit will be hosted by India…→2023 | Q34: The inauguration of new buildings of…→Jhansi, Uttar Pradesh | Q39: The Commonwealth Finance Ministers…→Washington D.C, US | Q44: Prime Minister Narendra Modi inaugurated…→New York | Q49: G-20 summit 2020 will host by→Saudi Arabia | Q54: 2019 BRICS summit→Brazil | Q59: Dr. Subrahmanyam Jaishankar, External…→Thailand | Q64: SCO summit 2019 was held in→Kyrgyzstan | Q68: The 8th Regional Comprehensive Economic…→Beijing, China. | Q73: Which country takes the presidency of…→India | Q78: The G7 meet for the year 2020 will be…→the USA | Q83: The International Cooperative Trade fair…→2019 (It will be held… | Q88: Which state to host 10th National…→Tripura -->
 
 7. **Summits, Conferences & Events** **88 Qs**
 

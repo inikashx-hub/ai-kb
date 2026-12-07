@@ -11,6 +11,8 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
+from kb_parse import extract_toc_chapters, match_known_chapter, strip_md_noise
+
 try:
     from zoneinfo import ZoneInfo
 except ImportError:
@@ -1196,87 +1198,7 @@ def run_topic_mastery_folding(
 
 # ===== JOB 2: Pre-Cached KB Compendium Chapter Pattern Analyzer =====
 
-def strip_md_noise(line: str) -> str:
-    s = re.sub(r"<[^>]+>", " ", line)
-    s = re.sub(r"^[#>*`\-\s]+", "", s)
-    s = re.sub(r"[*`]+$", "", s)
-    return " ".join(s.replace("**", "").split())
-
-
-def _isolate_toc_region(body: str) -> str:
-    head = body[:32_000]
-    m_start = re.search(r"(?im)^.*\b(?:table of contents|included topic chapters)\b.*$", head)
-    region = head[m_start.end():] if m_start else head
-    m_qa = re.search(r"(?im)(?:\bAnswer\s*:|^#{1,4}\s*(?:Q\.?\s*1\b|Chapter\s+1\b))", region)
-    if m_start and m_qa:
-        region = region[:m_qa.start()]
-    elif not m_start:
-        m_ans = re.search(r"(?im)\bAnswer\s*:", region)
-        if m_ans:
-            region = region[:m_ans.start()]
-    return region[:28_000]
-
-
-def extract_toc_chapters(body: str) -> list[tuple[int, str]]:
-    toc_region = _isolate_toc_region(body)
-    # Split lines and multi-column TOC separators deterministically (O(N), no regex backtracking)
-    chunks: list[str] = []
-    for line in toc_region.splitlines():
-        for part in re.split(r"\s*\|\s*| {2,}|\t+", line):
-            s = part.strip()
-            if s:
-                chunks.append(s)
-    raw: list[tuple[str, str]] = []
-    toc_item_re = re.compile(
-        r"^(0?[1-9]\d{0,2})\.\s+([A-Z][A-Za-z0-9&,'/():–\- ]{4,88}?)(?:\s*\(\d+\)|\s*/\s*\d+\s*Qs.*)?$"
-    )
-    for chunk in chunks:
-        # Handle inline multi-entry TOC lines without pipe/double-space delimiters
-        sub_chunks = re.split(r"(?<=\S)\s+(?=\d{1,3}\.\s+[A-Z])", chunk)
-        for sub in sub_chunks:
-            m_it = toc_item_re.match(sub.strip())
-            if m_it:
-                raw.append((m_it.group(1), m_it.group(2)))
-    by_num: dict[int, str] = {}
-    for num_str, title_str in raw:
-        num = int(num_str)
-        clean = " ".join(title_str.split()).strip(" .:-|")
-        low = clean.lower()
-        if (
-            len(clean) >= 5
-            and "answer:" not in low
-            and "?" not in clean
-            and " exam " not in low
-            and not re.match(r"^(?:which|what|who|when|where|why|how|name|find)\b", low)
-        ):
-            if num not in by_num or len(clean) > len(by_num[num]):
-                by_num[num] = clean
-    chapters = sorted(by_num.items())
-    return chapters if len(chapters) >= 3 else []
-
-
-def match_known_chapter(line: str, known_chapters: list[tuple[int, str]]) -> tuple[int, str, str] | None:
-    stripped = line.lstrip()
-    is_heading = stripped.startswith("#")
-    cleaned = strip_md_noise(line)
-    if not cleaned or len(cleaned) > 140:
-        return None
-    low = cleaned.lower()
-    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
-        return None
-
-    hits = []
-    suffix = r"(?:\s*(?:\(\d+(?:\s*Qs?)?\)|[/\-–—|:]\s*\d+\s*Qs?.*|\d+\s*Qs?(?:\s+p\.\s*\d+)?))?$"
-    for num, ch_name in known_chapters:
-        esc = re.escape(ch_name)
-        pat_numbered = rf"^(?:chapter\s+)?0?{num}[.:\-–]\s+{esc}{suffix}"
-        pat_exact = rf"^{esc}{suffix}"
-        if re.match(pat_numbered, cleaned, re.IGNORECASE) or (
-            (is_heading or len(cleaned) <= len(ch_name) + 28)
-            and re.match(pat_exact, cleaned, re.IGNORECASE)
-        ):
-            hits.append((num, f"{num}. {ch_name}", ch_name))
-    return hits[0] if len(hits) == 1 else None
+# strip_md_noise, extract_toc_chapters, and match_known_chapter imported from kb_parse
 
 
 def is_non_chat_compendium(text: str) -> bool:

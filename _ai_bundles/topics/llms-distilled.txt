@@ -1,7 +1,7 @@
 # Subject Index: distilled
 
-- All Distilled Knowledge (All Subjects) (5 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p1.md
+- All Distilled Knowledge (All Subjects) (6 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p1.md
 - Distilled — English (1 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-english/distilled-english-p1.md
 - Distilled — General Awareness (1 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-general-awareness/distilled-general-awareness-p1.md
-- KB Examiner Pattern Analyses (Pre-Cached) (4 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p1.md
+- KB Examiner Pattern Analyses (Pre-Cached) (6 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p1.md
 - Distilled — Miscellaneous (1 part(s)): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous/distilled-miscellaneous-p1.md

@@ -13,6 +13,12 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from kb_parse import (
+    extract_toc_chapters,
+    match_known_chapter as _kb_match_known_chapter,
+    strip_md_noise,
+)
+
 try:
     from zoneinfo import ZoneInfo
 except ImportError:
@@ -360,62 +366,9 @@ def normalize_stem(rel_path: str) -> str:
     return stem
 
 
-def strip_md_noise(line: str) -> str:
-    s = re.sub(r"<[^>]+>", " ", line)
-    s = re.sub(r"^[#>*`\-\s]+", "", s)
-    s = re.sub(r"[*`]+$", "", s)
-    return " ".join(s.replace("**", "").split())
-
-
-def extract_toc_chapters(body: str) -> list[tuple[int, str]]:
-    head = body[:45_000]
-    raw = re.findall(
-        r"\b(0?[1-9]|[1-9]\d|1\d\d)\.\s+([A-Z][A-Za-z0-9&,'/+\-%:()\s]{1,75}?)(?=\s*\(\d+(?:\s*Qs?)?\)|\s+(?:0?[1-9]|[1-9]\d|1\d\d)\.\s+[A-Z]|\n|$)",
-        head,
-    )
-    by_num: dict[int, str] = {}
-    for num_str, title_str in raw:
-        num = int(num_str)
-        clean = " ".join(title_str.split()).strip(" .:-")
-        low = clean.lower()
-        if (
-            len(clean) >= 2
-            and "answer:" not in low
-            and "?" not in clean
-            and " exam " not in low
-            and not re.match(r"^(?:which|what|who|when|where|why|how|name|find)\b", low)
-        ):
-            if num not in by_num or len(clean) > len(by_num[num]):
-                by_num[num] = clean
-    chapters = sorted(by_num.items())
-    return chapters if len(chapters) >= 3 else []
-
-
 def match_known_chapter(line: str, known_chapters: list[tuple[int, str]]) -> tuple[int, str] | None:
-    stripped_raw = line.strip()
-    is_md_heading = stripped_raw.startswith("#") or (
-        len(stripped_raw) >= 4 and stripped_raw.startswith("**") and stripped_raw.endswith("**")
-    )
-    cleaned = strip_md_noise(line)
-    if not cleaned or len(cleaned) > 140:
-        return None
-    low = cleaned.lower()
-    if "answer:" in low or cleaned.endswith("?") or " exam " in low:
-        return None
-    if re.match(r"^(?:Q\d+|\d{1,4}\))", cleaned, re.IGNORECASE):
-        return None
-
-    hits = []
-    suffix = r"(?:\s*(?:\(\d+(?:\s*Qs?)?\)|[/\-–—|:]\s*\d+\s*Qs?.*|\d+\s*Qs?(?:\s+p\.\s*\d+)?))?"
-    for num, ch_name in known_chapters:
-        esc = re.escape(ch_name)
-        if is_md_heading:
-            pat = rf"^(?:(?:Chapter\s+)?0?{num}[.:\-–]\s+)?{esc}{suffix}$"
-        else:
-            pat = rf"^(?:Chapter\s+)?0?{num}(?:\.\s+|\s*[:\-–]\s*){esc}{suffix}$"
-        if re.match(pat, cleaned, re.IGNORECASE):
-            hits.append((num, f"{num}. {ch_name}"))
-    return hits[0] if len(hits) == 1 else None
+    hit = _kb_match_known_chapter(line, known_chapters)
+    return (hit[0], hit[1]) if hit else None
 
 
 def is_non_chat_compendium(text: str) -> bool:
