@@ -1,13 +1,7 @@
 {
-  "pacific_date": "2026-12-06",
-  "counts": {
-    "gemini-4-hydrogen": 14,
-    "gemini-embedding-2": 35,
-    "gemini-3.6-flash": 2,
-    "gemini-3.8-flash-tts": 2,
-    "gemini-3.8-flash": 1
-  },
+  "pacific_date": "2026-12-07",
+  "counts": {},
   "exhausted": {},
-  "updated_at": "2026-12-07T05:54:33Z",
+  "updated_at": "2026-12-07T09:10:31Z",
   "rpm_429s": {}
 }
