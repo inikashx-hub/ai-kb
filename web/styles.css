@@ -1098,7 +1098,7 @@ input:checked + .slider:before {
 
 .tutor-grid {
   display: grid;
-  grid-template-columns: 270px minmax(0, 1.35fr) minmax(320px, 1fr);
+  grid-template-columns: 284px minmax(0, 1.35fr) minmax(320px, 1fr);
   gap: 12px;
   align-items: start;
 }
@@ -1118,9 +1118,15 @@ input:checked + .slider:before {
 
 .tutor-panel-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+}
+
+.tutor-panel-head .btns {
+  width: auto;
+  flex-shrink: 0;
 }
 
 .tutor-pin-list,
@@ -1426,9 +1432,10 @@ input:checked + .slider:before {
 .artifact-inline-card {
   width: 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px 10px;
   padding: 10px 12px;
   margin: 8px 0;
   text-align: left;
@@ -1447,7 +1454,8 @@ input:checked + .slider:before {
 }
 
 .artifact-inline-title {
-  flex: 1;
+  flex: 1 1 180px;
+  min-width: 140px;
   font-weight: 600;
   font-size: 0.84rem;
   color: var(--text);
@@ -1729,4 +1737,80 @@ input:checked + .slider:before {
     margin-left: 10px;
   }
 }
+
+/* Gemini Decision-1 Calibrated Rubric Card */
+.coach-box.rubric-mode {
+  white-space: normal;
+}
+
+.rubric-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.rubric-score-badge {
+  background: var(--surface-2);
+  border: 1px solid var(--ok);
+  color: var(--ok-text);
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.rubric-grid {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.rubric-row {
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+
+.rubric-row-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rubric-bar-track {
+  height: 6px;
+  background: #070c16;
+  border-radius: 4px;
+  overflow: hidden;
+  margin: 4px 0;
+}
+
+.rubric-bar-fill {
+  height: 100%;
+  background: var(--ok);
+  border-radius: 4px;
+}
+
+.rubric-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.rubric-err {
+  color: var(--danger-text);
+  font-weight: 600;
+}
+
 

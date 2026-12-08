@@ -300,9 +300,24 @@ async function fetchJsonCached(relPath) {
   return null;
 }
 
+function getGeneralShardList() {
+  if (Array.isArray(catalogObj?.general_shards) && catalogObj.general_shards.length) {
+    return catalogObj.general_shards;
+  }
+  if (catalogObj?.general_idx) {
+    return [{ idx_path: catalogObj.general_idx, vecs_path: catalogObj.general_vecs || null }];
+  }
+  return [];
+}
+
 async function ensureSearchBootstrap() {
   if (!catalogObj) catalogObj = await fetchJsonCached("_ai_bundles/idx/catalog.json");
-  if (!shardCache["_ai_bundles/idx/general.json"]) await fetchJsonCached("_ai_bundles/idx/general.json");
+  const generalShards = getGeneralShardList();
+  await Promise.all(
+    generalShards
+      .filter(s => s?.idx_path && !shardCache[s.idx_path])
+      .map(s => fetchJsonCached(s.idx_path))
+  );
   if (!fdeRouterObj && catalogObj?.fde_router) fdeRouterObj = await fetchJsonCached(catalogObj.fde_router);
 }
 
@@ -1698,20 +1713,25 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     targetTopics = allTopics.slice(0, 2);
   }
 
+  const generalShards = !activeSearchTopicKey ? getGeneralShardList() : [];
   await Promise.all(
     targetTopics.map(async t => {
       await fetchJsonCached(t.idx_path);
       if (queryVecs && t.vecs_path) await fetchJsonCached(t.vecs_path);
-    })
+    }).concat(
+      generalShards.map(async s => {
+        if (s?.idx_path) await fetchJsonCached(s.idx_path);
+        if (queryVecs && s?.vecs_path) await fetchJsonCached(s.vecs_path);
+      })
+    )
   );
-  if (queryVecs && catalogObj?.general_vecs) await fetchJsonCached(catalogObj.general_vecs);
   if (mySeq !== searchSeq) return;
 
   const activePools = [];
   targetTopics.forEach(t => activePools.push([t.idx_path, t.vecs_path]));
-  if (!activeSearchTopicKey && catalogObj?.general_idx) {
-    activePools.push([catalogObj.general_idx, catalogObj.general_vecs]);
-  }
+  generalShards.forEach(s => {
+    if (s?.idx_path) activePools.push([s.idx_path, s.vecs_path || null]);
+  });
 
   const rawItems = [];
   activePools.forEach(([idxPath, vecsPath]) => {
@@ -2280,7 +2300,7 @@ function loadProjectThreads() {
     const arr = JSON.parse(safeGet(PROJECT_THREADS_KEY, "[]"));
     if (Array.isArray(arr)) parsed = arr;
   } catch {}
-  tutorThreadsCache = ensureCoordinatorThread(parsed, todayIso());
+  tutorThreadsCache = ensureCoordinatorThread(parsed, todayIso(), { normalizeInterrupted: true });
   return tutorThreadsCache;
 }
 
@@ -2425,9 +2445,13 @@ async function retrieveProjectSources(queryText, topicScopeKey = "") {
       targetTopics = allTopics.slice(0, 2);
     }
 
-    await Promise.all(targetTopics.map(t => fetchJsonCached(t.idx_path)));
+    const generalShards = !topicScopeKey ? getGeneralShardList() : [];
+    await Promise.all([
+      ...targetTopics.map(t => fetchJsonCached(t.idx_path)),
+      ...generalShards.filter(s => s?.idx_path && !shardCache[s.idx_path]).map(s => fetchJsonCached(s.idx_path)),
+    ]);
     const pools = targetTopics.map(t => t.idx_path);
-    if (!topicScopeKey && catalogObj?.general_idx) pools.push(catalogObj.general_idx);
+    generalShards.forEach(s => { if (s?.idx_path) pools.push(s.idx_path); });
 
     const rawItems = [];
     pools.forEach(p => {
@@ -2964,6 +2988,7 @@ function renderTutorConversation() {
         <span class="meta-tag ${msg.role === "user" ? "accent" : msg.isError ? "err" : "hit"}">${roleLabel}</span>
         <div class="tutor-msg-head-right">
           ${branchNavHtml}
+          ${msg.modelUsed ? `<span class="meta">${escapeHtml(msg.modelUsed)}${msg.effectiveThinkingLevel ? ` · ${escapeHtml(msg.effectiveThinkingLevel)}` : ""}</span>` : (msg.effectiveThinkingLevel ? `<span class="meta">${escapeHtml(msg.effectiveThinkingLevel)}</span>` : "")}
           ${msg.sources?.length ? `<span class="meta tabular">${msg.sources.length} cited sources</span>` : ""}
         </div>
       </div>
@@ -3268,8 +3293,11 @@ async function executeThreadTurn(threadId, opts = {}) {
     }
 
     const historyMessages = getActiveThreadNodes(thread)
-      .filter(m => !m.isStreaming && !m.isError)
+      .filter(m => m.id !== modelNode.id && !m.isStreaming && !m.isError)
       .map(m => ({ role: m.role, text: m.text }));
+    while (historyMessages.length && historyMessages[historyMessages.length - 1].role === "model") {
+      historyMessages.pop();
+    }
 
     const resp = await fetch(resolveSiteUrl("api/project/chat"), {
       method: "POST",
@@ -3318,6 +3346,13 @@ async function executeThreadTurn(threadId, opts = {}) {
         let obj = null;
         try { obj = JSON.parse(jStr); } catch { continue; }
         if (obj.error) throw new Error(obj.error);
+        if (obj.meta) {
+          if (obj.meta.model) modelNode.modelUsed = obj.meta.model;
+          modelNode.fallbackFrom = obj.meta.fallbackFrom || "";
+          if (obj.meta.thinkingLevel && obj.meta.thinkingLevel !== (obj.meta.requestedThinkingLevel || thinkingLevel)) {
+            modelNode.effectiveThinkingLevel = obj.meta.thinkingLevel;
+          }
+        }
         if (obj.chunk) {
           fullText += obj.chunk;
           modelNode.text = fullText;
@@ -4000,7 +4035,11 @@ function refreshLiveCoachVisibility() {
   document.getElementById("blitzRunBtn").classList.toggle("hidden", !isRapid || blitzActive);
   document.getElementById("stopBlitzBtn").classList.toggle("hidden", !blitzActive);
   document.getElementById("aiAnalyzeBtn").classList.toggle("hidden", !(enabled && hasKey && lastAudioBlob && isRapid && !blitzActive));
+  const decScoreBtn = document.getElementById("decisionScoreBtn");
+  if (decScoreBtn) decScoreBtn.classList.toggle("hidden", !(lastAudioBlob && isRapid && !blitzActive));
   document.getElementById("blitzAuditBtn").classList.toggle("hidden", !(enabled && hasKey && blitzNotes.length > 0 && isRapid && !blitzActive));
+  const decBlitzBtn = document.getElementById("decisionBlitzBtn");
+  if (decBlitzBtn) decBlitzBtn.classList.toggle("hidden", !(blitzNotes.length > 0 && isRapid && !blitzActive));
 
   document.getElementById("lite4gStartBtn").classList.toggle("hidden", !(isLite4g && hasKey && !lite4gActive));
   document.getElementById("lite4gTurnBtn").classList.toggle("hidden", !(isLite4g && lite4gActive));
@@ -4168,8 +4207,12 @@ function initAudioAndSpeakingUI() {
   document.getElementById("stopDrillBtn").onclick = stopSpeakingDrill;
   document.getElementById("stopBlitzBtn").onclick = () => { blitzActive = false; stopSpeakingDrill(); };
   document.getElementById("aiAnalyzeBtn").onclick = analyzeSingleClip;
+  const decScoreBtn = document.getElementById("decisionScoreBtn");
+  if (decScoreBtn) decScoreBtn.onclick = scoreSingleWithDecision1;
   document.getElementById("blitzRunBtn").onclick = startSixQuestionBlitz;
   document.getElementById("blitzAuditBtn").onclick = auditBlitzSession;
+  const decBlitzBtn = document.getElementById("decisionBlitzBtn");
+  if (decBlitzBtn) decBlitzBtn.onclick = scoreBlitzWithDecision1;
 
   document.getElementById("lite4gStartBtn").onclick = startLite4gSession;
   document.getElementById("lite4gTurnBtn").onclick = toggleLite4gTurn;
@@ -4328,7 +4371,7 @@ async function analyzeSingleClip() {
   const key = safeGet(BROWSER_KEY_STORE, "").trim();
   if (!key || !lastAudioBlob) return;
   const box = document.getElementById("aiFeedbackBox");
-  box.classList.remove("hidden");
+  box.classList.remove("hidden", "rubric-mode");
   box.textContent = "Auditing answer clarity & 5s initiation...";
   const list = DATA.interview_scenarios || [];
   const sc = list[scenarioIdx % list.length];
@@ -4357,7 +4400,7 @@ async function auditBlitzSession() {
   const key = safeGet(BROWSER_KEY_STORE, "").trim();
   if (!key || !blitzNotes.length) return;
   const box = document.getElementById("aiFeedbackBox");
-  box.classList.remove("hidden");
+  box.classList.remove("hidden", "rubric-mode");
   box.textContent = `Uploading ${blitzNotes.length} compressed clips (~${Math.round(blitzNotes.reduce((a, b) => a + b.blob.size, 0) / 1024)} KB) for SBI PO Panel Audit...`;
   const parts = [{
     text: "You are an SBI PO Interview Panelist auditing a Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Banking/Logical sharpness, and give 1 sharper 2-sentence model reply:\n" +
@@ -4382,6 +4425,158 @@ async function auditBlitzSession() {
     } catch {}
   }
   box.textContent = "Blitz audit failed — check API key or network.";
+}
+
+function renderDecisionRubricCard(box, payload) {
+  box.classList.remove("hidden");
+  box.classList.add("rubric-mode");
+  const dims = Object.values(payload.dimensions || {});
+  const dimRows = dims.map(d => {
+    const pct = Math.max(0, Math.min(100, Math.round((d.score5 / 5) * 100)));
+    const confPct = Math.round((d.confidence || 0) * 100);
+    return `
+      <div class="rubric-row">
+        <div class="rubric-row-top">
+          <span>${escapeHtml(d.label)}</span>
+          <span class="tabular">${escapeHtml(d.score5.toFixed(2))}/5 · Conf ${confPct}%</span>
+        </div>
+        <div class="rubric-bar-track"><div class="rubric-bar-fill" style="width:${pct}%"></div></div>
+        ${d.topLevelLabel ? `<div class="meta">${escapeHtml(d.topLevelLabel)}</div>` : ""}
+      </div>`;
+  }).join("");
+  const chks = Object.values(payload.checks || {});
+  const flagHtml = chks.map(c => {
+    const isGood = c.key === "direct_answer_first" ? c.detected : !c.detected;
+    const pPct = Math.round((c.probability || 0) * 100);
+    return `<span class="meta-tag ${isGood ? "hit" : ""}">${escapeHtml(c.label)}: ${c.detected ? "Yes" : "No"} (${pPct}%)</span>`;
+  }).join("");
+  box.innerHTML = `
+    <div class="rubric-head">
+      <div>
+        <div class="title">Calibrated Rubric Evaluation (${escapeHtml(payload.model || "gemini-decision-1")})</div>
+        <div class="meta tabular">${escapeHtml(payload.title || "Practice Drill")} · Onset: ${payload.onsetDelaySec ?? "-"}s · Dur: ${payload.durationSec ?? "-"}s</div>
+      </div>
+      <div class="rubric-score-badge">${escapeHtml(Number(payload.overallScore5 || 0).toFixed(2))}/5.0</div>
+    </div>
+    <div class="rubric-grid">${dimRows}</div>
+    <div class="rubric-flags">${flagHtml}</div>
+    <div class="btns">
+      <button type="button" class="good-btn" id="applyCalibratedScoreBtn">Log Calibrated Score (${escapeHtml(payload.recommendedLogScore)}/5)</button>
+    </div>`;
+  const applyBtn = document.getElementById("applyCalibratedScoreBtn");
+  if (applyBtn) {
+    applyBtn.onclick = () => {
+      logPracticeScore(payload.recommendedLogScore);
+      flashBtn(applyBtn, "Logged ✓");
+    };
+  }
+}
+
+async function scoreSingleWithDecision1() {
+  if (!lastAudioBlob) return;
+  const box = document.getElementById("aiFeedbackBox");
+  const btn = document.getElementById("decisionScoreBtn");
+  box.classList.remove("hidden", "rubric-mode");
+  box.textContent = "Scoring audio against calibrated rubric (gemini-decision-1)...";
+  if (btn) btn.disabled = true;
+  try {
+    const list = DATA.interview_scenarios || [];
+    const sc = list[scenarioIdx % Math.max(1, list.length)] || { title: "Rapid-Fire", prompt: "Introduce yourself briefly." };
+    const audioB64 = await blobToBase64(lastAudioBlob);
+    const resp = await fetch(resolveSiteUrl("api/decisions/score-audio"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: sc.title,
+        prompt: sc.prompt,
+        mimeType: lastAudioMime,
+        audioB64,
+        onsetDelaySec: lastStartDelaySec,
+        durationSec: lastDurationSec,
+        initiationFocus: document.getElementById("initiationToggle").checked,
+      }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      box.innerHTML = `<div class="rubric-err">${escapeHtml(data.error || `Server returned HTTP ${resp.status}. Decision-1 requires the Node server with GEMINI_API_KEY configured.`)}</div>`;
+      box.classList.add("rubric-mode");
+      return;
+    }
+    renderDecisionRubricCard(box, data);
+  } catch (e) {
+    box.textContent = `Rubric scoring failed: ${e.message || "Network error"}`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function scoreBlitzWithDecision1() {
+  if (!blitzNotes.length) return;
+  const box = document.getElementById("aiFeedbackBox");
+  const btn = document.getElementById("decisionBlitzBtn");
+  box.classList.remove("hidden", "rubric-mode");
+  box.textContent = `Scoring ${blitzNotes.length} Blitz clip(s) on calibrated rubric (gemini-decision-1)...`;
+  if (btn) btn.disabled = true;
+  try {
+    const clips = [];
+    for (const n of blitzNotes) {
+      clips.push({
+        title: n.title,
+        prompt: n.prompt,
+        mimeType: n.mime || lastAudioMime,
+        audioB64: await blobToBase64(n.blob),
+        onsetDelaySec: n.delay,
+        durationSec: n.duration,
+      });
+    }
+    const resp = await fetch(resolveSiteUrl("api/decisions/score-blitz"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        clips,
+        initiationFocus: document.getElementById("initiationToggle").checked,
+      }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      box.innerHTML = `<div class="rubric-err">${escapeHtml(data.error || `Server returned HTTP ${resp.status}.`)}</div>`;
+      box.classList.add("rubric-mode");
+      return;
+    }
+    box.classList.remove("hidden");
+    box.classList.add("rubric-mode");
+    const rows = (data.clips || []).map(c => `
+      <div class="rubric-row">
+        <div class="rubric-row-top">
+          <span>Q${escapeHtml(c.index)}: ${escapeHtml(c.title)}</span>
+          <span class="tabular">${escapeHtml(Number(c.overallScore5 || 0).toFixed(2))}/5</span>
+        </div>
+        <div class="meta tabular">Onset: ${c.onsetDelaySec ?? "-"}s · Initiation: ${escapeHtml(c.dimensions?.initiation_clarity?.score5?.toFixed?.(1) ?? "-")}/5 · Structure: ${escapeHtml(c.dimensions?.structure_obq_prep?.score5?.toFixed?.(1) ?? "-")}/5 · Sharpness: ${escapeHtml(c.dimensions?.domain_sharpness?.score5?.toFixed?.(1) ?? "-")}/5</div>
+      </div>`).join("");
+    box.innerHTML = `
+      <div class="rubric-head">
+        <div>
+          <div class="title">Blitz Calibrated Audit (${escapeHtml(data.clipCount)} clips · ${escapeHtml(data.model || "gemini-decision-1")})</div>
+          <div class="meta">Probability-weighted average across all recorded clips</div>
+        </div>
+        <div class="rubric-score-badge">${escapeHtml(Number(data.averageScore5 || 0).toFixed(2))}/5.0</div>
+      </div>
+      <div class="rubric-grid">${rows}</div>
+      <div class="btns">
+        <button type="button" class="good-btn" id="applyBlitzScoreBtn">Log Blitz Calibrated Score (${escapeHtml(data.recommendedLogScore)}/5)</button>
+      </div>`;
+    const applyBtn = document.getElementById("applyBlitzScoreBtn");
+    if (applyBtn) {
+      applyBtn.onclick = () => {
+        logPracticeScore(data.recommendedLogScore);
+        flashBtn(applyBtn, "Logged ✓");
+      };
+    }
+  } catch (e) {
+    box.textContent = `Blitz rubric scoring failed: ${e.message || "Network error"}`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function startLite4gSession() {

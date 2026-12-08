@@ -15,9 +15,107 @@ import {
   formatStudyRichText,
 } from "../web/lib/studio-core.mjs";
 
+const SAMPLE_DAILY_BRIEF_MD = `# Daily Practice Brief (2026-12-05)
+
+## 1. Trap Drills
+
+### Drill 1: Ratio & Percentage Scale
+A shopkeeper marks up goods by 40% and gives a 10% discount. Find profit percent.
+- (A) 24%
+- (B) 25%
+- (C) 26%
+- (D) 28%
+- (E) 30%
+
+### Drill 2: Reasoning Syllogism
+Statements: Some A are B. All B are C.
+- (A) Only I follows
+- (B) Only II follows
+- (C) Only III follows
+- (D) Both I and II follow
+- (E) None follows
+
+### Drill 3: English Adjective Agreement
+Pick the correct usage.
+- (A) Option A
+- (B) Option B
+- (C) Option C
+- (D) Option D
+- (E) Option E
+
+### Drill 4: Arithmetic Mixtures
+Ratio problem.
+- (A) 1:2
+- (B) 2:3
+- (C) 3:4
+- (D) 4:5
+- (E) 5:6
+
+### Drill 5: Quantitative Arithmetic Comparison
+Quantity I vs Quantity II.
+- (A) Q1 > Q2
+- (B) Q1 < Q2
+- (C) Q1 >= Q2
+- (D) Relationship cannot be determined
+- (E) Q1 = Q2
+
+## 2. General Awareness
+
+### Question 1: PSL Targets
+What is the SMF sub-target under PSL?
+- (A) 10%
+- (B) 12%
+- (C) 18%
+- (D) 7.5%
+
+### Question 2: Monetary Policy
+MPC stands for?
+- (A) Monetary Policy Committee
+- (B) Market Price Council
+- (C) Monetary Plan Board
+- (D) None
+
+### Question 3: Banking Ombudsman
+Integrated Ombudsman Scheme year?
+- (A) 2019
+- (B) 2020
+- (C) 2021
+- (D) 2022
+
+## 3. Verification & Triggers
+
+#### Drill 1: (C) 26%
+* **Trigger:** Percentage relations establish scale quickly.
+* **Thought Process:**
+  * Initial 100 -> 140 -> 126.
+
+#### Drill 2: (B) Only II follows
+* **Thought Process:**
+  * Wait: re-check the Liquid overlap carefully; Conclusion III is unconditionally TRUE.
+  * **Correct Answer:** **(C) Only III follows**
+* **Trigger:** Liquid/Solid Venn overlap forces Conclusion III.
+
+#### Drill 3: (B) Option B
+* **Trigger:** Match singular subject cleanly.
+
+#### Drill 4: (A) 1:2
+* **Trigger:** Alligation cross difference.
+
+#### Drill 5: (D) Relationship cannot be determined
+* **Trigger:** Test negative roots before comparing.
+
+#### Question 1: (A) 10%
+* **Trigger:** Small & Marginal Farmers SMF (10%) sub-target.
+
+#### Question 2: (A) Monetary Policy Committee
+* **Trigger:** RBI Act Section 45ZB.
+
+#### Question 3: (C) 2021
+* **Trigger:** One Nation One Ombudsman launched Nov 2021.
+`;
+
 test("parseDailyBriefMarkdown parses all 5 trap drills + 3 GA questions and handles Drill 2 override", () => {
-  const md = fs.readFileSync(path.resolve("core/Daily Practice Brief.md"), "utf8");
-  const parsed = parseDailyBriefMarkdown(md);
+  const parsed = parseDailyBriefMarkdown(SAMPLE_DAILY_BRIEF_MD);
 
   assert.equal(parsed.date, "2026-12-05");
   assert.equal(parsed.items.length, 8);
@@ -45,6 +143,25 @@ test("parseDailyBriefMarkdown parses all 5 trap drills + 3 GA questions and hand
   const ga3 = parsed.items.find(x => x.id === "ga-3");
   assert.equal(ga3.correctKey, "C");
   assert.equal(ga3.options.length, 4);
+});
+
+test("parseDailyBriefMarkdown handles the live Daily Practice Brief on disk cleanly", () => {
+  const md = fs.readFileSync(path.resolve("core/Daily Practice Brief.md"), "utf8");
+  const parsed = parseDailyBriefMarkdown(md);
+
+  assert.match(parsed.date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(parsed.items.length, 8);
+
+  const ga1 = parsed.items.find(x => x.id === "ga-1");
+  assert.ok(ga1);
+  assert.equal(ga1.subject, "general-awareness");
+  assert.ok(ga1.options.length >= 4);
+  assert.match(ga1.correctKey, /^[A-E]$/);
+  assert.ok(ga1.trigger.length > 0);
+
+  const d5 = parsed.items.find(x => x.id === "drill-5");
+  assert.ok(d5);
+  assert.equal(d5.correctKey, "D");
 });
 
 test("extractMasteryCardsFromMarkdown extracts Section 2 habits and Section 4 traps cleanly without HTML comments", () => {
@@ -133,8 +250,7 @@ test("scheduleCardSM2 computes intervals and queue sorting accurately", () => {
 });
 
 test("evaluateQuizAttempt scores answers, flags missed & slow drills, and formats [TRACK] logs", () => {
-  const md = fs.readFileSync(path.resolve("core/Daily Practice Brief.md"), "utf8");
-  const { items } = parseDailyBriefMarkdown(md);
+  const { items } = parseDailyBriefMarkdown(SAMPLE_DAILY_BRIEF_MD);
   const res = evaluateQuizAttempt(
     items.slice(0, 3),
     { "drill-1": "C", "drill-2": "B", "drill-3": "B" },
@@ -159,3 +275,4 @@ test("formatStudyRichText escapes XSS payloads and renders lightweight math/mark
   assert.match(out, /⇒ 11:5/);
   assert.match(out, /<code class="inline-code">code<\/code>/);
 });
+

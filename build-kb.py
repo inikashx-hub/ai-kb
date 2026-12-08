@@ -6718,9 +6718,25 @@ def build_one_tap_html(
         ],
     }
     safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
-    html_out = HTML_TEMPLATE.replace("__DATA_JSON__", safe_json)
-    (OUT_DIR / "packs.html").write_text(html_out, encoding="utf-8")
-    Path("index.html").write_text(html_out, encoding="utf-8")
+    tpl_path = Path("web/template.html")
+    if tpl_path.exists():
+        tpl = tpl_path.read_text(encoding="utf-8")
+        index_html = (
+            tpl.replace("__SITE_ROOT__", "./")
+            .replace("__ASSET_BASE__", "./")
+            .replace("__DATA_JSON__", safe_json)
+        )
+        packs_html = (
+            tpl.replace("__SITE_ROOT__", "../")
+            .replace("__ASSET_BASE__", "../")
+            .replace("__DATA_JSON__", safe_json)
+        )
+        Path("index.html").write_text(index_html, encoding="utf-8")
+        (OUT_DIR / "packs.html").write_text(packs_html, encoding="utf-8")
+    else:
+        html_out = HTML_TEMPLATE.replace("__DATA_JSON__", safe_json)
+        (OUT_DIR / "packs.html").write_text(html_out, encoding="utf-8")
+        Path("index.html").write_text(html_out, encoding="utf-8")
 
 
 def main() -> None:

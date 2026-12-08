@@ -522,10 +522,11 @@ export function getArtifactDownloadInfo(artifact) {
 // Parallel Thread Tree, Branching, Coordinator & Slash Command Helpers
 // =========================================================================
 
-export function ensureThreadSchema(rawThread) {
+export function ensureThreadSchema(rawThread, opts = {}) {
   const th = rawThread && typeof rawThread === "object" ? rawThread : {};
   const role = th.role === "coordinator" ? "coordinator" : "worker";
   const status = THREAD_STATUS_ORDER.includes(th.status) ? th.status : "idle";
+  const normalizeInterrupted = Boolean(opts.normalizeInterrupted);
 
   let nodes = Array.isArray(th.nodes)
     ? th.nodes.filter(n => n && n.id).map(n => ({ ...n }))
@@ -560,9 +561,9 @@ export function ensureThreadSchema(rawThread) {
       prevId = nid;
     }
   } else {
-    // Normalize interrupted streaming flags on reload
     for (const n of nodes) {
-      if (n.isStreaming) n.isStreaming = false;
+      if (normalizeInterrupted && n.isStreaming) n.isStreaming = false;
+      else n.isStreaming = Boolean(n.isStreaming);
     }
     if (!activeRootId) {
       const firstRoot = nodes.find(n => n.parentId === null || !n.parentId);
@@ -582,13 +583,13 @@ export function ensureThreadSchema(rawThread) {
     nodes,
     activeRootId,
     sideMessages: Array.isArray(th.sideMessages)
-      ? th.sideMessages.map(sm => ({ ...sm, isStreaming: false }))
+      ? th.sideMessages.map(sm => ({ ...sm, isStreaming: normalizeInterrupted ? false : Boolean(sm.isStreaming) }))
       : [],
   };
 }
 
-export function ensureCoordinatorThread(rawThreads, todayStr = "") {
-  const normalized = (Array.isArray(rawThreads) ? rawThreads : []).map(ensureThreadSchema);
+export function ensureCoordinatorThread(rawThreads, todayStr = "", opts = {}) {
+  const normalized = (Array.isArray(rawThreads) ? rawThreads : []).map(t => ensureThreadSchema(t, opts));
   let coord = normalized.find(t => t.role === "coordinator");
   if (!coord) {
     coord = ensureThreadSchema({

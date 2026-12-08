@@ -1,116 +1,4 @@
-# Subject Pack: distilled-kb-patterns (Part 9/12 · Oldest-First)
-
-
----
-## FILE: `distilled/kb/document-bf3fcd-ch12-books-authors-obituaries-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Recent Book Authorship — Non-Award… | Q2: Obituaries & Personality Milestones (21 Qs | 28.4%) | Q3: Static GK & Evergreen Classic Books (13 Qs | 17.6%) | Q4: Autobiographies & Memoirs (9 Qs | 12.2%) | Q5: Literary Awards — Booker & International Booker… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Repeat Author, Different Book" Trap: | Q2: Booker vs. International Booker & Shortlist Trap: | Q3: Obituary "Exact Attribute" Trap: | Q4: Subject / Launcher vs. Author Trap: | Q5: The "Verbatim Static Repeat" Pattern: | Q5: High-Yield Revision Checklist -->
-
-# Pattern Analysis: 12. Books, Authors & Obituaries (document)
-
-## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
-
-This chapter comprises **74 questions** across eight exam cycles (2019–2026), making it a consistent, medium-yield General Awareness staple. However, its volume and internal composition have shifted noticeably over time:
-
-| Year | Total Qs | Share (%) | Books (Current + Static + Autobio + Awards) | Obituaries & Milestones | Key Trend |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **2019** | 29 | 39.2% | 18 | 11 | Peak volume driven by insurance/regulatory exams (RBI Grade B, LIC, NIACL, ESIC, FCI, EPFO) and heavy obituary coverage. |
-| **2020** | 6 | 8.1% | 3 | 3 | Balanced 50:50 split between recent books and obituaries. |
-| **2021** | 11 | 14.9% | 10 | 1 | Sharp pivot toward Static GK bestsellers, autobiographies, and Indian authors; obituaries dropped to a single question (Q33). |
-| **2022** | 12 | 16.2% | 11 | 1 | High concentration of RBI/economic literature, autobiographies, and Booker Prize tracking; only one obituary (Q19). |
-| **2023** | 6 | 8.1% | 3 | 3 | Rebound in obituaries/personalities (Q11, Q14, Q16) alongside Indian classics (Q13, Q15). |
-| **2024** | 3 | 4.1% | 1 | 2 | Compact presence: one major non-fiction launch (Q9), one corporate founder obituary (Q10), and one sports retirement (Q8). |
-| **2025** | 5 | 6.8% | 5 | 0 | Zero obituaries; **60% of 2025 questions** focused on Booker/International Booker Prizes (Q3, Q5, Q7). |
-| **2026** | 2 | 2.7% | 2 | 0 | Early-cycle sample: 1 International Booker Static GK (Q1) and 1 global self-help Static GK (Q2). |
-| **Total** | **74** | **100%** | **53 (71.6%)** | **21 (28.4%)** | **Clear structural shift from broad obituaries (2019) to Booker Prizes & high-profile books (2021–2026).** |
-
-**Strategic Takeaway:** Between 2019 and 2020, Obituaries accounted for ~37–50% of the chapter. From 2021 onward, Obituaries fell sharply, while **Booker/International Booker Prizes**, **RBI/economic non-fiction**, and **evergreen Static GK books** took center stage.
-
----
-
-## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
-
-Every question in the 74-question bank maps cleanly into five distinct examiner archetypes:
-
-### 1. Recent Book Authorship — Non-Award, Non-Autobiography (25 Qs | 33.8%)
-Tests newly launched or contemporary non-fiction, banking/economic commentary, celebrity books, and current affairs titles.
-* **Banking, Economics & Governance:** Q12 (Meghnad Desai), Q22 (C. Rangarajan), Q34 (Urjit Patel), Q41 (Tamal Bandyopadhyay), Q43 (Ruchir Sharma), Q48 (Subramanian Swamy), Q50 (Narendra Jadhav), Q51 (book on M. Venkaiah Naidu), Q65 (M. Venkaiah Naidu), Q66 (Raghuram Rajan).
-* **Global & Public Figures:** Q18 & Q70 (Bill Gates), Q24 (Dalai Lama & Desmond Tutu), Q56 (Dalai Lama).
-* **Indian Literary, Historical & Celebrity Releases:** Q4 (Anupam Kher), Q9 (William Dalrymple), Q25 (Jhumpa Lahiri), Q30 (Shobhaa De), Q35 & Q36 (Ruskin Bond), Q45 (Karan Johar), Q58 (Arupjyoti Saikia), Q59 (Jayant Kaikini), Q71 (Sudha Murty), Q73 (Devika Sethi).
-
-### 2. Obituaries & Personality Milestones (21 Qs | 28.4%)
-Tests the profession, brand, country, or historic achievement of recently deceased personalities (19 Qs) and major career/record milestones (2 Qs).
-* **Arts, Cinema & Literature Obituaries (7 Qs):** Q33 (Soumitra Chatterjee – Actor), Q40 (Vidya Sinha – Actress), Q42 (T. N. Krishnan – Violinist), Q47 (Veeru Devgan – Stuntman), Q49 (Shyam Ramsay – Filmmaker), Q55 (Girish Karnad – Actor/Filmmaker/Playwright), Q57 (Stan Lee – Marvel Comics), Q61 (Dinyar Contractor – Comedian/Actor). *(Note: Q57 brings total Arts/Entertainment/Comics to 8 Qs: Q33, Q40, Q42, Q47, Q49, Q55, Q57, Q61).*
-* **Politics, Judiciary & Public Life Obituaries (5 Qs):** Q14 (Mikhail Gorbachev – Russian Leader), Q19 (Ramesh Chandra Lahoti – 35th CJI), Q44 (H. R. Bhardwaj – Law Minister), Q54 (Mohan Ranade – Goa freedom fighter), Q63 (Robert Mugabe – Former President of Zimbabwe).
-* **Business, Economics, Law & Science Obituaries (6 Qs):** Q10 (Subhash Dandekar – Camlin founder), Q16 (Yoginder Kumar Alagh – Economist), Q68 (H. L. Trivedi – Nephrologist), Q69 (Alexei Leonov – Russia/Spacewalk), Q72 (N. R. Madhava Menon – Modern legal education), Q74 (Basant Kumar Birla – Businessman).
-* **Retirements & Historic Personality Milestones (2 Qs):** Q8 (Shikhar Dhawan – Fastest Test century on debut, retirement), Q11 (Valeri Polyakov – 437-day spaceflight record).
-
-### 3. Static GK & Evergreen Classic Books (13 Qs | 17.6%)
-Tests famous older books, Indian classics, and global self-help/fiction bestsellers without requiring recent release dates.
-* **Indian Literature & Classics:** Q13 (*A Suitable Boy* – Vikram Seth), Q15 (*The Ministry of Utmost Happiness* – Arundhati Roy), Q38 & Q62 (*The Argumentative Indian* – Amartya Sen), Q46 (*Amar Sonar Bangla* – Rabindranath Tagore), Q53 (*India 2020* – A.P.J. Abdul Kalam), Q60 (*Planned Economy of India* – M. Visvesvaraya).
-* **Global Fiction, Non-Fiction & Self-Help:** Q2 (*The Secret Gratitude Book* – Rhonda Byrne), Q20 (*Business Sutra* – Devdutt Pattanaik), Q21 (*The Emperor of All Maladies* – Siddhartha Mukherjee), Q23 (*The Da Vinci Code* – Dan Brown), Q32 (*The Alchemist* – Paulo Coelho), Q37 (*Who Will Cry When You Die* – Robin Sharma).
-
-### 4. Autobiographies & Memoirs (9 Qs | 12.2%)
-A dedicated sub-niche spanning both current releases and iconic static memoirs.
-* **Political & Historical:** Q6 (*A Nation in Making* – Surendranath Banerjee), Q26 (*By Many a Happy Accident* – Mohammad Hamid Ansari), Q29 (*The Struggle Is My Life* – Nelson Mandela), Q39 & Q52 (*Dreams from My Father* – Barack Obama).
-* **Sports & Cinema:** Q17 (*Wrist Assured* – G.R. Vishwanath & R. Kaushik), Q28 (*All In* – Billie Jean King), Q64 & Q67 (*Lessons Life Taught Me Unknowingly* – Anupam Kher).
-
-### 5. Literary Awards — Booker & International Booker Focus (6 Qs | 8.1%)
-Small in total share, but **disproportionately dominant in 2025–2026** (4 of the 7 latest questions).
-* **International Booker Prize:** Q1 (First Indian winner), Q3 (2025 winner – *Heart Lamp*), Q7 (2025 shortlist – *... Perfection*).
-* **Booker Prize:** Q5 (2024 winner – *The Safekeep* by Yael van der Wouden), Q27 (2021 winner – *The Promise* by Damon Galgut).
-* **Other Major Literary Award:** Q31 (*Trust Exercise* – Susan Choi).
-
----
-
-## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
-
-The examiner calibrates book difficulty, economic relevance, and question depth sharply by exam tier:
-
-| Exam Tier | Question Pool (Cited Q#s) | Distinctive Examiner Pattern |
-| :--- | :--- | :--- |
-| **PO Mains & Officer Grade** *(SBI PO, IBPS PO, RBI Grade B, LIC AAO, NIACL AO, IDBI AM)* | Q2, Q4, Q7, Q9, Q11, Q12, Q16, Q22, Q23, Q27, Q28, Q30, Q31, Q58, Q59, Q60, Q61, Q65, Q66–Q71 | **Depth & Economic Tilt:** Tests **Booker shortlists** (Q7), **RBI/economic works** (Q12, Q22, Q60, Q66), **economist obituaries** (Q16), and **international/niche literature** (Q9, Q28, Q31, Q58). Includes subtle Static-Current hybrids like Valeri Polyakov (Q11). |
-| **Clerk Mains & Assistant** *(SBI Clerk, IBPS Clerk, RBI Assistant, ESIC UDC)* | Q3, Q5, Q6, Q8, Q14, Q15, Q17–Q21, Q24–Q26, Q29, Q38, Q40–Q45, Q51–Q53, Q57, Q72–Q74 | **High-Visibility Winners & Classics:** Tests **direct Booker/International Booker winners** (Q3, Q5), **famous Indian/global classics** (Q6, Q15, Q20, Q21, Q29, Q38, Q53), and **high-profile obituaries/retirements** (Q8, Q14, Q40, Q44, Q57, Q74). |
-| **RRB** *(RRB Clerk Mains & RRB PO Mains)* | Q1, Q4, Q10, Q32, Q33, Q34, Q35, Q36, Q37 | **India-Centric & Bestseller Focus:** Strongly favors **Indian authors** (Q4 Anupam Kher; Q34 Urjit Patel; Q35 & Q36 Ruskin Bond), **Indian firsts/brands** (Q1 first Indian International Booker winner; Q10 Camlin founder; Q33 Soumitra Chatterjee), and **blockbuster self-help/fiction** (Q32 *The Alchemist*; Q37 Robin Sharma). |
-
----
-
-## 4. Recurring Examiner Traps & Elimination Rules
-
-1. **The "Repeat Author, Different Book" Trap:**
-   * Examiners repeatedly target prolific authors across different cycles—and even within the **same exam**. Ruskin Bond was asked twice in IBPS RRB PO Mains 2021 (Q35 *A Song of India*, Q36 *How to Be a Writer*). Anupam Kher appears three times (Q64, Q67 in 2019; Q4 in 2025). Bill Gates (Q70, Q18) and Dalai Lama (Q56, Q24) also appear twice for different books.
-   * **Elimination Rule:** Never stop revising an author after learning one recent title; map *all* recent releases by frequent flyers (Ruskin Bond, Anupam Kher, Bill Gates, Dalai Lama).
-2. **Booker vs. International Booker & Shortlist Trap:**
-   * Examiners test both the **Booker Prize** (Q5, Q27) and the **International Booker Prize** (Q1, Q3, Q7)—and in SBI PO Mains (Q7), they dipped into the **6-book shortlist** (*Perfection*) rather than the winner.
-   * **Elimination Rule:** Distinguish clearly between original-English Booker winners and translated International Booker winners, and memorize the full International Booker/Booker shortlist for PO Mains.
-3. **Obituary "Exact Attribute" Trap:**
-   * Obituary questions rarely stop at name recognition. They test **specific profession** (Q16 Economist, Q42 Violinist, Q47 Stuntman, Q68 Nephrologist), **brand association** (Q10 Camlin, Q57 Marvel Comics), **office/rank** (Q19 35th CJI, Q44 Law Minister), or **country/pioneering tag** (Q63 Zimbabwe, Q69 Russia/spacewalk, Q72 Father of modern legal education).
-   * **Elimination Rule:** When logging an obituary, record a 3-part tag: `Name + Specific Field/Office + Unique Claim to Fame/Brand`.
-4. **Subject / Launcher vs. Author Trap:**
-   * In Q51 (*Listening, Learning and Leading*), Amit Shah *released* the book, and it was *based on* M. Venkaiah Naidu; in Q65 (*Moving On, Moving Forward*), Venkaiah Naidu was the *author*.
-   * **Elimination Rule:** Read carefully for *"authored by"*, *"based on"*, *"released by"*, and *"along with"* (co-authors like G.R. Vishwanath & R. Kaushik in Q17, or Dalai Lama & Desmond Tutu in Q24).
-5. **The "Verbatim Static Repeat" Pattern:**
-   * Exact books reappear years later across different exams: *Dreams from My Father* (Q52 in 2019, Q39 in 2021) and *The Argumentative Indian* (Q62 in 2019, Q38 in 2021). Static GK classics are recycled directly.
-
----
-
-## 5. High-Yield Revision Checklist
-
-* [ ] **Booker & International Booker Tracker (Top Priority for 2025–2026):**
-  * Current year + previous year winners, authors, translators, nationalities, and **complete 6-book shortlists** (for PO Mains).
-  * Indian milestones (e.g., first Indian International Booker winner, Q1).
-* [ ] **RBI Governors, Economists & Banking Journalists:**
-  * Every book by current/former RBI Governors and Deputy Governors (e.g., C. Rangarajan, Urjit Patel, Raghuram Rajan) and noted economists/banking writers (Amartya Sen, Meghnad Desai, Tamal Bandyopadhyay, Ruchir Sharma).
-* [ ] **Prolific Repeat Authors (Multi-Book Mapping):**
-  * Ruskin Bond, Anupam Kher, Bill Gates, Dalai Lama, Sudha Murty, Devdutt Pattanaik, Shobhaa De, Arundhati Roy, Vikram Seth, Jhumpa Lahiri.
-* [ ] **Autobiographies & Memoirs (Current + Iconic Static):**
-  * Sports personalities (Q8-style milestones, Q17, Q28), constitutional/political figures (Q6, Q26, Q29, Q39/Q52), and veteran actors (Q4, Q64/Q67).
-* [ ] **Obituaries (Last 6–8 Months Before Exam):**
-  * Focus on **Economists, Judiciary (CJIs/Legal Pioneers), Corporate Founders, Classical Musicians/Actors, and Global Political/Space Pioneers**—always noting exact profession, brand, or country.
-* [ ] **Evergreen Static GK Bestsellers:**
-  * Freedom struggle/early Indian economic classics (*A Nation in Making*, *Planned Economy of India*, *India 2020*, *Amar Sonar Bangla*) and global bestsellers (*The Alchemist*, *The Da Vinci Code*, *The Secret* series, *Who Will Cry When You Die*).
-
----
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
+# Subject Pack: distilled-kb-patterns (Part 9/13 · Oldest-First)
 
 
 ---
@@ -238,3 +126,106 @@ Every question in the 77-question set maps cleanly into six distinct examiner ar
 
 ---
 - **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
+
+
+---
+## FILE: `distilled/kb/document-bf3fcd-ch05-appointments-resignations-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Direct Post-to-Person Recall — 86 Qs (61.9%) | Q2: Reverse / Attribution / Previous-Role Mapping — 25… | Q3: Numeric, Ordinal, Date & "First-Ever" Milestones —… | Q4: Multi-Entity / Match-the-Following / Odd-One-Out — 6… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Previous Designation" Trap (PO Mains Favorite): | Q2: Cabinet vs. Minister of State (MoS) Confusion: | Q3: Ordinal Rank & Tenure Precision: | Q4: "First Woman / First-Ever" Overlap: | Q5: Corporate Role Swaps (Chair vs. MD & CEO vs. Founder): | Q5: High-Yield Revision Checklist -->
+
+# Pattern Analysis: 5. Appointments & Resignations (document)
+
+## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
+
+This chapter comprises **139 questions** across 2019–2026, making Appointments & Resignations one of the highest-frequency pillars of Banking & Insurance General Awareness. However, the **volume and depth** of questions have shifted significantly over time:
+
+| Year | Question Count | Share (%) | Dominant Thematic & Structural Shift |
+| :--- | :---: | :---: | :--- |
+| **2019** | 63 | 45.3% | **Post-Election Cabinet & First-Ever Surge:** Driven by the 2019 Lok Sabha reshuffle (Union Ministers, CMs, Governors, Ladakh's 1st LG) and landmark "firsts" (1st Lokpal, 1st BCCI Ombudsman, 1st woman INSA/JMI/ICC officials). |
+| **2020** | 11 | 7.9% | **Pandemic Governance & Bank/Committee Heads:** Shift toward TRAI, NIPFP, National Medical Commission (Q74), RBI Internal Working Group (Q76), and bank liquidator/CEO roles (Q66, Q68, Q75). |
+| **2021** | 11 | 7.9% | **Health, Statistics & Corporate/Aviation Static:** Focus on NHA (Q55), EAC-PM (Q61), CSI (Q62), SAIL's 1st woman chair (Q65), and corporate-founder links (HCL Q58, Akasa Q59). |
+| **2022** | 24 | 17.3% | **Global Churn, G20 & Diplomatic/Defence:** Surge in international leadership (57th UK PM Q35, 23rd Pakistan PM Q40, ILO DG Q49), G20 Sherpa (Q32), Foreign/Ukraine Envoys (Q43–Q44), and Tech CEOs (Q51–Q54). |
+| **2023** | 9 | 6.5% | **Indian-Origin Global CEOs & G20/B20:** Concentrated on Indian-origin tech/finance leaders (Q25–Q26), G20/B20 chairs (Q27, Q30), and bank/trust boards (Q22, Q28, Q29). |
+| **2024** | 5 | 3.6% | **Low Volume, High Depth:** Fewer direct questions; shift to **previous-role mapping** (Partha Pratim Sengupta's prior bank Q17, Arvind Panagariya's NITI Aayog role Q21) and global events (Pavel Durov Q19, Nita Ambani IOC Q18). |
+| **2025** | 11 | 7.9% | **Post-2024 Cabinet, MoS & Regulatory/Fintech:** Covers new Union/MoS portfolios (Q9, Q13), VP's former Governor state (Q6), Fintech committee (Q16), CCI (Q8), DGCA (Q10), and WIPO (Q7). |
+| **2026** | 5 | 3.6% | **Financial Institutions & Core Cabinet:** Sharp focus on NABARD (Q1), LIC MD & CEO (Q4), World Bank ED (Q5), MNRE (Q3), and Brand Ambassadors (Q2). |
+
+**Key Trend:** Between 2019 and 2026, examiners moved away from bulk, surface-level Cabinet/Governor lists toward **fewer, higher-value questions** that test **prior designations, international financial/regulatory bodies, and Ministry of State (MoS) portfolios**.
+
+---
+
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
+
+Every question in this chapter falls into one of four distinct structural archetypes:
+
+### 1. Direct Post-to-Person Recall — **86 Qs (61.9%)**
+* **Pattern:** *"Who is the current/newly appointed [Post/Organization]?"*
+* **Coverage:**
+  * **Union Cabinet & Political:** Q3 (MNRE), Q9 (Rural Dev), Q13 (MoS Jal Shakti), Q14 (Odisha CM), Q80–Q82, Q85–Q87, Q92, Q97, Q104, Q107, Q116, Q120, Q123.
+  * **Banking, Insurance & Regulatory:** Q1 (NABARD), Q4 (LIC MD & CEO), Q8 (CCI), Q16 (IMICF), Q22 (HDFC Bank), Q63 (ICICI), Q68 (HDFC), Q69 (TRAI), Q75 (BoB), Q76 (RBI IWG), Q99 (IBA), Q100 (HDFC Chair), Q105 (SEBI), Q115 (FSDC), Q118 (LIC), Q135 (NHB), Q136 (Yes Bank).
+  * **Constitutional, Statutory, Defence & Diplomatic:** Q10 (DGCA), Q15 (AIIA), Q20 (Census Commissioner), Q27 (G20 Sherpa), Q28 (PM CARES), Q30 (B20), Q36 (IN-SPACe), Q37 (Delimitation Comm.), Q42/Q112/Q139 (CEA), Q43 (Foreign Secy), Q44 (Ukraine Envoy), Q61 (EAC-PM), Q62 (CSI), Q70 (Finance Standing Comm.), Q72 (NIPFP), Q91/Q93 (NSA), Q94/Q137 (Navy Chief), Q109/Q121 (NGT), Q122 (CIC).
+  * **International & Corporate:** Q5 (World Bank ED), Q7 (WIPO), Q18 (IOC), Q24 (Vedanta), Q45 (Jio), Q46 (Infosys), Q47 (Zomato), Q49 (ILO), Q56 (Twitter), Q57 (SpaceX), Q71 (Japan PM), Q73 (MakeMyTrip), Q78 (Mongolia), Q79 (World Bank CFO), Q83 (UK PM), Q98 (UN Women), Q110/Q131 (World Bank Pres.), Q119 (Truecaller), Q127 (Malaysia PM), Q133 (Japan Emperor).
+
+### 2. Reverse / Attribution / Previous-Role Mapping — **25 Qs (18.0%)**
+* **Pattern:** The person's name is given in the stem; the candidate must identify their **country, state, organization, sport, constituency, or previous role/predecessor**.
+* **Sub-types & Q#s:**
+  * **Previous Role / Predecessor:** Q6 (C.P. Radhakrishnan — former Governor of Maharashtra), Q17 (Partha Pratim Sengupta — former MD & CEO of IOB), Q21 (Arvind Panagariya — former Vice Chairman NITI Aayog), Q26 (Ajay Banga — former CEO of Mastercard), Q34 (Ruchir Sharma — resigned from Morgan Stanley), Q55 (R S Sharma — succeeded Indu Bhushan), Q102 (Karnam Sekar — former MD & CEO of Dena Bank).
+  * **Country / State / Constituency Mapping:** Q12 (Mark Carney — Canada), Q23 (Doraiswami — UK), Q67 (Hemant Soren — Jharkhand), Q77 (Arif Mohammad Khan — Kerala), Q124 (Lalji Tandon — MP), Q126 (Edgar Lungu — Zambia), Q128 (Ram Vilas Paswan — Bihar constituency), Q129 (Jagdeep Dhankhar — West Bengal).
+  * **Organization / Sport / Company Link:** Q11 (Bahadur Singh Sagoo — Shot Put), Q19 (Pavel Durov — Telegram), Q32 (Amitabh Kant — G20 Sherpa), Q38 (Sanjiv Mehta — FICCI), Q58 (Shiv Nadar — HCL), Q59 (Rakesh Jhunjhunwala — Akasa), Q64 (Narinder Batra — FIH), Q66 (Vijay Kumar Iyer — Aditya Birla Idea Payments Bank), Q111 (Vikramjit Singh Sahney — ICC-India), Q134 (Anshula Kant — World Bank).
+
+### 3. Numeric, Ordinal, Date & "First-Ever" Milestones — **22 Qs (15.8%)**
+* **Pattern:** Explicitly tests rank/edition numbers, tenure length, exact dates, or "First Woman / First-Ever" tags.
+* **Exact Q#s:**
+  * **Exact Number / Tenure / Date:** Q29 (R Gandhi Yes Bank tenure — 3 years), Q33 (Shinzo Abe 1st PM date — 26 Sep 2006), Q35 (Rishi Sunak — 57th UK PM), Q60 (N Rangaswamy — 4th time CM).
+  * **Ordinal Rank in Stem:** Q39 (29th Army Chief), Q40 (23rd Pakistan PM), Q41 (22nd Delhi LG), Q101 (47th CJI), Q113 (23rd CEC).
+  * **"First-Ever" / "First Woman" / "Youngest":** Q31 (1st woman SEBI Chair), Q48 (1st woman combat aviator), Q65 (1st woman SAIL Chair), Q74 (1st NMC Chair), Q84 (1st woman INSA head), Q89 (1st BCCI Ombudsman), Q95 (1st Lokpal), Q106 (1st woman ICC match referee), Q108 & Q114 (1st lady VC JMI), Q125 (1st LG Ladakh), Q130 (Myntra's 1st brand ambassadors), Q138 (youngest RBI Deputy Governor).
+
+### 4. Multi-Entity / Match-the-Following / Odd-One-Out — **6 Qs (4.3%)**
+* **Pattern:** Tests 3–4 appointments simultaneously within a single question frame.
+* **Exact Q#s:** Q25 (multi-select Indian-origin global CEOs — IBPS RRB Scale 1 2023), Q51–Q54 (4-part Match-the-Following Companies & CEOs — SBI PO Mains 2022), Q96 ("Which option is wrong?" Cabinet Ministers — LIC ADO Mains 2019).
+
+---
+
+## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
+
+| Parameter | PO Mains (SBI PO, IBPS PO, RBI Gr B, NABARD, NIACL AO) | Clerk Mains (SBI Clerk, IBPS Clerk, RBI Asst, ESIC, EPFO) | RRB (RRB PO/Scale 1 & RRB Clerk/OA Mains) |
+| :--- | :--- | :--- | :--- |
+| **Cognitive Depth** | **High:** Tests **previous roles** (Q17, Q102), **former governorships** (Q6), **committees** (Q16, Q103), **minister constituencies** (Q128), and **Match/Multi-select** (Q51–Q54). | **Moderate / Direct:** Heavy on one-liner current appointments, **exact numbers/tenures/dates** (Q29, Q33, Q60), and **corporate founders** (Q58, Q59, Q73). | **Targeted / Practical:** Mix of direct recall and **multi-option/reverse** items (Q25 Indian-origin CEOs, Q39 29th Army Chief, Q48 1st woman aviator). |
+| **Preferred Domains** | **Global Financial Orgs** (World Bank ED Q5, WB CFO Q79), **Insurance/Banking** (LIC Q4, IOB Q17), **Cabinet & Commissions** (MNRE Q3, Delimitation Q37, B20 Q30). | **MoS & State CMs** (MoS Jal Shakti Q13, Odisha CM Q14), **Sports/Health/Stats** (AFI sport Q11, DGCA Q10, AIIA Q15, CSI Q62, NHA Q55), **Private Bank CEOs** (Q63, Q68). | **Rural/Agri & Regulatory** (NABARD Q1, Rural Dev Q9, CCI Q8), **Diplomacy & Defence** (UK Envoy Q23, Ukraine Envoy Q44, Foreign Secy Q43, Army Chief Q39), **WIPO/Tech** (Q7, Q45–Q47). |
+| **2024–2026 Focus** | SBI PO 2026 (Q3–Q5), SBI PO 2024–25 (Q16), IBPS PO 2025 (Q6), IBPS PO 2024 (Q17–Q19). | SBI Clerk 2025 (Q10–Q15), SBI Clerk 2023–24 (Q21), RRB Clerk 2024 (Q20). | RRB Clerk 2025–26 (Q1–Q2), RRB PO 2025 (Q7–Q9). |
+
+---
+
+## 4. Recurring Examiner Traps & Elimination Rules
+
+1. **The "Previous Designation" Trap (PO Mains Favorite):**
+   * Examiners increasingly name the *newly appointed* head in the question and ask for their **immediate prior post**—e.g., C.P. Radhakrishnan's former state as Governor (Q6), Partha Pratim Sengupta's former bank (Q17), Arvind Panagariya's former NITI Aayog role (Q21), Ajay Banga's former company (Q26), and Karnam Sekar's former bank (Q102).
+   * *Rule:* Never memorize a high-profile appointment in isolation; always log **"From Where → To Where"**.
+2. **Cabinet vs. Minister of State (MoS) Confusion:**
+   * While Cabinet Ministers are standard (Q3, Q9), Clerk Mains now probes **Ministers of State (MoS)**—e.g., MoS for Jal Shakti (Q13: Raj Bhushan Choudhary & V. Somanna)—and **Minister Constituencies** (Q128).
+   * *Rule:* Check whether the question specifies *Cabinet* or *MoS* before eliminating options.
+3. **Ordinal Rank & Tenure Precision:**
+   * Questions like Q29 (3 years), Q35 (57th UK PM), Q39 (29th Army Chief), Q40 (23rd Pakistan PM), Q41 (22nd Delhi LG), Q60 (4th time CM), Q101 (47th CJI), and Q113 (23rd CEC) punish vague familiarity.
+   * *Rule:* Pair every constitutional/global head with their **exact ordinal number** and **standard tenure** (3 vs. 5 years).
+4. **"First Woman / First-Ever" Overlap:**
+   * Examiners repeatedly test "Firsts" across years (Q31, Q48, Q65, Q74, Q84, Q89, Q95, Q106, Q108/Q114, Q125).
+   * *Rule:* Maintain a dedicated "First-Ever" micro-list; if an option is a male incumbent or a second-term appointee, eliminate immediately.
+5. **Corporate Role Swaps (Chair vs. MD & CEO vs. Founder):**
+   * Questions distinguish between **Chairman** (Q24 Vedanta, Q45 Jio, Q100 HDFC Bank) and **MD & CEO** (Q4 LIC, Q22 HDFC Bank, Q46 Infosys, Q63 ICICI, Q75 BoB), as well as **Founders** (Q19 Telegram, Q47 Zomato, Q73 MakeMyTrip).
+   * *Rule:* Verify the exact corporate title—especially in Banking (PSB/Private Bank Chairman vs. MD & CEO) and Tech.
+
+---
+
+## 5. High-Yield Revision Checklist
+
+Use this prioritized checklist for final revision before Mains:
+
+- [ ] **Union Council of Ministers:** All Cabinet Ministers (especially newly reshuffled portfolios like MNRE Q3, Rural Dev Q9) + key **MoS** (Q13) + **Chief Ministers & Governors** (especially recently changed states/UTs and former states of newly elevated leaders like VP Q6).
+- [ ] **Financial & Regulatory Chiefs:** RBI (Governor & Dy Governors), SEBI, NABARD (Q1), LIC (Q4), CCI (Q8), TRAI, PFRDA, IRDAI, and **MD & CEOs of major Public/Private Banks** (with their **previous bank**, Q17).
+- [ ] **Constitutional, Judicial & Statutory Heads:** CJI (with ordinal #, Q101), CEC (with ordinal #), Lokpal, NGT, CIC, CEA, Foreign Secretary, Census Commissioner (Q20), Finance Commission Chair (with prior role, Q21), and **1st-ever appointees** in any statutory/defence body.
+- [ ] **Committees & Commissions:** Recent GoI/RBI/SEBI committees (e.g., IMICF Fintech Committee Q16, Delimitation Commission, Social Stock Exchange panel) — **Chairperson + Purpose**.
+- [ ] **International Orgs & Indian-Origin Global Leaders:** World Bank (President, MD/CFO, ED representing India-Bangladesh-Bhutan-Sri Lanka Q5), IMF, WIPO (Q7), ILO, UN bodies, and **Indian-origin CEOs** of Fortune 500 tech/finance firms (Q25–Q26, Q51–Q54).
+- [ ] **World Leaders & Envoys:** Newly elected PMs/Presidents of G7/G20/neighbouring nations (e.g., Canada Q12, UK, Pakistan) + **Indian Ambassadors/High Commissioners** to key nations (UK, USA, Ukraine, Russia).
+- [ ] **Sports Federations & Brand Ambassadors:** Heads of IOC/IOA, AFI (plus their **associated sport**, Q11), BCCI/ICC, FIH, and major national/corporate **Brand Ambassadors** (Q2, Q130).
+
+---
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-4-hydrogen:medium`

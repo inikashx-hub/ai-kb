@@ -210,4 +210,15 @@ test("ensureCoordinatorThread, organizeThreadOverview, slash commands, and batch
   assert.equal(tasks.length, 3);
   assert.equal(tasks[0].title, "Adjectives");
   assert.equal(tasks[0].preferArtifact, true);
+
+  // Live streaming node must keep isStreaming=true until explicitly normalized on reload
+  const live = appendTurnPairToThread(ensureThreadSchema({ id: "w-live", role: "worker", nodes: [] }), {
+    userText: "Explain compound adjectives",
+    modelText: "Retrieving study sources & generating...",
+    isStreaming: true,
+  });
+  const liveActive = getActiveThreadNodes(live.thread);
+  assert.equal(liveActive[1].isStreaming, true);
+  assert.equal(ensureThreadSchema(live.thread, { normalizeInterrupted: true }).nodes[1].isStreaming, false);
 });
+

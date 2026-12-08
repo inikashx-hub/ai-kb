@@ -102,13 +102,17 @@ export function parseDailyBriefMarkdown(mdText) {
   const solutionsPart = sec3Split.slice(1).join("\n");
 
   const items = [];
-  const blockRegex = /(?:^|\n)###\s+(Drill|Question)\s+(\d+)\s*(?::\s*([^\n]+)|\(([^)\n]+)\)|([^\n]*))\n([\s\S]*?)(?=\n###\s+(?:Drill|Question)\s+\d+|\n##\s+\d+\.|\s*$)/g;
+  const blockRegex = /(?:^|\n)###\s+(Drill|Question|Q)\s*(\d+)\s*(?:[:.\u2014\u2013-]\s*([^\n]+)|\(([^)\n]+)\)|([^\n]*))\n([\s\S]*?)(?=\n###\s+(?:Drill|Question|Q\s*\d)|\n##\s+\d+\.|\s*$)/g;
 
   let m;
   while ((m = blockRegex.exec(questionsPart)) !== null) {
     const rawKind = m[1].toLowerCase();
     const num = Number(m[2]);
-    const rawSubtitle = (m[3] || m[4] || m[5] || "").trim().replace(/^\((.+)\)$/, "$1");
+    const rawSubtitle = (m[3] || m[4] || m[5] || "")
+      .trim()
+      .replace(/^[:.\u2014\u2013-]\s*/, "")
+      .replace(/^\((.+)\)$/, "$1")
+      .trim();
     const body = m[6] || "";
     const kind = rawKind === "drill" ? "drill" : "ga";
     const id = `${kind}-${num}`;
@@ -120,7 +124,8 @@ export function parseDailyBriefMarkdown(mdText) {
     for (const ln of lines) {
       const trimmed = ln.trim();
       if (trimmed === "---") continue;
-      const optM = trimmed.match(/^(?:[-*]\s*)?\(([A-E])\)\s+(.+)$/);
+      if (/^\*Your Thought Process:\*/i.test(trimmed)) continue;
+      const optM = trimmed.match(/^(?:[-*]\s*)?\*{0,2}\(([A-E])\)\*{0,2}\s+(.+)$/);
       if (optM) {
         options.push({ key: optM[1].toUpperCase(), text: optM[2].trim() });
       } else {
@@ -149,41 +154,51 @@ export function parseDailyBriefMarkdown(mdText) {
     });
   }
 
+  const applySolution = (id, solHeader, solBody) => {
+    const item = items.find(x => x.id === id);
+    if (!item) return;
+
+    const cleanHeader = String(solHeader || "").replace(/^\*{1,2}|\*{1,2}$/g, "").trim();
+    const hdrKeyM = cleanHeader.match(/\(([A-E])\)/);
+    const headingKey = hdrKeyM ? hdrKeyM[1].toUpperCase() : "";
+    item.headingAnswer = cleanHeader;
+
+    // Explicit **Correct Answer:** **(C) ...** or true-answer self-correction overrides heading key
+    const overrideM =
+      solBody.match(/\*\*Correct Answer:\*\*\s*\*{0,2}\(([A-E])\)/i) ||
+      solBody.match(/Option\s*\*{0,2}\(([A-E])\)\*{0,2}[^.\n]*|(?:\*{0,2}\(([A-E])\)\*{0,2}\s+is the true answer)/i);
+    const overrideKey = overrideM ? (overrideM[1] || overrideM[2] || "").toUpperCase() : "";
+    item.correctKey = overrideKey || headingKey;
+
+    const trigM = solBody.match(/(?:^|\n)\s*[-*]\s*\*\*(?:5-Second\s+)?Trigger:\*\*\s*([\s\S]*?)(?=\n(?:\s*[-*]\s*\*\*|####|###|---)|\s*$)/i);
+    if (trigM) {
+      item.trigger = trigM[1].trim().replace(/^\*|\*$/g, "").trim();
+    }
+
+    const tpLines = [];
+    for (const ln of solBody.split("\n")) {
+      const t = ln.trim();
+      if (!t || t === "---") continue;
+      if (/^[-*]\s*\*\*(?:5-Second\s+)?Trigger:\*\*/i.test(t)) continue;
+      if (/^[-*]\s*\*\*Thought Process:\*\*\s*$/i.test(t)) continue;
+      tpLines.push(ln.replace(/^\s*[-*]\s+/, "• "));
+    }
+    item.thoughtProcess = tpLines.join("\n").trim();
+  };
+
   if (solutionsPart.trim()) {
-    const solRegex = /(?:^|\n)####\s+(Drill|Question)\s+(\d+)\s*:\s*([^\n]+)\n([\s\S]*?)(?=\n####\s+(?:Drill|Question)\s+\d+|\n###\s+|\n---+\s*\n>\s*Generated|\s*$)/g;
+    const legacySolRegex = /(?:^|\n)####\s+(Drill|Question)\s+(\d+)\s*:\s*([^\n]+)\n([\s\S]*?)(?=\n####\s+(?:Drill|Question)\s+\d+|\n###\s+|\n---+\s*\n>\s*Generated|\s*$)/g;
     let sm;
-    while ((sm = solRegex.exec(solutionsPart)) !== null) {
+    while ((sm = legacySolRegex.exec(solutionsPart)) !== null) {
       const kind = sm[1].toLowerCase() === "drill" ? "drill" : "ga";
-      const num = Number(sm[2]);
-      const id = `${kind}-${num}`;
-      const solHeader = sm[3].trim();
-      const solBody = (sm[4] || "").trim();
+      applySolution(`${kind}-${Number(sm[2])}`, sm[3].trim(), (sm[4] || "").trim());
+    }
 
-      const item = items.find(x => x.id === id);
-      if (!item) continue;
-
-      const hdrKeyM = solHeader.match(/^\(([A-E])\)/);
-      const headingKey = hdrKeyM ? hdrKeyM[1].toUpperCase() : "";
-      item.headingAnswer = solHeader;
-
-      // Explicit **Correct Answer:** **(C) ...** overrides heading key when a trap review self-corrects
-      const overrideM = solBody.match(/\*\*Correct Answer:\*\*\s*\*{0,2}\(([A-E])\)/i);
-      item.correctKey = overrideM ? overrideM[1].toUpperCase() : headingKey;
-
-      const trigM = solBody.match(/(?:^|\n)\*\s*\*\*(?:5-Second\s+)?Trigger:\*\*\s*([\s\S]*?)(?=\n(?:\*\s*\*\*|####|###|---)|$)/i);
-      if (trigM) {
-        item.trigger = trigM[1].trim().replace(/^\*|\*$/g, "").trim();
-      }
-
-      const tpLines = [];
-      for (const ln of solBody.split("\n")) {
-        const t = ln.trim();
-        if (!t || t === "---") continue;
-        if (/^\*\s*\*\*(?:5-Second\s+)?Trigger:\*\*/i.test(t)) continue;
-        if (/^\*\s*\*\*Thought Process:\*\*\s*$/i.test(t)) continue;
-        tpLines.push(ln.replace(/^\s*\*\s+/, "• "));
-      }
-      item.thoughtProcess = tpLines.join("\n").trim();
+    const numberedSolRegex = /(?:^|\n)\d+\.\s+\*\*(Drill|Question|Q)\s*(\d+)\s*[\u2014\u2013:-]\s*Answer:\s*([^\n]+?)(?:\*\*)?\s*\n([\s\S]*?)(?=\n\d+\.\s+\*\*(?:Drill|Question|Q)\s*\d+|\n###\s+|\n---+\s*(?:\n|$)|\s*$)/g;
+    let nm;
+    while ((nm = numberedSolRegex.exec(solutionsPart)) !== null) {
+      const kind = nm[1].toLowerCase() === "drill" ? "drill" : "ga";
+      applySolution(`${kind}-${Number(nm[2])}`, nm[3].trim(), (nm[4] || "").trim());
     }
   }
 

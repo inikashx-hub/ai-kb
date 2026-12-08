@@ -5,6 +5,27 @@ function splitKeyValues(raw) {
     .filter(Boolean);
 }
 
+export const DEFAULT_PRIMARY_TEXT_MODEL = 'gemini-4-hydrogen';
+
+export const DEFAULT_FALLBACK_TEXT_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+];
+
+const XHIGH_CAPABLE_MODELS = new Set(['gemini-4-hydrogen', 'gemini-4-neon']);
+
+export function resolveThinkingLevelForModel(requestedLevel, model) {
+  const upper = String(requestedLevel || 'MEDIUM').trim().toUpperCase();
+  const normalized = ['LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(upper) ? upper : 'MEDIUM';
+  if (normalized === 'XHIGH' && !XHIGH_CAPABLE_MODELS.has(String(model || '').trim())) {
+    return 'HIGH';
+  }
+  return normalized;
+}
+
 export function collectGeminiApiKeys(env = process.env) {
   const src = env || {};
   const ordered = [];
@@ -38,18 +59,236 @@ export function collectGeminiApiKeys(env = process.env) {
   return deduped;
 }
 
+export function unwrapGeminiError(err) {
+  let code = Number(err?.status ?? err?.statusCode ?? err?.code ?? 0) || 0;
+  let statusText = String(err?.statusText || '').trim();
+  let message = String(err?.message || (typeof err === 'string' ? err : '') || '').trim();
+  const errName = String(err?.name || '').trim();
+
+  for (let depth = 0; depth < 4 && message; depth++) {
+    const trimmed = message.trim();
+    const braceIdx = trimmed.indexOf('{');
+    if (!trimmed.startsWith('{') && braceIdx === -1) break;
+    const candidate = trimmed.startsWith('{') ? trimmed : trimmed.slice(braceIdx);
+    try {
+      const parsed = JSON.parse(candidate);
+      const inner = parsed?.error && typeof parsed.error === 'object' ? parsed.error : parsed;
+      if (inner && typeof inner === 'object') {
+        if (!code && Number(inner.code)) code = Number(inner.code);
+        if (!statusText && typeof inner.status === 'string') statusText = inner.status.trim();
+        if (typeof inner.message === 'string' && inner.message.trim() && inner.message.trim() !== message) {
+          message = inner.message.trim();
+          continue;
+        }
+      }
+    } catch {
+      break;
+    }
+    break;
+  }
+
+  if (!code) {
+    const m = message.match(/\b(400|401|403|404|429|500|502|503|504)\b/);
+    if (m) code = Number(m[1]);
+  }
+
+  if (!message && errName) {
+    message = errName;
+  }
+
+  return { code, statusText, message, errName };
+}
+
+export function formatGeminiError(err, fallback = 'Gemini request failed') {
+  const { code, message } = unwrapGeminiError(err);
+  if (!message) return fallback;
+  if (code) {
+    return /^Gemini\s*\(\d+\):/i.test(message) ? message : `Gemini (${code}): ${message}`;
+  }
+  return message;
+}
+
+export function isModelUnavailableError(err) {
+  if (!err) return false;
+  const { code, statusText, message } = unwrapGeminiError(err);
+  if (code === 404 || statusText.toUpperCase() === 'NOT_FOUND') return true;
+  const combined = `${statusText} ${message}`.toLowerCase();
+  return /(is not found|not found for api version|model not found|not supported for generatecontent|no longer available|deprecated)/.test(
+    combined
+  );
+}
+
+export function isTransientModelError(err) {
+  if (!err) return false;
+  const { code, statusText, message, errName } = unwrapGeminiError(err);
+  if ([429, 500, 502, 503, 504].includes(code)) return true;
+  if (errName === 'TimeoutError' || errName === 'AbortError') return true;
+  const combined = `${errName} ${statusText} ${message}`.toLowerCase();
+  return /(unavailable|high demand|spikes in demand|overloaded|temporarily|try again|resource_exhausted|quota|rate limit|too many requests|service unavailable|deadline exceeded|etimedout|econnreset|timed out|timeout|aborted)/.test(
+    combined
+  );
+}
+
+export function isModelWideOverloadError(err) {
+  if (!err) return false;
+  const { code, statusText, message, errName } = unwrapGeminiError(err);
+  if (code === 503 || code === 504 || errName === 'TimeoutError' || errName === 'AbortError') {
+    return true;
+  }
+  const combined = `${errName} ${statusText} ${message}`.toLowerCase();
+  return /(unavailable|high demand|spikes in demand|overloaded|timed out|timeout|service unavailable|deadline exceeded)/.test(
+    combined
+  );
+}
+
 export function shouldRotateGeminiKey(err) {
   if (!err) return false;
-  const status = Number(err.status ?? err.statusCode ?? err.code ?? 0);
-  const msg = String(err.message || err || '').toLowerCase();
-  if ([401, 403, 429, 500, 502, 503, 504].includes(status)) return true;
+  const { code, statusText, message } = unwrapGeminiError(err);
+  if ([401, 403, 429, 500, 502, 503, 504].includes(code)) return true;
+  const combined = `${statusText} ${message}`.toLowerCase();
   if (
-    status === 400 &&
-    /(api key|api_key|api-key|key not valid|api_key_invalid)/.test(msg)
+    code === 400 &&
+    /(api key|api_key|api-key|key not valid|api_key_invalid)/.test(combined)
   ) {
     return true;
   }
-  return /(resource_exhausted|quota|rate limit|429|permission_denied|unauthenticated|api key not valid|api_key_invalid|expired)/.test(
-    msg
+  return /(resource_exhausted|quota|rate limit|429|503|unavailable|high demand|overloaded|permission_denied|unauthenticated|api key not valid|api_key_invalid|expired)/.test(
+    combined
   );
+}
+
+export function buildTextModelAttemptSequence({
+  keys = [],
+  workerOffset = 0,
+  preferredKeyIndex = 0,
+  primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
+  fallbackModels,
+  fallbackModel,
+  skippedModels,
+  cooldownPairs,
+} = {}) {
+  const list = Array.isArray(keys) ? keys.filter(Boolean) : [];
+  const n = list.length;
+  if (!n) return [];
+
+  const skipSet = new Set(
+    skippedModels instanceof Set
+      ? Array.from(skippedModels)
+      : Array.isArray(skippedModels)
+      ? skippedModels
+      : []
+  );
+  const cooldownSet = new Set(
+    cooldownPairs instanceof Set
+      ? Array.from(cooldownPairs)
+      : Array.isArray(cooldownPairs)
+      ? cooldownPairs
+      : []
+  );
+
+  const stepOffset = Number.isInteger(workerOffset) && workerOffset > 0 ? workerOffset : 0;
+  const start = (((preferredKeyIndex + stepOffset) % n) + n) % n;
+  const ordered = [];
+  for (let i = 0; i < n; i++) {
+    const idx = (start + i) % n;
+    ordered.push({ idx, apiKey: list[idx] });
+  }
+
+  const orderKeysForModel = (candidates, modelName) => {
+    if (!cooldownSet.size || candidates.length <= 1) return candidates;
+    const healthy = [];
+    const cooling = [];
+    for (const c of candidates) {
+      if (cooldownSet.has(`${modelName}:${c.idx}`)) {
+        cooling.push(c);
+      } else {
+        healthy.push(c);
+      }
+    }
+    return healthy.concat(cooling);
+  };
+
+  const attempts = [];
+  // Phase 1: Primary model across pooled keys (healthy keys before cooling keys)
+  const primaryOrdered = orderKeysForModel(ordered, primaryModel);
+  for (let i = 0; i < primaryOrdered.length; i++) {
+    attempts.push({
+      model: primaryModel,
+      isFallbackModel: false,
+      idx: primaryOrdered[i].idx,
+      apiKey: primaryOrdered[i].apiKey,
+      delayMs: i === 0 ? 0 : 200,
+    });
+  }
+  // When only 1 key exists, give primary 1 brief backoff retry before falling back
+  if (n === 1) {
+    attempts.push({
+      model: primaryModel,
+      isFallbackModel: false,
+      idx: primaryOrdered[0].idx,
+      apiKey: primaryOrdered[0].apiKey,
+      delayMs: 550,
+    });
+  }
+
+  // Phase 2: Ordered free-tier fallback cascade
+  let resolvedFallbacks;
+  if (Array.isArray(fallbackModels)) {
+    resolvedFallbacks = fallbackModels;
+  } else if (typeof fallbackModel === 'string' && fallbackModel.trim()) {
+    resolvedFallbacks = [fallbackModel.trim()];
+  } else {
+    resolvedFallbacks = DEFAULT_FALLBACK_TEXT_MODELS;
+  }
+
+  const seenModels = new Set([primaryModel]);
+  const fallbackBaseKeys = ordered.slice(0, Math.min(2, ordered.length));
+  for (const rawModel of resolvedFallbacks) {
+    const model = String(rawModel || '').trim();
+    if (!model || seenModels.has(model) || skipSet.has(model)) continue;
+    seenModels.add(model);
+    const modelKeys = orderKeysForModel(fallbackBaseKeys, model);
+    for (let i = 0; i < modelKeys.length; i++) {
+      attempts.push({
+        model,
+        isFallbackModel: true,
+        idx: modelKeys[i].idx,
+        apiKey: modelKeys[i].apiKey,
+        delayMs: i === 0 ? 150 : 250,
+      });
+    }
+  }
+
+  return attempts;
+}
+
+export function findNextCascadeIndex(attempts, currentPos, err) {
+  if (!Array.isArray(attempts) || currentPos < 0 || currentPos >= attempts.length) {
+    return -1;
+  }
+  const step = attempts[currentPos];
+  const unavailable = isModelUnavailableError(err);
+  const overload = isModelWideOverloadError(err);
+  const transient = isTransientModelError(err);
+  const rotatable = shouldRotateGeminiKey(err);
+
+  if (!unavailable && !transient && !rotatable) {
+    return -1;
+  }
+
+  if (unavailable || overload) {
+    return attempts.findIndex((a, idx) => idx > currentPos && a.model !== step.model);
+  }
+
+  const nextPos = currentPos + 1;
+  if (nextPos >= attempts.length) return -1;
+  const nextStep = attempts[nextPos];
+
+  // Key-specific auth errors (401/403/invalid key) should keep rotating keys on the same model,
+  // not jump to another model where the same key will also fail.
+  if (!transient && nextStep.model !== step.model) {
+    return -1;
+  }
+
+  return nextPos;
 }
