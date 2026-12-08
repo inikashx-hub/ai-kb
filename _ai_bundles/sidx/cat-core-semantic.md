@@ -11,6 +11,6 @@ U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-co
 
 [CATALOG]
 - U1 | [core-semantic] Cluster: Adjectives / Commonly Confused Words / Compound Adjectives (1 part(s), 4KB) | Sec: english • KW: adjectives, commonly, confused, words, compound, degrees, comparison, determiners
-- U2 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 251, 287 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
+- U2 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 250, 286 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
 - U3 | [core-semantic] Cluster: General Awareness · Unclustered (1 part(s), 1KB) | Sec: general-awareness • Num: 224 • KW: general, awareness, unclustered, document, rbi, monetary, policy, 224
-- U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s), 18KB) | Sec: Target Profile; Coaching & Tracking Protocol (Paste into AI Studio System Instructions); Daily Think-First Practice Brief (2026-12-07) • Num: 2027, 251, 287, $25, $20 • KW…
+- U4 | [core-semantic] Core Profile, Daily Brief, Mistake Radar & Mocks (1 part(s), 16KB) | Sec: Target Profile; Coaching & Tracking Protocol (Paste into AI Studio System Instructions); Daily Think-First Practice Brief (2026-12-08) • Num: 2027, 250, 286, 20%, ₹400 • KW…

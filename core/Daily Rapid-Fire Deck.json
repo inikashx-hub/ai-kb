@@ -1,54 +1,54 @@
 {
-  "date": "2026-12-07",
+  "date": "2026-12-08",
   "model": "gemini-4-hydrogen:high",
   "items": [
     {
-      "id": "sbi-int-01",
-      "category": "Personal / Strategy & Consistency",
-      "title": "Long-Horizon Discipline (250+ Days Out)",
-      "framework": "Diagnose -> Structure -> Habit Loop",
-      "prompt": "You are starting your SBI PO preparation well ahead of the 2027 cycle. How do you ensure this early head start doesn't turn into burnout or passive reading without measurable score improvement?",
-      "sample_opener": "Sir/Ma'am, starting early gives me the luxury of building depth before speed, provided I anchor every week to measurable output. I break my cycle into three phases—starting right now with foundational accuracy and error-logging in English, DI, and Puzzles before introducing timed mock pressure."
+      "id": "sbi-20261208-01",
+      "category": "Motivation & Career Fit",
+      "title": "Early Starter Advantage & 250-Day Roadmap",
+      "framework": "PEAK (Purpose -> Evidence -> Action -> Keeping Momentum)",
+      "prompt": "You are preparing for SBI PO nearly a year in advance. Why SBI PO specifically over private sector banks or SSC/regulatory exams, and how do you prevent burnout across a 250-day cycle?",
+      "sample_opener": "Sir/Ma'am, I chose SBI PO for the unmatched scale of public-sector impact combined with fast-track institutional leadership—and I structure my 250-day horizon into phased concept-depth blocks rather than daily mock-chasing so my consistency stays sustainable."
     },
     {
-      "id": "sbi-int-02",
+      "id": "sbi-20261208-02",
+      "category": "Banking & Economy",
+      "title": "Financial Inclusion vs. Branch Profitability",
+      "framework": "3-Pillar Balance (Mandate -> Unit Economics -> Digital Bridge)",
+      "prompt": "If you are posted as a rural Branch Manager where legacy customers resist digital migration and operating costs are high, how do you balance RBI's financial inclusion mandate with branch profitability?",
+      "sample_opener": "Ma'am, rural inclusion and profitability aren't mutually exclusive when we shift routine low-margin cash transactions to Business Correspondents and assisted UPI, freeing branch staff to cross-sell higher-yield priority-sector and agri-allied credit."
+    },
+    {
+      "id": "sbi-20261208-03",
       "category": "Communication & Precision",
-      "title": "Clarity Under Ambiguity (Branch Leadership)",
-      "framework": "Context -> Precision -> Customer Trust",
-      "prompt": "In your study notes you've focused on modifier precision and commonly confused words. Why does exactness of language matter on the ground for an SBI Probationary Officer handling customers or staff?",
-      "sample_opener": "In banking, imprecise wording creates financial or compliance risk—whether explaining loan moratorium terms to a farmer or drafting a credit appraisal note. Saying a fee is 'disinterested' versus 'uninterested', or misstating conditional clauses, directly erodes institutional trust."
+      "title": "Ambiguity Cost in Credit & Policy Clauses",
+      "framework": "PREP (Point -> Reason -> Banking Example -> Point)",
+      "prompt": "In banking, why does grammatical and numerical precision in loan covenants and customer disclosures matter just as much as sales targets?",
+      "sample_opener": "Sir, a single misplaced modifier or ambiguous fee clause in a sanction letter creates mis-selling disputes and legal enforceability risk—so precise communication directly protects both customer trust and the bank's asset quality."
     },
     {
-      "id": "sbi-int-03",
-      "category": "Banking & RBI Awareness",
-      "title": "Why PCA Exists & Depositor Confidence",
-      "framework": "Definition -> Mechanism -> Systemic Impact",
-      "prompt": "Suppose a customer walks into your SBI branch panicking after seeing news that another bank has been put under RBI's Prompt Corrective Action (PCA). How would you explain PCA calmly without causing panic?",
-      "sample_opener": "I would reassure the customer that PCA is a preventive health check-up by the RBI, not a shutdown or bank failure. It restricts risky lending and dividend payouts based on capital, asset quality, and leverage so that depositors' money stays protected while the bank recovers."
+      "id": "sbi-20261208-04",
+      "category": "Situational / Ethics",
+      "title": "KYC Compliance vs. Urgent Customer Need",
+      "framework": "STAR-E (Situation Empathy -> Rule Integrity -> Action -> Escalation/Resolution)",
+      "prompt": "An elderly pensioner demands immediate withdrawal of ₹2 lakh without updated KYC documents, claiming a medical emergency and threatening to create a scene in the lobby. How do you handle this?",
+      "sample_opener": "Ma'am, I would first move the customer out of the lobby queue into a seated cabin to de-escalate calmly, validate the immediate need against our RBI KYC risk norms, and explore legitimate interim options like Aadhaar-OTP/e-KYC or doorstep verification rather than bypassing compliance."
     },
     {
-      "id": "sbi-ge-01",
-      "category": "Group Exercise (Prioritization)",
-      "title": "Branch Turnaround: Recovering NPAs vs. Onboarding Digital Accounts",
-      "framework": "Anchor Goal -> Weigh Trade-off -> Consensus Bridge",
-      "prompt": "Your group is the management team of a semi-urban SBI branch with limited staff. You must prioritize ONE major drive for Q1: (1) Aggressive NPA recovery, (2) YONO digital onboarding, (3) Priority Sector agri-credit expansion, or (4) CASA deposit mobilization. Defend your top two priorities.",
-      "sample_opener": "Colleagues, before picking a single drive, let's anchor on branch sustainability: profitability and compliance. I propose prioritizing CASA mobilization first because low-cost deposits directly fund our lending margin, paired closely with NPA recovery so recovered capital can safely fuel Priority Sector credit."
+      "id": "sbi-20261208-05",
+      "category": "Group Exercise (GE)",
+      "title": "Prioritizing ₹10 Crore Branch Transformation Budget",
+      "framework": "Impact-Urgency Matrix (Stakeholder Value -> Risk Reduction -> ROI)",
+      "prompt": "In a Group Exercise, your team must rank 4 initiatives for a semi-urban SBI circle: (1) Cyber-fraud awareness kiosks, (2) MSME credit appraisal automation, (3) Vernacular mobile app UI, and (4) Solar branch microgrids. Which two do you prioritize first and why?",
+      "sample_opener": "Friends, while all four add value, I propose prioritizing MSME credit appraisal automation and cyber-fraud awareness kiosks first—because faster, cleaner credit underwriting grows core revenue while fraud prevention directly safeguards existing depositor trust."
     },
     {
-      "id": "sbi-int-04",
-      "category": "Situational / Ethical Dilemma",
-      "title": "PSL Target Pressure vs. Credit Quality",
-      "framework": "Acknowledge Pressure -> Policy Guardrail -> Constructive Solution",
-      "prompt": "It is March 25th, and your branch is short of its Priority Sector Lending target for Weaker Sections. A senior colleague suggests approving two borderline applications quickly without complete field verification. What do you do?",
-      "sample_opener": "While I respect the urgency of meeting annual PSL targets, bypassing field verification turns today's target achievement into tomorrow's NPA. I would politely decline unverified sanctioning, fast-track physical verification on the most viable files myself over the next 48 hours, and transparently update the regional office."
-    },
-    {
-      "id": "sbi-int-05",
-      "category": "Conversation Initiation / Economy",
-      "title": "Digital Lending vs. Financial Inclusion",
-      "framework": "Hook -> Balanced View -> SBI's Role",
-      "prompt": "Initiate a 60-second discussion on whether rapid digital lending is genuinely deepening financial inclusion or merely creating a new cycle of retail over-indebtedness.",
-      "sample_opener": "Digital lending has undoubtedly solved the 'access' problem by bringing credit to thin-file borrowers in minutes, yet speed without financial literacy risks over-leveraging households. The real bridge lies in institutions like SBI combining digital underwriting with transparent disclosures and responsible credit counseling."
+      "id": "sbi-20261208-06",
+      "category": "Conversation Initiation",
+      "title": "Retail Credit Surge & Unsecured Loan Risk",
+      "framework": "Context -> Dual Lens (Growth vs. Risk) -> Open Question",
+      "prompt": "Initiate a 45-second Group Discussion opening on whether India's rapid growth in retail and unsecured personal loans is a healthy consumption driver or a brewing NPA risk.",
+      "sample_opener": "Good morning everyone. Retail credit has become the primary engine of Indian bank loan growth over the past few years, reflecting rising formalization and digital underwriting—yet the RBI's tighter risk-weights on unsecured loans remind us that speed cannot outpace income verification; let's examine where the healthy threshold lies."
     }
   ]
 }

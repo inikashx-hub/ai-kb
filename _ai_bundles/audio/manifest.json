@@ -1,6 +1,68 @@
 {
-  "last_generated_date": "2026-12-07",
+  "last_generated_date": "2026-12-08",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-08",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Interview & Conversation Initiation Drill",
+      "date": "2026-12-08",
+      "topics": [
+        "Conversation Opening Techniques",
+        "Group Exercise Initiations",
+        "O-B-Q and P-R-E-P Frameworks",
+        "Current Banking Topics"
+      ],
+      "script_model": "gemini-3.6-flash:low",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-08.mp3",
+      "pages_path": "_ai_bundles/audio/interview-drill-2026-12-08.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-12-08.mp3",
+      "transcript": [
+        "Coach: Welcome to today's interview audio drill. We will practice initiating conversations in the SBI PO Group Exercise and Personal Interview rounds using strong structured frameworks.",
+        "Panelist: Here is your first prompt. In a Group Exercise on Central Bank Digital Currency versus physical cash, pause the audio now and deliver your opening statement.",
+        "Coach: Here is a model opening using the Opinion, Background, Question framework. While physical cash ensures instant offline privacy, digital currency drastically reduces currency printing costs and bolsters financial inclusion. Considering India's rapid UPI adoption, shouldn't we view digital currency as a strategic complement rather than a complete replacement?",
+        "Panelist: Notice how that opener framed the core conflict instantly. Now for your second prompt. The topic is prioritizing priority sector lending over aggressive retail loan growth. Pause and speak first.",
+        "Coach: Let us look at a model response using the Point, Reason, Example, Point framework. Priority sector lending must remain a public sector bank's core commitment because grassroots agricultural and small business credit drives sustainable economic growth. For instance, targeted priority credit during supply chain disruptions stabilized rural incomes faster than retail personal loans. Therefore, balancing regulatory prior",
+        "Panelist: Excellent structure. Now let us examine two vital current affairs talking points you might face during your actual SBI PO interview panel.",
+        "Coach: First, be prepared to discuss asset quality and net non-performing asset management. Panelists often evaluate whether you understand how proactive provisioning protects a balance sheet during global interest rate fluctuations.",
+        "Panelist: Second, expect questions on digital banking units and financial inclusion. You should articulate how expanding digital infrastructure helps lower customer acquisition costs while deepening banking access in tier three and tier four regions.",
+        "Coach: Remember, in both individual interviews and group exercises, taking a deliberate two-second breath before using a clear framework gives you instant composure and authority.",
+        "Panelist: Replay these audio prompts daily, practice your two-sentence openings out loud, and focus on delivering your points with crisp conviction."
+      ],
+      "size_kb": 1137.4
+    },
+    {
+      "id": "daily-briefing-2026-12-08",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Daily Calibration: Modifier Precision & Base-Shift Triggers",
+      "date": "2026-12-08",
+      "topics": [
+        "English Linking Verbs & State Modifiers",
+        "Compound Adjectives & Latin Comparatives",
+        "Determiners & Confused Vocabulary Pairs",
+        "Quant Base-Shift Percentages"
+      ],
+      "script_model": "gemini-3.6-flash:low",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-08.mp3",
+      "pages_path": "_ai_bundles/audio/daily-briefing-2026-12-08.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-12-08.mp3",
+      "transcript": [
+        "Host: Welcome back to the SBI PO daily brief! We are two hundred and fifty days out from Prelims, and today we are focusing on eliminating intuition-based mistakes. Mentor, what is our biggest focus today?",
+        "Mentor: We start by killing the ear-test! In English error-spotting, linking verbs like look or feel take state adjectives, not adverbs. So it is looked attractive and felt bad, never looked attractively or felt badly.",
+        "Host: Ah, so we must trace the exact word being modified instead of just trusting what sounds right! What about compound adjectives and comparative structures in Mains English?",
+        "Mentor: Hyphenated unit modifiers never take a plural noun. It is a five-year turnaround plan, not five-years-long. Also, Latin comparatives like superior already contain comparative value, so pair them with to, never more superior than.",
+        "Host: That is such a high-signal distinction! And how should candidates handle determiners and confused pairs like fewer versus less under time pressure?",
+        "Mentor: Trigger the semantic rule immediately! Use fewer for countable units like branches, further for additional progress, economical for budget-conscious models, and few to signify almost none.",
+        "Host: That makes complete sense. Now, switching over to Quant, what is the ultimate thought-process shift for base-shift arithmetic traps?",
+        "Mentor: Never fall for the net zero trap! If a retail loan book grows by twenty percent and then contracts by twenty percent, it ends at ninety-six percent of the starting value, not one hundred. Always track the changing base.",
+        "Host: Shifting from passive calculation to that five-second optimal trigger saves so much time and prevents silly base errors under real exam pressure!",
+        "Mentor: Exactly right! Lock in these exact cognitive rules today, clear your spaced revision drills before starting new mocks, and keep building that Mains-level accuracy. Stay focused and keep pushing!"
+      ],
+      "size_kb": 932.5
+    },
     {
       "id": "interview-drill-2026-12-07",
       "kind": "interview",
@@ -340,69 +402,7 @@
         "Mentor: Exactly. Build the data engine first, execute the daily foundation work, and let the spaced revision system guide your gains all the way to Prelims."
       ],
       "size_kb": 829.2
-    },
-    {
-      "id": "interview-drill-2026-11-30",
-      "kind": "interview",
-      "label": "SBI PO Initiation & Interview Drill",
-      "title": "SBI PO 2027 Interview and Group Exercise Initiation Drill",
-      "date": "2026-11-30",
-      "topics": [
-        "PREP and OBQ Openers",
-        "Deposit Mobilization vs Credit Growth",
-        "AI and RBI Digital Lending Norms",
-        "Formal Adjective Precision"
-      ],
-      "script_model": "gemini-4-hydrogen",
-      "tts_model": "gemini-3.8-flash-tts",
-      "rel_path": "_ai_bundles/audio/interview-drill-2026-11-30.mp3",
-      "pages_path": "_ai_bundles/audio/interview-drill-2026-11-30.mp3",
-      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-11-30.mp3",
-      "transcript": [
-        "Coach: Welcome to your SBI PO 2027 conversation drill. Today we focus on starting strong in group exercises and interviews with clear, grammatical English.",
-        "Panelist: Let us begin with your first prompt. Imagine your group is discussing how public sector banks can boost low cost deposits. Pause this audio now and speak your opening lines first.",
-        "Coach: Great effort. Here is a crisp two sentence model using the Point Reason Example Point framework. Strengthening current and savings accounts is vital because stable retail deposits lower funding costs for banks. For instance, tailored digital onboarding attracts younger earners, making deposit growth both sustainable and profitable.",
-        "Panelist: Notice the accurate comparative adjectives and clean structure. Your first banking talking point here is deposit mobilization versus credit growth, as banks must fund expanding loan books without relying on expensive bulk deposits.",
-        "Coach: Now let us practice an interview conversation opener using Observation, Bridge, and Question. Listen carefully to the scenario, pause, and take the lead before hearing our model.",
-        "Panelist: Your panel brings up artificial intelligence in branch operations, and there is a brief silence. Pause now and initiate the dialogue with a thoughtful two sentence response.",
-        "Coach: Here is a sharp two sentence Observation Bridge Question opener. Automated screening makes credit underwriting noticeably faster, yet empathetic human judgment remains essential for complex small business loans. How should branches balance rapid digital processing with personalized relationship banking for local entrepreneurs?",
-        "Panelist: That question invites strong discussion. Your second current affairs talking point is pairing artificial intelligence efficiency with Reserve Bank digital lending guidelines and strict customer data protection.",
-        "Coach: Pay attention to adjective precision in formal speech too. Say noticeably faster instead of more fast, and use automated screening rather than automating screening so your delivery sounds polished.",
-        "Panelist: Consistent spoken practice alongside your daily quantitative and puzzle foundation builds genuine executive presence. Keep refining these two sentence openers every week as you prepare for SBI PO 2027."
-      ],
-      "size_kb": 1089.6
-    },
-    {
-      "id": "daily-briefing-2026-11-30",
-      "kind": "briefing",
-      "label": "Daily Study & Mistake Briefing",
-      "title": "SBI PO 2027 Strategy and Infrastructure Briefing",
-      "date": "2026-11-30",
-      "topics": [
-        "Spaced Repetition Cold Start",
-        "Quant DI and Mains Puzzles",
-        "GA Automation Pipeline",
-        "LLM Architecture Migration"
-      ],
-      "script_model": "gemini-3.6-flash",
-      "tts_model": "gemini-3.8-flash-tts",
-      "rel_path": "_ai_bundles/audio/daily-briefing-2026-11-30.mp3",
-      "pages_path": "_ai_bundles/audio/daily-briefing-2026-11-30.mp3",
-      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-11-30.mp3",
-      "transcript": [
-        "Host: Welcome back to the briefing! We are two hundred fifty eight days out from SBI PO Prelims, and the foundation phase is moving fast. Mentor, how are we looking on today's mistake radar?",
-        "Mentor: Right now, our mistake count shows zero, but that is actually a classic cold start issue. We need to complete a full length mock immediately and populate the radar so our spaced repetition engine can actually work.",
-        "Host: Got it, so logging those error patterns is priority number one! Meanwhile, what is our daily practice focus looking like while we build up that error log?",
-        "Mentor: We are holding the line on daily mixed Quant Data Interpretation, Mains level Puzzles, and editorial reading drills, while also tightening up English grammar rules on adjective syntax and participial forms.",
-        "Host: Nice! On the technical side, I noticed some huge moves in automating our General Awareness stack with over three thousand past year questions. What was the fix there?",
-        "Mentor: We fixed a GitHub Actions build failure by switching to lightweight PDF tools and locking the runner environment. That keeps our massive banking awareness evaluation dataset updating smoothly without broken dependencies.",
-        "Host: And what about our AI study mentor backend? I saw we hit storage limits with basic script properties.",
-        "Mentor: Exactly. We are migrating our state management over to structured JSON files on Google Drive. That keeps our two step retrieval system light, fast, and completely scalable without needing heavy external databases.",
-        "Host: That is a serious setup! So to wrap up, the immediate game plan is logging real mock errors, executing daily DI puzzles, and finishing that state migration.",
-        "Mentor: Spot on. Clear your daily priorities, log every single slip up, and keep building that depth. With nearly three hundred days to Mains, steady execution wins the game!"
-      ],
-      "size_kb": 848.7
     }
   ],
-  "updated_at": "2026-12-07T03:07:03Z"
+  "updated_at": "2026-12-08T10:43:08Z"
 }
