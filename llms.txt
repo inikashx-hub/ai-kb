@@ -1,6 +1,6 @@
 # Knowledge Base Master Directory (5-Layer · <=30KB/URL · Zero Raw Duplication)
 # Mini Search Catalog (Fastest Lookup): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/sidx/root.md
-# Inter-URL Semantic Map (3 clusters): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt
+# Inter-URL Semantic Map (2 clusters): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms-semantic.txt
 # Hot Core: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
 # Hot Recent (14d Study Digest): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
 # 1-Turn Static Packs List: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs-list.txt

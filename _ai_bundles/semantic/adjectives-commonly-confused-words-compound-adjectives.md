@@ -1,5 +1,5 @@
 # Semantic Cluster: Adjectives / Commonly Confused Words / Compound Adjectives
-> Cross-Folder Subjects: english | Docs: 2
+> Cross-Folder Subjects: english, general-awareness | Docs: 3
 > Core Concepts: adjectives, commonly confused words, compound adjectives, degrees of comparison, determiners and quantifiers, error spotting, latinate comparatives, linking verbs
 > Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjectives-commonly-confused-words-compound-adjectives.md
 
@@ -14,4 +14,8 @@
 ## [english] adjectives
 - **Summary:** <!-- topic-mastery: sbi-po/english/adjectives | sessions: 1 | model: gemini-4-hydrogen:high+0rpd-tail --> <!-- mastery-meta: {"exam": "sbi-po", "subject": "english", "topic_slug": "adjectives", "topic_label": "Adjectives", "sessions": 1, "mastered_subtypes": [
 - **Links:** [Primary](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/core/topic-mastery/sbi-po/english/adjectives.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md)
+
+## [general-awareness] document
+- **Summary:** Reference chapters: 1. RBI & Monetary Policy 224 Qs, 2. Banking & Financial Awareness, 3. Indian Economy & Union Budget, 4. Government Schemes & Initiatives, 5. Appointments & Resignations, 6. Awards & Honours, 7. Summits, Conferences & Events, 8. Reports, Ind
+- **Links:** [Primary](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/document.md) | [Full Pack](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch01-rbi-monetary-policy-224-qs-p1.md)
 

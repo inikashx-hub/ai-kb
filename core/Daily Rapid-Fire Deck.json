@@ -1,54 +1,54 @@
 {
-  "date": "2026-12-08",
-  "model": "gemini-4-hydrogen:high",
+  "date": "2026-12-09",
+  "model": "gemini-3.8-flash:medium",
   "items": [
     {
-      "id": "sbi-20261208-01",
-      "category": "Motivation & Career Fit",
-      "title": "Early Starter Advantage & 250-Day Roadmap",
-      "framework": "PEAK (Purpose -> Evidence -> Action -> Keeping Momentum)",
-      "prompt": "You are preparing for SBI PO nearly a year in advance. Why SBI PO specifically over private sector banks or SSC/regulatory exams, and how do you prevent burnout across a 250-day cycle?",
-      "sample_opener": "Sir/Ma'am, I chose SBI PO for the unmatched scale of public-sector impact combined with fast-track institutional leadership—and I structure my 250-day horizon into phased concept-depth blocks rather than daily mock-chasing so my consistency stays sustainable."
+      "id": "SBI-INT-001",
+      "category": "Banking Operations & Risk",
+      "title": "NPA Compression vs. Credit Growth Reality",
+      "framework": "Acknowledge Context -> Root-Cause Distinction -> Bank Prudence Approach",
+      "prompt": "If a bank's Gross NPA ratio drops from 4% to 3.2% while total advances expand by 25%, has asset quality genuinely improved or is it an optical denominator illusion? How would you verify this as an SBI Credit Officer?",
+      "sample_opener": "Sir, mathematically, a 25% balance sheet expansion can suppress the GNPA ratio without a single rupee of recovery or upgrade. As a credit officer, I would detach the denominator and audit three absolute metrics: gross slippage ratio, write-offs versus cash recoveries, and SMA-1/2 trends."
     },
     {
-      "id": "sbi-20261208-02",
-      "category": "Banking & Economy",
-      "title": "Financial Inclusion vs. Branch Profitability",
-      "framework": "3-Pillar Balance (Mandate -> Unit Economics -> Digital Bridge)",
-      "prompt": "If you are posted as a rural Branch Manager where legacy customers resist digital migration and operating costs are high, how do you balance RBI's financial inclusion mandate with branch profitability?",
-      "sample_opener": "Ma'am, rural inclusion and profitability aren't mutually exclusive when we shift routine low-margin cash transactions to Business Correspondents and assisted UPI, freeing branch staff to cross-sell higher-yield priority-sector and agri-allied credit."
+      "id": "SBI-INT-002",
+      "category": "Digital Banking & Inclusion",
+      "title": "YONO Expansion vs. Branch Rationalization",
+      "framework": "Phygital Balance -> Demographic Nuance -> Operational Efficiency",
+      "prompt": "With YONO handling over 60% of retail asset acquisitions, should SBI aggressively shut rural/semi-urban branches to cut operational costs?",
+      "sample_opener": "I would advise against outright branch closures in semi-urban and rural areas. For SBI, the brick-and-mortar branch serves as a trust anchor and a hub for complex agri-credit and dispute handling; the viable strategy is transforming physical branches into lean, advisory-driven 'phygital' touchpoints rather than shuttering them."
     },
     {
-      "id": "sbi-20261208-03",
-      "category": "Communication & Precision",
-      "title": "Ambiguity Cost in Credit & Policy Clauses",
-      "framework": "PREP (Point -> Reason -> Banking Example -> Point)",
-      "prompt": "In banking, why does grammatical and numerical precision in loan covenants and customer disclosures matter just as much as sales targets?",
-      "sample_opener": "Sir, a single misplaced modifier or ambiguous fee clause in a sanction letter creates mis-selling disputes and legal enforceability risk—so precise communication directly protects both customer trust and the bank's asset quality."
+      "id": "SBI-INT-003",
+      "category": "Monetary Policy & Macroeconomics",
+      "title": "Transmission of Repo Rate Cuts",
+      "framework": "Mechanism Analysis -> Net Interest Margin (NIM) Impact -> Structural Impediments",
+      "prompt": "When the RBI cuts the policy repo rate, why do public sector banks often hesitate to immediately pass on the full benefit to term deposit and lending rates?",
+      "sample_opener": "The delay stems primarily from the liability side of bank balance sheets. While external benchmark lending rates (EBLR) reset immediately on loans, term deposits are locked at contracted rates for fixed tenures, meaning a swift cut in lending rates squeezes the bank's Net Interest Margin until high-cost deposits mature."
     },
     {
-      "id": "sbi-20261208-04",
-      "category": "Situational / Ethics",
-      "title": "KYC Compliance vs. Urgent Customer Need",
-      "framework": "STAR-E (Situation Empathy -> Rule Integrity -> Action -> Escalation/Resolution)",
-      "prompt": "An elderly pensioner demands immediate withdrawal of ₹2 lakh without updated KYC documents, claiming a medical emergency and threatening to create a scene in the lobby. How do you handle this?",
-      "sample_opener": "Ma'am, I would first move the customer out of the lobby queue into a seated cabin to de-escalate calmly, validate the immediate need against our RBI KYC risk norms, and explore legitimate interim options like Aadhaar-OTP/e-KYC or doorstep verification rather than bypassing compliance."
+      "id": "SBI-INT-004",
+      "category": "Situational / Branch Leadership",
+      "title": "Managing High-Value Defaulter with Political Clout",
+      "framework": "Regulatory Duty -> Escalation Protocol -> Documented Transparency",
+      "prompt": "You are a Branch Manager at an SBI branch. A prominent local enterprise with significant political leverage defaults and demands an unrecorded rollover while threatening local disruption. How do you respond?",
+      "sample_opener": "I would handle this strictly through the lens of regulatory compliance and documented communication. I would politely but firmly convey that loan restructuring is governed strictly by board-approved RBI prudential frameworks, document every interaction on official record, and immediately escalate the security concern to our Regional Business Office."
     },
     {
-      "id": "sbi-20261208-05",
-      "category": "Group Exercise (GE)",
-      "title": "Prioritizing ₹10 Crore Branch Transformation Budget",
-      "framework": "Impact-Urgency Matrix (Stakeholder Value -> Risk Reduction -> ROI)",
-      "prompt": "In a Group Exercise, your team must rank 4 initiatives for a semi-urban SBI circle: (1) Cyber-fraud awareness kiosks, (2) MSME credit appraisal automation, (3) Vernacular mobile app UI, and (4) Solar branch microgrids. Which two do you prioritize first and why?",
-      "sample_opener": "Friends, while all four add value, I propose prioritizing MSME credit appraisal automation and cyber-fraud awareness kiosks first—because faster, cleaner credit underwriting grows core revenue while fraud prevention directly safeguards existing depositor trust."
+      "id": "SBI-INT-005",
+      "category": "Priority Sector Lending & Ethics",
+      "title": "Achieving SMF PSL Targets Under Pressure",
+      "framework": "Target Compliance -> Credit Underwriting Integrity -> Sustainable Origination",
+      "prompt": "Your branch is falling short of its 10% Small & Marginal Farmer (SMF) PSL sub-target three weeks before the financial year-end. Your regional office insists on immediate compliance. Do you relax collateral/verification checks or take an alternative route?",
+      "sample_opener": "Credit quality cannot be compromised for quarterly PSL targets, as unhedged slippages create larger provisioning shocks later. My immediate action would be to tap existing Self-Help Groups (SHGs) and Kisan Credit Card (KCC) renewal pipelines, while recommending that the treasury acquire Priority Sector Lending Certificates (PSLCs) to bridge shortfalls compliantly."
     },
     {
-      "id": "sbi-20261208-06",
-      "category": "Conversation Initiation",
-      "title": "Retail Credit Surge & Unsecured Loan Risk",
-      "framework": "Context -> Dual Lens (Growth vs. Risk) -> Open Question",
-      "prompt": "Initiate a 45-second Group Discussion opening on whether India's rapid growth in retail and unsecured personal loans is a healthy consumption driver or a brewing NPA risk.",
-      "sample_opener": "Good morning everyone. Retail credit has become the primary engine of Indian bank loan growth over the past few years, reflecting rising formalization and digital underwriting—yet the RBI's tighter risk-weights on unsecured loans remind us that speed cannot outpace income verification; let's examine where the healthy threshold lies."
+      "id": "SBI-INT-006",
+      "category": "Group Exercise / Ice-Breaker",
+      "title": "Fintech Collaboration vs. In-house Core Development",
+      "framework": "Strategic Trade-off -> Security & Sovereignty -> Speed to Market",
+      "prompt": "In a Group Discussion on 'Fintech Partnerships vs. In-House Technology Development for PSBs', how would you frame the opening statement to anchor the discussion?",
+      "sample_opener": "Good morning peers. The question before us isn't an 'either/or' proposition, but a strategic division of labor: banks like SBI must maintain sovereign control over core banking architecture and customer data, while leveraging agile fintech partnerships at the customer interface layer to reduce time-to-market."
     }
   ]
 }

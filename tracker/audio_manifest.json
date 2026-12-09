@@ -1,6 +1,69 @@
 {
-  "last_generated_date": "2026-12-08",
+  "last_generated_date": "2026-12-09",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-09",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Audio Drill: Conversation Initiation and Group Discussion Openers",
+      "date": "2026-12-09",
+      "topics": [
+        "SBI PO Interview Preparation",
+        "Group Exercise Initiations",
+        "PREP Framework",
+        "OBQ Framework",
+        "Digital Banking and MSME Restructuring"
+      ],
+      "script_model": "gemini-3.6-flash:low",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-09.mp3",
+      "pages_path": "_ai_bundles/audio/interview-drill-2026-12-09.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-12-09.mp3",
+      "transcript": [
+        "Coach: Welcome to today's SBI PO conversation initiation drill. In both Group Exercises and Personal Interviews, opening a topic with crisp structure immediately highlights strong leadership potential.",
+        "Panelist: Let us test our first topic right away. Candidate, what are your thoughts on expanding digital banking platforms like YONO into semi-urban and rural markets? Pause the audio now and speak your two-sentence opener.",
+        "Coach: Here is a high-scoring model response using the P-R-E-P framework: Expanding YONO in semi-urban areas is essential because financial inclusion relies heavily on digital access rather than physical brick-and-mortar expansion. By prioritizing digital onboarding in these regions, SBI can significantly scale retail credit while lowering operational cost ratios.",
+        "Panelist: Notice how that opener clearly states the point, gives a direct reason, and backs it up with core banking rationale. Let us move straight to our second scenario.",
+        "Panelist: Here is your prompt: Is a dedicated restructuring window effective for stressed MSME borrowers? Pause the recording here, and deliver your opening statement using the O-B-Q approach.",
+        "Coach: Here is how you execute the Observation, Benefit, and Question framework effectively: While temporary relief measures protect small businesses from immediate default, long-term survival depends entirely on timely cash flow recovery and credit discipline. How can public sector banks design restructuring windows that balance borrower relief with strict NPA controls?",
+        "Panelist: Ending an opener with a thought-provoking question is a brilliant tactic in Group Exercises. It instantly positions you as the candidate driving the entire group forward.",
+        "Coach: Precisely. Remember, never deliver generic introductions. Ground your statements in solid banking fundamentals like digital penetration, risk management, and credit health.",
+        "Panelist: Also ensure your spoken English uses exact compound modifier rules, avoiding common errors like calling it a three years window instead of a three-year window.",
+        "Coach: Keep practicing these two-sentence opening structures out loud daily to build spontaneous delivery, calm confidence, and seamless precision for your SBI PO interview phase."
+      ],
+      "size_kb": 1068.2
+    },
+    {
+      "id": "daily-briefing-2026-12-09",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Morning Blueprint: Master Modifiers and Edge-Case Logic",
+      "date": "2026-12-09",
+      "topics": [
+        "Compound Modifiers",
+        "Linking Verbs vs Adverbs",
+        "Data Sufficiency Radical Traps",
+        "SBI PO English Precision"
+      ],
+      "script_model": "gemini-3.6-flash:low",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-09.mp3",
+      "pages_path": "_ai_bundles/audio/daily-briefing-2026-12-09.mp3",
+      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-12-09.mp3",
+      "transcript": [
+        "Host: Welcome back to the SBI PO 2027 daily brief! We are 249 days away from Prelims, and today we are tackling killer structural traps. Mentor, where do most aspirants lose marks in English error spotting?",
+        "Mentor: They rely on ear-grammar! They read a sentence, think it sounds fine, and miss exact structural boundaries. Look at compound modifiers. When a phrase acts as a single descriptor before a noun, you must hyphenate it and drop the plural S.",
+        "Host: Ah, like saying a three-year window instead of a three-years window! That is classic. What about linking verb traps?",
+        "Mentor: Exactly. Aspirants confuse modifiers. Adverbs modify adjectives, so credit growth appeared noticeably slow. But linking verbs like remained take subjective adjective complements, meaning the committee remained skeptical, not skeptically!",
+        "Host: That is so crisp! Noticeably slow, but remained skeptical. Tracing the exact target word changes everything. How does this logical precision apply to Quantitative Aptitude?",
+        "Mentor: Consider today's Data Sufficiency drill on integer k. Statement two involves the square root of k minus three being a non-negative integer under two. Most students forget to test zero as a non-negative integer!",
+        "Host: Zero! Right! Non-negative includes zero and positive integers. Skipping zero gives you only one root instead of two!",
+        "Mentor: Precisely. If the root equals zero, k is three. If it equals one, k is four. That makes statement two insufficient alone. Testing boundary values like zero is your five-second optimal trigger.",
+        "Host: So the habit shift today is moving from surface intuition to executing a structural boundary check on every single question.",
+        "Mentor: Spot on. Clear your daily revision drills, trace your modifiers, test your math edge cases, and conquer today's study plan!"
+      ],
+      "size_kb": 919.0
+    },
     {
       "id": "interview-drill-2026-12-08",
       "kind": "interview",
@@ -342,67 +405,7 @@
         "Mentor: Spot on. Build these disciplined tracking habits while you have the runway, and you will maintain high precision all the way to Mains!"
       ],
       "size_kb": 839.5
-    },
-    {
-      "id": "interview-drill-2026-12-01",
-      "kind": "interview",
-      "label": "SBI PO Initiation & Interview Drill",
-      "title": "SBI PO Interview and Group Exercise Conversation Initiation Drill",
-      "date": "2026-12-01",
-      "topics": [
-        "Group Exercise Openers",
-        "O-B-Q and P-R-E-P Frameworks",
-        "Financial Inclusion and RBI Policy"
-      ],
-      "script_model": "gemini-3.6-flash",
-      "tts_model": "gemini-3.8-flash-tts",
-      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-01.mp3",
-      "pages_path": "_ai_bundles/audio/interview-drill-2026-12-01.mp3",
-      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/interview-drill-2026-12-01.mp3",
-      "transcript": [
-        "Panelist: Welcome candidate. Let us start with your first Group Exercise prompt. The topic is: Should public sector banks prioritize aggressive financial inclusion over profitability? Pause the audio now and practice your opening statement.",
-        "Coach: Here is a model two-sentence opener using the Observation Benefit Question framework. While public sector banks have successfully expanded rural access through Pradhan Mantri Jan Dhan Yojana, balancing this with commercial profitability remains essential for capital adequacy. How can digital banking infrastructure bridge this gap effectively without burdening balance sheets? Notice how this brings in monetary policy ",
-        "Panelist: Excellent transition. Now let us move to your second Group Exercise prompt: Central Bank Digital Currencies will completely replace physical cash in India within five years. Pause the audio here and deliver your opening line.",
-        "Coach: Here is a strong opening using the Point Reason Example Point framework. I believe Central Bank Digital Currencies will complement rather than immediately replace cash, because internet penetration and digital literacy vary across semi-urban regions. For instance, the e-Rupee pilot demonstrates smooth wholesale adoption, yet retail adoption requires gradual infrastructure readiness. Therefore, a hybrid currency model",
-        "Panelist: That was well structured. Now, suppose the interview panel asks you how recent RBI monetary policy shifts impact bank liquidity and lending rates. How would you initiate that response?",
-        "Coach: Use a direct summary first. You can state that RBI repo rate adjustments directly influence marginal cost of funds based lending rates, affecting borrower demand and bank net interest margins. Then highlight how liquidity adjustment facility operations help banks manage daily operational cash flows.",
-        "Panelist: Good depth. What if the panel asks about your strategy to handle non-performing assets in agricultural loans?",
-        "Coach: Frame your answer around pre-sanction credit assessment and post-disbursement monitoring. Mention leveraging self-help groups and fintech data analytics for early warning signals before accounts turn stressed.",
-        "Panelist: That demonstrates practical banking awareness and strong communication structure. Candidates who speak with clear frameworks always stand out during Group Exercises and personal interviews.",
-        "Coach: Exactly. Practice pausing at each prompt, applying O-B-Q or P-R-E-P, and integrating key banking topics like digital currency and financial inclusion. Keep rehearsing daily to build effortless confidence for your SBI PO interview."
-      ],
-      "size_kb": 1247.1
-    },
-    {
-      "id": "daily-briefing-2026-12-01",
-      "kind": "briefing",
-      "label": "Daily Study & Mistake Briefing",
-      "title": "SBI PO 2027 Phase One Kickoff and Baseline Strategy",
-      "date": "2026-12-01",
-      "topics": [
-        "SBI PO Timeline and Baseline Mock",
-        "General Awareness PYQ Archive",
-        "Daily Study Routine and Spaced Revision"
-      ],
-      "script_model": "gemini-3.6-flash",
-      "tts_model": "gemini-3.8-flash-tts",
-      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-01.mp3",
-      "pages_path": "_ai_bundles/audio/daily-briefing-2026-12-01.mp3",
-      "raw_url": "https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/audio/daily-briefing-2026-12-01.mp3",
-      "transcript": [
-        "Host: Welcome back to another study sync! We are sitting at two hundred fifty-seven days until SBI PO Prelims, and today's dashboard looks clean. No mistakes due today, but mentor, what should our top priority be right now?",
-        "Mentor: Right now, it is all about overcoming that cold start latency. We have a pristine tracking system set up, but zero logged mistakes. Step one is taking a baseline Prelims mock test to seed our mistake radar with real data.",
-        "Host: Got it, so we need that initial baseline data to start tracking recurring errors! Beyond the first mock, how should we structure our daily study routines in Phase One?",
-        "Mentor: Maintain a solid daily mix of Quant Data Interpretation and Mains level puzzles alongside editorial reading. Make sure to complete spaced revision drills before starting any new practice tests.",
-        "Host: That makes total sense. I also saw we compiled a massive General Awareness archive with over three thousand previous year questions. How do we tackle that huge topic list?",
-        "Mentor: We categorized three thousand two hundred forty-six questions across eighteen core banking themes, from RBI policy to government schemes. Use the lean routing structure to query specific topics without getting overwhelmed.",
-        "Host: Brilliant strategy! And on the technical revision side, we recently streamlined our workflow builds and PDF generation. What is the key takeaway there?",
-        "Mentor: Keep your study architecture lightweight and cost-effective. Resolving pipeline updates and implementing smart routing lets you access study archives instantly without unnecessary complexity.",
-        "Host: So the immediate game plan is simple: take that baseline mock, log the weak spots, and stick to our daily practice blend.",
-        "Mentor: Exactly. Build the data engine first, execute the daily foundation work, and let the spaced revision system guide your gains all the way to Prelims."
-      ],
-      "size_kb": 829.2
     }
   ],
-  "updated_at": "2026-12-08T10:43:08Z"
+  "updated_at": "2026-12-09T03:44:20Z"
 }
