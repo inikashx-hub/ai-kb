@@ -6,12 +6,13 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "build": "node -e \"import('fs').then(fs => { const req = ['index.html','web/template.html','web/styles.css','web/app.js','web/lib/studio-core.mjs','web/lib/search-core.mjs','web/lib/project-core.mjs','lib/decisions.js']; for (const f of req) { if (!fs.existsSync(f)) { console.error('Missing ' + f); process.exit(1); } } console.log('Static site verified.'); })\"",
-    "lint": "node --check server.js && node --check server-keys.mjs && node --check lib/decisions.js && node --check web/app.js && node --check web/lib/studio-core.mjs && node --check web/lib/search-core.mjs && node --check web/lib/project-core.mjs",
+    "build": "node -e \"import('fs').then(fs => { const req = ['index.html','web/template.html','web/styles.css','web/app.js','web/lib/studio-core.mjs','web/lib/search-core.mjs','web/lib/project-core.mjs','web/lib/browser-keys.mjs','lib/decisions.js']; for (const f of req) { if (!fs.existsSync(f)) { console.error('Missing ' + f); process.exit(1); } } console.log('Static site verified.'); })\"",
+    "lint": "node --check server.js && node --check server-keys.mjs && node --check lib/decisions.js && node --check web/app.js && node --check web/lib/studio-core.mjs && node --check web/lib/search-core.mjs && node --check web/lib/project-core.mjs && node --check web/lib/browser-keys.mjs",
     "test": "node --test tests/*.test.mjs lib/*.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "ws": "^8.23.1"
   }
 }

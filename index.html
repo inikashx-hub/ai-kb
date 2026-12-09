@@ -28,6 +28,7 @@
         <button type="button" class="mode-btn" data-mode="semantic">Clusters</button>
         <button type="button" class="mode-btn" data-mode="journey">Journey</button>
         <button type="button" class="mode-btn" data-mode="audio">Audio</button>
+        <button type="button" class="mode-btn" data-mode="keys" id="navKeysBtn">Keys</button>
       </nav>
 
       <div class="topbar-cta">
@@ -329,8 +330,8 @@
 
       <div class="toggle-row">
         <div>
-          <div class="title">Browser-Only Live AI Coach (Local Key)</div>
-          <div class="meta">Stays strictly inside this browser. Unlocks 4G SSE Coach, Gemini Live Voice, Photo Search, and MUVERA Deep Search.</div>
+          <div class="title">Live AI Coach (Optional)</div>
+          <div class="meta">Uses your saved keys from the Keys tab (with automatic 1..N rotation) or server AI fallback. Unlocks 4G SSE Coach, Gemini Live Voice, and Panel Audio Audits.</div>
         </div>
         <label class="switch">
           <input type="checkbox" id="liveCoachToggle" />
@@ -339,16 +340,17 @@
       </div>
 
       <div class="card hidden" id="liveKeyCard">
-        <div class="title">Browser-Only Gemini Key &amp; 4G Transport Mode</div>
-        <div class="meta">Auto-saves locally in this browser (also powers MUVERA Deep Search &amp; Photo Search).</div>
-        <div style="margin-top:10px;">
-          <input type="password" id="browserApiKey" placeholder="Paste Gemini API key (AIza...)" autocomplete="off" spellcheck="false" />
-          <div class="btns" style="margin-bottom:8px;">
-            <button type="button" class="good-btn" id="saveBrowserKeyBtn">Save Key Locally</button>
-            <button type="button" id="toggleShowKeyBtn">Show</button>
-            <button type="button" id="clearBrowserKeyBtn">Forget Key</button>
+        <div class="row" style="align-items:center;">
+          <div>
+            <div class="title">Live AI Coach &amp; 4G Transport Mode</div>
+            <div class="meta">Uses your browser Key Pool (from the Keys tab) with automatic 1..N rotation on GitHub Pages or locally.</div>
           </div>
-          <div class="meta" id="keyStatusMsg" style="margin-bottom:10px;"></div>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="openKeysFromAudioBtn">Manage Keys</button>
+          </div>
+        </div>
+        <div style="margin-top:10px;">
+          <div class="meta" id="audioKeysStatusMsg" style="margin-bottom:8px;"></div>
 
           <label class="meta" for="coachModeSelect"><strong>Transport Mode (4G vs Wi-Fi):</strong></label>
           <select id="coachModeSelect" style="margin-top:4px;">
@@ -422,7 +424,7 @@
             <button type="button" class="copy-btn" id="lite4gSendTextBtn">Send</button>
           </div>
           <div class="meter-wrap"><div class="meter-fill" id="micMeter"></div></div>
-          <div class="meta" id="drillTimerLine">Ready. Pick Rapid-Fire Deck (0 ms on 4G) or enable Browser-Only Live AI Coach above.</div>
+          <div class="meta" id="drillTimerLine">Ready. Pick Rapid-Fire Deck (0 ms on 4G) or enable Live AI Coach above.</div>
           <audio id="userPlayback" controls class="hidden"></audio>
         </div>
 
@@ -443,6 +445,54 @@
 
       <div class="section-title">Daily Gemini Audio Overviews (Zero-Quota Listening)</div>
       <div id="audioTracksRoot"></div>
+    </section>
+
+    <section id="view-keys" class="hidden">
+      <div class="card">
+        <div class="keys-head-row" style="align-items:flex-start;">
+          <div style="flex:1;min-width:220px;">
+            <div class="title">Browser Gemini API Key Pool</div>
+            <div class="meta">
+              Keys entered here are saved strictly inside your browser&apos;s <code class="inline-code">localStorage</code> (never uploaded to any repository). Every AI function—Project Coordinator, Parallel Workers, Deep Search, Audio Audit, 4G SSE Coach, and Live Voice—selects and rotates keys 1..N directly from this tab, making GitHub Pages work standalone.
+            </div>
+          </div>
+          <span class="meta-tag accent tabular" id="keysPoolCountTag">0 saved</span>
+        </div>
+
+        <div class="key-vault-warn" style="margin-top:10px;">
+          Note: Browser-stored API keys remain accessible to scripts running in your browser session. Only store personal keys on trusted devices and apply API key restrictions in Google AI Studio.
+        </div>
+
+        <div style="margin-top:12px;">
+          <div class="keys-head-row" style="align-items:center;margin-bottom:6px;">
+            <label class="meta" for="browserKeysInput" style="flex:1;min-width:200px;"><strong>Gemini API Keys (one per line, comma, or semicolon — tried in order 1..N):</strong></label>
+            <button type="button" class="batch-btn" id="toggleKeysMaskBtn" aria-pressed="true">Show Keys</button>
+          </div>
+          <textarea
+            id="browserKeysInput"
+            class="key-vault-textarea masked"
+            rows="5"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="AIzaSy... (Key 1)&#10;AIzaSy... (Key 2)"
+            aria-label="Gemini API Keys for browser rotation"
+          ></textarea>
+          <div class="btns" style="margin-top:6px;">
+            <button type="button" class="good-btn" id="saveBrowserKeysBtn">Save Keys in Browser</button>
+            <button type="button" class="batch-btn" id="resetKeyRotationBtn">Reset Rotation &amp; Cooldowns</button>
+            <button type="button" class="rec-btn" id="clearBrowserKeysBtn">Clear All Keys</button>
+          </div>
+          <div class="meta" id="keysStatusMsg" style="margin-top:8px;"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="keys-head-row" style="align-items:center;margin-bottom:8px;">
+          <div class="title">Active Key Rotation Order &amp; Health</div>
+          <span class="meta tabular" id="keysActiveNextTag">Next key: —</span>
+        </div>
+        <div class="key-vault-list" id="browserKeysList"></div>
+      </div>
     </section>
   </main>
 

@@ -16,7 +16,13 @@ try:
 except ImportError:
     ZoneInfo = None
 
-from gemini_keys import GeminiKeyRing, is_auth_or_key_error
+from gemini_keys import (
+    GeminiKeyRing,
+    build_generate_content_urls,
+    is_auth_or_key_error,
+    is_model_overload_error,
+    is_vertex_express_key,
+)
 
 
 def env_str(name: str, default: str = "") -> str:
@@ -1205,23 +1211,26 @@ def call_gemini_pack(
     for model, thinking_lvl in model_specs:
         if model in disabled_models or quota_state.get("exhausted", {}).get(model):
             continue
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{urllib.parse.quote(model)}:generateContent"
-        )
-
+        if key_ring.is_model_overloaded(model):
+            continue
         candidate_indices = key_ring.iter_candidate_indices(model)
         if not candidate_indices:
             disabled_models.add(model)
             continue
 
         model_not_found = False
+        model_overloaded = False
+        model_overload_retried = False
+        model_server_failures = 0
         for k_pos, key_idx in enumerate(candidate_indices):
             cur_key = key_ring.key_at(key_idx)
+            endpoint_urls = build_generate_content_urls(model, cur_key)
+            endpoint_idx = 0
             use_thinking = True
             transient_retries = 0
-            max_attempts = 4
+            max_attempts = 6
             for _ in range(max_attempts):
+                url = endpoint_urls[endpoint_idx]
                 gen_cfg: dict = {
                     "responseMimeType": "application/json",
                     "responseSchema": RESPONSE_SCHEMA,
@@ -1273,6 +1282,9 @@ def call_gemini_pack(
                 except urllib.error.HTTPError as e:
                     full_err = e.read().decode("utf-8", errors="ignore")
                     print(f"[WARN] Model {model} ({thinking_lvl}, {key_ring.label(key_idx)}) HTTP {e.code}: {full_err[:420]}")
+                    if e.code in (400, 401, 403, 404) and endpoint_idx + 1 < len(endpoint_urls):
+                        endpoint_idx += 1
+                        continue
                     if is_auth_or_key_error(e.code, full_err):
                         key_ring.mark_auth_failed(key_idx)
                         if key_ring.all_auth_failed():
@@ -1282,6 +1294,11 @@ def call_gemini_pack(
                             return None, "extractive"
                         break
                     if e.code == 404:
+                        if is_vertex_express_key(cur_key) and any(
+                            not is_vertex_express_key(key_ring.key_at(i))
+                            for i in candidate_indices[k_pos + 1 :]
+                        ):
+                            break
                         disabled_models.add(model)
                         model_not_found = True
                         break
@@ -1312,11 +1329,27 @@ def call_gemini_pack(
                         if rpm_limited_counts[model] >= 2:
                             disabled_models.add(model)
                         break
-                    if e.code in (500, 502, 503, 504):
-                        if transient_retries == 0:
+                    if is_model_overload_error(e.code, full_err):
+                        if model == "gemini-4-hydrogen" and k_pos + 1 < len(candidate_indices):
+                            break
+                        if not model_overload_retried:
+                            model_overload_retried = True
+                            time.sleep(2.0 if model == "gemini-4-hydrogen" else 3.0)
+                            continue
+                        key_ring.mark_model_overload(model, 120.0)
+                        print(f"[INFO] Skipping {model} for 120s (model-wide HTTP {e.code} overload); falling back to next model.")
+                        model_overloaded = True
+                        break
+                    if e.code in (500, 502):
+                        if model == "gemini-4-hydrogen" and k_pos + 1 < len(candidate_indices):
+                            break
+                        model_server_failures += 1
+                        if transient_retries == 0 and model_server_failures < 2:
                             transient_retries += 1
                             time.sleep(3.0)
                             continue
+                        if model_server_failures >= 2:
+                            model_overloaded = True
                         break
                     if e.code == 400:
                         break
@@ -1329,7 +1362,7 @@ def call_gemini_pack(
                         continue
                     break
 
-            if model_not_found:
+            if model_not_found or model_overloaded:
                 break
 
     return None, "extractive"
@@ -1450,63 +1483,98 @@ def interpret_chat_gate_answers(answers: dict | None, item: dict) -> dict:
 
 def call_gemini_decisions(
     payload: dict,
-    api_key: str,
+    api_key: str | GeminiKeyRing,
     disabled_models: set[str],
     quota_state: dict,
 ) -> dict | None:
-    if not api_key or DECISIONS_MODEL in disabled_models or quota_state.get("exhausted", {}).get(DECISIONS_MODEL):
+    key_ring = GeminiKeyRing.coerce(api_key)
+    if (
+        not key_ring.has_usable_keys()
+        or DECISIONS_MODEL in disabled_models
+        or quota_state.get("exhausted", {}).get(DECISIONS_MODEL)
+        or key_ring.is_model_overloaded(DECISIONS_MODEL)
+    ):
         return None
     if int(quota_state.get("counts", {}).get(DECISIONS_MODEL, 0)) >= DECISIONS_QUOTA_CAP:
         return None
 
+    candidate_indices = key_ring.iter_candidate_indices(DECISIONS_MODEL)
+    if not candidate_indices:
+        disabled_models.add(DECISIONS_MODEL)
+        return None
+
     url = "https://generativelanguage.googleapis.com/v1beta/decisions"
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    overload_retried = False
 
-    for attempt in range(2):
-        req = urllib.request.Request(
-            url,
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key,
-                "User-Agent": "aistudio-build",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=45) as resp:
-                raw = json.loads(resp.read().decode("utf-8"))
-            record_quota_hit(quota_state, DECISIONS_MODEL, exhausted=False)
-            answers = raw.get("answers")
-            if isinstance(answers, dict) and answers:
-                return answers
-            return None
-        except urllib.error.HTTPError as e:
-            full_err = e.read().decode("utf-8", errors="ignore")
-            print(f"[WARN] {DECISIONS_MODEL} HTTP {e.code}: {full_err[:300]}")
-            if e.code in (401, 403, 404):
-                disabled_models.add(DECISIONS_MODEL)
+    for k_pos, key_idx in enumerate(candidate_indices):
+        cur_key = key_ring.key_at(key_idx)
+        for attempt in range(2):
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": cur_key,
+                    "User-Agent": "aistudio-build",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=45) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                key_ring.mark_success(key_idx, DECISIONS_MODEL)
+                record_quota_hit(quota_state, DECISIONS_MODEL, exhausted=False)
+                answers = raw.get("answers")
+                if isinstance(answers, dict) and answers:
+                    return answers
                 return None
-            if e.code == 429:
-                is_daily, retry_sec = classify_429_error(full_err)
-                record_quota_hit(quota_state, DECISIONS_MODEL, exhausted=is_daily)
-                if is_daily:
+            except urllib.error.HTTPError as e:
+                full_err = e.read().decode("utf-8", errors="ignore")
+                print(f"[WARN] {DECISIONS_MODEL} ({key_ring.label(key_idx)}) HTTP {e.code}: {full_err[:300]}")
+                if is_auth_or_key_error(e.code, full_err):
+                    key_ring.mark_auth_failed(key_idx)
+                    if key_ring.all_auth_failed():
+                        disabled_models.add(DECISIONS_MODEL)
+                        return None
+                    break
+                if e.code == 404:
                     disabled_models.add(DECISIONS_MODEL)
                     return None
-                if attempt == 0:
-                    time.sleep(min(retry_sec, 10.0))
+                if e.code == 429:
+                    is_daily, retry_sec = classify_429_error(full_err)
+                    if is_daily:
+                        all_keys_done = key_ring.mark_model_exhausted(key_idx, DECISIONS_MODEL)
+                        if all_keys_done:
+                            record_quota_hit(quota_state, DECISIONS_MODEL, exhausted=True)
+                            disabled_models.add(DECISIONS_MODEL)
+                            return None
+                        break
+                    record_quota_hit(quota_state, DECISIONS_MODEL, exhausted=False)
+                    if k_pos + 1 < len(candidate_indices):
+                        key_ring.mark_cooldown(key_idx, DECISIONS_MODEL, retry_sec)
+                        break
+                    if attempt == 0:
+                        time.sleep(min(retry_sec, 10.0))
+                        continue
+                    return None
+                if is_model_overload_error(e.code, full_err):
+                    if not overload_retried:
+                        overload_retried = True
+                        time.sleep(2.0)
+                        continue
+                    key_ring.mark_model_overload(DECISIONS_MODEL, 120.0)
+                    return None
+                if e.code in (500, 502) and attempt == 0:
+                    time.sleep(2.0)
                     continue
                 return None
-            if e.code in (500, 502, 503, 504) and attempt == 0:
-                time.sleep(2.0)
-                continue
-            return None
-        except Exception as e:
-            print(f"[WARN] {DECISIONS_MODEL} failed: {e}")
-            if attempt == 0:
-                time.sleep(1.5)
-                continue
-            return None
+            except Exception as e:
+                print(f"[WARN] {DECISIONS_MODEL} ({key_ring.label(key_idx)}) failed: {e}")
+                if attempt == 0:
+                    time.sleep(1.5)
+                    continue
+                return None
     return None
 
 

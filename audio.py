@@ -18,7 +18,13 @@ try:
 except ImportError:
     ZoneInfo = None
 
-from gemini_keys import GeminiKeyRing, is_auth_or_key_error
+from gemini_keys import (
+    GeminiKeyRing,
+    build_generate_content_urls,
+    is_auth_or_key_error,
+    is_model_overload_error,
+    is_vertex_express_key,
+)
 
 OUT_AUDIO_DIR = Path("_ai_bundles") / "audio"
 TRACKER_DIR = Path("tracker")
@@ -275,17 +281,18 @@ def generate_dialogue_script(
     )
 
     for model, thinking_lvl in script_specs:
-        if quota_state.get("exhausted", {}).get(model):
+        if quota_state.get("exhausted", {}).get(model) or key_ring.is_model_overloaded(model):
             continue
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{urllib.parse.quote(model)}:generateContent"
-        )
         candidate_indices = key_ring.iter_candidate_indices(model)
+        model_overloaded = False
+        model_overload_retried = False
         for k_pos, key_idx in enumerate(candidate_indices):
             cur_key = key_ring.key_at(key_idx)
+            endpoint_urls = build_generate_content_urls(model, cur_key)
+            endpoint_idx = 0
             use_thinking = True
-            for retry in range(2):
+            for retry in range(4):
+                url = endpoint_urls[endpoint_idx]
                 gen_cfg: dict = {
                     "responseMimeType": "application/json",
                     "responseSchema": SCRIPT_SCHEMA,
@@ -340,8 +347,19 @@ def generate_dialogue_script(
                 except urllib.error.HTTPError as e:
                     err_txt = e.read().decode("utf-8", errors="ignore")
                     print(f"[WARN] Audio script model {model} ({thinking_lvl}, {key_ring.label(key_idx)}) HTTP {e.code}: {err_txt[:180]}")
+                    if e.code in (400, 401, 403, 404) and endpoint_idx + 1 < len(endpoint_urls):
+                        endpoint_idx += 1
+                        continue
                     if is_auth_or_key_error(e.code, err_txt):
                         key_ring.mark_auth_failed(key_idx)
+                        break
+                    if e.code == 404:
+                        if is_vertex_express_key(cur_key) and any(
+                            not is_vertex_express_key(key_ring.key_at(i))
+                            for i in candidate_indices[k_pos + 1 :]
+                        ):
+                            break
+                        model_overloaded = True
                         break
                     if e.code == 400 and use_thinking and "thinking" in err_txt.lower():
                         use_thinking = False
@@ -359,10 +377,22 @@ def generate_dialogue_script(
                         if retry == 0:
                             time.sleep(16.0)
                             continue
+                    if is_model_overload_error(e.code, err_txt):
+                        if model == "gemini-4-hydrogen" and k_pos + 1 < len(candidate_indices):
+                            break
+                        if not model_overload_retried:
+                            model_overload_retried = True
+                            time.sleep(2.0 if model == "gemini-4-hydrogen" else 3.0)
+                            continue
+                        key_ring.mark_model_overload(model, 120.0)
+                        model_overloaded = True
+                        break
                     break
                 except Exception as e:
                     print(f"[WARN] Audio script model {model} ({key_ring.label(key_idx)}) failed: {e}")
                     break
+            if model_overloaded:
+                break
     return None
 
 
@@ -410,16 +440,17 @@ def synthesize_multispeaker_wav(
     body = json.dumps(payload).encode("utf-8")
 
     for model in TTS_MODELS:
-        if quota_state.get("exhausted", {}).get(model):
+        if quota_state.get("exhausted", {}).get(model) or key_ring.is_model_overloaded(model):
             continue
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{urllib.parse.quote(model)}:generateContent"
-        )
         candidate_indices = key_ring.iter_candidate_indices(model)
+        model_overloaded = False
+        model_overload_retried = False
         for k_pos, key_idx in enumerate(candidate_indices):
             cur_key = key_ring.key_at(key_idx)
-            for retry in range(2):
+            endpoint_urls = build_generate_content_urls(model, cur_key)
+            endpoint_idx = 0
+            for retry in range(4):
+                url = endpoint_urls[endpoint_idx]
                 req = urllib.request.Request(
                     url,
                     data=body,
@@ -451,8 +482,19 @@ def synthesize_multispeaker_wav(
                 except urllib.error.HTTPError as e:
                     err_txt = e.read().decode("utf-8", errors="ignore")
                     print(f"[WARN] TTS model {model} ({key_ring.label(key_idx)}) HTTP {e.code}: {err_txt[:220]}")
+                    if e.code in (400, 401, 403, 404) and endpoint_idx + 1 < len(endpoint_urls):
+                        endpoint_idx += 1
+                        continue
                     if is_auth_or_key_error(e.code, err_txt):
                         key_ring.mark_auth_failed(key_idx)
+                        break
+                    if e.code == 404:
+                        if is_vertex_express_key(cur_key) and any(
+                            not is_vertex_express_key(key_ring.key_at(i))
+                            for i in candidate_indices[k_pos + 1 :]
+                        ):
+                            break
+                        model_overloaded = True
                         break
                     if e.code == 429:
                         if is_daily_quota_error(err_txt):
@@ -467,10 +509,22 @@ def synthesize_multispeaker_wav(
                         if retry == 0:
                             time.sleep(24.0)
                             continue
+                    if is_model_overload_error(e.code, err_txt):
+                        if model == "gemini-4-hydrogen" and k_pos + 1 < len(candidate_indices):
+                            break
+                        if not model_overload_retried:
+                            model_overload_retried = True
+                            time.sleep(2.0 if model == "gemini-4-hydrogen" else 3.0)
+                            continue
+                        key_ring.mark_model_overload(model, 120.0)
+                        model_overloaded = True
+                        break
                     break
                 except Exception as e:
                     print(f"[WARN] TTS model {model} ({key_ring.label(key_idx)}) failed: {e}")
                     break
+            if model_overloaded:
+                break
     return None, ""
 
 

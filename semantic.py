@@ -18,6 +18,13 @@ from kb_parse import (
     match_known_chapter as _kb_match_known_chapter,
     strip_md_noise,
 )
+from gemini_keys import (
+    GeminiKeyRing,
+    build_generate_content_urls,
+    is_auth_or_key_error,
+    is_model_overload_error,
+    is_vertex_express_key,
+)
 
 try:
     from zoneinfo import ZoneInfo
@@ -1371,9 +1378,7 @@ def save_sharded_embeddings(
         LEGACY_EMBEDDINGS_PATH.unlink()
 
 
-def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
-    if not texts:
-        return []
+def _batch_embed_mldev(texts: list[str], api_key: str) -> list[list[float]]:
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{EMBED_MODEL}:batchEmbedContents"
     requests_payload = [
         {
@@ -1399,6 +1404,45 @@ def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
     return [e.get("values", []) for e in embs]
 
 
+def _batch_embed_vertex(texts: list[str], api_key: str) -> list[list[float]]:
+    vertex_url = (
+        f"https://aiplatform.googleapis.com/v1beta1/publishers/google/models/"
+        f"{urllib.parse.quote(EMBED_MODEL)}:embedContent"
+    )
+    out: list[list[float]] = []
+    for t in texts:
+        clean_t = t.encode("utf-8", "replace").decode("utf-8")
+        body = json.dumps({
+            "content": {"role": "user", "parts": [{"text": clean_t}]},
+            "embedContentConfig": {"outputDimensionality": EMBED_DIMS},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            vertex_url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        vals = (raw.get("embedding") or {}).get("values", [])
+        out.append(vals)
+    return out
+
+
+def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
+    if not texts:
+        return []
+    try:
+        return _batch_embed_mldev(texts, api_key)
+    except urllib.error.HTTPError as e:
+        if is_vertex_express_key(api_key) and e.code in (400, 401, 403, 404):
+            return _batch_embed_vertex(texts, api_key)
+        raise
+
+
 def _parse_retry_delay(err_txt: str, headers=None, default: float = 35.0) -> float:
     if headers is not None:
         ra = headers.get("Retry-After")
@@ -1416,10 +1460,11 @@ def _parse_retry_delay(err_txt: str, headers=None, default: float = 35.0) -> flo
 def refresh_embeddings(
     embed_units: list[dict],
     items: dict[str, dict],
-    api_key: str,
+    api_key: str | GeminiKeyRing,
     quota_state: dict,
     checkpoint_cb=None,
 ) -> tuple[dict, int]:
+    key_ring = GeminiKeyRing.coerce(api_key)
     active_ids = {u["unit_id"] for u in embed_units}
     for k in list(items.keys()):
         if k not in active_ids:
@@ -1473,84 +1518,112 @@ def refresh_embeddings(
             now = time.monotonic()
 
     def process_batch(sub_batch: list[dict]) -> None:
-        if state["stop_api"] or state["api_batches"] >= MAX_EMBED_BATCHES or not sub_batch:
+        if (
+            state["stop_api"]
+            or state["api_batches"] >= MAX_EMBED_BATCHES
+            or not sub_batch
+            or not key_ring.has_usable_keys()
+            or key_ring.is_model_overloaded(EMBED_MODEL)
+        ):
             return
         est_tokens = sum(len(b["text"]) for b in sub_batch) / 3.5
+        candidate_indices = key_ring.iter_candidate_indices(EMBED_MODEL)
+        if not candidate_indices:
+            state["stop_api"] = True
+            return
 
-        for attempt in range(3):
-            if state["stop_api"] or state["api_batches"] >= MAX_EMBED_BATCHES:
-                return
-            wait_for_rate_budget(len(sub_batch), est_tokens)
-            req_start = time.monotonic()
-            state["last_start"] = req_start
-            state["last_cooldown"] = max(
-                EMBED_SLEEP_SEC,
-                (len(sub_batch) * 60.0) / EMBED_RPM_LIMIT,
-                (est_tokens * 60.0) / EMBED_TPM_LIMIT,
-            )
-            state["window"].append((req_start, len(sub_batch), est_tokens))
-
-            try:
-                vecs = batch_embed_gemini([b["text"] for b in sub_batch], api_key)
-                state["api_batches"] += 1
-                record_quota_hit(quota_state, EMBED_MODEL, exhausted=False, count=len(sub_batch))
-                if len(vecs) != len(sub_batch):
-                    print(
-                        f"[WARN] Embedding batch length mismatch: expected {len(sub_batch)}, got {len(vecs)}"
-                    )
-                    if len(sub_batch) > 1:
-                        mid = len(sub_batch) // 2
-                        process_batch(sub_batch[:mid])
-                        process_batch(sub_batch[mid:])
+        overload_retried = False
+        for k_pos, key_idx in enumerate(candidate_indices):
+            cur_key = key_ring.key_at(key_idx)
+            for attempt in range(3):
+                if state["stop_api"] or state["api_batches"] >= MAX_EMBED_BATCHES:
                     return
+                wait_for_rate_budget(len(sub_batch), est_tokens)
+                req_start = time.monotonic()
+                state["last_start"] = req_start
+                state["last_cooldown"] = max(
+                    EMBED_SLEEP_SEC,
+                    (len(sub_batch) * 60.0) / EMBED_RPM_LIMIT,
+                    (est_tokens * 60.0) / EMBED_TPM_LIMIT,
+                )
+                state["window"].append((req_start, len(sub_batch), est_tokens))
 
-                for unit, vec in zip(sub_batch, vecs):
-                    if isinstance(vec, list) and len(vec) == EMBED_DIMS:
-                        items[unit["unit_id"]] = {
-                            "sha1": unit["sha1"],
-                            "vec_f16": encode_f16_b64(vec),
-                        }
-                    else:
-                        got_len = len(vec) if isinstance(vec, list) else type(vec).__name__
-                        print(f"[WARN] Skipping invalid embedding dims for {unit['unit_id']}: {got_len}")
+                try:
+                    vecs = batch_embed_gemini([b["text"] for b in sub_batch], cur_key)
+                    key_ring.mark_success(key_idx, EMBED_MODEL)
+                    state["api_batches"] += 1
+                    record_quota_hit(quota_state, EMBED_MODEL, exhausted=False, count=len(sub_batch))
+                    if len(vecs) != len(sub_batch):
+                        print(
+                            f"[WARN] Embedding batch length mismatch: expected {len(sub_batch)}, got {len(vecs)}"
+                        )
+                        if len(sub_batch) > 1:
+                            mid = len(sub_batch) // 2
+                            process_batch(sub_batch[:mid])
+                            process_batch(sub_batch[mid:])
+                        return
 
-                if checkpoint_cb is not None and state["api_batches"] % 10 == 0:
-                    checkpoint_cb()
-                return
-            except urllib.error.HTTPError as e:
-                full_err = e.read().decode("utf-8", errors="ignore")
-                print(f"[WARN] Embedding API HTTP {e.code}: {full_err[:260]}")
-                if e.code == 429:
-                    if is_daily_quota_error(full_err):
-                        record_quota_hit(quota_state, EMBED_MODEL, exhausted=True, count=0)
+                    for unit, vec in zip(sub_batch, vecs):
+                        if isinstance(vec, list) and len(vec) == EMBED_DIMS:
+                            items[unit["unit_id"]] = {
+                                "sha1": unit["sha1"],
+                                "vec_f16": encode_f16_b64(vec),
+                            }
+                        else:
+                            got_len = len(vec) if isinstance(vec, list) else type(vec).__name__
+                            print(f"[WARN] Skipping invalid embedding dims for {unit['unit_id']}: {got_len}")
+
+                    if checkpoint_cb is not None and state["api_batches"] % 10 == 0:
+                        checkpoint_cb()
+                    return
+                except urllib.error.HTTPError as e:
+                    full_err = e.read().decode("utf-8", errors="ignore")
+                    print(f"[WARN] Embedding API ({key_ring.label(key_idx)}) HTTP {e.code}: {full_err[:260]}")
+                    if is_auth_or_key_error(e.code, full_err):
+                        key_ring.mark_auth_failed(key_idx)
+                        if key_ring.all_auth_failed():
+                            state["stop_api"] = True
+                            return
+                        break
+                    if e.code == 429:
+                        if is_daily_quota_error(full_err):
+                            all_done = key_ring.mark_model_exhausted(key_idx, EMBED_MODEL)
+                            if all_done:
+                                record_quota_hit(quota_state, EMBED_MODEL, exhausted=True, count=0)
+                                state["stop_api"] = True
+                                return
+                            break
+                        delay = _parse_retry_delay(full_err, e.headers, default=35.0)
+                        if k_pos + 1 < len(candidate_indices):
+                            key_ring.mark_cooldown(key_idx, EMBED_MODEL, delay)
+                            break
+                        if attempt < 2:
+                            time.sleep(delay)
+                            continue
                         state["stop_api"] = True
                         return
-                    if attempt < 2:
-                        delay = _parse_retry_delay(full_err, e.headers, default=35.0)
-                        time.sleep(delay)
-                        continue
-                    state["stop_api"] = True
+                    if e.code == 400:
+                        if len(sub_batch) > 1:
+                            mid = len(sub_batch) // 2
+                            process_batch(sub_batch[:mid])
+                            process_batch(sub_batch[mid:])
+                        else:
+                            print(f"[WARN] Skipping malformed embed unit {sub_batch[0]['unit_id']} (HTTP 400)")
+                        return
+                    if is_model_overload_error(e.code, full_err):
+                        if not overload_retried:
+                            overload_retried = True
+                            time.sleep(4.0)
+                            continue
+                        key_ring.mark_model_overload(EMBED_MODEL, 120.0)
+                        state["stop_api"] = True
+                        return
                     return
-                if e.code in (401, 403) or (e.code == 400 and "api key" in full_err.lower()):
-                    state["stop_api"] = True
+                except Exception as e:
+                    print(f"[WARN] Embedding API ({key_ring.label(key_idx)}) failed: {e}")
                     return
-                if e.code == 400:
-                    if len(sub_batch) > 1:
-                        mid = len(sub_batch) // 2
-                        process_batch(sub_batch[:mid])
-                        process_batch(sub_batch[mid:])
-                    else:
-                        print(f"[WARN] Skipping malformed embed unit {sub_batch[0]['unit_id']} (HTTP 400)")
-                    return
-                if e.code in (500, 503) and attempt == 0:
-                    time.sleep(8.0)
-                    continue
-                return
-            except Exception as e:
-                print(f"[WARN] Embedding API failed: {e}")
-                return
 
-    if api_key and need_api and not quota_state.get("exhausted", {}).get(EMBED_MODEL):
+    if key_ring.has_usable_keys() and need_api and not quota_state.get("exhausted", {}).get(EMBED_MODEL):
         for i in range(0, len(need_api), EMBED_BATCH_SIZE):
             if state["stop_api"] or state["api_batches"] >= MAX_EMBED_BATCHES:
                 break
@@ -2053,11 +2126,12 @@ def synthesize_clusters(
     clusters: list[dict],
     doc_map: dict,
     chats_journal: dict[str, dict],
-    api_key: str,
+    api_key: str | GeminiKeyRing,
     prev_graph: dict,
     quota_state: dict,
     synth_specs: list[tuple[str, str]],
 ) -> tuple[str | None, str, str]:
+    key_ring = GeminiKeyRing.coerce(api_key)
     enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
     active = _active_semantic_clusters(clusters)
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -2071,7 +2145,7 @@ def synthesize_clusters(
         SYNTHESIS_PATH.exists()
         and prev_graph.get("synthesis_hash") == synth_hash
         and os.environ.get("FORCE_SYNTHESIS", "0") != "1"
-        and (prev_mode == "llm" or not enabled or not api_key or not active)
+        and (prev_mode == "llm" or not enabled or not key_ring.has_usable_keys() or not active)
     ):
         print("[INFO] Cluster hash unchanged; reusing cached Semantic Synthesis.md (0 RPD spent).")
         return None, synth_hash, prev_mode
@@ -2085,7 +2159,7 @@ def synthesize_clusters(
         )
 
     attempted_llm = False
-    if enabled and api_key:
+    if enabled and key_ring.has_usable_keys():
         blocks = []
         for cl in active:
             member_notes = []
@@ -2115,68 +2189,106 @@ def synthesize_clusters(
         )
 
         for model, thinking_lvl in synth_specs:
-            if quota_state.get("exhausted", {}).get(model):
+            if quota_state.get("exhausted", {}).get(model) or key_ring.is_model_overloaded(model):
+                continue
+            candidate_indices = key_ring.iter_candidate_indices(model)
+            if not candidate_indices:
                 continue
             attempted_llm = True
-            url = (
-                f"https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{urllib.parse.quote(model)}:generateContent"
-            )
-            use_thinking = True
-            for attempt in range(2):
-                payload: dict = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
-                if use_thinking and thinking_lvl:
-                    payload["generationConfig"] = {"thinkingConfig": {"thinkingLevel": thinking_lvl}}
-                body = json.dumps(payload).encode("utf-8")
-                req = urllib.request.Request(
-                    url,
-                    data=body,
-                    headers={
-                        "Content-Type": "application/json",
-                        "x-goog-api-key": api_key,
-                    },
-                    method="POST",
-                )
-                try:
-                    with urllib.request.urlopen(req, timeout=120) as resp:
-                        raw = json.loads(resp.read().decode("utf-8"))
-                    record_quota_hit(quota_state, model, exhausted=False, count=1)
-                    cands = raw.get("candidates") or []
-                    parts = (cands[0].get("content") or {}).get("parts") if cands else []
-                    text_parts = [p["text"].strip() for p in (parts or []) if p.get("text") and not p.get("thought")]
-                    txt = "\n\n".join(tp for tp in text_parts if tp)
-                    if not txt and parts:
-                        txt = "\n\n".join((p.get("text") or "").strip() for p in parts if p.get("text"))
-                    if txt:
-                        engine_lbl = f"{model}:{thinking_lvl.lower()}" if (use_thinking and thinking_lvl) else model
-                        out_md = (
-                            "# Cross-URL Semantic Synthesis (Study Subjects)\n\n"
-                            f"> Updated `{now_str}` | Engine: `{engine_lbl}` | Clusters Synthesized: {len(active)}\n\n"
-                            + txt
-                        )
-                        if len(out_md) > MAX_SYNTHESIS_CHARS:
-                            out_md = out_md[: MAX_SYNTHESIS_CHARS - 20].rstrip() + "\n"
-                        return out_md.rstrip() + "\n", synth_hash, "llm"
-                    break
-                except urllib.error.HTTPError as e:
-                    err_txt = e.read().decode("utf-8", errors="ignore")
-                    print(f"[WARN] Synthesis model {model} ({thinking_lvl}) HTTP {e.code}: {err_txt[:220]}")
-                    if e.code == 400 and use_thinking and "thinking" in err_txt.lower():
-                        use_thinking = False
-                        continue
-                    if e.code == 429:
-                        if is_daily_quota_error(err_txt):
-                            record_quota_hit(quota_state, model, exhausted=True, count=0)
-                            break
-                        if attempt == 0:
-                            time.sleep(_parse_retry_delay(err_txt, e.headers, default=12.0))
+            model_overloaded = False
+            model_overload_retried = False
+            for k_pos, key_idx in enumerate(candidate_indices):
+                cur_key = key_ring.key_at(key_idx)
+                endpoint_urls = build_generate_content_urls(model, cur_key)
+                endpoint_idx = 0
+                use_thinking = True
+                for attempt in range(4):
+                    url = endpoint_urls[endpoint_idx]
+                    payload: dict = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
+                    if use_thinking and thinking_lvl:
+                        payload["generationConfig"] = {"thinkingConfig": {"thinkingLevel": thinking_lvl}}
+                    body = json.dumps(payload).encode("utf-8")
+                    req = urllib.request.Request(
+                        url,
+                        data=body,
+                        headers={
+                            "Content-Type": "application/json",
+                            "x-goog-api-key": cur_key,
+                        },
+                        method="POST",
+                    )
+                    try:
+                        with urllib.request.urlopen(req, timeout=120) as resp:
+                            raw = json.loads(resp.read().decode("utf-8"))
+                        key_ring.mark_success(key_idx, model)
+                        record_quota_hit(quota_state, model, exhausted=False, count=1)
+                        cands = raw.get("candidates") or []
+                        parts = (cands[0].get("content") or {}).get("parts") if cands else []
+                        text_parts = [p["text"].strip() for p in (parts or []) if p.get("text") and not p.get("thought")]
+                        txt = "\n\n".join(tp for tp in text_parts if tp)
+                        if not txt and parts:
+                            txt = "\n\n".join((p.get("text") or "").strip() for p in parts if p.get("text"))
+                        if txt:
+                            engine_lbl = f"{model}:{thinking_lvl.lower()}" if (use_thinking and thinking_lvl) else model
+                            out_md = (
+                                "# Cross-URL Semantic Synthesis (Study Subjects)\n\n"
+                                f"> Updated `{now_str}` | Engine: `{engine_lbl}` | Clusters Synthesized: {len(active)}\n\n"
+                                + txt
+                            )
+                            if len(out_md) > MAX_SYNTHESIS_CHARS:
+                                out_md = out_md[: MAX_SYNTHESIS_CHARS - 20].rstrip() + "\n"
+                            return out_md.rstrip() + "\n", synth_hash, "llm"
+                        break
+                    except urllib.error.HTTPError as e:
+                        err_txt = e.read().decode("utf-8", errors="ignore")
+                        print(f"[WARN] Synthesis model {model} ({thinking_lvl}, {key_ring.label(key_idx)}) HTTP {e.code}: {err_txt[:220]}")
+                        if e.code in (400, 401, 403, 404) and endpoint_idx + 1 < len(endpoint_urls):
+                            endpoint_idx += 1
                             continue
-                    if e.code in (500, 503) and attempt == 0:
-                        time.sleep(6.0)
-                        continue
-                    break
-                except Exception as e:
-                    print(f"[WARN] Synthesis model {model} failed: {e}")
+                        if is_auth_or_key_error(e.code, err_txt):
+                            key_ring.mark_auth_failed(key_idx)
+                            if key_ring.all_auth_failed():
+                                model_overloaded = True
+                            break
+                        if e.code == 404:
+                            if is_vertex_express_key(cur_key) and any(
+                                not is_vertex_express_key(key_ring.key_at(i))
+                                for i in candidate_indices[k_pos + 1 :]
+                            ):
+                                break
+                            model_overloaded = True
+                            break
+                        if e.code == 400 and use_thinking and "thinking" in err_txt.lower():
+                            use_thinking = False
+                            continue
+                        if e.code == 429:
+                            if is_daily_quota_error(err_txt):
+                                all_done = key_ring.mark_model_exhausted(key_idx, model)
+                                if all_done:
+                                    record_quota_hit(quota_state, model, exhausted=True, count=0)
+                                break
+                            delay = _parse_retry_delay(err_txt, e.headers, default=12.0)
+                            if k_pos + 1 < len(candidate_indices):
+                                key_ring.mark_cooldown(key_idx, model, delay)
+                                break
+                            if attempt == 0:
+                                time.sleep(delay)
+                                continue
+                        if is_model_overload_error(e.code, err_txt):
+                            if model == "gemini-4-hydrogen" and k_pos + 1 < len(candidate_indices):
+                                break
+                            if not model_overload_retried:
+                                model_overload_retried = True
+                                time.sleep(2.0 if model == "gemini-4-hydrogen" else 3.0)
+                                continue
+                            key_ring.mark_model_overload(model, 120.0)
+                            model_overloaded = True
+                            break
+                        break
+                    except Exception as e:
+                        print(f"[WARN] Synthesis model {model} ({key_ring.label(key_idx)}) failed: {e}")
+                        break
+                if model_overloaded:
                     break
 
     # Do not overwrite an existing LLM synthesis when transient API errors prevent regeneration
@@ -2340,7 +2452,10 @@ def main() -> None:
     docs, embed_units = collect_documents(chats_journal)
     doc_map = {d["doc_id"]: d for d in docs}
     unit_labels = {u["unit_id"]: u["label"] for u in embed_units}
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    api_key = GeminiKeyRing.from_env()
+    api_key.sync_quota_state(quota_state)
+    if len(api_key) > 1:
+        print(f"semantic.py: loaded {len(api_key)} Gemini API key(s) for automatic fallback.")
 
     emb_items, migrated = load_sharded_embeddings()
     dense_vecs: dict = {}

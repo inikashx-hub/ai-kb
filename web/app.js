@@ -50,6 +50,25 @@ import {
   parseSlashCommand,
   parseMultiTaskInput,
 } from "./lib/project-core.mjs";
+import {
+  BROWSER_KEYS_STORAGE_KEY,
+  DEFAULT_PRIMARY_TEXT_MODEL,
+  DEFAULT_FALLBACK_TEXT_MODELS,
+  parseBrowserApiKeys,
+  maskApiKey,
+  isVertexExpressKey,
+  resolveThinkingLevelForModel,
+  formatGeminiError,
+  isModelUnavailableError,
+  isModelWideOverloadError,
+  isKeyAuthOrDisabledError,
+  shouldRotateGeminiKey,
+  buildBrowserAttemptSequence,
+  findNextCascadeIndex,
+  extractNonThoughtText,
+  buildBrowserGeminiUrl,
+  buildBrowserLiveWsUrl,
+} from "./lib/browser-keys.mjs";
 
 const DATA = JSON.parse(document.getElementById("kb-data").textContent);
 const SITE_ROOT = document.documentElement.dataset.root || "./";
@@ -128,7 +147,6 @@ let searchSeq = 0;
 
 // Storage Keys
 const SPEAK_LOGS_KEY = "ai_kb_speaking_logs_v1";
-const BROWSER_KEY_STORE = "ai_kb_browser_gemini_key";
 const LIVE_TOGGLE_STORE = "ai_kb_live_coach_enabled";
 const INIT_TOGGLE_STORE = "ai_kb_initiation_mode";
 const COACH_MODE_STORE = "ai_kb_coach_mode_v2";
@@ -142,6 +160,227 @@ const PROJECT_THREADS_KEY = "ai_kb_project_threads_v1";
 const PROJECT_PINS_KEY = "ai_kb_project_pins_v1";
 const PROJECT_ARTIFACTS_KEY = "ai_kb_project_artifacts_v1";
 const SAVED_TRACKS_KEY = "ai_kb_saved_tracks_v1";
+
+let browserPreferredKeyIndex = 0;
+const browserUnavailableModels = new Map();
+const browserOverloadedFallbacks = new Map();
+const browserPairCooldowns = new Map();
+const browserDisabledKeyCooldowns = new Map();
+let browserDisabledPoolSig = "";
+const BROWSER_UNAVAIL_TTL_MS = 10 * 60 * 1000;
+const BROWSER_OVERLOAD_TTL_MS = 90 * 1000;
+const BROWSER_PAIR_TTL_MS = 2 * 60 * 1000;
+const BROWSER_DISABLED_TTL_MS = 60 * 60 * 1000;
+
+function loadBrowserKeyPool() {
+  return parseBrowserApiKeys(safeGet(BROWSER_KEYS_STORAGE_KEY, ""));
+}
+
+function getOrderedBrowserKeyEntries(keys) {
+  const n = keys.length;
+  if (!n) return [];
+  const start = ((browserPreferredKeyIndex % n) + n) % n;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const idx = (start + i) % n;
+    out.push({ idx, apiKey: keys[idx] });
+  }
+  return out;
+}
+
+function pruneBrowserTtlMap(map, ttl) {
+  const now = Date.now();
+  const active = [];
+  for (const [k, ts] of map.entries()) {
+    if (now - ts < ttl) active.push(k);
+    else map.delete(k);
+  }
+  return active;
+}
+
+function getBrowserPoolSig(keys) {
+  return keys.join("\n");
+}
+
+function getBrowserDisabledKeySet(keys) {
+  const sig = getBrowserPoolSig(keys);
+  if (sig !== browserDisabledPoolSig) {
+    browserDisabledKeyCooldowns.clear();
+    browserDisabledPoolSig = sig;
+    return new Set();
+  }
+  const now = Date.now();
+  const out = new Set();
+  for (const [idx, ts] of browserDisabledKeyCooldowns.entries()) {
+    if (now - ts < BROWSER_DISABLED_TTL_MS) out.add(idx);
+    else browserDisabledKeyCooldowns.delete(idx);
+  }
+  return out;
+}
+
+function resetBrowserKeyHealthState() {
+  browserPreferredKeyIndex = 0;
+  browserUnavailableModels.clear();
+  browserOverloadedFallbacks.clear();
+  browserPairCooldowns.clear();
+  browserDisabledKeyCooldowns.clear();
+}
+
+function syncKeysNavBadge() {
+  const keys = loadBrowserKeyPool();
+  const navBtn = document.getElementById("navKeysBtn");
+  if (navBtn) {
+    navBtn.textContent = keys.length > 0 ? `Keys (${keys.length})` : "Keys";
+  }
+  const countTag = document.getElementById("keysPoolCountTag");
+  if (countTag) {
+    countTag.textContent = `${keys.length} saved`;
+  }
+}
+
+function renderKeysTab() {
+  syncKeysNavBadge();
+  const keys = loadBrowserKeyPool();
+  const inp = document.getElementById("browserKeysInput");
+  if (inp && document.activeElement !== inp && inp.dataset.dirty !== "1") {
+    inp.value = safeGet(BROWSER_KEYS_STORAGE_KEY, "");
+  }
+
+  const nextIdx = keys.length ? ((browserPreferredKeyIndex % keys.length) + keys.length) % keys.length : -1;
+  const nextTag = document.getElementById("keysActiveNextTag");
+  if (nextTag) {
+    nextTag.textContent = nextIdx >= 0 ? `Next key: #${nextIdx + 1} (${maskApiKey(keys[nextIdx])})` : "Next key: —";
+  }
+
+  const listEl = document.getElementById("browserKeysList");
+  if (!listEl) return;
+  if (!keys.length) {
+    listEl.innerHTML = `<div class="meta">No browser API keys saved yet. Add 1 or more Gemini keys above to rotate automatically across Project, Search, and Audio${serverProjectHealth.serverAiAvailable ? " (currently falling back to server AI when available)" : ""}.</div>`;
+    return;
+  }
+
+  const disabledSet = getBrowserDisabledKeySet(keys);
+  const coolingPairs = pruneBrowserTtlMap(browserPairCooldowns, BROWSER_PAIR_TTL_MS);
+  listEl.innerHTML = "";
+  keys.forEach((k, idx) => {
+    const row = document.createElement("div");
+    row.className = "key-vault-item" + (idx === nextIdx ? " next" : "");
+    const isDisabled = disabledSet.has(idx);
+    const hasCooling = coolingPairs.some(p => p.endsWith(`:${idx}`));
+    const statusTag = isDisabled
+      ? `<span class="meta-tag err">Auth Cooldown</span>`
+      : hasCooling
+      ? `<span class="meta-tag warn">Quota Cooldown</span>`
+      : idx === nextIdx
+      ? `<span class="meta-tag hit">Active Next</span>`
+      : `<span class="meta-tag accent">Standby</span>`;
+    row.innerHTML = `
+      <div>
+        <strong>Key #${idx + 1}</strong>
+        <code class="inline-code" style="margin-left:6px;">${escapeHtml(maskApiKey(k))}</code>
+        ${isVertexExpressKey(k) ? `<span class="meta-tag" style="margin-left:6px;">Vertex Express</span>` : ""}
+      </div>
+      <div>${statusTag}</div>`;
+    listEl.appendChild(row);
+  });
+}
+
+let keysUiInited = false;
+function initKeysUI() {
+  if (!keysUiInited) {
+    keysUiInited = true;
+    const inp = document.getElementById("browserKeysInput");
+    if (inp) {
+      inp.addEventListener("input", () => {
+        inp.dataset.dirty = "1";
+      });
+    }
+
+    const maskBtn = document.getElementById("toggleKeysMaskBtn");
+    if (maskBtn && inp) {
+      maskBtn.onclick = () => {
+        const masked = inp.classList.toggle("masked");
+        maskBtn.textContent = masked ? "Show Keys" : "Hide Keys";
+        maskBtn.setAttribute("aria-pressed", masked ? "true" : "false");
+      };
+    }
+
+    const saveBtn = document.getElementById("saveBrowserKeysBtn");
+    if (saveBtn && inp) {
+      saveBtn.onclick = () => {
+        const raw = inp.value.trim();
+        const parsed = parseBrowserApiKeys(raw);
+        if (parsed.length) {
+          safeSet(BROWSER_KEYS_STORAGE_KEY, parsed.join("\n"));
+          inp.value = parsed.join("\n");
+        } else {
+          safeDel(BROWSER_KEYS_STORAGE_KEY);
+          inp.value = "";
+        }
+        inp.dataset.dirty = "0";
+        resetBrowserKeyHealthState();
+        flashBtn(saveBtn, `Saved (${parsed.length}) ✓`);
+        const st = document.getElementById("keysStatusMsg");
+        if (st) {
+          st.className = parsed.length ? "meta ok-txt" : "meta warn-txt";
+          st.textContent = parsed.length
+            ? `Saved ${parsed.length} key(s) in browser localStorage. All AI functions will rotate Keys 1..${parsed.length}.`
+            : "Cleared all browser keys.";
+        }
+        renderKeysTab();
+        refreshTutorStatusSummary();
+        refreshLiveCoachVisibility();
+      };
+    }
+
+    const resetBtn = document.getElementById("resetKeyRotationBtn");
+    if (resetBtn) {
+      resetBtn.onclick = () => {
+        resetBrowserKeyHealthState();
+        flashBtn(resetBtn, "Reset ✓");
+        renderKeysTab();
+      };
+    }
+
+    const clearBtn = document.getElementById("clearBrowserKeysBtn");
+    if (clearBtn && inp) {
+      clearBtn.onclick = () => {
+        safeDel(BROWSER_KEYS_STORAGE_KEY);
+        inp.value = "";
+        inp.dataset.dirty = "0";
+        resetBrowserKeyHealthState();
+        const st = document.getElementById("keysStatusMsg");
+        if (st) {
+          st.className = "meta";
+          st.textContent = "All browser keys removed from localStorage.";
+        }
+        renderKeysTab();
+        refreshTutorStatusSummary();
+        refreshLiveCoachVisibility();
+      };
+    }
+  }
+  renderKeysTab();
+}
+
+function refreshTutorStatusSummary() {
+  const st = document.getElementById("tutorStatusSummary");
+  if (!st) return;
+  const browserKeys = loadBrowserKeyPool();
+  if (browserKeys.length > 0) {
+    st.textContent = `Browser Key Pool (${browserKeys.length} key${browserKeys.length === 1 ? "" : "s"}) active · Rotating Keys 1..${browserKeys.length}`;
+    return;
+  }
+  if (serverProjectHealth.serverAiAvailable) {
+    st.textContent = `Server Gemini (${serverProjectHealth.model}) active · Or add personal keys in Keys tab`;
+    return;
+  }
+  if (!serverProjectHealth.checked) {
+    st.textContent = "Checking AI availability...";
+    return;
+  }
+  st.textContent = "No browser keys saved · Add Gemini keys in the Keys tab (or Copy Grounded Prompt & Paste Reply)";
+}
 
 let serverProjectHealth = { checked: false, serverAiAvailable: false, model: "gemini-4-hydrogen" };
 async function checkServerProjectHealth(force = false) {
@@ -365,7 +604,7 @@ function stopStudioTimers() {
 function switchMode(mode) {
   activeMode = mode;
   document.querySelectorAll(".mode-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
-  ["packs", "tutor", "studio", "search", "semantic", "journey", "audio"].forEach(m => {
+  ["packs", "tutor", "studio", "search", "semantic", "journey", "audio", "keys"].forEach(m => {
     const el = document.getElementById("view-" + m);
     if (el) el.classList.toggle("hidden", m !== mode);
   });
@@ -375,7 +614,10 @@ function switchMode(mode) {
   }
   const wsBar = document.querySelector(".workspace-bar");
   if (wsBar) {
-    wsBar.classList.toggle("hidden", mode === "tutor" || mode === "studio" || mode === "journey" || mode === "audio");
+    wsBar.classList.toggle(
+      "hidden",
+      mode === "tutor" || mode === "studio" || mode === "journey" || mode === "audio" || mode === "keys"
+    );
   }
   if (mode !== "studio") stopStudioTimers();
   if (mode === "tutor") initAndRenderTutor();
@@ -383,6 +625,7 @@ function switchMode(mode) {
   if (mode === "search") openSearchTab();
   if (mode === "journey") renderJourney();
   if (mode === "audio") initAudioAndSpeakingUI();
+  if (mode === "keys") initKeysUI();
 }
 
 document.querySelectorAll(".mode-btn").forEach(btn => {
@@ -1472,82 +1715,107 @@ function getDecodedShardVecs(vecData) {
 }
 
 async function embedQueryFanOut(qText, photoObj) {
-  const health = await checkServerProjectHealth();
-  if (health.serverAiAvailable) {
-    const payload = photoObj
-      ? { photo: photoObj }
-      : { clauses: decomposeQueryClauses(qText) };
-    const resp = await fetch(resolveSiteUrl("api/project/embed"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data?.error || `HTTP ${resp.status}`);
-    const rawVecs = (data.vectors || [])
-      .map(v => {
-        const nrm = Math.sqrt(v.reduce((a, b) => a + b * b, 0)) || 1.0;
-        return new Float32Array(v.map(x => x / nrm));
-      })
-      .filter(v => v.length === 256);
-    if (!rawVecs.length) return null;
-    return photoObj ? rawVecs : ballCarving(rawVecs, 0.85);
-  }
+  const browserKeys = loadBrowserKeyPool();
+  if (browserKeys.length > 0) {
+    const orderedKeys = getOrderedBrowserKeyEntries(browserKeys);
+    let lastErr = null;
+    for (let pos = 0; pos < orderedKeys.length; pos++) {
+      const { idx, apiKey } = orderedKeys[pos];
+      const runEmbed = async useVertex => {
+        if (photoObj) {
+          const url = buildBrowserGeminiUrl("gemini-embedding-2", "embedContent", apiKey, { useVertex });
+          const resp = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              content: {
+                role: "user",
+                parts: [
+                  { text: "task: search result | query: match banking exam question concept and trap" },
+                  { inlineData: { mimeType: photoObj.mime || "image/jpeg", data: photoObj.b64 } },
+                ],
+              },
+              outputDimensionality: 256,
+            }),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) throw Object.assign(new Error(data?.error?.message || `HTTP ${resp.status}`), { status: resp.status });
+          const vals = data?.embedding?.values || [];
+          return vals.length === 256 ? [vals] : [];
+        }
 
-  const key = safeGet(BROWSER_KEY_STORE, "").trim();
-  if (!key) return null;
+        const clauses = decomposeQueryClauses(qText);
+        const vectors = await Promise.all(
+          clauses.map(async c => {
+            const url = buildBrowserGeminiUrl("gemini-embedding-2", "embedContent", apiKey, { useVertex });
+            const resp = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                content: { parts: [{ text: `task: search result | query: ${c}` }] },
+                outputDimensionality: 256,
+              }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw Object.assign(new Error(data?.error?.message || `HTTP ${resp.status}`), { status: resp.status });
+            return data?.embedding?.values || [];
+          })
+        );
+        return vectors.filter(v => v.length === 256);
+      };
 
-  if (photoObj) {
-    const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent?key=${encodeURIComponent(key)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: "models/gemini-embedding-2",
-          content: {
-            parts: [
-              { text: `task: search result | query: ${qText || "Find matching SBI PO problem, formula, shortcut, or solution"}` },
-              { inlineData: { mimeType: photoObj.mime, data: photoObj.b64 } },
-            ],
-          },
-          outputDimensionality: 256,
-        }),
+      try {
+        let vecArrays;
+        try {
+          vecArrays = await runEmbed(false);
+        } catch (primaryErr) {
+          if (isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(Number(primaryErr?.status))) {
+            vecArrays = await runEmbed(true);
+          } else {
+            throw primaryErr;
+          }
+        }
+        browserDisabledKeyCooldowns.delete(idx);
+        browserPreferredKeyIndex = idx;
+        const rawVecs = vecArrays.map(v => {
+          const nrm = Math.sqrt(v.reduce((a, b) => a + b * b, 0)) || 1.0;
+          return new Float32Array(v.map(x => x / nrm));
+        });
+        if (!rawVecs.length) return null;
+        return photoObj ? rawVecs : ballCarving(rawVecs, 0.85);
+      } catch (err) {
+        lastErr = err;
+        if (isKeyAuthOrDisabledError(err)) browserDisabledKeyCooldowns.set(idx, Date.now());
+        if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
+          browserPreferredKeyIndex = orderedKeys[pos + 1].idx;
+          continue;
+        }
+        throw new Error(formatGeminiError(err, "Embedding failed"));
       }
-    );
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data?.error?.message || `HTTP ${resp.status}`);
-    const vals = data.embedding?.values;
-    if (!vals) return null;
-    const nrm = Math.sqrt(vals.reduce((a, b) => a + b * b, 0)) || 1.0;
-    return [new Float32Array(vals.map(v => v / nrm))];
+    }
+    throw new Error(formatGeminiError(lastErr, "Embedding failed"));
   }
 
-  const clauses = decomposeQueryClauses(qText);
-  const resp = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:batchEmbedContents?key=${encodeURIComponent(key)}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        requests: clauses.map(c => ({
-          model: "models/gemini-embedding-2",
-          content: { parts: [{ text: `task: search result | query: ${c}` }] },
-          outputDimensionality: 256,
-        })),
-      }),
-    }
-  );
-  const data = await resp.json();
-  if (!resp.ok) throw new Error(data?.error?.message || `HTTP ${resp.status}`);
-  const rawVecs = (data.embeddings || [])
-    .map(e => {
-      const v = e.values || [];
+  const payload = photoObj
+    ? { photo: photoObj }
+    : { clauses: decomposeQueryClauses(qText) };
+  const resp = await fetch(resolveSiteUrl("api/project/embed"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.error || `HTTP ${resp.status}`);
+  }
+  const rawVecs = (data.vectors || [])
+    .map(v => {
       const nrm = Math.sqrt(v.reduce((a, b) => a + b * b, 0)) || 1.0;
       return new Float32Array(v.map(x => x / nrm));
     })
     .filter(v => v.length === 256);
-  return rawVecs.length ? ballCarving(rawVecs, 0.85) : null;
+  if (!rawVecs.length) return null;
+  return photoObj ? rawVecs : ballCarving(rawVecs, 0.85);
 }
 
 function renderSearchSubjTabs() {
@@ -1637,10 +1905,10 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
   let queryVecs = photoObj ? lastDeepPhotoVecs : null;
   let embedErrMsg = "";
   if (useDeepVectors && (qRaw || photoObj)) {
-    const health = await checkServerProjectHealth();
-    const key = safeGet(BROWSER_KEY_STORE, "").trim();
-    if (!health.serverAiAvailable && !key) {
-      embedErrMsg = "Configure server GEMINI_API_KEY (or save a Browser-Only Key in Audio tab) for MUVERA Deep Search (offline BM25F active).";
+    const hasBrowserKeys = loadBrowserKeyPool().length > 0;
+    const health = hasBrowserKeys ? { serverAiAvailable: true } : await checkServerProjectHealth();
+    if (!hasBrowserKeys && !health.serverAiAvailable) {
+      embedErrMsg = "Add Gemini API keys in the Keys tab for MUVERA Deep Search (offline BM25F active).";
     } else {
       st.textContent = photoObj ? "Embedding question photo..." : "Running Query Fan-Out + MUVERA FDE...";
       try {
@@ -2822,7 +3090,10 @@ function renderTutorSideDrawer(thread) {
     item.className = "tutor-side-item";
     const head = document.createElement("div");
     head.className = "tutor-panel-head";
-    head.innerHTML = `<span class="meta-tag ${sm.role === "user" ? "accent" : sm.isError ? "err" : "hit"}">${sm.role === "user" ? "SIDE Q" : "/BTW REPLY"}</span>`;
+    const sideMetaHtml = sm.modelUsed
+      ? `<span class="meta">${escapeHtml(sm.modelUsed)}${sm.effectiveThinkingLevel ? ` · ${escapeHtml(sm.effectiveThinkingLevel)}` : ""}</span>`
+      : (sm.effectiveThinkingLevel ? `<span class="meta">${escapeHtml(sm.effectiveThinkingLevel)}</span>` : "");
+    head.innerHTML = `<span class="meta-tag ${sm.role === "user" ? "accent" : sm.isError ? "err" : "hit"}">${sm.role === "user" ? "SIDE Q" : "/BTW REPLY"}</span>${sideMetaHtml}`;
     item.appendChild(head);
 
     const body = document.createElement("div");
@@ -2867,7 +3138,13 @@ function renderTutorSideDrawer(thread) {
           updatedAt: todayIso(),
           messages: [
             ...(prevUser ? [{ id: makeThreadUid("u"), role: "user", text: prevUser.text }] : []),
-            { id: makeThreadUid("m"), role: "model", text: sm.text },
+            {
+              id: makeThreadUid("m"),
+              role: "model",
+              text: sm.text,
+              modelUsed: sm.modelUsed,
+              effectiveThinkingLevel: sm.effectiveThinkingLevel,
+            },
           ],
         });
         const threads = loadProjectThreads();
@@ -3203,6 +3480,244 @@ function ingestModelOutputs(thread, modelNode) {
     }
   }
 }
+function sleepBrowserMs(ms, signal) {
+  return new Promise(resolve => {
+    if (!ms || ms <= 0) return resolve();
+    if (signal?.aborted) return resolve();
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      resolve();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function buildBrowserTutorSystemPrompt({ instructions = "", projectMemory = "", threadRole = "coordinator", sources = [], preferArtifact = false } = {}) {
+  const parts = [];
+  if (instructions.trim()) parts.push(`## Project Instructions\n${instructions.trim()}`);
+  if (projectMemory.trim()) parts.push(`## Shared Project Memory\n${projectMemory.trim()}`);
+  if (threadRole === "side") {
+    parts.push("## Mode: /btw Side Question\nAnswer concisely in 2–5 crisp bullets without rewriting main workspace artifacts.");
+  } else if (threadRole === "worker") {
+    parts.push("## Mode: Parallel Study Worker\nExecute your focused sub-task with exact [S1]/[S2] source citations.");
+  } else {
+    parts.push("## Mode: Project Coordinator\nProvide concise SBI PO coaching anchored strictly in retrieved sources with [S1]/[S2] citations.");
+  }
+  if (preferArtifact) {
+    parts.push("Wrap self-contained deliverables in <kb-artifact title=\"Title\" type=\"markdown\">...</kb-artifact>.");
+  }
+  if (Array.isArray(sources) && sources.length) {
+    const srcText = sources.map(s => `[${s.citeKey}] ${s.title} (${s.category || "Source"})\n${String(s.text || "").slice(0, 12000)}`).join("\n\n---\n\n");
+    parts.push(`## Retrieved Project Knowledge Sources\n${srcText}`);
+  }
+  return parts.join("\n\n");
+}
+
+async function streamBrowserGeminiChat({
+  keys,
+  contents,
+  systemInstruction = "",
+  requestedLevel = "MEDIUM",
+  primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
+  fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS,
+  workerOffset = 0,
+  signal,
+  onMeta,
+  onChunk,
+}) {
+  const attempts = buildBrowserAttemptSequence({
+    keys,
+    workerOffset,
+    preferredKeyIndex: browserPreferredKeyIndex,
+    primaryModel,
+    fallbackModels,
+    skippedModels: pruneBrowserTtlMap(browserUnavailableModels, BROWSER_UNAVAIL_TTL_MS),
+    cooldownPairs: pruneBrowserTtlMap(browserPairCooldowns, BROWSER_PAIR_TTL_MS),
+    disabledKeys: getBrowserDisabledKeySet(keys),
+  });
+  const requestDisabledKeys = new Set();
+  let lastErr = null;
+  let completed = false;
+
+  for (let pos = 0; pos < attempts.length; pos++) {
+    if (signal?.aborted) break;
+    const step = attempts[pos];
+    if (requestDisabledKeys.has(step.idx)) continue;
+    if (step.delayMs > 0) {
+      await sleepBrowserMs(step.delayMs, signal);
+      if (signal?.aborted) break;
+    }
+
+    const effectiveLevel = resolveThinkingLevelForModel(requestedLevel, step.model);
+    let sentAny = false;
+
+    const runStream = async useVertex => {
+      const url = buildBrowserGeminiUrl(step.model, "streamGenerateContent", step.apiKey, { useVertex });
+      const body = {
+        contents,
+        generationConfig: { thinkingConfig: { thinkingLevel: effectiveLevel } },
+      };
+      if (systemInstruction) {
+        body.systemInstruction = { parts: [{ text: systemInstruction }] };
+      }
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify(body),
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        throw Object.assign(new Error(errData?.error?.message || `HTTP ${resp.status}`), { status: resp.status });
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+        for (const rawLn of lines) {
+          const ln = rawLn.replace(/\r$/, "");
+          if (!ln.startsWith("data:")) continue;
+          const jStr = ln.slice(5).trim();
+          if (!jStr) continue;
+          let obj = null;
+          try { obj = JSON.parse(jStr); } catch { continue; }
+          const txt = extractNonThoughtText(obj?.candidates?.[0]?.content?.parts);
+          if (txt) {
+            if (!sentAny) {
+              sentAny = true;
+              onMeta?.({ model: step.model, thinkingLevel: effectiveLevel });
+            }
+            onChunk?.(txt);
+          }
+        }
+      }
+    };
+
+    try {
+      try {
+        await runStream(false);
+      } catch (primaryErr) {
+        if (!signal?.aborted && !sentAny && isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(Number(primaryErr?.status))) {
+          await runStream(true);
+        } else {
+          throw primaryErr;
+        }
+      }
+      if (!sentAny) throw new Error("Gemini returned an empty stream.");
+      browserDisabledKeyCooldowns.delete(step.idx);
+      browserPreferredKeyIndex = step.idx;
+      completed = true;
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (signal?.aborted || sentAny) break;
+      if (isModelUnavailableError(err)) browserUnavailableModels.set(step.model, Date.now());
+      else if (isKeyAuthOrDisabledError(err)) {
+        browserDisabledKeyCooldowns.set(step.idx, Date.now());
+        requestDisabledKeys.add(step.idx);
+      } else if (step.isFallbackModel && isModelWideOverloadError(err)) {
+        browserOverloadedFallbacks.set(step.model, Date.now());
+      } else if (shouldRotateGeminiKey(err)) {
+        browserPairCooldowns.set(`${step.model}:${step.idx}`, Date.now());
+      }
+      const nextPos = findNextCascadeIndex(attempts, pos, err, requestDisabledKeys);
+      if (nextPos === -1) break;
+      browserPreferredKeyIndex = attempts[nextPos].idx;
+      pos = nextPos - 1;
+    }
+  }
+
+  if (signal?.aborted) throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+  if (!completed) throw new Error(formatGeminiError(lastErr, "Browser Gemini request failed"));
+}
+
+async function callBrowserGeminiGenerate({
+  keys,
+  contents,
+  systemInstruction = "",
+  requestedLevel = "LOW",
+  primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
+  fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS,
+  responseMimeType = "",
+  responseSchema = null,
+}) {
+  const attempts = buildBrowserAttemptSequence({
+    keys,
+    preferredKeyIndex: browserPreferredKeyIndex,
+    primaryModel,
+    fallbackModels,
+    skippedModels: pruneBrowserTtlMap(browserUnavailableModels, BROWSER_UNAVAIL_TTL_MS),
+    cooldownPairs: pruneBrowserTtlMap(browserPairCooldowns, BROWSER_PAIR_TTL_MS),
+    disabledKeys: getBrowserDisabledKeySet(keys),
+  });
+  const requestDisabledKeys = new Set();
+  let lastErr = null;
+
+  for (let pos = 0; pos < attempts.length; pos++) {
+    const step = attempts[pos];
+    if (requestDisabledKeys.has(step.idx)) continue;
+    if (step.delayMs > 0) await sleepBrowserMs(step.delayMs);
+
+    const effectiveLevel = resolveThinkingLevelForModel(requestedLevel, step.model);
+    const runGen = async useVertex => {
+      const url = buildBrowserGeminiUrl(step.model, "generateContent", step.apiKey, { useVertex });
+      const genConfig = { thinkingConfig: { thinkingLevel: effectiveLevel } };
+      if (responseMimeType) genConfig.responseMimeType = responseMimeType;
+      if (responseSchema) genConfig.responseSchema = responseSchema;
+      const body = { contents, generationConfig: genConfig };
+      if (systemInstruction) body.systemInstruction = { parts: [{ text: systemInstruction }] };
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw Object.assign(new Error(data?.error?.message || `HTTP ${resp.status}`), { status: resp.status });
+      return extractNonThoughtText(data?.candidates?.[0]?.content?.parts).trim();
+    };
+
+    try {
+      let text;
+      try {
+        text = await runGen(false);
+      } catch (primaryErr) {
+        if (isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(Number(primaryErr?.status))) {
+          text = await runGen(true);
+        } else {
+          throw primaryErr;
+        }
+      }
+      if (!text) throw new Error("Gemini returned an empty response.");
+      browserDisabledKeyCooldowns.delete(step.idx);
+      browserPreferredKeyIndex = step.idx;
+      return { text, model: step.model, thinkingLevel: effectiveLevel };
+    } catch (err) {
+      lastErr = err;
+      if (isModelUnavailableError(err)) browserUnavailableModels.set(step.model, Date.now());
+      else if (isKeyAuthOrDisabledError(err)) {
+        browserDisabledKeyCooldowns.set(step.idx, Date.now());
+        requestDisabledKeys.add(step.idx);
+      } else if (shouldRotateGeminiKey(err)) {
+        browserPairCooldowns.set(`${step.model}:${step.idx}`, Date.now());
+      }
+      const nextPos = findNextCascadeIndex(attempts, pos, err, requestDisabledKeys);
+      if (nextPos === -1) break;
+      browserPreferredKeyIndex = attempts[nextPos].idx;
+      pos = nextPos - 1;
+    }
+  }
+  throw new Error(formatGeminiError(lastErr, "Browser Gemini request failed"));
+}
+
 
 async function executeThreadTurn(threadId, opts = {}) {
   if (tutorThreadAbortMap.has(threadId)) return;
@@ -3287,11 +3802,6 @@ async function executeThreadTurn(threadId, opts = {}) {
   }
 
   try {
-    const health = await checkServerProjectHealth();
-    if (!health.serverAiAvailable) {
-      throw new Error("Server GEMINI_API_KEY is not configured on this host (or running statically). Grounded sources & prompt are attached cleanly.");
-    }
-
     const historyMessages = getActiveThreadNodes(thread)
       .filter(m => m.id !== modelNode.id && !m.isStreaming && !m.isError)
       .map(m => ({ role: m.role, text: m.text }));
@@ -3299,67 +3809,95 @@ async function executeThreadTurn(threadId, opts = {}) {
       historyMessages.pop();
     }
 
-    const resp = await fetch(resolveSiteUrl("api/project/chat"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: ctrl.signal,
-      body: JSON.stringify({
-        messages: historyMessages,
-        instructions,
-        projectMemory,
-        threadRole: thread.role,
-        workerIndex: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
-        sources: packed.includedSources.map(s => ({
-          citeKey: s.citeKey,
-          title: s.title,
-          category: s.category,
-          relPath: s.relPath,
-          text: s.text,
-        })),
-        preferArtifact,
-        thinkingLevel,
-      }),
-    });
-
-    if (!resp.ok) {
-      const errJson = await resp.json().catch(() => ({}));
-      throw new Error(errJson.error || `Server returned HTTP ${resp.status}`);
-    }
-
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
     let fullText = "";
+    const applyChunk = chunk => {
+      fullText += chunk;
+      modelNode.text = fullText;
+      ingestModelOutputs(thread, modelNode);
+      if (getTutorThreadsState().activeId === thread.id) {
+        renderTutorConversation();
+      }
+    };
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const lines = buf.split("\n");
-      buf = lines.pop() || "";
+    const browserKeys = loadBrowserKeyPool();
+    if (browserKeys.length > 0) {
+      await streamBrowserGeminiChat({
+        keys: browserKeys,
+        contents: historyMessages.map(m => ({
+          role: m.role === "model" ? "model" : "user",
+          parts: [{ text: m.text }],
+        })),
+        systemInstruction: buildBrowserTutorSystemPrompt({
+          instructions,
+          projectMemory,
+          threadRole: thread.role,
+          sources: packed.includedSources,
+          preferArtifact,
+        }),
+        requestedLevel: thinkingLevel,
+        workerOffset: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
+        signal: ctrl.signal,
+        onMeta: meta => {
+          if (meta.model) modelNode.modelUsed = meta.model;
+          if (meta.thinkingLevel) modelNode.effectiveThinkingLevel = meta.thinkingLevel;
+        },
+        onChunk: chunk => applyChunk(chunk),
+      });
+    } else {
+      const resp = await fetch(resolveSiteUrl("api/project/chat"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          messages: historyMessages,
+          instructions,
+          projectMemory,
+          threadRole: thread.role,
+          workerIndex: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
+          sources: packed.includedSources.map(s => ({
+            citeKey: s.citeKey,
+            title: s.title,
+            category: s.category,
+            relPath: s.relPath,
+            text: s.text,
+          })),
+          preferArtifact,
+          thinkingLevel,
+        }),
+      });
 
-      for (const rawLn of lines) {
-        const ln = rawLn.replace(/\r$/, "");
-        if (!ln.startsWith("data:")) continue;
-        const jStr = ln.slice(5).trim();
-        if (!jStr) continue;
-        let obj = null;
-        try { obj = JSON.parse(jStr); } catch { continue; }
-        if (obj.error) throw new Error(obj.error);
-        if (obj.meta) {
-          if (obj.meta.model) modelNode.modelUsed = obj.meta.model;
-          modelNode.fallbackFrom = obj.meta.fallbackFrom || "";
-          if (obj.meta.thinkingLevel && obj.meta.thinkingLevel !== (obj.meta.requestedThinkingLevel || thinkingLevel)) {
-            modelNode.effectiveThinkingLevel = obj.meta.thinkingLevel;
+      if (!resp.ok) {
+        const errJson = await resp.json().catch(() => ({}));
+        throw new Error(errJson.error || `Server returned HTTP ${resp.status}`);
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+
+        for (const rawLn of lines) {
+          const ln = rawLn.replace(/\r$/, "");
+          if (!ln.startsWith("data:")) continue;
+          const jStr = ln.slice(5).trim();
+          if (!jStr) continue;
+          let obj = null;
+          try { obj = JSON.parse(jStr); } catch { continue; }
+          if (obj.error) throw new Error(obj.error);
+          if (obj.meta) {
+            if (obj.meta.model) modelNode.modelUsed = obj.meta.model;
+            modelNode.fallbackFrom = obj.meta.fallbackFrom || "";
+            if (obj.meta.thinkingLevel) {
+              modelNode.effectiveThinkingLevel = obj.meta.thinkingLevel;
+            }
           }
-        }
-        if (obj.chunk) {
-          fullText += obj.chunk;
-          modelNode.text = fullText;
-          ingestModelOutputs(thread, modelNode);
-          if (getTutorThreadsState().activeId === thread.id) {
-            renderTutorConversation();
-          }
+          if (obj.chunk) applyChunk(obj.chunk);
         }
       }
     }
@@ -3455,30 +3993,76 @@ async function runCoordinatorAiDispatch(goalText) {
   renderTutorConversation();
 
   try {
-    const health = await checkServerProjectHealth();
-    if (!health.serverAiAvailable) {
-      throw new Error("Server GEMINI_API_KEY is not configured. Use 'Launch Listed Tasks Now' in + Parallel to split explicit tasks immediately.");
-    }
-    const resp = await fetch(resolveSiteUrl("api/project/dispatch"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        goal,
-        instructions: loadProjectInstructions(),
-        projectMemory: loadProjectMemory(),
-        availableTopics: (DATA.topics || []).map(t => ({
-          topic_key: t.topic_key,
-          title: t.title,
-          subject: t.subject,
-        })),
-      }),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || !Array.isArray(data.tasks) || !data.tasks.length) {
-      throw new Error(data.error || "Coordinator could not split tasks.");
+    const browserKeys = loadBrowserKeyPool();
+    let data;
+    if (browserKeys.length > 0) {
+      const topicsList = (DATA.topics || []).map(t => `- ${t.topic_key}: ${t.title} (${t.subject})`).join("\n");
+      const gen = await callBrowserGeminiGenerate({
+        keys: browserKeys,
+        requestedLevel: "LOW",
+        systemInstruction: `You are an SBI PO Study Project Coordinator. Split the user's goal into 2–4 independent parallel worker threads.\nAvailable Topics:\n${topicsList || "None"}`,
+        contents: [{ role: "user", parts: [{ text: `Decompose this study objective into parallel worker threads:\n\n${goal}` }] }],
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            coordinatorNote: { type: "STRING" },
+            tasks: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  title: { type: "STRING" },
+                  prompt: { type: "STRING" },
+                  topicScope: { type: "STRING" },
+                  preferArtifact: { type: "BOOLEAN" },
+                },
+                required: ["title", "prompt", "topicScope", "preferArtifact"],
+              },
+            },
+          },
+          required: ["coordinatorNote", "tasks"],
+        },
+      });
+      const parsed = JSON.parse(gen.text);
+      const validKeys = new Set((DATA.topics || []).map(t => t.topic_key));
+      data = {
+        coordinatorNote: parsed.coordinatorNote || "Split goal into parallel study workers.",
+        modelUsed: gen.model,
+        thinkingLevel: gen.thinkingLevel,
+        tasks: (Array.isArray(parsed.tasks) ? parsed.tasks : []).slice(0, 4).map((t, i) => ({
+          title: String(t?.title || `Study Worker ${i + 1}`).trim().slice(0, 60),
+          prompt: String(t?.prompt || "").trim().slice(0, 1500),
+          topicScope: validKeys.has(String(t?.topicScope || "")) ? String(t.topicScope) : "",
+          preferArtifact: Boolean(t?.preferArtifact),
+        })).filter(t => t.prompt.length > 0),
+      };
+    } else {
+      const resp = await fetch(resolveSiteUrl("api/project/dispatch"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          goal,
+          instructions: loadProjectInstructions(),
+          projectMemory: loadProjectMemory(),
+          availableTopics: (DATA.topics || []).map(t => ({
+            topic_key: t.topic_key,
+            title: t.title,
+            subject: t.subject,
+          })),
+        }),
+      });
+      data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !Array.isArray(data.tasks) || !data.tasks.length) {
+        throw new Error(data.error || "Coordinator could not split tasks.");
+      }
     }
 
     coordModel.isStreaming = false;
+    if (data.modelUsed) {
+      coordModel.modelUsed = data.modelUsed;
+      coordModel.effectiveThinkingLevel = data.thinkingLevel || "LOW";
+    }
     coordModel.text = `${data.coordinatorNote}\n\nLaunched **${data.tasks.length} parallel worker threads**:\n` +
       data.tasks.map((t, idx) => `${idx + 1}. **${t.title}** — ${t.prompt}`).join("\n");
     coordThread.status = "idle";
@@ -3559,59 +4143,85 @@ async function sendSideBtwQuestion(rawQuestion) {
   tutorSideAbortMap.set(thread.id, ctrl);
 
   try {
-    const health = await checkServerProjectHealth();
-    if (!health.serverAiAvailable) {
-      throw new Error("Server GEMINI_API_KEY is not configured for live /btw replies. Copy Grounded Prompt or add your key in Settings > Secrets.");
-    }
     const packed = await retrieveProjectSources(q, thread.topicScope || "");
     const history = thread.sideMessages
       .filter(m => !m.isStreaming && !m.isError)
       .map(m => ({ role: m.role, text: m.text }));
-    const resp = await fetch(resolveSiteUrl("api/project/chat"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: ctrl.signal,
-      body: JSON.stringify({
-        messages: history,
-        instructions: loadProjectInstructions(),
-        projectMemory: loadProjectMemory(),
-        threadRole: "side",
-        sources: packed.includedSources.map(s => ({
-          citeKey: s.citeKey,
-          title: s.title,
-          category: s.category,
-          relPath: s.relPath,
-          text: s.text,
-        })),
-        thinkingLevel: "LOW",
-      }),
-    });
-    if (!resp.ok) {
-      const errJson = await resp.json().catch(() => ({}));
-      throw new Error(errJson.error || `Server returned HTTP ${resp.status}`);
-    }
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
     let fullText = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const lines = buf.split("\n");
-      buf = lines.pop() || "";
-      for (const rawLn of lines) {
-        const ln = rawLn.replace(/\r$/, "");
-        if (!ln.startsWith("data:")) continue;
-        const jStr = ln.slice(5).trim();
-        if (!jStr) continue;
-        let obj = null;
-        try { obj = JSON.parse(jStr); } catch { continue; }
-        if (obj.error) throw new Error(obj.error);
-        if (obj.chunk) {
-          fullText += obj.chunk;
+
+    const browserKeys = loadBrowserKeyPool();
+    if (browserKeys.length > 0) {
+      await streamBrowserGeminiChat({
+        keys: browserKeys,
+        contents: history.map(m => ({ role: m.role === "model" ? "model" : "user", parts: [{ text: m.text }] })),
+        systemInstruction: buildBrowserTutorSystemPrompt({
+          instructions: loadProjectInstructions(),
+          projectMemory: loadProjectMemory(),
+          threadRole: "side",
+          sources: packed.includedSources,
+        }),
+        requestedLevel: "LOW",
+        signal: ctrl.signal,
+        onMeta: meta => {
+          if (meta.model) mMsg.modelUsed = meta.model;
+          if (meta.thinkingLevel) mMsg.effectiveThinkingLevel = meta.thinkingLevel;
+        },
+        onChunk: chunk => {
+          fullText += chunk;
           mMsg.text = fullText;
           if (getTutorThreadsState().activeId === thread.id) renderTutorSideDrawer(thread);
+        },
+      });
+    } else {
+      const resp = await fetch(resolveSiteUrl("api/project/chat"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          messages: history,
+          instructions: loadProjectInstructions(),
+          projectMemory: loadProjectMemory(),
+          threadRole: "side",
+          sources: packed.includedSources.map(s => ({
+            citeKey: s.citeKey,
+            title: s.title,
+            category: s.category,
+            relPath: s.relPath,
+            text: s.text,
+          })),
+          thinkingLevel: "LOW",
+        }),
+      });
+      if (!resp.ok) {
+        const errJson = await resp.json().catch(() => ({}));
+        throw new Error(errJson.error || `Server returned HTTP ${resp.status}`);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+        for (const rawLn of lines) {
+          const ln = rawLn.replace(/\r$/, "");
+          if (!ln.startsWith("data:")) continue;
+          const jStr = ln.slice(5).trim();
+          if (!jStr) continue;
+          let obj = null;
+          try { obj = JSON.parse(jStr); } catch { continue; }
+          if (obj.error) throw new Error(obj.error);
+          if (obj.meta) {
+            if (obj.meta.model) mMsg.modelUsed = obj.meta.model;
+            if (obj.meta.thinkingLevel) mMsg.effectiveThinkingLevel = obj.meta.thinkingLevel;
+          }
+          if (obj.chunk) {
+            fullText += obj.chunk;
+            mMsg.text = fullText;
+            if (getTutorThreadsState().activeId === thread.id) renderTutorSideDrawer(thread);
+          }
         }
       }
     }
@@ -3921,13 +4531,10 @@ function initAndRenderTutor() {
     };
   }
 
-  checkServerProjectHealth().then(h => {
-    const st = document.getElementById("tutorStatusSummary");
-    if (!st) return;
-    st.textContent = h.serverAiAvailable
-      ? `Server Gemini (${h.model}) active · Coordinator + Parallel Workers ready`
-      : `Static / No Server Key mode · Copy Grounded Prompt, Parallel Split & Paste Reply ready`;
+  checkServerProjectHealth().then(() => {
+    refreshTutorStatusSummary();
   });
+  refreshTutorStatusSummary();
 
   renderTutorAll();
 }
@@ -4001,21 +4608,32 @@ function refreshLiveCoachVisibility() {
   safeSet(LIVE_TOGGLE_STORE, enabled ? "1" : "0");
   document.getElementById("liveKeyCard").classList.toggle("hidden", !enabled);
 
-  const key = safeGet(BROWSER_KEY_STORE, "").trim();
-  const hasKey = key.length >= 10;
+  const browserKeys = loadBrowserKeyPool();
+  const hasBrowserAi = browserKeys.length > 0;
+  const hasAnyAi = hasBrowserAi || Boolean(serverProjectHealth.serverAiAvailable);
   const mode = document.getElementById("coachModeSelect").value;
   safeSet(COACH_MODE_STORE, mode);
 
-  const statusEl = document.getElementById("keyStatusMsg");
-  if (hasKey) {
-    const mask = key.length > 10 ? `${key.slice(0, 6)}...${key.slice(-4)}` : "****";
-    statusEl.className = lsBlocked ? "meta warn-txt" : "meta ok-txt";
-    statusEl.textContent = lsBlocked
-      ? `✓ Key active for this tab (${mask}) — browser blocked persistent storage.`
-      : `✓ Saved locally (${mask}) — Deep Search, Photo Search & Live Coach unlocked.`;
-  } else {
-    statusEl.className = "meta";
-    statusEl.textContent = "Paste your Gemini API key above and click Save Key Locally.";
+  const manageKeysBtn = document.getElementById("openKeysFromAudioBtn");
+  if (manageKeysBtn) {
+    manageKeysBtn.textContent = hasBrowserAi ? `Manage Keys (${browserKeys.length})` : "Add Keys in Keys Tab";
+  }
+
+  const statusEl = document.getElementById("audioKeysStatusMsg");
+  if (statusEl) {
+    if (hasBrowserAi) {
+      statusEl.className = "meta ok-txt";
+      statusEl.textContent = `✓ Browser Key Pool active (${browserKeys.length} key${browserKeys.length === 1 ? "" : "s"} rotating across Audio Audit, 4G Coach & Live Voice).`;
+    } else if (!serverProjectHealth.checked) {
+      statusEl.className = "meta";
+      statusEl.textContent = "Checking AI availability...";
+    } else if (serverProjectHealth.serverAiAvailable) {
+      statusEl.className = "meta ok-txt";
+      statusEl.textContent = "✓ Server AI active as fallback. Add your own keys in the Keys tab for standalone browser rotation.";
+    } else {
+      statusEl.className = "meta warn-txt";
+      statusEl.textContent = "No browser API keys saved yet — click 'Add Keys in Keys Tab' to unlock AI Coach & Live Voice.";
+    }
   }
 
   document.getElementById("g4RateWrap").classList.toggle("hidden", mode !== "gemini4-live");
@@ -4034,19 +4652,19 @@ function refreshLiveCoachVisibility() {
   document.getElementById("startDrillBtn").classList.toggle("hidden", !isRapid || blitzActive);
   document.getElementById("blitzRunBtn").classList.toggle("hidden", !isRapid || blitzActive);
   document.getElementById("stopBlitzBtn").classList.toggle("hidden", !blitzActive);
-  document.getElementById("aiAnalyzeBtn").classList.toggle("hidden", !(enabled && hasKey && lastAudioBlob && isRapid && !blitzActive));
+  document.getElementById("aiAnalyzeBtn").classList.toggle("hidden", !(enabled && hasAnyAi && lastAudioBlob && isRapid && !blitzActive));
   const decScoreBtn = document.getElementById("decisionScoreBtn");
   if (decScoreBtn) decScoreBtn.classList.toggle("hidden", !(lastAudioBlob && isRapid && !blitzActive));
-  document.getElementById("blitzAuditBtn").classList.toggle("hidden", !(enabled && hasKey && blitzNotes.length > 0 && isRapid && !blitzActive));
+  document.getElementById("blitzAuditBtn").classList.toggle("hidden", !(enabled && hasAnyAi && blitzNotes.length > 0 && isRapid && !blitzActive));
   const decBlitzBtn = document.getElementById("decisionBlitzBtn");
   if (decBlitzBtn) decBlitzBtn.classList.toggle("hidden", !(blitzNotes.length > 0 && isRapid && !blitzActive));
 
-  document.getElementById("lite4gStartBtn").classList.toggle("hidden", !(isLite4g && hasKey && !lite4gActive));
+  document.getElementById("lite4gStartBtn").classList.toggle("hidden", !(isLite4g && hasAnyAi && !lite4gActive));
   document.getElementById("lite4gTurnBtn").classList.toggle("hidden", !(isLite4g && lite4gActive));
   document.getElementById("lite4gStopBtn").classList.toggle("hidden", !(isLite4g && lite4gActive));
   if (!isLite4g) document.getElementById("lite4gFallbackRow").classList.add("hidden");
 
-  const neuralReady = (mode === "gemini4-live" && hasKey) || (mode === "phonic-11" && hasPhonic);
+  const neuralReady = (mode === "gemini4-live" && hasAnyAi) || (mode === "phonic-11" && hasPhonic);
   document.getElementById("liveConnectBtn").classList.toggle("hidden", !(isNeural && neuralReady && !liveWs));
   document.getElementById("livePttBtn").classList.toggle("hidden", !(isNeural && !!liveWs));
   document.getElementById("liveDisconnectBtn").classList.toggle("hidden", !(isNeural && !!liveWs));
@@ -4093,7 +4711,10 @@ function logPracticeScore(score) {
 
 let audioUIInited = false;
 function initAudioAndSpeakingUI() {
-  if (audioUIInited) return;
+  if (audioUIInited) {
+    checkServerProjectHealth().then(() => refreshLiveCoachVisibility());
+    return;
+  }
   audioUIInited = true;
 
   const initToggle = document.getElementById("initiationToggle");
@@ -4107,6 +4728,11 @@ function initAudioAndSpeakingUI() {
   liveToggle.checked = safeGet(LIVE_TOGGLE_STORE, "0") === "1";
   liveToggle.onchange = refreshLiveCoachVisibility;
 
+  const openKeysBtn = document.getElementById("openKeysFromAudioBtn");
+  if (openKeysBtn) {
+    openKeysBtn.onclick = () => switchMode("keys");
+  }
+
   const modeSel = document.getElementById("coachModeSelect");
   const savedMode = safeGet(COACH_MODE_STORE, "rapid-deck");
   if ([...modeSel.options].some(o => o.value === savedMode)) modeSel.value = savedMode;
@@ -4115,46 +4741,6 @@ function initAudioAndSpeakingUI() {
   const rateSel = document.getElementById("g4SampleRateSelect");
   rateSel.value = safeGet(G4_RATE_STORE, "16000");
   rateSel.onchange = () => safeSet(G4_RATE_STORE, rateSel.value);
-
-  const keyInput = document.getElementById("browserApiKey");
-  const savedKey = safeGet(BROWSER_KEY_STORE, "");
-  if (savedKey) keyInput.value = savedKey;
-
-  const saveKeyAction = explicitBtn => {
-    const k = keyInput.value.replace(/\s+/g, "").trim();
-    if (!k) {
-      const st = document.getElementById("keyStatusMsg");
-      st.className = "meta warn-txt";
-      st.textContent = "Input is empty. Paste your AIza... Gemini key first.";
-      return;
-    }
-    keyInput.value = k;
-    safeSet(BROWSER_KEY_STORE, k);
-    flashBtn(explicitBtn, "Saved ✓");
-    refreshLiveCoachVisibility();
-  };
-
-  document.getElementById("saveBrowserKeyBtn").onclick = () => saveKeyAction(document.getElementById("saveBrowserKeyBtn"));
-  keyInput.addEventListener("input", () => {
-    const v = keyInput.value.replace(/\s+/g, "").trim();
-    if (v.length >= 25 && v.startsWith("AIza")) {
-      safeSet(BROWSER_KEY_STORE, v);
-      refreshLiveCoachVisibility();
-    }
-  });
-
-  document.getElementById("toggleShowKeyBtn").onclick = () => {
-    const showBtn = document.getElementById("toggleShowKeyBtn");
-    keyInput.type = keyInput.type === "password" ? "text" : "password";
-    showBtn.textContent = keyInput.type === "text" ? "Hide" : "Show";
-  };
-
-  document.getElementById("clearBrowserKeyBtn").onclick = () => {
-    safeDel(BROWSER_KEY_STORE);
-    keyInput.value = "";
-    flashBtn(document.getElementById("clearBrowserKeyBtn"), "Cleared");
-    refreshLiveCoachVisibility();
-  };
 
   const pTok = document.getElementById("phonicSessionToken");
   const pMin = document.getElementById("phonicMinterUrl");
@@ -4231,6 +4817,7 @@ function initAudioAndSpeakingUI() {
   renderSpeakingStats();
   renderAudioTracks();
   refreshLiveCoachVisibility();
+  checkServerProjectHealth().then(() => refreshLiveCoachVisibility());
 }
 
 function startSixQuestionBlitz() {
@@ -4362,69 +4949,107 @@ async function resizeImageToBase64(file, maxDim = 1024) {
   }
 }
 
-function extractNonThoughtText(data) {
-  const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
-  return parts.filter(p => p.text && !p.thought).map(p => p.text).join("") || parts[0]?.text || "";
-}
-
 async function analyzeSingleClip() {
-  const key = safeGet(BROWSER_KEY_STORE, "").trim();
-  if (!key || !lastAudioBlob) return;
+  if (!lastAudioBlob) return;
   const box = document.getElementById("aiFeedbackBox");
   box.classList.remove("hidden", "rubric-mode");
   box.textContent = "Auditing answer clarity & 5s initiation...";
   const list = DATA.interview_scenarios || [];
   const sc = list[scenarioIdx % list.length];
-  const b64 = await blobToBase64(lastAudioBlob);
-  const prompt = `Evaluate this SBI PO candidate's spoken answer for: "${sc.prompt}". Measured start delay: ${lastStartDelaySec ?? "unknown"}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
+  const audioB64 = await blobToBase64(lastAudioBlob);
+  const cleanMime = String(lastAudioMime || "audio/webm").split(";")[0];
 
-  for (const [m, lvl] of [["gemini-4-hydrogen", "LOW"], ["gemini-3.6-flash", "LOW"], ["gemini-3.8-flash", "MEDIUM"]]) {
-    try {
-      const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`, {
+  try {
+    const browserKeys = loadBrowserKeyPool();
+    let data;
+    if (browserKeys.length > 0) {
+      const evalPrompt = `Evaluate this SBI PO candidate's spoken answer for: "${sc.prompt}". Measured start delay: ${lastStartDelaySec ?? "unknown"}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
+      const gen = await callBrowserGeminiGenerate({
+        keys: browserKeys,
+        requestedLevel: "LOW",
+        contents: [{
+          role: "user",
+          parts: [
+            { text: evalPrompt },
+            { inlineData: { mimeType: cleanMime, data: audioB64 } },
+          ],
+        }],
+      });
+      data = { feedback: gen.text, model: gen.model, thinkingLevel: gen.thinkingLevel };
+    } else {
+      const resp = await fetch(resolveSiteUrl("api/audio/audit"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: lastAudioMime.split(";")[0], data: b64 } }] }],
-          generationConfig: { thinkingConfig: { thinkingLevel: lvl } },
+          title: sc.title,
+          prompt: sc.prompt,
+          mimeType: lastAudioMime,
+          audioB64,
+          onsetDelaySec: lastStartDelaySec,
+          durationSec: lastDurationSec,
         }),
       });
-      if (!resp.ok) continue;
-      const txt = extractNonThoughtText(await resp.json());
-      if (txt) { box.textContent = txt; return; }
-    } catch {}
+      data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || `Server returned HTTP ${resp.status}`);
+      }
+    }
+    box.textContent = `${data.feedback}\n\n[${data.model} · ${data.thinkingLevel}]`;
+  } catch (err) {
+    box.textContent = `Audit failed: ${err?.message || "check keys in Keys tab or network."}`;
   }
-  box.textContent = "Audit failed — check API key or network.";
 }
 
 async function auditBlitzSession() {
-  const key = safeGet(BROWSER_KEY_STORE, "").trim();
-  if (!key || !blitzNotes.length) return;
+  if (!blitzNotes.length) return;
   const box = document.getElementById("aiFeedbackBox");
   box.classList.remove("hidden", "rubric-mode");
-  box.textContent = `Uploading ${blitzNotes.length} compressed clips (~${Math.round(blitzNotes.reduce((a, b) => a + b.blob.size, 0) / 1024)} KB) for SBI PO Panel Audit...`;
-  const parts = [{
-    text: "You are an SBI PO Interview Panelist auditing a Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Banking/Logical sharpness, and give 1 sharper 2-sentence model reply:\n" +
-      blitzNotes.map((n, i) => `Q${i + 1}: ${n.prompt} (Onset: ${n.delay ?? "-"}s, Dur: ${n.duration}s)`).join("\n"),
-  }];
-  for (const n of blitzNotes) {
-    parts.push({ inlineData: { mimeType: (n.mime || lastAudioMime).split(";")[0], data: await blobToBase64(n.blob) } });
-  }
-  for (const [m, lvl] of [["gemini-4-hydrogen", "MEDIUM"], ["gemini-3.8-flash", "MEDIUM"], ["gemini-3.6-flash", "MEDIUM"]]) {
-    try {
-      const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`, {
+  box.textContent = `Auditing ${blitzNotes.length} compressed clips (~${Math.round(blitzNotes.reduce((a, b) => a + b.blob.size, 0) / 1024)} KB) for SBI PO Panel Audit...`;
+
+  try {
+    const clips = [];
+    for (const n of blitzNotes) {
+      clips.push({
+        title: n.title,
+        prompt: n.prompt,
+        mimeType: String(n.mime || lastAudioMime).split(";")[0],
+        audioB64: await blobToBase64(n.blob),
+        onsetDelaySec: n.delay,
+        durationSec: n.duration,
+      });
+    }
+    const browserKeys = loadBrowserKeyPool();
+    let data;
+    if (browserKeys.length > 0) {
+      const parts = [
+        {
+          text:
+            "You are an SBI PO Interview Panelist auditing a Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Banking/Logical sharpness, and give 1 sharper 2-sentence model reply:\n" +
+            clips.map((n, i) => `Q${i + 1}: ${n.prompt} (Onset: ${n.onsetDelaySec ?? "-"}s, Dur: ${n.durationSec ?? "-"}s)`).join("\n"),
+        },
+        ...clips.map(c => ({ inlineData: { mimeType: c.mimeType, data: c.audioB64 } })),
+      ];
+      const gen = await callBrowserGeminiGenerate({
+        keys: browserKeys,
+        requestedLevel: "MEDIUM",
+        contents: [{ role: "user", parts }],
+      });
+      data = { feedback: gen.text, model: gen.model, thinkingLevel: gen.thinkingLevel };
+    } else {
+      const resp = await fetch(resolveSiteUrl("api/audio/blitz-audit"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts }],
-          generationConfig: { thinkingConfig: { thinkingLevel: lvl } },
-        }),
+        body: JSON.stringify({ clips }),
       });
-      if (!resp.ok) continue;
-      const txt = extractNonThoughtText(await resp.json());
-      if (txt) { box.textContent = txt; return; }
-    } catch {}
+      data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || `Server returned HTTP ${resp.status}`);
+      }
+    }
+    box.textContent = `${data.feedback}\n\n[${data.model} · ${data.thinkingLevel}]`;
+  } catch (err) {
+    box.textContent = `Blitz audit failed: ${err?.message || "check keys in Keys tab or network."}`;
   }
-  box.textContent = "Blitz audit failed — check API key or network.";
 }
 
 function renderDecisionRubricCard(box, payload) {
@@ -4674,10 +5299,8 @@ async function recordCompressedOpusForLite4g() {
 }
 
 async function sendLite4gToGemini(userText, audioObj) {
-  const key = safeGet(BROWSER_KEY_STORE, "").trim();
-  if (!key) return;
   const box = document.getElementById("aiFeedbackBox");
-  box.classList.remove("hidden");
+  box.classList.remove("hidden", "rubric-mode");
   const list = DATA.interview_scenarios || [];
   const sc = list[scenarioIdx % Math.max(1, list.length)];
   const t0 = performance.now();
@@ -4688,76 +5311,109 @@ async function sendLite4gToGemini(userText, audioObj) {
   } else if (audioObj) {
     box.textContent += `\nYou: [Voice ${(audioObj.blob.size / 1024).toFixed(1)}KB]\nPanelist: `;
     const b64 = await blobToBase64(audioObj.blob);
-    lite4gHistory.push({ role: "user", parts: [{ text: "Candidate spoken answer:" }, { inlineData: { mimeType: audioObj.mime, data: b64 } }] });
+    lite4gHistory.push({
+      role: "user",
+      parts: [
+        { text: "Candidate spoken answer:" },
+        { inlineData: { mimeType: audioObj.mime, data: b64 } },
+      ],
+    });
   }
   lite4gHistory = lite4gHistory.slice(-6);
 
-  const sysText = `You are a sharp SBI PO Rapid-Fire Interviewer. Active topic: ${sc.prompt}. Give 1 brief reaction on clarity/logic + immediately ask 1 crisp rapid-fire follow-up question (MAX 40 words total, plain conversational text).`;
-
-  for (const [model, lvl] of [["gemini-3.5-flash-lite", "MINIMAL"], ["gemini-3.6-flash", "MINIMAL"], ["gemini-4-hydrogen", "LOW"]]) {
-    try {
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: sysText }] },
-            contents: lite4gHistory,
-            generationConfig: { thinkingConfig: { thinkingLevel: lvl } },
-          }),
+  try {
+    let fullReply = "";
+    let firstSpoken = false;
+    let sentenceBuf = "";
+    let modelUsed = "gemini-3.5-flash-lite";
+    const pushReplyChunk = chunk => {
+      fullReply += chunk;
+      sentenceBuf += chunk;
+      box.textContent += chunk;
+      const matchSent = sentenceBuf.match(/^([\s\S]*?[.?!])\s+([\s\S]*)$/);
+      if (matchSent) {
+        if (!firstSpoken) {
+          firstSpoken = true;
+          document.getElementById("drillTimerLine").textContent = `4G Lite replied (${modelUsed}) in ${Math.round(performance.now() - t0)} ms`;
+          speakLocal(matchSent[1], null, true);
+        } else {
+          speakLocal(matchSent[1], null, false);
         }
-      );
-      if (!resp.ok) continue;
+        sentenceBuf = matchSent[2];
+      }
+    };
+
+    const browserKeys = loadBrowserKeyPool();
+    if (browserKeys.length > 0) {
+      const systemInstruction = `You are a sharp SBI PO Rapid-Fire Interviewer. Active topic: ${sc.prompt}. Give 1 brief reaction on clarity/logic + immediately ask 1 crisp rapid-fire follow-up question (MAX 40 words total, plain conversational text).`;
+      await streamBrowserGeminiChat({
+        keys: browserKeys,
+        contents: lite4gHistory,
+        systemInstruction,
+        requestedLevel: "MINIMAL",
+        primaryModel: "gemini-3.5-flash-lite",
+        fallbackModels: ["gemini-3.6-flash", DEFAULT_PRIMARY_TEXT_MODEL, "gemini-3.1-flash-lite"],
+        onMeta: meta => {
+          if (meta.model) modelUsed = meta.model;
+        },
+        onChunk: pushReplyChunk,
+      });
+    } else {
+      const resp = await fetch(resolveSiteUrl("api/audio/lite-4g"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scenarioPrompt: sc.prompt,
+          history: lite4gHistory,
+        }),
+      });
+
+      if (!resp.ok) {
+        const errJson = await resp.json().catch(() => ({}));
+        throw new Error(errJson.error || `Server returned HTTP ${resp.status}`);
+      }
+
       const reader = resp.body.getReader();
       const decoder = new TextDecoder();
-      let buf = "", fullReply = "", firstSpoken = false, sentenceBuf = "";
+      let buf = "";
+
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
         buf += decoder.decode(value, { stream: true });
         const lines = buf.split("\n");
         buf = lines.pop() || "";
+
         for (const rawLn of lines) {
           const ln = rawLn.replace(/\r$/, "");
           if (!ln.startsWith("data:")) continue;
           const jStr = ln.slice(5).trim();
-          if (!jStr || jStr === "[DONE]") continue;
-          try {
-            const obj = JSON.parse(jStr);
-            const cparts = obj.candidates?.[0]?.content?.parts || [];
-            const chunk = cparts.filter(p => p.text && !p.thought).map(p => p.text).join("");
-            if (chunk) {
-              fullReply += chunk;
-              sentenceBuf += chunk;
-              box.textContent += chunk;
-              const matchSent = sentenceBuf.match(/^([\s\S]*?[.?!])\s+([\s\S]*)$/);
-              if (matchSent) {
-                if (!firstSpoken) {
-                  firstSpoken = true;
-                  document.getElementById("drillTimerLine").textContent = `4G Lite replied in ${Math.round(performance.now() - t0)} ms`;
-                  speakLocal(matchSent[1], null, true);
-                } else {
-                  speakLocal(matchSent[1], null, false);
-                }
-                sentenceBuf = matchSent[2];
-              }
-            }
-          } catch {}
+          if (!jStr) continue;
+          let obj = null;
+          try { obj = JSON.parse(jStr); } catch { continue; }
+          if (obj.error) throw new Error(obj.error);
+          if (obj.meta?.model) {
+            modelUsed = obj.meta.model;
+            document.getElementById("drillTimerLine").textContent = `4G Lite replied (${modelUsed}) in ${Math.round(performance.now() - t0)} ms`;
+          }
+          if (obj.chunk) pushReplyChunk(obj.chunk);
         }
       }
-      if (sentenceBuf.trim()) speakLocal(sentenceBuf.trim(), null, !firstSpoken);
-      if (fullReply.trim()) {
-        lite4gHistory.push({ role: "model", parts: [{ text: fullReply.trim() }] });
-        box.textContent += "\n";
-        return;
-      }
-    } catch {}
+    }
+
+    if (sentenceBuf.trim()) speakLocal(sentenceBuf.trim(), null, !firstSpoken);
+    if (fullReply.trim()) {
+      lite4gHistory.push({ role: "model", parts: [{ text: fullReply.trim() }] });
+      box.textContent += "\n";
+      return;
+    }
+    throw new Error("Empty 4G Lite response.");
+  } catch (err) {
+    if (lite4gHistory.length && lite4gHistory[lite4gHistory.length - 1].role === "user") {
+      lite4gHistory.pop();
+    }
+    box.textContent += `(${err?.message || "4G Lite request failed — check Keys tab or server"})\n`;
   }
-  if (lite4gHistory.length && lite4gHistory[lite4gHistory.length - 1].role === "user") {
-    lite4gHistory.pop();
-  }
-  box.textContent += "(4G Lite request failed — check API key or network)\n";
 }
 
 function ensurePlayCtx(sampleRate) {
@@ -4839,10 +5495,11 @@ async function startNeuralLiveSession() {
       const tok = await resolvePhonicToken();
       if (!tok) { box.textContent = "Missing Phonic session_token (or minter URL)."; return; }
       box.textContent = "Connecting to Phonic 1.1 (pcm_8000, push-to-talk)...";
-      liveWs = new WebSocket(`wss://api.phonic.ai/v1/sts/ws?session_token=${encodeURIComponent(tok)}`);
-      liveWs.onopen = async () => {
+      const phonicWs = new WebSocket(`wss://api.phonic.ai/v1/sts/ws?session_token=${encodeURIComponent(tok)}`);
+      liveWs = phonicWs;
+      phonicWs.onopen = async () => {
         try {
-          liveWs.send(JSON.stringify({
+          phonicWs.send(JSON.stringify({
             type: "config",
             model: "phonic-1.1",
             input_format: "pcm_8000",
@@ -4858,63 +5515,184 @@ async function startNeuralLiveSession() {
           closeLiveSession();
         }
       };
-      liveWs.onmessage = async ev => {
+      phonicWs.onmessage = async ev => {
         const msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
         if (msg.type === "audio_chunk" && msg.audio) { playPcmChunkStream(msg.audio, 8000); if (msg.text) box.textContent += msg.text; }
         else if (msg.type === "user_finished_speaking") status.textContent = "Phonic 1.1 responding...";
         else if (msg.type === "assistant_finished_speaking") { box.textContent += "\n"; status.textContent = "Your turn — tap Push-to-Talk."; }
         else if (msg.type === "interrupted") clearPlayQueue();
-        else if (msg.type === "error") box.textContent += `\nPhonic error: ${JSON.stringify(msg)}`;
       };
-    } else {
-      const key = safeGet(BROWSER_KEY_STORE, "").trim();
-      if (!key) return;
-      box.textContent = `Connecting to Live Voice (${g4Rate}Hz, thinking=${initMode ? "MINIMAL" : "MEDIUM"})...`;
-      liveWs = new WebSocket(`wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(key)}`);
-      liveWs.onopen = async () => {
-        try {
-          liveWs.send(JSON.stringify({
+      phonicWs.onerror = () => {
+        if (liveWs === phonicWs) box.textContent += "\nWebSocket error (check Phonic token).";
+      };
+      phonicWs.onclose = () => {
+        if (liveWs === phonicWs) closeLiveSession();
+      };
+      return;
+    }
+
+    const browserKeys = loadBrowserKeyPool();
+    if (browserKeys.length > 0) {
+      const orderedKeys = getOrderedBrowserKeyEntries(browserKeys);
+      let connectedPos = 0;
+
+      const connectBrowserLiveAt = pos => {
+        if (pos >= orderedKeys.length) {
+          box.textContent = "Unable to connect to Gemini Live Voice with saved browser keys.";
+          closeLiveSession();
+          return;
+        }
+        connectedPos = pos;
+        const { idx, apiKey } = orderedKeys[pos];
+        box.textContent = `Connecting directly to Gemini Live Voice (${g4Rate}Hz · Key #${idx + 1}/${browserKeys.length})...`;
+        const ws = new WebSocket(buildBrowserLiveWsUrl(apiKey));
+        liveWs = ws;
+        liveEngine = "gemini4-live-browser";
+        let gotSetupComplete = false;
+
+        ws.onopen = () => {
+          ws.send(JSON.stringify({
             setup: {
               model: "models/gemini-4-live",
-              generationConfig: { responseModalities: ["AUDIO"], thinkingConfig: { thinkingLevel: initMode ? "MINIMAL" : "MEDIUM" } },
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                thinkingConfig: { thinkingLevel: initMode ? "MINIMAL" : "MEDIUM" },
+              },
               inputAudioTranscription: {},
               outputAudioTranscription: {},
-              realtimeInputConfig: { automaticActivityDetection: { disabled: false, endOfSpeechSensitivity: "END_SENSITIVITY_HIGH", silenceDurationMs: initMode ? 350 : 600 } },
+              realtimeInputConfig: {
+                automaticActivityDetection: {
+                  disabled: false,
+                  endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
+                  silenceDurationMs: initMode ? 350 : 600,
+                },
+              },
               contextWindowCompression: { slidingWindow: {} },
-              systemInstruction: { parts: [{ text: `You are an SBI PO Rapid-Fire Interviewer & coach. Prompt: ${sc.prompt}. Wait for the candidate to speak first, then give sharp 1-2 sentence feedback + rapid follow-up.` }] },
+              systemInstruction: {
+                parts: [{
+                  text: `You are an SBI PO Rapid-Fire Interviewer & coach. Prompt: ${sc.prompt}. Wait for the candidate to speak first, then give sharp 1-2 sentence feedback + rapid follow-up.`,
+                }],
+              },
             },
           }));
+        };
+
+        ws.onmessage = async ev => {
+          const msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
+          if (msg.setupComplete !== undefined) {
+            gotSetupComplete = true;
+            browserPreferredKeyIndex = idx;
+            try {
+              await initMicStreamer(g4Rate);
+              box.textContent = `Live Voice ready (Browser Key #${idx + 1}). Tap Push-to-Talk to speak.\n`;
+              refreshLiveCoachVisibility();
+            } catch (micErr) {
+              box.textContent = "Microphone error: " + micErr.message;
+              closeLiveSession();
+            }
+            return;
+          }
+          const scMsg = msg.serverContent;
+          if (!scMsg) return;
+          if (scMsg.interrupted) clearPlayQueue();
+          if (scMsg.inputTranscription?.text) box.textContent += scMsg.inputTranscription.text;
+          if (scMsg.outputTranscription?.text) box.textContent += scMsg.outputTranscription.text;
+          for (const part of scMsg.modelTurn?.parts || []) {
+            if (part.inlineData?.data) playPcmChunkStream(part.inlineData.data, 24000);
+            if (part.text && !part.thought) box.textContent += part.text;
+          }
+          const istat = scMsg.interactionStatus;
+          if (istat === "IDLE" || (!istat && scMsg.turnComplete)) {
+            if (scMsg.turnComplete) box.textContent += "\n";
+            status.textContent = "Your turn — tap Push-to-Talk.";
+          } else if (istat && istat !== "IDLE") {
+            status.textContent = `Live Voice (${istat})...`;
+          }
+        };
+
+        ws.onerror = () => {
+          if (!gotSetupComplete && connectedPos + 1 < orderedKeys.length) {
+            if (liveWs === ws) liveWs = null;
+            connectBrowserLiveAt(connectedPos + 1);
+          } else if (liveWs === ws) {
+            box.textContent += "\nWebSocket error (check browser key or network).";
+          }
+        };
+
+        ws.onclose = ev => {
+          if (!gotSetupComplete && liveWs === ws && connectedPos + 1 < orderedKeys.length) {
+            liveWs = null;
+            connectBrowserLiveAt(connectedPos + 1);
+            return;
+          }
+          if (!gotSetupComplete && ev?.reason) {
+            box.textContent += `\nClosed: ${ev.reason}`;
+          }
+          if (liveWs === ws) closeLiveSession();
+        };
+      };
+
+      connectBrowserLiveAt(0);
+      return;
+    }
+
+    const httpLiveUrl = resolveSiteUrl("api/live");
+    const wsLiveUrl = httpLiveUrl.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+    box.textContent = `Connecting to Server Live Voice (${g4Rate}Hz, thinking=${initMode ? "MINIMAL" : "MEDIUM"})...`;
+    const ws = new WebSocket(wsLiveUrl);
+    liveWs = ws;
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({
+        type: "setup",
+        prompt: sc.prompt,
+        sampleRate: g4Rate,
+        initMode,
+      }));
+    };
+
+    ws.onmessage = async ev => {
+      const msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
+      if (msg.type === "ready") {
+        try {
           await initMicStreamer(g4Rate);
-          box.textContent = "Live Voice ready. Tap Push-to-Talk to speak.\n";
+          box.textContent = "Live Voice ready (Server Gemini Live). Tap Push-to-Talk to speak.\n";
           refreshLiveCoachVisibility();
         } catch (micErr) {
           box.textContent = "Microphone error: " + micErr.message;
           closeLiveSession();
         }
-      };
-      liveWs.onmessage = async ev => {
-        const msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text());
-        if (msg.serverContent?.interrupted) clearPlayQueue();
-        const inTx = msg.serverContent?.inputTranscription?.text;
-        if (inTx) box.textContent += inTx;
-        const outTx = msg.serverContent?.outputTranscription?.text;
-        if (outTx) box.textContent += outTx;
-        const parts = msg.serverContent?.modelTurn?.parts || [];
-        for (const p of parts) {
-          if (p.inlineData?.data) playPcmChunkStream(p.inlineData.data, 24000);
-          if (p.text && !p.thought) box.textContent += p.text;
-        }
-        const istat = msg.serverContent?.interactionStatus;
-        if (istat === "IDLE" || (!istat && msg.serverContent?.turnComplete)) {
-          if (msg.serverContent?.turnComplete) box.textContent += "\n";
+      } else if (msg.type === "interrupted") {
+        clearPlayQueue();
+      } else if (msg.type === "inputTranscript" && msg.text) {
+        box.textContent += msg.text;
+      } else if (msg.type === "outputTranscript" && msg.text) {
+        box.textContent += msg.text;
+      } else if (msg.type === "audio" && msg.data) {
+        playPcmChunkStream(msg.data, 24000);
+      } else if (msg.type === "text" && msg.text) {
+        box.textContent += msg.text;
+      } else if (msg.type === "status") {
+        const istat = msg.interactionStatus;
+        if (istat === "IDLE" || (!istat && msg.turnComplete)) {
+          if (msg.turnComplete) box.textContent += "\n";
           status.textContent = "Your turn — tap Push-to-Talk.";
         } else if (istat && istat !== "IDLE") {
           status.textContent = `Live Voice (${istat})...`;
         }
-      };
-    }
-    liveWs.onerror = () => { box.textContent += "\nWebSocket error (check network/key/token)."; };
-    liveWs.onclose = () => closeLiveSession();
+      } else if (msg.type === "error") {
+        box.textContent += `\nLive Voice error: ${msg.error || "Connection error."}`;
+      }
+    };
+
+    ws.onerror = () => {
+      if (liveWs === ws) {
+        box.textContent += "\nWebSocket error (check server connection).";
+      }
+    };
+    ws.onclose = () => {
+      if (liveWs === ws) closeLiveSession();
+    };
   } catch (err) {
     box.textContent = "Connection error: " + err.message;
     closeLiveSession();
@@ -4946,8 +5724,13 @@ async function initMicStreamer(targetSampleRate) {
       chunks.push(String.fromCharCode.apply(null, u8.subarray(i, i + 4096)));
     }
     const b64 = btoa(chunks.join(""));
-    if (liveEngine === "phonic-11") liveWs.send(JSON.stringify({ type: "audio_chunk", audio: b64 }));
-    else liveWs.send(JSON.stringify({ realtimeInput: { audio: { mimeType: `audio/pcm;rate=${targetSampleRate}`, data: b64 } } }));
+    if (liveEngine === "phonic-11") {
+      liveWs.send(JSON.stringify({ type: "audio_chunk", audio: b64 }));
+    } else if (liveEngine === "gemini4-live-browser") {
+      liveWs.send(JSON.stringify({ realtimeInput: { audio: { mimeType: `audio/pcm;rate=${targetSampleRate}`, data: b64 } } }));
+    } else {
+      liveWs.send(JSON.stringify({ type: "audio", mimeType: `audio/pcm;rate=${targetSampleRate}`, sampleRate: targetSampleRate, data: b64 }));
+    }
   };
 }
 
@@ -4967,7 +5750,8 @@ function toggleLivePushToTalk() {
     btn.textContent = "Push-to-Talk";
     status.textContent = "Waiting for reply...";
     if (liveEngine === "phonic-11") liveWs.send(JSON.stringify({ type: "mute" }));
-    else liveWs.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+    else if (liveEngine === "gemini4-live-browser") liveWs.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+    else liveWs.send(JSON.stringify({ type: "audioStreamEnd" }));
   }
 }
 
@@ -5064,3 +5848,9 @@ renderList();
 renderSemantic();
 renderJourney();
 refreshStudioNavBadge();
+syncKeysNavBadge();
+checkServerProjectHealth().then(() => {
+  refreshTutorStatusSummary();
+  if (activeMode === "audio") refreshLiveCoachVisibility();
+  if (activeMode === "keys") renderKeysTab();
+});

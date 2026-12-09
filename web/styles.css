@@ -1813,4 +1813,54 @@ input:checked + .slider:before {
   font-weight: 600;
 }
 
+/* Browser API Key Vault Tab */
+.keys-head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
 
+.key-vault-warn {
+  padding: 9px 12px;
+  background: rgba(245, 158, 11, 0.09);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  border-radius: 8px;
+  font-size: 0.78rem;
+  color: var(--warn-text);
+  line-height: 1.45;
+}
+
+.key-vault-textarea {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.key-vault-textarea.masked {
+  -webkit-text-security: disc;
+}
+
+.key-vault-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.key-vault-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.key-vault-item.next {
+  border-color: var(--accent);
+}

@@ -7,9 +7,12 @@ function splitKeyValues(raw) {
 
 export const DEFAULT_PRIMARY_TEXT_MODEL = 'gemini-4-hydrogen';
 
+export function isVertexExpressKey(apiKey) {
+  return String(apiKey || '').trim().startsWith('AQ.');
+}
+
 export const DEFAULT_FALLBACK_TEXT_MODELS = [
   'gemini-3.8-flash',
-  'gemini-3.7-flash',
   'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
@@ -19,9 +22,15 @@ const XHIGH_CAPABLE_MODELS = new Set(['gemini-4-hydrogen', 'gemini-4-neon']);
 
 export function resolveThinkingLevelForModel(requestedLevel, model) {
   const upper = String(requestedLevel || 'MEDIUM').trim().toUpperCase();
-  const normalized = ['LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(upper) ? upper : 'MEDIUM';
-  if (normalized === 'XHIGH' && !XHIGH_CAPABLE_MODELS.has(String(model || '').trim())) {
+  const normalized = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(upper)
+    ? upper
+    : 'MEDIUM';
+  const targetModel = String(model || '').trim();
+  if (normalized === 'XHIGH' && !XHIGH_CAPABLE_MODELS.has(targetModel)) {
     return 'HIGH';
+  }
+  if (normalized === 'MINIMAL' && XHIGH_CAPABLE_MODELS.has(targetModel)) {
+    return 'LOW';
   }
   return normalized;
 }
@@ -141,6 +150,22 @@ export function isModelWideOverloadError(err) {
   );
 }
 
+export function isKeyAuthOrDisabledError(err) {
+  if (!err) return false;
+  const { code, statusText, message } = unwrapGeminiError(err);
+  if (code === 401 || code === 403) return true;
+  const combined = `${statusText} ${message}`.toLowerCase();
+  if (
+    code === 400 &&
+    /(api key|api_key|api-key|key not valid|api_key_invalid)/.test(combined)
+  ) {
+    return true;
+  }
+  return /(permission_denied|unauthenticated|api key not valid|api_key_invalid|expired|service_disabled|has not been used in project|is disabled)/.test(
+    combined
+  );
+}
+
 export function shouldRotateGeminiKey(err) {
   if (!err) return false;
   const { code, statusText, message } = unwrapGeminiError(err);
@@ -166,6 +191,7 @@ export function buildTextModelAttemptSequence({
   fallbackModel,
   skippedModels,
   cooldownPairs,
+  disabledKeys,
 } = {}) {
   const list = Array.isArray(keys) ? keys.filter(Boolean) : [];
   const n = list.length;
@@ -185,6 +211,13 @@ export function buildTextModelAttemptSequence({
       ? cooldownPairs
       : []
   );
+  const disabledSet = new Set(
+    disabledKeys instanceof Set
+      ? Array.from(disabledKeys)
+      : Array.isArray(disabledKeys)
+      ? disabledKeys
+      : []
+  );
 
   const stepOffset = Number.isInteger(workerOffset) && workerOffset > 0 ? workerOffset : 0;
   const start = (((preferredKeyIndex + stepOffset) % n) + n) % n;
@@ -195,21 +228,25 @@ export function buildTextModelAttemptSequence({
   }
 
   const orderKeysForModel = (candidates, modelName) => {
-    if (!cooldownSet.size || candidates.length <= 1) return candidates;
+    if ((!cooldownSet.size && !disabledSet.size) || candidates.length <= 1) return candidates;
     const healthy = [];
     const cooling = [];
+    const disabled = [];
     for (const c of candidates) {
-      if (cooldownSet.has(`${modelName}:${c.idx}`)) {
+      if (disabledSet.has(c.idx)) {
+        disabled.push(c);
+      } else if (cooldownSet.has(`${modelName}:${c.idx}`)) {
         cooling.push(c);
       } else {
         healthy.push(c);
       }
     }
-    return healthy.concat(cooling);
+    const active = healthy.concat(cooling);
+    return active.length > 0 ? active : disabled;
   };
 
   const attempts = [];
-  // Phase 1: Primary model across pooled keys (healthy keys before cooling keys)
+  // Phase 1: Primary model across ALL pooled keys in quick succession before secondary models
   const primaryOrdered = orderKeysForModel(ordered, primaryModel);
   for (let i = 0; i < primaryOrdered.length; i++) {
     attempts.push({
@@ -217,7 +254,7 @@ export function buildTextModelAttemptSequence({
       isFallbackModel: false,
       idx: primaryOrdered[i].idx,
       apiKey: primaryOrdered[i].apiKey,
-      delayMs: i === 0 ? 0 : 200,
+      delayMs: i === 0 ? 0 : 40,
     });
   }
   // When only 1 key exists, give primary 1 brief backoff retry before falling back
@@ -227,7 +264,7 @@ export function buildTextModelAttemptSequence({
       isFallbackModel: false,
       idx: primaryOrdered[0].idx,
       apiKey: primaryOrdered[0].apiKey,
-      delayMs: 550,
+      delayMs: 350,
     });
   }
 
@@ -242,19 +279,18 @@ export function buildTextModelAttemptSequence({
   }
 
   const seenModels = new Set([primaryModel]);
-  const fallbackBaseKeys = ordered.slice(0, Math.min(2, ordered.length));
   for (const rawModel of resolvedFallbacks) {
     const model = String(rawModel || '').trim();
     if (!model || seenModels.has(model) || skipSet.has(model)) continue;
     seenModels.add(model);
-    const modelKeys = orderKeysForModel(fallbackBaseKeys, model);
+    const modelKeys = orderKeysForModel(ordered, model);
     for (let i = 0; i < modelKeys.length; i++) {
       attempts.push({
         model,
         isFallbackModel: true,
         idx: modelKeys[i].idx,
         apiKey: modelKeys[i].apiKey,
-        delayMs: i === 0 ? 150 : 250,
+        delayMs: i === 0 ? 120 : 180,
       });
     }
   }
@@ -262,7 +298,7 @@ export function buildTextModelAttemptSequence({
   return attempts;
 }
 
-export function findNextCascadeIndex(attempts, currentPos, err) {
+export function findNextCascadeIndex(attempts, currentPos, err, failedKeyIndices = null) {
   if (!Array.isArray(attempts) || currentPos < 0 || currentPos >= attempts.length) {
     return -1;
   }
@@ -271,24 +307,59 @@ export function findNextCascadeIndex(attempts, currentPos, err) {
   const overload = isModelWideOverloadError(err);
   const transient = isTransientModelError(err);
   const rotatable = shouldRotateGeminiKey(err);
+  const authDisabled = isKeyAuthOrDisabledError(err);
+  const failedSet =
+    failedKeyIndices instanceof Set
+      ? failedKeyIndices
+      : Array.isArray(failedKeyIndices)
+      ? new Set(failedKeyIndices)
+      : null;
 
   if (!unavailable && !transient && !rotatable) {
     return -1;
   }
 
-  if (unavailable || overload) {
-    return attempts.findIndex((a, idx) => idx > currentPos && a.model !== step.model);
+  const isKeyAllowed = candidate => !failedSet || !failedSet.has(candidate.idx);
+
+  if (unavailable) {
+    if (isVertexExpressKey(step.apiKey)) {
+      const sameModelNonVertex = attempts.findIndex(
+        (a, idx) =>
+          idx > currentPos &&
+          a.model === step.model &&
+          !isVertexExpressKey(a.apiKey) &&
+          isKeyAllowed(a)
+      );
+      if (sameModelNonVertex !== -1) return sameModelNonVertex;
+    }
+    return attempts.findIndex(
+      (a, idx) => idx > currentPos && a.model !== step.model && isKeyAllowed(a)
+    );
   }
 
-  const nextPos = currentPos + 1;
-  if (nextPos >= attempts.length) return -1;
-  const nextStep = attempts[nextPos];
+  if (overload) {
+    if (!step.isFallbackModel) {
+      const sameModelNextKey = attempts.findIndex(
+        (a, idx) => idx > currentPos && a.model === step.model && isKeyAllowed(a)
+      );
+      if (sameModelNextKey !== -1) return sameModelNextKey;
+    }
+    return attempts.findIndex(
+      (a, idx) => idx > currentPos && a.model !== step.model && isKeyAllowed(a)
+    );
+  }
+
+  if (authDisabled && failedSet) {
+    return attempts.findIndex((a, idx) => idx > currentPos && isKeyAllowed(a));
+  }
 
   // Key-specific auth errors (401/403/invalid key) should keep rotating keys on the same model,
   // not jump to another model where the same key will also fail.
-  if (!transient && nextStep.model !== step.model) {
-    return -1;
+  if (!transient) {
+    return attempts.findIndex(
+      (a, idx) => idx > currentPos && a.model === step.model && isKeyAllowed(a)
+    );
   }
 
-  return nextPos;
+  return attempts.findIndex((a, idx) => idx > currentPos && isKeyAllowed(a));
 }

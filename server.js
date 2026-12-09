@@ -1,22 +1,34 @@
 import express from 'express';
+import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { WebSocketServer, WebSocket } from 'ws';
+import {
+  GoogleGenAI,
+  InteractionStatus,
+  Modality,
+  ThinkingLevel,
+  Type,
+} from '@google/genai';
 import {
   DEFAULT_PRIMARY_TEXT_MODEL,
   DEFAULT_FALLBACK_TEXT_MODELS,
   resolveThinkingLevelForModel,
   collectGeminiApiKeys,
   shouldRotateGeminiKey,
+  isKeyAuthOrDisabledError,
   isModelWideOverloadError,
   isModelUnavailableError,
+  isVertexExpressKey,
+  unwrapGeminiError,
   formatGeminiError,
   buildTextModelAttemptSequence,
   findNextCascadeIndex,
 } from './server-keys.mjs';
 import {
   buildAudioRubricRequest,
+  normalizeAudioMimeType,
   parseAudioRubricAnswers,
   validateBlitzPayload,
   validateSingleAudioPayload,
@@ -35,9 +47,12 @@ let preferredKeyIndex = 0;
 const unavailableModels = new Map();
 const overloadedFallbackModels = new Map();
 const pairCooldowns = new Map();
+const disabledKeyCooldowns = new Map();
+let disabledKeyPoolSignature = '';
 const UNAVAILABLE_MODEL_TTL_MS = 10 * 60 * 1000;
 const OVERLOAD_COOLDOWN_TTL_MS = 90 * 1000;
 const KEY_QUOTA_COOLDOWN_TTL_MS = 2 * 60 * 1000;
+const DISABLED_KEY_COOLDOWN_TTL_MS = 60 * 60 * 1000;
 
 function getSkippedModels() {
   const now = Date.now();
@@ -72,13 +87,48 @@ function getCooldownPairs() {
   return cooling;
 }
 
+function syncDisabledKeyPool(keys) {
+  const sig = Array.isArray(keys) ? keys.join('\n') : '';
+  if (sig !== disabledKeyPoolSignature) {
+    disabledKeyCooldowns.clear();
+    pairCooldowns.clear();
+    overloadedFallbackModels.clear();
+    unavailableModels.clear();
+    disabledKeyPoolSignature = sig;
+  }
+}
+
+function getDisabledKeySet(keys) {
+  syncDisabledKeyPool(keys);
+  const now = Date.now();
+  const disabled = new Set();
+  for (const [idx, expiresAt] of disabledKeyCooldowns.entries()) {
+    if (expiresAt > now) {
+      disabled.add(idx);
+    } else {
+      disabledKeyCooldowns.delete(idx);
+    }
+  }
+  return disabled;
+}
+
+function markKeyDisabled(idx) {
+  if (!Number.isInteger(idx)) return;
+  disabledKeyCooldowns.set(idx, Date.now() + DISABLED_KEY_COOLDOWN_TTL_MS);
+}
+
+function clearKeyDisabled(idx) {
+  if (!Number.isInteger(idx)) return;
+  disabledKeyCooldowns.delete(idx);
+}
+
 function markPairCooldown(model, idx) {
   if (!model || !Number.isInteger(idx)) return;
   pairCooldowns.set(`${model}:${idx}`, Date.now() + KEY_QUOTA_COOLDOWN_TTL_MS);
 }
 
 function markModelUnavailable(model) {
-  if (!model || model === DEFAULT_PRIMARY_TEXT_MODEL) return;
+  if (!model || model === DEFAULT_PRIMARY_TEXT_MODEL || model === 'gemini-3.1-flash-lite') return;
   unavailableModels.set(model, Date.now() + UNAVAILABLE_MODEL_TTL_MS);
 }
 
@@ -88,6 +138,7 @@ function markFallbackOverloaded(model) {
 }
 
 const THINKING_LEVEL_MAP = {
+  MINIMAL: ThinkingLevel.MINIMAL,
   LOW: ThinkingLevel.LOW,
   MEDIUM: ThinkingLevel.MEDIUM,
   HIGH: ThinkingLevel.HIGH,
@@ -113,25 +164,53 @@ function getGeminiApiKeys() {
 function getOrderedKeyEntries(keys, offset = 0) {
   const n = keys.length;
   if (!n) return [];
+  const disabledSet = getDisabledKeySet(keys);
   const step = Number.isInteger(offset) && offset > 0 ? offset : 0;
   const start = (((preferredKeyIndex + step) % n) + n) % n;
-  const out = [];
+  const healthy = [];
+  const disabled = [];
   for (let i = 0; i < n; i++) {
     const idx = (start + i) % n;
-    out.push({ idx, apiKey: keys[idx] });
+    const entry = { idx, apiKey: keys[idx] };
+    if (disabledSet.has(idx)) {
+      disabled.push(entry);
+    } else {
+      healthy.push(entry);
+    }
   }
-  return out;
+  return healthy.length > 0 ? healthy : disabled;
 }
 
-function createAiClient(apiKey, apiVersion) {
+const liveAiClients = new Map();
+
+function createAiClient(apiKey, apiVersion, { useVertex = false } = {}) {
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) return null;
   const opts = {
     apiKey: cleanKey,
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   };
+  if (useVertex && isVertexExpressKey(cleanKey) && apiVersion !== 'v1beta') {
+    opts.vertexai = true;
+  }
   if (apiVersion) opts.apiVersion = apiVersion;
   return new GoogleGenAI(opts);
+}
+
+function getLiveAiClient(apiKey) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) return null;
+  if (!liveAiClients.has(cleanKey)) {
+    liveAiClients.set(
+      cleanKey,
+      new GoogleGenAI({
+        apiKey: cleanKey,
+        apiVersion: 'v1beta',
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      })
+    );
+  }
+  return liveAiClients.get(cleanKey);
 }
 
 function handleDecisionApiError(res, err) {
@@ -317,7 +396,10 @@ app.post('/api/project/chat', async (req, res) => {
     fallbackModels: DEFAULT_FALLBACK_TEXT_MODELS,
     skippedModels: getSkippedModels(),
     cooldownPairs: getCooldownPairs(),
+    disabledKeys: getDisabledKeySet(keys),
   });
+  const requestDisabledKeys = new Set();
+  let primaryTimeoutCount = 0;
   let lastErr = null;
   let completed = false;
   let usedModel = DEFAULT_PRIMARY_TEXT_MODEL;
@@ -327,6 +409,9 @@ app.post('/api/project/chat', async (req, res) => {
     for (let pos = 0; pos < attempts.length; pos++) {
       if (aborted) break;
       const step = attempts[pos];
+      if (requestDisabledKeys.has(step.idx)) {
+        continue;
+      }
       if (step.delayMs > 0) {
         await sleepWithAbort(step.delayMs, () => aborted);
         if (aborted) break;
@@ -335,21 +420,45 @@ app.post('/api/project/chat', async (req, res) => {
       const ai = createAiClient(step.apiKey);
       if (!ai) continue;
 
-      const hasMoreModels = attempts.slice(pos + 1).some(a => a.model !== step.model);
+      const hasMoreModels = attempts
+        .slice(pos + 1)
+        .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
       const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
       const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.MEDIUM;
-      const connectTimeoutMs = !hasMoreModels
-        ? 22000
-        : (!step.isFallbackModel ? 20000 : 10000);
-      const idleChunkTimeoutMs = 15000;
+      let firstChunkTimeoutMs;
+      if (!hasMoreModels) {
+        firstChunkTimeoutMs =
+          effectiveLevelKey === 'XHIGH'
+            ? 70000
+            : effectiveLevelKey === 'HIGH'
+            ? 55000
+            : 38000;
+      } else if (!step.isFallbackModel) {
+        const basePrimaryMs =
+          effectiveLevelKey === 'XHIGH'
+            ? 70000
+            : effectiveLevelKey === 'HIGH'
+            ? 55000
+            : effectiveLevelKey === 'LOW'
+            ? 24000
+            : 35000;
+        firstChunkTimeoutMs =
+          primaryTimeoutCount > 0 ? Math.min(basePrimaryMs, 20000) : basePrimaryMs;
+      } else {
+        firstChunkTimeoutMs =
+          effectiveLevelKey === 'HIGH' ? 35000 : effectiveLevelKey === 'LOW' ? 18000 : 25000;
+      }
+      const idleChunkTimeoutMs = 20000;
 
       const attemptController = new AbortController();
       activeAttemptController = attemptController;
       let timedOut = false;
       let attemptTimer = setTimeout(() => {
         timedOut = true;
-        attemptController.abort(new Error(`Gemini request timed out after ${Math.round(connectTimeoutMs / 1000)}s`));
-      }, connectTimeoutMs);
+        attemptController.abort(
+          new Error(`Gemini request timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`)
+        );
+      }, firstChunkTimeoutMs);
 
       const bumpStreamTimer = () => {
         clearTimeout(attemptTimer);
@@ -360,8 +469,8 @@ app.post('/api/project/chat', async (req, res) => {
       };
 
       let sentAnyChunk = false;
-      try {
-        const stream = await ai.models.generateContentStream({
+      const runStreamWithClient = async client => {
+        const stream = await client.models.generateContentStream({
           model: step.model,
           contents,
           config: {
@@ -370,7 +479,6 @@ app.post('/api/project/chat', async (req, res) => {
             abortSignal: attemptController.signal,
           },
         });
-        bumpStreamTimer();
 
         for await (const chunk of stream) {
           if (aborted) break;
@@ -381,8 +489,35 @@ app.post('/api/project/chat', async (req, res) => {
             res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
           }
         }
+      };
+
+      try {
+        try {
+          await runStreamWithClient(ai);
+        } catch (primaryErr) {
+          const { code: primaryCode } = unwrapGeminiError(primaryErr);
+          const canFallbackVertex =
+            !aborted &&
+            !sentAnyChunk &&
+            !timedOut &&
+            isVertexExpressKey(step.apiKey) &&
+            [400, 401, 403, 404].includes(primaryCode);
+          if (!canFallbackVertex) {
+            throw primaryErr;
+          }
+          const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+          if (!vertexAi) {
+            throw primaryErr;
+          }
+          try {
+            await runStreamWithClient(vertexAi);
+          } catch (vertexErr) {
+            throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+          }
+        }
         clearTimeout(attemptTimer);
 
+        clearKeyDisabled(step.idx);
         preferredKeyIndex = step.idx;
         usedModel = step.model;
         usedThinkingLevel = effectiveLevelKey;
@@ -396,15 +531,40 @@ app.post('/api/project/chat', async (req, res) => {
         lastErr = finalErr;
         if (aborted || sentAnyChunk) break;
 
+        if (!step.isFallbackModel && timedOut) {
+          primaryTimeoutCount += 1;
+        }
+
         if (isModelUnavailableError(finalErr)) {
-          markModelUnavailable(step.model);
+          const hasNonVertexSameModel = attempts
+            .slice(pos + 1)
+            .some(
+              a =>
+                a.model === step.model &&
+                !isVertexExpressKey(a.apiKey) &&
+                !requestDisabledKeys.has(a.idx)
+            );
+          if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
+            markModelUnavailable(step.model);
+          }
+        } else if (isKeyAuthOrDisabledError(finalErr)) {
+          markKeyDisabled(step.idx);
+          requestDisabledKeys.add(step.idx);
         } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
           markFallbackOverloaded(step.model);
         } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
           markPairCooldown(step.model, step.idx);
         }
 
-        const nextPos = findNextCascadeIndex(attempts, pos, finalErr);
+        let nextPos = -1;
+        if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
+          nextPos = attempts.findIndex(
+            (a, idx) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
+          );
+        }
+        if (nextPos === -1) {
+          nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+        }
         if (nextPos === -1) break;
 
         preferredKeyIndex = attempts[nextPos].idx;
@@ -493,7 +653,10 @@ app.post('/api/project/dispatch', async (req, res) => {
     fallbackModels: DEFAULT_FALLBACK_TEXT_MODELS,
     skippedModels: getSkippedModels(),
     cooldownPairs: getCooldownPairs(),
+    disabledKeys: getDisabledKeySet(keys),
   });
+  const requestDisabledKeys = new Set();
+  let primaryTimeoutCount = 0;
   let lastErr = null;
   let aborted = false;
   let activeAttemptController = null;
@@ -507,6 +670,9 @@ app.post('/api/project/dispatch', async (req, res) => {
   for (let pos = 0; pos < attempts.length; pos++) {
     if (aborted) break;
     const step = attempts[pos];
+    if (requestDisabledKeys.has(step.idx)) {
+      continue;
+    }
     if (step.delayMs > 0) {
       await sleepWithAbort(step.delayMs, () => aborted);
       if (aborted) break;
@@ -514,8 +680,14 @@ app.post('/api/project/dispatch', async (req, res) => {
     const ai = createAiClient(step.apiKey);
     if (!ai) continue;
 
-    const hasMoreModels = attempts.slice(pos + 1).some(a => a.model !== step.model);
-    const timeoutMs = !hasMoreModels ? 20000 : (!step.isFallbackModel ? 16000 : 10000);
+    const hasMoreModels = attempts
+      .slice(pos + 1)
+      .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
+    const timeoutMs = !hasMoreModels
+      ? 28000
+      : !step.isFallbackModel
+      ? (primaryTimeoutCount > 0 ? 16000 : 24000)
+      : 16000;
     const attemptController = new AbortController();
     activeAttemptController = attemptController;
     let timedOut = false;
@@ -524,8 +696,8 @@ app.post('/api/project/dispatch', async (req, res) => {
       attemptController.abort(new Error(`Gemini request timed out after ${Math.round(timeoutMs / 1000)}s`));
     }, timeoutMs);
 
-    try {
-      const resp = await ai.models.generateContent({
+    const runDispatchWithClient = client =>
+      client.models.generateContent({
         model: step.model,
         contents: `Decompose this study objective into parallel worker threads:\n\n${goal}`,
         config: {
@@ -558,7 +730,33 @@ app.post('/api/project/dispatch', async (req, res) => {
           },
         },
       });
+
+    try {
+      let resp;
+      try {
+        resp = await runDispatchWithClient(ai);
+      } catch (primaryErr) {
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          !aborted &&
+          !timedOut &&
+          isVertexExpressKey(step.apiKey) &&
+          [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) {
+          throw primaryErr;
+        }
+        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        if (!vertexAi) {
+          throw primaryErr;
+        }
+        try {
+          resp = await runDispatchWithClient(vertexAi);
+        } catch (vertexErr) {
+          throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+        }
+      }
       clearTimeout(attemptTimer);
+      clearKeyDisabled(step.idx);
       preferredKeyIndex = step.idx;
       const parsed = JSON.parse((resp.text || '{}').trim());
       const rawTasks = Array.isArray(parsed.tasks) ? parsed.tasks : [];
@@ -574,6 +772,7 @@ app.post('/api/project/dispatch', async (req, res) => {
       return res.json({
         coordinatorNote: String(parsed.coordinatorNote || 'Split goal into parallel study workers.').slice(0, 500),
         modelUsed: step.model,
+        thinkingLevel: resolveThinkingLevelForModel('LOW', step.model),
         tasks,
       });
     } catch (err) {
@@ -584,15 +783,40 @@ app.post('/api/project/dispatch', async (req, res) => {
       lastErr = finalErr;
       if (aborted) break;
 
+      if (!step.isFallbackModel && timedOut) {
+        primaryTimeoutCount += 1;
+      }
+
       if (isModelUnavailableError(finalErr)) {
-        markModelUnavailable(step.model);
+        const hasNonVertexSameModel = attempts
+          .slice(pos + 1)
+          .some(
+            a =>
+              a.model === step.model &&
+              !isVertexExpressKey(a.apiKey) &&
+              !requestDisabledKeys.has(a.idx)
+          );
+        if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
+          markModelUnavailable(step.model);
+        }
+      } else if (isKeyAuthOrDisabledError(finalErr)) {
+        markKeyDisabled(step.idx);
+        requestDisabledKeys.add(step.idx);
       } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
         markFallbackOverloaded(step.model);
       } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
         markPairCooldown(step.model, step.idx);
       }
 
-      const nextPos = findNextCascadeIndex(attempts, pos, finalErr);
+      let nextPos = -1;
+      if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
+        nextPos = attempts.findIndex(
+          (a, idx) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
+        );
+      }
+      if (nextPos === -1) {
+        nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+      }
       if (nextPos === -1) break;
 
       preferredKeyIndex = attempts[nextPos].idx;
@@ -607,7 +831,10 @@ app.post('/api/project/dispatch', async (req, res) => {
 
   const dispatchErrMsg = formatGeminiError(lastErr, 'Coordinator dispatch failed');
   console.error('[project-dispatch] all cascade attempts failed:', dispatchErrMsg);
-  return res.status(lastErr?.status || 502).json({
+  const { code: dispatchCode } = unwrapGeminiError(lastErr);
+  const dispatchStatus =
+    lastErr?.status || (dispatchCode >= 400 && dispatchCode < 600 ? dispatchCode : 502);
+  return res.status(dispatchStatus).json({
     error: dispatchErrMsg,
   });
 });
@@ -647,9 +874,9 @@ app.post('/api/project/embed', async (req, res) => {
     const ai = createAiClient(apiKey);
     if (!ai) continue;
 
-    try {
+    const runEmbedWithClient = async client => {
       if (isPhoto) {
-        const resp = await ai.models.embedContent({
+        const resp = await client.models.embedContent({
           model: 'gemini-embedding-2',
           contents: [
             {
@@ -662,25 +889,50 @@ app.post('/api/project/embed', async (req, res) => {
           ],
           config: { outputDimensionality: 256 },
         });
-        preferredKeyIndex = idx;
         const vals = resp?.embeddings?.[0]?.values || resp?.embedding?.values || [];
-        return res.json({ vectors: vals.length === 256 ? [vals] : [] });
+        return { vectors: vals.length === 256 ? [vals] : [] };
       }
 
-      const resp = await ai.models.embedContent({
+      const resp = await client.models.embedContent({
         model: 'gemini-embedding-2',
         contents: cleanClauses.map(c => `task: search result | query: ${c}`),
         config: { outputDimensionality: 256 },
       });
-      preferredKeyIndex = idx;
       const vectors = (resp?.embeddings || [])
         .map(e => e?.values || [])
         .filter(v => v.length === 256);
+      return { vectors };
+    };
 
-      return res.json({ vectors });
+    try {
+      let payload;
+      try {
+        payload = await runEmbedWithClient(ai);
+      } catch (primaryErr) {
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) throw primaryErr;
+        const vertexAi = createAiClient(apiKey, undefined, { useVertex: true });
+        if (!vertexAi) throw primaryErr;
+        try {
+          payload = await runEmbedWithClient(vertexAi);
+        } catch (vertexErr) {
+          throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+        }
+      }
+      clearKeyDisabled(idx);
+      preferredKeyIndex = idx;
+      return res.json(payload);
     } catch (err) {
       lastErr = err;
-      if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
+      if (isKeyAuthOrDisabledError(err)) {
+        markKeyDisabled(idx);
+      }
+      if (
+        pos + 1 < orderedKeys.length &&
+        (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
+      ) {
         preferredKeyIndex = orderedKeys[pos + 1].idx;
         continue;
       }
@@ -806,6 +1058,481 @@ app.post('/api/decisions/score-blitz', async (req, res) => {
   return handleDecisionApiError(res, lastErr);
 });
 
+async function runGenerateContentCascade({
+  keys,
+  contents,
+  systemInstruction = '',
+  requestedLevel = 'LOW',
+  primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
+  fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS,
+  res,
+}) {
+  const attempts = buildTextModelAttemptSequence({
+    keys,
+    workerOffset: 0,
+    preferredKeyIndex,
+    primaryModel,
+    fallbackModels,
+    skippedModels: getSkippedModels(),
+    cooldownPairs: getCooldownPairs(),
+    disabledKeys: getDisabledKeySet(keys),
+  });
+  const requestDisabledKeys = new Set();
+  let primaryTimeoutCount = 0;
+  let lastErr = null;
+  let aborted = false;
+  let activeAttemptController = null;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      aborted = true;
+      activeAttemptController?.abort(new Error('Client disconnected'));
+    }
+  });
+
+  for (let pos = 0; pos < attempts.length; pos++) {
+    if (aborted) break;
+    const step = attempts[pos];
+    if (requestDisabledKeys.has(step.idx)) continue;
+    if (step.delayMs > 0) {
+      await sleepWithAbort(step.delayMs, () => aborted);
+      if (aborted) break;
+    }
+
+    const ai = createAiClient(step.apiKey);
+    if (!ai) continue;
+
+    const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
+    const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.LOW;
+    const hasMoreModels = attempts
+      .slice(pos + 1)
+      .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
+    const timeoutMs = !hasMoreModels
+      ? 45000
+      : !step.isFallbackModel
+      ? (primaryTimeoutCount > 0 ? 22000 : 32000)
+      : 28000;
+
+    const attemptController = new AbortController();
+    activeAttemptController = attemptController;
+    let timedOut = false;
+    const attemptTimer = setTimeout(() => {
+      timedOut = true;
+      attemptController.abort(new Error(`Gemini request timed out after ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
+
+    const runWithClient = client => {
+      const config = {
+        thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+        abortSignal: attemptController.signal,
+      };
+      if (systemInstruction) config.systemInstruction = systemInstruction;
+      return client.models.generateContent({
+        model: step.model,
+        contents,
+        config,
+      });
+    };
+
+    try {
+      let resp;
+      try {
+        resp = await runWithClient(ai);
+      } catch (primaryErr) {
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          !aborted &&
+          !timedOut &&
+          isVertexExpressKey(step.apiKey) &&
+          [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) throw primaryErr;
+        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        if (!vertexAi) throw primaryErr;
+        try {
+          resp = await runWithClient(vertexAi);
+        } catch (vertexErr) {
+          throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+        }
+      }
+      clearTimeout(attemptTimer);
+      clearKeyDisabled(step.idx);
+      preferredKeyIndex = step.idx;
+      const text = String(resp?.text || '').trim();
+      if (!text) {
+        throw new Error('Gemini returned an empty response.');
+      }
+      return {
+        ok: true,
+        text,
+        model: step.model,
+        thinkingLevel: effectiveLevelKey,
+      };
+    } catch (err) {
+      clearTimeout(attemptTimer);
+      const finalErr = timedOut
+        ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
+        : err;
+      lastErr = finalErr;
+      if (aborted) break;
+
+      if (!step.isFallbackModel && timedOut) {
+        primaryTimeoutCount += 1;
+      }
+
+      if (isModelUnavailableError(finalErr)) {
+        const hasNonVertexSameModel = attempts
+          .slice(pos + 1)
+          .some(
+            a =>
+              a.model === step.model &&
+              !isVertexExpressKey(a.apiKey) &&
+              !requestDisabledKeys.has(a.idx)
+          );
+        if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
+          markModelUnavailable(step.model);
+        }
+      } else if (isKeyAuthOrDisabledError(finalErr)) {
+        markKeyDisabled(step.idx);
+        requestDisabledKeys.add(step.idx);
+      } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
+        markFallbackOverloaded(step.model);
+      } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
+        markPairCooldown(step.model, step.idx);
+      }
+
+      let nextPos = -1;
+      if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
+        nextPos = attempts.findIndex(
+          (a, idx) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
+        );
+      }
+      if (nextPos === -1) {
+        nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+      }
+      if (nextPos === -1) break;
+      preferredKeyIndex = attempts[nextPos].idx;
+      pos = nextPos - 1;
+    } finally {
+      clearTimeout(attemptTimer);
+      if (activeAttemptController === attemptController) {
+        activeAttemptController = null;
+      }
+    }
+  }
+
+  return { ok: false, aborted, error: lastErr };
+}
+
+app.post('/api/audio/audit', async (req, res) => {
+  const checked = validateSingleAudioPayload(req.body);
+  if (!checked.ok) {
+    return res.status(checked.status).json({ error: checked.error });
+  }
+
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to audit spoken responses.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const { prompt, audioB64, mimeType, onsetDelaySec } = checked.value;
+  const evalPrompt = `Evaluate this SBI PO candidate's spoken answer for: "${prompt}". Measured start delay: ${onsetDelaySec ?? 'unknown'}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
+
+  const outcome = await runGenerateContentCascade({
+    keys,
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: evalPrompt },
+          { inlineData: { mimeType, data: audioB64 } },
+        ],
+      },
+    ],
+    requestedLevel: 'LOW',
+    res,
+  });
+
+  if (outcome.aborted) return;
+  if (!outcome.ok) {
+    const errMsg = formatGeminiError(outcome.error, 'Audio audit failed');
+    const { code } = unwrapGeminiError(outcome.error);
+    const status = outcome.error?.status || (code >= 400 && code < 600 ? code : 502);
+    return res.status(status).json({ error: errMsg });
+  }
+
+  return res.json({
+    feedback: outcome.text,
+    model: outcome.model,
+    thinkingLevel: outcome.thinkingLevel,
+  });
+});
+
+app.post('/api/audio/blitz-audit', async (req, res) => {
+  const checked = validateBlitzPayload(req.body);
+  if (!checked.ok) {
+    return res.status(checked.status).json({ error: checked.error });
+  }
+
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to audit blitz sessions.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const parts = [
+    {
+      text:
+        'You are an SBI PO Interview Panelist auditing a Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Banking/Logical sharpness, and give 1 sharper 2-sentence model reply:\n' +
+        checked.value.clips
+          .map(
+            (n, i) =>
+              `Q${i + 1}: ${n.prompt} (Onset: ${n.onsetDelaySec ?? '-'}s, Dur: ${n.durationSec ?? '-'}s)`
+          )
+          .join('\n'),
+    },
+  ];
+  for (const clip of checked.value.clips) {
+    parts.push({ inlineData: { mimeType: clip.mimeType, data: clip.audioB64 } });
+  }
+
+  const outcome = await runGenerateContentCascade({
+    keys,
+    contents: [{ role: 'user', parts }],
+    requestedLevel: 'MEDIUM',
+    res,
+  });
+
+  if (outcome.aborted) return;
+  if (!outcome.ok) {
+    const errMsg = formatGeminiError(outcome.error, 'Blitz audit failed');
+    const { code } = unwrapGeminiError(outcome.error);
+    const status = outcome.error?.status || (code >= 400 && code < 600 ? code : 502);
+    return res.status(status).json({ error: errMsg });
+  }
+
+  return res.json({
+    feedback: outcome.text,
+    model: outcome.model,
+    thinkingLevel: outcome.thinkingLevel,
+  });
+});
+
+app.post('/api/audio/lite-4g', async (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to use 4G Panelist.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const body = req.body || {};
+  const scenarioPrompt = String(body.scenarioPrompt || '').trim().slice(0, 1200);
+  if (!scenarioPrompt) {
+    return res.status(400).json({ error: 'scenarioPrompt string is required' });
+  }
+
+  const rawHistory = Array.isArray(body.history) ? body.history.slice(-8) : [];
+  const contents = [];
+  for (const turn of rawHistory) {
+    const role = turn?.role === 'model' ? 'model' : 'user';
+    const rawParts = Array.isArray(turn?.parts) ? turn.parts.slice(0, 4) : [];
+    const safeParts = [];
+    for (const p of rawParts) {
+      if (typeof p?.text === 'string' && p.text.trim()) {
+        safeParts.push({ text: p.text.slice(0, 8000) });
+      } else if (p?.inlineData && typeof p.inlineData.data === 'string') {
+        const mimeType = normalizeAudioMimeType(p.inlineData.mimeType || 'audio/webm');
+        const b64 = String(p.inlineData.data || '').replace(/\s+/g, '');
+        if (!mimeType || b64.length < 16 || b64.length > 8 * 1024 * 1024 || !/^[A-Za-z0-9+/=_-]+$/.test(b64)) {
+          return res.status(400).json({ error: 'Invalid audio attachment in history.' });
+        }
+        safeParts.push({ inlineData: { mimeType, data: b64 } });
+      }
+    }
+    if (safeParts.length) {
+      contents.push({ role, parts: safeParts });
+    }
+  }
+  while (contents.length && contents[0].role === 'model') contents.shift();
+  while (contents.length && contents[contents.length - 1].role === 'model') contents.pop();
+  if (!contents.length) {
+    return res.status(400).json({ error: 'At least one user turn is required.' });
+  }
+
+  const systemInstruction = `You are a sharp SBI PO Rapid-Fire Interviewer. Active topic: ${scenarioPrompt}. Give 1 brief reaction on clarity/logic + immediately ask 1 crisp rapid-fire follow-up question (MAX 40 words total, plain conversational text).`;
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(': connected\n\n');
+
+  let aborted = false;
+  let activeAttemptController = null;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      aborted = true;
+      activeAttemptController?.abort(new Error('Client disconnected'));
+    }
+  });
+
+  const keepaliveTimer = setInterval(() => {
+    if (!aborted && !res.writableEnded) {
+      try { res.write(': keepalive\n\n'); } catch {}
+    }
+  }, 4000);
+
+  const primaryModel = 'gemini-3.5-flash-lite';
+  const fallbackModels = ['gemini-3.6-flash', DEFAULT_PRIMARY_TEXT_MODEL, 'gemini-3.1-flash-lite'];
+  const attempts = buildTextModelAttemptSequence({
+    keys,
+    workerOffset: 0,
+    preferredKeyIndex,
+    primaryModel,
+    fallbackModels,
+    skippedModels: getSkippedModels(),
+    cooldownPairs: getCooldownPairs(),
+    disabledKeys: getDisabledKeySet(keys),
+  });
+  const requestDisabledKeys = new Set();
+  let lastErr = null;
+  let completed = false;
+  let usedModel = primaryModel;
+  let usedThinkingLevel = 'MINIMAL';
+
+  try {
+    for (let pos = 0; pos < attempts.length; pos++) {
+      if (aborted) break;
+      const step = attempts[pos];
+      if (requestDisabledKeys.has(step.idx)) continue;
+      if (step.delayMs > 0) {
+        await sleepWithAbort(step.delayMs, () => aborted);
+        if (aborted) break;
+      }
+
+      const ai = createAiClient(step.apiKey);
+      if (!ai) continue;
+
+      const effectiveLevelKey = resolveThinkingLevelForModel('MINIMAL', step.model);
+      const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.MINIMAL;
+      const attemptController = new AbortController();
+      activeAttemptController = attemptController;
+      let timedOut = false;
+      let attemptTimer = setTimeout(() => {
+        timedOut = true;
+        attemptController.abort(new Error('Gemini 4G Lite request timed out'));
+      }, 18000);
+
+      const bumpStreamTimer = () => {
+        clearTimeout(attemptTimer);
+        attemptTimer = setTimeout(() => {
+          timedOut = true;
+          attemptController.abort(new Error('Gemini 4G Lite stream stalled'));
+        }, 18000);
+      };
+
+      let sentAnyChunk = false;
+      const runStreamWithClient = async client => {
+        const stream = await client.models.generateContentStream({
+          model: step.model,
+          contents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            abortSignal: attemptController.signal,
+          },
+        });
+        for await (const chunk of stream) {
+          if (aborted) break;
+          bumpStreamTimer();
+          const text = chunk?.text;
+          if (text) {
+            sentAnyChunk = true;
+            res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
+          }
+        }
+      };
+
+      try {
+        try {
+          await runStreamWithClient(ai);
+        } catch (primaryErr) {
+          const { code: primaryCode } = unwrapGeminiError(primaryErr);
+          const canFallbackVertex =
+            !aborted &&
+            !sentAnyChunk &&
+            !timedOut &&
+            isVertexExpressKey(step.apiKey) &&
+            [400, 401, 403, 404].includes(primaryCode);
+          if (!canFallbackVertex) throw primaryErr;
+          const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+          if (!vertexAi) throw primaryErr;
+          try {
+            await runStreamWithClient(vertexAi);
+          } catch (vertexErr) {
+            throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+          }
+        }
+        clearTimeout(attemptTimer);
+        if (!sentAnyChunk) {
+          throw new Error('Empty 4G Lite stream response.');
+        }
+        clearKeyDisabled(step.idx);
+        preferredKeyIndex = step.idx;
+        usedModel = step.model;
+        usedThinkingLevel = effectiveLevelKey;
+        completed = true;
+        break;
+      } catch (err) {
+        clearTimeout(attemptTimer);
+        const finalErr = timedOut
+          ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
+          : err;
+        lastErr = finalErr;
+        if (aborted || sentAnyChunk) break;
+
+        if (isModelUnavailableError(finalErr)) {
+          markModelUnavailable(step.model);
+        } else if (isKeyAuthOrDisabledError(finalErr)) {
+          markKeyDisabled(step.idx);
+          requestDisabledKeys.add(step.idx);
+        } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
+          markFallbackOverloaded(step.model);
+        } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
+          markPairCooldown(step.model, step.idx);
+        }
+
+        const nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+        if (nextPos === -1) break;
+        preferredKeyIndex = attempts[nextPos].idx;
+        pos = nextPos - 1;
+      } finally {
+        clearTimeout(attemptTimer);
+        if (activeAttemptController === attemptController) {
+          activeAttemptController = null;
+        }
+      }
+    }
+  } finally {
+    clearInterval(keepaliveTimer);
+  }
+
+  if (!aborted) {
+    if (completed) {
+      res.write(`data: ${JSON.stringify({ meta: { model: usedModel, thinkingLevel: usedThinkingLevel } })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+    } else {
+      res.write(`data: ${JSON.stringify({ error: formatGeminiError(lastErr, '4G Lite request failed') })}\n\n`);
+    }
+    res.end();
+  }
+});
+
 app.use(
   express.static(__dirname, {
     setHeaders: (res, filePath) => {
@@ -820,6 +1547,208 @@ app.get('/', (_req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 
-app.listen(PORT, HOST, () => {
+const server = http.createServer(app);
+const liveWss = new WebSocketServer({
+  server,
+  path: '/api/live',
+  maxPayload: 4 * 1024 * 1024,
+});
+
+function sendWsJson(ws, payload) {
+  if (ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {}
+  }
+}
+
+liveWss.on('connection', clientWs => {
+  let session = null;
+  let closed = false;
+  let connecting = false;
+  let sampleRate = 16000;
+
+  const cleanup = () => {
+    closed = true;
+    const active = session;
+    session = null;
+    if (active) {
+      try { active.close(); } catch {}
+    }
+  };
+
+  clientWs.on('close', cleanup);
+  clientWs.on('error', cleanup);
+
+  clientWs.on('message', async raw => {
+    if (closed) return;
+    let msg;
+    try {
+      msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
+    } catch {
+      sendWsJson(clientWs, { type: 'error', error: 'Invalid JSON frame.' });
+      return;
+    }
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'setup') {
+      if (session || connecting) return;
+      connecting = true;
+      const keys = getGeminiApiKeys();
+      if (!keys.length) {
+        connecting = false;
+        sendWsJson(clientWs, {
+          type: 'error',
+          error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+        });
+        clientWs.close();
+        return;
+      }
+
+      const scenarioPrompt = String(msg.prompt || 'Introduce yourself briefly.').trim().slice(0, 1200);
+      sampleRate = Number(msg.sampleRate) === 8000 ? 8000 : 16000;
+      const initMode = Boolean(msg.initMode);
+      const thinkingLevel = initMode ? ThinkingLevel.MINIMAL : ThinkingLevel.MEDIUM;
+      const orderedKeys = getOrderedKeyEntries(keys);
+      let lastErr = null;
+
+      for (let pos = 0; pos < orderedKeys.length; pos++) {
+        if (closed) break;
+        const { idx, apiKey } = orderedKeys[pos];
+        const liveAi = getLiveAiClient(apiKey);
+        if (!liveAi) continue;
+
+        let sawOpenOrMsg = false;
+        try {
+          const liveSession = await liveAi.live.connect({
+            model: 'gemini-4-live',
+            config: {
+              responseModalities: [Modality.AUDIO],
+              thinkingConfig: { thinkingLevel },
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
+              realtimeInputConfig: {
+                automaticActivityDetection: {
+                  disabled: false,
+                  endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+                  silenceDurationMs: initMode ? 350 : 600,
+                },
+              },
+              contextWindowCompression: { slidingWindow: {} },
+              systemInstruction: `You are an SBI PO Rapid-Fire Interviewer & coach. Prompt: ${scenarioPrompt}. Wait for the candidate to speak first, then give sharp 1-2 sentence feedback + rapid follow-up.`,
+            },
+            callbacks: {
+              onmessage: message => {
+                sawOpenOrMsg = true;
+                const sc = message?.serverContent;
+                if (!sc) return;
+                if (sc.interrupted) {
+                  sendWsJson(clientWs, { type: 'interrupted' });
+                }
+                if (sc.inputTranscription?.text) {
+                  sendWsJson(clientWs, { type: 'inputTranscript', text: sc.inputTranscription.text });
+                }
+                if (sc.outputTranscription?.text) {
+                  sendWsJson(clientWs, { type: 'outputTranscript', text: sc.outputTranscription.text });
+                }
+                for (const part of sc.modelTurn?.parts || []) {
+                  if (part.inlineData?.data) {
+                    sendWsJson(clientWs, { type: 'audio', data: part.inlineData.data });
+                  }
+                  if (part.text && !part.thought) {
+                    sendWsJson(clientWs, { type: 'text', text: part.text });
+                  }
+                }
+                const istat = sc.interactionStatus;
+                if (istat || sc.turnComplete) {
+                  sendWsJson(clientWs, {
+                    type: 'status',
+                    interactionStatus:
+                      istat === InteractionStatus.IN_PROGRESS
+                        ? 'IN_PROGRESS'
+                        : istat === InteractionStatus.IDLE
+                        ? 'IDLE'
+                        : String(istat || ''),
+                    turnComplete: Boolean(sc.turnComplete),
+                  });
+                }
+              },
+              onerror: errEvent => {
+                if (closed) return;
+                const errText = formatGeminiError(errEvent?.error || errEvent, 'Gemini Live Voice error.');
+                sendWsJson(clientWs, { type: 'error', error: errText });
+              },
+              onclose: () => {
+                if (session === liveSession) {
+                  session = null;
+                  if (!closed) {
+                    try { clientWs.close(); } catch {}
+                  }
+                }
+              },
+            },
+          });
+
+          if (closed) {
+            try { liveSession.close(); } catch {}
+            return;
+          }
+          clearKeyDisabled(idx);
+          preferredKeyIndex = idx;
+          session = liveSession;
+          connecting = false;
+          sendWsJson(clientWs, {
+            type: 'ready',
+            sampleRate,
+            thinkingLevel: initMode ? 'MINIMAL' : 'MEDIUM',
+          });
+          return;
+        } catch (err) {
+          lastErr = err;
+          if (!sawOpenOrMsg && isKeyAuthOrDisabledError(err)) {
+            markKeyDisabled(idx);
+          }
+          if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
+            continue;
+          }
+          break;
+        }
+      }
+
+      connecting = false;
+      if (!closed) {
+        sendWsJson(clientWs, {
+          type: 'error',
+          error: formatGeminiError(lastErr, 'Unable to connect to Gemini Live Voice.'),
+        });
+        try { clientWs.close(); } catch {}
+      }
+      return;
+    }
+
+    if (!session) return;
+
+    if (msg.type === 'audio' && typeof msg.data === 'string' && msg.data.length > 0 && msg.data.length <= 2 * 1024 * 1024 && /^[A-Za-z0-9+/=]+$/.test(msg.data)) {
+      const rate = Number(msg.sampleRate) === 8000 ? 8000 : sampleRate;
+      const mimeType =
+        typeof msg.mimeType === 'string' && /^audio\/pcm;rate=(8000|16000)$/.test(msg.mimeType)
+          ? msg.mimeType
+          : `audio/pcm;rate=${rate}`;
+      try {
+        session.sendRealtimeInput({
+          audio: { data: msg.data, mimeType },
+        });
+      } catch (err) {
+        sendWsJson(clientWs, { type: 'error', error: formatGeminiError(err, 'Audio send failed.') });
+      }
+    } else if (msg.type === 'audioStreamEnd') {
+      try {
+        session.sendRealtimeInput({ audioStreamEnd: true });
+      } catch {}
+    }
+  });
+});
+
+server.listen(PORT, HOST, () => {
   console.log(`AI KB server listening at http://${HOST}:${PORT}`);
 });

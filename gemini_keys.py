@@ -1,6 +1,7 @@
 import os
 import re
 import time
+import urllib.parse
 from typing import Mapping
 
 
@@ -41,6 +42,21 @@ def collect_gemini_api_keys(environ: Mapping[str, str] | None = None) -> list[st
     return deduped
 
 
+def is_vertex_express_key(api_key: str) -> bool:
+    """Return True when key uses Vertex AI Express Mode ('AQ.' prefix)."""
+    return str(api_key or "").strip().startswith("AQ.")
+
+
+def build_generate_content_urls(model: str, api_key: str) -> list[str]:
+    """Return ordered generateContent endpoint URLs for the given model and API key."""
+    quoted = urllib.parse.quote(model)
+    mldev_url = f"https://generativelanguage.googleapis.com/v1beta/models/{quoted}:generateContent"
+    if is_vertex_express_key(api_key):
+        vertex_url = f"https://aiplatform.googleapis.com/v1beta1/publishers/google/models/{quoted}:generateContent"
+        return [mldev_url, vertex_url]
+    return [mldev_url]
+
+
 def is_auth_or_key_error(code: int, err_txt: str = "") -> bool:
     """Return True when HTTP status/body indicates an invalid, revoked, or unauthorized API key."""
     if code in (401, 403):
@@ -50,6 +66,26 @@ def is_auth_or_key_error(code: int, err_txt: str = "") -> bool:
         return any(
             tok in low
             for tok in ("api key", "api_key", "api-key", "key not valid", "api_key_invalid")
+        )
+    return False
+
+
+def is_model_overload_error(code: int, err_txt: str = "") -> bool:
+    """Return True when HTTP status/body indicates model-wide 503/504 overload rather than a per-key issue."""
+    if code in (503, 504):
+        return True
+    if code in (408, 500, 502):
+        low = str(err_txt or "").lower()
+        return any(
+            tok in low
+            for tok in (
+                "unavailable",
+                "high demand",
+                "spikes in demand",
+                "overloaded",
+                "service unavailable",
+                "deadline exceeded",
+            )
         )
     return False
 
@@ -78,6 +114,7 @@ class GeminiKeyRing:
         self.bad_auth: set[int] = set()
         self.exhausted_models: dict[int, set[str]] = {}
         self.cooldown_until: dict[tuple[int, str], float] = {}
+        self.model_cooldown_until: dict[str, float] = {}
         self.preferred_idx: int = 0
 
     @classmethod
@@ -111,6 +148,13 @@ class GeminiKeyRing:
     def has_key_for_model(self, model: str) -> bool:
         return bool(self.iter_candidate_indices(model))
 
+    def is_model_overloaded(self, model: str) -> bool:
+        until = self.model_cooldown_until.get(model, 0.0)
+        return until > time.monotonic()
+
+    def mark_model_overload(self, model: str, wait_seconds: float = 120.0) -> None:
+        self.model_cooldown_until[model] = time.monotonic() + max(0.0, float(wait_seconds))
+
     def iter_candidate_indices(self, model: str) -> list[int]:
         n = len(self.keys)
         if n == 0:
@@ -139,6 +183,7 @@ class GeminiKeyRing:
 
     def mark_success(self, idx: int, model: str) -> None:
         self.cooldown_until.pop((idx, model), None)
+        self.model_cooldown_until.pop(model, None)
         self.preferred_idx = idx
 
     def mark_auth_failed(self, idx: int) -> None:

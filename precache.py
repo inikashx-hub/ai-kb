@@ -18,7 +18,13 @@ try:
 except ImportError:
     ZoneInfo = None
 
-from gemini_keys import GeminiKeyRing, is_auth_or_key_error
+from gemini_keys import (
+    GeminiKeyRing,
+    build_generate_content_urls,
+    is_auth_or_key_error,
+    is_model_overload_error,
+    is_vertex_express_key,
+)
 
 
 def env_str(name: str, default: str) -> str:
@@ -559,11 +565,8 @@ def call_gemini_text(
     for model, thinking_lvl in model_specs:
         if model in disabled_models or quota_state.get("exhausted", {}).get(model):
             continue
-
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{urllib.parse.quote(model)}:generateContent"
-        )
+        if key_ring.is_model_overloaded(model):
+            continue
 
         candidate_indices = key_ring.iter_candidate_indices(model)
         if not candidate_indices:
@@ -571,18 +574,26 @@ def call_gemini_text(
             continue
 
         model_not_found = False
+        model_overloaded = False
+        model_overload_retried = False
+        model_server_failures = 0
         for k_pos, key_idx in enumerate(candidate_indices):
             cur_key = key_ring.key_at(key_idx)
+            endpoint_urls = build_generate_content_urls(model, cur_key)
+            endpoint_idx = 0
             use_thinking = bool(thinking_lvl)
             rate_retries = 0
             server_retries = 0
             thinking_fallback_used = False
+            skip_pace_sleep = False
 
             while True:
+                url = endpoint_urls[endpoint_idx]
                 prev_ts = per_model_ts.get(model, 0.0) if per_model_ts is not None else float(last_call_ts[0])
                 elapsed = time.time() - prev_ts
-                if prev_ts > 0 and elapsed < PRECACHE_SLEEP_SEC and k_pos == 0:
+                if not skip_pace_sleep and prev_ts > 0 and elapsed < PRECACHE_SLEEP_SEC and k_pos == 0:
                     time.sleep(PRECACHE_SLEEP_SEC - elapsed)
+                skip_pace_sleep = False
 
                 gen_cfg: dict = {"maxOutputTokens": PRECACHE_MAX_OUTPUT_TOKENS}
                 if use_thinking and thinking_lvl:
@@ -653,6 +664,10 @@ def call_gemini_text(
                 except urllib.error.HTTPError as e:
                     err_txt = e.read().decode("utf-8", errors="ignore")
                     print(f"[WARN] precache {model} ({thinking_lvl}, {key_ring.label(key_idx)}) HTTP {e.code}: {err_txt[:300]}")
+                    if e.code in (400, 401, 403, 404) and endpoint_idx + 1 < len(endpoint_urls):
+                        endpoint_idx += 1
+                        skip_pace_sleep = True
+                        continue
                     if _is_fatal_auth_error(e.code, err_txt) or is_auth_or_key_error(e.code, err_txt):
                         key_ring.mark_auth_failed(key_idx)
                         if key_ring.all_auth_failed():
@@ -661,12 +676,18 @@ def call_gemini_text(
                             return None, ""
                         break
                     if e.code == 404:
+                        if is_vertex_express_key(cur_key) and any(
+                            not is_vertex_express_key(key_ring.key_at(i))
+                            for i in candidate_indices[k_pos + 1 :]
+                        ):
+                            break
                         disabled_models.add(model)
                         model_not_found = True
                         break
                     if e.code == 400 and use_thinking and not thinking_fallback_used and "thinking" in err_txt.lower():
                         use_thinking = False
                         thinking_fallback_used = True
+                        skip_pace_sleep = True
                         continue
                     if e.code == 429:
                         if is_daily_quota_error(err_txt):
@@ -689,20 +710,41 @@ def call_gemini_text(
                                 except ValueError:
                                     pass
                             time.sleep(wait_s)
+                            skip_pace_sleep = True
                             continue
                         break
-                    if e.code in (408, 500, 502, 503, 504):
-                        if server_retries < 1:
-                            server_retries += 1
-                            time.sleep(6.0)
+                    if is_model_overload_error(e.code, err_txt):
+                        if model == "gemini-4-hydrogen" and k_pos + 1 < len(candidate_indices):
+                            skip_pace_sleep = True
+                            break
+                        if not model_overload_retried:
+                            model_overload_retried = True
+                            time.sleep(2.0 if model == "gemini-4-hydrogen" else 3.0)
+                            skip_pace_sleep = True
                             continue
+                        key_ring.mark_model_overload(model, 120.0)
+                        print(f"[INFO] Skipping {model} for 120s (model-wide HTTP {e.code} overload); falling back to next model.")
+                        model_overloaded = True
+                        break
+                    if e.code in (408, 500, 502):
+                        if model == "gemini-4-hydrogen" and k_pos + 1 < len(candidate_indices):
+                            skip_pace_sleep = True
+                            break
+                        model_server_failures += 1
+                        if server_retries < 1 and model_server_failures < 2:
+                            server_retries += 1
+                            time.sleep(3.0)
+                            skip_pace_sleep = True
+                            continue
+                        if model_server_failures >= 2:
+                            model_overloaded = True
                         break
                     break
                 except Exception as e:
                     print(f"[WARN] precache {model} ({key_ring.label(key_idx)}) failed: {e}")
                     break
 
-            if model_not_found:
+            if model_not_found or model_overloaded:
                 break
 
     return None, ""

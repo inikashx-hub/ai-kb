@@ -1,0 +1,9 @@
+node_modules/
+.playwright-cli/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+_site/
+dist/
