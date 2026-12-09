@@ -1,9 +1,5 @@
 # AI Knowledge Bundle Index Retrieva l
 
-> **Model:** gemini-4-hydrogen | **Updated:** 2026-12-07 03:05 UTC
-
----
-
 ## User
 
 Read every URL above via URL context and answer my question with exact FILE citations. These URLs are arranged temporally from 21 to 37 for the project I am working on. What should we do next?
