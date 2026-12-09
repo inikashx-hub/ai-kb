@@ -109,9 +109,10 @@
 - **Immediate Next Action:** Run a **20-question diagnostic drill** covering Subtypes 1–3 first (**Degrees of Comparison & Latinates**, **Adjective vs. Adverb**, and **Quantifiers & Determiners**), followed immediately by a **15-question drill** on Subtypes 4–6 (**Syntax/OSASCOMP/Determiner Order** and **Participles/Confused Pairs**).
 - **Logging Goal for `[S2]`:** Record exact hit/miss counts per subtype and capture every misread trigger in Section 4 so Subtypes hitting $\ge 90\%$ clean at speed can be promoted to **Crushed**.
 ## Live Active Session Tail (0-RPD Delta · S1)
-- **[S1·Full] Rule:** Comparison rules: Use 'that of' for like-with-like comparisons, 'other/else' in exclusive comparatives (never with superlatives), 'the + comparative' 
-- **[S1·Full] Rule:** Adjective vs Adverb: Linking and sensation verbs (be, seem, look, feel, smell, taste, sound) take predicate adjectives ('feel bad'), while '-ly' adjec
-- **[S1·Full] Rule:** Quantifiers & Determiners: 'Few/a few/the few' and 'fewer' take plural countables, while 'little/a little/the little' and 'less' take uncountables (ex
+- **[S1·Full] Problems:** Climate of A better than B | Compare like with like ('that of B' / B's) | More precious than any metal | Exclusive comparative needs 'other' or 'else' | Senior / preferable than me | Latinate -ior and preferable take 'to', no more/mo | Soup smells deliciously / smiled friendly | Sensation verbs take adjectives; -ly | Less students / less than ten dollars | Fewer for countables; less for uncountab
+- **[S1·Full] Rule:** Double comparatives/superlatives (more taller, most smartest) are invalid; use 'the + comparative' for exactly two entities (the taller of the two).
+- **[S1·Full] Rule:** Exclusive comparisons require 'other' or 'else' (more precious than any other metal); superlatives take 'all' without 'other'.
+- **[S1·Full] Rule:** Latinate -ior adjectives (senior, junior, superior, inferior, prior, anterior, posterior) and 'preferable' take 'to' instead of 'than' and never take
 ---
 - **Sessions Consolidated:** 1 (`S1:Adjectives`)
 - **Updated:** 2026-12-09 | **Engine:** `gemini-4-hydrogen:high+0rpd-tail`

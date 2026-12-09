@@ -1,24 +1,11 @@
 # Subject Pack: c-adjectives-1863 (Part 1/1 · Oldest-First)
 
-## 🔗 Related
-- [english] adjectives · Part 1/6 (`0.73`): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
-
 
 ---
 ## FILE: `chats/english/Adjectives.md`
-<!-- Q-MAP: #1: System Instructions | Q1: Errors in Degrees of Comparison | #5: 1.2 Faulty (Illogical) Comparisons | #7: 1.4 Confusing Comparative and Superlative for Two… | Q1: They take the preposition to, never than. | #11: 1.6 Non-Gradable (Absolute) Adjectives | #12: 1.7 Redundancy with "Comparatively" and "Relatively" | Q1: Parallelism: When joining two adjectives comparing… | Q2: Adjective vs. Adverb Confusion | #18: 2.2 The "-ly" Adjective Trap | Q3: Errors in Determiners & Quantitative Adjectives | #22: 3.2 *Fewer* vs. *Less | #24: 3.4 *Each / Every* and *Either / Neither | Q4: Syntactic and Positional Errors | #28: 4.2 Attributive-Only vs. Predicative-Only Adjectives | #30: 4.4 Predeterminer Placement Errors | Q2: Whole vs. All: *Whole* follows *the* when modifying… | #34: 4.5 Compound Adjectives (Singularization and… | #35: 4.6 Nominalized Adjectives (*The + Adjective*) | Q2: Always pair it with a plural verb. | Q5: Errors with Participial Adjectives (*-ing* vs. *-ed*) | Q1: Comparison Logic: Am I comparing two like things… | Q3: Countability: Is the noun countable (*fewer, many… | Q5: Form & Voice: Is a hyphenated compound adjective… -->
+<!-- Q-MAP: #1: Comprehensive analysis of the common errors in the… | #3: 1.1 Double Comparatives and Superlatives | #5: 1.3 Omission of "Other" or "Else" in Exclusive… | #7: 1.5 Latinate Comparatives and "Preferable" | Q2: They never take *more* or *most*. | #11: 1.7 Redundancy with "Comparatively" and "Relatively" | Q1: Parallelism: When joining two adjectives comparing… | Q2: Adjective vs. Adverb Confusion | #17: 2.2 The "-ly" Adjective Trap | Q3: Errors in Determiners & Quantitative Adjectives | #21: 3.2 *Fewer* vs. *Less | #23: 3.4 *Each / Every* and *Either / Neither | #24: 3.5 *Many* vs. *Much* & Subject-Verb Agreement | #26: 4.1 Order of Cumulative Adjectives (OSASCOMP) | #28: 4.3 Postpositive Adjectives (Following the Word They… | Q1: All and Both: Must come before possessives (*my… | Q3: So, Too, As, How + Adjective + Article: When these… | #34: 4.6 Nominalized Adjectives (*The + Adjective*) | Q2: Always pair it with a plural verb. | Q5: Errors with Participial Adjectives (*-ing* vs. *-ed*) | Q1: Comparison Logic: Am I comparing two like things… | Q3: Countability: Is the noun countable (*fewer, many… | Q5: Form & Voice: Is a hyphenated compound adjective… -->
 
-# Adjectives[KB]
-
-> **Model:** gemini-4-hydrogen | **Updated:** 2026-12-02 04:19 UTC
-
----
-
-## System Instructions
-
-Role: Teacher Subject: English Topic: Adjectives
-
----
+# Adjectives
 
 ## User
 
@@ -286,3 +273,7 @@ When editing your writing or analyzing sentences for errors, ask yourself these 
 3. **Countability:** Is the noun countable (*fewer, many, few*) or uncountable (*less, much, little*)?
 4. **Placement:** Do my cumulative adjectives follow **OSASCOMP**? Are *both/all*, *enough*, and indefinite pronoun modifiers in the right positions?
 5. **Form & Voice:** Is a hyphenated compound adjective kept singular (*ten-page*), and does the *-ing / -ed* participle accurately match the cause vs. the experiencer?
+
+---
+
+<!-- kb-source: english:11s70c6RLXB9VgC0wPi_JgPY_qmzG-RCk -->

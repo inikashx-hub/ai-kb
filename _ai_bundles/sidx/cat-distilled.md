@@ -10,7 +10,7 @@ U3: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/
 U4: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous/distilled-miscellaneous-p1.md
 
 [CATALOG]
-- U1 | [distilled] Adjectives (Distilled) (1 part(s), 4KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas • KW: adjectives, comparison, verbs, osascomp, order, determiners, quantifiers, confused
+- U1 | [distilled] Adjectives (Distilled) (1 part(s), 3KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas; Problems Solved • Q: Problems Solved
 - U2 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (1 part(s), 5KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • Num: 40%, 18%, 4%, 2%, 6% • Q: Monetary Policy & Liquidity Norms | Capital…
 - U3 | [distilled] Examiner Pattern Index: document (18/18 Chapters Ready) (1 part(s), 24KB) | Sec: Examiner Pattern Index: document (18/18 Chapters Ready) • Num: 18/18, 224, 10, 11, 12 • KW: examiner, document, pattern, index, 18/18, chapters, ready, indian
 - U4§fixing-github-c29f | [distilled] Fixing GitHub Actions Workflow Errors (Distilled) (1 part(s), 12KB) | Sec: Fixing GitHub Actions Workflow Errors (Distilled); TL;DR; Key Concepts, Rules & Formulas • Num: 26.04, 668, 75%, 90%, 98% • Q: 1. `.github/workflows/build-pdfs.yml | 2…
