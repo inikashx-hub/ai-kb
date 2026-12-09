@@ -1,14 +1,4 @@
-# Adjectives[KB]
-
-> **Model:** gemini-4-hydrogen | **Updated:** 2026-12-02 04:19 UTC
-
----
-
-## System Instructions
-
-Role: Teacher Subject: English Topic: Adjectives
-
----
+# Adjectives
 
 ## User
 
@@ -278,3 +268,5 @@ When editing your writing or analyzing sentences for errors, ask yourself these 
 5. **Form & Voice:** Is a hyphenated compound adjective kept singular (*ten-page*), and does the *-ing / -ed* participle accurately match the cause vs. the experiencer?
 
 ---
+
+<!-- kb-source: english:11s70c6RLXB9VgC0wPi_JgPY_qmzG-RCk -->
