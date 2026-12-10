@@ -122,4 +122,4 @@
 - **[S1·Full] Rule:** Latinate -ior adjectives (senior, junior, superior, inferior, prior, anterior, posterior) and 'preferable' take 'to' instead of 'than' and never take
 ---
 - **Sessions Consolidated:** 1 (`S1:Adjectives`)
-- **Updated:** 2026-12-09 | **Engine:** `gemini-4-hydrogen:high+0rpd-tail`
+- **Updated:** 2026-12-10 | **Engine:** `gemini-4-hydrogen:high+0rpd-tail`

@@ -28,7 +28,7 @@
 
 # Weak Areas & Mistake Radar
 
-> Auto-generated on `2026-12-09` | Tracked Mistakes: **0**
+> Auto-generated on `2026-12-10` | Tracked Mistakes: **0**
 
 ## 🔥 Due Today for Spaced Revision
 - No interval drills due today; focus on top recurring weak topics below.
@@ -47,7 +47,7 @@
 
 # Mock Scoreboard (SBI PO)
 
-> Updated `2026-12-09` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
+> Updated `2026-12-10` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
 
 | Date | Platform | Exam | Score | Percentile | Weakest Area |
 |---|---|---|---|---|---|
@@ -67,10 +67,10 @@
 
 # SBI PO Preparation Timeline
 
-- **Current Date (Asia/Kolkata):** 2026-12-09
+- **Current Date (Asia/Kolkata):** 2026-12-10
 - **Active Exams:** sbi-po
-- **Days to Prelims (2027-08-15):** **249 days**
-- **Days to Mains (2027-09-20):** **285 days**
+- **Days to Prelims (2027-08-15):** **248 days**
+- **Days to Mains (2027-09-20):** **284 days**
 - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI
 - **Total Study Distilled Chats:** 1
 
