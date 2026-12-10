@@ -356,7 +356,7 @@ app.post('/api/project/chat', async (req, res) => {
     return res.status(400).json({ error: 'At least one non-empty user message is required' });
   }
 
-  const requestedLevel = String(body.thinkingLevel || 'MEDIUM').trim().toUpperCase();
+  const requestedLevel = String(body.thinkingLevel || 'HIGH').trim().toUpperCase();
 
   const systemInstruction = buildTutorSystemPrompt({
     instructions: body.instructions,
@@ -424,7 +424,7 @@ app.post('/api/project/chat', async (req, res) => {
         .slice(pos + 1)
         .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
       const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
-      const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.MEDIUM;
+      const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
       let firstChunkTimeoutMs;
       if (!hasMoreModels) {
         firstChunkTimeoutMs =
@@ -684,10 +684,10 @@ app.post('/api/project/dispatch', async (req, res) => {
       .slice(pos + 1)
       .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
     const timeoutMs = !hasMoreModels
-      ? 28000
+      ? 45000
       : !step.isFallbackModel
-      ? (primaryTimeoutCount > 0 ? 16000 : 24000)
-      : 16000;
+      ? (primaryTimeoutCount > 0 ? 24000 : 38000)
+      : 28000;
     const attemptController = new AbortController();
     activeAttemptController = attemptController;
     let timedOut = false;
@@ -703,7 +703,7 @@ app.post('/api/project/dispatch', async (req, res) => {
         config: {
           systemInstruction,
           responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
           abortSignal: attemptController.signal,
           responseSchema: {
             type: Type.OBJECT,
@@ -772,7 +772,7 @@ app.post('/api/project/dispatch', async (req, res) => {
       return res.json({
         coordinatorNote: String(parsed.coordinatorNote || 'Split goal into parallel study workers.').slice(0, 500),
         modelUsed: step.model,
-        thinkingLevel: resolveThinkingLevelForModel('LOW', step.model),
+        thinkingLevel: resolveThinkingLevelForModel('HIGH', step.model),
         tasks,
       });
     } catch (err) {
@@ -1062,7 +1062,7 @@ async function runGenerateContentCascade({
   keys,
   contents,
   systemInstruction = '',
-  requestedLevel = 'LOW',
+  requestedLevel = 'HIGH',
   primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
   fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS,
   res,
@@ -1102,15 +1102,16 @@ async function runGenerateContentCascade({
     if (!ai) continue;
 
     const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
-    const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.LOW;
+    const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
     const hasMoreModels = attempts
       .slice(pos + 1)
       .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
+    const highBudget = effectiveLevelKey === 'HIGH' || effectiveLevelKey === 'XHIGH';
     const timeoutMs = !hasMoreModels
-      ? 45000
+      ? (highBudget ? 55000 : 45000)
       : !step.isFallbackModel
-      ? (primaryTimeoutCount > 0 ? 22000 : 32000)
-      : 28000;
+      ? (primaryTimeoutCount > 0 ? 22000 : (highBudget ? 55000 : 32000))
+      : (highBudget ? 35000 : 28000);
 
     const attemptController = new AbortController();
     activeAttemptController = attemptController;
@@ -1250,7 +1251,7 @@ app.post('/api/audio/audit', async (req, res) => {
         ],
       },
     ],
-    requestedLevel: 'LOW',
+    requestedLevel: 'HIGH',
     res,
   });
 
@@ -1302,7 +1303,7 @@ app.post('/api/audio/blitz-audit', async (req, res) => {
   const outcome = await runGenerateContentCascade({
     keys,
     contents: [{ role: 'user', parts }],
-    requestedLevel: 'MEDIUM',
+    requestedLevel: 'HIGH',
     res,
   });
 
@@ -1608,7 +1609,7 @@ liveWss.on('connection', clientWs => {
       const scenarioPrompt = String(msg.prompt || 'Introduce yourself briefly.').trim().slice(0, 1200);
       sampleRate = Number(msg.sampleRate) === 8000 ? 8000 : 16000;
       const initMode = Boolean(msg.initMode);
-      const thinkingLevel = initMode ? ThinkingLevel.MINIMAL : ThinkingLevel.MEDIUM;
+      const thinkingLevel = initMode ? ThinkingLevel.MINIMAL : ThinkingLevel.HIGH;
       const orderedKeys = getOrderedKeyEntries(keys);
       let lastErr = null;
 
@@ -1700,7 +1701,7 @@ liveWss.on('connection', clientWs => {
           sendWsJson(clientWs, {
             type: 'ready',
             sampleRate,
-            thinkingLevel: initMode ? 'MINIMAL' : 'MEDIUM',
+            thinkingLevel: initMode ? 'MINIMAL' : 'HIGH',
           });
           return;
         } catch (err) {

@@ -2,115 +2,28 @@
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch12-books-authors-obituaries-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Recent Book Authorship — Non-Award… | Q2: Obituaries & Personality Milestones (21 Qs | 28.4%) | Q3: Static GK & Evergreen Classic Books (13 Qs | 17.6%) | Q4: Autobiographies & Memoirs (9 Qs | 12.2%) | Q5: Literary Awards — Booker & International Booker… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Repeat Author, Different Book" Trap: | Q2: Booker vs. International Booker & Shortlist Trap: | Q3: Obituary "Exact Attribute" Trap: | Q4: Subject / Launcher vs. Author Trap: | Q5: The "Verbatim Static Repeat" Pattern: | Q5: High-Yield Revision Checklist -->
+## FILE: `distilled/kb/document-bf3fcd-patterns-master.md`
 
-# Pattern Analysis: 12. Books, Authors & Obituaries (document)
+# Examiner Pattern Index: document (18/18 Chapters Ready)
 
-## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
-
-This chapter comprises **74 questions** across eight exam cycles (2019–2026), making it a consistent, medium-yield General Awareness staple. However, its volume and internal composition have shifted noticeably over time:
-
-| Year | Total Qs | Share (%) | Books (Current + Static + Autobio + Awards) | Obituaries & Milestones | Key Trend |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **2019** | 29 | 39.2% | 18 | 11 | Peak volume driven by insurance/regulatory exams (RBI Grade B, LIC, NIACL, ESIC, FCI, EPFO) and heavy obituary coverage. |
-| **2020** | 6 | 8.1% | 3 | 3 | Balanced 50:50 split between recent books and obituaries. |
-| **2021** | 11 | 14.9% | 10 | 1 | Sharp pivot toward Static GK bestsellers, autobiographies, and Indian authors; obituaries dropped to a single question (Q33). |
-| **2022** | 12 | 16.2% | 11 | 1 | High concentration of RBI/economic literature, autobiographies, and Booker Prize tracking; only one obituary (Q19). |
-| **2023** | 6 | 8.1% | 3 | 3 | Rebound in obituaries/personalities (Q11, Q14, Q16) alongside Indian classics (Q13, Q15). |
-| **2024** | 3 | 4.1% | 1 | 2 | Compact presence: one major non-fiction launch (Q9), one corporate founder obituary (Q10), and one sports retirement (Q8). |
-| **2025** | 5 | 6.8% | 5 | 0 | Zero obituaries; **60% of 2025 questions** focused on Booker/International Booker Prizes (Q3, Q5, Q7). |
-| **2026** | 2 | 2.7% | 2 | 0 | Early-cycle sample: 1 International Booker Static GK (Q1) and 1 global self-help Static GK (Q2). |
-| **Total** | **74** | **100%** | **53 (71.6%)** | **21 (28.4%)** | **Clear structural shift from broad obituaries (2019) to Booker Prizes & high-profile books (2021–2026).** |
-
-**Strategic Takeaway:** Between 2019 and 2020, Obituaries accounted for ~37–50% of the chapter. From 2021 onward, Obituaries fell sharply, while **Booker/International Booker Prizes**, **RBI/economic non-fiction**, and **evergreen Static GK books** took center stage.
-
----
-
-## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
-
-Every question in the 74-question bank maps cleanly into five distinct examiner archetypes:
-
-### 1. Recent Book Authorship — Non-Award, Non-Autobiography (25 Qs | 33.8%)
-Tests newly launched or contemporary non-fiction, banking/economic commentary, celebrity books, and current affairs titles.
-* **Banking, Economics & Governance:** Q12 (Meghnad Desai), Q22 (C. Rangarajan), Q34 (Urjit Patel), Q41 (Tamal Bandyopadhyay), Q43 (Ruchir Sharma), Q48 (Subramanian Swamy), Q50 (Narendra Jadhav), Q51 (book on M. Venkaiah Naidu), Q65 (M. Venkaiah Naidu), Q66 (Raghuram Rajan).
-* **Global & Public Figures:** Q18 & Q70 (Bill Gates), Q24 (Dalai Lama & Desmond Tutu), Q56 (Dalai Lama).
-* **Indian Literary, Historical & Celebrity Releases:** Q4 (Anupam Kher), Q9 (William Dalrymple), Q25 (Jhumpa Lahiri), Q30 (Shobhaa De), Q35 & Q36 (Ruskin Bond), Q45 (Karan Johar), Q58 (Arupjyoti Saikia), Q59 (Jayant Kaikini), Q71 (Sudha Murty), Q73 (Devika Sethi).
-
-### 2. Obituaries & Personality Milestones (21 Qs | 28.4%)
-Tests the profession, brand, country, or historic achievement of recently deceased personalities (19 Qs) and major career/record milestones (2 Qs).
-* **Arts, Cinema & Literature Obituaries (7 Qs):** Q33 (Soumitra Chatterjee – Actor), Q40 (Vidya Sinha – Actress), Q42 (T. N. Krishnan – Violinist), Q47 (Veeru Devgan – Stuntman), Q49 (Shyam Ramsay – Filmmaker), Q55 (Girish Karnad – Actor/Filmmaker/Playwright), Q57 (Stan Lee – Marvel Comics), Q61 (Dinyar Contractor – Comedian/Actor). *(Note: Q57 brings total Arts/Entertainment/Comics to 8 Qs: Q33, Q40, Q42, Q47, Q49, Q55, Q57, Q61).*
-* **Politics, Judiciary & Public Life Obituaries (5 Qs):** Q14 (Mikhail Gorbachev – Russian Leader), Q19 (Ramesh Chandra Lahoti – 35th CJI), Q44 (H. R. Bhardwaj – Law Minister), Q54 (Mohan Ranade – Goa freedom fighter), Q63 (Robert Mugabe – Former President of Zimbabwe).
-* **Business, Economics, Law & Science Obituaries (6 Qs):** Q10 (Subhash Dandekar – Camlin founder), Q16 (Yoginder Kumar Alagh – Economist), Q68 (H. L. Trivedi – Nephrologist), Q69 (Alexei Leonov – Russia/Spacewalk), Q72 (N. R. Madhava Menon – Modern legal education), Q74 (Basant Kumar Birla – Businessman).
-* **Retirements & Historic Personality Milestones (2 Qs):** Q8 (Shikhar Dhawan – Fastest Test century on debut, retirement), Q11 (Valeri Polyakov – 437-day spaceflight record).
-
-### 3. Static GK & Evergreen Classic Books (13 Qs | 17.6%)
-Tests famous older books, Indian classics, and global self-help/fiction bestsellers without requiring recent release dates.
-* **Indian Literature & Classics:** Q13 (*A Suitable Boy* – Vikram Seth), Q15 (*The Ministry of Utmost Happiness* – Arundhati Roy), Q38 & Q62 (*The Argumentative Indian* – Amartya Sen), Q46 (*Amar Sonar Bangla* – Rabindranath Tagore), Q53 (*India 2020* – A.P.J. Abdul Kalam), Q60 (*Planned Economy of India* – M. Visvesvaraya).
-* **Global Fiction, Non-Fiction & Self-Help:** Q2 (*The Secret Gratitude Book* – Rhonda Byrne), Q20 (*Business Sutra* – Devdutt Pattanaik), Q21 (*The Emperor of All Maladies* – Siddhartha Mukherjee), Q23 (*The Da Vinci Code* – Dan Brown), Q32 (*The Alchemist* – Paulo Coelho), Q37 (*Who Will Cry When You Die* – Robin Sharma).
-
-### 4. Autobiographies & Memoirs (9 Qs | 12.2%)
-A dedicated sub-niche spanning both current releases and iconic static memoirs.
-* **Political & Historical:** Q6 (*A Nation in Making* – Surendranath Banerjee), Q26 (*By Many a Happy Accident* – Mohammad Hamid Ansari), Q29 (*The Struggle Is My Life* – Nelson Mandela), Q39 & Q52 (*Dreams from My Father* – Barack Obama).
-* **Sports & Cinema:** Q17 (*Wrist Assured* – G.R. Vishwanath & R. Kaushik), Q28 (*All In* – Billie Jean King), Q64 & Q67 (*Lessons Life Taught Me Unknowingly* – Anupam Kher).
-
-### 5. Literary Awards — Booker & International Booker Focus (6 Qs | 8.1%)
-Small in total share, but **disproportionately dominant in 2025–2026** (4 of the 7 latest questions).
-* **International Booker Prize:** Q1 (First Indian winner), Q3 (2025 winner – *Heart Lamp*), Q7 (2025 shortlist – *... Perfection*).
-* **Booker Prize:** Q5 (2024 winner – *The Safekeep* by Yael van der Wouden), Q27 (2021 winner – *The Promise* by Damon Galgut).
-* **Other Major Literary Award:** Q31 (*Trust Exercise* – Susan Choi).
-
----
-
-## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
-
-The examiner calibrates book difficulty, economic relevance, and question depth sharply by exam tier:
-
-| Exam Tier | Question Pool (Cited Q#s) | Distinctive Examiner Pattern |
-| :--- | :--- | :--- |
-| **PO Mains & Officer Grade** *(SBI PO, IBPS PO, RBI Grade B, LIC AAO, NIACL AO, IDBI AM)* | Q2, Q4, Q7, Q9, Q11, Q12, Q16, Q22, Q23, Q27, Q28, Q30, Q31, Q58, Q59, Q60, Q61, Q65, Q66–Q71 | **Depth & Economic Tilt:** Tests **Booker shortlists** (Q7), **RBI/economic works** (Q12, Q22, Q60, Q66), **economist obituaries** (Q16), and **international/niche literature** (Q9, Q28, Q31, Q58). Includes subtle Static-Current hybrids like Valeri Polyakov (Q11). |
-| **Clerk Mains & Assistant** *(SBI Clerk, IBPS Clerk, RBI Assistant, ESIC UDC)* | Q3, Q5, Q6, Q8, Q14, Q15, Q17–Q21, Q24–Q26, Q29, Q38, Q40–Q45, Q51–Q53, Q57, Q72–Q74 | **High-Visibility Winners & Classics:** Tests **direct Booker/International Booker winners** (Q3, Q5), **famous Indian/global classics** (Q6, Q15, Q20, Q21, Q29, Q38, Q53), and **high-profile obituaries/retirements** (Q8, Q14, Q40, Q44, Q57, Q74). |
-| **RRB** *(RRB Clerk Mains & RRB PO Mains)* | Q1, Q4, Q10, Q32, Q33, Q34, Q35, Q36, Q37 | **India-Centric & Bestseller Focus:** Strongly favors **Indian authors** (Q4 Anupam Kher; Q34 Urjit Patel; Q35 & Q36 Ruskin Bond), **Indian firsts/brands** (Q1 first Indian International Booker winner; Q10 Camlin founder; Q33 Soumitra Chatterjee), and **blockbuster self-help/fiction** (Q32 *The Alchemist*; Q37 Robin Sharma). |
-
----
-
-## 4. Recurring Examiner Traps & Elimination Rules
-
-1. **The "Repeat Author, Different Book" Trap:**
-   * Examiners repeatedly target prolific authors across different cycles—and even within the **same exam**. Ruskin Bond was asked twice in IBPS RRB PO Mains 2021 (Q35 *A Song of India*, Q36 *How to Be a Writer*). Anupam Kher appears three times (Q64, Q67 in 2019; Q4 in 2025). Bill Gates (Q70, Q18) and Dalai Lama (Q56, Q24) also appear twice for different books.
-   * **Elimination Rule:** Never stop revising an author after learning one recent title; map *all* recent releases by frequent flyers (Ruskin Bond, Anupam Kher, Bill Gates, Dalai Lama).
-2. **Booker vs. International Booker & Shortlist Trap:**
-   * Examiners test both the **Booker Prize** (Q5, Q27) and the **International Booker Prize** (Q1, Q3, Q7)—and in SBI PO Mains (Q7), they dipped into the **6-book shortlist** (*Perfection*) rather than the winner.
-   * **Elimination Rule:** Distinguish clearly between original-English Booker winners and translated International Booker winners, and memorize the full International Booker/Booker shortlist for PO Mains.
-3. **Obituary "Exact Attribute" Trap:**
-   * Obituary questions rarely stop at name recognition. They test **specific profession** (Q16 Economist, Q42 Violinist, Q47 Stuntman, Q68 Nephrologist), **brand association** (Q10 Camlin, Q57 Marvel Comics), **office/rank** (Q19 35th CJI, Q44 Law Minister), or **country/pioneering tag** (Q63 Zimbabwe, Q69 Russia/spacewalk, Q72 Father of modern legal education).
-   * **Elimination Rule:** When logging an obituary, record a 3-part tag: `Name + Specific Field/Office + Unique Claim to Fame/Brand`.
-4. **Subject / Launcher vs. Author Trap:**
-   * In Q51 (*Listening, Learning and Leading*), Amit Shah *released* the book, and it was *based on* M. Venkaiah Naidu; in Q65 (*Moving On, Moving Forward*), Venkaiah Naidu was the *author*.
-   * **Elimination Rule:** Read carefully for *"authored by"*, *"based on"*, *"released by"*, and *"along with"* (co-authors like G.R. Vishwanath & R. Kaushik in Q17, or Dalai Lama & Desmond Tutu in Q24).
-5. **The "Verbatim Static Repeat" Pattern:**
-   * Exact books reappear years later across different exams: *Dreams from My Father* (Q52 in 2019, Q39 in 2021) and *The Argumentative Indian* (Q62 in 2019, Q38 in 2021). Static GK classics are recycled directly.
-
----
-
-## 5. High-Yield Revision Checklist
-
-* [ ] **Booker & International Booker Tracker (Top Priority for 2025–2026):**
-  * Current year + previous year winners, authors, translators, nationalities, and **complete 6-book shortlists** (for PO Mains).
-  * Indian milestones (e.g., first Indian International Booker winner, Q1).
-* [ ] **RBI Governors, Economists & Banking Journalists:**
-  * Every book by current/former RBI Governors and Deputy Governors (e.g., C. Rangarajan, Urjit Patel, Raghuram Rajan) and noted economists/banking writers (Amartya Sen, Meghnad Desai, Tamal Bandyopadhyay, Ruchir Sharma).
-* [ ] **Prolific Repeat Authors (Multi-Book Mapping):**
-  * Ruskin Bond, Anupam Kher, Bill Gates, Dalai Lama, Sudha Murty, Devdutt Pattanaik, Shobhaa De, Arundhati Roy, Vikram Seth, Jhumpa Lahiri.
-* [ ] **Autobiographies & Memoirs (Current + Iconic Static):**
-  * Sports personalities (Q8-style milestones, Q17, Q28), constitutional/political figures (Q6, Q26, Q29, Q39/Q52), and veteran actors (Q4, Q64/Q67).
-* [ ] **Obituaries (Last 6–8 Months Before Exam):**
-  * Focus on **Economists, Judiciary (CJIs/Legal Pioneers), Corporate Founders, Classical Musicians/Actors, and Global Political/Space Pioneers**—always noting exact profession, brand, or country.
-* [ ] **Evergreen Static GK Bestsellers:**
-  * Freedom struggle/early Indian economic classics (*A Nation in Making*, *Planned Economy of India*, *India 2020*, *Amar Sonar Bangla*) and global bestsellers (*The Alchemist*, *The Da Vinci Code*, *The Secret* series, *Who Will Cry When You Die*).
-
----
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
+- **1. RBI & Monetary Policy 224 Qs:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-224-qs-pattern.md
+- **2. Banking & Financial Awareness:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch02-banking-financial-awareness-pattern.md
+- **3. Indian Economy & Union Budget:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch03-indian-economy-union-budget-pattern.md
+- **4. Government Schemes & Initiatives:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch04-government-schemes-in-2cc6f0-pattern.md
+- **5. Appointments & Resignations:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch05-appointments-resignations-pattern.md
+- **6. Awards & Honours:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch06-awards-honours-pattern.md
+- **7. Summits, Conferences & Events:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch07-summits-conferences-events-pattern.md
+- **8. Reports, Indices & Rankings:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch08-reports-indices-rankings-pattern.md
+- **9. MoUs, Partnerships & Acquisitions:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch09-mous-partnerships-acq-a13df2-pattern.md
+- **10. Science, Technology & Defence:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch10-science-technology-defence-pattern.md
+- **11. Sports & Championships:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch11-sports-championships-pattern.md
+- **12. Books, Authors & Obituaries:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch12-books-authors-obituaries-pattern.md
+- **13. Important Days & Themes:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch13-important-days-themes-pattern.md
+- **14. International Organisations & HQ:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch14-international-organis-154fd8-pattern.md
+- **15. Indian Polity & Constitution:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch15-indian-polity-constitution-pattern.md
+- **16. Geography, National Parks & Ramsar:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch16-geography-national-pa-e9cc71-pattern.md
+- **17. Art, Culture & Heritage:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch17-art-culture-heritage-pattern.md
+- **18. Countries, Capitals & General Static GK:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch18-countries-capitals-ge-30ab33-pattern.md
 
 
 ---
@@ -235,6 +148,116 @@ Every question in the 77-question set maps cleanly into six distinct examiner ar
   * Pravasi Bharatiya Divas (latest edition theme & Chief Guest) [Q8, Q19, Q31]
   * National Space Day theme [Q14]
   * World Water Day, World Environment Day, International Day of Yoga, & Vigilance Awareness Week themes [Q22, Q42, Q56, Q60]
+
+---
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
+
+
+---
+## FILE: `distilled/kb/document-bf3fcd-ch17-art-culture-heritage-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Festivals, Fairs, Folk Dances & Performing Arts — 33… | Q2: UNESCO Recognitions, World Heritage &… | Q3: GI Tags, Traditional Handicrafts & Cultural Symbols… | Q4: Museums, Libraries & Cultural Initiatives — 11 Qs… | Q5: Historical Reform Movements, Organizations &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Current-Triggered Static" Trap (Especially SBI… | Q2: Ordinal & Numerical Precision Traps: | Q3: The Post-2019 UT Reorganization Trap (Hemis Festival): | Q4: Cluster Confusion Across Adjacent States: | Q5: Cutoff-Date Trap on Classical Languages & Lists: | Q5: High-Yield Revision Checklist -->
+
+# Pattern Analysis: 17. Art, Culture & Heritage (document)
+
+---
+
+## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
+
+Across **88 questions** spanning 2019–2026, Art, Culture & Heritage is a steady, medium-weight General Awareness chapter, averaging **9–11 questions per year** across major banking and insurance mains exams (excluding the pandemic-disrupted 2020 cycle).
+
+| Year | Total Qs | Share (%) | Dominant Thematic Focus |
+| :--- | :---: | :---: | :--- |
+| **2026** | 10 | 11.4% | UNESCO milestones (Q1, Q4, Q9), WHIS (Q3), new museums (Q2), state GI/festivals (Q5–Q7), static heritage (Q8, Q10) |
+| **2025** | 8 | 9.1% | GI-tagged crafts (Q11, Q13–Q14, Q16), manuscript heritage (Q17–Q18), landmark infrastructure (Q15), music-tech (Q12) |
+| **2024** | 9 | 10.2% | Regional festivals & folk dances (Q20–Q21, Q23–Q24), tribal crafts (Q19), GI rules (Q25), temple style & languages (Q26–Q27) |
+| **2023** | 10 | 11.4% | UNESCO 42nd site (Q30), GI/regional crafts (Q29, Q31, Q34), cinema/awards (Q35, Q37), statues & parades (Q32–Q33) |
+| **2022** | 9 | 10.2% | Static historical reformers/institutions (Q38–Q40), festivals (Q42, Q44, Q46), libraries/monuments (Q41, Q43, Q45) |
+| **2021** | 11 | 12.5% | Regional festivals (Q52, Q54–Q55), cinema (Q47, Q56), GI exports (Q53), static museums/architects/music (Q49–Q51, Q57) |
+| **2020** | 4 | 4.5% | Pure static GK: dances (Q61), festivals (Q58), museums (Q60), World Heritage City (Q59) |
+| **2019** | 27 | 30.7% | High volume across ESIC/LIC/RBI/Banking: classical musicians (Q67, Q69), Jaipur UNESCO (Q64, Q86, Q88), museums/festivals (Q62, Q73–Q76, Q81, Q83, Q85, Q87) |
+| **Total** | **88** | **100%** | **Shift from pure Static GK (2019–2022) to "Current-Triggered Static" & GI/UNESCO precision (2023–2026)** |
+
+**Key Structural Shift (2019–2026):**
+* **2019–2022:** Heavy reliance on textbook Static GK—classical instrument exponents (Q49, Q67, Q69), freedom-era reformers/founders (Q38–Q40, Q70), and standard monuments/museums (Q50–Q51, Q57, Q60, Q66).
+* **2023–2026:** The examiner shifted sharply toward **Current-Triggered Static** and **Policy/Registry-Linked Culture**. Rather than asking random static trivia, recent papers anchor questions to recent UNESCO inscriptions (Q1, Q9–Q10, Q18, Q30), Creative Cities (Q4), GI-tagged regional crafts (Q6, Q11, Q13–Q14, Q16, Q25, Q34), and newly inaugurated cultural infrastructure/initiatives (Q2, Q15, Q17).
+
+---
+
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
+
+Every question in the 88-question set maps cleanly into five distinct examiner archetypes:
+
+### 1. Festivals, Fairs, Folk Dances & Performing Arts — **33 Qs (37.5%)**
+* **Regional Festivals & Fairs (19 Qs):** Q5, Q7, Q20, Q21, Q24, Q42, Q44, Q46, Q48, Q52, Q54, Q55, Q58, Q73, Q74, Q75, Q81, Q83, Q87.
+* **Folk & Classical Dances (5 Qs):** Q23 (*Bidesia* – Bihar), Q61 (*Garba/Dandiya* – Gujarat), Q72 (*Fugdi* – Goa), Q78 (*Bagurumba* – Assam), Q84 (*Kuchipudi* – Andhra Pradesh).
+* **Classical Music & Modern Collaborations (4 Qs):** Q12 (A.R. Rahman – *Secret Mountain*), Q49 (Ustad Rais Khan – Sitar), Q67 (Bhajan Sopori – Santoor), Q69 (Amjad Ali Khan – Sarod).
+* **Cinema & Film Awards (5 Qs):** Q35 (*2018* – Malayalam), Q37 (IFFI Golden Peacock – ₹40 lakh), Q47 (Irrfan Khan's *The Warrior*), Q56 (*Marakkar* – Malayalam), Q79 (*Gully Boy* – Zoya Akhtar).
+
+### 2. UNESCO Recognitions, World Heritage & Monuments/Statues — **26 Qs (29.5%)**
+* **UNESCO Sites, Cities, Registers & WHIS (11 Qs):** Q1 & Q9 (45th site – Sarnath), Q3 (Parichha Dam WHIS – UP), Q4 (Lucknow – Creative City of Gastronomy), Q18 (Bhagavad Gita & Natyashastra – Memory of the World Register), Q30 (42nd site – Hoysalas), Q59 (Ahmedabad – 1st Heritage City), Q64, Q86 & Q88 (Jaipur – 2nd Heritage City), Q71 (Hyderabad – UCCN).
+* **Monuments, Temples, Statues & Landmarks (15 Qs):** Q8 (Florence – Italy), Q10 (Dhamek Stupa – Sarnath), Q15 (77m sea glass bridge – Kanyakumari), Q26 (Ayodhya Ram Mandir – Nagara style), Q33 (122-ft polo statue – Manipur), Q36 (Kumbhalgarh – Rajasthan), Q43 (Bibi-ka-Maqbara – Maharashtra), Q45 (M. Karunanidhi statue), Q51 (Angkor Wat – Cambodia), Q57 (Parliament House – Lutyens & Baker), Q63 (Lord Ram statue – Ayodhya), Q65 (Chennai Central renamed MGR), Q66 (Hawa Mahal – Jaipur), Q77 (Arun Jaitley Stadium), Q82 (Buddhist circuit – Nepal).
+
+### 3. GI Tags, Traditional Handicrafts & Cultural Symbols — **12 Qs (13.6%)**
+* **GI-Tagged Products & Regulations (8 Qs):** Q6 (Arani Silk – TN), Q11 (Pochampalli Ikat – Telangana), Q13 (Bidriware – Karnataka), Q14 (Kasuti embroidery – Karnataka), Q16 (Patola – Gujarat), Q25 (Statement Qs on GI Tag rules), Q34 (Kishtwar Saffron – J&K), Q53 (Jalgaon banana GI export to Dubai).
+* **Tribal Crafts, Calligraphy & National Symbols (4 Qs):** Q19 (Karthumbi umbrella – Kerala), Q28 (Indian National Flag materials), Q29 (Mana village Bhojpatra calligraphy), Q31 (Longpi pottery – Manipur).
+
+### 4. Museums, Libraries & Cultural Initiatives — **11 Qs (12.5%)**
+* **Museums & Libraries (7 Qs):** Q2 (Shabdalok – Alipore, Kolkata), Q41 (Khuda Bakhsh Oriental Library – Bihar), Q50 (Nehru Memorial Museum & Library – New Delhi), Q60 (Indian Museum – Kolkata), Q62 (India's 1st Dinosaur museum – Gujarat), Q76 & Q85 (National Museum of Indian Cinema / 1st Film Museum – Mumbai).
+* **Preservation, Languages & National Events (4 Qs):** Q17 (*Gyaan Bharatam* manuscript initiative), Q27 (Classical languages exclusion), Q32 (Republic Day 2023 tableau 3rd prize – UP), Q80 (UNESCO 550th anniversary anthology – Guru Nanak Devji).
+
+### 5. Historical Reform Movements, Organizations & Personalities — **6 Qs (6.8%)**
+* Q22 (*Tattvabodhini Sabha* – Debendranath Tagore), Q38 (East India Association – Dadabhai Naoroji), Q39 (IIM Ahmedabad founder – Vikram Sarabhai), Q40 (Wardha education system – Mahatma Gandhi), Q68 (Jallianwala Bagh 100th anniversary), Q70 (Chipko Movement).
+
+---
+
+## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
+
+| Exam Tier | Question Complexity & Framing Style | Representative Q#s |
+| :--- | :--- | :--- |
+| **PO Mains** *(IBPS PO, SBI PO, RRB PO)* | **Depth, Numbers & Multi-Layered Links:** Tests exact UNESCO counts/registers, international heritage bodies (ICID WHIS), prize money, statement-based GI rules, and static monuments linked to current news. | Q1, Q2, Q3, Q8, Q9, Q10, Q12, Q13, Q18, Q25, Q30, Q37, Q42–Q44, Q53, Q57, Q71, Q74, Q88 |
+| **Clerk Mains** *(IBPS Clerk, SBI Clerk)* | **Direct Current-Static Mapping:** Straightforward 1-line questions on newly launched initiatives, GI-state pairs, temple styles, classical languages, regional festivals, and famous libraries/museums. | Q11, Q14–Q17, Q19–Q20, Q26–Q29, Q36, Q41, Q47–Q49, Q54–Q56, Q58–Q59, Q61, Q70, Q85–Q87 |
+| **RRB Mains** *(RRB Clerk)* | **High-Frequency State-Culture One-Liners:** Heavy focus on state-festival/folk-dance matching, GI-state links, and classic static GK (historical sabhas, world monuments). | Q4–Q7, Q21–Q24, Q45–Q46, Q50–Q52, Q72–Q73 |
+| **Insurance / Regulatory** *(ESIC, LIC, RBI, CWC)* | **Static Arts & Commemorations:** Emphasizes classical instrument exponents, historical founders/anniversaries, state trade fairs, and film/museum facts. | Q32–Q35, Q38–Q40, Q62–Q69, Q75–Q84 |
+
+---
+
+## 4. Recurring Examiner Traps & Elimination Rules
+
+1. **The "Current-Triggered Static" Trap (Especially SBI PO):**
+   * *Pattern:* When a heritage site enters the news, PO exams often skip the headline and ask a **static monument or geography fact** inside it. For example, Sarnath becoming India's 45th UNESCO site (Q1, Q9) triggered Q10 (*Where is the Dhamek Stupa located?*). Similarly, Ayodhya Ram Mandir news triggered Q26 (Nagara architecture style).
+   * *Rule:* Whenever a site gets a UNESCO tag or major inauguration, revise its **ancient monuments, river, dynasty, and architectural style**.
+
+2. **Ordinal & Numerical Precision Traps:**
+   * *Pattern:* Examiners swap ordinals and exact figures: **45th** UNESCO site / total **45** (Q1, Q9), **42nd** UNESCO site Hoysalas (Q30), Jaipur as **2nd** Indian UNESCO Heritage City after Ahmedabad (Q59, Q88), **3rd** prize in R-Day Parade (Q32), **122-ft** polo statue (Q33), **77m** sea glass bridge (Q15), **₹40 lakh** Golden Peacock prize (Q37), and **12-year** Mahamaham cycle (Q7).
+   * *Rule:* Never approximate counts on UNESCO lists or national firsts; track both the *rank* (45th) and the *total* (45).
+
+3. **The Post-2019 UT Reorganization Trap (Hemis Festival):**
+   * *Pattern:* *Hemis Festival* appeared three times (Q54, Q73, Q87). In 2019 (pre-reorganization), it was mapped to J&K (Q87) and Leh Ladakh (Q73); by 2021, it strictly maps to **Ladakh** (Q54).
+   * *Rule:* Always distinguish **Ladakh** (Hemis) from **Jammu & Kashmir** (Kishtwar Saffron, Q34).
+
+4. **Cluster Confusion Across Adjacent States:**
+   * **South India GI & Craft Traps:** Karnataka holds *Bidriware* (Q13) and *Kasuti* (Q14); Telangana holds *Pochampalli Ikat* (Q11) and *Medaram Jathara* (Q21); Tamil Nadu holds *Arani Silk* (Q6) and *Mahamaham* (Q7); Kerala holds *Karthumbi umbrella* (Q19) and *Kalappoottu* (Q20).
+   * **North-East State Traps:** Nagaland = *Hornbill* / *Land of Festivals* (Q5, Q52); Manipur = *Longpi Pottery* / *Shirui Lily* / *Polo statue* (Q31, Q33, Q81); Assam = *Bagurumba* (Q78); Meghalaya = *Cherry Blossom Festival* (Q24).
+
+5. **Cutoff-Date Trap on Classical Languages & Lists:**
+   * *Pattern:* In early 2024 (Q27), *Bengali* was the correct "not a classical language" answer alongside Tamil, Sanskrit, Malayalam, and Odia—before the October 2024 Cabinet expansion added Bengali, Marathi, Pali, Prakrit, and Assamese.
+   * *Rule:* For dynamic statutory lists (Classical Languages, UNESCO sites, GI tags), memorize the **exact status as of the exam's notification/cutoff month**.
+
+---
+
+## 5. High-Yield Revision Checklist
+
+* [ ] **UNESCO World Heritage Sites (India):** Master the latest count (**45** as of July 2026, Q1), recent additions (**45th: Sarnath**, Q9; **42nd: Hoysalas**, Q30), and static monuments inside them (**Dhamek Stupa**, Q10).
+* [ ] **UNESCO Creative Cities & Registers:** **Lucknow** (Gastronomy, Oct 2025, Q4), **Hyderabad** (Gastronomy, Q71), Heritage Cities (**Ahmedabad** 1st, Q59; **Jaipur** 2nd, Q88), and **Memory of the World Register** (Bhagavad Gita & Natyashastra, Q18).
+* [ ] **Other Global Heritage Tags:** ICID World Heritage Irrigation Structures (e.g., **Parichha Dam, UP**, Q3).
+* [ ] **GI Tags & Tribal Crafts (State-Wise Grid):**
+  * *Tamil Nadu:* Arani Silk (Q6) | *Telangana:* Pochampalli Ikat (Q11) | *Karnataka:* Bidriware (Q13), Kasuti (Q14) | *Gujarat:* Patola (Q16) | *J&K:* Kishtwar Saffron (Q34) | *Maharashtra:* Jalgaon Banana (Q53) | *Kerala:* Karthumbi umbrella (Q19) | *Manipur:* Longpi Pottery (Q31) | *Uttarakhand:* Mana Bhojpatra calligraphy (Q29).
+* [ ] **Flagship Festivals & Folk Dances:**
+  * *Odisha:* Dhanu Jatra (Q46), Adivasi Mela (Q48), Konark Dance (Q58), Bali Yatra (Q83), International Sand Art (Q42).
+  * *Nagaland:* Hornbill (Q52), Land of Festivals (Q5) | *Manipur:* Shirui Lily (Q81) | *Ladakh:* Hemis (Q54) | *Telangana:* Medaram Jathara (Q21) | *Tamil Nadu:* Mahamaham (Q7), Puthandu (Q74) | *Kerala:* Kalappoottu (Q20) | *Bihar:* Bidesia (Q23) | *Goa:* Fugdi (Q72), Serendipity/Carnival (Q24, Q55) | *Assam:* Bagurumba (Q78).
+* [ ] **New Museums, Libraries & Cultural Schemes:**
+  * **Shabdalok** (Museum of Word – Alipore, Kolkata, Q2), **Gyaan Bharatam** (manuscript digitization, Q17), **Indian Museum** (Kolkata, Q60), **National Museum of Indian Cinema** (Mumbai, Q76/Q85), **Khuda Bakhsh Oriental Library** (Bihar, Q41), **NMML** (New Delhi, Q50).
+* [ ] **Temple Architecture & Classical Arts:** Nagara vs. Dravida vs. Vesara styles (Q26); Classical Language status (Q27); Classical instrument exponents (Santoor – Bhajan Sopori Q67; Sarod – Amjad Ali Khan Q69; Sitar – Ustad Rais Khan Q49).
 
 ---
 - **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`

@@ -41,6 +41,26 @@ jobs:
             sudo apt-get install -y -qq ffmpeg
           fi
 
+      - name: Detect Backblaze B2 configuration
+        id: b2_cfg
+        env:
+          B2_ENDPOINT: ${{ secrets.B2_ENDPOINT }}
+          B2_BUCKET: ${{ secrets.B2_BUCKET }}
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          KB_B2_VAR: ${{ vars.KB_B2_BASE_URL }}
+        run: |
+          if [ -n "$B2_ENDPOINT" ] && [ -n "$B2_BUCKET" ] && [ -n "$B2_KEY_ID" ] && [ -n "$B2_APP_KEY" ]; then
+            b2_url="${KB_B2_VAR:-https://ai-kb-b2.inikashx.workers.dev}"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "base_url=${b2_url%/}" >> "$GITHUB_OUTPUT"
+            echo "Backblaze B2 offload enabled (${b2_url%/})."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "base_url=" >> "$GITHUB_OUTPUT"
+            echo "Backblaze B2 secrets not set; keeping audio & packs on GitHub/Pages."
+          fi
+
       - name: Run 5-layer synchronized KB pipeline
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -54,11 +74,12 @@ jobs:
           GEMINI_API_KEY_7: ${{ secrets.GEMINI_API_KEY_7 }}
           GEMINI_API_KEY_8: ${{ secrets.GEMINI_API_KEY_8 }}
           KB_BRANCH: ${{ github.ref_name }}
-          GEMINI_MODEL_SPECS: "gemini-4-hydrogen:MEDIUM,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:MEDIUM,gemini-3.5-flash-lite:HIGH"
-          GEMINI_PRECACHE_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:HIGH"
-          GEMINI_PATTERN_MODELS: "gemini-4-hydrogen:MEDIUM,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:MEDIUM"
-          GEMINI_SYNTH_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:MEDIUM,gemini-3.6-flash:HIGH"
-          GEMINI_AUDIO_SCRIPT_MODELS: "gemini-3.6-flash:LOW,gemini-3.5-flash-lite:MEDIUM,gemini-3.8-flash:LOW"
+          KB_B2_BASE_URL: ${{ steps.b2_cfg.outputs.base_url }}
+          GEMINI_MODEL_SPECS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:HIGH,gemini-3.6-flash:HIGH,gemini-3.5-flash-lite:HIGH"
+          GEMINI_PRECACHE_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:HIGH,gemini-3.6-flash:HIGH"
+          GEMINI_PATTERN_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:HIGH,gemini-3.6-flash:HIGH"
+          GEMINI_SYNTH_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:HIGH,gemini-3.6-flash:HIGH"
+          GEMINI_AUDIO_SCRIPT_MODELS: "gemini-3.6-flash:HIGH,gemini-3.5-flash-lite:HIGH,gemini-3.8-flash:HIGH"
           ENABLE_CLUSTER_SYNTHESIS: "1"
           KB_MAX_PART_BYTES: "30000"
         run: |
@@ -70,12 +91,65 @@ jobs:
           fi
           python build-kb.py
 
+      - name: Sync offloaded audio & cold files to Private Backblaze B2
+        if: steps.b2_cfg.outputs.enabled == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APP_KEY }}
+          B2_ENDPOINT: ${{ secrets.B2_ENDPOINT }}
+          B2_BUCKET: ${{ secrets.B2_BUCKET }}
+        run: |
+          endpoint="${B2_ENDPOINT#https://}"
+          endpoint="${endpoint#http://}"
+          endpoint="${endpoint%/}"
+          region="$(echo "$endpoint" | sed -nE 's/^s3\.([^.]+)\.backblazeb2\.com$/\1/p')"
+          export AWS_DEFAULT_REGION="${region:-us-west-004}"
+          B2_URL="https://${endpoint}"
+
+          if ls _ai_bundles/audio/*.mp3 >/dev/null 2>&1; then
+            aws s3 sync _ai_bundles/audio "s3://${B2_BUCKET}/_ai_bundles/audio" \
+              --exclude "*" --include "*.mp3" \
+              --content-type "audio/mpeg" \
+              --endpoint-url "$B2_URL" --no-progress
+          fi
+
+          if [ -d _ai_bundles/cold ] && [ -n "$(ls -A _ai_bundles/cold 2>/dev/null)" ]; then
+            aws s3 sync _ai_bundles/cold "s3://${B2_BUCKET}/_ai_bundles/cold" \
+              --delete --endpoint-url "$B2_URL" --no-progress
+          fi
+
+          if [ -f _ai_bundles/b2-offload.txt ]; then
+            while IFS= read -r rel_p; do
+              [ -n "$rel_p" ] && [ -f "$rel_p" ] && [[ "$rel_p" != _ai_bundles/cold/* ]] && \
+                aws s3 cp "$rel_p" "s3://${B2_BUCKET}/${rel_p}" --endpoint-url "$B2_URL" --no-progress
+            done < _ai_bundles/b2-offload.txt
+          fi
+
+          if [ -f _ai_bundles/audio/manifest.json ]; then
+            active_mp3s="$(python3 -c 'import json; from pathlib import Path; m=json.loads(Path("_ai_bundles/audio/manifest.json").read_text()); print("\n".join(Path(t["rel_path"]).name for t in m.get("tracks",[]) if t.get("rel_path")))')"
+            remote_mp3s="$(aws s3 ls "s3://${B2_BUCKET}/_ai_bundles/audio/" --endpoint-url "$B2_URL" | awk '{print $4}' | grep -E '\.mp3$' || true)"
+            for fname in $remote_mp3s; do
+              if ! echo "$active_mp3s" | grep -qxF "$fname"; then
+                echo "Pruning expired B2 audio: $fname"
+                aws s3 rm "s3://${B2_BUCKET}/_ai_bundles/audio/${fname}" --endpoint-url "$B2_URL" --no-progress
+              fi
+            done
+          fi
+
       - name: Commit & push generated KB artifacts safely
+        env:
+          KB_B2_BASE_URL: ${{ steps.b2_cfg.outputs.base_url }}
+          B2_ENABLED: ${{ steps.b2_cfg.outputs.enabled }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
+          if [ "$B2_ENABLED" = "true" ]; then
+            git rm -r --cached --ignore-unmatch _ai_bundles/audio/*.mp3 _ai_bundles/audio/*.wav _ai_bundles/cold || true
+          else
+            git add -f _ai_bundles/audio/*.mp3 2>/dev/null || true
+          fi
           if git diff --cached --quiet; then
             echo "No generated KB changes to commit."
             exit 0
@@ -104,6 +178,11 @@ jobs:
 
             python build-kb.py
             git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
+            if [ "$B2_ENABLED" = "true" ]; then
+              git rm -r --cached --ignore-unmatch _ai_bundles/audio/*.mp3 _ai_bundles/audio/*.wav _ai_bundles/cold || true
+            else
+              git add -f _ai_bundles/audio/*.mp3 2>/dev/null || true
+            fi
             if ! git diff --cached --quiet; then
               git commit --amend --no-edit || git commit -m "chore(kb): rebuild after concurrent sync [skip ci]"
             fi
@@ -123,11 +202,18 @@ jobs:
             fi
             python build-kb.py
             git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
+            if [ "$B2_ENABLED" = "true" ]; then
+              git rm -r --cached --ignore-unmatch _ai_bundles/audio/*.mp3 _ai_bundles/audio/*.wav _ai_bundles/cold || true
+            else
+              git add -f _ai_bundles/audio/*.mp3 2>/dev/null || true
+            fi
             git diff --cached --quiet || git commit -m "chore(kb): rebuild after rebase recovery [skip ci]"
             git push origin HEAD:"${{ github.ref_name }}"
           fi
 
-      - name: Stage GitHub Pages site (includes web/ + compact packs; excludes cold/ & oversized raw files)
+      - name: Stage GitHub Pages site (includes web/ + compact packs; excludes cold/, B2 audio & oversized files)
+        env:
+          B2_ENABLED: ${{ steps.b2_cfg.outputs.enabled }}
         run: |
           rm -rf _site
           mkdir -p _site/_ai_bundles _site/_ai_bundles/packs
@@ -139,7 +225,11 @@ jobs:
             fi
           done
           if [ -d _ai_bundles ]; then
-            tar -C _ai_bundles --exclude='packs' --exclude='cold' -cf - . | tar -C _site/_ai_bundles -xf -
+            if [ "$B2_ENABLED" = "true" ]; then
+              tar -C _ai_bundles --exclude='packs' --exclude='cold' --exclude='*.mp3' --exclude='*.wav' --exclude='b2-offload.txt' -cf - . | tar -C _site/_ai_bundles -xf -
+            else
+              tar -C _ai_bundles --exclude='packs' --exclude='cold' --exclude='b2-offload.txt' -cf - . | tar -C _site/_ai_bundles -xf -
+            fi
             if [ -d _ai_bundles/packs ]; then
               (cd _ai_bundles/packs && find . -type f -size -150k -print0 | tar --null -T - -cf -) | tar -C _site/_ai_bundles/packs -xf -
             fi

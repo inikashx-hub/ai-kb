@@ -80,6 +80,9 @@ BIT_COUNT_TABLE = [bin(i).count("1") for i in range(1 << MUVERA_KSIM)]
 REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
 BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+B2_BASE_URL = os.environ.get("KB_B2_BASE_URL", "").strip().rstrip("/")
+OFFLOAD_PACK_BYTES = int(os.environ.get("KB_OFFLOAD_PACK_BYTES", str(150 * 1024)))
+OFFLOAD_DOC_BYTES = int(os.environ.get("KB_OFFLOAD_DOC_BYTES", str(500 * 1024)))
 DEFAULT_EXAM = re.sub(r"[^a-z0-9_-]+", "-", os.environ.get("KB_DEFAULT_EXAM", "sbi-po").lower()).strip("-") or "sbi-po"
 TODAY = datetime.now(timezone.utc).date()
 
@@ -1744,6 +1747,42 @@ def build_index_units(
             group_id = f"{subj}::{did}"
             group_title = rec["title"]
 
+        seg_slow = 0
+        seg_wrong = 0
+        seg_clean = 0
+        seg_arch: list[str] = []
+        seen_arch: set[str] = set()
+        for s in (part_segs or ([jrec] if jrec else [])):
+            for st in (s.get("solved_subtypes") or []):
+                s_str = str(st).strip()
+                if not s_str:
+                    continue
+                low_s = s_str.lower()
+                if any(k in low_s for k in ("wrong", "mistake", "fail", "trap")):
+                    seg_wrong += 1
+                elif any(k in low_s for k in ("slow", "retry", "hesitat")):
+                    seg_slow += 1
+                elif any(k in low_s for k in ("clean", "crushed", "fast")):
+                    seg_clean += 1
+                clean_a = re.sub(r"\[(?:clean|slow|wrong|crushed|speed_drill|bottleneck)\]", "", s_str, flags=re.I).strip(" :-|")
+                if clean_a and clean_a.lower() not in seen_arch:
+                    seen_arch.add(clean_a.lower())
+                    seg_arch.append(clean_a[:48])
+            for ts in (s.get("thought_shifts") or []):
+                if isinstance(ts, dict):
+                    sub_t = str(ts.get("subtype", "")).strip()
+                    if sub_t and sub_t.lower() not in seen_arch:
+                        seen_arch.add(sub_t.lower())
+                        seg_arch.append(sub_t[:48])
+                    seg_wrong += 1
+            seg_wrong += len(s.get("mistakes") or [])
+        part_outcome = (
+            "BOTTLENECK" if seg_wrong > 0
+            else ("SPEED_DRILL" if seg_slow > 0 else ("CRUSHED" if seg_clean > 0 else grec.get("outcome_label", "")))
+        )
+        if not seg_arch:
+            seg_arch = list(grec.get("archetypes") or [])[:6]
+
         units.append({
             "unit_key": f"{did}::{rec['url']}",
             "group_id": group_id,
@@ -1778,6 +1817,8 @@ def build_index_units(
             "subtypes": seg_subtypes[:8],
             "hooks": seg_hooks[:8],
             "shifts": shift_strs[:4],
+            "outcome": part_outcome,
+            "archetypes": seg_arch[:6],
             "numbers": numbers,
             "sections": sections_enriched,
             "questions": all_qs[:260],
@@ -1930,9 +1971,10 @@ def render_grouped_catalog_text(
 
     lines = [
         f"# {title}",
-        "# INSTRUCTIONS (2-BRANCH PROTOCOL): Do NOT browse blindly.",
+        "# INSTRUCTIONS (2-BRANCH PROTOCOL + COGNITIVE ROUTING): Do NOT browse blindly.",
+        "# - COGNITIVE PRIORITY: When selecting Study Topic / Mastery URLs, prioritize `Out:BOTTLENECK` / `Out:SPEED_DRILL` and matching `Arch:` question archetypes + L1/L2 carryover; skip `Out:CRUSHED` basics unless explicitly requested.",
         "# - BRANCH A (Direct/Synthesis): If [HOT_BOOTSTRAP]/[TOPIC_MASTERY]/[TOPIC_ROUTERS] L1+L2 or <=14 [URL_TABLE] rows answer the question, output ONLY those 1 to 14 full URLs + answer instruction.",
-        "# - BRANCH B (Mega-Topic Raw Drill): If raw Q&A/proof is inside a multi-part topic, output L1 Mastery + <=2 L2 Digests + ONLY the 1 to 2 matching Cluster Index URLs from [TOPIC_ROUTERS] to drill down in 1 hop.",
+        "# - BRANCH B (Mega-Topic Raw Drill): If raw Q&As/proof live inside a multi-part topic, output L1 Mastery + <=2 L2 Digests + ONLY the 1 to 2 matching Cluster Index URLs from [TOPIC_ROUTERS] to drill down in 1 hop.",
         "",
     ]
     if extra_header:
@@ -1964,6 +2006,10 @@ def render_grouped_catalog_text(
         u_str = ",".join(u_tokens)
         kw_str = ", ".join(g["keywords"][:8])
         hint_parts = []
+        if g.get("outcome"):
+            hint_parts.append(f"Out:{g['outcome']}")
+        if g.get("archetypes"):
+            hint_parts.append("Arch:" + "/".join(g["archetypes"][:2]))
         if g["sections"]:
             hint_parts.append("Sec: " + "; ".join(g["sections"][:3]))
         if g.get("numbers"):
@@ -1972,7 +2018,7 @@ def render_grouped_catalog_text(
             hint_parts.append("Q: " + " | ".join(g["prompts"][:2]))
         elif kw_str:
             hint_parts.append("KW: " + kw_str)
-        hint = smart_truncate(" • ".join(hint_parts), 185)
+        hint = smart_truncate(" • ".join(hint_parts), 205)
         lines.append(f"- {u_str} | [{g['subject']}] {g['title']} ({g['meta']}) | {hint}")
 
     return "\n".join(lines) + "\n"
@@ -2253,10 +2299,11 @@ def write_topic_raw_indexes(
             for u in c_units:
                 tr = f" {u['turn_range']}" if u.get("turn_range") else ""
                 role = role_by_uid.get(u["unit_key"], "")
+                out_tag = f"[{u['outcome']}] " if u.get("outcome") else ""
                 q_cnt = len(u.get("questions") or [])
                 q_tag = f"{q_cnt}Q · " if q_cnt > 0 else ""
                 hooks = smart_truncate("; ".join((u.get("hooks") or u.get("questions") or u.get("sections") or [])[:3]), 135)
-                part_line_len = utf8_len(f"- U999 | {role}{u['session_title']} P{u['part_idx']}/{u['total_parts']}{tr} ({q_tag}{u['kb_size']:.0f}KB) | {hooks}\n")
+                part_line_len = utf8_len(f"- U999 | {role}{out_tag}{u['session_title']} P{u['part_idx']}/{u['total_parts']}{tr} ({q_tag}{u['kb_size']:.0f}KB) | {hooks}\n")
                 url_line_len = 0 if u["url"] in cur_urls else utf8_len(f"U999: {u['url']}\n")
                 add_bytes = part_line_len + url_line_len
                 if cur and cur_bytes + add_bytes > MAX_SIDX_BYTES:
@@ -2283,7 +2330,7 @@ def write_topic_raw_indexes(
                     f"# Raw Part Index: {tc['title']} — {cluster_label} ({tc['exam']} · {tc['subject']} · Cluster {c_num}/{len(clusters)})",
                     f"# L1 Mastery: {tc['l1_url'] or 'pending'}",
                     f"# L2 Digests: {' | '.join(tc['l2_urls'][:3]) or 'pending'}",
-                    "# Output ONLY L1 + L2 + top 6-12 U# URLs from [URL_TABLE] for your question.",
+                    "# Output ONLY L1 + L2 + top 6-12 U# URLs from [URL_TABLE] for your question (prioritize [BOTTLENECK]/[SPEED_DRILL]/[Trap] parts).",
                     "",
                     "[URL_TABLE]",
                 ]
@@ -2298,10 +2345,11 @@ def write_topic_raw_indexes(
                     uid = u_map[u["url"]]
                     tr = f" {u['turn_range']}" if u.get("turn_range") else ""
                     role = role_by_uid.get(u["unit_key"], "")
+                    out_tag = f"[{u['outcome']}] " if u.get("outcome") else ""
                     q_cnt = len(u.get("questions") or [])
                     q_tag = f"{q_cnt}Q · " if q_cnt > 0 else ""
                     hooks = smart_truncate("; ".join((u.get("hooks") or u.get("questions") or u.get("sections") or [])[:3]), 135)
-                    lines.append(f"- {uid} | {role}{u['session_title']} P{u['part_idx']}/{u['total_parts']}{tr} ({q_tag}{u['kb_size']:.0f}KB) | {hooks}")
+                    lines.append(f"- {uid} | {role}{out_tag}{u['session_title']} P{u['part_idx']}/{u['total_parts']}{tr} ({q_tag}{u['kb_size']:.0f}KB) | {hooks}")
 
                 rendered = truncate_lines_to_bytes("\n".join(lines) + "\n", MAX_SIDX_BYTES)
                 (out_dir / fname).write_text(rendered, encoding="utf-8")
@@ -2341,12 +2389,33 @@ def build_sidx(
     mega_topic_keys: set[str] = set()
     kb_pattern_lines: list[str] = []
 
+    outcome_rank = {"BOTTLENECK": 3, "SPEED_DRILL": 2, "CRUSHED": 1}
+    topic_cog_meta: dict[str, tuple[str, list[str]]] = {}
+    for u in index_units:
+        tk = u.get("topic_key") or ""
+        if not tk:
+            continue
+        prev_out, prev_arch = topic_cog_meta.get(tk, ("", []))
+        cand_out = u.get("outcome") or ""
+        best_out = cand_out if outcome_rank.get(cand_out, 0) > outcome_rank.get(prev_out, 0) else prev_out
+        merged_arch = list(prev_arch)
+        for a in (u.get("archetypes") or []):
+            if a and a not in merged_arch:
+                merged_arch.append(a)
+        topic_cog_meta[tk] = (best_out, merged_arch[:4])
+
     for tc in topic_cards:
         shards = tc.get("raw_cluster_shards") or []
+        t_out, t_arch = topic_cog_meta.get(tc["topic_key"], ("", []))
+        cog_suffix = ""
+        if t_out:
+            cog_suffix += f" · Out:{t_out}"
+        if t_arch:
+            cog_suffix += f" · Arch:{'/'.join(t_arch[:2])}"
         has_mega_raw = bool(shards or tc.get("raw_index_urls") or tc.get("sessions_count", 0) >= 2)
         if has_mega_raw:
             mega_topic_keys.add(tc["topic_key"])
-            t_hdr = f"- [{tc['exam']}/{tc['subject']}] {tc['title']} ({tc['sessions_count']} sess, {tc['parts_count']} parts):"
+            t_hdr = f"- [{tc['exam']}/{tc['subject']}] {tc['title']} ({tc['sessions_count']} sess, {tc['parts_count']} parts{cog_suffix}):"
             if tc.get("l1_url"):
                 t_hdr += f" L1={tc['l1_url']}"
             if tc.get("l2_urls"):
@@ -2357,9 +2426,9 @@ def build_sidx(
             if not shards and tc.get("raw_index_urls"):
                 topic_router_lines.append(f"  - RawIndex: {' | '.join(tc['raw_index_urls'][:3])}")
         elif tc.get("l1_url"):
-            mastery_lines.append(f"- [{tc['exam']}/{tc['subject']}] {tc['title']} ({tc['sessions_count']} sess): {tc['l1_url']}")
+            mastery_lines.append(f"- [{tc['exam']}/{tc['subject']}] {tc['title']} ({tc['sessions_count']} sess{cog_suffix}): {tc['l1_url']}")
         elif tc.get("l2_urls"):
-            mastery_lines.append(f"- [{tc['exam']}/{tc['subject']}] {tc['title']} L2 Digest: {tc['l2_urls'][0]}")
+            mastery_lines.append(f"- [{tc['exam']}/{tc['subject']}] {tc['title']} L2 Digest ({cog_suffix.lstrip(' · ') or 'L2'}): {tc['l2_urls'][0]}")
 
     for (subj, gid), g_units in grouped_map.items():
         g_units.sort(key=lambda x: (x.get("chapter_num", 0), x.get("part_idx", 1), x["url"]))
@@ -2402,7 +2471,16 @@ def build_sidx(
         secs, seen_s = [], set()
         qs, seen_q = [], set()
         nums, seen_n = [], set()
+        archs, seen_a = [], set()
+        grp_outcome = ""
         for u in g_units:
+            uo = u.get("outcome") or ""
+            if outcome_rank.get(uo, 0) > outcome_rank.get(grp_outcome, 0):
+                grp_outcome = uo
+            for ar in (u.get("archetypes") or []):
+                if ar and ar not in seen_a:
+                    seen_a.add(ar)
+                    archs.append(ar)
             for k in u["top_keywords"]:
                 if k not in seen_k:
                     seen_k.add(k)
@@ -2430,6 +2508,8 @@ def build_sidx(
             "group_id": gid,
             "title": g_units[0]["group_title"][:85],
             "meta": meta_lbl,
+            "outcome": grp_outcome,
+            "archetypes": archs[:4],
             "is_compendium": any(u.get("is_compendium") for u in g_units),
             "is_kb_pattern": any(u.get("is_kb_pattern") for u in g_units),
             "is_topic_mastery": any(u.get("is_topic_mastery") for u in g_units),
@@ -2830,6 +2910,8 @@ def build_sharded_search_and_muvera_vectors(
             "subtypes": u["subtypes"][:6],
             "hooks": u["hooks"][:6],
             "shifts": u["shifts"][:4],
+            "outcome": u.get("outcome", ""),
+            "archetypes": (u.get("archetypes") or [])[:6],
             "questions": u["questions"][:260],
             "numbers": u["numbers"][:32],
             "keywords": u["top_keywords"][:28],
@@ -2947,7 +3029,10 @@ def build_sharded_search_and_muvera_vectors(
                 if uid not in vec_uid_to_idx:
                     b64, sc = quantize_int8_b64(v256)
                     vec_uid_to_idx[uid] = len(vec_list)
-                    vec_list.append({"f": um.get("facet", "concept"), "b": b64, "s": sc})
+                    v_rec = {"f": um.get("facet", "concept"), "b": b64, "s": sc}
+                    if um.get("outcome"):
+                        v_rec["o"] = um["outcome"]
+                    vec_list.append(v_rec)
                     topic_raw_vecs_256.append(v256)
                 if src_chat == did and uid not in seen_sess_uids[did]:
                     seen_sess_uids[did].add(uid)
@@ -3128,7 +3213,10 @@ def build_sharded_search_and_muvera_vectors(
                 if uid not in sh_uid_to_idx:
                     b64, sc = quantize_int8_b64(v256)
                     sh_uid_to_idx[uid] = len(sh_vec_list)
-                    sh_vec_list.append({"f": um.get("facet", "concept"), "b": b64, "s": sc})
+                    v_rec = {"f": um.get("facet", "concept"), "b": b64, "s": sc}
+                    if um.get("outcome"):
+                        v_rec["o"] = um["outcome"]
+                    sh_vec_list.append(v_rec)
                 matched_v.append(sh_uid_to_idx[uid])
                 raw_vecs_u.append(v256)
 
@@ -5750,7 +5838,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       tracks.forEach(tr => {
         const card = document.createElement("div");
         card.className = "card";
-        const src = tr.pages_path || tr.rel_path || tr.raw_url;
+        const src = tr.b2_url || tr.pages_path || tr.raw_url || tr.rel_path;
         const txLines = (tr.transcript || []).map(l => `<div>${esc(l)}</div>`).join("");
         card.innerHTML = `
           <div class="title">${esc(tr.title || tr.label)}</div>
@@ -6033,13 +6121,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (!key || !lastAudioBlob) return;
       const box = document.getElementById("aiFeedbackBox");
       box.classList.remove("hidden", "rubric-mode");
-      box.textContent = "Auditing answer clarity & 5s initiation (gemini-4-hydrogen LOW)...";
+      box.textContent = "Auditing answer clarity & 5s initiation (gemini-4-hydrogen HIGH)...";
       const list = DATA.interview_scenarios || [];
       const sc = list[scenarioIdx % list.length];
       const b64 = await blobToBase64(lastAudioBlob);
       const prompt = `Evaluate this SBI PO candidate's spoken answer for: "${sc.prompt}". Measured start delay: ${lastStartDelaySec ?? "unknown"}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
 
-      for (const [m, lvl] of [["gemini-4-hydrogen", "LOW"], ["gemini-3.6-flash", "LOW"], ["gemini-3.8-flash", "MEDIUM"]]) {
+      for (const [m, lvl] of [["gemini-4-hydrogen", "HIGH"], ["gemini-3.6-flash", "HIGH"], ["gemini-3.8-flash", "HIGH"]]) {
         try {
           const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`, {
             method: "POST",
@@ -6214,7 +6302,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (!key || !blitzNotes.length) return;
       const box = document.getElementById("aiFeedbackBox");
       box.classList.remove("hidden", "rubric-mode");
-      box.textContent = `Uploading ${blitzNotes.length} compressed clips (~${Math.round(blitzNotes.reduce((a, b) => a + b.blob.size, 0)/1024)} KB) for SBI PO Panel Audit (gemini-4-hydrogen MEDIUM)...`;
+      box.textContent = `Uploading ${blitzNotes.length} compressed clips (~${Math.round(blitzNotes.reduce((a, b) => a + b.blob.size, 0)/1024)} KB) for SBI PO Panel Audit (gemini-4-hydrogen HIGH)...`;
       const parts = [{
         text: "You are an SBI PO Interview Panelist auditing a Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Banking/Logical sharpness, and give 1 sharper 2-sentence model reply:\n" +
           blitzNotes.map((n, i) => `Q${i+1}: ${n.prompt} (Onset: ${n.delay ?? "-"}s, Dur: ${n.duration}s)`).join("\n")
@@ -6222,7 +6310,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       for (const n of blitzNotes) {
         parts.push({ inlineData: { mimeType: (n.mime || lastAudioMime).split(";")[0], data: await blobToBase64(n.blob) } });
       }
-      for (const [m, lvl] of [["gemini-4-hydrogen", "MEDIUM"], ["gemini-3.8-flash", "MEDIUM"], ["gemini-3.6-flash", "MEDIUM"]]) {
+      for (const [m, lvl] of [["gemini-4-hydrogen", "HIGH"], ["gemini-3.8-flash", "HIGH"], ["gemini-3.6-flash", "HIGH"]]) {
         try {
           const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`, {
             method: "POST",
@@ -6510,14 +6598,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         } else {
           const key = safeGet(BROWSER_KEY_STORE, "").trim();
           if (!key) return;
-          box.textContent = `Connecting to gemini-4-live (v1beta, ${g4Rate}Hz, thinking=${initMode ? "MINIMAL" : "MEDIUM"})...`;
+          box.textContent = `Connecting to gemini-4-live (v1beta, ${g4Rate}Hz, thinking=${initMode ? "MINIMAL" : "HIGH"})...`;
           liveWs = new WebSocket(`wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(key)}`);
           liveWs.onopen = async () => {
             try {
               liveWs.send(JSON.stringify({
                 setup: {
                   model: "models/gemini-4-live",
-                  generationConfig: { responseModalities: ["AUDIO"], thinkingConfig: { thinkingLevel: initMode ? "MINIMAL" : "MEDIUM" } },
+                  generationConfig: { responseModalities: ["AUDIO"], thinkingConfig: { thinkingLevel: initMode ? "MINIMAL" : "HIGH" } },
                   inputAudioTranscription: {},
                   outputAudioTranscription: {},
                   realtimeInputConfig: { automaticActivityDetection: { disabled: false, endOfSpeechSensitivity: "END_SENSITIVITY_HIGH", silenceDurationMs: initMode ? 350 : 600 } },
@@ -6702,6 +6790,7 @@ def build_one_tap_html(
         "repo": REPO,
         "built": TODAY.isoformat(),
         "build_id": build_id,
+        "b2_base_url": B2_BASE_URL,
         "max_urls": MAX_URLS_PER_PROMPT,
         "exams": exams,
         "quick": quick_urls,
@@ -7419,13 +7508,39 @@ def main() -> None:
         interview_scenarios,
         sidx_shards,
     )
+    offload_paths = collect_b2_offload_paths()
+    offload_file = OUT_DIR / "b2-offload.txt"
+    if offload_paths:
+        offload_file.write_text("\n".join(offload_paths) + "\n", encoding="utf-8")
+    else:
+        offload_file.unlink(missing_ok=True)
+
     Path(".nojekyll").write_text("", encoding="utf-8")
 
     print(
         f"Built 5-layer MUVERA bundles: {len(topic_cards)} topics, {len(packs_payload)} packs, "
         f"{len(index_units)} units, {len(vecs_256)} MRL256 vectors, {len(sidx_shards)} sidx catalogs, "
-        f"{len(semantic_clusters)} clusters, {len(audio_manifest.get('tracks', []))} audio tracks."
+        f"{len(semantic_clusters)} clusters, {len(audio_manifest.get('tracks', []))} audio tracks"
+        + (f", {len(offload_paths)} B2-offloaded extras." if offload_paths else ".")
     )
+
+
+def collect_b2_offload_paths() -> list[str]:
+    paths: list[str] = []
+    if COLD_DIR.exists():
+        for p in sorted(COLD_DIR.rglob("*")):
+            if p.is_file():
+                paths.append(p.as_posix())
+    if PACKS_DIR.exists():
+        for p in sorted(PACKS_DIR.rglob("*")):
+            if p.is_file() and p.stat().st_size >= OFFLOAD_PACK_BYTES:
+                paths.append(p.as_posix())
+    for d in (CORE_DIR, Path("distilled")):
+        if d.exists():
+            for p in sorted(d.rglob("*")):
+                if p.is_file() and p.stat().st_size >= OFFLOAD_DOC_BYTES:
+                    paths.append(p.as_posix())
+    return paths
 
 
 if __name__ == "__main__":

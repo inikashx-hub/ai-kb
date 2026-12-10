@@ -21,10 +21,10 @@ export const DEFAULT_FALLBACK_TEXT_MODELS = [
 const XHIGH_CAPABLE_MODELS = new Set(['gemini-4-hydrogen', 'gemini-4-neon']);
 
 export function resolveThinkingLevelForModel(requestedLevel, model) {
-  const upper = String(requestedLevel || 'MEDIUM').trim().toUpperCase();
+  const upper = String(requestedLevel || 'HIGH').trim().toUpperCase();
   const normalized = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(upper)
     ? upper
-    : 'MEDIUM';
+    : 'HIGH';
   const targetModel = String(model || '').trim();
   if (normalized === 'XHIGH' && !XHIGH_CAPABLE_MODELS.has(targetModel)) {
     return 'HIGH';

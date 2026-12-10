@@ -7,3 +7,7 @@ __pycache__/
 *.pyc
 _site/
 dist/
+_ai_bundles/audio/*.mp3
+_ai_bundles/audio/*.wav
+_ai_bundles/cold/
+_ai_bundles/b2-offload.txt

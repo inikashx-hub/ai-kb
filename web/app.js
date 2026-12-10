@@ -12,6 +12,8 @@ import {
   evaluateQuizAttempt,
 } from "./lib/studio-core.mjs";
 import {
+  FINAL_FILTER_MODEL,
+  FINAL_FILTER_LEVEL,
   tokenizeQuery,
   prepItemBm25,
   bm25fScore,
@@ -22,7 +24,16 @@ import {
   buildMuveraProjectionTables,
   buildQueryMuveraFDE,
   rrfFuseCandidates,
+  selectCandidatesForFinalFilter,
+  buildFinalFilterPayload,
+  applyFinalFilterVerdicts,
+  sliceAnchorBlock,
   normalizeCommaNumsJs,
+  AI_STUDIO_ANSWER_PROMPT,
+  AI_STUDIO_SIDX_PROMPT,
+  buildAiStudioPromptExport,
+  extractUrlsFromRouterOutput,
+  buildStep1AiStudioRouterPrompt,
 } from "./lib/search-core.mjs";
 import {
   cleanMentorProfileInstructions,
@@ -69,17 +80,22 @@ import {
   buildBrowserGeminiUrl,
   buildBrowserLiveWsUrl,
 } from "./lib/browser-keys.mjs";
+import {
+  buildPackFetchUrls,
+  resolveAudioTrackUrl,
+  resolveAudioFallbackUrl,
+} from "./lib/b2-urls.mjs";
 
 const DATA = JSON.parse(document.getElementById("kb-data").textContent);
 const SITE_ROOT = document.documentElement.dataset.root || "./";
 const MAX_URLS = DATA.max_urls || 20;
 
-const PROMPT_LINE = "Read every URL above via URL context and answer my question with exact FILE citations.";
-const RESUME_LINE = "Read every URL above via URL context. They contain my Mentor Profile, cognitive Topic Mastery state (L1), and final solved turns from my previous session. Skip basics I already crush, watch for my habitual blind spots, and get ready for my next question + thought process.";
-const SMART_BUNDLE_LINE = "Read every URL above via URL context (L1 Topic Mastery + L2 Session Digests + Top L3 Exact Raw Parts). Answer precisely with exact FILE & Q-MAP citations for my question:";
+const PROMPT_LINE = AI_STUDIO_ANSWER_PROMPT;
+const RESUME_LINE = "Read every URL above via URL context. They contain my Mentor Profile, cognitive Topic Mastery state (L1), and final solved turns from my previous session. Skip CRUSHED basics, watch for my BOTTLENECK / SPEED_DRILL blind spots, and get ready for my next question + thought process.";
+const SMART_BUNDLE_LINE = "Read every URL above via URL context (L1 Topic Mastery + L2 Session Digests + Top L3 Exact Raw Parts). Skip CRUSHED basics, prioritize BOTTLENECK/SPEED_DRILL shifts, and answer with exact FILE & Q-MAP citations for my question:";
 const REF_BUNDLE_LINE = "Read every URL above via URL context (Examiner Pattern Analysis + Top Matching Compendium / Study Parts). Answer precisely with exact FILE & Q# citations for my question:";
-const TOPIC_INDEX_LINE = "Do NOT browse nested links or answer the main question yet. Read the Topic Index above via URL context and output ONE text code block containing ONLY the 1 to 14 most relevant Part URLs for my question, followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
-const SIDX_LINE = "Do NOT browse nested links or answer the main question yet. Read ONLY the Mini Search Catalog URL above via URL context and output ONE copy-ready text code block containing ONLY the 1 to 14 most relevant full content URLs from [URL_TABLE] / [TOPIC_MASTERY] / [KB_PATTERNS] / [SUBJECT_CATALOGS], followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
+const TOPIC_INDEX_LINE = "Do NOT browse nested links or answer the main question yet. Read the Topic Index above via URL context (prioritize [BOTTLENECK]/[SPEED_DRILL]/[Trap] parts) and output ONE text code block containing ONLY the 1 to 14 most relevant Part URLs for my question, followed inside that code block by:\n" + PROMPT_LINE + "\nQuestion: ";
+const SIDX_LINE = AI_STUDIO_SIDX_PROMPT;
 
 function resolveSiteUrl(relPath) {
   if (!relPath) return "";
@@ -143,7 +159,10 @@ let fdeRouterObj = null;
 let muveraTables = null;
 let lastDeepPhotoVecs = null;
 let lastSmartBundlePayload = null;
+let lastSearchCandidates = [];
 let searchSeq = 0;
+let searchDebounce = null;
+let aiStudioRouteInFlight = false;
 
 // Storage Keys
 const SPEAK_LOGS_KEY = "ai_kb_speaking_logs_v1";
@@ -1329,7 +1348,11 @@ function renderQuick() {
   const root = document.getElementById("quickBar");
   root.innerHTML = "";
   const items = [
-    { label: "Copy Mini Search Catalog", cls: "chip ok", fn: b => copyText(DATA.quick.sidx_root + "\n\n" + SIDX_LINE, b) },
+    {
+      label: "Copy Mini Search Catalog",
+      cls: "chip ok",
+      fn: b => copyText(buildAiStudioPromptExport({ urls: [DATA.quick.sidx_root], mode: "sidx", question: activeDocQuery.trim() }), b),
+    },
     { label: "Copy Core + Recent", cls: "chip", fn: b => copyText(DATA.quick.core_plus_recent.join("\n") + "\n\n" + PROMPT_LINE, b) },
     { label: "Copy Semantic Map", cls: "chip", fn: b => copyText(DATA.quick.llms_semantic + "\n\n" + PROMPT_LINE, b) },
     { label: "Copy Master llms.txt", cls: "chip", fn: b => copyText(DATA.quick.llms + "\n\n" + PROMPT_LINE, b) },
@@ -1874,8 +1897,9 @@ function renderSearchTopicTabs() {
 }
 
 async function openSearchTab() {
+  const entrySeq = searchSeq;
   const st = document.getElementById("searchStatusLine");
-  st.textContent = "Loading search catalog...";
+  if (!aiStudioRouteInFlight) st.textContent = "Loading search catalog...";
   await ensureSearchBootstrap();
   if (activeSearchTopicKey) {
     const tc = (catalogObj?.topics || []).find(t => t.topic_key === activeSearchTopicKey);
@@ -1886,10 +1910,16 @@ async function openSearchTab() {
   }
   renderSearchSubjTabs();
   renderSearchTopicTabs();
-  runHybridSearch(false);
+  if (entrySeq === searchSeq && !aiStudioRouteInFlight) {
+    runHybridSearch(false);
+  }
 }
 
 async function runHybridSearch(useDeepVectors, photoObj = null) {
+  if (searchDebounce) {
+    clearTimeout(searchDebounce);
+    searchDebounce = null;
+  }
   const mySeq = ++searchSeq;
   await ensureSearchBootstrap();
   if (mySeq !== searchSeq) return;
@@ -2042,34 +2072,7 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
   const rawCandidates = [];
   rawItems.forEach(({ it, idx, vecData, decodedVecs }) => {
     const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
-    let chamfer = 0;
-    let vecReason = "";
-    if (queryVecs && decodedVecs && vecData?.p2v?.[idx]?.length) {
-      const pIdxs = vecData.p2v[idx];
-      let bestFacet = "";
-      let bestFacetSim = -1;
-      let chamferSum = 0;
-      let peakSim = 0;
-      for (const qv of queryVecs) {
-        let maxP = 0;
-        for (const vi of pIdxs) {
-          const dv = decodedVecs[vi];
-          if (!dv) continue;
-          const sim = Math.max(0, dotFloat(qv, dv.d));
-          if (sim > maxP) maxP = sim;
-          if (sim > bestFacetSim) { bestFacetSim = sim; bestFacet = dv.f; }
-        }
-        chamferSum += maxP;
-        if (maxP > peakSim) peakSim = maxP;
-      }
-      const meanMax = chamferSum / queryVecs.length;
-      chamfer = queryVecs.length > 1 ? 0.45 * peakSim + 0.55 * meanMax : peakSim;
-      if (bestFacet === "trap") vecReason = "Trap Match";
-      else if (bestFacet === "problems") vecReason = "Problem-Hook Match";
-      else if (bestFacet === "mastery") vecReason = "L1 Mastery Match";
-      else if (bestFacet === "chapter") vecReason = "Chapter Match";
-      else if (bestFacet === "pattern") vecReason = "Pattern Match";
-    }
+    const { chamfer, vecReason } = scoreItemChamferFromShard(queryVecs, vecData, decodedVecs, idx);
     if (tokens.length === 0 && !queryVecs && it.kind !== "topic_rollup" && it.kind !== "core" && !it.is_kb_pattern) {
       if (!activeSearchTopicKey && idx > 8) return;
     }
@@ -2078,8 +2081,19 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     }
   });
 
-  const candidates = rrfFuseCandidates(rawCandidates, Boolean(queryVecs));
+  let candidates = rrfFuseCandidates(rawCandidates, Boolean(queryVecs), { intent: "search" });
+  let filterInfo = { used: false, reason: "offline_bm25f" };
+  if (useDeepVectors && (qRaw || photoObj) && candidates.length >= 2) {
+    const ff = await maybeApplyBrowserFinalFilter(qRaw || "question photo", candidates, {
+      useVectors: Boolean(queryVecs),
+      intent: "search",
+    });
+    if (mySeq !== searchSeq) return;
+    candidates = ff.candidates;
+    filterInfo = ff;
+  }
 
+  lastSearchCandidates = candidates;
   const topTopicKey = candidates[0]?.it?.topic_key || "";
   const preferredTopicKey = activeSearchTopicKey || topTopicKey;
   const leadTopic = preferredTopicKey ? (allTopics.find(t => t.topic_key === preferredTopicKey) || null) : null;
@@ -2114,7 +2128,14 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
 
     const l3Urls = l3Picked.reverse().map(x => x.it.url);
     const allSmart = Array.from(new Set([...l1, ...l2, ...l3Urls])).slice(0, MAX_URLS);
-    lastSmartBundlePayload = allSmart.join("\n") + "\n\n" + SMART_BUNDLE_LINE + "\n" + (qRaw || `Analyze ${leadTopic.title}`);
+    const cogOutcomes = Array.from(new Set(l3Picked.map(x => x.it?.outcome).filter(Boolean))).join(", ");
+    lastSmartBundlePayload = buildAiStudioPromptExport({
+      urls: allSmart,
+      mode: "smart_bundle",
+      question: qRaw || `Analyze ${leadTopic.title}`,
+      topicTitle: leadTopic.title,
+      outcomesSummary: cogOutcomes,
+    });
 
     banner.classList.remove("hidden");
     banner.className = "bundle-banner";
@@ -2123,7 +2144,7 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
         <div>
           <div class="title">Smart L1+L2+L3 Bundle — ${escapeHtml(leadTopic.title)} (${allSmart.length} URLs)</div>
           <div class="meta tabular" style="color:var(--ok-text);">
-            <strong>${l1.length}</strong> L1 Mastery + <strong>${l2.length}</strong> L2 Digest(s) + <strong>${l3Urls.length}</strong> Exact Raw Parts
+            <strong>${l1.length}</strong> L1 Mastery + <strong>${l2.length}</strong> L2 Digest(s) + <strong>${l3Urls.length}</strong> Exact Raw Parts${cogOutcomes ? ` · Outcomes: ${escapeHtml(cogOutcomes)}` : ""}
           </div>
         </div>
         <div class="btns">
@@ -2155,7 +2176,11 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
       }
     }
     const refUrls = Array.from(new Set([...patUrls, ...refParts.reverse().map(x => x.it.url)])).slice(0, MAX_URLS);
-    lastSmartBundlePayload = refUrls.join("\n") + "\n\n" + REF_BUNDLE_LINE + "\n" + (qRaw || "Summarize top matching items");
+    lastSmartBundlePayload = buildAiStudioPromptExport({
+      urls: refUrls,
+      mode: "ref_bundle",
+      question: qRaw || "Summarize top matching items",
+    });
 
     banner.classList.remove("hidden");
     banner.className = "bundle-banner";
@@ -2178,7 +2203,7 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
 
   st.textContent = embedErrMsg || (
     queryVecs
-      ? `MUVERA Stage 1 (${targetTopics.length} topic shards) + Exact Chamfer MaxSim + BM25F RRF (${candidates.length} matches)`
+      ? `MUVERA Stage 1 (${targetTopics.length} topic shards) + Exact Chamfer MaxSim + BM25F RRF (${candidates.length} matches)${filterInfo.used ? ` · Final filter: ${filterInfo.model}@HIGH` : ""}`
       : `BM25F (IDF + Body Vocab + Questions) across ${targetTopics.length} topic shard(s) (${candidates.length} matches) — tap Deep Search for vector Chamfer`
   );
 
@@ -2186,14 +2211,14 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
   if (!qRaw && !queryVecs && (DATA.sidx_shards || []).length) {
     const shBox = document.createElement("div");
     shBox.className = "card";
-    shBox.innerHTML = `<div class="title">AI-Side Catalogs (&lt;=28 KB, Direct URLs)</div><div class="meta">Let external AI models select URLs in Turn 1:</div><div class="parts"></div>`;
+    shBox.innerHTML = `<div class="title">AI-Side Catalogs (&lt;=28 KB, Direct URLs)</div><div class="meta">Let external AI models select URLs in Turn 1 (2-Branch Cognitive Routing):</div><div class="parts"></div>`;
     const pWrap = shBox.querySelector(".parts");
     DATA.sidx_shards.forEach(sh => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "batch-btn";
       b.textContent = `${sh.label} (${sh.range}, ${sh.kb}KB)`;
-      b.onclick = () => copyText(sh.url + "\n\n" + SIDX_LINE, b);
+      b.onclick = () => copyText(buildAiStudioPromptExport({ urls: [sh.url], mode: "sidx", question: qRaw }), b);
       pWrap.appendChild(b);
     });
     root.appendChild(shBox);
@@ -2207,8 +2232,12 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
   const packTextCache = window.__kbPackTextCache || (window.__kbPackTextCache = {});
   async function loadPackText(rawUrl) {
     if (packTextCache[rawUrl]) return packTextCache[rawUrl];
-    const relMatch = rawUrl.match(/\/(_ai_bundles\/.+)$/);
-    const tryUrls = window.location.protocol !== "file:" && relMatch ? [resolveSiteUrl(relMatch[1]), rawUrl] : [rawUrl];
+    const tryUrls = buildPackFetchUrls(rawUrl, {
+      b2BaseUrl: DATA.b2_base_url || "",
+      locationProtocol: window.location.protocol,
+      hostname: window.location.hostname,
+      resolveSiteUrl,
+    });
     for (const u of tryUrls) {
       try {
         const resp = await fetch(u);
@@ -2291,7 +2320,7 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     }
   }
 
-  candidates.slice(0, 30).forEach(({ it, chamfer, hits, matchedQs, vecReason }, candIdx) => {
+  candidates.slice(0, 30).forEach(({ it, chamfer, hits, matchedQs, vecReason, llmVerified }, candIdx) => {
     const isSel = selectedExtraUrls.has(it.url);
     const card = document.createElement("div");
     card.className = "card" + (isSel ? " selected" : "");
@@ -2300,6 +2329,8 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     const metaParts = [
       `<span class="meta-tag accent">${escapeHtml(it.subject)}</span>`,
       `<span class="meta-tag">${escapeHtml(it.kind)}</span>`,
+      it.outcome ? `<span class="meta-tag">${escapeHtml(it.outcome)}</span>` : "",
+      llmVerified ? `<span class="meta-tag hit">Flash-Lite Verified</span>` : "",
       vecReason ? `<span class="meta-tag hit">${escapeHtml(vecReason)} (${chamfer.toFixed(2)})</span>` : "",
       ...(hits || []).slice(0, 2).map(h => `<span class="meta-tag hit">${escapeHtml(h)}</span>`),
     ].filter(Boolean).join(`<span class="meta-sep">·</span>`);
@@ -2397,6 +2428,174 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     }
     root.appendChild(card);
   });
+}
+
+async function fetchCatalogMarkdown(rawUrl) {
+  const cache = window.__kbPackTextCache || (window.__kbPackTextCache = {});
+  if (cache[rawUrl]) return cache[rawUrl];
+  const tryUrls = buildPackFetchUrls(rawUrl, {
+    b2BaseUrl: DATA.b2_base_url || "",
+    locationProtocol: window.location.protocol,
+    hostname: window.location.hostname,
+    resolveSiteUrl,
+  });
+  for (const u of tryUrls) {
+    try {
+      const r = await fetch(u);
+      if (r.ok) {
+        const txt = await r.text();
+        cache[rawUrl] = txt;
+        return txt;
+      }
+    } catch {}
+  }
+  return "";
+}
+
+async function runAiStudioRouter() {
+  if (searchDebounce) {
+    clearTimeout(searchDebounce);
+    searchDebounce = null;
+  }
+  const qRaw = activeDocQuery.trim();
+  const st = document.getElementById("searchStatusLine");
+  const banner = document.getElementById("smartBundleBanner");
+  const btn = document.getElementById("aiStudioRouteBtn");
+  if (btn) btn.disabled = true;
+  aiStudioRouteInFlight = true;
+
+  try {
+    st.textContent = "Step 1: Running BM25F + MUVERA hybrid scan before AI Studio routing...";
+    const browserKeys = loadBrowserKeyPool();
+    await runHybridSearch(browserKeys.length > 0 && Boolean(qRaw));
+
+    const allTopics = catalogObj?.topics || DATA.topics || [];
+    const topTopicKey = activeSearchTopicKey || lastSearchCandidates[0]?.it?.topic_key || "";
+    const leadTopic = topTopicKey ? (allTopics.find(t => t.topic_key === topTopicKey) || null) : null;
+
+    if (!qRaw) {
+      const sidxPayload = buildAiStudioPromptExport({ urls: [DATA.quick.sidx_root], mode: "sidx", question: "" });
+      lastSmartBundlePayload = sidxPayload;
+      banner.classList.remove("hidden");
+      banner.className = "bundle-banner";
+      banner.innerHTML = `
+        <div class="row">
+          <div>
+            <div class="title">AI Studio 2-Branch Mini Search Catalog Ready</div>
+            <div class="meta" style="color:var(--ok-text);">
+              Type a question above for auto-routed URLs, or copy the 2-Branch Cognitive Catalog now to paste into Google AI Studio.
+            </div>
+          </div>
+          <div class="btns">
+            <button type="button" class="good-btn" id="copyAiStudioRouteBtn">Copy Catalog + Prompt</button>
+          </div>
+        </div>`;
+      document.getElementById("copyAiStudioRouteBtn").onclick = ev => copyText(lastSmartBundlePayload, ev.target);
+      st.textContent = "Ready for Google AI Studio (enter a question for targeted Flash-Lite @ HIGH URL selection).";
+      return;
+    }
+
+    if (!browserKeys.length) {
+      if (lastSmartBundlePayload) {
+        const copyBtn = document.getElementById("copySmartBundleBtn");
+        if (copyBtn) copyBtn.textContent = copyBtn.textContent.replace(/^Copy (\d+ URLs)$/, "Copy $1 for AI Studio");
+      }
+      st.textContent = "Add Gemini keys in Keys tab for Step-1 Flash-Lite @ HIGH catalog routing — offline BM25F AI Studio bundle ready above.";
+      return;
+    }
+
+    st.textContent = `Step 1: Routing sidx/root.md via ${FINAL_FILTER_MODEL}@${FINAL_FILTER_LEVEL}...`;
+    const rootText = await fetchCatalogMarkdown(DATA.quick.sidx_root);
+    const subjHits = Array.from(
+      new Set(lastSearchCandidates.slice(0, 6).map(c => c.it?.subject).filter(Boolean))
+    );
+    const matchedShards = (DATA.sidx_shards || [])
+      .filter(sh => !subjHits.length || subjHits.includes(sh.subject))
+      .slice(0, 2);
+    const shardTexts = await Promise.all(
+      matchedShards.map(async sh => ({
+        label: sh.label,
+        url: sh.url,
+        text: await fetchCatalogMarkdown(sh.url),
+      }))
+    );
+
+    const { prompt, responseSchema } = buildStep1AiStudioRouterPrompt({
+      question: qRaw,
+      rootCatalogText: rootText,
+      shardTexts,
+      candidateFallback: lastSearchCandidates,
+      maxUrls: Math.min(14, MAX_URLS),
+    });
+
+    const res = await callBrowserGeminiGenerate({
+      keys: browserKeys,
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      requestedLevel: FINAL_FILTER_LEVEL,
+      primaryModel: FINAL_FILTER_MODEL,
+      fallbackModels: [],
+      responseMimeType: "application/json",
+      responseSchema,
+    });
+
+    let parsed = {};
+    try {
+      parsed = JSON.parse(res.text);
+    } catch {
+      parsed = { branch: "A", urls: extractUrlsFromRouterOutput(res.text, [], 14), reason: "Parsed router URLs" };
+    }
+
+    const validUrls = extractUrlsFromRouterOutput((parsed.urls || []).join("\n"), [], Math.min(14, MAX_URLS));
+    if (!validUrls.length) {
+      throw new Error("Router returned no valid catalog URLs");
+    }
+
+    const branch = String(parsed.branch || "A").toUpperCase().startsWith("B") ? "B" : "A";
+    const mergedUrls = Array.from(
+      new Set([
+        ...(leadTopic?.l1_url ? [leadTopic.l1_url] : []),
+        ...validUrls,
+      ])
+    ).slice(0, MAX_URLS);
+
+    const cogOutcomes = Array.from(
+      new Set(lastSearchCandidates.slice(0, 6).map(c => c.it?.outcome).filter(Boolean))
+    ).join(", ");
+
+    const routerMode = branch === "B" ? "drill" : (leadTopic ? "smart_bundle" : "ref_bundle");
+    const exportTxt = branch === "B"
+      ? mergedUrls.join("\n") + "\n\n" + TOPIC_INDEX_LINE + qRaw
+      : buildAiStudioPromptExport({
+          urls: mergedUrls,
+          mode: routerMode,
+          question: qRaw,
+          topicTitle: leadTopic?.title || "",
+          outcomesSummary: cogOutcomes,
+        });
+
+    lastSmartBundlePayload = exportTxt;
+    banner.classList.remove("hidden");
+    banner.className = "bundle-banner";
+    banner.innerHTML = `
+      <div class="row">
+        <div>
+          <div class="title">AI Studio Step-1 Route · Branch ${escapeHtml(branch)} (${mergedUrls.length} URLs)</div>
+          <div class="meta tabular" style="color:var(--ok-text);">
+            <strong>${escapeHtml(res.model || FINAL_FILTER_MODEL)}@${escapeHtml(res.thinkingLevel || FINAL_FILTER_LEVEL)}</strong>${parsed.reason ? ` · ${escapeHtml(parsed.reason)}` : ""}
+          </div>
+        </div>
+        <div class="btns">
+          <button type="button" class="good-btn" id="copyAiStudioRouteBtn">Copy ${mergedUrls.length} URLs for AI Studio</button>
+        </div>
+      </div>`;
+    document.getElementById("copyAiStudioRouteBtn").onclick = ev => copyText(lastSmartBundlePayload, ev.target);
+    st.textContent = `AI Studio Step-1 routed ${mergedUrls.length} URLs via ${res.model || FINAL_FILTER_MODEL}@${res.thinkingLevel || FINAL_FILTER_LEVEL} (Branch ${branch}).`;
+  } catch (err) {
+    st.textContent = `Step-1 Flash-Lite route fallback (${err?.message || "using offline BM25F"}): offline Smart Bundle ready above.`;
+  } finally {
+    aiStudioRouteInFlight = false;
+    if (btn) btn.disabled = false;
+  }
 }
 
 // =========================================================================
@@ -2659,8 +2858,12 @@ async function loadPackTextSafe(rawUrl) {
   if (!rawUrl) return "";
   const cache = window.__kbPackTextCache || (window.__kbPackTextCache = {});
   if (cache[rawUrl]) return cache[rawUrl];
-  const relMatch = rawUrl.match(/\/(_ai_bundles\/.+)$/);
-  const tryUrls = window.location.protocol !== "file:" && relMatch ? [resolveSiteUrl(relMatch[1]), rawUrl] : [rawUrl];
+  const tryUrls = buildPackFetchUrls(rawUrl, {
+    b2BaseUrl: DATA.b2_base_url || "",
+    locationProtocol: window.location.protocol,
+    hostname: window.location.hostname,
+    resolveSiteUrl,
+  });
   for (const u of tryUrls) {
     try {
       const resp = await fetch(u);
@@ -2674,6 +2877,72 @@ async function loadPackTextSafe(rawUrl) {
   return "";
 }
 
+function scoreItemChamferFromShard(qvList, vecData, decodedVecs, itemIdx) {
+  if (!qvList || !decodedVecs || !vecData?.p2v?.[itemIdx]?.length) {
+    return { chamfer: 0, vecReason: "" };
+  }
+  const pIdxs = vecData.p2v[itemIdx];
+  let bestFacet = "";
+  let bestFacetSim = -1;
+  let chamferSum = 0;
+  let peakSim = 0;
+  for (const qv of qvList) {
+    let maxP = 0;
+    for (const vi of pIdxs) {
+      const dv = decodedVecs[vi];
+      if (!dv) continue;
+      const sim = Math.max(0, dotFloat(qv, dv.d));
+      if (sim > maxP) maxP = sim;
+      if (sim > bestFacetSim) { bestFacetSim = sim; bestFacet = dv.f; }
+    }
+    chamferSum += maxP;
+    if (maxP > peakSim) peakSim = maxP;
+  }
+  const meanMax = chamferSum / qvList.length;
+  const chamfer = qvList.length > 1 ? 0.45 * peakSim + 0.55 * meanMax : peakSim;
+  let vecReason = "";
+  if (bestFacet === "trap") vecReason = "Trap Match";
+  else if (bestFacet === "problems") vecReason = "Problem-Hook Match";
+  else if (bestFacet === "mastery") vecReason = "L1 Mastery Match";
+  else if (bestFacet === "chapter") vecReason = "Chapter Match";
+  else if (bestFacet === "pattern") vecReason = "Pattern Match";
+  return { chamfer, vecReason };
+}
+
+async function maybeApplyBrowserFinalFilter(query, candidates, { useVectors = false, intent = "tutor" } = {}) {
+  const sel = selectCandidatesForFinalFilter(candidates, { query, useVectors, maxPool: 6 });
+  if (!sel.required) {
+    return { candidates, used: false, reason: sel.reason, model: FINAL_FILTER_MODEL };
+  }
+  const browserKeys = loadBrowserKeyPool();
+  if (!browserKeys.length) {
+    return { candidates, used: false, reason: "no_browser_keys", model: FINAL_FILTER_MODEL };
+  }
+  try {
+    const { prompt, responseSchema } = buildFinalFilterPayload(query, sel.borderline, { intent });
+    const res = await callBrowserGeminiGenerate({
+      keys: browserKeys,
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      requestedLevel: FINAL_FILTER_LEVEL,
+      primaryModel: FINAL_FILTER_MODEL,
+      fallbackModels: [],
+      responseMimeType: "application/json",
+      responseSchema,
+    });
+    const parsed = JSON.parse(res.text);
+    const reranked = applyFinalFilterVerdicts(candidates, parsed);
+    return {
+      candidates: reranked,
+      used: true,
+      reason: parsed.reason || sel.reason,
+      model: res.model || FINAL_FILTER_MODEL,
+      thinkingLevel: res.thinkingLevel || FINAL_FILTER_LEVEL,
+    };
+  } catch {
+    return { candidates, used: false, reason: "filter_fallback", model: FINAL_FILTER_MODEL };
+  }
+}
+
 async function retrieveProjectSources(queryText, topicScopeKey = "") {
   const pinSet = loadPinnedSourceIds();
   const pinnedCatalog = getBuiltInPinnedCatalog();
@@ -2685,7 +2954,7 @@ async function retrieveProjectSources(queryText, topicScopeKey = "") {
     }
   }
 
-  // Also run fast client-side BM25F retrieval across catalog shards for the query
+  // Hybrid retrieval: BM25F + MUVERA FDE + Vector Chamfer + Outcome RRF + conditional Flash-Lite HIGH filter
   const qClean = String(queryText || "").trim();
   if (qClean || topicScopeKey) {
     await ensureSearchBootstrap();
@@ -2694,9 +2963,37 @@ async function retrieveProjectSources(queryText, topicScopeKey = "") {
     const qTokObj = tokenizeQuery(qLow);
     const tokens = qTokObj.allTokens;
 
+    let queryVecs = null;
+    if (qClean.length >= 6 && loadBrowserKeyPool().length > 0) {
+      try {
+        queryVecs = await embedQueryFanOut(qClean, null);
+      } catch {
+        queryVecs = null;
+      }
+    }
+
     let targetTopics = [];
     if (topicScopeKey) {
       targetTopics = allTopics.filter(t => t.topic_key === topicScopeKey);
+    } else if (queryVecs && fdeRouterObj?.entries?.length) {
+      const fq = buildQueryMuveraFDE(queryVecs, getMuveraTables());
+      const fdeScores = {};
+      for (const e of fdeRouterObj.entries) {
+        if (e.topic_key === "__general__" || (e.exam && e.exam !== activeExam)) continue;
+        const sim = dotFloat(fq, getDecodedFde(e));
+        fdeScores[e.topic_key] = e.topic_key in fdeScores ? Math.max(fdeScores[e.topic_key], sim) : sim;
+      }
+      targetTopics = [...allTopics]
+        .map(t => {
+          const fSc = t.topic_key in fdeScores ? Math.max(0, fdeScores[t.topic_key]) : 0.0;
+          const hay = `${t.title} ${t.subject} ${(t.keywords || []).join(" ")}`.toLowerCase();
+          let lexHits = 0;
+          qTokObj.origTokens.forEach(tok => { if (hay.includes(tok)) lexHits++; });
+          return { t, sc: fSc + lexHits * 0.08 };
+        })
+        .sort((a, b) => b.sc - a.sc)
+        .slice(0, 3)
+        .map(x => x.t);
     } else if (tokens.length) {
       targetTopics = [...allTopics]
         .map(t => {
@@ -2715,28 +3012,37 @@ async function retrieveProjectSources(queryText, topicScopeKey = "") {
 
     const generalShards = !topicScopeKey ? getGeneralShardList() : [];
     await Promise.all([
-      ...targetTopics.map(t => fetchJsonCached(t.idx_path)),
-      ...generalShards.filter(s => s?.idx_path && !shardCache[s.idx_path]).map(s => fetchJsonCached(s.idx_path)),
+      ...targetTopics.map(async t => {
+        await fetchJsonCached(t.idx_path);
+        if (queryVecs && t.vecs_path) await fetchJsonCached(t.vecs_path);
+      }),
+      ...generalShards.map(async s => {
+        if (s?.idx_path) await fetchJsonCached(s.idx_path);
+        if (queryVecs && s?.vecs_path) await fetchJsonCached(s.vecs_path);
+      }),
     ]);
-    const pools = targetTopics.map(t => t.idx_path);
-    generalShards.forEach(s => { if (s?.idx_path) pools.push(s.idx_path); });
+
+    const pools = targetTopics.map(t => [t.idx_path, t.vecs_path]);
+    generalShards.forEach(s => { if (s?.idx_path) pools.push([s.idx_path, s.vecs_path || null]); });
 
     const rawItems = [];
-    pools.forEach(p => {
-      const idxData = shardCache[p];
+    pools.forEach(([idxPath, vecsPath]) => {
+      const idxData = shardCache[idxPath];
       if (!idxData?.items) return;
-      idxData.items.forEach(it => {
+      const vecData = vecsPath ? shardCache[vecsPath] : null;
+      const decodedVecs = queryVecs ? getDecodedShardVecs(vecData) : null;
+      idxData.items.forEach((it, idx) => {
         if (it.subject === "miscellaneous") return;
-        rawItems.push(it);
+        rawItems.push({ it, idx, vecData, decodedVecs });
       });
     });
 
-    if (rawItems.length && tokens.length) {
+    if (rawItems.length && (tokens.length || queryVecs)) {
       let sumLen = 0;
       const df = {};
       const globalDf = catalogObj?.global_df || {};
       const nItems = Math.max(catalogObj?.total_units || 0, rawItems.length);
-      rawItems.forEach(it => {
+      rawItems.forEach(({ it }) => {
         const bm = prepItemBm25(it);
         sumLen += bm.docLen;
         tokens.forEach(t => {
@@ -2752,31 +3058,52 @@ async function retrieveProjectSources(queryText, topicScopeKey = "") {
         idfMap[t] = Math.log((nItems + 1) / (effDf + 0.5)) + 0.5;
       });
 
-      const scored = rawItems
-        .map(it => ({ it, bm: bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen) }))
-        .filter(x => x.bm.score > 0)
-        .sort((a, b) => b.bm.score - a.bm.score)
-        .slice(0, 4);
+      const rawCandidates = [];
+      rawItems.forEach(({ it, idx, vecData, decodedVecs }) => {
+        const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
+        const { chamfer, vecReason } = scoreItemChamferFromShard(queryVecs, vecData, decodedVecs, idx);
+        if (bm.score > 0 || chamfer > 0.24) {
+          rawCandidates.push({ it, bm: bm.score, chamfer, matchedQs: bm.matchedQs || [], vecReason });
+        }
+      });
 
-      const loadedPacks = await Promise.all(scored.map(async x => ({
-        it: x.it,
-        score: x.bm.score,
-        md: await loadPackTextSafe(x.it.url),
+      let candidates = rrfFuseCandidates(rawCandidates, Boolean(queryVecs), { intent: "tutor" });
+      if (qClean && candidates.length >= 2) {
+        const ff = await maybeApplyBrowserFinalFilter(qClean, candidates, {
+          useVectors: Boolean(queryVecs),
+          intent: "tutor",
+        });
+        candidates = ff.candidates;
+      }
+
+      const topCands = candidates.slice(0, 5);
+      const loadedPacks = await Promise.all(topCands.map(async c => ({
+        it: c.it,
+        score: c.rrf || c.bm || c.chamfer || 0,
+        matchedQ: c.matchedQs?.[0]?.q || "",
+        llmVerified: Boolean(c.llmVerified),
+        md: await loadPackTextSafe(c.it.url),
       })));
 
       for (const lp of loadedPacks) {
-        const text = (lp.md || lp.it.summary || "").trim();
-        if (!text) continue;
+        const rawText = (lp.md || lp.it.summary || "").trim();
+        if (!rawText) continue;
+        const anchorQuery = lp.matchedQ || qClean;
+        const slicedText = lp.it.kind === "topic_rollup"
+          ? rawText.slice(0, 8000)
+          : sliceAnchorBlock(rawText, anchorQuery, 5200);
         const relMatch = String(lp.it.url || "").match(/\/(_ai_bundles\/.+)$/);
         sources.push({
           id: `rag-${lp.it.doc_id || lp.it.url}`,
           title: lp.it.title || lp.it.session || "Retrieved Study Pack",
           category: lp.it.kind === "topic_rollup" ? "L1 Mastery" : lp.it.kind === "distilled" ? "L2 Digest" : "L3 Study Part",
+          outcome: lp.it.outcome || "",
+          llmVerified: lp.llmVerified,
           url: lp.it.url || "",
           relPath: relMatch ? relMatch[1] : "",
           pinned: false,
           score: lp.score,
-          text,
+          text: slicedText,
         });
       }
     }
@@ -3521,7 +3848,7 @@ async function streamBrowserGeminiChat({
   keys,
   contents,
   systemInstruction = "",
-  requestedLevel = "MEDIUM",
+  requestedLevel = "HIGH",
   primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
   fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS,
   workerOffset = 0,
@@ -3644,7 +3971,7 @@ async function callBrowserGeminiGenerate({
   keys,
   contents,
   systemInstruction = "",
-  requestedLevel = "LOW",
+  requestedLevel = "HIGH",
   primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
   fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS,
   responseMimeType = "",
@@ -3734,7 +4061,7 @@ async function executeThreadTurn(threadId, opts = {}) {
   const preferArtifact = opts.preferArtifactOverride !== undefined
     ? Boolean(opts.preferArtifactOverride)
     : Boolean(document.getElementById("tutorArtifactModeCheck")?.checked);
-  const thinkingLevel = document.getElementById("tutorDepthSelect")?.value || "MEDIUM";
+  const thinkingLevel = document.getElementById("tutorDepthSelect")?.value || "HIGH";
   const instructions = loadProjectInstructions();
   const projectMemory = loadProjectMemory();
 
@@ -3999,7 +4326,7 @@ async function runCoordinatorAiDispatch(goalText) {
       const topicsList = (DATA.topics || []).map(t => `- ${t.topic_key}: ${t.title} (${t.subject})`).join("\n");
       const gen = await callBrowserGeminiGenerate({
         keys: browserKeys,
-        requestedLevel: "LOW",
+        requestedLevel: "HIGH",
         systemInstruction: `You are an SBI PO Study Project Coordinator. Split the user's goal into 2–4 independent parallel worker threads.\nAvailable Topics:\n${topicsList || "None"}`,
         contents: [{ role: "user", parts: [{ text: `Decompose this study objective into parallel worker threads:\n\n${goal}` }] }],
         responseMimeType: "application/json",
@@ -4061,7 +4388,7 @@ async function runCoordinatorAiDispatch(goalText) {
     coordModel.isStreaming = false;
     if (data.modelUsed) {
       coordModel.modelUsed = data.modelUsed;
-      coordModel.effectiveThinkingLevel = data.thinkingLevel || "LOW";
+      coordModel.effectiveThinkingLevel = data.thinkingLevel || "HIGH";
     }
     coordModel.text = `${data.coordinatorNote}\n\nLaunched **${data.tasks.length} parallel worker threads**:\n` +
       data.tasks.map((t, idx) => `${idx + 1}. **${t.title}** — ${t.prompt}`).join("\n");
@@ -4160,7 +4487,7 @@ async function sendSideBtwQuestion(rawQuestion) {
           threadRole: "side",
           sources: packed.includedSources,
         }),
-        requestedLevel: "LOW",
+        requestedLevel: "HIGH",
         signal: ctrl.signal,
         onMeta: meta => {
           if (meta.model) mMsg.modelUsed = meta.model;
@@ -4189,7 +4516,7 @@ async function sendSideBtwQuestion(rawQuestion) {
             relPath: s.relPath,
             text: s.text,
           })),
-          thinkingLevel: "LOW",
+          thinkingLevel: "HIGH",
         }),
       });
       if (!resp.ok) {
@@ -4480,6 +4807,8 @@ function initAndRenderTutor() {
     document.getElementById("tutorCopyPromptBtn").onclick = async () => {
       const q = document.getElementById("tutorInputBox").value.trim() || "Summarize key exam traps from the loaded sources.";
       const packed = await retrieveProjectSources(q, document.getElementById("tutorTopicScope").value || "");
+      tutorActiveSources = packed.includedSources;
+      renderTutorRetrievedSources(packed);
       const exportTxt = buildGroundedPromptExport({
         instructions: loadProjectInstructions(),
         projectMemory: loadProjectMemory(),
@@ -4681,14 +5010,26 @@ function renderAudioTracks() {
   tracks.forEach(tr => {
     const card = document.createElement("div");
     card.className = "card";
-    const relSrc = tr.pages_path || tr.rel_path || tr.raw_url;
-    const src = resolveSiteUrl(relSrc);
+    const src = resolveAudioTrackUrl(tr, {
+      b2BaseUrl: DATA.b2_base_url || "",
+      hostname: window.location.hostname,
+      resolveSiteUrl,
+    });
+    const fallbackSrc = resolveAudioFallbackUrl(tr, src, resolveSiteUrl);
     const txLines = (tr.transcript || []).map(l => `<div>${escapeHtml(l)}</div>`).join("");
     card.innerHTML = `
       <div class="title">${escapeHtml(tr.title || tr.label)}</div>
       <div class="meta tabular"><span class="meta-tag accent">${escapeHtml(tr.date)}</span><span class="meta-sep">·</span>${escapeHtml(tr.label)} · ${escapeHtml(tr.tts_model || "gemini-tts")} · ${escapeHtml(tr.size_kb)} KB</div>
       <audio controls preload="none" src="${escapeHtml(src)}"></audio>
       ${txLines ? `<details><summary>Show Dialogue Transcript (${(tr.transcript || []).length} turns)</summary><div class="meta" style="margin-top:6px;">${txLines}</div></details>` : ""}`;
+    const audioEl = card.querySelector("audio");
+    if (audioEl && fallbackSrc) {
+      audioEl.addEventListener("error", () => {
+        if (audioEl.dataset.fallbackTried) return;
+        audioEl.dataset.fallbackTried = "1";
+        audioEl.src = fallbackSrc;
+      }, { once: true });
+    }
     root.appendChild(card);
   });
 }
@@ -4966,7 +5307,7 @@ async function analyzeSingleClip() {
       const evalPrompt = `Evaluate this SBI PO candidate's spoken answer for: "${sc.prompt}". Measured start delay: ${lastStartDelaySec ?? "unknown"}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
       const gen = await callBrowserGeminiGenerate({
         keys: browserKeys,
-        requestedLevel: "LOW",
+        requestedLevel: "HIGH",
         contents: [{
           role: "user",
           parts: [
@@ -5031,7 +5372,7 @@ async function auditBlitzSession() {
       ];
       const gen = await callBrowserGeminiGenerate({
         keys: browserKeys,
-        requestedLevel: "MEDIUM",
+        requestedLevel: "HIGH",
         contents: [{ role: "user", parts }],
       });
       data = { feedback: gen.text, model: gen.model, thinkingLevel: gen.thinkingLevel };
@@ -5556,7 +5897,7 @@ async function startNeuralLiveSession() {
               model: "models/gemini-4-live",
               generationConfig: {
                 responseModalities: ["AUDIO"],
-                thinkingConfig: { thinkingLevel: initMode ? "MINIMAL" : "MEDIUM" },
+                thinkingConfig: { thinkingLevel: initMode ? "MINIMAL" : "HIGH" },
               },
               inputAudioTranscription: {},
               outputAudioTranscription: {},
@@ -5638,7 +5979,7 @@ async function startNeuralLiveSession() {
 
     const httpLiveUrl = resolveSiteUrl("api/live");
     const wsLiveUrl = httpLiveUrl.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
-    box.textContent = `Connecting to Server Live Voice (${g4Rate}Hz, thinking=${initMode ? "MINIMAL" : "MEDIUM"})...`;
+    box.textContent = `Connecting to Server Live Voice (${g4Rate}Hz, thinking=${initMode ? "MINIMAL" : "HIGH"})...`;
     const ws = new WebSocket(wsLiveUrl);
     liveWs = ws;
 
@@ -5811,7 +6152,6 @@ document.getElementById("copyMixBtn").onclick = () => {
   if (urls.length) copyText(urls.join("\n") + "\n\n" + PROMPT_LINE, document.getElementById("copyMixBtn"));
 };
 
-let searchDebounce = null;
 document.getElementById("searchBox").addEventListener("input", e => {
   activeQuery = e.target.value;
   renderList();
@@ -5828,10 +6168,15 @@ document.getElementById("docSearchBox").addEventListener("input", e => {
 document.getElementById("docSearchBox").addEventListener("keydown", e => {
   if (e.key === "Enter") {
     e.preventDefault();
+    if (searchDebounce) {
+      clearTimeout(searchDebounce);
+      searchDebounce = null;
+    }
     runHybridSearch(true);
   }
 });
 document.getElementById("deepSearchBtn").onclick = () => runHybridSearch(true);
+document.getElementById("aiStudioRouteBtn").onclick = runAiStudioRouter;
 document.getElementById("photoSearchBtn").onclick = () => document.getElementById("photoSearchInput").click();
 document.getElementById("photoSearchInput").onchange = async ev => {
   const f = ev.target.files?.[0];

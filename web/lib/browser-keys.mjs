@@ -42,10 +42,10 @@ export function isVertexExpressKey(apiKey) {
 }
 
 export function resolveThinkingLevelForModel(requestedLevel, model) {
-  const upper = String(requestedLevel || 'MEDIUM').trim().toUpperCase();
+  const upper = String(requestedLevel || 'HIGH').trim().toUpperCase();
   const normalized = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(upper)
     ? upper
-    : 'MEDIUM';
+    : 'HIGH';
   const targetModel = String(model || '').trim();
   if (normalized === 'XHIGH' && !XHIGH_CAPABLE_MODELS.has(targetModel)) {
     return 'HIGH';

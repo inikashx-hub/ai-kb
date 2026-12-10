@@ -105,6 +105,13 @@ EXCLUDED_SUBJECTS = {
 
 EMBED_MODEL = "gemini-embedding-2"
 EMBED_DIMS = 768  # MRL full stored dim; build-kb.py slices [:256] + int8 for 4G browser shards
+MRL_DIM_256 = 256
+MUVERA_SEED = 0x9E3779B9
+MUVERA_REPS = 8
+MUVERA_KSIM = 4
+MUVERA_PROJ = 8
+MUVERA_FDE_DIM = MUVERA_REPS * (1 << MUVERA_KSIM) * MUVERA_PROJ  # 1024
+
 EMBED_BATCH_SIZE = 15
 EMBED_SLEEP_SEC = float(os.environ.get("EMBED_SLEEP_SEC", "12.0"))
 EMBED_RPM_LIMIT = max(1, int(os.environ.get("EMBED_RPM_LIMIT", "90")))
@@ -118,9 +125,20 @@ STRUCTURED_COMPENDIUM_MIN_CHARS = 12_000
 MAX_SYNTHESIS_CHARS = 24_000
 DUPLICATE_THRESHOLD = 0.90
 
+FINAL_FILTER_MODEL = (
+    os.environ.get("SEMANTIC_FINAL_FILTER_MODEL", "gemini-3.5-flash-lite").strip()
+    or "gemini-3.5-flash-lite"
+)
+FINAL_FILTER_LEVEL = os.environ.get("SEMANTIC_FINAL_FILTER_LEVEL", "HIGH").strip().upper() or "HIGH"
+GREY_NEIGHBOR_LOW = 0.46
+GREY_NEIGHBOR_HIGH = 0.66
+GREY_DUP_LOW = 0.82
+GREY_DUP_HIGH = 0.92
+MAX_FINAL_FILTER_PAIRS = max(0, int(os.environ.get("MAX_FINAL_FILTER_PAIRS", "24")))
+
 SYNTH_SPECS_DEFAULT = [
     ("gemini-4-hydrogen", "HIGH"),
-    ("gemini-3.8-flash", "MEDIUM"),
+    ("gemini-3.8-flash", "HIGH"),
     ("gemini-3.6-flash", "HIGH"),
 ]
 
@@ -133,6 +151,31 @@ MODEL_ALLOWED_LEVELS = {
 }
 
 SYNTH_LEVEL_ORDER = ["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"]
+
+BM25F_SYNONYMS = {
+    "rbi": ("reserve", "bank", "monetary", "mpc"),
+    "di": ("data", "interpretation", "chart", "table", "graph"),
+    "si": ("simple", "interest"),
+    "ci": ("compound", "interest"),
+    "tsd": ("time", "speed", "distance", "train", "boat"),
+    "nbfc": ("non", "banking", "co-lending", "finance"),
+    "rc": ("reading", "comprehension", "passage"),
+    "ga": ("general", "awareness", "banking", "current"),
+    "ge": ("group", "exercise", "discussion"),
+    "pct": ("percentage", "percent"),
+    "percent": ("percentage", "pct"),
+    "p&l": ("profit", "loss", "discount", "markup"),
+    "pnl": ("profit", "loss", "discount", "markup"),
+    "slr": ("statutory", "liquidity", "ratio"),
+    "crr": ("cash", "reserve", "ratio"),
+    "msf": ("marginal", "standing", "facility"),
+    "sdf": ("standing", "deposit", "facility"),
+    "mpc": ("monetary", "policy", "committee"),
+    "psl": ("priority", "sector", "lending"),
+    "crar": ("capital", "adequacy", "risk"),
+    "lrs": ("liberalised", "remittance", "scheme"),
+    "cbdc": ("digital", "rupee", "wholesale", "retail"),
+}
 
 STOPWORDS = {
     "this", "that", "with", "from", "have", "what", "when", "where", "which",
@@ -251,7 +294,7 @@ def _nearest_allowed_level(lvl: str, allowed: set[str]) -> str:
     if lvl in allowed:
         return lvl
     if lvl not in SYNTH_LEVEL_ORDER:
-        return "MEDIUM" if "MEDIUM" in allowed else sorted(allowed)[0]
+        return "HIGH" if "HIGH" in allowed else ("MEDIUM" if "MEDIUM" in allowed else sorted(allowed)[0])
     target_idx = SYNTH_LEVEL_ORDER.index(lvl)
     candidates = sorted(
         allowed,
@@ -276,7 +319,7 @@ def parse_synth_specs() -> list[tuple[str, str]]:
             m, lvl = m.strip(), lvl.strip().upper()
         else:
             m = tok
-            lvl = dict(SYNTH_SPECS_DEFAULT).get(m, "MEDIUM")
+            lvl = dict(SYNTH_SPECS_DEFAULT).get(m, "HIGH")
         allowed = MODEL_ALLOWED_LEVELS.get(m)
         if allowed and lvl not in allowed:
             lvl = _nearest_allowed_level(lvl, allowed)
@@ -362,9 +405,152 @@ def cosine_dense_py(a, b) -> float:
     return dot / (na * nb) if (na > 0 and nb > 0) else 0.0
 
 
+def normalize_comma_nums(text: str) -> str:
+    return re.sub(r"\b\d{1,3}(?:,\d{2})*,\d{3}\b", lambda m: m.group(0).replace(",", ""), str(text or ""))
+
+
 def tokenize(text: str) -> list[str]:
-    tokens = re.findall(r"[a-z0-9]+(?:[_-][a-z0-9]+)*", text.lower())
-    return [t for t in tokens if len(t) >= 2 and t not in STOPWORDS]
+    clean = normalize_comma_nums(text).lower()
+    tokens = re.findall(r"[a-z0-9]+(?:[_.\-%:/][a-z0-9]+)*%?", clean)
+    return [t for t in tokens if (len(t) >= 2 or any(ch.isdigit() for ch in t)) and t not in STOPWORDS]
+
+
+def extract_seg_cognitive_tags(seg: dict) -> dict:
+    """Summarize Question Archetypes and cognitive outcomes (Clean/Slow/Wrong) from a segment."""
+    clean_cnt = 0
+    slow_cnt = 0
+    wrong_cnt = 0
+    archetypes: list[str] = []
+    seen_arch: set[str] = set()
+
+    def _push_arch(raw_name: str) -> None:
+        name = re.sub(r"\s*[\[(](?:clean|slow|struggled|wrong|bottleneck|crushed|speed_drill)[^\]\)]*[\])]\s*$", "", str(raw_name or ""), flags=re.I).strip()
+        if not name:
+            return
+        low = name.lower()
+        if low not in seen_arch:
+            seen_arch.add(low)
+            archetypes.append(name)
+
+    for st in (seg.get("solved_subtypes") or []):
+        s_txt = str(st or "").strip()
+        if not s_txt:
+            continue
+        _push_arch(s_txt)
+        low = s_txt.lower()
+        if "(struggled)" in low or "(wrong)" in low or "wrong" in low:
+            wrong_cnt += 1
+        elif "(slow)" in low or "slow" in low:
+            slow_cnt += 1
+        elif "(clean)" in low or "clean" in low:
+            clean_cnt += 1
+
+    for ts in (seg.get("thought_shifts") or []):
+        if isinstance(ts, dict):
+            _push_arch(ts.get("subtype", ""))
+
+    mistakes = seg.get("mistakes") or []
+    wrong_cnt += len(mistakes)
+
+    if wrong_cnt > 0:
+        outcome_label = "BOTTLENECK"
+    elif slow_cnt > 0:
+        outcome_label = "SPEED_DRILL"
+    elif clean_cnt > 0:
+        outcome_label = "CRUSHED"
+    else:
+        outcome_label = ""
+
+    return {
+        "clean": clean_cnt,
+        "slow": slow_cnt,
+        "wrong": wrong_cnt,
+        "outcome_label": outcome_label,
+        "archetypes": archetypes[:8],
+    }
+
+
+def build_muvera_projections_256() -> tuple[list[list[list[float]]], list[list[float]], list[list[int]]]:
+    """Deterministic bit-identical MUVERA PRNG tables shared with build-kb.py and web/lib/search-core.mjs."""
+    state = MUVERA_SEED & 0xFFFFFFFF
+
+    def next_u32() -> int:
+        nonlocal state
+        state ^= (state << 13) & 0xFFFFFFFF
+        state ^= state >> 17
+        state ^= (state << 5) & 0xFFFFFFFF
+        return state & 0xFFFFFFFF
+
+    h_mats: list[list[list[float]]] = []
+    s_vecs: list[list[float]] = []
+    p_maps: list[list[int]] = []
+    mask = MUVERA_PROJ - 1
+    use_mask = (MUVERA_PROJ & mask) == 0
+    for _ in range(MUVERA_REPS):
+        h_rep = [[1.0 if (next_u32() & 1) else -1.0 for _ in range(MRL_DIM_256)] for _ in range(MUVERA_KSIM)]
+        h_mats.append(h_rep)
+        s_vecs.append([1.0 if (next_u32() & 1) else -1.0 for _ in range(MRL_DIM_256)])
+        p_maps.append([(next_u32() & mask) if use_mask else (next_u32() % MUVERA_PROJ) for _ in range(MRL_DIM_256)])
+    return h_mats, s_vecs, p_maps
+
+
+def slice_mrl256_unit(vec: list[float]) -> list[float]:
+    v256 = [float(x) if math.isfinite(float(x)) else 0.0 for x in vec[:MRL_DIM_256]]
+    if len(v256) < MRL_DIM_256:
+        v256.extend([0.0] * (MRL_DIM_256 - len(v256)))
+    norm = math.sqrt(sum(x * x for x in v256)) or 1.0
+    return [x / norm for x in v256]
+
+
+def compute_muvera_fde_256(vecs_256: list[list[float]], proj_tables=None) -> list[float]:
+    """Encode a bag of 256-dim vectors into a unit-norm 1024-dim MUVERA FDE vector."""
+    if not vecs_256:
+        return []
+    if proj_tables is None:
+        proj_tables = build_muvera_projections_256()
+    h_mats, s_vecs, p_maps = proj_tables
+    n_buckets = 1 << MUVERA_KSIM
+    fde = [0.0] * MUVERA_FDE_DIM
+    inv_sqrt_n = 1.0 / math.sqrt(max(1, len(vecs_256)))
+
+    for r in range(MUVERA_REPS):
+        hr = h_mats[r]
+        sr = s_vecs[r]
+        pr = p_maps[r]
+        base = r * n_buckets * MUVERA_PROJ
+        counts = [0] * n_buckets
+        sums = [[0.0] * MUVERA_PROJ for _ in range(n_buckets)]
+
+        for v in vecs_256:
+            b = 0
+            for k in range(MUVERA_KSIM):
+                if sum(hr[k][j] * v[j] for j in range(MRL_DIM_256)) >= 0.0:
+                    b |= 1 << k
+            counts[b] += 1
+            sb = sums[b]
+            for j in range(MRL_DIM_256):
+                sb[pr[j]] += sr[j] * v[j]
+
+        for b in range(n_buckets):
+            c = counts[b]
+            b_base = base + b * MUVERA_PROJ
+            if c > 0:
+                scale = 1.0 / math.sqrt(float(c))
+                for p in range(MUVERA_PROJ):
+                    fde[b_base + p] += sums[b][p] * scale * inv_sqrt_n
+            else:
+                nearest_b = min(
+                    (nb for nb in range(n_buckets) if counts[nb] > 0),
+                    key=lambda nb: (bin(nb ^ b).count("1"), nb),
+                    default=-1,
+                )
+                if nearest_b >= 0:
+                    scale = 0.35 / math.sqrt(float(counts[nearest_b]))
+                    for p in range(MUVERA_PROJ):
+                        fde[b_base + p] += sums[nearest_b][p] * scale * inv_sqrt_n
+
+    nrm = math.sqrt(sum(x * x for x in fde)) or 1.0
+    return [x / nrm for x in fde]
 
 
 def normalize_stem(rel_path: str) -> str:
@@ -896,6 +1082,8 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
             if isinstance(ar, dict) and ar.get("q")
         ]
 
+        cog = extract_seg_cognitive_tags(seg)
+
         # Facet 1: Concept + Rules + Summary
         concept_txt = (
             f"Exam: {exam} | Subject: {subj} | Topic: {topic_label}\n"
@@ -923,6 +1111,8 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
             "char_end": c_end,
             "label": t_range if not is_single else "Concepts",
             "date": date_str,
+            "outcome": cog["outcome_label"],
+            "archetypes": cog["archetypes"],
             "text": p_c,
             "sha1": sha_c,
         })
@@ -954,6 +1144,8 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
                 "char_end": c_end,
                 "label": f"{t_range} · Traps" if not is_single else "Traps & Shifts",
                 "date": date_str,
+                "outcome": cog["outcome_label"] or "BOTTLENECK",
+                "archetypes": cog["archetypes"],
                 "text": p_t,
                 "sha1": sha_t,
             })
@@ -985,6 +1177,8 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
                     "char_end": c_end,
                     "label": f"{t_range} · Problems" if not is_single else "Problems",
                     "date": date_str,
+                    "outcome": cog["outcome_label"],
+                    "archetypes": cog["archetypes"],
                     "text": p_p,
                     "sha1": sha_p,
                 })
@@ -1042,6 +1236,36 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
                 synth_seg, True, unit_ids, doc_texts, seen_base_uids,
             )
 
+        doc_cog = {"clean": 0, "slow": 0, "wrong": 0}
+        doc_archetypes: list[str] = []
+        seen_doc_arch: set[str] = set()
+        doc_hooks: list[str] = []
+        doc_shifts: list[str] = []
+        for seg_item in (segs if segs else [{"solved_subtypes": rec.get("solved_subtypes") or [], "thought_shifts": rec.get("thought_shifts") or [], "mistakes": rec.get("mistakes") or [], "problem_hooks": rec.get("problem_hooks") or []}]):
+            scog = extract_seg_cognitive_tags(seg_item)
+            doc_cog["clean"] += scog["clean"]
+            doc_cog["slow"] += scog["slow"]
+            doc_cog["wrong"] += scog["wrong"]
+            for a in scog["archetypes"]:
+                if a.lower() not in seen_doc_arch:
+                    seen_doc_arch.add(a.lower())
+                    doc_archetypes.append(a)
+            for h in (seg_item.get("problem_hooks") or []):
+                if str(h).strip() and len(doc_hooks) < 12:
+                    doc_hooks.append(str(h).strip())
+            for ts in (seg_item.get("thought_shifts") or []):
+                if isinstance(ts, dict) and ts.get("habit") and ts.get("trigger") and len(doc_shifts) < 10:
+                    doc_shifts.append(f"{ts.get('subtype', '')}: {ts.get('habit', '')} -> {ts.get('trigger', '')}".strip())
+
+        if doc_cog["wrong"] > 0:
+            doc_outcome = "BOTTLENECK"
+        elif doc_cog["slow"] > 0:
+            doc_outcome = "SPEED_DRILL"
+        elif doc_cog["clean"] > 0:
+            doc_outcome = "CRUSHED"
+        else:
+            doc_outcome = ""
+
         combined_doc_text = "\n".join(doc_texts)[:6000]
         raw_exists = Path(chat_rel).exists()
         docs.append({
@@ -1057,6 +1281,11 @@ def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[
             "raw_url": f"{RAW_BASE}/{urllib.parse.quote(chat_rel)}" if raw_exists else "",
             "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(dist_rel)}",
             "concepts": sorted(concepts),
+            "archetypes": doc_archetypes[:12],
+            "hooks": doc_hooks,
+            "shifts": doc_shifts,
+            "outcomes": doc_cog,
+            "outcome_label": doc_outcome,
             "summary": rec.get("summary", ""),
             "embed_text": combined_doc_text,
             "sha1": rec.get("sha1") or sha1_text(combined_doc_text),
@@ -1293,6 +1522,8 @@ def save_sharded_embeddings(
             "char_start": u["char_start"],
             "char_end": u["char_end"],
             "label": u["label"],
+            "outcome": u.get("outcome", ""),
+            "archetypes": u.get("archetypes", [])[:6],
         }
 
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1775,11 +2006,81 @@ def _compute_tag_sim_numpy(docs: list[dict]):
     return inter
 
 
+def _expand_bm25f_tokens(tokens: list[str]) -> tuple[list[str], list[str]]:
+    orig: list[str] = []
+    seen_orig: set[str] = set()
+    for t in tokens:
+        if t not in seen_orig:
+            seen_orig.add(t)
+            orig.append(t)
+    syns: list[str] = []
+    seen_syn: set[str] = set()
+    for t in orig:
+        for s in BM25F_SYNONYMS.get(t, ()):
+            if s not in seen_orig and s not in seen_syn:
+                seen_syn.add(s)
+                syns.append(s)
+    return orig, syns
+
+
+def build_bm25f_dicts(docs: list[dict]) -> tuple[list[dict[str, float]], list[str]]:
+    """
+    4-field BM25F weighted sparse vectors matching web/lib/search-core.mjs weights:
+    title/archetypes (4.2) > hooks (3.8) > meta/shifts/concepts (2.8) > body/summary (2.0).
+    """
+    n_docs = max(1, len(docs))
+    field_docs: list[dict[str, float]] = []
+    df: Counter = Counter()
+
+    raw_lengths: list[int] = []
+    parsed_fields: list[tuple[Counter, Counter, Counter, Counter, int]] = []
+    for d in docs:
+        f_title = Counter(tokenize(f"{d.get('title', '')} {' '.join(d.get('archetypes') or [])}"))
+        f_hooks = Counter(tokenize(" ".join(d.get("hooks") or [])))
+        f_meta = Counter(tokenize(f"{' '.join(d.get('shifts') or [])} {' '.join(d.get('concepts') or [])} {d.get('outcome_label', '')}"))
+        f_body = Counter(tokenize(f"{d.get('summary', '')} {d.get('embed_text', '')[:3000]}"))
+        dlen = max(20, sum(f_body.values()) + sum(f_meta.values()) + sum(f_hooks.values()))
+        raw_lengths.append(dlen)
+        parsed_fields.append((f_title, f_hooks, f_meta, f_body, dlen))
+        doc_terms = set(f_title) | set(f_hooks) | set(f_meta) | set(f_body)
+        for term in doc_terms:
+            df[term] += 1
+
+    avg_len = (sum(raw_lengths) / len(raw_lengths)) if raw_lengths else 280.0
+    shared_terms = {t for t, c in df.items() if c >= 2}
+    k1 = 1.2
+
+    for f_title, f_hooks, f_meta, f_body, dlen in parsed_fields:
+        len_norm = 0.72 + 0.28 * (dlen / max(40.0, avg_len))
+        w: dict[str, float] = {}
+        norm_sq = 0.0
+        doc_terms = set(f_title) | set(f_hooks) | set(f_meta) | set(f_body)
+        for term in doc_terms:
+            pseudo_tf = (
+                4.2 * f_title.get(term, 0)
+                + 3.8 * f_hooks.get(term, 0)
+                + 2.8 * f_meta.get(term, 0)
+                + 2.0 * f_body.get(term, 0)
+            )
+            if pseudo_tf <= 0.0:
+                continue
+            tf_sat = (pseudo_tf * (k1 + 1.0)) / (pseudo_tf + k1 * len_norm)
+            idf = math.log((n_docs + 1.0) / (df[term] + 0.5)) + 0.5
+            val = tf_sat * idf
+            norm_sq += val * val
+            if term in shared_terms:
+                w[term] = val
+        norm = math.sqrt(norm_sq) or 1.0
+        field_docs.append({t: val / norm for t, val in w.items()})
+
+    return field_docs, sorted(shared_terms)
+
+
 def compute_similarity_numpy(
     docs: list[dict], dense_vecs: dict
 ) -> tuple:
     """
-    OOM-safe chunked Multi-Vector Chamfer (MaxSim) + TF-IDF + Concept-Tag similarity.
+    OOM-safe chunked Multi-Vector Chamfer (MaxSim) + 4-Field BM25F + TF-IDF + Concept-Tag similarity.
     Uses np.maximum.reduceat over contiguous doc slices and in-place (N, N) buffers.
     """
     n_docs = len(docs)
@@ -1796,6 +2097,14 @@ def compute_similarity_numpy(
     tfidf_dicts, vocab = build_tfidf_dicts(docs)
     tfidf_sim = _compute_tfidf_sim_numpy(n_docs, tfidf_dicts, vocab)
     del tfidf_dicts, vocab
+
+    bm25f_dicts, bm_vocab = build_bm25f_dicts(docs)
+    bm25f_sim = _compute_tfidf_sim_numpy(n_docs, bm25f_dicts, bm_vocab)
+    del bm25f_dicts, bm_vocab
+
+    lex_sim = bm25f_sim * np.float32(0.60)
+    lex_sim += tfidf_sim * np.float32(0.40)
+    del tfidf_sim, bm25f_sim
 
     tag_sim = _compute_tag_sim_numpy(docs)
 
@@ -1879,14 +2188,14 @@ def compute_similarity_numpy(
     subset_chamfer[~has_both] = 0.0
     del dir_chamfer
 
-    # Sparse fallback base: 0.85 * tfidf_sim + 0.15 * tag_sim (computed in-place in fallback_mat)
-    fallback_mat = tfidf_sim * np.float32(0.85)
+    # Sparse fallback base: 0.85 * lex_sim (BM25F+TFIDF) + 0.15 * tag_sim
+    fallback_mat = lex_sim * np.float32(0.85)
     fallback_mat += tag_sim * np.float32(0.15)
     np.clip(fallback_mat, 0.0, 1.0, out=fallback_mat)
 
-    # Dense base lexical add-on: 0.12 * tfidf_sim + 0.08 * tag_sim
-    lex_addon = tfidf_sim * np.float32(0.12)
-    del tfidf_sim
+    # Dense base lexical add-on: 0.12 * lex_sim + 0.08 * tag_sim
+    lex_addon = lex_sim * np.float32(0.12)
+    del lex_sim
     lex_addon += tag_sim * np.float32(0.08)
     del tag_sim
 
@@ -1928,6 +2237,7 @@ def find_best_matched_unit_numpy(
 def compute_similarity_pure(docs: list[dict], dense_vecs: dict) -> tuple:
     n_docs = len(docs)
     tfidf_dicts, _ = build_tfidf_dicts(docs)
+    bm25f_dicts, _ = build_bm25f_dicts(docs)
 
     def cos_sp(a: dict, b: dict) -> float:
         if not a or not b:
@@ -1950,6 +2260,8 @@ def compute_similarity_pure(docs: list[dict], dense_vecs: dict) -> tuple:
                 neighbor_mat[i][j] = cluster_mat[i][j] = 1.0
                 continue
             tf_sim = cos_sp(tfidf_dicts[i], tfidf_dicts[j])
+            bm_sim = cos_sp(bm25f_dicts[i], bm25f_dicts[j])
+            lex_sim = 0.60 * bm_sim + 0.40 * tf_sim
             sb = concept_sets[j]
             tag_sim = (len(sa & sb) / len(sa | sb)) if (sa and sb) else 0.0
             u2_list = [(u, dense_vecs[u]) for u in docs[j]["unit_ids"] if u in dense_vecs]
@@ -1966,8 +2278,8 @@ def compute_similarity_pure(docs: list[dict], dense_vecs: dict) -> tuple:
 
                 n_gem = 0.55 * peak + 0.30 * sub_c + 0.15 * sym_c
                 c_gem = 0.50 * peak + 0.50 * sym_c
-                neighbor_mat[i][j] = neighbor_mat[j][i] = min(1.0, 0.80 * n_gem + 0.12 * tf_sim + 0.08 * tag_sim)
-                cluster_mat[i][j] = cluster_mat[j][i] = min(1.0, 0.80 * c_gem + 0.12 * tf_sim + 0.08 * tag_sim)
+                neighbor_mat[i][j] = neighbor_mat[j][i] = min(1.0, 0.80 * n_gem + 0.12 * lex_sim + 0.08 * tag_sim)
+                cluster_mat[i][j] = cluster_mat[j][i] = min(1.0, 0.80 * c_gem + 0.12 * lex_sim + 0.08 * tag_sim)
                 has_both[i][j] = has_both[j][i] = True
 
                 best_r, best_c = 0, 0
@@ -1979,7 +2291,7 @@ def compute_similarity_pure(docs: list[dict], dense_vecs: dict) -> tuple:
                 best_uid_map[(i, j)] = u2_list[best_c][0]
                 best_uid_map[(j, i)] = u1_list[best_r][0]
             else:
-                sc = min(1.0, 0.85 * tf_sim + 0.15 * tag_sim)
+                sc = min(1.0, 0.85 * lex_sim + 0.15 * tag_sim)
                 neighbor_mat[i][j] = neighbor_mat[j][i] = cluster_mat[i][j] = cluster_mat[j][i] = sc
 
     return neighbor_mat, cluster_mat, has_both, best_uid_map
@@ -2439,6 +2751,511 @@ def compute_compendium_chapter_neighbors(
     return out
 
 
+def _call_flash_lite_json(
+    prompt: str,
+    response_schema: dict,
+    api_key: str | GeminiKeyRing,
+    quota_state: dict,
+    model: str = FINAL_FILTER_MODEL,
+    thinking_lvl: str = FINAL_FILTER_LEVEL,
+    timeout_sec: int = 45,
+) -> tuple[dict | None, bool]:
+    """Call gemini-3.5-flash-lite @ HIGH with structured JSON output and GeminiKeyRing rotation."""
+    key_ring = GeminiKeyRing.coerce(api_key)
+    if (
+        not key_ring.has_usable_keys()
+        or quota_state.get("exhausted", {}).get(model)
+        or key_ring.is_model_overloaded(model)
+    ):
+        return None, False
+
+    candidate_indices = key_ring.iter_candidate_indices(model)
+    if not candidate_indices:
+        return None, False
+
+    attempted = False
+    for k_pos, key_idx in enumerate(candidate_indices):
+        cur_key = key_ring.key_at(key_idx)
+        endpoint_urls = build_generate_content_urls(model, cur_key)
+        endpoint_idx = 0
+        use_thinking = bool(thinking_lvl)
+        for attempt in range(3):
+            url = endpoint_urls[endpoint_idx]
+            gen_cfg: dict = {
+                "responseMimeType": "application/json",
+                "responseSchema": response_schema,
+            }
+            if use_thinking and thinking_lvl:
+                gen_cfg["thinkingConfig"] = {"thinkingLevel": thinking_lvl}
+            payload = {
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": gen_cfg,
+            }
+            body = json.dumps(payload).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={"Content-Type": "application/json", "x-goog-api-key": cur_key},
+                method="POST",
+            )
+            attempted = True
+            try:
+                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                key_ring.mark_success(key_idx, model)
+                record_quota_hit(quota_state, model, exhausted=False, count=1)
+                cands = raw.get("candidates") or []
+                parts = (cands[0].get("content") or {}).get("parts") if cands else []
+                txt = "".join(
+                    (p.get("text") or "") for p in (parts or []) if p.get("text") and not p.get("thought")
+                ).strip()
+                if not txt and parts:
+                    txt = "".join((p.get("text") or "") for p in parts if p.get("text")).strip()
+                if txt:
+                    return json.loads(txt), attempted
+                return None, attempted
+            except urllib.error.HTTPError as e:
+                err_txt = e.read().decode("utf-8", errors="ignore")
+                if e.code in (400, 401, 403, 404) and endpoint_idx + 1 < len(endpoint_urls):
+                    endpoint_idx += 1
+                    continue
+                if is_auth_or_key_error(e.code, err_txt):
+                    key_ring.mark_auth_failed(key_idx)
+                    if key_ring.all_auth_failed():
+                        return None, attempted
+                    break
+                if e.code == 400 and use_thinking and "thinking" in err_txt.lower():
+                    use_thinking = False
+                    continue
+                if e.code == 429:
+                    if is_daily_quota_error(err_txt):
+                        all_done = key_ring.mark_model_exhausted(key_idx, model)
+                        if all_done:
+                            record_quota_hit(quota_state, model, exhausted=True, count=0)
+                        break
+                    delay = _parse_retry_delay(err_txt, e.headers, default=8.0)
+                    if k_pos + 1 < len(candidate_indices):
+                        key_ring.mark_cooldown(key_idx, model, delay)
+                        break
+                    if attempt == 0:
+                        time.sleep(min(delay, 15.0))
+                        continue
+                if is_model_overload_error(e.code, err_txt):
+                    key_ring.mark_model_overload(model, 120.0)
+                    return None, attempted
+                break
+            except Exception as e:
+                print(f"[WARN] Final filter {model} ({key_ring.label(key_idx)}) failed: {e}")
+                break
+    return None, attempted
+
+
+def filter_borderline_pairs_with_gemini(
+    neighbors: dict[str, list[dict]],
+    duplicates: list[dict],
+    doc_map: dict[str, dict],
+    api_key: str | GeminiKeyRing,
+    prev_graph: dict,
+    quota_state: dict,
+) -> tuple[dict[str, list[dict]], list[dict], dict[str, dict], dict]:
+    """
+    Conditionally invoke gemini-3.5-flash-lite @ HIGH ONLY on uncached grey-zone semantic pairs:
+      - Neighbor links with GREY_NEIGHBOR_LOW <= score < GREY_NEIGHBOR_HIGH
+      - Duplicate candidates with GREY_DUP_LOW <= score < GREY_DUP_HIGH
+    Decisive high-confidence links cost 0 API calls; cached verdicts cost 0 API calls.
+    """
+    enabled = os.environ.get("ENABLE_FINAL_FILTER", "1").strip() == "1"
+    key_ring = GeminiKeyRing.coerce(api_key)
+    prev_cache = prev_graph.get("filter_cache") if isinstance(prev_graph, dict) else {}
+    filter_cache: dict[str, dict] = {
+        k: v for k, v in (prev_cache or {}).items() if isinstance(v, dict) and v.get("verdict")
+    }
+
+    def make_pair_hash(kind: str, a_id: str, b_id: str) -> str:
+        c1, c2 = (a_id, b_id) if a_id <= b_id else (b_id, a_id)
+        s1 = (doc_map.get(c1) or {}).get("sha1", "")
+        s2 = (doc_map.get(c2) or {}).get("sha1", "")
+        return sha1_text(f"{kind}|{c1}:{s1}|{c2}:{s2}|{FINAL_FILTER_MODEL}")[:16]
+
+    candidates: list[dict] = []
+    seen_hashes: set[str] = set()
+
+    for doc_id, nb_list in neighbors.items():
+        d1 = doc_map.get(doc_id)
+        if not d1:
+            continue
+        for nb in nb_list:
+            sc = float(nb.get("score", 0.0) or 0.0)
+            target_id = nb.get("doc_id", "")
+            d2 = doc_map.get(target_id)
+            if not d2:
+                continue
+            if GREY_NEIGHBOR_LOW <= sc < GREY_NEIGHBOR_HIGH:
+                ph = make_pair_hash("neighbor", doc_id, target_id)
+                if ph not in seen_hashes:
+                    seen_hashes.add(ph)
+                    candidates.append({
+                        "pair_id": ph,
+                        "kind": "neighbor",
+                        "a": doc_id,
+                        "b": target_id,
+                        "score": sc,
+                        "shared": nb.get("shared_concepts", []),
+                        "dist_mid": abs(sc - 0.56),
+                    })
+
+    for dup in duplicates:
+        sc = float(dup.get("score", 0.0) or 0.0)
+        a_id, b_id = dup.get("a", ""), dup.get("b", "")
+        if a_id in doc_map and b_id in doc_map and (GREY_DUP_LOW <= sc < GREY_DUP_HIGH):
+            ph = make_pair_hash("duplicate", a_id, b_id)
+            if ph not in seen_hashes:
+                seen_hashes.add(ph)
+                candidates.append({
+                    "pair_id": ph,
+                    "kind": "duplicate",
+                    "a": a_id,
+                    "b": b_id,
+                    "score": sc,
+                    "shared": dup.get("shared_concepts", []),
+                    "dist_mid": abs(sc - DUPLICATE_THRESHOLD),
+                })
+
+    candidates.sort(key=lambda c: (c["kind"] == "duplicate", -c["dist_mid"], -c["score"]), reverse=True)
+    capped_candidates = candidates[:MAX_FINAL_FILTER_PAIRS]
+
+    cache_hits = 0
+    uncached: list[dict] = []
+    for c in capped_candidates:
+        if c["pair_id"] in filter_cache:
+            cache_hits += 1
+        else:
+            uncached.append(c)
+
+    api_calls = 0
+    if enabled and uncached and key_ring.has_usable_keys():
+        schema = {
+            "type": "OBJECT",
+            "properties": {
+                "verdicts": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "pair_id": {"type": "STRING"},
+                            "verdict": {"type": "STRING", "enum": ["keep", "bottleneck_link", "drop"]},
+                            "reason": {"type": "STRING"},
+                        },
+                        "required": ["pair_id", "verdict"],
+                    },
+                }
+            },
+            "required": ["verdicts"],
+        }
+        for start in range(0, len(uncached), 12):
+            batch = uncached[start : start + 12]
+            lines = [
+                "You are a precision semantic-graph verifier for an SBI PO study KB.",
+                "For each borderline pair below, decide whether the two docs share a REAL conceptual/methodological or cognitive-bottleneck link (`keep` or `bottleneck_link`) vs accidental keyword overlap (`drop`).",
+                "",
+            ]
+            for item in batch:
+                da = doc_map[item["a"]]
+                db = doc_map[item["b"]]
+                lines.append(
+                    f"- pair_id={item['pair_id']} | kind={item['kind']} | sim={item['score']:.3f} | shared={','.join(item['shared'][:4])}\n"
+                    f"  A: [{da['subject']}] {da['title']} | outcome={da.get('outcome_label') or '-'} | arch={','.join(da.get('archetypes', [])[:3])} | {da.get('summary', '')[:130]}\n"
+                    f"  B: [{db['subject']}] {db['title']} | outcome={db.get('outcome_label') or '-'} | arch={','.join(db.get('archetypes', [])[:3])} | {db.get('summary', '')[:130]}"
+                )
+            parsed, did_call = _call_flash_lite_json(
+                "\n".join(lines), schema, key_ring, quota_state, FINAL_FILTER_MODEL, FINAL_FILTER_LEVEL
+            )
+            if did_call:
+                api_calls += 1
+            if not isinstance(parsed, dict):
+                break
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            for v in parsed.get("verdicts") or []:
+                pid = str(v.get("pair_id", "")).strip()
+                verdict = str(v.get("verdict", "")).strip()
+                if pid and verdict in {"keep", "bottleneck_link", "drop"}:
+                    filter_cache[pid] = {
+                        "verdict": verdict,
+                        "reason": str(v.get("reason", ""))[:120],
+                        "model": FINAL_FILTER_MODEL,
+                        "updated_at": now_iso,
+                    }
+
+    kept_cnt = 0
+    btl_cnt = 0
+    dropped_cnt = 0
+
+    filtered_neighbors: dict[str, list[dict]] = {}
+    for doc_id, nb_list in neighbors.items():
+        new_list: list[dict] = []
+        for nb in nb_list:
+            target_id = nb.get("doc_id", "")
+            ph = make_pair_hash("neighbor", doc_id, target_id)
+            rec = filter_cache.get(ph)
+            if rec:
+                v = rec.get("verdict")
+                if v == "drop":
+                    dropped_cnt += 1
+                    continue
+                nb = dict(nb)
+                nb["llm_filtered"] = True
+                nb["filter_verdict"] = v
+                if v == "bottleneck_link":
+                    btl_cnt += 1
+                else:
+                    kept_cnt += 1
+            new_list.append(nb)
+        filtered_neighbors[doc_id] = new_list
+
+    filtered_duplicates: list[dict] = []
+    for dup in duplicates:
+        ph = make_pair_hash("duplicate", dup.get("a", ""), dup.get("b", ""))
+        rec = filter_cache.get(ph)
+        if rec and rec.get("verdict") == "drop":
+            dropped_cnt += 1
+            continue
+        if rec:
+            dup = dict(dup)
+            dup["llm_filtered"] = True
+            dup["filter_verdict"] = rec.get("verdict")
+        filtered_duplicates.append(dup)
+
+    if len(filter_cache) > 2000:
+        trimmed = sorted(
+            filter_cache.items(),
+            key=lambda kv: str(kv[1].get("updated_at", "")),
+            reverse=True,
+        )[:2000]
+        filter_cache = dict(trimmed)
+
+    stats = {
+        "enabled": enabled,
+        "model": FINAL_FILTER_MODEL,
+        "thinking_level": FINAL_FILTER_LEVEL,
+        "borderline_checked": len(capped_candidates),
+        "cache_hits": cache_hits,
+        "api_calls": api_calls,
+        "kept": kept_cnt,
+        "bottleneck_links": btl_cnt,
+        "dropped": dropped_cnt,
+        "bypassed": api_calls == 0,
+    }
+    return filtered_neighbors, filtered_duplicates, filter_cache, stats
+
+
+def search_units_hybrid(
+    query: str,
+    docs: list[dict],
+    dense_vecs: dict | None = None,
+    query_vecs_256: list[list[float]] | None = None,
+    top_k: int = 8,
+    intent: str = "tutor",
+    api_key: str | GeminiKeyRing | None = None,
+    quota_state: dict | None = None,
+    enable_final_filter: bool = True,
+) -> dict:
+    """
+    Hybrid BM25F + MUVERA FDE + Vector Chamfer MaxSim + Outcome-aware RRF retrieval,
+    with conditional gemini-3.5-flash-lite @ HIGH final filtering when borderline.
+    """
+    q_clean = str(query or "").strip()
+    if not docs:
+        return {
+            "query": q_clean,
+            "results": [],
+            "final_filter": {"used": False, "model": FINAL_FILTER_MODEL, "thinking_level": FINAL_FILTER_LEVEL, "reason": "empty_docs"},
+        }
+
+    q_raw_toks = tokenize(q_clean)
+    q_orig_toks, q_syn_toks = _expand_bm25f_tokens(q_raw_toks)
+    q_terms = q_orig_toks + q_syn_toks
+    q_orig_set = set(q_orig_toks)
+    n_docs = max(1, len(docs))
+
+    parsed = []
+    df: Counter = Counter()
+    total_len = 0
+    for d in docs:
+        title_str = f"{d.get('title', '')} {' '.join(d.get('archetypes', []))}"
+        hooks_str = " ".join(d.get("hooks", []))
+        meta_str = f"{' '.join(d.get('concepts', []))} {' '.join(d.get('shifts', []))} {d.get('outcome_label', '')} {d.get('summary', '')}"
+        body_str = d.get("embed_text", "")
+        f_title = Counter(tokenize(title_str))
+        f_hooks = Counter(tokenize(hooks_str))
+        f_meta = Counter(tokenize(meta_str))
+        f_body = Counter(tokenize(body_str))
+        dlen = max(20, sum(f_body.values()) + sum(f_meta.values()))
+        total_len += dlen
+        doc_vocab = set(f_title) | set(f_hooks) | set(f_meta) | set(f_body)
+        for t in doc_vocab:
+            df[t] += 1
+        parsed.append((f_title, f_hooks, f_meta, f_body, dlen))
+    avg_len = max(40.0, total_len / n_docs)
+
+    q_norm_vecs = [slice_mrl256_unit(v) for v in (query_vecs_256 or []) if v]
+    dense_map = dense_vecs or {}
+    proj_tables = build_muvera_projections_256() if q_norm_vecs else None
+    q_fde = compute_muvera_fde_256(q_norm_vecs, proj_tables) if q_norm_vecs else []
+
+    scored: list[dict] = []
+    q_low = normalize_comma_nums(q_clean).lower()
+    for idx, d in enumerate(docs):
+        f_title, f_hooks, f_meta, f_body, dlen = parsed[idx]
+        len_norm = 0.72 + 0.28 * (dlen / avg_len)
+        bm = 0.0
+        if q_low and len(q_low) >= 4 and q_low in f"{d.get('title', '')} {' '.join(d.get('hooks', []))}".lower():
+            bm += 18.0
+        for t in q_terms:
+            pseudo_tf = (
+                4.2 * f_title.get(t, 0)
+                + 3.8 * f_hooks.get(t, 0)
+                + 2.8 * f_meta.get(t, 0)
+                + 2.0 * f_body.get(t, 0)
+            )
+            if pseudo_tf > 0.0:
+                tf_sat = (pseudo_tf * 2.2) / (pseudo_tf + 1.2 * len_norm)
+                idf = math.log((n_docs + 1.0) / (df[t] + 0.5)) + 0.5
+                mult = 1.0 if t in q_orig_set else 0.45
+                bm += tf_sat * idf * mult
+
+        fde_sim = 0.0
+        chamfer = 0.0
+        if q_norm_vecs:
+            doc_vecs_256 = []
+            for uid in d.get("unit_ids", []):
+                raw_v = dense_map.get(uid)
+                if raw_v is not None and len(raw_v) >= MRL_DIM_256:
+                    doc_vecs_256.append(slice_mrl256_unit(list(raw_v)))
+            if doc_vecs_256:
+                doc_fde = compute_muvera_fde_256(doc_vecs_256, proj_tables)
+                fde_sim = max(0.0, sum(a * b for a, b in zip(q_fde, doc_fde)))
+                row_peaks = []
+                for qv in q_norm_vecs:
+                    row_peaks.append(max(max(0.0, sum(a * b for a, b in zip(qv, dv))) for dv in doc_vecs_256))
+                peak_sim = max(row_peaks)
+                mean_max = sum(row_peaks) / len(row_peaks)
+                chamfer = 0.45 * peak_sim + 0.55 * mean_max if len(q_norm_vecs) > 1 else peak_sim
+
+        if not q_terms and not q_norm_vecs:
+            bm = 1.0
+        if bm > 0.0 or chamfer > 0.24:
+            scored.append({
+                "doc_id": d["doc_id"],
+                "title": d.get("title", ""),
+                "subject": d.get("subject", ""),
+                "outcome_label": d.get("outcome_label", ""),
+                "archetypes": d.get("archetypes", []),
+                "bm25f": round(bm, 4),
+                "fde": round(fde_sim, 4),
+                "chamfer": round(chamfer, 4),
+                "doc": d,
+            })
+
+    if not scored:
+        return {
+            "query": q_clean,
+            "results": [],
+            "final_filter": {"used": False, "model": FINAL_FILTER_MODEL, "thinking_level": FINAL_FILTER_LEVEL, "reason": "no_matches"},
+        }
+
+    by_bm = sorted(scored, key=lambda x: x["bm25f"], reverse=True)
+    by_ch = sorted(scored, key=lambda x: x["chamfer"], reverse=True)
+    max_bm = by_bm[0]["bm25f"] or 1.0
+    max_ch = by_ch[0]["chamfer"] or 1.0
+    bm_rank = {x["doc_id"]: i + 1 for i, x in enumerate(by_bm)}
+    ch_rank = {x["doc_id"]: i + 1 for i, x in enumerate(by_ch)}
+
+    for x in scored:
+        rb = (1.0 / (15.0 + bm_rank[x["doc_id"]]) + 0.004 * (x["bm25f"] / max_bm)) if x["bm25f"] > 0 else 0.0
+        rc = (1.0 / (15.0 + ch_rank[x["doc_id"]]) + 0.004 * (x["chamfer"] / max_ch)) if x["chamfer"] > 0 else 0.0
+        rrf = rb + (1.15 * rc if q_norm_vecs else 0.0)
+        cog_mult = 1.0
+        lbl = x.get("outcome_label", "")
+        if intent in {"tutor", "drill"}:
+            if lbl == "BOTTLENECK":
+                cog_mult = 1.08
+            elif lbl == "SPEED_DRILL":
+                cog_mult = 1.04
+            elif lbl == "CRUSHED":
+                cog_mult = 0.98
+        x["rrf"] = round(rrf * cog_mult, 6)
+
+    scored.sort(key=lambda x: (x["rrf"], x["bm25f"]), reverse=True)
+
+    # Conditional gemini-3.5-flash-lite @ HIGH Final Filter ("if required")
+    top1 = scored[0]
+    top2 = scored[1] if len(scored) > 1 else None
+    margin = ((top1["rrf"] - top2["rrf"]) / max(top1["rrf"], 1e-6)) if top2 else 1.0
+    is_decisive = (top2 is None) or (margin >= 0.25 and top1["bm25f"] > 0 and (not q_norm_vecs or top1["chamfer"] >= 0.62))
+    filter_meta = {
+        "used": False,
+        "model": FINAL_FILTER_MODEL,
+        "thinking_level": FINAL_FILTER_LEVEL,
+        "reason": "decisive_top_match" if is_decisive else "disabled_or_no_keys",
+    }
+
+    key_ring = GeminiKeyRing.coerce(api_key) if api_key is not None else GeminiKeyRing([])
+    q_state = quota_state if quota_state is not None else {"date": pacific_today_str(), "exhausted": {}, "models": {}}
+
+    if enable_final_filter and not is_decisive and key_ring.has_usable_keys() and len(scored) >= 2:
+        pool = scored[: min(6, len(scored))]
+        schema = {
+            "type": "OBJECT",
+            "properties": {
+                "keep_ids": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "drop_ids": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "reason": {"type": "STRING"},
+            },
+            "required": ["keep_ids", "drop_ids"],
+        }
+        cand_lines = []
+        for idx, c in enumerate(pool, 1):
+            d = c["doc"]
+            cand_lines.append(
+                f"{idx}. id={d['doc_id']} | [{d.get('subject')}] {d.get('title')} | "
+                f"outcome={d.get('outcome_label') or '-'} | arch={','.join(d.get('archetypes', [])[:3])} | "
+                f"bm25f={c['bm25f']:.2f} | chamfer={c['chamfer']:.3f} | {d.get('summary', '')[:160]}"
+            )
+        prompt = (
+            f"Query: {q_clean}\nIntent: {intent}\n"
+            "Select which borderline candidates truly match the query concept, trap, or calculation archetype (`keep_ids` in priority order) and which are false positives (`drop_ids`).\n\n"
+            + "\n".join(cand_lines)
+        )
+        parsed, did_call = _call_flash_lite_json(
+            prompt, schema, key_ring, q_state, FINAL_FILTER_MODEL, FINAL_FILTER_LEVEL
+        )
+        if did_call and isinstance(parsed, dict):
+            keep_ids = [str(i).strip() for i in (parsed.get("keep_ids") or [])]
+            drop_set = {str(i).strip() for i in (parsed.get("drop_ids") or [])}
+            keep_rank = {did: i for i, did in enumerate(keep_ids)}
+            reranked_pool = [c for c in pool if c["doc_id"] not in drop_set]
+            if not reranked_pool:
+                reranked_pool = list(pool)
+            reranked_pool.sort(key=lambda c: (0 if c["doc_id"] in keep_rank else 1, keep_rank.get(c["doc_id"], 99), -c["rrf"]))
+            for c in reranked_pool:
+                c["llm_verified"] = c["doc_id"] in keep_rank
+            scored = reranked_pool + scored[len(pool):]
+            filter_meta = {
+                "used": True,
+                "model": FINAL_FILTER_MODEL,
+                "thinking_level": FINAL_FILTER_LEVEL,
+                "reason": str(parsed.get("reason", "ambiguous_rrf_margin"))[:140],
+                "kept": len(reranked_pool),
+                "dropped": len(drop_set),
+            }
+
+    return {
+        "query": q_clean,
+        "results": scored[:top_k],
+        "final_filter": filter_meta,
+    }
+
+
 def main() -> None:
     TRACKER_DIR.mkdir(parents=True, exist_ok=True)
     EMBED_SHARDS_DIR.mkdir(parents=True, exist_ok=True)
@@ -2503,7 +3320,7 @@ def main() -> None:
         if use_np_filter:
             row_n = neighbor_mat[i]
             row_hb = has_both[i]
-            thresh_vec = np.where(row_hb, 0.56, 0.18)
+            thresh_vec = np.where(row_hb, GREY_NEIGHBOR_LOW, 0.18)
             cand_indices = np.flatnonzero(row_n >= thresh_vec)
         else:
             cand_indices = range(n_docs)
@@ -2515,15 +3332,15 @@ def main() -> None:
             d2 = docs[j]
             raw_sim = round(float(neighbor_mat[i][j]), 4)
             pair_dense = bool(has_both[i][j])
-            pair_thresh = 0.56 if pair_dense else 0.18
+            pair_thresh = GREY_NEIGHBOR_LOW if pair_dense else 0.18
             if raw_sim < pair_thresh:
                 continue
 
             shared = sorted(c1 & concept_sets[j])
             cl_sim = float(cluster_mat[i][j])
             if (
-                raw_sim >= DUPLICATE_THRESHOLD
-                and cl_sim >= 0.85
+                raw_sim >= GREY_DUP_LOW
+                and cl_sim >= 0.80
                 and d1["subject"] != d2["subject"]
                 and d1["doc_type"] == "chat"
                 and d2["doc_type"] == "chat"
@@ -2537,6 +3354,9 @@ def main() -> None:
                         "score": raw_sim,
                         "shared_concepts": shared[:5],
                     })
+
+            if raw_sim < (0.56 if pair_dense else 0.18) and not shared:
+                continue
 
             cross_bonus = 0.02 if d1["subject"] != d2["subject"] else 0.0
             scored.append((raw_sim + cross_bonus, raw_sim, j, d2, shared, pair_dense))
@@ -2572,11 +3392,15 @@ def main() -> None:
                 "shared_concepts": shared[:5],
                 "target_url": d2["distilled_url"] or d2["raw_url"],
                 "raw_url": d2["raw_url"],
-                "mode": "gemini2+chamfer" if used_dense else "tfidf",
+                "mode": "gemini2+chamfer+bm25f" if used_dense else "bm25f+tfidf",
             })
             if len(top_links) >= 5:
                 break
         neighbors[d1["doc_id"]] = top_links
+
+    neighbors, duplicates, filter_cache, filter_stats = filter_borderline_pairs_with_gemini(
+        neighbors, duplicates, doc_map, api_key, prev_graph, quota_state
+    )
 
     chapter_neighbors = compute_compendium_chapter_neighbors(
         docs, embed_units, dense_vecs, unit_labels, u_mat, doc_slices, valid_unit_ids
@@ -2590,9 +3414,15 @@ def main() -> None:
         atomic_write_text(SYNTHESIS_PATH, synth_md)
 
     graph = {
-        "version": 5,
+        "version": 6,
         "embed_model": EMBED_MODEL,
         "embed_dims": EMBED_DIMS,
+        "bm25f_enabled": True,
+        "muvera_fde_dim": MUVERA_FDE_DIM,
+        "final_filter_model": FINAL_FILTER_MODEL,
+        "final_filter_level": FINAL_FILTER_LEVEL,
+        "final_filter": filter_stats,
+        "filter_cache": filter_cache,
         "numpy_accelerated": np is not None,
         "excluded_subjects": sorted(EXCLUDED_SUBJECTS),
         "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -2618,6 +3448,10 @@ def main() -> None:
                 "raw_url": d["raw_url"],
                 "distilled_url": d["distilled_url"],
                 "concepts": d["concepts"],
+                "archetypes": d.get("archetypes", []),
+                "hooks": d.get("hooks", []),
+                "outcome_label": d.get("outcome_label", ""),
+                "outcomes": d.get("outcomes", {}),
                 "summary": d["summary"][:280],
                 "unit_ids": d["unit_ids"],
                 "unit_labels": {uid: unit_labels.get(uid, "") for uid in d["unit_ids"] if unit_labels.get(uid)},
@@ -2629,11 +3463,13 @@ def main() -> None:
     save_quota_state(quota_state)
 
     print(
-        f"semantic.py complete ({EMBED_MODEL}, Chamfer+MRL768): study_docs={len(docs)}, "
+        f"semantic.py complete ({EMBED_MODEL}, BM25F+Chamfer+MRL768+MUVERA{MUVERA_FDE_DIM}): study_docs={len(docs)}, "
         f"point_cloud_units={len(embed_units)}, gemini_units={len(dense_vecs)}, embed_batches={embed_batches}, "
-        f"clusters={len(clusters)}, duplicates={len(duplicates)}"
+        f"clusters={len(clusters)}, duplicates={len(duplicates)}, "
+        f"final_filter={filter_stats['model']}@{filter_stats['thinking_level']}(checked={filter_stats['borderline_checked']},calls={filter_stats['api_calls']},drops={filter_stats['dropped']})"
     )
 
 
 if __name__ == "__main__":
     main()
+

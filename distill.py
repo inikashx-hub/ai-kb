@@ -147,9 +147,9 @@ COMPENDIUM_MIN_CHARS = 40_000
 CONTEXT_HINT_CHARS = 320
 
 DEFAULT_MODEL_SPECS = [
-    ("gemini-4-hydrogen", "MEDIUM"),
-    ("gemini-3.8-flash", "MEDIUM"),
-    ("gemini-3.6-flash", "MEDIUM"),
+    ("gemini-4-hydrogen", "HIGH"),
+    ("gemini-3.8-flash", "HIGH"),
+    ("gemini-3.6-flash", "HIGH"),
     ("gemini-3.5-flash-lite", "HIGH"),
 ]
 
@@ -162,9 +162,9 @@ MODEL_ALLOWED_LEVELS = {
 }
 
 MODEL_DEFAULT_LEVEL = {
-    "gemini-4-hydrogen": "MEDIUM",
-    "gemini-3.8-flash": "MEDIUM",
-    "gemini-3.6-flash": "MEDIUM",
+    "gemini-4-hydrogen": "HIGH",
+    "gemini-3.8-flash": "HIGH",
+    "gemini-3.6-flash": "HIGH",
     "gemini-3.5-flash-lite": "HIGH",
     "gemini-3.1-flash-lite": "HIGH",
 }
@@ -491,10 +491,10 @@ def parse_model_specs() -> list[tuple[str, str]]:
             lvl = lvl.strip().upper()
         else:
             m = tok
-            lvl = MODEL_DEFAULT_LEVEL.get(m, "MEDIUM")
+            lvl = MODEL_DEFAULT_LEVEL.get(m, "HIGH")
         allowed = MODEL_ALLOWED_LEVELS.get(m)
         if allowed and lvl not in allowed:
-            lvl = "LOW" if lvl == "MINIMAL" and "LOW" in allowed else MODEL_DEFAULT_LEVEL.get(m, "MEDIUM")
+            lvl = "LOW" if lvl == "MINIMAL" and "LOW" in allowed else MODEL_DEFAULT_LEVEL.get(m, "HIGH")
         specs.append((m, lvl))
     return specs or list(DEFAULT_MODEL_SPECS)
 

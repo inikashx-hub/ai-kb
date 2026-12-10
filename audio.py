@@ -39,6 +39,7 @@ AUDIO_MANIFEST_OUT = OUT_AUDIO_DIR / "manifest.json"
 REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
 BRANCH = os.environ.get("GITHUB_REF_NAME", os.environ.get("KB_BRANCH", "main"))
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+B2_BASE_URL = os.environ.get("KB_B2_BASE_URL", "").strip().rstrip("/")
 
 EXCLUDED_SUBJECTS = {
     s.strip().lower()
@@ -48,9 +49,9 @@ EXCLUDED_SUBJECTS = {
 
 # AA-optimized scripting chain: saves 100% of gemini-4-hydrogen's 20 RPD for distill/precache
 SCRIPT_SPECS_DEFAULT = [
-    ("gemini-3.6-flash", "LOW"),
-    ("gemini-3.5-flash-lite", "MEDIUM"),
-    ("gemini-3.8-flash", "LOW"),
+    ("gemini-3.6-flash", "HIGH"),
+    ("gemini-3.5-flash-lite", "HIGH"),
+    ("gemini-3.8-flash", "HIGH"),
 ]
 MODEL_ALLOWED_LEVELS = {
     "gemini-4-hydrogen": {"LOW", "MEDIUM", "HIGH", "XHIGH"},
@@ -70,7 +71,7 @@ TTS_MODELS = [
 ]
 
 TTS_SLEEP_SEC = float(os.environ.get("TTS_SLEEP_SEC", "23.0"))
-RETENTION_DAYS = 7
+RETENTION_DAYS = max(1, int(os.environ.get("AUDIO_RETENTION_DAYS", "365")))
 
 SCRIPT_SCHEMA = {
     "type": "OBJECT",
@@ -172,10 +173,10 @@ def parse_script_specs() -> list[tuple[str, str]]:
             m, lvl = m.strip(), lvl.strip().upper()
         else:
             m = tok
-            lvl = dict(SCRIPT_SPECS_DEFAULT).get(m, "LOW")
+            lvl = dict(SCRIPT_SPECS_DEFAULT).get(m, "HIGH")
         allowed = MODEL_ALLOWED_LEVELS.get(m)
         if allowed and lvl not in allowed:
-            lvl = "LOW" if "LOW" in allowed else "MEDIUM"
+            lvl = "HIGH" if "HIGH" in allowed else "MEDIUM"
         out.append((m, lvl))
     return out or list(SCRIPT_SPECS_DEFAULT)
 
@@ -550,16 +551,41 @@ def save_compressed_audio(wav_bytes: bytes, out_stem: Path) -> Path:
     return wav_path
 
 
-def prune_old_audio(manifest: dict) -> None:
+def apply_b2_urls_to_manifest(manifest: dict, b2_base_url: str = B2_BASE_URL) -> None:
+    clean_b2 = (b2_base_url or "").strip().rstrip("/")
+    for tr in manifest.get("tracks", []):
+        rel = (tr.get("rel_path") or tr.get("pages_path") or "").lstrip("/")
+        if not rel:
+            continue
+        tr["rel_path"] = rel
+        if clean_b2:
+            b2_url = f"{clean_b2}/{rel}"
+            tr["storage"] = "b2"
+            tr["pages_path"] = ""
+            tr["b2_url"] = b2_url
+            tr["raw_url"] = b2_url
+        else:
+            tr["storage"] = "repo"
+            tr["pages_path"] = rel
+            tr["raw_url"] = f"{RAW_BASE}/{rel}"
+            tr.pop("b2_url", None)
+
+
+def prune_old_audio(manifest: dict, b2_mode: bool | None = None) -> None:
+    if b2_mode is None:
+        b2_mode = bool(B2_BASE_URL)
     cutoff = (date.today() - timedelta(days=RETENTION_DAYS)).isoformat()
     kept_tracks = []
     active_files = set()
     for tr in manifest.get("tracks", []):
         if tr.get("date", "") >= cutoff:
-            fpath = Path(tr.get("rel_path", ""))
-            if fpath.is_file():
+            rel = (tr.get("rel_path") or tr.get("pages_path") or "").lstrip("/")
+            fpath = Path(rel) if rel else Path("__missing__")
+            has_remote_b2 = b2_mode and (tr.get("storage") == "b2" or bool(tr.get("b2_url")))
+            if fpath.is_file() or has_remote_b2:
                 kept_tracks.append(tr)
-                active_files.add(fpath.name)
+                if rel:
+                    active_files.add(fpath.name)
     for f in OUT_AUDIO_DIR.glob("*"):
         if f.name == "manifest.json":
             continue
@@ -590,19 +616,28 @@ def main() -> None:
     if not enabled or not api_key.has_usable_keys():
         print("audio.py: skipped (disabled or missing GEMINI_API_KEY).")
         prune_old_audio(manifest)
+        apply_b2_urls_to_manifest(manifest, B2_BASE_URL)
+        AUDIO_MANIFEST_TRACKER.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
         AUDIO_MANIFEST_OUT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
         return
 
     if len(api_key) > 1:
         print(f"audio.py: loaded {len(api_key)} Gemini API key(s) for automatic fallback.")
 
+    b2_mode = bool(B2_BASE_URL)
     already_today = manifest.get("last_generated_date") == today_str and any(
-        t.get("date") == today_str and Path(t.get("rel_path", "")).is_file()
+        t.get("date") == today_str
+        and (
+            Path((t.get("rel_path") or t.get("pages_path") or "").lstrip("/")).is_file()
+            or (b2_mode and (t.get("storage") == "b2" or bool(t.get("b2_url"))))
+        )
         for t in manifest.get("tracks", [])
     )
     if already_today and not force_audio:
         print(f"audio.py: already generated audio for {today_str}; reusing cached tracks.")
         prune_old_audio(manifest)
+        apply_b2_urls_to_manifest(manifest, B2_BASE_URL)
+        AUDIO_MANIFEST_TRACKER.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
         AUDIO_MANIFEST_OUT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
         return
 
@@ -683,6 +718,7 @@ def main() -> None:
         manifest["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     prune_old_audio(manifest)
+    apply_b2_urls_to_manifest(manifest, B2_BASE_URL)
     AUDIO_MANIFEST_TRACKER.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     AUDIO_MANIFEST_OUT.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     save_quota_state(quota_state)

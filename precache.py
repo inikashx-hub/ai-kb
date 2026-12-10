@@ -88,13 +88,13 @@ DEFAULT_EXAM = (
 # - MEDIUM (32.8% #1 GDP.pdf, 4.5x faster than 3.8-flash:HIGH) for KB chapter pattern extraction
 SYNTH_SPECS_DEFAULT = [
     ("gemini-4-hydrogen", "HIGH"),
-    ("gemini-3.8-flash", "MEDIUM"),
+    ("gemini-3.8-flash", "HIGH"),
     ("gemini-3.6-flash", "HIGH"),
 ]
 PATTERN_SPECS_DEFAULT = [
-    ("gemini-4-hydrogen", "MEDIUM"),
-    ("gemini-3.8-flash", "MEDIUM"),
-    ("gemini-3.6-flash", "MEDIUM"),
+    ("gemini-4-hydrogen", "HIGH"),
+    ("gemini-3.8-flash", "HIGH"),
+    ("gemini-3.6-flash", "HIGH"),
 ]
 
 MODEL_ALLOWED_LEVELS = {
@@ -312,7 +312,7 @@ def _clamp_thinking_level(model: str, lvl: str) -> str:
     if not allowed or lvl in allowed:
         return lvl
     if lvl not in LEVEL_ORDER:
-        fallback = "MEDIUM" if "MEDIUM" in allowed else sorted(allowed)[0]
+        fallback = "HIGH" if "HIGH" in allowed else ("MEDIUM" if "MEDIUM" in allowed else sorted(allowed)[0])
         print(f"[WARN] Unknown thinkingLevel {lvl!r} for {model}; using {fallback}")
         return fallback
     idx = LEVEL_ORDER.index(lvl)
@@ -336,7 +336,7 @@ def parse_model_specs(env_name: str, defaults: list[tuple[str, str]]) -> list[tu
             m, lvl = m.strip(), lvl.strip().upper()
         else:
             m = tok
-            lvl = default_levels.get(m, "MEDIUM")
+            lvl = default_levels.get(m, "HIGH")
         if not m:
             continue
         lvl = _clamp_thinking_level(m, lvl)

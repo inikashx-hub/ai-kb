@@ -348,6 +348,7 @@ textarea:focus {
   font-weight: 600;
   line-height: 1.35;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .meta {
@@ -355,6 +356,7 @@ textarea:focus {
   color: var(--muted);
   margin-top: 4px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .meta.ok-txt {
@@ -513,6 +515,7 @@ th {
 /* Search Helpers */
 .search-bar-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
   align-items: center;
@@ -520,7 +523,8 @@ th {
 
 .search-bar-row input {
   margin-bottom: 0;
-  flex: 1;
+  flex: 1 1 220px;
+  min-width: 180px;
 }
 
 .q-hit-box {
@@ -531,15 +535,31 @@ th {
   border-radius: 8px;
   font-size: 0.82rem;
   line-height: 1.45;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .q-hit-item {
   padding: 6px 0;
   border-bottom: 1px dashed var(--border);
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.q-hit-item > :first-child {
+  min-width: 0;
+  flex: 1 1 200px;
+  overflow-wrap: anywhere;
+}
+
+.q-hit-item .btns {
+  width: auto;
+  flex-shrink: 0;
 }
 
 .q-hit-item:last-child {

@@ -1,6 +1,6 @@
 # Semantic Cluster: General Awareness · Unclustered
 > Cross-Folder Subjects: general-awareness | Docs: 1
-> Core Concepts: document, rbi, monetary, policy, 224, qs, banking, financial
+> Core Concepts: document, 1, rbi, monetary, policy, 224, qs, 2
 > Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/general-awareness-unclustered.md
 
 ## [general-awareness] document

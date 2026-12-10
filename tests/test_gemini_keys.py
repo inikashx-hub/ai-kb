@@ -436,6 +436,14 @@ class GeminiRotationIntegrationTests(unittest.TestCase):
         )
         self.assertNotIn("gemini-4-hydrogen", disabled)
 
+    def test_default_effort_specs_are_high(self):
+        self.assertTrue(all(lvl == "HIGH" for _, lvl in distill.DEFAULT_MODEL_SPECS))
+        self.assertTrue(all(lvl == "HIGH" for lvl in distill.MODEL_DEFAULT_LEVEL.values()))
+        self.assertTrue(all(lvl == "HIGH" for _, lvl in precache.SYNTH_SPECS_DEFAULT))
+        self.assertTrue(all(lvl == "HIGH" for _, lvl in precache.PATTERN_SPECS_DEFAULT))
+        self.assertTrue(all(lvl == "HIGH" for _, lvl in semantic.SYNTH_SPECS_DEFAULT))
+        self.assertTrue(all(lvl == "HIGH" for _, lvl in audio.SCRIPT_SPECS_DEFAULT))
+
 
 if __name__ == "__main__":
     unittest.main()

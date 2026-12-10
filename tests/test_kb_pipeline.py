@@ -311,6 +311,221 @@ class TestDistillDecisionsGating(unittest.TestCase):
             self.assertTrue(quota_state["exhausted"].get("gemini-decision-1"))
 
 
+class TestSemanticHybridUpgrade(unittest.TestCase):
+    def test_extract_seg_cognitive_tags_and_tokenize(self):
+        seg = {
+            "solved_subtypes": [
+                "Ratio Mixture [Clean]",
+                "Alligation Replacement [Slow]",
+                "Profit Markup Trap [Wrong]",
+            ],
+            "thought_shifts": [
+                {"subtype": "Commission Slab", "habit": "Assume x=100", "trigger": "Separate fixed slab"},
+            ],
+            "mistakes": [{"topic": "maths", "error": "off by one", "action": "check base"}],
+        }
+        cog = semantic.extract_seg_cognitive_tags(seg)
+        self.assertEqual(cog["clean"], 1)
+        self.assertEqual(cog["slow"], 1)
+        self.assertEqual(cog["wrong"], 2)
+        self.assertEqual(cog["outcome_label"], "BOTTLENECK")
+        self.assertIn("Ratio Mixture", cog["archetypes"])
+        self.assertIn("Commission Slab", cog["archetypes"])
+
+        toks = semantic.tokenize("RBI PSL limit ₹2,00,000 in 2026")
+        self.assertIn("200000", toks)
+        self.assertIn("rbi", toks)
+        self.assertIn("psl", toks)
+
+    def test_muvera_fde_256_and_bm25f_similarity(self):
+        proj = semantic.build_muvera_projections_256()
+        v1 = semantic.slice_mrl256_unit([1.0 if i == 0 else 0.0 for i in range(768)])
+        v2 = semantic.slice_mrl256_unit([1.0 if i == 1 else 0.0 for i in range(768)])
+        fde = semantic.compute_muvera_fde_256([v1, v2], proj)
+        self.assertEqual(len(fde), semantic.MUVERA_FDE_DIM)
+        norm = sum(x * x for x in fde) ** 0.5
+        self.assertAlmostEqual(norm, 1.0, places=4)
+
+        docs = [
+            {
+                "doc_id": "d1",
+                "title": "RBI Monetary Policy SDF",
+                "archetypes": ["SDF vs MSF"],
+                "hooks": ["Standing Deposit Facility collateral rule"],
+                "concepts": ["rbi", "mpc", "sdf"],
+                "shifts": [],
+                "outcome_label": "BOTTLENECK",
+                "summary": "Standing deposit facility rate",
+                "embed_text": "Standing Deposit Facility removes collateral requirement under RBI MPC.",
+                "unit_ids": ["u1"],
+            },
+            {
+                "doc_id": "d2",
+                "title": "Standing Deposit Collateral Notes",
+                "archetypes": ["MPC Corridor"],
+                "hooks": ["RBI liquidity absorption without g-sec"],
+                "concepts": ["rbi", "mpc", "liquidity"],
+                "shifts": [],
+                "outcome_label": "SPEED_DRILL",
+                "summary": "Monetary policy corridor",
+                "embed_text": "Reserve Bank monetary corridor liquidity absorption without collateral.",
+                "unit_ids": ["u2"],
+            },
+        ]
+        bm_vecs, vocab = semantic.build_bm25f_dicts(docs)
+        self.assertEqual(len(bm_vecs), 2)
+        self.assertTrue(any(k in vocab for k in ("monetary", "mpc", "collateral")))
+
+    def test_filter_borderline_pairs_bypass_cache_and_flash_lite_high(self):
+        from unittest import mock
+
+        doc_map = {
+            "a": {"doc_id": "a", "sha1": "s1", "subject": "maths", "title": "Profit Loss", "summary": "Markup trap", "outcome_label": "BOTTLENECK", "archetypes": ["Markup"]},
+            "b": {"doc_id": "b", "sha1": "s2", "subject": "english", "title": "Verb Agreement", "summary": "Singular vs plural", "outcome_label": "CRUSHED", "archetypes": ["Grammar"]},
+            "c": {"doc_id": "c", "sha1": "s3", "subject": "reasoning", "title": "Ratio Coding", "summary": "Shared ratio logic", "outcome_label": "SPEED_DRILL", "archetypes": ["Ratio"]},
+        }
+        # Decisive high-confidence link (0.81) -> 0 API calls even with a key
+        decisive_nb = {"a": [{"doc_id": "c", "score": 0.81, "shared_concepts": ["ratio"]}]}
+        q_state = {"date": semantic.pacific_today_str(), "exhausted": {}, "models": {}}
+        out_nb, _, cache, stats = semantic.filter_borderline_pairs_with_gemini(
+            decisive_nb, [], doc_map, "AIzaFakeKey123", {}, q_state
+        )
+        self.assertTrue(stats["bypassed"])
+        self.assertEqual(stats["api_calls"], 0)
+        self.assertEqual(len(out_nb["a"]), 1)
+
+        # Borderline grey-zone link (0.52) -> triggers gemini-3.5-flash-lite @ HIGH with responseSchema
+        borderline_nb = {
+            "a": [
+                {"doc_id": "b", "score": 0.52, "shared_concepts": []},
+                {"doc_id": "c", "score": 0.54, "shared_concepts": ["ratio"]},
+            ]
+        }
+
+        class FakeResp:
+            def __init__(self, payload: dict):
+                self._b = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._b
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        import hashlib
+        def pair_hash(x, y):
+            c1, c2 = sorted([x, y])
+            raw = f"neighbor|{c1}:{doc_map[c1]['sha1']}|{c2}:{doc_map[c2]['sha1']}|{semantic.FINAL_FILTER_MODEL}"
+            return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+        ph_ab = pair_hash("a", "b")
+        ph_ac = pair_hash("a", "c")
+
+        captured_reqs = []
+
+        def fake_urlopen(req, timeout=45):
+            captured_reqs.append(json.loads(req.data.decode("utf-8")))
+            return FakeResp({
+                "candidates": [{
+                    "content": {
+                        "parts": [{
+                            "text": json.dumps({
+                                "verdicts": [
+                                    {"pair_id": ph_ab, "verdict": "drop", "reason": "No conceptual overlap"},
+                                    {"pair_id": ph_ac, "verdict": "bottleneck_link", "reason": "Shared ratio cognitive bridge"},
+                                ]
+                            })
+                        }]
+                    }
+                }]
+            })
+
+        with mock.patch.object(semantic.urllib.request, "urlopen", side_effect=fake_urlopen):
+            filtered_nb, _, new_cache, stats2 = semantic.filter_borderline_pairs_with_gemini(
+                borderline_nb, [], doc_map, "AIzaFakeKey123", {}, q_state
+            )
+
+        self.assertEqual(stats2["api_calls"], 1)
+        self.assertEqual(stats2["dropped"], 1)
+        self.assertEqual(stats2["bottleneck_links"], 1)
+        self.assertEqual(len(filtered_nb["a"]), 1)
+        self.assertEqual(filtered_nb["a"][0]["doc_id"], "c")
+        self.assertTrue(filtered_nb["a"][0]["llm_filtered"])
+        self.assertEqual(captured_reqs[0]["generationConfig"]["thinkingConfig"]["thinkingLevel"], "HIGH")
+        self.assertEqual(captured_reqs[0]["generationConfig"]["responseMimeType"], "application/json")
+
+        # Second run with cached graph spends 0 API calls
+        _, _, _, stats3 = semantic.filter_borderline_pairs_with_gemini(
+            borderline_nb, [], doc_map, "AIzaFakeKey123", {"filter_cache": new_cache}, q_state
+        )
+        self.assertEqual(stats3["api_calls"], 0)
+        self.assertEqual(stats3["cache_hits"], 2)
+
+    def test_search_units_hybrid_outcome_weighting_and_bypass(self):
+        docs = [
+            {
+                "doc_id": "d_crushed",
+                "title": "Ratio Basics Drill",
+                "subject": "maths",
+                "archetypes": ["Simple Ratio"],
+                "hooks": ["Divide 100 in 2:3"],
+                "concepts": ["ratio"],
+                "shifts": [],
+                "outcome_label": "CRUSHED",
+                "summary": "Basic ratio split",
+                "embed_text": "Ratio basic division problems",
+                "unit_ids": [],
+            },
+            {
+                "doc_id": "d_bottleneck",
+                "title": "Ratio Mixture Bottle-Neck",
+                "subject": "maths",
+                "archetypes": ["Mixture Replacement"],
+                "hooks": ["Assume total=x trap"],
+                "concepts": ["ratio", "mixture"],
+                "shifts": ["Assume x=100 -> Fix total parts"],
+                "outcome_label": "BOTTLENECK",
+                "summary": "Ratio mixture cognitive trap",
+                "embed_text": "Ratio mixture replacement cognitive bottleneck trap",
+                "unit_ids": [],
+            },
+        ]
+        res = semantic.search_units_hybrid("ratio trap", docs, intent="tutor", enable_final_filter=False)
+        self.assertTrue(res["results"])
+        self.assertEqual(res["results"][0]["doc_id"], "d_bottleneck")
+        self.assertFalse(res["final_filter"]["used"])
+
+    def test_sidx_catalog_emits_cognitive_outcomes_and_2branch_instructions(self):
+        build_kb = load_build_kb()
+        rendered = build_kb.render_grouped_catalog_text(
+            "Mini Search Catalog (<=28KB Direct Content Router)",
+            [
+                {
+                    "subject": "english",
+                    "title": "Adjectives",
+                    "meta": "1 part(s), 20KB",
+                    "outcome": "BOTTLENECK",
+                    "archetypes": ["Latinate 'to' Trap", "Double Comparative"],
+                    "sections": ["1.5 Latinate Comparatives"],
+                    "numbers": ["1.5"],
+                    "prompts": ['Preferable "than" trap'],
+                    "keywords": ["preferable", "senior"],
+                    "urls": ["https://example.com/adj-p1.md"],
+                    "part_hints": {},
+                }
+            ],
+        )
+        self.assertIn("COGNITIVE PRIORITY", rendered)
+        self.assertIn("BRANCH A", rendered)
+        self.assertIn("BRANCH B", rendered)
+        self.assertIn("Out:BOTTLENECK", rendered)
+        self.assertIn("Arch:Latinate 'to' Trap/Double Comparative", rendered)
+
+
 if __name__ == "__main__":
     unittest.main()
+
 

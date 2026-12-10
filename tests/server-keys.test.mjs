@@ -49,7 +49,8 @@ test("resolveThinkingLevelForModel preserves XHIGH on Gemini 4 Hydrogen/Neon and
   assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-3.6-flash"), "MINIMAL");
   assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-4-hydrogen"), "LOW");
   assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-4-neon"), "LOW");
-  assert.equal(resolveThinkingLevelForModel("unknown", "gemini-4-hydrogen"), "MEDIUM");
+  assert.equal(resolveThinkingLevelForModel("unknown", "gemini-4-hydrogen"), "HIGH");
+  assert.equal(resolveThinkingLevelForModel(undefined, "gemini-4-hydrogen"), "HIGH");
 });
 
 test("error classifiers distinguish nested 503 overload, 404 unavailable models, 429 quota, auth, and schema errors", () => {

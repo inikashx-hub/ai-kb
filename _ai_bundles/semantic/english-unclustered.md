@@ -1,7 +1,7 @@
-# Semantic Cluster: Adjective Vs. Adverb (Copular Verbs &  Ly Adjectives) / Compound & Nominalized Adjectives / Confused Adjective Pairs (Elder/Older, Farther/Further, Later/Latter)
+# Semantic Cluster: English · Unclustered
 > Cross-Folder Subjects: english | Docs: 2
 > Core Concepts: adjective vs. adverb (copular verbs & -ly adjectives), compound & nominalized adjectives, confused adjective pairs (elder/older, farther/further, later/latter), degrees of comparison & illogical comparisons, latinate comparatives & absolute adjectives, osascomp order & syntactic placement, participial adjectives (-ing vs. -ed), quantifiers & determiners (few/little, fewer/less, each/every)
-> Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/adjective-vs-adverb-copular-verbs-ly-adjectives-compound-nominalized-adjectives-confused-adjective-pairs-elder-older-farther-further-later-latter.md
+> Cluster URL: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/semantic/english-unclustered.md
 
 ## [english] Adjectives
 - **Summary:** Comprehensive grammar reference covering six major categories of adjective errors for competitive exams: degrees of comparison, adjective vs. adverb confusion, determiners/quantifiers, syntactic positioning, participial adjectives (-ing vs. -ed), and commonly confused pairs. Key exam traps include illogical comparisons, Latinate -ior adjectives taking 'to', countability rules (few/little, fewer/less), OSASCOMP ordering, and hyphenated singular compound adjectives.

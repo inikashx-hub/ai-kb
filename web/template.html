@@ -61,8 +61,8 @@
         <div class="tutor-header-controls">
           <select id="tutorDepthSelect" aria-label="Reasoning depth">
             <option value="LOW">Fast (LOW)</option>
-            <option value="MEDIUM" selected>Balanced (MEDIUM)</option>
-            <option value="HIGH">Deep (HIGH)</option>
+            <option value="MEDIUM">Balanced (MEDIUM)</option>
+            <option value="HIGH" selected>Deep (HIGH)</option>
             <option value="XHIGH">Max (XHIGH)</option>
           </select>
           <button type="button" class="batch-btn" id="tutorToggleSideBtn" aria-expanded="false">/btw Side Q</button>
@@ -291,6 +291,7 @@
       <div class="search-bar-row">
         <input class="search" id="docSearchBox" type="search" placeholder="Ask or search (e.g. 'commission >20k where x=100 fails', 'Kisan')..." aria-label="Search study repository" />
         <button type="button" class="idx-btn copy-btn" id="deepSearchBtn" title="Run MUVERA FDE + Multi-Vector Chamfer + RRF + MMR">Deep Search</button>
+        <button type="button" class="good-btn" id="aiStudioRouteBtn" title="Run Step-1 Mini Search Catalog Router (Flash-Lite @ HIGH or Offline BM25F) for Google AI Studio">AI Studio Route</button>
         <button type="button" id="photoSearchBtn" title="Search using a question photo or screenshot">Photo</button>
         <input type="file" id="photoSearchInput" accept="image/*" class="hidden" />
       </div>

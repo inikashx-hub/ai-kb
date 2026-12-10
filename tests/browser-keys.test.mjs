@@ -51,11 +51,13 @@ test('buildBrowserAttemptSequence cascades keys 1..N per model before falling ba
   assert.equal(findNextCascadeIndex(seq, 0, { status: 404 }, new Set()), 2);
 });
 
-test('resolveThinkingLevelForModel maps XHIGH on 3.x to HIGH and MINIMAL on 4.x to LOW', () => {
+test('resolveThinkingLevelForModel maps XHIGH on 3.x to HIGH, MINIMAL on 4.x to LOW, and defaults to HIGH', () => {
   assert.equal(resolveThinkingLevelForModel('XHIGH', 'gemini-4-hydrogen'), 'XHIGH');
   assert.equal(resolveThinkingLevelForModel('XHIGH', 'gemini-3.8-flash'), 'HIGH');
   assert.equal(resolveThinkingLevelForModel('MINIMAL', 'gemini-3.5-flash-lite'), 'MINIMAL');
   assert.equal(resolveThinkingLevelForModel('MINIMAL', 'gemini-4-hydrogen'), 'LOW');
+  assert.equal(resolveThinkingLevelForModel('', 'gemini-4-hydrogen'), 'HIGH');
+  assert.equal(resolveThinkingLevelForModel('unknown', 'gemini-3.8-flash'), 'HIGH');
 });
 
 test('extractNonThoughtText and URL builders produce valid endpoints', () => {
