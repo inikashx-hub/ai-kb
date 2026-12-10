@@ -8,9 +8,9 @@
       "folded_active_rel": "chats/english/Adjectives.md",
       "folded_active_seg_count": 1,
       "folded_active_sha1": "74313c55ee7a38bff936aa83794a61c7fa36db99",
-      "output_sig": "302b3f0242415ad4f332654d901ec1c7e547ef68",
+      "output_sig": "c962a83d13a66c386e3d085907343e58f99e21aa",
       "path": "core/topic-mastery/sbi-po/english/adjectives.md",
-      "updated_at": "2026-12-10T15:00:32Z",
+      "updated_at": "2026-12-10T15:41:36Z",
       "base_master_md": "",
       "frozen_sig": "",
       "frozen_count": 0
@@ -126,5 +126,5 @@
       "updated_at": "2026-12-07T05:54:32Z"
     }
   },
-  "updated_at": "2026-12-10T15:00:45Z"
+  "updated_at": "2026-12-10T15:42:45Z"
 }
