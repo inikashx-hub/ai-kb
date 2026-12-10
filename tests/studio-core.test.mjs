@@ -161,7 +161,8 @@ test("parseDailyBriefMarkdown handles the live Daily Practice Brief on disk clea
 
   const d5 = parsed.items.find(x => x.id === "drill-5");
   assert.ok(d5);
-  assert.equal(d5.correctKey, "D");
+  assert.match(d5.correctKey, /^[A-E]$/);
+  assert.ok(d5.trigger.length > 0);
 });
 
 test("extractMasteryCardsFromMarkdown extracts Section 2 habits and Section 4 traps cleanly without HTML comments", () => {

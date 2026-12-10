@@ -2,280 +2,190 @@
 
 
 ---
-## FILE: `distilled/Fixing GitHub Actions Workflow Errors.md`
-<!-- Q-MAP: Q1: `.github/workflows/build-pdfs.yml | Q2: `render.py` (Tokenization, Merge, >1 MB Delete &… | Q3: `Code.gs` & Deploy Order -->
+## FILE: `distilled/kb/document-bf3fcd-ch16-geography-national-pa-e9cc71-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Protected Areas & Wildlife Habitats — 46 Qs (31.1%) | Q2: Physical, Riverine, Island & Climate Geography — 37… | Q3: Infrastructure, Energy, Dams, Ports & Airports — 35… | Q4: Agriculture, Minerals, Production Statistics &… | Q5: Ramsar Sites, Wetlands & Coastal Conservation — 12… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: Superlative & Rank-Order Traps: Examiners routinely… | Q2: Negative-Exclusion ("NOT in") Questions: Seen in… | Q3: Name-Alike & Dual-State Confusion: | Q4: Current-Affairs Disguised as Static GK: Questions… | Q5: High-Yield Revision Checklist -->
 
-# Fixing GitHub Actions Workflow Errors (Distilled)
+# Pattern Analysis: 16. Geography, National Parks & Ramsar (document)
 
-> **Source:** `chats/Fixing GitHub Actions Workflow Errors.md` | **Updated:** 2026-11-28 | **Engine:** `gemini-4-hydrogen`
+## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
----
+This chapter comprises **148 questions** spanning eight examination cycles (2019–2026). The year-by-year distribution shows a clear structural evolution from broad static geography to current-affairs-anchored environmental and infrastructural geography:
 
-## TL;DR
-Fixes a GitHub Actions + Google Apps Script (GAS) AI Studio PDF pipeline—resolving Ubuntu 26.04 WeasyPrint deprecations, PEP 668 errors, GAS lock starvation, and MathJax v3 SVG rendering—and upgrades it to incremental turn-only rendering (`Option A`). By hashing turn prefixes and merging deltas via `pypdf`, follow-up renders cut GitHub Actions minutes by **75%–90%+** and Git history bloat by **~98%**.
-
----
-
-## Key Concepts, Rules & Formulas
-
-* **Platform Quotas & Limits:**
-  * **GitHub Actions (Free, Private):** **2,000 min/month**, **500 MB** artifacts, **20** concurrent jobs, **4 vCPUs / 16 GB RAM / 14 GB SSD**, **1,000 req/hr** (`GITHUB_TOKEN`). `GET /contents/{path}` fails (`403 too_large`) **> 1 MB** (`PUT` allows 100 MB).
-  * **GAS (Consumer):** **6 min/exec** (220s time guard), **90 min/day** triggers, **20,000 URL Fetch/day**, **50 MB** `UrlFetchApp`/`DriveApp` cap (~**20–35 MB** practical `doPost` JSON/base64 V8 ceiling).
-* **Ubuntu 26.04 & PEP 668:** `libgdk-pixbuf2.0-0` is removed. Install `libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola` + `fc-cache -f`, and pass `--break-system-packages` to `pip` in CI.
-* **GAS Auth & Lock Optimization:** Deploy as **Execute as: Me**, **Who has access: Anyone** via `/exec` (never `/dev`). Use `CacheService` (300s TTL) for scan exclusivity; restrict `LockService` (`waitLock(10000)`) to atomic `PropertiesService` writes.
-* **LaTeX & MathJax v3:** Pin `mathjax-full@3` with `SVG({ fontCache: 'none' })`. Keep `height: auto` off inline math SVGs to preserve `ex` alignment. Stash code blocks and math (`$$...$$`, `\(...\)`, `$...$`) into `\uE000M{i}\uE001` tokens *before* text regexes or CommonMark parsing.
-* **Incremental Turn Hashing (`Option A`):** GAS stores `tc` (turn count) and `th` (SHA-256 of `turns[0..tc-1]`):
-  * `prefixHash === th` & `fullTc === tc` → rename/timestamp update only (**0 GH min**).
-  * `prefixHash === th` & `fullTc > tc` & PDF **< 15 MB** → `mode: 'append'` (renders `turns.slice(tc)`, fetches old PDF, merges with `pypdf`; **~0.7 min** vs. 2.5–9+ min).
-  * Existing PDF **>= 15 MB** → `mode: 'new_part'` (keeps `Part 1`, writes `Part 2.pdf`).
-  * `prefixHash !== th` or missing PDF → `mode: 'full'`.
+* **2019 (45 Qs | 30.4%):** Peak volume driven by high-frequency static location questions across insurance, RBI Grade B, and banking exams (`Q104–Q148`). Dominated by one-liner National Parks, Tiger Reserves, Dams, Power Stations, and Airports.
+* **2020 (9 Qs | 6.1%):** Pandemic-compressed cycle (`Q95–Q103`) focusing on marquee infrastructure (`Q95` Atal Tunnel, `Q103` General Aviation Terminal) and core National Parks/Tiger Reserves (`Q96`, `Q98`, `Q99`, `Q102`).
+* **2021 (16 Qs | 10.8%):** Pivot toward renewable energy infrastructure (`Q82` Omkareshwar floating solar, `Q87` solar textile mill) and the start of **Ramsar/Wetland** focus (`Q81` 1st Wetland Conservation Center, `Q85` 50th Ramsar anniversary).
+* **2022 (22 Qs | 14.9%):** Surge in **Ramsar & Coastal Conservation** (`Q65`, `Q68` Blue Flag beaches, `Q74` Ramsar 1971, `Q78` 47th Ramsar site), geopolitics/border geography (`Q63` Chabahar, `Q64` ILP, `Q67` Chumbi Valley), and statutory wildlife rules (`Q71` Section 38V).
+* **2023 (12 Qs | 8.1%):** Shift to environmental terminology and niche static data (`Q46` GLOF, `Q48` Miyawaki, `Q49` Night Sky Sanctuary, `Q54` 2nd largest Ramsar site, `Q55` Cheetah extinction year).
+* **2024 (15 Qs | 10.1%):** Strong tilt toward **Current Affairs Geography**—oceanographic naming (`Q30`), maritime law (`Q35` UNCLOS), port cargo rankings (`Q40` Paradip), IUCN mangrove ratings (`Q41`), and Wetland City Accreditation (`Q44`).
+* **2025 (21 Qs | 14.2%):** High-density testing of **Marine Protected Areas & Peninsular Ecology** (`Q17–Q20`), agricultural production rankings (`Q27–Q28`), cyclones/typhoons (`Q11`, `Q15`), and mountain/river geography (`Q21`, `Q26`).
+* **2026 (8 Qs | 5.4%):** Compact, high-precision set blending current static GK (`Q1` Bhu-Aadhaar ULPIN, `Q2` Alluri Sitarama Raju Airport, `Q3` Udaipur Jheel Ramsar, `Q8` Project Cheetah) with strategic world geography (`Q6` Strait of Hormuz) and Ramsar superlatives (`Q7` Sundarban).
 
 ---
 
-## Final Working Code / Config / Decisions ONLY
+## 2. Question-Setting Archetypes & Exact Share
 
-### 1. `.github/workflows/build-pdfs.yml`
-```yaml
-name: Build AI Studio PDFs
-on:
-  workflow_dispatch:
-permissions:
-  contents: write
-concurrency:
-  group: ai-studio-pdf-renderer
-  cancel-in-progress: false
-jobs:
-  render:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-noto-color-emoji fonts-noto-core fonts-symbola
-          fc-cache -f
-      - run: python3 -m pip install --break-system-packages -q weasyprint markdown-it-py pygments beautifulsoup4 requests pypdf
-      - run: npm install --no-save --prefix /tmp/mj mathjax-full@3
-      - env:
-          GAS_WEBHOOK_URL: ${{ secrets.GAS_WEBHOOK_URL }}
-          GAS_SECRET: ${{ secrets.GAS_SECRET }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPO: ${{ github.repository }}
-        run: python3 render.py
-```
+Every question in the 148-question bank maps to one of five recurring examiner archetypes:
 
-### 2. `render.py` (Tokenization, Merge, >1 MB Delete & Retry)
-* **MathJax Node bridge:** `TeX({ packages: AllPackages })` + `SVG({ fontCache: 'none' })`; log `proc.returncode`/`proc.stderr` on failure (`timeout=120`).
-* **Tokenize safely:** Stash fenced/inline code first, then `$$...$$`, `\( ... \)`, and `$...$` (`(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)`), then restore code before Markdown parsing.
-* **Incremental merge & >1 MB deletion:** Fetch `existingPdfId` via `doPost` (`action: 'get_pdf'`), stitch with `PdfWriter().append(old)` + `append(delta)`, and use `"Cont. · Page " counter(page) " of " counter(pages)` footers. Resolve large job SHAs locally before `DELETE`:
-```python
-p = subprocess.run(['git', 'rev-parse', f'HEAD:{rel_path}'], text=True, capture_output=True, timeout=10)
-sha = p.stdout.strip() if p.returncode == 0 else None
-```
-* **Webhook retries (`timeout=180`):** Retry up to 4× with `attempt * 15`s backoff on `lock timeout` / `timed out`; wrap `resp.json()` in `try/except`.
+1. **Protected Areas & Wildlife Habitats — 46 Qs (31.1%)**
+   * *Scope:* National Parks, Tiger Reserves, Wildlife Sanctuaries, Biosphere Reserves, Bird/Zoological Parks, and Marine Protected Areas.
+   * *Examples:* `Q4` (Kamlang WLS), `Q8` (Kuno NP), `Q9` (Betla NP), `Q13` (Khangchendzonga NP), `Q14` (Sariska TR), `Q16` (Pachmarhi BR), `Q17–Q19` (Gahirmatha, Fudam Marine, Dr. Salim Ali Bird Sanctuary), `Q22` (Tungareshwar WLS), `Q38` (Halliday WLS), `Q42` (Hanle Dark Sky Reserve), `Q43` (Pench TR), `Q53` (Nilgiri BR), `Q56` (Orang NP), `Q58` (Namdapha NP), `Q71` (Pilibhit TR), `Q92` (Satpura NP), `Q99` (Panna NP), `Q104–Q147` (16 Qs in 2019 including Manas, Kaziranga, Nokrek, Amrabad, Kawal).
 
-### 3. `Code.gs` & Deploy Order
-* **`cleanTextArtifacts_`:** Stash code/math tokens, apply `text.replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')`, then restore.
-* **`doPost` guards:** Verify `expectedTc === prev.tc` on `append` to reject stale deltas; skip trashing `prev.p` when `payload.mode === 'new_part'`.
-* **Deploy order:** Commit workflow + `render.py` → update `Code.gs` → **Deploy → Manage deployments → Edit → New version** → run `requeueAllPastChats()` once.
+2. **Physical, Riverine, Island & Climate Geography — 37 Qs (25.0%)**
+   * *Scope:* Rivers, lakes, mountain peaks/passes, islands, straits, volcanoes, cyclones, climate patterns, and geopolitical borders.
+   * *Examples:* `Q5` (Mount Kamet), `Q6` (Strait of Hormuz), `Q11` (Typhoon Ragasa), `Q12` (21 islands in Gulf of Mannar), `Q15` (Cyclone Montha), `Q21` (Mount Makalu), `Q23` (Ring of Fire), `Q25` (Lakshadweep inhabited island), `Q26` (Beas river), `Q30` (Indian Ocean seamounts/ridges), `Q34` & `Q51` (El Niño/La Niña), `Q35` (UNCLOS 200 Nm), `Q36` (Mount Ruang), `Q37` (Kolleru Lake), `Q46` (GLOF), `Q59` (Minicoy), `Q64` (ILP), `Q67` (Chumbi Valley), `Q70` (Hunga-Tonga), `Q72` (Cyclone Asani), `Q79` (Krem Puri cave), `Q90` (Umling La), `Q91` (Tropic of Cancer), `Q109` (Kosi), `Q115–Q116` (Damdama Lake, Mahanadi).
+
+3. **Infrastructure, Energy, Dams, Ports & Airports — 35 Qs (23.6%)**
+   * *Scope:* Hydropower/nuclear/thermal/solar plants, dams, seaports, airports, tunnels, bridges, and inland waterways.
+   * *Examples:* `Q1` (Bhu-Aadhaar ULPIN), `Q2` (Alluri Sitarama Raju Airport), `Q10` & `Q82` (Omkareshwar Floating Solar), `Q40` (Paradip Port), `Q45` & `Q62` (NW-1), `Q47` (Nagapattinam–Kankesanthurai distance), `Q57` (INS Khukri), `Q63` (Chabahar Port), `Q69` (Mahatma Gandhi Setu), `Q80` (Tapovan Vishnugad), `Q83` (Mormugao Port), `Q84` (Guru Ram Dass Jee Airport), `Q95` (Atal Tunnel), `Q97` (Kudankulam), `Q101` (Ranapratap Sagar), `Q108` & `Q112` (Bhakra Nangal), `Q114` (Chenani-Nashri), `Q121` (Darlipali), `Q122` & `Q128` (Lakhwar Dam), `Q135` (Kaleshwaram), `Q136` (Kaiga).
+
+4. **Agriculture, Minerals, Production Statistics & Regional Misc. — 18 Qs (12.2%)**
+   * *Scope:* Top producing states/countries, mineral reserves, research institutes, census data, and famous landmarks.
+   * *Examples:* `Q24` (Varkala), `Q27` (Top palm oil state), `Q28` (Top lentils state), `Q29` (Central Sericultural Research Institute), `Q31` (Botswana diamond), `Q33` (Top 5 zinc countries), `Q39` (Kannauj Perfume Capital), `Q48` (Miyawaki method), `Q52` (Millet production exclusion), `Q60` (MP diamond mines), `Q75` & `Q148` (Tulip Garden J&K), `Q86` (Malerkotla), `Q88` (2011 Census rural population), `Q94` (USA crude oil), `Q110–Q111` (Jute, WB rice), `Q119` (Tashigang polling station).
+
+5. **Ramsar Sites, Wetlands & Coastal Conservation — 12 Qs (8.1%)**
+   * *Scope:* Newly designated Ramsar sites, area rankings, Ramsar Convention history/accreditation, Blue Flag beaches, and mangrove conservation.
+   * *Examples:* `Q3` (Udaipur Jheel, Bihar), `Q7` (Largest Ramsar site: Sundarban), `Q32` (Highest wetland area: Gujarat), `Q41` (IUCN coastal mangroves), `Q44` (Wetland City Accreditation: Indore, Bhopal, Udaipur), `Q54` (2nd largest Ramsar site: Vembanad Kol), `Q65` (Kovalam & Eden Blue Flag), `Q68` (Minicoy Thundi & Kadmat Blue Flag), `Q74` (Ramsar Convention 1971), `Q78` (47th Ramsar site), `Q81` (1st Wetland Conservation Center, Chennai), `Q85` (50th anniversary).
 
 ---
 
-## Gotchas & Pitfalls
-* **Path & YAML Casing:** Path must be exact lowercase `.github/workflows/build-pdfs.yml` with `workflow_dispatch:` indented 2 spaces; `.github/build-pdfs.yml` or `.GitHub/` causes `422` trigger errors.
-* **Workflow Re-runs (`↻`):** Re-running an old run executes its original commit SHA; trigger a **new** `workflow_dispatch` after committing fixes.
-* **Unpinned `mathjax-full`:** Installing v4 breaks `/js/` requires (moved to `cjs/`/`mjs/`), silently producing gray `.math-fallback` boxes.
-* **Regex & Currency:** Using `\s+\*` instead of `[ \t]+\*` collapses newlines (`:\n* item` → `:* item`). Omitting `(?!\d)` or space lookarounds breaks `$50`–`$100` currency text.
-* **>1 MB Jobs & Part 1 Deletion:** Without `git rev-parse`, >1 MB `jobs/*.json` fail deletion and re-render forever. Unconditionally trashing `prev.p` in `doPost` deletes `Part 1` on `new_part` rollover.
+## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-
----
-## FILE: `distilled/Optimizing Two-Step LLM Routing.md`
-
-# Optimizing Two-Step LLM Routing (Distilled)
-
-> **Source:** `chats/Optimizing Two-Step LLM Routing.md` | **Updated:** 2026-11-27 | **Engine:** `gemini-4-hydrogen`
+| Exam Tier | Dominant Question Style | Key Differentiators & Cited Examples |
+| :--- | :--- | :--- |
+| **PO Mains** *(IBPS PO, SBI PO, RRB PO)* | **Current-Linked Technical & Multi-Statement** | Tests numerical precision (`Q1` 14-digit ULPIN, `Q12` 21 islands, `Q35` 200 Nm EEZ, `Q40` 145.38 MT cargo, `Q47` 60 Nm, `Q82` 600 MW), statutory/institutional depth (`Q41` IUCN, `Q46` GLOF, `Q71` Sec 38V WPA 1972), statement-based questions (`Q78`), and agricultural/resource rankings (`Q27–Q29`, `Q94`). |
+| **Clerk Mains** *(IBPS Clerk, SBI Clerk, RBI Asst.)* | **Direct Location + Match/Exclusion Sets** | Heavy reliance on state/UT mapping of Parks, Sanctuaries, and Dams (`Q9`, `Q16`, `Q22`, `Q43`, `Q56`, `Q96`, `Q101–Q102`, `Q144–Q147`). SBI Clerk Mains uniquely features clustered sets (`Q17–Q20` Marine Protected Areas & state landmarks; `Q21–Q26` physical geography) and historical wildlife facts (`Q55` Cheetah extinct 1952). |
+| **RRB** *(RRB Clerk/OA, RRB Scale 1)* | **One-Liner Current Static Recall** | Focuses on recently tagged Ramsar sites (`Q3` Udaipur Jheel), state-specific sanctuaries/lakes (`Q4` Kamlang, `Q37` Kolleru, `Q38` Halliday, `Q49` Changthang), volcanic/climatic news (`Q36` Mt. Ruang, `Q70` Hunga-Tonga, `Q72` Asani), and direct numerical static GK (`Q85` 50th Ramsar anniversary, `Q88` 833.1M rural population). |
 
 ---
 
-## TL;DR
-Build a $0, unlimited-file RAG pipeline in Google AI Studio Playground by pairing a public GitHub repo (`inikashx-hub/ai-kb`) with **URL Context** in a **Tiered Hybrid** architecture (1-turn static Subject Packs or 2-turn `llms.txt` → content-hashed Cold bundles `<=35 KB`). Automate ingestion from Google Drive via a 3-phase Google Apps Script (GAS) pipeline that converts chats to Markdown, batches private GitHub Actions PDF builds, and debounces `[kb]`/`[core]` syncs every 4 hours.
+## 4. Recurring Examiner Traps & Elimination Rules
+
+1. **Superlative & Rank-Order Traps:** Examiners routinely test the *2nd* or *3rd* rank rather than the 1st—e.g., `Q5` (Mount Kamet, *3rd*-highest in India), `Q21` (Mount Makalu, *5th* tallest in the world), `Q31` (*2nd*-largest diamond), `Q54` (*2nd*-largest Ramsar site: Vembanad Kol, vs. `Q7` largest: Sundarban), `Q117` (*2nd*-highest tiger state: Karnataka). **Rule:** Always memorize Top-3 rankings for peaks, Ramsar sites, and tiger/mineral states.
+2. **Negative-Exclusion ("NOT in") Questions:** Seen in `Q26` (river *not* in Deccan: Beas), `Q33` (*not* among top 5 zinc producers: Mexico), `Q52` (state *not* in millet production: West Bengal), and `Q64` (ILP *not* mandatory in which NE state). **Rule:** Group regional lists (Deccan vs. Himalayan rivers; 4 ILP states: Arunachal, Nagaland, Manipur, Mizoram) to spot the odd one out immediately.
+3. **Name-Alike & Dual-State Confusion:**
+   * *Udaipur Jheel* (`Q3`, Bihar) vs. *Udaipur* city (`Q44`, Rajasthan WCA).
+   * *Dr. Salim Ali Bird Sanctuary* (`Q19`, Goa) vs. Salim Ali National Park (J&K).
+   * *Pench Tiger Reserve* (`Q43`, Maharashtra—also spans MP).
+   * *Kamlang* (`Q4`, `Q132`, Arunachal Pradesh) vs. *Kawal* (`Q147`, Telangana).
+   * *Omkareshwar* (`Q10`, `Q82`, Madhya Pradesh—recurring across 2021 and 2025).
+4. **Current-Affairs Disguised as Static GK:** Questions like `Q1` (Bhu-Aadhaar), `Q8` (Kuno NP), `Q37` (Kolleru Lake), `Q49` (Changthang WLS), and `Q61` (Sariska fire) appear purely static but were triggered by news events within 6–12 months of the exam. **Rule:** Whenever a park, lake, or volcano appears in the news (fires, Ramsar tags, eruptions, translocations), lock down its **state, river/border, and statutory status**.
 
 ---
 
-## Key Concepts, Rules & Formulas
+## 5. High-Yield Revision Checklist
 
-* **AI Studio URL Context Ceilings:**
-  * **20 URLs max/request**; **34 MB/URL** hard cap, but Playground truncates files above **~35–45 KB**. Never auto-crawls URLs found inside another URL in the same turn.
-  * GitHub Raw CDN caches `/main/` URLs for **~5 minutes**; content-hashing Cold files (`cold-<group>.<8-char-md5>.md`) forces fresh fetches once `llms.txt` updates.
-* **Bundle & Indexing Thresholds (`build-kb.py`):**
-  * `MAX_COLD_BYTES = 35_000` (split target `MAX_PART_BYTES - 1500`), `MAX_RECENT_FILE_BYTES = 25_000`, `MAX_RECENT_TOTAL_BYTES = 40_000`, `RECENT_DAYS = 14`. Allowed: `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, `.py`, `.ts`, `.js`.
-  * **1-Turn Packs (`packs-list.txt`):** Hash-free `_ai_bundles/packs/<name>-p<idx>.md` (`<250 KB`, `~3–7` URLs, always `<20`). **2-Turn Routing:** Turn 1 pins `hot-core.md`, `hot-recent.md`, `llms.txt` → model outputs **1–8** Cold URLs in one fenced `text` block → paste in Turn 2.
-  * **Chapter-Aware Splitting:** Extracts `(num, title)` TOC from first `25,000` chars; `match_known_chapter()` updates active chapter only after `answer:` appears and only when `len(hits) == 1` (excluding `answer:`, `?`, ` exam `), carrying `## [Chapter Context: <title>]` onto continuation chunks.
-* **Scaling, Quotas & GAS 3-Phase Debouncing:**
-  * **Quotas:** Public `ai-kb` Actions = unlimited; private `AI-Studio-pdf-worker` = **2,000 min/mo** (jobs round up to full minutes; batching + `actions/cache` cuts 50 chats/day from `3,000` to `~180–360 min/mo`). GAS = **90 min/day**, **6 min/run**, **20,000 UrlFetch/day**, **500 KB** `ScriptProperties` (~230 B/chat ≈ 2,000 chats).
-  * **Phase 1 (MD, 120s guard):** Incremental scan (`modifiedDate > sinceIso` with **5-min overlap**); parses `chunkedPrompt.chunks` or `contents`, merges consecutive same-role/type items, wraps thoughts in `<details>`, formats timestamps `YYYY-MM-DD HH:MM UTC`.
-  * **Phase 2 (PDF, 190s guard):** **25 min** idle debounce, **4h** batch dispatch (max 6 runs/day), `MAX_SINGLE_PDF_BYTES = 15 MB`.
-  * **Phase 3 (KB Sync, 240s guard):** **15 min** idle debounce, **4h** batch commit (`KB_MAX_BATCH_FILES = 25`). `[kb]` → `chats/<path>/<name>.md`, `[core]` → `core/<name>.md`; any `KB`/`[KB]` folder syncs all nested items.
+* [ ] **Ramsar & Wetlands:** Memorize all newly added Ramsar sites (e.g., `Q3` Udaipur Jheel), Top-3 largest sites (Sundarban `Q7`, Vembanad Kol `Q54`), state with highest wetland area (Gujarat `Q32`), Wetland City Accreditation nominees (`Q44`), and Ramsar 1971 baseline (`Q74`, `Q85`).
+* [ ] **National Parks, Tiger Reserves & Marine PAs:** Focus on Northeast India (`Q4` Kamlang, `Q13` Khangchendzonga, `Q56` Orang, `Q58` Namdapha, `Q120` Manas, `Q124` Singphan, `Q129` Trishna, `Q145–Q146`), Central/Peninsular India (`Q8` Kuno, `Q16` Pachmarhi, `Q43` Pench, `Q92` Satpura, `Q98–Q99` Kanha/Panna, `Q134` Ratapani), and Marine Protected Areas (`Q17–Q18` Gahirmatha, Fudam, Gulf of Mannar `Q12`, `Q125`).
+* [ ] **Ports, Waterways & Energy Infrastructure:** Revise NW-1 Prayagraj–Haldia (`Q45`, `Q62`), top cargo port Paradip (`Q40`), international ports (Chabahar `Q63`, Kankesanthurai `Q47`), floating solar/hydropower/nuclear plants (Omkareshwar `Q10`/`Q82`, Tapovan `Q80`, Kudankulam `Q97`, Kaiga `Q136`), and major dams (`Q101`, `Q108`, `Q122`).
+* [ ] **Physical & Climate Geography:** Cover major straits (`Q6` Hormuz), Pacific/Indian Ocean phenomena (`Q23` Ring of Fire, `Q34` El Niño/La Niña, `Q35` UNCLOS 200 Nm), recent cyclones/volcanoes (`Q11`, `Q15`, `Q36`, `Q70`, `Q72`), and Deccan vs. Himalayan river origins/inter-river lakes (`Q26`, `Q37`, `Q116`).
+* [ ] **Agriculture & Production Leaders:** Update current Top-3 state/global producers for palm oil (`Q27`), lentils/pulses (`Q28`), millets (`Q52`), rice (`Q111`), zinc (`Q33`), and crude oil (`Q94`), plus key research institutes (`Q29`).
 
 ---
-
-## Final Working Code / Config / Decisions ONLY
-
-**Playground & Turn-1 Pin:** Set **URL context = ON**, **Grounding with Google Search = OFF**. Paste in User Turn 1:
-```text
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms.txt
-```
-
-**Custom Packs (`packs.json`, strict JSON `fnmatch` wildcards) + Workflow (`.github/workflows/build-kb.yml`):**
-```json
-{
-  "economy-and-schemes": ["ch01-*", "ch03-*", "ch04-*"],
-  "math-and-core": ["core", "study-chats"]
-}
-```
-```yaml
-on:
-  push:
-    branches: ["main"]
-    paths: ["chats/**", "core/**", "build-kb.py", "packs.json"]
-  workflow_dispatch:
-permissions: { contents: write }
-jobs:
-  build-bundles:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - run: python3 build-kb.py
-      - run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add _ai_bundles/
-          git diff --staged --quiet || (git commit -m "chore: rebuild AI knowledge bundles [skip ci]" && git push)
-```
-
-**PDF Worker Cache (`.github/workflows/build-pdfs.yml`):** Cache `/tmp/apt-cache`, `~/.cache/pip`, and `/tmp/mj/node_modules` (`mathjax-full@3`) via `actions/cache@v4`, installing WeasyPrint/Pango/Emoji fonts with `apt-get -o Dir::Cache::Archives=/tmp/apt-cache`.
-
-**GAS Config, Secrets & Entrypoints:** Store `GITHUB_TOKEN`, `AI_KB_TOKEN` (`Contents: Read & write` on `ai-kb`), and `CALLBACK_SECRET` in `ScriptProperties`. Manual triggers: `flushPendingPdfsNow()`, `flushKbSyncNow()`, `requeueAllPastChats()`.
-```javascript
-const CONFIG = {
-  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
-  MD_FOLDER_NAME: 'AI Studio Markdown', PDF_FOLDER_NAME: 'AI Studio PDF',
-  GITHUB_OWNER: 'inikashx-hub', GITHUB_REPO: 'AI-Studio-pdf-worker', GITHUB_BRANCH: 'main',
-  KB_GITHUB_OWNER: 'inikashx-hub', KB_GITHUB_REPO: 'ai-kb', KB_GITHUB_BRANCH: 'main',
-  KB_FOLDER_NAME: 'KB', KB_TAG_REGEX: /\[kb\]/i, KB_CORE_TAG_REGEX: /\[core\]/i,
-  KB_IDLE_MINUTES: 15, KB_BATCH_HOURS: 4, KB_MAX_BATCH_FILES: 25,
-  PDF_IDLE_MINUTES: 25, PDF_BATCH_HOURS: 4, MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024
-};
-```
-
----
-
-## Gotchas & Pitfalls
-* **URL Context Constraints:** URLs placed only in System Instructions are never fetched—always include them in a **User** message. Use `raw.githubusercontent.com` (never `/blob/`), and never push private data to public `ai-kb`.
-* **Action Loops & Repo Bloat:** Enable *Read and write permissions* in Repo Settings → Actions; keep `paths:` + `[skip ci]`, batch commits (4h), and never commit `.pdf` files.
-* **Index & JSON Limits:** If `llms.txt` nears `~30–35 KB`, drop `Preview:` lines or use a 2-level index; `packs.json` disallows comments and trailing commas.
-* **GAS & Drive Quirks:** Drive treats `/` in a folder name literally (`.split('/')` required). `formatTurnsMd_` drops `image_b64`/`image_drive` items; PDFs/Google Docs inside `[KB]` folders do not sync. Never use `Deploy → New deployment` (breaks `GAS_WEBHOOK_URL`)—always edit the existing deployment.
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
 
 
 ---
-## FILE: `distilled/README.md`
+## FILE: `distilled/kb/document-bf3fcd-ch09-mous-partnerships-acq-a13df2-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Banking, Fintech & Insurance Partnerships — 42 Qs… | Q2: Bilateral/Multilateral Agreements, Trade Deals & MDB… | Q3: Corporate, Defence, Energy & Tech Partnerships — 24… | Q4: M&A, Equity Stakes, Bank Amalgamations & Rebranding… | Q5: Govt–Academia–Institutional Collaborations &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Swapped PSB / DFI Pair" Trap | Q2: The "Multilateral Lender Role" Trap (World Bank vs… | Q3: The "Parent Group vs. Operating Subsidiary" Trap | Q4: The "Similar Trade Pact / Acronym" Trap | Q5: The "Second-Order Metric" Trap (Cost, Tenure, or… | Q5: High-Yield Revision Checklist -->
 
-# Knowledge Base (Distilled)
+# Pattern Analysis: 9. MoUs, Partnerships & Acquisitions (document)
 
-> **Source:** `chats/README.md` | **Engine:** `none`
+## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
+
+Chapter 9 comprises **135 questions** across 2019–2026, making it one of the highest-yielding Current Affairs chapters in banking and regulatory Mains exams.
+
+| Year | Q Count | Share | Q# Range | Dominant Thematic Focus |
+| :--- | :---: | :---: | :---: | :--- |
+| **2026** | 6 | 4.4% | Q1–Q6 | RBI 9.99% equity caps, PSB–defence/AI/M&A MoUs, UPI merchant expansion |
+| **2025** | 18 | 13.3% | Q7–Q24 | Defence/shipbuilding indigenization, IIT/NITI tech portals, ADB loans, CEPA/ECTA |
+| **2024** | 16 | 11.9% | Q25–Q40 | Green/blue finance ($500M IFC lines), PSB–DFI co-lending, critical minerals, UPI |
+| **2023** | 24 | 17.8% | Q41–Q64 | EV financing ($1B SIDBI–WB), Tata Group restructuring, decarbonization, FTAs |
+| **2022** | 15 | 11.1% | Q65–Q79 | Mega M&As (ZEE–Sony, HSBC–L&T), corporate rebranding, EVs, sports tie-ups |
+| **2021** | 18 | 13.3% | Q80–Q97 | Insurtech/fintech tie-ups, EV manufacturing, social impact bonds, rebranding |
+| **2020** | 9 | 6.7% | Q98–Q106 | PSB mega-amalgamation, ed-tech/skill tie-ups, healthcare/infra acquisitions |
+| **2019** | 29 | 21.5% | Q107–Q135 | Bank/NBFC mergers, ADB/World Bank state loans, co-branded cards, sponsorships |
+
+**Structural Shift (2019 → 2026):**
+* **2019–2020** prioritized domestic bank amalgamations (Q98, Q120, Q128, Q130), state-level ADB/World Bank infra loans (Q110, Q111, Q134), and brand ambassador/sports tie-ups (Q118, Q119, Q123).
+* **2021–2023** pivoted sharply toward **EV ecosystems** (Q53, Q55, Q66, Q69, Q85, Q90), **corporate consolidation & rebranding** (Q56, Q72, Q75, Q79, Q92), and **bilateral FTAs** (Q41, Q57).
+* **2024–2026** reflects India’s strategic priorities: **UPI globalization via NIPL** (Q3, Q20, Q36), **defence & space co-production** (Q8, Q15, Q21, Q27, Q39), **critical minerals** (Q35), **green/renewable co-lending** (Q28, Q37, Q38), and **AI/digital public infrastructure** (Q6, Q11).
+
+---
+
+## 2. Question-Setting Archetypes & Exact Share
+
+All 135 questions fall into five distinct archetypes:
+
+1. **Banking, Fintech & Insurance Partnerships — 42 Qs (31.1%)**
+   * *Scope:* Co-branded credit cards, co-lending MoUs, bancassurance, UPI cross-border tie-ups, and AI/digital banking collaborations.
+   * *Exact Q#s:* Q2, Q3, Q5, Q6, Q7, Q12, Q19, Q20, Q22, Q25, Q34, Q36, Q37, Q38, Q44, Q47, Q49, Q51, Q53, Q55, Q69, Q70, Q73, Q78, Q82, Q84, Q87, Q88, Q90, Q99, Q100, Q102, Q105, Q108, Q123, Q124, Q126, Q127, Q129, Q131, Q133, Q135.
+
+2. **Bilateral/Multilateral Agreements, Trade Deals & MDB Loans — 30 Qs (22.2%)**
+   * *Scope:* FTAs (CEPA/ECTA), World Bank/ADB/IFC loan lines, ISRO international pacts, and country-to-country mineral/agri/defence MoUs.
+   * *Exact Q#s:* Q4, Q8, Q9, Q13, Q16, Q17, Q18, Q23, Q24, Q27, Q28, Q32, Q35, Q39, Q41, Q57, Q60, Q76, Q80, Q81, Q83, Q95, Q97, Q104, Q107, Q110, Q111, Q122, Q125, Q134.
+
+3. **Corporate, Defence, Energy & Tech Partnerships — 24 Qs (17.8%)**
+   * *Scope:* B2B manufacturing JVs, aviation/defence production transfers, decarbonization pacts, IT contracts, and unicorn/infra deals.
+   * *Exact Q#s:* Q15, Q21, Q26, Q29, Q33, Q42, Q46, Q48, Q50, Q58, Q59, Q61, Q62, Q66, Q71, Q85, Q86, Q89, Q106, Q109, Q113, Q114, Q116, Q117.
+
+4. **M&A, Equity Stakes, Bank Amalgamations & Rebranding — 22 Qs (16.3%)**
+   * *Scope:* RBI-approved bank stake acquisitions (up to 9.99%), CCI merger approvals, PSU/bank amalgamations, IPO stake sales, and brand renamings.
+   * *Exact Q#s:* Q1, Q30, Q43, Q56, Q63, Q64, Q65, Q72, Q74, Q75, Q77, Q79, Q92, Q93, Q98, Q101, Q112, Q115, Q120, Q128, Q130, Q132.
+
+5. **Govt–Academia–Institutional Collaborations & Sports/Brand Sponsorships — 17 Qs (12.6%)**
+   * *Scope:* Ministries/NITI Aayog partnering with IITs/IISc/universities, ed-tech tie-ups, and BCCI/IOA/marathon sponsorships.
+   * *Exact Q#s:* Q10, Q11, Q14, Q31, Q40, Q45, Q52, Q54, Q67, Q68, Q91, Q94, Q96, Q103, Q118, Q119, Q121.
 
 ---
 
-# Knowledge Base
+## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-
----
-## FILE: `distilled/document.md`
-<!-- Q-MAP: #1: Monetary Policy & Liquidity Norms | #2: Capital Requirements & Net Owned Funds (NOF) | #3: PSL Targets & Financial Ceilings | #4: Flagship Pension & Inclusion Schemes | #5: RBI Digital Infrastructure & Subsidiaries | #6: Consolidated Entities & Joint Ventures | #7: Corporate, Tax & International HQ Quick-Map -->
-
-# Banking & Insurance General Awareness Compendium (Distilled)
-
-> **Source:** `chats/document.md` | **Engine:** `gemini-3.6-flash`
+| Exam Tier | Q Count (Share) | Question Complexity & Examiner Focus |
+| :--- | :---: | :--- |
+| **PO Mains** *(IBPS PO, SBI PO, RRB PO/Scale 1)* | **53 Qs (39.3%)** | **Granular & Quantitative:** Tests exact stake caps (Q1, Q43: 9.99%; Q74: 6%), deal valuations (Q75: $425M; Q71: ₹60,000 cr; Q132: ₹31 cr), loan amounts & program names (Q23: $350M ADB SMILE; Q28: $500M Axis–IFC; Q32: $500M HDFC–IFC), statement-based MoUs (Q62: IBM–IndiaAI), and JV founding partners (Q131: RXIL). |
+| **Clerk Mains** *(SBI Clerk, IBPS Clerk, RRB Clerk/OA)* | **60 Qs (44.4%)** | **Direct Partner Identification:** One-liner "Who partnered with whom?" format focusing on flagship portals/initiatives (Q11: IIT Madras VISTAAR; Q8: ISRO–ESA; Q21: TASL–Dassault; Q36: GPay–NPCI), PSB–DFI co-lending (Q37, Q38), FTAs (Q16, Q57), and sponsorships (Q14, Q40). Occasionally tests exact counts/costs (Q13: ₹391 cr; Q56: 7 firms). |
+| **RRB** *(Subset of PO/Clerk above: 8 PO + 9 Clerk/OA)* | **17 Qs (12.6%)** | **Rural, Agri, MSME & Domestic Focus:** Heavily skewed toward rural/SHG financing (Q32), agri-tech & cooperatives (Q30: IFFCO; Q48: Amazon Kisan–ICAR; Q87: Dvara–IFFCO Tokio cattle tag), MSME/aviation SMEs (Q33: Airbus–SIDBI), domestic cards/apps (Q47, Q88, Q89), and water/dam institutes (Q31: Jal Shakti–IISc). |
+| **Regulatory / Insurance / Other** *(RBI Gr B/Asst, LIC, NABARD, ESIC)* | **22 Qs (16.3%)** | **Policy, Infra & Financial Inclusion:** Focuses on industry-academia sustainability schools (Q51), overseas corporate capex (Q50), bilateral aid/ports (Q107, Q122, Q125), and bank/NBFC mergers (Q120, Q128). |
 
 ---
 
-## TL;DR
-A consolidated quantitative and regulatory reference sheet distilling monetary policy ratios, Priority Sector Lending (PSL) targets, capital thresholds, digital transaction ceilings, taxation rules, and key institutional frameworks for banking and insurance exams.
+## 4. Recurring Examiner Traps & Elimination Rules
 
-## Key Concepts, Rules & Formulas
+1. **The "Swapped PSB / DFI Pair" Trap**
+   * *Pattern:* Examiners frequently test near-identical MoUs signed in the same window by different PSBs or DFIs.
+   * *Examples:* **PNB** signed with **IREDA** for renewable energy (Q37), whereas **Bank of Baroda** signed with **REC** for power/infra (Q38). Similarly, **LIC** got RBI nod for **9.99% in ICICI Bank** (Q1), while **SBIFML** got **9.99% in IndusInd Bank** (Q43).
+   * *Elimination Rule:* Anchor each PSB to its specific DFI/target partner (PNB–IREDA; BoB–REC; BoB–Mizuho Q5; PNB–BHASHINI Q6).
 
-### Monetary Policy & Liquidity Norms
-* **Statutory Liquidity Ratio (SLR):** Maintained daily; ceiling 40% (baseline 18%).
-* **Inflation Target:** CPI inflation target is 4% (tolerance band: 2% to 6%).
-* **Lending & Money Market:** External benchmark lending rates must reset at least once every **3 months**. Cheque validity is **3 months**. Certificate of Deposit (CD) min **₹1 lakh** (min maturity 7 days); Commercial Paper (CP) min **₹5 lakh** (max maturity 270 days).
+2. **The "Multilateral Lender Role" Trap (World Bank vs. ADB vs. IFC)**
+   * *Pattern:* Mixing up which multilateral institution funded which sector or entity.
+   * *Examples:* **World Bank** backs sovereign/state resilience, DIPAM advisory, and SIDBI/NITI EV risk-sharing funds (Q53, Q55, Q69, Q81, Q104, Q134). **ADB** backs sovereign logistics (SMILE, Q23), Pacific private-sector ocean impact (Q24), and state power/road corridors (Q110, Q111). **IFC** (World Bank's private-sector arm) specifically funds **private Indian banks/HFCs** like Axis Bank (Q28) and HDFC (Q32, Q95).
+   * *Elimination Rule:* If the borrower is a **private bank/HFC**, eliminate ADB and default to **IFC**; if it is a **state govt or SIDBI guarantee fund**, choose **World Bank** or **ADB** based on sector.
 
-### Capital Requirements & Net Owned Funds (NOF)
-* **Small Finance Banks (SFBs):** Min ₹200 crore paid-up capital (on-tap); ₹100 crore for UCB-to-SFB voluntary conversion.
-* **NBFCs & ARCs:** NBFC min NOF **₹10 crore** (by March 2027); Asset Reconstruction Companies (ARCs) min NOF **₹1,000 crore** for IBC Resolution Applicants. Infrastructure Finance Companies (IFCs) min NOF **₹300 crore** ($\ge75\%$ in infra loans).
-* **Payment Entities:** Non-bank BBPOU min net worth **₹25 crore**; New Umbrella Entity (NUE) paid-up capital **₹500 crore** (net worth ₹300 crore).
+3. **The "Parent Group vs. Operating Subsidiary" Trap**
+   * *Pattern:* Options list both the parent conglomerate and the specific subsidiary.
+   * *Examples:* **NPCI International (NIPL)** handles cross-border UPI deals (Q3, Q20, Q36), not domestic NPCI alone; **Tata Advanced Systems (TASL)** signed the Dassault Rafale deal (Q21), **Tata Sons** bought Tejas Networks (Q93), **Tata Group** bought Wistron (Q63), and **Tata Projects** won the Parliament bid (Q106); **Reliance Industries** owns Campa (Q40).
+   * *Elimination Rule:* Match the vertical to the exact legal entity (Defence = TASL; Infra = Tata Projects; UPI Global = NIPL).
 
-### PSL Targets & Financial Ceilings
-* **PSL Targets:** SFBs: **75%** of ANBC; Urban Co-operative Banks (UCBs): **60%**. Collateral-free agri loans ceiling: **₹1.6 lakh**. PSL Education limits: **₹10 lakh** (India), **₹20 lakh** (abroad). Crop loan subvention up to **₹3 lakh** at 7%.
-* **Transaction Ceilings:** LRS limit: **USD 2,50,000/FY**. Indo-Nepal Remittance: **₹50,000/txn**. Bulk Term Deposit: **₹3 crore+** (SCBs), **₹1 crore+** (LABs).
-* **UPI & Digital Rules:** Tax/IPO/Retail Direct: **₹5 lakh/txn**; UPI Lite: **₹500/txn** (max wallet ₹5,000); UPI123Pay & ATM Cash: **₹10,000/txn**. Zero MDR on RuPay Credit Card UPI $\le ₹2,000$. IMPS limit: **₹5 lakh**. DRT & SARFAESI recovery min threshold: **₹20 lakh**. CRILC reporting mandate: aggregate exposure $\ge \mathbf{₹5\text{ crore}}$.
+4. **The "Similar Trade Pact / Acronym" Trap**
+   * *Pattern:* Confusing India’s recent FTAs by acronym or anniversary milestone.
+   * *Examples:* **CEPA** (3rd anniversary in Feb 2025; Business Council in Feb 2023) is always **UAE** (Q16, Q41), whereas **ECTA** is always **Australia** (Q9, Q57).
+   * *Elimination Rule:* Lock **CEPA = UAE** and **ECTA = Australia**; do not confuse with EFTA.
 
-### Flagship Pension & Inclusion Schemes
-* **PMJJBY & PMSBY:** PMJJBY (18–50 yrs, **₹436/year**, ₹2L cover); PMSBY (18–70 yrs, **₹20/year**).
-* **PMLVMDY:** Retail traders (turnover $\le \mathbf{₹1.5\text{ crore}}$) get ₹3,000/month pension post age 60.
-* **PMJDY & SCSS:** Overdraft up to **₹10,000** (SHG women ₹5,000). Senior Citizens Savings Scheme (SCSS) tenure 5 yrs, cap **₹30 lakh**.
-
-## Final Working Code / Config / Decisions ONLY
-
-### RBI Digital Infrastructure & Subsidiaries
-* **UDGAM:** Centralized portal for unclaimed deposits (accounts inoperative $\ge 10$ years).
-* **e-Kuber:** RBI core banking platform executing transfers to the DEAF fund.
-* **PRAVAAH:** Web portal for online RBI regulatory approvals and authorizations.
-* **NDS-OM & ULI:** Owned and operated directly by RBI (ULI = Unified Lending Interface). ReBIT is RBI's dedicated IT/cybersecurity subsidiary.
-
-### Consolidated Entities & Joint Ventures
-* **12 Public Sector Banks:** PNB (absorbed OBC + United); Bank of Baroda (absorbed Dena + Vijaya); Union Bank (absorbed Andhra + Corporation); Indian Bank (absorbed Allahabad).
-* **Joint Ventures & Stakes:** RXIL (SIDBI + NSE); KABIL (NALCO + HCL + MECL). RRB Equity Split: **50% Central : 15% State : 35% Sponsor Bank**. LIC holds 51% in IDBI Bank.
-
-### Corporate, Tax & International HQ Quick-Map
-* **Taxation & FDI:** 2% TDS on cash withdrawals $>₹1\text{ crore/year}$. Corporate FDI limits: Defence **74%**, Digital Media **26%** (Singapore is top FDI source).
-* **International HQs:** **Geneva** (WTO, ILO, WIPO, ITU); **Paris** (FATF, OECD, UNESCO); **Lausanne** (IOC); **Basel** (BIS); **Songdo** (Green Climate Fund).
-
-## Gotchas & Pitfalls
-
-* **Legacy vs. Revised Statutory Limits:** Always apply current thresholds: SFB on-tap capital is **₹200 crore** (formerly ₹100 crore); PMJJBY premium is **₹436/yr** (formerly ₹330); SCSS deposit cap is **₹30 lakh** (formerly ₹15 lakh); Payments Bank max deposit cap is **₹2 lakh**.
-* **Ombudsman Coverage:** The RBI Integrated Ombudsman Scheme applies to SCBs, SFBs, PBs, UCBs, and systemically important NBFCs, but **strictly excludes Local Area Banks (LABs)**.
-* **Property Document Timelines:** Banks/NBFCs must release original property documents within **30 days** of full loan settlement; failure attracts per-day penalty compensation.
-* **ATM Down-Time Penalty:** Banks face a penalty of **₹10,000 per ATM** if an ATM remains out-of-cash for $>10$ hours in a month.
-* **Miscellaneous Exclusions:** Mathematics is **NOT** a Nobel Prize category (uses Fields Medal/Abel Prize). Electric Vehicles (EVs) require **Green** number plates across all vehicle types. BRICS includes 10 full members (**Indonesia** joined as the 10th member).
-
+5. **The "Second-Order Metric" Trap (Cost, Tenure, or Purpose)**
+   * *Pattern:* Instead of asking *who* signed the deal, PO/Clerk Mains increasingly ask *what* the deal value, tenure, or specific purpose is (Q13: ₹391 cr India–EU Marine Plastic; Q29: 15-year TCS deal; Q32: SHG microloans; Q56: 7 Tata Steel metal firms; Q75: $425M HSBC–L&T).
+   * *Elimination Rule:* Never memorize only the two signing parties—always note the **₹/$ figure, % stake, tenure, or exact sub-program name**.
 
 ---
-## FILE: `distilled/english/Adjectives.md`
-<!-- Q-MAP: #1: Problems Solved -->
 
-# Adjectives (Distilled)
+## 5. High-Yield Revision Checklist
 
-- **Exam/Subj/Topic:** `sbi-po` / `english` / `Adjectives`
-- **Updated:** 2026-12-09 | **Engine:** `gemini-4-hydrogen:medium` | **Segments:** 1
-- **Source:** `chats/english/Adjectives.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/english/Adjectives.md))
-- **Concepts:** degrees of comparison & illogical comparisons, latinate comparatives & absolute adjectives, adjective vs. adverb (copular verbs & -ly adjectives), quantifiers & determiners (few/little, fewer/less, each/every), osascomp order & syntactic placement, compound & nominalized adjectives, participial adjectives (-ing vs. -ed), confused adjective pairs (elder/older, farther/further, later/latter)
+* **RBI Equity & Bank M&A Approvals:** Memorize all RBI-approved **9.99% stake** acquisitions (Q1: LIC–ICICI; Q43: SBIFML–IndusInd), bank-fintech/M&A MoUs (Q5: BoB–Mizuho; Q6: PNB–BHASHINI; Q2: PNB–Indian Army cards), and major CCI/NCLT mergers (Q56, Q72, Q75, Q98).
+* **UPI & Payment Globalization (NIPL):** Track every country/platform partnered with NIPL for UPI merchant/remittance corridors (Q3: Uzbekistan; Q20: UPU; Q36: GPay).
+* **Multilateral Loan Matrix (ADB / World Bank / IFC):** Maintain a 3-column table separating **IFC** (private bank lines: Axis Q28, HDFC Q32/Q95), **ADB** (SMILE $350M Q23, Frontier Seed Q24, state power/roads Q110/Q111), and **World Bank** (SIDBI EV $1B Q53/Q55, state resilience Q134).
+* **PSB–DFI Co-Lending Pairs:** Revise exact pairings—PNB–IREDA (Q37), BoB–REC (Q38), SIDBI–IPPB (Q44), Airbus–SIDBI (Q33), IEPFA–IPPB (Q7, Q19).
+* **Strategic Defence, Space & Critical Minerals:** Focus on indigenization and bilateral tech MoUs (Q8: ISRO–ESA; Q15: GRSE–Kongsberg Norway; Q21: TASL–Dassault; Q27: India–Japan UNICORN mast; Q35: KABIL–CAMYEN Argentina; Q39: ISRO–Mauritius).
+* **IIT/IISc & Ministry Flagship Portals:** Note every academic-government tech launch (Q10: NITI–IIMB GearShift; Q11: MoA&FW–IIT Madras VISTAAR; Q31: Jal Shakti–IISc Dams; Q51: Kotak–IIT Kanpur KSS).
+* **Trade Agreements & Rebrands:** Verify **CEPA (UAE)** vs. **ECTA (Australia)** milestones (Q9, Q16, Q41, Q57) and major corporate rebrandings/ownerships (Q40: Campa–RIL; Q66: Hero–Vida; Q79: Grofers–Blinkit; Q92: Magma–Poonawalla).
 
-## Summary
-Comprehensive grammar reference covering six major categories of adjective errors for competitive exams: degrees of comparison, adjective vs. adverb confusion, determiners/quantifiers, syntactic positioning, participial adjectives (-ing vs. -ed), and commonly confused pairs. Key exam traps include illogical comparisons, Latinate -ior adjectives taking 'to', countability rules (few/little, fewer/less), OSASCOMP ordering, and hyphenated singular compound adjectives.
-
-## Key Takeaways & Formulas
-- Double comparatives/superlatives (more taller, most smartest) are invalid; use 'the + comparative' for exactly two entities (the taller of the two).
-- Exclusive comparisons require 'other' or 'else' (more precious than any other metal); superlatives take 'all' without 'other'.
-- Latinate -ior adjectives (senior, junior, superior, inferior, prior, anterior, posterior) and 'preferable' take 'to' instead of 'than' and never take more/most.
-- Non-gradable absolute adjectives (unique, perfect, complete, dead, universal) and 'comparatively/relatively + positive degree' cannot take comparative/superlative forms.
-- Linking/sensation verbs (look, feel, smell, taste, sound, seem) take predicate adjectives (smells delicious, feel bad), not adverbs; -ly adjectives (friendly, cowardly) require 'in a ... manner' to modify verbs.
-- Countability: few/fewer/many for plural countables vs. little/less/much for uncountables; 'less' is used with plural nouns denoting lump-sum time, money, distance, or weight.
-- Many a + singular noun + singular verb; a great many + plural noun + plural verb; neither/either for two vs. none/any for three or more.
-- Cumulative adjectives follow OSASCOMP (Opinion-Size-Age-Shape-Color-Origin-Material-Purpose) without commas; predicative-only (asleep, afraid, alone) cannot precede nouns.
-
-## Problems Solved
-- Climate of A better than B | Compare like with like ('that of B' / B's) | More precious than any metal | Exclusive comparative needs 'other' or 'else' | Senior / preferable than me | Latinate -ior and preferable take 'to', no more/most | Soup smells deliciously / smiled friendly | Sensation verbs take adjectives; -ly adjectives need 'in a ... way' | Less students / less than ten dollars | Fewer for countables; less for uncountables and lump-sum time/money | Many a soldiers were / neither of four | Many a + singular verb; none/any for >2 items | Five-years-old boy / a so good teacher | Hyphenated compound adj stays singular; so + adj + a/an + noun | Boring in lecture / elder than me | -ed for experiencer vs -ing for cause; elder for family without 'than'
+---
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`

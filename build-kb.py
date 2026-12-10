@@ -6785,11 +6785,11 @@ def build_one_tap_html(
     interview_scenarios: list[dict],
     sidx_shards: list[dict],
 ) -> None:
-    build_id = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-    payload = {
+    tpl_path = Path("web/template.html")
+    tpl = tpl_path.read_text(encoding="utf-8") if tpl_path.exists() else ""
+    payload_core = {
         "repo": REPO,
         "built": TODAY.isoformat(),
-        "build_id": build_id,
         "b2_base_url": B2_BASE_URL,
         "max_urls": MAX_URLS_PER_PROMPT,
         "exams": exams,
@@ -6806,26 +6806,24 @@ def build_one_tap_html(
             for sh in sidx_shards
         ],
     }
+    hasher = hashlib.sha256()
+    hasher.update(json.dumps(payload_core, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+    for asset_p in (tpl_path, Path("web/app.js"), Path("web/styles.css")):
+        if asset_p.exists():
+            hasher.update(asset_p.read_bytes())
+    payload = {**payload_core, "build_id": hasher.hexdigest()[:12]}
     safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
-    tpl_path = Path("web/template.html")
-    if tpl_path.exists():
-        tpl = tpl_path.read_text(encoding="utf-8")
+    if tpl:
         index_html = (
             tpl.replace("__SITE_ROOT__", "./")
             .replace("__ASSET_BASE__", "./")
             .replace("__DATA_JSON__", safe_json)
         )
-        packs_html = (
-            tpl.replace("__SITE_ROOT__", "../")
-            .replace("__ASSET_BASE__", "../")
-            .replace("__DATA_JSON__", safe_json)
-        )
         Path("index.html").write_text(index_html, encoding="utf-8")
-        (OUT_DIR / "packs.html").write_text(packs_html, encoding="utf-8")
     else:
         html_out = HTML_TEMPLATE.replace("__DATA_JSON__", safe_json)
-        (OUT_DIR / "packs.html").write_text(html_out, encoding="utf-8")
         Path("index.html").write_text(html_out, encoding="utf-8")
+    (OUT_DIR / "packs.html").unlink(missing_ok=True)
 
 
 def main() -> None:

@@ -80,12 +80,6 @@ import {
   buildBrowserGeminiUrl,
   buildBrowserLiveWsUrl,
 } from "./lib/browser-keys.mjs";
-import {
-  buildPackFetchUrls,
-  resolveAudioTrackUrl,
-  resolveAudioFallbackUrl,
-} from "./lib/b2-urls.mjs";
-
 const DATA = JSON.parse(document.getElementById("kb-data").textContent);
 const SITE_ROOT = document.documentElement.dataset.root || "./";
 const MAX_URLS = DATA.max_urls || 20;
@@ -105,6 +99,75 @@ function resolveSiteUrl(relPath) {
   } catch {
     return SITE_ROOT + relPath.replace(/^\/+/, "");
   }
+}
+
+function extractRepoRelPath(rawUrl, b2BaseUrl = "") {
+  const raw = String(rawUrl || "").trim();
+  if (!raw) return "";
+  const rawMatch = raw.match(/^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\/(.+)$/i);
+  if (rawMatch) return rawMatch[1].replace(/^\/+/, "");
+  const cleanB2 = String(b2BaseUrl || "").trim().replace(/\/+$/, "");
+  if (cleanB2 && raw.startsWith(cleanB2 + "/")) {
+    return raw.slice(cleanB2.length + 1).replace(/^\/+/, "");
+  }
+  if (!/^https?:\/\//i.test(raw)) {
+    return raw.replace(/^\/+/, "");
+  }
+  return "";
+}
+
+function buildPackFetchUrls(rawUrl, opts = {}) {
+  const raw = String(rawUrl || "").trim();
+  if (!raw) return [];
+  const b2Base = String(opts.b2BaseUrl || "").trim().replace(/\/+$/, "");
+  const proto = String(opts.locationProtocol || "");
+  const host = String(opts.hostname || "").toLowerCase();
+  const resolver = typeof opts.resolveSiteUrl === "function" ? opts.resolveSiteUrl : resolveSiteUrl;
+  const rel = extractRepoRelPath(raw, b2Base);
+  const localUrl = rel ? resolver(rel) : "";
+  const b2Url = rel && b2Base ? `${b2Base}/${rel}` : "";
+  const isLocal = host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0";
+  const isCold = rel.startsWith("_ai_bundles/cold/");
+
+  const candidates = [];
+  if (proto === "file:") {
+    candidates.push(raw, b2Url, localUrl);
+  } else if (isLocal) {
+    candidates.push(localUrl, raw, b2Url);
+  } else if (isCold && b2Url) {
+    candidates.push(b2Url, raw, localUrl);
+  } else {
+    candidates.push(localUrl, raw, b2Url);
+  }
+  return Array.from(new Set(candidates.filter(Boolean)));
+}
+
+function resolveAudioTrackUrl(tr, opts = {}) {
+  if (!tr || typeof tr !== "object") return "";
+  const b2Base = String(opts.b2BaseUrl || "").trim().replace(/\/+$/, "");
+  const host = String(opts.hostname || "").toLowerCase();
+  const resolver = typeof opts.resolveSiteUrl === "function" ? opts.resolveSiteUrl : resolveSiteUrl;
+  const isLocal = host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0";
+  const rel = String(tr.rel_path || tr.pages_path || "").replace(/^\/+/, "");
+  const b2Url = tr.b2_url || (b2Base && rel ? `${b2Base}/${rel}` : "");
+  if (isLocal && rel) {
+    return resolver(rel);
+  }
+  const chosen = b2Url || tr.pages_path || tr.raw_url || rel;
+  return chosen ? resolver(chosen) : "";
+}
+
+function resolveAudioFallbackUrl(tr, primarySrc, resolver = resolveSiteUrl) {
+  if (!tr || typeof tr !== "object") return "";
+  const fn = typeof resolver === "function" ? resolver : resolveSiteUrl;
+  const rel = String(tr.rel_path || tr.pages_path || "").replace(/^\/+/, "");
+  const cands = [
+    tr.b2_url || "",
+    tr.raw_url || "",
+    tr.pages_path ? fn(tr.pages_path) : "",
+    rel ? fn(rel) : "",
+  ].filter(Boolean);
+  return cands.find(u => u !== primarySrc) || "";
 }
 
 const memStore = {};

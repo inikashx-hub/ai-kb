@@ -33,10 +33,31 @@ jobs:
         with:
           python-version: "3.15"
 
+      - name: Detect pipeline scope (skip LLM/audio stages on frontend-only pushes)
+        id: scope
+        run: |
+          if [ "${{ github.event_name }}" != "push" ] || [ -z "${{ github.event.before }}" ] || [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
+            echo "full=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" 2>/dev/null || true)"
+          if echo "$changed" | grep -qE '^(chats/|core/|distilled/|mentor-profile\.md|distill\.py|precache\.py|semantic\.py|audio\.py|kb_parse\.py|gemini_keys\.py|\.github/workflows/build-kb\.yml)'; then
+            echo "full=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "full=false" >> "$GITHUB_OUTPUT"
+            echo "Frontend/config-only push detected; running build-kb.py only."
+          fi
+
+      - name: Cache Python pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-py315-numpy
+
       - name: Install NumPy (binary wheel) & ffmpeg
         run: |
-          pip install --no-cache-dir --only-binary=:all: numpy
-          if ! command -v ffmpeg >/dev/null 2>&1; then
+          pip install --only-binary=:all: numpy
+          if [ "${{ steps.scope.outputs.full }}" = "true" ] && ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq ffmpeg
           fi
@@ -83,16 +104,18 @@ jobs:
           ENABLE_CLUSTER_SYNTHESIS: "1"
           KB_MAX_PART_BYTES: "30000"
         run: |
-          python distill.py
-          python precache.py
-          python semantic.py
-          if [ -f audio.py ]; then
-            python audio.py
+          if [ "${{ steps.scope.outputs.full }}" = "true" ]; then
+            python distill.py
+            python precache.py
+            python semantic.py
+            if [ -f audio.py ]; then
+              python audio.py
+            fi
           fi
           python build-kb.py
 
       - name: Sync offloaded audio & cold files to Private Backblaze B2
-        if: steps.b2_cfg.outputs.enabled == 'true'
+        if: steps.b2_cfg.outputs.enabled == 'true' && steps.scope.outputs.full == 'true'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APP_KEY }}

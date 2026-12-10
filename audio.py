@@ -538,7 +538,7 @@ def save_compressed_audio(wav_bytes: bytes, out_stem: Path) -> Path:
     if ffmpeg_bin:
         try:
             proc = subprocess.run(
-                [ffmpeg_bin, "-y", "-i", str(wav_path), "-ac", "1", "-ar", "24000", "-b:a", "64k", str(mp3_path)],
+                [ffmpeg_bin, "-y", "-i", str(wav_path), "-ac", "1", "-ar", "24000", "-b:a", "48k", str(mp3_path)],
                 capture_output=True,
                 text=True,
                 timeout=60,
