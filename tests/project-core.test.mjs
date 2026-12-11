@@ -25,7 +25,49 @@ import {
   organizeThreadOverview,
   parseSlashCommand,
   parseMultiTaskInput,
+  summarizeBatchProgress,
+  buildSynthesisContext,
+  buildWorkspaceBackupSnapshot,
+  parseWorkspaceBackupSnapshot,
+  parseWaitRequestFromResponse,
+  buildWorkerSteerDirective,
+  KB_TOOL_NAMES,
+  getKbToolDeclarations,
+  normalizeToolCalls,
+  upsertToolCallEvent,
+  mergeToolSources,
+  formatToolTraceSummary,
+  formatToolArgsPreview,
+  extractGeminiFunctionCalls,
+  buildToolInstructionsSection,
+  ROLE_ROUTING_ROLES,
+  ROUTABLE_TEXT_MODELS,
+  DEFAULT_ROLE_ROUTING,
+  ROLE_ROUTING_PRESETS,
+  normalizeRoleRouting,
+  resolveRoleExecutionRoute,
+  buildRoleFallbackModels,
+  formatRoleRoutingSummary,
+  isValidJobId,
+  normalizeEdgeRelayUrl,
+  isThreadBackgroundActive,
+  applyBackgroundJobToThread,
+  LIBRARY_FILTER_GROUPS,
+  LIBRARY_ORIGIN_META,
+  classifyLibraryStorageOrigin,
+  normalizeCustomLibraryNote,
+  buildUnifiedLibraryCatalog,
+  filterUnifiedLibrary,
+  formatLibraryOriginStats,
 } from "../web/lib/project-core.mjs";
+import { resolveThinkingLevelForModel } from "../web/lib/browser-keys.mjs";
+import { resolveThinkingLevelForModel as resolveServerThinkingLevel } from "../server-keys.mjs";
+import { executeServerKbTool } from "../server-kb-tools.mjs";
+import {
+  isValidBackgroundJobId,
+  normalizeBackgroundJobId,
+  createBackgroundJobStore,
+} from "../server-jobs.mjs";
 
 test("cleanMentorProfileInstructions strips stray leading markdown line and falls back cleanly", () => {
   const raw = fs.readFileSync(path.resolve("mentor-profile.md"), "utf8");
@@ -221,4 +263,668 @@ test("ensureCoordinatorThread, organizeThreadOverview, slash commands, and batch
   assert.equal(liveActive[1].isStreaming, true);
   assert.equal(ensureThreadSchema(live.thread, { normalizeInterrupted: true }).nodes[1].isStreaming, false);
 });
+
+test("summarizeBatchProgress, /synthesize command, and buildSynthesisContext pack worker outputs and 5-layer KB signals", () => {
+  assert.deepEqual(parseSlashCommand("/synthesize focus on traps"), { cmd: "synthesize", arg: "focus on traps" });
+  assert.deepEqual(parseSlashCommand("/synth"), { cmd: "synthesize", arg: "" });
+
+  const w1 = ensureThreadSchema({
+    id: "w-adj",
+    title: "Adjectives Traps",
+    role: "worker",
+    status: "ready_review",
+    batchId: "batch-1",
+    topicScope: "sbi-po/english/adjectives",
+    messages: [
+      { id: "u1", role: "user", text: "List top adjective traps" },
+      {
+        id: "m1",
+        role: "model",
+        text: "Key traps [S1].\n<kb-artifact title=\"Adj Matrix\" type=\"table\">| A | B |\n|---|---|\n| 1 | 2 |</kb-artifact>\n<kb-memory>\n- Preferable takes to.\n</kb-memory>\n[TRACK | Subject: English | Topic: Adjectives | Platform: Tutor | Error: Conceptual | Action: Drill -ior comparatives]",
+      },
+    ],
+  });
+  const w2 = ensureThreadSchema({
+    id: "w-ratio",
+    title: "Ratio Drills",
+    role: "worker",
+    status: "waiting",
+    batchId: "batch-1",
+    topicScope: "sbi-po/maths/ratio",
+    messages: [
+      { id: "u2", role: "user", text: "Give 3 ratio shortcuts" },
+      { id: "m2", role: "model", isError: true, text: "API key missing." },
+    ],
+  });
+  const threads = ensureCoordinatorThread([w1, w2]);
+
+  const runningProgress = summarizeBatchProgress(threads, new Set(["w-adj"]), "batch-1");
+  assert.equal(runningProgress.total, 2);
+  assert.equal(runningProgress.running, 1);
+  assert.equal(runningProgress.allSettled, false);
+
+  const settledProgress = summarizeBatchProgress(threads, new Set(), "batch-1");
+  assert.equal(settledProgress.readyReview, 1);
+  assert.equal(settledProgress.waiting, 1);
+  assert.equal(settledProgress.allSettled, true);
+
+  const synth = buildSynthesisContext({
+    threads,
+    batchId: "batch-1",
+    goal: "Master English adjectives and Ratio speed",
+    journey: {
+      top_topics: [["sbi-po/maths/ratio", 4]],
+      mistakes: [{ subject: "Maths", topic: "Ratio", error: "Reading", action: "Check total vs remainder" }],
+    },
+    semanticClusters: [{ label: "Adjectives & Modifiers", topics: ["sbi-po/english/adjectives"], takeaway: "Latinate comparatives" }],
+    masteryDocs: [{ topic_key: "sbi-po/english/adjectives", topic_label: "Adjectives", markdown: "<!-- hidden -->Rule: senior to" }],
+    projectMemory: "- Existing note",
+    instructions: "Teach SBI PO depth",
+  });
+
+  assert.equal(synth.workerCount, 2);
+  assert.deepEqual(synth.workerIds, ["w-adj", "w-ratio"]);
+  assert.equal(synth.memoryNotes.length, 1);
+  assert.equal(synth.trackTags.length, 1);
+  assert.equal(synth.artifactRefs.length, 1);
+  assert.match(synth.promptText, /WEAK AREAS & MISTAKE RADAR/);
+  assert.match(synth.promptText, /SEMANTIC CLUSTER LINKS/);
+  assert.match(synth.promptText, /MATCHED L1 TOPIC MASTERY ANCHORS/);
+  assert.match(synth.promptText, /Adj Matrix/);
+  assert.doesNotMatch(synth.promptText, /<!-- hidden -->/);
+  assert.match(synth.fallbackPrompt, /SHARED PROJECT MEMORY/);
+});
+
+test("buildWorkspaceBackupSnapshot and parseWorkspaceBackupSnapshot round-trip and validate cleanly", () => {
+  const threads = ensureCoordinatorThread([
+    { id: "w-1", title: "Ratio", role: "worker", status: "ready_review", batchId: "b1", messages: [{ id: "u1", role: "user", text: "Hi" }] },
+  ]);
+  const snap = buildWorkspaceBackupSnapshot({
+    threads,
+    activeThreadId: "w-1",
+    instructions: "Custom mentor instructions",
+    projectMemory: "- Watch out for denominator shifts",
+    pinnedIds: ["pin-daily-brief", "pin-daily-brief"],
+    customArtifacts: [{ id: "a1", title: "Trap Sheet", type: "table", content: "| A | B |\n|---|---|\n| 1 | 2 |" }],
+    btwEphemeral: true,
+    exportedAt: "2026-12-10T00:00:00.000Z",
+  });
+
+  const parsed = parseWorkspaceBackupSnapshot(JSON.stringify(snap));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.data.activeThreadId, "w-1");
+  assert.equal(parsed.data.btwEphemeral, true);
+  assert.deepEqual(parsed.data.pinnedIds, ["pin-daily-brief"]);
+  assert.equal(parsed.data.threads.length, 2);
+  assert.equal(parsed.data.customArtifacts.length, 1);
+
+  assert.equal(parseWorkspaceBackupSnapshot("{bad json").ok, false);
+  assert.equal(parseWorkspaceBackupSnapshot(JSON.stringify({ hello: "world" })).ok, false);
+});
+
+test("parseWaitRequestFromResponse, /steer command, buildWorkerSteerDirective, and waiting clarification handling", () => {
+  assert.deepEqual(parseSlashCommand("/steer Focus on Prelims 15s tricks"), {
+    cmd: "steer",
+    arg: "Focus on Prelims 15s tricks",
+  });
+
+  const replyWithWait = `I loaded the Adjectives Mastery notes [S1]. Before I build the quiz:
+
+<kb-wait question="Which difficulty and format do you prefer?" options="Mains Trap Matrix | 5 Prelims MCQ Drills | Concept Summary" detail="Tailors examples to SBI PO stage.">
+Choice needed
+</kb-wait>`;
+
+  const parsed = parseWaitRequestFromResponse(replyWithWait);
+  assert.equal(parsed.pendingWait, false);
+  assert.equal(parsed.waitRequest.question, "Which difficulty and format do you prefer?");
+  assert.deepEqual(parsed.waitRequest.options, ["Mains Trap Matrix", "5 Prelims MCQ Drills", "Concept Summary"]);
+  assert.equal(parsed.waitRequest.detail, "Tailors examples to SBI PO stage.");
+  assert.doesNotMatch(parsed.cleanText, /<kb-wait/);
+
+  // Partial streaming wait tag must be stripped cleanly while pendingWait is true
+  const partial = parseWaitRequestFromResponse("Starting analysis...\n<kb-wait question=\"Paused");
+  assert.equal(partial.pendingWait, true);
+  assert.equal(partial.waitRequest, null);
+  assert.equal(partial.cleanText, "Starting analysis...");
+
+  // Self-closing <kb-wait ... />
+  const selfClosing = parseWaitRequestFromResponse('Ready.\n<kb-wait question="Need focus?" options="Quant;Reasoning" />');
+  assert.equal(selfClosing.waitRequest.question, "Need focus?");
+  assert.deepEqual(selfClosing.waitRequest.options, ["Quant", "Reasoning"]);
+
+  const waitingWorker = ensureThreadSchema({
+    id: "w-wait",
+    title: "Adjectives Quiz",
+    role: "worker",
+    status: "waiting",
+    clarification: parsed.waitRequest,
+    messages: [
+      { id: "u1", role: "user", text: "Quiz me on adjectives" },
+      { id: "m1", role: "model", text: replyWithWait },
+    ],
+  });
+  assert.equal(waitingWorker.clarification.question, "Which difficulty and format do you prefer?");
+
+  const steerWaitingPrompt = buildWorkerSteerDirective({
+    workerThread: waitingWorker,
+    directiveText: "5 Prelims MCQ Drills",
+  });
+  assert.match(steerWaitingPrompt, /Clarification answer/);
+  assert.match(steerWaitingPrompt, /5 Prelims MCQ Drills/);
+
+  const readyWorker = ensureThreadSchema({ ...waitingWorker, status: "ready_review" });
+  const steerReadyPrompt = buildWorkerSteerDirective({
+    workerThread: readyWorker,
+    directiveText: "Add 2 tricky 'later vs latter' items",
+  });
+  assert.match(steerReadyPrompt, /Steering refinement/);
+  assert.match(steerReadyPrompt, /later vs latter/);
+
+  const synth = buildSynthesisContext({ threads: ensureCoordinatorThread([waitingWorker]) });
+  assert.match(synth.promptText, /BLOCKED — Waiting on user clarification/);
+});
+
+test("Phase 3: getKbToolDeclarations, mergeToolSources, tool trace normalization, and thoughtSignature preservation", () => {
+  const decls = getKbToolDeclarations();
+  assert.equal(decls.length, KB_TOOL_NAMES.length);
+  assert.deepEqual(decls.map(d => d.name), KB_TOOL_NAMES);
+
+  // Source merging preserves initial S1..S2 and sequentially indexes S3+ while deduplicating
+  const initialSources = [
+    { citeKey: "S1", id: "pin-1", title: "Pin One", relPath: "_ai_bundles/hot-core.md", text: "Core content" },
+    { citeKey: "S2", id: "rag-1", title: "Part One", url: "https://example.com/p1.md", text: "Part one content" },
+  ];
+  const merged = mergeToolSources(initialSources, [
+    { id: "dup", title: "Duplicate Core", relPath: "_ai_bundles/hot-core.md", text: "Should dedupe" },
+    { id: "new-1", title: "Adjectives L1 Mastery", url: "https://example.com/adj.md", category: "L1 Mastery", text: "Senior takes to" },
+    { id: "new-2", title: "B2 Drill Pack", relPath: "_ai_bundles/packs/drill.md", text: "Question 1 text" },
+  ]);
+  assert.equal(merged.allSources.length, 4);
+  assert.equal(merged.addedSources.length, 2);
+  assert.equal(merged.addedSources[0].citeKey, "S3");
+  assert.equal(merged.addedSources[1].citeKey, "S4");
+
+  // Tool call trace upsert & summary formatting
+  let calls = [];
+  calls = upsertToolCallEvent(calls, {
+    id: "tc-1",
+    name: "search_kb_hybrid",
+    args: { query: "latinate adjectives" },
+    layerLabel: "BM25F + RRF",
+    status: "running",
+  });
+  assert.equal(formatToolTraceSummary(calls).runningCount, 1);
+
+  calls = upsertToolCallEvent(calls, {
+    id: "tc-1",
+    name: "search_kb_hybrid",
+    args: { query: "latinate adjectives" },
+    layerLabel: "BM25F + RRF",
+    summary: "3 hits",
+    status: "done",
+    durationMs: 14,
+  });
+  calls = upsertToolCallEvent(calls, {
+    id: "tc-2",
+    name: "read_pack_section",
+    args: { urlOrDocId: "_ai_bundles/hot-core.md" },
+    layerLabel: "Local + B2 Pack",
+    summary: "Read hot-core [S3]",
+    status: "done",
+    durationMs: 22,
+    addedCiteKeys: ["S3"],
+  });
+  const traceSummary = formatToolTraceSummary(calls);
+  assert.equal(traceSummary.count, 2);
+  assert.equal(traceSummary.runningCount, 0);
+  assert.equal(traceSummary.addedCount, 1);
+  assert.match(traceSummary.label, /Tools \(2\)/);
+  assert.match(traceSummary.label, /\+1 source/);
+  assert.match(formatToolArgsPreview({ query: "ratio", topK: 5 }), /query: ratio/);
+
+  // Gemini functionCall extraction preserves original content with thoughtSignature
+  const sampleCandidate = {
+    candidates: [
+      {
+        content: {
+          role: "model",
+          parts: [
+            { thought: true, text: "Thinking..." },
+            { thoughtSignature: "sig_abc_123", functionCall: { id: "call-1", name: "search_kb_hybrid", args: { query: "senior to" } } },
+          ],
+        },
+      },
+    ],
+  };
+  const extracted = extractGeminiFunctionCalls(sampleCandidate);
+  assert.equal(extracted.functionCalls.length, 1);
+  assert.equal(extracted.functionCalls[0].name, "search_kb_hybrid");
+  assert.equal(extracted.content.parts[1].thoughtSignature, "sig_abc_123");
+  assert.match(buildToolInstructionsSection(), /search_kb_hybrid/);
+
+  // Ensure normalizeToolCalls & workspace backup preserve toolCalls on model nodes
+  const threadWithTools = ensureThreadSchema({
+    id: "w-tools",
+    role: "worker",
+    status: "ready_review",
+    messages: [
+      { id: "u1", role: "user", text: "Check adjectives traps" },
+      { id: "m1", role: "model", text: "Here are traps [S3].", sources: merged.allSources, toolCalls: calls },
+    ],
+  });
+  const backup = buildWorkspaceBackupSnapshot({ threads: [threadWithTools], activeThreadId: "w-tools" });
+  const restored = parseWorkspaceBackupSnapshot(JSON.stringify(backup));
+  assert.equal(restored.ok, true);
+  const restoredWorker = restored.data.threads.find(t => t.id === "w-tools");
+  assert.equal(restoredWorker.nodes[1].toolCalls.length, 2);
+  assert.equal(restoredWorker.nodes[1].toolCalls[1].addedCiteKeys[0], "S3");
+  assert.equal(normalizeToolCalls([{ id: "x", name: "t", status: "running" }], true)[0].status, "done");
+});
+
+test("Phase 3: executeServerKbTool searches local KB shards, reads pack sections, and inspects radar/clusters", async () => {
+  const ctx = {
+    rootDir: process.cwd(),
+    citedSources: [
+      { citeKey: "S1", id: "initial-1", title: "Initial Source", text: "Existing source" },
+    ],
+  };
+
+  const searchRes = await executeServerKbTool("search_kb_hybrid", { query: "adjectives", topK: 4 }, ctx);
+  assert.equal(searchRes.toolResult.results.length > 0, true);
+  assert.match(searchRes.layerLabel, /BM25F/);
+
+  const packRes = await executeServerKbTool(
+    "read_pack_section",
+    { urlOrDocId: "_ai_bundles/hot-core.md", query: "Linking Verb", maxChars: 2000 },
+    ctx
+  );
+  assert.equal(packRes.toolResult.found, true);
+  assert.equal(packRes.toolResult.citeKey, "S2");
+  assert.equal(packRes.addedSources.length, 1);
+  assert.equal(ctx.citedSources.length, 2);
+
+  const masteryList = await executeServerKbTool("read_topic_mastery", {}, ctx);
+  assert.equal(Array.isArray(masteryList.toolResult.availableTopics), true);
+  assert.equal(masteryList.toolResult.availableTopics.length > 0, true);
+
+  const firstTopicKey = masteryList.toolResult.availableTopics[0].topic_key;
+  const masteryDoc = await executeServerKbTool("read_topic_mastery", { topicKey: firstTopicKey }, ctx);
+  assert.equal(masteryDoc.toolResult.found, true);
+  assert.equal(masteryDoc.toolResult.citeKey, "S3");
+
+  const radarRes = await executeServerKbTool("get_weak_radar_and_clusters", { subject: "english" }, ctx);
+  assert.equal(radarRes.toolResult.citeKey, "S4");
+  assert.equal(ctx.citedSources.length, 4);
+});
+
+test("Phase 4: normalizeRoleRouting, presets, XHIGH clamping, and fallback cascades behave deterministically", () => {
+  assert.deepEqual(ROLE_ROUTING_ROLES, ["coordinator", "worker", "side", "filter"]);
+  assert.ok(ROUTABLE_TEXT_MODELS.some(m => m.id === "gemini-4-carbon" && m.supportsXHigh));
+
+  const defaults = normalizeRoleRouting(null);
+  assert.deepEqual(defaults, DEFAULT_ROLE_ROUTING);
+
+  // Gemini 3.x does not support XHIGH -> clamp to HIGH; reject deprecated model IDs -> fallback
+  const sanitized = normalizeRoleRouting({
+    coordinator: { model: "gemini-1.5-pro", thinkingLevel: "XHIGH" },
+    worker: { model: "gemini-3.5-flash-lite", thinkingLevel: "XHIGH" },
+    side: { model: "gemini-4-carbon", thinkingLevel: "XHIGH" },
+    filter: { model: "off", thinkingLevel: "XHIGH" },
+  });
+  assert.equal(sanitized.coordinator.model, "gemini-4-hydrogen");
+  assert.equal(sanitized.coordinator.thinkingLevel, "XHIGH");
+  assert.equal(sanitized.worker.model, "gemini-3.5-flash-lite");
+  assert.equal(sanitized.worker.thinkingLevel, "HIGH");
+  assert.equal(sanitized.side.model, "gemini-4-carbon");
+  assert.equal(sanitized.side.thinkingLevel, "XHIGH");
+  assert.equal(sanitized.filter.enabled, false);
+  assert.equal(sanitized.filter.thinkingLevel, "HIGH");
+
+  // Browser & Server thinking level helpers agree on Carbon-4 vs Flash-Lite 3.5
+  assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-4-carbon"), "XHIGH");
+  assert.equal(resolveServerThinkingLevel("XHIGH", "gemini-4-carbon"), "XHIGH");
+  assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-3.5-flash-lite"), "HIGH");
+  assert.equal(resolveServerThinkingLevel("XHIGH", "gemini-3.5-flash-lite"), "HIGH");
+
+  // Presets & route execution resolution
+  const quotaPreset = ROLE_ROUTING_PRESETS.speed_quota.routing;
+  const workerRoute = resolveRoleExecutionRoute(quotaPreset, "worker");
+  assert.equal(workerRoute.primaryModel, "gemini-3.5-flash-lite");
+  assert.equal(workerRoute.thinkingLevel, "MEDIUM");
+  assert.equal(workerRoute.fallbackModels.includes("gemini-3.5-flash-lite"), false);
+  assert.equal(workerRoute.fallbackModels[0], "gemini-4-hydrogen");
+
+  // Header override on role clamps if XHIGH not supported on selected model
+  const overridden = resolveRoleExecutionRoute(quotaPreset, "worker", { thinkingLevel: "XHIGH" });
+  assert.equal(overridden.thinkingLevel, "HIGH");
+
+  // Filter fallbacks & summary formatting
+  assert.deepEqual(buildRoleFallbackModels("gemini-3.5-flash-lite", "filter"), []);
+  assert.deepEqual(buildRoleFallbackModels("gemini-3.8-flash", "filter"), ["gemini-3.5-flash-lite"]);
+  const summary = formatRoleRoutingSummary(quotaPreset);
+  assert.match(summary, /Coord H4@MEDIUM/);
+  assert.match(summary, /Workers 3\.5-Lite@MEDIUM/);
+  assert.match(summary, /Filter 3\.5-Lite@LOW/);
+});
+
+test("Phase 4: workspace backup round-trip preserves roleRouting cleanly and falls back safely", () => {
+  const customRouting = {
+    coordinator: { model: "gemini-4-neon", thinkingLevel: "XHIGH" },
+    worker: { model: "gemini-3.8-flash", thinkingLevel: "MEDIUM" },
+    side: { model: "gemini-3.5-flash-lite", thinkingLevel: "LOW" },
+    filter: { model: "off", thinkingLevel: "LOW", enabled: false },
+  };
+  const snap = buildWorkspaceBackupSnapshot({
+    threads: [{ id: "coord-1", title: "Project Coordinator", role: "coordinator", messages: [] }],
+    activeThreadId: "coord-1",
+    roleRouting: customRouting,
+  });
+  assert.equal(snap.roleRouting.coordinator.model, "gemini-4-neon");
+  assert.equal(snap.roleRouting.filter.enabled, false);
+
+  const parsed = parseWorkspaceBackupSnapshot(JSON.stringify(snap));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.data.roleRouting.coordinator.model, "gemini-4-neon");
+  assert.equal(parsed.data.roleRouting.coordinator.thinkingLevel, "XHIGH");
+  assert.equal(parsed.data.roleRouting.worker.model, "gemini-3.8-flash");
+  assert.equal(parsed.data.roleRouting.filter.enabled, false);
+});
+
+test("Phase 5: createBackgroundJobStore enforces validation, streaming updates, cancellation, eviction, and TTL expiry", () => {
+  assert.equal(isValidBackgroundJobId("job-1234_abc"), true);
+  assert.equal(isValidBackgroundJobId("../bad"), false);
+  assert.equal(normalizeBackgroundJobId("abc"), "");
+  assert.equal(normalizeBackgroundJobId("job_valid_9"), "job_valid_9");
+
+  let fakeNow = 1_000_000;
+  const store = createBackgroundJobStore({ maxJobs: 2, ttlMs: 5_000, nowFn: () => fakeNow });
+
+  const j1 = store.createJob({ jobId: "job-one-1", kind: "chat", primaryModel: "gemini-4-hydrogen", requestedThinkingLevel: "HIGH" });
+  assert.equal(j1.jobId, "job-one-1");
+  assert.equal(j1.status, "running");
+
+  store.setMeta("job-one-1", { model: "gemini-3.8-flash", fallbackFrom: "gemini-4-hydrogen", thinkingLevel: "MEDIUM" });
+  store.appendChunk("job-one-1", "Answer part [S2].");
+  store.upsertToolEvent("job-one-1", {
+    id: "tc-1",
+    name: "search_kb_hybrid",
+    args: { query: "adjectives" },
+    layerLabel: "BM25F",
+    status: "running",
+  });
+  store.appendSources("job-one-1", [
+    { citeKey: "S2", id: "src-2", title: "Adjectives Mastery", text: "Preferable takes to." },
+  ]);
+
+  const liveSnap = store.getJob("job-one-1");
+  assert.equal(liveSnap.modelUsed, "gemini-3.8-flash");
+  assert.equal(liveSnap.fallbackFrom, "gemini-4-hydrogen");
+  assert.equal(liveSnap.effectiveThinkingLevel, "MEDIUM");
+  assert.equal(liveSnap.text, "Answer part [S2].");
+  assert.equal(liveSnap.toolCalls.length, 1);
+  assert.equal(liveSnap.addedSources.length, 1);
+
+  const doneSnap = store.finishJob("job-one-1");
+  assert.equal(doneSnap.status, "done");
+  assert.equal(doneSnap.toolCalls[0].status, "done");
+
+  // Cancellation triggers AbortSignal
+  const j2 = store.createJob({ jobId: "job-two-2", kind: "synthesize" });
+  const sig = store.getAbortSignal("job-two-2");
+  assert.equal(sig.aborted, false);
+  const cancelled = store.cancelJob("job-two-2");
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal(sig.aborted, true);
+
+  // List filter & capacity eviction prefers oldest settled job
+  assert.equal(store.listJobs(["job-two-2"]).length, 1);
+  fakeNow += 100;
+  store.createJob({ jobId: "job-three-3", kind: "chat" });
+  assert.equal(store.size(), 2);
+  assert.equal(store.getJob("job-one-1"), null);
+
+  // TTL expiry cleans settled jobs but retains running ones
+  fakeNow += 10_000;
+  store.pruneExpired();
+  assert.equal(store.getJob("job-two-2"), null);
+  assert.equal(store.getJob("job-three-3")?.status, "running");
+
+  store.failJob("job-three-3", "Quota exhausted");
+  assert.equal(store.getJob("job-three-3")?.status, "error");
+});
+
+test("Phase 5: normalizeEdgeRelayUrl, reload schema preservation, batch counts, and backup round-trip", () => {
+  assert.equal(isValidJobId("job-alpha-1"), true);
+  assert.equal(isValidJobId("x"), false);
+
+  assert.equal(normalizeEdgeRelayUrl("https://my-worker.example.workers.dev/jobs/"), "https://my-worker.example.workers.dev");
+  assert.equal(normalizeEdgeRelayUrl("http://localhost:8787/api/project/jobs"), "http://localhost:8787/api/project");
+  assert.equal(normalizeEdgeRelayUrl("http://localhost:8787/jobs/"), "http://localhost:8787");
+  assert.equal(normalizeEdgeRelayUrl("http://127.0.0.1:8787/"), "http://127.0.0.1:8787");
+  assert.equal(normalizeEdgeRelayUrl("http://insecure.example.com"), "");
+  assert.equal(normalizeEdgeRelayUrl("javascript:alert(1)"), "");
+
+  // Active background thread survives normalizeInterrupted: true; stale non-background thread resets to idle
+  const bgThread = ensureThreadSchema(
+    {
+      id: "w-bg",
+      title: "Background Worker",
+      role: "worker",
+      status: "running",
+      batchId: "b-bg",
+      bgJobId: "job-live-99",
+      bgJobStatus: "running",
+      bgJobEndpoint: "https://edge-relay.workers.dev/jobs",
+      nodes: [
+        { id: "u1", role: "user", text: "Deep dive on Ratio" },
+        { id: "m1", role: "model", parentId: "u1", text: "Running in background...", isStreaming: true, bgJobId: "job-live-99" },
+      ],
+    },
+    { normalizeInterrupted: true }
+  );
+  assert.equal(bgThread.status, "running");
+  assert.equal(bgThread.bgJobId, "job-live-99");
+  assert.equal(bgThread.bgJobEndpoint, "https://edge-relay.workers.dev");
+  assert.equal(bgThread.nodes[1].isStreaming, true);
+  assert.equal(isThreadBackgroundActive(bgThread), true);
+
+  const staleThread = ensureThreadSchema(
+    {
+      id: "w-stale",
+      role: "worker",
+      status: "running",
+      nodes: [
+        { id: "u1", role: "user", text: "Stale Q" },
+        { id: "m1", role: "model", parentId: "u1", text: "Partial", isStreaming: true },
+      ],
+    },
+    { normalizeInterrupted: true }
+  );
+  assert.equal(staleThread.status, "idle");
+  assert.equal(staleThread.nodes[1].isStreaming, false);
+  assert.equal(isThreadBackgroundActive(staleThread), false);
+
+  // Overview & batch progress recognize active background jobs even before local runtimeRunning is populated
+  const threads = ensureCoordinatorThread([bgThread]);
+  const overview = organizeThreadOverview(threads, new Set());
+  assert.equal(overview.groups[0].status, "running");
+  const progress = summarizeBatchProgress(threads, new Set(), "b-bg");
+  assert.equal(progress.running, 1);
+  assert.equal(progress.allSettled, false);
+
+  // Workspace backup round-trips validated edgeRelayUrl and strips unsafe values
+  const snap = buildWorkspaceBackupSnapshot({
+    threads,
+    activeThreadId: "w-bg",
+    edgeRelayUrl: "https://relay.example.workers.dev/",
+  });
+  const parsedSnap = parseWorkspaceBackupSnapshot(JSON.stringify(snap));
+  assert.equal(parsedSnap.ok, true);
+  assert.equal(parsedSnap.data.edgeRelayUrl, "https://relay.example.workers.dev");
+});
+
+test("Phase 5: applyBackgroundJobToThread hydrates streaming progress, <kb-wait> pause, cancellation, and errors", () => {
+  const base = ensureThreadSchema({
+    id: "w-hydrate",
+    title: "Syllogisms",
+    role: "worker",
+    status: "running",
+    bgJobId: "job-syl-1",
+    bgJobStatus: "running",
+    nodes: [
+      { id: "u1", role: "user", text: "Teach Syllogisms traps" },
+      { id: "m1", role: "model", parentId: "u1", text: "Running in background...", isStreaming: true, bgJobId: "job-syl-1", sources: [{ citeKey: "S1", id: "p1", title: "Pin 1", text: "Base rule" }] },
+    ],
+  });
+
+  // 1. Intermediate running poll
+  const step1 = applyBackgroundJobToThread(base, "m1", {
+    jobId: "job-syl-1",
+    status: "running",
+    modelUsed: "gemini-4-hydrogen",
+    effectiveThinkingLevel: "HIGH",
+    text: "Checking Either/Or...",
+    toolCalls: [{ id: "tc-1", name: "search_kb_hybrid", status: "done", addedCiteKeys: ["S2"] }],
+    addedSources: [{ citeKey: "S2", id: "kb-syl", title: "Syllogisms Mastery", text: "Complimentary pairs" }],
+  });
+  assert.equal(step1.settled, false);
+  assert.equal(step1.modelNode.isStreaming, true);
+  assert.equal(step1.modelNode.sources.length, 2);
+  assert.equal(step1.modelNode.toolCalls.length, 1);
+
+  // 2. Final done poll with <kb-wait> transitions worker into waiting & unread when inactive
+  const step2 = applyBackgroundJobToThread(
+    step1.thread,
+    "m1",
+    {
+      jobId: "job-syl-1",
+      status: "done",
+      text: 'Rule loaded [S2].\n<kb-wait question="Which drill next?" options="Possibility cases | Reverse syllogisms" />',
+    },
+    { isThreadActive: false }
+  );
+  assert.equal(step2.settled, true);
+  assert.equal(step2.completedCleanly, true);
+  assert.equal(step2.thread.status, "waiting");
+  assert.equal(step2.thread.unread, true);
+  assert.equal(step2.thread.bgJobId, "");
+  assert.equal(step2.modelNode.isStreaming, false);
+  assert.equal(step2.thread.clarification.question, "Which drill next?");
+
+  // 3. Cancellation & Error handling
+  const cancelledRes = applyBackgroundJobToThread(base, "m1", { jobId: "job-syl-1", status: "cancelled", text: "" });
+  assert.equal(cancelledRes.settled, true);
+  assert.equal(cancelledRes.completedCleanly, false);
+  assert.equal(cancelledRes.modelNode.text, "Background job stopped.");
+  assert.equal(cancelledRes.thread.status, "idle");
+
+  const errorRes = applyBackgroundJobToThread(base, "m1", { jobId: "job-syl-1", status: "error", error: "Gateway timeout" });
+  assert.equal(errorRes.settled, true);
+  assert.equal(errorRes.modelNode.isError, true);
+  assert.equal(errorRes.thread.status, "waiting");
+  assert.match(errorRes.modelNode.text, /Gateway timeout/);
+});
+
+test("Phase 6: classifyLibraryStorageOrigin, normalizeCustomLibraryNote, and catalog unification work deterministically", () => {
+  assert.deepEqual(LIBRARY_FILTER_GROUPS, ["all", "mastery", "b2", "clusters", "artifacts", "custom"]);
+  assert.equal(LIBRARY_ORIGIN_META.b2.label, "Cloudflare · B2");
+
+  // Origin classification
+  assert.equal(classifyLibraryStorageOrigin({ storage: "b2", url: "https://cdn.example/_ai_bundles/cold/audio.m4a" }), "b2");
+  assert.equal(classifyLibraryStorageOrigin({ url: "https://user.github.io/repo/_ai_bundles/cold/pack.md" }), "b2");
+  assert.equal(classifyLibraryStorageOrigin({ b2Url: "https://relay.workers.dev/_ai_bundles/cold/x.md" }), "b2");
+  assert.equal(classifyLibraryStorageOrigin({ url: "https://raw.githubusercontent.com/u/r/main/_ai_bundles/hot.md" }), "github");
+  assert.equal(classifyLibraryStorageOrigin({ relPath: "_ai_bundles/topics/adj.md" }), "github");
+  assert.equal(classifyLibraryStorageOrigin({}), "local");
+
+  // Custom note sanitization & empty rejection
+  assert.equal(normalizeCustomLibraryNote(null), null);
+  assert.equal(normalizeCustomLibraryNote({ title: "Blank", content: "   " }), null);
+  const cleanNote = normalizeCustomLibraryNote({
+    id: "custom-note-1",
+    title: "  Ratio Denominator Check  ",
+    subject: "  Quant  ",
+    content: "Always distinguish original total vs remaining.",
+  }, "2026-12-11");
+  assert.equal(cleanNote.id, "custom-note-1");
+  assert.equal(cleanNote.title, "Ratio Denominator Check");
+  assert.equal(cleanNote.subject, "Quant");
+  assert.equal(cleanNote.createdAt, "2026-12-11");
+
+  // Build unified catalog across all 5 sources + deduplicate
+  const catalog = buildUnifiedLibraryCatalog({
+    builtInPinned: [{ id: "pin-daily-brief", title: "Daily Brief", category: "Daily Brief", text: "Q1..." }],
+    topics: [
+      { topic_key: "english-adj", topic_slug: "adj", title: "Adjectives", subject: "English", l1_url: "https://user.github.io/r/_ai_bundles/l1.md", est_tokens_k: 4 },
+    ],
+    packs: [
+      { id: "p-cold", title: "Cold Quant Archive", subject: "quant", kb: 42, storage: "b2", urls: ["https://cdn.example/_ai_bundles/cold/quant.md"] },
+      { id: "p-hot", title: "L2 Session Digest", subject: "distilled", kb: 12, urls: ["https://user.github.io/r/_ai_bundles/digest.md"] },
+    ],
+    semanticClusters: [
+      { cluster_id: "c-0", label: "Comparison Traps", subjects: ["english"], concepts: ["preferable to", "elder"], size: 4, url: "https://user.github.io/r/_ai_bundles/c0.md" },
+    ],
+    sidxShards: [
+      { id: "sh-1", label: "Quant Shards", range: "01-20", kb: 8, url: "https://user.github.io/r/_ai_bundles/sidx-q.md" },
+    ],
+    audioTracks: [
+      {
+        id: "aud-1",
+        title: "Daily RBI Briefing",
+        kind: "briefing",
+        date: "2026-12-10",
+        storage: "b2",
+        b2_url: "https://cdn.example/_ai_bundles/cold/rbi.m4a",
+        transcript: [{ speaker: "Host", text: "Key liquidity repo rule." }],
+      },
+    ],
+    artifacts: [{ id: "art-1", title: "Trap Table", type: "table", content: "| A | B |" }],
+    customNotes: [cleanNote, cleanNote],
+    b2BaseUrl: "https://cdn.example",
+  });
+
+  // 1 custom + 1 artifact + 1 builtIn + 1 topic + 2 packs + 1 audio + 1 cluster + 1 sidx = 9
+  assert.equal(catalog.length, 9);
+  const stats = formatLibraryOriginStats(catalog);
+  assert.equal(stats.total, 9);
+  assert.equal(stats.local, 3);
+  assert.equal(stats.github, 4);
+  assert.equal(stats.b2, 2);
+  assert.equal(stats.b2Group, 2);
+  assert.equal(stats.custom, 1);
+  assert.equal(stats.artifacts, 1);
+  assert.equal(stats.clusters, 2);
+  assert.equal(stats.mastery, 3);
+
+  // Filter by group, origin, and multi-token search
+  assert.equal(filterUnifiedLibrary(catalog, { filterGroup: "b2" }).length, 2);
+  assert.equal(filterUnifiedLibrary(catalog, { filterGroup: "custom", query: "denominator" }).length, 1);
+  assert.equal(filterUnifiedLibrary(catalog, { origin: "b2", query: "liquidity" }).length, 1);
+  assert.equal(filterUnifiedLibrary(catalog, { origin: "github", filterGroup: "clusters" }).length, 2);
+});
+
+test("Phase 6: workspace backup round-trip preserves customLibraryNotes cleanly", () => {
+  const snap = buildWorkspaceBackupSnapshot({
+    threads: [{ id: "coord-1", title: "Project Coordinator", role: "coordinator", messages: [] }],
+    activeThreadId: "coord-1",
+    pinnedIds: ["lib-note-n1"],
+    customLibraryNotes: [
+      { id: "n1", title: "LATINATE ADJECTIVES", subject: "English", content: "Senior/junior take TO, never THAN." },
+      { id: "n2", title: "", content: "   " },
+    ],
+  });
+  assert.equal(snap.customLibraryNotes.length, 1);
+  assert.equal(snap.customLibraryNotes[0].title, "LATINATE ADJECTIVES");
+
+  const parsed = parseWorkspaceBackupSnapshot(JSON.stringify(snap));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.data.customLibraryNotes.length, 1);
+  assert.equal(parsed.data.customLibraryNotes[0].id, "n1");
+  assert.equal(parsed.data.customLibraryNotes[0].subject, "English");
+});
+
+
+
+
+
 

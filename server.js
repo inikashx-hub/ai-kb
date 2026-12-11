@@ -33,6 +33,17 @@ import {
   validateBlitzPayload,
   validateSingleAudioPayload,
 } from './lib/decisions.js';
+import {
+  buildRoleFallbackModels,
+  buildToolInstructionsSection,
+  extractGeminiFunctionCalls,
+  getKbToolDeclarations,
+  makeThreadUid,
+  normalizeRoleThinkingLevel,
+  normalizeRoutableModelId,
+} from './web/lib/project-core.mjs';
+import { executeServerKbTool } from './server-kb-tools.mjs';
+import { createBackgroundJobStore, isValidBackgroundJobId } from './server-jobs.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -197,6 +208,58 @@ function createAiClient(apiKey, apiVersion, { useVertex = false } = {}) {
   return new GoogleGenAI(opts);
 }
 
+async function embedClausesServer(clauses) {
+  const cleanClauses = (Array.isArray(clauses) ? clauses : [])
+    .map(c => String(c || '').trim().slice(0, 600))
+    .filter(Boolean)
+    .slice(0, 6);
+  if (!cleanClauses.length) return [];
+  const keys = getGeminiApiKeys();
+  if (!keys.length) return [];
+  const orderedKeys = getOrderedKeyEntries(keys);
+  for (let pos = 0; pos < orderedKeys.length; pos++) {
+    const { idx, apiKey } = orderedKeys[pos];
+    const ai = createAiClient(apiKey);
+    if (!ai) continue;
+    const runEmbed = async client => {
+      const resp = await client.models.embedContent({
+        model: 'gemini-embedding-2',
+        contents: cleanClauses.map(c => `task: search result | query: ${c}`),
+        config: { outputDimensionality: 256 },
+      });
+      return (resp?.embeddings || []).map(e => e?.values || []).filter(v => v.length === 256);
+    };
+    try {
+      let vectors;
+      try {
+        vectors = await runEmbed(ai);
+      } catch (primaryErr) {
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) throw primaryErr;
+        const vertexAi = createAiClient(apiKey, undefined, { useVertex: true });
+        if (!vertexAi) throw primaryErr;
+        vectors = await runEmbed(vertexAi);
+      }
+      clearKeyDisabled(idx);
+      preferredKeyIndex = idx;
+      return vectors;
+    } catch (err) {
+      if (isKeyAuthOrDisabledError(err)) markKeyDisabled(idx);
+      if (
+        pos + 1 < orderedKeys.length &&
+        (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
+      ) {
+        preferredKeyIndex = orderedKeys[pos + 1].idx;
+        continue;
+      }
+      return [];
+    }
+  }
+  return [];
+}
+
 function getLiveAiClient(apiKey) {
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) return null;
@@ -249,7 +312,15 @@ function readAllowedKbFile(relPath) {
   }
 }
 
-function buildTutorSystemPrompt({ instructions, sources, preferArtifact, projectMemory, threadRole }) {
+function getKbToolLayerHint(name) {
+  if (name === 'search_kb_hybrid') return 'BM25F + RRF';
+  if (name === 'read_topic_mastery') return 'L1 Precache';
+  if (name === 'read_pack_section') return 'Local + B2 Pack';
+  if (name === 'get_weak_radar_and_clusters') return 'Semantic + Radar';
+  return 'KB Tool';
+}
+
+function buildTutorSystemPrompt({ instructions, sources, preferArtifact, projectMemory, threadRole, toolsEnabled = false }) {
   const parts = [
     'You are the dedicated SBI PO 2027 Project Tutor working inside the user\'s curated study workspace.',
     'Follow the Project Instructions below strictly while grounding every factual claim in the numbered Project Knowledge Sources.',
@@ -262,6 +333,10 @@ function buildTutorSystemPrompt({ instructions, sources, preferArtifact, project
     '- If you uncover a reusable rule, recurring blind spot, or cross-topic pattern worth sharing with sibling worker threads, optionally append <kb-memory>- Concise 1-line takeaway</kb-memory> at the end.',
   ];
 
+  if (toolsEnabled && threadRole !== 'side') {
+    parts.push('', buildToolInstructionsSection());
+  }
+
   if (threadRole === 'side') {
     parts.push(
       '',
@@ -273,6 +348,15 @@ function buildTutorSystemPrompt({ instructions, sources, preferArtifact, project
       '',
       '### Project Coordinator Mode',
       '- Act as the chief-of-staff coordinator across the student\'s parallel study threads, synthesizing takeaways from Shared Project Memory and guiding priorities.'
+    );
+  } else if (threadRole === 'worker') {
+    parts.push(
+      '',
+      '### Parallel Worker Clarification Protocol (<kb-wait>)',
+      '- Execute focused study tasks directly with exact [S1]/[S2] source citations whenever the prompt is clear.',
+      '- Only if a critical scope choice would materially change the deliverable (for example: Prelims speed drill vs. Mains DI depth, difficulty tier, or subtopic selection), pause and append ONE clarification tag at the end:',
+      '  <kb-wait question="Crisp 1-sentence question for the student?" options="Option A|Option B|Option C" detail="Optional 1-line context"></kb-wait>',
+      '- Once the student replies with clarification, proceed directly with the full answer and do NOT emit another <kb-wait> loop.'
     );
   }
 
@@ -316,29 +400,15 @@ const HOST = '0.0.0.0';
 
 app.use(express.json({ limit: '28mb' }));
 
-app.get('/api/project/health', (_req, res) => {
-  const keys = getGeminiApiKeys();
-  res.json({
-    ok: true,
-    serverAiAvailable: keys.length > 0,
-    keyCount: keys.length,
-    model: 'gemini-4-hydrogen',
-  });
+const serverJobStore = createBackgroundJobStore({
+  maxJobs: 32,
+  ttlMs: 30 * 60 * 1000,
 });
 
-app.post('/api/project/chat', async (req, res) => {
-  const keys = getGeminiApiKeys();
-  if (!keys.length) {
-    return res.status(503).json({
-      error: 'Server GEMINI_API_KEY is not configured. Configure GEMINI_API_KEY on the server or copy the grounded prompt to an external model.',
-      code: 'MISSING_API_KEY',
-    });
-  }
-
-  const body = req.body || {};
+function parseChatRequestParams(body = {}) {
   const rawMessages = Array.isArray(body.messages) ? body.messages : [];
   if (!rawMessages.length) {
-    return res.status(400).json({ error: 'messages array is required' });
+    return { error: 'messages array is required' };
   }
 
   const contents = rawMessages
@@ -353,18 +423,615 @@ app.post('/api/project/chat', async (req, res) => {
   while (contents.length && contents[contents.length - 1].role === 'model') contents.pop();
 
   if (!contents.length) {
-    return res.status(400).json({ error: 'At least one non-empty user message is required' });
+    return { error: 'At least one non-empty user message is required' };
   }
 
-  const requestedLevel = String(body.thinkingLevel || 'HIGH').trim().toUpperCase();
+  const threadRole = body.threadRole === 'side' ? 'side' : (body.threadRole === 'coordinator' ? 'coordinator' : 'worker');
+  const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
+  const requestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
+  const roleFallbackModels = Array.isArray(body.fallbackModels)
+    ? body.fallbackModels.map(m => normalizeRoutableModelId(m, '')).filter(Boolean)
+    : buildRoleFallbackModels(requestedPrimaryModel, threadRole);
+  const toolsEnabled = threadRole !== 'side' && (body.enableTools === true || (body.enableTools !== false && threadRole === 'worker'));
+  const workerOffset = Number.isInteger(body.workerIndex) ? body.workerIndex : 0;
+  const initialSources = Array.isArray(body.sources) ? body.sources : [];
 
   const systemInstruction = buildTutorSystemPrompt({
     instructions: body.instructions,
-    sources: Array.isArray(body.sources) ? body.sources : [],
+    sources: initialSources,
     preferArtifact: Boolean(body.preferArtifact),
     projectMemory: body.projectMemory,
-    threadRole: body.threadRole === 'side' ? 'side' : (body.threadRole === 'coordinator' ? 'coordinator' : 'worker'),
+    threadRole,
+    toolsEnabled,
   });
+
+  return {
+    contents,
+    threadRole,
+    requestedPrimaryModel,
+    requestedLevel,
+    roleFallbackModels,
+    toolsEnabled,
+    workerOffset,
+    initialSources,
+    systemInstruction,
+  };
+}
+
+async function runServerChatCascade({
+  keys,
+  params,
+  callbacks = {},
+  isAborted = () => false,
+  registerController = () => {},
+}) {
+  const {
+    contents,
+    requestedPrimaryModel,
+    requestedLevel,
+    roleFallbackModels,
+    toolsEnabled,
+    workerOffset,
+    initialSources,
+    systemInstruction,
+  } = params;
+
+  const attempts = buildTextModelAttemptSequence({
+    keys,
+    workerOffset,
+    preferredKeyIndex,
+    primaryModel: requestedPrimaryModel,
+    fallbackModels: roleFallbackModels,
+    skippedModels: getSkippedModels(),
+    cooldownPairs: getCooldownPairs(),
+    disabledKeys: getDisabledKeySet(keys),
+  });
+  const requestDisabledKeys = new Set();
+  let primaryTimeoutCount = 0;
+  let lastErr = null;
+  let completed = false;
+  let usedModel = requestedPrimaryModel;
+  let usedThinkingLevel = resolveThinkingLevelForModel(requestedLevel, requestedPrimaryModel);
+
+  for (let pos = 0; pos < attempts.length; pos++) {
+    if (isAborted()) break;
+    const step = attempts[pos];
+    if (requestDisabledKeys.has(step.idx)) {
+      continue;
+    }
+    if (step.delayMs > 0) {
+      await sleepWithAbort(step.delayMs, isAborted);
+      if (isAborted()) break;
+    }
+
+    const ai = createAiClient(step.apiKey);
+    if (!ai) continue;
+
+    const hasMoreModels = attempts
+      .slice(pos + 1)
+      .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
+    const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
+    const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
+    let firstChunkTimeoutMs;
+    if (!hasMoreModels) {
+      firstChunkTimeoutMs =
+        effectiveLevelKey === 'XHIGH'
+          ? 70000
+          : effectiveLevelKey === 'HIGH'
+          ? 55000
+          : 38000;
+    } else if (!step.isFallbackModel) {
+      const basePrimaryMs =
+        effectiveLevelKey === 'XHIGH'
+          ? 70000
+          : effectiveLevelKey === 'HIGH'
+          ? 55000
+          : effectiveLevelKey === 'LOW'
+          ? 24000
+          : 35000;
+      firstChunkTimeoutMs =
+        primaryTimeoutCount > 0 ? Math.min(basePrimaryMs, 20000) : basePrimaryMs;
+    } else {
+      firstChunkTimeoutMs =
+        effectiveLevelKey === 'HIGH' ? 35000 : effectiveLevelKey === 'LOW' ? 18000 : 25000;
+    }
+    const idleChunkTimeoutMs = 20000;
+
+    const attemptController = new AbortController();
+    registerController(attemptController);
+    let timedOut = false;
+    let attemptTimer = setTimeout(() => {
+      timedOut = true;
+      attemptController.abort(
+        new Error(`Gemini request timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`)
+      );
+    }, firstChunkTimeoutMs);
+
+    const bumpStreamTimer = () => {
+      clearTimeout(attemptTimer);
+      attemptTimer = setTimeout(() => {
+        timedOut = true;
+        attemptController.abort(new Error(`Gemini stream stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
+      }, idleChunkTimeoutMs);
+    };
+
+    let sentAnyChunk = false;
+    const runStreamWithClient = async client => {
+      callbacks.onMeta?.({
+        model: step.model,
+        fallbackFrom: step.model !== requestedPrimaryModel ? requestedPrimaryModel : '',
+        thinkingLevel: effectiveLevelKey,
+        requestedThinkingLevel: requestedLevel,
+      });
+
+      if (!toolsEnabled) {
+        const stream = await client.models.generateContentStream({
+          model: step.model,
+          contents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            abortSignal: attemptController.signal,
+          },
+        });
+
+        for await (const chunk of stream) {
+          if (isAborted()) break;
+          bumpStreamTimer();
+          const text = chunk?.text;
+          if (text) {
+            sentAnyChunk = true;
+            callbacks.onChunk?.(text);
+          }
+        }
+        return;
+      }
+
+      const MAX_TOOL_ROUNDS = 4;
+      const toolDecls = getKbToolDeclarations();
+      const toolCtx = {
+        rootDir: ROOT_REAL,
+        citedSources: initialSources.map(s => ({ ...s })),
+        embedClauses: clauses => embedClausesServer(clauses),
+      };
+      const loopContents = contents.map(c => ({
+        role: c.role,
+        parts: Array.isArray(c.parts) ? c.parts.map(p => ({ ...p })) : [],
+      }));
+
+      for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+        if (isAborted()) break;
+        const response = await client.models.generateContent({
+          model: step.model,
+          contents: loopContents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            tools: [{ functionDeclarations: toolDecls }],
+            abortSignal: attemptController.signal,
+          },
+        });
+        bumpStreamTimer();
+
+        const extracted = extractGeminiFunctionCalls(response);
+        const calls = extracted.functionCalls;
+        const answerText = extracted.text || (!calls.length && typeof response?.text === 'string' ? response.text : '');
+
+        if (calls.length > 0 && round < MAX_TOOL_ROUNDS - 1) {
+          if (extracted.content) {
+            loopContents.push(extracted.content);
+          }
+          const responseParts = [];
+          for (const fc of calls) {
+            if (isAborted()) break;
+            const callId = fc.id || makeThreadUid('tc');
+            const layerHint = getKbToolLayerHint(fc.name);
+            sentAnyChunk = true;
+            callbacks.onToolEvent?.({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: 'running',
+              layerLabel: layerHint,
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+
+            const exec = await executeServerKbTool(fc.name, fc.args, toolCtx);
+            bumpStreamTimer();
+            if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
+              callbacks.onSourcesAppend?.(exec.addedSources);
+            }
+            callbacks.onToolEvent?.({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: exec.toolResult?.error ? 'error' : 'done',
+              summary: exec.summary,
+              layerLabel: exec.layerLabel || layerHint,
+              durationMs: exec.durationMs || 0,
+              addedCiteKeys: (exec.addedSources || []).map(s => s.citeKey),
+            });
+
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: exec.toolResult },
+              },
+            });
+          }
+          loopContents.push({ role: 'user', parts: responseParts });
+          continue;
+        }
+
+        if (answerText) {
+          sentAnyChunk = true;
+          callbacks.onChunk?.(answerText);
+          return;
+        }
+        break;
+      }
+
+      if (!isAborted()) {
+        const finalStream = await client.models.generateContentStream({
+          model: step.model,
+          contents: loopContents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            abortSignal: attemptController.signal,
+          },
+        });
+        for await (const chunk of finalStream) {
+          if (isAborted()) break;
+          bumpStreamTimer();
+          const text = chunk?.text;
+          if (text) {
+            sentAnyChunk = true;
+            callbacks.onChunk?.(text);
+          }
+        }
+      }
+    };
+
+    try {
+      try {
+        await runStreamWithClient(ai);
+      } catch (primaryErr) {
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          !isAborted() &&
+          !sentAnyChunk &&
+          !timedOut &&
+          isVertexExpressKey(step.apiKey) &&
+          [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) {
+          throw primaryErr;
+        }
+        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        if (!vertexAi) {
+          throw primaryErr;
+        }
+        try {
+          await runStreamWithClient(vertexAi);
+        } catch (vertexErr) {
+          throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+        }
+      }
+      clearTimeout(attemptTimer);
+
+      clearKeyDisabled(step.idx);
+      preferredKeyIndex = step.idx;
+      usedModel = step.model;
+      usedThinkingLevel = effectiveLevelKey;
+      completed = true;
+      break;
+    } catch (err) {
+      clearTimeout(attemptTimer);
+      const finalErr = timedOut
+        ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
+        : err;
+      lastErr = finalErr;
+      if (isAborted() || sentAnyChunk) break;
+
+      if (!step.isFallbackModel && timedOut) {
+        primaryTimeoutCount += 1;
+      }
+
+      if (isModelUnavailableError(finalErr)) {
+        const hasNonVertexSameModel = attempts
+          .slice(pos + 1)
+          .some(
+            a =>
+              a.model === step.model &&
+              !isVertexExpressKey(a.apiKey) &&
+              !requestDisabledKeys.has(a.idx)
+          );
+        if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
+          markModelUnavailable(step.model);
+        }
+      } else if (isKeyAuthOrDisabledError(finalErr)) {
+        markKeyDisabled(step.idx);
+        requestDisabledKeys.add(step.idx);
+      } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
+        markFallbackOverloaded(step.model);
+      } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
+        markPairCooldown(step.model, step.idx);
+      }
+
+      let nextPos = -1;
+      if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
+        nextPos = attempts.findIndex(
+          (a, idx) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
+        );
+      }
+      if (nextPos === -1) {
+        nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+      }
+      if (nextPos === -1) break;
+
+      preferredKeyIndex = attempts[nextPos].idx;
+      pos = nextPos - 1;
+      continue;
+    } finally {
+      clearTimeout(attemptTimer);
+      registerController(null);
+    }
+  }
+
+  return {
+    completed,
+    lastErr,
+    meta: {
+      model: usedModel,
+      fallbackFrom: usedModel !== requestedPrimaryModel ? requestedPrimaryModel : '',
+      thinkingLevel: usedThinkingLevel,
+      requestedThinkingLevel: requestedLevel,
+    },
+  };
+}
+
+function parseSynthesizeRequestParams(body = {}) {
+  const promptText = String(body.promptText || '').trim().slice(0, 40000);
+  if (!promptText) {
+    return { error: 'promptText is required' };
+  }
+
+  const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
+  const requestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
+  const roleFallbackModels = Array.isArray(body.fallbackModels)
+    ? body.fallbackModels.map(m => normalizeRoutableModelId(m, '')).filter(Boolean)
+    : buildRoleFallbackModels(requestedPrimaryModel, 'coordinator');
+  const cleanInst = String(body.instructions || '').trim().slice(0, 8000);
+  const cleanMem = String(body.projectMemory || '').trim().slice(0, 6000);
+  const preferArtifact = Boolean(body.preferArtifact);
+
+  const systemInstruction = [
+    'You are the Chief-of-Staff Project Coordinator for an SBI PO 2027 study workspace.',
+    'Multiple parallel worker threads have finished executing sub-tasks. Your job is Two-Way Coordinator Synthesis:',
+    '1. Synthesize the combined findings across all workers into one clear, structured executive study brief (avoid repeating raw fluff).',
+    '2. Cross-reference worker outputs against any Weak Areas & Mistake Radar, Semantic Cluster Links, and L1 Topic Mastery anchors provided.',
+    '3. Call out any gaps, contradictions, or workers that failed/stalled so the student knows what still needs attention.',
+    '4. End with a prioritized 1-2-3 Next Drill Plan.',
+    '5. Optionally emit <kb-memory>- 1-line cross-thread insight</kb-memory> for reusable takeaways, and preserve/summarize key [TRACK | ...] items if gaps were flagged.',
+    preferArtifact
+      ? '6. When a combined comparison table or consolidated reference sheet adds clear value, wrap it in <kb-artifact title="Consolidated Study Brief" type="markdown|table">...</kb-artifact>.'
+      : '6. Keep the synthesis crisp in conversational markdown unless a consolidated <kb-artifact> table clearly improves revision.',
+    cleanInst ? `\n### Project Instructions\n${cleanInst}` : '',
+    cleanMem ? `\n### Shared Project Memory\n${cleanMem}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return {
+    promptText,
+    requestedPrimaryModel,
+    requestedLevel,
+    roleFallbackModels,
+    systemInstruction,
+  };
+}
+
+async function runServerSynthesizeCascade({
+  keys,
+  params,
+  callbacks = {},
+  isAborted = () => false,
+  registerController = () => {},
+}) {
+  const {
+    promptText,
+    requestedPrimaryModel,
+    requestedLevel,
+    roleFallbackModels,
+    systemInstruction,
+  } = params;
+
+  const attempts = buildTextModelAttemptSequence({
+    keys,
+    workerOffset: 0,
+    preferredKeyIndex,
+    primaryModel: requestedPrimaryModel,
+    fallbackModels: roleFallbackModels,
+    skippedModels: getSkippedModels(),
+    cooldownPairs: getCooldownPairs(),
+    disabledKeys: getDisabledKeySet(keys),
+  });
+  const requestDisabledKeys = new Set();
+  let primaryTimeoutCount = 0;
+  let lastErr = null;
+  let completed = false;
+  let usedModel = requestedPrimaryModel;
+  let usedThinkingLevel = resolveThinkingLevelForModel(requestedLevel, requestedPrimaryModel);
+
+  for (let pos = 0; pos < attempts.length; pos++) {
+    if (isAborted()) break;
+    const step = attempts[pos];
+    if (requestDisabledKeys.has(step.idx)) continue;
+    if (step.delayMs > 0) {
+      await sleepWithAbort(step.delayMs, isAborted);
+      if (isAborted()) break;
+    }
+    const ai = createAiClient(step.apiKey);
+    if (!ai) continue;
+
+    const hasMoreModels = attempts
+      .slice(pos + 1)
+      .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
+    const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
+    const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
+    const firstChunkTimeoutMs = !hasMoreModels
+      ? (effectiveLevelKey === 'XHIGH' ? 70000 : 50000)
+      : !step.isFallbackModel
+      ? (primaryTimeoutCount > 0 ? 22000 : 48000)
+      : 30000;
+    const idleChunkTimeoutMs = 20000;
+
+    const attemptController = new AbortController();
+    registerController(attemptController);
+    let timedOut = false;
+    let attemptTimer = setTimeout(() => {
+      timedOut = true;
+      attemptController.abort(new Error(`Gemini synthesis timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`));
+    }, firstChunkTimeoutMs);
+
+    const bumpStreamTimer = () => {
+      clearTimeout(attemptTimer);
+      attemptTimer = setTimeout(() => {
+        timedOut = true;
+        attemptController.abort(new Error(`Gemini synthesis stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
+      }, idleChunkTimeoutMs);
+    };
+
+    let sentAnyChunk = false;
+    const runStreamWithClient = async client => {
+      callbacks.onMeta?.({
+        model: step.model,
+        fallbackFrom: step.model !== requestedPrimaryModel ? requestedPrimaryModel : '',
+        thinkingLevel: effectiveLevelKey,
+        requestedThinkingLevel: requestedLevel,
+      });
+      const stream = await client.models.generateContentStream({
+        model: step.model,
+        contents: [{ role: 'user', parts: [{ text: promptText }] }],
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+          abortSignal: attemptController.signal,
+        },
+      });
+      for await (const chunk of stream) {
+        if (isAborted()) break;
+        bumpStreamTimer();
+        const text = chunk?.text;
+        if (text) {
+          sentAnyChunk = true;
+          callbacks.onChunk?.(text);
+        }
+      }
+    };
+
+    try {
+      try {
+        await runStreamWithClient(ai);
+      } catch (primaryErr) {
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          !isAborted() &&
+          !sentAnyChunk &&
+          !timedOut &&
+          isVertexExpressKey(step.apiKey) &&
+          [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) throw primaryErr;
+        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        if (!vertexAi) throw primaryErr;
+        try {
+          await runStreamWithClient(vertexAi);
+        } catch (vertexErr) {
+          throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+        }
+      }
+      clearTimeout(attemptTimer);
+      clearKeyDisabled(step.idx);
+      preferredKeyIndex = step.idx;
+      usedModel = step.model;
+      usedThinkingLevel = effectiveLevelKey;
+      completed = true;
+      break;
+    } catch (err) {
+      clearTimeout(attemptTimer);
+      const finalErr = timedOut
+        ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
+        : err;
+      lastErr = finalErr;
+      if (isAborted() || sentAnyChunk) break;
+      if (!step.isFallbackModel && timedOut) primaryTimeoutCount += 1;
+
+      if (isModelUnavailableError(finalErr)) {
+        const hasNonVertexSameModel = attempts
+          .slice(pos + 1)
+          .some(a => a.model === step.model && !isVertexExpressKey(a.apiKey) && !requestDisabledKeys.has(a.idx));
+        if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) markModelUnavailable(step.model);
+      } else if (isKeyAuthOrDisabledError(finalErr)) {
+        markKeyDisabled(step.idx);
+        requestDisabledKeys.add(step.idx);
+      } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
+        markFallbackOverloaded(step.model);
+      } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
+        markPairCooldown(step.model, step.idx);
+      }
+
+      let nextPos = -1;
+      if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
+        nextPos = attempts.findIndex((a, idx) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx));
+      }
+      if (nextPos === -1) nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+      if (nextPos === -1) break;
+      preferredKeyIndex = attempts[nextPos].idx;
+      pos = nextPos - 1;
+    } finally {
+      clearTimeout(attemptTimer);
+      registerController(null);
+    }
+  }
+
+  return {
+    completed,
+    lastErr,
+    meta: {
+      model: usedModel,
+      fallbackFrom: usedModel !== requestedPrimaryModel ? requestedPrimaryModel : '',
+      thinkingLevel: usedThinkingLevel,
+      requestedThinkingLevel: requestedLevel,
+    },
+  };
+}
+
+app.get('/api/project/health', (_req, res) => {
+  const keys = getGeminiApiKeys();
+  res.json({
+    ok: true,
+    serverAiAvailable: keys.length > 0,
+    backgroundJobsAvailable: keys.length > 0,
+    keyCount: keys.length,
+    model: 'gemini-4-hydrogen',
+  });
+});
+
+app.post('/api/project/chat', async (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'Server GEMINI_API_KEY is not configured. Configure GEMINI_API_KEY on the server or copy the grounded prompt to an external model.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const params = parseChatRequestParams(req.body || {});
+  if (params.error) {
+    return res.status(400).json({ error: params.error });
+  }
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -387,215 +1054,43 @@ app.post('/api/project/chat', async (req, res) => {
     }
   }, 4000);
 
-  const workerOffset = Number.isInteger(body.workerIndex) ? body.workerIndex : 0;
-  const attempts = buildTextModelAttemptSequence({
-    keys,
-    workerOffset,
-    preferredKeyIndex,
-    primaryModel: DEFAULT_PRIMARY_TEXT_MODEL,
-    fallbackModels: DEFAULT_FALLBACK_TEXT_MODELS,
-    skippedModels: getSkippedModels(),
-    cooldownPairs: getCooldownPairs(),
-    disabledKeys: getDisabledKeySet(keys),
-  });
-  const requestDisabledKeys = new Set();
-  let primaryTimeoutCount = 0;
-  let lastErr = null;
-  let completed = false;
-  let usedModel = DEFAULT_PRIMARY_TEXT_MODEL;
-  let usedThinkingLevel = resolveThinkingLevelForModel(requestedLevel, DEFAULT_PRIMARY_TEXT_MODEL);
-
+  let result = { completed: false, lastErr: null, meta: {} };
   try {
-    for (let pos = 0; pos < attempts.length; pos++) {
-      if (aborted) break;
-      const step = attempts[pos];
-      if (requestDisabledKeys.has(step.idx)) {
-        continue;
-      }
-      if (step.delayMs > 0) {
-        await sleepWithAbort(step.delayMs, () => aborted);
-        if (aborted) break;
-      }
-
-      const ai = createAiClient(step.apiKey);
-      if (!ai) continue;
-
-      const hasMoreModels = attempts
-        .slice(pos + 1)
-        .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
-      const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
-      const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
-      let firstChunkTimeoutMs;
-      if (!hasMoreModels) {
-        firstChunkTimeoutMs =
-          effectiveLevelKey === 'XHIGH'
-            ? 70000
-            : effectiveLevelKey === 'HIGH'
-            ? 55000
-            : 38000;
-      } else if (!step.isFallbackModel) {
-        const basePrimaryMs =
-          effectiveLevelKey === 'XHIGH'
-            ? 70000
-            : effectiveLevelKey === 'HIGH'
-            ? 55000
-            : effectiveLevelKey === 'LOW'
-            ? 24000
-            : 35000;
-        firstChunkTimeoutMs =
-          primaryTimeoutCount > 0 ? Math.min(basePrimaryMs, 20000) : basePrimaryMs;
-      } else {
-        firstChunkTimeoutMs =
-          effectiveLevelKey === 'HIGH' ? 35000 : effectiveLevelKey === 'LOW' ? 18000 : 25000;
-      }
-      const idleChunkTimeoutMs = 20000;
-
-      const attemptController = new AbortController();
-      activeAttemptController = attemptController;
-      let timedOut = false;
-      let attemptTimer = setTimeout(() => {
-        timedOut = true;
-        attemptController.abort(
-          new Error(`Gemini request timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`)
-        );
-      }, firstChunkTimeoutMs);
-
-      const bumpStreamTimer = () => {
-        clearTimeout(attemptTimer);
-        attemptTimer = setTimeout(() => {
-          timedOut = true;
-          attemptController.abort(new Error(`Gemini stream stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
-        }, idleChunkTimeoutMs);
-      };
-
-      let sentAnyChunk = false;
-      const runStreamWithClient = async client => {
-        const stream = await client.models.generateContentStream({
-          model: step.model,
-          contents,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
-            abortSignal: attemptController.signal,
-          },
-        });
-
-        for await (const chunk of stream) {
-          if (aborted) break;
-          bumpStreamTimer();
-          const text = chunk?.text;
-          if (text) {
-            sentAnyChunk = true;
+    result = await runServerChatCascade({
+      keys,
+      params,
+      isAborted: () => aborted,
+      registerController: ctrl => {
+        activeAttemptController = ctrl;
+      },
+      callbacks: {
+        onChunk: text => {
+          if (!aborted && !res.writableEnded) {
             res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
           }
-        }
-      };
-
-      try {
-        try {
-          await runStreamWithClient(ai);
-        } catch (primaryErr) {
-          const { code: primaryCode } = unwrapGeminiError(primaryErr);
-          const canFallbackVertex =
-            !aborted &&
-            !sentAnyChunk &&
-            !timedOut &&
-            isVertexExpressKey(step.apiKey) &&
-            [400, 401, 403, 404].includes(primaryCode);
-          if (!canFallbackVertex) {
-            throw primaryErr;
+        },
+        onToolEvent: evt => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ toolEvent: evt })}\n\n`);
           }
-          const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
-          if (!vertexAi) {
-            throw primaryErr;
+        },
+        onSourcesAppend: addedSources => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ sourcesAppend: addedSources })}\n\n`);
           }
-          try {
-            await runStreamWithClient(vertexAi);
-          } catch (vertexErr) {
-            throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
-          }
-        }
-        clearTimeout(attemptTimer);
-
-        clearKeyDisabled(step.idx);
-        preferredKeyIndex = step.idx;
-        usedModel = step.model;
-        usedThinkingLevel = effectiveLevelKey;
-        completed = true;
-        break;
-      } catch (err) {
-        clearTimeout(attemptTimer);
-        const finalErr = timedOut
-          ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
-          : err;
-        lastErr = finalErr;
-        if (aborted || sentAnyChunk) break;
-
-        if (!step.isFallbackModel && timedOut) {
-          primaryTimeoutCount += 1;
-        }
-
-        if (isModelUnavailableError(finalErr)) {
-          const hasNonVertexSameModel = attempts
-            .slice(pos + 1)
-            .some(
-              a =>
-                a.model === step.model &&
-                !isVertexExpressKey(a.apiKey) &&
-                !requestDisabledKeys.has(a.idx)
-            );
-          if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
-            markModelUnavailable(step.model);
-          }
-        } else if (isKeyAuthOrDisabledError(finalErr)) {
-          markKeyDisabled(step.idx);
-          requestDisabledKeys.add(step.idx);
-        } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
-          markFallbackOverloaded(step.model);
-        } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
-          markPairCooldown(step.model, step.idx);
-        }
-
-        let nextPos = -1;
-        if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
-          nextPos = attempts.findIndex(
-            (a, idx) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
-          );
-        }
-        if (nextPos === -1) {
-          nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
-        }
-        if (nextPos === -1) break;
-
-        preferredKeyIndex = attempts[nextPos].idx;
-        pos = nextPos - 1;
-        continue;
-      } finally {
-        clearTimeout(attemptTimer);
-        if (activeAttemptController === attemptController) {
-          activeAttemptController = null;
-        }
-      }
-    }
+        },
+      },
+    });
   } finally {
     clearInterval(keepaliveTimer);
   }
 
   if (!aborted) {
-    if (completed) {
-      res.write(
-        `data: ${JSON.stringify({
-          meta: {
-            model: usedModel,
-            fallbackFrom: usedModel !== DEFAULT_PRIMARY_TEXT_MODEL ? DEFAULT_PRIMARY_TEXT_MODEL : '',
-            thinkingLevel: usedThinkingLevel,
-            requestedThinkingLevel: requestedLevel,
-          },
-        })}\n\n`
-      );
+    if (result.completed) {
+      res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
       res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
     } else {
-      const msg = formatGeminiError(lastErr, 'Gemini generation failed');
+      const msg = formatGeminiError(result.lastErr, 'Gemini generation failed');
       console.error('[project-chat] all cascade attempts failed:', msg);
       res.write(`data: ${JSON.stringify({ error: msg })}\n\n`);
     }
@@ -645,12 +1140,18 @@ app.post('/api/project/dispatch', async (req, res) => {
     `\n### Available Topics\n${topicCatalogText}`,
   ].filter(Boolean).join('\n');
 
+  const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
+  const requestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
+  const roleFallbackModels = Array.isArray(body.fallbackModels)
+    ? body.fallbackModels.map(m => normalizeRoutableModelId(m, '')).filter(Boolean)
+    : buildRoleFallbackModels(requestedPrimaryModel, 'coordinator');
+
   const attempts = buildTextModelAttemptSequence({
     keys,
     workerOffset: 0,
     preferredKeyIndex,
-    primaryModel: DEFAULT_PRIMARY_TEXT_MODEL,
-    fallbackModels: DEFAULT_FALLBACK_TEXT_MODELS,
+    primaryModel: requestedPrimaryModel,
+    fallbackModels: roleFallbackModels,
     skippedModels: getSkippedModels(),
     cooldownPairs: getCooldownPairs(),
     disabledKeys: getDisabledKeySet(keys),
@@ -680,6 +1181,8 @@ app.post('/api/project/dispatch', async (req, res) => {
     const ai = createAiClient(step.apiKey);
     if (!ai) continue;
 
+    const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
+    const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
     const hasMoreModels = attempts
       .slice(pos + 1)
       .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
@@ -703,7 +1206,7 @@ app.post('/api/project/dispatch', async (req, res) => {
         config: {
           systemInstruction,
           responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+          thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
           abortSignal: attemptController.signal,
           responseSchema: {
             type: Type.OBJECT,
@@ -772,7 +1275,7 @@ app.post('/api/project/dispatch', async (req, res) => {
       return res.json({
         coordinatorNote: String(parsed.coordinatorNote || 'Split goal into parallel study workers.').slice(0, 500),
         modelUsed: step.model,
-        thinkingLevel: resolveThinkingLevelForModel('HIGH', step.model),
+        thinkingLevel: resolveThinkingLevelForModel(requestedLevel, step.model),
         tasks,
       });
     } catch (err) {
@@ -836,6 +1339,186 @@ app.post('/api/project/dispatch', async (req, res) => {
     lastErr?.status || (dispatchCode >= 400 && dispatchCode < 600 ? dispatchCode : 502);
   return res.status(dispatchStatus).json({
     error: dispatchErrMsg,
+  });
+});
+
+app.post('/api/project/synthesize', async (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'Server GEMINI_API_KEY is not configured. Copy the grounded synthesis prompt or paste an external reply.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const params = parseSynthesizeRequestParams(req.body || {});
+  if (params.error) {
+    return res.status(400).json({ error: params.error });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(': connected\n\n');
+
+  let aborted = false;
+  let activeAttemptController = null;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      aborted = true;
+      activeAttemptController?.abort(new Error('Client disconnected'));
+    }
+  });
+
+  const keepaliveTimer = setInterval(() => {
+    if (!aborted && !res.writableEnded) {
+      try { res.write(': keepalive\n\n'); } catch {}
+    }
+  }, 4000);
+
+  let result = { completed: false, lastErr: null, meta: {} };
+  try {
+    result = await runServerSynthesizeCascade({
+      keys,
+      params,
+      isAborted: () => aborted,
+      registerController: ctrl => {
+        activeAttemptController = ctrl;
+      },
+      callbacks: {
+        onChunk: text => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
+          }
+        },
+      },
+    });
+  } finally {
+    clearInterval(keepaliveTimer);
+  }
+
+  if (!aborted) {
+    if (result.completed) {
+      res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+    } else {
+      const msg = formatGeminiError(result.lastErr, 'Coordinator synthesis failed');
+      console.error('[project-synthesize] all cascade attempts failed:', msg);
+      res.write(`data: ${JSON.stringify({ error: msg })}\n\n`);
+    }
+    res.end();
+  }
+});
+
+app.post('/api/project/jobs', (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'Server GEMINI_API_KEY is not configured for background jobs. Configure an Edge Job Relay URL or turn off Background mode.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const body = req.body || {};
+  const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
+  const params = kind === 'synthesize'
+    ? parseSynthesizeRequestParams(body)
+    : parseChatRequestParams(body);
+
+  if (params.error) {
+    return res.status(400).json({ error: params.error });
+  }
+
+  const jobController = new AbortController();
+  const job = serverJobStore.createJob({
+    jobId: body.clientJobId,
+    kind,
+    requestedThinkingLevel: params.requestedLevel,
+    primaryModel: params.requestedPrimaryModel,
+    abortController: jobController,
+  });
+
+  const jobSignal = serverJobStore.getAbortSignal(job.jobId);
+  let activeAttemptController = null;
+  jobSignal?.addEventListener('abort', () => {
+    activeAttemptController?.abort(new Error('Background job cancelled'));
+  }, { once: true });
+
+  void (async () => {
+    try {
+      const runner = kind === 'synthesize' ? runServerSynthesizeCascade : runServerChatCascade;
+      const result = await runner({
+        keys,
+        params,
+        isAborted: () => Boolean(jobSignal?.aborted),
+        registerController: ctrl => {
+          activeAttemptController = ctrl;
+        },
+        callbacks: {
+          onMeta: meta => serverJobStore.setMeta(job.jobId, meta),
+          onChunk: chunk => serverJobStore.appendChunk(job.jobId, chunk),
+          onToolEvent: evt => serverJobStore.upsertToolEvent(job.jobId, evt),
+          onSourcesAppend: sources => serverJobStore.appendSources(job.jobId, sources),
+        },
+      });
+
+      if (jobSignal?.aborted) return;
+      if (result.completed) {
+        serverJobStore.finishJob(job.jobId, result.meta);
+      } else {
+        const msg = formatGeminiError(result.lastErr, 'Background job failed');
+        console.error(`[project-jobs:${job.jobId}] all cascade attempts failed:`, msg);
+        serverJobStore.failJob(job.jobId, msg);
+      }
+    } catch (err) {
+      if (!jobSignal?.aborted) {
+        serverJobStore.failJob(job.jobId, formatGeminiError(err, 'Background job failed'));
+      }
+    }
+  })();
+
+  return res.status(202).json({
+    ok: true,
+    ...job,
+  });
+});
+
+app.get('/api/project/jobs', (req, res) => {
+  const rawIds = typeof req.query.ids === 'string' ? req.query.ids.split(',').filter(Boolean).slice(0, 24) : [];
+  return res.json({
+    ok: true,
+    jobs: serverJobStore.listJobs(rawIds),
+  });
+});
+
+app.get('/api/project/jobs/:jobId', (req, res) => {
+  const jobId = String(req.params.jobId || '').trim();
+  if (!isValidBackgroundJobId(jobId)) {
+    return res.status(400).json({ error: 'Invalid jobId format' });
+  }
+  const job = serverJobStore.getJob(jobId);
+  if (!job) {
+    return res.status(404).json({ error: 'Background job not found or expired' });
+  }
+  return res.json({
+    ok: true,
+    ...job,
+  });
+});
+
+app.post('/api/project/jobs/:jobId/cancel', (req, res) => {
+  const jobId = String(req.params.jobId || '').trim();
+  if (!isValidBackgroundJobId(jobId)) {
+    return res.status(400).json({ error: 'Invalid jobId format' });
+  }
+  const job = serverJobStore.cancelJob(jobId);
+  if (!job) {
+    return res.status(404).json({ error: 'Background job not found or expired' });
+  }
+  return res.json({
+    ok: true,
+    ...job,
   });
 });
 

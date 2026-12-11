@@ -12,6 +12,20 @@ import {
   evaluateQuizAttempt,
 } from "./lib/studio-core.mjs";
 import {
+  CALC_STORE_KEY,
+  CALC_PRESETS,
+  OP_GLYPHS,
+  clampCalcSettings,
+  applyCalcPreset,
+  getPresetMeta,
+  generateCalcQuestion,
+  evaluateCalcAnswer,
+  summarizeCalcSession,
+  normalizeCalcStore,
+  updateCalcStoreAfterSession,
+  formatCalcTrackLog,
+} from "./lib/calc-core.mjs";
+import {
   FINAL_FILTER_MODEL,
   FINAL_FILTER_LEVEL,
   tokenizeQuery,
@@ -60,6 +74,34 @@ import {
   organizeThreadOverview,
   parseSlashCommand,
   parseMultiTaskInput,
+  summarizeBatchProgress,
+  buildSynthesisContext,
+  parseWaitRequestFromResponse,
+  buildWorkerSteerDirective,
+  buildWorkspaceBackupSnapshot,
+  parseWorkspaceBackupSnapshot,
+  getKbToolDeclarations,
+  upsertToolCallEvent,
+  mergeToolSources,
+  formatToolTraceSummary,
+  formatToolArgsPreview,
+  extractGeminiFunctionCalls,
+  buildToolInstructionsSection,
+  ROLE_ROUTING_ROLES,
+  ROUTABLE_TEXT_MODELS,
+  DEFAULT_ROLE_ROUTING,
+  ROLE_ROUTING_PRESETS,
+  normalizeRoleRouting,
+  resolveRoleExecutionRoute,
+  formatRoleRoutingSummary,
+  isValidJobId,
+  normalizeEdgeRelayUrl,
+  applyBackgroundJobToThread,
+  isThreadBackgroundActive,
+  normalizeCustomLibraryNote,
+  buildUnifiedLibraryCatalog,
+  filterUnifiedLibrary,
+  formatLibraryOriginStats,
 } from "./lib/project-core.mjs";
 import {
   BROWSER_KEYS_STORAGE_KEY,
@@ -241,6 +283,12 @@ const PROJECT_MEMORY_KEY = "ai_kb_project_memory_v1";
 const PROJECT_THREADS_KEY = "ai_kb_project_threads_v1";
 const PROJECT_PINS_KEY = "ai_kb_project_pins_v1";
 const PROJECT_ARTIFACTS_KEY = "ai_kb_project_artifacts_v1";
+const PROJECT_BTW_MODE_KEY = "ai_kb_project_btw_ephemeral_v1";
+const PROJECT_ROLE_ROUTING_KEY = "ai_kb_project_role_routing_v1";
+const PROJECT_BG_MODE_KEY = "ai_kb_project_bg_mode_v1";
+const PROJECT_EDGE_RELAY_KEY = "ai_kb_project_edge_relay_v1";
+const PROJECT_CUSTOM_NOTES_KEY = "ai_kb_project_custom_notes_v1";
+const PROJECT_PINNED_CACHE_KEY = "ai_kb_project_pinned_cache_v1";
 const SAVED_TRACKS_KEY = "ai_kb_saved_tracks_v1";
 
 let browserPreferredKeyIndex = 0;
@@ -449,26 +497,37 @@ function refreshTutorStatusSummary() {
   const st = document.getElementById("tutorStatusSummary");
   if (!st) return;
   const browserKeys = loadBrowserKeyPool();
+  const routeSummary = formatRoleRoutingSummary(loadRoleRouting());
   if (browserKeys.length > 0) {
-    st.textContent = `Browser Key Pool (${browserKeys.length} key${browserKeys.length === 1 ? "" : "s"}) active · Rotating Keys 1..${browserKeys.length}`;
+    st.textContent = `Browser Key Pool (${browserKeys.length} key${browserKeys.length === 1 ? "" : "s"}) · ${routeSummary}`;
     return;
   }
   if (serverProjectHealth.serverAiAvailable) {
-    st.textContent = `Server Gemini (${serverProjectHealth.model}) active · Or add personal keys in Keys tab`;
+    st.textContent = `Server Gemini active · ${routeSummary}`;
     return;
   }
   if (!serverProjectHealth.checked) {
-    st.textContent = "Checking AI availability...";
+    st.textContent = `Checking AI availability... · ${routeSummary}`;
     return;
   }
-  st.textContent = "No browser keys saved · Add Gemini keys in the Keys tab (or Copy Grounded Prompt & Paste Reply)";
+  st.textContent = `No browser keys saved (Copy Grounded Prompt ready) · ${routeSummary}`;
 }
 
-let serverProjectHealth = { checked: false, serverAiAvailable: false, model: "gemini-4-hydrogen" };
+let serverProjectHealth = {
+  checked: false,
+  serverAiAvailable: false,
+  backgroundJobsAvailable: false,
+  model: "gemini-4-hydrogen",
+};
 async function checkServerProjectHealth(force = false) {
   if (serverProjectHealth.checked && !force) return serverProjectHealth;
   if (window.location.protocol === "file:") {
-    serverProjectHealth = { checked: true, serverAiAvailable: false, model: "gemini-4-hydrogen" };
+    serverProjectHealth = {
+      checked: true,
+      serverAiAvailable: false,
+      backgroundJobsAvailable: false,
+      model: "gemini-4-hydrogen",
+    };
     return serverProjectHealth;
   }
   try {
@@ -478,12 +537,18 @@ async function checkServerProjectHealth(force = false) {
       serverProjectHealth = {
         checked: true,
         serverAiAvailable: Boolean(j.serverAiAvailable),
+        backgroundJobsAvailable: Boolean(j.backgroundJobsAvailable ?? j.serverAiAvailable),
         model: j.model || "gemini-4-hydrogen",
       };
       return serverProjectHealth;
     }
   } catch {}
-  serverProjectHealth = { checked: true, serverAiAvailable: false, model: "gemini-4-hydrogen" };
+  serverProjectHealth = {
+    checked: true,
+    serverAiAvailable: false,
+    backgroundJobsAvailable: false,
+    model: "gemini-4-hydrogen",
+  };
   return serverProjectHealth;
 }
 
@@ -497,7 +562,7 @@ const flashcardDeck = buildFlashcardDeck({
 });
 const QUIZ_STORE_KEY = `ai_kb_quiz_v1::${parsedBrief.date || "latest"}`;
 
-let studioSubMode = "flashcards"; // "flashcards" | "quiz"
+let studioSubMode = "flashcards"; // "flashcards" | "quiz" | "calc"
 let fcSubjectFilter = "all";
 let fcTypeFilter = "all";
 let fcDueOnly = true;
@@ -514,6 +579,41 @@ let quizShowSummary = false;
 let quizTimerHandle = null;
 let quizActiveStartMs = 0;
 let quizState = loadQuizState();
+
+let calcFlashTimer = null;
+let calcTickTimer = null;
+let calcAudioCtx = null;
+let calcStore = loadCalcStore();
+let calcSession = createIdleCalcSession();
+
+function createIdleCalcSession() {
+  return {
+    phase: "idle", // "idle" | "flashing" | "answering" | "complete"
+    qIndex: 0,
+    totalQ: calcStore?.settings?.questionsPerSession || 15,
+    streak: 0,
+    bestStreak: 0,
+    currentQ: null,
+    flashStepIdx: 0,
+    questionStartMs: 0,
+    results: [],
+    lastFeedback: null,
+    summary: null,
+  };
+}
+
+function loadCalcStore() {
+  try {
+    const raw = JSON.parse(safeGet(CALC_STORE_KEY, "{}"));
+    return normalizeCalcStore(raw);
+  } catch {
+    return normalizeCalcStore({});
+  }
+}
+
+function saveCalcStore() {
+  safeSet(CALC_STORE_KEY, JSON.stringify(calcStore));
+}
 
 function loadSm2Progress() {
   try {
@@ -680,6 +780,14 @@ function stopStudioTimers() {
   if (quizTimerHandle) {
     clearInterval(quizTimerHandle);
     quizTimerHandle = null;
+  }
+  if (calcFlashTimer) {
+    clearTimeout(calcFlashTimer);
+    calcFlashTimer = null;
+  }
+  if (calcTickTimer) {
+    clearInterval(calcTickTimer);
+    calcTickTimer = null;
   }
 }
 
@@ -1257,18 +1365,763 @@ function switchStudioSubMode(sub) {
   flushActiveQuizTiming();
   stopStudioTimers();
   studioSubMode = sub;
+  document.getElementById("studioStats")?.classList.toggle("hidden", sub === "calc");
   document.getElementById("tabFlashcardsBtn").classList.toggle("active", sub === "flashcards");
   document.getElementById("tabFlashcardsBtn").setAttribute("aria-selected", String(sub === "flashcards"));
   document.getElementById("tabQuizBtn").classList.toggle("active", sub === "quiz");
   document.getElementById("tabQuizBtn").setAttribute("aria-selected", String(sub === "quiz"));
+  const calcTabBtn = document.getElementById("tabCalcBtn");
+  if (calcTabBtn) {
+    calcTabBtn.classList.toggle("active", sub === "calc");
+    calcTabBtn.setAttribute("aria-selected", String(sub === "calc"));
+  }
   document.getElementById("studioFlashcardsPane").classList.toggle("hidden", sub !== "flashcards");
   document.getElementById("studioQuizPane").classList.toggle("hidden", sub !== "quiz");
+  const calcPane = document.getElementById("studioCalcPane");
+  if (calcPane) calcPane.classList.toggle("hidden", sub !== "calc");
+
   if (sub === "flashcards") {
     fcStartMs = Date.now();
     renderFlashcardsPane();
-  } else {
+  } else if (sub === "quiz") {
     renderQuizPane();
+  } else {
+    renderCalcPane();
   }
+}
+
+// =========================================================================
+// Studio: Rapid Calc (SBI PO Mental Arithmetic & Flash Anzan Trainer)
+// =========================================================================
+function playCalcTone(kind) {
+  if (!calcStore.settings.soundEffects) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!calcAudioCtx) calcAudioCtx = new AudioCtx();
+    if (calcAudioCtx.state === "suspended") {
+      calcAudioCtx.resume().catch(() => {});
+    }
+    const now = calcAudioCtx.currentTime;
+    const playBeep = (freq, startOffset, dur, gainVal = 0.04, type = "sine") => {
+      const osc = calcAudioCtx.createOscillator();
+      const gain = calcAudioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.0001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(gainVal, now + startOffset + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+      osc.connect(gain);
+      gain.connect(calcAudioCtx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + dur + 0.015);
+    };
+    if (kind === "tick") {
+      playBeep(660, 0, 0.05, 0.03, "sine");
+    } else if (kind === "correct") {
+      playBeep(523.25, 0, 0.07, 0.045, "triangle");
+      playBeep(783.99, 0.06, 0.1, 0.05, "triangle");
+    } else if (kind === "wrong") {
+      playBeep(220, 0, 0.09, 0.045, "sawtooth");
+      playBeep(164.81, 0.08, 0.13, 0.04, "sawtooth");
+    } else if (kind === "complete") {
+      playBeep(523.25, 0, 0.08, 0.045, "triangle");
+      playBeep(659.25, 0.07, 0.08, 0.045, "triangle");
+      playBeep(783.99, 0.14, 0.15, 0.05, "triangle");
+    }
+  } catch {}
+}
+
+function clearCalcTimers() {
+  if (calcFlashTimer) {
+    clearTimeout(calcFlashTimer);
+    calcFlashTimer = null;
+  }
+  if (calcTickTimer) {
+    clearInterval(calcTickTimer);
+    calcTickTimer = null;
+  }
+}
+
+function renderCalcPresetBar() {
+  const bar = document.getElementById("calcPresetBar");
+  if (!bar) return;
+  const activeId = calcStore.settings.presetId;
+  bar.innerHTML = CALC_PRESETS.map(p => `
+    <button type="button" class="calc-preset-btn${activeId === p.id ? " active" : ""}" data-calc-preset="${escapeHtml(p.id)}" aria-pressed="${activeId === p.id ? "true" : "false"}">
+      <span>${escapeHtml(p.label)}</span>
+      <span class="calc-preset-sub">${escapeHtml(p.subtitle)}</span>
+    </button>`).join("");
+  bar.querySelectorAll("[data-calc-preset]").forEach(btn => {
+    btn.onclick = () => {
+      clearCalcTimers();
+      calcStore.settings = applyCalcPreset(calcStore.settings, btn.dataset.calcPreset);
+      saveCalcStore();
+      calcSession = createIdleCalcSession();
+      renderCalcPane();
+    };
+  });
+}
+
+function renderCalcStatsGrid() {
+  const grid = document.getElementById("calcStatsGrid");
+  if (!grid) return;
+  const st = calcStore.stats;
+  const latest = calcStore.recentSessions[0];
+  const liveLabel = calcSession.phase === "flashing" || calcSession.phase === "answering"
+    ? `Streak ${calcSession.streak}`
+    : latest
+      ? `${latest.correct}/${latest.total} (${latest.accuracyPct}%)`
+      : "Ready";
+  grid.innerHTML = `
+    <div class="stat-card">
+      <div class="stat-label">Sessions</div>
+      <div class="stat-num">${st.sessions}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Best Streak</div>
+      <div class="stat-num">${st.bestStreak}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Best Accuracy</div>
+      <div class="stat-num">${st.bestAccuracy}%</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">${calcSession.phase === "flashing" || calcSession.phase === "answering" ? "Current Streak" : "Latest Run"}</div>
+      <div class="stat-num" style="font-size:1.15rem;">${escapeHtml(liveLabel)}</div>
+    </div>`;
+}
+
+function startCalcQuestion() {
+  clearCalcTimers();
+  const cfg = calcStore.settings;
+  const q = generateCalcQuestion(cfg);
+  calcSession.currentQ = q;
+  calcSession.flashStepIdx = 0;
+
+  const isSequentialFlash = q.kind === "chain" && cfg.mode === "flash";
+  if (isSequentialFlash) {
+    calcSession.phase = "flashing";
+    renderCalcStatsGrid();
+    renderCalcStage();
+    playCalcTone("tick");
+    scheduleNextCalcFlashStep();
+  } else {
+    beginCalcAnsweringPhase();
+  }
+}
+
+function scheduleNextCalcFlashStep() {
+  clearCalcTimers();
+  const q = calcSession.currentQ;
+  if (!q || calcSession.phase !== "flashing") return;
+  const speed = calcStore.settings.flashSpeedMs || 1000;
+  calcFlashTimer = setTimeout(() => {
+    if (activeMode !== "studio" || studioSubMode !== "calc" || calcSession.phase !== "flashing") return;
+    if (calcSession.flashStepIdx + 1 < q.steps.length) {
+      calcSession.flashStepIdx++;
+      playCalcTone("tick");
+      renderCalcStage();
+      scheduleNextCalcFlashStep();
+    } else {
+      beginCalcAnsweringPhase();
+    }
+  }, speed);
+}
+
+function beginCalcAnsweringPhase() {
+  clearCalcTimers();
+  calcSession.phase = "answering";
+  calcSession.questionStartMs = Date.now();
+  renderCalcStatsGrid();
+  renderCalcStage();
+  const inp = document.getElementById("calcAnswerInput");
+  if (inp) {
+    inp.focus({ preventScroll: true });
+  }
+  startCalcAnswerTimer();
+}
+
+function startCalcAnswerTimer() {
+  if (calcTickTimer) {
+    clearInterval(calcTickTimer);
+    calcTickTimer = null;
+  }
+  if (activeMode !== "studio" || studioSubMode !== "calc" || calcSession.phase !== "answering") return;
+  calcTickTimer = setInterval(() => {
+    if (activeMode !== "studio" || studioSubMode !== "calc" || calcSession.phase !== "answering") {
+      clearCalcTimers();
+      return;
+    }
+    const el = document.getElementById("calcTimerReadout");
+    if (!el) return;
+    const elapsedSec = (Date.now() - calcSession.questionStartMs) / 1000;
+    const limit = calcStore.settings.timeLimitSec || 0;
+    if (limit > 0) {
+      const rem = Math.max(0, limit - elapsedSec);
+      el.textContent = `${rem.toFixed(1)}s left`;
+      el.className = "timer-readout" + (rem <= 3.5 ? " warn" : "");
+      if (rem <= 0) {
+        submitCurrentCalcAnswer(true);
+      }
+    } else {
+      el.textContent = `${elapsedSec.toFixed(1)}s`;
+      el.className = "timer-readout" + (elapsedSec > 15 ? " warn" : "");
+    }
+  }, 100);
+}
+
+function startCalcDrillSession() {
+  clearCalcTimers();
+  const cfg = calcStore.settings;
+  calcSession = {
+    phase: "idle",
+    qIndex: 0,
+    totalQ: cfg.questionsPerSession,
+    streak: 0,
+    bestStreak: 0,
+    currentQ: null,
+    flashStepIdx: 0,
+    questionStartMs: 0,
+    results: [],
+    lastFeedback: null,
+    summary: null,
+  };
+  startCalcQuestion();
+}
+
+function submitCurrentCalcAnswer(timedOut = false) {
+  if (calcSession.phase !== "answering" || !calcSession.currentQ) return;
+  const inp = document.getElementById("calcAnswerInput");
+  const raw = timedOut ? "" : (inp ? inp.value : "");
+  const evalRes = evaluateCalcAnswer(raw, calcSession.currentQ.answer);
+  if (!timedOut && !evalRes.isValid) {
+    if (inp) inp.focus({ preventScroll: true });
+    return;
+  }
+
+  clearCalcTimers();
+  const elapsedSec = Number(Math.max(0.1, (Date.now() - calcSession.questionStartMs) / 1000).toFixed(1));
+  const isCorrect = !timedOut && evalRes.isCorrect;
+
+  if (isCorrect) {
+    calcSession.streak++;
+    if (calcSession.streak > calcSession.bestStreak) calcSession.bestStreak = calcSession.streak;
+    playCalcTone("correct");
+  } else {
+    calcSession.streak = 0;
+    playCalcTone("wrong");
+  }
+
+  const q = calcSession.currentQ;
+  calcSession.results.push({
+    index: calcSession.qIndex + 1,
+    prompt: q.prompt,
+    expected: q.answer,
+    userAnswer: timedOut ? "Timeout" : evalRes.parsed,
+    isCorrect,
+    timedOut,
+    elapsedSec,
+    opsUsed: q.opsUsed || ["+"],
+    steps: q.steps || [],
+    shortcutTip: q.shortcutTip || "",
+  });
+
+  calcSession.lastFeedback = {
+    isCorrect,
+    expected: q.answer,
+    userAnswer: timedOut ? "Timeout" : evalRes.parsed,
+    qNum: calcSession.qIndex + 1,
+    elapsedSec,
+  };
+
+  if (calcSession.qIndex + 1 < calcSession.totalQ) {
+    calcSession.qIndex++;
+    startCalcQuestion();
+  } else {
+    const presetMeta = getPresetMeta(calcStore.settings.presetId);
+    const summary = summarizeCalcSession(calcSession.results, {
+      presetId: presetMeta.id,
+      presetLabel: presetMeta.label,
+      mode: calcStore.settings.mode,
+      date: todayIso(),
+    });
+    calcSession.phase = "complete";
+    calcSession.summary = summary;
+    calcStore = updateCalcStoreAfterSession(calcStore, summary);
+    saveCalcStore();
+    playCalcTone("complete");
+    renderCalcStatsGrid();
+    renderCalcStage();
+    renderCalcConfigPanel();
+    document.getElementById("calcStageCard")?.scrollIntoView({ behavior: "instant", block: "nearest" });
+  }
+}
+
+function renderCalcStage() {
+  const stage = document.getElementById("calcStageCard");
+  if (!stage) return;
+  const cfg = calcStore.settings;
+  const preset = getPresetMeta(cfg.presetId);
+  stage.dataset.calcTheme = cfg.theme;
+  stage.dataset.calcAccent = cfg.accent;
+
+  const fontCls = cfg.numberFont === "sans" ? "font-sans" : "font-mono";
+
+  if (calcSession.phase === "idle") {
+    const opsText = cfg.operations.map(op => OP_GLYPHS[op] || op).join(" ");
+    const setupLine = preset.kind === "chain"
+      ? `${cfg.mode === "flash" ? "Flash Anzan" : "Chain Sprint"} · ${cfg.numbersPerQuestion} numbers (${cfg.digitsPerNumber}d) · Ops: ${opsText} · ${cfg.mode === "flash" ? `${cfg.flashSpeedMs} ms` : (cfg.timeLimitSec ? `${cfg.timeLimitSec}s/Q` : "No limit")}`
+      : `${preset.label} · ${cfg.questionsPerSession} Qs · ${cfg.timeLimitSec ? `${cfg.timeLimitSec}s/Q` : "Untimed"}`;
+    stage.innerHTML = `
+      <div class="stage-head">
+        <div class="meta" style="margin:0;">
+          <span class="meta-tag accent">${escapeHtml(preset.label)}</span>
+          <span class="meta-sep">·</span>
+          <span class="meta-tag">${cfg.questionsPerSession} Questions</span>
+        </div>
+        <div class="timer-readout">No BODMAS</div>
+      </div>
+      <div class="calc-display-box">
+        <div class="calc-step-pill">Ready to Drill</div>
+        <div class="calc-main-number ${fontCls}" data-size="${Math.min(6, cfg.numberSize)}">${escapeHtml(preset.label)}</div>
+        <div class="meta" style="max-width:440px;">${escapeHtml(setupLine)}</div>
+        <div class="btns" style="margin-top:8px;justify-content:center;">
+          <button type="button" class="calc-primary-cta" id="calcStartBtn">Start Drill (${cfg.questionsPerSession} Qs)</button>
+        </div>
+      </div>`;
+    const startBtn = document.getElementById("calcStartBtn");
+    if (startBtn) startBtn.onclick = () => startCalcDrillSession();
+    return;
+  }
+
+  if (calcSession.phase === "flashing" && calcSession.currentQ) {
+    const q = calcSession.currentQ;
+    const step = q.steps[calcSession.flashStepIdx] || q.steps[0];
+    const pct = Math.round(((calcSession.flashStepIdx + 1) / q.steps.length) * 100);
+    stage.innerHTML = `
+      <div class="stage-head">
+        <div class="meta" style="margin:0;">
+          <span class="meta-tag accent">Q ${calcSession.qIndex + 1} / ${calcSession.totalQ}</span>
+          <span class="meta-sep">·</span>
+          <span class="meta-tag">${escapeHtml(preset.label)}</span>
+        </div>
+        <div class="timer-readout">${cfg.flashSpeedMs} ms/step</div>
+      </div>
+      <div class="calc-display-box">
+        <div class="calc-step-pill">Number ${calcSession.flashStepIdx + 1} of ${q.steps.length}</div>
+        <div class="calc-main-number ${fontCls}" data-size="${cfg.numberSize}">${escapeHtml(step.token)}</div>
+        <div class="calc-flash-progress" aria-hidden="true">
+          <div class="calc-flash-fill" style="width:${pct}%;"></div>
+        </div>
+        <div class="btns" style="margin-top:8px;justify-content:center;">
+          <button type="button" class="batch-btn" id="calcSkipFlashBtn">Skip Flash → Answer</button>
+          <button type="button" id="calcStopBtn">Stop</button>
+        </div>
+      </div>`;
+    document.getElementById("calcSkipFlashBtn").onclick = () => beginCalcAnsweringPhase();
+    document.getElementById("calcStopBtn").onclick = () => {
+      clearCalcTimers();
+      calcSession = createIdleCalcSession();
+      renderCalcStatsGrid();
+      renderCalcStage();
+    };
+    return;
+  }
+
+  if (calcSession.phase === "answering" && calcSession.currentQ) {
+    const q = calcSession.currentQ;
+    const isFlashRecall = q.kind === "chain" && cfg.mode === "flash";
+    const promptLead = isFlashRecall ? `Final total after ${q.steps.length} numbers?` : q.prompt;
+    const fb = calcSession.lastFeedback;
+    const limit = cfg.timeLimitSec || 0;
+    const timerInit = limit > 0 ? `${limit.toFixed(1)}s left` : "0.0s";
+
+    stage.innerHTML = `
+      <div class="stage-head">
+        <div class="meta" style="margin:0;">
+          <span class="meta-tag accent">Q ${calcSession.qIndex + 1} / ${calcSession.totalQ}</span>
+          <span class="meta-sep">·</span>
+          <span class="meta-tag">Streak ${calcSession.streak}</span>
+        </div>
+        <div class="timer-readout" id="calcTimerReadout">${timerInit}</div>
+      </div>
+      ${fb ? `
+        <div class="calc-feedback-pill ${fb.isCorrect ? "ok" : "err"}">
+          ${fb.isCorrect
+            ? `✓ Q${fb.qNum} Correct (${fb.expected}) in ${fb.elapsedSec}s`
+            : `✕ Q${fb.qNum}: Expected ${fb.expected} (you answered ${fb.userAnswer})`}
+        </div>` : ""}
+      <div class="calc-display-box">
+        <div class="calc-step-pill">${isFlashRecall ? "Enter Final Total" : escapeHtml(preset.label)}</div>
+        <div class="calc-main-number ${fontCls}${!isFlashRecall && q.kind === "chain" ? " chain-expr" : ""}" data-size="${cfg.numberSize}">
+          ${escapeHtml(promptLead)}
+        </div>
+      </div>
+      <form class="calc-answer-form" id="calcAnswerForm">
+        <input
+          type="text"
+          inputmode="numeric"
+          autocomplete="off"
+          id="calcAnswerInput"
+          class="calc-answer-input"
+          placeholder="Type answer..."
+          aria-label="Calculated answer"
+        />
+        <button type="submit" class="calc-primary-cta" id="calcSubmitBtn">Submit (Enter)</button>
+        <button type="button" id="calcStopBtn">Stop</button>
+      </form>
+      ${cfg.onScreenKeypad ? `
+        <div class="calc-keypad" id="calcKeypad" role="group" aria-label="Numeric keypad">
+          <button type="button" class="calc-key" data-key="7">7</button>
+          <button type="button" class="calc-key" data-key="8">8</button>
+          <button type="button" class="calc-key" data-key="9">9</button>
+          <button type="button" class="calc-key" data-key="back" aria-label="Backspace">⌫</button>
+          <button type="button" class="calc-key" data-key="4">4</button>
+          <button type="button" class="calc-key" data-key="5">5</button>
+          <button type="button" class="calc-key" data-key="6">6</button>
+          <button type="button" class="calc-key" data-key="neg" aria-label="Toggle minus sign">±</button>
+          <button type="button" class="calc-key" data-key="1">1</button>
+          <button type="button" class="calc-key" data-key="2">2</button>
+          <button type="button" class="calc-key" data-key="3">3</button>
+          <button type="button" class="calc-key" data-key="clear" aria-label="Clear input">C</button>
+          <button type="button" class="calc-key zero-key" data-key="0">0</button>
+          <button type="button" class="calc-key enter-key" data-key="enter">Enter ↵</button>
+        </div>` : ""}`;
+
+    const form = document.getElementById("calcAnswerForm");
+    const inp = document.getElementById("calcAnswerInput");
+    form.onsubmit = e => {
+      e.preventDefault();
+      submitCurrentCalcAnswer(false);
+    };
+    document.getElementById("calcStopBtn").onclick = () => {
+      clearCalcTimers();
+      calcSession = createIdleCalcSession();
+      renderCalcStatsGrid();
+      renderCalcStage();
+    };
+    const keypad = document.getElementById("calcKeypad");
+    if (keypad && inp) {
+      keypad.querySelectorAll("[data-key]").forEach(btn => {
+        btn.onclick = () => {
+          const k = btn.dataset.key;
+          if (k === "enter") {
+            submitCurrentCalcAnswer(false);
+            return;
+          }
+          if (k === "back") {
+            inp.value = inp.value.slice(0, -1);
+          } else if (k === "clear") {
+            inp.value = "";
+          } else if (k === "neg") {
+            inp.value = inp.value.startsWith("-") ? inp.value.slice(1) : "-" + inp.value;
+          } else {
+            inp.value += k;
+          }
+          inp.focus({ preventScroll: true });
+        };
+      });
+    }
+    return;
+  }
+
+  // Session complete
+  const sum = calcSession.summary || summarizeCalcSession(calcSession.results, {
+    presetId: cfg.presetId,
+    presetLabel: preset.label,
+    mode: cfg.mode,
+    date: todayIso(),
+  });
+  const weakText = sum.weakestOp
+    ? `Bottleneck: ${OP_GLYPHS[sum.weakestOp] || sum.weakestOp} (${sum.opStats[sum.weakestOp]?.pct ?? 0}% acc)`
+    : "Clean across all operations";
+
+  stage.innerHTML = `
+    <div class="stage-head">
+      <div>
+        <div class="title">Session complete · ${escapeHtml(sum.presetLabel)}</div>
+        <div class="meta tabular">${sum.correct}/${sum.total} (${sum.accuracyPct}%) · Best Streak ${sum.bestStreak} · Avg ${sum.avgSec}s/Q · ${escapeHtml(weakText)}</div>
+      </div>
+      <div class="btns">
+        <button type="button" class="calc-primary-cta" id="calcRunAgainBtn">Run Again</button>
+        <button type="button" class="good-btn" id="calcCopyTrackBtn">Copy [TRACK] Log</button>
+        <button type="button" id="calcBackIdleBtn">Setup</button>
+      </div>
+    </div>
+    <div class="calc-trace-list" id="calcTraceList">
+      ${sum.results.map(r => {
+        const stepChain = Array.isArray(r.steps) && r.steps.length
+          ? r.steps.map(s => (s.runningTotal !== undefined ? `${s.token} (= ${s.runningTotal})` : s.token)).join(" → ")
+          : "";
+        return `
+          <div class="calc-trace-item${r.isCorrect ? "" : " missed"}">
+            <div class="row" style="align-items:center;gap:6px;">
+              <div><strong>Q${r.index}:</strong> ${escapeHtml(r.prompt)}</div>
+              <span class="meta-tag ${r.isCorrect ? "hit" : "err"} tabular">
+                ${r.isCorrect ? `✓ ${r.expected} · ${r.elapsedSec}s` : `✕ You: ${escapeHtml(String(r.userAnswer))} · Ans: ${r.expected}`}
+              </span>
+            </div>
+            ${stepChain ? `<div class="calc-trace-steps">${escapeHtml(stepChain)}</div>` : ""}
+            ${r.shortcutTip ? `<div class="meta" style="margin-top:3px;">Tip: ${escapeHtml(r.shortcutTip)}</div>` : ""}
+          </div>`;
+      }).join("")}
+    </div>`;
+
+  document.getElementById("calcRunAgainBtn").onclick = () => startCalcDrillSession();
+  document.getElementById("calcBackIdleBtn").onclick = () => {
+    calcSession = createIdleCalcSession();
+    renderCalcStatsGrid();
+    renderCalcStage();
+  };
+  document.getElementById("calcCopyTrackBtn").onclick = e => {
+    copyText(formatCalcTrackLog(sum), e.currentTarget);
+  };
+}
+
+function renderCalcConfigPanel() {
+  const panel = document.getElementById("calcConfigPanel");
+  if (!panel) return;
+  const cfg = calcStore.settings;
+  const recent = calcStore.recentSessions || [];
+
+  panel.innerHTML = `
+    <div class="calc-section-group">
+      <div class="row" style="align-items:center;">
+        <div class="title">Drill settings</div>
+        <span class="meta-tag tabular" id="calcSettingsPresetTag">${escapeHtml(getPresetMeta(cfg.presetId).label)}</span>
+      </div>
+
+      <div class="calc-control-row">
+        <label for="calcModeSel">Mode</label>
+        <select id="calcModeSel">
+          <option value="flash" ${cfg.mode === "flash" ? "selected" : ""}>Flash (Sequential)</option>
+          <option value="chain" ${cfg.mode === "chain" ? "selected" : ""}>Chain (Visible)</option>
+        </select>
+      </div>
+
+      <div>
+        <div class="meta" style="margin-bottom:5px;">Operations</div>
+        <div class="calc-ops-row" id="calcOpsGroup" role="group" aria-label="Operations">
+          ${["+", "-", "*", "/"].map(op => {
+            const on = cfg.operations.includes(op);
+            return `<button type="button" class="calc-op-btn${on ? " active" : ""}" data-calc-op="${op}" aria-pressed="${on ? "true" : "false"}">${OP_GLYPHS[op]}</button>`;
+          }).join("")}
+        </div>
+      </div>
+
+      <div class="calc-range-row">
+        <div class="calc-range-head"><label for="calcNumsRange">Numbers per question</label><strong id="calcNumsVal">${cfg.numbersPerQuestion}</strong></div>
+        <input type="range" id="calcNumsRange" min="2" max="24" step="1" value="${cfg.numbersPerQuestion}" />
+      </div>
+
+      <div class="calc-range-row">
+        <div class="calc-range-head"><label for="calcDigitsRange">Digits per number</label><strong id="calcDigitsVal">${cfg.digitsPerNumber}</strong></div>
+        <input type="range" id="calcDigitsRange" min="1" max="4" step="1" value="${cfg.digitsPerNumber}" />
+      </div>
+
+      <div class="calc-range-row">
+        <div class="calc-range-head"><label for="calcMultRange">Largest multiplier</label><strong id="calcMultVal">${cfg.maxMultiplier}</strong></div>
+        <input type="range" id="calcMultRange" min="2" max="30" step="1" value="${cfg.maxMultiplier}" />
+      </div>
+
+      <div class="calc-control-row">
+        <label for="calcNegCheck">Allow negative answers</label>
+        <label class="switch">
+          <input type="checkbox" id="calcNegCheck" ${cfg.allowNegative ? "checked" : ""} />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="calc-range-row">
+        <div class="calc-range-head"><label for="calcSpeedRange">Flash speed</label><strong id="calcSpeedVal">${cfg.flashSpeedMs} ms</strong></div>
+        <input type="range" id="calcSpeedRange" min="250" max="2500" step="50" value="${cfg.flashSpeedMs}" />
+      </div>
+
+      <div class="calc-range-row">
+        <div class="calc-range-head"><label for="calcQsRange">Questions per session</label><strong id="calcQsVal">${cfg.questionsPerSession}</strong></div>
+        <input type="range" id="calcQsRange" min="1" max="40" step="1" value="${cfg.questionsPerSession}" />
+      </div>
+
+      <div class="calc-control-row">
+        <label for="calcLimitSel">Time limit per answer</label>
+        <select id="calcLimitSel">
+          ${[0, 5, 10, 15, 20, 30, 45].map(sec => `
+            <option value="${sec}" ${cfg.timeLimitSec === sec ? "selected" : ""}>${sec === 0 ? "Off" : `${sec}s`}</option>`).join("")}
+        </select>
+      </div>
+    </div>
+
+    <div class="calc-section-group">
+      <div class="title">Appearance &amp; feel</div>
+      <div class="calc-control-row">
+        <label for="calcThemeSel">Theme</label>
+        <select id="calcThemeSel">
+          <option value="slate" ${cfg.theme === "slate" ? "selected" : ""}>App Slate</option>
+          <option value="oled" ${cfg.theme === "oled" ? "selected" : ""}>OLED Black Stage</option>
+          <option value="paper" ${cfg.theme === "paper" ? "selected" : ""}>Paper Light Stage</option>
+        </select>
+      </div>
+      <div class="calc-control-row">
+        <label for="calcAccentSel">Accent colour</label>
+        <select id="calcAccentSel">
+          <option value="blue" ${cfg.accent === "blue" ? "selected" : ""}>Cobalt Blue</option>
+          <option value="emerald" ${cfg.accent === "emerald" ? "selected" : ""}>Emerald</option>
+          <option value="amber" ${cfg.accent === "amber" ? "selected" : ""}>Amber</option>
+          <option value="violet" ${cfg.accent === "violet" ? "selected" : ""}>Violet</option>
+        </select>
+      </div>
+      <div class="calc-control-row">
+        <label for="calcFontSel">Number font</label>
+        <select id="calcFontSel">
+          <option value="mono" ${cfg.numberFont === "mono" ? "selected" : ""}>Mono (Tabular)</option>
+          <option value="sans" ${cfg.numberFont === "sans" ? "selected" : ""}>Sans (Tabular)</option>
+        </select>
+      </div>
+      <div class="calc-range-row">
+        <div class="calc-range-head"><label for="calcSizeRange">Number size</label><strong id="calcSizeVal">${cfg.numberSize}</strong></div>
+        <input type="range" id="calcSizeRange" min="1" max="8" step="1" value="${cfg.numberSize}" />
+      </div>
+      <div class="calc-control-row">
+        <label for="calcSoundCheck">Sound effects</label>
+        <label class="switch">
+          <input type="checkbox" id="calcSoundCheck" ${cfg.soundEffects ? "checked" : ""} />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="calc-control-row">
+        <label for="calcKeypadCheck">On-screen keypad</label>
+        <label class="switch">
+          <input type="checkbox" id="calcKeypadCheck" ${cfg.onScreenKeypad ? "checked" : ""} />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </div>
+
+    <div class="calc-section-group">
+      <div class="row" style="align-items:center;">
+        <div class="title">Recent sessions</div>
+        ${recent.length ? `<button type="button" class="batch-btn" id="calcClearHistoryBtn">Clear</button>` : ""}
+      </div>
+      ${recent.length ? `
+        <div class="calc-recent-list">
+          ${recent.map(s => `
+            <div class="calc-recent-row">
+              <div>
+                <strong>${escapeHtml(s.presetLabel)}</strong>
+                <div class="meta">${escapeHtml(s.date)} · Avg ${s.avgSec}s/Q · Streak ${s.bestStreak}</div>
+              </div>
+              <span class="meta-tag ${s.accuracyPct >= 80 ? "hit" : "warn"} tabular">${s.correct}/${s.total} (${s.accuracyPct}%)</span>
+            </div>`).join("")}
+        </div>` : `<div class="meta">Finish a drill and your scores show up here.</div>`}
+    </div>`;
+
+  const updateDrillSetting = (patch, markCustom = true) => {
+    const next = { ...calcStore.settings, ...patch };
+    if (markCustom) next.presetId = "custom";
+    calcStore.settings = clampCalcSettings(next);
+    saveCalcStore();
+    renderCalcPresetBar();
+    const tagEl = document.getElementById("calcSettingsPresetTag");
+    if (tagEl) tagEl.textContent = getPresetMeta(calcStore.settings.presetId).label;
+    if (calcSession.phase === "idle") {
+      calcSession.totalQ = calcStore.settings.questionsPerSession;
+      renderCalcStage();
+    }
+  };
+
+  document.getElementById("calcModeSel").onchange = e => updateDrillSetting({ mode: e.target.value }, true);
+
+  panel.querySelectorAll("[data-calc-op]").forEach(btn => {
+    btn.onclick = () => {
+      const op = btn.dataset.calcOp;
+      const cur = [...calcStore.settings.operations];
+      const idx = cur.indexOf(op);
+      if (idx >= 0) {
+        if (cur.length <= 1) return;
+        cur.splice(idx, 1);
+      } else {
+        cur.push(op);
+      }
+      updateDrillSetting({ operations: cur }, true);
+      btn.classList.toggle("active", calcStore.settings.operations.includes(op));
+      btn.setAttribute("aria-pressed", String(calcStore.settings.operations.includes(op)));
+    };
+  });
+
+  const bindRange = (inputId, valId, key, suffix = "", isDrill = true) => {
+    const el = document.getElementById(inputId);
+    const valEl = document.getElementById(valId);
+    el.oninput = () => {
+      const v = Number(el.value);
+      valEl.textContent = suffix ? `${v}${suffix}` : String(v);
+      if (isDrill) {
+        updateDrillSetting({ [key]: v }, true);
+      } else {
+        updateAppearance({ [key]: v });
+      }
+    };
+  };
+  bindRange("calcNumsRange", "calcNumsVal", "numbersPerQuestion", "", true);
+  bindRange("calcDigitsRange", "calcDigitsVal", "digitsPerNumber", "", true);
+  bindRange("calcMultRange", "calcMultVal", "maxMultiplier", "", true);
+  bindRange("calcSpeedRange", "calcSpeedVal", "flashSpeedMs", " ms", true);
+  bindRange("calcQsRange", "calcQsVal", "questionsPerSession", "", true);
+  bindRange("calcSizeRange", "calcSizeVal", "numberSize", "", false);
+
+  document.getElementById("calcNegCheck").onchange = e => updateDrillSetting({ allowNegative: e.target.checked }, true);
+  document.getElementById("calcLimitSel").onchange = e => updateDrillSetting({ timeLimitSec: Number(e.target.value) }, true);
+
+  const updateAppearance = patch => {
+    calcStore.settings = clampCalcSettings({ ...calcStore.settings, ...patch });
+    saveCalcStore();
+    const stage = document.getElementById("calcStageCard");
+    const cfgNext = calcStore.settings;
+    if (stage) {
+      stage.dataset.calcTheme = cfgNext.theme;
+      stage.dataset.calcAccent = cfgNext.accent;
+    }
+    if (calcSession.phase === "answering" && "onScreenKeypad" in patch) {
+      const prevVal = document.getElementById("calcAnswerInput")?.value || "";
+      renderCalcStage();
+      const restored = document.getElementById("calcAnswerInput");
+      if (restored && prevVal) restored.value = prevVal;
+      return;
+    }
+    if (calcSession.phase === "answering" || calcSession.phase === "flashing") {
+      const mainNum = stage?.querySelector(".calc-main-number");
+      if (mainNum) {
+        mainNum.dataset.size = String(cfgNext.numberSize);
+        mainNum.classList.toggle("font-mono", cfgNext.numberFont === "mono");
+        mainNum.classList.toggle("font-sans", cfgNext.numberFont === "sans");
+      }
+      return;
+    }
+    renderCalcStage();
+  };
+  document.getElementById("calcThemeSel").onchange = e => updateAppearance({ theme: e.target.value });
+  document.getElementById("calcAccentSel").onchange = e => updateAppearance({ accent: e.target.value });
+  document.getElementById("calcFontSel").onchange = e => updateAppearance({ numberFont: e.target.value });
+  document.getElementById("calcSoundCheck").onchange = e => updateAppearance({ soundEffects: e.target.checked });
+  document.getElementById("calcKeypadCheck").onchange = e => updateAppearance({ onScreenKeypad: e.target.checked });
+
+  const clearBtn = document.getElementById("calcClearHistoryBtn");
+  if (clearBtn) {
+    clearBtn.onclick = () => {
+      calcStore.stats = { sessions: 0, bestStreak: 0, bestAccuracy: 0 };
+      calcStore.recentSessions = [];
+      saveCalcStore();
+      renderCalcStatsGrid();
+      renderCalcConfigPanel();
+    };
+  }
+}
+
+function renderCalcPane() {
+  renderCalcPresetBar();
+  renderCalcStatsGrid();
+  renderCalcStage();
+  renderCalcConfigPanel();
 }
 
 function initAndRenderStudio() {
@@ -1329,6 +2182,9 @@ function initAndRenderStudio() {
         quizState.answers,
         quizState.timings
       );
+      const calcTrackLogs = calcSession.summary && calcSession.summary.correct < calcSession.summary.total
+        ? [formatCalcTrackLog(calcSession.summary)]
+        : [];
       const lines = [
         ...weakCards.map(c => formatTrackLog({
           subject: c.subjectLabel,
@@ -1338,6 +2194,7 @@ function initAndRenderStudio() {
           action: c.trigger || c.back.slice(0, 100),
         })),
         ...evalQuiz.trackLogs,
+        ...calcTrackLogs,
       ];
       const btn = document.getElementById("studioCopyWeakBtn");
       if (!lines.length) {
@@ -1349,6 +2206,8 @@ function initAndRenderStudio() {
 
     document.getElementById("tabFlashcardsBtn").onclick = () => switchStudioSubMode("flashcards");
     document.getElementById("tabQuizBtn").onclick = () => switchStudioSubMode("quiz");
+    const tabCalcBtn = document.getElementById("tabCalcBtn");
+    if (tabCalcBtn) tabCalcBtn.onclick = () => switchStudioSubMode("calc");
 
     document.getElementById("quizSectionFilter").onchange = e => {
       flushActiveQuizTiming();
@@ -1393,6 +2252,29 @@ function initAndRenderStudio() {
       } else if (studioSubMode === "quiz" && quizCurrentId && e.key === "Enter") {
         if (!quizState.checked[quizCurrentId] && quizState.answers[quizCurrentId]) {
           submitCurrentQuizQuestion(quizCurrentId);
+        }
+      } else if (studioSubMode === "calc") {
+        if (calcSession.phase === "answering") {
+          const inp = document.getElementById("calcAnswerInput");
+          if (/^[0-9]$/.test(e.key) && inp) {
+            e.preventDefault();
+            inp.value += e.key;
+            inp.focus({ preventScroll: true });
+          } else if (e.key === "-" && inp) {
+            e.preventDefault();
+            inp.value = inp.value.startsWith("-") ? inp.value.slice(1) : "-" + inp.value;
+            inp.focus({ preventScroll: true });
+          } else if (e.key === "Backspace" && inp) {
+            e.preventDefault();
+            inp.value = inp.value.slice(0, -1);
+            inp.focus({ preventScroll: true });
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            submitCurrentCalcAnswer(false);
+          }
+        } else if (calcSession.phase === "flashing" && e.key === "Enter") {
+          e.preventDefault();
+          beginCalcAnsweringPhase();
         }
       }
     });
@@ -2567,7 +3449,8 @@ async function runAiStudioRouter() {
       return;
     }
 
-    st.textContent = `Step 1: Routing sidx/root.md via ${FINAL_FILTER_MODEL}@${FINAL_FILTER_LEVEL}...`;
+    const filterRoute = resolveRoleExecutionRoute(loadRoleRouting(), "filter");
+    st.textContent = `Step 1: Routing sidx/root.md via ${filterRoute.primaryModel}@${filterRoute.thinkingLevel}...`;
     const rootText = await fetchCatalogMarkdown(DATA.quick.sidx_root);
     const subjHits = Array.from(
       new Set(lastSearchCandidates.slice(0, 6).map(c => c.it?.subject).filter(Boolean))
@@ -2594,9 +3477,9 @@ async function runAiStudioRouter() {
     const res = await callBrowserGeminiGenerate({
       keys: browserKeys,
       contents: [{ role: "user", parts: [{ text: prompt }] }],
-      requestedLevel: FINAL_FILTER_LEVEL,
-      primaryModel: FINAL_FILTER_MODEL,
-      fallbackModels: [],
+      requestedLevel: filterRoute.thinkingLevel,
+      primaryModel: filterRoute.primaryModel,
+      fallbackModels: filterRoute.fallbackModels,
       responseMimeType: "application/json",
       responseSchema,
     });
@@ -2792,6 +3675,128 @@ let tutorEditingNodeId = "";
 let tutorPastingNodeId = "";
 let tutorSideOpen = false;
 let tutorBatchOpen = false;
+let tutorSteerOpen = false;
+let tutorRoutingOpen = false;
+let tutorBtwEphemeral = safeGet(PROJECT_BTW_MODE_KEY, "0") === "1";
+let tutorBgMode = safeGet(PROJECT_BG_MODE_KEY, "0") === "1";
+const tutorBgPollMap = new Map();
+let ephemeralSideMessages = [];
+let activeSynthBatchId = "";
+let tutorBackupNoticeTimer = null;
+let tutorLibraryOpen = false;
+let tutorLibNoteEditorOpen = false;
+let tutorLibFilter = "all";
+let tutorLibOrigin = "all";
+let tutorLibQuery = "";
+let tutorLibPreviewItemId = "";
+
+function loadEdgeRelayUrl() {
+  return normalizeEdgeRelayUrl(safeGet(PROJECT_EDGE_RELAY_KEY, ""));
+}
+
+function saveEdgeRelayUrl(rawUrl) {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) {
+    safeDel(PROJECT_EDGE_RELAY_KEY);
+    return { ok: true, url: "" };
+  }
+  const clean = normalizeEdgeRelayUrl(trimmed);
+  if (!clean) {
+    return { ok: false, error: "Enter a valid https:// Cloudflare Worker URL (or http://localhost for local dev)." };
+  }
+  safeSet(PROJECT_EDGE_RELAY_KEY, clean);
+  return { ok: true, url: clean };
+}
+
+function resolveBackgroundJobEndpointBase(preferredRelay = "") {
+  const explicit = normalizeEdgeRelayUrl(preferredRelay);
+  if (explicit) return `${explicit}/jobs`;
+  const configured = loadEdgeRelayUrl();
+  if (configured) return `${configured}/jobs`;
+  if (window.location.protocol !== "file:" && (!serverProjectHealth.checked || serverProjectHealth.backgroundJobsAvailable || serverProjectHealth.serverAiAvailable)) {
+    return resolveSiteUrl("api/project/jobs");
+  }
+  return "";
+}
+
+function getRunningThreadIdSet(threads = null) {
+  const running = new Set([...tutorThreadAbortMap.keys(), ...tutorBgPollMap.keys()]);
+  const list = Array.isArray(threads) ? threads : loadProjectThreads();
+  for (const t of list) {
+    if (isThreadBackgroundActive(t)) running.add(t.id);
+  }
+  return running;
+}
+
+function loadRoleRouting() {
+  try {
+    const raw = safeGet(PROJECT_ROLE_ROUTING_KEY, "");
+    if (raw) return normalizeRoleRouting(JSON.parse(raw));
+  } catch {}
+  return normalizeRoleRouting(DEFAULT_ROLE_ROUTING);
+}
+
+function saveRoleRouting(nextRouting) {
+  const normalized = normalizeRoleRouting(nextRouting);
+  safeSet(PROJECT_ROLE_ROUTING_KEY, JSON.stringify(normalized));
+  return normalized;
+}
+
+function renderTutorRoutingPopover() {
+  const pop = document.getElementById("tutorRoutingPopover");
+  const btn = document.getElementById("tutorRoutingBtn");
+  const routing = loadRoleRouting();
+
+  if (pop) pop.classList.toggle("hidden", !tutorRoutingOpen);
+  if (btn) btn.setAttribute("aria-expanded", tutorRoutingOpen ? "true" : "false");
+
+  ROLE_ROUTING_ROLES.forEach(role => {
+    const modelSel = document.getElementById(`tutorRouteModel_${role}`);
+    const depthSel = document.getElementById(`tutorRouteDepth_${role}`);
+    if (!modelSel || !depthSel) return;
+
+    if (role === "filter") {
+      modelSel.value = routing.filter.enabled ? routing.filter.model : "off";
+      depthSel.value = routing.filter.thinkingLevel;
+      depthSel.disabled = !routing.filter.enabled;
+    } else {
+      const cfg = routing[role];
+      modelSel.value = cfg.model;
+      depthSel.value = cfg.thinkingLevel;
+      const meta = ROUTABLE_TEXT_MODELS.find(m => m.id === cfg.model);
+      const xhighOpt = depthSel.querySelector('option[value="XHIGH"]');
+      if (xhighOpt) {
+        const supports = meta ? meta.supportsXHigh : /^gemini-4-/i.test(cfg.model);
+        xhighOpt.disabled = !supports;
+        xhighOpt.textContent = supports ? "XHIGH" : "XHIGH (G4 only)";
+      }
+    }
+  });
+
+  const serialized = JSON.stringify(routing);
+  document.querySelectorAll("[data-routing-preset]").forEach(presetBtn => {
+    const key = presetBtn.dataset.routingPreset;
+    const presetObj = ROLE_ROUTING_PRESETS[key];
+    const matches = Boolean(presetObj && JSON.stringify(normalizeRoleRouting(presetObj.routing)) === serialized);
+    presetBtn.classList.toggle("active", matches);
+    presetBtn.setAttribute("aria-pressed", matches ? "true" : "false");
+  });
+
+  const relayUrl = loadEdgeRelayUrl();
+  const relayInp = document.getElementById("tutorEdgeRelayInput");
+  if (relayInp && document.activeElement !== relayInp) {
+    relayInp.value = relayUrl;
+  }
+  const relayStatus = document.getElementById("tutorEdgeRelayStatus");
+  if (relayStatus && !relayStatus.dataset.customNotice) {
+    relayStatus.className = relayUrl ? "meta ok-txt" : "meta";
+    relayStatus.textContent = relayUrl
+      ? `Edge Relay active: ${relayUrl}/jobs`
+      : serverProjectHealth.serverAiAvailable
+      ? "Express server /api/project/jobs active for Background mode"
+      : "Optional: enter a Cloudflare Worker URL for static-site Background jobs";
+  }
+}
 
 function loadProjectInstructions() {
   return safeGet(PROJECT_INST_KEY, DEFAULT_PROJECT_INST) || DEFAULT_PROJECT_INST;
@@ -2872,6 +3877,112 @@ function getAllWorkspaceArtifacts() {
     merged.push(a);
   }
   return merged;
+}
+
+function loadCustomLibraryNotes() {
+  try {
+    const arr = JSON.parse(safeGet(PROJECT_CUSTOM_NOTES_KEY, "[]"));
+    if (!Array.isArray(arr)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const raw of arr) {
+      const note = normalizeCustomLibraryNote(raw, todayIso());
+      if (!note || seen.has(note.id)) continue;
+      seen.add(note.id);
+      out.push(note);
+      if (out.length >= 40) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomLibraryNotes(notes) {
+  const list = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(notes) ? notes : []) {
+    const note = normalizeCustomLibraryNote(raw, todayIso());
+    if (!note || seen.has(note.id)) continue;
+    seen.add(note.id);
+    list.push(note);
+    if (list.length >= 40) break;
+  }
+  safeSet(PROJECT_CUSTOM_NOTES_KEY, JSON.stringify(list));
+  return list;
+}
+
+function loadPinnedLibraryCache() {
+  try {
+    const obj = JSON.parse(safeGet(PROJECT_PINNED_CACHE_KEY, "{}"));
+    return obj && typeof obj === "object" && !Array.isArray(obj) ? obj : {};
+  } catch {
+    return {};
+  }
+}
+
+function savePinnedLibraryCacheEntry(item, rawText) {
+  if (!item?.id) return;
+  const text = String(rawText || "").trim().slice(0, 12000);
+  if (!text) return;
+  const cache = loadPinnedLibraryCache();
+  cache[item.id] = {
+    id: item.id,
+    title: item.title || "Pinned Library Doc",
+    category: `${item.originLabel || "Library"} · ${item.kindLabel || "Doc"}`,
+    url: item.url || item.b2Url || "",
+    relPath: item.relPath || "",
+    text,
+    updatedAt: todayIso(),
+  };
+  const keys = Object.keys(cache);
+  if (keys.length > 20) {
+    delete cache[keys[0]];
+  }
+  safeSet(PROJECT_PINNED_CACHE_KEY, JSON.stringify(cache));
+}
+
+function removePinnedLibraryCacheEntry(itemId) {
+  if (!itemId) return;
+  const cache = loadPinnedLibraryCache();
+  if (itemId in cache) {
+    delete cache[itemId];
+    safeSet(PROJECT_PINNED_CACHE_KEY, JSON.stringify(cache));
+  }
+}
+
+function getFullLibraryCatalog() {
+  return buildUnifiedLibraryCatalog({
+    builtInPinned: getBuiltInPinnedCatalog(),
+    topics: DATA.topics || [],
+    packs: DATA.packs || [],
+    semanticClusters: DATA.semantic_clusters || [],
+    sidxShards: DATA.sidx_shards || [],
+    audioTracks: DATA.audio?.tracks || [],
+    artifacts: getAllWorkspaceArtifacts(),
+    customNotes: loadCustomLibraryNotes(),
+    b2BaseUrl: DATA.b2_base_url || "",
+  });
+}
+
+async function ensureLibraryItemText(item) {
+  if (!item) return "";
+  if (item.inlineText && String(item.inlineText).trim()) {
+    return String(item.inlineText).trim();
+  }
+  const cache = loadPinnedLibraryCache();
+  if (cache[item.id]?.text) {
+    return cache[item.id].text;
+  }
+  const primary = item.url || item.b2Url || item.relPath || "";
+  let fetched = primary ? await loadPackTextSafe(primary) : "";
+  if (!fetched && item.b2Url && item.b2Url !== primary) {
+    fetched = await loadPackTextSafe(item.b2Url);
+  }
+  if (!fetched && item.relPath && item.relPath !== primary) {
+    fetched = await loadPackTextSafe(item.relPath);
+  }
+  return String(fetched || item.summary || "").trim();
 }
 
 function getBuiltInPinnedCatalog() {
@@ -2973,22 +4084,26 @@ function scoreItemChamferFromShard(qvList, vecData, decodedVecs, itemIdx) {
 }
 
 async function maybeApplyBrowserFinalFilter(query, candidates, { useVectors = false, intent = "tutor" } = {}) {
+  const filterRoute = resolveRoleExecutionRoute(loadRoleRouting(), "filter");
+  if (!filterRoute.enabled) {
+    return { candidates, used: false, reason: "disabled_by_routing", model: "off" };
+  }
   const sel = selectCandidatesForFinalFilter(candidates, { query, useVectors, maxPool: 6 });
   if (!sel.required) {
-    return { candidates, used: false, reason: sel.reason, model: FINAL_FILTER_MODEL };
+    return { candidates, used: false, reason: sel.reason, model: filterRoute.primaryModel };
   }
   const browserKeys = loadBrowserKeyPool();
   if (!browserKeys.length) {
-    return { candidates, used: false, reason: "no_browser_keys", model: FINAL_FILTER_MODEL };
+    return { candidates, used: false, reason: "no_browser_keys", model: filterRoute.primaryModel };
   }
   try {
     const { prompt, responseSchema } = buildFinalFilterPayload(query, sel.borderline, { intent });
     const res = await callBrowserGeminiGenerate({
       keys: browserKeys,
       contents: [{ role: "user", parts: [{ text: prompt }] }],
-      requestedLevel: FINAL_FILTER_LEVEL,
-      primaryModel: FINAL_FILTER_MODEL,
-      fallbackModels: [],
+      requestedLevel: filterRoute.thinkingLevel,
+      primaryModel: filterRoute.primaryModel,
+      fallbackModels: filterRoute.fallbackModels,
       responseMimeType: "application/json",
       responseSchema,
     });
@@ -2998,11 +4113,11 @@ async function maybeApplyBrowserFinalFilter(query, candidates, { useVectors = fa
       candidates: reranked,
       used: true,
       reason: parsed.reason || sel.reason,
-      model: res.model || FINAL_FILTER_MODEL,
-      thinkingLevel: res.thinkingLevel || FINAL_FILTER_LEVEL,
+      model: res.model || filterRoute.primaryModel,
+      thinkingLevel: res.thinkingLevel || filterRoute.thinkingLevel,
     };
   } catch {
-    return { candidates, used: false, reason: "filter_fallback", model: FINAL_FILTER_MODEL };
+    return { candidates, used: false, reason: "filter_fallback", model: filterRoute.primaryModel };
   }
 }
 
@@ -3010,10 +4125,38 @@ async function retrieveProjectSources(queryText, topicScopeKey = "") {
   const pinSet = loadPinnedSourceIds();
   const pinnedCatalog = getBuiltInPinnedCatalog();
   const sources = [];
+  const addedPinIds = new Set();
 
   for (const item of pinnedCatalog) {
     if (pinSet.has(item.id)) {
       sources.push({ ...item, pinned: true });
+      addedPinIds.add(item.id);
+    }
+  }
+
+  // Phase 6: Also inject any custom-pinned Unified Library items (Notes, Artifacts, Audio Transcripts, Clusters, B2/GitHub Packs)
+  if (pinSet.size > 0) {
+    const libraryCatalog = getFullLibraryCatalog();
+    const pinnedCache = loadPinnedLibraryCache();
+    for (const libItem of libraryCatalog) {
+      if (!pinSet.has(libItem.id) || addedPinIds.has(libItem.id)) continue;
+      let txt = libItem.inlineText || pinnedCache[libItem.id]?.text || "";
+      if (!txt && (libItem.url || libItem.b2Url || libItem.relPath)) {
+        txt = await ensureLibraryItemText(libItem);
+        if (txt) savePinnedLibraryCacheEntry(libItem, txt);
+      }
+      if (!txt) continue;
+      addedPinIds.add(libItem.id);
+      sources.push({
+        id: libItem.id,
+        title: libItem.title,
+        category: `${libItem.originLabel} · ${libItem.kindLabel}`,
+        url: libItem.url || libItem.b2Url || "",
+        relPath: libItem.relPath || "",
+        text: txt.slice(0, 12000),
+        pinned: true,
+        score: 92,
+      });
     }
   }
 
@@ -3210,26 +4353,40 @@ function renderTutorSidebar() {
   const ta = document.getElementById("tutorInstTextarea");
   if (ta && document.activeElement !== ta) ta.value = inst;
 
-  // Pinned files checklist
+  // Pinned files checklist (Built-in + Library pinned items)
   const pinSet = loadPinnedSourceIds();
   const catalog = getBuiltInPinnedCatalog();
+  const builtInIds = new Set(catalog.map(c => c.id));
+  const extraPinned = getFullLibraryCatalog().filter(it => pinSet.has(it.id) && !builtInIds.has(it.id));
   const pinRoot = document.getElementById("tutorPinList");
   if (pinRoot) {
     pinRoot.innerHTML = "";
+    const handlePinToggle = async (itemId, checked) => {
+      const cur = loadPinnedSourceIds();
+      if (checked) cur.add(itemId);
+      else cur.delete(itemId);
+      savePinnedSourceIds(cur);
+      const packed = await retrieveProjectSources(document.getElementById("tutorInputBox")?.value || "", document.getElementById("tutorTopicScope")?.value || "");
+      tutorActiveSources = packed.includedSources;
+      renderTutorRetrievedSources(packed);
+      renderTutorSidebar();
+      if (tutorLibraryOpen) renderTutorLibraryHub();
+    };
+
     catalog.forEach(item => {
       const lbl = document.createElement("label");
       lbl.className = "tutor-pin-item";
       const checked = pinSet.has(item.id);
       lbl.innerHTML = `<input type="checkbox" ${checked ? "checked" : ""} /><span><strong>${escapeHtml(item.title)}</strong><br><span class="meta-tag">${escapeHtml(item.category)} · ${Math.max(1, Math.round(item.text.length / 1024))} KB</span></span>`;
-      lbl.querySelector("input").onchange = async ev => {
-        const cur = loadPinnedSourceIds();
-        if (ev.target.checked) cur.add(item.id);
-        else cur.delete(item.id);
-        savePinnedSourceIds(cur);
-        const packed = await retrieveProjectSources(document.getElementById("tutorInputBox")?.value || "", document.getElementById("tutorTopicScope")?.value || "");
-        tutorActiveSources = packed.includedSources;
-        renderTutorRetrievedSources(packed);
-      };
+      lbl.querySelector("input").onchange = ev => handlePinToggle(item.id, ev.target.checked);
+      pinRoot.appendChild(lbl);
+    });
+
+    extraPinned.forEach(item => {
+      const lbl = document.createElement("label");
+      lbl.className = "tutor-pin-item";
+      lbl.innerHTML = `<input type="checkbox" checked /><span><strong>${escapeHtml(item.title)}</strong><br><span class="meta-tag">${escapeHtml(item.originLabel)} · ${escapeHtml(item.kindLabel)}</span></span>`;
+      lbl.querySelector("input").onchange = ev => handlePinToggle(item.id, ev.target.checked);
       pinRoot.appendChild(lbl);
     });
   }
@@ -3243,7 +4400,7 @@ function renderTutorSidebar() {
 
   // Coordinator + Grouped Worker Thread Overview
   const { threads, activeId } = getTutorThreadsState();
-  const runningIds = new Set(tutorThreadAbortMap.keys());
+  const runningIds = getRunningThreadIdSet(threads);
   const overview = organizeThreadOverview(threads, runningIds);
   const countEl = document.getElementById("tutorThreadCount");
   if (countEl) {
@@ -3260,14 +4417,18 @@ function renderTutorSidebar() {
       row.className = "tutor-thread-item";
       const btn = document.createElement("button");
       btn.type = "button";
+      const isBgJob = isThreadBackgroundActive(th) || tutorBgPollMap.has(th.id);
       const isRunning = runningIds.has(th.id);
       const effStatus = isRunning ? "running" : th.status;
       const stMeta = THREAD_STATUS_META[effStatus] || THREAD_STATUS_META.idle;
       const turnCount = getActiveThreadNodes(th).length;
       btn.className = "tutor-thread-btn" + (th.id === activeId ? " active" : "") + (th.unread && th.id !== activeId ? " unread" : "");
+      const statusTxt = th.role === "coordinator"
+        ? (isBgJob ? "Coordinator · Bg Job" : "Coordinator")
+        : (isBgJob ? "Bg Job" : stMeta.shortLabel);
       btn.innerHTML = `
         <span class="tutor-thread-title">${escapeHtml(th.title)}</span>
-        <span class="tutor-thread-meta tabular">${th.role === "coordinator" ? "Coordinator" : escapeHtml(stMeta.shortLabel)} · ${turnCount} msg${th.unread && th.id !== activeId ? " · New" : ""}</span>`;
+        <span class="tutor-thread-meta tabular">${escapeHtml(statusTxt)} · ${turnCount} msg${th.unread && th.id !== activeId ? " · New" : ""}</span>`;
       btn.onclick = () => {
         if (th.unread) {
           th.unread = false;
@@ -3275,6 +4436,8 @@ function renderTutorSidebar() {
         }
         tutorEditingNodeId = "";
         tutorPastingNodeId = "";
+        tutorSteerOpen = false;
+        if (tutorBtwEphemeral) ephemeralSideMessages = [];
         saveProjectThreads(threads, th.id);
         renderTutorAll();
         if (window.innerWidth <= 1080) setTutorMobilePane("chat");
@@ -3291,7 +4454,11 @@ function renderTutorSidebar() {
         del.onclick = () => {
           const ctrl = tutorThreadAbortMap.get(th.id);
           if (ctrl) ctrl.abort();
-          const next = threads.filter(x => x.id !== th.id);
+          if (tutorBgPollMap.has(th.id) || isThreadBackgroundActive(th)) {
+            cancelBackgroundJob(th.id, { skipThreadUpdate: true });
+          }
+          const latest = loadProjectThreads();
+          const next = latest.filter(x => x.id !== th.id);
           saveProjectThreads(next, th.id === activeId ? next[0]?.id : activeId);
           renderTutorAll();
         };
@@ -3328,7 +4495,61 @@ function renderTutorSidebar() {
         hdr.className = "tutor-thread-group-hdr";
         hdr.innerHTML = `<span>${escapeHtml(group.label)}</span><span class="tabular">${group.threads.length}</span>`;
         tRoot.appendChild(hdr);
-        group.threads.forEach(renderThreadRow);
+        group.threads.forEach(th => {
+          renderThreadRow(th);
+          if (group.status === "waiting" && th.clarification?.question && !runningIds.has(th.id)) {
+            const waitBox = document.createElement("div");
+            waitBox.className = "tutor-overview-wait-box";
+
+            const qEl = document.createElement("div");
+            qEl.className = "tutor-overview-wait-q";
+            qEl.textContent = th.clarification.question;
+            waitBox.appendChild(qEl);
+
+            if (Array.isArray(th.clarification.options) && th.clarification.options.length) {
+              const optsWrap = document.createElement("div");
+              optsWrap.className = "tutor-overview-wait-opts";
+              th.clarification.options.slice(0, 3).forEach(optText => {
+                const optBtn = document.createElement("button");
+                optBtn.type = "button";
+                optBtn.className = "tutor-overview-wait-opt";
+                optBtn.textContent = optText;
+                optBtn.onclick = () => submitWorkerSteerOrClarification(th.id, optText, { focusWorker: false });
+                optsWrap.appendChild(optBtn);
+              });
+              waitBox.appendChild(optsWrap);
+            }
+
+            const form = document.createElement("div");
+            form.className = "tutor-overview-wait-form";
+            const inp = document.createElement("input");
+            inp.type = "text";
+            inp.className = "tutor-overview-wait-input";
+            inp.placeholder = "Quick reply...";
+            inp.setAttribute("aria-label", `Clarification reply for ${th.title}`);
+            const sendBtn = document.createElement("button");
+            sendBtn.type = "button";
+            sendBtn.className = "good-btn tutor-overview-wait-send";
+            sendBtn.textContent = "Reply";
+            const submitQuick = () => {
+              const val = inp.value.trim();
+              if (!val) return;
+              inp.value = "";
+              submitWorkerSteerOrClarification(th.id, val, { focusWorker: false });
+            };
+            sendBtn.onclick = submitQuick;
+            inp.addEventListener("keydown", ev => {
+              if (ev.key === "Enter") {
+                ev.preventDefault();
+                submitQuick();
+              }
+            });
+            form.appendChild(inp);
+            form.appendChild(sendBtn);
+            waitBox.appendChild(form);
+            tRoot.appendChild(waitBox);
+          }
+        });
       });
     }
   }
@@ -3346,7 +4567,8 @@ function renderTutorRetrievedSources(packed) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "tutor-src-chip";
-    b.innerHTML = `<span class="meta-tag accent">[${escapeHtml(s.citeKey)}]</span> ${escapeHtml(s.title)} <span class="meta">(${Math.max(1, Math.round(s.chars / 1024))} KB)</span>`;
+    const charLen = Number(s.chars || (s.text ? s.text.length : 0));
+    b.innerHTML = `<span class="meta-tag accent">[${escapeHtml(s.citeKey)}]</span> ${escapeHtml(s.title)} <span class="meta">(${Math.max(1, Math.round(charLen / 1024))} KB)</span>`;
     b.onclick = () => showCitationPreview(s.citeKey, packed.includedSources);
     root.appendChild(b);
   });
@@ -3368,6 +4590,258 @@ function showCitationPreview(citeKey, sourcesPool) {
     </div>
     <div class="meta" style="white-space:pre-wrap;color:#cbd5e1;">${escapeHtml(src.text.slice(0, 1200))}${src.text.length > 1200 ? "\n..." : ""}</div>`;
   document.getElementById("closeCiteDrawerBtn").onclick = () => drawer.classList.add("hidden");
+}
+
+async function toggleLibraryItemPin(item, btnEl = null) {
+  if (!item?.id) return;
+  const cur = loadPinnedSourceIds();
+  const willPin = !cur.has(item.id);
+  if (willPin) {
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "Loading...";
+    }
+    const txt = await ensureLibraryItemText(item);
+    if (txt && !item.inlineText) {
+      savePinnedLibraryCacheEntry(item, txt);
+    } else if (!txt) {
+      savePinnedLibraryCacheEntry(item, `# ${item.title}\n${item.summary || item.url || ""}`);
+    }
+    cur.add(item.id);
+  } else {
+    cur.delete(item.id);
+    removePinnedLibraryCacheEntry(item.id);
+  }
+  savePinnedSourceIds(cur);
+  const packed = await retrieveProjectSources(document.getElementById("tutorInputBox")?.value || "", document.getElementById("tutorTopicScope")?.value || "");
+  tutorActiveSources = packed.includedSources;
+  renderTutorRetrievedSources(packed);
+  renderTutorSidebar();
+  renderTutorLibraryHub();
+}
+
+async function insertLibraryItemToComposer(item, btnEl = null) {
+  if (!item) return;
+  const input = document.getElementById("tutorInputBox");
+  if (!input) return;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Loading...";
+  }
+  const fullText = await ensureLibraryItemText(item);
+  if (btnEl) {
+    btnEl.disabled = false;
+    btnEl.textContent = "Insert";
+  }
+  const snippetBody = (fullText || item.summary || item.title).replace(/\n{3,}/g, "\n\n").slice(0, 600).trim();
+  const block = `[Library: ${item.title} (${item.originLabel})]\n${snippetBody}`;
+  const curVal = input.value.trim();
+  input.value = curVal ? `${curVal}\n\n${block}` : `${block}\n\n`;
+  if (btnEl) flashBtn(btnEl, "Inserted ✓");
+  if (window.innerWidth <= 1080) {
+    setTutorMobilePane("chat");
+  }
+  input.focus();
+}
+
+async function openLibraryItemPreview(item) {
+  if (!item) return;
+  if (item.artifactId) {
+    renderArtifactWorkspace(item.artifactId);
+    if (window.innerWidth <= 1080) {
+      setTutorMobilePane("artifacts");
+    }
+    return;
+  }
+  tutorLibPreviewItemId = item.id;
+  renderTutorLibraryHub();
+  const bodyEl = document.getElementById("tutorLibPreviewBody");
+  if (bodyEl) bodyEl.textContent = "Loading content...";
+  const txt = await ensureLibraryItemText(item);
+  if (tutorLibPreviewItemId === item.id && bodyEl) {
+    bodyEl.textContent = txt ? `${txt.slice(0, 4000)}${txt.length > 4000 ? "\n\n... (truncated for preview)" : ""}` : "No inline preview available.";
+  }
+}
+
+function renderTutorLibraryHub() {
+  const hub = document.getElementById("tutorLibraryHub");
+  const btn = document.getElementById("tutorLibraryBtn");
+  if (hub) hub.classList.toggle("hidden", !tutorLibraryOpen);
+  if (btn) btn.setAttribute("aria-expanded", tutorLibraryOpen ? "true" : "false");
+
+  const editor = document.getElementById("tutorLibNoteEditor");
+  const newNoteBtn = document.getElementById("tutorLibNewNoteBtn");
+  if (editor) editor.classList.toggle("hidden", !tutorLibNoteEditorOpen);
+  if (newNoteBtn) newNoteBtn.setAttribute("aria-expanded", tutorLibNoteEditorOpen ? "true" : "false");
+
+  if (!tutorLibraryOpen) return;
+
+  const catalog = getFullLibraryCatalog();
+  const originScoped = filterUnifiedLibrary(catalog, {
+    filterGroup: "all",
+    origin: tutorLibOrigin,
+    query: tutorLibQuery,
+  });
+  const originStats = formatLibraryOriginStats(originScoped);
+  const fullStats = formatLibraryOriginStats(catalog);
+
+  const statsEl = document.getElementById("tutorLibStats");
+  if (statsEl) {
+    statsEl.textContent = `${fullStats.total} items · GitHub Pages ${fullStats.github} · Cloudflare · B2 ${fullStats.b2} · Local ${fullStats.local}`;
+  }
+
+  const originSel = document.getElementById("tutorLibOriginSelect");
+  if (originSel && originSel.value !== tutorLibOrigin) originSel.value = tutorLibOrigin;
+  const searchInp = document.getElementById("tutorLibSearchInput");
+  if (searchInp && document.activeElement !== searchInp && searchInp.value !== tutorLibQuery) {
+    searchInp.value = tutorLibQuery;
+  }
+
+  const tabCounts = {
+    all: originStats.total,
+    mastery: originStats.mastery,
+    b2: originStats.b2Group,
+    clusters: originStats.clusters,
+    artifacts: originStats.artifacts,
+    custom: originStats.custom,
+  };
+  const tabBaseLabels = {
+    all: "All",
+    mastery: "Mastery & Core",
+    b2: "B2 Cold & Audio",
+    clusters: "Clusters & sidx",
+    artifacts: "Artifacts",
+    custom: "Custom Notes",
+  };
+  document.querySelectorAll("#tutorLibFilterTabs .seg-btn").forEach(tabBtn => {
+    const key = tabBtn.dataset.libFilter || "all";
+    const active = key === tutorLibFilter;
+    tabBtn.classList.toggle("active", active);
+    tabBtn.setAttribute("aria-selected", active ? "true" : "false");
+    tabBtn.textContent = `${tabBaseLabels[key] || key} (${tabCounts[key] ?? 0})`;
+  });
+
+  const pinSet = loadPinnedSourceIds();
+  const previewBox = document.getElementById("tutorLibPreviewBox");
+  const previewItem = tutorLibPreviewItemId ? catalog.find(it => it.id === tutorLibPreviewItemId) : null;
+  if (previewBox) {
+    if (!previewItem) {
+      previewBox.classList.add("hidden");
+    } else {
+      previewBox.classList.remove("hidden");
+      const titleEl = document.getElementById("tutorLibPreviewTitle");
+      const metaEl = document.getElementById("tutorLibPreviewMeta");
+      const pinBtn = document.getElementById("tutorLibPreviewPinBtn");
+      const insBtn = document.getElementById("tutorLibPreviewInsertBtn");
+      const bodyEl = document.getElementById("tutorLibPreviewBody");
+      if (titleEl) titleEl.textContent = previewItem.title;
+      if (metaEl) metaEl.textContent = `${previewItem.originLabel} · ${previewItem.kindLabel} · ${previewItem.subject} · ${previewItem.sizeKb} KB`;
+      if (pinBtn) {
+        const isPinned = pinSet.has(previewItem.id);
+        pinBtn.textContent = isPinned ? "Pinned ✓" : "Pin";
+        pinBtn.classList.toggle("pinned", isPinned);
+        pinBtn.onclick = () => toggleLibraryItemPin(previewItem, pinBtn);
+      }
+      if (insBtn) {
+        insBtn.onclick = () => insertLibraryItemToComposer(previewItem, insBtn);
+      }
+      if (bodyEl && previewItem.inlineText) {
+        bodyEl.textContent = `${previewItem.inlineText.slice(0, 4000)}${previewItem.inlineText.length > 4000 ? "\n\n... (truncated for preview)" : ""}`;
+      }
+    }
+  }
+
+  const filtered = filterUnifiedLibrary(catalog, {
+    filterGroup: tutorLibFilter,
+    origin: tutorLibOrigin,
+    query: tutorLibQuery,
+  });
+
+  const grid = document.getElementById("tutorLibGrid");
+  if (!grid) return;
+  grid.innerHTML = "";
+
+  if (!filtered.length) {
+    const empty = document.createElement("div");
+    empty.className = "tutor-lib-empty";
+    empty.textContent = tutorLibFilter === "custom"
+      ? "No custom study notes match yet. Click + Add Note above to save your own cheat sheet."
+      : "No library items match the current search and filter.";
+    grid.appendChild(empty);
+    return;
+  }
+
+  filtered.slice(0, 60).forEach(item => {
+    const isPinned = pinSet.has(item.id);
+    const card = document.createElement("div");
+    card.className = "tutor-lib-card" + (isPinned ? " pinned" : "");
+    card.dataset.libId = item.id;
+
+    const top = document.createElement("div");
+    top.innerHTML = `
+      <div class="tutor-lib-card-title">${escapeHtml(item.title)}</div>
+      <div class="tutor-lib-meta tabular">
+        <span class="tutor-lib-origin ${escapeHtml(item.origin)}">${escapeHtml(item.originLabel)}</span>
+        <span>·</span>
+        <span>${escapeHtml(item.kindLabel)}</span>
+        <span>·</span>
+        <span>${escapeHtml(item.subject)}</span>
+        <span>·</span>
+        <span>${item.sizeKb} KB</span>
+      </div>
+      <div class="tutor-lib-summary">${escapeHtml(item.summary || "")}</div>`;
+    card.appendChild(top);
+
+    const actions = document.createElement("div");
+    actions.className = "tutor-lib-actions";
+
+    if (item.pinnable) {
+      const pinBtn = document.createElement("button");
+      pinBtn.type = "button";
+      pinBtn.className = "batch-btn" + (isPinned ? " pinned" : "");
+      pinBtn.textContent = isPinned ? "Pinned ✓" : "Pin";
+      pinBtn.onclick = () => toggleLibraryItemPin(item, pinBtn);
+      actions.appendChild(pinBtn);
+    }
+
+    const insertBtn = document.createElement("button");
+    insertBtn.type = "button";
+    insertBtn.className = "batch-btn";
+    insertBtn.textContent = "Insert";
+    insertBtn.onclick = () => insertLibraryItemToComposer(item, insertBtn);
+    actions.appendChild(insertBtn);
+
+    const viewBtn = document.createElement("button");
+    viewBtn.type = "button";
+    viewBtn.className = "batch-btn";
+    viewBtn.textContent = item.artifactId ? "Open" : "Preview";
+    viewBtn.onclick = () => openLibraryItemPreview(item);
+    actions.appendChild(viewBtn);
+
+    if (item.deletable && item.noteId) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "batch-btn";
+      delBtn.textContent = "Delete";
+      delBtn.onclick = async () => {
+        const remaining = loadCustomLibraryNotes().filter(n => n.id !== item.noteId);
+        saveCustomLibraryNotes(remaining);
+        const curPins = loadPinnedSourceIds();
+        if (curPins.delete(item.id)) savePinnedSourceIds(curPins);
+        removePinnedLibraryCacheEntry(item.id);
+        if (tutorLibPreviewItemId === item.id) tutorLibPreviewItemId = "";
+        const packed = await retrieveProjectSources(document.getElementById("tutorInputBox")?.value || "", document.getElementById("tutorTopicScope")?.value || "");
+        tutorActiveSources = packed.includedSources;
+        renderTutorRetrievedSources(packed);
+        renderTutorSidebar();
+        renderTutorLibraryHub();
+      };
+      actions.appendChild(delBtn);
+    }
+
+    card.appendChild(actions);
+    grid.appendChild(card);
+  });
 }
 
 function setTutorMobilePane(pane) {
@@ -3436,15 +4910,42 @@ function renderArtifactWorkspace(selectId = "") {
 }
 
 function syncTutorComposerControls(thread) {
-  const isRunning = Boolean(thread && tutorThreadAbortMap.has(thread.id));
+  const runningIds = getRunningThreadIdSet();
+  const isRunning = Boolean(thread && runningIds.has(thread.id));
   const sendBtn = document.getElementById("tutorSendBtn");
   const stopBtn = document.getElementById("tutorStopBtn");
   if (sendBtn) sendBtn.classList.toggle("hidden", isRunning);
   if (stopBtn) stopBtn.classList.toggle("hidden", !isRunning);
 
+  const bgCheck = document.getElementById("tutorBgModeCheck");
+  if (bgCheck) bgCheck.checked = Boolean(tutorBgMode);
+
   const scopeSel = document.getElementById("tutorTopicScope");
   if (scopeSel && thread && typeof thread.topicScope === "string") {
     scopeSel.value = thread.topicScope;
+  }
+
+  const depthSel = document.getElementById("tutorDepthSelect");
+  if (depthSel && thread) {
+    const activeRole = thread.role === "coordinator" ? "coordinator" : "worker";
+    const activeRoute = resolveRoleExecutionRoute(loadRoleRouting(), activeRole);
+    const meta = ROUTABLE_TEXT_MODELS.find(m => m.id === activeRoute.primaryModel);
+    const supportsXHigh = meta ? meta.supportsXHigh : /^gemini-4-/i.test(activeRoute.primaryModel);
+    const xhighOpt = depthSel.querySelector('option[value="XHIGH"]');
+    if (xhighOpt) {
+      xhighOpt.disabled = !supportsXHigh;
+      xhighOpt.textContent = supportsXHigh ? "Max (XHIGH)" : "Max (XHIGH · G4 only)";
+    }
+    depthSel.value = activeRoute.thinkingLevel;
+    depthSel.title = `${activeRole === "coordinator" ? "Coordinator" : "Worker"} depth (${activeRoute.primaryModel})`;
+  }
+  renderTutorRoutingPopover();
+
+  const steerBtn = document.getElementById("tutorSteerBtn");
+  if (steerBtn) {
+    const canSteer = Boolean(thread && thread.role !== "coordinator" && !isRunning);
+    steerBtn.classList.toggle("hidden", !canSteer);
+    steerBtn.setAttribute("aria-expanded", canSteer && tutorSteerOpen ? "true" : "false");
   }
 
   const resolveBtn = document.getElementById("tutorResolveBtn");
@@ -3456,6 +4957,226 @@ function syncTutorComposerControls(thread) {
       resolveBtn.textContent = thread.status === "resolved" ? "Reopen" : "Mark Resolved";
     }
   }
+
+  const synthBtn = document.getElementById("tutorSynthesizeBtn");
+  if (synthBtn) {
+    const threads = loadProjectThreads();
+    const workers = threads.filter(t => t.role !== "coordinator");
+    const coord = threads.find(t => t.role === "coordinator");
+    const coordBusy = Boolean(coord && runningIds.has(coord.id));
+    synthBtn.classList.toggle("hidden", workers.length === 0);
+    synthBtn.disabled = coordBusy || workers.length === 0;
+  }
+}
+
+function renderTutorBatchProgressBar() {
+  const bar = document.getElementById("tutorBatchProgressBar");
+  if (!bar) return;
+
+  const { threads, activeId } = getTutorThreadsState();
+  const runningIds = getRunningThreadIdSet(threads);
+  const hasAnyBgJobs = threads.some(t => isThreadBackgroundActive(t)) || tutorBgPollMap.size > 0;
+  const overall = summarizeBatchProgress(threads, runningIds, "");
+  if (overall.total === 0 && !hasAnyBgJobs) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+
+  const activeThread = threads.find(t => t.id === activeId);
+  let targetBatchId = "";
+  if (activeThread?.role === "worker" && activeThread.batchId) {
+    targetBatchId = activeThread.batchId;
+  } else if (activeSynthBatchId && threads.some(t => t.batchId === activeSynthBatchId)) {
+    targetBatchId = activeSynthBatchId;
+  }
+
+  const stats = summarizeBatchProgress(threads, runningIds, targetBatchId);
+  const coord = threads.find(t => t.role === "coordinator");
+  const coordRunning = Boolean(coord && runningIds.has(coord.id));
+  const showClarifyJump = stats.waiting > 0 && (activeThread?.role === "coordinator" || activeThread?.status !== "waiting");
+
+  bar.classList.remove("hidden");
+  bar.innerHTML = `
+    <div class="tutor-batch-summary tabular">
+      <strong>${targetBatchId ? "Batch" : "Workers"} (${stats.total})</strong>
+      <span>Running <strong>${stats.running}</strong></span>
+      <span>Ready <strong>${stats.readyReview}</strong></span>
+      <span>Waiting <strong>${stats.waiting}</strong></span>
+      <span>Resolved <strong>${stats.resolved}</strong></span>
+      ${hasAnyBgJobs ? `<span class="meta-tag accent">Bg Sync</span>` : ""}
+    </div>
+    <div class="btns">
+      ${hasAnyBgJobs ? `<button type="button" class="batch-btn" id="tutorBarSyncBtn">Sync Jobs</button>` : ""}
+      ${showClarifyJump ? `<button type="button" class="warn-btn" id="tutorBarClarifyBtn">Clarify Waiting (${stats.waiting})</button>` : ""}
+      ${activeThread?.role !== "coordinator" ? '<button type="button" class="batch-btn" id="tutorBarCoordBtn">Coordinator</button>' : ""}
+      <button type="button" class="good-btn" id="tutorBarSynthBtn" ${(stats.running > 0 || coordRunning || stats.total === 0) ? "disabled" : ""}>${stats.running > 0 ? "Workers Running..." : coordRunning ? "Synthesizing..." : "Synthesize"}</button>
+    </div>`;
+
+  const syncBtn = document.getElementById("tutorBarSyncBtn");
+  if (syncBtn) {
+    syncBtn.onclick = () => {
+      resumePendingBackgroundJobs({ forcePollNow: true });
+    };
+  }
+
+  const clarifyBtn = document.getElementById("tutorBarClarifyBtn");
+  if (clarifyBtn) {
+    clarifyBtn.onclick = () => {
+      const target = stats.workers.find(w => w.status === "waiting" && !runningIds.has(w.id))
+        || threads.find(t => t.role !== "coordinator" && t.status === "waiting" && !runningIds.has(t.id));
+      if (!target) return;
+      target.unread = false;
+      tutorSteerOpen = false;
+      saveProjectThreads(threads, target.id);
+      renderTutorAll();
+      if (window.innerWidth <= 1080) setTutorMobilePane("chat");
+      setTimeout(() => document.getElementById("tutorWaitInput")?.focus(), 40);
+    };
+  }
+
+  const coordBtn = document.getElementById("tutorBarCoordBtn");
+  if (coordBtn && coord) {
+    coordBtn.onclick = () => {
+      saveProjectThreads(threads, coord.id);
+      renderTutorAll();
+    };
+  }
+
+  const barSynthBtn = document.getElementById("tutorBarSynthBtn");
+  if (barSynthBtn) {
+    barSynthBtn.onclick = () => {
+      runCoordinatorSynthesis({
+        batchId: targetBatchId,
+        workerIds: targetBatchId ? stats.workers.map(w => w.id) : [],
+      });
+    };
+  }
+}
+
+function renderTutorWaitSteerBanner(thread) {
+  const banner = document.getElementById("tutorWaitSteerBanner");
+  if (!banner) return;
+  const isWorker = Boolean(thread && thread.role !== "coordinator");
+  const isRunning = Boolean(thread && getRunningThreadIdSet().has(thread.id));
+  const isWaiting = Boolean(isWorker && !isRunning && thread.status === "waiting");
+  const showSteer = Boolean(isWorker && !isRunning && !isWaiting && tutorSteerOpen);
+
+  if (!isWaiting && !showSteer) {
+    banner.classList.add("hidden");
+    banner.classList.remove("waiting");
+    banner.innerHTML = "";
+    return;
+  }
+
+  banner.classList.remove("hidden");
+  banner.classList.toggle("waiting", isWaiting);
+
+  if (isWaiting) {
+    const clar = thread.clarification || {};
+    const question = clar.question || "This worker paused for clarification or error recovery — guide its next step below.";
+    const detail = clar.detail || "";
+    const options = Array.isArray(clar.options) ? clar.options : [];
+    banner.innerHTML = `
+      <div class="tutor-panel-head">
+        <div class="tutor-side-head-left">
+          <span class="meta-tag warn">WAITING ON YOU</span>
+          ${detail ? `<span class="meta">${escapeHtml(detail)}</span>` : '<span class="meta">Answer to resume this worker</span>'}
+        </div>
+      </div>
+      <div class="tutor-wait-question">${escapeHtml(question)}</div>
+      ${options.length ? '<div class="tutor-wait-options" id="tutorWaitOptions"></div>' : ""}
+      <div class="tutor-wait-input-row">
+        <input type="text" id="tutorWaitInput" placeholder="Type your clarification or steering instruction..." aria-label="Clarification answer for worker" />
+        <button type="button" class="good-btn" id="tutorWaitSendBtn">Send &amp; Resume</button>
+      </div>`;
+
+    const optsRoot = banner.querySelector("#tutorWaitOptions");
+    if (optsRoot) {
+      options.forEach(optText => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "batch-btn tutor-wait-opt-btn";
+        btn.textContent = optText;
+        btn.onclick = () => submitWorkerSteerOrClarification(thread.id, optText, { focusWorker: true });
+        optsRoot.appendChild(btn);
+      });
+    }
+
+    const inp = banner.querySelector("#tutorWaitInput");
+    const sendBtn = banner.querySelector("#tutorWaitSendBtn");
+    const submitCustom = () => {
+      const val = inp?.value.trim();
+      if (!val) return;
+      submitWorkerSteerOrClarification(thread.id, val, { focusWorker: true });
+    };
+    if (sendBtn) sendBtn.onclick = submitCustom;
+    if (inp) {
+      inp.addEventListener("keydown", ev => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          submitCustom();
+        }
+      });
+    }
+    return;
+  }
+
+  // Steer settled worker mode
+  const steerPresets = [
+    "Focus strictly on SBI PO Mains depth & exam traps",
+    "Condense into Prelims 30-second speed shortcuts",
+    "Add 3 exam-grade practice questions without answers",
+  ];
+  banner.innerHTML = `
+    <div class="tutor-panel-head">
+      <div class="tutor-side-head-left">
+        <span class="meta-tag accent">STEER WORKER</span>
+        <span class="meta">Redirect depth, focus, or deliverable format</span>
+      </div>
+      <button type="button" class="batch-btn" id="tutorCloseSteerBtn" style="min-height:28px;padding:3px 8px;">Close</button>
+    </div>
+    <div class="tutor-wait-options" id="tutorSteerPresets"></div>
+    <div class="tutor-wait-input-row">
+      <input type="text" id="tutorSteerInput" placeholder="e.g., Add a 3-column comparison table and cite [S1] traps..." aria-label="Steering directive for worker" />
+      <button type="button" class="primary-btn" id="tutorSteerSendBtn">Steer &amp; Update</button>
+    </div>`;
+
+  const presetsRoot = banner.querySelector("#tutorSteerPresets");
+  if (presetsRoot) {
+    steerPresets.forEach(preset => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "batch-btn tutor-wait-opt-btn";
+      btn.textContent = preset;
+      btn.onclick = () => submitWorkerSteerOrClarification(thread.id, preset, { focusWorker: true });
+      presetsRoot.appendChild(btn);
+    });
+  }
+
+  const closeBtn = banner.querySelector("#tutorCloseSteerBtn");
+  if (closeBtn) {
+    closeBtn.onclick = () => {
+      tutorSteerOpen = false;
+      renderTutorConversation();
+    };
+  }
+  const sInp = banner.querySelector("#tutorSteerInput");
+  const sBtn = banner.querySelector("#tutorSteerSendBtn");
+  const submitSteer = () => {
+    const val = sInp?.value.trim();
+    if (!val) return;
+    submitWorkerSteerOrClarification(thread.id, val, { focusWorker: true });
+  };
+  if (sBtn) sBtn.onclick = submitSteer;
+  if (sInp) {
+    sInp.addEventListener("keydown", ev => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        submitSteer();
+      }
+    });
+  }
 }
 
 function renderTutorSideDrawer(thread) {
@@ -3464,13 +5185,29 @@ function renderTutorSideDrawer(thread) {
   if (!drawer) return;
   drawer.classList.toggle("hidden", !tutorSideOpen);
   if (toggleBtn) toggleBtn.setAttribute("aria-expanded", tutorSideOpen ? "true" : "false");
+
+  document.querySelectorAll("#tutorBtwModeToggle .seg-btn").forEach(btn => {
+    const isEphemBtn = btn.dataset.btwMode === "ephemeral";
+    const active = isEphemBtn === tutorBtwEphemeral;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  const hintEl = document.getElementById("tutorBtwModeHint");
+  if (hintEl) {
+    hintEl.textContent = tutorBtwEphemeral
+      ? "Ephemeral — clears on Close / reload"
+      : "Saved on this thread";
+  }
+
   if (!tutorSideOpen || !thread) return;
 
   const listEl = document.getElementById("tutorSideMessages");
   if (!listEl) return;
-  const msgs = thread.sideMessages || [];
+  const msgs = tutorBtwEphemeral ? ephemeralSideMessages : (thread.sideMessages || []);
   if (!msgs.length) {
-    listEl.innerHTML = `<div class="meta">Ask a quick side question (or type <code class="inline-code">/btw ...</code> in the main box). Answers stay separate from your main thread.</div>`;
+    listEl.innerHTML = tutorBtwEphemeral
+      ? `<div class="meta"><strong>Ephemeral /btw mode:</strong> Ask a quick side check without saving to this thread&apos;s <code class="inline-code">localStorage</code> history. Clears when you close or switch threads.</div>`
+      : `<div class="meta">Ask a quick side question (or type <code class="inline-code">/btw ...</code> in the main box). Saved on this thread separately from the main conversation.</div>`;
     return;
   }
 
@@ -3541,6 +5278,7 @@ function renderTutorSideDrawer(thread) {
         threads.splice(1, 0, worker);
         saveProjectThreads(threads, worker.id);
         tutorSideOpen = false;
+        if (tutorBtwEphemeral) ephemeralSideMessages = [];
         renderTutorAll();
       };
       acts.appendChild(promoteBtn);
@@ -3560,13 +5298,15 @@ function renderTutorConversation() {
 
   if (thread) {
     if (titleEl) titleEl.textContent = thread.title;
-    const isRunning = tutorThreadAbortMap.has(thread.id);
+    const isBgJob = isThreadBackgroundActive(thread) || tutorBgPollMap.has(thread.id);
+    const isRunning = getRunningThreadIdSet().has(thread.id);
     const effStatus = isRunning ? "running" : thread.status;
     const stMeta = THREAD_STATUS_META[effStatus] || THREAD_STATUS_META.idle;
     if (roleEl) {
       const parentThread = thread.parentId ? threads.find(t => t.id === thread.parentId) : null;
       const rolePrefix = thread.role === "coordinator" ? "Coordinator" : "Worker";
-      roleEl.textContent = `${rolePrefix} · ${stMeta.label}${parentThread ? ` · From ${parentThread.title.slice(0, 22)}` : ""}`;
+      const statusLbl = isBgJob ? "Background Job Active" : stMeta.label;
+      roleEl.textContent = `${rolePrefix} · ${statusLbl}${parentThread ? ` · From ${parentThread.title.slice(0, 22)}` : ""}`;
       roleEl.className = "meta-tag " + (stMeta.tagClass || "accent");
     }
     if (thread.unread) {
@@ -3576,6 +5316,8 @@ function renderTutorConversation() {
   }
 
   syncTutorComposerControls(thread);
+  renderTutorBatchProgressBar();
+  renderTutorWaitSteerBanner(thread);
   renderTutorSideDrawer(thread);
 
   const batchPanel = document.getElementById("tutorBatchPanel");
@@ -3622,11 +5364,11 @@ function renderTutorConversation() {
 
   activeNodes.forEach(msg => {
     const card = document.createElement("div");
-    card.className = `tutor-msg ${msg.role}${msg.isError ? " error" : ""}`;
+    card.className = `tutor-msg ${msg.role}${msg.isError ? " error" : ""}${msg.isSynthesis ? " synthesis" : ""}`;
 
     const roleLabel = msg.role === "user"
       ? "YOU"
-      : (msg.isError ? "TUTOR NOTICE" : (thread.role === "coordinator" ? "COORDINATOR" : "WORKER TUTOR"));
+      : (msg.isError ? "TUTOR NOTICE" : (msg.isSynthesis ? "COORDINATOR SYNTHESIS" : (thread.role === "coordinator" ? "COORDINATOR" : "WORKER TUTOR")));
     const msgSources = msg.sources || tutorActiveSources;
     let bodyHtml = "";
     let trackTags = [];
@@ -3637,9 +5379,49 @@ function renderTutorConversation() {
       bodyHtml = `<div class="tutor-msg-body">${escapeHtml(msg.text)}</div>`;
     } else {
       const memStripped = parseMemoryNotesFromResponse(msg.text);
-      const parsed = parseArtifactsFromResponse(memStripped.cleanText, `art-${msg.id}`);
-      trackTags = extractTrackTags(memStripped.cleanText);
-      bodyHtml = `<div class="tutor-msg-body">${renderMarkdownSafe(parsed.cleanText, msgSources, allArtifacts)}${parsed.pendingArtifact ? `<div class="meta" style="margin-top:8px;">Building artifact: <strong>${escapeHtml(parsed.pendingArtifact.title)}</strong>...</div>` : ""}</div>`;
+      const waitParsed = parseWaitRequestFromResponse(memStripped.cleanText);
+      const parsed = parseArtifactsFromResponse(waitParsed.cleanText, `art-${msg.id}`);
+      trackTags = extractTrackTags(waitParsed.cleanText);
+      const waitHtml = waitParsed.waitRequest
+        ? `<div class="tutor-msg-wait-note"><span class="meta-tag warn">Clarification Requested</span> <span>${escapeHtml(waitParsed.waitRequest.question)}</span></div>`
+        : (waitParsed.pendingWait ? `<div class="meta" style="margin-top:8px;">Preparing clarification request...</div>` : "");
+
+      let toolTraceHtml = "";
+      if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+        const traceInfo = formatToolTraceSummary(msg.toolCalls);
+        const rowsHtml = msg.toolCalls.map(tc => {
+          const argsStr = formatToolArgsPreview(tc.args);
+          const summaryStr = String(tc.summary || "");
+          const missingCites = (tc.addedCiteKeys || []).filter(k => !summaryStr.includes(`[${k}]`));
+          const citeBadges = missingCites.map(k => `[${escapeHtml(k)}]`).join(" ");
+          const statusCls = tc.status === "error" ? "err" : (tc.status === "running" ? "accent" : "hit");
+          const statusLbl = tc.status === "error" ? "Error" : (tc.status === "running" ? "Running" : `${tc.durationMs ? `${tc.durationMs}ms` : "Done"}`);
+          return `
+            <div class="tutor-tool-row">
+              <div class="tutor-tool-row-top">
+                <code class="tutor-tool-name">${escapeHtml(tc.name)}</code>
+                ${tc.layerLabel ? `<span class="tutor-tool-layer">${escapeHtml(tc.layerLabel)}</span>` : ""}
+                <span class="meta-tag ${statusCls} tutor-tool-status">${escapeHtml(statusLbl)}</span>
+              </div>
+              ${argsStr ? `<div class="tutor-tool-args">${escapeHtml(argsStr)}</div>` : ""}
+              ${summaryStr || citeBadges ? `<div class="tutor-tool-res">${escapeHtml(summaryStr)}${citeBadges ? ` <span class="tabular">${citeBadges}</span>` : ""}</div>` : ""}
+            </div>`;
+        }).join("");
+
+        toolTraceHtml = `
+          <details class="tutor-tool-trace"${traceInfo.runningCount > 0 ? " open" : ""}>
+            <summary class="tutor-tool-summary">
+              <span class="tutor-tool-summary-left">
+                <span class="tutor-tool-caret" aria-hidden="true">&#9656;</span>
+                <span>${escapeHtml(traceInfo.label || `Tools (${msg.toolCalls.length})`)}</span>
+              </span>
+              <span class="meta tabular">${traceInfo.runningCount > 0 ? "Active" : `${traceInfo.count} call${traceInfo.count === 1 ? "" : "s"}`}</span>
+            </summary>
+            <div class="tutor-tool-list">${rowsHtml}</div>
+          </details>`;
+      }
+
+      bodyHtml = `${toolTraceHtml}<div class="tutor-msg-body">${renderMarkdownSafe(parsed.cleanText, msgSources, allArtifacts)}${parsed.pendingArtifact ? `<div class="meta" style="margin-top:8px;">Building artifact: <strong>${escapeHtml(parsed.pendingArtifact.title)}</strong>...</div>` : ""}${waitHtml}</div>`;
     }
 
     const branchNavHtml = msg.branchCount > 1
@@ -3730,18 +5512,18 @@ function renderTutorConversation() {
           targetNode.text = pasted;
           targetNode.isError = false;
           targetNode.isStreaming = false;
-          ingestModelOutputs(thread, targetNode);
-          if (thread.role === "worker") thread.status = "ready_review";
+          ingestModelOutputs(thread, targetNode, { finalizeStatus: true });
           replaceThreadInCache(thread);
           renderTutorSidebar();
           renderTutorConversation();
+          maybeTriggerDeferredBatchSynthesis(thread);
         }
       };
       card.appendChild(pasteWrap);
     }
 
     // Turn actions
-    if (!msg.isStreaming && !tutorThreadAbortMap.has(thread.id)) {
+    if (!msg.isStreaming && !getRunningThreadIdSet().has(thread.id)) {
       const actRow = document.createElement("div");
       actRow.className = "tutor-msg-actions";
 
@@ -3808,20 +5590,112 @@ function renderTutorConversation() {
         actRow.appendChild(forkBtn);
 
         if (!msg.isError) {
-          const memBtn = document.createElement("button");
-          memBtn.type = "button";
-          memBtn.className = "batch-btn";
-          memBtn.textContent = "+ Memory";
-          memBtn.onclick = () => {
-            const cleaned = parseMemoryNotesFromResponse(msg.text).cleanText;
-            const snippet = cleaned.split("\n").map(l => l.replace(/^[#>*\-\s]+/, "").trim()).find(l => l.length > 10) || cleaned.slice(0, 140);
-            if (snippet) {
-              saveProjectMemory(mergeProjectMemory(loadProjectMemory(), [snippet.slice(0, 180)]));
-              flashBtn(memBtn, "Saved ✓");
+          if (msg.isSynthesis) {
+            const saveSynthMemBtn = document.createElement("button");
+            saveSynthMemBtn.type = "button";
+            saveSynthMemBtn.className = "batch-btn";
+            saveSynthMemBtn.textContent = "Save Synthesis to Memory";
+            saveSynthMemBtn.onclick = () => {
+              const memParsed = parseMemoryNotesFromResponse(msg.text);
+              const linesToAdd = memParsed.notes.length
+                ? memParsed.notes
+                : [
+                    memParsed.cleanText
+                      .split("\n")
+                      .map(l => l.replace(/^[#>*\-\s]+/, "").trim())
+                      .find(l => l.length > 14) || memParsed.cleanText.slice(0, 180),
+                  ];
+              saveProjectMemory(mergeProjectMemory(loadProjectMemory(), linesToAdd.filter(Boolean).map(l => l.slice(0, 180))));
+              flashBtn(saveSynthMemBtn, "Saved ✓");
               renderTutorSidebar();
+            };
+            actRow.appendChild(saveSynthMemBtn);
+
+            const resolveBatchBtn = document.createElement("button");
+            resolveBatchBtn.type = "button";
+            resolveBatchBtn.className = "batch-btn";
+            resolveBatchBtn.textContent = "Mark Batch Resolved";
+            resolveBatchBtn.onclick = () => {
+              const allThreads = loadProjectThreads();
+              const targetIds = new Set(Array.isArray(msg.synthWorkerIds) ? msg.synthWorkerIds : []);
+              let changed = 0;
+              allThreads.forEach(t => {
+                if (t.role === "coordinator") return;
+                const matchById = targetIds.size && targetIds.has(t.id);
+                const matchByBatch = !targetIds.size && msg.synthBatchId && t.batchId === msg.synthBatchId;
+                const matchFallback = !targetIds.size && !msg.synthBatchId && t.status !== "resolved";
+                if ((matchById || matchByBatch || matchFallback) && t.status !== "resolved") {
+                  t.status = "resolved";
+                  t.updatedAt = todayIso();
+                  changed += 1;
+                }
+              });
+              if (changed > 0) {
+                saveProjectThreads(allThreads);
+                renderTutorSidebar();
+                renderTutorBatchProgressBar();
+              }
+              flashBtn(resolveBatchBtn, changed > 0 ? `Resolved ${changed} ✓` : "All Resolved ✓");
+            };
+            actRow.appendChild(resolveBatchBtn);
+
+            const copyTrackBtn = document.createElement("button");
+            copyTrackBtn.type = "button";
+            copyTrackBtn.className = "batch-btn";
+            copyTrackBtn.textContent = "Copy [TRACK] Summary";
+            copyTrackBtn.onclick = () => {
+              const combined = Array.from(new Set([...(trackTags || []), ...(msg.synthTrackTags || [])]));
+              const fallbackLine = `[TRACK | General | Coordinator Synthesis | Web | ${(msg.synthGoal || "Parallel Study Brief").slice(0, 60)} | Review 1-2-3 Next Drill Plan]`;
+              copyText(combined.length ? combined.join("\n") : fallbackLine, copyTrackBtn);
+            };
+            actRow.appendChild(copyTrackBtn);
+
+            const reSynthBtn = document.createElement("button");
+            reSynthBtn.type = "button";
+            reSynthBtn.className = "batch-btn";
+            reSynthBtn.textContent = "Re-Synthesize";
+            reSynthBtn.onclick = () => {
+              runCoordinatorSynthesis({
+                batchId: msg.synthBatchId || "",
+                goal: msg.synthGoal || "",
+                workerIds: Array.isArray(msg.synthWorkerIds) ? msg.synthWorkerIds : [],
+                targetModelNodeId: msg.id,
+              });
+            };
+            actRow.appendChild(reSynthBtn);
+          } else {
+            const memBtn = document.createElement("button");
+            memBtn.type = "button";
+            memBtn.className = "batch-btn";
+            memBtn.textContent = "+ Memory";
+            memBtn.onclick = () => {
+              const cleaned = parseWaitRequestFromResponse(parseMemoryNotesFromResponse(msg.text).cleanText).cleanText;
+              const snippet = cleaned.split("\n").map(l => l.replace(/^[#>*\-\s]+/, "").trim()).find(l => l.length > 10) || cleaned.slice(0, 140);
+              if (snippet) {
+                saveProjectMemory(mergeProjectMemory(loadProjectMemory(), [snippet.slice(0, 180)]));
+                flashBtn(memBtn, "Saved ✓");
+                renderTutorSidebar();
+              }
+            };
+            actRow.appendChild(memBtn);
+
+            if (thread.role !== "coordinator") {
+              const steerActionBtn = document.createElement("button");
+              steerActionBtn.type = "button";
+              steerActionBtn.className = "batch-btn";
+              steerActionBtn.textContent = thread.status === "waiting" ? "Clarify & Resume" : "Steer Worker";
+              steerActionBtn.onclick = () => {
+                if (thread.status === "waiting") {
+                  document.getElementById("tutorWaitInput")?.focus();
+                } else {
+                  tutorSteerOpen = true;
+                  renderTutorWaitSteerBanner(thread);
+                  document.getElementById("tutorSteerInput")?.focus();
+                }
+              };
+              actRow.appendChild(steerActionBtn);
             }
-          };
-          actRow.appendChild(memBtn);
+          }
         }
 
         trackTags.forEach(tag => {
@@ -3849,12 +5723,13 @@ function renderTutorConversation() {
   box.scrollTop = box.scrollHeight;
 }
 
-function ingestModelOutputs(thread, modelNode) {
+function ingestModelOutputs(thread, modelNode, { finalizeStatus = false } = {}) {
   const memParsed = parseMemoryNotesFromResponse(modelNode.text);
   if (memParsed.notes.length) {
     saveProjectMemory(mergeProjectMemory(loadProjectMemory(), memParsed.notes));
   }
-  const parsed = parseArtifactsFromResponse(memParsed.cleanText, `art-${modelNode.id}`);
+  const waitParsed = parseWaitRequestFromResponse(memParsed.cleanText);
+  const parsed = parseArtifactsFromResponse(waitParsed.cleanText, `art-${modelNode.id}`);
   if (parsed.artifacts.length) {
     const custom = loadCustomArtifacts();
     for (const a of parsed.artifacts) {
@@ -3869,6 +5744,20 @@ function ingestModelOutputs(thread, modelNode) {
       renderArtifactWorkspace(parsed.artifacts[parsed.artifacts.length - 1].id);
     }
   }
+  if (finalizeStatus && thread.role === "worker" && !modelNode.isError) {
+    if (waitParsed.waitRequest) {
+      thread.status = "waiting";
+      thread.clarification = {
+        ...waitParsed.waitRequest,
+        modelNodeId: modelNode.id,
+        resolvedAnswer: "",
+      };
+    } else {
+      thread.status = "ready_review";
+      thread.clarification = null;
+    }
+  }
+  return waitParsed;
 }
 function sleepBrowserMs(ms, signal) {
   return new Promise(resolve => {
@@ -3886,14 +5775,23 @@ function sleepBrowserMs(ms, signal) {
   });
 }
 
-function buildBrowserTutorSystemPrompt({ instructions = "", projectMemory = "", threadRole = "coordinator", sources = [], preferArtifact = false } = {}) {
+function buildBrowserTutorSystemPrompt({ instructions = "", projectMemory = "", threadRole = "coordinator", sources = [], preferArtifact = false, toolsEnabled = false } = {}) {
   const parts = [];
   if (instructions.trim()) parts.push(`## Project Instructions\n${instructions.trim()}`);
   if (projectMemory.trim()) parts.push(`## Shared Project Memory\n${projectMemory.trim()}`);
+  if (toolsEnabled && threadRole !== "side") {
+    parts.push(buildToolInstructionsSection());
+  }
   if (threadRole === "side") {
     parts.push("## Mode: /btw Side Question\nAnswer concisely in 2–5 crisp bullets without rewriting main workspace artifacts.");
   } else if (threadRole === "worker") {
-    parts.push("## Mode: Parallel Study Worker\nExecute your focused sub-task with exact [S1]/[S2] source citations.");
+    parts.push([
+      "## Mode: Parallel Study Worker",
+      "Execute your focused sub-task with exact [S1]/[S2] source citations whenever clear.",
+      "Only if a critical scope choice materially changes the output (for example: Prelims speed drill vs. Mains depth, difficulty tier, or subtopic scope), pause and append ONE clarification tag at the end:",
+      '<kb-wait question="Crisp 1-sentence question for the student?" options="Option A|Option B|Option C" detail="Optional 1-line context"></kb-wait>',
+      "Once the student replies with clarification, proceed directly with the full deliverable and do NOT emit another <kb-wait> loop.",
+    ].join("\n"));
   } else {
     parts.push("## Mode: Project Coordinator\nProvide concise SBI PO coaching anchored strictly in retrieved sources with [S1]/[S2] citations.");
   }
@@ -4109,8 +6007,645 @@ async function callBrowserGeminiGenerate({
 }
 
 
+async function executeBrowserKbTool(name, args = {}, toolCtx = {}) {
+  const t0 = Date.now();
+  const existingSources = Array.isArray(toolCtx.citedSources) ? toolCtx.citedSources : [];
+
+  if (name === "search_kb_hybrid") {
+    await ensureSearchBootstrap();
+    const query = String(args?.query || "").trim();
+    const topicKeyFilter = String(args?.topicKey || "").trim();
+    const topK = Math.max(1, Math.min(8, Number(args?.topK) || 5));
+
+    const allTopics = (catalogObj?.topics || DATA.topics || []).filter(t => !t.exam || t.exam === activeExam);
+    const qLow = normalizeCommaNumsJs(query.toLowerCase());
+    const qTokObj = tokenizeQuery(qLow);
+    const tokens = qTokObj.allTokens;
+
+    let queryVecs = null;
+    if (query.length >= 6 && loadBrowserKeyPool().length > 0) {
+      try {
+        queryVecs = await embedQueryFanOut(query, null);
+      } catch {
+        queryVecs = null;
+      }
+    }
+
+    let targetTopics = [];
+    if (topicKeyFilter) {
+      targetTopics = allTopics.filter(t => t.topic_key === topicKeyFilter);
+    } else if (queryVecs && fdeRouterObj?.entries?.length) {
+      const fq = buildQueryMuveraFDE(queryVecs, getMuveraTables());
+      const fdeScores = {};
+      for (const e of fdeRouterObj.entries) {
+        if (e.topic_key === "__general__" || (e.exam && e.exam !== activeExam)) continue;
+        const sim = dotFloat(fq, getDecodedFde(e));
+        fdeScores[e.topic_key] = e.topic_key in fdeScores ? Math.max(fdeScores[e.topic_key], sim) : sim;
+      }
+      targetTopics = [...allTopics]
+        .map(t => {
+          const fSc = t.topic_key in fdeScores ? Math.max(0, fdeScores[t.topic_key]) : 0.0;
+          const hay = `${t.title || ""} ${t.subject || ""} ${(t.keywords || []).join(" ")}`.toLowerCase();
+          let lexHits = 0;
+          qTokObj.origTokens.forEach(tok => { if (hay.includes(tok)) lexHits++; });
+          return { t, sc: fSc + lexHits * 0.08 };
+        })
+        .sort((a, b) => b.sc - a.sc)
+        .slice(0, 3)
+        .map(x => x.t);
+    } else if (tokens.length) {
+      targetTopics = [...allTopics]
+        .map(t => {
+          const hay = `${t.title || ""} ${t.subject || ""} ${(t.keywords || []).join(" ")}`.toLowerCase();
+          let hits = 0;
+          qTokObj.origTokens.forEach(tok => { if (hay.includes(tok)) hits += 2; });
+          qTokObj.synTokens.forEach(tok => { if (hay.includes(tok)) hits += 0.5; });
+          return { t, sc: hits };
+        })
+        .sort((a, b) => b.sc - a.sc)
+        .slice(0, 3)
+        .map(x => x.t);
+    } else {
+      targetTopics = allTopics.slice(0, 2);
+    }
+
+    const generalShards = !topicKeyFilter ? getGeneralShardList().filter(s => s?.shard_id !== "misc") : [];
+    await Promise.all([
+      ...targetTopics.map(async t => {
+        if (t?.idx_path) await fetchJsonCached(t.idx_path);
+        if (queryVecs && t?.vecs_path) await fetchJsonCached(t.vecs_path);
+      }),
+      ...generalShards.map(async s => {
+        if (s?.idx_path) await fetchJsonCached(s.idx_path);
+        if (queryVecs && s?.vecs_path) await fetchJsonCached(s.vecs_path);
+      }),
+    ]);
+
+    const pools = targetTopics.map(t => [t.idx_path, t.vecs_path]);
+    generalShards.forEach(s => { if (s?.idx_path) pools.push([s.idx_path, s.vecs_path || null]); });
+
+    const rawItems = [];
+    pools.forEach(([idxPath, vecsPath]) => {
+      const idxData = shardCache[idxPath];
+      if (!idxData?.items) return;
+      const vecData = vecsPath ? shardCache[vecsPath] : null;
+      const decodedVecs = queryVecs ? getDecodedShardVecs(vecData) : null;
+      idxData.items.forEach((it, idx) => {
+        if (it.subject === "miscellaneous") return;
+        rawItems.push({ it, idx, vecData, decodedVecs });
+      });
+    });
+
+    let results = [];
+    if (rawItems.length) {
+      let sumLen = 0;
+      const df = {};
+      const globalDf = catalogObj?.global_df || {};
+      const nItems = Math.max(catalogObj?.total_units || 0, rawItems.length);
+      rawItems.forEach(({ it }) => {
+        const bm = prepItemBm25(it);
+        sumLen += bm.docLen;
+        tokens.forEach(t => {
+          if (bm.titleWords.has(t) || bm.qWords.has(t) || bm.metaWords.has(t) || bm.bodyWords.has(t)) {
+            df[t] = (df[t] || 0) + 1;
+          }
+        });
+      });
+      const avgDocLen = sumLen / rawItems.length;
+      const idfMap = {};
+      tokens.forEach(t => {
+        const effDf = Math.max(globalDf[t] || 0, df[t] || 0);
+        idfMap[t] = Math.log((nItems + 1) / (effDf + 0.5)) + 0.5;
+      });
+
+      const rawCandidates = [];
+      rawItems.forEach(({ it, idx, vecData, decodedVecs }) => {
+        const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
+        const { chamfer } = scoreItemChamferFromShard(queryVecs, vecData, decodedVecs, idx);
+        if (bm.score > 0 || chamfer > 0.24 || !tokens.length) {
+          rawCandidates.push({ it, bm: bm.score, chamfer, matchedQs: bm.matchedQs || [] });
+        }
+      });
+
+      const fused = rrfFuseCandidates(rawCandidates, Boolean(queryVecs), { intent: "tutor" }).slice(0, topK);
+      results = fused.map(c => ({
+        docId: c.it?.doc_id || c.it?.url || "",
+        url: c.it?.url || "",
+        relPath: extractRepoRelPath(c.it?.url || "", DATA.b2_base_url || ""),
+        title: c.it?.title || c.it?.session || "Study Unit",
+        subject: c.it?.subject || "",
+        topicKey: c.it?.topic_key || "",
+        category: c.it?.kind === "topic_rollup" ? "L1 Mastery" : c.it?.kind === "distilled" ? "L2 Digest" : "L3 Study Part",
+        outcome: c.it?.outcome || "",
+        score: Number((c.rrf || c.bm || c.chamfer || 0).toFixed(4)),
+        retrievalLayer: queryVecs ? "BM25F + MUVERA + Chamfer" : "BM25F + Outcome RRF",
+        matchedQuestions: (c.matchedQs || []).slice(0, 3).map(mq => mq.q),
+        summary: String(c.it?.summary || "").slice(0, 260),
+      }));
+    }
+
+    return {
+      toolResult: { query, topicKey: topicKeyFilter, totalScanned: rawItems.length, results },
+      addedSources: [],
+      summary: `${results.length} hit${results.length === 1 ? "" : "s"} for "${query.slice(0, 40)}"`,
+      layerLabel: queryVecs ? "BM25F + MUVERA + Chamfer" : "BM25F + RRF",
+      durationMs: Date.now() - t0,
+    };
+  }
+
+  if (name === "read_topic_mastery") {
+    const topicKey = String(args?.topicKey || "").trim();
+    const topics = Array.isArray(DATA.topics) && DATA.topics.length ? DATA.topics : (catalogObj?.topics || []);
+    const matched = topicKey
+      ? topics.find(t => t.topic_key === topicKey || t.topic_slug === topicKey || String(t.title || "").toLowerCase() === topicKey.toLowerCase())
+      : null;
+
+    if (!matched) {
+      return {
+        toolResult: {
+          found: false,
+          requestedTopicKey: topicKey,
+          availableTopics: topics.slice(0, 25).map(t => ({ topic_key: t.topic_key, title: t.title, subject: t.subject })),
+        },
+        addedSources: [],
+        summary: topicKey ? `Topic "${topicKey}" not found` : `Listed ${topics.length} KB topics`,
+        layerLabel: "L1 Catalog",
+        durationMs: Date.now() - t0,
+      };
+    }
+
+    const embedded = (DATA.mastery_docs || []).find(d => d.topic_key === matched.topic_key);
+    const md = embedded?.markdown || (await loadPackTextSafe(matched.l1_url || matched.l1_rel_path || ""));
+    if (!md) {
+      return {
+        toolResult: { found: false, topicKey: matched.topic_key, error: "L1 Mastery document unavailable" },
+        addedSources: [],
+        summary: `L1 Mastery missing for ${matched.title}`,
+        layerLabel: "L1 Precache",
+        durationMs: Date.now() - t0,
+      };
+    }
+
+    const excerpt = md.slice(0, 8500);
+    const merged = mergeToolSources(existingSources, [{
+      id: `tool-l1-${matched.topic_key}`,
+      title: `L1 Mastery: ${matched.title}`,
+      category: "L1 Mastery",
+      url: matched.l1_url || "",
+      relPath: matched.l1_rel_path || "",
+      text: excerpt,
+    }]);
+    toolCtx.citedSources = merged.allSources;
+    const assigned = merged.addedSources[0] || merged.allSources.find(s => s.id === `tool-l1-${matched.topic_key}`);
+
+    return {
+      toolResult: { found: true, citeKey: assigned?.citeKey || "", topicKey: matched.topic_key, title: matched.title, content: excerpt },
+      addedSources: merged.addedSources,
+      summary: `Loaded L1 Mastery: ${matched.title}${assigned?.citeKey ? ` [${assigned.citeKey}]` : ""}`,
+      layerLabel: "L1 Precache",
+      durationMs: Date.now() - t0,
+    };
+  }
+
+  if (name === "read_pack_section") {
+    const urlOrDocId = String(args?.urlOrDocId || "").trim();
+    const query = String(args?.query || "").trim();
+    const maxChars = Math.max(800, Math.min(9000, Number(args?.maxChars) || 4800));
+    if (!urlOrDocId) {
+      return { toolResult: { found: false, error: "urlOrDocId is required" }, addedSources: [], summary: "Missing pack path", layerLabel: "B2 Pack", durationMs: Date.now() - t0 };
+    }
+
+    let resolvedUrl = urlOrDocId;
+    let resolvedTitle = "";
+    let resolvedCategory = "L3 Study Part";
+    Object.values(shardCache || {}).forEach(sh => {
+      if (resolvedTitle || !Array.isArray(sh?.items)) return;
+      const hit = sh.items.find(it => it.url === urlOrDocId || it.doc_id === urlOrDocId || extractRepoRelPath(it.url, DATA.b2_base_url || "") === urlOrDocId.replace(/^\/+/, ""));
+      if (hit) {
+        resolvedUrl = hit.url || urlOrDocId;
+        resolvedTitle = hit.title || hit.session || "";
+        resolvedCategory = hit.kind === "topic_rollup" ? "L1 Mastery" : hit.kind === "distilled" ? "L2 Digest" : hit.kind === "semantic" ? "Semantic Cluster" : "L3 Study Part";
+      }
+    });
+
+    const md = await loadPackTextSafe(resolvedUrl);
+    if (!md) {
+      return { toolResult: { found: false, urlOrDocId, error: "Pack content unreachable across local, GitHub Pages, or Backblaze B2" }, addedSources: [], summary: `Pack unreachable: ${urlOrDocId.slice(0, 38)}`, layerLabel: "B2 Pack", durationMs: Date.now() - t0 };
+    }
+
+    const relPath = extractRepoRelPath(resolvedUrl, DATA.b2_base_url || "");
+    const title = resolvedTitle || relPath.split("/").pop()?.replace(/\.md$/i, "") || "Study Pack";
+    const excerpt = sliceAnchorBlock(md, query, maxChars);
+
+    const merged = mergeToolSources(existingSources, [{
+      id: `tool-pack-${relPath || resolvedUrl}`,
+      title,
+      category: resolvedCategory,
+      url: /^https?:\/\//i.test(resolvedUrl) ? resolvedUrl : "",
+      relPath,
+      text: excerpt,
+    }]);
+    toolCtx.citedSources = merged.allSources;
+    const assigned = merged.addedSources[0] || merged.allSources.find(s => (relPath && s.relPath === relPath) || s.title === title);
+
+    return {
+      toolResult: { found: true, citeKey: assigned?.citeKey || "", title, category: resolvedCategory, url: resolvedUrl, excerpt, chars: excerpt.length },
+      addedSources: merged.addedSources,
+      summary: `Read "${title.slice(0, 36)}" (${excerpt.length} chars)${assigned?.citeKey ? ` [${assigned.citeKey}]` : ""}`,
+      layerLabel: "B2 + Shard Pack",
+      durationMs: Date.now() - t0,
+    };
+  }
+
+  if (name === "get_weak_radar_and_clusters") {
+    const subjectFilter = String(args?.subject || "").trim().toLowerCase();
+    const j = DATA.journey || {};
+    const clusters = Array.isArray(DATA.semantic_clusters) ? DATA.semantic_clusters : [];
+    const filteredClusters = clusters
+      .filter(c => !subjectFilter || `${c.label || ""} ${(c.subjects || []).join(" ")} ${(c.concepts || []).join(" ")}`.toLowerCase().includes(subjectFilter))
+      .slice(0, 6)
+      .map(c => ({ label: c.label || c.slug || "Cluster", subjects: c.subjects || [], concepts: (c.concepts || []).slice(0, 6), url: c.url || "" }));
+    const topTopics = (j.top_topics || []).slice(0, 8);
+    const mistakes = (j.mistakes || []).filter(m => !subjectFilter || String(m.subject || "").toLowerCase().includes(subjectFilter)).slice(0, 10);
+
+    const summaryMd = [
+      "# Weak Areas & Semantic Cluster Radar",
+      topTopics.length ? `Top Recurring Topics: ${topTopics.map(([k, v]) => `${k} (${v})`).join(", ")}` : "Top Recurring Topics: None logged",
+      ...mistakes.map(m => `- [${m.subject || "Study"} / ${m.topic || "General"}] ${m.error || "Gap"}: ${m.action || ""}`),
+      ...filteredClusters.map(c => `- Cluster ${c.label}: ${c.concepts.slice(0, 4).join("; ")}`),
+    ].join("\n");
+
+    const merged = mergeToolSources(existingSources, [{
+      id: `tool-radar-${subjectFilter || "all"}`,
+      title: `Weak Radar & Semantic Clusters${subjectFilter ? ` (${subjectFilter})` : ""}`,
+      category: "Tracker + Semantic",
+      relPath: "_ai_bundles/hot-core.md",
+      text: summaryMd,
+    }]);
+    toolCtx.citedSources = merged.allSources;
+    const assigned = merged.addedSources[0] || merged.allSources.find(s => s.id === `tool-radar-${subjectFilter || "all"}`);
+
+    return {
+      toolResult: { citeKey: assigned?.citeKey || "", recurringWeakTopics: topTopics, recentMistakes: mistakes, semanticClusters: filteredClusters },
+      addedSources: merged.addedSources,
+      summary: `Radar: ${topTopics.length} weak topics, ${filteredClusters.length} clusters${assigned?.citeKey ? ` [${assigned.citeKey}]` : ""}`,
+      layerLabel: "Semantic + Radar",
+      durationMs: Date.now() - t0,
+    };
+  }
+
+  return { toolResult: { error: `Unknown tool: ${name}` }, addedSources: [], summary: `Unknown tool: ${name}`, layerLabel: "Unknown", durationMs: Date.now() - t0 };
+}
+
+async function runBrowserGeminiToolLoop({
+  keys,
+  contents,
+  systemInstruction = "",
+  requestedLevel = "HIGH",
+  primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
+  fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS,
+  workerOffset = 0,
+  initialSources = [],
+  signal,
+  onMeta,
+  onToolEvent,
+  onSourcesAppend,
+  onChunk,
+}) {
+  const attempts = buildBrowserAttemptSequence({
+    keys,
+    workerOffset,
+    preferredKeyIndex: browserPreferredKeyIndex,
+    primaryModel,
+    fallbackModels,
+    skippedModels: pruneBrowserTtlMap(browserUnavailableModels, BROWSER_UNAVAIL_TTL_MS),
+    cooldownPairs: pruneBrowserTtlMap(browserPairCooldowns, BROWSER_PAIR_TTL_MS),
+    disabledKeys: getBrowserDisabledKeySet(keys),
+  });
+  const requestDisabledKeys = new Set();
+  const toolDecls = getKbToolDeclarations();
+  let lastErr = null;
+  let completed = false;
+
+  for (let pos = 0; pos < attempts.length; pos++) {
+    if (signal?.aborted) break;
+    const step = attempts[pos];
+    if (requestDisabledKeys.has(step.idx)) continue;
+    if (step.delayMs > 0) {
+      await sleepBrowserMs(step.delayMs, signal);
+      if (signal?.aborted) break;
+    }
+
+    const effectiveLevel = resolveThinkingLevelForModel(requestedLevel, step.model);
+    let emittedAnyEvent = false;
+
+    const invokeGenerate = async (useVertex, reqContents, includeTools = true) => {
+      const url = buildBrowserGeminiUrl(step.model, "generateContent", step.apiKey, { useVertex });
+      const body = {
+        contents: reqContents,
+        generationConfig: { thinkingConfig: { thinkingLevel: effectiveLevel } },
+      };
+      if (systemInstruction) body.systemInstruction = { parts: [{ text: systemInstruction }] };
+      if (includeTools) body.tools = [{ functionDeclarations: toolDecls }];
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw Object.assign(new Error(data?.error?.message || `HTTP ${resp.status}`), { status: resp.status });
+      return data;
+    };
+
+    try {
+      let useVertex = false;
+      const toolCtx = { citedSources: initialSources.map(s => ({ ...s })) };
+      const loopContents = contents.map(c => ({ role: c.role, parts: c.parts.map(p => ({ ...p })) }));
+
+      for (let round = 0; round < 4; round++) {
+        if (signal?.aborted) break;
+        let data;
+        try {
+          data = await invokeGenerate(useVertex, loopContents, round < 3);
+        } catch (err) {
+          if (!useVertex && !emittedAnyEvent && isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(Number(err?.status))) {
+            useVertex = true;
+            data = await invokeGenerate(true, loopContents, round < 3);
+          } else {
+            throw err;
+          }
+        }
+
+        if (!emittedAnyEvent) {
+          onMeta?.({ model: step.model, thinkingLevel: effectiveLevel });
+        }
+
+        const extracted = extractGeminiFunctionCalls(data);
+        if (extracted.functionCalls.length > 0 && round < 3) {
+          // Preserve exact model content object verbatim (thoughtSignature included)
+          if (extracted.content) loopContents.push(extracted.content);
+          const responseParts = [];
+          for (const fc of extracted.functionCalls) {
+            if (signal?.aborted) break;
+            const callId = fc.id || makeThreadUid("tc");
+            emittedAnyEvent = true;
+            onToolEvent?.({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: "running",
+              layerLabel: fc.name === "search_kb_hybrid" ? "BM25F + MUVERA" : "KB Tool",
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            const exec = await executeBrowserKbTool(fc.name, fc.args, toolCtx);
+            if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
+              onSourcesAppend?.(exec.addedSources);
+            }
+            onToolEvent?.({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: exec.toolResult?.error ? "error" : "done",
+              summary: exec.summary,
+              layerLabel: exec.layerLabel,
+              durationMs: exec.durationMs,
+              addedCiteKeys: (exec.addedSources || []).map(s => s.citeKey),
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: exec.toolResult },
+              },
+            });
+          }
+          loopContents.push({ role: "user", parts: responseParts });
+          continue;
+        }
+
+        if (extracted.text) {
+          emittedAnyEvent = true;
+          onChunk?.(extracted.text);
+          completed = true;
+          break;
+        }
+        throw new Error("Gemini returned an empty tool response.");
+      }
+
+      if (completed) {
+        browserDisabledKeyCooldowns.delete(step.idx);
+        browserPreferredKeyIndex = step.idx;
+        break;
+      }
+    } catch (err) {
+      lastErr = err;
+      if (signal?.aborted || emittedAnyEvent) break;
+      if (isModelUnavailableError(err)) browserUnavailableModels.set(step.model, Date.now());
+      else if (isKeyAuthOrDisabledError(err)) {
+        browserDisabledKeyCooldowns.set(step.idx, Date.now());
+        requestDisabledKeys.add(step.idx);
+      } else if (step.isFallbackModel && isModelWideOverloadError(err)) {
+        browserOverloadedFallbacks.set(step.model, Date.now());
+      } else if (shouldRotateGeminiKey(err)) {
+        browserPairCooldowns.set(`${step.model}:${step.idx}`, Date.now());
+      }
+      const nextPos = findNextCascadeIndex(attempts, pos, err, requestDisabledKeys);
+      if (nextPos === -1) break;
+      browserPreferredKeyIndex = attempts[nextPos].idx;
+      pos = nextPos - 1;
+    }
+  }
+
+  if (signal?.aborted) throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+  if (!completed) throw new Error(formatGeminiError(lastErr, "Browser Gemini tool request failed"));
+}
+
+function pollBackgroundJob(threadId, targetNodeId, jobId, endpointBase = "") {
+  const cleanJobId = isValidJobId(jobId) ? String(jobId).trim() : "";
+  if (!cleanJobId) return Promise.resolve();
+  const base = endpointBase || resolveBackgroundJobEndpointBase() || resolveSiteUrl("api/project/jobs");
+  const existing = tutorBgPollMap.get(threadId);
+  if (existing) {
+    if (existing.jobId === cleanJobId) {
+      if (existing.timerId) {
+        clearTimeout(existing.timerId);
+        existing.timerId = null;
+        existing.pollNow?.();
+      }
+      return existing.promise;
+    }
+    existing.cancelled = true;
+    if (existing.timerId) clearTimeout(existing.timerId);
+    tutorBgPollMap.delete(threadId);
+  }
+
+  let resolveWait = () => {};
+  const promise = new Promise(resolve => {
+    resolveWait = resolve;
+  });
+
+  const state = {
+    cancelled: false,
+    timerId: null,
+    jobId: cleanJobId,
+    endpointBase: base,
+    promise,
+    pollNow: null,
+  };
+  tutorBgPollMap.set(threadId, state);
+
+  const pollOnce = async () => {
+    if (state.cancelled) {
+      resolveWait();
+      return;
+    }
+
+    try {
+      const resp = await fetch(`${base}/${encodeURIComponent(cleanJobId)}`, { cache: "no-store" });
+      if (state.cancelled) {
+        resolveWait();
+        return;
+      }
+
+      if (resp.status === 404) {
+        const latestThreads = loadProjectThreads();
+        const th = latestThreads.find(t => t.id === threadId);
+        if (th) {
+          const applied = applyBackgroundJobToThread(th, targetNodeId, {
+            jobId: cleanJobId,
+            status: "cancelled",
+            text: "Background job expired or server restarted before completion.",
+          });
+          applied.thread.updatedAt = todayIso();
+          replaceThreadInCache(applied.thread);
+        }
+        tutorBgPollMap.delete(threadId);
+        renderTutorSidebar();
+        if (getTutorThreadsState().activeId === threadId) renderTutorConversation();
+        else renderTutorBatchProgressBar();
+        resolveWait();
+        return;
+      }
+
+      if (!resp.ok) {
+        state.timerId = setTimeout(pollOnce, 1400);
+        return;
+      }
+
+      const snap = await resp.json().catch(() => null);
+      if (state.cancelled) {
+        resolveWait();
+        return;
+      }
+
+      if (snap && snap.jobId) {
+        const latestThreads = loadProjectThreads();
+        const curThread = latestThreads.find(t => t.id === threadId);
+        if (!curThread) {
+          tutorBgPollMap.delete(threadId);
+          resolveWait();
+          return;
+        }
+        const isActive = getTutorThreadsState().activeId === threadId;
+        const applied = applyBackgroundJobToThread(curThread, targetNodeId, snap, {
+          isThreadActive: isActive,
+        });
+        if (applied.modelNode) {
+          if (applied.completedCleanly) {
+            ingestModelOutputs(applied.thread, applied.modelNode, { finalizeStatus: false });
+          }
+          if (isActive && Array.isArray(applied.modelNode.sources) && applied.modelNode.sources.length) {
+            tutorActiveSources = applied.modelNode.sources;
+            renderTutorRetrievedSources({
+              includedSources: applied.modelNode.sources,
+              estTokens: Math.ceil(applied.modelNode.sources.reduce((acc, s) => acc + String(s.text || "").length, 0) / 4),
+            });
+          }
+        }
+        applied.thread.updatedAt = todayIso();
+        replaceThreadInCache(applied.thread);
+        renderTutorSidebar();
+        if (isActive) renderTutorConversation();
+        else renderTutorBatchProgressBar();
+
+        if (applied.settled) {
+          tutorBgPollMap.delete(threadId);
+          renderTutorSidebar();
+          if (getTutorThreadsState().activeId === threadId) renderTutorConversation();
+          else renderTutorBatchProgressBar();
+          if (applied.completedCleanly) {
+            await maybeTriggerDeferredBatchSynthesis(applied.thread);
+          }
+          resolveWait();
+          return;
+        }
+      }
+    } catch {}
+
+    if (!state.cancelled) {
+      state.timerId = setTimeout(pollOnce, 850);
+    } else {
+      resolveWait();
+    }
+  };
+
+  state.pollNow = pollOnce;
+  void pollOnce();
+  return promise;
+}
+
+async function cancelBackgroundJob(threadId, opts = {}) {
+  const threads = loadProjectThreads();
+  const th = threads.find(t => t.id === threadId);
+  const pollState = tutorBgPollMap.get(threadId);
+  const jobId = pollState?.jobId || th?.bgJobId || "";
+  const base = pollState?.endpointBase || resolveBackgroundJobEndpointBase(th?.bgJobEndpoint || "");
+
+  if (pollState) {
+    pollState.cancelled = true;
+    if (pollState.timerId) clearTimeout(pollState.timerId);
+    tutorBgPollMap.delete(threadId);
+  }
+
+  if (jobId && base) {
+    try {
+      await fetch(`${base}/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
+    } catch {}
+  }
+
+  if (!opts.skipThreadUpdate && th) {
+    const applied = applyBackgroundJobToThread(th, "", {
+      jobId,
+      status: "cancelled",
+      text: "",
+    });
+    applied.thread.updatedAt = todayIso();
+    replaceThreadInCache(applied.thread);
+    renderTutorSidebar();
+    if (getTutorThreadsState().activeId === threadId) renderTutorConversation();
+    else renderTutorBatchProgressBar();
+  }
+}
+
+function resumePendingBackgroundJobs({ forcePollNow = false } = {}) {
+  const threads = loadProjectThreads();
+  let found = 0;
+  for (const th of threads) {
+    if (!isThreadBackgroundActive(th)) continue;
+    found += 1;
+    const targetNode = [...(th.nodes || [])].reverse().find(n => n.role === "model" && n.bgJobId === th.bgJobId);
+    const endpoint = resolveBackgroundJobEndpointBase(th.bgJobEndpoint || "");
+    if (!tutorBgPollMap.has(th.id) || forcePollNow) {
+      void pollBackgroundJob(th.id, targetNode?.id || "", th.bgJobId, endpoint);
+    }
+  }
+  return found;
+}
+
 async function executeThreadTurn(threadId, opts = {}) {
-  if (tutorThreadAbortMap.has(threadId)) return;
+  if (tutorThreadAbortMap.has(threadId) || tutorBgPollMap.has(threadId)) return;
   const threads = loadProjectThreads();
   let thread = threads.find(t => t.id === threadId);
   if (!thread) return;
@@ -4124,7 +6659,19 @@ async function executeThreadTurn(threadId, opts = {}) {
   const preferArtifact = opts.preferArtifactOverride !== undefined
     ? Boolean(opts.preferArtifactOverride)
     : Boolean(document.getElementById("tutorArtifactModeCheck")?.checked);
-  const thinkingLevel = document.getElementById("tutorDepthSelect")?.value || "HIGH";
+  const enableToolsCheckbox = document.getElementById("tutorToolsCheck");
+  const enableTools = enableToolsCheckbox ? Boolean(enableToolsCheckbox.checked) : true;
+  const wantBackground = opts.backgroundOverride !== undefined
+    ? Boolean(opts.backgroundOverride)
+    : Boolean(tutorBgMode);
+  const activeRoleKey = thread.role === "coordinator" ? "coordinator" : "worker";
+  const headerDepthOverride = document.getElementById("tutorDepthSelect")?.value;
+  const roleRoute = resolveRoleExecutionRoute(
+    loadRoleRouting(),
+    activeRoleKey,
+    headerDepthOverride ? { thinkingLevel: headerDepthOverride } : {}
+  );
+  const thinkingLevel = roleRoute.thinkingLevel;
   const instructions = loadProjectInstructions();
   const projectMemory = loadProjectMemory();
 
@@ -4142,21 +6689,24 @@ async function executeThreadTurn(threadId, opts = {}) {
 
   const packedCiteSources = packed.includedSources.map(s => ({
     citeKey: s.citeKey,
+    id: s.id,
     title: s.title,
     category: s.category,
+    url: s.url || "",
+    relPath: s.relPath || "",
     text: s.text,
   }));
 
   let turnResult;
   if (opts.mode === "edit" && opts.targetNodeId) {
     turnResult = branchFromUserNode(thread, opts.targetNodeId, question, {
-      modelText: "Retrieving study sources & generating branch...",
+      modelText: wantBackground ? "Submitting background job..." : "Retrieving study sources & generating branch...",
       sources: packedCiteSources,
       isStreaming: true,
     });
   } else if (opts.mode === "retry" && opts.targetNodeId) {
     turnResult = retryFromModelNode(thread, opts.targetNodeId, {
-      modelText: "Regenerating alternate branch...",
+      modelText: wantBackground ? "Submitting background branch job..." : "Regenerating alternate branch...",
       sources: packedCiteSources,
       isStreaming: true,
     });
@@ -4164,7 +6714,7 @@ async function executeThreadTurn(threadId, opts = {}) {
   } else {
     turnResult = appendTurnPairToThread(thread, {
       userText: question,
-      modelText: "Retrieving study sources & generating...",
+      modelText: wantBackground ? "Submitting background job..." : "Retrieving study sources & generating...",
       sources: packedCiteSources,
       isStreaming: true,
     });
@@ -4191,14 +6741,99 @@ async function executeThreadTurn(threadId, opts = {}) {
     renderTutorConversation();
   }
 
-  try {
-    const historyMessages = getActiveThreadNodes(thread)
-      .filter(m => m.id !== modelNode.id && !m.isStreaming && !m.isError)
-      .map(m => ({ role: m.role, text: m.text }));
-    while (historyMessages.length && historyMessages[historyMessages.length - 1].role === "model") {
-      historyMessages.pop();
-    }
+  const historyMessages = getActiveThreadNodes(thread)
+    .filter(m => m.id !== modelNode.id && !m.isStreaming && !m.isError)
+    .map(m => ({ role: m.role, text: m.text }));
+  while (historyMessages.length && historyMessages[historyMessages.length - 1].role === "model") {
+    historyMessages.pop();
+  }
 
+  const useWorkerTools = enableTools && thread.role === "worker";
+
+  if (wantBackground) {
+    if (!serverProjectHealth.checked) await checkServerProjectHealth();
+    const configuredRelay = loadEdgeRelayUrl();
+    const bgBase = resolveBackgroundJobEndpointBase(configuredRelay);
+    try {
+      if (!bgBase) {
+        throw new Error("Background mode requires Server Gemini AI or an Edge Background Relay URL in Model Routing.");
+      }
+      const resp = await fetch(bgBase, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          kind: "chat",
+          clientJobId: makeThreadUid("job"),
+          messages: historyMessages,
+          instructions,
+          projectMemory,
+          threadRole: thread.role,
+          enableTools: useWorkerTools,
+          workerIndex: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
+          sources: packed.includedSources.map(s => ({
+            citeKey: s.citeKey,
+            id: s.id,
+            title: s.title,
+            category: s.category,
+            url: s.url,
+            relPath: s.relPath,
+            text: s.text,
+          })),
+          preferArtifact,
+          primaryModel: roleRoute.primaryModel,
+          fallbackModels: roleRoute.fallbackModels,
+          thinkingLevel,
+        }),
+      });
+      const jobData = await resp.json().catch(() => ({}));
+      if (!resp.ok || !isValidJobId(jobData.jobId)) {
+        throw new Error(jobData.error || `Background server returned HTTP ${resp.status}`);
+      }
+
+      tutorThreadAbortMap.delete(thread.id);
+      thread.bgJobId = jobData.jobId;
+      thread.bgJobEndpoint = configuredRelay;
+      thread.bgJobStatus = "running";
+      thread.status = "running";
+      modelNode.bgJobId = jobData.jobId;
+      modelNode.text = jobData.text || "Running in background (safe to reload or close tab)...";
+      thread.updatedAt = todayIso();
+      replaceThreadInCache(thread);
+      renderTutorSidebar();
+      if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
+      else renderTutorBatchProgressBar();
+
+      await pollBackgroundJob(thread.id, modelNode.id, jobData.jobId, bgBase);
+      return;
+    } catch (err) {
+      tutorThreadAbortMap.delete(thread.id);
+      if (err?.name === "AbortError") {
+        modelNode.isStreaming = false;
+        modelNode.text = "Background submission cancelled.";
+        thread.status = "idle";
+      } else {
+        modelNode.isStreaming = false;
+        modelNode.isError = true;
+        modelNode.fallbackPrompt = fallbackPrompt;
+        modelNode.text = `${err?.message || "Unable to start background job."} Use "Copy Grounded Prompt" or "Paste External Reply" below.`;
+        thread.status = thread.role === "worker" ? "waiting" : "idle";
+      }
+      thread.bgJobId = "";
+      thread.bgJobStatus = "";
+      thread.bgJobEndpoint = "";
+      delete modelNode.bgJobId;
+      thread.updatedAt = todayIso();
+      replaceThreadInCache(thread);
+      renderTutorSidebar();
+      if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
+      else renderTutorBatchProgressBar();
+      return;
+    }
+  }
+
+  let completedCleanly = false;
+  try {
     let fullText = "";
     const applyChunk = chunk => {
       fullText += chunk;
@@ -4209,30 +6844,79 @@ async function executeThreadTurn(threadId, opts = {}) {
       }
     };
 
+    const applyToolEvent = evt => {
+      if (!evt) return;
+      modelNode.toolCalls = upsertToolCallEvent(modelNode.toolCalls, evt);
+      if (getTutorThreadsState().activeId === thread.id) {
+        renderTutorConversation();
+      }
+    };
+
+    const applySourcesAppend = extraSources => {
+      if (!Array.isArray(extraSources) || !extraSources.length) return;
+      const merged = mergeToolSources(modelNode.sources || packedCiteSources, extraSources);
+      modelNode.sources = merged.allSources;
+      if (getTutorThreadsState().activeId === thread.id) {
+        tutorActiveSources = merged.allSources;
+        renderTutorRetrievedSources({
+          includedSources: merged.allSources,
+          estTokens: Math.ceil(merged.allSources.reduce((acc, s) => acc + String(s.text || "").length, 0) / 4),
+        });
+        renderTutorConversation();
+      }
+    };
+
     const browserKeys = loadBrowserKeyPool();
     if (browserKeys.length > 0) {
-      await streamBrowserGeminiChat({
-        keys: browserKeys,
-        contents: historyMessages.map(m => ({
-          role: m.role === "model" ? "model" : "user",
-          parts: [{ text: m.text }],
-        })),
-        systemInstruction: buildBrowserTutorSystemPrompt({
-          instructions,
-          projectMemory,
-          threadRole: thread.role,
-          sources: packed.includedSources,
-          preferArtifact,
-        }),
-        requestedLevel: thinkingLevel,
-        workerOffset: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
-        signal: ctrl.signal,
-        onMeta: meta => {
-          if (meta.model) modelNode.modelUsed = meta.model;
-          if (meta.thinkingLevel) modelNode.effectiveThinkingLevel = meta.thinkingLevel;
-        },
-        onChunk: chunk => applyChunk(chunk),
+      const systemInstruction = buildBrowserTutorSystemPrompt({
+        instructions,
+        projectMemory,
+        threadRole: thread.role,
+        sources: packed.includedSources,
+        preferArtifact,
+        toolsEnabled: useWorkerTools,
       });
+      const apiContents = historyMessages.map(m => ({
+        role: m.role === "model" ? "model" : "user",
+        parts: [{ text: m.text }],
+      }));
+
+      if (useWorkerTools) {
+        await runBrowserGeminiToolLoop({
+          keys: browserKeys,
+          contents: apiContents,
+          systemInstruction,
+          requestedLevel: thinkingLevel,
+          primaryModel: roleRoute.primaryModel,
+          fallbackModels: roleRoute.fallbackModels,
+          workerOffset: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
+          initialSources: packedCiteSources,
+          signal: ctrl.signal,
+          onMeta: meta => {
+            if (meta.model) modelNode.modelUsed = meta.model;
+            if (meta.thinkingLevel) modelNode.effectiveThinkingLevel = meta.thinkingLevel;
+          },
+          onToolEvent: applyToolEvent,
+          onSourcesAppend: applySourcesAppend,
+          onChunk: applyChunk,
+        });
+      } else {
+        await streamBrowserGeminiChat({
+          keys: browserKeys,
+          contents: apiContents,
+          systemInstruction,
+          requestedLevel: thinkingLevel,
+          primaryModel: roleRoute.primaryModel,
+          fallbackModels: roleRoute.fallbackModels,
+          workerOffset: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
+          signal: ctrl.signal,
+          onMeta: meta => {
+            if (meta.model) modelNode.modelUsed = meta.model;
+            if (meta.thinkingLevel) modelNode.effectiveThinkingLevel = meta.thinkingLevel;
+          },
+          onChunk: applyChunk,
+        });
+      }
     } else {
       const resp = await fetch(resolveSiteUrl("api/project/chat"), {
         method: "POST",
@@ -4243,15 +6927,20 @@ async function executeThreadTurn(threadId, opts = {}) {
           instructions,
           projectMemory,
           threadRole: thread.role,
+          enableTools: useWorkerTools,
           workerIndex: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
           sources: packed.includedSources.map(s => ({
             citeKey: s.citeKey,
+            id: s.id,
             title: s.title,
             category: s.category,
+            url: s.url,
             relPath: s.relPath,
             text: s.text,
           })),
           preferArtifact,
+          primaryModel: roleRoute.primaryModel,
+          fallbackModels: roleRoute.fallbackModels,
           thinkingLevel,
         }),
       });
@@ -4287,6 +6976,8 @@ async function executeThreadTurn(threadId, opts = {}) {
               modelNode.effectiveThinkingLevel = obj.meta.thinkingLevel;
             }
           }
+          if (obj.toolEvent) applyToolEvent(obj.toolEvent);
+          if (obj.sourcesAppend) applySourcesAppend(obj.sourcesAppend);
           if (obj.chunk) applyChunk(obj.chunk);
         }
       }
@@ -4294,11 +6985,12 @@ async function executeThreadTurn(threadId, opts = {}) {
 
     modelNode.text = fullText.trim() || "No response text received.";
     modelNode.isStreaming = false;
-    ingestModelOutputs(thread, modelNode);
-    thread.status = thread.role === "worker" ? "ready_review" : "idle";
+    ingestModelOutputs(thread, modelNode, { finalizeStatus: true });
+    if (thread.role !== "worker") thread.status = "idle";
     if (thread.role === "worker" && getTutorThreadsState().activeId !== thread.id) {
       thread.unread = true;
     }
+    completedCleanly = true;
   } catch (err) {
     if (err?.name === "AbortError") {
       modelNode.isStreaming = false;
@@ -4320,12 +7012,328 @@ async function executeThreadTurn(threadId, opts = {}) {
     renderTutorSidebar();
     if (getTutorThreadsState().activeId === thread.id) {
       renderTutorConversation();
+    } else {
+      renderTutorBatchProgressBar();
+    }
+  }
+  if (completedCleanly) {
+    await maybeTriggerDeferredBatchSynthesis(thread);
+  }
+}
+
+function maybeTriggerDeferredBatchSynthesis(settledWorker) {
+  if (!settledWorker || settledWorker.role === "coordinator" || settledWorker.status !== "ready_review") {
+    return Promise.resolve();
+  }
+  if (!settledWorker.pendingAutoSynth || !settledWorker.batchId) {
+    return Promise.resolve();
+  }
+  const threads = loadProjectThreads();
+  const progress = summarizeBatchProgress(threads, getRunningThreadIdSet(threads), settledWorker.batchId);
+  if (progress.total > 0 && progress.running === 0 && progress.waiting === 0) {
+    const workerIds = progress.workers.map(w => w.id);
+    threads.forEach(t => {
+      if (t.batchId === settledWorker.batchId) t.pendingAutoSynth = false;
+    });
+    saveProjectThreads(threads);
+    return runCoordinatorSynthesis({
+      batchId: settledWorker.batchId,
+      goal: settledWorker.batchGoal || "",
+      workerIds,
+    });
+  }
+  return Promise.resolve();
+}
+
+async function submitWorkerSteerOrClarification(workerId, rawDirective, { focusWorker = true } = {}) {
+  const directiveText = String(rawDirective || "").trim();
+  if (!directiveText) return;
+  const threads = loadProjectThreads();
+  const worker = threads.find(t => t.id === workerId && t.role !== "coordinator");
+  if (!worker || getRunningThreadIdSet(threads).has(worker.id)) return;
+
+  const isWaiting = worker.status === "waiting";
+  const promptText = buildWorkerSteerDirective({
+    workerThread: worker,
+    directiveText,
+  });
+  if (worker.clarification) {
+    worker.clarification = {
+      ...worker.clarification,
+      resolvedAnswer: directiveText,
+    };
+  }
+  tutorSteerOpen = false;
+  saveProjectThreads(threads, focusWorker ? worker.id : undefined);
+  await executeThreadTurn(worker.id, {
+    userText: promptText,
+    mode: "append",
+    titleOverride: isWaiting ? worker.title : undefined,
+  });
+}
+
+async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = [], focus = "", targetModelNodeId = "" } = {}) {
+  const threads = loadProjectThreads();
+  let coord = threads.find(t => t.role === "coordinator") || threads[0];
+  if (!coord || getRunningThreadIdSet(threads).has(coord.id)) return;
+
+  const workers = threads.filter(t => t.role !== "coordinator");
+  if (!workers.length) return;
+
+  const synth = buildSynthesisContext({
+    threads,
+    batchId,
+    goal,
+    workerIds,
+    focus,
+    journey: DATA.journey || null,
+    semanticClusters: DATA.semantic_clusters || [],
+    masteryDocs: DATA.mastery_docs || [],
+    projectMemory: loadProjectMemory(),
+    instructions: loadProjectInstructions(),
+  });
+  if (!synth.workerCount) return;
+
+  saveProjectThreads(threads, coord.id);
+
+  const synthUserText = focus
+    ? `/synthesize ${focus}`
+    : `/synthesize ${synth.workerCount} worker${synth.workerCount === 1 ? "" : "s"}${synth.goal ? ` — ${synth.goal.slice(0, 90)}` : ""}`;
+
+  const wantBackground = Boolean(tutorBgMode);
+  let turnResult = null;
+  if (targetModelNodeId) {
+    turnResult = retryFromModelNode(coord, targetModelNodeId, {
+      modelText: wantBackground
+        ? `Submitting background synthesis across ${synth.workerCount} worker outputs...`
+        : `Synthesizing ${synth.workerCount} parallel worker outputs with Mistake Radar & L1 Mastery...`,
+      isStreaming: true,
+    });
+  }
+  if (!turnResult) {
+    turnResult = appendTurnPairToThread(coord, {
+      userText: synthUserText,
+      modelText: wantBackground
+        ? `Submitting background synthesis across ${synth.workerCount} worker outputs...`
+        : `Synthesizing ${synth.workerCount} parallel worker outputs with Mistake Radar & L1 Mastery...`,
+      isStreaming: true,
+    });
+  }
+
+  coord = turnResult.thread;
+  const modelNode = turnResult.modelNode;
+  modelNode.isSynthesis = true;
+  modelNode.synthBatchId = batchId || activeSynthBatchId || "";
+  modelNode.synthWorkerIds = synth.workerIds;
+  modelNode.synthGoal = synth.goal;
+  modelNode.synthTrackTags = synth.trackTags;
+
+  coord.status = "running";
+  coord.unread = false;
+  coord.updatedAt = todayIso();
+  replaceThreadInCache(coord);
+
+  const ctrl = new AbortController();
+  tutorThreadAbortMap.set(coord.id, ctrl);
+  renderTutorSidebar();
+  renderTutorConversation();
+
+  const coordRoute = resolveRoleExecutionRoute(loadRoleRouting(), "coordinator");
+  const thinkingLevel = coordRoute.thinkingLevel;
+  const preferArtifact = Boolean(document.getElementById("tutorArtifactModeCheck")?.checked);
+  const instructions = loadProjectInstructions();
+  const projectMemory = loadProjectMemory();
+
+  if (wantBackground) {
+    if (!serverProjectHealth.checked) await checkServerProjectHealth();
+    const configuredRelay = loadEdgeRelayUrl();
+    const bgBase = resolveBackgroundJobEndpointBase(configuredRelay);
+    try {
+      if (!bgBase) {
+        throw new Error("Background synthesis requires Server Gemini AI or an Edge Background Relay URL in Model Routing.");
+      }
+      const resp = await fetch(bgBase, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          kind: "synthesize",
+          clientJobId: makeThreadUid("job"),
+          promptText: synth.promptText,
+          instructions,
+          projectMemory,
+          preferArtifact,
+          primaryModel: coordRoute.primaryModel,
+          fallbackModels: coordRoute.fallbackModels,
+          thinkingLevel,
+        }),
+      });
+      const jobData = await resp.json().catch(() => ({}));
+      if (!resp.ok || !isValidJobId(jobData.jobId)) {
+        throw new Error(jobData.error || `Background server returned HTTP ${resp.status}`);
+      }
+
+      tutorThreadAbortMap.delete(coord.id);
+      coord.bgJobId = jobData.jobId;
+      coord.bgJobEndpoint = configuredRelay;
+      coord.bgJobStatus = "running";
+      coord.status = "running";
+      modelNode.bgJobId = jobData.jobId;
+      modelNode.text = jobData.text || "Synthesizing in background (safe to reload or close tab)...";
+      coord.updatedAt = todayIso();
+      replaceThreadInCache(coord);
+      renderTutorSidebar();
+      renderTutorConversation();
+      await pollBackgroundJob(coord.id, modelNode.id, jobData.jobId, bgBase);
+      return;
+    } catch (err) {
+      tutorThreadAbortMap.delete(coord.id);
+      if (err?.name === "AbortError") {
+        modelNode.isStreaming = false;
+        modelNode.text = "Synthesis stopped.";
+      } else {
+        modelNode.isStreaming = false;
+        modelNode.isError = true;
+        modelNode.fallbackPrompt = synth.fallbackPrompt;
+        modelNode.text = `${err?.message || "Unable to start background synthesis."} Use "Copy Grounded Prompt" or "Paste External Reply" below.`;
+      }
+      coord.status = "idle";
+      coord.bgJobId = "";
+      coord.bgJobStatus = "";
+      coord.bgJobEndpoint = "";
+      delete modelNode.bgJobId;
+      coord.updatedAt = todayIso();
+      replaceThreadInCache(coord);
+      renderTutorSidebar();
+      if (getTutorThreadsState().activeId === coord.id) renderTutorConversation();
+      else renderTutorBatchProgressBar();
+      return;
+    }
+  }
+
+  try {
+    let fullText = "";
+    const applyChunk = chunk => {
+      fullText += chunk;
+      modelNode.text = fullText;
+      ingestModelOutputs(coord, modelNode);
+      if (getTutorThreadsState().activeId === coord.id) {
+        renderTutorConversation();
+      }
+    };
+
+    const browserKeys = loadBrowserKeyPool();
+    if (browserKeys.length > 0) {
+      const systemInstruction = [
+        "You are the Chief-of-Staff Project Coordinator for an SBI PO 2027 study workspace.",
+        "Multiple parallel worker threads have finished executing sub-tasks. Your job is Two-Way Coordinator Synthesis:",
+        "1. Synthesize the combined findings across all workers into one clear, structured executive study brief (avoid repeating raw fluff).",
+        "2. Cross-reference worker outputs against any Weak Areas & Mistake Radar, Semantic Cluster Links, and L1 Topic Mastery anchors provided.",
+        "3. Call out any gaps, contradictions, or workers that failed/stalled so the student knows what still needs attention.",
+        "4. End with a prioritized 1-2-3 Next Drill Plan.",
+        "5. Optionally emit <kb-memory>- 1-line cross-thread insight</kb-memory> for reusable takeaways, and preserve/summarize key [TRACK | ...] items if gaps were flagged.",
+        preferArtifact
+          ? '6. When a combined comparison table or consolidated reference sheet adds clear value, wrap it in <kb-artifact title="Consolidated Study Brief" type="markdown|table">...</kb-artifact>.'
+          : "6. Keep the synthesis crisp in conversational markdown unless a consolidated <kb-artifact> table clearly improves revision.",
+        instructions.trim() ? `\n### Project Instructions\n${instructions.trim()}` : "",
+        projectMemory.trim() ? `\n### Shared Project Memory\n${projectMemory.trim()}` : "",
+      ].filter(Boolean).join("\n");
+
+      await streamBrowserGeminiChat({
+        keys: browserKeys,
+        contents: [{ role: "user", parts: [{ text: synth.promptText }] }],
+        systemInstruction,
+        requestedLevel: thinkingLevel,
+        primaryModel: coordRoute.primaryModel,
+        fallbackModels: coordRoute.fallbackModels,
+        signal: ctrl.signal,
+        onMeta: meta => {
+          if (meta.model) modelNode.modelUsed = meta.model;
+          if (meta.thinkingLevel) modelNode.effectiveThinkingLevel = meta.thinkingLevel;
+        },
+        onChunk: applyChunk,
+      });
+    } else {
+      const resp = await fetch(resolveSiteUrl("api/project/synthesize"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          promptText: synth.promptText,
+          instructions,
+          projectMemory,
+          preferArtifact,
+          primaryModel: coordRoute.primaryModel,
+          fallbackModels: coordRoute.fallbackModels,
+          thinkingLevel,
+        }),
+      });
+      if (!resp.ok) {
+        const errJson = await resp.json().catch(() => ({}));
+        throw new Error(errJson.error || `Server returned HTTP ${resp.status}`);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+        for (const rawLn of lines) {
+          const ln = rawLn.replace(/\r$/, "");
+          if (!ln.startsWith("data:")) continue;
+          const jStr = ln.slice(5).trim();
+          if (!jStr) continue;
+          let obj = null;
+          try { obj = JSON.parse(jStr); } catch { continue; }
+          if (obj.error) throw new Error(obj.error);
+          if (obj.meta) {
+            if (obj.meta.model) modelNode.modelUsed = obj.meta.model;
+            modelNode.fallbackFrom = obj.meta.fallbackFrom || "";
+            if (obj.meta.thinkingLevel) modelNode.effectiveThinkingLevel = obj.meta.thinkingLevel;
+          }
+          if (obj.chunk) applyChunk(obj.chunk);
+        }
+      }
+    }
+
+    modelNode.text = fullText.trim() || "No synthesis output received.";
+    modelNode.isStreaming = false;
+    ingestModelOutputs(coord, modelNode);
+    coord.status = "idle";
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      modelNode.isStreaming = false;
+      if (!modelNode.text || modelNode.text.startsWith("Synthesizing ")) {
+        modelNode.text = "Synthesis stopped.";
+      }
+      coord.status = "idle";
+    } else {
+      modelNode.isStreaming = false;
+      modelNode.isError = true;
+      modelNode.fallbackPrompt = synth.fallbackPrompt;
+      modelNode.text = `${err?.message || "Unable to reach /api/project/synthesize"}. Use "Copy Grounded Prompt" or "Paste External Reply" below.`;
+      coord.status = "idle";
+    }
+  } finally {
+    tutorThreadAbortMap.delete(coord.id);
+    coord.updatedAt = todayIso();
+    replaceThreadInCache(coord);
+    renderTutorSidebar();
+    if (getTutorThreadsState().activeId === coord.id) {
+      renderTutorConversation();
     }
   }
 }
 
-async function launchWorkerTasks(tasks, coordinatorThreadId) {
+async function launchWorkerTasks(tasks, coordinatorThreadId, opts = {}) {
   const threads = loadProjectThreads();
+  const batchId = opts.batchId || makeThreadUid("batch");
+  const batchGoal = String(opts.batchGoal || "");
+  activeSynthBatchId = batchId;
+
   const created = [];
   for (let i = 0; i < tasks.length; i++) {
     const t = tasks[i];
@@ -4335,6 +7343,8 @@ async function launchWorkerTasks(tasks, coordinatorThreadId) {
       role: "worker",
       status: "running",
       parentId: coordinatorThreadId,
+      batchId,
+      batchGoal,
       topicScope: String(t.topicScope || ""),
       updatedAt: todayIso(),
       nodes: [],
@@ -4361,6 +7371,27 @@ async function launchWorkerTasks(tasks, coordinatorThreadId) {
       })
     )
   );
+
+  const latestThreads = loadProjectThreads();
+  const progress = summarizeBatchProgress(latestThreads, getRunningThreadIdSet(latestThreads), batchId);
+  if (progress.allSettled && opts.autoSynthesize !== false) {
+    if (progress.waiting === 0) {
+      await runCoordinatorSynthesis({
+        batchId,
+        goal: batchGoal,
+        workerIds: created.map(c => c.worker.id),
+      });
+    } else {
+      latestThreads.forEach(t => {
+        if (t.batchId === batchId && t.role !== "coordinator") {
+          t.pendingAutoSynth = true;
+        }
+      });
+      saveProjectThreads(latestThreads);
+      renderTutorSidebar();
+      renderTutorBatchProgressBar();
+    }
+  }
 }
 
 async function runCoordinatorAiDispatch(goalText) {
@@ -4383,13 +7414,16 @@ async function runCoordinatorAiDispatch(goalText) {
   renderTutorConversation();
 
   try {
+    const coordRoute = resolveRoleExecutionRoute(loadRoleRouting(), "coordinator");
     const browserKeys = loadBrowserKeyPool();
     let data;
     if (browserKeys.length > 0) {
       const topicsList = (DATA.topics || []).map(t => `- ${t.topic_key}: ${t.title} (${t.subject})`).join("\n");
       const gen = await callBrowserGeminiGenerate({
         keys: browserKeys,
-        requestedLevel: "HIGH",
+        requestedLevel: coordRoute.thinkingLevel,
+        primaryModel: coordRoute.primaryModel,
+        fallbackModels: coordRoute.fallbackModels,
         systemInstruction: `You are an SBI PO Study Project Coordinator. Split the user's goal into 2–4 independent parallel worker threads.\nAvailable Topics:\n${topicsList || "None"}`,
         contents: [{ role: "user", parts: [{ text: `Decompose this study objective into parallel worker threads:\n\n${goal}` }] }],
         responseMimeType: "application/json",
@@ -4435,6 +7469,9 @@ async function runCoordinatorAiDispatch(goalText) {
           goal,
           instructions: loadProjectInstructions(),
           projectMemory: loadProjectMemory(),
+          primaryModel: coordRoute.primaryModel,
+          fallbackModels: coordRoute.fallbackModels,
+          thinkingLevel: coordRoute.thinkingLevel,
           availableTopics: (DATA.topics || []).map(t => ({
             topic_key: t.topic_key,
             title: t.title,
@@ -4451,7 +7488,7 @@ async function runCoordinatorAiDispatch(goalText) {
     coordModel.isStreaming = false;
     if (data.modelUsed) {
       coordModel.modelUsed = data.modelUsed;
-      coordModel.effectiveThinkingLevel = data.thinkingLevel || "HIGH";
+      coordModel.effectiveThinkingLevel = data.thinkingLevel || coordRoute.thinkingLevel;
     }
     coordModel.text = `${data.coordinatorNote}\n\nLaunched **${data.tasks.length} parallel worker threads**:\n` +
       data.tasks.map((t, idx) => `${idx + 1}. **${t.title}** — ${t.prompt}`).join("\n");
@@ -4460,7 +7497,11 @@ async function runCoordinatorAiDispatch(goalText) {
     renderTutorSidebar();
     renderTutorConversation();
 
-    await launchWorkerTasks(data.tasks, coordThread.id);
+    await launchWorkerTasks(data.tasks, coordThread.id, {
+      batchId: makeThreadUid("batch"),
+      batchGoal: goal,
+      autoSynthesize: true,
+    });
   } catch (err) {
     coordModel.isStreaming = false;
     coordModel.isError = true;
@@ -4491,7 +7532,11 @@ async function runManualParallelBatch(rawText) {
   });
   coord.status = "idle";
   replaceThreadInCache(appended.thread);
-  await launchWorkerTasks(tasks, coord.id);
+  await launchWorkerTasks(tasks, coord.id, {
+    batchId: makeThreadUid("batch"),
+    batchGoal: tasks.map(t => t.title).join(" + "),
+    autoSynthesize: true,
+  });
 }
 
 function handleForkThread(sourceThreadId, upToNodeId = "", customTitle = "") {
@@ -4519,11 +7564,13 @@ async function sendSideBtwQuestion(rawQuestion) {
   if (!thread || tutorSideAbortMap.has(thread.id)) return;
 
   tutorSideOpen = true;
-  if (!Array.isArray(thread.sideMessages)) thread.sideMessages = [];
+  const isEphem = Boolean(tutorBtwEphemeral);
+  if (!isEphem && !Array.isArray(thread.sideMessages)) thread.sideMessages = [];
+  const sideArr = isEphem ? ephemeralSideMessages : thread.sideMessages;
   const uMsg = { id: makeThreadUid("su"), role: "user", text: q };
   const mMsg = { id: makeThreadUid("sm"), role: "model", text: "Checking...", isStreaming: true };
-  thread.sideMessages.push(uMsg, mMsg);
-  replaceThreadInCache(thread);
+  sideArr.push(uMsg, mMsg);
+  if (!isEphem) replaceThreadInCache(thread);
   renderTutorSideDrawer(thread);
 
   const sideInput = document.getElementById("tutorSideInput");
@@ -4534,11 +7581,12 @@ async function sendSideBtwQuestion(rawQuestion) {
 
   try {
     const packed = await retrieveProjectSources(q, thread.topicScope || "");
-    const history = thread.sideMessages
+    const history = sideArr
       .filter(m => !m.isStreaming && !m.isError)
       .map(m => ({ role: m.role, text: m.text }));
     let fullText = "";
 
+    const sideRoute = resolveRoleExecutionRoute(loadRoleRouting(), "side");
     const browserKeys = loadBrowserKeyPool();
     if (browserKeys.length > 0) {
       await streamBrowserGeminiChat({
@@ -4550,7 +7598,9 @@ async function sendSideBtwQuestion(rawQuestion) {
           threadRole: "side",
           sources: packed.includedSources,
         }),
-        requestedLevel: "HIGH",
+        requestedLevel: sideRoute.thinkingLevel,
+        primaryModel: sideRoute.primaryModel,
+        fallbackModels: sideRoute.fallbackModels,
         signal: ctrl.signal,
         onMeta: meta => {
           if (meta.model) mMsg.modelUsed = meta.model;
@@ -4579,7 +7629,9 @@ async function sendSideBtwQuestion(rawQuestion) {
             relPath: s.relPath,
             text: s.text,
           })),
-          thinkingLevel: "HIGH",
+          primaryModel: sideRoute.primaryModel,
+          fallbackModels: sideRoute.fallbackModels,
+          thinkingLevel: sideRoute.thinkingLevel,
         }),
       });
       if (!resp.ok) {
@@ -4623,7 +7675,7 @@ async function sendSideBtwQuestion(rawQuestion) {
     mMsg.text = err?.message || "Unable to complete /btw request.";
   } finally {
     tutorSideAbortMap.delete(thread.id);
-    replaceThreadInCache(thread);
+    if (!isEphem) replaceThreadInCache(thread);
     if (getTutorThreadsState().activeId === thread.id) renderTutorSideDrawer(thread);
   }
 }
@@ -4662,6 +7714,37 @@ async function sendTutorMessage() {
     return;
   }
 
+  if (parsedCmd.cmd === "steer") {
+    if (activeThread && activeThread.role !== "coordinator") {
+      if (parsedCmd.arg) {
+        inputEl.value = "";
+        submitWorkerSteerOrClarification(activeThread.id, parsedCmd.arg, { focusWorker: true });
+      } else {
+        inputEl.value = "";
+        tutorSteerOpen = true;
+        renderTutorWaitSteerBanner(activeThread);
+        document.getElementById("tutorSteerInput")?.focus();
+      }
+      return;
+    }
+    const targetWorker = threads.find(t => t.role !== "coordinator" && t.status === "waiting")
+      || threads.find(t => t.role !== "coordinator" && t.status !== "resolved");
+    if (targetWorker && parsedCmd.arg) {
+      inputEl.value = "";
+      submitWorkerSteerOrClarification(targetWorker.id, parsedCmd.arg, { focusWorker: true });
+      return;
+    }
+  }
+
+  if (parsedCmd.cmd === "synthesize") {
+    inputEl.value = "";
+    runCoordinatorSynthesis({
+      batchId: activeThread?.batchId || "",
+      focus: parsedCmd.arg,
+    });
+    return;
+  }
+
   if (parsedCmd.cmd === "dispatch") {
     if (!parsedCmd.arg) {
       tutorBatchOpen = true;
@@ -4673,7 +7756,7 @@ async function sendTutorMessage() {
     return;
   }
 
-  if (tutorThreadAbortMap.has(activeThread.id)) return;
+  if (getRunningThreadIdSet().has(activeThread.id)) return;
   inputEl.value = "";
   executeThreadTurn(activeThread.id, { userText: parsedCmd.arg, mode: "append" });
 }
@@ -4687,12 +7770,223 @@ async function renderTutorAll() {
   tutorActiveSources = packed.includedSources;
   renderTutorRetrievedSources(packed);
   renderTutorConversation();
+  renderTutorRoutingPopover();
+  renderTutorLibraryHub();
+  refreshTutorStatusSummary();
   renderArtifactWorkspace();
 }
 
 function initAndRenderTutor() {
   if (!tutorInited) {
     tutorInited = true;
+
+    const depthSel = document.getElementById("tutorDepthSelect");
+    if (depthSel) {
+      depthSel.onchange = () => {
+        const { threads, activeId } = getTutorThreadsState();
+        const activeThread = threads.find(t => t.id === activeId) || threads[0];
+        const activeRole = activeThread?.role === "coordinator" ? "coordinator" : "worker";
+        const routing = loadRoleRouting();
+        routing[activeRole].thinkingLevel = depthSel.value;
+        saveRoleRouting(routing);
+        syncTutorComposerControls(activeThread);
+        refreshTutorStatusSummary();
+      };
+    }
+
+    const routingBtn = document.getElementById("tutorRoutingBtn");
+    if (routingBtn) {
+      routingBtn.onclick = () => {
+        tutorRoutingOpen = !tutorRoutingOpen;
+        renderTutorRoutingPopover();
+      };
+    }
+    const routingCloseBtn = document.getElementById("tutorRoutingCloseBtn");
+    if (routingCloseBtn) {
+      routingCloseBtn.onclick = () => {
+        tutorRoutingOpen = false;
+        renderTutorRoutingPopover();
+      };
+    }
+
+    // Phase 6: Unified Project Library Hub controls
+    const libraryBtn = document.getElementById("tutorLibraryBtn");
+    if (libraryBtn) {
+      libraryBtn.onclick = () => {
+        tutorLibraryOpen = !tutorLibraryOpen;
+        renderTutorLibraryHub();
+      };
+    }
+    const sidebarOpenLibBtn = document.getElementById("tutorSidebarOpenLibBtn");
+    if (sidebarOpenLibBtn) {
+      sidebarOpenLibBtn.onclick = () => {
+        tutorLibraryOpen = true;
+        renderTutorLibraryHub();
+        document.getElementById("tutorLibraryHub")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      };
+    }
+    const libraryCloseBtn = document.getElementById("tutorLibraryCloseBtn");
+    if (libraryCloseBtn) {
+      libraryCloseBtn.onclick = () => {
+        tutorLibraryOpen = false;
+        renderTutorLibraryHub();
+      };
+    }
+    document.querySelectorAll("#tutorLibFilterTabs .seg-btn").forEach(tabBtn => {
+      tabBtn.onclick = () => {
+        tutorLibFilter = tabBtn.dataset.libFilter || "all";
+        renderTutorLibraryHub();
+      };
+    });
+    const libOriginSel = document.getElementById("tutorLibOriginSelect");
+    if (libOriginSel) {
+      libOriginSel.onchange = () => {
+        tutorLibOrigin = libOriginSel.value || "all";
+        renderTutorLibraryHub();
+      };
+    }
+    const libSearchInp = document.getElementById("tutorLibSearchInput");
+    if (libSearchInp) {
+      libSearchInp.oninput = () => {
+        tutorLibQuery = libSearchInp.value || "";
+        renderTutorLibraryHub();
+      };
+    }
+    const libPreviewCloseBtn = document.getElementById("tutorLibPreviewCloseBtn");
+    if (libPreviewCloseBtn) {
+      libPreviewCloseBtn.onclick = () => {
+        tutorLibPreviewItemId = "";
+        renderTutorLibraryHub();
+      };
+    }
+    const libNewNoteBtn = document.getElementById("tutorLibNewNoteBtn");
+    const libCancelNoteBtn = document.getElementById("tutorLibCancelNoteBtn");
+    const libSaveNoteBtn = document.getElementById("tutorLibSaveNoteBtn");
+    if (libNewNoteBtn) {
+      libNewNoteBtn.onclick = () => {
+        tutorLibNoteEditorOpen = !tutorLibNoteEditorOpen;
+        const errEl = document.getElementById("tutorLibNoteErr");
+        if (errEl) errEl.classList.add("hidden");
+        renderTutorLibraryHub();
+        if (tutorLibNoteEditorOpen) document.getElementById("tutorLibNoteTitleInput")?.focus();
+      };
+    }
+    if (libCancelNoteBtn) {
+      libCancelNoteBtn.onclick = () => {
+        tutorLibNoteEditorOpen = false;
+        const errEl = document.getElementById("tutorLibNoteErr");
+        if (errEl) errEl.classList.add("hidden");
+        renderTutorLibraryHub();
+      };
+    }
+    if (libSaveNoteBtn) {
+      libSaveNoteBtn.onclick = () => {
+        const titleEl = document.getElementById("tutorLibNoteTitleInput");
+        const subjEl = document.getElementById("tutorLibNoteSubjectInput");
+        const bodyEl = document.getElementById("tutorLibNoteBodyInput");
+        const errEl = document.getElementById("tutorLibNoteErr");
+        const body = (bodyEl?.value || "").trim();
+        if (!body) {
+          if (errEl) {
+            errEl.textContent = "Enter note content before saving.";
+            errEl.classList.remove("hidden");
+          }
+          bodyEl?.focus();
+          return;
+        }
+        const note = normalizeCustomLibraryNote(
+          {
+            title: (titleEl?.value || "").trim() || "Custom Study Note",
+            subject: (subjEl?.value || "").trim() || "General",
+            content: body,
+          },
+          todayIso()
+        );
+        if (!note) return;
+        const existing = loadCustomLibraryNotes();
+        saveCustomLibraryNotes([note, ...existing]);
+        if (titleEl) titleEl.value = "";
+        if (subjEl) subjEl.value = "";
+        if (bodyEl) bodyEl.value = "";
+        if (errEl) errEl.classList.add("hidden");
+        tutorLibNoteEditorOpen = false;
+        tutorLibFilter = "custom";
+        renderTutorLibraryHub();
+      };
+    }
+    document.querySelectorAll("[data-routing-preset]").forEach(presetBtn => {
+      presetBtn.onclick = () => {
+        const key = presetBtn.dataset.routingPreset;
+        const presetObj = ROLE_ROUTING_PRESETS[key];
+        if (!presetObj) return;
+        saveRoleRouting(presetObj.routing);
+        const { threads, activeId } = getTutorThreadsState();
+        syncTutorComposerControls(threads.find(t => t.id === activeId) || threads[0]);
+        refreshTutorStatusSummary();
+      };
+    });
+    document.querySelectorAll("#tutorRoutingGrid select").forEach(sel => {
+      sel.onchange = () => {
+        const role = sel.dataset.routeRole;
+        const field = sel.dataset.routeField;
+        if (!role || !field) return;
+        const routing = loadRoleRouting();
+        if (role === "filter" && field === "model") {
+          if (sel.value === "off") {
+            routing.filter.enabled = false;
+          } else {
+            routing.filter.enabled = true;
+            routing.filter.model = sel.value;
+          }
+        } else if (routing[role]) {
+          routing[role][field] = sel.value;
+        }
+        saveRoleRouting(routing);
+        const { threads, activeId } = getTutorThreadsState();
+        syncTutorComposerControls(threads.find(t => t.id === activeId) || threads[0]);
+        refreshTutorStatusSummary();
+      };
+    });
+
+    const bgCheck = document.getElementById("tutorBgModeCheck");
+    if (bgCheck) {
+      bgCheck.checked = Boolean(tutorBgMode);
+      bgCheck.onchange = () => {
+        tutorBgMode = Boolean(bgCheck.checked);
+        safeSet(PROJECT_BG_MODE_KEY, tutorBgMode ? "1" : "0");
+      };
+    }
+
+    const saveRelayBtn = document.getElementById("tutorSaveRelayBtn");
+    const clearRelayBtn = document.getElementById("tutorClearRelayBtn");
+    const relayInp = document.getElementById("tutorEdgeRelayInput");
+    const relayStatus = document.getElementById("tutorEdgeRelayStatus");
+    if (saveRelayBtn && relayInp) {
+      saveRelayBtn.onclick = () => {
+        const res = saveEdgeRelayUrl(relayInp.value);
+        if (relayStatus) {
+          if (!res.ok) {
+            relayStatus.dataset.customNotice = "1";
+            relayStatus.className = "meta err-txt";
+            relayStatus.textContent = res.error;
+            return;
+          }
+          delete relayStatus.dataset.customNotice;
+        }
+        relayInp.value = res.url;
+        flashBtn(saveRelayBtn, res.url ? "Saved ✓" : "Cleared ✓");
+        renderTutorRoutingPopover();
+      };
+    }
+    if (clearRelayBtn && relayInp) {
+      clearRelayBtn.onclick = () => {
+        saveEdgeRelayUrl("");
+        relayInp.value = "";
+        if (relayStatus) delete relayStatus.dataset.customNotice;
+        flashBtn(clearRelayBtn, "Cleared ✓");
+        renderTutorRoutingPopover();
+      };
+    }
 
     const scopeSel = document.getElementById("tutorTopicScope");
     if (scopeSel) {
@@ -4796,9 +8090,24 @@ function initAndRenderTutor() {
       });
       const coordIdx = threads.findIndex(t => t.role === "coordinator");
       threads.splice(coordIdx >= 0 ? coordIdx + 1 : 0, 0, newThread);
+      tutorSteerOpen = false;
       saveProjectThreads(threads, newThread.id);
       renderTutorAll();
       setTutorMobilePane("chat");
+    };
+
+    document.getElementById("tutorSteerBtn").onclick = () => {
+      const { threads, activeId } = getTutorThreadsState();
+      const th = threads.find(t => t.id === activeId);
+      if (!th || th.role === "coordinator") return;
+      if (th.status === "waiting") {
+        document.getElementById("tutorWaitInput")?.focus();
+        return;
+      }
+      tutorSteerOpen = !tutorSteerOpen;
+      renderTutorWaitSteerBanner(th);
+      syncTutorComposerControls(th);
+      if (tutorSteerOpen) document.getElementById("tutorSteerInput")?.focus();
     };
 
     document.getElementById("tutorForkThreadBtn").onclick = () => {
@@ -4816,6 +8125,12 @@ function initAndRenderTutor() {
       renderTutorConversation();
     };
 
+    document.getElementById("tutorSynthesizeBtn").onclick = () => {
+      const { threads, activeId } = getTutorThreadsState();
+      const activeTh = threads.find(t => t.id === activeId);
+      runCoordinatorSynthesis({ batchId: activeTh?.batchId || "" });
+    };
+
     document.getElementById("tutorToggleSideBtn").onclick = () => {
       tutorSideOpen = !tutorSideOpen;
       const { threads, activeId } = getTutorThreadsState();
@@ -4823,8 +8138,17 @@ function initAndRenderTutor() {
     };
     document.getElementById("tutorCloseSideBtn").onclick = () => {
       tutorSideOpen = false;
+      if (tutorBtwEphemeral) ephemeralSideMessages = [];
       renderTutorSideDrawer(null);
     };
+    document.querySelectorAll("#tutorBtwModeToggle .seg-btn").forEach(btn => {
+      btn.onclick = () => {
+        tutorBtwEphemeral = btn.dataset.btwMode === "ephemeral";
+        safeSet(PROJECT_BTW_MODE_KEY, tutorBtwEphemeral ? "1" : "0");
+        const { threads, activeId } = getTutorThreadsState();
+        renderTutorSideDrawer(threads.find(t => t.id === activeId) || threads[0]);
+      };
+    });
     document.getElementById("tutorSideSendBtn").onclick = () => {
       sendSideBtwQuestion(document.getElementById("tutorSideInput").value);
     };
@@ -4845,6 +8169,97 @@ function initAndRenderTutor() {
       tutorBatchOpen = true;
       renderTutorConversation();
       document.getElementById("tutorBatchInput")?.focus();
+    };
+    document.getElementById("tutorSlashSynthBtn").onclick = () => {
+      const { threads, activeId } = getTutorThreadsState();
+      const activeTh = threads.find(t => t.id === activeId);
+      runCoordinatorSynthesis({
+        batchId: activeTh?.batchId || "",
+        focus: document.getElementById("tutorInputBox")?.value.trim() || "",
+      });
+    };
+
+    const showBackupNotice = (message, isErr = false) => {
+      const el = document.getElementById("tutorBackupNotice");
+      if (!el) return;
+      if (tutorBackupNoticeTimer) clearTimeout(tutorBackupNoticeTimer);
+      el.classList.remove("hidden", "ok", "err");
+      el.classList.add(isErr ? "err" : "ok");
+      el.textContent = message;
+      if (!isErr) {
+        tutorBackupNoticeTimer = setTimeout(() => {
+          el.classList.add("hidden");
+        }, 5500);
+      }
+    };
+
+    document.getElementById("tutorExportJsonBtn").onclick = () => {
+      const { threads, activeId } = getTutorThreadsState();
+      const snapshot = buildWorkspaceBackupSnapshot({
+        threads,
+        activeThreadId: activeId,
+        instructions: loadProjectInstructions(),
+        projectMemory: loadProjectMemory(),
+        pinnedIds: Array.from(loadPinnedSourceIds()),
+        customArtifacts: loadCustomArtifacts(),
+        customLibraryNotes: loadCustomLibraryNotes(),
+        btwEphemeral: tutorBtwEphemeral,
+        roleRouting: loadRoleRouting(),
+        edgeRelayUrl: loadEdgeRelayUrl(),
+      });
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ai-kb-project-backup-${todayIso()}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showBackupNotice(`Exported ${snapshot.threads.length} threads, ${snapshot.customArtifacts.length} artifacts & ${snapshot.customLibraryNotes.length} notes.`);
+    };
+
+    document.getElementById("tutorImportJsonBtn").onclick = () => {
+      document.getElementById("tutorImportJsonInput")?.click();
+    };
+
+    document.getElementById("tutorImportJsonInput").onchange = async ev => {
+      const input = ev.target;
+      const file = input?.files?.[0];
+      if (!file) return;
+      try {
+        const rawText = await file.text();
+        const parsed = parseWorkspaceBackupSnapshot(rawText);
+        if (!parsed.ok) {
+          showBackupNotice(parsed.error || "Invalid backup JSON.", true);
+          return;
+        }
+        const d = parsed.data;
+        safeSet(PROJECT_INST_KEY, d.instructions || DEFAULT_PROJECT_INST);
+        saveProjectMemory(d.projectMemory || "");
+        if (Array.isArray(d.pinnedIds)) {
+          savePinnedSourceIds(new Set(d.pinnedIds));
+        }
+        saveCustomArtifacts(d.customArtifacts || []);
+        if (Array.isArray(d.customLibraryNotes)) {
+          saveCustomLibraryNotes(d.customLibraryNotes);
+        }
+        tutorBtwEphemeral = Boolean(d.btwEphemeral);
+        safeSet(PROJECT_BTW_MODE_KEY, tutorBtwEphemeral ? "1" : "0");
+        if (d.roleRouting) {
+          saveRoleRouting(d.roleRouting);
+        }
+        if (typeof d.edgeRelayUrl === "string") {
+          saveEdgeRelayUrl(d.edgeRelayUrl);
+        }
+        ephemeralSideMessages = [];
+        tutorThreadsCache = null;
+        saveProjectThreads(d.threads, d.activeThreadId);
+        renderTutorAll();
+        showBackupNotice(`Restored ${d.threads.length} threads, ${d.customArtifacts.length} artifacts & ${(d.customLibraryNotes || []).length} notes.`);
+      } catch {
+        showBackupNotice("Could not read backup JSON file.", true);
+      } finally {
+        input.value = "";
+      }
     };
 
     document.getElementById("tutorExportThreadBtn").onclick = () => {
@@ -4883,9 +8298,16 @@ function initAndRenderTutor() {
 
     document.getElementById("tutorSendBtn").onclick = sendTutorMessage;
     document.getElementById("tutorStopBtn").onclick = () => {
-      const { activeId } = getTutorThreadsState();
+      const { threads, activeId } = getTutorThreadsState();
       const ctrl = tutorThreadAbortMap.get(activeId);
-      if (ctrl) ctrl.abort();
+      if (ctrl) {
+        ctrl.abort();
+        return;
+      }
+      const activeThread = threads.find(t => t.id === activeId);
+      if (tutorBgPollMap.has(activeId) || isThreadBackgroundActive(activeThread)) {
+        cancelBackgroundJob(activeId);
+      }
     };
     document.getElementById("tutorInputBox").addEventListener("keydown", e => {
       if (e.key === "Enter" && !e.shiftKey) {
@@ -4921,14 +8343,22 @@ function initAndRenderTutor() {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && activeMode === "tutor") {
+        resumePendingBackgroundJobs({ forcePollNow: true });
+      }
+    });
   }
 
   checkServerProjectHealth().then(() => {
     refreshTutorStatusSummary();
+    renderTutorRoutingPopover();
   });
   refreshTutorStatusSummary();
 
   renderTutorAll();
+  resumePendingBackgroundJobs();
 }
 
 // =========================================================================

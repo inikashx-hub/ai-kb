@@ -18,7 +18,7 @@ export const DEFAULT_FALLBACK_TEXT_MODELS = [
   'gemini-3.1-flash-lite',
 ];
 
-const XHIGH_CAPABLE_MODELS = new Set(['gemini-4-hydrogen', 'gemini-4-neon']);
+const XHIGH_CAPABLE_MODELS = new Set(['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon']);
 
 export function resolveThinkingLevelForModel(requestedLevel, model) {
   const upper = String(requestedLevel || 'HIGH').trim().toUpperCase();

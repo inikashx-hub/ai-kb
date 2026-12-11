@@ -65,12 +65,193 @@
             <option value="HIGH" selected>Deep (HIGH)</option>
             <option value="XHIGH">Max (XHIGH)</option>
           </select>
+          <button type="button" class="batch-btn" id="tutorRoutingBtn" aria-expanded="false" aria-controls="tutorRoutingPopover" title="Configure per-role Gemini model and reasoning depth">Routing</button>
+          <button type="button" class="batch-btn" id="tutorLibraryBtn" aria-expanded="false" aria-controls="tutorLibraryHub" title="Unified Project Library Hub: Mastery docs, B2 cold packs &amp; audio transcripts, Clusters/sidx, Artifacts &amp; Custom Notes">Library</button>
           <button type="button" class="batch-btn" id="tutorToggleSideBtn" aria-expanded="false">/btw Side Q</button>
+          <button type="button" class="batch-btn hidden" id="tutorSteerBtn" title="Steer or redirect this worker (/steer)">Steer Worker</button>
           <button type="button" class="batch-btn" id="tutorForkThreadBtn">Fork</button>
           <button type="button" class="batch-btn" id="tutorResolveBtn">Resolve</button>
+          <button type="button" class="batch-btn" id="tutorSynthesizeBtn" title="Synthesize worker outputs into Coordinator brief (/synthesize)">Synthesize Workers</button>
           <button type="button" class="batch-btn" id="tutorExportThreadBtn">Export .md</button>
           <button type="button" class="primary-btn" id="tutorNewThreadBtn">+ New Worker</button>
         </div>
+      </div>
+
+      <div id="tutorRoutingPopover" class="tutor-routing-popover hidden" role="region" aria-label="Per-role model and reasoning depth routing">
+        <div class="tutor-routing-head">
+          <div>
+            <strong>Per-Role Model &amp; Depth Routing</strong>
+            <div class="meta">Independent model &amp; thinking budgets for Coordinator, Workers, /btw side checks, and Search Filter.</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="batch-btn" data-routing-preset="balanced_free">Balanced Free</button>
+            <button type="button" class="batch-btn" data-routing-preset="deep_free">Deep Coordinator</button>
+            <button type="button" class="batch-btn" data-routing-preset="speed_quota">Fast Quota-Saver</button>
+            <button type="button" class="batch-btn" id="tutorRoutingCloseBtn">Done</button>
+          </div>
+        </div>
+        <div class="tutor-routing-grid" id="tutorRoutingGrid">
+          <div class="tutor-routing-row" data-role="coordinator">
+            <div class="tutor-routing-role">
+              <strong>Coordinator</strong>
+              <span class="meta">Chat · /dispatch · /synthesize</span>
+            </div>
+            <div class="tutor-routing-controls">
+              <select id="tutorRouteModel_coordinator" data-route-role="coordinator" data-route-field="model" aria-label="Coordinator model">
+                <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
+                <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
+                <option value="gemini-4-neon">Gemini 4 Neon (Paid Key)</option>
+                <option value="gemini-4-carbon">Gemini 4 Carbon (Paid Max)</option>
+              </select>
+              <select id="tutorRouteDepth_coordinator" data-route-role="coordinator" data-route-field="thinkingLevel" aria-label="Coordinator reasoning depth">
+                <option value="LOW">LOW</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="HIGH">HIGH</option>
+                <option value="XHIGH">XHIGH</option>
+              </select>
+            </div>
+          </div>
+          <div class="tutor-routing-row" data-role="worker">
+            <div class="tutor-routing-role">
+              <strong>Workers</strong>
+              <span class="meta">Threads · KB Tools · + Parallel</span>
+            </div>
+            <div class="tutor-routing-controls">
+              <select id="tutorRouteModel_worker" data-route-role="worker" data-route-field="model" aria-label="Worker model">
+                <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
+                <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
+                <option value="gemini-4-neon">Gemini 4 Neon (Paid Key)</option>
+                <option value="gemini-4-carbon">Gemini 4 Carbon (Paid Max)</option>
+              </select>
+              <select id="tutorRouteDepth_worker" data-route-role="worker" data-route-field="thinkingLevel" aria-label="Worker reasoning depth">
+                <option value="LOW">LOW</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="HIGH">HIGH</option>
+                <option value="XHIGH">XHIGH</option>
+              </select>
+            </div>
+          </div>
+          <div class="tutor-routing-row" data-role="side">
+            <div class="tutor-routing-role">
+              <strong>/btw Side Q</strong>
+              <span class="meta">Drawer side checks &amp; clarifications</span>
+            </div>
+            <div class="tutor-routing-controls">
+              <select id="tutorRouteModel_side" data-route-role="side" data-route-field="model" aria-label="/btw model">
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
+                <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
+                <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
+                <option value="gemini-4-neon">Gemini 4 Neon (Paid Key)</option>
+                <option value="gemini-4-carbon">Gemini 4 Carbon (Paid Max)</option>
+              </select>
+              <select id="tutorRouteDepth_side" data-route-role="side" data-route-field="thinkingLevel" aria-label="/btw reasoning depth">
+                <option value="LOW">LOW</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="HIGH">HIGH</option>
+                <option value="XHIGH">XHIGH</option>
+              </select>
+            </div>
+          </div>
+          <div class="tutor-routing-row" data-role="filter">
+            <div class="tutor-routing-role">
+              <strong>Search Filter</strong>
+              <span class="meta">Hybrid rerank &amp; Step-1 router</span>
+            </div>
+            <div class="tutor-routing-controls">
+              <select id="tutorRouteModel_filter" data-route-role="filter" data-route-field="model" aria-label="Search filter model">
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Free Fast)</option>
+                <option value="gemini-3.8-flash">Gemini 3.8 Flash (Free Balanced)</option>
+                <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Free Primary)</option>
+                <option value="off">Off (Heuristic Only)</option>
+              </select>
+              <select id="tutorRouteDepth_filter" data-route-role="filter" data-route-field="thinkingLevel" aria-label="Search filter reasoning depth">
+                <option value="LOW">LOW</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="HIGH">HIGH</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="meta" id="tutorRoutingNote" style="margin-top:8px;">Free tier uses Hydrogen &amp; Flash 3.x with automatic fallback. Paid Gemini keys unlock Gemini 4 Neon &amp; Carbon.</div>
+        <div class="tutor-routing-relay">
+          <div class="tutor-routing-relay-head">
+            <label for="tutorEdgeRelayInput"><strong>Edge Background Relay (Optional Cloudflare Worker)</strong></label>
+            <span class="meta" id="tutorEdgeRelayStatus">Using Express /api/project/jobs when server AI is active</span>
+          </div>
+          <div class="tutor-routing-relay-row">
+            <input type="url" id="tutorEdgeRelayInput" placeholder="https://your-worker.your-subdomain.workers.dev" aria-label="Optional Cloudflare Worker Edge Job Relay URL" />
+            <div class="btns">
+              <button type="button" class="batch-btn" id="tutorSaveRelayBtn">Save Relay</button>
+              <button type="button" class="batch-btn" id="tutorClearRelayBtn">Clear</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="tutorLibraryHub" class="tutor-library-hub hidden" role="region" aria-label="Unified Project Library Hub">
+        <div class="tutor-library-head">
+          <div>
+            <strong>Unified Project Library</strong>
+            <div class="meta tabular" id="tutorLibStats">Loading catalog...</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="good-btn" id="tutorLibNewNoteBtn" aria-expanded="false">+ Add Note</button>
+            <button type="button" class="batch-btn" id="tutorLibraryCloseBtn">Done</button>
+          </div>
+        </div>
+
+        <div id="tutorLibNoteEditor" class="tutor-lib-note-editor hidden">
+          <div class="tutor-lib-note-row">
+            <input type="text" id="tutorLibNoteTitleInput" maxlength="120" placeholder="Note title (e.g. Quant Ratio Denominator Check)" aria-label="Custom study note title" />
+            <input type="text" id="tutorLibNoteSubjectInput" maxlength="48" placeholder="Subject (e.g. Quant)" aria-label="Custom study note subject" />
+          </div>
+          <textarea id="tutorLibNoteBodyInput" rows="4" placeholder="Paste formula sheet, mistake notes, or exam rules to pin &amp; search across all threads..." aria-label="Custom study note content"></textarea>
+          <div class="tutor-lib-note-foot">
+            <span class="meta err-txt hidden" id="tutorLibNoteErr" role="status"></span>
+            <div class="btns">
+              <button type="button" class="good-btn" id="tutorLibSaveNoteBtn">Save Note</button>
+              <button type="button" class="batch-btn" id="tutorLibCancelNoteBtn">Cancel</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="tutor-library-controls">
+          <input type="search" id="tutorLibSearchInput" placeholder="Search Mastery, B2 packs, transcripts, clusters, artifacts, or notes..." aria-label="Search Unified Project Library" />
+          <select id="tutorLibOriginSelect" aria-label="Filter library by storage origin">
+            <option value="all">All Origins</option>
+            <option value="github">GitHub Pages</option>
+            <option value="b2">Cloudflare · B2</option>
+            <option value="local">Local</option>
+          </select>
+        </div>
+
+        <div class="segmented tutor-lib-filter-tabs" id="tutorLibFilterTabs" role="tablist" aria-label="Filter library categories">
+          <button type="button" class="seg-btn active" data-lib-filter="all" role="tab" aria-selected="true">All</button>
+          <button type="button" class="seg-btn" data-lib-filter="mastery" role="tab" aria-selected="false">Mastery &amp; Core</button>
+          <button type="button" class="seg-btn" data-lib-filter="b2" role="tab" aria-selected="false">B2 Cold &amp; Audio</button>
+          <button type="button" class="seg-btn" data-lib-filter="clusters" role="tab" aria-selected="false">Clusters &amp; sidx</button>
+          <button type="button" class="seg-btn" data-lib-filter="artifacts" role="tab" aria-selected="false">Artifacts</button>
+          <button type="button" class="seg-btn" data-lib-filter="custom" role="tab" aria-selected="false">Custom Notes</button>
+        </div>
+
+        <div id="tutorLibPreviewBox" class="tutor-lib-preview hidden">
+          <div class="tutor-panel-head">
+            <div>
+              <strong id="tutorLibPreviewTitle">Preview</strong>
+              <div class="meta tabular" id="tutorLibPreviewMeta"></div>
+            </div>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="tutorLibPreviewPinBtn">Pin</button>
+              <button type="button" class="batch-btn" id="tutorLibPreviewInsertBtn">Insert</button>
+              <button type="button" class="batch-btn" id="tutorLibPreviewCloseBtn">Close</button>
+            </div>
+          </div>
+          <pre class="tutor-lib-preview-body" id="tutorLibPreviewBody"></pre>
+        </div>
+
+        <div class="tutor-library-grid" id="tutorLibGrid"></div>
       </div>
 
       <div class="tutor-mobile-tabs segmented" id="tutorMobileTabs" role="tablist" aria-label="Project workspace panes">
@@ -96,6 +277,14 @@
               <button type="button" class="seg-btn" data-filter="resolved" role="tab" aria-selected="false">Resolved</button>
             </div>
             <div class="tutor-thread-list" id="tutorThreadList"></div>
+            <div class="tutor-backup-bar">
+              <div class="tutor-backup-actions">
+                <button type="button" class="batch-btn" id="tutorExportJsonBtn">Export JSON</button>
+                <button type="button" class="batch-btn" id="tutorImportJsonBtn">Import JSON</button>
+                <input type="file" id="tutorImportJsonInput" accept="application/json,.json" class="hidden" aria-label="Import workspace backup JSON" />
+              </div>
+              <div class="meta hidden" id="tutorBackupNotice" role="status" aria-live="polite"></div>
+            </div>
           </div>
 
           <div class="tutor-panel">
@@ -137,7 +326,10 @@
           <div class="tutor-panel">
             <div class="tutor-panel-head">
               <span class="section-title" style="margin:0;">Project Knowledge</span>
-              <span class="meta-tag accent tabular" id="tutorBudgetTag">0 KB</span>
+              <div class="btns">
+                <button type="button" class="batch-btn" id="tutorSidebarOpenLibBtn">Browse Library</button>
+                <span class="meta-tag accent tabular" id="tutorBudgetTag">0 KB</span>
+              </div>
             </div>
             <div class="meta" style="margin-top:4px;">Pinned core files + automatic BM25F retrieval per turn:</div>
             <div class="tutor-pin-list" id="tutorPinList"></div>
@@ -162,15 +354,25 @@
             </div>
           </div>
 
+          <div class="tutor-batch-progress hidden" id="tutorBatchProgressBar" aria-live="polite"></div>
+
+          <div class="tutor-wait-banner hidden" id="tutorWaitSteerBanner" aria-live="polite"></div>
+
           <div class="tutor-messages" id="tutorMessages"></div>
 
           <div class="tutor-side-drawer hidden" id="tutorSideDrawer">
             <div class="tutor-panel-head" style="margin-bottom:6px;">
-              <div>
+              <div class="tutor-side-head-left">
                 <span class="meta-tag accent">/btw SIDE THREAD</span>
-                <span class="meta" style="margin-left:8px;">Quick background lookup without cluttering this thread</span>
+                <span class="meta" id="tutorBtwModeHint">Saved on this thread</span>
               </div>
-              <button type="button" class="batch-btn" id="tutorCloseSideBtn" style="min-height:28px;padding:3px 8px;">Close</button>
+              <div class="btns">
+                <div class="segmented tutor-btw-toggle" id="tutorBtwModeToggle" role="tablist" aria-label="/btw persistence mode">
+                  <button type="button" class="seg-btn active" data-btw-mode="persistent" role="tab" aria-selected="true">Persistent</button>
+                  <button type="button" class="seg-btn" data-btw-mode="ephemeral" role="tab" aria-selected="false">Ephemeral</button>
+                </div>
+                <button type="button" class="batch-btn" id="tutorCloseSideBtn" style="min-height:28px;padding:3px 8px;">Close</button>
+              </div>
             </div>
             <div class="tutor-side-messages" id="tutorSideMessages"></div>
             <div class="tutor-input-row" style="margin-top:8px;">
@@ -190,12 +392,21 @@
                 <input type="checkbox" id="tutorArtifactModeCheck" />
                 Artifact Output
               </label>
+              <label class="checkbox-label" style="min-height:34px;padding:4px 10px;" title="Allow parallel workers to search and read the 5-layer KB dynamically">
+                <input type="checkbox" id="tutorToolsCheck" checked />
+                Tool Search
+              </label>
+              <label class="checkbox-label" style="min-height:34px;padding:4px 10px;" title="Run on Express server or Cloudflare Worker relay so jobs finish even if you reload or close this tab">
+                <input type="checkbox" id="tutorBgModeCheck" />
+                Background
+              </label>
               <button type="button" class="batch-btn" id="tutorSlashBtwBtn" title="Open /btw side question drawer">/btw</button>
               <button type="button" class="batch-btn" id="tutorSlashDispatchBtn" title="Open parallel worker launcher">/dispatch</button>
+              <button type="button" class="batch-btn" id="tutorSlashSynthBtn" title="Synthesize worker outputs into Coordinator brief">/synthesize</button>
               <button type="button" class="batch-btn" id="tutorCopyPromptBtn" title="Copy Instructions + Memory + Retrieved Sources + Question">Copy Grounded Prompt</button>
             </div>
             <div class="tutor-input-row">
-              <textarea id="tutorInputBox" rows="2" placeholder="Ask a doubt, type /btw for a quick side question, /fork to branch, or /dispatch to split parallel study tasks..." aria-label="Ask your project tutor"></textarea>
+              <textarea id="tutorInputBox" rows="2" placeholder="Ask a doubt, /btw side Q, /dispatch workers, /steer worker, /synthesize, or /fork..." aria-label="Ask your project tutor"></textarea>
               <div class="tutor-send-col">
                 <button type="button" class="primary-btn" id="tutorSendBtn">Send</button>
                 <button type="button" class="rec-btn hidden" id="tutorStopBtn">Stop</button>
@@ -235,6 +446,7 @@
         <div class="segmented" role="tablist" aria-label="Studio modes">
           <button type="button" class="seg-btn active" id="tabFlashcardsBtn" role="tab" aria-selected="true">Active Recall Flashcards</button>
           <button type="button" class="seg-btn" id="tabQuizBtn" role="tab" aria-selected="false">Daily Brief Timed Quiz</button>
+          <button type="button" class="seg-btn" id="tabCalcBtn" role="tab" aria-selected="false">Rapid Calc</button>
         </div>
         <div class="btns" id="studioExportWrap">
           <button type="button" class="batch-btn" id="studioCopyWeakBtn">Copy Weak [TRACK]</button>
@@ -284,6 +496,23 @@
         </div>
 
         <div id="quizSummaryContainer" class="hidden" style="margin-top:14px;"></div>
+      </div>
+
+      <div id="studioCalcPane" class="hidden">
+        <div class="calc-header-strip">
+          <div>
+            <div class="title">Rapid Calc · SBI PO Speed Arithmetic</div>
+            <div class="meta">Chains are worked out left to right, one step at a time — no BODMAS. Pick a drill, then tune it below.</div>
+          </div>
+          <div class="calc-presets" id="calcPresetBar" role="group" aria-label="SBI PO calculation presets"></div>
+        </div>
+
+        <div class="stats-grid" id="calcStatsGrid"></div>
+
+        <div class="sandbox-grid calc-sandbox">
+          <div class="stage-card calc-stage" id="calcStageCard" data-calc-theme="slate" data-calc-accent="blue"></div>
+          <aside class="deck-panel calc-config-panel" id="calcConfigPanel"></aside>
+        </div>
       </div>
     </section>
 

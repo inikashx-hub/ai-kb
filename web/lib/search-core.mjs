@@ -273,6 +273,244 @@ export function decodeInt8B64(b64, scale) {
   return out;
 }
 
+export function packBinarySignWords(vec) {
+  const dim = vec?.length || 0;
+  const nWords = Math.ceil(dim / 32);
+  const words = new Uint32Array(nWords);
+  for (let i = 0; i < dim; i++) {
+    if (vec[i] >= 0) {
+      words[i >>> 5] |= 1 << (i & 31);
+    }
+  }
+  return words;
+}
+
+function popcount32(x) {
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24) & 0xff;
+}
+
+export function popcountXor32(aWords, bWords) {
+  const n = Math.min(aWords?.length || 0, bWords?.length || 0);
+  let dist = 0;
+  for (let i = 0; i < n; i++) {
+    dist += popcount32((aWords[i] ^ bWords[i]) >>> 0);
+  }
+  return dist;
+}
+
+export function binarySignCosEstimate(aWords, bWords, dim = 256) {
+  if (!dim || !aWords?.length || !bWords?.length) return 0;
+  const hamming = popcountXor32(aWords, bWords);
+  // SimHash / RaBitQ angular identity: cos(theta) ~= cos(pi * hamming / dim)
+  return Math.max(0, Math.cos((Math.PI * hamming) / dim));
+}
+
+export function facetToVecReason(bestFacet) {
+  if (bestFacet === "trap") return "Trap Match";
+  if (bestFacet === "problems") return "Problem-Hook Match";
+  if (bestFacet === "mastery") return "L1 Mastery Match";
+  if (bestFacet === "chapter") return "Chapter Match";
+  if (bestFacet === "pattern") return "Pattern Match";
+  return "";
+}
+
+/**
+ * Capacity-Capped + Boilerplate-Spike-Resilient + Cardinality-Calibrated Multi-Vector MaxSim.
+ * Defeats "One-Vector Hijack" (where 1 generic/footer vector wins max for all query tokens)
+ * and "Lottery Ticket" cardinality bias (where huge sets beat small focused sets).
+ */
+export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
+  const nQ = queryVecs?.length || 0;
+  const nDoc = docVecs?.length || 0;
+  if (!nQ || !nDoc) {
+    return {
+      chamfer: 0,
+      rawChamfer: 0,
+      cappedChamfer: 0,
+      peakSim: 0,
+      bestFacet: "",
+      vecReason: "",
+      spikeFlagged: false,
+      maxWinnerShare: 0,
+      cardinalityScale: 1,
+    };
+  }
+
+  const getFloat = dv => (dv && dv.d ? dv.d : dv);
+  const getFacet = dv => (dv && dv.f ? dv.f : "concept");
+
+  const simMat = [];
+  const rowTop1 = new Float32Array(nQ);
+  const rowTop2Mean = new Float32Array(nQ);
+  const unconstrainedWins = new Int32Array(nDoc);
+  const pairs = [];
+
+  let peakSim = 0;
+  let bestFacet = "";
+  let bestFacetSim = -1;
+
+  for (let qi = 0; qi < nQ; qi++) {
+    const qv = queryVecs[qi];
+    const row = new Float32Array(nDoc);
+    let m1 = 0;
+    let m2 = 0;
+    let bestDi = 0;
+    for (let di = 0; di < nDoc; di++) {
+      const dv = docVecs[di];
+      const vec = getFloat(dv);
+      if (!vec) continue;
+      const sim = Math.max(0, dotFloat(qv, vec));
+      row[di] = sim;
+      if (sim > m1) {
+        m2 = m1;
+        m1 = sim;
+        bestDi = di;
+      } else if (sim > m2) {
+        m2 = sim;
+      }
+      if (sim > bestFacetSim) {
+        bestFacetSim = sim;
+        bestFacet = getFacet(dv);
+      }
+      if (nQ >= 2 && nDoc >= 2) {
+        pairs.push({ qi, di, sim });
+      }
+    }
+    simMat.push(row);
+    rowTop1[qi] = m1;
+    rowTop2Mean[qi] = nDoc >= 2 ? 0.5 * (m1 + m2) : m1;
+    unconstrainedWins[bestDi] += 1;
+    if (m1 > peakSim) peakSim = m1;
+  }
+
+  let rawMean = 0;
+  let top2Mean = 0;
+  for (let qi = 0; qi < nQ; qi++) {
+    rawMean += rowTop1[qi];
+    top2Mean += rowTop2Mean[qi];
+  }
+  rawMean /= nQ;
+  top2Mean /= nQ;
+
+  const maxUnconstrainedWins = Math.max(...unconstrainedWins);
+  const maxWinnerShare = nQ > 0 ? maxUnconstrainedWins / nQ : 0;
+  const spikeFlagged = Boolean(nQ >= 3 && nDoc >= 3 && maxWinnerShare >= 0.75);
+
+  let cappedMean = rawMean;
+  let cappedPeak = peakSim;
+  if (nQ >= 2 && nDoc >= 2) {
+    const cap = opts.maxWinsPerDocVec ?? Math.max(1, Math.ceil(nQ / 2));
+    pairs.sort((a, b) => b.sim - a.sim);
+    const qAssigned = new Uint8Array(nQ);
+    const qScore = new Float32Array(nQ);
+    const dWins = new Int32Array(nDoc);
+    let assignedCnt = 0;
+    for (const p of pairs) {
+      if (qAssigned[p.qi] || dWins[p.di] >= cap) continue;
+      qAssigned[p.qi] = 1;
+      qScore[p.qi] = p.sim;
+      dWins[p.di] += 1;
+      assignedCnt++;
+      if (assignedCnt === nQ) break;
+    }
+    // Fallback for any leftover query row if nQ > nDoc * cap
+    if (assignedCnt < nQ) {
+      for (let qi = 0; qi < nQ; qi++) {
+        if (!qAssigned[qi]) qScore[qi] = rowTop2Mean[qi];
+      }
+    }
+    let cSum = 0;
+    cappedPeak = 0;
+    for (let qi = 0; qi < nQ; qi++) {
+      cSum += qScore[qi];
+      if (qScore[qi] > cappedPeak) cappedPeak = qScore[qi];
+    }
+    cappedMean = cSum / nQ;
+    if (spikeFlagged) {
+      // Corroborate across >=2 vectors when a single hub vector tried to win >=75% of clauses
+      cappedMean = 0.55 * cappedMean + 0.45 * top2Mean;
+      cappedPeak = 0.7 * cappedPeak + 0.3 * top2Mean;
+    }
+  }
+
+  const cardinalityScale =
+    opts.cardinalityNorm === false || nDoc <= 8
+      ? 1.0
+      : 1.0 / (1.0 + 0.035 * Math.log2(nDoc / 4));
+
+  const rawChamfer = nQ > 1 ? 0.45 * peakSim + 0.55 * rawMean : peakSim;
+  const baseCapped = nQ > 1 ? 0.45 * cappedPeak + 0.55 * cappedMean : cappedPeak;
+  const chamfer = baseCapped * cardinalityScale;
+
+  return {
+    chamfer,
+    rawChamfer,
+    cappedChamfer: baseCapped,
+    peakSim,
+    bestFacet,
+    vecReason: facetToVecReason(bestFacet),
+    spikeFlagged,
+    maxWinnerShare,
+    cardinalityScale,
+  };
+}
+
+/**
+ * SiftMax-style progressive multi-vector reranking:
+ * 1) Rapidly compute 1-bit Binary Sign Hamming estimates + upper confidence bounds across item clouds.
+ * 2) Prune candidates whose binary upper bound sits strictly below the running refinement cutoff.
+ * 3) Refine surviving / borderline / lexically-matched candidates via full float Capacity-Capped MaxSim.
+ */
+export function siftMaxScoreItem({
+  queryVecs,
+  qSignWords,
+  docVecs,
+  dim = 256,
+  boundMargin = 0.24,
+  pruneFloor = 0.24,
+  forceExact = false,
+}) {
+  if (!queryVecs?.length || !docVecs?.length) {
+    return { chamfer: 0, vecReason: "", binEst: 0, binUpper: 0, pruned: false, refined: false };
+  }
+  const nQ = queryVecs.length;
+  const nDoc = docVecs.length;
+  const qSigns = qSignWords || queryVecs.map(packBinarySignWords);
+
+  let binPeak = 0;
+  let binSum = 0;
+  for (let qi = 0; qi < nQ; qi++) {
+    const qs = qSigns[qi];
+    let maxB = 0;
+    for (let di = 0; di < nDoc; di++) {
+      const dv = docVecs[di];
+      if (!dv) continue;
+      if (!dv.b1 && dv.d) dv.b1 = packBinarySignWords(dv.d);
+      const bSim = dv.b1 ? binarySignCosEstimate(qs, dv.b1, dim) : 0;
+      if (bSim > maxB) maxB = bSim;
+    }
+    binSum += maxB;
+    if (maxB > binPeak) binPeak = maxB;
+  }
+  const binEst = nQ > 1 ? 0.45 * binPeak + 0.55 * (binSum / nQ) : binPeak;
+  const binUpper = Math.min(1.0, binEst + boundMargin);
+
+  if (!forceExact && binUpper < pruneFloor) {
+    return { chamfer: 0, vecReason: "", binEst, binUpper, pruned: true, refined: false };
+  }
+
+  const exact = scoreChamferMultiVec(queryVecs, docVecs);
+  return {
+    ...exact,
+    binEst,
+    binUpper,
+    pruned: false,
+    refined: true,
+  };
+}
+
 export function buildMuveraProjectionTables(cfg = {}) {
   const dim = cfg.mrl_dim || 256;
   const reps = cfg.reps || 8;
@@ -334,6 +572,121 @@ export function buildQueryMuveraFDE(queryVecs256, mt) {
   nrm = Math.sqrt(nrm) || 1.0;
   for (let i = 0; i < fde.length; i++) fde[i] /= nrm;
   return fde;
+}
+
+/**
+ * Wide, borderline-aware Stage-1 shard router (prevents truncated rerank-count misses).
+ * Keeps top `minTopics` and dynamically expands up to `maxTopics` whenever FDE / lexical tail stays competitive.
+ */
+export function selectStage1Shards({
+  allTopics = [],
+  generalShards = [],
+  fdeEntries = [],
+  fdeTables = null,
+  queryVecs = null,
+  qTokObj = { origTokens: [], synTokens: [], allTokens: [] },
+  sessLexByTopic = {},
+  activeExam = "",
+  activeSearchSubj = "all-study",
+  activeSearchTopicKey = "",
+  minTopics = 4,
+  maxTopics = 9,
+  includeMisc = true,
+  decodeEntryFde = null,
+}) {
+  const origTokens = qTokObj?.origTokens || [];
+  const synTokens = qTokObj?.synTokens || [];
+  const hasQuery = origTokens.length > 0 || Boolean(queryVecs?.length);
+  const fdeTopic = {};
+  const fdeGeneral = {};
+  const bestClusterByTopic = {};
+
+  const getFde = e => {
+    if (decodeEntryFde) return decodeEntryFde(e);
+    if (!e._decoded && e.b) e._decoded = decodeInt8B64(e.b, e.s);
+    return e._decoded;
+  };
+
+  if (queryVecs?.length && fdeEntries?.length && fdeTables) {
+    const fq = buildQueryMuveraFDE(queryVecs, fdeTables);
+    for (const e of fdeEntries) {
+      if (e.exam && activeExam && e.exam !== activeExam) continue;
+      const tkey = String(e.topic_key || "");
+      const isGen = tkey === "__general__" || tkey.startsWith("__general__::");
+      if (isGen) {
+        if (activeSearchSubj === "all-study" && (e.subject === "miscellaneous" || (e.subject === "distilled" && e.source_subject === "miscellaneous"))) {
+          continue;
+        }
+        if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && e.subject !== activeSearchSubj && e.source_subject !== activeSearchSubj) {
+          continue;
+        }
+        const fdeVec = getFde(e);
+        if (!fdeVec) continue;
+        const sim = dotFloat(fq, fdeVec);
+        const gk = tkey.startsWith("__general__::") ? tkey : "__general__";
+        fdeGeneral[gk] = gk in fdeGeneral ? Math.max(fdeGeneral[gk], sim) : sim;
+      } else {
+        if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && e.subject !== activeSearchSubj) continue;
+        const fdeVec = getFde(e);
+        if (!fdeVec) continue;
+        const sim = dotFloat(fq, fdeVec);
+        if (e.kind === "topic_cluster" && tkey) {
+          const prevC = bestClusterByTopic[tkey];
+          if (!prevC || sim > prevC.score) {
+            bestClusterByTopic[tkey] = { label: e.label || "", url: e.cluster_url || "", score: sim };
+          }
+        }
+        if (tkey) {
+          fdeTopic[tkey] = tkey in fdeTopic ? Math.max(fdeTopic[tkey], sim) : sim;
+        }
+      }
+    }
+  }
+
+  if (activeSearchTopicKey) {
+    return {
+      targetTopics: allTopics.filter(t => t.topic_key === activeSearchTopicKey),
+      targetGeneral: [],
+      bestClusterByTopic,
+      fdeTopicScores: fdeTopic,
+    };
+  }
+
+  let targetTopics = [];
+  if (hasQuery) {
+    const scoredTopics = allTopics
+      .map(t => {
+        const hay = `${t.title || ""} ${t.subject || ""} ${(t.keywords || []).join(" ")}`.toLowerCase();
+        let lexHits = sessLexByTopic[t.topic_key] || 0;
+        origTokens.forEach(tok => { if (hay.includes(tok)) lexHits++; });
+        synTokens.forEach(tok => { if (hay.includes(tok)) lexHits += 0.5; });
+        const fSc = Math.max(0, fdeTopic[t.topic_key] || 0);
+        const sc = queryVecs?.length ? fSc + lexHits * 0.08 : lexHits;
+        return { t, sc, fSc, lexHits };
+      })
+      .sort((a, b) => b.sc - a.sc || b.lexHits - a.lexHits);
+
+    const bestSc = scoredTopics[0]?.sc || 0;
+    const minCut = queryVecs?.length ? Math.max(0.14, bestSc * 0.52) : Math.max(0.8, bestSc * 0.42);
+    targetTopics = scoredTopics
+      .filter((x, i) => i < minTopics || (i < maxTopics && (x.sc >= minCut || x.lexHits > 0)))
+      .map(x => x.t);
+  } else {
+    targetTopics = allTopics.slice(0, Math.min(3, minTopics));
+  }
+
+  const eligibleGen = (generalShards || []).filter(sh => {
+    if (!includeMisc && sh.shard_id === "misc") return false;
+    if (activeSearchSubj === "all" || activeSearchSubj === "all-study") return true;
+    return (sh.subjects || []).includes(activeSearchSubj);
+  });
+  const targetGeneral = eligibleGen.filter(sh => {
+    if (sh.shard_id !== "misc") return true;
+    if (activeSearchSubj === "miscellaneous" || activeSearchSubj === "all") return true;
+    return (fdeGeneral[sh.shard_key] || 0) >= 0.25;
+  });
+
+  return { targetTopics, targetGeneral, bestClusterByTopic, fdeTopicScores: fdeTopic };
 }
 
 export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
@@ -455,12 +808,46 @@ export function applyFinalFilterVerdicts(candidates = [], parsedVerdict = null) 
   return [...stampedHead, ...tail];
 }
 
-export function sliceAnchorBlock(mdText, anchorOrQuery = "", maxChars = 4800) {
+function isolateSentencesInBlock(blk, origTokens, synTokens, qRawLow, budget) {
+  if (blk.length <= budget) return blk;
+  const lines = blk.split(/\r?\n/);
+  const head = lines[0] || "";
+  const restLines = lines.slice(1).filter(l => l.trim() !== "");
+  const scoredLines = restLines.map((ln, idx) => {
+    const low = normalizeCommaNumsJs(ln).toLowerCase();
+    let sc = 0;
+    if (qRawLow.length >= 4 && low.includes(qRawLow)) sc += 15;
+    for (const t of origTokens) {
+      if (low.includes(t)) sc += 4;
+    }
+    for (const t of synTokens) {
+      if (low.includes(t)) sc += 1.5;
+    }
+    if (/thought[_ ]?shift|user[_ ]?trap|answer:|solution:|bottleneck|speed[_ ]?drill|\[track/i.test(ln)) {
+      sc += 2.2;
+    }
+    return { idx, ln, sc };
+  });
+  const keepSet = new Set();
+  const topLines = [...scoredLines].sort((a, b) => b.sc - a.sc || a.idx - b.idx);
+  let used = head.length + 2;
+  for (const item of topLines) {
+    if (item.sc <= 0 && keepSet.size > 0) break;
+    if (used + item.ln.length + 1 > budget) continue;
+    keepSet.add(item.idx);
+    used += item.ln.length + 1;
+  }
+  if (!keepSet.size) return blk.slice(0, budget).trim();
+  const kept = restLines.filter((_, idx) => keepSet.has(idx));
+  return [head, ...kept].join("\n").slice(0, budget).trim();
+}
+
+export function scoreAnchorBlocks(mdText, anchorOrQuery = "") {
   const full = String(mdText || "").trim();
-  if (!full || full.length <= maxChars) return full;
+  if (!full) return [];
 
   const lines = full.split(/\r?\n/);
-  const isAnchorLine = ln => /^(?:#{1,3}\s+|Q\d{1,4}\b|\[Q\d{1,4}\]|\d{1,4}[.)]\s+)/.test(ln.trim());
+  const isAnchorLine = ln => /^(?:#{1,3}\s+|Q\d{1,4}[.):]?\s+|\[Q\d{1,4}\]|\d{1,4}[.)]\s+)/.test(ln.trim());
   const blocks = [];
   let cur = [];
   for (const ln of lines) {
@@ -476,39 +863,83 @@ export function sliceAnchorBlock(mdText, anchorOrQuery = "", maxChars = 4800) {
   const { origTokens, synTokens } = tokenizeQuery(anchorOrQuery);
   const qRawLow = String(anchorOrQuery || "").trim().toLowerCase();
   if (!origTokens.length && !qRawLow) {
-    return full.slice(0, maxChars).trim();
+    return blocks.slice(0, 6).map((blk, idx) => ({ idx, blk, sc: idx === 0 ? 2 : 1 }));
   }
 
-  const scored = blocks
+  return blocks
     .map((blk, idx) => {
       const low = normalizeCommaNumsJs(blk).toLowerCase();
-      let sc = idx === 0 ? 1.5 : 0;
+      const words = new Set(splitLexWords(low));
+      // Boilerplate guard: down-weight blocks composed mostly of raw URLs or short headers
+      const nonUrlChars = low.replace(/https?:\/\/\S+/g, "").trim().length;
+      const isBoilerplate = nonUrlChars < 24 || /^#+\s*(?:🔗\s*)?related\b/i.test(blk);
+      let sc = idx === 0 && !isBoilerplate ? 1.0 : 0;
       if (qRawLow.length >= 4 && low.includes(qRawLow)) sc += 20;
+
+      let matchedOrig = 0;
       for (const t of origTokens) {
-        if (low.includes(t)) sc += 3;
+        if (words.has(t)) {
+          sc += 4.0;
+          matchedOrig += 1;
+        } else if (low.includes(t) || (t.length >= 5 && low.includes(simpleStem(t)))) {
+          sc += 2.2;
+          matchedOrig += 0.7;
+        }
       }
       for (const t of synTokens) {
-        if (low.includes(t)) sc += 1;
+        if (words.has(t) || low.includes(t)) sc += 1.0;
       }
-      if (/thought[_ ]?shift|bottleneck|trap|speed[_ ]?drill/i.test(blk)) sc += 1.2;
+      if (sc > 0 && origTokens.length > 1) {
+        sc *= 0.65 + 0.5 * (matchedOrig / origTokens.length);
+      }
+      if (/thought[_ ]?shift|user[_ ]?trap|bottleneck|speed[_ ]?drill|\[track/i.test(blk)) sc += 1.6;
+      if (isBoilerplate) sc *= 0.25;
       return { idx, blk, sc };
     })
     .filter(b => b.sc > 0)
     .sort((a, b) => b.sc - a.sc || a.idx - b.idx);
+}
 
+/**
+ * Pattern D Stage-3 Fine-Grained Block & Sentence Isolation for RAG:
+ * Ranks Q#/section blocks via hybrid TF-saturated + cognitive signals with boilerplate damping,
+ * and trims oversized winning blocks to top matching sentences/lines (~67% token savings).
+ */
+export function sliceAnchorBlock(mdText, anchorOrQuery = "", maxChars = 4800) {
+  const full = String(mdText || "").trim();
+  if (!full || full.length <= maxChars) return full;
+
+  const { origTokens, synTokens } = tokenizeQuery(anchorOrQuery);
+  const qRawLow = String(anchorOrQuery || "").trim().toLowerCase();
+  if (!origTokens.length && !qRawLow) {
+    return full.slice(0, maxChars).trim();
+  }
+
+  const scored = scoreAnchorBlocks(full, anchorOrQuery);
   const picked = [];
   let used = 0;
+  const maxSingleBlock = Math.max(400, Math.floor(maxChars * 0.55));
   for (const item of scored) {
-    if (used + item.blk.length + 2 > maxChars) {
-      if (!picked.length) picked.push(item.blk.slice(0, maxChars).trim());
+    const candidateBlk =
+      item.blk.length > maxSingleBlock && origTokens.length
+        ? isolateSentencesInBlock(item.blk, origTokens, synTokens, qRawLow, Math.min(maxSingleBlock, maxChars - used))
+        : item.blk;
+    if (used + candidateBlk.length + 2 > maxChars) {
+      if (!picked.length) picked.push(candidateBlk.slice(0, maxChars).trim());
       continue;
     }
-    picked.push(item.blk);
-    used += item.blk.length + 2;
+    picked.push(candidateBlk);
+    used += candidateBlk.length + 2;
     if (used >= maxChars * 0.92) break;
   }
   if (!picked.length) return full.slice(0, maxChars).trim();
   return picked.join("\n\n").slice(0, maxChars).trim();
+}
+
+export function extractPackExcerpts(mdText, queryOrTokens = "", maxExcerpts = 5) {
+  const q = Array.isArray(queryOrTokens) ? queryOrTokens.join(" ") : String(queryOrTokens || "");
+  const ranked = scoreAnchorBlocks(mdText, q);
+  return ranked.slice(0, maxExcerpts).map(r => r.blk.slice(0, 900).trim());
 }
 
 export const AI_STUDIO_ANSWER_PROMPT =
