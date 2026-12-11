@@ -17,6 +17,10 @@
 /*.py
 /server.js
 /server-keys.mjs
+/server-jobs.mjs
+/server-kb-tools.mjs
+/wrangler.toml
+/metadata.json
 /package.json
 /package-lock.json
 /bun.lock

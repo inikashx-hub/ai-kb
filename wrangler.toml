@@ -1,0 +1,37 @@
+name = "ai-kb"
+main = "workers/worker-workspace/worker.mjs"
+compatibility_date = "2026-12-01"
+
+# Serves the root static site alongside Worker 1 while respecting .assetsignore
+[assets]
+directory = "."
+binding = "ASSETS"
+
+[vars]
+PAGES_ORIGIN = "https://inikashx-hub.github.io/ai-kb"
+B2_VAULT_URL = "https://ai-kb-b2.inikashx.workers.dev"
+WORKSPACE_ID = "default-workspace"
+ALLOWED_ORIGINS = "https://ai-kb.inikashx.workers.dev,https://inikashx-hub.github.io"
+
+# Private Service Binding to Worker 2 (zero-latency internal B2+KV calls)
+[[services]]
+binding = "B2_VAULT"
+service = "ai-kb-b2"
+
+# SQLite-backed Durable Object (available on Cloudflare Workers Free tier)
+[[durable_objects.bindings]]
+name = "WORKSPACE_DO"
+class_name = "WorkspaceDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorkspaceDO"]
+
+# Daily 06:00 IST (00:30 UTC) scheduled Coordinator brief & daily B2 workspace backup
+[triggers]
+crons = ["30 0 * * *"]
+
+# Add these encrypted secrets in Cloudflare Dashboard (ai-kb -> Settings -> Variables and Secrets):
+# - WORKSPACE_AUTH_SECRET (Bearer token used by your client for workspace sync & background jobs)
+# - VAULT_SECRET          (Must match Worker 2 ai-kb-b2's VAULT_SECRET)
+# - GEMINI_API_KEY        (plus optional GEMINI_API_KEY_1..8 or GEMINI_API_KEYS)

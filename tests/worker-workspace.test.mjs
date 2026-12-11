@@ -197,10 +197,22 @@ test("Worker 1: enforces Bearer auth (fail-closed 503/401), strict CORS, public 
   assert.equal(healthJson.geminiConfigured, true);
   assert.equal(healthJson.vaultConfigured, true);
 
-  // 2. Pages passthrough
+  // 2. Pages & Workers Static Assets passthrough
   const page = await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/"), env);
   assert.equal(page.status, 200);
   assert.equal(await page.text(), "Fetched:https://inikashx-hub.github.io/ai-kb/index.html");
+
+  const assetsPage = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/web/app.js"),
+    {
+      ...env,
+      ASSETS: {
+        fetch: async (req) => new Response(`Asset:${new URL(req.url).pathname}`, { status: 200 }),
+      },
+    }
+  );
+  assert.equal(assetsPage.status, 200);
+  assert.equal(await assetsPage.text(), "Asset:/web/app.js");
 
   // 3. Fail-closed 503 if WORKSPACE_AUTH_SECRET missing
   const r503 = await worker.fetch(

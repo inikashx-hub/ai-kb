@@ -38,16 +38,19 @@ npx wrangler deploy
 
 ### 2. Deploy Worker 1 (`ai-kb`)
 
-Edit `workers/worker-workspace/wrangler.toml`:
-- Verify `PAGES_ORIGIN`, `B2_VAULT_URL`, `ALLOWED_ORIGINS`, and the `[[services]]` binding (`B2_VAULT -> ai-kb-b2`).
+If deploying via **Cloudflare Workers Builds** (Git-connected `ai-kb` Worker), the root `/wrangler.toml` is used automatically—it bundles `workers/worker-workspace/worker.mjs` together with the root static site (`[assets]`), `WorkspaceDO`, the `B2_VAULT` service binding, and the daily Cron trigger.
 
-Set secrets (using the **exact same `VAULT_SECRET`**):
+If deploying standalone (proxying `PAGES_ORIGIN` without static assets), use `workers/worker-workspace/wrangler.toml`:
 ```bash
 cd workers/worker-workspace
+npx wrangler deploy
+```
+
+Set secrets on `ai-kb` in the Cloudflare Dashboard (**Settings → Variables and Secrets**) or via CLI (using the **exact same `VAULT_SECRET`** as Worker 2):
+```bash
 npx wrangler secret put WORKSPACE_AUTH_SECRET
 npx wrangler secret put VAULT_SECRET
 npx wrangler secret put GEMINI_API_KEY
-npx wrangler deploy
 ```
 
 Optional extra Gemini keys for higher parallel worker throughput:
