@@ -1,6 +1,72 @@
 {
-  "last_generated_date": "2026-12-10",
+  "last_generated_date": "2026-12-11",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-11",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Interview & Group Exercise Conversation Initiation Drill",
+      "date": "2026-12-11",
+      "topics": [
+        "Group Exercise Opening Strategies",
+        "PREP and OBQ Frameworks",
+        "Rural Digital Onboarding vs Financial Inclusion",
+        "RBI Repo Rate Holds and Commercial Bank Liquidity"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-11.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-11.mp3",
+      "transcript": [
+        "Panelist: Welcome to today's SBI PO interview audio drill. Today, we are focusing on how to initiate Group Exercises and personal interview responses with structured clarity and immediate executive authority.",
+        "Coach: Making a powerful first impression is critical for the SBI panel. We will demonstrate how to use the PREP and Observation-Bridge-Question frameworks to craft sharp, two-sentence conversation openers.",
+        "Panelist: Here is your first Group Exercise prompt: Should public sector banks completely digitize their rural customer onboarding operations? Pause the recording right now and speak your two-sentence opening statement.",
+        "Coach: Here is a model PREP opener: While digital onboarding significantly improves operational speed, public sector banks must sustain a hybrid model to protect financial inclusion in rural regions. Therefore, pairing mobile applications with local business correspondents delivers scalable and inclusive banking growth.",
+        "Panelist: Now let us move to your second current-affairs prompt: How do Reserve Bank of India repo rate holds impact commercial bank liquidity and overall loan growth? Pause and deliver your opener now.",
+        "Coach: Here is a model Observation-Bridge-Question opener: The Reserve Bank of India recently maintained repo rates to control core inflation while sustaining credit demand across key sectors. How can commercial banks like State Bank of India effectively protect their net interest margins under these tighter liquidity conditions?",
+        "Panelist: That technique instantly elevates a candidate from passive participant to discussion leader. What is the biggest error candidates make when opening a topic under pressure?",
+        "Coach: The biggest mistake is wasting precious seconds on filler phrases like in my humble opinion I feel. Always state your direct point in sentence one, and link it to evidence or a strategic question in sentence two.",
+        "Panelist: Spot on. Structured opening statements signal to the panel that you possess strong logical reasoning, concise verbal ability, and genuine banking domain knowledge.",
+        "Coach: Keep practicing these two-sentence frameworks daily. With consistent drill repetitions, you will confidently take charge of any Group Exercise or panel interview question."
+      ],
+      "size_kb": 787.3,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-11.mp3"
+    },
+    {
+      "id": "daily-briefing-2026-12-11",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Daily Strategy & Trap Drill Mastery",
+      "date": "2026-12-11",
+      "topics": [
+        "Quant Mains Data Sufficiency",
+        "Reasoning Syllogism Cognitive Traps",
+        "English Inversion & Auxiliary Verbs",
+        "Comparative Adjective Logic"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-11.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-11.mp3",
+      "transcript": [
+        "Host: Welcome back to the SBI PO 2027 daily practice podcast! With two hundred forty-seven days remaining until Prelims, we are diving deep into Phase One foundation concepts today. Mentor, what is our high-signal focus for this session?",
+        "Mentor: Hello everyone. Today we are eliminating critical cognitive traps. Before jumping into new mock tests, you must train your brain on five-second optimal triggers for Data Sufficiency, tricky Syllogisms, and strict English grammar rules.",
+        "Host: Let us unpack Quant first. In today's Mains Data Sufficiency drill, we solved quadratic equations for variables x and y. Why was combining both statements together still insufficient to determine if x is strictly greater than y?",
+        "Mentor: Because statement one yields x values of two and three, whereas statement two yields y values of three and four. Since x can equal three while y equals three, or x can be two while y is four, no single inequality holds.",
+        "Host: That overlapping roots trap gets so many aspirants! Moving to Reasoning syllogisms, how do we evaluate the conclusion 'some A can never be D' when we know only a few A are B?",
+        "Mentor: Since all B are inside C, and no C is D, that specific portion of A which overlaps with B can never touch D. Thus, 'some A can never be D' is a definite truth, not a mere possibility.",
+        "Host: That makes complete sense. In English, we spotted a classic auxiliary inversion error: 'Not only did the Reserve Bank of India lowered the repo rate'. What is the structural fix here?",
+        "Mentor: Whenever you invert using the auxiliary verb 'did', the main verb must strictly revert to its base form 'lower', rather than the past tense 'lowered'. Never double-count the past tense in inverted structures.",
+        "Host: We also reviewed key comparative modifier rules, such as using 'that of' when comparing climates between cities, and inserting 'other' when making exclusive comparisons like 'more precious than any other metal'.",
+        "Mentor: Spot on. If you internalize these exact thought-process shifts during Phase One, you will avoid high-pressure traps on exam day. Clear your due revision drills daily and keep building concept depth!"
+      ],
+      "size_kb": 804.2,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-11.mp3"
+    },
     {
       "id": "interview-drill-2026-12-10",
       "kind": "interview",
@@ -69,5 +135,5 @@
       "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-10.mp3"
     }
   ],
-  "updated_at": "2026-12-10T14:02:51Z"
+  "updated_at": "2026-12-11T11:53:27Z"
 }

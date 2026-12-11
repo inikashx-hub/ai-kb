@@ -1,54 +1,54 @@
 {
-  "date": "2026-12-09",
-  "model": "gemini-3.8-flash:medium",
+  "date": "2026-12-11",
+  "model": "gemini-3.6-flash:high",
   "items": [
     {
-      "id": "SBI-INT-001",
-      "category": "Banking Operations & Risk",
-      "title": "NPA Compression vs. Credit Growth Reality",
-      "framework": "Acknowledge Context -> Root-Cause Distinction -> Bank Prudence Approach",
-      "prompt": "If a bank's Gross NPA ratio drops from 4% to 3.2% while total advances expand by 25%, has asset quality genuinely improved or is it an optical denominator illusion? How would you verify this as an SBI Credit Officer?",
-      "sample_opener": "Sir, mathematically, a 25% balance sheet expansion can suppress the GNPA ratio without a single rupee of recovery or upgrade. As a credit officer, I would detach the denominator and audit three absolute metrics: gross slippage ratio, write-offs versus cash recoveries, and SMA-1/2 trends."
+      "id": "interview_01",
+      "category": "Personal / HR Strategy",
+      "title": "Transitioning Generalist Skills to High-Stakes Public Banking",
+      "framework": "STAR (Situation, Task, Action, Result)",
+      "prompt": "You are competing against candidates with specialized Finance and Economics degrees. Why should SBI choose you over someone with a pure Banking background?",
+      "sample_opener": "Members of the panel, while a specialized degree provides theoretical grounding, SBI PO requires adaptiveness, cross-functional execution, and rapid problem-solving across diverse rural and urban operating conditions. My background has equipped me with..."
     },
     {
-      "id": "SBI-INT-002",
-      "category": "Digital Banking & Inclusion",
-      "title": "YONO Expansion vs. Branch Rationalization",
-      "framework": "Phygital Balance -> Demographic Nuance -> Operational Efficiency",
-      "prompt": "With YONO handling over 60% of retail asset acquisitions, should SBI aggressively shut rural/semi-urban branches to cut operational costs?",
-      "sample_opener": "I would advise against outright branch closures in semi-urban and rural areas. For SBI, the brick-and-mortar branch serves as a trust anchor and a hub for complex agri-credit and dispute handling; the viable strategy is transforming physical branches into lean, advisory-driven 'phygital' touchpoints rather than shuttering them."
+      "id": "interview_02",
+      "category": "Banking Awareness & Policy",
+      "title": "SDF vs. Traditional Tri-Party Repo Operations",
+      "framework": "Compare-Contrast-Impact Framework",
+      "prompt": "The RBI introduced the Standing Deposit Facility (SDF) as the LAF floor. How does SDF differ technically from the reverse repo mechanism, and why is collateral-free liquidity absorption advantageous for the central bank?",
+      "sample_opener": "Sir/Madam, the critical structural distinction lies in collateral requirement. Unlike Reverse Repo, where RBI must pledge Government Securities to absorb liquidity, SDF allows the central bank to absorb surplus liquidity without lock-in of G-Secs, thereby giving RBI unlimited operational flexibility..."
     },
     {
-      "id": "SBI-INT-003",
-      "category": "Monetary Policy & Macroeconomics",
-      "title": "Transmission of Repo Rate Cuts",
-      "framework": "Mechanism Analysis -> Net Interest Margin (NIM) Impact -> Structural Impediments",
-      "prompt": "When the RBI cuts the policy repo rate, why do public sector banks often hesitate to immediately pass on the full benefit to term deposit and lending rates?",
-      "sample_opener": "The delay stems primarily from the liability side of bank balance sheets. While external benchmark lending rates (EBLR) reset immediately on loans, term deposits are locked at contracted rates for fixed tenures, meaning a swift cut in lending rates squeezes the bank's Net Interest Margin until high-cost deposits mature."
+      "id": "interview_03",
+      "category": "Macroeconomics / Financial Sector Issues",
+      "title": "Managing Risk in Rapidly Expanding Retail & Unsecured Credit",
+      "framework": "Risk-Reward-Regulation Balance",
+      "prompt": "Regulators have raised risk weights on unsecured retail loans due to overheating concerns. How should a Branch Manager at SBI balance retail business targets with asset quality preservation?",
+      "sample_opener": "Respected panel, growth must never come at the cost of asset quality. As a Branch Manager, my approach to achieving retail credit targets while containing delinquency risk would rest on three pillars: strict pre-sanction diligence, leveraging automated credit bureau triggers, and early warning indicator tracking..."
     },
     {
-      "id": "SBI-INT-004",
-      "category": "Situational / Branch Leadership",
-      "title": "Managing High-Value Defaulter with Political Clout",
-      "framework": "Regulatory Duty -> Escalation Protocol -> Documented Transparency",
-      "prompt": "You are a Branch Manager at an SBI branch. A prominent local enterprise with significant political leverage defaults and demands an unrecorded rollover while threatening local disruption. How do you respond?",
-      "sample_opener": "I would handle this strictly through the lens of regulatory compliance and documented communication. I would politely but firmly convey that loan restructuring is governed strictly by board-approved RBI prudential frameworks, document every interaction on official record, and immediately escalate the security concern to our Regional Business Office."
+      "id": "interview_04",
+      "category": "Group Exercise / Conversation Initiation",
+      "title": "FinTech Partnerships vs. In-House Core Banking R&D",
+      "framework": "Pros-Cons-Synthesis Initiation",
+      "prompt": "Initiate a Group Discussion on the topic: 'Should Public Sector Banks build proprietary digital ecosystems like YONO or partner extensively with Third-Party FinTechs?'",
+      "sample_opener": "Good morning team. Today's topic presents a vital strategic fork for Indian banking. While in-house platforms like SBI YONO offer complete data sovereignty and trust, FinTech partnerships bring rapid innovation and niche customer acquisition agility. I propose we structure our discussion around Security, Speed to Market, and Customer Retention..."
     },
     {
-      "id": "SBI-INT-005",
-      "category": "Priority Sector Lending & Ethics",
-      "title": "Achieving SMF PSL Targets Under Pressure",
-      "framework": "Target Compliance -> Credit Underwriting Integrity -> Sustainable Origination",
-      "prompt": "Your branch is falling short of its 10% Small & Marginal Farmer (SMF) PSL sub-target three weeks before the financial year-end. Your regional office insists on immediate compliance. Do you relax collateral/verification checks or take an alternative route?",
-      "sample_opener": "Credit quality cannot be compromised for quarterly PSL targets, as unhedged slippages create larger provisioning shocks later. My immediate action would be to tap existing Self-Help Groups (SHGs) and Kisan Credit Card (KCC) renewal pipelines, while recommending that the treasury acquire Priority Sector Lending Certificates (PSLCs) to bridge shortfalls compliantly."
+      "id": "interview_05",
+      "category": "Situational & Ethical Scenario",
+      "title": "Handling High-Value Pressure Loans Near Quarter-End",
+      "framework": "Ethics-Compliance-Escalation Model",
+      "prompt": "A major corporate client threatens to move their multi-crore salary account to a private bank unless you immediately approve a credit limit relaxation that bypasses standard compliance documentation. How do you handle this?",
+      "sample_opener": "Sir/Madam, I would maintain absolute professional calm and refuse to compromise on core risk compliance guidelines. My first step would be to politely explain to the client that standard documentation protects both their legal standing and the bank's fiduciary duty..."
     },
     {
-      "id": "SBI-INT-006",
-      "category": "Group Exercise / Ice-Breaker",
-      "title": "Fintech Collaboration vs. In-house Core Development",
-      "framework": "Strategic Trade-off -> Security & Sovereignty -> Speed to Market",
-      "prompt": "In a Group Discussion on 'Fintech Partnerships vs. In-House Technology Development for PSBs', how would you frame the opening statement to anchor the discussion?",
-      "sample_opener": "Good morning peers. The question before us isn't an 'either/or' proposition, but a strategic division of labor: banks like SBI must maintain sovereign control over core banking architecture and customer data, while leveraging agile fintech partnerships at the customer interface layer to reduce time-to-market."
+      "id": "interview_06",
+      "category": "Banking Tech & Digital Transformation",
+      "title": "Central Bank Digital Currency (e-Rupee) vs. Existing UPI Ecosystem",
+      "framework": "Architecture-Utility-Future Outlook",
+      "prompt": "If India already has the world's most efficient instant payment system in UPI, why is the RBI actively pushing the digital Rupee (CBDC-R)?",
+      "sample_opener": "Members of the panel, while UPI is a payment transfer rail operating between bank accounts, CBDC is legal tender itself—a digital bank note. The push for CBDC addresses currency management costs, settlement finality without intermediary bank liability, and programmable cross-border capabilities..."
     }
   ]
 }
