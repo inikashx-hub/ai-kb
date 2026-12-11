@@ -1,246 +1,120 @@
-# Subject Pack: distilled-kb-patterns (Part 5/12 · Oldest-First)
+# Subject Pack: distilled-kb-patterns (Part 5/11 · Oldest-First)
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch06-awards-honours-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | #2: Evolution of Examiner Focus: | Q2: Question-Setting Archetypes & Exact Share | #4: Archetype 1: Deep Anatomy of Nobel Prizes (19 Qs |… | #5: Archetype 2: National Civilian, Science & Gallantry… | #6: Archetype 3: Literary Honours: Language, Prize Money… | #7: Archetype 4: Cinema & Entertainment Granularities… | #8: Archetype 5: Corporate, Banking, Governance &… | #9: Archetype 6: Global Sports, Laurels & Individual… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q1: SBI PO Mains & IBPS PO Mains (High Complexity) | Q2: SBI Clerk Mains & IBPS Clerk Mains (Granular Nuance… | Q3: RRB Officer Scale-I & Office Assistant (Breadth &… | Q4: Recurring Examiner Traps & Elimination Rules | #15: Trap 1: The "Original vs. Translated" Language Trap | #16: Trap 2: The "Subject Equivalence" Static Trap | #17: Trap 3: The Posthumous Civilian Award Policy Trap | #18: Trap 4: Direct Recipient vs. Director / Producer… | Q5: High-Yield Revision Checklist | #20: A. The Nobel Prize Master Matrix (Mandatory for SBI… | #21: B. Indian Honors & State Awards Frameworks -->
+## FILE: `distilled/kb/document-bf3fcd-ch08-reports-indices-rankings-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | #2: Key Temporal Shifts (2019–2026) | Q1: From "Who is 1st?" to "Who is NOT in the Top 5 /… | Q2: Rise of Sub-Category Granularity: Cleanliness and… | Q3: Shift Toward Regulatory & Economic Depth… | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Global Rankings — India's Rank & Country/City… | Q2: Domestic Rankings (States, Cities, Institutions &… | Q3: Publishing Organizations & Report–Agency Mapping —… | Q4: Corporate, Brand Valuation & Personality Lists — 21… | Q5: Quantitative Findings, Projections &… | Q6: Index Methodology, Pillars, Grades &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "NOT in Top 5" Trap (Most Frequent 2022–2026… | Q2: Population-Bracket & Category Confusion in Domestic… | Q3: Look-Alike Publishing Agencies: | Q4: Pillar / Parameter / Score-Band / Base-Year Traps: | Q5: Global vs. Indian Sub-Continent / BRICS Framing: | Q5: High-Yield Revision Checklist -->
 
-# Pattern Analysis: 6. Awards & Honours (document)
-
----
+# Pattern Analysis: 8. Reports, Indices & Rankings (document)
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-The **Awards & Honours** chapter accounts for **134 questions** across the 2019–2026 banking examination cycle. While 2019 represents an expansive baseline (62 questions across multi-tier exams), the contemporary pattern (2022–2026, comprising 63 questions) shows an intentional shift by IBPS, SBI, and RRB exam boards away from superficial "Who won X?" headlines toward deep structural interrogation.
+Reports, Indices & Rankings is a consistently high-yield General Awareness chapter comprising **166 questions** across 2019–2026.
 
-```
-+-----------------------------------------------------------------------------------+
-| Year  | Total Qs | Distribution by Key Themes & Exam Focus                        |
-+-----------------------------------------------------------------------------------+
-| 2026  |    7     | Venue changes (Q1), Category exclusion/Static GK (Q3, Q5, Q7), |
-|       |          | Global banking awards (Q6), Film & Youth awards (Q2, Q4)       |
-+-----------------------------------------------------------------------------------+
-| 2025  |    8     | Civilian award rules (Q8), Rashtriya Vigyan Puraskar (Q9),     |
-|       |          | Golden Globe (Q10), Pulitzer (Q11), Field/Static Nobel (Q12-14)|
-+-----------------------------------------------------------------------------------+
-| 2024  |   14     | Booker prize money (Q18), National film sub-tiers (Q16),       |
-|       |          | Oscar director (Q19), Corporate/Skytrax/Sports (Q20, Q25, Q28),|
-|       |          | Foreign Padma awardee field (Q23), Copley/Higgs boson (Q22, Q27|
-+-----------------------------------------------------------------------------------+
-| 2023  |   18     | International Booker translation origin (Q32), JCB original    |
-|       |          | language (Q46), Attosecond scale math (Q47), Fed Reserve link   |
-|       |          | to Nobel (Q42), Padma history/statistics (Q36, Q39)             |
-+-----------------------------------------------------------------------------------+
-| 2022  |   16     | Nobel citation reasoning (Q53), Fields Medal (Q52), Architect  |
-|       |          | award awarding body (Q55, Q62), First para-athlete Padma (Q49) |
-+-----------------------------------------------------------------------------------+
-| 2021  |    7     | Retrospective Nobel year (Q67), Cannes sub-category (Q69),      |
-|       |          | WFP Nobel Peace (Q68), Laureus (Q70), Ramanujan Prize (Q65)    |
-+-----------------------------------------------------------------------------------+
-| 2020  |    2     | Core science & literature Nobel laureates (Q71, Q72)           |
-+-----------------------------------------------------------------------------------+
-| 2019  |   62     | Magsaysay (Q80, Q101, Q106), Foreign civilian honours (Q85,   |
-|       |          | Q87, Q94), Literature (Q96, Q99, Q108), Cinema & Corporate     |
-+-----------------------------------------------------------------------------------+
-```
+| Year | Question Count | Share of Chapter | Q# Range | Dominant Thematic Focus |
+| :--- | :---: | :---: | :--- | :--- |
+| **2019** | 38 | 22.9% | Q129–Q166 | Direct global toppers, publishing agencies, NITI Aayog Health/Innovation, NIRF/QS |
+| **2020** | 13 | 7.8% | Q116–Q128 | Cleanliness (Swachh Survekshan), Fortune/BrandZ/Hurun lists, EASE themes |
+| **2021** | 22 | 13.3% | Q94–Q115 | Global Hunger/Cybersecurity/CPI, Education (PGI, AISHE), PLFS & SDG score bands |
+| **2022** | 24 | 14.5% | Q70–Q93 | NFHS-5 metrics, UN/WEF/ILO reports, "NOT in Top 5" state/institute eliminations |
+| **2023** | 24 | 14.5% | Q46–Q69 | Swachh Survekshan sub-categories, Hurun/Forbes lists, LEADS/Export/MPI |
+| **2024** | 15 | 9.0% | Q31–Q45 | Startup Ranking categories, Brand Finance/TIME100, Silver/Loan/SDG state ranks |
+| **2025** | 24 | 14.5% | Q7–Q30 | Index pillars/parameters (LEADS, LPI), AI/B-Ready/S&P rating, Swachh Vayu/Survekshan |
+| **2026** | 6 | 3.6% | Q1–Q6 | Swachh Vayu 2026, IMF WEO, World Bank GEP, SDG Top-5 elimination, Maritime |
 
-### Evolution of Examiner Focus:
-* **2019–2021 (Direct Recipient Phase):** Focus rested heavily on names of winners (e.g., Ravish Kumar for Ramon Magsaysay in Q80, Q101; Amitabh Bachchan for Dadasaheb Phalke in Q81; Virat Kohli in Q104, Q129).
-* **2022–2024 (Contextual & Semantic Deep-Dives):** Examiners pivoted to peripheral details: the awarding country (Q37, Q62), original language of translated books (Q32, Q46), financial prize amounts (Q18), and precise scientific discoveries (Q22, Q27, Q47, Q53).
-* **2025–2026 (Structural Rules, Institutional Origins & Venues):** Tests now focus on technical criteria, such as procedural rules of civilian awards (Q8), category exclusions (Q7, Q14), venue relocations breaking historic precedent (Q1), and newly consolidated national frameworks like the Rashtriya Vigyan Puraskar (Q9).
+### Key Temporal Shifts (2019–2026)
+1. **From "Who is 1st?" to "Who is NOT in the Top 5 / Which is NOT a Pillar?":** In 2019–2020, examiners mostly asked straightforward 1st-rank or publishing-agency questions (e.g., Q129, Q136, Q145, Q153). From 2022 onward, negative-filter and structural questions surged (Q5, Q15, Q19, Q27, Q31, Q41, Q57, Q58, Q65, Q68, Q82, Q83).
+2. **Rise of Sub-Category Granularity:** Cleanliness and startup rankings evolved from simple state/city toppers (Q117 Indore, Q153 Andhra Pradesh) to population-bracket and category-specific questions—such as >10 lakh vs. 3–10 lakh cities (Q1, Q16, Q21, Q64), >100 ULBs (Q65), and Category B States in Startup Rankings (Q32, Q63).
+3. **Shift Toward Regulatory & Economic Depth (2024–2026):** Recent papers increasingly test sovereign credit ratings (Q7 S&P BBB), IMF/World Bank flagship projections and new indices (Q2 WEO, Q4 GEP, Q9 IMF Digital Payments, Q23 World Bank B-Ready), and sector-specific rankings like maritime seafarers (Q6), battery energy storage readiness (Q26), and AI roadmaps (Q24).
 
 ---
 
-## 2. Question-Setting Archetypes & Exact Share
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
 
-Analysis of all 134 questions reveals **six predominant archetypes**:
+All **166 questions** divide into six mutually exclusive archetypes:
 
-```
-+-----------------------------------------------------------------------------+
-| Archetype                                        | Q Count | % Share (N=134)|
-+-----------------------------------------------------------------------------+
-| 1. Deep Anatomy of Nobel Prizes                  |   19    |     14.2%      |
-| 2. National Civilian, Science & Gallantry Awards |   19    |     14.2%      |
-| 3. Literary Honours: Language, Money & Translators|  13    |      9.7%      |
-| 4. Cinema & Entertainment Granularities          |   21    |     15.7%      |
-| 5. Corporate, Banking, Governance & Institutional|   19    |     14.2%      |
-| 6. Global Sports, Laurels & Individual Honors    |   43    |     32.1%      |
-+-----------------------------------------------------------------------------+
-```
+1. **Global Rankings — India's Rank & Country/City Toppers — 52 Qs (31.3%)**
+   * *India's Global Rank:* Q6 (2nd in seafarers), Q10 (9th in GFRA 2025), Q22 (130th HDI), Q25 (38th GII 2025), Q29 (AI rank), Q48 (4th Crude Oil Refining), Q69 (1st Crypto Adoption), Q72 (43rd IIP Index), Q91 (2nd Steel), Q95 (3rd Energy Consumer), Q97 (10th Cybersecurity), Q103 (2nd in BRICS Competitiveness), Q108 (94th Hunger), Q119 (105th Economic Freedom), Q138 (2nd Heritage ASPAC), Q142 (141st Peace), Q152 (78th Corruption).
+   * *Global Country/City/Region Toppers & Eliminations:* Q5 (Austria not in SDG Top 5), Q12 (USA NRI), Q14 (Smart City Top 5), Q18 (Mumbai Power City), Q20/Q129/Q142 (Iceland Peace), Q30 (startup-friendly), Q31 (Competitiveness Top 5), Q33 (Nature Conservation), Q40 (QS), Q47 (Gender Gap), Q50/Q62/Q75/Q99 (Liveability—New Delhi, Osaka, Japan), Q54 (Japan Henley), Q55 (Japan auto market), Q57 (Sri Lanka not top 5 remittances), Q70 (Finland Happiness), Q80 (Sri Lanka HDI sub-continent), Q89 (China Hurun), Q92 (MENA Inequality), Q96 (India OECD migrants), Q101 (Delhi), Q104 (New Zealand & Denmark CPI), Q106 (Denmark Digital Quality), Q113 (Pakistan behind India), Q115 (South Korea fertility), Q134 (Hong Kong), Q145 (Norway HDI), Q146 (Sweden Internet), Q147 (India Nutrition), Q151 (Statue of Unity & Soho House), Q156 (India Migrant Stock), Q166 (India 9.8 GB/month).
 
-```
-           DISTRIBUTION OF QUESTION ARCHETYPES (134 Qs)
-  +-------------------------------------------------------+
-  | Global Sports, Laurels & Misc Honors  [32.1%] ======= |
-  | Cinema & Entertainment Granularities  [15.7%] ====    |
-  | Nobel Prize Deep Anatomy              [14.2%] ===     |
-  | National Civilian & Science Honors    [14.2%] ===     |
-  | Corporate, Banking & Governance       [14.2%] ===     |
-  | Literary Honours (Deep Details)       [9.7%]  ==      |
-  +-------------------------------------------------------+
-```
+2. **Domestic Rankings (States, Cities, Institutions & Banks) — 37 Qs (22.3%)**
+   * *Swachh Survekshan / Vayu:* Q1 (Lucknow), Q8 (Swachh Vayu), Q16 (Navi Mumbai, Indore, Surat), Q21 (3–10 lakh category), Q56/Q124 (Surat), Q64 (MP), Q65 (MP not in Top 5 >100 ULBs), Q67 (Andaman & Nicobar), Q117 (Indore), Q154 (Jaipur railway station).
+   * *NITI Aayog & Central Ministry Indices:* Q13 (SDG 7 states), Q26 (Maharashtra battery storage), Q32 (Himachal Startup Cat B), Q38 (Uttarakhand & Kerala SDG), Q41 (Startup Ranking categories), Q46 (Tamil Nadu Export), Q51/Q88 (MPI—Bihar etc.), Q59 (Kerala LEADS), Q77 (Odisha, UP, AP—NFSA), Q82 (Karnataka not Top 5 Health), Q105 (Maharashtra Justice), Q109 (5 states PGI), Q133/Q140 (Kerala Health), Q153 (Andhra Pradesh EoDB), Q157 (Karnataka Innovation).
+   * *Educational & Banking Rankings:* Q27 (NIRF Top 10), Q34 (NLSU Bengaluru), Q83 (IIT Kharagpur not Top 5 ARIIA), Q84 (Union Bank 3rd EASE 4.0), Q130 (3 Indian univs QS), Q135/Q143 (IIT-Madras), Q141 (IIT Bombay), Q162 (HDFC Bank Forbes).
 
----
+3. **Publishing Organizations & Report–Agency Mapping — 29 Qs (17.5%)**
+   * *International Bodies:* Q4 (World Bank—GEP), Q9 (IMF—Digital Payments), Q10 (FAO—GFRA), Q17 (WRI—Global Forest Watch), Q23 (World Bank—B-Ready), Q28/Q136/Q144 (IMF—GFSR & WEO), Q37/Q85/Q118/Q150 (WEF—Global Risks, Future of Jobs, Travel & Tourism), Q60 (GII—WIPO vs. WHO trap), Q71 (FAO + NITI Aayog), Q73/Q161 (ILO—WESO, Warmer Planet), Q81 (UNCTAD), Q127 (WMO), Q137 (UNDP—MPI), Q155/Q159 (UNICEF), Q160 (UNESCO).
+   * *Domestic Bodies:* Q3 (NWIC), Q24 (NITI Aayog—AI Roadmap), Q45 (NHAI & ISRO—Green Cover), Q49 (HDFC Pension—NPS), Q63 (Ministry of Commerce), Q100 (NABARD—NAFIS), Q123 (PCI + PwC), Q149 (Planning Commission 2001).
 
-### Archetype 1: Deep Anatomy of Nobel Prizes (19 Qs | 14.2%)
-Examiners treat the Nobel Prize as a multi-dimensional topic, rarely asking just for the laureate's name:
-* **Theoretical Reason / Scientific Rationale:** Q22 and Q27 (Peter Higgs and the God particle/Copley Medal); Q47 (SBI PO Mains 2023 asking the exact mathematical value of an attosecond: $10^{-18}$ seconds); Q53 (IBPS PO Mains 2022 asking the exact research topic: "banks and financial crises"); Q116 (Lithium-ion batteries); Q128 (Cells sensing oxygen).
-* **Institutional / Professional Background:** Q42 (SBI Clerk Mains 2023 probing that Ben S. Bernanke was former Chairman of the Federal Reserve).
-* **Nationality / Affiliation:** Q41 (Ales Bialiatski from Belarus); Q44 (Anton Zeilinger from Austria, John Clauser from USA); Q122 (Peter Handke from Austria).
-* **Category Exclusions & Static Nuance:** Q7 (SBI PO Mains 2026) and Q14 (SBI Clerk Mains 2025) checking non-existent Nobel fields (Mathematics); Q57 (IBPS RRB PO 2022) testing Sveriges Riksbank Memorial category; Q13 (SBI Clerk Mains 2025) identifying who never won (Satyajit Ray); Q67 (Kailash Satyarthi’s award year: 2014); Q45 (Annie Ernaux as the 17th woman laureate).
+4. **Corporate, Brand Valuation & Personality Lists — 21 Qs (12.7%)**
+   * *Corporate & Brand Lists:* Q35 (Amul AAA+), Q36 (Hindustan Zinc 3rd silver), Q39 (RIL & Tata TIME100), Q43 (TCS $43B), Q44 (HSBC offshore loans), Q93 (Kantar Brandz—Tata Tea & Asian Paints), Q94 (TCS 3rd IT), Q107 (Byju's TIME100), Q121 (HDFC Bank BrandZ), Q122 (Reliance Fortune 500), Q163 (Flipkart LinkedIn).
+   * *Rich, Power & Leadership Lists:* Q58 (Nita Ambani not in Forbes 100), Q61 (Falguni Nayar), Q68 (Gautam Adani), Q87 (TIME100 2022), Q90 (Francoise Meyers), Q98 (Nirmala Sitharaman 41st), Q102 (Jacinda Ardern), Q120/Q158 (Shiv Nadar), Q132 (Akshay Kumar).
 
----
+5. **Quantitative Findings, Projections & Demographic/Economic Data — 15 Qs (9.0%)**
+   * Q2 (IMF WEO 3.0%), Q7 (S&P BBB), Q11 (NAFIS Rs 12,698), Q42 (UNFPA 64–65% working age), Q66/Q74 (675M urban pop by 2035), Q78/Q86 (NFHS-5 TFR 2.2 to 2.0), Q110 (AISHE GER 27.1%), Q114 (ILO 22.6% wage fall), Q116 (forest cover 24.39%), Q128 (188M global unemployment), Q131 (245M skilled surplus by 2030), Q139 (NHP health GDP%), Q165 (USD 216.48B–490B unaccounted wealth).
 
-### Archetype 2: National Civilian, Science & Gallantry Frameworks (19 Qs | 14.2%)
-* **Rule-Based & Multi-Statement Testing:** Q8 (IBPS PO Mains 2025 testing Padma award rules: not awarded posthumously except in highly deserving cases/cadence); Q21 (RRB Clerk 2024 testing Jeevan Raksha Padak eligibility statements).
-* **Consolidated & New Frameworks:** Q9 (RRB PO Mains 2025 on Rashtriya Vigyan Puraskar lifetime category: *Vigyan Ratna*); Q31 (Bal Puraskar categories: Sports, Innovation) and Q15.
-* **Recipient Field & Demographics:** Q12 (Sharda Sinha – Arts); Q23 (Rezwana Choudhury Bannya of Bangladesh – Art); Q35; Q36 (LIC AAO 2023 asking total Padma Vibhushan count: 6); Q39 (RBI Assistant 2023 asking exact historical award years for Waheeda Rehman: 1972 & 2011); Q49 (Devendra Jhajharia – first para-athlete Padma Bhushan); Q51 (Swami Sivananda – Yoga); Q59 (Sonu Nigam – Art); Q84 (Bhupen Hazarika); Q93 (Bachendri Pal); Q102 (Total count of Vibhushan + Bhushan in 2019: 18).
-* **Gallantry & Defense:** Q5 (SBI PO Mains 2026 identifying Kirti Chakra as a peacetime gallantry award).
+6. **Index Methodology, Pillars, Grades & Conceptual/Static — 12 Qs (7.2%)**
+   * Q15 (4 pillars of LEADS), Q19 (6 parameters of LPI), Q52 (NFHS indicator), Q53 (Match the following—India Innovation Index), Q76 (PGI-D highest grade "Daksh"), Q79 (NFHS base year 2015–16), Q111 (PLFS duration July–June), Q112 (SDG Performer score 50–64), Q125 (EASE 6 themes), Q126 (EASE 3.0), Q148 (HDI health = life expectancy), Q164 (Gender Gap not dependent on Environmental Degradation).
 
----
-
-### Archetype 3: Literary Honours: Language, Prize Money & Translators (13 Qs | 9.7%)
-Examiners systematically probe the translation chain and operational mechanics:
-* **Original Language:** Q32 (RRB OA 2023: Georgi Gospodinov’s *Time Shelter* originally written in Bulgarian); Q46 (SBI PO Mains 2023: Khalid Jawed's *The Paradise of Food* originally in Urdu).
-* **Financial Value:** Q18 (IBPS PO Mains 2024: Booker Prize cash purse: £50,000).
-* **Author / Book / Award Association:** Q11 (Pulitzer 2024: *Night Watch* by Jayne Anne Phillips); Q92 (Tanuj Solanki); Q96 (*The English Patient*); Q99 (Vyas Samman to Liladhar Jagudi); Q108 & Q114 (Jokha Alharthi of Oman for *Celestial Bodies*); Q121 (RBI Grade B 2019: dual Booker winners *The Testaments* & *Girl, Woman, Other*); Q132 (Amitav Ghosh – 54th Jnanpith).
-
----
-
-### Archetype 4: Cinema & Entertainment Granularities (21 Qs | 15.7%)
-* **Venue & Administrative Shifts:** Q1 (IBPS PO Mains 2026: 72nd National Film Awards held in Ekta Nagar, Gujarat instead of New Delhi).
-* **Directorial & Category Distinctions:** Q4 (SBI PO Mains 2026: *Article 370*); Q16 (IBPS Clerk Mains 2024: Golden Lotus / Swarna Kamal to Sooraj Barjatya); Q19 (IBPS PO Mains 2024: Kiran Rao as director of Oscar entry *Laapataa Ladies*); Q109 (Adinath Kothare directing Marathi film *Paani*).
-* **International Cinema / Festivals:** Q10 (Golden Globes 2025: *The Brutalist*); Q24 (96th Oscars Best Actor: Cillian Murphy); Q34; Q48 (94th Oscars Best Picture: *CODA*); Q69 (SBI Clerk: Payal Kapadia's *Oeil d’or* at Cannes); Q95 & Q115 (*Green Book*); Q113 (Antonio Banderas at Cannes).
-* **Dadasaheb Phalke & Retrospective Film Awards:** Q3 (RRB Clerk 2026 negative elimination: M.R. Radha never won); Q50 (*Pushpa: The Rise*); Q60 (*Shershaah*); Q81 (Amitabh Bachchan).
-
----
-
-### Archetype 5: Corporate, Banking, Governance & Institutional Accolades (19 Qs | 14.2%)
-Examiners prioritize banking/finance-aligned corporate recognitions:
-* **Banking Accolades:** Q6 (SBI PO Mains 2026: DBS Bank named "World's Best Corporate Bank" by *Global Finance*); Q97 (PNB winning Rajbhasha Kirti Award).
-* **PSU & Corporate Honors:** Q20 (RRB Clerk 2024: HAL named Outstanding PSU of the Year by AIMA); Q54 (IBPS PO Mains 2022: Razorpay winning ET Startup of the Year); Q79 (Infosys); Q112 (Bharti AXA).
-* **Governance & Cleanliness Rankings:** Q17 (National Award for e-Governance 2024); Q29 (SBI Clerk Mains 2024: Swachh Survekshan 2023 Best Performing States: MP 2nd, Chhattisgarh 3rd); Q58 (Republic Day Parade Best Ministry: MoE & MoCA).
-* **Aviation & Infrastructure Quality:** Q25 (RRB Clerk 2024: Hyderabad Skytrax Best Airport Staff); Q66 (Cochin International ACI Roll of Excellence).
-
----
-
-### Archetype 6: Global Sports, Laurels & Individual Honors (43 Qs | 32.1%)
-* **Equivalent "Nobels":** Q37 (Abel Prize established by Norway); Q52 (Fields Medal won by Maryna Viazovska as the "Nobel of Mathematics"); Q55 & Q62 (Royal Gold Medal for Architecture awarded by Britain/RIBA to B.V. Doshi); Q80, Q101, Q106 (Ramon Magsaysay as the Asian Nobel).
-* **Sports Honors:** Q26 (AIFF Best Player: Lallianzuala Chhangte); Q28 (Rashtriya Khel Protsahan Puruskar: Jain University & OMCL); Q38 (ICC Hall of Fame: Sehwag, Edulji, de Silva); Q43 (MAKA Trophy: GNDU); Q70 (Laureus: Naomi Osaka); Q88 (Smriti Mandhana); Q104 (Virat Kohli – Khel Ratna 2018); Q111 (Keshav Dutt – Mohun Bagan Ratna); Q120 (Ben Stokes – PCA); Q123 (Lionel Messi – European Golden Shoe).
-* **State / Diplomatic Honours Conferred on Leaders:** Q76 (Vaccine Hero: Sheikh Hasina); Q85 (Croatia honouring Ram Nath Kovind); Q87 (Russia's Order of St. Andrew to PM Modi); Q94 (Maldives Order of Izzudeen to PM Modi).
-* **Institutional Multilateral Recognitions:** Q56 (ASHA workers winning WHO DG Global Health Leaders Award); Q124 (Gloria Church, Mumbai winning UNESCO Asia-Pacific Award).
+*Cross-Cutting Trend:* **Negative-Filter / Elimination Framing** ("NOT in Top 5 / NOT a pillar / NOT listed") appears in **17+ questions** (Q5, Q8, Q15, Q19, Q27, Q30, Q31, Q41, Q47, Q57, Q58, Q59, Q65, Q68, Q82, Q83, Q164), making it the primary difficulty lever in recent Mains exams.
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-The 134 questions demonstrate distinct question-setting patterns across banking exam tiers:
-
-```
-+-------------------+-------------------------------+-----------------------------------+
-| Exam Tier         | Dominant Archetypes           | Question Complexity & Style       |
-+-------------------+-------------------------------+-----------------------------------+
-| SBI PO Mains /    | Nobel details, Literary deep- | 2nd & 3rd-order contextual links. |
-| IBPS PO Mains     | dives, Administrative rules,  | Requires original language, venue |
-|                   | Banking awards                | changes, prize purse, scientific  |
-|                   | (Q1, Q6, Q8, Q18, Q19, Q46)   | mechanisms, and rules.            |
-+-------------------+-------------------------------+-----------------------------------+
-| SBI Clerk Mains / | International cinema, State/  | Factual recall with category      |
-| IBPS Clerk Mains  | rank specifics, Negative      | filters, rankings (2nd/3rd state),|
-|                   | exclusions (Q10, Q13, Q14,    | and specific sub-awards (Golden   |
-|                   | Q16, Q28, Q29, Q41, Q44)      | Lotus, Attosecond conversions).   |
-+-------------------+-------------------------------+-----------------------------------+
-| RRB Officer (PO)  | National frameworks, Science, | Mix of newly restructured awards  |
-| & RRB Assistant   | Gallantry, Sports, Airport &  | and direct recipient/field pairs. |
-| (Clerk) Mains     | PSU recognitions              | Notable for negative elimination  |
-|                   | (Q2, Q3, Q9, Q20, Q23, Q25)   | and multi-field associations.     |
-+-------------------+-------------------------------+-----------------------------------+
-```
-
-### 1. SBI PO Mains & IBPS PO Mains (High Complexity)
-* Avoids surface-level "Who won?" queries.
-* Explores structural changes: Q1 tests the historic shift of the 72nd National Film Awards ceremony out of New Delhi to Ekta Nagar, Gujarat.
-* Probes precise specifications: Q18 tests the exact monetary value of the Booker Prize (£50,000); Q46 tests the original language (*Urdu*) of JCB Prize winner *The Paradise of Food*; Q8 tests policy exceptions of Padma Award bylaws (posthumous criteria).
-* Q6 focuses on global institutional corporate banking accolades (DBS Bank via *Global Finance*).
-
-### 2. SBI Clerk Mains & IBPS Clerk Mains (Granular Nuance & Ranking Lists)
-* Focuses on secondary categories of primary events: Q16 asks which director won the *Golden Lotus* (Swarna Kamal) at the 70th National Film Awards.
-* Uses negative identification: Q13 (identifying that Satyajit Ray never received a Nobel) and Q14 (Nobel categories do not include Mathematics).
-* Tests comparative ranks: Q29 on Swachh Survekshan asks for the 2nd and 3rd best performing states (Madhya Pradesh & Chhattisgarh), not just the 1st.
-* Deep details on Nobel winners: Q44 targets home countries of multiple co-laureates (Austria & USA); Q42 targets Ben Bernanke's institutional past (US Federal Reserve).
-
-### 3. RRB Officer Scale-I & Office Assistant (Breadth & Sector Accolades)
-* Evaluates domestic PSU performance and operational aviation awards: Q20 (HAL as Outstanding PSU) and Q25 (Hyderabad Airport for Skytrax Best Airport Staff).
-* Tests cross-border Padma recipients: Q23 (Rezwana Choudhury Bannya of Bangladesh under the Art category).
-* Tests performing arts and cultural academies: Q2 (Ustad Bismillah Khan Yuva Puraskar encompassing Music, Dance, and Theatre).
-* Probes scientific honors tied to current physics passings: Q22 & Q27 (Peter Higgs and the Copley Medal / God Particle).
+* **PO Mains (IBPS PO, SBI PO, SIB PO):**
+  * **Focus:** Global macroeconomic/financial reports, sovereign & banking metrics, and conceptual parameters.
+  * **Examples:** World Bank GEP (Q4), IMF Digital Payments (Q9), S&P BBB upgrade (Q7), UNCTAD climate investment (Q81), Union Bank's 3rd rank in EASE 4.0 (Q84), MENA as most unequal region (Q92), Sri Lanka as best HDI performer in the Indian sub-continent (Q80), Gender Gap Index exclusion parameter (Q164), and Top-5 elimination traps (Q5, Q82, Q83).
+* **Clerk Mains (SBI Clerk, IBPS Clerk, RBI Assistant):**
+  * **Focus:** Highest volume of questions; deeply tests **domestic ranking sub-categories**, **index pillars/grades**, **exact numerical figures**, and **brand/rich lists**.
+  * **Examples:** SBI Clerk Mains tests structural depth—LEADS 4 pillars (Q15), LPI 6 parameters (Q19), Startup categories (Q41), Swachh Survekshan >100 ULBs & population brackets (Q16, Q21, Q64, Q65, Q124), SDG Performer score range 50–64 (Q112), EASE 6 themes (Q125), NAFIS Rs 12,698 (Q11), and TCS $43B (Q43). IBPS Clerk Mains also tests grades/base years like PGI-D "Daksh" (Q76) and NFHS base year 2015–16 (Q79).
+* **RRB Exams (RRB PO / Scale 1 & RRB Clerk / OA):**
+  * **Focus:** Direct, single-fact recall of flagship domestic and global reports without multi-layered traps.
+  * **Examples:** FAO's GFRA 2025 (Q10), WEF Global Risk Index (Q37), Uttarakhand & Kerala topping SDG Index (Q38), TIME100 RIL & Tata (Q39), Hindustan Zinc 3rd in silver (Q36), NAFIS by NABARD (Q100), MPI poorest states (Q51), NFHS-5 TFR 2.0 (Q86), Denmark & NZ topping CPI (Q104), and Maharashtra topping India Justice Report (Q105).
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-### Trap 1: The "Original vs. Translated" Language Trap
-In literary awards, examiners frequently exploit the difference between the translated English work and its original tongue.
-* *Evidence:* In Q46 (*The Paradise of Food* by Khalid Jawed), the English translation by Baran Farooqi won the JCB Prize, but the question specifically asks for the original language (**Urdu**).
-* *Evidence:* In Q32 (*Time Shelter* by Georgi Gospodinov), the translation won the International Booker Prize, but the examiner asked for the original language (**Bulgarian**).
-* *Elimination Rule:* If an exam question mentions a translated book, eliminate "English" immediately if the question asks for the author's original manuscript language.
+1. **The "NOT in Top 5" Trap (Most Frequent 2022–2026 Trap):**
+   * *Pattern:* Instead of asking for Rank 1, examiners list 4 Top-5 performers and 1 outsider—e.g., Austria in SDG 2026 (Q5), MP in >100 ULBs Swachh Survekshan 2022 (Q65), Karnataka in Health Index (Q82), IIT Kharagpur in ARIIA CFTI (Q83), Sri Lanka in remittances (Q57), or Kerala in LEADS coastal achievers (Q59).
+   * *Elimination Rule:* Always memorize **Top 5** (not just Rank 1) for SDG, Swachh Survekshan, NIRF, Hurun/Forbes India, and Global Competitiveness/Innovation indices.
 
-### Trap 2: The "Subject Equivalence" Static Trap
-Examiners regularly bait candidates with high-profile global prizes that do not exist or are informally named.
-* *Evidence:* Q7 (SBI PO Mains 2026) and Q14 (SBI Clerk Mains 2025) both test the exact same negative premise: "Which field is the Nobel Prize NOT awarded in?" (Answer: **Mathematics**).
-* *Evidence:* Q52 (IBPS Clerk Mains 2022) frames the Fields Medal as the "Nobel Prize for Mathematics" to test whether candidates know the actual award name.
-* *Elimination Rule:* Never select Mathematics, Architecture, or Music as official Nobel disciplines. Their true equivalents are the **Abel Prize / Fields Medal** (Mathematics, Q37, Q52), **Pritzker / Royal Gold Medal** (Architecture, Q55, Q62), and **Polar Music Prize**.
+2. **Population-Bracket & Category Confusion in Domestic Rankings:**
+   * *Pattern:* Mixing up Swachh Survekshan winners across >10 lakh (Q1, Q16, Q64, Q124), 3–10 lakh (Q21), >100 ULBs (Q65), and Grameen UT (Q67), or mixing Category A vs. Category B in States' Startup Rankings (Q32 Himachal Pradesh, Q63 Meghalaya).
+   * *Elimination Rule:* Tag every city/state winner with its **exact population bracket or category** (e.g., Cat B = smaller states).
 
-### Trap 3: The Posthumous Civilian Award Policy Trap
-* *Evidence:* Q8 (IBPS PO Mains 2025) queries eligibility rules for Padma Awards. A common candidate misconception is that Padma Awards are routinely awarded posthumously.
-* *Trap Mechanism:* Official statutes state that Padma Awards are generally **not conferred posthumously**, except in highly exceptional cases (or if the demise occurred within the preceding year of the Republic Day announcement). Candidates who treat posthumous awards as standard policy fall into this trap.
+3. **Look-Alike Publishing Agencies:**
+   * *Pattern:* Swapping **WEF** vs. **World Bank** vs. **IMF** vs. **WIPO/UNDP**. For instance, Q60 explicitly planted a false statement claiming Global Innovation Index is released by *WHO* (actually **WIPO**). Similarly, World Bank publishes *GEP* (Q4) and *B-Ready* (Q23), while IMF publishes *WEO* (Q2, Q136, Q144) and *GFSR* (Q28).
+   * *Elimination Rule:* Anchor each flagship report to its parent body: **IMF** = WEO, GFSR; **World Bank** = GEP, LPI, B-Ready; **WEF** = Global Risks, Gender Gap, Travel & Tourism, Future of Jobs; **UNDP** = HDI, Global MPI.
 
-### Trap 4: Direct Recipient vs. Director / Producer Misattribution
-* *Evidence:* Q19 (IBPS PO Mains 2024) asks for the *director* of Oscar entry *Laapataa Ladies* (**Kiran Rao**), baiting candidates who memorize only the lead cast or producer (Aamir Khan).
-* *Evidence:* Q109 (LIC HFL 2019) notes that the film *Paani* was produced by Priyanka Chopra, but asks for the director (**Adinath Kothare**).
-* *Elimination Rule:* When studying National Film Award or Oscar submissions, memorizing the film title alone is insufficient. Candidates must know the **Director** (who receives the Swarna Kamal/Oscar statuette) and the **Production banner**.
+4. **Pillar / Parameter / Score-Band / Base-Year Traps:**
+   * *Pattern:* Testing structural components rather than ranks—e.g., LEADS 4 pillars (Q15), LPI 6 parameters (Q19), Startup Ranking categories (Q41), Gender Gap parameters excluding Environmental Degradation (Q164), NFHS base year 2015–16 (Q79), and SDG Performer band 50–64 (Q112).
+   * *Elimination Rule:* When studying any new index (especially NITI Aayog, DPIIT, or World Bank), note **number of pillars/themes**, **grade names/score bands**, and **reference/base year**.
+
+5. **Global vs. Indian Sub-Continent / BRICS Framing:**
+   * *Pattern:* Asking for India's rank within **BRICS** (Q103: 2nd in Competitiveness), **ASPAC** (Q138: 2nd in Heritage), or the **best performer in the Indian sub-continent** (Q80: Sri Lanka in HDI) rather than global Rank 1.
+   * *Elimination Rule:* Read the geographic qualifier in the question stem before locking in a global topper.
 
 ---
 
 ## 5. High-Yield Revision Checklist
 
-Use this checklist during final revisions for Banking Mains examinations:
-
-### A. The Nobel Prize Master Matrix (Mandatory for SBI PO & Clerk)
-- [ ] **All Laureates across 6 disciplines:** Physics, Chemistry, Physiology/Medicine, Literature, Peace, and Economic Sciences (Sveriges Riksbank).
-- [ ] **The "Citation Rationale":** The exact scientific breakthrough (e.g., Attosecond physics [Q47], Lithium-ion development [Q116], Bank runs & financial crisis models [Q53], Oxygen-sensing cellular machinery [Q128]).
-- [ ] **Institutional Affiliations & Nationalities:** Laureates' home countries (Austria, Belarus, USA [Q41, Q44, Q122]) and leadership backgrounds (e.g., Ben Bernanke / US Federal Reserve [Q42]).
-- [ ] **Historical / Static Milestones:** Indian Nobel laureates and award years (Kailash Satyarthi – 2014 [Q67]; Rabindranath Tagore – 1913; Amartya Sen – 1998); female laureate milestones (Annie Ernaux as 17th woman [Q45]).
-
-### B. Indian Honors & State Awards Frameworks
-- [ ] **Padma Awards Annual Cohort:** Total tally breakups (Padma Vibhushan, Padma Bhushan, Padma Shri [Q36, Q102]); foreign/NRI recipients and their fields (e.g., Rezwana Choudhury Bannya [Q23]); sports icons and first-time categories (Devendra Jhajharia [Q49]).
-- [ ] **Rashtriya Vigyan Puraskar Structure:** 4 distinct tiers: *Vigyan Ratna* (Lifetime achievement [Q9]), *Vigyan Shri*, *Vigyan Yuva-Shanti Swarup Bhatnagar*, and *Vigyan Team*.
-- [ ] **Gallantry & Civic Decorations:** Wartime vs. Peacetime hierarchy (Param Vir Chakra vs. Ashoka Chakra; Kirti Chakra [Q5]; Shaurya Chakra); Jeevan Raksha Padak series (Sarvottam, Uttam, Jeevan Raksha [Q21]).
+* [ ] **Flagship Global Indices (India's Rank + Rank 1 + Top 5 + Publisher):**
+  * Human Development Index (UNDP), Global Innovation Index (WIPO), Global Peace Index (IEP), Global Hunger Index, Global Gender Gap & Global Risks (WEF), Corruption Perception Index (TI), Henley Passport Index, Network Readiness Index, Global Competitiveness Index.
+* [ ] **IMF & World Bank Reports:**
+  * IMF: *World Economic Outlook* (global & India growth %), *Global Financial Stability Report*, *Digital Payments* (Q9).
+  * World Bank: *Global Economic Prospects* (Q4), *B-Ready* (Q23), *Logistics Performance Index* (6 parameters, Q19), *Remittances Top 5* (Q57).
+* [ ] **Domestic Cleanliness & Urban Indices:**
+  * *Swachh Survekshan* & *Swachh Vayu Sarvekshan*—separate winners by **>10 lakh**, **3–10 lakh**, **>100 ULBs vs. <100 ULBs**, and **Grameen**.
+* [ ] **NITI Aayog & Central Ministry Indices (Top 3–5 + Categories + Score Bands):**
+  * *SDG India Index* (Top states, Aspirant/Performer/Front-Runner/Achiever score bands), *National MPI*, *State Health Index*, *LEADS Report* (4 pillars + Coastal/Landlocked/NE Achievers), *States' Startup Ranking* (Cat A & B, Best Performers/Top Performers/Leaders), *Export Preparedness Index*, *NFSA State Ranking*.
+* [ ] **Education & Banking Rankings:**
+  * *NIRF* (Overall, Engineering, Law—NLSU Bengaluru, Top 10), *QS World University Rankings* (Top Indian institutes), *PGI / PGI-D* (highest grade "Daksh"), *AISHE* (GER), *EASE Reforms Index* (number of themes & top PSB).
+* [ ] **Demographic & Rural Surveys:**
+  * *NFHS-5* (TFR 2.0, base year 2015–16), *NABARD NAFIS* (average rural household income Rs 12,698), *PLFS* (survey duration), *UNFPA / UN-Habitat* projections (working-age %, 675M urban population by 2035).
+* [ ] **Corporate, Brand & Rich Lists:**
+  * *Hurun India Rich List* (Top 5), *Forbes 100 Most Powerful Women* (Indian names), *TIME100 Most Influential Companies/People*, *Brand Finance / Kantar BrandZ* (TCS, HDFC Bank, Amul).
 
 ---
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-3.8-flash:medium`
-
-
----
-## FILE: `distilled/kb/document-bf3fcd-patterns-master.md`
-
-# Examiner Pattern Index: document (18/18 Chapters Ready)
-
-- **1. RBI & Monetary Policy 224 Qs:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-224-qs-pattern.md
-- **2. Banking & Financial Awareness:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch02-banking-financial-awareness-pattern.md
-- **3. Indian Economy & Union Budget:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch03-indian-economy-union-budget-pattern.md
-- **4. Government Schemes & Initiatives:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch04-government-schemes-in-2cc6f0-pattern.md
-- **5. Appointments & Resignations:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch05-appointments-resignations-pattern.md
-- **6. Awards & Honours:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch06-awards-honours-pattern.md
-- **7. Summits, Conferences & Events:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch07-summits-conferences-events-pattern.md
-- **8. Reports, Indices & Rankings:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch08-reports-indices-rankings-pattern.md
-- **9. MoUs, Partnerships & Acquisitions:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch09-mous-partnerships-acq-a13df2-pattern.md
-- **10. Science, Technology & Defence:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch10-science-technology-defence-pattern.md
-- **11. Sports & Championships:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch11-sports-championships-pattern.md
-- **12. Books, Authors & Obituaries:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch12-books-authors-obituaries-pattern.md
-- **13. Important Days & Themes:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch13-important-days-themes-pattern.md
-- **14. International Organisations & HQ:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch14-international-organis-154fd8-pattern.md
-- **15. Indian Polity & Constitution:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch15-indian-polity-constitution-pattern.md
-- **16. Geography, National Parks & Ramsar:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch16-geography-national-pa-e9cc71-pattern.md
-- **17. Art, Culture & Heritage:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch17-art-culture-heritage-pattern.md
-- **18. Countries, Capitals & General Static GK:** https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/distilled/kb/document-bf3fcd-ch18-countries-capitals-ge-30ab33-pattern.md
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`

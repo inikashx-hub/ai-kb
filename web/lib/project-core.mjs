@@ -63,17 +63,29 @@ export function cleanMentorProfileInstructions(rawMd) {
 
 export function assembleProjectContext(sources, opts = {}) {
   const maxChars = Math.max(2000, Number(opts.maxChars || 48000));
+  const defaultDynamicCap = Math.max(1200, Number(opts.perDocChars || 9000));
+  const defaultPinnedCap = Math.max(1800, Number(opts.perPinnedChars || 14000));
   const pinnedSet = new Set(opts.pinnedIds || []);
   const list = Array.isArray(sources) ? sources : [];
 
   const deduped = [];
   const seen = new Set();
+  let rawSourceChars = 0;
+  let pinnedCount = 0;
+  let dynamicCount = 0;
+
   for (const src of list) {
     if (!src || !String(src.text || "").trim()) continue;
     const key = String(src.id || src.url || src.title || deduped.length);
     if (seen.has(key)) continue;
     seen.add(key);
     const isPinned = Boolean(src.pinned) || pinnedSet.has(src.id) || pinnedSet.has(src.url);
+    const cleanText = String(src.text).replace(/\r\n/g, "\n").trim();
+    const rawLen = Math.max(cleanText.length, Number(src.rawChars || 0));
+    rawSourceChars += rawLen;
+    if (isPinned) pinnedCount += 1;
+    else dynamicCount += 1;
+
     deduped.push({
       id: String(src.id || key),
       title: String(src.title || "Study Source").trim(),
@@ -81,8 +93,11 @@ export function assembleProjectContext(sources, opts = {}) {
       url: String(src.url || "").trim(),
       relPath: String(src.relPath || "").trim(),
       pinned: isPinned,
+      origin: isPinned ? "pinned" : "dynamic",
       score: Number(src.score || 0),
-      text: String(src.text).replace(/\r\n/g, "\n").trim(),
+      rawChars: rawLen,
+      llmVerified: Boolean(src.llmVerified),
+      text: cleanText,
     });
   }
 
@@ -101,7 +116,9 @@ export function assembleProjectContext(sources, opts = {}) {
       droppedCount += 1;
       continue;
     }
-    const perDocCap = src.pinned ? Math.min(remaining, 14000) : Math.min(remaining, 9000);
+    const perDocCap = src.pinned
+      ? Math.min(remaining, defaultPinnedCap)
+      : Math.min(remaining, defaultDynamicCap);
     let excerpt = src.text;
     let truncated = false;
     if (excerpt.length > perDocCap) {
@@ -118,11 +135,18 @@ export function assembleProjectContext(sources, opts = {}) {
       url: src.url,
       relPath: src.relPath,
       pinned: src.pinned,
+      origin: src.origin,
+      rawChars: src.rawChars,
+      llmVerified: src.llmVerified,
       chars: excerpt.length,
       truncated,
       text: excerpt,
     });
   }
+
+  const unprunedChars = Math.max(usedChars, Number(opts.unprunedChars || rawSourceChars || usedChars));
+  const savedChars = Math.max(0, unprunedChars - usedChars);
+  const savedPct = unprunedChars > 0 ? Math.round((savedChars / unprunedChars) * 100) : 0;
 
   return {
     includedSources,
@@ -130,6 +154,17 @@ export function assembleProjectContext(sources, opts = {}) {
     estTokens: Math.ceil(usedChars / 4),
     droppedCount,
     maxChars,
+    budgetStats: {
+      unprunedChars,
+      usedChars,
+      savedChars,
+      savedPct,
+      pinnedCount,
+      dynamicCount,
+      targetQuery: String(opts.targetQuery || "").trim(),
+      budgetTier: String(opts.budgetTier || "standard"),
+      retrievalMode: String(opts.retrievalMode || "hybrid"),
+    },
   };
 }
 
@@ -1447,13 +1482,17 @@ export function getKbToolDeclarations() {
     {
       name: "read_topic_mastery",
       description:
-        "Load the L1 Topic Mastery rollup markdown for a topicKey (or omit topicKey to list available topics in the KB). Automatically registers the loaded mastery sheet as a citable [S#] source.",
+        "Load the L1 Topic Mastery rollup markdown for a topicKey (or omit topicKey to list available topics in the KB). Optionally pass query to isolate the highest-signal anchor/sentence sections first. Automatically registers the loaded mastery sheet as a citable [S#] source.",
       parameters: {
         type: "OBJECT",
         properties: {
           topicKey: {
             type: "STRING",
             description: "Topic key such as sbi-po/english/adjectives. Leave empty to list available topics.",
+          },
+          query: {
+            type: "STRING",
+            description: "Optional concept or rule query to extract the highest-signal section when L1 Mastery is large.",
           },
         },
       },
@@ -2360,6 +2399,402 @@ export function formatLibraryOriginStats(items = []) {
   stats.b2Group = list.filter(it => it?.filterGroup === "b2").length;
   return stats;
 }
+
+// =========================================================================
+// Phase 7: Targeted Dynamic Retrieval & Context Window Optimization
+// =========================================================================
+
+const SLASH_NO_SEARCH_CMDS = new Set(["resolve", "fork"]);
+
+export function normalizeDynamicDraftQuery(rawText = "") {
+  const trimmed = String(rawText || "").replace(/\r\n/g, "\n").trim();
+  if (!trimmed) {
+    return {
+      raw: "",
+      retrieveQuery: "",
+      expandedQuery: "",
+      slashCmd: "chat",
+      isSlashCommand: false,
+      shouldFastRetrieve: false,
+      shouldHybridRetrieve: false,
+      tokens: [],
+      effectiveLen: 0,
+    };
+  }
+
+  const parsed = parseSlashCommand(trimmed);
+  const isSlashCommand = parsed.cmd !== "chat";
+  if (isSlashCommand && SLASH_NO_SEARCH_CMDS.has(parsed.cmd)) {
+    return {
+      raw: trimmed,
+      retrieveQuery: "",
+      expandedQuery: "",
+      slashCmd: parsed.cmd,
+      isSlashCommand: true,
+      shouldFastRetrieve: false,
+      shouldHybridRetrieve: false,
+      tokens: [],
+      effectiveLen: 0,
+    };
+  }
+
+  const candidateText = isSlashCommand ? parsed.arg : trimmed;
+  if (!candidateText || (isSlashCommand && candidateText.length < 2)) {
+    return {
+      raw: trimmed,
+      retrieveQuery: "",
+      expandedQuery: "",
+      slashCmd: parsed.cmd,
+      isSlashCommand,
+      shouldFastRetrieve: false,
+      shouldHybridRetrieve: false,
+      tokens: [],
+      effectiveLen: 0,
+    };
+  }
+
+  const expandedQuery = candidateText
+    .replace(/[_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const compactKey = candidateText.replace(/\s+/g, " ").trim();
+  const tokens = expandedQuery
+    .toLowerCase()
+    .split(/[^a-z0-9.%]+/)
+    .filter(t => t.length >= 2 || /\d/.test(t));
+  const alnumOnly = expandedQuery.replace(/[^a-zA-Z0-9]/g, "");
+  const effectiveLen = alnumOnly.length;
+
+  return {
+    raw: trimmed,
+    retrieveQuery: compactKey,
+    expandedQuery,
+    slashCmd: parsed.cmd,
+    isSlashCommand,
+    shouldFastRetrieve: effectiveLen >= 2,
+    shouldHybridRetrieve: effectiveLen >= 4 || tokens.length >= 2,
+    tokens,
+    effectiveLen,
+  };
+}
+
+export function computeAdaptiveContextBudget(queryText = "", candidates = [], opts = {}) {
+  const norm = normalizeDynamicDraftQuery(queryText);
+  const hasPinned = Boolean(opts.hasPinned);
+  const pinnedChars = Math.max(0, Number(opts.pinnedChars || 0));
+  const isBtw = norm.slashCmd === "btw" || opts.intent === "side";
+  const hasCandidates = Array.isArray(candidates) && candidates.length > 0;
+
+  if (isBtw) {
+    return {
+      tier: "side_compact",
+      maxChars: Math.max(9000, Math.min(18000, pinnedChars + 9000)),
+      perDocChars: 2800,
+      perTopicRollupChars: 4200,
+      perPinnedChars: 8000,
+      maxRetrievedPacks: 3,
+      minRelativeScore: 0.4,
+    };
+  }
+
+  const isNarrowTarget =
+    norm.tokens.length >= 2 ||
+    norm.effectiveLen >= 8 ||
+    /[0-9_%/]/.test(norm.retrieveQuery);
+
+  if (norm.retrieveQuery && isNarrowTarget) {
+    return {
+      tier: "targeted",
+      maxChars: Math.max(16000, Math.min(30000, (hasPinned ? Math.min(pinnedChars, 14000) : 0) + 16000)),
+      perDocChars: 2800,
+      perTopicRollupChars: 4800,
+      perPinnedChars: 11000,
+      maxRetrievedPacks: 3,
+      minRelativeScore: hasCandidates ? 0.35 : 0.3,
+    };
+  }
+
+  if (norm.retrieveQuery) {
+    return {
+      tier: "focused",
+      maxChars: Math.max(20000, Math.min(34000, (hasPinned ? Math.min(pinnedChars, 14000) : 0) + 20000)),
+      perDocChars: 3800,
+      perTopicRollupChars: 6000,
+      perPinnedChars: 12000,
+      maxRetrievedPacks: 4,
+      minRelativeScore: 0.25,
+    };
+  }
+
+  return {
+    tier: "broad",
+    maxChars: 36000,
+    perDocChars: 5200,
+    perTopicRollupChars: 8000,
+    perPinnedChars: 14000,
+    maxRetrievedPacks: 5,
+    minRelativeScore: 0,
+  };
+}
+
+export function selectTargetCandidatesForWindow(candidates = [], budget = {}) {
+  const list = Array.isArray(candidates) ? candidates.filter(Boolean) : [];
+  if (!list.length) return [];
+  const maxPacks = Math.max(1, Number(budget.maxRetrievedPacks || 4));
+  const minRel = Math.max(0, Math.min(0.85, Number(budget.minRelativeScore || 0)));
+  const getScore = c => Number(c?.rrf || c?.score || c?.bm || c?.chamfer || 0);
+  const topScore = getScore(list[0]);
+
+  const kept = [];
+  for (let i = 0; i < list.length && kept.length < maxPacks; i++) {
+    const c = list[i];
+    if (i === 0 || c?.llmVerified || minRel <= 0 || topScore <= 0) {
+      kept.push(c);
+      continue;
+    }
+    if (getScore(c) >= topScore * minRel) {
+      kept.push(c);
+    }
+  }
+  return kept;
+}
+
+export function createDynamicRetrievalController({
+  runRetrieve,
+  onUpdate,
+  onPhaseChange,
+  fastDebounceMs = 130,
+  hybridDebounceMs = 380,
+  setTimeoutFn = globalThis.setTimeout.bind(globalThis),
+  clearTimeoutFn = globalThis.clearTimeout.bind(globalThis),
+} = {}) {
+  if (typeof runRetrieve !== "function") {
+    throw new Error("createDynamicRetrievalController requires runRetrieve function");
+  }
+
+  let seq = 0;
+  let fastTimer = null;
+  let hybridTimer = null;
+  let activeAbort = null;
+  let activePromise = null;
+  let settledKey = "";
+  let settledSnapshot = null;
+  let currentKey = "";
+  let currentMeta = { draftText: "", topicScope: "", pinSig: "" };
+  let phase = "idle";
+  let lastError = "";
+  let disposed = false;
+
+  const setPhase = nextPhase => {
+    phase = nextPhase;
+    if (typeof onPhaseChange === "function") {
+      onPhaseChange({
+        phase,
+        seq,
+        key: currentKey,
+        draftText: currentMeta.draftText,
+        topicScope: currentMeta.topicScope,
+        settledKey,
+        hasSettledSnapshot: Boolean(settledSnapshot && settledKey === currentKey),
+        error: lastError,
+      });
+    }
+  };
+
+  const clearTimers = () => {
+    if (fastTimer !== null) {
+      clearTimeoutFn(fastTimer);
+      fastTimer = null;
+    }
+    if (hybridTimer !== null) {
+      clearTimeoutFn(hybridTimer);
+      hybridTimer = null;
+    }
+  };
+
+  const abortInFlight = () => {
+    if (activeAbort) {
+      try {
+        activeAbort.abort();
+      } catch {}
+      activeAbort = null;
+    }
+  };
+
+  const buildKey = (draftText, topicScope, pinSig) => {
+    const norm = normalizeDynamicDraftQuery(draftText);
+    return `${norm.retrieveQuery}::${String(topicScope || "").trim()}::${String(pinSig || "").trim()}`;
+  };
+
+  const executeRun = async ({ rawText, topicScope, pinSig, mode, mySeq, targetKey }) => {
+    abortInFlight();
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    activeAbort = ctrl;
+    const signal = ctrl ? ctrl.signal : null;
+    setPhase(mode === "fast" ? "fast" : "hybrid");
+
+    const promise = (async () => {
+      try {
+        const result = await runRetrieve(rawText, topicScope, {
+          mode,
+          signal,
+          seq: mySeq,
+        });
+        if (disposed || mySeq !== seq || signal?.aborted || currentKey !== targetKey) {
+          return { stale: true, result: null };
+        }
+        lastError = "";
+        const norm = normalizeDynamicDraftQuery(rawText);
+        if (mode === "hybrid" || (!norm.shouldHybridRetrieve && !topicScope)) {
+          settledKey = targetKey;
+          settledSnapshot = result;
+          setPhase("ready");
+        } else {
+          setPhase("fast_ready");
+        }
+        if (typeof onUpdate === "function") {
+          onUpdate(result, { mode, seq: mySeq, key: targetKey, final: mode === "hybrid" });
+        }
+        return { stale: false, result };
+      } catch (err) {
+        if (disposed || signal?.aborted || err?.name === "AbortError" || mySeq !== seq) {
+          return { stale: true, result: null };
+        }
+        lastError = String(err?.message || "Retrieval update failed");
+        setPhase("error");
+        return { stale: false, error: err, result: null };
+      } finally {
+        if (activeAbort === ctrl) activeAbort = null;
+      }
+    })();
+
+    activePromise = { promise, mode, key: targetKey, seq: mySeq };
+    return promise;
+  };
+
+  const onDraftChange = (rawText = "", { topicScope = "", pinSig = "", immediate = false } = {}) => {
+    if (disposed) return null;
+    const norm = normalizeDynamicDraftQuery(rawText);
+    const targetKey = buildKey(rawText, topicScope, pinSig);
+    const sameDraft = targetKey === currentKey;
+
+    currentMeta = { draftText: String(rawText || ""), topicScope: String(topicScope || ""), pinSig: String(pinSig || "") };
+
+    if (sameDraft && settledSnapshot && settledKey === targetKey && !immediate) {
+      setPhase("ready");
+      return { reused: true, key: targetKey };
+    }
+
+    currentKey = targetKey;
+    seq += 1;
+    const mySeq = seq;
+    clearTimers();
+    abortInFlight();
+
+    if (!norm.shouldFastRetrieve && !immediate) {
+      if (!topicScope) {
+        setPhase("typing_short");
+      }
+      if (!norm.raw || (!norm.shouldFastRetrieve && norm.isSlashCommand)) {
+        return executeRun({ rawText: "", topicScope, pinSig, mode: "fast", mySeq, targetKey });
+      }
+      if (topicScope) {
+        fastTimer = setTimeoutFn(() => {
+          fastTimer = null;
+          if (disposed || mySeq !== seq || currentKey !== targetKey) return;
+          executeRun({ rawText: "", topicScope, pinSig, mode: "fast", mySeq, targetKey });
+        }, fastDebounceMs);
+      }
+      return { scheduled: Boolean(topicScope), key: targetKey, seq: mySeq };
+    }
+
+    if (immediate) {
+      return executeRun({ rawText: norm.retrieveQuery, topicScope, pinSig, mode: "hybrid", mySeq, targetKey });
+    }
+
+    setPhase("typing");
+    fastTimer = setTimeoutFn(() => {
+      fastTimer = null;
+      if (disposed || mySeq !== seq || currentKey !== targetKey) return;
+      executeRun({ rawText: norm.retrieveQuery, topicScope, pinSig, mode: "fast", mySeq, targetKey });
+    }, fastDebounceMs);
+
+    if (norm.shouldHybridRetrieve || topicScope) {
+      hybridTimer = setTimeoutFn(() => {
+        hybridTimer = null;
+        if (disposed || mySeq !== seq || currentKey !== targetKey) return;
+        executeRun({ rawText: norm.retrieveQuery, topicScope, pinSig, mode: "hybrid", mySeq, targetKey });
+      }, hybridDebounceMs);
+    }
+
+    return { scheduled: true, key: targetKey, seq: mySeq };
+  };
+
+  const ensureReadyForSubmit = async (rawText = "", { topicScope = "", pinSig = "", forceFresh = false } = {}) => {
+    const norm = normalizeDynamicDraftQuery(rawText);
+    const effectiveQuery = norm.retrieveQuery || "";
+    const targetKey = buildKey(rawText, topicScope, pinSig);
+
+    if (!forceFresh && settledSnapshot && settledKey === targetKey) {
+      return settledSnapshot;
+    }
+
+    if (
+      !forceFresh &&
+      activePromise &&
+      activePromise.mode === "hybrid" &&
+      activePromise.key === targetKey &&
+      activePromise.seq === seq
+    ) {
+      const awaited = await activePromise.promise;
+      if (!awaited?.stale && awaited?.result) {
+        return awaited.result;
+      }
+    }
+
+    currentMeta = { draftText: String(rawText || ""), topicScope: String(topicScope || ""), pinSig: String(pinSig || "") };
+    currentKey = targetKey;
+    seq += 1;
+    const mySeq = seq;
+    clearTimers();
+    abortInFlight();
+
+    const mode = effectiveQuery || topicScope ? "hybrid" : "fast";
+    const runRes = await executeRun({ rawText: effectiveQuery, topicScope, pinSig, mode, mySeq, targetKey });
+    if (runRes?.result) return runRes.result;
+    if (settledSnapshot && settledKey === targetKey) return settledSnapshot;
+    return runRetrieve(effectiveQuery, topicScope, { mode, seq: mySeq });
+  };
+
+  const invalidate = () => {
+    settledKey = "";
+    settledSnapshot = null;
+    clearTimers();
+    abortInFlight();
+  };
+
+  const dispose = () => {
+    disposed = true;
+    clearTimers();
+    abortInFlight();
+  };
+
+  return {
+    onDraftChange,
+    ensureReadyForSubmit,
+    invalidate,
+    dispose,
+    getState: () => ({
+      seq,
+      phase,
+      currentKey,
+      settledKey,
+      hasSettledSnapshot: Boolean(settledSnapshot),
+      lastError,
+    }),
+  };
+}
+
 
 
 

@@ -524,6 +524,45 @@ class TestSemanticHybridUpgrade(unittest.TestCase):
         self.assertIn("Out:BOTTLENECK", rendered)
         self.assertIn("Arch:Latinate 'to' Trap/Double Comparative", rendered)
 
+    def test_built_shards_have_b1_codes_and_catalog_topic_graph(self):
+        cat = json.loads(Path("_ai_bundles/idx/catalog.json").read_text(encoding="utf-8"))
+        self.assertIn("topic_graph", cat)
+        self.assertIsInstance(cat["topic_graph"], dict)
+
+        pat_vecs = json.loads(Path("_ai_bundles/vecs/general/patterns.json").read_text(encoding="utf-8"))
+        self.assertTrue(pat_vecs["vecs"], "patterns.json should contain vectors")
+        first_vec = pat_vecs["vecs"][0]
+        self.assertIn("b1", first_vec)
+        self.assertEqual(len(build_kb.base64.b64decode(first_vec["b1"])), 32)
+
+        raw = [(-1.0 if i % 2 == 0 else 1.0) * 0.0625 for i in range(256)]
+        b1_str = build_kb.pack_binary_sign_b64(raw)
+        self.assertEqual(len(build_kb.base64.b64decode(b1_str)), 32)
+
+    def test_capped_chamfer_suppresses_single_vector_hijack_and_long_docs(self):
+        # 1 single boilerplate spike vector matching 3 orthogonal query clauses vs genuine 3-vector spread
+        sim_hijack = [
+            [0.65, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.65, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.65, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ]
+        sim_clean = [
+            [0.72, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.72, 0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.72, 0.0, 0.0, 0.0],
+        ]
+        ch_hijack, _, _, spike_hijack = semantic._capped_chamfer_scores_from_sim_matrix(sim_hijack)
+        ch_clean, _, _, spike_clean = semantic._capped_chamfer_scores_from_sim_matrix(sim_clean)
+        self.assertGreater(ch_clean, ch_hijack)
+        self.assertTrue(spike_hijack)
+        self.assertFalse(spike_clean)
+
+        # Length normalization gently damps huge 24-vector docs vs compact 6-vector docs
+        sim_long = [row + [0.0] * 18 for row in sim_clean]
+        ch_short, _, _, _ = semantic._capped_chamfer_scores_from_sim_matrix(sim_clean)
+        ch_long, _, _, _ = semantic._capped_chamfer_scores_from_sim_matrix(sim_long)
+        self.assertGreater(ch_short, ch_long)
+
 
 if __name__ == "__main__":
     unittest.main()

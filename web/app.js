@@ -35,6 +35,11 @@ import {
   dotFloat,
   ballCarving,
   decodeInt8B64,
+  packBinarySignWords,
+  prepareShardDocVecs,
+  siftMaxScoreBatch,
+  expandStage1GraphHops,
+  selectStage1Shards,
   buildMuveraProjectionTables,
   buildQueryMuveraFDE,
   rrfFuseCandidates,
@@ -42,6 +47,7 @@ import {
   buildFinalFilterPayload,
   applyFinalFilterVerdicts,
   sliceAnchorBlock,
+  extractPackExcerpts,
   normalizeCommaNumsJs,
   AI_STUDIO_ANSWER_PROMPT,
   AI_STUDIO_SIDX_PROMPT,
@@ -52,6 +58,10 @@ import {
 import {
   cleanMentorProfileInstructions,
   assembleProjectContext,
+  normalizeDynamicDraftQuery,
+  computeAdaptiveContextBudget,
+  selectTargetCandidatesForWindow,
+  createDynamicRetrievalController,
   parseArtifactsFromResponse,
   parseMemoryNotesFromResponse,
   mergeProjectMemory,
@@ -2675,115 +2685,186 @@ function getDecodedFde(entry) {
 }
 
 function getDecodedShardVecs(vecData) {
-  if (!vecData || !vecData.vecs) return null;
-  if (!vecData._decoded) {
-    vecData._decoded = vecData.vecs.map(v => ({ f: v.f, d: decodeInt8B64(v.b, v.s) }));
-  }
-  return vecData._decoded;
+  return prepareShardDocVecs(vecData);
 }
 
-async function embedQueryFanOut(qText, photoObj) {
-  const browserKeys = loadBrowserKeyPool();
-  if (browserKeys.length > 0) {
-    const orderedKeys = getOrderedBrowserKeyEntries(browserKeys);
-    let lastErr = null;
-    for (let pos = 0; pos < orderedKeys.length; pos++) {
-      const { idx, apiKey } = orderedKeys[pos];
-      const runEmbed = async useVertex => {
-        if (photoObj) {
-          const url = buildBrowserGeminiUrl("gemini-embedding-2", "embedContent", apiKey, { useVertex });
-          const resp = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              content: {
-                role: "user",
-                parts: [
-                  { text: "task: search result | query: match banking exam question concept and trap" },
-                  { inlineData: { mimeType: photoObj.mime || "image/jpeg", data: photoObj.b64 } },
-                ],
-              },
-              outputDimensionality: 256,
-            }),
-          });
-          const data = await resp.json().catch(() => ({}));
-          if (!resp.ok) throw Object.assign(new Error(data?.error?.message || `HTTP ${resp.status}`), { status: resp.status });
-          const vals = data?.embedding?.values || [];
-          return vals.length === 256 ? [vals] : [];
-        }
+function createLinkedTimeoutSignal(outerSignal, timeoutMs) {
+  const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+  if (!ctrl) return { signal: outerSignal || null, didTimeout: () => false, cleanup: () => {} };
+  let timedOut = false;
+  const onOuterAbort = () => {
+    try {
+      ctrl.abort(outerSignal?.reason || new Error("Aborted"));
+    } catch {}
+  };
+  if (outerSignal) {
+    if (outerSignal.aborted) {
+      onOuterAbort();
+    } else {
+      outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+    }
+  }
+  const timer = timeoutMs > 0
+    ? setTimeout(() => {
+        timedOut = true;
+        try {
+          ctrl.abort(new Error(`Timed out after ${timeoutMs}ms`));
+        } catch {}
+      }, timeoutMs)
+    : null;
+  return {
+    signal: ctrl.signal,
+    didTimeout: () => timedOut && !outerSignal?.aborted,
+    cleanup: () => {
+      if (timer !== null) clearTimeout(timer);
+      if (outerSignal) outerSignal.removeEventListener("abort", onOuterAbort);
+    },
+  };
+}
 
-        const clauses = decomposeQueryClauses(qText);
-        const vectors = await Promise.all(
-          clauses.map(async c => {
+const queryEmbedMemoryCache = new Map();
+
+async function embedQueryFanOut(qText, photoObj, { signal = null, timeoutMs = 2400 } = {}) {
+  if (signal?.aborted) {
+    throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+  }
+  const cacheKey = !photoObj ? String(qText || "").trim().toLowerCase() : "";
+  if (cacheKey && queryEmbedMemoryCache.has(cacheKey)) {
+    return queryEmbedMemoryCache.get(cacheKey);
+  }
+  const cacheSave = vecs => {
+    if (cacheKey && vecs && vecs.length) {
+      if (queryEmbedMemoryCache.size >= 64) {
+        const oldestKey = queryEmbedMemoryCache.keys().next().value;
+        if (oldestKey !== undefined) queryEmbedMemoryCache.delete(oldestKey);
+      }
+      queryEmbedMemoryCache.set(cacheKey, vecs);
+    }
+    return vecs;
+  };
+
+  const link = createLinkedTimeoutSignal(signal, timeoutMs);
+  const effSignal = link.signal;
+  try {
+    const browserKeys = loadBrowserKeyPool();
+    if (browserKeys.length > 0) {
+      const orderedKeys = getOrderedBrowserKeyEntries(browserKeys);
+      let lastErr = null;
+      for (let pos = 0; pos < orderedKeys.length; pos++) {
+        const { idx, apiKey } = orderedKeys[pos];
+        const runEmbed = async useVertex => {
+          if (photoObj) {
             const url = buildBrowserGeminiUrl("gemini-embedding-2", "embedContent", apiKey, { useVertex });
             const resp = await fetch(url, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
+              signal: effSignal,
               body: JSON.stringify({
-                content: { parts: [{ text: `task: search result | query: ${c}` }] },
+                content: {
+                  role: "user",
+                  parts: [
+                    { text: "task: search result | query: match banking exam question concept and trap" },
+                    { inlineData: { mimeType: photoObj.mime || "image/jpeg", data: photoObj.b64 } },
+                  ],
+                },
                 outputDimensionality: 256,
               }),
             });
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) throw Object.assign(new Error(data?.error?.message || `HTTP ${resp.status}`), { status: resp.status });
-            return data?.embedding?.values || [];
-          })
-        );
-        return vectors.filter(v => v.length === 256);
-      };
-
-      try {
-        let vecArrays;
-        try {
-          vecArrays = await runEmbed(false);
-        } catch (primaryErr) {
-          if (isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(Number(primaryErr?.status))) {
-            vecArrays = await runEmbed(true);
-          } else {
-            throw primaryErr;
+            const vals = data?.embedding?.values || [];
+            return vals.length === 256 ? [vals] : [];
           }
-        }
-        browserDisabledKeyCooldowns.delete(idx);
-        browserPreferredKeyIndex = idx;
-        const rawVecs = vecArrays.map(v => {
-          const nrm = Math.sqrt(v.reduce((a, b) => a + b * b, 0)) || 1.0;
-          return new Float32Array(v.map(x => x / nrm));
-        });
-        if (!rawVecs.length) return null;
-        return photoObj ? rawVecs : ballCarving(rawVecs, 0.85);
-      } catch (err) {
-        lastErr = err;
-        if (isKeyAuthOrDisabledError(err)) browserDisabledKeyCooldowns.set(idx, Date.now());
-        if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
-          browserPreferredKeyIndex = orderedKeys[pos + 1].idx;
-          continue;
-        }
-        throw new Error(formatGeminiError(err, "Embedding failed"));
-      }
-    }
-    throw new Error(formatGeminiError(lastErr, "Embedding failed"));
-  }
 
-  const payload = photoObj
-    ? { photo: photoObj }
-    : { clauses: decomposeQueryClauses(qText) };
-  const resp = await fetch(resolveSiteUrl("api/project/embed"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    throw new Error(data?.error || `HTTP ${resp.status}`);
+          const clauses = decomposeQueryClauses(qText);
+          const vectors = await Promise.all(
+            clauses.map(async c => {
+              const url = buildBrowserGeminiUrl("gemini-embedding-2", "embedContent", apiKey, { useVertex });
+              const resp = await fetch(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                signal: effSignal,
+                body: JSON.stringify({
+                  content: { parts: [{ text: `task: search result | query: ${c}` }] },
+                  outputDimensionality: 256,
+                }),
+              });
+              const data = await resp.json().catch(() => ({}));
+              if (!resp.ok) throw Object.assign(new Error(data?.error?.message || `HTTP ${resp.status}`), { status: resp.status });
+              return data?.embedding?.values || [];
+            })
+          );
+          return vectors.filter(v => v.length === 256);
+        };
+
+        try {
+          let vecArrays;
+          try {
+            vecArrays = await runEmbed(false);
+          } catch (primaryErr) {
+            if (signal?.aborted) throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+            if (link.didTimeout() || primaryErr?.name === "AbortError") return null;
+            if (isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(Number(primaryErr?.status))) {
+              vecArrays = await runEmbed(true);
+            } else {
+              throw primaryErr;
+            }
+          }
+          browserDisabledKeyCooldowns.delete(idx);
+          browserPreferredKeyIndex = idx;
+          const rawVecs = vecArrays.map(v => {
+            const nrm = Math.sqrt(v.reduce((a, b) => a + b * b, 0)) || 1.0;
+            return new Float32Array(v.map(x => x / nrm));
+          });
+          if (!rawVecs.length) return null;
+          return cacheSave(photoObj ? rawVecs : ballCarving(rawVecs, 0.85));
+        } catch (err) {
+          if (signal?.aborted) {
+            throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+          }
+          if (link.didTimeout() || err?.name === "AbortError") return null;
+          lastErr = err;
+          if (isKeyAuthOrDisabledError(err)) browserDisabledKeyCooldowns.set(idx, Date.now());
+          if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
+            browserPreferredKeyIndex = orderedKeys[pos + 1].idx;
+            continue;
+          }
+          throw new Error(formatGeminiError(err, "Embedding failed"));
+        }
+      }
+      throw new Error(formatGeminiError(lastErr, "Embedding failed"));
+    }
+
+    const payload = photoObj
+      ? { photo: photoObj }
+      : { clauses: decomposeQueryClauses(qText) };
+    const resp = await fetch(resolveSiteUrl("api/project/embed"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: effSignal,
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data?.error || `HTTP ${resp.status}`);
+    }
+    const rawVecs = (data.vectors || [])
+      .map(v => {
+        const nrm = Math.sqrt(v.reduce((a, b) => a + b * b, 0)) || 1.0;
+        return new Float32Array(v.map(x => x / nrm));
+      })
+      .filter(v => v.length === 256);
+    if (!rawVecs.length) return null;
+    return cacheSave(photoObj ? rawVecs : ballCarving(rawVecs, 0.85));
+  } catch (err) {
+    if (signal?.aborted) {
+      throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+    }
+    if (link.didTimeout() || err?.name === "AbortError") return null;
+    throw err;
+  } finally {
+    link.cleanup();
   }
-  const rawVecs = (data.vectors || [])
-    .map(v => {
-      const nrm = Math.sqrt(v.reduce((a, b) => a + b * b, 0)) || 1.0;
-      return new Float32Array(v.map(x => x / nrm));
-    })
-    .filter(v => v.length === 256);
-  if (!rawVecs.length) return null;
-  return photoObj ? rawVecs : ballCarving(rawVecs, 0.85);
 }
 
 function renderSearchSubjTabs() {
@@ -2897,7 +2978,6 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     }
   }
 
-  let targetTopics = [];
   const allTopics = (catalogObj?.topics || DATA.topics || []).filter(t => {
     if (t.exam && t.exam !== activeExam) return false;
     if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && t.subject !== activeSearchSubj) return false;
@@ -2916,68 +2996,104 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     }
   }
 
-  if (activeSearchTopicKey) {
-    targetTopics = allTopics.filter(t => t.topic_key === activeSearchTopicKey);
-  } else if (queryVecs && fdeRouterObj?.entries?.length) {
-    const fq = buildQueryMuveraFDE(queryVecs, getMuveraTables());
-    const fdeScores = {};
-    for (const e of fdeRouterObj.entries) {
-      if (e.topic_key === "__general__") continue;
-      if (e.exam && e.exam !== activeExam) continue;
-      if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && e.subject !== activeSearchSubj) continue;
-      const sim = dotFloat(fq, getDecodedFde(e));
-      fdeScores[e.topic_key] = e.topic_key in fdeScores ? Math.max(fdeScores[e.topic_key], sim) : sim;
-    }
-    targetTopics = [...allTopics]
-      .map(t => {
-        const fSc = t.topic_key in fdeScores ? Math.max(0, fdeScores[t.topic_key]) : 0.0;
-        const hay = `${t.title} ${t.subject} ${(t.keywords || []).join(" ")}`.toLowerCase();
-        let lexHits = sessLexByTopic[t.topic_key] || 0;
-        qTokObj.origTokens.forEach(tok => { if (hay.includes(tok)) lexHits++; });
-        qTokObj.synTokens.forEach(tok => { if (hay.includes(tok)) lexHits += 0.5; });
-        return { t, sc: fSc + lexHits * 0.08 };
-      })
-      .sort((a, b) => b.sc - a.sc)
-      .slice(0, 4)
-      .map(x => x.t);
-  } else if (tokens.length) {
-    targetTopics = [...allTopics]
-      .map(t => {
-        const hay = `${t.title} ${t.subject} ${(t.keywords || []).join(" ")}`.toLowerCase();
-        let hits = sessLexByTopic[t.topic_key] || 0;
-        qTokObj.origTokens.forEach(tok => { if (hay.includes(tok)) hits += 2; });
-        qTokObj.synTokens.forEach(tok => { if (hay.includes(tok)) hits += 0.5; });
-        return { t, sc: hits };
-      })
-      .sort((a, b) => b.sc - a.sc)
-      .slice(0, 4)
-      .map(x => x.t);
-  } else {
-    targetTopics = allTopics.slice(0, 2);
-  }
+  const allGenShards = getGeneralShardList();
+  const includeMisc = activeSearchSubj === "all" || activeSearchSubj === "miscellaneous";
+  const stage1 = selectStage1Shards({
+    allTopics,
+    generalShards: allGenShards,
+    fdeEntries: fdeRouterObj?.entries || [],
+    fdeTables: queryVecs ? getMuveraTables() : null,
+    queryVecs,
+    qTokObj,
+    sessLexByTopic,
+    topicGraph: catalogObj?.topic_graph || {},
+    activeExam,
+    activeSearchSubj,
+    activeSearchTopicKey,
+    minTopics: 5,
+    maxTopics: 12,
+    includeMisc,
+  });
 
-  const generalShards = !activeSearchTopicKey ? getGeneralShardList() : [];
-  await Promise.all(
-    targetTopics.map(async t => {
-      await fetchJsonCached(t.idx_path);
-      if (queryVecs && t.vecs_path) await fetchJsonCached(t.vecs_path);
-    }).concat(
-      generalShards.map(async s => {
+  const fetchShardsPair = async (topicsList, generalList) => {
+    await Promise.all([
+      ...topicsList.map(async t => {
+        if (t?.idx_path) await fetchJsonCached(t.idx_path);
+        if (queryVecs && t?.vecs_path) await fetchJsonCached(t.vecs_path);
+      }),
+      ...generalList.map(async s => {
         if (s?.idx_path) await fetchJsonCached(s.idx_path);
         if (queryVecs && s?.vecs_path) await fetchJsonCached(s.vecs_path);
-      })
-    )
-  );
+      }),
+    ]);
+  };
+
+  await fetchShardsPair(stage1.targetTopics, stage1.targetGeneral);
   if (mySeq !== searchSeq) return;
 
+  const loadedStage1Shards = [
+    ...stage1.targetTopics.map(t => shardCache[t.idx_path]).filter(Boolean),
+    ...stage1.targetGeneral.map(s => shardCache[s.idx_path]).filter(Boolean),
+  ];
+  const expanded = expandStage1GraphHops({
+    targetTopics: stage1.targetTopics,
+    targetGeneral: stage1.targetGeneral,
+    allTopics,
+    generalShards: allGenShards,
+    topicGraph: catalogObj?.topic_graph || {},
+    loadedShards: loadedStage1Shards,
+    activeExam,
+    activeSearchSubj,
+    activeSearchTopicKey,
+    includeMisc,
+    maxHopTopics: 3,
+    maxHopGeneral: 2,
+  });
+
+  const extraTopics = expanded.targetTopics.filter(
+    t => !stage1.targetTopics.some(prev => prev.topic_key === t.topic_key)
+  );
+  const extraGeneral = expanded.targetGeneral.filter(
+    s => !stage1.targetGeneral.some(prev => prev.shard_id === s.shard_id)
+  );
+  if (extraTopics.length || extraGeneral.length) {
+    await fetchShardsPair(extraTopics, extraGeneral);
+    if (mySeq !== searchSeq) return;
+  }
+
+  const targetTopics = expanded.targetTopics;
+  const generalShards = expanded.targetGeneral;
+  const graphTopicSet = new Set([...(stage1.graphExpandedTopicKeys || []), ...(expanded.graphExpandedTopicKeys || [])]);
+  const graphGenSet = new Set([...(stage1.graphExpandedGeneralIds || []), ...(expanded.graphExpandedGeneralIds || [])]);
+  const graphEdgeReasons = { ...(stage1.graphEdgeReasons || {}), ...(expanded.graphEdgeReasons || {}) };
+
   const activePools = [];
-  targetTopics.forEach(t => activePools.push([t.idx_path, t.vecs_path]));
+  targetTopics.forEach(t => {
+    if (t?.idx_path) {
+      activePools.push({
+        idxPath: t.idx_path,
+        vecsPath: t.vecs_path || null,
+        viaGraph: graphTopicSet.has(t.topic_key),
+        graphReason: graphEdgeReasons[t.topic_key] || "",
+      });
+    }
+  });
   generalShards.forEach(s => {
-    if (s?.idx_path) activePools.push([s.idx_path, s.vecs_path || null]);
+    if (s?.idx_path) {
+      activePools.push({
+        idxPath: s.idx_path,
+        vecsPath: s.vecs_path || null,
+        viaGraph: graphGenSet.has(s.shard_id),
+        graphReason: graphEdgeReasons[s.shard_id] || "",
+      });
+    }
   });
 
   const rawItems = [];
-  activePools.forEach(([idxPath, vecsPath]) => {
+  const seenPools = new Set();
+  activePools.forEach(({ idxPath, vecsPath, viaGraph, graphReason }) => {
+    if (seenPools.has(idxPath)) return;
+    seenPools.add(idxPath);
     const idxData = shardCache[idxPath];
     if (!idxData?.items) return;
     const vecData = vecsPath ? shardCache[vecsPath] : null;
@@ -2985,7 +3101,7 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     idxData.items.forEach((it, idx) => {
       if (activeSearchSubj === "all-study" && (it.subject === "miscellaneous" || (it.subject === "distilled" && it.source_subject === "miscellaneous"))) return;
       if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && it.subject !== activeSearchSubj && it.source_subject !== activeSearchSubj) return;
-      rawItems.push({ it, idx, vecData, decodedVecs });
+      rawItems.push({ it, idx, vecData, decodedVecs, viaGraph, graphReason });
     });
   });
 
@@ -3014,17 +3130,52 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     });
   }
 
-  const rawCandidates = [];
-  rawItems.forEach(({ it, idx, vecData, decodedVecs }) => {
-    const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
-    const { chamfer, vecReason } = scoreItemChamferFromShard(queryVecs, vecData, decodedVecs, idx);
+  const batchEntries = [];
+  rawItems.forEach(({ it, idx, vecData, decodedVecs, viaGraph, graphReason }) => {
     if (tokens.length === 0 && !queryVecs && it.kind !== "topic_rollup" && it.kind !== "core" && !it.is_kb_pattern) {
       if (!activeSearchTopicKey && idx > 8) return;
     }
-    if (!tokens.length || bm.score > 0 || chamfer > 0.24) {
-      rawCandidates.push({ it, bm: bm.score, chamfer, hits: bm.hits, matchedQs: bm.matchedQs || [], vecReason });
-    }
+    const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
+    const docVecs = (queryVecs && vecData?.p2v?.[idx] && decodedVecs)
+      ? vecData.p2v[idx].map(vi => decodedVecs[vi]).filter(Boolean)
+      : [];
+    batchEntries.push({
+      it,
+      bm: bm.score,
+      hits: bm.hits,
+      matchedQs: bm.matchedQs || [],
+      docVecs,
+      viaGraph,
+      graphReason,
+      forceExact: bm.score > 0,
+    });
   });
+
+  const qSignWords = queryVecs ? queryVecs.map(packBinarySignWords) : null;
+  const siftBatch = siftMaxScoreBatch(batchEntries, {
+    queryVecs,
+    qSignWords,
+    dim: 256,
+    boundMargin: 0.24,
+    basePruneFloor: 0.24,
+    topKCutoff: 24,
+    maxRefinements: 240,
+    isForceExact: e => e.bm > 0,
+  });
+
+  const rawCandidates = siftBatch.scored
+    .filter(e => !tokens.length || e.bm > 0 || e.chamfer >= 0.36)
+    .map(e => ({
+      it: e.it,
+      bm: e.bm,
+      chamfer: e.chamfer,
+      hits: e.hits,
+      matchedQs: e.matchedQs,
+      vecReason: e.vecReason || "",
+      spikeFlagged: Boolean(e.spikeFlagged),
+      viaGraph: Boolean(e.viaGraph),
+      graphReason: e.graphReason || "",
+    }));
 
   let candidates = rrfFuseCandidates(rawCandidates, Boolean(queryVecs), { intent: "search" });
   let filterInfo = { used: false, reason: "offline_bm25f" };
@@ -3146,10 +3297,11 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     banner.classList.add("hidden");
   }
 
+  const graphAddedTotal = graphTopicSet.size + graphGenSet.size;
   st.textContent = embedErrMsg || (
     queryVecs
-      ? `MUVERA Stage 1 (${targetTopics.length} topic shards) + Exact Chamfer MaxSim + BM25F RRF (${candidates.length} matches)${filterInfo.used ? ` · Final filter: ${filterInfo.model}@HIGH` : ""}`
-      : `BM25F (IDF + Body Vocab + Questions) across ${targetTopics.length} topic shard(s) (${candidates.length} matches) — tap Deep Search for vector Chamfer`
+      ? `MUVERA Stage 1 (${targetTopics.length} topic shards${graphAddedTotal ? `, ${graphAddedTotal} via 1-hop graph` : ""}) + SiftMax (${siftBatch.stats.refined} refined · ${siftBatch.stats.pruned} pruned) + RRF (${candidates.length} matches)${filterInfo.used ? ` · Final filter: ${filterInfo.model}@HIGH` : ""}`
+      : `BM25F across ${targetTopics.length} topic shard(s)${graphAddedTotal ? ` (+${graphAddedTotal} 1-hop graph)` : ""} · ${candidates.length} matches — tap Deep Search for SiftMax Chamfer`
   );
 
   root.innerHTML = "";
@@ -3196,45 +3348,6 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     return "";
   }
 
-  function extractPackExcerpts(mdText, qToks) {
-    const lines = String(mdText || "").split(/\r?\n/);
-    const blocks = [];
-    const cleanToks = (qToks || []).filter(t => t.length >= 2);
-    const isHeadingOrQ = ln => /^(?:\d{1,4}[.)]\s+|Q\d{1,4}[.):]\s+|#{1,3}\s+)/.test(ln.trim());
-    const seenRanges = [];
-    for (let i = 0; i < lines.length; i++) {
-      const low = lines[i].toLowerCase();
-      if (!cleanToks.length) {
-        if (isHeadingOrQ(lines[i])) {
-          blocks.push(lines.slice(i, Math.min(lines.length, i + 5)).join("\n"));
-          if (blocks.length >= 4) break;
-        }
-        continue;
-      }
-      const hitCnt = cleanToks.filter(t => low.includes(t)).length;
-      if (!hitCnt) continue;
-      let start = i;
-      while (start > Math.max(0, i - 6) && lines[start].trim() !== "" && !isHeadingOrQ(lines[start])) start--;
-      if (start > 0 && !isHeadingOrQ(lines[start])) start = Math.max(0, i - 2);
-      let end = i + 1;
-      while (end < Math.min(lines.length, i + 7)) {
-        const s = lines[end].trim();
-        if (s === "---" || (end > i + 1 && isHeadingOrQ(lines[end]))) break;
-        end++;
-      }
-      if (seenRanges.some(([a, b]) => !(end <= a || start >= b))) continue;
-      seenRanges.push([start, end]);
-      const snippet = lines.slice(start, end).join("\n").trim();
-      if (snippet) blocks.push({ hitCnt, snippet });
-      if (blocks.length >= 12) break;
-    }
-    if (cleanToks.length && blocks.length && typeof blocks[0] === "object") {
-      blocks.sort((a, b) => b.hitCnt - a.hitCnt);
-      return blocks.slice(0, 5).map(b => b.snippet);
-    }
-    return typeof blocks[0] === "string" ? blocks : [];
-  }
-
   if (qTokObj.origTokens.length) {
     const topDirectQs = [];
     const seenDirect = new Set();
@@ -3265,7 +3378,7 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     }
   }
 
-  candidates.slice(0, 30).forEach(({ it, chamfer, hits, matchedQs, vecReason, llmVerified }, candIdx) => {
+  candidates.slice(0, 30).forEach(({ it, chamfer, hits, matchedQs, vecReason, llmVerified, viaGraph, graphReason, spikeFlagged }, candIdx) => {
     const isSel = selectedExtraUrls.has(it.url);
     const card = document.createElement("div");
     card.className = "card" + (isSel ? " selected" : "");
@@ -3275,8 +3388,10 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
       `<span class="meta-tag accent">${escapeHtml(it.subject)}</span>`,
       `<span class="meta-tag">${escapeHtml(it.kind)}</span>`,
       it.outcome ? `<span class="meta-tag">${escapeHtml(it.outcome)}</span>` : "",
+      viaGraph ? `<span class="meta-tag accent" title="${escapeHtml(graphReason || "1-hop semantic graph expansion")}">1-hop graph</span>` : "",
       llmVerified ? `<span class="meta-tag hit">Flash-Lite Verified</span>` : "",
       vecReason ? `<span class="meta-tag hit">${escapeHtml(vecReason)} (${chamfer.toFixed(2)})</span>` : "",
+      spikeFlagged ? `<span class="meta-tag warn">Spike-safe</span>` : "",
       ...(hits || []).slice(0, 2).map(h => `<span class="meta-tag hit">${escapeHtml(h)}</span>`),
     ].filter(Boolean).join(`<span class="meta-sep">·</span>`);
 
@@ -3344,7 +3459,7 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
         else ctxBox.textContent = "Unable to load pack text (open via HTTP/GitHub Pages or copy URL above).";
         return;
       }
-      const excerpts = extractPackExcerpts(md, qTokObj.origTokens);
+      const excerpts = extractPackExcerpts(md, qRaw || qTokObj.origTokens.join(" "), 5);
       if (!excerpts.length) {
         if (autoTrigger) ctxBox.classList.add("hidden");
         else ctxBox.textContent = md.slice(0, 1400);
@@ -4028,7 +4143,7 @@ function getBuiltInPinnedCatalog() {
   return list;
 }
 
-async function loadPackTextSafe(rawUrl) {
+async function loadPackTextSafe(rawUrl, { signal = null } = {}) {
   if (!rawUrl) return "";
   const cache = window.__kbPackTextCache || (window.__kbPackTextCache = {});
   if (cache[rawUrl]) return cache[rawUrl];
@@ -4039,51 +4154,27 @@ async function loadPackTextSafe(rawUrl) {
     resolveSiteUrl,
   });
   for (const u of tryUrls) {
+    if (signal?.aborted) {
+      throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+    }
     try {
-      const resp = await fetch(u);
+      const resp = await fetch(u, signal ? { signal } : undefined);
       if (resp.ok) {
         const txt = await resp.text();
         cache[rawUrl] = txt;
         return txt;
       }
-    } catch {}
+    } catch (err) {
+      if (err?.name === "AbortError" || signal?.aborted) throw err;
+    }
   }
   return "";
 }
 
-function scoreItemChamferFromShard(qvList, vecData, decodedVecs, itemIdx) {
-  if (!qvList || !decodedVecs || !vecData?.p2v?.[itemIdx]?.length) {
-    return { chamfer: 0, vecReason: "" };
+async function maybeApplyBrowserFinalFilter(query, candidates, { useVectors = false, intent = "tutor", signal = null, timeoutMs = 2400 } = {}) {
+  if (signal?.aborted) {
+    throw Object.assign(new Error("Aborted"), { name: "AbortError" });
   }
-  const pIdxs = vecData.p2v[itemIdx];
-  let bestFacet = "";
-  let bestFacetSim = -1;
-  let chamferSum = 0;
-  let peakSim = 0;
-  for (const qv of qvList) {
-    let maxP = 0;
-    for (const vi of pIdxs) {
-      const dv = decodedVecs[vi];
-      if (!dv) continue;
-      const sim = Math.max(0, dotFloat(qv, dv.d));
-      if (sim > maxP) maxP = sim;
-      if (sim > bestFacetSim) { bestFacetSim = sim; bestFacet = dv.f; }
-    }
-    chamferSum += maxP;
-    if (maxP > peakSim) peakSim = maxP;
-  }
-  const meanMax = chamferSum / qvList.length;
-  const chamfer = qvList.length > 1 ? 0.45 * peakSim + 0.55 * meanMax : peakSim;
-  let vecReason = "";
-  if (bestFacet === "trap") vecReason = "Trap Match";
-  else if (bestFacet === "problems") vecReason = "Problem-Hook Match";
-  else if (bestFacet === "mastery") vecReason = "L1 Mastery Match";
-  else if (bestFacet === "chapter") vecReason = "Chapter Match";
-  else if (bestFacet === "pattern") vecReason = "Pattern Match";
-  return { chamfer, vecReason };
-}
-
-async function maybeApplyBrowserFinalFilter(query, candidates, { useVectors = false, intent = "tutor" } = {}) {
   const filterRoute = resolveRoleExecutionRoute(loadRoleRouting(), "filter");
   if (!filterRoute.enabled) {
     return { candidates, used: false, reason: "disabled_by_routing", model: "off" };
@@ -4092,36 +4183,96 @@ async function maybeApplyBrowserFinalFilter(query, candidates, { useVectors = fa
   if (!sel.required) {
     return { candidates, used: false, reason: sel.reason, model: filterRoute.primaryModel };
   }
-  const browserKeys = loadBrowserKeyPool();
-  if (!browserKeys.length) {
-    return { candidates, used: false, reason: "no_browser_keys", model: filterRoute.primaryModel };
-  }
+  const link = createLinkedTimeoutSignal(signal, timeoutMs);
+  const effSignal = link.signal;
   try {
-    const { prompt, responseSchema } = buildFinalFilterPayload(query, sel.borderline, { intent });
-    const res = await callBrowserGeminiGenerate({
-      keys: browserKeys,
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      requestedLevel: filterRoute.thinkingLevel,
-      primaryModel: filterRoute.primaryModel,
-      fallbackModels: filterRoute.fallbackModels,
-      responseMimeType: "application/json",
-      responseSchema,
-    });
-    const parsed = JSON.parse(res.text);
-    const reranked = applyFinalFilterVerdicts(candidates, parsed);
-    return {
-      candidates: reranked,
-      used: true,
-      reason: parsed.reason || sel.reason,
-      model: res.model || filterRoute.primaryModel,
-      thinkingLevel: res.thinkingLevel || filterRoute.thinkingLevel,
-    };
-  } catch {
-    return { candidates, used: false, reason: "filter_fallback", model: filterRoute.primaryModel };
+    const browserKeys = loadBrowserKeyPool();
+    if (browserKeys.length > 0) {
+      try {
+        const { prompt, responseSchema } = buildFinalFilterPayload(query, sel.borderline, { intent });
+        const res = await callBrowserGeminiGenerate({
+          keys: browserKeys,
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          requestedLevel: filterRoute.thinkingLevel,
+          primaryModel: filterRoute.primaryModel,
+          fallbackModels: filterRoute.fallbackModels,
+          responseMimeType: "application/json",
+          responseSchema,
+          signal: effSignal,
+        });
+        if (signal?.aborted) {
+          throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+        }
+        const parsed = JSON.parse(res.text);
+        const reranked = applyFinalFilterVerdicts(candidates, parsed);
+        return {
+          candidates: reranked,
+          used: true,
+          reason: parsed.reason || sel.reason,
+          model: res.model || filterRoute.primaryModel,
+          thinkingLevel: res.thinkingLevel || filterRoute.thinkingLevel,
+        };
+      } catch (err) {
+        if (signal?.aborted) throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+        return { candidates, used: false, reason: link.didTimeout() ? "filter_timeout" : "filter_fallback", model: filterRoute.primaryModel };
+      }
+    }
+
+    const health = await checkServerProjectHealth();
+    if (signal?.aborted) throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+    if (!health.serverAiAvailable) {
+      return { candidates, used: false, reason: "no_api_keys", model: filterRoute.primaryModel };
+    }
+    try {
+      const payloadCandidates = sel.borderline.map(c => {
+        const it = c.it || {};
+        return {
+          id: `${it.doc_id || it.url || ""}#${it.part_idx || 1}`,
+          title: it.title || it.session || "Pack",
+          subject: it.subject || "study",
+          outcome: it.outcome || "-",
+          chamfer: Number(c.chamfer || 0),
+          bm25f: Number(c.bm || 0),
+          matchedQ: c.matchedQs?.[0]?.q || "",
+          hooks: Array.isArray(it.hooks) ? it.hooks.slice(0, 2).join(" | ") : "",
+          summary: String(it.summary || "").slice(0, 180),
+        };
+      });
+      const resp = await fetch(resolveSiteUrl("api/project/filter"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: effSignal,
+        body: JSON.stringify({ query, intent, candidates: payloadCandidates }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const parsed = await resp.json();
+      const reranked = applyFinalFilterVerdicts(candidates, parsed);
+      return {
+        candidates: reranked,
+        used: true,
+        reason: parsed.reason || sel.reason,
+        model: parsed.modelUsed || FINAL_FILTER_MODEL,
+        thinkingLevel: parsed.thinkingLevel || FINAL_FILTER_LEVEL,
+      };
+    } catch (err) {
+      if (signal?.aborted) throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+      return { candidates, used: false, reason: link.didTimeout() ? "filter_timeout" : "filter_fallback", model: filterRoute.primaryModel };
+    }
+  } finally {
+    link.cleanup();
   }
 }
 
-async function retrieveProjectSources(queryText, topicScopeKey = "") {
+async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) {
+  const signal = opts.signal || null;
+  const retrievalMode = opts.mode === "fast" ? "fast" : "hybrid";
+  const throwIfAborted = () => {
+    if (signal?.aborted) {
+      throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+    }
+  };
+  throwIfAborted();
+
   const pinSet = loadPinnedSourceIds();
   const pinnedCatalog = getBuiltInPinnedCatalog();
   const sources = [];
@@ -4129,7 +4280,7 @@ async function retrieveProjectSources(queryText, topicScopeKey = "") {
 
   for (const item of pinnedCatalog) {
     if (pinSet.has(item.id)) {
-      sources.push({ ...item, pinned: true });
+      sources.push({ ...item, pinned: true, origin: "pinned", rawChars: String(item.text || "").length });
       addedPinIds.add(item.id);
     }
   }
@@ -4139,6 +4290,7 @@ async function retrieveProjectSources(queryText, topicScopeKey = "") {
     const libraryCatalog = getFullLibraryCatalog();
     const pinnedCache = loadPinnedLibraryCache();
     for (const libItem of libraryCatalog) {
+      throwIfAborted();
       if (!pinSet.has(libItem.id) || addedPinIds.has(libItem.id)) continue;
       let txt = libItem.inlineText || pinnedCache[libItem.id]?.text || "";
       if (!txt && (libItem.url || libItem.b2Url || libItem.relPath)) {
@@ -4154,85 +4306,117 @@ async function retrieveProjectSources(queryText, topicScopeKey = "") {
         url: libItem.url || libItem.b2Url || "",
         relPath: libItem.relPath || "",
         text: txt.slice(0, 12000),
+        rawChars: txt.length,
         pinned: true,
+        origin: "pinned",
         score: 92,
       });
     }
   }
 
-  // Hybrid retrieval: BM25F + MUVERA FDE + Vector Chamfer + Outcome RRF + conditional Flash-Lite HIGH filter
-  const qClean = String(queryText || "").trim();
+  const pinnedChars = sources.reduce((sum, s) => sum + String(s.text || "").length, 0);
+  const norm = normalizeDynamicDraftQuery(queryText);
+  const qClean = norm.retrieveQuery || "";
+  const qAnchorPhrase = norm.expandedQuery || qClean;
+  let unprunedChars = pinnedChars;
+
+  // Dynamic targeted retrieval: BM25F + 1-hop graph in "fast" mode; adds MUVERA + SiftMax + Flash-Lite HIGH filter in "hybrid" mode
+  let budget = computeAdaptiveContextBudget(queryText, [], {
+    hasPinned: sources.length > 0,
+    pinnedChars,
+    intent: opts.intent || norm.slashCmd,
+  });
+
   if (qClean || topicScopeKey) {
     await ensureSearchBootstrap();
+    throwIfAborted();
     const allTopics = (catalogObj?.topics || DATA.topics || []).filter(t => !t.exam || t.exam === activeExam);
-    const qLow = normalizeCommaNumsJs(qClean.toLowerCase());
-    const qTokObj = tokenizeQuery(qLow);
+    const qLow = normalizeCommaNumsJs((qAnchorPhrase || qClean).toLowerCase());
+    const qTokObj = tokenizeQuery(`${qClean} ${qAnchorPhrase}`.trim());
     const tokens = qTokObj.allTokens;
 
     let queryVecs = null;
-    if (qClean.length >= 6 && loadBrowserKeyPool().length > 0) {
-      try {
-        queryVecs = await embedQueryFanOut(qClean, null);
-      } catch {
-        queryVecs = null;
+    if (retrievalMode === "hybrid" && norm.shouldHybridRetrieve && qClean.length >= 4) {
+      const hasBrowserKeys = loadBrowserKeyPool().length > 0;
+      const health = hasBrowserKeys ? { serverAiAvailable: true } : await checkServerProjectHealth();
+      throwIfAborted();
+      if (hasBrowserKeys || health.serverAiAvailable) {
+        try {
+          queryVecs = await embedQueryFanOut(qAnchorPhrase || qClean, null, { signal });
+        } catch (err) {
+          if (err?.name === "AbortError" || signal?.aborted) throw err;
+          queryVecs = null;
+        }
       }
     }
+    throwIfAborted();
 
-    let targetTopics = [];
-    if (topicScopeKey) {
-      targetTopics = allTopics.filter(t => t.topic_key === topicScopeKey);
-    } else if (queryVecs && fdeRouterObj?.entries?.length) {
-      const fq = buildQueryMuveraFDE(queryVecs, getMuveraTables());
-      const fdeScores = {};
-      for (const e of fdeRouterObj.entries) {
-        if (e.topic_key === "__general__" || (e.exam && e.exam !== activeExam)) continue;
-        const sim = dotFloat(fq, getDecodedFde(e));
-        fdeScores[e.topic_key] = e.topic_key in fdeScores ? Math.max(fdeScores[e.topic_key], sim) : sim;
-      }
-      targetTopics = [...allTopics]
-        .map(t => {
-          const fSc = t.topic_key in fdeScores ? Math.max(0, fdeScores[t.topic_key]) : 0.0;
-          const hay = `${t.title} ${t.subject} ${(t.keywords || []).join(" ")}`.toLowerCase();
-          let lexHits = 0;
-          qTokObj.origTokens.forEach(tok => { if (hay.includes(tok)) lexHits++; });
-          return { t, sc: fSc + lexHits * 0.08 };
-        })
-        .sort((a, b) => b.sc - a.sc)
-        .slice(0, 3)
-        .map(x => x.t);
-    } else if (tokens.length) {
-      targetTopics = [...allTopics]
-        .map(t => {
-          const hay = `${t.title} ${t.subject} ${(t.keywords || []).join(" ")}`.toLowerCase();
-          let hits = 0;
-          qTokObj.origTokens.forEach(tok => { if (hay.includes(tok)) hits += 2; });
-          qTokObj.synTokens.forEach(tok => { if (hay.includes(tok)) hits += 0.5; });
-          return { t, sc: hits };
-        })
-        .sort((a, b) => b.sc - a.sc)
-        .slice(0, 3)
-        .map(x => x.t);
-    } else {
-      targetTopics = allTopics.slice(0, 2);
+    const allGenShards = getGeneralShardList().filter(s => s?.shard_id !== "misc");
+    const stage1 = selectStage1Shards({
+      allTopics,
+      generalShards: allGenShards,
+      fdeEntries: fdeRouterObj?.entries || [],
+      fdeTables: queryVecs ? getMuveraTables() : null,
+      queryVecs,
+      qTokObj,
+      topicGraph: catalogObj?.topic_graph || {},
+      activeExam,
+      activeSearchSubj: "all-study",
+      activeSearchTopicKey: topicScopeKey,
+      minTopics: 4,
+      maxTopics: 10,
+      includeMisc: false,
+    });
+
+    const fetchShardsPair = async (topicsList, generalList) => {
+      await Promise.all([
+        ...topicsList.map(async t => {
+          if (t?.idx_path) await fetchJsonCached(t.idx_path);
+          if (queryVecs && t?.vecs_path) await fetchJsonCached(t.vecs_path);
+        }),
+        ...generalList.map(async s => {
+          if (s?.idx_path) await fetchJsonCached(s.idx_path);
+          if (queryVecs && s?.vecs_path) await fetchJsonCached(s.vecs_path);
+        }),
+      ]);
+    };
+    await fetchShardsPair(stage1.targetTopics, stage1.targetGeneral);
+    throwIfAborted();
+
+    const loadedShards = [
+      ...stage1.targetTopics.map(t => shardCache[t.idx_path]).filter(Boolean),
+      ...stage1.targetGeneral.map(s => shardCache[s.idx_path]).filter(Boolean),
+    ];
+    const expanded = expandStage1GraphHops({
+      targetTopics: stage1.targetTopics,
+      targetGeneral: stage1.targetGeneral,
+      allTopics,
+      generalShards: allGenShards,
+      topicGraph: catalogObj?.topic_graph || {},
+      loadedShards,
+      activeExam,
+      activeSearchSubj: "all-study",
+      activeSearchTopicKey: topicScopeKey,
+      includeMisc: false,
+      maxHopTopics: 2,
+      maxHopGeneral: 2,
+    });
+    const extraTopics = expanded.targetTopics.filter(t => !stage1.targetTopics.some(p => p.topic_key === t.topic_key));
+    const extraGeneral = expanded.targetGeneral.filter(s => !stage1.targetGeneral.some(p => p.shard_id === s.shard_id));
+    if (extraTopics.length || extraGeneral.length) {
+      await fetchShardsPair(extraTopics, extraGeneral);
+      throwIfAborted();
     }
 
-    const generalShards = !topicScopeKey ? getGeneralShardList() : [];
-    await Promise.all([
-      ...targetTopics.map(async t => {
-        await fetchJsonCached(t.idx_path);
-        if (queryVecs && t.vecs_path) await fetchJsonCached(t.vecs_path);
-      }),
-      ...generalShards.map(async s => {
-        if (s?.idx_path) await fetchJsonCached(s.idx_path);
-        if (queryVecs && s?.vecs_path) await fetchJsonCached(s.vecs_path);
-      }),
-    ]);
-
-    const pools = targetTopics.map(t => [t.idx_path, t.vecs_path]);
-    generalShards.forEach(s => { if (s?.idx_path) pools.push([s.idx_path, s.vecs_path || null]); });
+    const pools = [];
+    expanded.targetTopics.forEach(t => { if (t?.idx_path) pools.push([t.idx_path, t.vecs_path]); });
+    expanded.targetGeneral.forEach(s => { if (s?.idx_path) pools.push([s.idx_path, s.vecs_path || null]); });
 
     const rawItems = [];
+    const seenPools = new Set();
     pools.forEach(([idxPath, vecsPath]) => {
+      if (seenPools.has(idxPath)) return;
+      seenPools.add(idxPath);
       const idxData = shardCache[idxPath];
       if (!idxData?.items) return;
       const vecData = vecsPath ? shardCache[vecsPath] : null;
@@ -4264,40 +4448,67 @@ async function retrieveProjectSources(queryText, topicScopeKey = "") {
         idfMap[t] = Math.log((nItems + 1) / (effDf + 0.5)) + 0.5;
       });
 
-      const rawCandidates = [];
-      rawItems.forEach(({ it, idx, vecData, decodedVecs }) => {
+      const batchEntries = rawItems.map(({ it, idx, vecData, decodedVecs }) => {
         const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
-        const { chamfer, vecReason } = scoreItemChamferFromShard(queryVecs, vecData, decodedVecs, idx);
-        if (bm.score > 0 || chamfer > 0.24) {
-          rawCandidates.push({ it, bm: bm.score, chamfer, matchedQs: bm.matchedQs || [], vecReason });
-        }
+        const docVecs = (queryVecs && vecData?.p2v?.[idx] && decodedVecs)
+          ? vecData.p2v[idx].map(vi => decodedVecs[vi]).filter(Boolean)
+          : [];
+        return {
+          it,
+          bm: bm.score,
+          matchedQs: bm.matchedQs || [],
+          docVecs,
+          forceExact: bm.score > 0,
+        };
+      });
+      const siftBatch = siftMaxScoreBatch(batchEntries, {
+        queryVecs,
+        qSignWords: queryVecs ? queryVecs.map(packBinarySignWords) : null,
+        dim: 256,
+        boundMargin: 0.24,
+        basePruneFloor: 0.24,
+        topKCutoff: 16,
+        maxRefinements: 180,
+        isForceExact: e => e.bm > 0,
       });
 
+      const rawCandidates = siftBatch.scored
+        .filter(e => e.bm > 0 || e.chamfer >= 0.36)
+        .map(e => ({ it: e.it, bm: e.bm, chamfer: e.chamfer, matchedQs: e.matchedQs, vecReason: e.vecReason || "" }));
+
       let candidates = rrfFuseCandidates(rawCandidates, Boolean(queryVecs), { intent: "tutor" });
-      if (qClean && candidates.length >= 2) {
-        const ff = await maybeApplyBrowserFinalFilter(qClean, candidates, {
+      if (retrievalMode === "hybrid" && qClean && candidates.length >= 2) {
+        const ff = await maybeApplyBrowserFinalFilter(qAnchorPhrase || qClean, candidates, {
           useVectors: Boolean(queryVecs),
-          intent: "tutor",
+          intent: opts.intent === "side" ? "tutor" : "tutor",
+          signal,
         });
+        throwIfAborted();
         candidates = ff.candidates;
       }
 
-      const topCands = candidates.slice(0, 5);
+      budget = computeAdaptiveContextBudget(queryText, candidates, {
+        hasPinned: sources.length > 0,
+        pinnedChars,
+        intent: opts.intent || norm.slashCmd,
+      });
+      const topCands = selectTargetCandidatesForWindow(candidates, budget);
       const loadedPacks = await Promise.all(topCands.map(async c => ({
         it: c.it,
         score: c.rrf || c.bm || c.chamfer || 0,
         matchedQ: c.matchedQs?.[0]?.q || "",
         llmVerified: Boolean(c.llmVerified),
-        md: await loadPackTextSafe(c.it.url),
+        md: await loadPackTextSafe(c.it.url, { signal }),
       })));
+      throwIfAborted();
 
       for (const lp of loadedPacks) {
         const rawText = (lp.md || lp.it.summary || "").trim();
         if (!rawText) continue;
-        const anchorQuery = lp.matchedQ || qClean;
-        const slicedText = lp.it.kind === "topic_rollup"
-          ? rawText.slice(0, 8000)
-          : sliceAnchorBlock(rawText, anchorQuery, 5200);
+        unprunedChars += rawText.length;
+        const anchorQuery = lp.matchedQ || qAnchorPhrase || qClean;
+        const cap = lp.it.kind === "topic_rollup" ? budget.perTopicRollupChars : budget.perDocChars;
+        const slicedText = sliceAnchorBlock(rawText, anchorQuery, cap);
         const relMatch = String(lp.it.url || "").match(/\/(_ai_bundles\/.+)$/);
         sources.push({
           id: `rag-${lp.it.doc_id || lp.it.url}`,
@@ -4308,6 +4519,8 @@ async function retrieveProjectSources(queryText, topicScopeKey = "") {
           url: lp.it.url || "",
           relPath: relMatch ? relMatch[1] : "",
           pinned: false,
+          origin: "dynamic",
+          rawChars: rawText.length,
           score: lp.score,
           text: slicedText,
         });
@@ -4315,7 +4528,15 @@ async function retrieveProjectSources(queryText, topicScopeKey = "") {
     }
   }
 
-  return assembleProjectContext(sources, { maxChars: 48000 });
+  return assembleProjectContext(sources, {
+    maxChars: budget.maxChars,
+    perDocChars: budget.perDocChars,
+    perPinnedChars: budget.perPinnedChars,
+    unprunedChars,
+    targetQuery: qClean,
+    budgetTier: budget.tier,
+    retrievalMode,
+  });
 }
 
 function getTutorThreadsState() {
@@ -4366,7 +4587,11 @@ function renderTutorSidebar() {
       if (checked) cur.add(itemId);
       else cur.delete(itemId);
       savePinnedSourceIds(cur);
-      const packed = await retrieveProjectSources(document.getElementById("tutorInputBox")?.value || "", document.getElementById("tutorTopicScope")?.value || "");
+      tutorDynamicController.invalidate();
+      const packed = await tutorDynamicController.ensureReadyForSubmit(
+        document.getElementById("tutorInputBox")?.value || "",
+        { topicScope: getTutorTopicScopeValue(), pinSig: getTutorPinSignature(), forceFresh: true }
+      );
       tutorActiveSources = packed.includedSources;
       renderTutorRetrievedSources(packed);
       renderTutorSidebar();
@@ -4555,23 +4780,119 @@ function renderTutorSidebar() {
   }
 }
 
+let tutorLastPackedContext = null;
+
+function getTutorPinSignature() {
+  const pins = Array.from(loadPinnedSourceIds()).sort().join(",");
+  const customCount = loadCustomLibraryNotes().length;
+  return `${pins}#${customCount}`;
+}
+
+function getTutorTopicScopeValue() {
+  const scopeInput = document.getElementById("tutorTopicScope");
+  if (scopeInput && scopeInput.value) return scopeInput.value;
+  const { threads, activeId } = getTutorThreadsState();
+  const activeThread = threads.find(t => t.id === activeId);
+  return activeThread?.topicScope || "";
+}
+
+function updateTutorDynamicStrip(state = null, packed = tutorLastPackedContext) {
+  const strip = document.getElementById("tutorDynamicStrip");
+  const summaryEl = document.getElementById("tutorDynamicSummary");
+  const inspectBtn = document.getElementById("tutorDynamicInspectBtn");
+  if (!strip || !summaryEl) return;
+
+  const ctrlState = state || tutorDynamicController.getState();
+  const draftVal = document.getElementById("tutorInputBox")?.value || "";
+  const norm = normalizeDynamicDraftQuery(draftVal);
+  const stats = packed?.budgetStats || {};
+  const srcs = packed?.includedSources || tutorActiveSources || [];
+  const srcCount = srcs.length;
+  const estTok = packed?.estTokens || 0;
+  const tokStr = estTok >= 1000 ? `${(estTok / 1000).toFixed(1)}k tok` : `${estTok} tok`;
+  const savedPct = Number(stats.savedPct || 0);
+  const queryLabel = (norm.retrieveQuery || stats.targetQuery || "").slice(0, 32);
+
+  strip.dataset.targetQuery = norm.retrieveQuery || "";
+  strip.dataset.retrievalMode = ctrlState.phase || "idle";
+
+  if (ctrlState.phase === "typing_short" && norm.raw) {
+    summaryEl.textContent = srcCount
+      ? `Pinned: ${srcCount} source${srcCount === 1 ? "" : "s"} · ${tokStr} · Keep typing to target context`
+      : "Keep typing at least 2 characters to target relevant notes dynamically";
+  } else if (ctrlState.phase === "typing" || ctrlState.phase === "fast" || ctrlState.phase === "hybrid") {
+    summaryEl.textContent = queryLabel
+      ? `Targeting "${queryLabel}"${srcCount ? ` · ${srcCount} loaded` : ""}`
+      : "Refreshing live context...";
+  } else if (norm.retrieveQuery) {
+    const modeNote = ctrlState.phase === "fast_ready" ? "Lexical preview" : "Latest only";
+    const parts = [
+      `Targeted "${queryLabel}"`,
+      `${srcCount} source${srcCount === 1 ? "" : "s"}`,
+      tokStr,
+    ];
+    if (savedPct > 0) parts.push(`${savedPct}% trimmed`);
+    parts.push(modeNote);
+    summaryEl.textContent = parts.join(" · ");
+  } else if (srcCount > 0) {
+    summaryEl.textContent = `Pinned: ${srcCount} source${srcCount === 1 ? "" : "s"} · ${tokStr} · Type to target dynamically`;
+  } else {
+    summaryEl.textContent = "Live context · Type to target relevant study slices dynamically";
+  }
+
+  if (inspectBtn) {
+    inspectBtn.classList.toggle("hidden", srcCount === 0);
+    inspectBtn.textContent = srcCount > 0 ? `Inspect [${srcs[0].citeKey || "S1"}]` : "Inspect [S1]";
+  }
+}
+
+const tutorDynamicController = createDynamicRetrievalController({
+  fastDebounceMs: 130,
+  hybridDebounceMs: 380,
+  runRetrieve: (qText, scopeKey, runOpts) => retrieveProjectSources(qText, scopeKey, runOpts),
+  onPhaseChange: state => updateTutorDynamicStrip(state, tutorLastPackedContext),
+  onUpdate: packed => {
+    tutorLastPackedContext = packed;
+    tutorActiveSources = packed.includedSources;
+    renderTutorRetrievedSources(packed);
+  },
+});
+
+function scheduleTutorDynamicUpdate({ immediate = false } = {}) {
+  const inputBox = document.getElementById("tutorInputBox");
+  const draft = inputBox ? inputBox.value : "";
+  return tutorDynamicController.onDraftChange(draft, {
+    topicScope: getTutorTopicScopeValue(),
+    pinSig: getTutorPinSignature(),
+    immediate,
+  });
+}
+
 function renderTutorRetrievedSources(packed) {
+  tutorLastPackedContext = packed;
+  const stats = packed?.budgetStats || {};
   const budgetEl = document.getElementById("tutorBudgetTag");
   if (budgetEl) {
-    budgetEl.textContent = `${packed.includedSources.length} src · ~${Math.max(1, Math.round(packed.estTokens / 100) / 10)}k tok`;
+    const tokLabel = `~${Math.max(1, Math.round(packed.estTokens / 100) / 10)}k tok`;
+    budgetEl.textContent = stats.savedPct > 0
+      ? `${packed.includedSources.length} src · ${tokLabel} · -${stats.savedPct}%`
+      : `${packed.includedSources.length} src · ${tokLabel}`;
   }
   const root = document.getElementById("tutorRetrievedList");
-  if (!root) return;
-  root.innerHTML = "";
-  packed.includedSources.forEach(s => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "tutor-src-chip";
-    const charLen = Number(s.chars || (s.text ? s.text.length : 0));
-    b.innerHTML = `<span class="meta-tag accent">[${escapeHtml(s.citeKey)}]</span> ${escapeHtml(s.title)} <span class="meta">(${Math.max(1, Math.round(charLen / 1024))} KB)</span>`;
-    b.onclick = () => showCitationPreview(s.citeKey, packed.includedSources);
-    root.appendChild(b);
-  });
+  if (root) {
+    root.innerHTML = "";
+    packed.includedSources.forEach(s => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "tutor-src-chip";
+      const charLen = Number(s.chars || (s.text ? s.text.length : 0));
+      const originNote = s.pinned ? " · Pinned" : "";
+      b.innerHTML = `<span class="meta-tag accent">[${escapeHtml(s.citeKey)}]</span> ${escapeHtml(s.title)} <span class="meta">(${Math.max(1, Math.round(charLen / 1024))} KB${originNote})</span>`;
+      b.onclick = () => showCitationPreview(s.citeKey, packed.includedSources);
+      root.appendChild(b);
+    });
+  }
+  updateTutorDynamicStrip(tutorDynamicController.getState(), packed);
 }
 
 function showCitationPreview(citeKey, sourcesPool) {
@@ -4613,7 +4934,11 @@ async function toggleLibraryItemPin(item, btnEl = null) {
     removePinnedLibraryCacheEntry(item.id);
   }
   savePinnedSourceIds(cur);
-  const packed = await retrieveProjectSources(document.getElementById("tutorInputBox")?.value || "", document.getElementById("tutorTopicScope")?.value || "");
+  tutorDynamicController.invalidate();
+  const packed = await tutorDynamicController.ensureReadyForSubmit(
+    document.getElementById("tutorInputBox")?.value || "",
+    { topicScope: getTutorTopicScopeValue(), pinSig: getTutorPinSignature(), forceFresh: true }
+  );
   tutorActiveSources = packed.includedSources;
   renderTutorRetrievedSources(packed);
   renderTutorSidebar();
@@ -4637,6 +4962,7 @@ async function insertLibraryItemToComposer(item, btnEl = null) {
   const block = `[Library: ${item.title} (${item.originLabel})]\n${snippetBody}`;
   const curVal = input.value.trim();
   input.value = curVal ? `${curVal}\n\n${block}` : `${block}\n\n`;
+  scheduleTutorDynamicUpdate();
   if (btnEl) flashBtn(btnEl, "Inserted ✓");
   if (window.innerWidth <= 1080) {
     setTutorMobilePane("chat");
@@ -4830,7 +5156,11 @@ function renderTutorLibraryHub() {
         if (curPins.delete(item.id)) savePinnedSourceIds(curPins);
         removePinnedLibraryCacheEntry(item.id);
         if (tutorLibPreviewItemId === item.id) tutorLibPreviewItemId = "";
-        const packed = await retrieveProjectSources(document.getElementById("tutorInputBox")?.value || "", document.getElementById("tutorTopicScope")?.value || "");
+        tutorDynamicController.invalidate();
+        const packed = await tutorDynamicController.ensureReadyForSubmit(
+          document.getElementById("tutorInputBox")?.value || "",
+          { topicScope: getTutorTopicScopeValue(), pinSig: getTutorPinSignature(), forceFresh: true }
+        );
         tutorActiveSources = packed.includedSources;
         renderTutorRetrievedSources(packed);
         renderTutorSidebar();
@@ -6023,80 +6353,98 @@ async function executeBrowserKbTool(name, args = {}, toolCtx = {}) {
     const tokens = qTokObj.allTokens;
 
     let queryVecs = null;
-    if (query.length >= 6 && loadBrowserKeyPool().length > 0) {
-      try {
-        queryVecs = await embedQueryFanOut(query, null);
-      } catch {
-        queryVecs = null;
+    if (query.length >= 6) {
+      const hasBrowserKeys = loadBrowserKeyPool().length > 0;
+      const health = hasBrowserKeys ? { serverAiAvailable: true } : await checkServerProjectHealth();
+      if (hasBrowserKeys || health.serverAiAvailable) {
+        try {
+          queryVecs = await embedQueryFanOut(query, null);
+        } catch {
+          queryVecs = null;
+        }
       }
     }
 
-    let targetTopics = [];
-    if (topicKeyFilter) {
-      targetTopics = allTopics.filter(t => t.topic_key === topicKeyFilter);
-    } else if (queryVecs && fdeRouterObj?.entries?.length) {
-      const fq = buildQueryMuveraFDE(queryVecs, getMuveraTables());
-      const fdeScores = {};
-      for (const e of fdeRouterObj.entries) {
-        if (e.topic_key === "__general__" || (e.exam && e.exam !== activeExam)) continue;
-        const sim = dotFloat(fq, getDecodedFde(e));
-        fdeScores[e.topic_key] = e.topic_key in fdeScores ? Math.max(fdeScores[e.topic_key], sim) : sim;
-      }
-      targetTopics = [...allTopics]
-        .map(t => {
-          const fSc = t.topic_key in fdeScores ? Math.max(0, fdeScores[t.topic_key]) : 0.0;
-          const hay = `${t.title || ""} ${t.subject || ""} ${(t.keywords || []).join(" ")}`.toLowerCase();
-          let lexHits = 0;
-          qTokObj.origTokens.forEach(tok => { if (hay.includes(tok)) lexHits++; });
-          return { t, sc: fSc + lexHits * 0.08 };
-        })
-        .sort((a, b) => b.sc - a.sc)
-        .slice(0, 3)
-        .map(x => x.t);
-    } else if (tokens.length) {
-      targetTopics = [...allTopics]
-        .map(t => {
-          const hay = `${t.title || ""} ${t.subject || ""} ${(t.keywords || []).join(" ")}`.toLowerCase();
-          let hits = 0;
-          qTokObj.origTokens.forEach(tok => { if (hay.includes(tok)) hits += 2; });
-          qTokObj.synTokens.forEach(tok => { if (hay.includes(tok)) hits += 0.5; });
-          return { t, sc: hits };
-        })
-        .sort((a, b) => b.sc - a.sc)
-        .slice(0, 3)
-        .map(x => x.t);
-    } else {
-      targetTopics = allTopics.slice(0, 2);
+    const allGenShards = getGeneralShardList().filter(s => s?.shard_id !== "misc");
+    const stage1 = selectStage1Shards({
+      allTopics,
+      generalShards: allGenShards,
+      fdeEntries: fdeRouterObj?.entries || [],
+      fdeTables: queryVecs ? getMuveraTables() : null,
+      queryVecs,
+      qTokObj,
+      topicGraph: catalogObj?.topic_graph || {},
+      activeExam,
+      activeSearchSubj: "all-study",
+      activeSearchTopicKey: topicKeyFilter,
+      minTopics: 5,
+      maxTopics: 12,
+      includeMisc: false,
+    });
+
+    const fetchShardsPair = async (topicsList, generalList) => {
+      await Promise.all([
+        ...topicsList.map(async t => {
+          if (t?.idx_path) await fetchJsonCached(t.idx_path);
+          if (queryVecs && t?.vecs_path) await fetchJsonCached(t.vecs_path);
+        }),
+        ...generalList.map(async s => {
+          if (s?.idx_path) await fetchJsonCached(s.idx_path);
+          if (queryVecs && s?.vecs_path) await fetchJsonCached(s.vecs_path);
+        }),
+      ]);
+    };
+    await fetchShardsPair(stage1.targetTopics, stage1.targetGeneral);
+
+    const loadedShards = [
+      ...stage1.targetTopics.map(t => shardCache[t.idx_path]).filter(Boolean),
+      ...stage1.targetGeneral.map(s => shardCache[s.idx_path]).filter(Boolean),
+    ];
+    const expanded = expandStage1GraphHops({
+      targetTopics: stage1.targetTopics,
+      targetGeneral: stage1.targetGeneral,
+      allTopics,
+      generalShards: allGenShards,
+      topicGraph: catalogObj?.topic_graph || {},
+      loadedShards,
+      activeExam,
+      activeSearchSubj: "all-study",
+      activeSearchTopicKey: topicKeyFilter,
+      includeMisc: false,
+      maxHopTopics: 3,
+      maxHopGeneral: 2,
+    });
+    const extraTopics = expanded.targetTopics.filter(t => !stage1.targetTopics.some(p => p.topic_key === t.topic_key));
+    const extraGeneral = expanded.targetGeneral.filter(s => !stage1.targetGeneral.some(p => p.shard_id === s.shard_id));
+    if (extraTopics.length || extraGeneral.length) {
+      await fetchShardsPair(extraTopics, extraGeneral);
     }
 
-    const generalShards = !topicKeyFilter ? getGeneralShardList().filter(s => s?.shard_id !== "misc") : [];
-    await Promise.all([
-      ...targetTopics.map(async t => {
-        if (t?.idx_path) await fetchJsonCached(t.idx_path);
-        if (queryVecs && t?.vecs_path) await fetchJsonCached(t.vecs_path);
-      }),
-      ...generalShards.map(async s => {
-        if (s?.idx_path) await fetchJsonCached(s.idx_path);
-        if (queryVecs && s?.vecs_path) await fetchJsonCached(s.vecs_path);
-      }),
-    ]);
+    const graphTopicSet = new Set([...(stage1.graphExpandedTopicKeys || []), ...(expanded.graphExpandedTopicKeys || [])]);
+    const graphGenSet = new Set([...(stage1.graphExpandedGeneralIds || []), ...(expanded.graphExpandedGeneralIds || [])]);
 
-    const pools = targetTopics.map(t => [t.idx_path, t.vecs_path]);
-    generalShards.forEach(s => { if (s?.idx_path) pools.push([s.idx_path, s.vecs_path || null]); });
+    const pools = [];
+    expanded.targetTopics.forEach(t => { if (t?.idx_path) pools.push({ idxPath: t.idx_path, vecsPath: t.vecs_path || null, viaGraph: graphTopicSet.has(t.topic_key) }); });
+    expanded.targetGeneral.forEach(s => { if (s?.idx_path) pools.push({ idxPath: s.idx_path, vecsPath: s.vecs_path || null, viaGraph: graphGenSet.has(s.shard_id) }); });
 
     const rawItems = [];
-    pools.forEach(([idxPath, vecsPath]) => {
+    const seenPools = new Set();
+    pools.forEach(({ idxPath, vecsPath, viaGraph }) => {
+      if (seenPools.has(idxPath)) return;
+      seenPools.add(idxPath);
       const idxData = shardCache[idxPath];
       if (!idxData?.items) return;
       const vecData = vecsPath ? shardCache[vecsPath] : null;
       const decodedVecs = queryVecs ? getDecodedShardVecs(vecData) : null;
       idxData.items.forEach((it, idx) => {
         if (it.subject === "miscellaneous") return;
-        rawItems.push({ it, idx, vecData, decodedVecs });
+        rawItems.push({ it, idx, vecData, decodedVecs, viaGraph });
       });
     });
 
     let results = [];
+    let siftMaxStats = null;
+    let finalFilterInfo = { used: false, reason: "offline" };
     if (rawItems.length) {
       let sumLen = 0;
       const df = {};
@@ -6118,17 +6466,58 @@ async function executeBrowserKbTool(name, args = {}, toolCtx = {}) {
         idfMap[t] = Math.log((nItems + 1) / (effDf + 0.5)) + 0.5;
       });
 
-      const rawCandidates = [];
-      rawItems.forEach(({ it, idx, vecData, decodedVecs }) => {
+      const batchEntries = rawItems.map(({ it, idx, vecData, decodedVecs, viaGraph }) => {
         const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
-        const { chamfer } = scoreItemChamferFromShard(queryVecs, vecData, decodedVecs, idx);
-        if (bm.score > 0 || chamfer > 0.24 || !tokens.length) {
-          rawCandidates.push({ it, bm: bm.score, chamfer, matchedQs: bm.matchedQs || [] });
-        }
+        const docVecs = (queryVecs && vecData?.p2v?.[idx] && decodedVecs)
+          ? vecData.p2v[idx].map(vi => decodedVecs[vi]).filter(Boolean)
+          : [];
+        return {
+          it,
+          bm: bm.score,
+          matchedQs: bm.matchedQs || [],
+          docVecs,
+          viaGraph,
+          forceExact: bm.score > 0,
+        };
       });
+      const siftBatch = siftMaxScoreBatch(batchEntries, {
+        queryVecs,
+        qSignWords: queryVecs ? queryVecs.map(packBinarySignWords) : null,
+        dim: 256,
+        boundMargin: 0.24,
+        basePruneFloor: 0.24,
+        topKCutoff: Math.max(16, topK * 3),
+        maxRefinements: 220,
+        isForceExact: e => e.bm > 0,
+      });
+      siftMaxStats = queryVecs ? siftBatch.stats : null;
 
-      const fused = rrfFuseCandidates(rawCandidates, Boolean(queryVecs), { intent: "tutor" }).slice(0, topK);
-      results = fused.map(c => ({
+      const rawCandidates = siftBatch.scored
+        .filter(e => e.bm > 0 || e.chamfer >= 0.36 || !tokens.length)
+        .map(e => ({
+          it: e.it,
+          bm: e.bm,
+          chamfer: e.chamfer,
+          vecReason: e.vecReason || "",
+          spikeFlagged: Boolean(e.spikeFlagged),
+          viaGraph: Boolean(e.viaGraph),
+          matchedQs: e.matchedQs,
+        }));
+
+      let fused = rrfFuseCandidates(rawCandidates, Boolean(queryVecs), { intent: "tutor" });
+      if (query && fused.length >= 2) {
+        const ff = await maybeApplyBrowserFinalFilter(query, fused, {
+          useVectors: Boolean(queryVecs),
+          intent: "tutor",
+        });
+        fused = ff.candidates;
+        finalFilterInfo = { used: Boolean(ff.used), reason: ff.reason || "" };
+      }
+      const retrievalLabel = queryVecs
+        ? (finalFilterInfo.used ? "MUVERA + SiftMax + Flash-Lite" : "MUVERA + SiftMax + RRF")
+        : (finalFilterInfo.used ? "BM25F + Flash-Lite" : "BM25F + Outcome RRF");
+
+      results = fused.slice(0, topK).map(c => ({
         docId: c.it?.doc_id || c.it?.url || "",
         url: c.it?.url || "",
         relPath: extractRepoRelPath(c.it?.url || "", DATA.b2_base_url || ""),
@@ -6138,17 +6527,34 @@ async function executeBrowserKbTool(name, args = {}, toolCtx = {}) {
         category: c.it?.kind === "topic_rollup" ? "L1 Mastery" : c.it?.kind === "distilled" ? "L2 Digest" : "L3 Study Part",
         outcome: c.it?.outcome || "",
         score: Number((c.rrf || c.bm || c.chamfer || 0).toFixed(4)),
-        retrievalLayer: queryVecs ? "BM25F + MUVERA + Chamfer" : "BM25F + Outcome RRF",
+        chamfer: Number((c.chamfer || 0).toFixed(4)),
+        vecReason: c.vecReason || "",
+        spikeFlagged: Boolean(c.spikeFlagged),
+        viaGraph: Boolean(c.viaGraph),
+        llmVerified: Boolean(c.llmVerified),
+        retrievalLayer: retrievalLabel,
         matchedQuestions: (c.matchedQs || []).slice(0, 3).map(mq => mq.q),
         summary: String(c.it?.summary || "").slice(0, 260),
       }));
     }
 
+    const activeLayerLabel = queryVecs
+      ? (finalFilterInfo.used ? "MUVERA + SiftMax + Flash-Lite" : "MUVERA + SiftMax + RRF")
+      : (finalFilterInfo.used ? "BM25F + Flash-Lite" : "BM25F + Outcome RRF");
+
     return {
-      toolResult: { query, topicKey: topicKeyFilter, totalScanned: rawItems.length, results },
+      toolResult: {
+        query,
+        topicKey: topicKeyFilter,
+        totalScanned: rawItems.length,
+        graphExpandedShards: graphTopicSet.size + graphGenSet.size,
+        siftMaxStats,
+        finalFilter: finalFilterInfo,
+        results,
+      },
       addedSources: [],
       summary: `${results.length} hit${results.length === 1 ? "" : "s"} for "${query.slice(0, 40)}"`,
-      layerLabel: queryVecs ? "BM25F + MUVERA + Chamfer" : "BM25F + RRF",
+      layerLabel: activeLayerLabel,
       durationMs: Date.now() - t0,
     };
   }
@@ -6186,7 +6592,10 @@ async function executeBrowserKbTool(name, args = {}, toolCtx = {}) {
       };
     }
 
-    const excerpt = md.slice(0, 8500);
+    const masteryQuery = String(args?.query || "").trim();
+    const excerpt = (masteryQuery && md.length > 8500)
+      ? sliceAnchorBlock(md, masteryQuery, 8500)
+      : md.slice(0, 8500);
     const merged = mergeToolSources(existingSources, [{
       id: `tool-l1-${matched.topic_key}`,
       title: `L1 Mastery: ${matched.title}`,
@@ -6680,7 +7089,10 @@ async function executeThreadTurn(threadId, opts = {}) {
   }
   if (topicScope) thread.topicScope = topicScope;
 
-  const packed = await retrieveProjectSources(question, topicScope);
+  const packed = await tutorDynamicController.ensureReadyForSubmit(question, {
+    topicScope,
+    pinSig: getTutorPinSignature(),
+  });
   const { activeId } = getTutorThreadsState();
   if (thread.id === activeId) {
     tutorActiveSources = packed.includedSources;
@@ -7580,7 +7992,11 @@ async function sendSideBtwQuestion(rawQuestion) {
   tutorSideAbortMap.set(thread.id, ctrl);
 
   try {
-    const packed = await retrieveProjectSources(q, thread.topicScope || "");
+    const packed = await retrieveProjectSources(q, thread.topicScope || "", {
+      mode: "hybrid",
+      signal: ctrl.signal,
+      intent: "side",
+    });
     const history = sideArr
       .filter(m => !m.isStreaming && !m.isError)
       .map(m => ({ role: m.role, text: m.text }));
@@ -7758,7 +8174,11 @@ async function sendTutorMessage() {
 
   if (getRunningThreadIdSet().has(activeThread.id)) return;
   inputEl.value = "";
-  executeThreadTurn(activeThread.id, { userText: parsedCmd.arg, mode: "append" });
+  const pinSig = getTutorPinSignature();
+  await executeThreadTurn(activeThread.id, { userText: parsedCmd.arg, mode: "append" });
+  if (!inputEl.value.trim()) {
+    tutorDynamicController.onDraftChange("", { topicScope: getTutorTopicScopeValue(), pinSig });
+  }
 }
 
 async function renderTutorAll() {
@@ -7766,7 +8186,10 @@ async function renderTutorAll() {
   const { threads, activeId } = getTutorThreadsState();
   const activeThread = threads.find(t => t.id === activeId) || threads[0];
   const scopeVal = activeThread?.topicScope || document.getElementById("tutorTopicScope")?.value || "";
-  const packed = await retrieveProjectSources(document.getElementById("tutorInputBox")?.value || "", scopeVal);
+  const packed = await tutorDynamicController.ensureReadyForSubmit(
+    document.getElementById("tutorInputBox")?.value || "",
+    { topicScope: scopeVal, pinSig: getTutorPinSignature() }
+  );
   tutorActiveSources = packed.includedSources;
   renderTutorRetrievedSources(packed);
   renderTutorConversation();
@@ -8003,6 +8426,7 @@ function initAndRenderTutor() {
           th.topicScope = scopeSel.value;
           replaceThreadInCache(th);
         }
+        tutorDynamicController.invalidate();
         renderTutorAll();
       };
     }
@@ -8284,7 +8708,10 @@ function initAndRenderTutor() {
 
     document.getElementById("tutorCopyPromptBtn").onclick = async () => {
       const q = document.getElementById("tutorInputBox").value.trim() || "Summarize key exam traps from the loaded sources.";
-      const packed = await retrieveProjectSources(q, document.getElementById("tutorTopicScope").value || "");
+      const packed = await tutorDynamicController.ensureReadyForSubmit(q, {
+        topicScope: getTutorTopicScopeValue(),
+        pinSig: getTutorPinSignature(),
+      });
       tutorActiveSources = packed.includedSources;
       renderTutorRetrievedSources(packed);
       const exportTxt = buildGroundedPromptExport({
@@ -8294,6 +8721,17 @@ function initAndRenderTutor() {
         question: q,
       });
       copyText(exportTxt, document.getElementById("tutorCopyPromptBtn"));
+    };
+
+    document.getElementById("tutorDynamicInspectBtn").onclick = () => {
+      const firstKey = tutorActiveSources[0]?.citeKey;
+      const drawer = document.getElementById("tutorCitationDrawer");
+      if (!firstKey || !drawer) return;
+      if (!drawer.classList.contains("hidden")) {
+        drawer.classList.add("hidden");
+      } else {
+        showCitationPreview(firstKey, tutorActiveSources);
+      }
     };
 
     document.getElementById("tutorSendBtn").onclick = sendTutorMessage;
@@ -8309,7 +8747,11 @@ function initAndRenderTutor() {
         cancelBackgroundJob(activeId);
       }
     };
-    document.getElementById("tutorInputBox").addEventListener("keydown", e => {
+    const tutorInputBoxEl = document.getElementById("tutorInputBox");
+    tutorInputBoxEl.addEventListener("input", () => {
+      scheduleTutorDynamicUpdate();
+    });
+    tutorInputBoxEl.addEventListener("keydown", e => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         sendTutorMessage();

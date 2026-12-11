@@ -1,227 +1,246 @@
-# Subject Pack: distilled-all (Part 8/13 · Oldest-First)
+# Subject Pack: distilled-all (Part 8/11 · Oldest-First)
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch08-reports-indices-rankings-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | #2: Key Temporal Shifts (2019–2026) | Q1: From "Who is 1st?" to "Who is NOT in the Top 5 /… | Q2: Rise of Sub-Category Granularity: Cleanliness and… | Q3: Shift Toward Regulatory & Economic Depth… | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Global Rankings — India's Rank & Country/City… | Q2: Domestic Rankings (States, Cities, Institutions &… | Q3: Publishing Organizations & Report–Agency Mapping —… | Q4: Corporate, Brand Valuation & Personality Lists — 21… | Q5: Quantitative Findings, Projections &… | Q6: Index Methodology, Pillars, Grades &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "NOT in Top 5" Trap (Most Frequent 2022–2026… | Q2: Population-Bracket & Category Confusion in Domestic… | Q3: Look-Alike Publishing Agencies: | Q4: Pillar / Parameter / Score-Band / Base-Year Traps: | Q5: Global vs. Indian Sub-Continent / BRICS Framing: | Q5: High-Yield Revision Checklist -->
+## FILE: `distilled/kb/document-bf3fcd-ch13-important-days-themes-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Direct Date-to-Day / Day-to-Date Matching — 43 Qs… | Q2: Observance Themes — 16 Qs (20.8%) | Q3: Personality / Birth Anniversary Association — 7 Qs… | Q4: Origin Year / Edition / UN International Year — 5 Qs… | Q5: Host / Chief Guest / Dedication Context — 4 Qs (5.2%) | Q6: Multi-Statement & Consolidated Formats — 2 Qs (2.6%) | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | #11: A. Recurring Examiner Traps | Q1: Same-Date Collision Trap: Examiners exploit dates… | Q2: National vs. International Variant Trap: | Q3: "First Observed" vs. "Annual Date" Trap: Knowing the… | Q4: Slogan Evolution Trap in National Themes: For… | #16: B. Elimination Rules | Q5: High-Yield Revision Checklist -->
 
-# Pattern Analysis: 8. Reports, Indices & Rankings (document)
+# Pattern Analysis: 13. Important Days & Themes (document)
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-Reports, Indices & Rankings is a consistently high-yield General Awareness chapter comprising **166 questions** across 2019–2026.
+This chapter comprises **77 questions** across banking, insurance, and regulatory exams from 2019 to 2026. While the absolute count peaked in 2019 due to multi-exam coverage (including Prelims and Clerical papers), the topic remains a consistent, low-effort scoring staple in Mains examinations through 2026.
 
-| Year | Question Count | Share of Chapter | Q# Range | Dominant Thematic Focus |
+| Exam Year | Question Count | Share of Chapter | Question Range | Dominant Trend |
 | :--- | :---: | :---: | :--- | :--- |
-| **2019** | 38 | 22.9% | Q129–Q166 | Direct global toppers, publishing agencies, NITI Aayog Health/Innovation, NIRF/QS |
-| **2020** | 13 | 7.8% | Q116–Q128 | Cleanliness (Swachh Survekshan), Fortune/BrandZ/Hurun lists, EASE themes |
-| **2021** | 22 | 13.3% | Q94–Q115 | Global Hunger/Cybersecurity/CPI, Education (PGI, AISHE), PLFS & SDG score bands |
-| **2022** | 24 | 14.5% | Q70–Q93 | NFHS-5 metrics, UN/WEF/ILO reports, "NOT in Top 5" state/institute eliminations |
-| **2023** | 24 | 14.5% | Q46–Q69 | Swachh Survekshan sub-categories, Hurun/Forbes lists, LEADS/Export/MPI |
-| **2024** | 15 | 9.0% | Q31–Q45 | Startup Ranking categories, Brand Finance/TIME100, Silver/Loan/SDG state ranks |
-| **2025** | 24 | 14.5% | Q7–Q30 | Index pillars/parameters (LEADS, LPI), AI/B-Ready/S&P rating, Swachh Vayu/Survekshan |
-| **2026** | 6 | 3.6% | Q1–Q6 | Swachh Vayu 2026, IMF WEO, World Bank GEP, SDG Top-5 elimination, Maritime |
+| **2026** | 3 | 3.9% | Q1–Q3 | Pure static/core UN & National anchor dates (Water, Youth, Human Rights) |
+| **2025** | 10 | 13.0% | Q4–Q13 | Surge in SBI Clerk Mains; mix of new observances (Lokpal, Football) & origin years |
+| **2024** | 3 | 3.9% | Q14–Q16 | Space Day theme, UN International Year (2025), UN awareness dates |
+| **2023** | 5 | 6.5% | Q17–Q21 | Statement-based matching (Q17) & event diplomacy (PBD Chief Guest, dedication) |
+| **2022** | 8 | 10.4% | Q22–Q29 | National/regional days (Bihar Diwas, Janjatiya Gaurav Divas, Pension Day) |
+| **2021** | 9 | 11.7% | Q30–Q38 | Personality-linked days, environment dates, & PBD/Mountain Day themes |
+| **2020** | 8 | 10.4% | Q39–Q46 | Reverse date-to-day questions, anniversary editions, & Vigilance Week theme |
+| **2019** | 31 | 40.3% | Q47–Q77 | Heavy theme testing (10 Qs) & rapid-fire global health/awareness dates |
+| **Total** | **77** | **100%** | **Q1–Q77** | — |
 
-### Key Temporal Shifts (2019–2026)
-1. **From "Who is 1st?" to "Who is NOT in the Top 5 / Which is NOT a Pillar?":** In 2019–2020, examiners mostly asked straightforward 1st-rank or publishing-agency questions (e.g., Q129, Q136, Q145, Q153). From 2022 onward, negative-filter and structural questions surged (Q5, Q15, Q19, Q27, Q31, Q41, Q57, Q58, Q65, Q68, Q82, Q83).
-2. **Rise of Sub-Category Granularity:** Cleanliness and startup rankings evolved from simple state/city toppers (Q117 Indore, Q153 Andhra Pradesh) to population-bracket and category-specific questions—such as >10 lakh vs. 3–10 lakh cities (Q1, Q16, Q21, Q64), >100 ULBs (Q65), and Category B States in Startup Rankings (Q32, Q63).
-3. **Shift Toward Regulatory & Economic Depth (2024–2026):** Recent papers increasingly test sovereign credit ratings (Q7 S&P BBB), IMF/World Bank flagship projections and new indices (Q2 WEO, Q4 GEP, Q9 IMF Digital Payments, Q23 World Bank B-Ready), and sector-specific rankings like maritime seafarers (Q6), battery energy storage readiness (Q26), and AI roadmaps (Q24).
+**Key Structural Shift (2019–2026):**
+* **2019–2021 (Theme-Heavy Era):** Examiners frequently paired a date with its official annual theme (e.g., Q50, Q55, Q56, Q58, Q60, Q65, Q67, Q72, Q73, Q76 in 2019; Q31, Q37 in 2021).
+* **2022–2025 (Origin, Debut & Nationalization Shift):** Theme questions narrowed to flagship Indian or UN events (Q8, Q14, Q22), replaced by questions on **first-ever observances** (Q7 Lok Pal Diwas, Q9 World Braille Day, Q26 Janjatiya Gaurav Divas), **historical start years** (Q11 Teacher's Day), and **newly instituted UN days** (Q5, Q12).
+* **2026 (Back to Core Static Anchors):** All three 2026 questions (Q1 World Water Day, Q2 National Youth Day, Q3 Human Rights Day) tested foundational, non-obscure dates without themes.
 
 ---
 
 ## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
 
-All **166 questions** divide into six mutually exclusive archetypes:
+Every question in the 77-question set maps cleanly into six distinct examiner archetypes:
 
-1. **Global Rankings — India's Rank & Country/City Toppers — 52 Qs (31.3%)**
-   * *India's Global Rank:* Q6 (2nd in seafarers), Q10 (9th in GFRA 2025), Q22 (130th HDI), Q25 (38th GII 2025), Q29 (AI rank), Q48 (4th Crude Oil Refining), Q69 (1st Crypto Adoption), Q72 (43rd IIP Index), Q91 (2nd Steel), Q95 (3rd Energy Consumer), Q97 (10th Cybersecurity), Q103 (2nd in BRICS Competitiveness), Q108 (94th Hunger), Q119 (105th Economic Freedom), Q138 (2nd Heritage ASPAC), Q142 (141st Peace), Q152 (78th Corruption).
-   * *Global Country/City/Region Toppers & Eliminations:* Q5 (Austria not in SDG Top 5), Q12 (USA NRI), Q14 (Smart City Top 5), Q18 (Mumbai Power City), Q20/Q129/Q142 (Iceland Peace), Q30 (startup-friendly), Q31 (Competitiveness Top 5), Q33 (Nature Conservation), Q40 (QS), Q47 (Gender Gap), Q50/Q62/Q75/Q99 (Liveability—New Delhi, Osaka, Japan), Q54 (Japan Henley), Q55 (Japan auto market), Q57 (Sri Lanka not top 5 remittances), Q70 (Finland Happiness), Q80 (Sri Lanka HDI sub-continent), Q89 (China Hurun), Q92 (MENA Inequality), Q96 (India OECD migrants), Q101 (Delhi), Q104 (New Zealand & Denmark CPI), Q106 (Denmark Digital Quality), Q113 (Pakistan behind India), Q115 (South Korea fertility), Q134 (Hong Kong), Q145 (Norway HDI), Q146 (Sweden Internet), Q147 (India Nutrition), Q151 (Statue of Unity & Soho House), Q156 (India Migrant Stock), Q166 (India 9.8 GB/month).
-
-2. **Domestic Rankings (States, Cities, Institutions & Banks) — 37 Qs (22.3%)**
-   * *Swachh Survekshan / Vayu:* Q1 (Lucknow), Q8 (Swachh Vayu), Q16 (Navi Mumbai, Indore, Surat), Q21 (3–10 lakh category), Q56/Q124 (Surat), Q64 (MP), Q65 (MP not in Top 5 >100 ULBs), Q67 (Andaman & Nicobar), Q117 (Indore), Q154 (Jaipur railway station).
-   * *NITI Aayog & Central Ministry Indices:* Q13 (SDG 7 states), Q26 (Maharashtra battery storage), Q32 (Himachal Startup Cat B), Q38 (Uttarakhand & Kerala SDG), Q41 (Startup Ranking categories), Q46 (Tamil Nadu Export), Q51/Q88 (MPI—Bihar etc.), Q59 (Kerala LEADS), Q77 (Odisha, UP, AP—NFSA), Q82 (Karnataka not Top 5 Health), Q105 (Maharashtra Justice), Q109 (5 states PGI), Q133/Q140 (Kerala Health), Q153 (Andhra Pradesh EoDB), Q157 (Karnataka Innovation).
-   * *Educational & Banking Rankings:* Q27 (NIRF Top 10), Q34 (NLSU Bengaluru), Q83 (IIT Kharagpur not Top 5 ARIIA), Q84 (Union Bank 3rd EASE 4.0), Q130 (3 Indian univs QS), Q135/Q143 (IIT-Madras), Q141 (IIT Bombay), Q162 (HDFC Bank Forbes).
-
-3. **Publishing Organizations & Report–Agency Mapping — 29 Qs (17.5%)**
-   * *International Bodies:* Q4 (World Bank—GEP), Q9 (IMF—Digital Payments), Q10 (FAO—GFRA), Q17 (WRI—Global Forest Watch), Q23 (World Bank—B-Ready), Q28/Q136/Q144 (IMF—GFSR & WEO), Q37/Q85/Q118/Q150 (WEF—Global Risks, Future of Jobs, Travel & Tourism), Q60 (GII—WIPO vs. WHO trap), Q71 (FAO + NITI Aayog), Q73/Q161 (ILO—WESO, Warmer Planet), Q81 (UNCTAD), Q127 (WMO), Q137 (UNDP—MPI), Q155/Q159 (UNICEF), Q160 (UNESCO).
-   * *Domestic Bodies:* Q3 (NWIC), Q24 (NITI Aayog—AI Roadmap), Q45 (NHAI & ISRO—Green Cover), Q49 (HDFC Pension—NPS), Q63 (Ministry of Commerce), Q100 (NABARD—NAFIS), Q123 (PCI + PwC), Q149 (Planning Commission 2001).
-
-4. **Corporate, Brand Valuation & Personality Lists — 21 Qs (12.7%)**
-   * *Corporate & Brand Lists:* Q35 (Amul AAA+), Q36 (Hindustan Zinc 3rd silver), Q39 (RIL & Tata TIME100), Q43 (TCS $43B), Q44 (HSBC offshore loans), Q93 (Kantar Brandz—Tata Tea & Asian Paints), Q94 (TCS 3rd IT), Q107 (Byju's TIME100), Q121 (HDFC Bank BrandZ), Q122 (Reliance Fortune 500), Q163 (Flipkart LinkedIn).
-   * *Rich, Power & Leadership Lists:* Q58 (Nita Ambani not in Forbes 100), Q61 (Falguni Nayar), Q68 (Gautam Adani), Q87 (TIME100 2022), Q90 (Francoise Meyers), Q98 (Nirmala Sitharaman 41st), Q102 (Jacinda Ardern), Q120/Q158 (Shiv Nadar), Q132 (Akshay Kumar).
-
-5. **Quantitative Findings, Projections & Demographic/Economic Data — 15 Qs (9.0%)**
-   * Q2 (IMF WEO 3.0%), Q7 (S&P BBB), Q11 (NAFIS Rs 12,698), Q42 (UNFPA 64–65% working age), Q66/Q74 (675M urban pop by 2035), Q78/Q86 (NFHS-5 TFR 2.2 to 2.0), Q110 (AISHE GER 27.1%), Q114 (ILO 22.6% wage fall), Q116 (forest cover 24.39%), Q128 (188M global unemployment), Q131 (245M skilled surplus by 2030), Q139 (NHP health GDP%), Q165 (USD 216.48B–490B unaccounted wealth).
-
-6. **Index Methodology, Pillars, Grades & Conceptual/Static — 12 Qs (7.2%)**
-   * Q15 (4 pillars of LEADS), Q19 (6 parameters of LPI), Q52 (NFHS indicator), Q53 (Match the following—India Innovation Index), Q76 (PGI-D highest grade "Daksh"), Q79 (NFHS base year 2015–16), Q111 (PLFS duration July–June), Q112 (SDG Performer score 50–64), Q125 (EASE 6 themes), Q126 (EASE 3.0), Q148 (HDI health = life expectancy), Q164 (Gender Gap not dependent on Environmental Degradation).
-
-*Cross-Cutting Trend:* **Negative-Filter / Elimination Framing** ("NOT in Top 5 / NOT a pillar / NOT listed") appears in **17+ questions** (Q5, Q8, Q15, Q19, Q27, Q30, Q31, Q41, Q47, Q57, Q58, Q59, Q65, Q68, Q82, Q83, Q164), making it the primary difficulty lever in recent Mains exams.
+1. **Direct Date-to-Day / Day-to-Date Matching — 43 Qs (55.8%)**
+   * *Ask Date for Given Day (37 Qs):* Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q10, Q12, Q16, Q18, Q21, Q23, Q24, Q25, Q26, Q29, Q32, Q33, Q34, Q36, Q38, Q41, Q44, Q46, Q47, Q51, Q52, Q53, Q54, Q57, Q59, Q61, Q62, Q69, Q71, Q77.
+   * *Reverse Ask Day for Given Date (6 Qs):* Q39 (Feb 10, 2019 → World Pulses Day), Q43 (2 April → Autism Awareness Day), Q63 (11 July → World Population Day), Q68 (14 Nov → National Children's Day), Q74 (19 Aug → World Humanitarian Day), Q75 (5 Sep → International Day of Charity).
+2. **Observance Themes — 16 Qs (20.8%)**
+   * Q8 (18th PBD 2025), Q14 (National Space Day 2024), Q22 (World Water Day 2022), Q31 (16th PBD 2021), Q37 (Int'l Mountain Day 2020), Q42 (Vigilance Awareness Week 2020), Q50 (Int'l Youth Day 2019), Q55 (World No Tobacco Day 2019), Q56 (World Environment Day 2019), Q58 (Audiovisual Heritage Day 2019), Q60 (Yoga Day 2019), Q65 (World Teacher's Day 2019), Q67 (Girl Child Day 2019), Q72 (Press Freedom Day 2019), Q73 (Road Safety Week 2019), Q76 (Int'l Day of Happiness 2019).
+3. **Personality / Birth Anniversary Association — 7 Qs (9.1%)**
+   * Q13 (Engineer's Day → Sir M. Visvesvaraya), Q27 (Vigilance Awareness Week → Sardar Vallabhbhai Patel), Q28 (Rashtriya Ekta Diwas → Sardar Vallabhbhai Patel), Q35 (National Doctors Day → Dr Bidhan Chandra Roy), Q40 (National Youth Day → Swami Vivekananda), Q49 (World Students Day → Dr Abdul Kalam), Q64 (Unity Day → Sardar Vallabhbhai Patel).
+4. **Origin Year / Edition / UN International Year — 5 Qs (6.5%)**
+   * Q9 (First World Braille Day → Jan 4, 2019), Q11 (Year India began Teacher's Day on Sep 5), Q15 (UN declared 2025 → Int'l Year of Quantum Science and Technology), Q30 (UN 75th anniversary postal stamp), Q45 (National Air Force Day → 88th Anniversary).
+5. **Host / Chief Guest / Dedication Context — 4 Qs (5.2%)**
+   * Q19 (PBD 2023 Chief Guest → Zaneta Mascarenhas), Q20 (Int'l Day of Education dedicated to → Afghanistan's girls and women), Q48 (World Tourism Day 2019 host → India), Q66 (First World Cotton Day venue → Geneva, Switzerland).
+6. **Multi-Statement & Consolidated Formats — 2 Qs (2.6%)**
+   * Q17 (Statement-type question combining Panchayat Raj Day, Mango Day, Farmer's Day & Science Day).
+   * Q70 (Repco Bank Clerk 2019 consolidated memory dump containing International Nurses Day, World Press Freedom Day theme, Road Safety Week theme, and World Red Cross Day / Henri Dunant alongside unrelated GA items).
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-* **PO Mains (IBPS PO, SBI PO, SIB PO):**
-  * **Focus:** Global macroeconomic/financial reports, sovereign & banking metrics, and conceptual parameters.
-  * **Examples:** World Bank GEP (Q4), IMF Digital Payments (Q9), S&P BBB upgrade (Q7), UNCTAD climate investment (Q81), Union Bank's 3rd rank in EASE 4.0 (Q84), MENA as most unequal region (Q92), Sri Lanka as best HDI performer in the Indian sub-continent (Q80), Gender Gap Index exclusion parameter (Q164), and Top-5 elimination traps (Q5, Q82, Q83).
-* **Clerk Mains (SBI Clerk, IBPS Clerk, RBI Assistant):**
-  * **Focus:** Highest volume of questions; deeply tests **domestic ranking sub-categories**, **index pillars/grades**, **exact numerical figures**, and **brand/rich lists**.
-  * **Examples:** SBI Clerk Mains tests structural depth—LEADS 4 pillars (Q15), LPI 6 parameters (Q19), Startup categories (Q41), Swachh Survekshan >100 ULBs & population brackets (Q16, Q21, Q64, Q65, Q124), SDG Performer score range 50–64 (Q112), EASE 6 themes (Q125), NAFIS Rs 12,698 (Q11), and TCS $43B (Q43). IBPS Clerk Mains also tests grades/base years like PGI-D "Daksh" (Q76) and NFHS base year 2015–16 (Q79).
-* **RRB Exams (RRB PO / Scale 1 & RRB Clerk / OA):**
-  * **Focus:** Direct, single-fact recall of flagship domestic and global reports without multi-layered traps.
-  * **Examples:** FAO's GFRA 2025 (Q10), WEF Global Risk Index (Q37), Uttarakhand & Kerala topping SDG Index (Q38), TIME100 RIL & Tata (Q39), Hindustan Zinc 3rd in silver (Q36), NAFIS by NABARD (Q100), MPI poorest states (Q51), NFHS-5 TFR 2.0 (Q86), Denmark & NZ topping CPI (Q104), and Maharashtra topping India Justice Report (Q105).
+| Parameter | PO Mains / RBI Gr B / LIC AAO | Clerk Mains / Assistant / UDC | RRB (PO & Clerk Mains) |
+| :--- | :--- | :--- | :--- |
+| **Primary Q#s** | Q1, Q3, Q5, Q18, Q19, Q31, Q58, Q61–Q69, Q76 | Q4, Q7–Q14, Q21–Q26, Q29, Q30, Q38–Q57, Q70–Q75, Q77 | Q2, Q6, Q15–Q17, Q27, Q28, Q32–Q37, Q59, Q60 |
+| **Difficulty Profile** | **Niche & Contextual:** Tests obscure UN cultural days (Q5 Intangible Cultural Heritage, Q58 Audiovisual Heritage), host cities (Q66 Geneva), Chief Guests (Q19), and flagship themes (Q31, Q65, Q67, Q76). | **Volume & Historical Depth:** Heavily tests *first-ever* observances (Q7, Q9, Q26, Q39), exact *start years* (Q11), *anniversary editions* (Q30, Q45), and national/state days (Q14, Q24, Q29). | **Core Static & Rural/Env:** Focuses on high-frequency national & environmental days (Q2 Youth, Q6 Women's, Q16 Bee, Q33 Hiroshima, Q34 Tiger, Q35 Doctors, Q36 Population). |
+| **Unique Traps** | Multi-statement matching (Q17 in RRB Scale 1) and dual-concept pairing (date + theme in Q76). | Shift-clustering: SBI Clerk Mains routinely drops 3–4 days questions per shift (Q7–Q9, Q10–Q13, Q43–Q46). | Direct 1-liner recall with occasional UN International Year questions (Q15) or Sardar Patel linkages (Q27, Q28). |
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-1. **The "NOT in Top 5" Trap (Most Frequent 2022–2026 Trap):**
-   * *Pattern:* Instead of asking for Rank 1, examiners list 4 Top-5 performers and 1 outsider—e.g., Austria in SDG 2026 (Q5), MP in >100 ULBs Swachh Survekshan 2022 (Q65), Karnataka in Health Index (Q82), IIT Kharagpur in ARIIA CFTI (Q83), Sri Lanka in remittances (Q57), or Kerala in LEADS coastal achievers (Q59).
-   * *Elimination Rule:* Always memorize **Top 5** (not just Rank 1) for SDG, Swachh Survekshan, NIRF, Hurun/Forbes India, and Global Competitiveness/Innovation indices.
+### A. Recurring Examiner Traps
+1. **Same-Date Collision Trap:** Examiners exploit dates shared by two high-frequency observances:
+   * **September 5:** National Teacher's Day (Q11) vs. International Day of Charity (Q44, Q75).
+   * **March 22:** World Water Day (Q1, Q22) vs. Bihar Diwas (Q24).
+   * **November 14:** National Children's Day (Q68) vs. International Diabetes Day (Q69).
+   * **July 1:** National Doctors Day (Q35) vs. GST Day (Q62).
+2. **National vs. International Variant Trap:**
+   * *Youth Day:* National (Jan 12 — Q2, Q40, Q53) vs. International (Aug 12 — theme in Q50).
+   * *Teacher's Day:* National (Sep 5 — Q11) vs. World (Oct 5 — Q52, Q65).
+   * *Tribal Day:* World Tribal Day (Aug 9 — Q46) vs. India's Janjatiya Gaurav Divas (Nov 15 — Q26).
+3. **"First Observed" vs. "Annual Date" Trap:** Knowing the calendar date is insufficient when the examiner pivots to the inaugural year (e.g., Q54 asks World Braille Day's date = Jan 4, while Q9 asks the *year* it was first observed = 2019; Q7 asks Lokpal's *first* Foundation Day = Jan 16, 2025).
+4. **Slogan Evolution Trap in National Themes:** For recurring Indian conventions like Pravasi Bharatiya Divas, themes mirror current government slogans—e.g., 2021's *"Contributing to Aatmanirbhar Bharat"* (Q31) vs. 2025's *"Diaspora's contribution to a Viksit Bharat"* (Q8).
 
-2. **Population-Bracket & Category Confusion in Domestic Rankings:**
-   * *Pattern:* Mixing up Swachh Survekshan winners across >10 lakh (Q1, Q16, Q64, Q124), 3–10 lakh (Q21), >100 ULBs (Q65), and Grameen UT (Q67), or mixing Category A vs. Category B in States' Startup Rankings (Q32 Himachal Pradesh, Q63 Meghalaya).
-   * *Elimination Rule:* Tag every city/state winner with its **exact population bracket or category** (e.g., Cat B = smaller states).
-
-3. **Look-Alike Publishing Agencies:**
-   * *Pattern:* Swapping **WEF** vs. **World Bank** vs. **IMF** vs. **WIPO/UNDP**. For instance, Q60 explicitly planted a false statement claiming Global Innovation Index is released by *WHO* (actually **WIPO**). Similarly, World Bank publishes *GEP* (Q4) and *B-Ready* (Q23), while IMF publishes *WEO* (Q2, Q136, Q144) and *GFSR* (Q28).
-   * *Elimination Rule:* Anchor each flagship report to its parent body: **IMF** = WEO, GFSR; **World Bank** = GEP, LPI, B-Ready; **WEF** = Global Risks, Gender Gap, Travel & Tourism, Future of Jobs; **UNDP** = HDI, Global MPI.
-
-4. **Pillar / Parameter / Score-Band / Base-Year Traps:**
-   * *Pattern:* Testing structural components rather than ranks—e.g., LEADS 4 pillars (Q15), LPI 6 parameters (Q19), Startup Ranking categories (Q41), Gender Gap parameters excluding Environmental Degradation (Q164), NFHS base year 2015–16 (Q79), and SDG Performer band 50–64 (Q112).
-   * *Elimination Rule:* When studying any new index (especially NITI Aayog, DPIIT, or World Bank), note **number of pillars/themes**, **grade names/score bands**, and **reference/base year**.
-
-5. **Global vs. Indian Sub-Continent / BRICS Framing:**
-   * *Pattern:* Asking for India's rank within **BRICS** (Q103: 2nd in Competitiveness), **ASPAC** (Q138: 2nd in Heritage), or the **best performer in the Indian sub-continent** (Q80: Sri Lanka in HDI) rather than global Rank 1.
-   * *Elimination Rule:* Read the geographic qualifier in the question stem before locking in a global topper.
+### B. Elimination Rules
+* **The October 31 / Vigilance Rule:** Any question linking an October/November observance or Unity/Vigilance week to a freedom fighter defaults to **Sardar Vallabhbhai Patel** (Q27, Q28, Q64).
+* **The Recent UN Resolution Rule:** When an unfamiliar day appears (World Football Day Q12, World Pulses Day Q39, World Cotton Day Q66, Intangible Cultural Heritage Q5), check UNGA declarations from the preceding 12–18 months rather than traditional 20th-century UN dates.
+* **The May Cluster Rule:** May carries the highest density of global health/labour/nature dates in this chapter—May 1 (Q77), May 8 (Q38), May 12 (Q47, Q71), May 20 (Q16), May 25 (Q12), May 31 (Q51). Anchor each to its specific week to avoid off-by-one-week errors.
 
 ---
 
 ## 5. High-Yield Revision Checklist
 
-* [ ] **Flagship Global Indices (India's Rank + Rank 1 + Top 5 + Publisher):**
-  * Human Development Index (UNDP), Global Innovation Index (WIPO), Global Peace Index (IEP), Global Hunger Index, Global Gender Gap & Global Risks (WEF), Corruption Perception Index (TI), Henley Passport Index, Network Readiness Index, Global Competitiveness Index.
-* [ ] **IMF & World Bank Reports:**
-  * IMF: *World Economic Outlook* (global & India growth %), *Global Financial Stability Report*, *Digital Payments* (Q9).
-  * World Bank: *Global Economic Prospects* (Q4), *B-Ready* (Q23), *Logistics Performance Index* (6 parameters, Q19), *Remittances Top 5* (Q57).
-* [ ] **Domestic Cleanliness & Urban Indices:**
-  * *Swachh Survekshan* & *Swachh Vayu Sarvekshan*—separate winners by **>10 lakh**, **3–10 lakh**, **>100 ULBs vs. <100 ULBs**, and **Grameen**.
-* [ ] **NITI Aayog & Central Ministry Indices (Top 3–5 + Categories + Score Bands):**
-  * *SDG India Index* (Top states, Aspirant/Performer/Front-Runner/Achiever score bands), *National MPI*, *State Health Index*, *LEADS Report* (4 pillars + Coastal/Landlocked/NE Achievers), *States' Startup Ranking* (Cat A & B, Best Performers/Top Performers/Leaders), *Export Preparedness Index*, *NFSA State Ranking*.
-* [ ] **Education & Banking Rankings:**
-  * *NIRF* (Overall, Engineering, Law—NLSU Bengaluru, Top 10), *QS World University Rankings* (Top Indian institutes), *PGI / PGI-D* (highest grade "Daksh"), *AISHE* (GER), *EASE Reforms Index* (number of themes & top PSB).
-* [ ] **Demographic & Rural Surveys:**
-  * *NFHS-5* (TFR 2.0, base year 2015–16), *NABARD NAFIS* (average rural household income Rs 12,698), *PLFS* (survey duration), *UNFPA / UN-Habitat* projections (working-age %, 675M urban population by 2035).
-* [ ] **Corporate, Brand & Rich Lists:**
-  * *Hurun India Rich List* (Top 5), *Forbes 100 Most Powerful Women* (Indian names), *TIME100 Most Influential Companies/People*, *Brand Finance / Kantar BrandZ* (TCS, HDFC Bank, Amul).
+* [ ] **Flagship UN & Global Dates (Repeated 2+ Times):**
+  * Jan 4: World Braille Day (1st observed: 2019) [Q9, Q54]
+  * Mar 22: World Water Day [Q1, Q22]
+  * May 8: World Red Cross & Red Crescent Day (Henri Dunant) [Q38, Q70]
+  * May 12: International Nurses Day [Q47, Q71]
+  * May 31: World No Tobacco Day [Q51, Q55]
+  * Jul 11: World Population Day [Q36, Q63]
+  * Sep 5: International Day of Charity [Q44, Q75]
+  * Sep 27: World Tourism Day [Q48, Q59]
+  * Oct 5: World Teachers' Day [Q52, Q65]
+  * Oct 11: International Day of the Girl Child [Q21, Q67]
+* [ ] **High-Frequency National Days & Personalities:**
+  * Jan 12: National Youth Day — Swami Vivekananda [Q2, Q40, Q53]
+  * Jan 16: Lok Pal Diwas (1st Foundation Day: 2025) [Q7]
+  * Jan 29: Beating Retreat Ceremony [Q18]
+  * Mar 22: Bihar Diwas [Q24]
+  * Apr 21: Civil Services Day [Q41]
+  * Jun 29: National Statistics Day [Q32]
+  * Jul 1: National Doctors Day (Dr B.C. Roy) & GST Day [Q35, Q62]
+  * Aug 23: National Space Day [Q14]
+  * Sep 5: National Teacher's Day [Q11]
+  * Sep 15: National Engineer's Day — Sir M. Visvesvaraya [Q13]
+  * Oct 8: National Air Force Day [Q45]
+  * Oct 15: World Students Day — Dr A.P.J. Abdul Kalam [Q49]
+  * Oct 31: Rashtriya Ekta Diwas / Unity Day & Vigilance Awareness Week — Sardar Patel [Q27, Q28, Q42, Q64]
+  * Nov 14: National Children's Day (& World Diabetes Day) [Q68, Q69]
+  * Nov 15: Janjatiya Gaurav Divas (1st: 2021) [Q26]
+* [ ] **Recent & Newly Instituted Days (2023–2026 Focus):**
+  * May 20: World Bee Day [Q16]
+  * May 25: World Football Day [Q12]
+  * Sep 23: International Sign Language Day [Q10]
+  * Dec 10: Human Rights Day (UDHR 1948) [Q3]
+  * Dec 20: International Human Solidarity Day [Q4]
+  * UN Day for Intangible Cultural Heritage [Q5] & UN International Year 2025 (Quantum Science & Technology) [Q15]
+* [ ] **Must-Know Themes & Event Context (Current Cycle):**
+  * Pravasi Bharatiya Divas (latest edition theme & Chief Guest) [Q8, Q19, Q31]
+  * National Space Day theme [Q14]
+  * World Water Day, World Environment Day, International Day of Yoga, & Vigilance Awareness Week themes [Q22, Q42, Q56, Q60]
 
 ---
 - **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch09-mous-partnerships-acq-a13df2-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Banking, Fintech & Insurance Partnerships — 42 Qs… | Q2: Bilateral/Multilateral Agreements, Trade Deals & MDB… | Q3: Corporate, Defence, Energy & Tech Partnerships — 24… | Q4: M&A, Equity Stakes, Bank Amalgamations & Rebranding… | Q5: Govt–Academia–Institutional Collaborations &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Swapped PSB / DFI Pair" Trap | Q2: The "Multilateral Lender Role" Trap (World Bank vs… | Q3: The "Parent Group vs. Operating Subsidiary" Trap | Q4: The "Similar Trade Pact / Acronym" Trap | Q5: The "Second-Order Metric" Trap (Cost, Tenure, or… | Q5: High-Yield Revision Checklist -->
+## FILE: `distilled/kb/document-bf3fcd-ch07-summits-conferences-events-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: International Summit Venues & Future Hosts — 46 Qs… | Q2: National/Domestic Events, Conferences & Indian Host… | Q3: Personalities, Chief Guests, Chairs & Attendees — 7… | Q4: Diplomatic Visits, Presidency & Bilateral Dialogues… | Q5: Conceptual, Format-Based & Global Initiatives — 6 Qs… | Q6: Summit & Event Themes — 3 Qs (3.4%) | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The Sub-Summit vs. Main Summit Trap: | Q2: The City-Over-Country Precision Trap: | Q3: The Forward-Looking / Rotating Host Trap: | Q4: The "Inaugural / First-Ever" Magnet: | Q5: Geographic Clustering & Elimination: | Q5: High-Yield Revision Checklist -->
 
-# Pattern Analysis: 9. MoUs, Partnerships & Acquisitions (document)
+# Pattern Analysis: 7. Summits, Conferences & Events (document)
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-Chapter 9 comprises **135 questions** across 2019–2026, making it one of the highest-yielding Current Affairs chapters in banking and regulatory Mains exams.
+Across 2019–2026, this chapter accounts for **88 questions**, making it a staple of General Awareness sections across Banking, Insurance, and Regulatory Body Mains exams.
 
-| Year | Q Count | Share | Q# Range | Dominant Thematic Focus |
-| :--- | :---: | :---: | :---: | :--- |
-| **2026** | 6 | 4.4% | Q1–Q6 | RBI 9.99% equity caps, PSB–defence/AI/M&A MoUs, UPI merchant expansion |
-| **2025** | 18 | 13.3% | Q7–Q24 | Defence/shipbuilding indigenization, IIT/NITI tech portals, ADB loans, CEPA/ECTA |
-| **2024** | 16 | 11.9% | Q25–Q40 | Green/blue finance ($500M IFC lines), PSB–DFI co-lending, critical minerals, UPI |
-| **2023** | 24 | 17.8% | Q41–Q64 | EV financing ($1B SIDBI–WB), Tata Group restructuring, decarbonization, FTAs |
-| **2022** | 15 | 11.1% | Q65–Q79 | Mega M&As (ZEE–Sony, HSBC–L&T), corporate rebranding, EVs, sports tie-ups |
-| **2021** | 18 | 13.3% | Q80–Q97 | Insurtech/fintech tie-ups, EV manufacturing, social impact bonds, rebranding |
-| **2020** | 9 | 6.7% | Q98–Q106 | PSB mega-amalgamation, ed-tech/skill tie-ups, healthcare/infra acquisitions |
-| **2019** | 29 | 21.5% | Q107–Q135 | Bank/NBFC mergers, ADB/World Bank state loans, co-branded cards, sponsorships |
+| Year | Q# Range | Question Count | Share of Chapter | Dominant Focus |
+| :--- | :--- | :---: | :---: | :--- |
+| **2026** | Q1–Q2 | 2 | 2.3% | Niche inaugural summits (Space) & BRICS city+theme |
+| **2025** | Q3–Q8 | 6 | 6.8% | WEF theme, G20, IEC, AIBD leadership, Green/Maritime events |
+| **2024** | Q9–Q14 | 6 | 6.8% | 1st Nuclear Summit, ICC, Raisina Dialogue, G20 Sherpa, WEF static |
+| **2023** | Q15–Q22 | 8 | 9.1% | COP28/COP29, BRICS Chair, 2+2 Dialogues, Biofuels Alliance, WCOA |
+| **2022** | Q23–Q27 | 5 | 5.7% | G7, ASEM, SCO Cultural Capital, World Spice Congress, River Comm. |
+| **2021** | Q28–Q30 | 3 | 3.4% | G20 future host/theme, IFFI Jury Head |
+| **2020** | Q31–Q34 | 4 | 4.5% | Indian Science Congress, Book Fair theme, 2+2 format, Inauguration |
+| **2019** | Q35–Q88 | 54 | 61.4% | Heavy volume of G20, BRICS, SCO, UN Climate, Republic Day, Trade Fairs |
 
-**Structural Shift (2019 → 2026):**
-* **2019–2020** prioritized domestic bank amalgamations (Q98, Q120, Q128, Q130), state-level ADB/World Bank infra loans (Q110, Q111, Q134), and brand ambassador/sports tie-ups (Q118, Q119, Q123).
-* **2021–2023** pivoted sharply toward **EV ecosystems** (Q53, Q55, Q66, Q69, Q85, Q90), **corporate consolidation & rebranding** (Q56, Q72, Q75, Q79, Q92), and **bilateral FTAs** (Q41, Q57).
-* **2024–2026** reflects India’s strategic priorities: **UPI globalization via NIPL** (Q3, Q20, Q36), **defence & space co-production** (Q8, Q15, Q21, Q27, Q39), **critical minerals** (Q35), **green/renewable co-lending** (Q28, Q37, Q38), and **AI/digital public infrastructure** (Q6, Q11).
+**Key Longitudinal Shifts (2019 vs. 2022–2026):**
+* **From Broad Volume to Surgical Depth:** In 2019, exams asked repetitive, direct venue questions for the same flagship events (e.g., G20 Osaka/Riyadh appeared in Q47, Q48, Q49, Q53, Q60, Q72; BRICS Brazil in Q54, Q62, Q66, Q85). From 2022 onward, repetition dropped sharply, and examiners shifted to single, high-specificity questions.
+* **Rise of Sectoral & First-Edition Summits:** Recent papers target specialized summits over generic ones—e.g., *Inaugural International Space Summit 2026* (Q1), *1st Nuclear Energy Summit 2024* (Q10), *89th IEC General Meeting* (Q8), and *21st World Congress of Accountants* (Q22).
+* **Shift from "Which Country?" to "Which City / Theme / Role?":** While 2019–2020 frequently accepted country-level answers (Q53, Q54, Q63, Q64), 2022–2026 PO and Clerk Mains increasingly embed the country or theme in the stem and demand the exact city (Q2, Q23, Q27) or institutional role (Q7, Q13, Q15).
 
 ---
 
-## 2. Question-Setting Archetypes & Exact Share
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
 
-All 135 questions fall into five distinct archetypes:
+Every question in the 88-question dataset maps cleanly to one of six examiner archetypes:
 
-1. **Banking, Fintech & Insurance Partnerships — 42 Qs (31.1%)**
-   * *Scope:* Co-branded credit cards, co-lending MoUs, bancassurance, UPI cross-border tie-ups, and AI/digital banking collaborations.
-   * *Exact Q#s:* Q2, Q3, Q5, Q6, Q7, Q12, Q19, Q20, Q22, Q25, Q34, Q36, Q37, Q38, Q44, Q47, Q49, Q51, Q53, Q55, Q69, Q70, Q73, Q78, Q82, Q84, Q87, Q88, Q90, Q99, Q100, Q102, Q105, Q108, Q123, Q124, Q126, Q127, Q129, Q131, Q133, Q135.
+1. **International Summit Venues & Future Hosts — 46 Qs (52.3%)**
+   * *Cite:* Q1, Q2, Q3, Q6, Q8, Q9, Q10, Q12, Q17, Q18, Q20, Q23, Q27, Q29, Q35, Q36, Q38, Q39, Q41, Q42, Q44, Q45, Q46, Q47, Q48, Q49, Q53, Q54, Q55, Q57, Q58, Q60, Q62, Q63, Q64, Q66, Q67, Q68, Q70, Q71, Q72, Q77, Q78, Q82, Q85, Q87.
+   * *Pattern:* Over half the chapter tests "Where was/will X be held?" Dominated by **G20** (10 Qs), **BRICS** (8 Qs), **UN/COP Climate Summits** (6 Qs), **SCO** (3 Qs), **WEF** (2 Qs), and **G7** (2 Qs).
 
-2. **Bilateral/Multilateral Agreements, Trade Deals & MDB Loans — 30 Qs (22.2%)**
-   * *Scope:* FTAs (CEPA/ECTA), World Bank/ADB/IFC loan lines, ISRO international pacts, and country-to-country mineral/agri/defence MoUs.
-   * *Exact Q#s:* Q4, Q8, Q9, Q13, Q16, Q17, Q18, Q23, Q24, Q27, Q28, Q32, Q35, Q39, Q41, Q57, Q60, Q76, Q80, Q81, Q83, Q95, Q97, Q104, Q107, Q110, Q111, Q122, Q125, Q134.
+2. **National/Domestic Events, Conferences & Indian Host Cities — 20 Qs (22.7%)**
+   * *Cite:* Q4, Q24, Q25, Q31, Q34, Q37, Q40, Q43, Q50, Q52, Q56, Q61, Q74, Q75, Q76, Q79, Q80, Q81, Q83, Q88.
+   * *Pattern:* Tests Indian host cities/states for national congresses, trade fairs, festivals, and global events hosted in India (e.g., *Maritime Week* in Mumbai Q4, *14th World Spice Congress* in Navi Mumbai Q25, *SCO Cultural Capital* Varanasi Q24, *10th National Science Film Festival* in Tripura Q88).
+   * *(Note: Combined Venue/Host questions across Archetypes 1 & 2 = **66 Qs / 75.0%**.)*
 
-3. **Corporate, Defence, Energy & Tech Partnerships — 24 Qs (17.8%)**
-   * *Scope:* B2B manufacturing JVs, aviation/defence production transfers, decarbonization pacts, IT contracts, and unicorn/infra deals.
-   * *Exact Q#s:* Q15, Q21, Q26, Q29, Q33, Q42, Q46, Q48, Q50, Q58, Q59, Q61, Q62, Q66, Q71, Q85, Q86, Q89, Q106, Q109, Q113, Q114, Q116, Q117.
+3. **Personalities, Chief Guests, Chairs & Attendees — 7 Qs (8.0%)**
+   * *Cite:* Q13, Q21, Q22, Q28, Q51, Q69, Q84.
+   * *Pattern:* Tests summit chairs (Xi Jinping at 14th BRICS Q21), Chief Guests (Om Birla at WCOA Q22; Cyril Ramaphosa at Republic Day Q51, Q69), jury heads (Pablo Cesar at 51st IFFI Q28), Union Minister representation (Piyush Goyal at G20 Trade Ministerial Q84), and negative Sherpa identification (Q13).
 
-4. **M&A, Equity Stakes, Bank Amalgamations & Rebranding — 22 Qs (16.3%)**
-   * *Scope:* RBI-approved bank stake acquisitions (up to 9.99%), CCI merger approvals, PSU/bank amalgamations, IPO stake sales, and brand renamings.
-   * *Exact Q#s:* Q1, Q30, Q43, Q56, Q63, Q64, Q65, Q72, Q74, Q75, Q77, Q79, Q92, Q93, Q98, Q101, Q112, Q115, Q120, Q128, Q130, Q132.
+4. **Diplomatic Visits, Presidency & Bilateral Dialogues — 6 Qs (6.8%)**
+   * *Cite:* Q7, Q19, Q59, Q65, Q73, Q86.
+   * *Pattern:* Tracks India's leadership elections (AIBD Executive Board Chair Q7; UNCCD Presidency Q73), 2+2 Dialogue partners (US & Australia Q19), and high-level bilateral visits (Q59, Q65, Q86).
 
-5. **Govt–Academia–Institutional Collaborations & Sports/Brand Sponsorships — 17 Qs (12.6%)**
-   * *Scope:* Ministries/NITI Aayog partnering with IITs/IISc/universities, ed-tech tie-ups, and BCCI/IOA/marathon sponsorships.
-   * *Exact Q#s:* Q10, Q11, Q14, Q31, Q40, Q45, Q52, Q54, Q67, Q68, Q91, Q94, Q96, Q103, Q118, Q119, Q121.
+5. **Conceptual, Format-Based & Global Initiatives — 6 Qs (6.8%)**
+   * *Cite:* Q11, Q14, Q15, Q16, Q26, Q33.
+   * *Pattern:* Tests *what* a forum does (Raisina Dialogue Q11), India-led alliances (Global Biofuels Alliance after ISA & CDRI Q15), static equivalence (Davos = WEF Q14), ministerial composition (MEA + Defence in 2+2 Q33), and bilateral commissions/COP26 (Q16, Q26).
+
+6. **Summit & Event Themes — 3 Qs (3.4%)**
+   * *Cite:* Q5, Q30, Q32.
+   * *Pattern:* Direct theme recall for flagship annual events: *55th WEF 2025* (Q5), *15th G20 2020* (Q30), and *Delhi Book Fair 2020* (Q32).
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-| Exam Tier | Q Count (Share) | Question Complexity & Examiner Focus |
-| :--- | :---: | :--- |
-| **PO Mains** *(IBPS PO, SBI PO, RRB PO/Scale 1)* | **53 Qs (39.3%)** | **Granular & Quantitative:** Tests exact stake caps (Q1, Q43: 9.99%; Q74: 6%), deal valuations (Q75: $425M; Q71: ₹60,000 cr; Q132: ₹31 cr), loan amounts & program names (Q23: $350M ADB SMILE; Q28: $500M Axis–IFC; Q32: $500M HDFC–IFC), statement-based MoUs (Q62: IBM–IndiaAI), and JV founding partners (Q131: RXIL). |
-| **Clerk Mains** *(SBI Clerk, IBPS Clerk, RRB Clerk/OA)* | **60 Qs (44.4%)** | **Direct Partner Identification:** One-liner "Who partnered with whom?" format focusing on flagship portals/initiatives (Q11: IIT Madras VISTAAR; Q8: ISRO–ESA; Q21: TASL–Dassault; Q36: GPay–NPCI), PSB–DFI co-lending (Q37, Q38), FTAs (Q16, Q57), and sponsorships (Q14, Q40). Occasionally tests exact counts/costs (Q13: ₹391 cr; Q56: 7 firms). |
-| **RRB** *(Subset of PO/Clerk above: 8 PO + 9 Clerk/OA)* | **17 Qs (12.6%)** | **Rural, Agri, MSME & Domestic Focus:** Heavily skewed toward rural/SHG financing (Q32), agri-tech & cooperatives (Q30: IFFCO; Q48: Amazon Kisan–ICAR; Q87: Dvara–IFFCO Tokio cattle tag), MSME/aviation SMEs (Q33: Airbus–SIDBI), domestic cards/apps (Q47, Q88, Q89), and water/dam institutes (Q31: Jal Shakti–IISc). |
-| **Regulatory / Insurance / Other** *(RBI Gr B/Asst, LIC, NABARD, ESIC)* | **22 Qs (16.3%)** | **Policy, Infra & Financial Inclusion:** Focuses on industry-academia sustainability schools (Q51), overseas corporate capex (Q50), bilateral aid/ports (Q107, Q122, Q125), and bank/NBFC mergers (Q120, Q128). |
+| Exam Tier | Representative Q#s | Difficulty & Question-Setting Signature |
+| :--- | :--- | :--- |
+| **PO Mains & Regulatory** *(IBPS PO, SBI PO, RBI Gr. B, LIC AAO, NIACL AO)* | Q1, Q2, Q15, Q22, Q24, Q25, Q27, Q28, Q57, Q69–Q79, Q87 | **Deep, Non-Obvious & Multi-Layered:** Avoids plain "G20 country" questions. Tests India-led initiatives (Biofuels Alliance Q15), niche summits (Space Summit Q1, ASEM Q27, WSC Q25, WHEF Q75), specific designations (SCO Cultural Capital Q24), Jury Heads (Q28), Chief Guests (Q22), and sub-summits (BRICS Culture Ministers Q77, SCO CHG Q71, G20 FinMin Q87). |
+| **Clerk Mains & Assistant** *(SBI Clerk, IBPS Clerk, LIC HFL/ADO, EPFO, ESIC, RBI Asst.)* | Q5–Q8, Q13–Q14, Q19–Q21, Q23, Q31–Q34, Q36–Q56, Q65–Q68, Q82–Q86 | **Flagship-Heavy, Theme & Static-Linked:** Focuses on high-visibility summits (G20, BRICS, WEF, G7, SCO), exact themes (Q5, Q32), static/format links (Davos=WEF Q14, 2+2 ministries Q33), and institutional appointments (AIBD Chair Q7). SBI Clerk Mains also uses negative elimination (*"does not head G20 Sherpa"* Q13). |
+| **RRB Mains** *(RRB PO / Scale 1 & RRB Clerk)* | Q3–Q4, Q9–Q12, Q16, Q26, Q29–Q30, Q58–Q61 | **Crisp One-Liner Venues & Regional/Climate Focus:** Prefers direct city/country recall for major and emerging summits (Dubai Q3, Mumbai Q4, Colombo Q9, Brussels Q10, Riyadh Q60), flagship geopolitical/climate forums (Raisina Dialogue Q11, COP26 Q16, G20 Q12/Q29/Q30), and India's neighborhood/regional meetings (Joint Rivers Commission Q26, Mekong-Ganga Q59). |
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-1. **The "Swapped PSB / DFI Pair" Trap**
-   * *Pattern:* Examiners frequently test near-identical MoUs signed in the same window by different PSBs or DFIs.
-   * *Examples:* **PNB** signed with **IREDA** for renewable energy (Q37), whereas **Bank of Baroda** signed with **REC** for power/infra (Q38). Similarly, **LIC** got RBI nod for **9.99% in ICICI Bank** (Q1), while **SBIFML** got **9.99% in IndusInd Bank** (Q43).
-   * *Elimination Rule:* Anchor each PSB to its specific DFI/target partner (PNB–IREDA; BoB–REC; BoB–Mizuho Q5; PNB–BHASHINI Q6).
+1. **The Sub-Summit vs. Main Summit Trap:**
+   * *Evidence:* BRICS 2019 was held in Brasília, Brazil (Q66), **but** the *BRICS Informal Summit 2019* was in Osaka, Japan (Q58, on the sidelines of G20), and the *BRICS Culture Ministers' Meeting* was in Curitiba, Brazil (Q77). Similarly, *19th SCO 2019* was in Bishkek (Q82), whereas *SCO Heads of Government* met in Tashkent (Q71).
+   * *Rule:* Always verify whether the stem asks for the **Leaders' Summit**, **Informal Summit**, or **Ministerial/CHG Meeting**.
 
-2. **The "Multilateral Lender Role" Trap (World Bank vs. ADB vs. IFC)**
-   * *Pattern:* Mixing up which multilateral institution funded which sector or entity.
-   * *Examples:* **World Bank** backs sovereign/state resilience, DIPAM advisory, and SIDBI/NITI EV risk-sharing funds (Q53, Q55, Q69, Q81, Q104, Q134). **ADB** backs sovereign logistics (SMILE, Q23), Pacific private-sector ocean impact (Q24), and state power/road corridors (Q110, Q111). **IFC** (World Bank's private-sector arm) specifically funds **private Indian banks/HFCs** like Axis Bank (Q28) and HDFC (Q32, Q95).
-   * *Elimination Rule:* If the borrower is a **private bank/HFC**, eliminate ADB and default to **IFC**; if it is a **state govt or SIDBI guarantee fund**, choose **World Bank** or **ADB** based on sector.
+2. **The City-Over-Country Precision Trap:**
+   * *Evidence:* Recent PO and Clerk Mains embed the theme or host context and ask for the **city**—e.g., *Rio de Janeiro* (Q2), *Bavarian Alps* (Q23), *Phnom Penh* (Q27), *Vladivostok* (Q42), *Curitiba* (Q77).
+   * *Rule:* Never stop at memorizing the host country for G7, G20, BRICS, SCO, or ASEM; memorize the exact city/region.
 
-3. **The "Parent Group vs. Operating Subsidiary" Trap**
-   * *Pattern:* Options list both the parent conglomerate and the specific subsidiary.
-   * *Examples:* **NPCI International (NIPL)** handles cross-border UPI deals (Q3, Q20, Q36), not domestic NPCI alone; **Tata Advanced Systems (TASL)** signed the Dassault Rafale deal (Q21), **Tata Sons** bought Tejas Networks (Q93), **Tata Group** bought Wistron (Q63), and **Tata Projects** won the Parliament bid (Q106); **Reliance Industries** owns Campa (Q40).
-   * *Elimination Rule:* Match the vertical to the exact legal entity (Defence = TASL; Infra = Tata Projects; UPI Global = NIPL).
+3. **The Forward-Looking / Rotating Host Trap:**
+   * *Evidence:* Examiners routinely ask for hosts **1 to 3 years in the future**: 2019 exams asked about 2020 G20 (Q49, Q60, Q72), 2020 G7 (Q78), and 2022 G20 (Q63); 2021 asked 2023 G20 (Q29); 2023 asked COP29 (Q20); 2024 asked 2025 G20 (Q12).
+   * *Rule:* For rotating summits (G20, BRICS, COP, G7, SCO), always prepare the **Previous + Current + Next** host trio.
 
-4. **The "Similar Trade Pact / Acronym" Trap**
-   * *Pattern:* Confusing India’s recent FTAs by acronym or anniversary milestone.
-   * *Examples:* **CEPA** (3rd anniversary in Feb 2025; Business Council in Feb 2023) is always **UAE** (Q16, Q41), whereas **ECTA** is always **Australia** (Q9, Q57).
-   * *Elimination Rule:* Lock **CEPA = UAE** and **ECTA = Australia**; do not confuse with EFTA.
+4. **The "Inaugural / First-Ever" Magnet:**
+   * *Evidence:* First editions have an unusually high strike rate: *Inaugural International Space Summit 2026* (Q1), *1st Nuclear Energy Summit 2024* (Q10), and *1st India International Cooperatives Trade Fair* (Q50, Q79).
+   * *Rule:* Flag any summit carrying the tag "1st", "Inaugural", or "First-ever" as Tier-1 exam material.
 
-5. **The "Second-Order Metric" Trap (Cost, Tenure, or Purpose)**
-   * *Pattern:* Instead of asking *who* signed the deal, PO/Clerk Mains increasingly ask *what* the deal value, tenure, or specific purpose is (Q13: ₹391 cr India–EU Marine Plastic; Q29: 15-year TCS deal; Q32: SHG microloans; Q56: 7 Tata Steel metal firms; Q75: $425M HSBC–L&T).
-   * *Elimination Rule:* Never memorize only the two signing parties—always note the **₹/$ figure, % stake, tenure, or exact sub-program name**.
+5. **Geographic Clustering & Elimination:**
+   * **New Delhi** is the default hub for Indian trade fairs, cooperative conventions, and international technical bodies hosted by India (Q8, Q26, Q45, Q50, Q56, Q61, Q76, Q79, Q81, Q83).
+   * **New York** is the recurring venue for UN Climate Summits and PM side-events at UNHQ (Q36, Q41, Q44, Q46).
+   * **Odd-One-Out / Ministry Format:** In 2+2 Dialogue questions (Q33), eliminate Finance/Home—only **External Affairs + Defence** participate. In Sherpa/Appointment questions (Q13), separate constitutional/audit heads (e.g., CAG Girish Chandra Murmu) from diplomatic/administrative Sherpas.
 
 ---
 
 ## 5. High-Yield Revision Checklist
 
-* **RBI Equity & Bank M&A Approvals:** Memorize all RBI-approved **9.99% stake** acquisitions (Q1: LIC–ICICI; Q43: SBIFML–IndusInd), bank-fintech/M&A MoUs (Q5: BoB–Mizuho; Q6: PNB–BHASHINI; Q2: PNB–Indian Army cards), and major CCI/NCLT mergers (Q56, Q72, Q75, Q98).
-* **UPI & Payment Globalization (NIPL):** Track every country/platform partnered with NIPL for UPI merchant/remittance corridors (Q3: Uzbekistan; Q20: UPU; Q36: GPay).
-* **Multilateral Loan Matrix (ADB / World Bank / IFC):** Maintain a 3-column table separating **IFC** (private bank lines: Axis Q28, HDFC Q32/Q95), **ADB** (SMILE $350M Q23, Frontier Seed Q24, state power/roads Q110/Q111), and **World Bank** (SIDBI EV $1B Q53/Q55, state resilience Q134).
-* **PSB–DFI Co-Lending Pairs:** Revise exact pairings—PNB–IREDA (Q37), BoB–REC (Q38), SIDBI–IPPB (Q44), Airbus–SIDBI (Q33), IEPFA–IPPB (Q7, Q19).
-* **Strategic Defence, Space & Critical Minerals:** Focus on indigenization and bilateral tech MoUs (Q8: ISRO–ESA; Q15: GRSE–Kongsberg Norway; Q21: TASL–Dassault; Q27: India–Japan UNICORN mast; Q35: KABIL–CAMYEN Argentina; Q39: ISRO–Mauritius).
-* **IIT/IISc & Ministry Flagship Portals:** Note every academic-government tech launch (Q10: NITI–IIMB GearShift; Q11: MoA&FW–IIT Madras VISTAAR; Q31: Jal Shakti–IISc Dams; Q51: Kotak–IIT Kanpur KSS).
-* **Trade Agreements & Rebrands:** Verify **CEPA (UAE)** vs. **ECTA (Australia)** milestones (Q9, Q16, Q41, Q57) and major corporate rebrandings/ownerships (Q40: Campa–RIL; Q66: Hero–Vida; Q79: Grofers–Blinkit; Q92: Magma–Poonawalla).
+Prioritize your revision in this exact order to cover >90% of testable patterns:
+
+- [ ] **1. Rotating Multilateral Trios (Past, Current & Next Host + City):**
+  - **G20:** Host country, exact city, theme (Q30), and Sherpa/Ministerial venues (Q12, Q13, Q35, Q87).
+  - **BRICS:** Host city, theme (Q2), Chair (Q21), and any Informal/Ministerial side-meetings (Q58, Q77).
+  - **UNFCCC COP:** COP28 (UAE Q17), COP29 (Azerbaijan Q20), and upcoming COP hosts.
+  - **G7, SCO & WEF:** Exact host city/region (Q23, Q70, Q82) + WEF Annual Meeting theme (Q5) + SCO Cultural Capital (Q24).
+- [ ] **2. "First-Ever / Inaugural" Global & National Summits:**
+  - Any 1st-edition summit in the last 12 months (patterned after Q1, Q10, Q50/Q79).
+- [ ] **3. India's Global Leadership, Elections & Alliances:**
+  - India-led initiatives (following ISA, CDRI, Global Biofuels Alliance Q15).
+  - India's election as Chair/President of international bodies (following AIBD Q7, UNCCD Q73).
+  - 2+2 Ministerial Dialogue partners (Q19) & bilateral commissions (Q26).
+- [ ] **4. Domestic Conferences, Festivals & Indian Host Cities (Non-Delhi):**
+  - Pay special attention to non-Delhi venues (Mumbai/Navi Mumbai Q4/Q25, Varanasi Q24/Q52, Bengaluru Q31, Kolkata Q37, Shillong Q43, Pune Q74, Goa Q80, Tripura Q88).
+- [ ] **5. PO-Mains Differentiators (People & Niche Events):**
+  - Chief Guests of Republic Day / major congresses (Q22, Q51, Q69), Film Festival Jury Heads (Q28), and niche professional/geopolitical forums (Raisina Dialogue Q11, IEC Q8, ICC Q9, ASEM Q27).
 
 ---
 - **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`

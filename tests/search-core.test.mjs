@@ -14,6 +14,17 @@ import {
   buildFinalFilterPayload,
   applyFinalFilterVerdicts,
   sliceAnchorBlock,
+  extractPackExcerpts,
+  isolateSentencesInBlock,
+  packBinarySignWords,
+  encodeBinarySignB64,
+  decodeBinarySignWords,
+  prepareShardDocVecs,
+  dotFloat,
+  siftMaxEstimateBinary,
+  siftMaxScoreBatch,
+  scoreChamferMultiVec,
+  expandStage1GraphHops,
   AI_STUDIO_SIDX_PROMPT,
   buildAiStudioPromptExport,
   extractUrlsFromRouterOutput,
@@ -195,5 +206,278 @@ test("AI Studio 2-branch export, router URL extractor, and Step-1 Flash-Lite sch
   assert.ok(step1.prompt.includes("Out:BOTTLENECK"));
   assert.deepEqual(step1.responseSchema.required, ["branch", "urls", "reason"]);
 });
+
+function makeDenseUnitVec(fnOrSeed) {
+  const v = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    v[i] = typeof fnOrSeed === "function" ? fnOrSeed(i) : Math.sin((i + 1) * (fnOrSeed + 1.37));
+  }
+  let norm = 0;
+  for (let i = 0; i < 256; i++) norm += v[i] * v[i];
+  norm = Math.sqrt(norm) || 1;
+  for (let i = 0; i < 256; i++) v[i] /= norm;
+  return v;
+}
+
+function makeUnitVec(weights = {}) {
+  const v = new Float32Array(256);
+  for (const [idx, val] of Object.entries(weights)) {
+    v[Number(idx)] = val;
+  }
+  let norm = 0;
+  for (let i = 0; i < 256; i++) norm += v[i] * v[i];
+  norm = Math.sqrt(norm) || 1;
+  for (let i = 0; i < 256; i++) v[i] /= norm;
+  return v;
+}
+
+function encodeInt8B64(vec) {
+  let maxAbs = 0;
+  for (let i = 0; i < vec.length; i++) maxAbs = Math.max(maxAbs, Math.abs(vec[i]));
+  const scale = maxAbs || 1;
+  const q = new Int8Array(vec.length);
+  for (let i = 0; i < vec.length; i++) {
+    q[i] = Math.max(-127, Math.min(127, Math.round((vec[i] / scale) * 127)));
+  }
+  return { b: Buffer.from(q.buffer).toString("base64"), s: scale / 127 };
+}
+
+test("1-bit b1 bitmask round-trip & lazy prepareShardDocVecs skip int8 decode on Tier-A pruned items", () => {
+  const vPos = makeDenseUnitVec(1);
+  const words = packBinarySignWords(vPos);
+  const b1 = encodeBinarySignB64(words);
+  const decodedWords = decodeBinarySignWords(b1);
+  assert.deepEqual(Array.from(decodedWords), Array.from(words));
+
+  const vMatch = makeDenseUnitVec(i => Math.sin((i + 1) * 2.37) + 0.05 * Math.cos(i));
+  const vOpposite = new Float32Array(256);
+  for (let i = 0; i < 256; i++) vOpposite[i] = -vPos[i];
+
+  const encMatch = encodeInt8B64(vMatch);
+  const encOpp = encodeInt8B64(vOpposite);
+  const prepared = prepareShardDocVecs({
+    vecs: [
+      { f: "hook", b: encMatch.b, s: encMatch.s, b1: encodeBinarySignB64(packBinarySignWords(vMatch)) },
+      { f: "concept", b: encOpp.b, s: encOpp.s, b1: encodeBinarySignB64(packBinarySignWords(vOpposite)) },
+    ],
+  });
+
+  assert.ok(prepared[1].b1 instanceof Uint32Array);
+
+  // Track whether lazy `.d` getter is touched on the pruned opposite item
+  let oppDecodeCount = 0;
+  const oppSpy = {
+    f: prepared[1].f,
+    b1: prepared[1].b1,
+    get d() {
+      oppDecodeCount++;
+      return prepared[1].d;
+    },
+  };
+
+  const qSignWords = [packBinarySignWords(vPos)];
+  const batch = siftMaxScoreBatch(
+    [
+      { it: { doc_id: "good", url: "u1" }, docVecs: [prepared[0]], bm: 0 },
+      { it: { doc_id: "bad", url: "u2" }, docVecs: [oppSpy], bm: 0 },
+    ],
+    { queryVecs: [vPos], qSignWords, basePruneFloor: 0.25 }
+  );
+
+  assert.equal(oppDecodeCount, 0, "Tier-A pruned item must NEVER decode int8 weights");
+  assert.equal(batch.scored[0].refined, true);
+  assert.ok(batch.scored[0].chamfer > 0.85);
+  assert.equal(batch.scored[1].pruned, true);
+  assert.equal(batch.stats.pruned, 1);
+  assert.equal(batch.stats.refined, 1);
+});
+
+test("siftMaxEstimateBinary spherical triangle bound propagation tightens correlated query bounds", () => {
+  // Construct 2 highly correlated query vectors (cos = 0.90) where doc matches q0 weakly and q1 more via Hamming noise
+  const q0 = makeDenseUnitVec(i => (i % 2 === 0 ? 1 : -1) * Math.sin(i + 1));
+  const q1 = makeDenseUnitVec(i => q0[i] + 0.03 * (i % 4 === 0 ? 1 : -1) * Math.cos(i + 3));
+  const cij = dotFloat(q0, q1);
+  assert.ok(cij > 0.75);
+
+  const dWeak = makeDenseUnitVec(i => (i % 3 === 0 ? 1 : -1) * Math.cos(i + 5));
+  // Make q0 sign differ heavily from dWeak while q1 sign matches many more positions
+  const docObj = {
+    b1: packBinarySignWords(dWeak),
+    f: "concept",
+    get d() { return dWeak; },
+  };
+  const qSigns = [
+    packBinarySignWords(q0),
+    new Uint32Array(packBinarySignWords(dWeak)), // pretend noisy Hamming match on q1 while q0 is far
+  ];
+  const unprop = siftMaxEstimateBinary({
+    queryVecs: [q0, q1],
+    qSignWords: qSigns,
+    queryPairCos: [[1, 0], [0, 1]],
+    docVecs: [docObj],
+  });
+  const prop = siftMaxEstimateBinary({
+    queryVecs: [q0, q1],
+    qSignWords: qSigns,
+    queryPairCos: [[1, cij], [cij, 1]],
+    docVecs: [docObj],
+  });
+  assert.ok(prop.clauseUppers[1] < unprop.clauseUppers[1], `Expected propagated bound ${prop.clauseUppers[1]} < unpropagated ${unprop.clauseUppers[1]}`);
+  assert.ok(prop.binUpper <= unprop.binUpper);
+});
+
+test("scoreChamferMultiVec detects One-Vector Hijack spikes (multi & 2-clause) and damps oversized docs", () => {
+  const q1 = makeUnitVec({ 0: 1 });
+  const q2 = makeUnitVec({ 1: 1 });
+  const q3 = makeUnitVec({ 2: 1 });
+  const spikeVec = makeUnitVec({ 0: 0.58, 1: 0.58, 2: 0.58 }); // equidistant to all 3 query clauses
+
+  // Hijack doc: 1 shared spike vec + padding
+  const hijackDoc = [
+    { f: "body", d: spikeVec },
+    { f: "body", d: makeUnitVec({ 20: 1 }) },
+    { f: "body", d: makeUnitVec({ 21: 1 }) },
+    { f: "body", d: makeUnitVec({ 22: 1 }) },
+    { f: "body", d: makeUnitVec({ 23: 1 }) },
+  ];
+  const cleanDoc = [
+    { f: "concept", d: q1 },
+    { f: "hook", d: q2 },
+    { f: "trap", d: q3 },
+    { f: "body", d: makeUnitVec({ 20: 1 }) },
+    { f: "body", d: makeUnitVec({ 21: 1 }) },
+  ];
+  const hijackRes = scoreChamferMultiVec([q1, q2, q3], hijackDoc);
+  const cleanRes = scoreChamferMultiVec([q1, q2, q3], cleanDoc);
+  assert.equal(hijackRes.spikeFlagged, true);
+  assert.equal(cleanRes.spikeFlagged, false);
+  assert.ok(cleanRes.chamfer > hijackRes.chamfer);
+
+  // 2-clause hijack when nDoc >= 4 and single vector wins both clauses
+  const twoSpike = scoreChamferMultiVec([q1, q2], [
+    { f: "body", d: makeUnitVec({ 0: 0.7, 1: 0.7 }) },
+    { f: "body", d: makeUnitVec({ 30: 1 }) },
+    { f: "body", d: makeUnitVec({ 31: 1 }) },
+    { f: "body", d: makeUnitVec({ 32: 1 }) },
+  ]);
+  assert.equal(twoSpike.spikeFlagged, true);
+
+  // Cardinality length normalization gently scales down long >8 vec docs vs focused <=8 vec docs
+  const longDoc = [...cleanDoc];
+  for (let k = 40; k < 56; k++) longDoc.push({ f: "body", d: makeUnitVec({ [k]: 1 }) });
+  const longRes = scoreChamferMultiVec([q1, q2, q3], longDoc);
+  assert.ok(cleanRes.chamfer > longRes.chamfer);
+});
+
+test("expandStage1GraphHops traverses topic_graph & related links while honoring topic lock", () => {
+  const allTopics = [
+    { topic_key: "sbi-po/english/adjectives", exam: "sbi-po", subject: "english", title: "Adjectives" },
+    { topic_key: "sbi-po/english/adverbs", exam: "sbi-po", subject: "english", title: "Adverbs" },
+  ];
+  const generalShards = [
+    { shard_id: "patterns", shard_key: "__general__::patterns", title: "Patterns", subjects: ["english", "general-awareness"] },
+    { shard_id: "compendiums", shard_key: "__general__::compendiums", title: "Compendiums", subjects: ["general-awareness"] },
+  ];
+  const topicGraph = {
+    "sbi-po/english/adjectives": [
+      { topic_key: "sbi-po/english/adverbs", score: 0.78 },
+      { shard_id: "patterns", score: 0.81 },
+    ],
+  };
+
+  const expanded = expandStage1GraphHops({
+    targetTopics: [allTopics[0]],
+    targetGeneral: [],
+    allTopics,
+    generalShards,
+    topicGraph,
+    loadedShards: [
+      {
+        items: [
+          {
+            title: "Adj Pattern",
+            related: [{ title: "Compendium Chapter 1", url: "https://ex.com/document-bf3f-ch01.md", score: 0.8 }],
+          },
+        ],
+      },
+    ],
+    activeExam: "sbi-po",
+    activeSearchSubj: "all-study",
+    activeSearchTopicKey: "",
+  });
+
+  assert.ok(expanded.graphExpandedTopicKeys.includes("sbi-po/english/adverbs"));
+  assert.ok(expanded.graphExpandedGeneralIds.includes("patterns"));
+  assert.ok(expanded.graphExpandedGeneralIds.includes("compendiums"));
+
+  const locked = expandStage1GraphHops({
+    targetTopics: [allTopics[0]],
+    targetGeneral: [],
+    allTopics,
+    generalShards,
+    topicGraph,
+    activeSearchTopicKey: "sbi-po/english/adjectives",
+  });
+  assert.equal(locked.graphExpandedTopicKeys.length, 0);
+  assert.equal(locked.graphExpandedGeneralIds.length, 0);
+});
+
+test("Stage-3 isolateSentencesInBlock & extractPackExcerpts split long prose and skip boilerplate", () => {
+  const prose = [
+    "Q14. Monetary Policy Framework",
+    "The committee held a long introductory discussion covering historical banking reforms across decades with general context and background details that are irrelevant to the question asked here. Meanwhile, Standing Deposit Facility stands at 6.25% without collateral from April 2022 onwards. Finally, many general participants shared concluding remarks.",
+    "User Trap: Confused SDF 6.25% with MSF 6.75%.",
+  ].join("\n");
+
+  const isolated = isolateSentencesInBlock(prose, ["sdf", "6.25%"], ["standing"], "sdf 6.25%", 170);
+  assert.ok(isolated.includes("6.25%"));
+  assert.ok(isolated.length <= 170);
+
+  const md = [
+    "### Related Links\nhttps://example.com/a.md https://example.com/b.md https://example.com/c.md",
+    prose,
+  ].join("\n\n");
+  const excerpts = extractPackExcerpts(md, "Standing Deposit Facility 6.25%", 2);
+  assert.ok(excerpts.length >= 1);
+  assert.ok(excerpts[0].includes("Standing Deposit Facility"));
+});
+
+test("tokenizeQuery, bm25fScore, and Stage-3 sliceAnchorBlock resolve snake_case queries like SIGN_LANGUAGE", () => {
+  const tok = tokenizeQuery("SIGN_LANGUAGE");
+  assert.ok(tok.origTokens.includes("sign"));
+  assert.ok(tok.origTokens.includes("language"));
+  assert.ok(tok.origTokens.includes("sign_language"));
+
+  const matchingDoc = {
+    url: "https://example.com/sl",
+    doc_id: "sl-1",
+    kind: "part",
+    title: "Sign Language Accessibility Note",
+    questions: ["How does sign language recognition map gesture sequences?"],
+    body_vocab: "sign language gesture recognition sequence",
+  };
+  const unrelatedDoc = {
+    url: "https://example.com/other",
+    doc_id: "other-1",
+    kind: "part",
+    title: "Bank PO Syllabus Overview",
+    questions: ["Sign up for mock test schedule"],
+    body_vocab: "schedule syllabus mock",
+  };
+  const idfMap = { sign: 2.2, language: 2.5, sign_language: 2.8 };
+  const scMatch = bm25fScore(matchingDoc, tok, "sign_language", idfMap, 120);
+  const scOther = bm25fScore(unrelatedDoc, tok, "sign_language", idfMap, 120);
+  assert.ok(scMatch.score > scOther.score);
+
+  const md = [
+    "# Overview\nUnrelated filler section about calendar scheduling and generic exam notices.",
+    "Q4. Sign Language vs Spoken Cues\nSign language uses visual handshapes and facial markers.\nModel Thought Shift: Treat sign language tokens as simultaneous spatial phrases rather than linear characters.",
+    "Q5. Unrelated Arithmetic\nSolve 15% of 400.",
+  ].join("\n\n");
+  const sliced = sliceAnchorBlock(md, "SIGN_LANGUAGE", 240);
+  assert.ok(sliced.includes("Q4. Sign Language"));
+  assert.equal(sliced.includes("Q5."), false);
+});
+
 
 

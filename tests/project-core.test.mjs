@@ -5,6 +5,10 @@ import path from "node:path";
 import {
   cleanMentorProfileInstructions,
   assembleProjectContext,
+  normalizeDynamicDraftQuery,
+  computeAdaptiveContextBudget,
+  selectTargetCandidatesForWindow,
+  createDynamicRetrievalController,
   parseArtifactsFromResponse,
   parseMemoryNotesFromResponse,
   mergeProjectMemory,
@@ -557,6 +561,42 @@ test("Phase 3: executeServerKbTool searches local KB shards, reads pack sections
   assert.equal(ctx.citedSources.length, 4);
 });
 
+test("Phase 3b: executeServerKbTool supports SiftMax b1 vector scoring, borderline Flash-Lite filter, and Stage-3 query slicing", async () => {
+  const ctx = {
+    rootDir: process.cwd(),
+    citedSources: [],
+    embedClauses: async clauses =>
+      clauses.map((_, idx) => {
+        const v = new Float32Array(256);
+        v[idx % 256] = 1;
+        return v;
+      }),
+    filterCandidates: async ({ candidates }) => ({
+      keep_ids: candidates.slice(0, 2).map(c => c.id),
+      drop_ids: candidates.slice(2).map(c => c.id),
+      reason: "kept top contextual hits",
+    }),
+  };
+
+  const res = await executeServerKbTool(
+    "search_kb_hybrid",
+    { query: "compound interest commission slab", topK: 4 },
+    ctx
+  );
+  assert.ok(res.toolResult.totalScanned > 0);
+  assert.ok(res.toolResult.siftMaxStats !== null);
+  assert.match(res.layerLabel, /SiftMax/);
+
+  // Also test Stage-3 query slicing on read_topic_mastery
+  const sliced = await executeServerKbTool(
+    "read_topic_mastery",
+    { topicKey: "sbi-po/english/adjectives", query: "preferable latin comparatives" },
+    ctx
+  );
+  assert.equal(sliced.toolResult.found, true);
+  assert.ok(sliced.toolResult.content.length <= 8500);
+});
+
 test("Phase 4: normalizeRoleRouting, presets, XHIGH clamping, and fallback cascades behave deterministically", () => {
   assert.deepEqual(ROLE_ROUTING_ROLES, ["coordinator", "worker", "side", "filter"]);
   assert.ok(ROUTABLE_TEXT_MODELS.some(m => m.id === "gemini-4-carbon" && m.supportsXHigh));
@@ -922,6 +962,163 @@ test("Phase 6: workspace backup round-trip preserves customLibraryNotes cleanly"
   assert.equal(parsed.data.customLibraryNotes[0].id, "n1");
   assert.equal(parsed.data.customLibraryNotes[0].subject, "English");
 });
+
+test("Phase 7: normalizeDynamicDraftQuery, computeAdaptiveContextBudget, and assembleProjectContext optimize targeted windows", () => {
+  assert.equal(normalizeDynamicDraftQuery("").shouldFastRetrieve, false);
+  assert.equal(normalizeDynamicDraftQuery("S").shouldFastRetrieve, false);
+  assert.equal(normalizeDynamicDraftQuery("/resolve").shouldFastRetrieve, false);
+
+  const btwNorm = normalizeDynamicDraftQuery("/btw SIGN_LANGUAGE");
+  assert.equal(btwNorm.slashCmd, "btw");
+  assert.equal(btwNorm.retrieveQuery, "SIGN_LANGUAGE");
+  assert.equal(btwNorm.expandedQuery, "SIGN_LANGUAGE".replace(/_/g, " ").toUpperCase() ? "SIGN LANGUAGE" : "");
+  assert.equal(btwNorm.shouldFastRetrieve, true);
+  assert.equal(btwNorm.shouldHybridRetrieve, true);
+
+  const narrowBudget = computeAdaptiveContextBudget("SIGN_LANGUAGE", [{ rrf: 0.9 }], { hasPinned: false });
+  const broadBudget = computeAdaptiveContextBudget("", [{ rrf: 0.9 }], { hasPinned: false });
+  assert.equal(narrowBudget.tier, "targeted");
+  assert.ok(narrowBudget.maxChars < broadBudget.maxChars);
+  assert.ok(narrowBudget.perDocChars < broadBudget.perDocChars);
+
+  const selected = selectTargetCandidatesForWindow(
+    [
+      { it: { doc_id: "top" }, rrf: 0.1 },
+      { it: { doc_id: "good" }, rrf: 0.06 },
+      { it: { doc_id: "weak-tail" }, rrf: 0.01 },
+    ],
+    { maxRetrievedPacks: 3, minRelativeScore: 0.35 }
+  );
+  assert.deepEqual(
+    selected.map(c => c.it.doc_id),
+    ["top", "good"]
+  );
+
+  const assembled = assembleProjectContext(
+    [
+      {
+        id: "rag-1",
+        title: "Targeted Slice",
+        text: "Sign language rule.".repeat(30),
+        rawChars: 8000,
+        pinned: false,
+        score: 0.9,
+      },
+    ],
+    {
+      maxChars: narrowBudget.maxChars,
+      perDocChars: narrowBudget.perDocChars,
+      unprunedChars: 8000,
+      targetQuery: "SIGN_LANGUAGE",
+      budgetTier: narrowBudget.tier,
+    }
+  );
+  assert.equal(assembled.budgetStats.targetQuery, "SIGN_LANGUAGE");
+  assert.equal(assembled.budgetStats.budgetTier, "targeted");
+  assert.ok(assembled.budgetStats.savedPct > 80);
+});
+
+test("Phase 7: createDynamicRetrievalController cancels stale keystrokes, drops out-of-order prefix responses, and reuses settled context on submit", async () => {
+  const deferredByCall = [];
+  const committedUpdates = [];
+  const abortedQueries = [];
+  const calls = [];
+
+  const controller = createDynamicRetrievalController({
+    fastDebounceMs: 15,
+    hybridDebounceMs: 40,
+    runRetrieve: (qText, scopeKey, { mode, signal }) => {
+      const idx = calls.length;
+      calls.push({ qText, scopeKey, mode });
+      return new Promise((resolve, reject) => {
+        const entry = {
+          idx,
+          qText,
+          mode,
+          aborted: false,
+          resolve: val => resolve(val),
+          reject: err => reject(err),
+        };
+        if (signal) {
+          signal.addEventListener("abort", () => {
+            entry.aborted = true;
+            abortedQueries.push(`${mode}:${qText}`);
+            reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+          });
+        }
+        deferredByCall.push(entry);
+      });
+    },
+    onUpdate: (packed, meta) => {
+      committedUpdates.push({ target: packed.budgetStats.targetQuery, mode: meta.mode, ids: packed.includedSources.map(s => s.id) });
+    },
+  });
+
+  // Simulate letter-by-letter typing: S -> I -> G -> N -> _ -> ... -> SIGN_LANGUAGE
+  const letters = "S,I,G,N,_,L,A,N,G,U,A,G,E".split(",");
+  let typed = "";
+  for (const ch of letters.slice(0, 4)) {
+    typed += ch;
+    controller.onDraftChange(typed, { topicScope: "" });
+  }
+  // Allow fast lexical timer for "SIGN" to start in-flight
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(calls.some(c => c.qText === "SIGN" && c.mode === "fast"), true);
+
+  // Finish typing "_LANGUAGE" while "SIGN" is still in-flight!
+  for (const ch of letters.slice(4)) {
+    typed += ch;
+    controller.onDraftChange(typed, { topicScope: "" });
+  }
+  assert.equal(typed, "SIGN_LANGUAGE");
+  assert.ok(abortedQueries.includes("fast:SIGN"), "Older prefix 'SIGN' request should be aborted");
+
+  // Even if an attacker/mock resolves the superseded "SIGN" promise with stale data AFTER typing finished, it must never commit
+  const signCall = deferredByCall.find(d => d.qText === "SIGN");
+  signCall.resolve({
+    includedSources: [{ id: "stale-sign-prefix" }],
+    totalChars: 100,
+    estTokens: 25,
+    budgetStats: { targetQuery: "SIGN" },
+  });
+
+  // Wait for fast + hybrid timers of final SIGN_LANGUAGE
+  await new Promise(r => setTimeout(r, 60));
+
+  const latestFast = [...deferredByCall].reverse().find(d => d.qText === "SIGN_LANGUAGE" && d.mode === "fast");
+  const latestHybrid = [...deferredByCall].reverse().find(d => d.qText === "SIGN_LANGUAGE" && d.mode === "hybrid");
+  assert.ok(latestHybrid, "Final hybrid run for SIGN_LANGUAGE should start");
+  if (latestFast && !latestFast.aborted) {
+    latestFast.resolve({
+      includedSources: [{ id: "fast-sl" }],
+      totalChars: 180,
+      estTokens: 45,
+      budgetStats: { targetQuery: "SIGN_LANGUAGE" },
+    });
+  }
+  latestHybrid.resolve({
+    includedSources: [{ id: "final-sign-language-only" }],
+    totalChars: 320,
+    estTokens: 80,
+    budgetStats: { targetQuery: "SIGN_LANGUAGE", savedPct: 72 },
+  });
+  await new Promise(r => setTimeout(r, 10));
+
+  // Verify no stale "SIGN" source ever leaked into committedUpdates and only latest committed
+  assert.equal(committedUpdates.some(u => u.ids.includes("stale-sign-prefix")), false);
+  const lastCommit = committedUpdates[committedUpdates.length - 1];
+  assert.equal(lastCommit.target, "SIGN_LANGUAGE");
+  assert.deepEqual(lastCommit.ids, ["final-sign-language-only"]);
+
+  // Submitting now must reuse settled snapshot immediately without adding another retrieve call!
+  const callsBeforeSubmit = calls.length;
+  const submitted = await controller.ensureReadyForSubmit("SIGN_LANGUAGE", { topicScope: "" });
+  assert.equal(calls.length, callsBeforeSubmit);
+  assert.deepEqual(submitted.includedSources.map(s => s.id), ["final-sign-language-only"]);
+
+  controller.dispose();
+});
+
 
 
 

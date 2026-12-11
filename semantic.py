@@ -531,23 +531,24 @@ def compute_muvera_fde_256(vecs_256: list[list[float]], proj_tables=None) -> lis
             for j in range(MRL_DIM_256):
                 sb[pr[j]] += sr[j] * v[j]
 
+        norm_sums = [
+            [sums[b][p] / math.sqrt(float(counts[b])) for p in range(MUVERA_PROJ)]
+            if counts[b] > 0
+            else [0.0] * MUVERA_PROJ
+            for b in range(n_buckets)
+        ]
+        non_empty_buckets = [b for b in range(n_buckets) if counts[b] > 0]
         for b in range(n_buckets):
-            c = counts[b]
             b_base = base + b * MUVERA_PROJ
-            if c > 0:
-                scale = 1.0 / math.sqrt(float(c))
+            if counts[b] > 0:
                 for p in range(MUVERA_PROJ):
-                    fde[b_base + p] += sums[b][p] * scale * inv_sqrt_n
+                    fde[b_base + p] += norm_sums[b][p] * inv_sqrt_n
             else:
-                nearest_b = min(
-                    (nb for nb in range(n_buckets) if counts[nb] > 0),
-                    key=lambda nb: (bin(nb ^ b).count("1"), nb),
-                    default=-1,
-                )
-                if nearest_b >= 0:
-                    scale = 0.35 / math.sqrt(float(counts[nearest_b]))
+                hd1_nbs = [nb for nb in non_empty_buckets if bin(nb ^ b).count("1") == 1]
+                if hd1_nbs:
+                    hd_scale = 0.18 / len(hd1_nbs)
                     for p in range(MUVERA_PROJ):
-                        fde[b_base + p] += sums[nearest_b][p] * scale * inv_sqrt_n
+                        fde[b_base + p] += sum(norm_sums[nb][p] for nb in hd1_nbs) * hd_scale * inv_sqrt_n
 
     nrm = math.sqrt(sum(x * x for x in fde)) or 1.0
     return [x / nrm for x in fde]
@@ -2076,6 +2077,92 @@ def build_bm25f_dicts(docs: list[dict]) -> tuple[list[dict[str, float]], list[st
     return field_docs, sorted(shared_terms)
 
 
+def _capped_chamfer_scores_from_sim_matrix(
+    sims: list[list[float]],
+    max_wins_per_doc: int | None = None,
+    cardinality_alpha: float = 0.035,
+    cardinality_norm: bool = True,
+) -> tuple[float, float, float, bool]:
+    """
+    Capacity-Capped + Boilerplate-Spike-Resilient + Cardinality-Calibrated Multi-Vector MaxSim.
+    Returns (chamfer, capped_mean, capped_peak, spike_flagged).
+    """
+    n_q = len(sims)
+    n_doc = len(sims[0]) if n_q else 0
+    if n_q == 0 or n_doc == 0:
+        return 0.0, 0.0, 0.0, False
+
+    row_top1: list[float] = []
+    row_top2_mean: list[float] = []
+    unconstrained_wins = [0] * n_doc
+    pairs: list[tuple[float, int, int]] = []
+    peak_sim = 0.0
+
+    for qi, row in enumerate(sims):
+        m1 = 0.0
+        m2 = 0.0
+        best_di = 0
+        for di, raw_v in enumerate(row):
+            sim = raw_v if raw_v > 0.0 else 0.0
+            if sim > m1:
+                m2 = m1
+                m1 = sim
+                best_di = di
+            elif sim > m2:
+                m2 = sim
+            if n_q >= 2 and n_doc >= 2:
+                pairs.append((sim, qi, di))
+        row_top1.append(m1)
+        row_top2_mean.append(0.5 * (m1 + m2) if n_doc >= 2 else m1)
+        unconstrained_wins[best_di] += 1
+        if m1 > peak_sim:
+            peak_sim = m1
+
+    raw_mean = sum(row_top1) / n_q
+    top2_mean = sum(row_top2_mean) / n_q
+    max_winner_share = max(unconstrained_wins) / n_q
+    spike_flagged = bool(
+        (n_q >= 3 and n_doc >= 3 and max_winner_share >= 0.75)
+        or (n_q == 2 and n_doc >= 4 and max_winner_share >= 0.99)
+    )
+
+    capped_mean = raw_mean
+    capped_peak = peak_sim
+    if n_q >= 2 and n_doc >= 2:
+        cap = max_wins_per_doc if max_wins_per_doc is not None else max(1, math.ceil(n_q / 2))
+        pairs.sort(key=lambda x: x[0], reverse=True)
+        q_assigned = [False] * n_q
+        q_score = [0.0] * n_q
+        d_wins = [0] * n_doc
+        assigned_cnt = 0
+        for sim, qi, di in pairs:
+            if q_assigned[qi] or d_wins[di] >= cap:
+                continue
+            q_assigned[qi] = True
+            q_score[qi] = sim
+            d_wins[di] += 1
+            assigned_cnt += 1
+            if assigned_cnt == n_q:
+                break
+        if assigned_cnt < n_q:
+            for qi in range(n_q):
+                if not q_assigned[qi]:
+                    q_score[qi] = row_top2_mean[qi]
+        capped_peak = max(q_score)
+        capped_mean = sum(q_score) / n_q
+        if spike_flagged:
+            capped_mean = 0.55 * capped_mean + 0.45 * top2_mean
+            capped_peak = 0.70 * capped_peak + 0.30 * top2_mean
+
+    card_scale = (
+        1.0
+        if (not cardinality_norm or n_doc <= 8)
+        else 1.0 / (1.0 + cardinality_alpha * math.log2(n_doc / 4.0))
+    )
+    base_capped = (0.45 * capped_peak + 0.55 * capped_mean) if n_q > 1 else capped_peak
+    return base_capped * card_scale, capped_mean * card_scale, capped_peak * card_scale, spike_flagged
+
+
 def compute_similarity_numpy(
     docs: list[dict], dense_vecs: dict
 ) -> tuple:
@@ -2142,6 +2229,15 @@ def compute_similarity_numpy(
         del norms
 
         doc_starts = np.array([doc_slices[d_idx][0] for d_idx in active_docs], dtype=np.int64)
+        doc_spans = np.array(
+            [doc_slices[d_idx][1] - doc_slices[d_idx][0] for d_idx in active_docs],
+            dtype=np.float32,
+        )
+        card_scales = np.where(
+            doc_spans > 8.0,
+            1.0 / (1.0 + np.float32(0.035) * np.log2(np.maximum(doc_spans, np.float32(4.0)) / np.float32(4.0))),
+            np.float32(1.0),
+        ).astype(np.float32)
         active_arr = np.array(active_docs, dtype=np.int64)
 
         batch_start = 0
@@ -2169,8 +2265,8 @@ def compute_similarity_numpy(
 
             for d_i, s_i, e_i in batch_docs:
                 block = u_to_doc_max[s_i - u_lo : e_i - u_lo]
-                dir_chamfer[d_i, active_arr] = block.mean(axis=0)
-                gem_peak[d_i, active_arr] = block.max(axis=0)
+                dir_chamfer[d_i, active_arr] = block.mean(axis=0) * card_scales
+                gem_peak[d_i, active_arr] = block.max(axis=0) * card_scales
             del u_to_doc_max
     else:
         del valid_refs
@@ -2268,11 +2364,10 @@ def compute_similarity_pure(docs: list[dict], dense_vecs: dict) -> tuple:
 
             if u1_list and u2_list:
                 sims = [[max(0.0, cosine_dense_py(v1, v2)) for _, v2 in u2_list] for _, v1 in u1_list]
-                row_max = [max(r) for r in sims]
-                col_max = [max(sims[r][c] for r in range(len(u1_list))) for c in range(len(u2_list))]
-                peak = max(row_max)
-                dir_ij = sum(row_max) / len(row_max)
-                dir_ji = sum(col_max) / len(col_max)
+                _, dir_ij, peak_ij, _ = _capped_chamfer_scores_from_sim_matrix(sims)
+                sims_t = [[sims[r][c] for r in range(len(u1_list))] for c in range(len(u2_list))]
+                _, dir_ji, peak_ji, _ = _capped_chamfer_scores_from_sim_matrix(sims_t)
+                peak = max(peak_ij, peak_ji)
                 sym_c = 0.5 * (dir_ij + dir_ji)
                 sub_c = max(dir_ij, dir_ji)
 
@@ -3134,12 +3229,8 @@ def search_units_hybrid(
             if doc_vecs_256:
                 doc_fde = compute_muvera_fde_256(doc_vecs_256, proj_tables)
                 fde_sim = max(0.0, sum(a * b for a, b in zip(q_fde, doc_fde)))
-                row_peaks = []
-                for qv in q_norm_vecs:
-                    row_peaks.append(max(max(0.0, sum(a * b for a, b in zip(qv, dv))) for dv in doc_vecs_256))
-                peak_sim = max(row_peaks)
-                mean_max = sum(row_peaks) / len(row_peaks)
-                chamfer = 0.45 * peak_sim + 0.55 * mean_max if len(q_norm_vecs) > 1 else peak_sim
+                sim_mat = [[max(0.0, sum(a * b for a, b in zip(qv, dv))) for dv in doc_vecs_256] for qv in q_norm_vecs]
+                chamfer, _, _, _ = _capped_chamfer_scores_from_sim_matrix(sim_mat)
 
         if not q_terms and not q_norm_vecs:
             bm = 1.0

@@ -1,16 +1,20 @@
 import fs from 'fs';
 import path from 'path';
 import {
+  applyFinalFilterVerdicts,
   ballCarving,
   bm25fScore,
+  buildFinalFilterPayload,
   buildMuveraProjectionTables,
-  decodeInt8B64,
   decomposeQueryClauses,
+  expandStage1GraphHops,
   normalizeCommaNumsJs,
   packBinarySignWords,
+  prepareShardDocVecs,
   rrfFuseCandidates,
+  selectCandidatesForFinalFilter,
   selectStage1Shards,
-  siftMaxScoreItem,
+  siftMaxScoreBatch,
   sliceAnchorBlock,
   tokenizeQuery,
 } from './web/lib/search-core.mjs';
@@ -55,7 +59,7 @@ function readAllowedFile(realRoot, relPath) {
   if (!isAllowed) return '';
   try {
     const st = fs.statSync(realTarget);
-    const maxBytes = relTarget.endsWith('.json') ? 6_000_000 : 1_500_000;
+    const maxBytes = realTarget.endsWith('.json') ? 6_000_000 : 1_500_000;
     if (!st.isFile() || st.size > maxBytes) return '';
     return fs.readFileSync(realTarget, 'utf8');
   } catch {
@@ -143,18 +147,7 @@ function loadVecShard(state, relPath) {
 }
 
 function getDecodedShardVecs(vecData) {
-  if (!vecData) return null;
-  if (!vecData.decoded) {
-    vecData.decoded = (vecData.vecs || []).map(v => {
-      const d = decodeInt8B64(v.b, v.s);
-      return {
-        f: v.f || 'concept',
-        d,
-        b1: packBinarySignWords(d),
-      };
-    });
-  }
-  return vecData.decoded;
+  return prepareShardDocVecs(vecData);
 }
 
 async function embedQueryClausesServer(state, query, ctx) {
@@ -260,31 +253,60 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       fdeTables: state.fdeTables,
       queryVecs,
       qTokObj,
+      topicGraph: catalog.topic_graph || {},
       activeSearchSubj: 'all-study',
       activeSearchTopicKey: topicKeyFilter,
-      minTopics: 4,
-      maxTopics: 8,
+      minTopics: 5,
+      maxTopics: 12,
       includeMisc: false,
     });
 
-    const shardDescriptors = [
-      ...stage1.targetTopics.map(t => ({ idx_path: t.idx_path, vecs_path: t.vecs_path })),
-      ...stage1.targetGeneral.map(s => ({ idx_path: s.idx_path, vecs_path: s.vecs_path })),
+    const initialDescriptors = [
+      ...stage1.targetTopics.map(t => ({ idx_path: t.idx_path, vecs_path: t.vecs_path, viaGraph: Boolean(stage1.graphExpandedTopicKeys?.includes(t.topic_key)) })),
+      ...stage1.targetGeneral.map(s => ({ idx_path: s.idx_path, vecs_path: s.vecs_path, viaGraph: Boolean(stage1.graphExpandedGeneralIds?.includes(s.shard_id)) })),
     ];
 
+    const loadedShards = [];
     const rawEntries = [];
     const seenIdxPaths = new Set();
-    for (const sd of shardDescriptors) {
-      if (!sd?.idx_path || seenIdxPaths.has(sd.idx_path)) continue;
+    const ingestDescriptor = (sd, viaGraphFlag) => {
+      if (!sd?.idx_path || seenIdxPaths.has(sd.idx_path)) return;
       seenIdxPaths.add(sd.idx_path);
       const shard = loadShard(state, sd.idx_path);
-      if (!shard?.items) continue;
+      if (!shard?.items) return;
+      loadedShards.push(shard);
       const vecShard = hasVecs && sd.vecs_path ? loadVecShard(state, sd.vecs_path) : null;
       const decodedVecs = vecShard ? getDecodedShardVecs(vecShard) : null;
       for (const it of shard.items) {
         if (it.subject === 'miscellaneous') continue;
-        rawEntries.push({ it, vecShard, decodedVecs });
+        rawEntries.push({ it, vecShard, decodedVecs, viaGraph: Boolean(viaGraphFlag || sd.viaGraph) });
       }
+    };
+
+    for (const sd of initialDescriptors) {
+      ingestDescriptor(sd, sd.viaGraph);
+    }
+
+    const secondPassHops = expandStage1GraphHops({
+      targetTopics: stage1.targetTopics,
+      targetGeneral: stage1.targetGeneral,
+      allTopics: topics,
+      generalShards,
+      topicGraph: catalog.topic_graph || {},
+      loadedShards,
+      activeSearchSubj: 'all-study',
+      activeSearchTopicKey: topicKeyFilter,
+      includeMisc: false,
+      maxHopTopics: 3,
+      maxHopGeneral: 2,
+    });
+    const extraTopicSet = new Set(secondPassHops.graphExpandedTopicKeys || []);
+    const extraGeneralSet = new Set(secondPassHops.graphExpandedGeneralIds || []);
+    for (const t of secondPassHops.targetTopics || []) {
+      if (extraTopicSet.has(t.topic_key)) ingestDescriptor({ idx_path: t.idx_path, vecs_path: t.vecs_path }, true);
+    }
+    for (const s of secondPassHops.targetGeneral || []) {
+      if (extraGeneralSet.has(s.shard_id)) ingestDescriptor({ idx_path: s.idx_path, vecs_path: s.vecs_path }, true);
     }
 
     let sumLen = 0;
@@ -306,58 +328,107 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       idfMap[tok] = Math.log((nItems + 1) / (effDf + 0.5)) + 0.5;
     }
 
-    const scored = [];
-    let pruneFloor = 0.24;
-    let siftPruned = 0;
-    let siftRefined = 0;
-    let spikeDampedCount = 0;
-
-    for (const { it, vecShard, decodedVecs } of rawEntries) {
+    const batchInputs = rawEntries.map(({ it, vecShard, decodedVecs, viaGraph }) => {
       const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
-      let chamfer = 0;
-      let vecReason = '';
-      let spikeFlagged = false;
-
+      let docVecs = [];
       if (hasVecs && vecShard?.p2v && decodedVecs && it.vecs_idx !== undefined && it.vecs_idx !== null) {
         const vecIdxs = vecShard.p2v[it.vecs_idx] || [];
-        const docVecs = vecIdxs.map(vi => decodedVecs[vi]).filter(Boolean);
-        if (docVecs.length) {
-          const sm = siftMaxScoreItem({
-            queryVecs,
-            qSignWords,
-            docVecs,
-            dim: vecShard.dim || 256,
-            boundMargin: 0.24,
-            pruneFloor,
-            forceExact: bm.score > 0,
-          });
-          if (sm.pruned) siftPruned++;
-          if (sm.refined) siftRefined++;
-          chamfer = sm.chamfer;
-          vecReason = sm.vecReason || '';
-          spikeFlagged = Boolean(sm.spikeFlagged);
-          if (spikeFlagged) spikeDampedCount++;
-          if (chamfer > 0.55) {
-            pruneFloor = Math.max(pruneFloor, Math.min(0.45, chamfer * 0.55));
-          }
-        }
+        docVecs = vecIdxs.map(vi => decodedVecs[vi]).filter(Boolean);
       }
+      return {
+        it,
+        docVecs,
+        bm: bm.score,
+        matchedQs: bm.matchedQs || [],
+        viaGraph,
+        forceExact: bm.score > 0,
+      };
+    });
 
-      if (bm.score > 0 || chamfer >= 0.42 || !tokens.length) {
-        scored.push({
-          it,
-          bm: bm.score,
-          chamfer,
-          vecReason,
-          spikeFlagged,
-          matchedQs: bm.matchedQs || [],
-        });
+    const batchOut = siftMaxScoreBatch(batchInputs, {
+      queryVecs,
+      qSignWords,
+      dim: 256,
+      boundMargin: 0.24,
+      basePruneFloor: 0.24,
+      topKCutoff: Math.max(16, topK * 3),
+      maxRefinements: 220,
+      isForceExact: e => e.bm > 0,
+    });
+
+    const scored = batchOut.scored
+      .filter(entry => entry.bm > 0 || entry.chamfer >= 0.36 || !tokens.length)
+      .map(entry => ({
+        it: entry.it,
+        bm: entry.bm,
+        chamfer: entry.chamfer,
+        vecReason: entry.vecReason || '',
+        spikeFlagged: Boolean(entry.spikeFlagged),
+        binEst: entry.binEst || 0,
+        binUpper: entry.binUpper || 0,
+        viaGraph: Boolean(entry.viaGraph),
+        matchedQs: entry.matchedQs || [],
+      }));
+
+    let fused = rrfFuseCandidates(scored, hasVecs, { intent: 'tutor' });
+    let filterMeta = { used: false, reason: 'not_requested', kept: 0, dropped: 0 };
+
+    if (typeof ctx?.filterCandidates === 'function' && fused.length >= 2) {
+      const decision = selectCandidatesForFinalFilter(fused, {
+        query,
+        useVectors: hasVecs,
+        minPool: 2,
+        maxPool: 6,
+        decisiveMargin: 0.25,
+      });
+      if (decision.required && decision.borderline.length >= 2) {
+        try {
+          const payloadCandidates = decision.borderline.map(c => {
+            const it = c.it || {};
+            return {
+              id: `${it.doc_id || it.url || ''}#${it.part_idx || 1}`,
+              title: it.title || it.session || 'Pack',
+              subject: it.subject || 'study',
+              outcome: it.outcome || '-',
+              chamfer: Number(c.chamfer || 0),
+              bm25f: Number(c.bm || 0),
+              matchedQ: c.matchedQs?.[0]?.q || '',
+              hooks: Array.isArray(it.hooks) ? it.hooks.slice(0, 2).join(' | ') : '',
+              summary: String(it.summary || '').slice(0, 180),
+            };
+          });
+          const verdicts = await ctx.filterCandidates({
+            query,
+            intent: 'tutor',
+            candidates: payloadCandidates,
+          });
+          if (verdicts && (Array.isArray(verdicts.keep_ids) || Array.isArray(verdicts.drop_ids))) {
+            fused = applyFinalFilterVerdicts(fused, verdicts);
+            const dropCount = Array.isArray(verdicts.drop_ids) ? verdicts.drop_ids.length : 0;
+            const keptCount = Math.max(0, decision.borderline.length - dropCount);
+            filterMeta = {
+              used: true,
+              reason: verdicts.reason || decision.reason || 'borderline',
+              kept: keptCount,
+              dropped: dropCount,
+            };
+          } else {
+            filterMeta = { used: false, reason: 'empty_filter_response', kept: 0, dropped: 0 };
+          }
+        } catch {
+          filterMeta = { used: false, reason: 'filter_error', kept: 0, dropped: 0 };
+        }
+      } else {
+        filterMeta = { used: false, reason: decision.reason || 'decisive_top_match', kept: 0, dropped: 0 };
       }
     }
 
-    const fused = rrfFuseCandidates(scored, hasVecs, { intent: 'tutor' }).slice(0, topK);
-    const retrievalLabel = hasVecs ? 'MUVERA + SiftMax Chamfer + RRF' : 'BM25F + Outcome RRF';
-    const results = fused.map(c => {
+    const topFused = fused.slice(0, topK);
+    const retrievalLabel = hasVecs
+      ? (filterMeta.used ? 'MUVERA + SiftMax + Flash-Lite' : 'MUVERA + SiftMax + RRF')
+      : (filterMeta.used ? 'BM25F + Flash-Lite' : 'BM25F + Outcome RRF');
+
+    const results = topFused.map(c => {
       const it = c.it || {};
       const relPath = extractRelPathFromUrl(it.url || '', b2BaseUrl);
       return {
@@ -373,6 +444,8 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
         chamfer: Number((c.chamfer || 0).toFixed(4)),
         vecReason: c.vecReason || '',
         spikeFlagged: Boolean(c.spikeFlagged),
+        viaGraph: Boolean(c.viaGraph),
+        llmVerified: Boolean(c.llmVerified),
         retrievalLayer: retrievalLabel,
         matchedQuestions: (c.matchedQs || []).slice(0, 3).map(mq => mq.q),
         summary: String(it.summary || '').slice(0, 260),
@@ -383,17 +456,25 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       ? `${results.length} hit${results.length === 1 ? '' : 's'} for "${query.slice(0, 40)}"`
       : `0 hits for "${query.slice(0, 40)}"`;
 
+    const graphExpandedCount =
+      (stage1.graphExpandedTopicKeys?.length || 0) +
+      (stage1.graphExpandedGeneralIds?.length || 0) +
+      extraTopicSet.size +
+      extraGeneralSet.size;
+
     return {
       toolResult: {
         query,
         topicKey: topicKeyFilter,
         totalScanned: rawEntries.length,
-        siftMaxStats: hasVecs ? { refined: siftRefined, pruned: siftPruned, spikeDamped: spikeDampedCount } : null,
+        graphExpandedShards: graphExpandedCount,
+        siftMaxStats: hasVecs ? batchOut.stats : null,
+        finalFilter: filterMeta,
         results,
       },
       addedSources: [],
       summary: summaryText,
-      layerLabel: hasVecs ? 'MUVERA + SiftMax' : 'BM25F + RRF',
+      layerLabel: retrievalLabel,
       durationMs: Date.now() - t0,
     };
   }
@@ -442,7 +523,10 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       };
     }
 
-    const excerpt = md.slice(0, 8500);
+    const masteryQuery = String(args?.query || '').trim();
+    const excerpt = (masteryQuery && md.length > 8500)
+      ? sliceAnchorBlock(md, masteryQuery, 8500)
+      : md.slice(0, 8500);
     const merged = mergeToolSources(existingSources, [
       {
         id: `tool-l1-${matched.topic_key}`,

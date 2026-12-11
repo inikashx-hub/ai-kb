@@ -405,6 +405,10 @@
               <button type="button" class="batch-btn" id="tutorSlashSynthBtn" title="Synthesize worker outputs into Coordinator brief">/synthesize</button>
               <button type="button" class="batch-btn" id="tutorCopyPromptBtn" title="Copy Instructions + Memory + Retrieved Sources + Question">Copy Grounded Prompt</button>
             </div>
+            <div class="tutor-dynamic-strip" id="tutorDynamicStrip" role="status" aria-live="polite" data-target-query="" data-retrieval-mode="idle">
+              <span class="tutor-dynamic-summary tabular" id="tutorDynamicSummary">Live context · Type to target relevant study slices dynamically</span>
+              <button type="button" class="tutor-dynamic-inspect hidden" id="tutorDynamicInspectBtn">Inspect [S1]</button>
+            </div>
             <div class="tutor-input-row">
               <textarea id="tutorInputBox" rows="2" placeholder="Ask a doubt, /btw side Q, /dispatch workers, /steer worker, /synthesize, or /fork..." aria-label="Ask your project tutor"></textarea>
               <div class="tutor-send-col">

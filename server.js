@@ -260,6 +260,132 @@ async function embedClausesServer(clauses) {
   return [];
 }
 
+async function filterCandidatesServer({ query, intent = 'tutor', candidates = [], isAborted = null, timeoutMs = 5500 } = {}) {
+  const cleanQuery = String(query || '').trim().slice(0, 600);
+  const cleanCandidates = (Array.isArray(candidates) ? candidates : [])
+    .slice(0, 8)
+    .map(c => ({
+      id: String(c?.id || '').slice(0, 240),
+      title: String(c?.title || '').slice(0, 140),
+      subject: String(c?.subject || '').slice(0, 60),
+      outcome: String(c?.outcome || '-').slice(0, 32),
+      chamfer: Number(c?.chamfer || 0).toFixed(3),
+      bm25f: Number(c?.bm25f || 0).toFixed(2),
+      matchedQ: String(c?.matchedQ || '').slice(0, 140),
+      hooks: String(c?.hooks || '').slice(0, 160),
+      summary: String(c?.summary || '').slice(0, 220),
+    }))
+    .filter(c => c.id);
+
+  if (!cleanQuery || cleanCandidates.length < 2) {
+    return { keep_ids: [], drop_ids: [], reason: 'insufficient_candidates', modelUsed: 'gemini-3.5-flash-lite', thinkingLevel: 'HIGH' };
+  }
+
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return null;
+  }
+
+  const candLines = cleanCandidates.map(
+    (c, idx) =>
+      `${idx + 1}. id=${c.id} | [${c.subject}] ${c.title} | outcome=${c.outcome} | bm25f=${c.bm25f} | chamfer=${c.chamfer}${c.matchedQ ? ` | matchedQ="${c.matchedQ}"` : ''}${c.hooks ? ` | hooks="${c.hooks}"` : ''} | ${c.summary}`
+  );
+  const prompt = [
+    `Query: ${cleanQuery}`,
+    `Intent: ${String(intent || 'tutor').slice(0, 40)}`,
+    'Rank borderline retrieval candidates that genuinely answer the query concept, grammar/quant trap, or banking rule (`keep_ids` in priority order) and mark false positives (`drop_ids`).',
+    '',
+    ...candLines,
+  ].join('\n');
+
+  const boundedMs = Math.max(1500, Math.min(12000, Number(timeoutMs) || 5500));
+  const orderedKeys = getOrderedKeyEntries(keys);
+  for (let pos = 0; pos < orderedKeys.length; pos++) {
+    if (isAborted && isAborted()) return null;
+    const { idx, apiKey } = orderedKeys[pos];
+    const ai = createAiClient(apiKey);
+    if (!ai) continue;
+
+    const attemptCtrl = new AbortController();
+    const timer = setTimeout(() => {
+      try {
+        attemptCtrl.abort(new Error(`Filter request timed out after ${boundedMs}ms`));
+      } catch {}
+    }, boundedMs);
+
+    const runFilter = async client => {
+      const resp = await client.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        config: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+          abortSignal: attemptCtrl.signal,
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              keep_ids: { type: Type.ARRAY, items: { type: Type.STRING } },
+              drop_ids: { type: Type.ARRAY, items: { type: Type.STRING } },
+              reason: { type: Type.STRING },
+            },
+            required: ['keep_ids', 'drop_ids'],
+          },
+        },
+      });
+      const parsed = JSON.parse(String(resp?.text || '{}').trim() || '{}');
+      return {
+        keep_ids: Array.isArray(parsed.keep_ids) ? parsed.keep_ids.map(x => String(x || '').trim()).filter(Boolean) : [],
+        drop_ids: Array.isArray(parsed.drop_ids) ? parsed.drop_ids.map(x => String(x || '').trim()).filter(Boolean) : [],
+        reason: String(parsed.reason || 'ambiguous_rrf_margin').slice(0, 160),
+        modelUsed: 'gemini-3.5-flash-lite',
+        thinkingLevel: 'HIGH',
+      };
+    };
+
+    try {
+      let result;
+      try {
+        result = await Promise.race([
+          runFilter(ai),
+          new Promise((_, rej) => {
+            attemptCtrl.signal.addEventListener('abort', () => rej(new Error('Filter attempt aborted or timed out')), { once: true });
+          }),
+        ]);
+      } catch (primaryErr) {
+        if (isAborted && isAborted()) return null;
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex = isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) throw primaryErr;
+        const vertexAi = createAiClient(apiKey, undefined, { useVertex: true });
+        if (!vertexAi) throw primaryErr;
+        result = await Promise.race([
+          runFilter(vertexAi),
+          new Promise((_, rej) => {
+            attemptCtrl.signal.addEventListener('abort', () => rej(new Error('Filter attempt aborted or timed out')), { once: true });
+          }),
+        ]);
+      }
+      clearTimeout(timer);
+      clearKeyDisabled(idx);
+      preferredKeyIndex = idx;
+      return result;
+    } catch (err) {
+      clearTimeout(timer);
+      if (isAborted && isAborted()) return null;
+      if (isKeyAuthOrDisabledError(err)) markKeyDisabled(idx);
+      if (
+        pos + 1 < orderedKeys.length &&
+        (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
+      ) {
+        preferredKeyIndex = orderedKeys[pos + 1].idx;
+        continue;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
 function getLiveAiClient(apiKey) {
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) return null;
@@ -593,6 +719,7 @@ async function runServerChatCascade({
         rootDir: ROOT_REAL,
         citedSources: initialSources.map(s => ({ ...s })),
         embedClauses: clauses => embedClausesServer(clauses),
+        filterCandidates: payload => filterCandidatesServer(payload),
       };
       const loopContents = contents.map(c => ({
         role: c.role,
@@ -1549,42 +1676,81 @@ app.post('/api/project/embed', async (req, res) => {
       ? photo.mime
       : 'image/jpeg';
 
+  let clientClosed = false;
+  const routeAbortCtrl = new AbortController();
+  req.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      try {
+        routeAbortCtrl.abort(new Error('Client aborted request'));
+      } catch {}
+    }
+  });
+
   const orderedKeys = getOrderedKeyEntries(keys);
   let lastErr = null;
+  const perAttemptTimeoutMs = 5000;
 
   for (let pos = 0; pos < orderedKeys.length; pos++) {
+    if (clientClosed) return;
     const { idx, apiKey } = orderedKeys[pos];
     const ai = createAiClient(apiKey);
     if (!ai) continue;
 
+    const attemptCtrl = new AbortController();
+    const onRouteAbort = () => {
+      try {
+        attemptCtrl.abort(new Error('Client closed'));
+      } catch {}
+    };
+    routeAbortCtrl.signal.addEventListener('abort', onRouteAbort, { once: true });
+    const attemptTimer = setTimeout(() => {
+      try {
+        attemptCtrl.abort(new Error(`Embedding request timed out after ${perAttemptTimeoutMs}ms`));
+      } catch {}
+    }, perAttemptTimeoutMs);
+
     const runEmbedWithClient = async client => {
-      if (isPhoto) {
+      const embedPromise = (async () => {
+        if (isPhoto) {
+          const resp = await client.models.embedContent({
+            model: 'gemini-embedding-2',
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: 'task: search result | query: match banking exam question concept and trap' },
+                  { inlineData: { mimeType, data: photo.b64 } },
+                ],
+              },
+            ],
+            config: { outputDimensionality: 256, abortSignal: attemptCtrl.signal },
+          });
+          const vals = resp?.embeddings?.[0]?.values || resp?.embedding?.values || [];
+          return { vectors: vals.length === 256 ? [vals] : [] };
+        }
+
         const resp = await client.models.embedContent({
           model: 'gemini-embedding-2',
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { text: 'task: search result | query: match banking exam question concept and trap' },
-                { inlineData: { mimeType, data: photo.b64 } },
-              ],
-            },
-          ],
-          config: { outputDimensionality: 256 },
+          contents: cleanClauses.map(c => `task: search result | query: ${c}`),
+          config: { outputDimensionality: 256, abortSignal: attemptCtrl.signal },
         });
-        const vals = resp?.embeddings?.[0]?.values || resp?.embedding?.values || [];
-        return { vectors: vals.length === 256 ? [vals] : [] };
-      }
+        const vectors = (resp?.embeddings || [])
+          .map(e => e?.values || [])
+          .filter(v => v.length === 256);
+        return { vectors };
+      })();
 
-      const resp = await client.models.embedContent({
-        model: 'gemini-embedding-2',
-        contents: cleanClauses.map(c => `task: search result | query: ${c}`),
-        config: { outputDimensionality: 256 },
-      });
-      const vectors = (resp?.embeddings || [])
-        .map(e => e?.values || [])
-        .filter(v => v.length === 256);
-      return { vectors };
+      return Promise.race([
+        embedPromise,
+        new Promise((_, rej) => {
+          attemptCtrl.signal.addEventListener(
+            'abort',
+            () => rej(Object.assign(new Error('Embedding attempt timed out'), { status: 504 })),
+            { once: true }
+          );
+        }),
+      ]);
     };
 
     try {
@@ -1592,6 +1758,7 @@ app.post('/api/project/embed', async (req, res) => {
       try {
         payload = await runEmbedWithClient(ai);
       } catch (primaryErr) {
+        if (clientClosed) return;
         const { code: primaryCode } = unwrapGeminiError(primaryErr);
         const canFallbackVertex =
           isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
@@ -1604,28 +1771,68 @@ app.post('/api/project/embed', async (req, res) => {
           throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
         }
       }
+      if (clientClosed || res.writableEnded) return;
       clearKeyDisabled(idx);
       preferredKeyIndex = idx;
       return res.json(payload);
     } catch (err) {
+      if (clientClosed || res.writableEnded) return;
       lastErr = err;
       if (isKeyAuthOrDisabledError(err)) {
         markKeyDisabled(idx);
       }
       if (
         pos + 1 < orderedKeys.length &&
+        Number(err?.status) !== 504 &&
         (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
       ) {
         preferredKeyIndex = orderedKeys[pos + 1].idx;
         continue;
       }
       break;
+    } finally {
+      clearTimeout(attemptTimer);
+      routeAbortCtrl.signal.removeEventListener('abort', onRouteAbort);
     }
   }
 
+  if (clientClosed || res.writableEnded) return;
   return res.status(lastErr?.status || 502).json({
     error: formatGeminiError(lastErr, 'Embedding request failed'),
   });
+});
+
+app.post('/api/project/filter', async (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'Server GEMINI_API_KEY is not configured for Flash-Lite borderline reranking.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const { query, intent, candidates } = req.body || {};
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery || !Array.isArray(candidates) || candidates.length < 2) {
+    return res.status(400).json({ error: 'query and at least 2 candidates are required' });
+  }
+
+  let clientClosed = false;
+  req.on('close', () => {
+    if (!res.writableEnded) clientClosed = true;
+  });
+
+  const result = await filterCandidatesServer({
+    query: cleanQuery,
+    intent: String(intent || 'tutor'),
+    candidates,
+    isAborted: () => clientClosed,
+  });
+  if (clientClosed || res.writableEnded) return;
+  if (!result) {
+    return res.status(502).json({ error: 'Flash-Lite candidate filter failed across server keys' });
+  }
+  return res.json(result);
 });
 
 app.post('/api/decisions/score-audio', async (req, res) => {

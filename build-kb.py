@@ -210,6 +210,17 @@ def quantize_int8_b64(vec: list[float]) -> tuple[str, float]:
     return base64.b64encode(q).decode("ascii"), float(f"{scale:.7g}")
 
 
+def pack_binary_sign_b64(vec: list[float]) -> str:
+    """Pack bit-aligned 1-bit sign codes (little-endian uint32 words) matching JS decodeBinarySignWords."""
+    n = len(vec)
+    n_words = max(1, (n + 31) // 32)
+    words = [0] * n_words
+    for i, val in enumerate(vec):
+        if math.isfinite(val) and val >= 0.0:
+            words[i >> 5] |= 1 << (i & 31)
+    return base64.b64encode(struct.pack(f"<{n_words}I", *words)).decode("ascii")
+
+
 def load_sharded_mrl256_vectors() -> tuple[dict[str, list[float]], dict[str, dict]]:
     """Read semantic.py's 768d f16 shards and slice/L2-normalize top 256 MRL dims."""
     vecs_256: dict[str, list[float]] = {}
@@ -2967,10 +2978,13 @@ def build_sharded_search_and_muvera_vectors(
 
         if tc.get("l1_rel_path") and tc["l1_rel_path"] in vecs_by_doc:
             for uid, um, v256 in vecs_by_doc[tc["l1_rel_path"]]:
+                if sum(x * x for x in v256) <= 1e-12:
+                    continue
                 if uid not in vec_uid_to_idx:
                     b64, sc = quantize_int8_b64(v256)
+                    b1_b64 = pack_binary_sign_b64(v256)
                     vec_uid_to_idx[uid] = len(vec_list)
-                    vec_list.append({"f": um.get("facet", "mastery"), "b": b64, "s": sc})
+                    vec_list.append({"f": um.get("facet", "mastery"), "b": b64, "b1": b1_b64, "s": sc})
                     topic_raw_vecs_256.append(v256)
 
         part_items = []
@@ -3023,13 +3037,18 @@ def build_sharded_search_and_muvera_vectors(
                     doc_level.append((uid, um, v256))
 
             chosen_doc_v = seg_specific if seg_specific else doc_level
+            if len(chosen_doc_v) > 32:
+                chosen_doc_v = _select_diverse_vecs(chosen_doc_v, cap=32)
             matched_v_idxs: list[int] = []
 
             for uid, um, v256 in chosen_doc_v:
+                if sum(x * x for x in v256) <= 1e-12:
+                    continue
                 if uid not in vec_uid_to_idx:
                     b64, sc = quantize_int8_b64(v256)
+                    b1_b64 = pack_binary_sign_b64(v256)
                     vec_uid_to_idx[uid] = len(vec_list)
-                    v_rec = {"f": um.get("facet", "concept"), "b": b64, "s": sc}
+                    v_rec = {"f": um.get("facet", "concept"), "b": b64, "b1": b1_b64, "s": sc}
                     if um.get("outcome"):
                         v_rec["o"] = um["outcome"]
                     vec_list.append(v_rec)
@@ -3210,10 +3229,13 @@ def build_sharded_search_and_muvera_vectors(
             matched_v: list[int] = []
             raw_vecs_u: list[list[float]] = []
             for uid, um, v256 in chosen_vecs:
+                if sum(x * x for x in v256) <= 1e-12:
+                    continue
                 if uid not in sh_uid_to_idx:
                     b64, sc = quantize_int8_b64(v256)
+                    b1_b64 = pack_binary_sign_b64(v256)
                     sh_uid_to_idx[uid] = len(sh_vec_list)
-                    v_rec = {"f": um.get("facet", "concept"), "b": b64, "s": sc}
+                    v_rec = {"f": um.get("facet", "concept"), "b": b64, "b1": b1_b64, "s": sc}
                     if um.get("outcome"):
                         v_rec["o"] = um["outcome"]
                     sh_vec_list.append(v_rec)
@@ -3275,7 +3297,10 @@ def build_sharded_search_and_muvera_vectors(
         u_toks = set(hi_toks) | set(raw_body_tf_toks)
         for tok in u_toks:
             global_df[tok] += 1
-    compact_global_df = {t: c for t, c in global_df.items() if c >= 2}
+    compact_global_df = {
+        t: c for t, c in global_df.items()
+        if c >= 2 and not any(noise in t for noise in ("githubusercontent", "source-sha256", "distill-mode", "distill-model", "q-map"))
+    }
 
     Path(VECS_DIR / "fde-router.json").write_text(json.dumps({
         "version": 7,
@@ -3288,6 +3313,70 @@ def build_sharded_search_and_muvera_vectors(
         "entries": fde_entries,
     }, ensure_ascii=False), encoding="utf-8")
 
+    # Build compact 1-hop topic_graph adjacency map for Stage-1 shard expansion
+    doc_to_topic_key: dict[str, str] = {}
+    doc_to_general_id: dict[str, str] = {}
+    url_to_topic_key: dict[str, str] = {}
+    for tc in topic_cards:
+        if tc.get("l1_url"):
+            url_to_topic_key[tc["l1_url"]] = tc["topic_key"]
+        for l2u in (tc.get("l2_urls") or []):
+            url_to_topic_key[l2u] = tc["topic_key"]
+    for u in index_units:
+        url_to_topic_key.setdefault(u["url"], u["topic_key"] if u["topic_key"] in topic_key_set else "")
+        did = u.get("source_chat_rel") or u["doc_id"]
+        if u["topic_key"] in topic_key_set and not u.get("is_compendium") and not u.get("is_kb_pattern"):
+            doc_to_topic_key.setdefault(u["doc_id"], u["topic_key"])
+            if did:
+                doc_to_topic_key.setdefault(did, u["topic_key"])
+        else:
+            gid_sh = _general_shard_id(u)
+            doc_to_general_id.setdefault(u["doc_id"], gid_sh)
+            if did:
+                doc_to_general_id.setdefault(did, gid_sh)
+
+    topic_edge_best: dict[str, dict[tuple[str, str], float]] = defaultdict(dict)
+
+    def _rec_graph_edge(src_key: str, tgt_kind: str, tgt_val: str, score: float) -> None:
+        if not src_key or not tgt_val or score < 0.50:
+            return
+        if tgt_kind == "topic_key" and tgt_val == src_key:
+            return
+        if tgt_kind == "shard_id" and src_key in {tgt_val, f"__general__::{tgt_val}"}:
+            return
+        k = (tgt_kind, tgt_val)
+        prev = topic_edge_best[src_key].get(k, 0.0)
+        if score > prev:
+            topic_edge_best[src_key][k] = round(float(score), 3)
+
+    for u in index_units:
+        src_tk = u["topic_key"] if (u["topic_key"] in topic_key_set and not u.get("is_compendium") and not u.get("is_kb_pattern")) else _general_shard_id(u)
+        src_did = u.get("source_chat_rel") or u["doc_id"]
+        for nb in (neighbors.get(src_did) or [])[:6]:
+            if not is_meaningful_neighbor(nb, is_chapter_exact=False):
+                continue
+            nb_did = nb.get("doc_id", "")
+            sc = float(nb.get("score", 0.0) or 0.0)
+            if nb_did in doc_to_topic_key:
+                _rec_graph_edge(src_tk, "topic_key", doc_to_topic_key[nb_did], sc)
+                _rec_graph_edge(doc_to_topic_key[nb_did], "topic_key" if src_tk in topic_key_set else "shard_id", src_tk, sc)
+            elif nb_did in doc_to_general_id:
+                _rec_graph_edge(src_tk, "shard_id", doc_to_general_id[nb_did], sc)
+        if u.get("is_compendium") and int(u.get("chapter_num", 0) or 0) > 0:
+            _rec_graph_edge("compendiums", "shard_id", "patterns", 0.90)
+            _rec_graph_edge("patterns", "shard_id", "compendiums", 0.90)
+        elif u.get("is_kb_pattern") and u.get("topic_key") in topic_key_set:
+            _rec_graph_edge(u["topic_key"], "shard_id", "patterns", 0.84)
+            _rec_graph_edge("patterns", "topic_key", u["topic_key"], 0.84)
+
+    topic_graph: dict[str, list[dict]] = {}
+    for src_k, edges_map in sorted(topic_edge_best.items()):
+        sorted_edges = sorted(edges_map.items(), key=lambda x: x[1], reverse=True)[:8]
+        topic_graph[src_k] = [
+            {tgt_kind: tgt_val, "score": sc}
+            for (tgt_kind, tgt_val), sc in sorted_edges
+        ]
+
     Path(IDX_DIR / "catalog.json").write_text(json.dumps({
         "version": 7,
         "built": TODAY.isoformat(),
@@ -3295,6 +3384,7 @@ def build_sharded_search_and_muvera_vectors(
         "fde_router": "_ai_bundles/vecs/fde-router.json",
         "total_units": len(index_units),
         "global_df": compact_global_df,
+        "topic_graph": topic_graph,
         "topics": topic_catalog_entries,
         "sessions": session_catalog_entries,
     }, ensure_ascii=False), encoding="utf-8")
