@@ -1,0 +1,32 @@
+name = "ai-kb"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+
+[vars]
+PAGES_ORIGIN = "https://inikashx-hub.github.io/ai-kb"
+B2_VAULT_URL = "https://ai-kb-b2.inikashx.workers.dev"
+WORKSPACE_ID = "default-workspace"
+ALLOWED_ORIGINS = "https://ai-kb.inikashx.workers.dev,https://inikashx-hub.github.io"
+
+# Private Service Binding to Worker 2 (recommended over public HTTPS for zero-latency B2+KV calls)
+[[services]]
+binding = "B2_VAULT"
+service = "ai-kb-b2"
+
+# SQLite-backed Durable Object (available on Cloudflare Workers Free tier)
+[[durable_objects.bindings]]
+name = "WORKSPACE_DO"
+class_name = "WorkspaceDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorkspaceDO"]
+
+# Daily 06:00 IST (00:30 UTC) scheduled Coordinator brief & daily B2 workspace backup
+[triggers]
+crons = ["30 0 * * *"]
+
+# Configure encrypted secrets via `wrangler secret put` (never commit secrets):
+# - WORKSPACE_AUTH_SECRET (Bearer token used by your browser client to unlock workspace sync/jobs)
+# - VAULT_SECRET          (Must match Worker 2's VAULT_SECRET)
+# - GEMINI_API_KEY        (plus optional GEMINI_API_KEY_1..8 or GEMINI_API_KEYS)

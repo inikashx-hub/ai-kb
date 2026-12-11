@@ -11,6 +11,7 @@
 /chats/
 /tracker/
 /tests/
+/workers/
 /lib/
 /public/
 /*.py

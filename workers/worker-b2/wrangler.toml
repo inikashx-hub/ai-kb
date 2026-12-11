@@ -1,0 +1,19 @@
+name = "ai-kb-b2"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+
+[vars]
+B2_ENDPOINT = "s3.us-west-004.backblazeb2.com"
+B2_BUCKET = "your-private-b2-bucket"
+# Optional extra allowed browser origins (comma-separated) for authenticated workspace vault reads
+ALLOWED_ORIGINS = "https://ai-kb.inikashx.workers.dev,https://inikashx-hub.github.io"
+
+# Bind your existing KV namespace ID here:
+[[kv_namespaces]]
+binding = "KB_CACHE"
+id = "YOUR_KV_NAMESPACE_ID"
+
+# Configure encrypted secrets via `wrangler secret put` (never commit secrets):
+# - B2_KEY_ID
+# - B2_APP_KEY
+# - VAULT_SECRET  (shared between Worker 1 and Worker 2 for private workspace & write auth)
