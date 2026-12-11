@@ -2,223 +2,215 @@
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch03-indian-economy-union-budget-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Union Budget Outlays, Schemes, Targets &… | Q2: Foreign Trade, Exports/Imports, PLI & Sectoral… | Q3: Taxation, GST Council & Fiscal Policy — 23 Qs (14.7%) | Q4: Macroeconomic Indicators, GDP, Inflation & FDI — 23… | Q5: Static Economics, Definitions & Acronyms — 22 Qs… | Q6: Economic Institutions, Ministries, SEZs, CPSEs &… | Q7: Agricultural Pricing (MSP/FRP), Census &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: Negative / Exclusion Traps ("NOT included" / "NOT… | Q2: Incremental Delta vs. Total Figure Swaps: | Q3: Single-Letter Acronym Traps: | Q4: Ministry Jurisdiction Confusion (MoCI vs… | Q5: GST Council Slab-Transition Traps: | Q6: Time-Anchored Trade & Ranking Traps: | Q5: High-Yield Revision Checklist -->
+## FILE: `distilled/kb/document-bf3fcd-ch17-art-culture-heritage-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Festivals, Fairs, Folk Dances & Performing Arts — 33… | Q2: UNESCO Recognitions, World Heritage &… | Q3: GI Tags, Traditional Handicrafts & Cultural Symbols… | Q4: Museums, Libraries & Cultural Initiatives — 11 Qs… | Q5: Historical Reform Movements, Organizations &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Current-Triggered Static" Trap (Especially SBI… | Q2: Ordinal & Numerical Precision Traps: | Q3: The Post-2019 UT Reorganization Trap (Hemis Festival): | Q4: Cluster Confusion Across Adjacent States: | Q5: Cutoff-Date Trap on Classical Languages & Lists: | Q5: High-Yield Revision Checklist -->
 
-# Pattern Analysis: 3. Indian Economy & Union Budget (document)
+# Pattern Analysis: 17. Art, Culture & Heritage (document)
+
+---
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-This chapter comprises **156 questions** across 2019–2026, making it one of the core pillars of Banking & Insurance Mains General Awareness. The year-by-year distribution reflects a sharp structural evolution in how examiners test economic awareness:
+Across **88 questions** spanning 2019–2026, Art, Culture & Heritage is a steady, medium-weight General Awareness chapter, averaging **9–11 questions per year** across major banking and insurance mains exams (excluding the pandemic-disrupted 2020 cycle).
 
-* **2019 (45 Qs | 28.8%):** Heavily inflated by static, textbook economics from the *IDBI PGDBF Assistant Manager 2019* exam (Q131–Q146: perfect competition, Adam Smith, recession, equilibrium price, socialism), alongside foundational Budget 2019–20 facts (Q118, Q152, Q154) and Census/GDP basics (Q115–Q121).
-* **2020 (8 Qs | 5.1%):** Transitioned toward Budget 2020–21 themes and macro-definitions (Q104 MSME limits, Q105 *Ease of Living*, Q109 fiscal deficit formula, Q110 total budget outlay, Q111 fish production).
-* **2021 (24 Qs | 15.4%):** Dominated by Budget 2020–21/2021–22 allocations, disinvestment, and regulatory tweaks (Q80 OPC 120-day residency, Q82 PSB recapitalization ₹20,000 cr, Q83 SARFAESI ₹20 lakh limit, Q92 IDBI 45.5% disinvestment, Q95 74% Defence FDI) plus basic acronyms (Q84, Q87, Q88, Q90).
-* **2022 (13 Qs | 8.3%):** Shifted to post-COVID macro recovery indicators, Sovereign Green Bonds (Q71), NSO GDP estimates (Q67, Q79), WPI spikes (Q78), and digital/GST taxation (Q68 hotel GST, Q70 2% equalisation levy).
-* **2023 (26 Qs | 16.7%):** Marked a major spike in **taxation & trade geopolitics**—Windfall Tax on crude oil (Q56, Q66), Russia overtaking Iraq as top oil supplier (Q61), GST Council rate changes (Q44, Q52, Q60), Budget 2023–24 schemes (Q46–Q48), and early **statement-based questions** (Q58 sugar production).
-* **2024 (13 Qs | 8.3%):** Focused on forward-looking projections and granular fiscal/employment data—RBI 54% private capex projection (Q29), PLFS 78.5 lakh non-farm jobs/year (Q35), ₹19.58 lakh cr direct tax collection (Q33), 40% global millet share (Q34), and statement-based Budget items (Q39 UIDF).
-* **2025 (21 Qs | 13.5%):** High-density **data & deadline testing**—55th GST Council revisions (Q7, Q16), record defence exports (Q11), wheat output delta (Q12), BUR-4 GHG reduction of 7.93% (Q17), FDI of USD 81 bn (Q18), PLI electronics ₹9.52 lakh cr (Q22), Urban Challenge Fund ₹1 lakh cr (Q23), and Kharif P&K subsidy ₹37,216 cr (Q25).
-* **2026 (6 Qs | 3.8%):** Reflects the newest policy architecture—revised 40% GST on luxury/sin goods (Q1), Indian Carbon Market administrator BEE (Q2), Budget 2026–27 High-Speed Rail corridors (Q3), windfall tax reduction on petroleum/crude (Q5), and the 28th Navratna CPSE (Q6).
+| Year | Total Qs | Share (%) | Dominant Thematic Focus |
+| :--- | :---: | :---: | :--- |
+| **2026** | 10 | 11.4% | UNESCO milestones (Q1, Q4, Q9), WHIS (Q3), new museums (Q2), state GI/festivals (Q5–Q7), static heritage (Q8, Q10) |
+| **2025** | 8 | 9.1% | GI-tagged crafts (Q11, Q13–Q14, Q16), manuscript heritage (Q17–Q18), landmark infrastructure (Q15), music-tech (Q12) |
+| **2024** | 9 | 10.2% | Regional festivals & folk dances (Q20–Q21, Q23–Q24), tribal crafts (Q19), GI rules (Q25), temple style & languages (Q26–Q27) |
+| **2023** | 10 | 11.4% | UNESCO 42nd site (Q30), GI/regional crafts (Q29, Q31, Q34), cinema/awards (Q35, Q37), statues & parades (Q32–Q33) |
+| **2022** | 9 | 10.2% | Static historical reformers/institutions (Q38–Q40), festivals (Q42, Q44, Q46), libraries/monuments (Q41, Q43, Q45) |
+| **2021** | 11 | 12.5% | Regional festivals (Q52, Q54–Q55), cinema (Q47, Q56), GI exports (Q53), static museums/architects/music (Q49–Q51, Q57) |
+| **2020** | 4 | 4.5% | Pure static GK: dances (Q61), festivals (Q58), museums (Q60), World Heritage City (Q59) |
+| **2019** | 27 | 30.7% | High volume across ESIC/LIC/RBI/Banking: classical musicians (Q67, Q69), Jaipur UNESCO (Q64, Q86, Q88), museums/festivals (Q62, Q73–Q76, Q81, Q83, Q85, Q87) |
+| **Total** | **88** | **100%** | **Shift from pure Static GK (2019–2022) to "Current-Triggered Static" & GI/UNESCO precision (2023–2026)** |
 
-**Net Shift:** Between 2019 and 2026, pure textbook economics (16 Qs in 2019 alone) virtually disappeared, replaced by **granular Union Budget outlays, GST Council decisions, exact trade/production deltas, and regulatory deadlines**.
-
----
-
-## 2. Question-Setting Archetypes & Exact Share
-
-Every question in the 156-question bank maps to one of seven distinct examiner archetypes:
-
-1. **Union Budget Outlays, Schemes, Targets & Disinvestment — 31 Qs (19.9%)**
-   * *Scope:* Specific rupee allocations, new funds, disinvestment percentages, and statutory Budget amendments.
-   * *Citations:* Q3, Q23, Q25, Q39, Q46–Q48, Q57, Q64, Q71, Q73, Q80–Q83, Q85, Q92–Q94, Q96, Q98–Q99, Q101, Q105–Q106, Q110, Q114, Q124, Q126, Q147, Q154.
-2. **Foreign Trade, Exports/Imports, PLI & Sectoral Production — 29 Qs (18.6%)**
-   * *Scope:* Commodity-wise export/import leaders, PLI output, extension deadlines (RoDTEP, FTP), and crop/industrial production targets.
-   * *Citations:* Q4, Q10–Q14, Q19, Q21–Q22, Q26, Q30–Q31, Q34, Q45, Q49, Q53–Q54, Q58, Q61, Q65, Q69, Q72, Q74, Q76, Q89, Q108, Q111, Q129, Q156.
-3. **Taxation, GST Council & Fiscal Policy — 23 Qs (14.7%)**
-   * *Scope:* GST slab revisions, GST Council meeting outcomes, Windfall Tax (SAED), ITR eligibility, TDS thresholds, and tax collection growth.
-   * *Citations:* Q1, Q5, Q7, Q16, Q28, Q32–Q33, Q37, Q43–Q44, Q50, Q52, Q56, Q60, Q62, Q66, Q68, Q70, Q107, Q118, Q123, Q152, Q155.
-4. **Macroeconomic Indicators, GDP, Inflation & FDI — 23 Qs (14.7%)**
-   * *Scope:* NSO GDP estimates, WPI/CPI trends, FDI sectoral caps and top source countries, global GDP rankings, and employment projections.
-   * *Citations:* Q18, Q27, Q29, Q35, Q38, Q40, Q51, Q55, Q67, Q77–Q79, Q91, Q95, Q102, Q112, Q115–Q117, Q127, Q130, Q149, Q153.
-5. **Static Economics, Definitions & Acronyms — 22 Qs (14.1%)**
-   * *Scope:* Conceptual macro/microeconomics, fiscal deficit formulas, MSME/company turnover thresholds, and single-letter acronym expansions.
-   * *Citations:* Q75, Q84, Q86–Q88, Q90, Q104, Q109, Q119, Q122, Q131–Q134, Q136–Q137, Q139, Q141–Q143, Q145–Q146.
-6. **Economic Institutions, Ministries, SEZs, CPSEs & Green Bodies — 16 Qs (10.3%)**
-   * *Scope:* Parent ministries of boards/corporations, carbon/emission frameworks, Navratna status, SEZ counts, and statutory bodies.
-   * *Citations:* Q2, Q6, Q8, Q15, Q17, Q24, Q41, Q97, Q113, Q128, Q135, Q138, Q140, Q148, Q150–Q151.
-7. **Agricultural Pricing (MSP/FRP), Census & Rural/Cooperative Policy — 12 Qs (7.7%)**
-   * *Scope:* Sugarcane FRP, Rabi/Kharif MSP hikes, Swaminathan formula, landholding definitions, and Agriculture/Irrigation/Economic censuses.
-   * *Citations:* Q9, Q20, Q36, Q42, Q59, Q63, Q100, Q103, Q120–Q121, Q125, Q144.
-
----
-
-## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
-
-* **PO Mains (IBPS PO, SBI PO, RBI Grade B, IDBI AM/PGDBF):**
-  * **Policy Mechanics & Big-Ticket Reforms:** PO papers test *why* or *how* a framework works alongside major numbers—e.g., revised 40% GST framework (Q1, IBPS PO 2026), Indian Carbon Market administrator BEE (Q2, IBPS PO 2026), windfall tax impact on crude oil companies (Q5, SBI PO 2026; Q66, SBI PO 2023), and PLI electronics jump from ₹1.90 lakh cr to ₹9.52 lakh cr (Q22, SBI PO 2025).
-  * **High-Precision Macro & Budget:** SBI PO Mains consistently asks exact Budget funds and subsidies—Urban Challenge Fund ₹1 lakh cr (Q23), Kharif P&K subsidy ₹37,216 cr (Q25), Masur MSP ₹425 hike (Q63), and Sovereign Green Bonds ₹16,000 cr (Q71).
-  * *Historical Outlier:* IDBI PGDBF 2019 (Q131–Q146) tested pure academic economics, a pattern not replicated in recent IBPS/SBI PO Mains.
-
-* **Clerk Mains (IBPS Clerk, SBI Clerk, RBI Assistant):**
-  * **Granular Data, Dates & Deadlines:** Clerk Mains—especially SBI Clerk Mains—packs questions with exact dates, percentages, and static-meets-current trivia: Defence exports ₹21,083 cr / 32.5% (Q11), Wheat +21.38 LMT (Q12), National Income Committee 1949 (Q15), BUR-4 7.93% GHG drop (Q17), cotton import duty deadline Dec 31, 2025 (Q19), RoDTEP deadline March 31, 2026 (Q21), and ITR-1 ₹50 lakh limit (Q28).
-  * **Statement-Based & Exclusion Format:** SBI Clerk Mains increasingly uses multi-statement questions on Budget/production stats (Q39 UIDF, Q58 Sugar production 35.8 MT) and "Which is NOT" filters (Q40 Top 5 FDI inflows).
-
-* **RRB (IBPS RRB PO/Scale 1, RRB Clerk/OA, Scale II GBO):**
-  * **Rural, Agri & Core Banking Basics:** RRB Mains skews toward agriculture, employment, and foundational concepts: highest rice-producing state (Q4), 1st Irrigation Census 1986–87 (Q9), 40% global millet share (Q34), PLFS 78.5 lakh jobs/yr (Q35), Swaminathan MSP committee (Q36), 332 MT foodgrain target (Q49), and Budget rural/tribal schemes like Agri Accelerator Fund (Q47) and EMRS (Q48).
-  * **Acronyms & Definitions:** RRB Clerk/PO tests direct expansions and textbook definitions more often than IBPS/SBI—e.g., Fiscal Deficit definition (Q75), HAM (Q87), OPC (Q88), MSP (Q90), and MSME turnover limits (Q104).
-
----
-
-## 4. Recurring Examiner Traps & Elimination Rules
-
-1. **Negative / Exclusion Traps ("NOT included" / "NOT implemented"):**
-   * *Evidence:* Q40 (Germany not in Top 5 FDI inflows), Q50 (United States has not implemented GST), Q51 (France not in Top 4 economies).
-   * *Elimination Rule:* Always lock in the **Top 5** lists (FDI sources, global GDP, trading partners). When a major G7 economy like Germany or France appears in an options list, verify whether it sits just outside the Top 4/5 cutoff.
-2. **Incremental Delta vs. Total Figure Swaps:**
-   * *Evidence:* Q12 asks for the *estimated increase* in wheat production (**21.38 LMT**), not total output; Q63 asks for the *highest increase* in Rabi MSP (**₹425** for Masur), not the final MSP; Q11 pairs **₹21,083 cr** with a **32.5%** YoY rise.
-   * *Elimination Rule:* Read the verb in the stem (*increased by* vs. *stood at* vs. *total*) before selecting between smaller delta numbers and larger aggregate numbers.
-3. **Single-Letter Acronym Traps:**
-   * *Evidence:* Q24 asks what **'A'** stands for in NCAER (*Applied*), Q87 asks **'A'** in HAM (*Annuity*), and Q88 asks **'P'** in OPC (*Person*).
-   * *Elimination Rule:* Never skim acronym questions assuming the first word is being asked; match the exact position of the queried letter.
-4. **Ministry Jurisdiction Confusion (MoCI vs. Agriculture/Finance):**
-   * *Evidence:* Q41 (Spice Board), Q113 (GI Tag), and Q150 (State Trading Corporation) all fall under the **Ministry of Commerce & Industry (MoCI)**, while CPSEs fall under the **Department of Public Enterprises** (Q97).
-   * *Elimination Rule:* Commodity boards (Spice, Coffee, Tea, Rubber), GI tags, and export rebate schemes (RoDTEP, FTP) belong to **MoCI**, not the Ministry of Agriculture or MSME.
-5. **GST Council Slab-Transition Traps:**
-   * *Evidence:* Q1 (special **40%** rate on luxury/sin goods), Q7 & Q16 (55th GST Council raising old & used vehicles including EVs from **12% to 18%**), Q52 (**18%** on corporate guarantees), Q60 (47th GST Council taxing cheques from **Nil**).
-   * *Elimination Rule:* Pair every GST Council meeting number (e.g., 47th, 55th) with the *direction* of the rate change (Nil → 5%/18%, or 12% → 18%).
-6. **Time-Anchored Trade & Ranking Traps:**
-   * *Evidence:* Top FDI source (Singapore in FY21, Q102), top trading partner (US in FY22, Q69), and top oil supplier (Russia in Nov 2022 at 22%, Q61) shift across fiscal years.
-   * *Elimination Rule:* Anchor every trade/FDI/ranking fact to the exact **FY or month** cited in the question stem.
-
----
-
-## 5. High-Yield Revision Checklist
-
-* **Latest Union Budget (2025–26 & 2026–27):**
-  * New funds & corridors: Urban Challenge Fund (**₹1 lakh crore**, Q23), 7 High-Speed Rail growth connectors (**Hyderabad–Chennai**, Q3), Kharif P&K fertiliser subsidy (**₹37,216 crore**, Q25), Fiscal Health Index parameters (Q27).
-  * Historical Budget anchors still tested: Feb 1 presentation started in **2017** (Q73), 1st Gender Budget state **Andhra Pradesh** (Q98).
-* **Taxation, GST & Windfall Tax:**
-  * Revised GST special **40%** slab on luxury and sin goods (Q1); 55th GST Council **18%** on old/used vehicles & EVs (Q16); **18%** on corporate guarantees (Q52).
-  * Windfall Tax (levied as **Special Additional Excise Duty**, Q37) on **Petroleum & Crude Oil** (Q5, Q56, Q66).
-  * Direct Tax collection (**₹19.58 lakh cr**, Q33), ITR-1 eligibility (**up to ₹50 lakh**, Q28), GST Council members (Q32).
-* **Foreign Trade, FDI, PLI & Deadlines:**
-  * Overall Exports (**USD 682.59 bn**, Q26), Total FDI 2024–25 (**USD 81 bn**, Q18), Defence exports (**₹21,083 cr / +32.5%**, Q11), PLI electronics output (**₹9.52 lakh cr**, Q22).
-  * Policy deadlines: Cotton import duty removal (**Dec 31, 2025**, Q19), RoDTEP rate report extension (**March 31, 2026**, Q21).
-  * Top commodity/partner links: Coffee importer (**Italy**, Q10), Top trading partner (**USA**, Q69/Q89), Top oil supplier (**Russia 22%**, Q61).
-* **Agriculture, Census & Cooperative Policy:**
-  * National Cooperative Policy 2025 credit sectors (**Dairy, Housing**, Q20); Global millet share (**40%**, Q34); Wheat output rise (**21.38 LMT**, Q12); MSP committee (**M.S. Swaminathan**, Q36); Sugarcane FRP (**₹315/quintal**, Q42); Small farmer landholding (**up to 2.0 hectares**, Q103).
-  * Census milestones: 1st Minor Irrigation Census (**1986–87**, Q9), 10th Agricultural Census base year (**2015–16**, Q59), Child Sex Ratio 2011 (**919**, Q121).
-* **Institutions, Carbon Market & CPSEs:**
-  * Indian Carbon Market (ICM) administrator (**BEE**, Q2); BUR-4 GHG emission drop (**7.93%**, Q17); 28th Navratna CPSE (**CPCL**, Q6); State with maximum operational SEZs (**Tamil Nadu**, Q8); National Income Committee (**1949**, Q15); NCAER full form (Q24).
-
----
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-4-hydrogen:medium`
-
-
----
-## FILE: `distilled/kb/document-bf3fcd-ch15-indian-polity-constitution-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q1: Election-Year Spikes: Volumes surge during or… | Q2: Death of Constituency Questions: In 2019, 4… | Q3: Rise of Ministry & Statutory Precision (2021–2023)… | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Electoral System, EVMs, Constituencies & Election… | Q2: Constitutional Appointments, Oaths & Executive… | Q3: Ministries, Statutory/Regulatory Bodies &… | Q4: Constitutional Articles, Schedules, Amendments &… | Q5: Acts, Bills, Sections & RTI Provisions — 9 Qs (12.0%) | Q6: Parliament, State Legislatures, UTs & Seats/Sessions… | Q7: Committees, Commissions & Judicial Verdicts — 6 Qs… | Q8: Statement-Based & Political Milestones — 3 Qs (4.0%) | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Solicitor General vs. Attorney General"… | Q2: Lok Sabha Speaker vs. Secretary-General Trap (Q61): | Q3: Article 19 Scope Trap (Q67): | Q4: Ministry Jurisdiction Confusion (Q34, Q48, Q50, Q51… | Q5: Constituent Assembly Attribution Trap (Q12 vs. Q13): | Q5: High-Yield Revision Checklist -->
-
-# Pattern Analysis: 15. Indian Polity & Constitution (document)
-
-## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
-Across 2019–2026, **Indian Polity & Constitution** accounts for **75 questions** across Banking, Insurance, and Regulatory exams. Rather than testing deep UPSC-style constitutional philosophy, banking examiners treat Polity as a **Static GK + Current Governance hybrid**, heavily anchored in recent legislative/electoral triggers.
-
-| Year | Total Qs | Share | Static GK / Covered in AC | Current Affairs / Current Static | Dominant Thematic Shift |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **2026** | 4 | 5.3% | 4 (100%) | 0 (0%) | Pure static revival: UTs, Schedules, Presidential oaths/appointments (Q1–Q4). |
-| **2025** | 9 | 12.0% | 5 (55.6%) | 4 (44.4%) | Electoral cycles, e-EPIC, Cabinet portfolios, Constitution origins (Q5–Q13). |
-| **2024** | 5 | 6.7% | 4 (80.0%) | 1 (20.0%) | General Election year: EVMs, PVTG voting, Consolidated Fund, AGI (Q14–Q18). |
-| **2023** | 17 | 22.7% | 10 (58.8%) | 7 (41.2%) | Peak volume: Bills/Commissions, exact Act Sections, Ministry oversight (Q19–Q35). |
-| **2022** | 10 | 13.3% | 8 (80.0%) | 2 (20.0%) | Schedules, Regulatory bodies (CCI), DPSP, Statement-based Qs (Q36–Q45). |
-| **2021** | 8 | 10.7% | 4 (50.0%) | 4 (50.0%) | Ministry jurisdiction (OTT, NPC, Transgender Council), Labour Codes, RTI (Q46–Q53). |
-| **2020** | 1 | 1.3% | 1 (100%) | 0 (0%) | Pandemic-truncated cycle: Single appointment question (Q54). |
-| **2019** | 21 | 28.0% | 17 (81.0%) | 4 (19.0%) | Post-2019 Lok Sabha Election wave: MP constituencies, Election history, Lokpal (Q55–Q75). |
-
-**Key Macro Shifts:**
-1. **Election-Year Spikes:** Volumes surge during or immediately after General Election cycles—**2019 (21 Qs)** and **2023–2024 (22 Qs combined)**—with examiners pivoting from *MP constituencies* in 2019 (Q69–Q71, Q74) to *voting mechanics and electoral reforms* in 2023–2025 (Q7, Q8, Q16–Q18, Q20, Q28).
-2. **Death of Constituency Questions:** In 2019, 4 questions asked for specific MP constituencies (Q69, Q70, Q71, Q74). From **2020 to 2026**, **zero** individual MP constituency questions appeared.
-3. **Rise of Ministry & Statutory Precision (2021–2023):** Examiners shifted toward administrative mapping—which ministry controls OTT (Q48), FCRA (Q34), NPC (Q51), or Transgender Council (Q50)—and exact statutory sections (Q29, Q30).
+**Key Structural Shift (2019–2026):**
+* **2019–2022:** Heavy reliance on textbook Static GK—classical instrument exponents (Q49, Q67, Q69), freedom-era reformers/founders (Q38–Q40, Q70), and standard monuments/museums (Q50–Q51, Q57, Q60, Q66).
+* **2023–2026:** The examiner shifted sharply toward **Current-Triggered Static** and **Policy/Registry-Linked Culture**. Rather than asking random static trivia, recent papers anchor questions to recent UNESCO inscriptions (Q1, Q9–Q10, Q18, Q30), Creative Cities (Q4), GI-tagged regional crafts (Q6, Q11, Q13–Q14, Q16, Q25, Q34), and newly inaugurated cultural infrastructure/initiatives (Q2, Q15, Q17).
 
 ---
 
 ## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
 
-All 75 questions fall into **8 distinct archetypes**:
+Every question in the 88-question set maps cleanly into five distinct examiner archetypes:
 
-1. **Electoral System, EVMs, Constituencies & Election Facts — 14 Qs (18.7%)**
-   * *Constituencies & Election Outcomes:* Q57 (INC 2019 seats), Q69 & Q74 (Arjun Munda—Khunti), Q70 (Mahendra Nath Pandey—Chandauli), Q71 (Piyush Goyal—RS Maharashtra), Q75 (youngest MP Chandrani Murmu).
-   * *Voting Tech & Reforms:* Q7 (2026 assembly elections), Q8 (e-EPIC 10 digits), Q16 (1st all-EVM Lok Sabha), Q17 (Shompen PVTG voting), Q18 (EVM 2,000-vote limit), Q59 (Paravoor 1982 EVM test), Q63 (Electoral Bonds Sec 29A), Q65 (Vellore cash-for-votes cancellation).
-2. **Constitutional Appointments, Oaths & Executive Powers — 13 Qs (17.3%)**
-   * *Presidential Appointments & Oaths:* Q2 (President's oath by CJI), Q3 (President's appointees), Q10 (EC appointment), Q31 (NOT appointed by President—Solicitor General), Q36 (HC Judges), Q54 (Solicitor General).
-   * *Post Holders & Roles:* Q21 (PM as Cabinet Head), Q24 & Q58 (RS Chairman), Q46 (NDMA Chair—PM), Q55 (Telangana Governor), Q56 (1st Lokpal), Q64 (1st Deputy PM).
-3. **Ministries, Statutory/Regulatory Bodies & Jurisdiction — 13 Qs (17.3%)**
-   * *Ministry Mapping:* Q5 (Nirmala Sitharaman—Corporate Affairs), Q33 (Ministry of Cooperation), Q34 (FCRA under MHA), Q48 (OTT under I&B), Q50 (Transgender Council under Social Justice), Q51 (NPC under Commerce), Q62 (PSEs under Heavy Industries), Q68 (DPIIT under Commerce).
-   * *Bodies & Funds:* Q14 (Consolidated Fund revenue sources), Q27 (CAG), Q38 (CAPF—CRPF), Q41 (CCI 6 members), Q60 (Lokayukta—State level).
-4. **Constitutional Articles, Schedules, Amendments & Origins — 10 Qs (13.3%)**
-   * *Schedules:* Q4 (4th Schedule—RS seats), Q37 (10th Schedule—Anti-defection), Q45 (7th Schedule—Union/State lists).
-   * *Articles:* Q35 (Art 112—Annual Financial Statement), Q43 (Art 45—age 14), Q67 (Art 19 freedoms), Q72 (Art 22—arrest/detention rights).
-   * *Constituent Assembly Origins:* Q12 (English calligrapher Prem Behari Narain Raizada), Q13 (Drafting Committee—Alladi Krishnaswami Ayyar), Q32 (National Flag adoption—22 July 1947).
-5. **Acts, Bills, Sections & RTI Provisions — 9 Qs (12.0%)**
-   * *RTI Specifics:* Q11 (No fee for BPL), Q30 (CIC under Section 12(3)), Q53 (30-day response limit).
-   * *Legislation & Sections:* Q19 (Cinematograph Amendment Bill), Q22 (Post Office Amendment Bill), Q29 (Companies Act Sec 8 = Sec 25 of 1956 Act), Q40 (TN online gambling ban), Q49 (29 Labour Laws merged into 4), Q52 (Model Tenancy Act).
-6. **Parliament, State Legislatures, UTs & Seats/Sessions — 7 Qs (9.3%)**
-   * Q1 (3 UTs with Assembly), Q9 (47 ST seats in LS), Q23 (UT Governor/LG), Q42 (3 LS sessions), Q47 (WB Assembly strength 295), Q61 (LS Speakers vs Snehlata Srivastava), Q66 (1/3rd RS members retire every 2 years).
-7. **Committees, Commissions & Judicial Verdicts — 6 Qs (8.0%)**
-   * Q20 (One Nation One Election—Ram Nath Kovind), Q25 (SC Judge identification), Q26 (22nd Law Commission extension), Q28 (SC verdict on CEC panel), Q39 (OBC sub-categorisation commission—Rohini), Q73 (Ayodhya mediation committee—3 members).
-8. **Statement-Based & Political Milestones — 3 Qs (4.0%)**
-   * Q6 (2nd longest-serving PM—Narendra Modi), Q15 (Attorney General statements), Q44 (President/SC/RS statement-based Q).
+### 1. Festivals, Fairs, Folk Dances & Performing Arts — **33 Qs (37.5%)**
+* **Regional Festivals & Fairs (19 Qs):** Q5, Q7, Q20, Q21, Q24, Q42, Q44, Q46, Q48, Q52, Q54, Q55, Q58, Q73, Q74, Q75, Q81, Q83, Q87.
+* **Folk & Classical Dances (5 Qs):** Q23 (*Bidesia* – Bihar), Q61 (*Garba/Dandiya* – Gujarat), Q72 (*Fugdi* – Goa), Q78 (*Bagurumba* – Assam), Q84 (*Kuchipudi* – Andhra Pradesh).
+* **Classical Music & Modern Collaborations (4 Qs):** Q12 (A.R. Rahman – *Secret Mountain*), Q49 (Ustad Rais Khan – Sitar), Q67 (Bhajan Sopori – Santoor), Q69 (Amjad Ali Khan – Sarod).
+* **Cinema & Film Awards (5 Qs):** Q35 (*2018* – Malayalam), Q37 (IFFI Golden Peacock – ₹40 lakh), Q47 (Irrfan Khan's *The Warrior*), Q56 (*Marakkar* – Malayalam), Q79 (*Gully Boy* – Zoya Akhtar).
+
+### 2. UNESCO Recognitions, World Heritage & Monuments/Statues — **26 Qs (29.5%)**
+* **UNESCO Sites, Cities, Registers & WHIS (11 Qs):** Q1 & Q9 (45th site – Sarnath), Q3 (Parichha Dam WHIS – UP), Q4 (Lucknow – Creative City of Gastronomy), Q18 (Bhagavad Gita & Natyashastra – Memory of the World Register), Q30 (42nd site – Hoysalas), Q59 (Ahmedabad – 1st Heritage City), Q64, Q86 & Q88 (Jaipur – 2nd Heritage City), Q71 (Hyderabad – UCCN).
+* **Monuments, Temples, Statues & Landmarks (15 Qs):** Q8 (Florence – Italy), Q10 (Dhamek Stupa – Sarnath), Q15 (77m sea glass bridge – Kanyakumari), Q26 (Ayodhya Ram Mandir – Nagara style), Q33 (122-ft polo statue – Manipur), Q36 (Kumbhalgarh – Rajasthan), Q43 (Bibi-ka-Maqbara – Maharashtra), Q45 (M. Karunanidhi statue), Q51 (Angkor Wat – Cambodia), Q57 (Parliament House – Lutyens & Baker), Q63 (Lord Ram statue – Ayodhya), Q65 (Chennai Central renamed MGR), Q66 (Hawa Mahal – Jaipur), Q77 (Arun Jaitley Stadium), Q82 (Buddhist circuit – Nepal).
+
+### 3. GI Tags, Traditional Handicrafts & Cultural Symbols — **12 Qs (13.6%)**
+* **GI-Tagged Products & Regulations (8 Qs):** Q6 (Arani Silk – TN), Q11 (Pochampalli Ikat – Telangana), Q13 (Bidriware – Karnataka), Q14 (Kasuti embroidery – Karnataka), Q16 (Patola – Gujarat), Q25 (Statement Qs on GI Tag rules), Q34 (Kishtwar Saffron – J&K), Q53 (Jalgaon banana GI export to Dubai).
+* **Tribal Crafts, Calligraphy & National Symbols (4 Qs):** Q19 (Karthumbi umbrella – Kerala), Q28 (Indian National Flag materials), Q29 (Mana village Bhojpatra calligraphy), Q31 (Longpi pottery – Manipur).
+
+### 4. Museums, Libraries & Cultural Initiatives — **11 Qs (12.5%)**
+* **Museums & Libraries (7 Qs):** Q2 (Shabdalok – Alipore, Kolkata), Q41 (Khuda Bakhsh Oriental Library – Bihar), Q50 (Nehru Memorial Museum & Library – New Delhi), Q60 (Indian Museum – Kolkata), Q62 (India's 1st Dinosaur museum – Gujarat), Q76 & Q85 (National Museum of Indian Cinema / 1st Film Museum – Mumbai).
+* **Preservation, Languages & National Events (4 Qs):** Q17 (*Gyaan Bharatam* manuscript initiative), Q27 (Classical languages exclusion), Q32 (Republic Day 2023 tableau 3rd prize – UP), Q80 (UNESCO 550th anniversary anthology – Guru Nanak Devji).
+
+### 5. Historical Reform Movements, Organizations & Personalities — **6 Qs (6.8%)**
+* Q22 (*Tattvabodhini Sabha* – Debendranath Tagore), Q38 (East India Association – Dadabhai Naoroji), Q39 (IIM Ahmedabad founder – Vikram Sarabhai), Q40 (Wardha education system – Mahatma Gandhi), Q68 (Jallianwala Bagh 100th anniversary), Q70 (Chipko Movement).
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-| Exam Tier | Question Style & Depth | Exact Evidence (Q#s) |
+| Exam Tier | Question Complexity & Framing Style | Representative Q#s |
 | :--- | :--- | :--- |
-| **SBI PO Mains** | **100% Static Constitutional Core.** Zero fluff or ministry trivia; tests exact Schedules and Articles. | Q4 (4th Schedule), Q35 (Art 112—AFS), Q45 (7th Schedule). |
-| **IBPS PO Mains** | **Governance & Policy-Linked Polity.** Connects current affairs to legal/regulatory specs (digits, member counts, sections). | Q8 (e-EPIC 10 digits), Q20 (Kovind panel), Q40 (TN ban), Q41 (CCI 6 members), Q42 (3 LS sessions), Q48 (OTT ministry), Q63 (Electoral Bonds Sec 29A). |
-| **IBPS Clerk Mains** | **Balanced Static + Political Current Affairs.** Mixes Cabinet/election news with standard polity lists. | Q5–Q7 (Cabinet, 2nd longest PM, 2026 polls), Q14 (Consolidated Fund), Q37–Q39 (10th Sched, CAPF, OBC panel), Q46–Q47 (NDMA, WB seats), Q62 (PSEs). |
-| **SBI Clerk Mains** | **Historical Polity + Nodal Ministries.** Focuses on Constituent Assembly dates/members and MHA/Cooperation oversight. | Q13 (Drafting Committee), Q32 (Flag adoption), Q33 (Min of Cooperation), Q34 (FCRA under MHA), Q74 (Arjun Munda). |
-| **RRB PO / Scale 1 Mains** | **Direct Static Polity & Electoral Rules.** High reliance on RTI, reserved seats, RS mechanics, and Fundamental Rights. | Q9 (47 ST seats), Q10 (EC appointment), Q11 (RTI BPL fee), Q12 (Raizada), Q24–Q25 (RS Chair, SC Judge), Q52–Q53 (Tenancy Act, RTI 30 days), Q64–Q67 (1st Dy PM, Vellore, 1/3rd RS, Art 19). |
-| **RRB Clerk / OA Mains** | **Fact-Heavy Static + Statement Traps.** Tests basic constitutional facts, EVM specs, ministry mapping, and multi-statement elimination. | Q1–Q3 (3 UTs, Oath, Appointments), Q15–Q18 (AGI statements, EVMs, Shompen, 2,000 votes), Q21–Q23 (PM, Post Office Bill, UT), Q43–Q44 (Art 45, Statement Q), Q49–Q51 (Labour laws, Transgender Council, NPC). |
-| **RBI Assistant / Grade B** | **Statutory Section Precision.** Uniquely tests exact Act/Article section numbers alongside appointments. | Q29 (Companies Act Sec 8/25), Q30 (RTI Sec 12(3)), Q31 & Q54 (Solicitor General), Q71–Q72 (Piyush Goyal, Art 22). |
+| **PO Mains** *(IBPS PO, SBI PO, RRB PO)* | **Depth, Numbers & Multi-Layered Links:** Tests exact UNESCO counts/registers, international heritage bodies (ICID WHIS), prize money, statement-based GI rules, and static monuments linked to current news. | Q1, Q2, Q3, Q8, Q9, Q10, Q12, Q13, Q18, Q25, Q30, Q37, Q42–Q44, Q53, Q57, Q71, Q74, Q88 |
+| **Clerk Mains** *(IBPS Clerk, SBI Clerk)* | **Direct Current-Static Mapping:** Straightforward 1-line questions on newly launched initiatives, GI-state pairs, temple styles, classical languages, regional festivals, and famous libraries/museums. | Q11, Q14–Q17, Q19–Q20, Q26–Q29, Q36, Q41, Q47–Q49, Q54–Q56, Q58–Q59, Q61, Q70, Q85–Q87 |
+| **RRB Mains** *(RRB Clerk)* | **High-Frequency State-Culture One-Liners:** Heavy focus on state-festival/folk-dance matching, GI-state links, and classic static GK (historical sabhas, world monuments). | Q4–Q7, Q21–Q24, Q45–Q46, Q50–Q52, Q72–Q73 |
+| **Insurance / Regulatory** *(ESIC, LIC, RBI, CWC)* | **Static Arts & Commemorations:** Emphasizes classical instrument exponents, historical founders/anniversaries, state trade fairs, and film/museum facts. | Q32–Q35, Q38–Q40, Q62–Q69, Q75–Q84 |
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-1. **The "Solicitor General vs. Attorney General" Appointment Trap (Q3, Q15, Q31, Q54):**
-   * *Trap:* Aspirants assume the Solicitor General of India (SGI) is a constitutional post appointed by the President like the Attorney General (AGI).
-   * *Rule:* The **President appoints the AGI** (Art 76), CJI, SC/HC Judges, and Election Commissioners (Q3, Q10, Q36). The **SGI is a statutory/executive post** appointed by the Appointments Committee of the Cabinet—correctly marked as *NOT* appointed by the President in Q31 (RBI Assistant 2023), despite an older 2020 key error in Q54.
-2. **Lok Sabha Speaker vs. Secretary-General Trap (Q61):**
-   * *Trap:* Putting a prominent woman parliamentary official alongside former/current Speakers.
-   * *Rule:* In Q61 (FCI Mains 2019), **Snehlata Srivastava** was the first woman *Secretary-General* of the Lok Sabha, whereas Om Birla, Meira Kumar, and Sumitra Mahajan were *Speakers*. Always verify whether the officeholder was Presiding Officer or Secretary-General.
-3. **Article 19 Scope Trap (Q67):**
-   * *Trap:* Extending "freedom of movement" under Article 19(1)(d) globally.
-   * *Rule:* Article 19(1)(d) guarantees movement **throughout the territory of India** only. "Moving freely all over the world" falls under **Article 21** (Right to Travel Abroad—*Maneka Gandhi case*), making it the odd one out in Q67.
-4. **Ministry Jurisdiction Confusion (Q34, Q48, Q50, Q51, Q68):**
-   * *Trap:* Guessing ministries by surface keywords (e.g., assuming FCRA "Foreign Contribution" is under Finance or External Affairs, or OTT "streaming" is under Electronics & IT).
-   * *Rule:* **FCRA** = Home Affairs (Q34); **OTT platforms** = Information & Broadcasting (Q48); **National Productivity Council & DPIIT** = Commerce & Industry (Q51, Q68); **Transgender Council** = Social Justice & Empowerment (Q50).
-5. **Constituent Assembly Attribution Trap (Q12 vs. Q13):**
-   * *Trap:* Confusing B.R. Ambedkar (Chairman, Drafting Committee) or B.N. Rau (Constitutional Advisor) with the English calligrapher/writer.
-   * *Rule:* **Prem Behari Narain Raizada** hand-wrote/calligraphed the original English Constitution (Q12); **Alladi Krishnaswami Ayyar** was a key Drafting Committee member (Q13).
+1. **The "Current-Triggered Static" Trap (Especially SBI PO):**
+   * *Pattern:* When a heritage site enters the news, PO exams often skip the headline and ask a **static monument or geography fact** inside it. For example, Sarnath becoming India's 45th UNESCO site (Q1, Q9) triggered Q10 (*Where is the Dhamek Stupa located?*). Similarly, Ayodhya Ram Mandir news triggered Q26 (Nagara architecture style).
+   * *Rule:* Whenever a site gets a UNESCO tag or major inauguration, revise its **ancient monuments, river, dynasty, and architectural style**.
+
+2. **Ordinal & Numerical Precision Traps:**
+   * *Pattern:* Examiners swap ordinals and exact figures: **45th** UNESCO site / total **45** (Q1, Q9), **42nd** UNESCO site Hoysalas (Q30), Jaipur as **2nd** Indian UNESCO Heritage City after Ahmedabad (Q59, Q88), **3rd** prize in R-Day Parade (Q32), **122-ft** polo statue (Q33), **77m** sea glass bridge (Q15), **₹40 lakh** Golden Peacock prize (Q37), and **12-year** Mahamaham cycle (Q7).
+   * *Rule:* Never approximate counts on UNESCO lists or national firsts; track both the *rank* (45th) and the *total* (45).
+
+3. **The Post-2019 UT Reorganization Trap (Hemis Festival):**
+   * *Pattern:* *Hemis Festival* appeared three times (Q54, Q73, Q87). In 2019 (pre-reorganization), it was mapped to J&K (Q87) and Leh Ladakh (Q73); by 2021, it strictly maps to **Ladakh** (Q54).
+   * *Rule:* Always distinguish **Ladakh** (Hemis) from **Jammu & Kashmir** (Kishtwar Saffron, Q34).
+
+4. **Cluster Confusion Across Adjacent States:**
+   * **South India GI & Craft Traps:** Karnataka holds *Bidriware* (Q13) and *Kasuti* (Q14); Telangana holds *Pochampalli Ikat* (Q11) and *Medaram Jathara* (Q21); Tamil Nadu holds *Arani Silk* (Q6) and *Mahamaham* (Q7); Kerala holds *Karthumbi umbrella* (Q19) and *Kalappoottu* (Q20).
+   * **North-East State Traps:** Nagaland = *Hornbill* / *Land of Festivals* (Q5, Q52); Manipur = *Longpi Pottery* / *Shirui Lily* / *Polo statue* (Q31, Q33, Q81); Assam = *Bagurumba* (Q78); Meghalaya = *Cherry Blossom Festival* (Q24).
+
+5. **Cutoff-Date Trap on Classical Languages & Lists:**
+   * *Pattern:* In early 2024 (Q27), *Bengali* was the correct "not a classical language" answer alongside Tamil, Sanskrit, Malayalam, and Odia—before the October 2024 Cabinet expansion added Bengali, Marathi, Pali, Prakrit, and Assamese.
+   * *Rule:* For dynamic statutory lists (Classical Languages, UNESCO sites, GI tags), memorize the **exact status as of the exam's notification/cutoff month**.
 
 ---
 
 ## 5. High-Yield Revision Checklist
 
-* **Constitutional Schedules (High PO Priority):** Memorize all 12 Schedules—especially **4th** (RS seat allocation, Q4), **7th** (Union/State/Concurrent Lists, Q45), and **10th** (Anti-Defection, Q37).
-* **Core Articles:** Focus on **Art 19** (6 freedoms, Q67), **Art 22** (arrest/detention safeguards, Q72), **Art 45** (early childhood care/pre-education, Q43), **Art 76** (AGI, Q15), and **Art 112** (Annual Financial Statement, Q35).
-* **Presidential Appointments & Oaths:** Know who is appointed by the President (CJI, SC/HC Judges, AGI, CAG, CEC/ECs—Q3, Q10, Q36) vs. who is *not* (Solicitor General—Q31), and who administers the President's oath (CJI—Q2).
-* **Parliamentary & UT Numbers:**
-  * UTs with Legislative Assemblies: **3** (Delhi, Puducherry, J&K—Q1).
-  * Lok Sabha ST reserved seats: **47** (Q9); SC seats: 84.
-  * Rajya Sabha retirement cycle: **1/3rd every 2 years** (Q66); Lok Sabha sessions: **3/year** (Q42).
-* **Electoral & RTI Static Specs:**
-  * EVM capacity: **2,000 votes** (Q18); 1st test: **Paravoor, Kerala (1982)** (Q59); e-EPIC digits: **10** (Q8).
-  * RTI Act: **30-day** response limit (Q53), **No fee** for BPL (Q11), CIC appointment under **Section 12(3)** (Q30).
-* **Nodal Ministries of Key Acts/Bodies:** FCRA (MHA), OTT (I&B), DPIIT & NPC (Commerce), Transgender Council (Social Justice), NDMA Chair (PM), Consolidated Fund of India sources (Q14).
-* **Current-Polity Triggers (2025–2026):** Track upcoming State Assembly election schedules (Q7), recently passed Amendment Bills (Q19, Q22), active Commissions/Law Commission extensions (Q20, Q26), and Union Cabinet additional portfolios (Q5).
+* [ ] **UNESCO World Heritage Sites (India):** Master the latest count (**45** as of July 2026, Q1), recent additions (**45th: Sarnath**, Q9; **42nd: Hoysalas**, Q30), and static monuments inside them (**Dhamek Stupa**, Q10).
+* [ ] **UNESCO Creative Cities & Registers:** **Lucknow** (Gastronomy, Oct 2025, Q4), **Hyderabad** (Gastronomy, Q71), Heritage Cities (**Ahmedabad** 1st, Q59; **Jaipur** 2nd, Q88), and **Memory of the World Register** (Bhagavad Gita & Natyashastra, Q18).
+* [ ] **Other Global Heritage Tags:** ICID World Heritage Irrigation Structures (e.g., **Parichha Dam, UP**, Q3).
+* [ ] **GI Tags & Tribal Crafts (State-Wise Grid):**
+  * *Tamil Nadu:* Arani Silk (Q6) | *Telangana:* Pochampalli Ikat (Q11) | *Karnataka:* Bidriware (Q13), Kasuti (Q14) | *Gujarat:* Patola (Q16) | *J&K:* Kishtwar Saffron (Q34) | *Maharashtra:* Jalgaon Banana (Q53) | *Kerala:* Karthumbi umbrella (Q19) | *Manipur:* Longpi Pottery (Q31) | *Uttarakhand:* Mana Bhojpatra calligraphy (Q29).
+* [ ] **Flagship Festivals & Folk Dances:**
+  * *Odisha:* Dhanu Jatra (Q46), Adivasi Mela (Q48), Konark Dance (Q58), Bali Yatra (Q83), International Sand Art (Q42).
+  * *Nagaland:* Hornbill (Q52), Land of Festivals (Q5) | *Manipur:* Shirui Lily (Q81) | *Ladakh:* Hemis (Q54) | *Telangana:* Medaram Jathara (Q21) | *Tamil Nadu:* Mahamaham (Q7), Puthandu (Q74) | *Kerala:* Kalappoottu (Q20) | *Bihar:* Bidesia (Q23) | *Goa:* Fugdi (Q72), Serendipity/Carnival (Q24, Q55) | *Assam:* Bagurumba (Q78).
+* [ ] **New Museums, Libraries & Cultural Schemes:**
+  * **Shabdalok** (Museum of Word – Alipore, Kolkata, Q2), **Gyaan Bharatam** (manuscript digitization, Q17), **Indian Museum** (Kolkata, Q60), **National Museum of Indian Cinema** (Mumbai, Q76/Q85), **Khuda Bakhsh Oriental Library** (Bihar, Q41), **NMML** (New Delhi, Q50).
+* [ ] **Temple Architecture & Classical Arts:** Nagara vs. Dravida vs. Vesara styles (Q26); Classical Language status (Q27); Classical instrument exponents (Santoor – Bhajan Sopori Q67; Sarod – Amjad Ali Khan Q69; Sitar – Ustad Rais Khan Q49).
+
+---
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
+
+
+---
+## FILE: `distilled/kb/document-bf3fcd-ch18-countries-capitals-ge-30ab33-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q1: Collapse of Pure "Country–Capital–Currency" Rote… | Q2: Rise of "Country-of-Origin" Current Static GK: From… | Q3: Deeper Data & Multi-Concept Framing (2023–2025)… | Q2: Question-Setting Archetypes & Exact Share (cite… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q1: PO Mains (SBI PO, IBPS PO, RBI Grade B) | Q2: Clerk Mains (SBI Clerk, IBPS Clerk, RBI Assistant… | Q3: RRB (RRB PO Mains, RRB Clerk Mains / Office Assistant) | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Old HQ vs. Relocated HQ" Trap: | Q2: The "Stockholm vs. Oslo" Nobel Trap: | Q3: The "2nd / 3rd Place" & Exclusion ("NOT") Trap: | Q4: Exact Question Recycling Across Years: | Q5: Elimination Rule for "Highest-Valued Currency" (Q23): | Q5: High-Yield Revision Checklist -->
+
+# Pattern Analysis: 18. Countries, Capitals & General Static GK (document)
+
+## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
+
+This chapter contains **237 total entries**, making it one of the broadest static-plus-current-affairs buckets in banking and insurance examinations. However, a strict audit of the source compilation shows an important structural split:
+* **125 substantive text-bearing questions** (actual exam questions with identifiable stems/answers).
+* **112 quiz-link / exam-summary placeholders** concentrated heavily in **2020** (55 of 66 entries) and **2021** (52 of 66 entries), alongside minor placeholders in **2022** (Q42) and **2019** (Q207, Q209–Q211).
+
+| Exam Year | Total Entries | Substantive Qs | Key Dominant Themes |
+| :--- | :---: | :---: | :--- |
+| **2026** | 1 | 1 | Indian State Capitals (Q1) |
+| **2025** | 11 | 11 | World Leaders, Indian State Capitals, National HQs, Global Production & Migration (Q2–Q12) |
+| **2024** | 6 | 6 | Statutory HQs, Geographical Locations in News, Indian City Nicknames (Q13–Q18) |
+| **2023** | 19 | 19 | Corporate Origins, Census 2011, Currencies, Policy/Conservation Static GK (Q19–Q37) |
+| **2022** | 13 | 12 | Agricultural Output, Geography, US/Indian History, International Leaders (Q38–Q50) |
+| **2021** | 66 | 14 | Entity/Airline Origins, Crop/Water/Tea Stats, Sports & Numerical Static GK (Q51–Q116) |
+| **2020** | 66 | 11 | Capitals, Currencies, Company Origins, World Legislatures & Institutes (Q117–Q182) |
+| **2019** | 55 | 51 | Pure World Capitals & Currencies (19 Qs), Research Institutes, Sobriquets (Q183–Q237) |
+
+**The 2019–2026 Paradigm Shift:**
+1. **Collapse of Pure "Country–Capital–Currency" Rote Questions:** In **2019**, pure capitals and currencies accounted for **37.3%** (19/51) of substantive questions (e.g., Riga, Reykjavík, Budapest, Vientiane, Hanoi, Helsinki, Manila, Freetown, Male). Between **2023 and 2026**, pure world capital questions vanished completely; only **Indian state capitals** (Q1 Gangtok, Q5 Kohima) and **contextual currency questions** (Q20 UAE Dirham, Q23 Pound vs. INR) survived.
+2. **Rise of "Country-of-Origin" Current Static GK:** From 2021 onward, examiners shifted to testing geography indirectly through **news-driven entities**—asking which country a newly elected PM (Q2, Q3), a global corporation/bank (Q25, Q28, Q32, Q59, Q71), or a landmark/event (Q15 Normandy, Q18 Cape Horn, Q40 Museum of the Future) belongs to.
+3. **Deeper Data & Multi-Concept Framing (2023–2025):** Recent SBI PO and IBPS PO Mains papers test **Census 2011** (Q30, Q31), **environmental/conservation parameters** (Q35 AQI ranges, Q37 IBCA species), and **global commodity/migration rankings** (Q11, Q12, Q29).
+
+---
+
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
+
+Percentages below are calculated against the **125 substantive questions** in the chapter:
+
+| Archetype | Share (Count) | Representative Q#s & Exams |
+| :--- | :---: | :--- |
+| **1. Country of Origin (Leaders, Personalities & Corporates)** | **24.8% (31 Qs)** | **Leaders/Personalities (20):** Q2 (IBPS Clerk 2025), Q3 (RRB PO 2025), Q9 (SBI Clerk 2025), Q38–Q39 (ESIC UDC 2022), Q48 (RRB Clerk 2022), Q51 (IBPS Clerk 2021), Q88 (RRB Clerk 2021), Q112 (SBI Clerk 2021), Q117 (IBPS Clerk 2020), Q124 (RBI Asst 2020), Q189, Q204, Q212–Q213, Q217, Q220, Q225, Q229, Q232 (2019).<br>**Companies/Brands (11):** Q25 (LIC ADO 2023), Q28 (SBI Clerk 2023), Q32, Q34 (SBI PO 2023), Q41 (IBPS Clerk 2022), Q59, Q71 (IBPS PO 2021), Q109 (SBI Clerk 2021), Q129 (RBI Asst 2020), Q141 (SBI Clerk 2020), Q208 (IBPS PO 2019). |
+| **2. World/State Capitals & Currencies** | **21.6% (27 Qs)** | **World Capitals (15):** Q118 (IBPS Clerk 2020), Q176 (SBI Clerk 2020), Q184, Q188, Q195, Q197, Q200, Q219, Q221, Q224, Q227–Q228, Q230, Q234–Q235 (2019).<br>**State Capitals (3):** Q1 (RRB Clerk 2026), Q5 (RRB PO 2025), Q199 (ESIC UDC 2019).<br>**Currencies (9):** Q20 (IBPS Clerk 2023), Q23 (RRB Scale 1 2023), Q159 (SBI Clerk 2020), Q191–Q192, Q196, Q198, Q216, Q218 (2019). |
+| **3. Geography, Landmarks, Policies & "World Firsts"** | **18.4% (23 Qs)** | **Geography/Nicknames (11):** Q15 (IBPS PO 2024), Q17 (RRB Clerk 2024), Q18 (SBI Clerk 2024), Q40 (ESIC UDC 2022), Q43 (IBPS Clerk 2022), Q121 (RBI Asst 2020), Q183, Q186, Q193, Q201, Q205 (2019).<br>**Policies/Flags/Firsts (12):** Q4 (RRB PO 2025), Q8 (SBI Clerk 2025), Q24 (LIC AAO 2023), Q33 (SBI PO 2023), Q47 (IBPS PO 2022), Q52–Q53 (IBPS Clerk 2021), Q202–Q203, Q223, Q231, Q236 (2019). |
+| **4. National/International HQs, Institutes & Bodies** | **12.8% (16 Qs)** | **Indian HQs/Institutes (12):** Q6 (RRB PO 2025), Q10 (SBI Clerk 2025), Q13 (IBPS Clerk 2024), Q22 (RRB OA 2023), Q27 (RBI Asst 2023), Q44 (IBPS Clerk 2022), Q107 (SBI Clerk 2021), Q162 (SBI Clerk 2020), Q185, Q206, Q222, Q233 (2019).<br>**Global Bodies/Venues (4):** Q21 (IBPS PO 2023), Q130 (RBI Asst 2020), Q180 (SBI Clerk 2020), Q226 (RBI Gr B 2019). |
+| **5. General Static GK (History, Science, Ecology, Misc)** | **12.0% (15 Qs)** | **History/Wars (5):** Q14 (IBPS PO 2024), Q19 (IBPS Clerk 2023), Q36 (SBI PO 2023), Q49 (RRB PO 2022), Q194 (ESIC UDC 2019).<br>**Science/Ecology/Sports (10):** Q7 (SBI Clerk 2025), Q35, Q37 (SBI PO 2023), Q46 (IBPS Clerk 2022), Q108, Q115–Q116 (SBI PO/Clerk 2021), Q187, Q214, Q237 (2019). |
+| **6. Production, Census, Demographics & Rankings** | **10.4% (13 Qs)** | **Commodity/Resource Leaders (7):** Q12 (SBI PO 2025), Q29 (SBI Clerk 2023), Q45 (IBPS Clerk 2022), Q50 (RRB PO 2022), Q110–Q111 (SBI Clerk 2021), Q215 (IDBI AM 2019).<br>**Demographics/Census/Tech (6):** Q11 (SBI PO 2025), Q16 (IBPS PO 2024), Q26 (LIC ADO 2023), Q30 (SBI Clerk 2023), Q31 (SBI PO 2023), Q190 (ESIC UDC 2019). |
+
+---
+
+## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
+
+### 1. PO Mains (SBI PO, IBPS PO, RBI Grade B)
+* **Profile:** High analytical density, multi-option traps, and current-affairs-anchored static GK. Pure capital/currency questions are virtually absent (except RBI Grade B Prelims 2019: Q224, Q227–Q228).
+* **Distinctive Patterns:**
+  * **Global Policy & Corporate Geopolitics:** Q32 (Lafarge–France terrorism charge, SBI PO 2023), Q33 (Visa-free countries Oct/Nov 2023, SBI PO 2023), Q47 (H-1B Visa–US, IBPS PO 2022), Q59 & Q71 (JCB–Japan, SBM–Mauritius, IBPS PO 2021).
+  * **Deep Static & Environmental Nuances:** Q31 (smallest minority in Census 2011: Parsi, SBI PO 2023), Q34 (Mastercard logo colors, SBI PO 2023), Q35 (CPCB AQI range for "Poor", SBI PO 2023), Q36 (4th Arab-Israeli War / Yom Kippur War, SBI PO 2023), Q37 (Caracal excluded from IBCA 7 big cats, SBI PO 2023), Q115 (21 zeros in *Kotipakoti*, SBI PO 2021).
+  * **Multi-Country/Option Aggregation:** Q12 ("Producing Tea Countries in 2024: All of Above — Kenya, India, China", SBI PO 2025).
+
+### 2. Clerk Mains (SBI Clerk, IBPS Clerk, RBI Assistant, ESIC UDC)
+* **Profile:** Direct one-liner factual recall covering statutory HQs, research institutes, company origins, Census 2011 state-level data, and science/history static GK.
+* **Distinctive Patterns:**
+  * **HQ & Establishment Dates:** Q10 (Prasar Bharati–New Delhi, SBI Clerk 2025), Q13 (Animal Welfare Board–Ballabgarh, IBPS Clerk 2024), Q27 (PCI est. 1966, RBI Asst 2023), Q44 (Wildlife Institute of India–Dehradun, IBPS Clerk 2022), Q162 (Serum Institute–Pune, SBI Clerk 2020).
+  * **Brand/CEO & Production Leaders:** Q9 (Osamu Suzuki–Japan, SBI Clerk 2025), Q28–Q29 (Holcim–Switzerland, Cement–China, SBI Clerk 2023), Q45 (Rubber–Kerala, IBPS Clerk 2022), Q110–Q111 (2nd largest tea producer–India, highest renewable water–Brazil, SBI Clerk 2021).
+  * **Science & Geography Static:** Q7 (Pluto reclassified 2006, SBI Clerk 2025), Q18 (Cape Horn–Chile, SBI Clerk 2024), Q46 (Isobaric lines–Pressure, IBPS Clerk 2022).
+
+### 3. RRB (RRB PO Mains, RRB Clerk Mains / Office Assistant)
+* **Profile:** Most traditional and India-centric tier. Frequently tests **Indian state capitals**, **agricultural/geographical superlatives**, and **straightforward global static facts**.
+* **Distinctive Patterns:**
+  * **Indian State Capitals & Postal/Admin GK:** Q1 (Gangtok–Sikkim, RRB Clerk 2026), Q5 (Kohima–Nagaland, RRB PO 2025), Q6 (23 Postal Circles, RRB PO 2025), Q17 (Diamond City–Surat, RRB Clerk 2024), Q22 (Home Minister Amit Shah, RRB OA 2023).
+  * **Classic Static & Easy Current GK:** Q3 (Sanae Takaichi–Japan, RRB PO 2025), Q4 (Nepal's non-quadrilateral flag, RRB PO 2025), Q23 (highest-valued currency vs INR: Pound, RRB Scale 1 2023), Q49 (A.O. Hume not Governor-General, RRB PO 2022), Q50 (largest wheat producer: China, RRB PO 2022).
+
+---
+
+## 4. Recurring Examiner Traps & Elimination Rules
+
+1. **The "Old HQ vs. Relocated HQ" Trap:**
+   * **Example:** Q13 (IBPS Clerk 2024) asks for the Animal Welfare Board of India (AWBI) HQ. Candidates reflexively mark *Chennai* (its historical HQ), whereas it shifted to **Ballabgarh, Haryana** in 2018. Always verify recent HQ shifts for statutory boards.
+2. **The "Stockholm vs. Oslo" Nobel Trap:**
+   * **Example:** Q21 (IBPS PO 2023) asks where the **Nobel Peace Prize** is awarded. Five Nobel prizes are awarded in Stockholm, Sweden, but Peace is exclusively awarded in **Oslo, Norway**.
+3. **The "2nd / 3rd Place" & Exclusion ("NOT") Trap:**
+   * Examiners routinely skip #1 to catch candidates who only memorize toppers: Q43 (*3rd-largest* continent: North America), Q110 (*2nd-largest* tea producer: India), Q190 (*3rd-most* populated country: USA), Q215 (*2nd-largest* tobacco producer: India).
+   * Negative-stem traps appear across tiers: Q4 (flag *not* quadrilateral: Nepal), Q37 (*not* in IBCA big cats: Caracal), Q49 (*not* Governor-General: A.O. Hume), Q192 (European country *not* using Euro: Switzerland).
+4. **Exact Question Recycling Across Years:**
+   * **Nepal's non-quadrilateral flag** appeared in Q231 (Repco Bank Clerk 2019) and resurfaced verbatim in **Q4 (RRB PO Mains 2025)**.
+   * **Brazil's capital (Brasilia)** appeared twice in 2020 (Q118, Q176); **Vietnam's capital (Hanoi)** appeared twice in 2019 (Q221, Q235); **Tea production rankings** appeared in Q110 (2021) and Q12 (2025).
+5. **Elimination Rule for "Highest-Valued Currency" (Q23):**
+   * When asked for the highest-valued currency against INR, eliminate USD and Euro immediately if **Pound Sterling (GBP)**, **Kuwaiti Dinar (KWD)**, **Bahraini Dinar (BHD)**, or **Omani Rial (OMR)** are present.
+
+---
+
+## 5. High-Yield Revision Checklist
+
+* **1. Indian State Capitals & Admin Facts (Especially for RRB & Clerk):**
+  * Revise North-Eastern capitals (Sikkim–Gangtok Q1, Nagaland–Kohima Q5) and newer/renamed capitals (Andhra Pradesh–Amaravati Q199).
+  * Note India Post structure (23 civilian Postal Circles, Q6) and Indian city sobriquets (Surat–Diamond City Q17, Chennai–Detroit of India Q193).
+* **2. "Country-of-Origin" Tracker (Last 6–8 Months Current Affairs):**
+  * Whenever a foreign PM/President visits India or takes office (Q2, Q3), a global MNC faces litigation/M&A (Q25, Q28, Q32, Q59, Q71), or an international landmark/summit is in news (Q15, Q18, Q40, Q180), log the **Country, Capital, and Currency**.
+* **3. Statutory Bodies, Research Institutes & Relocated HQs:**
+  * Memorize exact cities for: AWBI (Ballabgarh, Q13), Prasar Bharati (New Delhi, Q10), Wildlife Institute of India (Dehradun, Q44), TFRI (Jabalpur, Q185), Serum Institute (Pune, Q162), Public Affairs Centre & Indian Institute of Astrophysics (Bengaluru, Q206, Q233), Indian Institute of Biotechnology (Hyderabad, Q222), and PCI establishment year (1966, Q27).
+* **4. Census 2011 & Global Production Top-3 Lists:**
+  * **Census 2011:** Highest urban population state (Maharashtra, Q30), smallest minority community (Parsi, Q31).
+  * **Commodities (Top 2–3, not just #1):** Tea (China, India, Kenya — Q12, Q110), Wheat & Cement (China — Q29, Q50), Tobacco (China, India — Q215), Rubber in India (Kerala — Q45), Renewable water (Brazil — Q111).
+* **5. Environment, Science & Global Symbols (PO Mains Differentiators):**
+  * CPCB AQI color codes and numerical ranges (Q35), International Big Cat Alliance 7 species (Tiger, Lion, Leopard, Snow Leopard, Puma, Jaguar, Cheetah — *exclude Caracal*, Q37), Pluto dwarf-planet reclassification year (2006, Q7), and unique national flags/nomenclatures (Nepal Q4/Q231, Cooperative Republic of Guyana Q24).
 
 ---
 - **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`

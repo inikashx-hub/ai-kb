@@ -2,206 +2,110 @@
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch14-international-organis-154fd8-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | #2: Evolution of Examiner Focus: | Q2: Question-Setting Archetypes & Exact Share | #4: Archetype Breakdown with Representative Questions: | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q1: SBI PO & IBPS PO Mains: | Q2: SBI Clerk & IBPS Clerk Mains: | Q3: RRB Officer Scale-1 & Office Assistant: | Q4: Recurring Examiner Traps & Elimination Rules | #10: Trap 1: The "Not a Member" Distractor Matrix | #11: Trap 2: Geneva vs. Non-Geneva Swiss Headquarters | #12: Trap 3: Environmental & Climate Agency Cluster… | #13: Trap 4: World Bank Group Five-Arm Differentiation | #14: Trap 5: Electoral Tenure Duration Mismatch | Q5: High-Yield Revision Checklist | #16: A. Non-Obvious Headquarters Quick-Reference | #17: B. Group Membership & Headcounts Reference Table | #18: C. Multilateral Development Banks & Financial… | #19: D. Foundational Treaties & Key Thresholds -->
+## FILE: `distilled/kb/document-bf3fcd-ch02-banking-financial-awareness-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Regulatory Norms, Thresholds, Limits & Capital… | Q2: Digital Payments, FinTech, UPI & Cyber Security… | Q3: Banking Structure, Mergers, HQs, Ownership &… | Q4: Capital Markets, SEBI, Mutual Funds, Bonds &… | Q5: Financial Acronyms, Terminology, Legal Acts &… | Q6: Insurance, Pension, Small Savings & Social Security… | Q7: Meta-References & Quiz Placeholders (~6% | ~40 Qs) | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: Negative / Exclusion Framing ("NOT / Cannot / Not… | Q2: Middle-Letter Acronym Traps: | Q3: Regulator & Institution Misattribution (RBI vs. SEBI… | Q4: Threshold & Entity-Type Cross-Contamination: | Q5: High-Yield Revision Checklist -->
 
-# Pattern Analysis: 14. International Organisations & HQ (document)
-
----
+# Pattern Analysis: 2. Banking & Financial Awareness (document)
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-The chapter contains **146 questions** spanning 2019 to 2026. The distribution across exam cycles reveals distinct shifts in examiner focus:
+Chapter 2 contains **642 entries** spanning **2019 to 2026** (including ~40 exam-overview/quiz-reference placeholders such as Q56, Q125, Q144, Q289, Q312–313, Q316–318, Q322–329, Q384, Q426–435, Q487, Q506, Q534, Q544–545, Q581, Q583, Q612, leaving ~600 substantive questions).
 
-```
-Year Breakdown:
- 2019: ██████████████████████████████████████████ 42 Qs (28.8%)
- 2020: ████████ 8 Qs (5.5%)
- 2021: ██████████████ 14 Qs (9.6%)
- 2022: ████████████████████ 20 Qs (13.7%)
- 2023: █████████████████████ 21 Qs (14.4%)
- 2024: ██████████ 10 Qs (6.8%)
- 2025: ███████████████████████████ 27 Qs (18.5%)
- 2026: ████ 4 Qs (2.7%)
-Total: 146 Qs (100%)
-```
+| Year | Qs Count (Q# Range) | Dominant Thematic Focus & Shift |
+| :--- | :--- | :--- |
+| **2019** | **158 Qs** (Q485–Q642) | **PSB Mergers & Insurance Boom:** Heavy testing of PSB amalgamations (Q491, Q496, Q503, Q507, Q525, Q594, Q605), insurance concepts/acronyms from LIC ADO/AAO/NIACL AO (Q501–524, Q585–586, Q595), NPA resolution/Project Sashakt (Q541–542), and early SFB/Payments Bank norms (Q493, Q526, Q530–531). |
+| **2020** | **65 Qs** (Q420–Q484) | **Digital Transition & Bank Consolidation:** Digital banking launches (Q423, Q451, Q453, Q457, Q459, Q472 Positive Pay), SBI/OBC/Allahabad mergers (Q464, Q473, Q475), and static ownership/HQs (Q455–456, Q469, Q474). |
+| **2021** | **108 Qs** (Q312–Q419) | **COVID-19 Relief & Fintech Apps:** Pandemic loan/moratorium rules (Q354, Q381, Q390), NARCL/Bad Bank inception (Q341, Q364), bank app launches (Q346–350, Q379, Q388, Q400 e-RUPI, Q415 UPI AutoPay), and NUE/SFB/PB capital caps (Q353, Q359, Q361, Q366). |
+| **2022** | **67 Qs** (Q245–Q311) | **Cross-Border Rupee Trade & SEBI Reforms:** Special Vostro Accounts (Q277), cross-border UPI (Q287), Social Stock Exchange & REIT/InvIT/IPO rules (Q275–276, Q279, Q281), NARCL (Q248, Q296), and e-BG/Green/Wildlife bonds (Q264, Q271, Q301). |
+| **2023** | **95 Qs** (Q150–Q244) | **NBFC Scale-Based Regulation & Legal Acts:** NBFC layers & NOF norms (Q199, Q214, Q216), Digital Lending/Tokenisation/DPI (Q169–170, Q193–194, Q209), FinInfluencers/SSE (Q196, Q226), and statutory Acts (Q234–238, Q242 PMLA). |
+| **2024** | **73 Qs** (Q77–Q149) | **Global UPI, HFCs & D-SIIs:** Project Nexus & Peru UPI (Q98, Q117), HFC liquidity/deposit ceilings (Q82, Q96), D-SIIs (Q78, Q137), UPI123Pay/UPI Lite/TReDS/DRT limits (Q86, Q108, Q122, Q147), and Slice–NESFB merger/SFB-to-Universal Bank (Q87, Q119). |
+| **2025** | **54 Qs** (Q23–Q76) | **AI Fraud Tools, UPI Globalisation & Social Security:** MuleHunter.AI (Q71), UPI in Namibia/Singapore PayNow (Q42–43, Q61, Q66), NPS Vatsalya & EPFO Rs 5L limit (Q25, Q45), ATM fee Rs 23 (Q68), TReDS 5 platforms (Q47), and SEBI *Dharohar* (Q64). |
+| **2026** | **22 Qs** (Q1–Q22) | **AI Banking, Cyber Scams & Core Static Revival:** Digital Arrest Scam (Q3), Slice SFB AI phygital branch (Q17), Pension Sahayak (Q18), BHIM 20 languages & 11 UPI countries (Q12, Q20), alongside classic static banking (Q1 CBI–RRB, Q6 CKYCR, Q11 RTGS UTR, Q13 Basel III LCR, Q15–16, Q21–22). |
 
-### Evolution of Examiner Focus:
-* **2019–2021 (The Static HQ & Foundation Era):** Heavy concentration on capital cities and headquarters (e.g., Q110, Q120, Q122, Q128, Q136, Q138, Q140, Q142) alongside basic member counts (Q118, Q146) and leadership figures (Q106, Q111).
-* **2022–2024 (Operational Geopolitics & Multilateral Lending):** Geopolitical tensions and crisis management drove questions—NATO exercises and treaties (Q63, Q64, Q66, Q91), multilateral loans for development and pandemic recovery (Q32, Q33, Q54, Q69), and sanctions/FATF grey lists (Q34, Q35, Q56, Q109).
-* **2025–2026 (Expansion Dynamics, Governance & Deep Terminology):** Shifted toward bloc expansions, exact tenure, and multi-agency regulatory frameworks—BRICS new members (Q12, Q31), SCO and ASEAN counts (Q10, Q18), UN tenure lengths (Q6, Q36), climate frameworks (Q4, Q5), and institutional governance (Q16, Q24).
+**Key Macro Shift:** Between 2019 and 2026, examiner focus shifted from **PSB mergers and basic banking/insurance definitions** (2019–2020) toward **RBI/SEBI regulatory micro-thresholds, NBFC/HFC tiers, cross-border UPI, and AI-driven banking/fraud prevention** (2023–2026), while retaining a steady ~30–35% core of static banking structure and statutory limits.
 
 ---
 
 ## 2. Question-Setting Archetypes & Exact Share
 
-Across all 146 questions, items fall into five distinct archetypes:
+1. **Regulatory Norms, Thresholds, Limits & Capital Ratios (~26% | ~165 Qs)**
+   - Tests exact numerical caps, minimum net-owned funds (NOF), CAR/LCR, age/tenure rules, and fee/penalty revisions.
+   - *Cited Examples:* Q10 (12-digit UAN), Q11 (22-char RTGS UTR), Q25 (EPFO Rs 5L), Q45 (NPS Vatsalya no max limit), Q46 (MSE guarantee Rs 10cr), Q68 (ATM fee Rs 23), Q76 (LAB Rs 5cr), Q80 (MSME Rs 1cr/5cr), Q86 (UPI123Pay Rs 10k / UPI Lite Rs 5k), Q91 & Q216 (NBFC NOF Rs 10cr), Q93 (UCB CAR 9%), Q108 & Q147 (DRT Rs 20L), Q118 & Q130 (inoperative account 24 months/2 yrs), Q193–194 (NFC Rs 5,000 / UPI ATM Rs 10,000), Q242 (PMLA 10%), Q359 (SFB CAR 15%), Q366 & Q530 (Payments Bank Rs 1L), Q493 & Q526 (SFB capital Rs 200cr / Rs 100cr).
 
-```
-┌───────────────────────────────────────────────┬──────┬────────┐
-│ Archetype                                     │ Qs   │ Share  │
-├───────────────────────────────────────────────┼──────┼────────┤
-│ 1. Headquarters & Physical Location           │ 38   │ 26.0%  │
-│ 2. Membership, Blocs & Expansion Dynamics     │ 36   │ 24.7%  │
-│ 3. Multilateral Finance, Loans & Reports      │ 27   │ 18.5%  │
-│ 4. Leadership, Elections, Tenures & Summits   │ 25   │ 17.1%  │
-│ 5. Treaties, Conventions, Frameworks & Logos  │ 20   │ 13.7%  │
-│ Total                                         │ 146  │ 100%   │
-└───────────────────────────────────────────────┴──────┴────────┘
-```
+2. **Digital Payments, FinTech, UPI & Cyber Security (~16% | ~103 Qs)**
+   - Covers NPCI rails, international UPI tie-ups, digital banking apps, tokenisation, AI tools, and cyber-fraud terms.
+   - *Cited Examples:* Q3 (Digital Arrest Scam), Q12 (BHIM 20 languages), Q17 (Slice SFB AI branch), Q18 (Pension Sahayak), Q20, Q42, Q61, Q66, Q98 & Q117 (UPI global expansion: 11 countries, PayNow, Namibia, Project Nexus, Peru), Q35 (AePS/NPCI), Q43 & Q231 (PhonePe/GPay share), Q71 (MuleHunter.AI), Q102 & Q169 (Tokenisation), Q142 (Hello UPI), Q178 (NPCI products), Q201 (Vishing), Q271 (e-BG), Q400 (e-RUPI), Q415 (UPI AutoPay), Q472 (Positive Pay).
 
-### Archetype Breakdown with Representative Questions:
+3. **Banking Structure, Mergers, HQs, Ownership & Shareholding (~15% | ~96 Qs)**
+   - Tests institutional counts, RRB sponsorship, domestic/international HQs, D-SIIs, and stakeholdings.
+   - *Cited Examples:* Q1, Q48, Q213 & Q560 (RRB sponsorship & 50:15:35 split), Q7, Q21–22, Q40, Q455, Q474 & Q587–588 (HQs), Q49 (SIDBI 20.85% GoI), Q78 & Q137 (D-SIIs), Q87 (Slice–NESFB merger), Q126 (43 RRBs, 12 PSBs, 2 LABs, 12 SFBs), Q221 & Q249 (SBI stake in Yes Bank), Q309, Q464, Q491, Q503, Q507, Q594 & Q605 (PSB mergers), Q310 & Q469 (Jio Payments Bank 30% SBI / 70% RIL).
 
-* **Archetype 1: Headquarters & Physical Location (38 Qs | 26.0%)**
-  * *Global Standard HQs:* UN Women (Q1: New York), IMO (Q2: London), WADA (Q11: Montreal), IOC (Q13, Q25, Q142: Lausanne), UN-Habitat (Q23, Q132, Q137: Nairobi), WTO (Q27, Q110: Geneva), FATF (Q34: Paris), UNFCCC (Q37: Bonn), Green Climate Fund (Q38: Songdo/Incheon), BIS (Q42: Basel), ITU (Q53: Geneva), WEF (Q55, Q78, Q126: Davos/Cologny), IAEA (Q97, Q136: Vienna), SWIFT (Q98: La Hulpe, Belgium), NDB (Q99: Shanghai), OECD (Q122: Paris), UNESCO (Q138: Paris), Interpol (Q140: Lyon), UN University (Q95: Tokyo).
-  * *Domestic/Statutory Authorities tested in GA:* NALSA (Q3: New Delhi), MPEDA (Q20: Kochi), NGT (Q80: New Delhi), IFSCA (Q85: Gandhinagar), ISA (Q139: Gurugram), NIRDPR (Q145: Hyderabad), TPiE (Q72: Dharamsala).
+4. **Capital Markets, SEBI, Mutual Funds, Bonds & Bad-Loan Resolution (~14% | ~90 Qs)**
+   - Covers stock exchanges, SGBs, ETFs, Masala/Green/Electoral bonds, IPO/QIP norms, and ARCs/NARCL.
+   - *Cited Examples:* Q26 (ICEX exit), Q30 (UTI 1963), Q33, Q305, Q358, Q448 & Q637 (SGB), Q58 (CDSL/BSE), Q60 (ELSS 3 yrs), Q131, Q135 & Q219 (Green/AT1/Infra bonds), Q151 & Q320 (Electoral bonds), Q196, Q275 & Q590 (Social Stock Exchange), Q203, Q217, Q248, Q296 & Q364 (NARCL/Bad Bank), Q223 (First ETF 2002), Q279 & Q281 (SEBI NSE Prime/IPO), Q553 (Convertible debentures), Q613 & Q639 (Kerala Masala Bond), Q621 (Perpetual bond).
 
-* **Archetype 2: Membership, Blocs & Expansion Dynamics (36 Qs | 24.7%)**
-  * *Bloc Expansion / New Members:* BRICS 10th member Indonesia (Q12), BRICS partners (Q31), EAEU member list (Q9: Russia, Belarus, Kazakhstan, Kyrgyzstan, Armenia).
-  * *Exclusion / Negative Identification:* Not a member of UNSC (Q28: India; Q40), Not in G7 (Q86, Q134: Australia; Q125: Russia), Not in African Union (Q50), ASEAN countries not in G20 (Q60: Malaysia), Not in QUAD (Q74: Pakistan), Not in EU (Q79: UK), Not in BIMSTEC (Q105), Not in BRICS (Q124: Sri Lanka).
-  * *Total Member Headcounts:* ASEAN (Q10: 11 members), UNSC non-permanent (Q17: 10), SCO permanent (Q18: 10), IORA (Q26: 23), NATO count (Q91: 30), BIMSTEC count (Q146: 7), ISA signatories (Q118: 83).
-  * *Withdrawals & Accessions:* US withdrawal from WHO (Q14), Saudi Arabia full FATF membership (Q114).
+5. **Financial Acronyms, Terminology, Legal Acts & Committees (~13% | ~84 Qs)**
+   - Focuses on single-letter expansions, risk/market terms, statutory Acts, and RBI expert panels.
+   - *Cited Examples:* Q9 (DRDA), Q14, Q179 & Q264 (ESG), Q28 (NHIS), Q74 (IDPMS), Q77 (NBSL), Q124 (CVV), Q177 (PACS), Q211 (ETF), Q234–238 (BR/Contract/NI/Housing Acts), Q253 & Q477 (FEMA 1999), Q284 (PJ Nayak Committee), Q288 (CCPS), Q295 (ICCW), Q306 (PRAN), Q383 (Janakiraman Committee), Q411–413 (NOHFC, QIP, GRIHA), Q445 (DLT), Q476 (CERSAI/SARFAESI), Q488, Q494 & Q627 (SFIO), Q555 & Q578 (Material alteration), Q616, Q624 & Q630 (Operational/Systematic/Interest rate risk).
 
-* **Archetype 3: Multilateral Finance, Loans & Reports (27 Qs | 18.5%)**
-  * *Project Lending & Sanctions:* ADB $200M for SBM 2.0 (Q33), World Bank $1.5B for low carbon energy (Q32), IMF $2.9B facility to Sri Lanka (Q54), ADB & AIIB co-financing APVAX (Q69), ADB $275M for MP piped water (Q107).
-  * *Financial Frameworks & Architecture:* FSAP jointly run by IMF and World Bank (Q16), World Bank largest shareholder USA (Q24), IBRD founding year (Q29: 1944), IDA interest-free loans (Q82), MIGA established 1988 for political risk (Q96), SDR created in 1969 by IMF (Q92), BOND-I by World Bank (Q116).
-  * *Economic Projections & Reports:* IMF GDP projections for India (Q46), WESP report by UN (Q144), UN WPP demographic timelines (Q58).
+6. **Insurance, Pension, Small Savings & Social Security (~10% | ~64 Qs)**
+   - Covers IRDAI norms, life/health insurance products, EPFO, NPS, PPF, SCSS, and government schemes.
+   - *Cited Examples:* Q18 (Pension Sahayak), Q23 & Q72 (GMS), Q27 (NPS 2009), Q45 (NPS Vatsalya), Q50 & Q57 (Small Savings/SCSS 3 yrs), Q51 (LIC Saral Jeevan Bima Rs 5L), Q111 & Q254 (Health insurance max age 65), Q113, Q302 & Q368 (PPF rules), Q158 (Insurance for Everyone 2047), Q180 (RPLI), Q363 (PMJJBY), Q461 (APY/PFRDA), Q501–524 (LIC ADO insurance principles/products).
 
-* **Archetype 4: Leadership, Elections, Tenures & Summits (25 Qs | 17.1%)**
-  * *Indian Representation & Tenure:* UNHRC term (Q6: 2 years), UN Statistical Commission term (Q36: 4 years), UNESCO 2003 Intangible Cultural Heritage Committee (Q76), ISA Presidency re-election (Q59, Q84), CAG Rajiv Mehrishi as WHO external auditor (Q131), ITU Standing Committee Vice-Chair (Q65).
-  * *Global Institutional Heads:* SAARC Secretary-General (Q19: Md. Golam Sarwar), UNGA 77th President (Q47: Csaba Kőrösi), WHO DG 5-year re-election (Q73: Tedros Adhanom), IMF MD (Q75, Q106: Kristalina Georgieva), UN Secretary-General (Q77: António Guterres), NATO Secretary-General extension (Q64: Jens Stoltenberg), IMF Chief Economist (Q111: Gita Gopinath).
-  * *Summits & Presidency Hosting:* UNTCC Chiefs Conclave 2025 (Q7: India), FEMBoSA Chair (Q22: Bhutan), 35th ASEAN Summit (Q108: Bangkok).
-
-* **Archetype 5: Treaties, Conventions, Frameworks & Logos (20 Qs | 13.7%)**
-  * *Treaties & Foundational Accords:* Paris Agreement threshold (Q4: well below 2°C), Chicago Convention on Civil Aviation (Q45), NATO Washington Treaty (Q66), UNCLOS 1982 (Q71), NATO 75th anniversary (Q39), ILO centenary (Q123).
-  * *Operational Mechanics & Frameworks:* IUCN Congress frequency (Q5: every 4 years), IUCN Red List (Q68), WWF logo (Q67: Giant Panda), G7 minimum global corporate tax (Q89: 15%), WHO Greek alphabet naming for COVID variants (Q90), UNSDGs count (Q130: 17), FATF acronym expansion (Q127: "T" = Task), Qatar Kafala system (Q141).
+7. **Meta-References & Quiz Placeholders (~6% | ~40 Qs)**
+   - Compilation markers and course/quiz pointers (e.g., Q56, Q125, Q144, Q289, Q312–344 placeholders, Q384, Q426–435, Q487, Q506, Q534, Q544–545, Q581, Q583, Q612).
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-The data demonstrates clear tier-based stratification in depth, framing, and trap design:
-
-```
-┌──────────────────┬─────────────────────────────┬───────────────────────────────┐
-│ Exam Tier        │ Primary Focus               │ Cognitive Demand              │
-├──────────────────┼─────────────────────────────┼───────────────────────────────┤
-│ SBI PO / IBPS PO │ Structural rules, tenure    │ Multi-statement, obscure      │
-│                  │ periods, financial ratios,  │ partner exclusions, deep      │
-│                  │ exact treaty thresholds     │ development banking arms      │
-├──────────────────┼─────────────────────────────┼───────────────────────────────┤
-│ SBI / IBPS Clerk │ Headquarters, headcounts,   │ Single-fact recall, prominent │
-│                  │ direct bilateral loans,     │ institutional leadership,     │
-│                  │ static foundations          │ negative elimination lists    │
-├──────────────────┼─────────────────────────────┼───────────────────────────────┤
-│ RRB (PO & Clerk) │ Direct capital HQ matching, │ Surface static recall, single │
-│                  │ global agency acronyms,     │ question member count queries │
-│                  │ high-profile summits        │                               │
-└──────────────────┴─────────────────────────────┴───────────────────────────────┘
-```
-
-### 1. SBI PO & IBPS PO Mains:
-* Demands exhaustive structural and operational knowledge rather than simple location matching.
-* *Examples:* 
-  * Q4 (SBI PO 2026): Paris Agreement precise temperature target ("well below 2°C").
-  * Q9 (IBPS PO 2025): Requires memorizing all 5 post-Soviet members of the Eurasian Economic Union (EAEU).
-  * Q36 (IBPS PO 2024): Exact elected tenure for the UN Statistical Commission (4 years: 2024–2027).
-  * Q82 & Q96 (SBI PO 2021/2022): Dissecting World Bank specialized arms (identifying IDA for interest-free concessional windows; MIGA for political risk insurance founded in 1988).
-  * Q31 (SBI PO 2025) & Q60 (SBI PO 2023): Nuanced member distinctions ("Which partner country is NOT..." / "Which ASEAN country is NOT in G20").
-
-### 2. SBI Clerk & IBPS Clerk Mains:
-* Balances standard Static GK (HQs, founding dates) with direct financial events.
-* *Examples:*
-  * Direct headquarters: Q1 (UN Women: New York), Q13/Q25 (IOC: Lausanne), Q23 (UN-Habitat: Nairobi), Q27 (WTO: Geneva), Q42 (BIS: Basel).
-  * Basic institutional parameters: Q24 (Largest World Bank shareholder: USA), Q29 (IBRD established: 1944), Q17 (UNSC non-permanent seats: 10), Q18 (SCO members: 10).
-  * Direct loan project amounts: Q32 (World Bank $1.5B), Q33 (ADB $200M).
-
-### 3. RRB Officer Scale-1 & Office Assistant:
-* High-speed, fact-heavy questions focusing on global agencies, central banks, and anniversaries.
-* *Examples:*
-  * Q2 (IMO HQ: London), Q10 (ASEAN count: 11), Q11 (WADA HQ: Montreal), Q37 (UNFCCC: Bonn), Q38 (Green Climate Fund: Songdo), Q39 (NATO 75th anniversary), Q74 (Not a member of QUAD: Pakistan), Q86 (Not in G7: Australia), Q87 (Singapore Central Bank name).
+| Dimension | PO Mains (SBI PO / IBPS PO) | Clerk Mains (SBI Clerk / IBPS Clerk) | RRB (PO / Scale 1 / Clerk Mains) |
+| :--- | :--- | :--- | :--- |
+| **Core Testing Style** | Policy mechanics, regulatory ratios, multi-statement/exclusion traps, and statutory Acts. | High-volume factual recall, exact numerical limits, recent product launches, and acronyms. | Rural/agri-banking, SHGs, NABARD, basic static definitions, and straightforward abbreviations. |
+| **Representative Questions** | **IBPS PO Mains 2026:** Q1 (CBI no RRB), Q2 (TDS), Q6 (CKYCR/CERSAI).<br>**SBI PO Mains 2026:** Q11 (RTGS UTR), Q13 (Basel III LCR), Q15 (Mitsui), Q21–22 (IIB/BNP Paribas HQs).<br>**IBPS PO Mains 2024:** Q91–96 (NBFC NOF, F&O limit, UCB CAR, DRI Rs 15k, HFC 1.5x NOF), Q98 (Project Nexus), Q108 (DRT Rs 20L).<br>**SBI PO Mains 2023:** Q234–238 (Legal Acts), Q240 (FRB capital), Q242 (PMLA 10%), Q244 (DICGC 46.3%). | **SBI Clerk Mains 2025:** Q43 (PhonePe), Q45 (NPS Vatsalya), Q47 (TReDS 5 platforms), Q49 (SIDBI 20.85%), Q51 (Saral Jeevan Bima Rs 5L), Q57 (SCSS 3 yrs), Q60 (ELSS 3 yrs), Q66 (Namibia UPI).<br>**IBPS Clerk Mains 2025:** Q23 (GMS 1–3 yrs), Q25 (EPFO Rs 5L), Q30 (UTI 1963), Q32 (SCORES/SEBI).<br>**SBI Clerk Mains 2024:** Q126 (Banking counts), Q129 (E-way bill Rs 50k), Q134 (Greenwashing), Q148 (Fino PB). | **RRB Clerk Mains 2026:** Q7 (Indian Bank HQ), Q8 (SHG min members), Q9 (DRDA 'A'), Q10 (12-digit UAN).<br>**RRB Clerk Mains 2024:** Q112 (SHG fund sources), Q113 (PPF), Q114 (NABARD e-KCC), Q115 (DEA Fund no time limit).<br>**RRB Scale 1 Mains 2024:** Q117 (Peru UPI), Q118 (Inoperative 24 months), Q119 (SFB to Universal Bank), Q122 (TReDS–GST), Q124 (CVV).<br>**RRB Scale 1 2023:** Q177 (PACS), Q178 (NPCI), Q180 (RPLI). |
+| **Difficulty Differentiator** | Combines **current circulars with static law** (e.g., Q234 property doc release under BR Act; Q275–281 SEBI SSE/REIT/IPO rules). | Tests **granular numbers & recent news** (e.g., Q44 IFCI Rs 500cr; Q68 ATM fee Rs 23; Q81 SEBI 15% interest). | Tests **applied rural/retail basics** with fewer multi-layered traps (e.g., Q362–374 KCC, PPF, cross cheque, demat). |
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-### Trap 1: The "Not a Member" Distractor Matrix
-* **The Pattern:** Instead of asking who is in a bloc, examiners test candidate confusion between overlapping alliances.
-* **Tested Examples:**
-  * *G7 Distractor:* Australia (Q86, Q134) or Russia (Q125) are routinely inserted. Remember: Australia is in QUAD and G20, but **never G7**; Russia was expelled from G8 in 2014.
-  * *QUAD Distractor:* Inserting regional powers like China (Q112) or Pakistan (Q74). QUAD is strictly USA, India, Japan, Australia.
-  * *UNSC Distractor:* Testing permanent vs. non-permanent status (Q28). India is frequently an option; candidates confuse India's repeated non-permanent terms with permanent P5 status.
-  * *BRICS Distractor:* Inserting regional neighbors like Sri Lanka (Q124).
+1. **Negative / Exclusion Framing ("NOT / Cannot / Not Applicable"):**
+   - Examiners frequently invert factual lists into exclusion MCQs.
+   - *Cited Cases:* Q1 (PSB *not* sponsoring RRB: CBI), Q29 (*not* in Financial Inclusion: Make in India), Q34 (*not* eligible for KCC: Payment Bank), Q70 (*not* PSL), Q98 (*not* a founding member of Project Nexus: UAE), Q122 (TReDS *not* applicable to: GST), Q139 (*not* regulated by SEBI: CCIL), Q143 (Mudra loan *cannot* be extended by), Q170 (*not* in DPI ecosystem: e-Kuber), Q195 (*not* an AIFI: ECGC), Q222 (*doesn't* have share in UTI AMC: Canara Bank), Q274 (*can't* open Savings Account), Q396 (*not* GoI-owned), Q401 (*not* a PSB: IndusInd), Q443 (*not* a Foreign Bank: IDFC First).
+   - *Elimination Rule:* When 3 options belong to the standard statutory/RBI list (e.g., AIFIs = NABARD, SIDBI, NHB, EXIM, NaBFID), eliminate them immediately to isolate the outlier (ECGC).
 
-### Trap 2: Geneva vs. Non-Geneva Swiss Headquarters
-* **The Pattern:** Candidates instinctively pick "Geneva" for any organization in Switzerland.
-* **The Trap:**
-  * *Geneva:* WTO (Q27, Q110), ITU (Q53), WHO, ILO.
-  * *Lausanne:* International Olympic Committee (Q13, Q25, Q142) — tested 3 separate times.
-  * *Basel:* Bank for International Settlements (Q42).
-  * *Cologny / Davos:* World Economic Forum (Q55, Q78, Q126) — registered in Cologny, holds summit in Davos.
+2. **Middle-Letter Acronym Traps:**
+   - Instead of asking the full expansion, questions isolate a single ambiguous letter.
+   - *Cited Cases:* Q9 (`A` in DRDA = Agency), Q14 & Q264 (`G`/`S` in ESG), Q28 (`H` in NHIS), Q74 (`P` in IDPMS = Processing), Q77 (`B` in NBSL = BHIM), Q211 (`E` in ETF = Exchange), Q247 (`A` in NIRYAT = Analysis), Q259 (`U` in USSD), Q411 (`O` in NOHFC = Operative), Q413 (`H` in GRIHA = Habitat), Q423 (`M` in MANI = Mobile), Q424 (`M` in MDR = Merchant), Q478 (`C` in CFT = Combating), Q494 & Q627 (`S`/`F` in SFIO), Q502 (`L` in ULIP = Linked), Q546 (`I` in CIC = Investment), Q552 (`A` in TPA = Administrator).
+   - *Elimination Rule:* Verify the **domain** first (trade, payment, housing, fraud) before locking the word—e.g., *IDPMS* is trade-data *Processing*, not *Payment*.
 
-### Trap 3: Environmental & Climate Agency Cluster Confusion
-* **The Pattern:** Climate funds and conventions are scattered across non-capital cities; candidates confuse their locations:
-  * UNFCCC is in **Bonn, Germany** (Q37), NOT Berlin or Geneva.
-  * Green Climate Fund (GCF) is in **Songdo, Incheon, South Korea** (Q38), NOT Seoul.
-  * UN-Habitat and UNEP are in **Nairobi, Kenya** (Q23, Q132, Q137), NOT New York or Geneva.
-  * IMO (International Maritime Organization) is in **London, UK** (Q2), NOT a continental European port city.
+3. **Regulator & Institution Misattribution (RBI vs. SEBI vs. NPCI vs. PFRDA):**
+   - Options deliberately swap RBI and NPCI, or RBI and SEBI.
+   - *Cited Cases:* Q400 traps candidates by stating e-RUPI was developed by **RBI** (wrong—it was **NPCI**); Q139 tests **CCIL** (regulated by RBI, not SEBI); Q35/Q497/Q562 anchor AePS, BHIM, and UPI to **NPCI**; Q32/Q64 anchor SCORES and *Dharohar* to **SEBI**; Q461 anchors APY to **PFRDA**.
+   - *Elimination Rule:* Separate **market/investor platforms** (SEBI) and **retail payment rails** (NPCI) from **monetary/clearing oversight** (RBI).
 
-### Trap 4: World Bank Group Five-Arm Differentiation
-* **The Pattern:** Questions ask for "The World Bank" but test the precise legal affiliate based on function:
-  * Concessional/interest-free loans to poorest nations = **IDA** (Q82).
-  * Political risk insurance / foreign investor guarantees = **MIGA** (Q96).
-  * Commercial debt/reconstruction = **IBRD** (Q29).
-
-### Trap 5: Electoral Tenure Duration Mismatch
-* **The Pattern:** Testing exact elected tenures of India in UN bodies.
-* **The Rules:**
-  * UN Human Rights Council (UNHRC) = **2 years** (Q6) or 3-year standard cycles.
-  * UN Statistical Commission = **4 years** (Q36: 2024–2027).
-  * UNSC Non-Permanent Member = **2 years**.
+4. **Threshold & Entity-Type Cross-Contamination:**
+   - Examiners mix up capital/deposit/tenure limits across similar entities:
+     - **SFB vs. LAB vs. PB:** LAB paid-up capital = Rs 5cr (Q76); SFB = Rs 100cr / Rs 200cr on-tap (Q493, Q526); PB deposit cap = Rs 1L (Q366, Q530).
+     - **DRT vs. Ombudsman:** Both share **Rs 20 lakh** (DRT minimum filing Q108/Q147; Insurance Ombudsman relief cap Q516).
+     - **Account & Scheme Tenures:** Inoperative account = **24 months / 2 years** (Q118, Q130); SCSS extension = **3 years** (Q57); ELSS lock-in = **3 years** (Q60); PPF partial withdrawal = **6 years** (Q302).
 
 ---
 
 ## 5. High-Yield Revision Checklist
 
-### A. Non-Obvious Headquarters Quick-Reference
-* [ ] **Songdo (Incheon), South Korea:** Green Climate Fund (GCF) (Q38)
-* [ ] **Bonn, Germany:** UNFCCC (Q37)
-* [ ] **Nairobi, Kenya:** UN-Habitat (Q23, Q132, Q137), UNEP
-* [ ] **Montreal, Canada:** WADA (Q11), ICAO
-* [ ] **Lausanne, Switzerland:** International Olympic Committee (IOC) (Q13, Q25, Q142)
-* [ ] **Basel, Switzerland:** Bank for International Settlements (BIS) (Q42)
-* [ ] **Cologny/Geneva, Switzerland:** World Economic Forum (WEF) (Q55, Q78, Q126)
-* [ ] **London, UK:** International Maritime Organization (IMO) (Q2), Amnesty International
-* [ ] **Lyon, France:** INTERPOL (Q140)
-* [ ] **Tokyo, Japan:** United Nations University (UNU) (Q95)
-* [ ] **Gurugram, India:** International Solar Alliance (ISA) (Q139)
-* [ ] **Madrid, Spain:** UN Tourism / UNWTO (Q83)
-
-### B. Group Membership & Headcounts Reference Table
-* [ ] **EAEU (5 Members):** Russia, Belarus, Kazakhstan, Kyrgyzstan, Armenia (Q9)
-* [ ] **BIMSTEC (7 Members):** Bangladesh, Bhutan, India, Myanmar, Nepal, Sri Lanka, Thailand (Q105, Q146)
-* [ ] **G7 (7 Members):** Canada, France, Germany, Italy, Japan, UK, USA (+ EU non-enumerated) (Q86, Q125, Q133, Q134)
-* [ ] **UNSC Composition:** 5 Permanent (US, UK, France, Russia, China) + 10 Non-Permanent (2-year terms) = 15 total (Q17, Q28, Q40)
-* [ ] **SCO Permanent Members:** 10 members (including recent additions Iran, Belarus) (Q18)
-* [ ] **ASEAN Members:** 11 members (with Timor-Leste in-principle/accession) (Q10)
-* [ ] **IORA Members:** 23 member states (Q26, Q41)
-* [ ] **BRICS Expansions:** Egypt, Ethiopia, Iran, UAE, Saudi Arabia, Indonesia (10th full member, Jan 2025) (Q12, Q31)
-
-### C. Multilateral Development Banks & Financial Frameworks
-* [ ] **FSAP (Financial Sector Assessment Program):** Jointly conducted by IMF + World Bank (Q16)
-* [ ] **World Bank Group Structure:** IBRD (est. 1944) (Q29), IDA (poorest nations, est. 1960) (Q82), IFC (private sector), MIGA (political risk, est. 1988) (Q96), ICSID (arbitration). Largest shareholder: USA (Q24).
-* [ ] **SDR (Special Drawing Rights):** Created in 1969 by IMF; valuation basket: USD, EUR, CNY, JPY, GBP (Q92)
-* [ ] **NDB (New Development Bank / BRICS Bank):** HQ in Shanghai, China (Q70, Q99)
-* [ ] **FATF:** HQ in Paris, France (at OECD HQ) (Q34, Q127); tracks "High-Risk" (Black List) and "Jurisdictions under Increased Monitoring" (Grey List) (Q35, Q109, Q114)
-
-### D. Foundational Treaties & Key Thresholds
-* [ ] **Paris Climate Agreement Target:** Hold global warming to "well below 2°C", pursue 1.5°C (Q4)
-* [ ] **NATO Foundational Accord:** North Atlantic Treaty / Washington Treaty (1949); celebrated 75th anniversary in 2024 (Q39, Q66)
-* [ ] **UNCLOS:** Signed in 1982 (Law of the Sea) (Q71)
-* [ ] **Chicago Convention:** Convention on International Civil Aviation (est. 1944 / ICAO) (Q45)
-* [ ] **Global Minimum Corporate Tax:** 15% rate approved under G7/OECD Pillar Two framework (Q89)
+- **RBI, NPCI & Payment Rail Caps:**
+  - RTGS UTR length (22 chars, Q11), ATM interchange/customer fee beyond free limit (Rs 23, Q68), UPI123Pay (Rs 10,000) & UPI Lite (Rs 5,000, Q86), NFC/UPI ATM limits (Rs 5,000 / Rs 10,000, Q193–194), Nepal remittance cap (Rs 50,000, Q241, Q332), TReDS platforms (5 platforms, Q47; not for GST, Q122), and BHIM languages/global UPI countries (20 languages / 11 countries, Q12, Q20, Q42, Q61, Q66, Q117).
+- **Banking Structure, Ownership & Mergers:**
+  - Current counts (12 PSBs, 43 RRBs, 12 SFBs, 2 LABs, 6 PBs—Q126, Q225), RRB ownership (50:15:35, Q456, Q560) & CBI sponsoring zero RRBs (Q1), Slice–NESFB merger (Q87) & SFB-to-Universal Bank eligibility (Q119), D-SIIs (LIC, GIC Re, New India Assurance—Q78, Q137), and SIDBI/Jio PB/Yes Bank stakes (Q49, Q221, Q310, Q469).
+- **NBFC, HFC, UCB & Capital Norms:**
+  - NBFC minimum NOF (Rs 10cr, Q91, Q216), UCB CAR (9%, Q93) & 4 tiers (Q160), HFC liquid assets (14%, Q82) & deposit ceiling (1.5x NOF, Q96), SFB CAR (15%, Q359), and AIFIs list (NABARD, SIDBI, NHB, EXIM, NaBFID—not ECGC, Q195).
+- **SEBI, Capital Markets, Bonds & Resolution:**
+  - SGB rules & Digital discount (Q33, Q305, Q358, Q448, Q637), Social Stock Exchange (Q196, Q275, Q590), NARCL/Bad Bank & Canara Bank sponsorship (Q203, Q217, Q248, Q296), DRT Rs 20L limit (Q108, Q147), and CKYCR/CERSAI under SARFAESI (Q6, Q476).
+- **Social Security, Insurance, Small Savings & Cyber Security:**
+  - EPFO 12-digit UAN & Rs 5L auto-settlement (Q10, Q25), NPS 2009 & NPS Vatsalya (Q27, Q45), SCSS/ELSS 3-yr rules (Q57, Q60), LIC Saral Jeevan Bima Rs 5L (Q51), DEA Fund no claim limit (Q115), and AI/Cyber tools: Digital Arrest Scam (Q3), MuleHunter.AI (Q71), Pension Sahayak (Q18), Vishing (Q201).
+- **Core Statutory Acts & Committees:**
+  - Basel III LCR (Q13), FEMA 1999 (Q253, Q477), PMLA 10% beneficial owner (Q242), BR Act 1949 (Q234, Q566), NI Act Section 13 & 3 grace days (Q436, Q568), and PJ Nayak / Janakiraman / T M Bhasin (ABBF) committees (Q284, Q383, Q387).
 
 ---
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-3.8-flash:medium`
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-4-hydrogen:medium`

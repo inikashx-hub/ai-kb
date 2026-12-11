@@ -2,240 +2,206 @@
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch11-sports-championships-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Tournament Winners, Runners-Up, Medal Tallies &… | Q2: Player–Sport, Trophy–Sport & Static… | Q3: Hosts, Venues & Upcoming Multi-Sport Events — 28 Qs… | Q4: Records, "Firsts", Milestones & Retirements — 23 Qs… | Q5: Sports Sponsorships, Business, Awards & Governance —… | Q6: Event Format, Inclusions/Exclusions, Mascots &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Defeated Finalist" Inversion Trap: | Q2: The "Winner vs. Host" Conflation Trap: | Q3: The "NOT / Excluded" Negation Trap: | Q4: The "Exact Number / Category" Trap: | Q5: Elimination Rule for Sponsorships & Static Trophies: | Q5: High-Yield Revision Checklist -->
+## FILE: `distilled/kb/document-bf3fcd-ch14-international-organis-154fd8-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | #2: Evolution of Examiner Focus: | Q2: Question-Setting Archetypes & Exact Share | #4: Archetype Breakdown with Representative Questions: | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q1: SBI PO & IBPS PO Mains: | Q2: SBI Clerk & IBPS Clerk Mains: | Q3: RRB Officer Scale-1 & Office Assistant: | Q4: Recurring Examiner Traps & Elimination Rules | #10: Trap 1: The "Not a Member" Distractor Matrix | #11: Trap 2: Geneva vs. Non-Geneva Swiss Headquarters | #12: Trap 3: Environmental & Climate Agency Cluster… | #13: Trap 4: World Bank Group Five-Arm Differentiation | #14: Trap 5: Electoral Tenure Duration Mismatch | Q5: High-Yield Revision Checklist | #16: A. Non-Obvious Headquarters Quick-Reference | #17: B. Group Membership & Headcounts Reference Table | #18: C. Multilateral Development Banks & Financial… | #19: D. Foundational Treaties & Key Thresholds -->
 
-# Pattern Analysis: 11. Sports & Championships (document)
+# Pattern Analysis: 14. International Organisations & HQ (document)
+
+---
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-With **159 questions**, *Sports & Championships* is a perennial high-yield pillar of Banking and Insurance General Awareness. However, the volume and nature of questions have shifted significantly from 2019 to 2026:
+The chapter contains **146 questions** spanning 2019 to 2026. The distribution across exam cycles reveals distinct shifts in examiner focus:
 
-| Exam Year | Question Count | Share of Chapter | Question Range | Dominant Focus |
-| :--- | :---: | :---: | :--- | :--- |
-| **2026** | 6 | 3.8% | Q1–Q6 | Indian archery/athletics breakthroughs, Women's Cricket WC, 2030 CWG hosting, domestic vs. franchise cricket |
-| **2025** | 18 | 11.3% | Q7–Q24 | Para-athletics rankings, Kho Kho World Cup & Odisha funding, shooting/hockey hosts, cricket records |
-| **2024** | 10 | 6.3% | Q25–Q34 | Paris Olympics mapping, Women's Asian Hockey/Badminton, IPL/FIDE/Laureus, CWC 2023 upsets |
-| **2023** | 19 | 11.9% | Q35–Q53 | Tournament sponsorships (Amul, SBI, TATA, Hero, Byju's), CWG 2022/2026, LA 2028 Olympics, Para-athletics |
-| **2022** | 12 | 7.5% | Q54–Q65 | Thomas Cup, Grand Slams, FIFA/Women's WC hosts, Laureus & World Athletics participation |
-| **2021** | 22 | 13.8% | Q66–Q87 | Tokyo 2020 Olympics (medalists, motto, officials, Brisbane 2032), Chess GMs, cricket "firsts" |
-| **2020** | 9 | 5.7% | Q88–Q96 | Chess rankings/wins, doping ban, F1, 2024 Paris venue, IPL history |
-| **2019** | 63 | 39.6% | Q97–Q159 | Heavy RBI Grade B / LIC / SBI / IBPS volume: one-liner player-sport mapping, retirements, 2019 CWC & FIFA |
+```
+Year Breakdown:
+ 2019: ██████████████████████████████████████████ 42 Qs (28.8%)
+ 2020: ████████ 8 Qs (5.5%)
+ 2021: ██████████████ 14 Qs (9.6%)
+ 2022: ████████████████████ 20 Qs (13.7%)
+ 2023: █████████████████████ 21 Qs (14.4%)
+ 2024: ██████████ 10 Qs (6.8%)
+ 2025: ███████████████████████████ 27 Qs (18.5%)
+ 2026: ████ 4 Qs (2.7%)
+Total: 146 Qs (100%)
+```
 
-**Key Longitudinal Shifts:**
-* **From Raw Volume to Granular Depth:** 2019 accounted for **39.6%** (63 Qs) of the chapter, dominated by quick one-liner player–sport mappings (e.g., Q102, Q107, Q109, Q127, Q130). From 2021 onward, yearly counts stabilized (9–22 Qs/year), but questions shifted toward **exact ranks, medal tallies, weight categories, and financial sponsorships**.
-* **Rise of Non-Cricket & Para-Sports:** While Cricket remains steady, 2023–2026 papers increasingly test **Para-Athletics** (Q7, Q40), **Archery** (Q1, Q77), **Shooting** (Q20, Q21), **Kho Kho** (Q17, Q18), **Table Tennis** (Q27, Q32, Q51, Q52), and **Chess** (Q30, Q65, Q70, Q73).
-* **Multi-Year Olympic/CWG Horizon:** Examiners routinely test host cities 4–11 years ahead (e.g., Q85 in 2021 asking about Brisbane 2032; Q5 in 2026 asking about Ahmedabad 2030).
+### Evolution of Examiner Focus:
+* **2019–2021 (The Static HQ & Foundation Era):** Heavy concentration on capital cities and headquarters (e.g., Q110, Q120, Q122, Q128, Q136, Q138, Q140, Q142) alongside basic member counts (Q118, Q146) and leadership figures (Q106, Q111).
+* **2022–2024 (Operational Geopolitics & Multilateral Lending):** Geopolitical tensions and crisis management drove questions—NATO exercises and treaties (Q63, Q64, Q66, Q91), multilateral loans for development and pandemic recovery (Q32, Q33, Q54, Q69), and sanctions/FATF grey lists (Q34, Q35, Q56, Q109).
+* **2025–2026 (Expansion Dynamics, Governance & Deep Terminology):** Shifted toward bloc expansions, exact tenure, and multi-agency regulatory frameworks—BRICS new members (Q12, Q31), SCO and ASEAN counts (Q10, Q18), UN tenure lengths (Q6, Q36), climate frameworks (Q4, Q5), and institutional governance (Q16, Q24).
 
 ---
 
 ## 2. Question-Setting Archetypes & Exact Share
 
-Every question in this 159-question dataset falls into one of six distinct archetypes:
+Across all 146 questions, items fall into five distinct archetypes:
 
-### 1. Tournament Winners, Runners-Up, Medal Tallies & Rankings — **46 Qs (28.9%)**
-* **Scope:** Championship winners, defeated finalists, exact medal counts, and world rankings.
-* **Cited Q#s:** Q1, Q2, Q6, Q7, Q11, Q14, Q16, Q18, Q20, Q23, Q33, Q39, Q40, Q41, Q44, Q51, Q56, Q57, Q58, Q61, Q62, Q65, Q66, Q72, Q77, Q83, Q86, Q88, Q90, Q95, Q106, Q111, Q113, Q115, Q117, Q120, Q122, Q123, Q126, Q129, Q131, Q132, Q148, Q150, Q153, Q156.
-* **Trend:** Modern papers go beyond the gold medalist to ask for **India's exact rank** (Q7: 10th), **total medals** (Q6: 19), **weight class** (Q11: 48 kg), or the **losing finalist** (Q2, Q41, Q58).
+```
+┌───────────────────────────────────────────────┬──────┬────────┐
+│ Archetype                                     │ Qs   │ Share  │
+├───────────────────────────────────────────────┼──────┼────────┤
+│ 1. Headquarters & Physical Location           │ 38   │ 26.0%  │
+│ 2. Membership, Blocs & Expansion Dynamics     │ 36   │ 24.7%  │
+│ 3. Multilateral Finance, Loans & Reports      │ 27   │ 18.5%  │
+│ 4. Leadership, Elections, Tenures & Summits   │ 25   │ 17.1%  │
+│ 5. Treaties, Conventions, Frameworks & Logos  │ 20   │ 13.7%  │
+│ Total                                         │ 146  │ 100%   │
+└───────────────────────────────────────────────┴──────┴────────┘
+```
 
-### 2. Player–Sport, Trophy–Sport & Static Rules/Terminology — **35 Qs (22.0%)**
-* **Player/Coach–Sport & Team Rosters (25 Qs):** Q25, Q29, Q32, Q38, Q53, Q74, Q89, Q91, Q92, Q102, Q107, Q108, Q109, Q112, Q118, Q125, Q127, Q130, Q137, Q140, Q141, Q144, Q154, Q155, Q159.
-* **Trophy–Sport & Static Specifications (10 Qs):** Q3 (Irani Cup), Q4 (ISPL vs. domestic), Q8 (Sultan of Johor Cup), Q22 (Dhyan Chand Trophy), Q30 (FIDE titles), Q63 (Chinaman), Q82 (Javelin 800 gm), Q110 (Santosh Trophy), Q136 (Subroto Cup), Q145 (Frank Worrell Trophy).
-* **Trend:** Pure one-liner player mapping peaked in 2019 and has since evolved into **match-the-following** (Q25, Q29, Q38) or **current-static hybrids** triggered by recent news (Q32, Q74, Q89).
+### Archetype Breakdown with Representative Questions:
 
-### 3. Hosts, Venues & Upcoming Multi-Sport Events — **28 Qs (17.6%)**
-* **Scope:** Current and future host cities/countries for Olympics, CWG, Asian Games, World Cups, and domestic Khelo India editions.
-* **Cited Q#s:** Q5, Q10, Q21, Q24, Q26, Q28, Q45, Q48, Q49, Q54, Q59, Q60, Q69, Q71, Q85, Q93, Q96, Q100, Q101, Q103, Q104, Q116, Q119, Q128, Q134, Q139, Q142, Q149.
-* **Trend:** Expect Indian domestic venues (Q26: Rajgir/Raigar, Bihar; Q71: J&K; Q119: Pune; Q149: Cuttack) alongside international host cities (Q5: Ahmedabad 2030; Q10: Milano Cortina 2026).
+* **Archetype 1: Headquarters & Physical Location (38 Qs | 26.0%)**
+  * *Global Standard HQs:* UN Women (Q1: New York), IMO (Q2: London), WADA (Q11: Montreal), IOC (Q13, Q25, Q142: Lausanne), UN-Habitat (Q23, Q132, Q137: Nairobi), WTO (Q27, Q110: Geneva), FATF (Q34: Paris), UNFCCC (Q37: Bonn), Green Climate Fund (Q38: Songdo/Incheon), BIS (Q42: Basel), ITU (Q53: Geneva), WEF (Q55, Q78, Q126: Davos/Cologny), IAEA (Q97, Q136: Vienna), SWIFT (Q98: La Hulpe, Belgium), NDB (Q99: Shanghai), OECD (Q122: Paris), UNESCO (Q138: Paris), Interpol (Q140: Lyon), UN University (Q95: Tokyo).
+  * *Domestic/Statutory Authorities tested in GA:* NALSA (Q3: New Delhi), MPEDA (Q20: Kochi), NGT (Q80: New Delhi), IFSCA (Q85: Gandhinagar), ISA (Q139: Gurugram), NIRDPR (Q145: Hyderabad), TPiE (Q72: Dharamsala).
 
-### 4. Records, "Firsts", Milestones & Retirements — **23 Qs (14.5%)**
-* **Records, Firsts & History (21 Qs):** Q9, Q19, Q34, Q47, Q52, Q55, Q67, Q70, Q73, Q75, Q78, Q81, Q87, Q94, Q99, Q114, Q124, Q135, Q143, Q157, Q158.
-* **Dedicated Retirements (2 Qs, plus 3 in Archetype 2):** Q133 (Sarah Taylor), Q146 (Jenny Gunn) — alongside Q92, Q144, Q159.
-* **Trend:** Examiners heavily favor **"First Indian / First Woman / Youngest"** milestones (Q19, Q52, Q70, Q73, Q81, Q87, Q124, Q157).
+* **Archetype 2: Membership, Blocs & Expansion Dynamics (36 Qs | 24.7%)**
+  * *Bloc Expansion / New Members:* BRICS 10th member Indonesia (Q12), BRICS partners (Q31), EAEU member list (Q9: Russia, Belarus, Kazakhstan, Kyrgyzstan, Armenia).
+  * *Exclusion / Negative Identification:* Not a member of UNSC (Q28: India; Q40), Not in G7 (Q86, Q134: Australia; Q125: Russia), Not in African Union (Q50), ASEAN countries not in G20 (Q60: Malaysia), Not in QUAD (Q74: Pakistan), Not in EU (Q79: UK), Not in BIMSTEC (Q105), Not in BRICS (Q124: Sri Lanka).
+  * *Total Member Headcounts:* ASEAN (Q10: 11 members), UNSC non-permanent (Q17: 10), SCO permanent (Q18: 10), IORA (Q26: 23), NATO count (Q91: 30), BIMSTEC count (Q146: 7), ISA signatories (Q118: 83).
+  * *Withdrawals & Accessions:* US withdrawal from WHO (Q14), Saudi Arabia full FATF membership (Q114).
 
-### 5. Sports Sponsorships, Business, Awards & Governance — **23 Qs (14.5%)**
-* **Sponsorships, Funding & Leagues (12 Qs):** Q12, Q17, Q27, Q35, Q37, Q42, Q43, Q46, Q50, Q80, Q97, Q147.
-* **Awards, Honors & Governance (11 Qs):** Q13, Q15, Q31, Q64, Q68, Q79, Q84, Q105, Q121, Q151, Q152.
-* **Trend:** Very high banking relevance—title sponsors (Amul, SBI, TATA, Indian Oil, Byju's, Hero) and state sponsorships (Odisha for Hockey & Kho Kho: Q17, Q80).
+* **Archetype 3: Multilateral Finance, Loans & Reports (27 Qs | 18.5%)**
+  * *Project Lending & Sanctions:* ADB $200M for SBM 2.0 (Q33), World Bank $1.5B for low carbon energy (Q32), IMF $2.9B facility to Sri Lanka (Q54), ADB & AIIB co-financing APVAX (Q69), ADB $275M for MP piped water (Q107).
+  * *Financial Frameworks & Architecture:* FSAP jointly run by IMF and World Bank (Q16), World Bank largest shareholder USA (Q24), IBRD founding year (Q29: 1944), IDA interest-free loans (Q82), MIGA established 1988 for political risk (Q96), SDR created in 1969 by IMF (Q92), BOND-I by World Bank (Q116).
+  * *Economic Projections & Reports:* IMF GDP projections for India (Q46), WESP report by UN (Q144), UN WPP demographic timelines (Q58).
 
-### 6. Event Format, Inclusions/Exclusions, Mascots & Nicknames — **4 Qs (2.5%)**
-* **Cited Q#s:** Q36 (LA 2028 sports exclusion), Q76 (*Azzurri* nickname), Q98 (Shooting excluded from 2022 CWG), Q138 (*Bing Dwen* mascot).
+* **Archetype 4: Leadership, Elections, Tenures & Summits (25 Qs | 17.1%)**
+  * *Indian Representation & Tenure:* UNHRC term (Q6: 2 years), UN Statistical Commission term (Q36: 4 years), UNESCO 2003 Intangible Cultural Heritage Committee (Q76), ISA Presidency re-election (Q59, Q84), CAG Rajiv Mehrishi as WHO external auditor (Q131), ITU Standing Committee Vice-Chair (Q65).
+  * *Global Institutional Heads:* SAARC Secretary-General (Q19: Md. Golam Sarwar), UNGA 77th President (Q47: Csaba Kőrösi), WHO DG 5-year re-election (Q73: Tedros Adhanom), IMF MD (Q75, Q106: Kristalina Georgieva), UN Secretary-General (Q77: António Guterres), NATO Secretary-General extension (Q64: Jens Stoltenberg), IMF Chief Economist (Q111: Gita Gopinath).
+  * *Summits & Presidency Hosting:* UNTCC Chiefs Conclave 2025 (Q7: India), FEMBoSA Chair (Q22: Bhutan), 35th ASEAN Summit (Q108: Bangkok).
 
----
-
-## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
-
-| Parameter | PO Mains (SBI / IBPS / RRB PO) | Clerk Mains (SBI / IBPS) | RRB Mains / OA (Clerk & PO) |
-| :--- | :--- | :--- | :--- |
-| **Depth & Granularity** | High. Tests **exact dates** (Q10), **weight classes** (Q11), **medal counts** (Q6, Q51), **runner-up nationality** (Q57), and **second-order milestones** (Q1: 2nd Indian to win recurve title; Q52: 1st female paddler at Asian Cup). | Moderate to High. Mixes headline Current Affairs with **specific numbers** (Q7: 10th rank; Q17: Rs 5 cr; Q82: 800 gm javelin; Q85: 3rd Australian city) and **multi-shift static** (Q34, Q67, Q96). | Direct & Accessible. Focuses on **headline winners/hosts** (Q2, Q28, Q39, Q58, Q59, Q60) and **straightforward static** (Q3, Q75, Q76, Q78). |
-| **Question Format** | Heavy on **negation/exclusion** (Q36: LA 2028 *not* added), **sponsorships** (Q27, Q37), **obscure static** (Q53: Gulam Abbas Moontasir), and **new leagues** (Q12: ISPL Majhi Mumbai). | Heavy on **awards & honors** (Q13, Q15, Q68), **national sponsorships** (Q17, Q46, Q50, Q80), and **statement/matching** (Q14, Q25, Q33). | Heavy on **Match-the-Following** (Q29, Q30, Q38, Q61) and **player–sport/style** (Q74: Maana Patel Backstroke; Q125: Jaspal Rana). |
-| **Key Examples** | Q1, Q5, Q6, Q10, Q11, Q12, Q26, Q27, Q36, Q37, Q51–Q53, Q57, Q65, Q87, Q155, Q156 | Q7–Q9, Q13–Q25, Q32–Q35, Q46–Q50, Q66–Q68, Q79–Q86, Q88–Q96, Q149–Q154 | Q2–Q4, Q28–Q31, Q38–Q40, Q58–Q61, Q73–Q78, Q122–Q125 |
-
-*(Note: Regulatory/Insurance exams like RBI Grade B, RBI Assistant, LIC AAO/ADO, and ESIC UDC—prominent in 2019 and 2022–2023—show a distinct tilt toward **International Tennis/Football/Athletics**, **Cricket Retirements** [Q133, Q144, Q146], and **Static Records** [Q135, Q136, Q145].)*
-
----
-
-## 4. Recurring Examiner Traps & Elimination Rules
-
-1. **The "Defeated Finalist" Inversion Trap:**
-   * Examiners routinely ask *who lost* rather than *who won*. Always memorize both finalists in major tournaments.
-   * *Proof:* Q2 (India defeated **South Africa**), Q33 (Netherlands defeated **South Africa**), Q41 (India defeated **England**), Q44 (NZ defeated **England** by 1 run), Q57 (US Open runner-up Casper Ruud's country **Norway**), Q58 (India defeated **Indonesia**), Q62 (PV Sindhu defeated **Busanan**), Q111 (India beat **Singapore**).
-2. **The "Winner vs. Host" Conflation Trap:**
-   * When India wins an international event abroad—or hosts one won by another nation—questions deliberately test the *venue* to catch candidates who only memorized the winner.
-   * *Proof:* Q28 (Indian women won Badminton Asia Team Championship, held in **Malaysia**), Q60 (India won Hockey Asia Cup bronze, held in **Jakarta, Indonesia**), Q26 (Women's Asian Hockey Champions Trophy held at **Rajgir, Bihar**).
-3. **The "NOT / Excluded" Negation Trap:**
-   * Used in both PO Mains and RRB Mains to eliminate superficial readers.
-   * *Proof:* Q4 (*NOT* associated with Indian domestic competitions: **ISPL**), Q36 (*NOT* added in LA 2028: **Billiards**), Q98 (excluded from 2022 CWG: **Shooting**).
-4. **The "Exact Number / Category" Trap:**
-   * Knowing *who* won is no longer enough; PO and Clerk Mains test the exact rank, medal count, weight class, or funding figure.
-   * *Proof:* Q6 (**19** medals), Q7 (**10th** rank), Q11 (**48 kg**), Q17 (**Rs. 5 crore**), Q51 (**3** golds), Q55 (**36** years), Q82 (**800 gm**), Q85 (**3rd** Australian city).
-5. **Elimination Rule for Sponsorships & Static Trophies:**
-   * For **sponsorships**, look for major Indian PSUs, state governments (especially **Odisha** for Hockey/Kho Kho: Q17, Q80), and consumer giants (**Amul, TATA, SBI, Indian Oil, Hero**).
-   * For **static trophies**, associate **Irani/Frank Worrell** with Cricket (Q3, Q145) and **Santosh/Subroto/Dhyan Chand/Sultan of Johor** strictly with Football vs. Hockey (Q8, Q22, Q110, Q136).
-
----
-
-## 5. High-Yield Revision Checklist
-
-* **1. Multi-Sport Event Calendar (Hosts, Mascots & Motto):**
-  * Memorize host cities/dates for **2026 Winter Olympics** (Milano Cortina, Mar 6–15: Q10), **2028 Summer Olympics** (Los Angeles + newly added/excluded sports: Q36, Q59), **2030 Commonwealth Games** (Ahmedabad, Gujarat: Q5), and **2032 Olympics** (Brisbane, 3rd Australian city: Q85).
-* **2. India's Medal Tallies, Ranks & Weight Classes:**
-  * Track exact Indian totals and rankings in **Para Athletics** (Q7, Q40), **Asian U20 Athletics** (Q6), **Archery World Cup** (Q1, Q77), **Shooting Championships** (Q20, Q21), and **Weightlifting** (Q11).
-* **3. Both Finalists of Major World Cups & Cups:**
-  * Cover **ICC Men's/Women's/U-19 World Cups** (Q2, Q14, Q33, Q41), **FIFA Men's/Women's World Cups** (Q39, Q106), **Kho Kho World Cup** (Q18), **Thomas Cup** (Q58), and **Santosh/Ranji/Irani Trophies** (Q3, Q16, Q131).
-* **4. Sports Sponsorships & State Funding:**
-  * Maintain a dedicated list of title sponsors for **WPL, ISL, UTT, Khelo India, Asian Games, and National Teams** (Q17, Q27, Q37, Q42, Q43, Q46, Q50, Q80).
-* **5. "Firsts", Records & Major Awards:**
-  * Prioritize **Khel Ratna / Laureus / ICC Awards / MCC Honorary Memberships** (Q13, Q15, Q31, Q64, Q68) and **"First Indian / First Woman / Youngest"** breakthroughs across Cricket, Chess, Table Tennis, and Mountaineering (Q19, Q52, Q70, Q73, Q87, Q157).
-* **6. Hybrid Static GK (Trophies, Rules & Newly Famous Athletes):**
-  * Revise classic **Trophy–Sport** mappings (Q3, Q8, Q22, Q110, Q136, Q145), **FIDE/Olympic rules & specs** (Q30, Q79, Q82), and **athlete–sport pairs** for trending Indian Olympians/Para-athletes (Q25, Q32, Q38, Q74).
-
----
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
-
-
----
-## FILE: `distilled/kb/document-bf3fcd-ch13-important-days-themes-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Direct Date-to-Day / Day-to-Date Matching — 43 Qs… | Q2: Observance Themes — 16 Qs (20.8%) | Q3: Personality / Birth Anniversary Association — 7 Qs… | Q4: Origin Year / Edition / UN International Year — 5 Qs… | Q5: Host / Chief Guest / Dedication Context — 4 Qs (5.2%) | Q6: Multi-Statement & Consolidated Formats — 2 Qs (2.6%) | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | #11: A. Recurring Examiner Traps | Q1: Same-Date Collision Trap: Examiners exploit dates… | Q2: National vs. International Variant Trap: | Q3: "First Observed" vs. "Annual Date" Trap: Knowing the… | Q4: Slogan Evolution Trap in National Themes: For… | #16: B. Elimination Rules | Q5: High-Yield Revision Checklist -->
-
-# Pattern Analysis: 13. Important Days & Themes (document)
-
-## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
-
-This chapter comprises **77 questions** across banking, insurance, and regulatory exams from 2019 to 2026. While the absolute count peaked in 2019 due to multi-exam coverage (including Prelims and Clerical papers), the topic remains a consistent, low-effort scoring staple in Mains examinations through 2026.
-
-| Exam Year | Question Count | Share of Chapter | Question Range | Dominant Trend |
-| :--- | :---: | :---: | :--- | :--- |
-| **2026** | 3 | 3.9% | Q1–Q3 | Pure static/core UN & National anchor dates (Water, Youth, Human Rights) |
-| **2025** | 10 | 13.0% | Q4–Q13 | Surge in SBI Clerk Mains; mix of new observances (Lokpal, Football) & origin years |
-| **2024** | 3 | 3.9% | Q14–Q16 | Space Day theme, UN International Year (2025), UN awareness dates |
-| **2023** | 5 | 6.5% | Q17–Q21 | Statement-based matching (Q17) & event diplomacy (PBD Chief Guest, dedication) |
-| **2022** | 8 | 10.4% | Q22–Q29 | National/regional days (Bihar Diwas, Janjatiya Gaurav Divas, Pension Day) |
-| **2021** | 9 | 11.7% | Q30–Q38 | Personality-linked days, environment dates, & PBD/Mountain Day themes |
-| **2020** | 8 | 10.4% | Q39–Q46 | Reverse date-to-day questions, anniversary editions, & Vigilance Week theme |
-| **2019** | 31 | 40.3% | Q47–Q77 | Heavy theme testing (10 Qs) & rapid-fire global health/awareness dates |
-| **Total** | **77** | **100%** | **Q1–Q77** | — |
-
-**Key Structural Shift (2019–2026):**
-* **2019–2021 (Theme-Heavy Era):** Examiners frequently paired a date with its official annual theme (e.g., Q50, Q55, Q56, Q58, Q60, Q65, Q67, Q72, Q73, Q76 in 2019; Q31, Q37 in 2021).
-* **2022–2025 (Origin, Debut & Nationalization Shift):** Theme questions narrowed to flagship Indian or UN events (Q8, Q14, Q22), replaced by questions on **first-ever observances** (Q7 Lok Pal Diwas, Q9 World Braille Day, Q26 Janjatiya Gaurav Divas), **historical start years** (Q11 Teacher's Day), and **newly instituted UN days** (Q5, Q12).
-* **2026 (Back to Core Static Anchors):** All three 2026 questions (Q1 World Water Day, Q2 National Youth Day, Q3 Human Rights Day) tested foundational, non-obscure dates without themes.
-
----
-
-## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
-
-Every question in the 77-question set maps cleanly into six distinct examiner archetypes:
-
-1. **Direct Date-to-Day / Day-to-Date Matching — 43 Qs (55.8%)**
-   * *Ask Date for Given Day (37 Qs):* Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q10, Q12, Q16, Q18, Q21, Q23, Q24, Q25, Q26, Q29, Q32, Q33, Q34, Q36, Q38, Q41, Q44, Q46, Q47, Q51, Q52, Q53, Q54, Q57, Q59, Q61, Q62, Q69, Q71, Q77.
-   * *Reverse Ask Day for Given Date (6 Qs):* Q39 (Feb 10, 2019 → World Pulses Day), Q43 (2 April → Autism Awareness Day), Q63 (11 July → World Population Day), Q68 (14 Nov → National Children's Day), Q74 (19 Aug → World Humanitarian Day), Q75 (5 Sep → International Day of Charity).
-2. **Observance Themes — 16 Qs (20.8%)**
-   * Q8 (18th PBD 2025), Q14 (National Space Day 2024), Q22 (World Water Day 2022), Q31 (16th PBD 2021), Q37 (Int'l Mountain Day 2020), Q42 (Vigilance Awareness Week 2020), Q50 (Int'l Youth Day 2019), Q55 (World No Tobacco Day 2019), Q56 (World Environment Day 2019), Q58 (Audiovisual Heritage Day 2019), Q60 (Yoga Day 2019), Q65 (World Teacher's Day 2019), Q67 (Girl Child Day 2019), Q72 (Press Freedom Day 2019), Q73 (Road Safety Week 2019), Q76 (Int'l Day of Happiness 2019).
-3. **Personality / Birth Anniversary Association — 7 Qs (9.1%)**
-   * Q13 (Engineer's Day → Sir M. Visvesvaraya), Q27 (Vigilance Awareness Week → Sardar Vallabhbhai Patel), Q28 (Rashtriya Ekta Diwas → Sardar Vallabhbhai Patel), Q35 (National Doctors Day → Dr Bidhan Chandra Roy), Q40 (National Youth Day → Swami Vivekananda), Q49 (World Students Day → Dr Abdul Kalam), Q64 (Unity Day → Sardar Vallabhbhai Patel).
-4. **Origin Year / Edition / UN International Year — 5 Qs (6.5%)**
-   * Q9 (First World Braille Day → Jan 4, 2019), Q11 (Year India began Teacher's Day on Sep 5), Q15 (UN declared 2025 → Int'l Year of Quantum Science and Technology), Q30 (UN 75th anniversary postal stamp), Q45 (National Air Force Day → 88th Anniversary).
-5. **Host / Chief Guest / Dedication Context — 4 Qs (5.2%)**
-   * Q19 (PBD 2023 Chief Guest → Zaneta Mascarenhas), Q20 (Int'l Day of Education dedicated to → Afghanistan's girls and women), Q48 (World Tourism Day 2019 host → India), Q66 (First World Cotton Day venue → Geneva, Switzerland).
-6. **Multi-Statement & Consolidated Formats — 2 Qs (2.6%)**
-   * Q17 (Statement-type question combining Panchayat Raj Day, Mango Day, Farmer's Day & Science Day).
-   * Q70 (Repco Bank Clerk 2019 consolidated memory dump containing International Nurses Day, World Press Freedom Day theme, Road Safety Week theme, and World Red Cross Day / Henri Dunant alongside unrelated GA items).
+* **Archetype 5: Treaties, Conventions, Frameworks & Logos (20 Qs | 13.7%)**
+  * *Treaties & Foundational Accords:* Paris Agreement threshold (Q4: well below 2°C), Chicago Convention on Civil Aviation (Q45), NATO Washington Treaty (Q66), UNCLOS 1982 (Q71), NATO 75th anniversary (Q39), ILO centenary (Q123).
+  * *Operational Mechanics & Frameworks:* IUCN Congress frequency (Q5: every 4 years), IUCN Red List (Q68), WWF logo (Q67: Giant Panda), G7 minimum global corporate tax (Q89: 15%), WHO Greek alphabet naming for COVID variants (Q90), UNSDGs count (Q130: 17), FATF acronym expansion (Q127: "T" = Task), Qatar Kafala system (Q141).
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-| Parameter | PO Mains / RBI Gr B / LIC AAO | Clerk Mains / Assistant / UDC | RRB (PO & Clerk Mains) |
-| :--- | :--- | :--- | :--- |
-| **Primary Q#s** | Q1, Q3, Q5, Q18, Q19, Q31, Q58, Q61–Q69, Q76 | Q4, Q7–Q14, Q21–Q26, Q29, Q30, Q38–Q57, Q70–Q75, Q77 | Q2, Q6, Q15–Q17, Q27, Q28, Q32–Q37, Q59, Q60 |
-| **Difficulty Profile** | **Niche & Contextual:** Tests obscure UN cultural days (Q5 Intangible Cultural Heritage, Q58 Audiovisual Heritage), host cities (Q66 Geneva), Chief Guests (Q19), and flagship themes (Q31, Q65, Q67, Q76). | **Volume & Historical Depth:** Heavily tests *first-ever* observances (Q7, Q9, Q26, Q39), exact *start years* (Q11), *anniversary editions* (Q30, Q45), and national/state days (Q14, Q24, Q29). | **Core Static & Rural/Env:** Focuses on high-frequency national & environmental days (Q2 Youth, Q6 Women's, Q16 Bee, Q33 Hiroshima, Q34 Tiger, Q35 Doctors, Q36 Population). |
-| **Unique Traps** | Multi-statement matching (Q17 in RRB Scale 1) and dual-concept pairing (date + theme in Q76). | Shift-clustering: SBI Clerk Mains routinely drops 3–4 days questions per shift (Q7–Q9, Q10–Q13, Q43–Q46). | Direct 1-liner recall with occasional UN International Year questions (Q15) or Sardar Patel linkages (Q27, Q28). |
+The data demonstrates clear tier-based stratification in depth, framing, and trap design:
+
+```
+┌──────────────────┬─────────────────────────────┬───────────────────────────────┐
+│ Exam Tier        │ Primary Focus               │ Cognitive Demand              │
+├──────────────────┼─────────────────────────────┼───────────────────────────────┤
+│ SBI PO / IBPS PO │ Structural rules, tenure    │ Multi-statement, obscure      │
+│                  │ periods, financial ratios,  │ partner exclusions, deep      │
+│                  │ exact treaty thresholds     │ development banking arms      │
+├──────────────────┼─────────────────────────────┼───────────────────────────────┤
+│ SBI / IBPS Clerk │ Headquarters, headcounts,   │ Single-fact recall, prominent │
+│                  │ direct bilateral loans,     │ institutional leadership,     │
+│                  │ static foundations          │ negative elimination lists    │
+├──────────────────┼─────────────────────────────┼───────────────────────────────┤
+│ RRB (PO & Clerk) │ Direct capital HQ matching, │ Surface static recall, single │
+│                  │ global agency acronyms,     │ question member count queries │
+│                  │ high-profile summits        │                               │
+└──────────────────┴─────────────────────────────┴───────────────────────────────┘
+```
+
+### 1. SBI PO & IBPS PO Mains:
+* Demands exhaustive structural and operational knowledge rather than simple location matching.
+* *Examples:* 
+  * Q4 (SBI PO 2026): Paris Agreement precise temperature target ("well below 2°C").
+  * Q9 (IBPS PO 2025): Requires memorizing all 5 post-Soviet members of the Eurasian Economic Union (EAEU).
+  * Q36 (IBPS PO 2024): Exact elected tenure for the UN Statistical Commission (4 years: 2024–2027).
+  * Q82 & Q96 (SBI PO 2021/2022): Dissecting World Bank specialized arms (identifying IDA for interest-free concessional windows; MIGA for political risk insurance founded in 1988).
+  * Q31 (SBI PO 2025) & Q60 (SBI PO 2023): Nuanced member distinctions ("Which partner country is NOT..." / "Which ASEAN country is NOT in G20").
+
+### 2. SBI Clerk & IBPS Clerk Mains:
+* Balances standard Static GK (HQs, founding dates) with direct financial events.
+* *Examples:*
+  * Direct headquarters: Q1 (UN Women: New York), Q13/Q25 (IOC: Lausanne), Q23 (UN-Habitat: Nairobi), Q27 (WTO: Geneva), Q42 (BIS: Basel).
+  * Basic institutional parameters: Q24 (Largest World Bank shareholder: USA), Q29 (IBRD established: 1944), Q17 (UNSC non-permanent seats: 10), Q18 (SCO members: 10).
+  * Direct loan project amounts: Q32 (World Bank $1.5B), Q33 (ADB $200M).
+
+### 3. RRB Officer Scale-1 & Office Assistant:
+* High-speed, fact-heavy questions focusing on global agencies, central banks, and anniversaries.
+* *Examples:*
+  * Q2 (IMO HQ: London), Q10 (ASEAN count: 11), Q11 (WADA HQ: Montreal), Q37 (UNFCCC: Bonn), Q38 (Green Climate Fund: Songdo), Q39 (NATO 75th anniversary), Q74 (Not a member of QUAD: Pakistan), Q86 (Not in G7: Australia), Q87 (Singapore Central Bank name).
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-### A. Recurring Examiner Traps
-1. **Same-Date Collision Trap:** Examiners exploit dates shared by two high-frequency observances:
-   * **September 5:** National Teacher's Day (Q11) vs. International Day of Charity (Q44, Q75).
-   * **March 22:** World Water Day (Q1, Q22) vs. Bihar Diwas (Q24).
-   * **November 14:** National Children's Day (Q68) vs. International Diabetes Day (Q69).
-   * **July 1:** National Doctors Day (Q35) vs. GST Day (Q62).
-2. **National vs. International Variant Trap:**
-   * *Youth Day:* National (Jan 12 — Q2, Q40, Q53) vs. International (Aug 12 — theme in Q50).
-   * *Teacher's Day:* National (Sep 5 — Q11) vs. World (Oct 5 — Q52, Q65).
-   * *Tribal Day:* World Tribal Day (Aug 9 — Q46) vs. India's Janjatiya Gaurav Divas (Nov 15 — Q26).
-3. **"First Observed" vs. "Annual Date" Trap:** Knowing the calendar date is insufficient when the examiner pivots to the inaugural year (e.g., Q54 asks World Braille Day's date = Jan 4, while Q9 asks the *year* it was first observed = 2019; Q7 asks Lokpal's *first* Foundation Day = Jan 16, 2025).
-4. **Slogan Evolution Trap in National Themes:** For recurring Indian conventions like Pravasi Bharatiya Divas, themes mirror current government slogans—e.g., 2021's *"Contributing to Aatmanirbhar Bharat"* (Q31) vs. 2025's *"Diaspora's contribution to a Viksit Bharat"* (Q8).
+### Trap 1: The "Not a Member" Distractor Matrix
+* **The Pattern:** Instead of asking who is in a bloc, examiners test candidate confusion between overlapping alliances.
+* **Tested Examples:**
+  * *G7 Distractor:* Australia (Q86, Q134) or Russia (Q125) are routinely inserted. Remember: Australia is in QUAD and G20, but **never G7**; Russia was expelled from G8 in 2014.
+  * *QUAD Distractor:* Inserting regional powers like China (Q112) or Pakistan (Q74). QUAD is strictly USA, India, Japan, Australia.
+  * *UNSC Distractor:* Testing permanent vs. non-permanent status (Q28). India is frequently an option; candidates confuse India's repeated non-permanent terms with permanent P5 status.
+  * *BRICS Distractor:* Inserting regional neighbors like Sri Lanka (Q124).
 
-### B. Elimination Rules
-* **The October 31 / Vigilance Rule:** Any question linking an October/November observance or Unity/Vigilance week to a freedom fighter defaults to **Sardar Vallabhbhai Patel** (Q27, Q28, Q64).
-* **The Recent UN Resolution Rule:** When an unfamiliar day appears (World Football Day Q12, World Pulses Day Q39, World Cotton Day Q66, Intangible Cultural Heritage Q5), check UNGA declarations from the preceding 12–18 months rather than traditional 20th-century UN dates.
-* **The May Cluster Rule:** May carries the highest density of global health/labour/nature dates in this chapter—May 1 (Q77), May 8 (Q38), May 12 (Q47, Q71), May 20 (Q16), May 25 (Q12), May 31 (Q51). Anchor each to its specific week to avoid off-by-one-week errors.
+### Trap 2: Geneva vs. Non-Geneva Swiss Headquarters
+* **The Pattern:** Candidates instinctively pick "Geneva" for any organization in Switzerland.
+* **The Trap:**
+  * *Geneva:* WTO (Q27, Q110), ITU (Q53), WHO, ILO.
+  * *Lausanne:* International Olympic Committee (Q13, Q25, Q142) — tested 3 separate times.
+  * *Basel:* Bank for International Settlements (Q42).
+  * *Cologny / Davos:* World Economic Forum (Q55, Q78, Q126) — registered in Cologny, holds summit in Davos.
+
+### Trap 3: Environmental & Climate Agency Cluster Confusion
+* **The Pattern:** Climate funds and conventions are scattered across non-capital cities; candidates confuse their locations:
+  * UNFCCC is in **Bonn, Germany** (Q37), NOT Berlin or Geneva.
+  * Green Climate Fund (GCF) is in **Songdo, Incheon, South Korea** (Q38), NOT Seoul.
+  * UN-Habitat and UNEP are in **Nairobi, Kenya** (Q23, Q132, Q137), NOT New York or Geneva.
+  * IMO (International Maritime Organization) is in **London, UK** (Q2), NOT a continental European port city.
+
+### Trap 4: World Bank Group Five-Arm Differentiation
+* **The Pattern:** Questions ask for "The World Bank" but test the precise legal affiliate based on function:
+  * Concessional/interest-free loans to poorest nations = **IDA** (Q82).
+  * Political risk insurance / foreign investor guarantees = **MIGA** (Q96).
+  * Commercial debt/reconstruction = **IBRD** (Q29).
+
+### Trap 5: Electoral Tenure Duration Mismatch
+* **The Pattern:** Testing exact elected tenures of India in UN bodies.
+* **The Rules:**
+  * UN Human Rights Council (UNHRC) = **2 years** (Q6) or 3-year standard cycles.
+  * UN Statistical Commission = **4 years** (Q36: 2024–2027).
+  * UNSC Non-Permanent Member = **2 years**.
 
 ---
 
 ## 5. High-Yield Revision Checklist
 
-* [ ] **Flagship UN & Global Dates (Repeated 2+ Times):**
-  * Jan 4: World Braille Day (1st observed: 2019) [Q9, Q54]
-  * Mar 22: World Water Day [Q1, Q22]
-  * May 8: World Red Cross & Red Crescent Day (Henri Dunant) [Q38, Q70]
-  * May 12: International Nurses Day [Q47, Q71]
-  * May 31: World No Tobacco Day [Q51, Q55]
-  * Jul 11: World Population Day [Q36, Q63]
-  * Sep 5: International Day of Charity [Q44, Q75]
-  * Sep 27: World Tourism Day [Q48, Q59]
-  * Oct 5: World Teachers' Day [Q52, Q65]
-  * Oct 11: International Day of the Girl Child [Q21, Q67]
-* [ ] **High-Frequency National Days & Personalities:**
-  * Jan 12: National Youth Day — Swami Vivekananda [Q2, Q40, Q53]
-  * Jan 16: Lok Pal Diwas (1st Foundation Day: 2025) [Q7]
-  * Jan 29: Beating Retreat Ceremony [Q18]
-  * Mar 22: Bihar Diwas [Q24]
-  * Apr 21: Civil Services Day [Q41]
-  * Jun 29: National Statistics Day [Q32]
-  * Jul 1: National Doctors Day (Dr B.C. Roy) & GST Day [Q35, Q62]
-  * Aug 23: National Space Day [Q14]
-  * Sep 5: National Teacher's Day [Q11]
-  * Sep 15: National Engineer's Day — Sir M. Visvesvaraya [Q13]
-  * Oct 8: National Air Force Day [Q45]
-  * Oct 15: World Students Day — Dr A.P.J. Abdul Kalam [Q49]
-  * Oct 31: Rashtriya Ekta Diwas / Unity Day & Vigilance Awareness Week — Sardar Patel [Q27, Q28, Q42, Q64]
-  * Nov 14: National Children's Day (& World Diabetes Day) [Q68, Q69]
-  * Nov 15: Janjatiya Gaurav Divas (1st: 2021) [Q26]
-* [ ] **Recent & Newly Instituted Days (2023–2026 Focus):**
-  * May 20: World Bee Day [Q16]
-  * May 25: World Football Day [Q12]
-  * Sep 23: International Sign Language Day [Q10]
-  * Dec 10: Human Rights Day (UDHR 1948) [Q3]
-  * Dec 20: International Human Solidarity Day [Q4]
-  * UN Day for Intangible Cultural Heritage [Q5] & UN International Year 2025 (Quantum Science & Technology) [Q15]
-* [ ] **Must-Know Themes & Event Context (Current Cycle):**
-  * Pravasi Bharatiya Divas (latest edition theme & Chief Guest) [Q8, Q19, Q31]
-  * National Space Day theme [Q14]
-  * World Water Day, World Environment Day, International Day of Yoga, & Vigilance Awareness Week themes [Q22, Q42, Q56, Q60]
+### A. Non-Obvious Headquarters Quick-Reference
+* [ ] **Songdo (Incheon), South Korea:** Green Climate Fund (GCF) (Q38)
+* [ ] **Bonn, Germany:** UNFCCC (Q37)
+* [ ] **Nairobi, Kenya:** UN-Habitat (Q23, Q132, Q137), UNEP
+* [ ] **Montreal, Canada:** WADA (Q11), ICAO
+* [ ] **Lausanne, Switzerland:** International Olympic Committee (IOC) (Q13, Q25, Q142)
+* [ ] **Basel, Switzerland:** Bank for International Settlements (BIS) (Q42)
+* [ ] **Cologny/Geneva, Switzerland:** World Economic Forum (WEF) (Q55, Q78, Q126)
+* [ ] **London, UK:** International Maritime Organization (IMO) (Q2), Amnesty International
+* [ ] **Lyon, France:** INTERPOL (Q140)
+* [ ] **Tokyo, Japan:** United Nations University (UNU) (Q95)
+* [ ] **Gurugram, India:** International Solar Alliance (ISA) (Q139)
+* [ ] **Madrid, Spain:** UN Tourism / UNWTO (Q83)
+
+### B. Group Membership & Headcounts Reference Table
+* [ ] **EAEU (5 Members):** Russia, Belarus, Kazakhstan, Kyrgyzstan, Armenia (Q9)
+* [ ] **BIMSTEC (7 Members):** Bangladesh, Bhutan, India, Myanmar, Nepal, Sri Lanka, Thailand (Q105, Q146)
+* [ ] **G7 (7 Members):** Canada, France, Germany, Italy, Japan, UK, USA (+ EU non-enumerated) (Q86, Q125, Q133, Q134)
+* [ ] **UNSC Composition:** 5 Permanent (US, UK, France, Russia, China) + 10 Non-Permanent (2-year terms) = 15 total (Q17, Q28, Q40)
+* [ ] **SCO Permanent Members:** 10 members (including recent additions Iran, Belarus) (Q18)
+* [ ] **ASEAN Members:** 11 members (with Timor-Leste in-principle/accession) (Q10)
+* [ ] **IORA Members:** 23 member states (Q26, Q41)
+* [ ] **BRICS Expansions:** Egypt, Ethiopia, Iran, UAE, Saudi Arabia, Indonesia (10th full member, Jan 2025) (Q12, Q31)
+
+### C. Multilateral Development Banks & Financial Frameworks
+* [ ] **FSAP (Financial Sector Assessment Program):** Jointly conducted by IMF + World Bank (Q16)
+* [ ] **World Bank Group Structure:** IBRD (est. 1944) (Q29), IDA (poorest nations, est. 1960) (Q82), IFC (private sector), MIGA (political risk, est. 1988) (Q96), ICSID (arbitration). Largest shareholder: USA (Q24).
+* [ ] **SDR (Special Drawing Rights):** Created in 1969 by IMF; valuation basket: USD, EUR, CNY, JPY, GBP (Q92)
+* [ ] **NDB (New Development Bank / BRICS Bank):** HQ in Shanghai, China (Q70, Q99)
+* [ ] **FATF:** HQ in Paris, France (at OECD HQ) (Q34, Q127); tracks "High-Risk" (Black List) and "Jurisdictions under Increased Monitoring" (Grey List) (Q35, Q109, Q114)
+
+### D. Foundational Treaties & Key Thresholds
+* [ ] **Paris Climate Agreement Target:** Hold global warming to "well below 2°C", pursue 1.5°C (Q4)
+* [ ] **NATO Foundational Accord:** North Atlantic Treaty / Washington Treaty (1949); celebrated 75th anniversary in 2024 (Q39, Q66)
+* [ ] **UNCLOS:** Signed in 1982 (Law of the Sea) (Q71)
+* [ ] **Chicago Convention:** Convention on International Civil Aviation (est. 1944 / ICAO) (Q45)
+* [ ] **Global Minimum Corporate Tax:** 15% rate approved under G7/OECD Pillar Two framework (Q89)
 
 ---
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-3.8-flash:medium`
