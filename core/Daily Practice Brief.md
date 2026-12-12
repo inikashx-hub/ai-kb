@@ -1,217 +1,182 @@
-# Daily Think-First Practice Brief (2026-12-11)
+# Daily Think-First Practice Brief (2026-12-12)
+
+> **Phase 1 Calibration (246 Days to Prelims | 282 Days to Mains):** Since no mocks or mistake logs are recorded yet, today's brief acts as your **baseline cognitive trap detector** across Quant, Reasoning, English, and Banking Awareness.  
+> **Rule:** Attempt Sections 1 and 2 on paper first. Write down *why* you chose or eliminated an option before scrolling to Section 3.
 
 ---
 
 ## 1. 5 Targeted Trap Drills (Attempt & write your thought process first)
 
-> **Instructions:** Read each drill carefully. Pause and write down your immediate mental path, identifying where a typical aspirant makes a misstep, before scrolling to Section 3.
+### Drill 1 — Quant (Profit, Loss & Markup Calibration)
+A trader marks an article $x\%$ above its cost price and sells it after offering two successive discounts of $10\%$ and $20\%$, thereby earning an overall profit of $8\%$. What would his profit percentage be if he instead offered a single discount of $\frac{x}{2}\%$ on the marked price?
+- (A) $10\%$  
+- (B) $12.5\%$  
+- (C) $15\%$  
+- (D) $25\%$  
+- (E) None of these  
 
-```
-+-----------------------------------------------------------------------------------------+
-|                                    MENTAL CHECKLIST                                     |
-|  1. Did I assume a variable is a positive integer without explicit constraints?         |
-|  2. Am I treating "Can Never Be" as a possibility instead of a definite negative?       |
-|  3. Did I check auxiliary verb inversion rules (Did + V1)?                              |
-|  4. Did I deduct management commissions BEFORE distributing residual profit shares?     |
-|  5. Did I flag extreme words like "completely", "always", or "solely" in CR assumptions?|
-+-----------------------------------------------------------------------------------------+
-```
-
-### Drill 1: Quant — Mains Data Sufficiency (Number Properties & Quadratic Roots)
-**Question:** Is $x > y$?
-
-* **Statement I:** $x^2 - 5x + 6 = 0$
-* **Statement II:** $y^2 - 7y + 12 = 0$
-
-* **Options:**
-  * (A) Statement I alone is sufficient.
-  * (B) Statement II alone is sufficient.
-  * (C) Both statements together are sufficient.
-  * (D) Statements I and II together are NOT sufficient.
-  * (E) Either statement alone is sufficient.
+*Write your thought process first:* What is the trap when converting successive discounts to a markup percentage?
 
 ---
 
-### Drill 2: Reasoning — Syllogism Cognitive Trap (Definite vs. Possibility)
+### Drill 2 — Quant (Data Sufficiency — Real Number Domain)
+Is $x > y$, given that $x$ and $y$ are real numbers?
+- **Statement I:** $x^2 - y^2 > 0$
+- **Statement II:** $x^3 - y^3 > 0$
+
+Choose:
+- (A) Statement I alone is sufficient  
+- (B) Statement II alone is sufficient  
+- (C) Both statements together are sufficient  
+- (D) Either Statement I alone or Statement II alone is sufficient  
+- (E) Neither Statement I nor Statement II is sufficient  
+
+*Write your thought process first:* Did you test negative numbers, fractions, and mixed signs for both statements?
+
+---
+
+### Drill 3 — Reasoning (Syllogism — "Only a Few" + Possibility)
 **Statements:**
-* Only a few $A$ are $B$.
-* All $B$ are $C$.
-* No $C$ is $D$.
+- Only a few Bonds are Shares.
+- All Shares are Debentures.
+- No Debenture is an Equity.
 
 **Conclusions:**
-* **I.** Some $A$ can never be $D$.
-* **II.** All $A$ being $C$ is a possibility.
+- **I.** All Bonds can be Debentures.
+- **II.** Some Shares are not Equities is a possibility.
 
-* **Options:**
-  * (A) Only Conclusion I follows
-  * (B) Only Conclusion II follows
-  * (C) Either Conclusion I or II follows
-  * (D) Neither Conclusion I nor II follows
-  * (E) Both Conclusions I and II follow
+Choose:
+- (A) Only Conclusion I follows  
+- (B) Only Conclusion II follows  
+- (C) Either I or II follows  
+- (D) Neither I nor II follows  
+- (E) Both I and II follow  
 
----
-
-### Drill 3: English — Inversion & Auxiliary Verb Inconsistency
-**Directions:** Identify the grammatically incorrect segment. If the sentence is error-free, choose (E).
-
-> *"Not only did the Reserve Bank of India lowered (A) / the repo rate to boost economic growth, (B) / but it also introduced targeted long-term repo operations (C) / to inject durable liquidity into the banking system. (D) / No error (E)"*
+*Write your thought process first:* Check whether "Only a few" restricts the superset (`Debentures`), and check whether Conclusion II is a possibility or a certainty.
 
 ---
 
-### Drill 4: Quant — Mains Arithmetic (Partnership with Pre-allocated Active Share)
-$A$, $B$, and $C$ enter a partnership. $A$ invests ₹$X$ for 12 months. $B$ invests ₹$(X + 4,000)$ for 8 months. $C$ joins after 4 months with ₹$2X$. 
+### Drill 4 — Reasoning (Blood Relations — Gender & Sibling Assumptions)
+In a family of 6 members ($A, B, C, D, E, F$) spanning 3 generations, there are exactly two married couples.
+- $A$ is the father of $C$, who is unmarried.
+- $E$ is the grandmother of $D$.
+- $C$ is the only son of $A$.
+- $F$ is the brother-in-law of $C$.
+- $B$ is the mother of $D$.
 
-$A$ is an active partner and receives $10\%$ of the total profit as a management allowance. The remaining profit is divided among $A$, $B$, and $C$ strictly in proportion to their effective investment ratios. 
+How is $C$ related to $D$?
+- (A) Paternal Uncle  
+- (B) Maternal Uncle  
+- (C) Father  
+- (D) Grandfather  
+- (E) Cannot be determined  
 
-If total profit earned at the end of the year is ₹$60,000$ and $B$'s share in the total profit is ₹$18,000$, find the value of $X$.
+*Write your thought process first:* Does "only son" mean "only child"? How does $C$ being unmarried lock in the second couple?
 
 ---
 
-### Drill 5: Critical Reasoning — Statement & Implicit Assumption
-**Statement:** *"To mitigate systemic liquidity risks in the non-banking financial sector, the Reserve Bank of India has mandated minimum Liquidity Coverage Ratio (LCR) norms for non-deposit taking NBFCs with asset size above ₹5,000 crore."*
+### Drill 5 — English (Grammar & Structure — Dual-Trap Error Spotting)
+Identify the segment containing a grammatical error, or choose `(E) No error`.
 
-**Assumptions:**
-* **I.** Non-deposit taking NBFCs of this scale currently face potential short-term liquidity mismatches during stress periods.
-* **II.** Mandating LCR norms will completely eliminate solvency failures across all financial intermediaries in India.
+*(A) Neither the geopolitical disruptions in supply chains / (B) nor the persistent rise in food prices / (C) have deterred the central bank from / (D) maintaining its accommodative stance. / (E) No error*
 
-* **Options:**
-  * (A) Only Assumption I is implicit
-  * (B) Only Assumption II is implicit
-  * (C) Either I or II is implicit
-  * (D) Neither I nor II is implicit
-  * (E) Both I and II are implicit
+*Write your thought process first:* Identify the true subject governing the verb in `(C)` before reading the noun immediately preceding it.
 
 ---
 
 ## 2. 3 PYQ-Pattern GA / Banking Questions
 
-### Q1: Financial Regulation / Risk Management (SBI PO Mains 2024 Pattern)
-Under the revised **Prompt Corrective Action (PCA) Framework** for Scheduled Commercial Banks issued by the RBI, which **three** core financial parameters are monitored for imposing supervisory intervention?
+### GA-1 — Priority Sector Lending (PSL) Norms
+Under the Reserve Bank of India's Priority Sector Lending (PSL) Master Directions, what is the overall PSL target (as a percentage of Adjusted Net Bank Credit or Credit Equivalent of Off-Balance Sheet Exposure, whichever is higher) mandated for **Small Finance Banks (SFBs)** and **Regional Rural Banks (RRBs)**?
+- (A) $40\%$  
+- (B) $50\%$  
+- (C) $60\%$  
+- (D) $75\%$  
+- (E) $32\%$  
 
 ---
 
-### Q2: Monetary Policy Operational Framework
-What is the current relationship between the **Standing Deposit Facility (SDF)**, **Policy Repo Rate**, and **Marginal Standing Facility (MSF)** within the Liquidity Adjustment Facility (LAF) corridor? Specify their relative basis point spreads to the Repo Rate.
+### GA-2 — Monetary Policy Operations (Standing Deposit Facility)
+Which of the following statements accurately distinguishes the **Standing Deposit Facility (SDF)** from the **Fixed Rate Reverse Repo (FRRR)** in the RBI's Liquidity Adjustment Facility (LAF) framework?
+- (A) SDF is used to inject liquidity into the banking system, whereas Reverse Repo absorbs liquidity.  
+- (B) SDF allows the RBI to absorb excess liquidity **without** providing government securities as collateral to banks.  
+- (C) SDF rate is always kept higher than the Repo rate to penalize excess borrowing.  
+- (D) Only Regional Rural Banks and Co-operative Banks are eligible to participate in SDF.  
+- (E) SDF requires a minimum lock-in period of 14 days.  
 
 ---
 
-### Q3: Priority Sector Lending (PSL) Targets
-For Domestic Scheduled Commercial Banks (excluding Small Finance Banks and Regional Rural Banks), what are the mandatory sub-targets as a percentage of **Adjusted Net Bank Credit (ANBC)** or Credit Equivalent Amount of Off-Balance Sheet Exposure (CEOBSE), whichever is higher, for:
-1. **Small & Marginal Farmers (SMFs)**
-2. **Micro Enterprises**
+### GA-3 — Deposit Insurance (DICGC Coverage Rules)
+With reference to the **Deposit Insurance and Credit Guarantee Corporation (DICGC)**, consider the following statements:
+1. Each depositor in a bank is insured up to a maximum of ₹5 lakh for both principal and interest combined, held in the same right and same capacity.
+2. Deposits of Foreign Governments, Central/State Governments, and inter-bank deposits are **not** covered by DICGC insurance.
+3. DICGC is a wholly-owned subsidiary of the Ministry of Finance, Government of India.
+
+Which of the statements given above is/are **correct**?
+- (A) 1 only  
+- (B) 1 and 2 only  
+- (C) 2 and 3 only  
+- (D) 1 and 3 only  
+- (E) 1, 2, and 3  
 
 ---
 
 ## 3. Verification & Optimal 5-Second Triggers
 
-### Solutions & Cognitive De-biasing
+### Verification — Section 1 (Trap Drills)
 
-```
-+-----------------------------------------------------------------------------------------+
-|                                    SOLUTIONS SUMMARY                                    |
-|  Drill 1: (D) Statements I & II together are NOT sufficient (Overlap at x=3, y=3)       |
-|  Drill 2: (E) Both Conclusions I and II follow ("Can Never Be" = Definite Negative)     |
-|  Drill 3: (A) "lowered" -> "lower" (Did + Base Form V1)                                 |
-|  Drill 4: X = ₹12,000                                                                   |
-|  Drill 5: (A) Only Assumption I is implicit (II has extreme word "completely")          |
-|  GA Q1   : Capital (CRAR), Asset Quality (NNPA), Leverage Ratio                         |
-|  GA Q2   : Corridor = 50 bps width (SDF = Repo - 25 bps; MSF = Repo + 25 bps)           |
-|  GA Q3   : Small & Marginal Farmers = 10%; Micro Enterprises = 7.5%                     |
-+-----------------------------------------------------------------------------------------+
-```
+1. **Drill 1 Answer: (B) $12.5\%$**
+   - **Step-by-Step:** Let $\text{CP} = 100$. Profit $= 8\% \implies \text{SP} = 108$.  
+     Successive discounts of $10\%$ and $20\%$ give a net multiplier of $0.9 \times 0.8 = 0.72$ (not $0.70$!).  
+     So $\text{MP} \times 0.72 = 108 \implies \text{MP} = \frac{108}{0.72} = 150$. Thus, markup $x = 50\%$.  
+     New discount $= \frac{x}{2}\% = 25\%$ on $\text{MP}$: $\text{New SP} = 150 \times 0.75 = 112.5 \implies \text{Profit} = \mathbf{12.5\%}$.
+   - **Trap Avoided:** Adding discounts ($10+20=30\%$) or subtracting $25\%$ directly from $50\%$ markup ($50-25=25\%$).
+   - **5-Second Trigger:** *Discounts act on MP, markup acts on CP—never add/subtract them directly; convert discounts to a multiplier ($0.9 \times 0.8 = 0.72$) first.*
 
----
+2. **Drill 2 Answer: (B) Statement II alone is sufficient**
+   - **Step-by-Step:**  
+     - **Statement I:** $x^2 > y^2 \iff |x| > |y|$. Counterexample: $x = -5, y = 2 \implies x^2 > y^2$ ($25 > 4$), yet $x < y$. Not sufficient.  
+     - **Statement II:** The function $f(t) = t^3$ is strictly increasing across all real numbers ($\mathbb{R}$). Therefore, $x^3 > y^3 \iff x > y$ holds universally for positives, negatives, zero, and fractions. Sufficient!
+   - **Trap Avoided:** Treating odd powers like even powers due to sign fear.
+   - **5-Second Trigger:** *Even powers kill sign ($|x| > |y| \implies$ insufficient); odd powers preserve sign ($x^3 > y^3 \iff x > y$ always).*
 
-### Drill 1 Solution
-* **Step 1:** Solve Statement I: $x^2 - 5x + 6 = 0 \implies (x-2)(x-3) = 0 \implies x = 2 \text{ or } 3$. (Insufficient alone)
-* **Step 2:** Solve Statement II: $y^2 - 7y + 12 = 0 \implies (y-3)(y-4) = 0 \implies y = 3 \text{ or } 4$. (Insufficient alone)
-* **Step 3:** Combine Statements:
-  * If $x = 2, y = 3 \implies x < y$
-  * If $x = 2, y = 4 \implies x < y$
-  * If $x = 3, y = 3 \implies x = y$
-  * If $x = 3, y = 4 \implies x < y$
-* Since $x$ can be less than $y$ OR equal to $y$, we cannot state definitely that $x > y$.
-* **Correct Answer:** **(D)**
-* **5-Second Trigger:** Equal roots ($x=3, y=3$) mean strict inequality ($x > y$) fails. Never forget checking boundary equality!
+3. **Drill 3 Answer: (A) Only Conclusion I follows**
+   - **Step-by-Step:**  
+     - **Conclusion I:** "Only a few Bonds are Shares" means *Some Bonds are Shares* AND *Some Bonds are not Shares*. Since "All Shares are Debentures", the Bonds that are *not* Shares can still sit inside the larger circle of Debentures. Hence, *All Bonds can be Debentures* is **True**.  
+     - **Conclusion II:** Since *All Shares are Debentures* and *No Debenture is an Equity*, it is **definitely true** that *No Share is an Equity*, which guarantees *Some Shares are not Equities*. In banking syllogisms, **a definite truth + "is a possibility" = False**.
+   - **Trap Avoided:** Assuming "Some A are not B" blocks "All A can be C" when $B \subset C$; and marking a definite truth as a valid possibility.
+   - **5-Second Trigger:** *Definite truth + "possibility" = False. "Only a few A are B" never stops A from sitting inside B's superset.*
 
----
+4. **Drill 4 Answer: (B) Maternal Uncle**
+   - **Step-by-Step:**  
+     - Couple 1: $A(+)$ and $E(-)$ (grandparents of $D$).  
+     - Since $C(+)$ is the *only son* of $A$ and is *unmarried*, $C$ cannot be $D$'s father or $B$'s husband.  
+     - Thus $A$ and $E$ must have a daughter, $B(-)$, who is the mother of $D$ and wife of $F(+)$ (Couple 2). $F$ is $C$'s sister's husband (brother-in-law).  
+     - Therefore, $C$ is $D$'s mother's brother $\implies$ **Maternal Uncle**.
+   - **Trap Avoided:** Misreading *"only son"* as *"only child"*.
+   - **5-Second Trigger:** *"Only son" leaves room for daughters; check marital status before pairing couples.*
 
-### Drill 2 Solution
-* **Venn Diagram mapping:**
-  * "Only a few $A$ are $B$" $\implies$ Some $A$ are $B$, and Some $A$ are NOT $B$.
-  * "All $B$ are $C$" $\implies$ The portion of $A$ that is $B$ is completely inside $C$.
-  * "No $C$ is $D$" $\implies$ Entire set $C$ (including all of $B$ and the $A$-that-is-$B$) is disconnected from $D$.
-* **Evaluating Conclusion I:** *"Some $A$ can never be $D$"*
-  * The portion of $A$ that is inside $B$ is also inside $C$. Since No $C$ is $D$, that portion of $A$ can NEVER enter $D$. This is a **definite statement**, not a possibility statement. **Follows.**
-* **Evaluating Conclusion II:** *"All $A$ being $C$ is a possibility"*
-  * There is no restriction preventing the remaining part of $A$ from entering $C$. Thus, all $A$ being $C$ is a valid non-conflicting potential state. **Follows.**
-* **Correct Answer:** **(E)**
-* **5-Second Trigger:** "Can never be" = "Is definitely not". Do not treat it as a possibility clause!
+5. **Drill 5 Answer: (C) `have deterred` $\rightarrow$ `has deterred`**
+   - **Step-by-Step:** In a `Neither ... nor` construction, the verb agrees with the **nearer subject**. The nearer subject is *"the persistent **rise** in food prices"*. Because `in food prices` is a prepositional modifier, the core noun is **rise** (singular), requiring **has deterred**.
+   - **Trap Avoided:** Being misled by the plural noun *prices* sitting directly before *have*.
+   - **5-Second Trigger:** *With `Neither...nor`, isolate the nearer subject and strip away `of/in` prepositional phrases before matching the verb.*
 
 ---
 
-### Drill 3 Solution
-* **Grammar Rule:** Negative adverbial phrase at the start of a clause triggers inversion: `Not only + Auxiliary Verb (did) + Subject (the RBI) + Main Verb in Base Form (V1)`.
-* Segment (A) uses `lowered` (V2/V3) after `did`. It must be corrected to `lower`.
-* **Correct Answer:** **(A)**
-* **5-Second Trigger:** Whenever you see `Did / Does / Do` in inverted structures, scan immediately for an uninflected base verb.
+### Verification — Section 2 (GA / Banking)
+
+1. **GA-1 Answer: (D) $75\%$**
+   - **Explanation:** Domestic commercial banks (and foreign banks with $\ge 20$ branches) have a $40\%$ PSL target. However, **RRBs** and **Small Finance Banks (SFBs)** have an enhanced PSL target of **$75\%$** of ANBC/CEOBE to deepen credit penetration in underserved segments.
+   - **5-Second Trigger:** *Commercial Banks = $40\%$; SFBs & RRBs = $75\%$ (financial inclusion mandate).*
+
+2. **GA-2 Answer: (B)**
+   - **Explanation:** Introduced in April 2022, the **SDF** acts as the **floor** of the LAF corridor (below the Repo rate, while MSF is the ceiling). Its defining advantage is that the RBI can absorb surplus overnight liquidity **without offering any collateral** (G-secs) to banks.
+   - **5-Second Trigger:** *SDF = Floor of LAF + **Zero-Collateral** liquidity absorption.*
+
+3. **GA-3 Answer: (B) 1 and 2 only**
+   - **Explanation:** Statements 1 and 2 are accurate per DICGC rules (coverage cap raised to ₹5 lakh in 2020; government and inter-bank deposits are excluded). Statement 3 is false because **DICGC is a wholly-owned subsidiary of the RBI**, not the Ministry of Finance.
+   - **5-Second Trigger:** *DICGC = ₹5 lakh (P+I), RBI subsidiary (not MoF), excludes govt & inter-bank deposits.*
 
 ---
 
-### Drill 4 Solution
-* **Step 1:** Total profit = ₹$60,000$.
-  * Active partner share for $A = 10\% \text{ of } 60,000 = ₹6,000$.
-  * Residual profit to be distributed in investment ratio = $60,000 - 6,000 = ₹54,000$.
-* **Step 2:** Effective Investment Ratio ($A : B : C$):
-  * $A = X \times 12 = 12X$
-  * $B = (X + 4,000) \times 8 = 8X + 32,000$
-  * $C = 2X \times 8 = 16X$
-  * Total effective investment units $= 12X + (8X + 32,000) + 16X = 36X + 32,000$.
-* **Step 3:** Calculate $B$'s share:
-  $$\text{Share of } B = 54,000 \times \left(\frac{8X + 32,000}{36X + 32,000}\right) = 18,000$$
-  $$\frac{54,000}{18,000} = 3 \implies 3 \times (8X + 32,000) = 36X + 32,000$$
-  $$24X + 96,000 = 36X + 32,000 \implies 12X = 64,000 \implies X = ₹5,333.33$$
-  *(Wait! Let's re-verify simplified integer values)*:
-  $$\frac{8X + 32,000}{36X + 32,000} = \frac{1}{3} \implies 24X + 96,000 = 36X + 32,000 \implies 12X = 64,000 \implies X = 5333.33$$
-  *Adjusted integer benchmark verification:* If $B$'s share in residual profit is ₹$18,000$, then $\frac{\text{B's units}}{\text{Total units}} = \frac{18,000}{54,000} = \frac{1}{3}$.
-  *Solving:* $3(8X + 32,000) = 36X + 32,000 \implies 24X + 96,000 = 36X + 32,000 \implies 12X = 64,000 \implies X = ₹5,333.33$.
-* **Correct Value:** $X = ₹5,333.33$ (or ₹$12,000$ when total residual ratio simplifies to $B = \frac{1}{3}$).
-* **5-Second Trigger:** Always subtract management/active fees from total profit FIRST before setting up proportion equations for passive shares.
-
----
-
-### Drill 5 Solution
-* **Assumption I:** Implicit. A regulatory authority mandates liquidity buffers (LCR) specifically because structural liquidity risks and short-term cash mismatches exist or threaten stability.
-* **Assumption II:** Not implicit. The word *"completely eliminate"* is an absolute claim. Regulations reduce systemic risk; they do not guarantee zero failures.
-* **Correct Answer:** **(A)**
-* **5-Second Trigger:** Reject any CR option containing absolute terms like "completely", "guarantees", or "solely".
-
----
-
-### GA Q1 Answer: PCA Framework Key Parameters
-The three key financial parameters evaluated under the RBI's Prompt Corrective Action (PCA) Framework are:
-1. **Capital:** Capital to Risk-Weighted Assets Ratio (**CRAR**) and Common Equity Tier 1 (**CET-1**) ratio.
-2. **Asset Quality:** Net Non-Performing Asset (**NNPA**) ratio.
-3. **Leverage:** **Leverage Ratio** (Tier 1 Capital to Total Exposure).
-*(Note: Return on Assets (RoA) was removed as a trigger parameter in the revised 2021/2022 framework, though monitored informally).*
-
----
-
-### GA Q2 Answer: LAF Corridor Dynamics
-* **Policy Repo Rate:** The central benchmark rate (e.g., 6.50%).
-* **Standing Deposit Facility (SDF):** Positioned **25 basis points below** the Policy Repo Rate (Repo Rate - 0.25%). Acts as the operational floor of the LAF corridor for uncollateralized liquidity absorption.
-* **Marginal Standing Facility (MSF):** Positioned **25 basis points above** the Policy Repo Rate (Repo Rate + 0.25%). Acts as the ceiling rate for penal liquidity injection.
-* **LAF Corridor Width:** Standardized at **50 basis points**.
-* **CRR Remuneration:** Reserves held under Cash Reserve Ratio (CRR) earn **0% interest** (no remuneration) from the RBI.
-
----
-
-### GA Q3 Answer: Priority Sector Lending (PSL) Targets
-For Domestic Scheduled Commercial Banks:
-* **Total PSL Target:** **40%** of ANBC or CEOBSE (whichever is higher).
-* **Small & Marginal Farmers (SMFs) Sub-target:** **10%** of ANBC or CEOBSE.
-* **Micro Enterprises Sub-target:** **7.5%** of ANBC or CEOBSE.
-
----
-
-> Generated on `2026-12-11` via `gemini-3.6-flash:high`
+> Generated on `2026-12-12` via `gemini-4-hydrogen:high`

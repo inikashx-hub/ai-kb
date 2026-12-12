@@ -1,111 +1,4 @@
-# Subject Pack: distilled-kb-patterns (Part 8/14 · Oldest-First)
-
-
----
-## FILE: `distilled/kb/document-bf3fcd-ch09-mous-partnerships-acq-a13df2-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Banking, Fintech & Insurance Partnerships — 42 Qs… | Q2: Bilateral/Multilateral Agreements, Trade Deals & MDB… | Q3: Corporate, Defence, Energy & Tech Partnerships — 24… | Q4: M&A, Equity Stakes, Bank Amalgamations & Rebranding… | Q5: Govt–Academia–Institutional Collaborations &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Swapped PSB / DFI Pair" Trap | Q2: The "Multilateral Lender Role" Trap (World Bank vs… | Q3: The "Parent Group vs. Operating Subsidiary" Trap | Q4: The "Similar Trade Pact / Acronym" Trap | Q5: The "Second-Order Metric" Trap (Cost, Tenure, or… | Q5: High-Yield Revision Checklist -->
-
-# Pattern Analysis: 9. MoUs, Partnerships & Acquisitions (document)
-
-## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
-
-Chapter 9 comprises **135 questions** across 2019–2026, making it one of the highest-yielding Current Affairs chapters in banking and regulatory Mains exams.
-
-| Year | Q Count | Share | Q# Range | Dominant Thematic Focus |
-| :--- | :---: | :---: | :---: | :--- |
-| **2026** | 6 | 4.4% | Q1–Q6 | RBI 9.99% equity caps, PSB–defence/AI/M&A MoUs, UPI merchant expansion |
-| **2025** | 18 | 13.3% | Q7–Q24 | Defence/shipbuilding indigenization, IIT/NITI tech portals, ADB loans, CEPA/ECTA |
-| **2024** | 16 | 11.9% | Q25–Q40 | Green/blue finance ($500M IFC lines), PSB–DFI co-lending, critical minerals, UPI |
-| **2023** | 24 | 17.8% | Q41–Q64 | EV financing ($1B SIDBI–WB), Tata Group restructuring, decarbonization, FTAs |
-| **2022** | 15 | 11.1% | Q65–Q79 | Mega M&As (ZEE–Sony, HSBC–L&T), corporate rebranding, EVs, sports tie-ups |
-| **2021** | 18 | 13.3% | Q80–Q97 | Insurtech/fintech tie-ups, EV manufacturing, social impact bonds, rebranding |
-| **2020** | 9 | 6.7% | Q98–Q106 | PSB mega-amalgamation, ed-tech/skill tie-ups, healthcare/infra acquisitions |
-| **2019** | 29 | 21.5% | Q107–Q135 | Bank/NBFC mergers, ADB/World Bank state loans, co-branded cards, sponsorships |
-
-**Structural Shift (2019 → 2026):**
-* **2019–2020** prioritized domestic bank amalgamations (Q98, Q120, Q128, Q130), state-level ADB/World Bank infra loans (Q110, Q111, Q134), and brand ambassador/sports tie-ups (Q118, Q119, Q123).
-* **2021–2023** pivoted sharply toward **EV ecosystems** (Q53, Q55, Q66, Q69, Q85, Q90), **corporate consolidation & rebranding** (Q56, Q72, Q75, Q79, Q92), and **bilateral FTAs** (Q41, Q57).
-* **2024–2026** reflects India’s strategic priorities: **UPI globalization via NIPL** (Q3, Q20, Q36), **defence & space co-production** (Q8, Q15, Q21, Q27, Q39), **critical minerals** (Q35), **green/renewable co-lending** (Q28, Q37, Q38), and **AI/digital public infrastructure** (Q6, Q11).
-
----
-
-## 2. Question-Setting Archetypes & Exact Share
-
-All 135 questions fall into five distinct archetypes:
-
-1. **Banking, Fintech & Insurance Partnerships — 42 Qs (31.1%)**
-   * *Scope:* Co-branded credit cards, co-lending MoUs, bancassurance, UPI cross-border tie-ups, and AI/digital banking collaborations.
-   * *Exact Q#s:* Q2, Q3, Q5, Q6, Q7, Q12, Q19, Q20, Q22, Q25, Q34, Q36, Q37, Q38, Q44, Q47, Q49, Q51, Q53, Q55, Q69, Q70, Q73, Q78, Q82, Q84, Q87, Q88, Q90, Q99, Q100, Q102, Q105, Q108, Q123, Q124, Q126, Q127, Q129, Q131, Q133, Q135.
-
-2. **Bilateral/Multilateral Agreements, Trade Deals & MDB Loans — 30 Qs (22.2%)**
-   * *Scope:* FTAs (CEPA/ECTA), World Bank/ADB/IFC loan lines, ISRO international pacts, and country-to-country mineral/agri/defence MoUs.
-   * *Exact Q#s:* Q4, Q8, Q9, Q13, Q16, Q17, Q18, Q23, Q24, Q27, Q28, Q32, Q35, Q39, Q41, Q57, Q60, Q76, Q80, Q81, Q83, Q95, Q97, Q104, Q107, Q110, Q111, Q122, Q125, Q134.
-
-3. **Corporate, Defence, Energy & Tech Partnerships — 24 Qs (17.8%)**
-   * *Scope:* B2B manufacturing JVs, aviation/defence production transfers, decarbonization pacts, IT contracts, and unicorn/infra deals.
-   * *Exact Q#s:* Q15, Q21, Q26, Q29, Q33, Q42, Q46, Q48, Q50, Q58, Q59, Q61, Q62, Q66, Q71, Q85, Q86, Q89, Q106, Q109, Q113, Q114, Q116, Q117.
-
-4. **M&A, Equity Stakes, Bank Amalgamations & Rebranding — 22 Qs (16.3%)**
-   * *Scope:* RBI-approved bank stake acquisitions (up to 9.99%), CCI merger approvals, PSU/bank amalgamations, IPO stake sales, and brand renamings.
-   * *Exact Q#s:* Q1, Q30, Q43, Q56, Q63, Q64, Q65, Q72, Q74, Q75, Q77, Q79, Q92, Q93, Q98, Q101, Q112, Q115, Q120, Q128, Q130, Q132.
-
-5. **Govt–Academia–Institutional Collaborations & Sports/Brand Sponsorships — 17 Qs (12.6%)**
-   * *Scope:* Ministries/NITI Aayog partnering with IITs/IISc/universities, ed-tech tie-ups, and BCCI/IOA/marathon sponsorships.
-   * *Exact Q#s:* Q10, Q11, Q14, Q31, Q40, Q45, Q52, Q54, Q67, Q68, Q91, Q94, Q96, Q103, Q118, Q119, Q121.
-
----
-
-## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
-
-| Exam Tier | Q Count (Share) | Question Complexity & Examiner Focus |
-| :--- | :---: | :--- |
-| **PO Mains** *(IBPS PO, SBI PO, RRB PO/Scale 1)* | **53 Qs (39.3%)** | **Granular & Quantitative:** Tests exact stake caps (Q1, Q43: 9.99%; Q74: 6%), deal valuations (Q75: $425M; Q71: ₹60,000 cr; Q132: ₹31 cr), loan amounts & program names (Q23: $350M ADB SMILE; Q28: $500M Axis–IFC; Q32: $500M HDFC–IFC), statement-based MoUs (Q62: IBM–IndiaAI), and JV founding partners (Q131: RXIL). |
-| **Clerk Mains** *(SBI Clerk, IBPS Clerk, RRB Clerk/OA)* | **60 Qs (44.4%)** | **Direct Partner Identification:** One-liner "Who partnered with whom?" format focusing on flagship portals/initiatives (Q11: IIT Madras VISTAAR; Q8: ISRO–ESA; Q21: TASL–Dassault; Q36: GPay–NPCI), PSB–DFI co-lending (Q37, Q38), FTAs (Q16, Q57), and sponsorships (Q14, Q40). Occasionally tests exact counts/costs (Q13: ₹391 cr; Q56: 7 firms). |
-| **RRB** *(Subset of PO/Clerk above: 8 PO + 9 Clerk/OA)* | **17 Qs (12.6%)** | **Rural, Agri, MSME & Domestic Focus:** Heavily skewed toward rural/SHG financing (Q32), agri-tech & cooperatives (Q30: IFFCO; Q48: Amazon Kisan–ICAR; Q87: Dvara–IFFCO Tokio cattle tag), MSME/aviation SMEs (Q33: Airbus–SIDBI), domestic cards/apps (Q47, Q88, Q89), and water/dam institutes (Q31: Jal Shakti–IISc). |
-| **Regulatory / Insurance / Other** *(RBI Gr B/Asst, LIC, NABARD, ESIC)* | **22 Qs (16.3%)** | **Policy, Infra & Financial Inclusion:** Focuses on industry-academia sustainability schools (Q51), overseas corporate capex (Q50), bilateral aid/ports (Q107, Q122, Q125), and bank/NBFC mergers (Q120, Q128). |
-
----
-
-## 4. Recurring Examiner Traps & Elimination Rules
-
-1. **The "Swapped PSB / DFI Pair" Trap**
-   * *Pattern:* Examiners frequently test near-identical MoUs signed in the same window by different PSBs or DFIs.
-   * *Examples:* **PNB** signed with **IREDA** for renewable energy (Q37), whereas **Bank of Baroda** signed with **REC** for power/infra (Q38). Similarly, **LIC** got RBI nod for **9.99% in ICICI Bank** (Q1), while **SBIFML** got **9.99% in IndusInd Bank** (Q43).
-   * *Elimination Rule:* Anchor each PSB to its specific DFI/target partner (PNB–IREDA; BoB–REC; BoB–Mizuho Q5; PNB–BHASHINI Q6).
-
-2. **The "Multilateral Lender Role" Trap (World Bank vs. ADB vs. IFC)**
-   * *Pattern:* Mixing up which multilateral institution funded which sector or entity.
-   * *Examples:* **World Bank** backs sovereign/state resilience, DIPAM advisory, and SIDBI/NITI EV risk-sharing funds (Q53, Q55, Q69, Q81, Q104, Q134). **ADB** backs sovereign logistics (SMILE, Q23), Pacific private-sector ocean impact (Q24), and state power/road corridors (Q110, Q111). **IFC** (World Bank's private-sector arm) specifically funds **private Indian banks/HFCs** like Axis Bank (Q28) and HDFC (Q32, Q95).
-   * *Elimination Rule:* If the borrower is a **private bank/HFC**, eliminate ADB and default to **IFC**; if it is a **state govt or SIDBI guarantee fund**, choose **World Bank** or **ADB** based on sector.
-
-3. **The "Parent Group vs. Operating Subsidiary" Trap**
-   * *Pattern:* Options list both the parent conglomerate and the specific subsidiary.
-   * *Examples:* **NPCI International (NIPL)** handles cross-border UPI deals (Q3, Q20, Q36), not domestic NPCI alone; **Tata Advanced Systems (TASL)** signed the Dassault Rafale deal (Q21), **Tata Sons** bought Tejas Networks (Q93), **Tata Group** bought Wistron (Q63), and **Tata Projects** won the Parliament bid (Q106); **Reliance Industries** owns Campa (Q40).
-   * *Elimination Rule:* Match the vertical to the exact legal entity (Defence = TASL; Infra = Tata Projects; UPI Global = NIPL).
-
-4. **The "Similar Trade Pact / Acronym" Trap**
-   * *Pattern:* Confusing India’s recent FTAs by acronym or anniversary milestone.
-   * *Examples:* **CEPA** (3rd anniversary in Feb 2025; Business Council in Feb 2023) is always **UAE** (Q16, Q41), whereas **ECTA** is always **Australia** (Q9, Q57).
-   * *Elimination Rule:* Lock **CEPA = UAE** and **ECTA = Australia**; do not confuse with EFTA.
-
-5. **The "Second-Order Metric" Trap (Cost, Tenure, or Purpose)**
-   * *Pattern:* Instead of asking *who* signed the deal, PO/Clerk Mains increasingly ask *what* the deal value, tenure, or specific purpose is (Q13: ₹391 cr India–EU Marine Plastic; Q29: 15-year TCS deal; Q32: SHG microloans; Q56: 7 Tata Steel metal firms; Q75: $425M HSBC–L&T).
-   * *Elimination Rule:* Never memorize only the two signing parties—always note the **₹/$ figure, % stake, tenure, or exact sub-program name**.
-
----
-
-## 5. High-Yield Revision Checklist
-
-* **RBI Equity & Bank M&A Approvals:** Memorize all RBI-approved **9.99% stake** acquisitions (Q1: LIC–ICICI; Q43: SBIFML–IndusInd), bank-fintech/M&A MoUs (Q5: BoB–Mizuho; Q6: PNB–BHASHINI; Q2: PNB–Indian Army cards), and major CCI/NCLT mergers (Q56, Q72, Q75, Q98).
-* **UPI & Payment Globalization (NIPL):** Track every country/platform partnered with NIPL for UPI merchant/remittance corridors (Q3: Uzbekistan; Q20: UPU; Q36: GPay).
-* **Multilateral Loan Matrix (ADB / World Bank / IFC):** Maintain a 3-column table separating **IFC** (private bank lines: Axis Q28, HDFC Q32/Q95), **ADB** (SMILE $350M Q23, Frontier Seed Q24, state power/roads Q110/Q111), and **World Bank** (SIDBI EV $1B Q53/Q55, state resilience Q134).
-* **PSB–DFI Co-Lending Pairs:** Revise exact pairings—PNB–IREDA (Q37), BoB–REC (Q38), SIDBI–IPPB (Q44), Airbus–SIDBI (Q33), IEPFA–IPPB (Q7, Q19).
-* **Strategic Defence, Space & Critical Minerals:** Focus on indigenization and bilateral tech MoUs (Q8: ISRO–ESA; Q15: GRSE–Kongsberg Norway; Q21: TASL–Dassault; Q27: India–Japan UNICORN mast; Q35: KABIL–CAMYEN Argentina; Q39: ISRO–Mauritius).
-* **IIT/IISc & Ministry Flagship Portals:** Note every academic-government tech launch (Q10: NITI–IIMB GearShift; Q11: MoA&FW–IIT Madras VISTAAR; Q31: Jal Shakti–IISc Dams; Q51: Kotak–IIT Kanpur KSS).
-* **Trade Agreements & Rebrands:** Verify **CEPA (UAE)** vs. **ECTA (Australia)** milestones (Q9, Q16, Q41, Q57) and major corporate rebrandings/ownerships (Q40: Campa–RIL; Q66: Hero–Vida; Q79: Grofers–Blinkit; Q92: Magma–Poonawalla).
-
----
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
+# Subject Pack: distilled-kb-patterns (Part 8/12 · Oldest-First)
 
 
 ---
@@ -209,6 +102,119 @@ Examiners distribute questions across six distinct archetypes:
   * Must-Know Acronyms: *LIDAR*, *CAPTCHA*, *NavIC*, *FLOPS*, *RFID*, *FAME-ICE*, *ISO/IEC 27001:2022*.
 * **Strategic & Rail Infrastructure:**
   * *Mig La Pass* (BRO Project Himank, highest motorable road), *New Pamban Bridge* (1st vertical lift sea bridge), *BLW Varanasi* (removable solar panels between tracks), *Kavach* (Automatic Train Protection), *KLI Cable* (Kochi to 11 Lakshadweep islands), *SCR* (100% rail electrification, July 2026).
+
+---
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
+
+
+---
+## FILE: `distilled/kb/document-bf3fcd-ch11-sports-championships-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Tournament Winners, Runners-Up, Medal Tallies &… | Q2: Player–Sport, Trophy–Sport & Static… | Q3: Hosts, Venues & Upcoming Multi-Sport Events — 28 Qs… | Q4: Records, "Firsts", Milestones & Retirements — 23 Qs… | Q5: Sports Sponsorships, Business, Awards & Governance —… | Q6: Event Format, Inclusions/Exclusions, Mascots &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Defeated Finalist" Inversion Trap: | Q2: The "Winner vs. Host" Conflation Trap: | Q3: The "NOT / Excluded" Negation Trap: | Q4: The "Exact Number / Category" Trap: | Q5: Elimination Rule for Sponsorships & Static Trophies: | Q5: High-Yield Revision Checklist -->
+
+# Pattern Analysis: 11. Sports & Championships (document)
+
+## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
+
+With **159 questions**, *Sports & Championships* is a perennial high-yield pillar of Banking and Insurance General Awareness. However, the volume and nature of questions have shifted significantly from 2019 to 2026:
+
+| Exam Year | Question Count | Share of Chapter | Question Range | Dominant Focus |
+| :--- | :---: | :---: | :--- | :--- |
+| **2026** | 6 | 3.8% | Q1–Q6 | Indian archery/athletics breakthroughs, Women's Cricket WC, 2030 CWG hosting, domestic vs. franchise cricket |
+| **2025** | 18 | 11.3% | Q7–Q24 | Para-athletics rankings, Kho Kho World Cup & Odisha funding, shooting/hockey hosts, cricket records |
+| **2024** | 10 | 6.3% | Q25–Q34 | Paris Olympics mapping, Women's Asian Hockey/Badminton, IPL/FIDE/Laureus, CWC 2023 upsets |
+| **2023** | 19 | 11.9% | Q35–Q53 | Tournament sponsorships (Amul, SBI, TATA, Hero, Byju's), CWG 2022/2026, LA 2028 Olympics, Para-athletics |
+| **2022** | 12 | 7.5% | Q54–Q65 | Thomas Cup, Grand Slams, FIFA/Women's WC hosts, Laureus & World Athletics participation |
+| **2021** | 22 | 13.8% | Q66–Q87 | Tokyo 2020 Olympics (medalists, motto, officials, Brisbane 2032), Chess GMs, cricket "firsts" |
+| **2020** | 9 | 5.7% | Q88–Q96 | Chess rankings/wins, doping ban, F1, 2024 Paris venue, IPL history |
+| **2019** | 63 | 39.6% | Q97–Q159 | Heavy RBI Grade B / LIC / SBI / IBPS volume: one-liner player-sport mapping, retirements, 2019 CWC & FIFA |
+
+**Key Longitudinal Shifts:**
+* **From Raw Volume to Granular Depth:** 2019 accounted for **39.6%** (63 Qs) of the chapter, dominated by quick one-liner player–sport mappings (e.g., Q102, Q107, Q109, Q127, Q130). From 2021 onward, yearly counts stabilized (9–22 Qs/year), but questions shifted toward **exact ranks, medal tallies, weight categories, and financial sponsorships**.
+* **Rise of Non-Cricket & Para-Sports:** While Cricket remains steady, 2023–2026 papers increasingly test **Para-Athletics** (Q7, Q40), **Archery** (Q1, Q77), **Shooting** (Q20, Q21), **Kho Kho** (Q17, Q18), **Table Tennis** (Q27, Q32, Q51, Q52), and **Chess** (Q30, Q65, Q70, Q73).
+* **Multi-Year Olympic/CWG Horizon:** Examiners routinely test host cities 4–11 years ahead (e.g., Q85 in 2021 asking about Brisbane 2032; Q5 in 2026 asking about Ahmedabad 2030).
+
+---
+
+## 2. Question-Setting Archetypes & Exact Share
+
+Every question in this 159-question dataset falls into one of six distinct archetypes:
+
+### 1. Tournament Winners, Runners-Up, Medal Tallies & Rankings — **46 Qs (28.9%)**
+* **Scope:** Championship winners, defeated finalists, exact medal counts, and world rankings.
+* **Cited Q#s:** Q1, Q2, Q6, Q7, Q11, Q14, Q16, Q18, Q20, Q23, Q33, Q39, Q40, Q41, Q44, Q51, Q56, Q57, Q58, Q61, Q62, Q65, Q66, Q72, Q77, Q83, Q86, Q88, Q90, Q95, Q106, Q111, Q113, Q115, Q117, Q120, Q122, Q123, Q126, Q129, Q131, Q132, Q148, Q150, Q153, Q156.
+* **Trend:** Modern papers go beyond the gold medalist to ask for **India's exact rank** (Q7: 10th), **total medals** (Q6: 19), **weight class** (Q11: 48 kg), or the **losing finalist** (Q2, Q41, Q58).
+
+### 2. Player–Sport, Trophy–Sport & Static Rules/Terminology — **35 Qs (22.0%)**
+* **Player/Coach–Sport & Team Rosters (25 Qs):** Q25, Q29, Q32, Q38, Q53, Q74, Q89, Q91, Q92, Q102, Q107, Q108, Q109, Q112, Q118, Q125, Q127, Q130, Q137, Q140, Q141, Q144, Q154, Q155, Q159.
+* **Trophy–Sport & Static Specifications (10 Qs):** Q3 (Irani Cup), Q4 (ISPL vs. domestic), Q8 (Sultan of Johor Cup), Q22 (Dhyan Chand Trophy), Q30 (FIDE titles), Q63 (Chinaman), Q82 (Javelin 800 gm), Q110 (Santosh Trophy), Q136 (Subroto Cup), Q145 (Frank Worrell Trophy).
+* **Trend:** Pure one-liner player mapping peaked in 2019 and has since evolved into **match-the-following** (Q25, Q29, Q38) or **current-static hybrids** triggered by recent news (Q32, Q74, Q89).
+
+### 3. Hosts, Venues & Upcoming Multi-Sport Events — **28 Qs (17.6%)**
+* **Scope:** Current and future host cities/countries for Olympics, CWG, Asian Games, World Cups, and domestic Khelo India editions.
+* **Cited Q#s:** Q5, Q10, Q21, Q24, Q26, Q28, Q45, Q48, Q49, Q54, Q59, Q60, Q69, Q71, Q85, Q93, Q96, Q100, Q101, Q103, Q104, Q116, Q119, Q128, Q134, Q139, Q142, Q149.
+* **Trend:** Expect Indian domestic venues (Q26: Rajgir/Raigar, Bihar; Q71: J&K; Q119: Pune; Q149: Cuttack) alongside international host cities (Q5: Ahmedabad 2030; Q10: Milano Cortina 2026).
+
+### 4. Records, "Firsts", Milestones & Retirements — **23 Qs (14.5%)**
+* **Records, Firsts & History (21 Qs):** Q9, Q19, Q34, Q47, Q52, Q55, Q67, Q70, Q73, Q75, Q78, Q81, Q87, Q94, Q99, Q114, Q124, Q135, Q143, Q157, Q158.
+* **Dedicated Retirements (2 Qs, plus 3 in Archetype 2):** Q133 (Sarah Taylor), Q146 (Jenny Gunn) — alongside Q92, Q144, Q159.
+* **Trend:** Examiners heavily favor **"First Indian / First Woman / Youngest"** milestones (Q19, Q52, Q70, Q73, Q81, Q87, Q124, Q157).
+
+### 5. Sports Sponsorships, Business, Awards & Governance — **23 Qs (14.5%)**
+* **Sponsorships, Funding & Leagues (12 Qs):** Q12, Q17, Q27, Q35, Q37, Q42, Q43, Q46, Q50, Q80, Q97, Q147.
+* **Awards, Honors & Governance (11 Qs):** Q13, Q15, Q31, Q64, Q68, Q79, Q84, Q105, Q121, Q151, Q152.
+* **Trend:** Very high banking relevance—title sponsors (Amul, SBI, TATA, Indian Oil, Byju's, Hero) and state sponsorships (Odisha for Hockey & Kho Kho: Q17, Q80).
+
+### 6. Event Format, Inclusions/Exclusions, Mascots & Nicknames — **4 Qs (2.5%)**
+* **Cited Q#s:** Q36 (LA 2028 sports exclusion), Q76 (*Azzurri* nickname), Q98 (Shooting excluded from 2022 CWG), Q138 (*Bing Dwen* mascot).
+
+---
+
+## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
+
+| Parameter | PO Mains (SBI / IBPS / RRB PO) | Clerk Mains (SBI / IBPS) | RRB Mains / OA (Clerk & PO) |
+| :--- | :--- | :--- | :--- |
+| **Depth & Granularity** | High. Tests **exact dates** (Q10), **weight classes** (Q11), **medal counts** (Q6, Q51), **runner-up nationality** (Q57), and **second-order milestones** (Q1: 2nd Indian to win recurve title; Q52: 1st female paddler at Asian Cup). | Moderate to High. Mixes headline Current Affairs with **specific numbers** (Q7: 10th rank; Q17: Rs 5 cr; Q82: 800 gm javelin; Q85: 3rd Australian city) and **multi-shift static** (Q34, Q67, Q96). | Direct & Accessible. Focuses on **headline winners/hosts** (Q2, Q28, Q39, Q58, Q59, Q60) and **straightforward static** (Q3, Q75, Q76, Q78). |
+| **Question Format** | Heavy on **negation/exclusion** (Q36: LA 2028 *not* added), **sponsorships** (Q27, Q37), **obscure static** (Q53: Gulam Abbas Moontasir), and **new leagues** (Q12: ISPL Majhi Mumbai). | Heavy on **awards & honors** (Q13, Q15, Q68), **national sponsorships** (Q17, Q46, Q50, Q80), and **statement/matching** (Q14, Q25, Q33). | Heavy on **Match-the-Following** (Q29, Q30, Q38, Q61) and **player–sport/style** (Q74: Maana Patel Backstroke; Q125: Jaspal Rana). |
+| **Key Examples** | Q1, Q5, Q6, Q10, Q11, Q12, Q26, Q27, Q36, Q37, Q51–Q53, Q57, Q65, Q87, Q155, Q156 | Q7–Q9, Q13–Q25, Q32–Q35, Q46–Q50, Q66–Q68, Q79–Q86, Q88–Q96, Q149–Q154 | Q2–Q4, Q28–Q31, Q38–Q40, Q58–Q61, Q73–Q78, Q122–Q125 |
+
+*(Note: Regulatory/Insurance exams like RBI Grade B, RBI Assistant, LIC AAO/ADO, and ESIC UDC—prominent in 2019 and 2022–2023—show a distinct tilt toward **International Tennis/Football/Athletics**, **Cricket Retirements** [Q133, Q144, Q146], and **Static Records** [Q135, Q136, Q145].)*
+
+---
+
+## 4. Recurring Examiner Traps & Elimination Rules
+
+1. **The "Defeated Finalist" Inversion Trap:**
+   * Examiners routinely ask *who lost* rather than *who won*. Always memorize both finalists in major tournaments.
+   * *Proof:* Q2 (India defeated **South Africa**), Q33 (Netherlands defeated **South Africa**), Q41 (India defeated **England**), Q44 (NZ defeated **England** by 1 run), Q57 (US Open runner-up Casper Ruud's country **Norway**), Q58 (India defeated **Indonesia**), Q62 (PV Sindhu defeated **Busanan**), Q111 (India beat **Singapore**).
+2. **The "Winner vs. Host" Conflation Trap:**
+   * When India wins an international event abroad—or hosts one won by another nation—questions deliberately test the *venue* to catch candidates who only memorized the winner.
+   * *Proof:* Q28 (Indian women won Badminton Asia Team Championship, held in **Malaysia**), Q60 (India won Hockey Asia Cup bronze, held in **Jakarta, Indonesia**), Q26 (Women's Asian Hockey Champions Trophy held at **Rajgir, Bihar**).
+3. **The "NOT / Excluded" Negation Trap:**
+   * Used in both PO Mains and RRB Mains to eliminate superficial readers.
+   * *Proof:* Q4 (*NOT* associated with Indian domestic competitions: **ISPL**), Q36 (*NOT* added in LA 2028: **Billiards**), Q98 (excluded from 2022 CWG: **Shooting**).
+4. **The "Exact Number / Category" Trap:**
+   * Knowing *who* won is no longer enough; PO and Clerk Mains test the exact rank, medal count, weight class, or funding figure.
+   * *Proof:* Q6 (**19** medals), Q7 (**10th** rank), Q11 (**48 kg**), Q17 (**Rs. 5 crore**), Q51 (**3** golds), Q55 (**36** years), Q82 (**800 gm**), Q85 (**3rd** Australian city).
+5. **Elimination Rule for Sponsorships & Static Trophies:**
+   * For **sponsorships**, look for major Indian PSUs, state governments (especially **Odisha** for Hockey/Kho Kho: Q17, Q80), and consumer giants (**Amul, TATA, SBI, Indian Oil, Hero**).
+   * For **static trophies**, associate **Irani/Frank Worrell** with Cricket (Q3, Q145) and **Santosh/Subroto/Dhyan Chand/Sultan of Johor** strictly with Football vs. Hockey (Q8, Q22, Q110, Q136).
+
+---
+
+## 5. High-Yield Revision Checklist
+
+* **1. Multi-Sport Event Calendar (Hosts, Mascots & Motto):**
+  * Memorize host cities/dates for **2026 Winter Olympics** (Milano Cortina, Mar 6–15: Q10), **2028 Summer Olympics** (Los Angeles + newly added/excluded sports: Q36, Q59), **2030 Commonwealth Games** (Ahmedabad, Gujarat: Q5), and **2032 Olympics** (Brisbane, 3rd Australian city: Q85).
+* **2. India's Medal Tallies, Ranks & Weight Classes:**
+  * Track exact Indian totals and rankings in **Para Athletics** (Q7, Q40), **Asian U20 Athletics** (Q6), **Archery World Cup** (Q1, Q77), **Shooting Championships** (Q20, Q21), and **Weightlifting** (Q11).
+* **3. Both Finalists of Major World Cups & Cups:**
+  * Cover **ICC Men's/Women's/U-19 World Cups** (Q2, Q14, Q33, Q41), **FIFA Men's/Women's World Cups** (Q39, Q106), **Kho Kho World Cup** (Q18), **Thomas Cup** (Q58), and **Santosh/Ranji/Irani Trophies** (Q3, Q16, Q131).
+* **4. Sports Sponsorships & State Funding:**
+  * Maintain a dedicated list of title sponsors for **WPL, ISL, UTT, Khelo India, Asian Games, and National Teams** (Q17, Q27, Q37, Q42, Q43, Q46, Q50, Q80).
+* **5. "Firsts", Records & Major Awards:**
+  * Prioritize **Khel Ratna / Laureus / ICC Awards / MCC Honorary Memberships** (Q13, Q15, Q31, Q64, Q68) and **"First Indian / First Woman / Youngest"** breakthroughs across Cricket, Chess, Table Tennis, and Mountaineering (Q19, Q52, Q70, Q73, Q87, Q157).
+* **6. Hybrid Static GK (Trophies, Rules & Newly Famous Athletes):**
+  * Revise classic **Trophy–Sport** mappings (Q3, Q8, Q22, Q110, Q136, Q145), **FIDE/Olympic rules & specs** (Q30, Q79, Q82), and **athlete–sport pairs** for trending Indian Olympians/Para-athletes (Q25, Q32, Q38, Q74).
 
 ---
 - **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`

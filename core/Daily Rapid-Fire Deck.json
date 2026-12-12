@@ -1,54 +1,54 @@
 {
-  "date": "2026-12-11",
-  "model": "gemini-3.6-flash:high",
+  "date": "2026-12-12",
+  "model": "gemini-4-hydrogen:high",
   "items": [
     {
-      "id": "interview_01",
-      "category": "Personal / HR Strategy",
-      "title": "Transitioning Generalist Skills to High-Stakes Public Banking",
-      "framework": "STAR (Situation, Task, Action, Result)",
-      "prompt": "You are competing against candidates with specialized Finance and Economics degrees. Why should SBI choose you over someone with a pure Banking background?",
-      "sample_opener": "Members of the panel, while a specialized degree provides theoretical grounding, SBI PO requires adaptiveness, cross-functional execution, and rapid problem-solving across diverse rural and urban operating conditions. My background has equipped me with..."
+      "id": "sbi-int-01",
+      "category": "Motivation & Career Fit",
+      "title": "Why SBI PO Over Other Careers or Private Banks?",
+      "framework": "Scale-Stability-Service Triangle (30-second pitch: Institutional Reach + Structured Growth + Grassroots Impact)",
+      "prompt": "You are starting a long preparation journey for SBI PO 2027. Why choose a Public Sector Bank like SBI—with frequent rural transfers and high operational pressure—over a fast-track private bank role or SSC/regulatory exams?",
+      "sample_opener": "Sir/Ma'am, SBI offers a rare combination of sovereign-backed scale and meritocratic career progression that very few institutions match. While private banks offer speed, SBI lets a young Probationary Officer manage real credit underwriting and financial inclusion at the grassroots within the first few years, building leadership under pressure."
     },
     {
-      "id": "interview_02",
-      "category": "Banking Awareness & Policy",
-      "title": "SDF vs. Traditional Tri-Party Repo Operations",
-      "framework": "Compare-Contrast-Impact Framework",
-      "prompt": "The RBI introduced the Standing Deposit Facility (SDF) as the LAF floor. How does SDF differ technically from the reverse repo mechanism, and why is collateral-free liquidity absorption advantageous for the central bank?",
-      "sample_opener": "Sir/Madam, the critical structural distinction lies in collateral requirement. Unlike Reverse Repo, where RBI must pledge Government Securities to absorb liquidity, SDF allows the central bank to absorb surplus liquidity without lock-in of G-Secs, thereby giving RBI unlimited operational flexibility..."
+      "id": "sbi-int-02",
+      "category": "Banking & Monetary Policy",
+      "title": "Inflation vs. Growth Dilemma in RBI Policy",
+      "framework": "Dual-Mandate Balance (Headline CPI vs. Core Inflation -> Repo Transmission -> Credit Demand Impact)",
+      "prompt": "If food inflation remains volatile while industrial credit demand starts slowing down, how should the RBI balance rate cuts versus holding the Repo rate, and how does that affect an SBI branch's loan book?",
+      "sample_opener": "Sir/Ma'am, under its flexible inflation-targeting mandate, the RBI cannot ignore persistent food inflation because it risks unanchoring household inflation expectations. At the branch level, holding the Repo rate keeps external benchmark-linked lending rates firm, which protects net interest margins but requires us to focus on working-capital efficiency for MSME borrowers."
     },
     {
-      "id": "interview_03",
-      "category": "Macroeconomics / Financial Sector Issues",
-      "title": "Managing Risk in Rapidly Expanding Retail & Unsecured Credit",
-      "framework": "Risk-Reward-Regulation Balance",
-      "prompt": "Regulators have raised risk weights on unsecured retail loans due to overheating concerns. How should a Branch Manager at SBI balance retail business targets with asset quality preservation?",
-      "sample_opener": "Respected panel, growth must never come at the cost of asset quality. As a Branch Manager, my approach to achieving retail credit targets while containing delinquency risk would rest on three pillars: strict pre-sanction diligence, leveraging automated credit bureau triggers, and early warning indicator tracking..."
+      "id": "sbi-int-03",
+      "category": "Situational & Ethical Judgment",
+      "title": "KYC Compliance vs. Urgent Customer Distress",
+      "framework": "Policy Integrity + Empathetic De-escalation (Acknowledge Emotion -> Cite Non-Negotiable Regulatory Guardrail -> Offer Legitimate Workaround)",
+      "prompt": "Imagine you are an Assistant Manager at a semi-urban SBI branch. A long-standing elderly pensioner wants an urgent high-value account modification without valid biometric/KYC documents and asks you to 'adjust just for today.' How do you handle this?",
+      "sample_opener": "Sir/Ma'am, my first step would be to seat the gentleman comfortably and acknowledge his urgency so he feels heard rather than dismissed. While I cannot bypass RBI KYC norms under any circumstance—because compliance protects both the customer from fraud and the bank from regulatory risk—I would immediately check alternative officially valid documents or arrange doorstep banking support if eligible."
     },
     {
-      "id": "interview_04",
-      "category": "Group Exercise / Conversation Initiation",
-      "title": "FinTech Partnerships vs. In-House Core Banking R&D",
-      "framework": "Pros-Cons-Synthesis Initiation",
-      "prompt": "Initiate a Group Discussion on the topic: 'Should Public Sector Banks build proprietary digital ecosystems like YONO or partner extensively with Third-Party FinTechs?'",
-      "sample_opener": "Good morning team. Today's topic presents a vital strategic fork for Indian banking. While in-house platforms like SBI YONO offer complete data sovereignty and trust, FinTech partnerships bring rapid innovation and niche customer acquisition agility. I propose we structure our discussion around Security, Speed to Market, and Customer Retention..."
+      "id": "sbi-ge-04",
+      "category": "Group Exercise (GE) Prioritization",
+      "title": "Digital Banking Units vs. Brick-and-Mortar Branches",
+      "framework": "Cost-Access-Trust Matrix (Segment by Customer Literacy, Transaction Complexity, and Unit Economics)",
+      "prompt": "In your Group Exercise, SBI has a fixed expansion budget for an aspirational district. Should the bank prioritize 10 Digital Banking Units (DBUs) and BC points, or 2 full-fledged physical branches? State your opening stance.",
+      "sample_opener": "Thank you, friends. Rather than viewing digital and physical channels as competing choices, I propose a hub-and-spoke allocation: one full-fledged branch as the credit-underwriting and trust hub, paired with five to six low-cost Business Correspondent and DBU touchpoints to capture high-frequency deposits and payments."
     },
     {
-      "id": "interview_05",
-      "category": "Situational & Ethical Scenario",
-      "title": "Handling High-Value Pressure Loans Near Quarter-End",
-      "framework": "Ethics-Compliance-Escalation Model",
-      "prompt": "A major corporate client threatens to move their multi-crore salary account to a private bank unless you immediately approve a credit limit relaxation that bypasses standard compliance documentation. How do you handle this?",
-      "sample_opener": "Sir/Madam, I would maintain absolute professional calm and refuse to compromise on core risk compliance guidelines. My first step would be to politely explain to the client that standard documentation protects both their legal standing and the bank's fiduciary duty..."
+      "id": "sbi-int-05",
+      "category": "Self-Awareness & Resilience",
+      "title": "Managing a 246-Day Foundation Marathon",
+      "framework": "Process-over-Outcome Loop (Baseline Audit -> Mistake Tagging -> Spaced Revision)",
+      "prompt": "Most aspirants burn out or lose direction when starting preparation eight months before Prelims. How do you plan to stay objective and measure genuine improvement before mock scores stabilize?",
+      "sample_opener": "Sir/Ma'am, early preparation often fails when students chase mock volume without fixing underlying reasoning or calculation habits. I treat the first phase as concept calibration—logging why an error happened, whether it was a reading trap or a conceptual gap, and revisiting those specific weaknesses on a scheduled cycle so progress stays measurable."
     },
     {
-      "id": "interview_06",
-      "category": "Banking Tech & Digital Transformation",
-      "title": "Central Bank Digital Currency (e-Rupee) vs. Existing UPI Ecosystem",
-      "framework": "Architecture-Utility-Future Outlook",
-      "prompt": "If India already has the world's most efficient instant payment system in UPI, why is the RBI actively pushing the digital Rupee (CBDC-R)?",
-      "sample_opener": "Members of the panel, while UPI is a payment transfer rail operating between bank accounts, CBDC is legal tender itself—a digital bank note. The push for CBDC addresses currency management costs, settlement finality without intermediary bank liability, and programmable cross-border capabilities..."
+      "id": "sbi-conv-06",
+      "category": "Conversation Initiation & Communication",
+      "title": "Pitching Digital Safety to a First-Time Rural Customer",
+      "framework": "Relatable Analogy + 1 Actionable Habit (Keep jargon zero; connect to physical cash safety)",
+      "prompt": "Initiate a friendly 45-second conversation with a small vegetable vendor who is hesitant to use YONO/UPI because he fears losing money to phone fraud.",
+      "sample_opener": "Namaste Kaka, I completely understand why you prefer keeping cash in your pocket where you can count it. Think of UPI like a locked cash box where only your 4-digit key can open it—as long as you never share your PIN or click unknown links, nobody can take a single rupee, and every sale goes straight into your bank account earning interest."
     }
   ]
 }
