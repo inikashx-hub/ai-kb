@@ -200,6 +200,53 @@ def decode_f16_to_mrl256(b64: str) -> list[float] | None:
         return None
 
 
+def compute_corpus_mean_mrl256(vecs_256: dict[str, list[float]] | list[list[float]]) -> list[float]:
+    """Compute rounded corpus mean vector across MRL-256 unit vectors for anisotropy removal."""
+    rows = list(vecs_256.values()) if isinstance(vecs_256, dict) else list(vecs_256 or [])
+    valid = [v for v in rows if isinstance(v, (list, tuple)) and len(v) == MRL_DIM]
+    if len(valid) < 2:
+        return []
+    n = float(len(valid))
+    mean_raw = [sum(v[j] for v in valid) / n for j in range(MRL_DIM)]
+    mean_norm_sq = sum(x * x for x in mean_raw)
+    if mean_norm_sq <= 1e-12:
+        return []
+    # Guard against degenerate identical-vector sets where centering zeroes out every vector
+    max_resid_sq = max(
+        sum((v[j] - mean_raw[j]) ** 2 for j in range(MRL_DIM))
+        for v in valid[: min(len(valid), 64)]
+    )
+    if max_resid_sq <= 1e-8:
+        return []
+    return [round(x, 6) for x in mean_raw]
+
+
+def center_mrl256_unit(vec: list[float], mean_vec: list[float] | None) -> list[float]:
+    """Subtract corpus mean vector (when compatible) and L2-normalize to unit sphere."""
+    n = len(vec or [])
+    if not n:
+        return []
+    vals = [float(x) if math.isfinite(float(x)) else 0.0 for x in vec]
+    if mean_vec and len(mean_vec) == n:
+        centered = [vals[j] - float(mean_vec[j]) for j in range(n)]
+        cnorm = math.sqrt(sum(c * c for c in centered))
+        if cnorm > 1e-8:
+            return [c / cnorm for c in centered]
+    norm = math.sqrt(sum(v * v for v in vals)) or 1.0
+    return [v / norm for v in vals]
+
+
+def apply_corpus_mean_centering(vecs_256: dict[str, list[float]]) -> tuple[dict[str, list[float]], list[float]]:
+    """Center all corpus MRL-256 vectors by subtracting the shared mean direction."""
+    if not vecs_256 or len(vecs_256) < 2:
+        return vecs_256, []
+    mean_vec = compute_corpus_mean_mrl256(vecs_256)
+    if not mean_vec:
+        return vecs_256, []
+    centered = {uid: center_mrl256_unit(v, mean_vec) for uid, v in vecs_256.items()}
+    return centered, mean_vec
+
+
 def quantize_int8_b64(vec: list[float]) -> tuple[str, float]:
     max_abs = max((abs(v) for v in vec if math.isfinite(v)), default=0.0)
     scale = (max_abs / 127.0) if max_abs > 1e-12 else 1.0
@@ -2820,6 +2867,7 @@ def build_sharded_search_and_muvera_vectors(
     kb_pattern_by_doc_ch: dict[tuple[str, int], str],
     vecs_256: dict[str, list[float]],
     unit_meta: dict[str, dict],
+    mean_vec: list[float] | None = None,
 ) -> None:
     """
     Build the complete 2-stage Google MUVERA + MRL-256 int8 + BM25F sharded index inside:
@@ -3310,6 +3358,7 @@ def build_sharded_search_and_muvera_vectors(
         "ksim": MUVERA_KSIM,
         "proj": MUVERA_PROJ,
         "fde_dim": MUVERA_FDE_DIM,
+        "mean_vec": list(mean_vec or []),
         "entries": fde_entries,
     }, ensure_ascii=False), encoding="utf-8")
 
@@ -6937,6 +6986,7 @@ def main() -> None:
     recent_dates = get_git_recent_dates(RECENT_DAYS)
     git_created = get_git_created_timestamps()
     vecs_256, unit_meta = load_sharded_mrl256_vectors()
+    vecs_256, corpus_mean_vec = apply_corpus_mean_centering(vecs_256)
 
     hot_core_items: list[dict] = []
     recent_docs: list[dict] = []
@@ -7580,7 +7630,8 @@ def main() -> None:
     }
 
     build_sharded_search_and_muvera_vectors(
-        index_units, topic_cards, graph, doc_to_pack_urls, part_records_by_doc, kb_pattern_by_doc_ch, vecs_256, unit_meta
+        index_units, topic_cards, graph, doc_to_pack_urls, part_records_by_doc, kb_pattern_by_doc_ch, vecs_256, unit_meta,
+        mean_vec=corpus_mean_vec,
     )
     journey = build_journey_payload(chats_journal)
     interview_scenarios = build_interview_scenarios(chats_journal)

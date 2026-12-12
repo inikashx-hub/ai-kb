@@ -1254,3 +1254,48 @@ test("Phase 8b: validateEdgeRelayTargetUrl enforces strict HTTPS *.workers.dev a
   assert.equal(validateEdgeRelayTargetUrl("https://evil.example.com/api/edge/state").ok, false);
   assert.equal(validateEdgeRelayTargetUrl("https://user:pass@ai-kb.inikashx.workers.dev/api/edge/state").ok, false);
 });
+
+test("Option 4: assembleProjectContext surfaces CDUs & quantitative conflicts and buildGroundedPromptExport emits Divergence Advisory", () => {
+  const assembled = assembleProjectContext(
+    [
+      {
+        id: "rag-cdu-psl",
+        cduId: "cdu-rbi-2025-p1-2",
+        isCoherentUnit: true,
+        partRange: [1, 2],
+        partCount: 2,
+        title: "PSL Master Circular [Coherent Parts 1–2/4]",
+        date: "2025-02-01",
+        score: 0.95,
+        text: "Under RBI priority sector weaker sections guidelines the prescribed sub-target is 12% of ANBC.",
+      },
+      {
+        id: "rag-old-psl",
+        title: "PYQ GA Digest 2020",
+        date: "2020-08-15",
+        score: 0.72,
+        text: "Under RBI priority sector weaker sections guidelines the prescribed sub-target is 10% of ANBC.",
+      },
+    ],
+    {
+      targetQuery: "priority sector weaker sections",
+    }
+  );
+
+  assert.equal(assembled.budgetStats.coherentUnitCount, 1);
+  assert.equal(assembled.budgetStats.conflictCount, 1);
+  assert.equal(assembled.includedSources[0].isCoherentUnit, true);
+  assert.deepEqual(assembled.includedSources[0].partRange, [1, 2]);
+  assert.equal(assembled.conflicts.length, 1);
+  assert.match(assembled.conflicts[0].recencyNote, /2025 source states 12% while 2020 source states 10%/);
+
+  const exported = buildGroundedPromptExport({
+    instructions: "Be concise.",
+    sources: assembled.includedSources,
+    conflicts: assembled.conflicts,
+    question: "What is the current weaker sections PSL sub-target?",
+  });
+  assert.match(exported, /### EVIDENCE DIVERGENCE ADVISORY/);
+  assert.match(exported, /2025 source states 12%/);
+});
+

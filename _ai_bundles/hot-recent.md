@@ -6,7 +6,7 @@ Covers 2 recently updated study file(s) with distilled takeaways and direct Pack
 - **Adjectives** (`chats/english/Adjectives.md`, 19.4 KB, Updated: 2026-12-09)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/c-adjectives-1863-p1.md
   - Prompts: Comprehensive analysis of the common errors in the usage of adjectives in detail
-- **Banking & Insurance General Awareness Compendium** (`chats/document.md`, 692.7 KB, Updated: 2026-12-05)
+- **Banking & Insurance General Awareness Compendium** (`chats/document.md`, 692.7 KB, Updated: 2026-12-09)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch01-rbi-monetary-policy-224-qs-p1.md .. (35 parts)
   - Sections: Banking & Insurance General Awareness Compendium, AffairsCloud Self Evaluation Archive · Topic-Wise Previous Year Questions (2019 - 2026), Included Topic Chapters, 1. RBI & Monetary Policy (224)
 

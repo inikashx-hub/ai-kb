@@ -43,6 +43,10 @@ import {
   normalizeRoutableModelId,
   validateEdgeRelayTargetUrl,
 } from './web/lib/project-core.mjs';
+import {
+  buildDualOrderFilterPayloads,
+  fuseDualOrderFilterVerdicts,
+} from './web/lib/search-core.mjs';
 import { executeServerKbTool } from './server-kb-tools.mjs';
 import { createBackgroundJobStore, isValidBackgroundJobId } from './server-jobs.mjs';
 
@@ -287,17 +291,16 @@ async function filterCandidatesServer({ query, intent = 'tutor', candidates = []
     return null;
   }
 
-  const candLines = cleanCandidates.map(
-    (c, idx) =>
-      `${idx + 1}. id=${c.id} | [${c.subject}] ${c.title} | outcome=${c.outcome} | bm25f=${c.bm25f} | chamfer=${c.chamfer}${c.matchedQ ? ` | matchedQ="${c.matchedQ}"` : ''}${c.hooks ? ` | hooks="${c.hooks}"` : ''} | ${c.summary}`
-  );
-  const prompt = [
-    `Query: ${cleanQuery}`,
-    `Intent: ${String(intent || 'tutor').slice(0, 40)}`,
-    'Rank borderline retrieval candidates that genuinely answer the query concept, grammar/quant trap, or banking rule (`keep_ids` in priority order) and mark false positives (`drop_ids`).',
-    '',
-    ...candLines,
-  ].join('\n');
+  const dual = buildDualOrderFilterPayloads(cleanQuery, cleanCandidates, { intent });
+  const schema = {
+    type: Type.OBJECT,
+    properties: {
+      keep_ids: { type: Type.ARRAY, items: { type: Type.STRING } },
+      drop_ids: { type: Type.ARRAY, items: { type: Type.STRING } },
+      reason: { type: Type.STRING },
+    },
+    required: ['keep_ids', 'drop_ids'],
+  };
 
   const boundedMs = Math.max(1500, Math.min(12000, Number(timeoutMs) || 5500));
   const orderedKeys = getOrderedKeyEntries(keys);
@@ -314,23 +317,15 @@ async function filterCandidatesServer({ query, intent = 'tutor', candidates = []
       } catch {}
     }, boundedMs);
 
-    const runFilter = async client => {
+    const runPass = async (client, promptText) => {
       const resp = await client.models.generateContent({
         model: 'gemini-3.5-flash-lite',
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        contents: [{ role: 'user', parts: [{ text: promptText }] }],
         config: {
           responseMimeType: 'application/json',
           thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
           abortSignal: attemptCtrl.signal,
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              keep_ids: { type: Type.ARRAY, items: { type: Type.STRING } },
-              drop_ids: { type: Type.ARRAY, items: { type: Type.STRING } },
-              reason: { type: Type.STRING },
-            },
-            required: ['keep_ids', 'drop_ids'],
-          },
+          responseSchema: schema,
         },
       });
       const parsed = JSON.parse(String(resp?.text || '{}').trim() || '{}');
@@ -338,6 +333,31 @@ async function filterCandidatesServer({ query, intent = 'tutor', candidates = []
         keep_ids: Array.isArray(parsed.keep_ids) ? parsed.keep_ids.map(x => String(x || '').trim()).filter(Boolean) : [],
         drop_ids: Array.isArray(parsed.drop_ids) ? parsed.drop_ids.map(x => String(x || '').trim()).filter(Boolean) : [],
         reason: String(parsed.reason || 'ambiguous_rrf_margin').slice(0, 160),
+      };
+    };
+
+    const runFilter = async client => {
+      const [fwdRes, revRes] = await Promise.allSettled([
+        runPass(client, dual.forward.prompt),
+        runPass(client, dual.reverse.prompt),
+      ]);
+      const fwdVerdict = fwdRes.status === 'fulfilled' ? fwdRes.value : null;
+      const revVerdict = revRes.status === 'fulfilled' ? revRes.value : null;
+      if (!fwdVerdict && !revVerdict) {
+        throw (fwdRes.reason || revRes.reason || new Error('Dual-order filter passes failed'));
+      }
+      const fusedList = fuseDualOrderFilterVerdicts(cleanCandidates, fwdVerdict, revVerdict, { maxPool: cleanCandidates.length });
+      const keptIdSet = new Set(fusedList.map(c => c.id));
+      const keepIds = fusedList.filter(c => c.llmVerified).map(c => c.id);
+      const dropIds = cleanCandidates.map(c => c.id).filter(id => !keptIdSet.has(id));
+      const reason = fusedList[0]?.filterReason || fwdVerdict?.reason || revVerdict?.reason || 'debiased_dual_order_consensus';
+      return {
+        keep_ids: keepIds,
+        drop_ids: dropIds,
+        forward: fwdVerdict,
+        reverse: revVerdict,
+        debiasedConsensus: Boolean(fwdVerdict && revVerdict),
+        reason: String(reason).slice(0, 160),
         modelUsed: 'gemini-3.5-flash-lite',
         thinkingLevel: 'HIGH',
       };

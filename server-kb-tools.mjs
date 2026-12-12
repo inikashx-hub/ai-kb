@@ -6,6 +6,7 @@ import {
   bm25fScore,
   buildFinalFilterPayload,
   buildMuveraProjectionTables,
+  centerQueryVecs,
   decomposeQueryClauses,
   expandStage1GraphHops,
   normalizeCommaNumsJs,
@@ -16,6 +17,8 @@ import {
   selectStage1Shards,
   siftMaxScoreBatch,
   sliceAnchorBlock,
+  stitchCoherentDocumentUnits,
+  detectCrossSourceContradictions,
   tokenizeQuery,
 } from './web/lib/search-core.mjs';
 import { mergeToolSources } from './web/lib/project-core.mjs';
@@ -163,7 +166,8 @@ async function embedQueryClausesServer(state, query, ctx) {
     const clauses = decomposeQueryClauses(clean);
     const vecs = await ctx.embedClauses(clauses);
     if (Array.isArray(vecs) && vecs.length > 0) {
-      const carved = ballCarving(vecs, 0.85);
+      const centered = centerQueryVecs(vecs, state.fdeTables?.meanVec || null);
+      const carved = ballCarving(centered, 0.85);
       if (state.queryVecCache.size >= 60) {
         const firstKey = state.queryVecCache.keys().next().value;
         state.queryVecCache.delete(firstKey);
@@ -339,6 +343,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
         it,
         docVecs,
         bm: bm.score,
+        lexClauseRisk: bm.lexClauseRisk || 0,
         matchedQs: bm.matchedQs || [],
         viaGraph,
         forceExact: bm.score > 0,
@@ -361,7 +366,10 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       .map(entry => ({
         it: entry.it,
         bm: entry.bm,
+        lexClauseRisk: entry.lexClauseRisk || 0,
         chamfer: entry.chamfer,
+        minClauseSim: entry.minClauseSim || 0,
+        clauseRisk: entry.clauseRisk || 0,
         vecReason: entry.vecReason || '',
         spikeFlagged: Boolean(entry.spikeFlagged),
         binEst: entry.binEst || 0,
@@ -424,14 +432,28 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
     }
 
     const topFused = fused.slice(0, topK);
+    const coherentUnitsRaw = stitchCoherentDocumentUnits(topFused, fused, {
+      maxUnits: Math.max(1, topFused.length),
+      maxGroupParts: 3,
+      query,
+    });
+    const coherentUnits = coherentUnitsRaw.map(u => ({
+      cduId: u.cduId,
+      title: u.title,
+      isCoherentUnit: u.isCoherentUnit,
+      partRange: u.partRange,
+      partCount: u.partCount,
+      urls: u.urls,
+    }));
     const retrievalLabel = hasVecs
       ? (filterMeta.used ? 'MUVERA + SiftMax + Flash-Lite' : 'MUVERA + SiftMax + RRF')
       : (filterMeta.used ? 'BM25F + Flash-Lite' : 'BM25F + Outcome RRF');
 
-    const results = topFused.map(c => {
+    const results = topFused.map((c, idx) => {
       const it = c.it || {};
       const relPath = extractRelPathFromUrl(it.url || '', b2BaseUrl);
       return {
+        id: it.url || `${it.doc_id || 'res'}#${it.part_idx || idx}`,
         docId: it.doc_id || it.url || '',
         url: it.url || '',
         relPath,
@@ -440,8 +462,10 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
         topicKey: it.topic_key || '',
         category: it.kind === 'topic_rollup' ? 'L1 Mastery' : it.kind === 'distilled' ? 'L2 Digest' : 'L3 Study Part',
         outcome: it.outcome || '',
+        date: it.date || '',
         score: Number((c.rrf || c.bm || 0).toFixed(4)),
         chamfer: Number((c.chamfer || 0).toFixed(4)),
+        riskScore: Number((c.riskScore || 0).toFixed(4)),
         vecReason: c.vecReason || '',
         spikeFlagged: Boolean(c.spikeFlagged),
         viaGraph: Boolean(c.viaGraph),
@@ -451,6 +475,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
         summary: String(it.summary || '').slice(0, 260),
       };
     });
+    const conflicts = detectCrossSourceContradictions(results, query, { maxConflicts: 4 });
 
     const summaryText = results.length
       ? `${results.length} hit${results.length === 1 ? '' : 's'} for "${query.slice(0, 40)}"`
@@ -470,6 +495,8 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
         graphExpandedShards: graphExpandedCount,
         siftMaxStats: hasVecs ? batchOut.stats : null,
         finalFilter: filterMeta,
+        coherentUnits,
+        conflicts,
         results,
       },
       addedSources: [],

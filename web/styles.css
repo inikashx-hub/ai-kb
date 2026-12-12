@@ -337,6 +337,42 @@ textarea:focus {
   margin-bottom: 12px;
 }
 
+.conflict-banner {
+  background: var(--surface-2);
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.conflict-item {
+  font-size: 0.82rem;
+  color: var(--text);
+  line-height: 1.45;
+  padding-top: 6px;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.tutor-conflict-strip {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--warn);
+  background: rgba(69, 26, 3, 0.28);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--warn-text);
+  overflow-wrap: anywhere;
+}
+
+.tutor-conflict-item + .tutor-conflict-item {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(245, 158, 11, 0.25);
+}
+
 .row {
   display: flex;
   justify-content: space-between;

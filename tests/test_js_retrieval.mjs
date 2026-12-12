@@ -13,6 +13,7 @@ import {
   packBinarySignWords,
   buildMuveraProjectionTables,
   buildQueryMuveraFDE,
+  centerNormalizeVec,
   selectStage1Shards,
   expandStage1GraphHops,
   AI_STUDIO_SIDX_PROMPT,
@@ -99,6 +100,26 @@ print(json.dumps({"v1": v1, "v2": v2, "b": b64, "s": sc, "v_signed": v_signed, "
   const jsB1 = encodeBinarySignB64(jsWords);
   assert.equal(jsB1, pyObj.b1, 'Python pack_binary_sign_b64 must match JS encodeBinarySignB64');
   assert.deepEqual(Array.from(decodeBinarySignWords(pyObj.b1)), Array.from(jsWords));
+
+  // Corpus mean-centering parity against live fde-router.json mean_vec
+  assert.ok(Array.isArray(fdeRouter.mean_vec) && fdeRouter.mean_vec.length === 256, 'fde-router.json should store 256d mean_vec');
+  assert.ok(muveraTables.meanVec instanceof Float32Array && muveraTables.meanVec.length === 256);
+  const pyCenteredOut = execFileSync('python3', ['-c', `
+import json, importlib.util, pathlib
+spec = importlib.util.spec_from_file_location("build_kb", pathlib.Path("build-kb.py"))
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+fde = json.loads(pathlib.Path("_ai_bundles/vecs/fde-router.json").read_text())
+raw = [0.25 if i % 5 == 0 else (-0.15 if i % 7 == 0 else 0.05) for i in range(256)]
+n = sum(x*x for x in raw) ** 0.5
+raw = [x / n for x in raw]
+c = m.center_mrl256_unit(raw, fde["mean_vec"])
+print(json.dumps({"raw": raw, "centered": c, "b1": m.pack_binary_sign_b64(c)}))
+  `], { encoding: 'utf8' });
+  const pyC = JSON.parse(pyCenteredOut);
+  const jsC = centerNormalizeVec(new Float32Array(pyC.raw), muveraTables.meanVec);
+  const cosC = dotFloat(jsC, new Float32Array(pyC.centered));
+  assert.ok(cosC > 0.99999, `Expected centered Python/JS cosine > 0.99999, got ${cosC}`);
+  assert.equal(encodeBinarySignB64(packBinarySignWords(jsC)), pyC.b1);
 });
 
 test('selectStage1Shards & expandStage1GraphHops route topics, general shards, and respect topic lock', () => {

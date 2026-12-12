@@ -4,6 +4,7 @@
 // Zero-dependency ES module usable in both Node.js tests and browser UI.
 
 import { escapeHtml, formatStudyRichText, stripHtmlComments } from "./studio-core.mjs";
+import { detectCrossSourceContradictions } from "./search-core.mjs";
 
 export const DEFAULT_MENTOR_FALLBACK = `# Banking Exam Mentor Profile (SBI PO 2027)
 1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
@@ -97,6 +98,12 @@ export function assembleProjectContext(sources, opts = {}) {
       score: Number(src.score || 0),
       rawChars: rawLen,
       llmVerified: Boolean(src.llmVerified),
+      date: String(src.date || "").trim(),
+      cduId: String(src.cduId || "").trim(),
+      isCoherentUnit: Boolean(src.isCoherentUnit),
+      partRange: Array.isArray(src.partRange) ? src.partRange.slice(0, 2) : null,
+      partCount: Number(src.partCount || (src.isCoherentUnit ? 2 : 1)),
+      matchedQuestions: Array.isArray(src.matchedQuestions) ? src.matchedQuestions.slice(0, 6) : [],
       text: cleanText,
     });
   }
@@ -138,6 +145,12 @@ export function assembleProjectContext(sources, opts = {}) {
       origin: src.origin,
       rawChars: src.rawChars,
       llmVerified: src.llmVerified,
+      date: src.date,
+      cduId: src.cduId,
+      isCoherentUnit: src.isCoherentUnit,
+      partRange: src.partRange,
+      partCount: src.partCount,
+      matchedQuestions: src.matchedQuestions,
       chars: excerpt.length,
       truncated,
       text: excerpt,
@@ -147,9 +160,16 @@ export function assembleProjectContext(sources, opts = {}) {
   const unprunedChars = Math.max(usedChars, Number(opts.unprunedChars || rawSourceChars || usedChars));
   const savedChars = Math.max(0, unprunedChars - usedChars);
   const savedPct = unprunedChars > 0 ? Math.round((savedChars / unprunedChars) * 100) : 0;
+  const targetQueryStr = String(opts.targetQuery || "").trim();
+  const conflicts = detectCrossSourceContradictions(includedSources, targetQueryStr, {
+    ignoreQueryFilter: !targetQueryStr,
+    maxConflicts: 4,
+  });
+  const coherentUnitCount = includedSources.filter(s => s.isCoherentUnit).length;
 
   return {
     includedSources,
+    conflicts,
     totalChars: usedChars,
     estTokens: Math.ceil(usedChars / 4),
     droppedCount,
@@ -161,7 +181,9 @@ export function assembleProjectContext(sources, opts = {}) {
       savedPct,
       pinnedCount,
       dynamicCount,
-      targetQuery: String(opts.targetQuery || "").trim(),
+      coherentUnitCount,
+      conflictCount: conflicts.length,
+      targetQuery: targetQueryStr,
       budgetTier: String(opts.budgetTier || "standard"),
       retrievalMode: String(opts.retrievalMode || "hybrid"),
     },
@@ -614,7 +636,7 @@ export function buildSeedArtifacts({ masteryDocs = [], dailyBriefMd = "" } = {})
   return seeds;
 }
 
-export function buildGroundedPromptExport({ instructions, sources, question, projectMemory = "" }) {
+export function buildGroundedPromptExport({ instructions, sources, question, projectMemory = "", conflicts = [] }) {
   const lines = [];
   if (instructions && instructions.trim()) {
     lines.push("### PROJECT INSTRUCTIONS", instructions.trim(), "");
@@ -629,6 +651,13 @@ export function buildGroundedPromptExport({ instructions, sources, question, pro
       lines.push(s.text);
     }
     lines.push("");
+  }
+  if (Array.isArray(conflicts) && conflicts.length) {
+    lines.push("### EVIDENCE DIVERGENCE ADVISORY");
+    for (const c of conflicts) {
+      lines.push(`- ${c.recencyNote}`);
+    }
+    lines.push("Reconcile conflicting figures by publication date, entity type, or policy scope and cite both sources ([Sx]).", "");
   }
   if (question && question.trim()) {
     lines.push("### QUESTION", question.trim());
