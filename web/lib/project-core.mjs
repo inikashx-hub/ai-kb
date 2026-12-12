@@ -4,7 +4,7 @@
 // Zero-dependency ES module usable in both Node.js tests and browser UI.
 
 import { escapeHtml, formatStudyRichText, stripHtmlComments } from "./studio-core.mjs";
-import { detectCrossSourceContradictions } from "./search-core.mjs";
+import { detectCrossSourceContradictions, sliceAnchorBlock } from "./search-core.mjs";
 
 export const DEFAULT_MENTOR_FALLBACK = `# Banking Exam Mentor Profile (SBI PO 2027)
 1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
@@ -240,6 +240,7 @@ export function assembleProjectContext(sources, opts = {}) {
   });
 
   const includedSources = [];
+  const targetQueryStr = String(opts.targetQuery || "").trim();
   let usedChars = 0;
   let droppedCount = 0;
 
@@ -255,7 +256,17 @@ export function assembleProjectContext(sources, opts = {}) {
     let excerpt = src.text;
     let truncated = false;
     if (excerpt.length > perDocCap) {
-      excerpt = excerpt.slice(0, Math.max(180, perDocCap - 24)).trimEnd() + "\n...[truncated]";
+      const targetCap = Math.max(180, perDocCap - 24);
+      if (targetQueryStr) {
+        const sliced = sliceAnchorBlock(excerpt, targetQueryStr, targetCap);
+        if (sliced && sliced.length > 0) {
+          excerpt = sliced.length + 18 <= perDocCap ? `${sliced}\n...[truncated]` : sliced.slice(0, perDocCap);
+        } else {
+          excerpt = excerpt.slice(0, targetCap).trimEnd() + "\n...[truncated]";
+        }
+      } else {
+        excerpt = excerpt.slice(0, targetCap).trimEnd() + "\n...[truncated]";
+      }
       truncated = true;
     }
     const citeKey = `S${includedSources.length + 1}`;
@@ -288,7 +299,6 @@ export function assembleProjectContext(sources, opts = {}) {
   const unprunedChars = Math.max(usedChars, Number(opts.unprunedChars || rawSourceChars || usedChars));
   const savedChars = Math.max(0, unprunedChars - usedChars);
   const savedPct = unprunedChars > 0 ? Math.round((savedChars / unprunedChars) * 100) : 0;
-  const targetQueryStr = String(opts.targetQuery || "").trim();
   const sliceConflicts = detectCrossSourceContradictions(includedSources, targetQueryStr, {
     ignoreQueryFilter: !targetQueryStr,
     maxConflicts: 4,
@@ -451,6 +461,42 @@ export function normalizeArtifactQuizData(rawInput, fallbackTitle = "Study Drill
       questions,
     },
   };
+}
+
+export function resolveArtifactQuizSources(artifact = null, threads = [], activeSources = []) {
+  const artId = String(artifact?.id || "").trim();
+  const artTitle = String(artifact?.title || "").trim();
+  const idMatch = artId.match(/^art-(.+)-\d+$/);
+  const targetNodeId = idMatch ? idMatch[1] : "";
+  const normalizePool = (pool) =>
+    (Array.isArray(pool) ? pool : []).map((s, idx) =>
+      s && typeof s === "object" && !s.citeKey
+        ? {
+            ...s,
+            citeKey: s.tag || `S${idx + 1}`,
+            title: s.title || s.label || s.relPath || s.path || "KB Source",
+            category: s.category || s.type || "KB",
+            text: s.text ?? s.excerpt ?? "",
+          }
+        : s
+    );
+
+  for (const th of Array.isArray(threads) ? threads : []) {
+    if (!th || !Array.isArray(th.nodes)) continue;
+    for (const node of th.nodes) {
+      if (!node || !Array.isArray(node.sources) || !node.sources.length) continue;
+      if (targetNodeId && node.id === targetNodeId) {
+        return normalizePool(node.sources);
+      }
+      if (artId && typeof node.text === "string" && node.text.includes(`[[ARTIFACT:${artId}|`)) {
+        return normalizePool(node.sources);
+      }
+      if (artTitle && typeof node.text === "string" && node.text.includes(`title="${artTitle}"`)) {
+        return normalizePool(node.sources);
+      }
+    }
+  }
+  return normalizePool(activeSources);
 }
 
 export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}) {
@@ -1167,7 +1213,11 @@ export function ensureThreadSchema(rawThread, opts = {}) {
     nodes,
     activeRootId,
     sideMessages: Array.isArray(th.sideMessages)
-      ? th.sideMessages.map(sm => ({ ...sm, isStreaming: normalizeInterrupted ? false : Boolean(sm.isStreaming) }))
+      ? th.sideMessages.map(sm => ({
+          ...sm,
+          isStreaming: normalizeInterrupted ? false : Boolean(sm.isStreaming),
+          sources: Array.isArray(sm.sources) ? sm.sources : undefined,
+        }))
       : [],
   };
 }
@@ -4201,6 +4251,254 @@ export function buildCoordinatorRetrievalGrounding({
   const joined = `\n### KB Evidence & Weak Radar Matching Goal\n${sections.join("\n\n")}`;
   return joined.length > maxChars ? `${joined.slice(0, Math.max(200, maxChars - 3))}...` : joined;
 }
+
+export function normalizeKbPathKey(raw = "") {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const m = s.match(/(_ai_bundles\/.+)$/i);
+  if (m) return m[1].replace(/\/+$/, "").toLowerCase();
+  return s.replace(/^https?:\/\/[^/]+\//i, "").replace(/^\.\//, "").replace(/\/+$/, "").toLowerCase();
+}
+
+export function resolveLibraryPinTargetForKbResult(result = {}, catalogItems = []) {
+  const r = result && typeof result === "object" ? result : {};
+  const list = Array.isArray(catalogItems) ? catalogItems : [];
+  const rawUrl = String(r.url || "").trim();
+  const rawB2 = String(r.b2Url || r.b2_url || "").trim();
+  const rawRel = String(r.relPath || r.rel_path || "").trim();
+  const topicKey = String(r.topicKey || r.topic_key || "").trim();
+  const pathKeys = new Set([rawUrl, rawB2, rawRel].map(normalizeKbPathKey).filter(Boolean));
+  const isMasteryLike = /mastery|l1\s*mastery/i.test(`${r.category || ""} ${r.kind || ""}`);
+
+  let matched = null;
+  if (pathKeys.size) {
+    matched = list.find(it => {
+      if (!it) return false;
+      const itemKeys = [it.url, it.b2Url, it.relPath].map(normalizeKbPathKey).filter(Boolean);
+      return itemKeys.some(k => pathKeys.has(k));
+    }) || null;
+  }
+
+  if (!matched && topicKey) {
+    if (isMasteryLike) {
+      matched = list.find(it => it?.id === `pin-mastery-${topicKey}`) || null;
+    }
+    if (!matched) {
+      matched = list.find(it => it?.id === `lib-topic-${topicKey}` || it?.id === `pin-mastery-${topicKey}`) || null;
+    }
+  }
+
+  if (matched) {
+    return { id: matched.id, item: matched, isCatalogMatch: true };
+  }
+
+  const rawSlugKey = Array.from(pathKeys)[0] || String(r.doc_id || topicKey || r.title || "study-unit");
+  const slug = rawSlugKey
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 72) || "study-unit";
+  const id = `lib-kb-${slug}`;
+  const cleanSummary = stripHtmlComments(String(r.summary || "")).replace(/\s+/g, " ").trim().slice(0, 200);
+  const relPath = rawRel || Array.from(pathKeys).find(k => k.startsWith("_ai_bundles/")) || "";
+
+  return {
+    id,
+    isCatalogMatch: false,
+    item: {
+      id,
+      title: String(r.title || "KB Study Unit").trim(),
+      filterGroup: "mastery",
+      kindLabel: String(r.category || r.kind || "KB Unit").trim(),
+      originLabel: rawB2 && !rawUrl ? "B2 Cloud" : "KB Index",
+      subject: String(r.subject || "Study").trim(),
+      summary: cleanSummary,
+      url: rawUrl,
+      b2Url: rawB2,
+      relPath,
+      topicKey,
+      pinnable: true,
+    },
+  };
+}
+
+export function buildSearchTutorSeedPrompt(item = {}, { query = "", matchedQuestions = [], sectionPreview = "" } = {}) {
+  const it = item && typeof item === "object" ? item : {};
+  const title = String(it.title || "Study Unit").trim();
+  const metaParts = [it.subject, it.kind || it.category, it.topicKey || it.topic_key]
+    .map(v => String(v || "").trim())
+    .filter(Boolean);
+  const cleanQuery = String(query || "").trim().slice(0, 220);
+  const qs = (Array.isArray(matchedQuestions) ? matchedQuestions : it.matchedQuestions || [])
+    .map(q => (typeof q === "string" ? q : q?.q || ""))
+    .map(s => String(s || "").trim())
+    .filter(Boolean)
+    .slice(0, 2);
+  const cleanPreview = stripHtmlComments(String(sectionPreview || ""))
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, 550);
+
+  return [
+    `Help me master "${title}"${metaParts.length ? ` (${metaParts.join(" · ")})` : ""}.`,
+    cleanQuery ? `Focus query: "${cleanQuery}"` : "",
+    qs.length ? `Matched question focus:\n${qs.map((q, idx) => `${idx + 1}. ${q.slice(0, 200)}`).join("\n")}` : "",
+    cleanPreview ? `Key KB section excerpt:\n${cleanPreview}` : "",
+    "Explain the core exam rules, exception boundaries, and 5-second recognition triggers with [S#] citations, then give 2 quick verification checks.",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+export function resolveSideMessageSources(sideMsg = null, fallbackSources = []) {
+  if (sideMsg && Array.isArray(sideMsg.sources) && sideMsg.sources.length) {
+    return sideMsg.sources;
+  }
+  return Array.isArray(fallbackSources) ? fallbackSources : [];
+}
+
+export function buildWeakRadarDispatchGoal(topTopics = [], mistakes = [], maxTopics = 3) {
+  const cap = Math.max(1, Math.min(5, Number(maxTopics) || 3));
+  const topicLines = [];
+  const seen = new Set();
+
+  for (const entry of Array.isArray(topTopics) ? topTopics : []) {
+    const label = String(Array.isArray(entry) ? entry[0] : (entry?.topic || entry || "")).trim();
+    const count = Array.isArray(entry) ? Number(entry[1] || 0) : Number(entry?.count || 0);
+    if (!label) continue;
+    const norm = label.toLowerCase();
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    const matchedMistakes = (Array.isArray(mistakes) ? mistakes : [])
+      .filter(m => `${m?.subject || ""} ${m?.topic || ""}`.toLowerCase().includes(norm))
+      .slice(0, 2);
+    const errNote = matchedMistakes.map(m => String(m?.error || "").trim()).filter(Boolean).join("; ");
+    topicLines.push(
+      `${label}${count > 0 ? ` (${count}x flagged)` : ""}${errNote ? ` — errors: ${errNote.slice(0, 120)}` : ""}`
+    );
+    if (topicLines.length >= cap) break;
+  }
+
+  if (!topicLines.length) {
+    for (const m of Array.isArray(mistakes) ? mistakes : []) {
+      const label = `${m?.subject ? `${m.subject}: ` : ""}${m?.topic || ""}`.trim();
+      if (!label) continue;
+      const norm = label.toLowerCase();
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      topicLines.push(`${label}${m?.error ? ` — ${String(m.error).slice(0, 100)}` : ""}`);
+      if (topicLines.length >= cap) break;
+    }
+  }
+
+  if (!topicLines.length) {
+    return "Audit my weakest Quant, Reasoning, English, and Banking GA areas, diagnose recurring speed traps, and produce targeted 5-second remediation drills.";
+  }
+
+  return [
+    `Remediate my top Weak Radar areas in parallel:`,
+    ...topicLines.map((ln, idx) => `${idx + 1}. ${ln}`),
+    `For each area, extract exact KB boundary traps, 5-second triggers, and 3 targeted verification checks with [S#] citations.`,
+  ].join("\n");
+}
+
+export function buildTopicTutorSeedPrompt(topicCard = {}) {
+  const tc = topicCard && typeof topicCard === "object" ? topicCard : {};
+  const title = String(tc.title || tc.topic_label || "Study Topic").trim();
+  const subj = String(tc.subject_label || tc.subject || "").trim();
+  const key = String(tc.topic_key || tc.topicKey || "").trim();
+  const stats = [];
+  if (Number(tc.sessions_count || 0) > 0) stats.push(`${tc.sessions_count} session(s)`);
+  if (Number(tc.parts_count || 0) > 0) stats.push(`${tc.parts_count} part(s)`);
+  return [
+    `Launch a focused mastery session on "${title}"${subj ? ` (${subj})` : ""}${key ? ` [${key}]` : ""}.`,
+    stats.length ? `Pack coverage: ${stats.join(" · ")}.` : "",
+    "Summarize the L1 mastery rules & frequent mistake traps, give crisp 5-second exam triggers with [S#] citations, and test me with 2 progressive check questions.",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+export function enrichWorkerTasksWithCoordinatorGrounding(tasks = [], groundingData = {}, availableTopics = []) {
+  const taskList = Array.isArray(tasks) ? tasks : [];
+  const results = Array.isArray(groundingData?.results) ? groundingData.results : [];
+  const cdus = Array.isArray(groundingData?.coherentUnits) ? groundingData.coherentUnits : [];
+  const topics = Array.isArray(availableTopics) ? availableTopics : [];
+  const validKeys = new Set(topics.map(t => String(t?.topic_key || t?.topicKey || "").trim()).filter(Boolean));
+
+  return taskList.map(rawTask => {
+    const t = rawTask && typeof rawTask === "object" ? { ...rawTask } : { title: "Worker", prompt: "" };
+    const hay = `${t.title || ""} ${t.prompt || ""}`.toLowerCase();
+    let topicScope = String(t.topicScope || "").trim();
+    if (topicScope && validKeys.size && !validKeys.has(topicScope)) {
+      topicScope = "";
+    }
+
+    if (!topicScope) {
+      let bestKey = "";
+      let bestScore = 0;
+      for (const r of results) {
+        const rk = String(r?.topicKey || r?.topic_key || "").trim();
+        if (!rk || (validKeys.size && !validKeys.has(rk))) continue;
+        const rHay = `${r?.title || ""} ${r?.subject || ""} ${rk}`.toLowerCase();
+        const words = rHay.split(/[^a-z0-9]+/).filter(w => w.length >= 4);
+        const overlap = words.reduce((acc, w) => (hay.includes(w) ? acc + 1 : acc), 0);
+        if (overlap > bestScore) {
+          bestScore = overlap;
+          bestKey = rk;
+        }
+      }
+      if (!bestKey) {
+        for (const tp of topics) {
+          const tk = String(tp?.topic_key || tp?.topicKey || "").trim();
+          if (!tk) continue;
+          const titleLow = String(tp?.title || "").toLowerCase();
+          if (titleLow && titleLow.length >= 4 && hay.includes(titleLow)) {
+            bestKey = tk;
+            break;
+          }
+          const slugPart = tk.split("/").pop() || "";
+          if (slugPart.length >= 4 && hay.includes(slugPart.toLowerCase())) {
+            bestKey = tk;
+            break;
+          }
+        }
+      }
+      if (bestKey) topicScope = bestKey;
+    }
+
+    const matchingCdus = cdus
+      .filter(u => {
+        if (topicScope && String(u?.topicKey || u?.topic_key || "") === topicScope) return true;
+        const uTitle = String(u?.title || "").toLowerCase();
+        return uTitle && uTitle.split(/\s+/).some(w => w.length >= 5 && hay.includes(w));
+      })
+      .slice(0, 2)
+      .map(u => `${u.title || "CDU"} p${u.partRange?.[0] || "?"}-${u.partRange?.[1] || "?"}`);
+
+    const matchingHits = results
+      .filter(r => (topicScope && String(r?.topicKey || r?.topic_key || "") === topicScope) ||
+        String(r?.title || "").toLowerCase().split(/\s+/).some(w => w.length >= 5 && hay.includes(w)))
+      .slice(0, 2)
+      .map(r => String(r?.title || "").trim())
+      .filter(Boolean);
+
+    const searchIntent = /weak|trap|mistake|error|remediat|fix/i.test(hay)
+      ? "studio_remediate"
+      : /ga|banking|current|rbi|kisan|scheme/i.test(hay)
+        ? "studio_verify_ga"
+        : "tutor";
+
+    return {
+      ...t,
+      topicScope,
+      searchIntent,
+      groundingHint: Array.from(new Set([...matchingCdus, ...matchingHits])).slice(0, 3).join("; "),
+    };
+  });
+}
+
+
 
 
 

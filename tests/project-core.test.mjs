@@ -74,6 +74,7 @@ import {
   ARTIFACT_SANDBOX_CSP,
   normalizeArtifactKey,
   normalizeArtifactQuizData,
+  resolveArtifactQuizSources,
   evaluateArtifactQuiz,
   mergeVersionedArtifacts,
   groupArtifactsByVersion,
@@ -89,6 +90,13 @@ import {
   buildCoordinatorRetrievalGrounding,
   formatProjectSourceSignalTags,
   formatProjectSourcePromptHeader,
+  normalizeKbPathKey,
+  resolveLibraryPinTargetForKbResult,
+  buildSearchTutorSeedPrompt,
+  resolveSideMessageSources,
+  buildWeakRadarDispatchGoal,
+  buildTopicTutorSeedPrompt,
+  enrichWorkerTasksWithCoordinatorGrounding,
 } from "../web/lib/project-core.mjs";
 import { resolveThinkingLevelForModel } from "../web/lib/browser-keys.mjs";
 import { resolveThinkingLevelForModel as resolveServerThinkingLevel } from "../server-keys.mjs";
@@ -1921,3 +1929,213 @@ test("Phase 2: buildSynthesisContext grounds synthesis in worker sources, synth_
   assert.equal(phases.at(-1).intent, "studio_remediate");
   assert.equal(phases.at(-1).outcomeFilter, "WEAK");
 });
+
+test("Tier 1: assembleProjectContext query-slices oversized pinned docs around targetQuery and resolveArtifactQuizSources locates thread sources", () => {
+  const filler = "## Intro Section\nGeneral background notes on bank history and schedules.\n\n".repeat(120);
+  const targetSection = "## Section 9: Statutory Liquidity Ratio\nSLR is maintained at 18% of NDTL in liquid assets such as cash, gold, and unencumbered approved securities.\n";
+  const bigPinned = `${filler}\n${targetSection}\n${"## Appendix\nMiscellaneous footnotes.\n".repeat(40)}`;
+
+  const packed = assembleProjectContext(
+    [
+      {
+        id: "pin-big-ga",
+        title: "Master Banking Compendium",
+        text: bigPinned,
+        rawChars: bigPinned.length,
+        pinned: true,
+        score: 90,
+      },
+    ],
+    {
+      maxChars: 8000,
+      perPinnedChars: 2400,
+      targetQuery: "Statutory Liquidity Ratio NDTL 18%",
+    }
+  );
+
+  assert.equal(packed.includedSources.length, 1);
+  assert.equal(packed.includedSources[0].truncated, true);
+  assert.match(packed.includedSources[0].text, /Statutory Liquidity Ratio/i);
+  assert.match(packed.includedSources[0].text, /18% of NDTL/i);
+
+  const threadSources = [{ citeKey: "S1", id: "rbi-1", title: "RBI SLR Pack", text: "SLR 18% of NDTL" }];
+  const fallbackSources = [{ citeKey: "S1", id: "active-1", title: "Active Fallback", text: "Fallback" }];
+  const threads = [
+    {
+      id: "t-1",
+      nodes: [
+        { id: "m-node-7", role: "model", text: "Here is your quiz [[ARTIFACT:art-m-node-7-1|SLR Drill|quiz]]", sources: threadSources },
+      ],
+    },
+  ];
+
+  const resolvedById = resolveArtifactQuizSources({ id: "art-m-node-7-1", title: "SLR Drill" }, threads, fallbackSources);
+  assert.deepEqual(resolvedById, threadSources);
+
+  const resolvedFallback = resolveArtifactQuizSources({ id: "art-other-1", title: "Unlinked" }, threads, fallbackSources);
+  assert.deepEqual(resolvedFallback, fallbackSources);
+
+  const legacyResolved = resolveArtifactQuizSources(
+    { id: "art-legacy-0" },
+    [{ id: "t-legacy", nodes: [{ id: "legacy", sources: [{ tag: "S1", label: "Legacy Source", excerpt: "Legacy rule" }] }] }],
+    []
+  );
+  assert.equal(legacyResolved[0].citeKey, "S1");
+  assert.equal(legacyResolved[0].title, "Legacy Source");
+  assert.equal(legacyResolved[0].text, "Legacy rule");
+});
+
+test("Tier 2: resolveLibraryPinTargetForKbResult matches catalog items and synthesizes uncataloged KB pin items", () => {
+  const catalog = [
+    {
+      id: "lib-pack-adj-p1",
+      title: "English Adjectives Part 1",
+      url: "https://example.github.io/kb/_ai_bundles/packs/sbi-po/english/adjectives-p1.md",
+      relPath: "_ai_bundles/packs/sbi-po/english/adjectives-p1.md",
+    },
+    {
+      id: "pin-mastery-sbi-po/english/adjectives",
+      title: "L1 Mastery: Adjectives",
+    },
+    {
+      id: "lib-topic-sbi-po/english/adjectives",
+      title: "Adjectives (L1 Mastery + L2 Digest)",
+    },
+  ];
+
+  // 1. Matches by normalized _ai_bundles relative path even across B2 vs GitHub Pages origin differences
+  const matchedByUrl = resolveLibraryPinTargetForKbResult(
+    {
+      title: "Adjectives Part 1",
+      url: "./_ai_bundles/packs/sbi-po/english/adjectives-p1.md",
+      topic_key: "sbi-po/english/adjectives",
+    },
+    catalog
+  );
+  assert.equal(matchedByUrl.id, "lib-pack-adj-p1");
+  assert.equal(matchedByUrl.isCatalogMatch, true);
+
+  // 2. Matches Mastery L1 item when topicKey + category matches Mastery
+  const matchedMastery = resolveLibraryPinTargetForKbResult(
+    {
+      title: "L1 Mastery: Adjectives",
+      category: "L1 Mastery",
+      topicKey: "sbi-po/english/adjectives",
+    },
+    catalog
+  );
+  assert.equal(matchedMastery.id, "pin-mastery-sbi-po/english/adjectives");
+  assert.equal(matchedMastery.isCatalogMatch, true);
+
+  // 3. Falls back cleanly to deterministic synthetic pin entry for shards not listed in catalog
+  const fallbackPin = resolveLibraryPinTargetForKbResult(
+    {
+      title: "Distilled Patterns Shard 4",
+      category: "L2 Digest",
+      subject: "distilled",
+      b2_url: "https://f005.backblazeb2.com/file/bucket/_ai_bundles/packs/distilled/p4.md",
+      summary: "<!-- comment --> Key elimination traps for parajumbles.",
+    },
+    catalog
+  );
+  assert.equal(fallbackPin.isCatalogMatch, false);
+  assert.match(fallbackPin.id, /^lib-kb-/);
+  assert.equal(fallbackPin.item.originLabel, "B2 Cloud");
+  assert.equal(fallbackPin.item.relPath, "_ai_bundles/packs/distilled/p4.md");
+  assert.doesNotMatch(fallbackPin.item.summary, /comment/);
+});
+
+test("Tier 2: buildSearchTutorSeedPrompt, resolveSideMessageSources, and ensureThreadSchema preserve side citations", () => {
+  const prompt = buildSearchTutorSeedPrompt(
+    {
+      title: "English Adjectives",
+      subject: "english",
+      kind: "L1 Mastery",
+      topic_key: "sbi-po/english/adjectives",
+    },
+    {
+      query: "senior junior preferable",
+      matchedQuestions: [{ q: "Choose correct preposition after senior?" }],
+      sectionPreview: "<!-- meta --> Rule: Latinate comparatives ending in -ior take 'to', never 'than'.",
+    }
+  );
+  assert.match(prompt, /Master "English Adjectives"/i);
+  assert.match(prompt, /Focus query: "senior junior preferable"/);
+  assert.match(prompt, /1\. Choose correct preposition after senior\?/);
+  assert.match(prompt, /Key KB section excerpt:\nRule: Latinate comparatives/);
+  assert.doesNotMatch(prompt, /<!-- meta -->/);
+
+  const sideSrc = [{ citeKey: "S1", title: "Latinate Rules", text: "Always use 'to'." }];
+  const fallbackSrc = [{ citeKey: "S1", title: "Fallback", text: "Other" }];
+  assert.deepEqual(resolveSideMessageSources({ sources: sideSrc }, fallbackSrc), sideSrc);
+  assert.deepEqual(resolveSideMessageSources({ sources: [] }, fallbackSrc), fallbackSrc);
+  assert.deepEqual(resolveSideMessageSources(null, fallbackSrc), fallbackSrc);
+
+  const normalized = ensureThreadSchema({
+    id: "t-side-cite",
+    sideMessages: [
+      { id: "sm1", role: "user", text: "Senior takes to?" },
+      { id: "sm2", role: "model", text: "Yes [S1].", isStreaming: true, sources: sideSrc },
+    ],
+  }, { normalizeInterrupted: true });
+  assert.equal(normalized.sideMessages[1].isStreaming, false);
+  assert.deepEqual(normalized.sideMessages[1].sources, sideSrc);
+  assert.equal(normalizeKbPathKey("https://cdn.site/_ai_bundles/a/b.md/"), "_ai_bundles/a/b.md");
+});
+
+test("Tier 3: buildWeakRadarDispatchGoal, buildTopicTutorSeedPrompt, and enrichWorkerTasksWithCoordinatorGrounding", () => {
+  const goal = buildWeakRadarDispatchGoal(
+    [
+      ["Adjectives", 4],
+      ["Ratio & Commission", 2],
+    ],
+    [
+      { subject: "English", topic: "Adjectives", error: "Used 'than' after preferable" },
+      { subject: "Quant", topic: "Ratio & Commission", error: "Took x=100 total instead of remainder" },
+    ],
+    2
+  );
+  assert.match(goal, /Adjectives \(4x flagged\)/);
+  assert.match(goal, /preferable/);
+  assert.match(goal, /Ratio & Commission \(2x flagged\)/);
+  assert.match(goal, /\[S#\] citations/);
+
+  const topicPrompt = buildTopicTutorSeedPrompt({
+    title: "Adjectives",
+    subject_label: "English",
+    topic_key: "sbi-po/english/adjectives",
+    sessions_count: 3,
+    parts_count: 14,
+  });
+  assert.match(topicPrompt, /Mastery session on "Adjectives" \(English\) \[sbi-po\/english\/adjectives\]/i);
+  assert.match(topicPrompt, /3 session\(s\) · 14 part\(s\)/);
+
+  const enriched = enrichWorkerTasksWithCoordinatorGrounding(
+    [
+      { title: "Adjectives Comparison Fix", prompt: "Audit preferable/senior traps and mistakes", topicScope: "" },
+      { title: "Banking RBI Update", prompt: "Summarize RBI PSL targets for GA", topicScope: "invalid/key" },
+    ],
+    {
+      results: [
+        { title: "Adjectives Comparison Mastery", topicKey: "sbi-po/english/adjectives", subject: "english" },
+        { title: "PSL Agriculture Digest", topicKey: "sbi-po/general-awareness/psl", subject: "general-awareness" },
+      ],
+      coherentUnits: [
+        { title: "Adjectives Mastery CDU", topicKey: "sbi-po/english/adjectives", partRange: [1, 3] },
+      ],
+    },
+    [
+      { topic_key: "sbi-po/english/adjectives", title: "Adjectives", subject: "english" },
+      { topic_key: "sbi-po/general-awareness/psl", title: "PSL Targets", subject: "general-awareness" },
+    ]
+  );
+
+  assert.equal(enriched[0].topicScope, "sbi-po/english/adjectives");
+  assert.equal(enriched[0].searchIntent, "studio_remediate");
+  assert.match(enriched[0].groundingHint, /Adjectives Mastery CDU p1-3/);
+  assert.equal(enriched[1].topicScope, "sbi-po/general-awareness/psl");
+  assert.equal(enriched[1].searchIntent, "studio_verify_ga");
+});
+
+
+

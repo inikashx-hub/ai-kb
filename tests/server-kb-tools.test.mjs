@@ -51,6 +51,21 @@ test('executeServerKbTool search_kb_hybrid honors topicScope fallback, filterEna
     ),
     err => err?.name === 'AbortError'
   );
+
+  const intentFiltered = await executeServerKbTool(
+    'search_kb_hybrid',
+    {
+      query: 'adjectives comparative',
+      subject: 'english',
+      intent: 'studio_remediate',
+      outcomeFilter: 'WEAK',
+      topK: 4,
+    },
+    { rootDir: process.cwd(), citedSources: [], filterEnabled: false }
+  );
+  assert.equal(intentFiltered.toolResult.intent, 'studio_remediate');
+  assert.equal(intentFiltered.toolResult.subject, 'english');
+  assert.equal(intentFiltered.toolResult.outcomeFilter, 'WEAK');
 });
 
 test('executeServerKbTool read_pack_section stitches adjacent sibling parts and preserves citeKeys', async () => {

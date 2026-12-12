@@ -15,6 +15,12 @@ import {
   formatStudyRichText,
   normalizeStudioSearchSubject,
   resolveStudioRetrievalConfig,
+  buildStudioSectionReadArgs,
+  formatStudioSectionPreview,
+  buildMistakeRadarFlashcard,
+  buildKbRemediationFlashcards,
+  buildQuizMistakeFlashcards,
+  stableShortHash,
 } from "../web/lib/studio-core.mjs";
 
 const SAMPLE_DAILY_BRIEF_MD = `# Daily Practice Brief (2026-12-05)
@@ -268,6 +274,13 @@ test("evaluateQuizAttempt scores answers, flags missed & slow drills, and format
   assert.equal(res.trackLogs.length, 2);
   assert.match(res.trackLogs[0], /^\[TRACK \| Subject: Maths \|/);
   assert.match(res.trackLogs[1], /Picked \(B\), expected \(C\)/);
+  // flashcards generated for missed/slow drills
+  assert.equal(res.flashcards.length, 2);
+  assert.match(res.flashcards[0].id, /^kbfc-quiz-/);
+  assert.equal(res.flashcards[0].type, "habit"); // slow drill
+  assert.equal(res.flashcards[1].type, "mistake"); // wrong drill
+  assert.match(res.flashcards[1].front, /Daily Brief Drill 2/);
+  assert.match(res.flashcards[1].back, /Answer: \(C\)/);
 });
 
 test("formatStudyRichText escapes XSS payloads and renders lightweight math/markdown cleanly", () => {
@@ -321,10 +334,114 @@ test("Phase 2: normalizeStudioSearchSubject and resolveStudioRetrievalConfig map
   assert.equal(calcCfg.subject, "maths");
   assert.match(calcCfg.query, /Multiplication/i);
 
+  const customCalcCfg = resolveStudioRetrievalConfig({
+    kind: "calc_summary",
+    presetLabel: "Custom",
+    weakestOp: "×",
+  });
+  assert.match(customCalcCfg.query, /simplification/i);
+  assert.match(customCalcCfg.query, /multiplication/i);
+  assert.doesNotMatch(customCalcCfg.query, /\bcustom\b/i);
+
   const batchCfg = resolveStudioRetrievalConfig({
     kind: "quiz_batch_summary",
     items: [{ title: "Ratio" }, { title: "Syllogism" }],
   });
   assert.equal(batchCfg.outcomeFilter, "WEAK");
 });
+
+test("Tier 2: buildStudioSectionReadArgs and formatStudioSectionPreview format CDU stitched KB sections", () => {
+  const args = buildStudioSectionReadArgs(
+    { url: "https://kb.test/pack-p2.md", title: "PSL Targets" },
+    { query: "SMF sub-target 10% ANBC" }
+  );
+  assert.equal(args.urlOrDocId, "https://kb.test/pack-p2.md");
+  assert.equal(args.query, "SMF sub-target 10% ANBC");
+  assert.equal(args.includeSiblings, true);
+  assert.equal(args.maxChars, 2400);
+
+  const preview = formatStudioSectionPreview(
+    {
+      isCoherentUnit: true,
+      partRange: [1, 3],
+      partCount: 3,
+      category: "L3 Study Part",
+      excerpt: `<!-- internal -->\n## PSL Targets\nSmall and Marginal Farmers target is 10% of ANBC. ${"Detailed guideline context on agricultural advances. ".repeat(5)}\n\nWeaker sections target is 12%.`,
+    },
+    220
+  );
+  assert.equal(preview.ok, true);
+  assert.equal(preview.headerMeta, "CDU p1–3 · L3 Study Part");
+  assert.equal(preview.truncated, true);
+  assert.doesNotMatch(preview.bodyText, /internal/);
+  assert.match(preview.bodyText, /Small and Marginal Farmers target is 10% of ANBC\./);
+
+  const errRes = formatStudioSectionPreview({ error: "Pack missing" });
+  assert.equal(errRes.ok, false);
+  assert.equal(errRes.error, "Pack missing");
+});
+
+test("Tier 3: buildMistakeRadarFlashcard and buildKbRemediationFlashcards synthesize grounded SM-2 cards", () => {
+  const radarCard = buildMistakeRadarFlashcard({
+    date: "2026-12-10",
+    subject: "Quant",
+    topic: "Commission & Percentage",
+    error: "Assumed commission >20k uses x=100 total instead of remainder",
+    action: "Separate base slab vs bonus increment before equating",
+    platform: "Testbook Mock 4",
+  });
+  assert.match(radarCard.id, /^kbfc-radar-/);
+  assert.equal(radarCard.subject, "maths");
+  assert.equal(radarCard.type, "mistake");
+  assert.match(radarCard.front, /Commission & Percentage/);
+  assert.match(radarCard.back, /Separate base slab/);
+
+  const kbCards = buildKbRemediationFlashcards({
+    results: [
+      {
+        title: "Adjectives Comparison",
+        subject: "english",
+        category: "L3 Study Part",
+        topicKey: "sbi-po/english/adjectives",
+        outcome: "WEAK",
+        url: "https://kb.test/adj-p1.md",
+        hooks: [
+          "Senior/Junior/Preferable -> Always take 'to', never 'than'",
+          "Double comparative trap: Never write 'more stronger'",
+        ],
+        matchedQuestions: [
+          { q: "She is senior than all colleagues in the branch." },
+        ],
+        summary: "Latinate comparatives govern 'to'.",
+      },
+      {
+        title: "Priority Sector Lending",
+        subject: "General Awareness",
+        category: "L3 Study Part",
+        url: "https://kb.test/psl.md",
+        matchedQuestions: [
+          { q: "132. Shortfall of PSL by banks is not given to → MUDRA Ltd (Options were NABARD, SIDBI, MUDRA)" },
+        ],
+        summary: "SMF sub-target is 10% of ANBC.",
+      },
+    ],
+    sectionExcerpts: {
+      "https://kb.test/adj-p1.md": "Full rule excerpt: Latinate comparatives ending in -ior always pair with 'to'.",
+      "https://kb.test/psl.md": "Master target table: Small & Marginal Farmers = 10% of ANBC; Weaker Sections = 12% of ANBC.",
+    },
+    maxCards: 6,
+  });
+
+  assert.equal(kbCards.length >= 4 && kbCards.length <= 6, true);
+  assert.ok(kbCards.every(c => c.id.startsWith("kbfc-")));
+  assert.ok(kbCards.some(c => c.type === "mistake" && /senior than/i.test(c.front) && /Latinate comparatives/i.test(c.back)));
+  assert.ok(kbCards.some(c => /Senior\/Junior\/Preferable/.test(c.front) && /Always take 'to'/.test(c.back)));
+  const pslCard = kbCards.find(c => c.subject === "general-awareness" && /Shortfall of PSL/i.test(c.front));
+  assert.ok(pslCard);
+  assert.doesNotMatch(pslCard.front, /MUDRA Ltd/);
+  assert.match(pslCard.front, /Options were NABARD/);
+  assert.match(pslCard.back, /Answer: MUDRA Ltd/);
+});
+
+
 

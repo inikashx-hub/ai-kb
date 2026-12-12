@@ -2842,6 +2842,8 @@ app.post('/api/project/search', async (req, res) => {
   const filterEnabled = body.filterEnabled !== false && useVectors && Boolean(query);
   const includeRadar = Boolean(body.includeRadar);
   const subject = String(body.subject || '').trim().slice(0, 60);
+  const intent = String(body.intent || '').trim().slice(0, 40);
+  const outcomeFilter = String(body.outcomeFilter || '').trim().slice(0, 40);
 
   const ac = new AbortController();
   let clientClosed = false;
@@ -2856,6 +2858,7 @@ app.post('/api/project/search', async (req, res) => {
     const toolCtx = {
       rootDir: __dirname,
       topicScope: topicKey,
+      ...(intent ? { defaultIntent: intent } : {}),
       filterEnabled,
       abortSignal: ac.signal,
       citedSources: [],
@@ -2871,7 +2874,18 @@ app.post('/api/project/search', async (req, res) => {
     };
 
     const [searchOut, radarOut] = await Promise.all([
-      executeServerKbTool('search_kb_hybrid', { query, topicKey, topK }, toolCtx),
+      executeServerKbTool(
+        'search_kb_hybrid',
+        {
+          query,
+          topicKey,
+          ...(subject ? { subject } : {}),
+          ...(intent ? { intent } : {}),
+          ...(outcomeFilter ? { outcomeFilter } : {}),
+          topK,
+        },
+        toolCtx
+      ),
       includeRadar
         ? executeServerKbTool('get_weak_radar_and_clusters', { subject }, {
             rootDir: __dirname,

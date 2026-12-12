@@ -627,6 +627,30 @@
           </label>
           <button type="button" class="batch-btn" id="fcShuffleBtn">Shuffle Queue</button>
           <button type="button" class="batch-btn" id="fcResetBtn">Reset Schedule</button>
+          <button type="button" class="idx-btn copy-btn" id="fcKbGenToggleBtn" aria-expanded="false" aria-controls="fcKbGenPanel">+ KB Drill Cards</button>
+        </div>
+
+        <div id="fcKbGenPanel" class="studio-kb-gen hidden" role="region" aria-label="Build flashcards from 5-layer KB">
+          <div class="studio-kb-gen-head">
+            <div>
+              <strong>Synthesize Remediation Cards from 5-Layer KB</strong>
+              <span class="meta">Extracts matched exam questions, hooks, L1 mastery traps &amp; CDU excerpts into your SM-2 deck.</span>
+            </div>
+            <button type="button" class="batch-btn" id="fcKbGenCloseBtn" style="min-height:28px;padding:3px 10px;">Close</button>
+          </div>
+          <div class="studio-kb-gen-row">
+            <input type="text" id="fcKbQueryInput" placeholder="Enter weak topic or rule (e.g. 'adjectives preferable', 'commission ratio', 'PSL')..." aria-label="Topic or query to build KB drill cards" />
+            <select id="fcKbSubjSelect" aria-label="Subject filter for KB card generation">
+              <option value="all-study">All Study</option>
+              <option value="maths">Maths</option>
+              <option value="reasoning">Reasoning</option>
+              <option value="english">English</option>
+              <option value="general-awareness">General Awareness</option>
+            </select>
+            <button type="button" class="primary-btn" id="fcKbGenerateRunBtn">Generate Cards</button>
+            <button type="button" class="good-btn" id="fcKbWeakRadarBtn">Weak Radar Pack</button>
+          </div>
+          <div class="meta hidden" id="fcKbGenStatus" role="status" aria-live="polite"></div>
         </div>
 
         <div class="sandbox-grid">
@@ -694,7 +718,13 @@
 
     <section id="view-journey" class="hidden">
       <div class="stats-grid" id="journeyStats"></div>
-      <div class="section-title">Top Recurring Weak Topics</div>
+      <div class="journey-head-row">
+        <div class="section-title" style="margin:0;">Top Recurring Weak Topics</div>
+        <div class="btns" style="width:auto;">
+          <button type="button" class="good-btn" id="journeyPracticeWeakBtn">Practice Weakest in Studio</button>
+          <button type="button" class="idx-btn copy-btn" id="journeyDispatchWeakBtn">Dispatch Weak Fix</button>
+        </div>
+      </div>
       <div class="card" id="weakTopicsBox"></div>
       <div class="section-title">Recent Mistakes &amp; Drills</div>
       <div class="card" style="overflow-x:auto;"><table id="mistakesTable"></table></div>

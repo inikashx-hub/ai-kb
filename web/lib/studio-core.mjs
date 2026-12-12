@@ -503,6 +503,57 @@ export function formatTrackLog({ subject, topic, platform = "Daily Brief", error
   return `[TRACK | Subject: ${clean(subject, "General")} | Topic: ${clean(topic, "Practice")} | Platform: ${clean(platform, "Daily Brief")} | Error: ${clean(error, "Needs review")} | Action: ${clean(action, "Drill 5s trigger")}]`;
 }
 
+export function stableShortHash(str = "") {
+  let h = 2166136261;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36).slice(0, 8);
+}
+
+export function buildQuizMistakeFlashcards(items = [], answersMap = {}, timingsMap = {}, slowThresholdSec = 45) {
+  const cards = [];
+  for (const item of items || []) {
+    const picked = answersMap[item.id] || "";
+    const elapsedSec = Number(timingsMap[item.id] || 0);
+    if (!picked) continue;
+    const isCorrect = item.correctKey ? picked === item.correctKey : false;
+    const isSlow = elapsedSec > slowThresholdSec;
+    if (isCorrect && !isSlow) continue;
+
+    const subj = item.subject || "general";
+    const subjLbl = item.subjectLabel || subjectLabel(subj);
+    const dateStr = item.date || "";
+    const label = item.label || item.id;
+    const title = item.title || "Daily Drill";
+    const cardId = `kbfc-quiz-${stableShortHash(`${item.id}::${item.question || item.prompt || title}`)}`;
+
+    const promptText = (item.question || item.prompt || title).trim();
+    const explanationText = (item.explanation || item.trigger || "").trim();
+    const triggerText = (item.trigger || explanationText || "").trim();
+    const expected = item.correctKey ? `(${item.correctKey})` : "";
+
+    cards.push({
+      id: cardId,
+      type: isCorrect ? "habit" : "mistake",
+      typeLabel: isCorrect ? "5-Second Trigger" : "Mistake Fix",
+      subject: subj,
+      subjectLabel: subjLbl,
+      topic: title,
+      topicKey: item.topicKey || "",
+      front: `Daily Brief ${label} · ${title}: ${promptText}`,
+      hint: `Expected: ${expected} · Solved in ${elapsedSec.toFixed(1)}s`,
+      back: `Answer: ${expected}${explanationText ? `\n\nExplanation:\n${explanationText}` : ""}${triggerText ? `\n\nOptimal Trigger:\n${triggerText}` : ""}`,
+      trigger: triggerText,
+      provenance: dateStr ? `[Daily Brief ${dateStr}]` : "[Daily Brief Quiz]",
+      url: item.url || "",
+    });
+  }
+  return cards;
+}
+
 export function evaluateQuizAttempt(items, answersMap = {}, timingsMap = {}, slowThresholdSec = 45) {
   let attempted = 0;
   let correct = 0;
@@ -537,6 +588,8 @@ export function evaluateQuizAttempt(items, answersMap = {}, timingsMap = {}, slo
     }
   }
 
+  const flashcards = buildQuizMistakeFlashcards(items, answersMap, timingsMap, slowThresholdSec);
+
   return {
     total: items.length,
     attempted,
@@ -546,6 +599,7 @@ export function evaluateQuizAttempt(items, answersMap = {}, timingsMap = {}, slo
     avgSec: attempted > 0 ? Number((totalSec / attempted).toFixed(1)) : 0,
     details,
     trackLogs,
+    flashcards,
   };
 }
 
@@ -620,11 +674,27 @@ export function resolveStudioRetrievalConfig(input = {}) {
     Boolean(input?.missed);
   const outcomeFilter = explicitOutcome || (inferredWeak ? "WEAK" : "");
 
+  const calcPresetRaw = String(input?.presetLabel || "").trim();
+  const calcPresetQuery =
+    !calcPresetRaw || /^custom$/i.test(calcPresetRaw)
+      ? "simplification mental math"
+      : calcPresetRaw;
+  const calcOpMap = {
+    "+": "addition",
+    "−": "subtraction",
+    "-": "subtraction",
+    "×": "multiplication",
+    "*": "multiplication",
+    "÷": "division",
+    "/": "division",
+  };
+  const calcOpWord = calcOpMap[String(input?.weakestOp || "").trim()] || String(input?.weakestOp || "").trim();
+
   const rawQueryParts =
     kind === "calc_summary"
       ? [
-          input?.presetLabel || "mental math calculation",
-          input?.weakestOp ? `${input.weakestOp} shortcut percentage` : "speed shortcut",
+          calcPresetQuery,
+          calcOpWord ? `${calcOpWord} shortcut percentage` : "speed shortcut",
         ]
       : kind === "quiz_batch_summary"
         ? (Array.isArray(input?.items) ? input.items.slice(0, 4).map(it => it.title || it.label || "") : [])
@@ -646,5 +716,303 @@ export function resolveStudioRetrievalConfig(input = {}) {
     outcomeFilter,
     query,
   };
+}
+
+export function buildStudioSectionReadArgs(hit = {}, cfg = {}) {
+  const r = hit && typeof hit === "object" ? hit : {};
+  const urlOrDocId = String(r.url || r.doc_id || r.relPath || r.rel_path || r.topicKey || r.topic_key || "").trim();
+  const query = String(cfg?.query || r.title || "").trim().slice(0, 240);
+  return {
+    urlOrDocId,
+    query,
+    includeSiblings: true,
+    maxChars: 2400,
+  };
+}
+
+export function formatStudioSectionPreview(sectionData = {}, maxChars = 1400) {
+  if (!sectionData || typeof sectionData !== "object") {
+    return { ok: false, headerMeta: "", bodyText: "", truncated: false, error: "No section data loaded." };
+  }
+  if (sectionData.error) {
+    return { ok: false, headerMeta: "", bodyText: "", truncated: false, error: String(sectionData.error) };
+  }
+  const cleanText = stripHtmlComments(String(sectionData.excerpt ?? sectionData.text ?? ""))
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!cleanText) {
+    return { ok: false, headerMeta: "", bodyText: "", truncated: false, error: "Section returned empty text." };
+  }
+  const limit = Math.max(200, Number(maxChars) || 1400);
+  let bodyText = cleanText;
+  let truncated = false;
+  if (cleanText.length > limit) {
+    const sliced = cleanText.slice(0, limit);
+    const lastBreak = Math.max(sliced.lastIndexOf("\n"), sliced.lastIndexOf(". "));
+    bodyText = (lastBreak > Math.floor(limit * 0.6) ? sliced.slice(0, lastBreak + 1) : sliced).trim();
+    truncated = true;
+  }
+  const metaParts = [];
+  const isCdu = Boolean(sectionData.isCoherentUnit || sectionData.cduStitched);
+  const partCount = Number(sectionData.partCount || sectionData.partsLoaded || 0);
+  if (isCdu && Array.isArray(sectionData.partRange) && sectionData.partRange.length >= 2) {
+    metaParts.push(`CDU p${sectionData.partRange[0]}–${sectionData.partRange[1]}`);
+  } else if (partCount > 1) {
+    metaParts.push(`${partCount} parts`);
+  }
+  if (sectionData.category) metaParts.push(String(sectionData.category));
+  return {
+    ok: true,
+    headerMeta: metaParts.join(" · "),
+    bodyText,
+    truncated,
+    error: "",
+  };
+}
+
+
+export function buildMistakeRadarFlashcard(mistake = {}) {
+  const m = mistake && typeof mistake === "object" ? mistake : {};
+  const rawSubj = String(m.subject || "").trim();
+  const topic = String(m.topic || "Weak Topic").trim();
+  const error = String(m.error || "Recurring exam trap").trim();
+  const action = String(m.action || "Apply 5-second verification rule before marking.").trim();
+  const date = String(m.date || "").trim();
+  const platform = String(m.platform || "Weak Radar").trim();
+  const subjSlug = normalizeStudioSearchSubject(rawSubj || inferSubjectFromText(`${topic} ${error}`));
+  const front = `Weak Radar Fix (${topic}): Why did "${error.slice(0, 110)}" happen & what is the action drill?`;
+  const id = `kbfc-radar-${stableShortHash(`${subjSlug}|${topic}|${error}|${action}`)}`;
+  return {
+    id,
+    type: "mistake",
+    typeLabel: "Weak Radar Fix",
+    subject: subjSlug === "all-study" ? inferSubjectFromText(`${topic} ${error}`) : subjSlug,
+    subjectLabel: subjectLabel(subjSlug === "all-study" ? inferSubjectFromText(`${topic} ${error}`) : subjSlug),
+    topic,
+    topicKey: String(m.topicKey || m.topic_key || "").trim(),
+    front,
+    hint: `Logged via ${platform}${date ? ` (${date})` : ""}`,
+    back: `${action}${error ? `\n\nError Logged: ${error}` : ""}`,
+    trigger: action,
+    provenance: date ? `Weak Radar · ${date}` : "Weak Radar",
+    url: String(m.url || "").trim(),
+  };
+}
+
+function splitHookCueAndAnswer(rawHook = "") {
+  const clean = stripHtmlComments(String(rawHook || "")).replace(/\s+/g, " ").trim();
+  if (!clean) return null;
+  const arrowM = clean.match(/^(.{6,140}?)\s*(?:->|=>|→)\s*(.{6,})$/);
+  if (arrowM) {
+    return { cue: arrowM[1].trim(), answer: arrowM[2].trim() };
+  }
+  const colonM = clean.match(/^([A-Za-z0-9 &/()'-]{4,60}):\s+(.{10,})$/);
+  if (colonM) {
+    return { cue: colonM[1].trim(), answer: colonM[2].trim() };
+  }
+  return { cue: "", answer: clean };
+}
+
+export function splitMatchedQuestionForCard(rawQ = "") {
+  const clean = stripHtmlComments(String(rawQ || "")).replace(/\s+/g, " ").trim();
+  if (!clean) return { stem: "", inlineAnswer: "", front: "", back: "" };
+
+  // Pattern 1: "... -> MUDRA Ltd (Options were ...)" or "... → Reserve Bank of India (RBI)"
+  const arrowM = clean.match(/^(.{12,}?)\s*(?:→|->|=>)\s*([^(\n]+?)(\s*\(Options[^)]*\))?$/i);
+  if (arrowM) {
+    const stem = `${arrowM[1].trim()}${arrowM[3] ? ` ${arrowM[3].trim()}` : ""}`.trim();
+    const inlineAnswer = arrowM[2].trim();
+    if (stem.length >= 12 && inlineAnswer) {
+      return { stem, inlineAnswer, front: stem, back: `Answer: ${inlineAnswer}` };
+    }
+  }
+
+  // Pattern 2: "... ? Answer: XYZ ..."
+  const ansM = clean.match(/^(.{12,}?[?.)])\s*(?:\*{0,2})Answer\s*:\s*(.+)$/i);
+  if (ansM) {
+    const stem = ansM[1].trim();
+    const inlineAnswer = ansM[2].trim();
+    if (stem.length >= 12 && inlineAnswer) {
+      return { stem, inlineAnswer, front: stem, back: `Answer: ${inlineAnswer}` };
+    }
+  }
+
+  return { stem: clean, inlineAnswer: "", front: clean, back: "" };
+}
+
+export function buildKbRemediationFlashcards({
+  results = [],
+  sectionExcerpts = {},
+  masteryDocs = [],
+  radarTopic = "",
+  subject = "all-study",
+  maxCards = 6,
+} = {}) {
+  const cap = Math.max(1, Math.min(20, Number(maxCards) || 6));
+  const hitList = Array.isArray(results) ? results : [];
+  const docList = Array.isArray(masteryDocs) ? masteryDocs : [];
+  const excerptsMap = sectionExcerpts && typeof sectionExcerpts === "object" ? sectionExcerpts : {};
+  const cards = [];
+  const seenIds = new Set();
+  const seenFronts = new Set();
+
+  const resolveCardSubject = (candSubj, seedText = "") => {
+    const raw = normalizeStudioSearchSubject(candSubj || subject || "");
+    if (raw && raw !== "all-study" && raw !== "all") return raw;
+    return inferSubjectFromText(seedText || radarTopic || "");
+  };
+
+  const pushCard = (card) => {
+    if (cards.length >= cap) return;
+    if (!card || !card.front || !card.back) return;
+    const frontNorm = `${card.subject}::${card.front.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 140)}`;
+    if (seenIds.has(card.id) || seenFronts.has(frontNorm)) return;
+    seenIds.add(card.id);
+    seenFronts.add(frontNorm);
+    cards.push(card);
+  };
+
+  // 1. Pull high-signal habits & active traps from retrieved L1 Mastery markdown first
+  for (const mdDoc of docList) {
+    if (cards.length >= cap) break;
+    const extracted = extractMasteryCardsFromMarkdown(mdDoc?.markdown || "", mdDoc || {});
+    for (const c of extracted) {
+      const subj = resolveCardSubject(c.subject, `${c.topic} ${c.front}`);
+      pushCard({
+        ...c,
+        id: `kbfc-${c.type || "trap"}-${stableShortHash(`${c.topic}|${c.front}`)}`,
+        subject: subj,
+        subjectLabel: subjectLabel(subj),
+        provenance: "KB Mastery",
+      });
+      if (cards.length >= cap) break;
+    }
+  }
+
+  // 2. Transform search hits, matched questions, hooks, and expanded CDU section excerpts
+  for (let idx = 0; idx < hitList.length && cards.length < cap; idx++) {
+    const r = hitList[idx];
+    if (!r || typeof r !== "object") continue;
+    const hitKey = String(r.url || r.doc_id || r.relPath || r.topicKey || r.topic_key || `hit-${idx}`);
+    const secRaw = excerptsMap[hitKey] ?? excerptsMap[r.url] ?? "";
+    const secText = stripHtmlComments(
+      typeof secRaw === "string" ? secRaw : (secRaw?.excerpt || secRaw?.text || "")
+    )
+      .replace(/\r\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    const title = String(r.title || radarTopic || "Study Concept").trim();
+    const topicKey = String(r.topicKey || r.topic_key || "").trim();
+    const subj = resolveCardSubject(r.subject, `${title} ${r.summary || ""} ${secText.slice(0, 200)}`);
+    const subjLbl = subjectLabel(subj);
+    const url = String(r.url || "").trim();
+    const cleanSummary = stripHtmlComments(String(r.summary || "")).replace(/\s+/g, " ").trim();
+    const cleanHooks = (Array.isArray(r.hooks) ? r.hooks : [])
+      .map(h => stripHtmlComments(String(h || "")).replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+
+    // 2a. If expanded section looks like a mastery profile, try extracting structured rows/traps
+    if (secText && (/##\s*2\./.test(secText) || /##\s*4\./.test(secText))) {
+      const secMasteryCards = extractMasteryCardsFromMarkdown(secText, {
+        subject: subj,
+        topic_label: title,
+        topic_key: topicKey,
+        url,
+      });
+      for (const mc of secMasteryCards) {
+        pushCard({
+          ...mc,
+          id: `kbfc-sec-${stableShortHash(`${title}|${mc.front}`)}`,
+          subject: subj,
+          subjectLabel: subjLbl,
+          provenance: "KB Section",
+        });
+        if (cards.length >= cap) break;
+      }
+    }
+
+    // 2b. Matched exam questions found inside this KB slice
+    const matchedQs = Array.isArray(r.matchedQuestions) ? r.matchedQuestions : [];
+    for (const mq of matchedQs.slice(0, 2)) {
+      if (cards.length >= cap) break;
+      const rawQ = String(typeof mq === "string" ? mq : mq?.q || "").trim();
+      const { stem, inlineAnswer } = splitMatchedQuestionForCard(rawQ);
+      if (stem.length < 12) continue;
+      const backParts = [
+        inlineAnswer ? `Answer: ${inlineAnswer}` : "",
+        cleanHooks.length ? `Trigger / Hook: ${cleanHooks[0]}` : "",
+        secText ? secText.slice(0, 400) : cleanSummary.slice(0, 340),
+      ].filter(Boolean);
+      const back = backParts.join("\n\n").trim() || `Review "${title}" in Project KB.`;
+      pushCard({
+        id: `kbfc-q-${stableShortHash(`${title}|${stem}`)}`,
+        type: r.outcome === "WEAK" ? "mistake" : "trap",
+        typeLabel: "KB Practice Q",
+        subject: subj,
+        subjectLabel: subjLbl,
+        topic: radarTopic || title,
+        topicKey,
+        front: `Exam Drill (${title}): ${stem.slice(0, 240)}`,
+        hint: cleanHooks[0] ? `Hook cue: ${cleanHooks[0].slice(0, 90)}` : `Source: ${r.category || "KB"}`,
+        back,
+        trigger: inlineAnswer || cleanHooks[0] || "",
+        provenance: r.category ? `KB · ${r.category}` : "KB Retrieval",
+        url,
+      });
+    }
+
+    // 2c. Hooks -> 5s Triggers or Trap alerts
+    for (const h of cleanHooks.slice(0, 2)) {
+      if (cards.length >= cap) break;
+      const split = splitHookCueAndAnswer(h);
+      if (!split) continue;
+      const front = split.cue
+        ? `5s Trigger (${title}): ${split.cue} → ?`
+        : `KB Recall (${title}): What rule/trap applies here?`;
+      const back = split.cue
+        ? `${split.answer}${secText ? `\n\nContext: ${secText.slice(0, 320)}` : ""}`
+        : `${split.answer}${secText ? `\n\nSection note: ${secText.slice(0, 320)}` : ""}`;
+      pushCard({
+        id: `kbfc-hook-${stableShortHash(`${title}|${h}`)}`,
+        type: /trap|fail|never|avoid|error|wrong/i.test(h) ? "trap" : "habit",
+        typeLabel: /trap|fail|never|avoid|error|wrong/i.test(h) ? "Active Trap" : "5-Second Trigger",
+        subject: subj,
+        subjectLabel: subjLbl,
+        topic: radarTopic || title,
+        topicKey,
+        front,
+        hint: split.cue ? `Category: ${r.category || title}` : `${title} (${r.category || "KB"})`,
+        back,
+        trigger: split.answer.slice(0, 140),
+        provenance: r.category ? `KB · ${r.category}` : "KB Retrieval",
+        url,
+      });
+    }
+
+    // 2d. Excerpt / summary fallback card if this hit yielded nothing yet
+    const alreadyFromHit = cards.some(c => url && c.url === url);
+    if (!alreadyFromHit && cards.length < cap && (secText || cleanSummary)) {
+      const body = (secText || cleanSummary).slice(0, 480);
+      const firstLine = body.split("\n").find(l => l.trim().length > 10)?.replace(/^#+\s*/, "").trim() || title;
+      pushCard({
+        id: `kbfc-sum-${stableShortHash(`${title}|${firstLine}`)}`,
+        type: r.outcome === "WEAK" ? "mistake" : "recall",
+        typeLabel: r.outcome === "WEAK" ? "Weak Remediation" : "KB Recall",
+        subject: subj,
+        subjectLabel: subjLbl,
+        topic: radarTopic || title,
+        topicKey,
+        front: `Recall (${title}): State the core rule, boundary & exam shortcut for "${firstLine.slice(0, 110)}".`,
+        hint: `Topic: ${radarTopic || title}${r.outcome ? ` · Outcome: ${r.outcome}` : ""}`,
+        back: body,
+        trigger: cleanHooks[0] || firstLine.slice(0, 110),
+        provenance: r.category ? `KB · ${r.category}` : "KB Retrieval",
+        url,
+      });
+    }
+  }
+
+  return cards;
 }
 

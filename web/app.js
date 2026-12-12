@@ -14,6 +14,12 @@ import {
   subjectLabel,
   normalizeStudioSearchSubject,
   resolveStudioRetrievalConfig,
+  buildStudioSectionReadArgs,
+  formatStudioSectionPreview,
+  buildMistakeRadarFlashcard,
+  buildKbRemediationFlashcards,
+  splitMatchedQuestionForCard,
+  stableShortHash,
 } from "./lib/studio-core.mjs";
 import {
   CALC_STORE_KEY,
@@ -124,6 +130,7 @@ import {
   ARTIFACT_SANDBOX_CSP,
   normalizeArtifactKey,
   normalizeArtifactQuizData,
+  resolveArtifactQuizSources,
   evaluateArtifactQuiz,
   mergeVersionedArtifacts,
   groupArtifactsByVersion,
@@ -137,6 +144,12 @@ import {
   normalizeSearchBridgeQuery,
   buildStudyRemediationPrompt,
   buildCoordinatorRetrievalGrounding,
+  resolveLibraryPinTargetForKbResult,
+  buildSearchTutorSeedPrompt,
+  resolveSideMessageSources,
+  buildWeakRadarDispatchGoal,
+  buildTopicTutorSeedPrompt,
+  enrichWorkerTasksWithCoordinatorGrounding,
 } from "./lib/project-core.mjs";
 import { executeKbToolCore, getKbToolLayerHint } from "./lib/kb-tools-core.mjs";
 import {
@@ -640,19 +653,25 @@ function appendQuizFlashcardsToStudio(cards = []) {
   let addedCount = 0;
   for (const raw of Array.isArray(cards) ? cards : []) {
     if (!raw || !raw.front || !raw.back) continue;
-    const subjLabel = String(raw.subject || "SBI PO").trim() || "SBI PO";
-    const subjSlug = subjLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "sbi-po";
+    const rawSubj = String(raw.subject || "").trim();
+    const subjLabel = String(raw.subjectLabel || rawSubj || "SBI PO").trim() || "SBI PO";
+    const subjSlug = raw.subjectLabel && rawSubj
+      ? rawSubj.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "sbi-po"
+      : subjLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "sbi-po";
     const entry = {
       id: String(raw.id || `quizfc-${Math.random().toString(36).slice(2, 9)}`),
       subject: subjSlug,
       subjectLabel: subjLabel,
       topic: String(raw.topic || "Artifact Quiz").trim() || "Artifact Quiz",
-      type: "mistake",
-      typeLabel: "Artifact Quiz",
+      topicKey: String(raw.topicKey || raw.topic_key || "").trim(),
+      type: String(raw.type || "mistake").trim() || "mistake",
+      typeLabel: String(raw.typeLabel || "Artifact Quiz").trim() || "Artifact Quiz",
       front: String(raw.front).trim(),
       back: String(raw.back).trim(),
       hint: String(raw.hint || "").trim(),
-      provenance: "Artifact Quiz",
+      trigger: String(raw.trigger || "").trim(),
+      provenance: String(raw.provenance || "Artifact Quiz").trim() || "Artifact Quiz",
+      url: String(raw.url || "").trim(),
     };
     if (!flashcardDeck.some(c => c.id === entry.id)) {
       flashcardDeck.unshift(entry);
@@ -664,19 +683,7 @@ function appendQuizFlashcardsToStudio(cards = []) {
   }
   if (addedCount > 0) {
     safeSet(PROJECT_QUIZ_FLASHCARDS_KEY, JSON.stringify(saved.slice(0, 80)));
-    const subjSel = document.getElementById("fcSubjectFilter");
-    if (subjSel) {
-      const existingVals = new Set(Array.from(subjSel.options).map(o => o.value));
-      for (const c of flashcardDeck) {
-        if (!existingVals.has(c.subject)) {
-          existingVals.add(c.subject);
-          const opt = document.createElement("option");
-          opt.value = c.subject;
-          opt.textContent = c.subjectLabel || c.subject;
-          subjSel.appendChild(opt);
-        }
-      }
-    }
+    if (typeof syncFcSubjectFilterOptions === "function") syncFcSubjectFilterOptions();
     if (typeof rebuildFlashcardQueue === "function") rebuildFlashcardQueue(true);
     if (typeof renderStudioStats === "function") renderStudioStats();
     if (activeMode === "studio" && studioSubMode === "flashcards" && typeof renderFlashcardsPane === "function") {
@@ -684,6 +691,22 @@ function appendQuizFlashcardsToStudio(cards = []) {
     }
   }
   return addedCount;
+}
+
+function syncFcSubjectFilterOptions() {
+  const subjSel = document.getElementById("fcSubjectFilter");
+  if (!subjSel) return;
+  const existingVals = new Set(Array.from(subjSel.options).map(o => o.value));
+  const uniqueSubjs = Array.from(new Set(flashcardDeck.map(c => c.subject).filter(Boolean))).sort();
+  for (const s of uniqueSubjs) {
+    if (existingVals.has(s)) continue;
+    existingVals.add(s);
+    const cardSample = flashcardDeck.find(c => c.subject === s);
+    const opt = document.createElement("option");
+    opt.value = s;
+    opt.textContent = cardSample?.subjectLabel || s;
+    subjSel.appendChild(opt);
+  }
 }
 
 function isCustomQuizFlashcard(cardId) {
@@ -708,6 +731,8 @@ let QUIZ_STORE_KEY = `ai_kb_quiz_v1::${parsedBrief.date || "latest"}`;
 let studioSubMode = "flashcards"; // "flashcards" | "quiz" | "calc"
 const fcKbDrawerState = new Map();
 const quizKbDrawerState = new Map();
+const calcKbDrawerState = new Map();
+const artifactQuizKbDrawerState = new Map();
 
 async function loadStudioKbDrawerEvidence(
   stateMap,
@@ -793,6 +818,9 @@ function renderStudioKbDrawerHtml({ idPrefix, cfg, state }) {
   const res = state.data || {};
   const results = Array.isArray(res.results) ? res.results.slice(0, 3) : [];
   const conflicts = Array.isArray(res.conflicts) ? res.conflicts.slice(0, 2) : [];
+  const pinSet = loadPinnedSourceIds();
+  const catalogItems = results.length ? getFullLibraryCatalog() : [];
+  const sectionsMap = state.sections && typeof state.sections === "object" ? state.sections : {};
 
   let bodyHtml = "";
   if (state.loading) {
@@ -812,6 +840,13 @@ function renderStudioKbDrawerHtml({ idPrefix, cfg, state }) {
     const listHtml = results.length
       ? `<div class="studio-kb-list">
            ${results.map((r, idx) => {
+             const hitKey = String(r.url || r.doc_id || r.relPath || r.topicKey || `hit-${idx}`);
+             const secState = sectionsMap[hitKey] || null;
+             const secOpen = Boolean(secState?.open);
+             const pinTarget = resolveLibraryPinTargetForKbResult(r, catalogItems);
+             const isPinned = pinSet.has(pinTarget.id);
+             const canReadSection = Boolean(r.url || r.doc_id || r.relPath || r.topicKey || r.topic_key);
+
              const sigTags = formatProjectSourceSignalTags({
                outcome: r.outcome,
                bestFacet: r.bestFacet,
@@ -833,6 +868,27 @@ function renderStudioKbDrawerHtml({ idPrefix, cfg, state }) {
              const matchedQ = Array.isArray(r.matchedQuestions) && r.matchedQuestions.length
                ? `<div class="meta" style="margin-top:3px;">Matched Q: ${escapeHtml(r.matchedQuestions[0].slice(0, 110))}</div>`
                : "";
+
+             let expandedHtml = "";
+             if (secOpen) {
+               if (secState.loading) {
+                 expandedHtml = `<div class="studio-kb-expanded"><div class="meta">Reading full anchored section &amp; adjacent parts...</div></div>`;
+               } else if (secState.error) {
+                 expandedHtml = `<div class="studio-kb-expanded"><div class="meta err-txt">${escapeHtml(secState.error)}</div></div>`;
+               } else {
+                 const fmt = formatStudioSectionPreview(secState.data, 1500);
+                 expandedHtml = fmt.ok
+                   ? `<div class="studio-kb-expanded">
+                        <div class="studio-kb-expanded-head">
+                          <strong>Expanded Section Excerpt</strong>
+                          <span>${escapeHtml(fmt.headerMeta || r.category || "Anchored Block")}${fmt.truncated ? " · excerpt" : ""}</span>
+                        </div>
+                        <div class="studio-kb-expanded-body">${escapeHtml(fmt.bodyText)}</div>
+                      </div>`
+                   : `<div class="studio-kb-expanded"><div class="meta err-txt">${escapeHtml(fmt.error || "Unable to expand section.")}</div></div>`;
+               }
+             }
+
              return `
                <div class="studio-kb-item">
                  <div class="studio-kb-item-head">
@@ -842,6 +898,13 @@ function renderStudioKbDrawerHtml({ idPrefix, cfg, state }) {
                  ${sigRow}
                  ${matchedQ}
                  ${cleanSnippet ? `<div class="studio-kb-snippet">${escapeHtml(cleanSnippet)}${rawSnippet.length > 200 ? "…" : ""}</div>` : ""}
+                 <div class="studio-kb-actions">
+                   <button type="button" class="batch-btn${secOpen ? " pinned" : ""}" data-kb-sec-idx="${idx}" ${canReadSection ? "" : "disabled"} aria-expanded="${secOpen ? "true" : "false"}" style="min-height:26px;padding:2px 8px;font-size:0.72rem;">${secState?.loading ? "Loading..." : (secOpen ? "Collapse Section" : "Read Section")}</button>
+                   <button type="button" class="batch-btn${isPinned ? " pinned" : ""}" data-kb-pin-idx="${idx}" aria-pressed="${isPinned ? "true" : "false"}" style="min-height:26px;padding:2px 8px;font-size:0.72rem;">${isPinned ? "Pinned ✓" : "Pin to Project"}</button>
+                   <button type="button" class="batch-btn" data-kb-tutor-idx="${idx}" style="min-height:26px;padding:2px 8px;font-size:0.72rem;">Ask Tutor</button>
+                   <button type="button" class="batch-btn" data-kb-card-idx="${idx}" style="min-height:26px;padding:2px 8px;font-size:0.72rem;">+ Save Card</button>
+                 </div>
+                 ${expandedHtml}
                </div>`;
            }).join("")}
          </div>`
@@ -895,6 +958,127 @@ function wireStudioKbDrawerEvents({ idPrefix, stateMap, itemId, cfg, rerender })
       rerender();
     };
   }
+
+  const drawerEl = document.getElementById(`${idPrefix}Drawer`);
+  const results = Array.isArray(stateMap.get(itemId)?.data?.results)
+    ? stateMap.get(itemId).data.results.slice(0, 3)
+    : [];
+  if (!drawerEl || !results.length) return;
+
+  drawerEl.querySelectorAll("[data-kb-sec-idx]").forEach(btn => {
+    btn.onclick = async () => {
+      const idx = Number(btn.dataset.kbSecIdx);
+      const hit = results[idx];
+      if (!hit) return;
+      const hitKey = String(hit.url || hit.doc_id || hit.relPath || hit.topicKey || `hit-${idx}`);
+      const cur = stateMap.get(itemId) || { open: true };
+      const sections = { ...(cur.sections || {}) };
+      const existing = sections[hitKey];
+
+      if (existing?.open) {
+        sections[hitKey] = { ...existing, open: false };
+        stateMap.set(itemId, { ...cur, sections });
+        rerender();
+        return;
+      }
+      if (existing?.data && !existing.error) {
+        sections[hitKey] = { ...existing, open: true, loading: false };
+        stateMap.set(itemId, { ...cur, sections });
+        rerender();
+        return;
+      }
+
+      sections[hitKey] = { open: true, loading: true, error: "", data: null };
+      stateMap.set(itemId, { ...cur, sections });
+      rerender();
+
+      try {
+        const readArgs = buildStudioSectionReadArgs(hit, cfg);
+        const exec = await executeBrowserKbTool("read_pack_section", readArgs, { citedSources: [], filterEnabled: false });
+        const latest = stateMap.get(itemId) || cur;
+        const nextSections = { ...(latest.sections || {}) };
+        nextSections[hitKey] = {
+          open: true,
+          loading: false,
+          error: exec?.toolResult?.error || "",
+          data: exec?.toolResult || null,
+        };
+        stateMap.set(itemId, { ...latest, sections: nextSections });
+      } catch (err) {
+        const latest = stateMap.get(itemId) || cur;
+        const nextSections = { ...(latest.sections || {}) };
+        nextSections[hitKey] = {
+          open: true,
+          loading: false,
+          error: err?.message || "Unable to load pack section.",
+          data: null,
+        };
+        stateMap.set(itemId, { ...latest, sections: nextSections });
+      }
+      rerender();
+    };
+  });
+
+  drawerEl.querySelectorAll("[data-kb-pin-idx]").forEach(btn => {
+    btn.onclick = async () => {
+      const idx = Number(btn.dataset.kbPinIdx);
+      const hit = results[idx];
+      if (!hit) return;
+      const hitKey = String(hit.url || hit.doc_id || hit.relPath || hit.topicKey || `hit-${idx}`);
+      const secObj = stateMap.get(itemId)?.sections?.[hitKey]?.data;
+      const preloadedText = secObj?.excerpt || secObj?.text || "";
+      await toggleKbResultPinInProject(hit, { btnEl: btn, preloadedText, pinLabel: "Pin to Project" });
+      rerender();
+    };
+  });
+
+  drawerEl.querySelectorAll("[data-kb-tutor-idx]").forEach(btn => {
+    btn.onclick = () => {
+      const idx = Number(btn.dataset.kbTutorIdx);
+      const hit = results[idx];
+      if (!hit) return;
+      const hitKey = String(hit.url || hit.doc_id || hit.relPath || hit.topicKey || `hit-${idx}`);
+      const secObj = stateMap.get(itemId)?.sections?.[hitKey]?.data;
+      const secText = secObj?.excerpt || secObj?.text || "";
+      const curState = stateMap.get(itemId);
+      const prompt = buildSearchTutorSeedPrompt(hit, {
+        query: cfg.query,
+        matchedQuestions: hit.matchedQuestions || [],
+        sectionPreview: secText,
+      });
+      openProjectTutorWithSeed({
+        prompt,
+        topicScope: hit.topicKey || hit.topic_key || "",
+        searchIntent: cfg.intent || "tutor",
+        outcomeFilter: curState?.weakOnly ? "WEAK" : cfg.outcomeFilter || "",
+      });
+    };
+  });
+
+  drawerEl.querySelectorAll("[data-kb-card-idx]").forEach(btn => {
+    btn.onclick = async () => {
+      const idx = Number(btn.dataset.kbCardIdx);
+      const hit = results[idx];
+      if (!hit) return;
+      const hitKey = String(hit.url || hit.doc_id || hit.relPath || hit.topicKey || `hit-${idx}`);
+      const secObj = stateMap.get(itemId)?.sections?.[hitKey]?.data;
+      const secExcerpts = secObj ? { [hitKey]: secObj } : {};
+      const synthCards = buildKbRemediationFlashcards({
+        results: [hit],
+        sectionExcerpts: secExcerpts,
+        radarTopic: cfg.query || hit.title || "",
+        subject: cfg.subject || hit.subject || "all-study",
+        maxCards: 2,
+      });
+      if (!synthCards.length) {
+        flashBtn(btn, "No Card Data");
+        return;
+      }
+      const added = appendQuizFlashcardsToStudio(synthCards);
+      btn.classList.add("pinned");
+      flashBtn(btn, added > 0 ? `+${added} Saved ✓` : "In Deck ✓");
+    };
+  });
 }
 let fcSubjectFilter = "all";
 let fcTypeFilter = "all";
@@ -2032,6 +2216,9 @@ function renderQuizPane() {
             <button type="button" class="idx-btn copy-btn" id="quizSummaryTutorBtn" ${evalRes.trackLogs.length ? "" : "disabled"}>
               Drill Weak in Tutor
             </button>
+            <button type="button" class="idx-btn copy-btn" id="quizSummaryAddCardsBtn" ${evalRes.flashcards?.length ? "" : "disabled"}>
+              Add Missed to Flashcards (${evalRes.flashcards?.length || 0})
+            </button>
             <button type="button" class="good-btn" id="copyQuizTrackAllBtn" ${evalRes.trackLogs.length ? "" : "disabled"}>
               Copy Weak/Slow [TRACK] (${evalRes.trackLogs.length})
             </button>
@@ -2064,6 +2251,13 @@ function renderQuizPane() {
     const copyAllBtn = document.getElementById("copyQuizTrackAllBtn");
     if (copyAllBtn && evalRes.trackLogs.length) {
       copyAllBtn.onclick = () => copyText(evalRes.trackLogs.join("\n"), copyAllBtn);
+    }
+    const quizSummaryAddCardsBtn = document.getElementById("quizSummaryAddCardsBtn");
+    if (quizSummaryAddCardsBtn && evalRes.flashcards?.length) {
+      quizSummaryAddCardsBtn.onclick = () => {
+        const added = appendQuizFlashcardsToStudio(evalRes.flashcards);
+        flashBtn(quizSummaryAddCardsBtn, added > 0 ? `Added ${added} Cards ✓` : "Already in Studio ✓");
+      };
     }
     const quizSummaryTutorBtn = document.getElementById("quizSummaryTutorBtn");
     if (quizSummaryTutorBtn && evalRes.trackLogs.length) {
@@ -2586,6 +2780,12 @@ function renderCalcStage() {
     presetLabel: sum.presetLabel,
     weakestOp: sum.weakestOp,
   });
+  const calcDrawerKey = sum.id || `calc-${sum.presetId || "custom"}`;
+  const calcDrawer = calcKbDrawerState.get(calcDrawerKey) || null;
+  const calcDrawerOpen = Boolean(calcDrawer?.open);
+  const calcKbHtml = calcDrawerOpen
+    ? renderStudioKbDrawerHtml({ idPrefix: "calcKb", cfg: calcCfg, state: calcDrawer })
+    : "";
 
   stage.innerHTML = `
     <div class="stage-head">
@@ -2595,11 +2795,13 @@ function renderCalcStage() {
       </div>
       <div class="btns">
         <button type="button" class="calc-primary-cta" id="calcRunAgainBtn">Run Again</button>
+        <button type="button" class="batch-btn${calcDrawerOpen ? " pinned" : ""}" id="calcKbContextBtn" aria-expanded="${calcDrawerOpen ? "true" : "false"}">${calcDrawerOpen ? "Hide KB Shortcuts" : "KB Shortcuts"}</button>
         ${showCalcTutorBtn ? `<button type="button" class="idx-btn copy-btn" id="calcAskTutorBtn">Drill Shortcuts in Tutor</button>` : ""}
         <button type="button" class="good-btn" id="calcCopyTrackBtn">Copy [TRACK] Log</button>
         <button type="button" id="calcBackIdleBtn">Setup</button>
       </div>
     </div>
+    ${calcKbHtml}
     <div class="calc-trace-list" id="calcTraceList">
       ${sum.results.map(r => {
         const stepChain = Array.isArray(r.steps) && r.steps.length
@@ -2620,6 +2822,34 @@ function renderCalcStage() {
     </div>`;
 
   document.getElementById("calcRunAgainBtn").onclick = () => startCalcDrillSession();
+  const calcKbContextBtn = document.getElementById("calcKbContextBtn");
+  if (calcKbContextBtn) {
+    calcKbContextBtn.onclick = () => {
+      const cur = calcKbDrawerState.get(calcDrawerKey);
+      if (cur?.open) {
+        calcKbDrawerState.set(calcDrawerKey, { ...cur, open: false });
+        renderCalcStage();
+        return;
+      }
+      if (cur?.data) {
+        calcKbDrawerState.set(calcDrawerKey, { ...cur, open: true });
+        renderCalcStage();
+        return;
+      }
+      void loadStudioKbDrawerEvidence(calcKbDrawerState, calcDrawerKey, calcCfg, renderCalcStage, {
+        scrollId: "calcKbDrawer",
+      });
+    };
+  }
+  if (calcDrawerOpen) {
+    wireStudioKbDrawerEvents({
+      idPrefix: "calcKb",
+      stateMap: calcKbDrawerState,
+      itemId: calcDrawerKey,
+      cfg: calcCfg,
+      rerender: renderCalcStage,
+    });
+  }
   const calcTutorBtn = document.getElementById("calcAskTutorBtn");
   if (calcTutorBtn) {
     calcTutorBtn.onclick = () => {
@@ -2640,7 +2870,7 @@ function renderCalcStage() {
         ].filter(Boolean).join("\n"),
         topicScope: matchedTopic?.topic_key || "",
         searchIntent: calcCfg.intent,
-        outcomeFilter: calcCfg.outcomeFilter,
+        outcomeFilter: calcDrawer ? (calcDrawer.weakOnly ? "WEAK" : "") : calcCfg.outcomeFilter,
       });
     };
   }
@@ -2904,14 +3134,7 @@ function initAndRenderStudio() {
     studioInited = true;
 
     const subjSel = document.getElementById("fcSubjectFilter");
-    const uniqueSubjs = Array.from(new Set(flashcardDeck.map(c => c.subject))).sort();
-    uniqueSubjs.forEach(s => {
-      const cardSample = flashcardDeck.find(c => c.subject === s);
-      const opt = document.createElement("option");
-      opt.value = s;
-      opt.textContent = cardSample?.subjectLabel || s;
-      subjSel.appendChild(opt);
-    });
+    syncFcSubjectFilterOptions();
 
     subjSel.onchange = () => {
       fcSubjectFilter = subjSel.value;
@@ -2945,6 +3168,214 @@ function initAndRenderStudio() {
       renderStudioStats();
       renderFlashcardsPane();
     };
+
+    const kbGenToggleBtn = document.getElementById("fcKbGenToggleBtn");
+    const kbGenPanel = document.getElementById("fcKbGenPanel");
+    const kbGenCloseBtn = document.getElementById("fcKbGenCloseBtn");
+    const kbGenRunBtn = document.getElementById("fcKbGenerateRunBtn");
+    const kbWeakBtn = document.getElementById("fcKbWeakRadarBtn");
+    const kbQueryInput = document.getElementById("fcKbQueryInput");
+    const kbSubjSel = document.getElementById("fcKbSubjSelect");
+    const kbStatusEl = document.getElementById("fcKbGenStatus");
+
+    const setKbGenOpen = (open) => {
+      if (!kbGenPanel || !kbGenToggleBtn) return;
+      kbGenPanel.classList.toggle("hidden", !open);
+      kbGenToggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open && kbQueryInput && !kbQueryInput.value.trim()) {
+        const topWeak = (DATA.journey?.top_topics || [])[0]?.[0] || "";
+        if (topWeak) kbQueryInput.placeholder = `Try e.g. "${topWeak}" or any exam trap...`;
+      }
+    };
+
+    if (kbGenToggleBtn) {
+      kbGenToggleBtn.onclick = () => {
+        const isHidden = kbGenPanel?.classList.contains("hidden");
+        setKbGenOpen(Boolean(isHidden));
+        if (isHidden) kbQueryInput?.focus();
+      };
+    }
+    if (kbGenCloseBtn) {
+      kbGenCloseBtn.onclick = () => setKbGenOpen(false);
+    }
+
+    const executeKbFlashcardBuild = async ({ queryText = "", subjSlug = "all-study", isWeakRadar = false } = {}) => {
+      const cleanQ = String(queryText || "").trim();
+      if (!cleanQ && !isWeakRadar) {
+        if (kbStatusEl) {
+          kbStatusEl.classList.remove("hidden");
+          kbStatusEl.textContent = "Enter a topic or click Weak Radar Pack to synthesize KB flashcards.";
+        }
+        kbQueryInput?.focus();
+        return;
+      }
+      if (kbGenRunBtn) kbGenRunBtn.disabled = true;
+      if (kbWeakBtn) kbWeakBtn.disabled = true;
+      if (kbStatusEl) {
+        kbStatusEl.classList.remove("hidden");
+        kbStatusEl.textContent = isWeakRadar
+          ? "Scanning Weak Radar + 5-layer KB & reading L1 Mastery / CDU sections..."
+          : `Searching 5-layer KB for "${cleanQ}" & reading top sections...`;
+      }
+
+      try {
+        const localTracks = loadSavedTrackEntries();
+        const radarTopics = [
+          ...localTracks.map(t => t.topic).filter(Boolean),
+          ...(DATA.journey?.top_topics || []).map(tp => tp[0]).filter(Boolean),
+        ];
+        const effectiveQuery = cleanQ || radarTopics.slice(0, 2).join(" ") || "SBI PO traps comparison percentage";
+        const searchExec = await executeBrowserKbTool(
+          "search_kb_hybrid",
+          {
+            query: effectiveQuery.slice(0, 240),
+            subject: subjSlug || "all-study",
+            intent: isWeakRadar ? "studio_remediate" : "tutor",
+            outcomeFilter: isWeakRadar ? "WEAK" : "",
+            topK: 4,
+          },
+          { citedSources: [], filterEnabled: false }
+        );
+        let hits = Array.isArray(searchExec?.toolResult?.results) ? searchExec.toolResult.results : [];
+        if (isWeakRadar && !hits.length) {
+          const broadExec = await executeBrowserKbTool(
+            "search_kb_hybrid",
+            { query: effectiveQuery.slice(0, 240), subject: subjSlug || "all-study", intent: "studio_remediate", outcomeFilter: "", topK: 4 },
+            { citedSources: [], filterEnabled: false }
+          );
+          hits = Array.isArray(broadExec?.toolResult?.results) ? broadExec.toolResult.results : [];
+        }
+
+        const sectionExcerpts = {};
+        const topTwo = hits.slice(0, 2);
+        await Promise.all(
+          topTwo.map(async (h, idx) => {
+            const key = String(h.url || h.doc_id || h.relPath || h.topicKey || `hit-${idx}`);
+            try {
+              const secExec = await executeBrowserKbTool(
+                "read_pack_section",
+                buildStudioSectionReadArgs(h, { query: effectiveQuery }),
+                { citedSources: [], filterEnabled: false }
+              );
+              if (secExec?.toolResult && !secExec.toolResult.error) {
+                sectionExcerpts[key] = secExec.toolResult;
+              }
+            } catch {}
+          })
+        );
+
+        const matchingMastery = [];
+        const topicKeys = Array.from(new Set(hits.map(h => h.topicKey || h.topic_key).filter(Boolean))).slice(0, 1);
+        for (const tk of topicKeys) {
+          const localDoc = (DATA.mastery_docs || []).find(d => d.topic_key === tk);
+          if (localDoc?.markdown) {
+            matchingMastery.push(localDoc);
+          } else {
+            try {
+              const mExec = await executeBrowserKbTool("read_topic_mastery", { topicKey: tk }, { citedSources: [], filterEnabled: false });
+              if (mExec?.toolResult?.markdown) {
+                matchingMastery.push({
+                  topic_key: tk,
+                  subject: mExec.toolResult.subject || subjSlug,
+                  topic_label: mExec.toolResult.title || tk,
+                  markdown: mExec.toolResult.markdown,
+                });
+              }
+            } catch {}
+          }
+        }
+
+        const radarCards = isWeakRadar
+          ? localTracks.concat(DATA.journey?.mistakes || []).slice(0, 2).map(m => buildMistakeRadarFlashcard(m))
+          : [];
+        const kbCards = buildKbRemediationFlashcards({
+          results: hits,
+          sectionExcerpts,
+          masteryDocs: matchingMastery,
+          radarTopic: cleanQ || radarTopics[0] || "",
+          subject: subjSlug || "all-study",
+          maxCards: 5,
+        });
+        const mergedCards = [...kbCards, ...radarCards].slice(0, 6);
+        const addedCount = appendQuizFlashcardsToStudio(mergedCards);
+
+        if (mergedCards.length) {
+          fcSubjectFilter = "all";
+          fcTypeFilter = "all";
+          const sEl = document.getElementById("fcSubjectFilter");
+          const tEl = document.getElementById("fcTypeFilter");
+          if (sEl) sEl.value = "all";
+          if (tEl) tEl.value = "all";
+          fcCurrentId = mergedCards[0].id;
+          rebuildFlashcardQueue(true);
+          if (!fcQueue.some(c => c.id === fcCurrentId) && fcDueOnly) {
+            fcDueOnly = false;
+            const dueCheck = document.getElementById("fcDueOnlyCheck");
+            if (dueCheck) dueCheck.checked = false;
+            rebuildFlashcardQueue(true);
+          }
+          fcCurrentId = fcQueue.some(c => c.id === fcCurrentId) ? fcCurrentId : (fcQueue[0]?.id || "");
+          fcFlipped = false;
+          fcHintShown = false;
+          fcStartMs = Date.now();
+          renderStudioStats();
+          renderFlashcardsPane();
+        }
+
+        if (kbStatusEl) {
+          kbStatusEl.classList.remove("hidden");
+          kbStatusEl.textContent = mergedCards.length
+            ? addedCount > 0
+              ? `Added ${addedCount} new KB remediation card${addedCount === 1 ? "" : "s"} from ${hits.length} KB hit${hits.length === 1 ? "" : "s"} & queued for review.`
+              : `Matching KB cards (${mergedCards.length}) are already in your deck — brought "${mergedCards[0].topic}" to the front.`
+            : `No matching KB excerpts or traps found for "${effectiveQuery}". Try a broader concept keyword.`;
+        }
+      } catch (err) {
+        if (kbStatusEl) {
+          kbStatusEl.classList.remove("hidden");
+          kbStatusEl.textContent = err?.message || "Unable to synthesize KB flashcards right now.";
+        }
+      } finally {
+        if (kbGenRunBtn) kbGenRunBtn.disabled = false;
+        if (kbWeakBtn) kbWeakBtn.disabled = false;
+      }
+    };
+
+    window.__runStudioKbFlashcardBuild = (opts) => {
+      setKbGenOpen(true);
+      if (kbQueryInput && opts?.queryText) kbQueryInput.value = opts.queryText;
+      if (kbSubjSel && opts?.subjSlug) kbSubjSel.value = opts.subjSlug;
+      return executeKbFlashcardBuild(opts);
+    };
+
+    if (kbGenRunBtn) {
+      kbGenRunBtn.onclick = () =>
+        void executeKbFlashcardBuild({
+          queryText: kbQueryInput?.value || "",
+          subjSlug: kbSubjSel?.value || "all-study",
+          isWeakRadar: false,
+        });
+    }
+    if (kbWeakBtn) {
+      kbWeakBtn.onclick = () =>
+        void executeKbFlashcardBuild({
+          queryText: kbQueryInput?.value || "",
+          subjSlug: kbSubjSel?.value || "all-study",
+          isWeakRadar: true,
+        });
+    }
+    if (kbQueryInput) {
+      kbQueryInput.onkeydown = e => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void executeKbFlashcardBuild({
+            queryText: kbQueryInput.value || "",
+            subjSlug: kbSubjSel?.value || "all-study",
+            isWeakRadar: false,
+          });
+        }
+      };
+    }
 
     document.getElementById("studioCopyWeakBtn").onclick = () => {
       const prog = loadSm2Progress();
@@ -3189,6 +3620,37 @@ function buildTopicCard(tc) {
     switchMode("search");
   };
   btns.appendChild(sb);
+
+  const topicPinResult = {
+    title: tc.title,
+    subject: tc.subject_label || tc.subject,
+    topicKey: tc.topic_key,
+    category: "L1 Mastery",
+    url: tc.l1_url || (tc.l2_urls && tc.l2_urls[0]) || "",
+    summary: `${tc.sessions_count || 0} sessions, ${tc.parts_count || 0} raw parts`,
+  };
+  const topicPinTarget = resolveLibraryPinTargetForKbResult(topicPinResult, getFullLibraryCatalog());
+  const isTopicPinned = loadPinnedSourceIds().has(topicPinTarget.id);
+  const pb = document.createElement("button");
+  pb.type = "button";
+  pb.className = `batch-btn pin-kb-btn${isTopicPinned ? " pinned" : ""}`;
+  pb.setAttribute("aria-pressed", isTopicPinned ? "true" : "false");
+  pb.textContent = isTopicPinned ? "Pinned ✓" : "Pin";
+  pb.onclick = () => void toggleKbResultPinInProject(topicPinResult, { btnEl: pb, pinLabel: "Pin" });
+  btns.appendChild(pb);
+
+  const tb = document.createElement("button");
+  tb.type = "button";
+  tb.className = "batch-btn";
+  tb.textContent = "Ask Tutor";
+  tb.onclick = () => {
+    openProjectTutorWithSeed({
+      prompt: buildTopicTutorSeedPrompt(tc),
+      topicScope: tc.topic_key || "",
+      searchIntent: "tutor",
+    });
+  };
+  btns.appendChild(tb);
 
   row.appendChild(left);
   row.appendChild(btns);
@@ -4033,19 +4495,46 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
       topDirectQs.slice(0, 8).forEach(({ mq, it }) => {
         const row = document.createElement("div");
         row.className = "q-hit-item";
-        row.innerHTML = `<div><div>${highlightTermsHtml(mq.q, qTokObj.origTokens)}</div><div class="meta" style="margin-top:2px;">${escapeHtml(it.title)}</div></div><div class="btns"><button type="button" class="q-copy-btn">Copy Q</button><button type="button" class="q-copy-btn copy-btn">Copy URL</button></div>`;
-        const [cqBtn, cuBtn] = row.querySelectorAll("button");
+        row.innerHTML = `<div><div>${highlightTermsHtml(mq.q, qTokObj.origTokens)}</div><div class="meta" style="margin-top:2px;">${escapeHtml(it.title)}</div></div><div class="btns"><button type="button" class="q-copy-btn">Copy Q</button><button type="button" class="q-copy-btn copy-btn">Copy URL</button><button type="button" class="q-copy-btn q-card-btn">+ Card</button></div>`;
+        const [cqBtn, cuBtn, ccBtn] = row.querySelectorAll("button");
         cqBtn.onclick = () => copyText(mq.q, cqBtn);
         cuBtn.onclick = () => copyText(it.url + "\n\n" + PROMPT_LINE + "\nQuestion: " + mq.q, cuBtn);
+        if (ccBtn) {
+          ccBtn.onclick = () => {
+            const spl = splitMatchedQuestionForCard(mq.q);
+            const card = {
+              id: `kbfc-q-${stableShortHash(`${it.url}::${mq.q}`)}`,
+              type: it.outcome === "WEAK" ? "mistake" : "trap",
+              typeLabel: "KB Practice Q",
+              subject: it.subject || "general",
+              subjectLabel: subjectLabel(it.subject || "general"),
+              topic: it.title || "Exam Drill",
+              topicKey: it.topic_key || "",
+              front: `Exam Drill (${it.title || "KB"}): ${spl.front}`,
+              hint: it.summary ? it.summary.slice(0, 100) : "Recall exam trigger",
+              back: spl.back || "Answer: Review source.",
+              trigger: spl.back || "",
+              provenance: `[${it.title || "KB Search"}]`,
+              url: it.url || "",
+            };
+            const added = appendQuizFlashcardsToStudio([card]);
+            flashBtn(ccBtn, added > 0 ? "Added ✓" : "In Studio ✓");
+          };
+        }
         qBox.appendChild(row);
       });
       root.appendChild(qPanel);
     }
   }
 
+  const pinSet = loadPinnedSourceIds();
+  const fullCatalog = getFullLibraryCatalog();
+
   candidates.slice(0, 30).forEach(({ it, chamfer, hits, matchedQs, vecReason, llmVerified, viaGraph, graphReason, spikeFlagged }, candIdx) => {
     const isSel = selectedExtraUrls.has(it.url);
     const cduInfo = cduByUrl.get(it.url);
+    const pinTarget = resolveLibraryPinTargetForKbResult(it, fullCatalog);
+    const isPinned = pinSet.has(pinTarget.id);
     const card = document.createElement("div");
     card.className = "card" + (isSel ? " selected" : "");
     const kbStr = it.kb ? ` · ${it.kb} KB` : "";
@@ -4079,6 +4568,9 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
           <button type="button" class="copy-btn">Copy</button>
           <button type="button" class="idx-btn copy-btn">+Related</button>
           <button type="button">Context</button>
+          <button type="button" class="batch-btn pin-kb-btn${isPinned ? " pinned" : ""}" aria-pressed="${isPinned ? "true" : "false"}">${isPinned ? "Pinned ✓" : "Pin"}</button>
+          <button type="button" class="batch-btn">Ask Tutor</button>
+          <button type="button" class="batch-btn search-add-card-btn">+ Card</button>
           <button type="button" class="sel-btn ${isSel ? "on" : ""}">${isSel ? "✓ Added" : "+ Mix"}</button>
         </div>
       </div>`;
@@ -4089,8 +4581,31 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
       matchedQs.slice(0, 3).forEach(mq => {
         const qi = document.createElement("div");
         qi.className = "q-hit-item";
-        qi.innerHTML = `<span>${highlightTermsHtml(mq.q, qTokObj.origTokens)}</span><button type="button" class="q-copy-btn">Copy Q</button>`;
-        qi.querySelector("button").onclick = ev => copyText(mq.q, ev.target);
+        qi.innerHTML = `<span>${highlightTermsHtml(mq.q, qTokObj.origTokens)}</span><div class="btns"><button type="button" class="q-copy-btn">Copy Q</button><button type="button" class="q-copy-btn q-card-btn">+ Card</button></div>`;
+        const [cqBtn, ccBtn] = qi.querySelectorAll("button");
+        cqBtn.onclick = ev => copyText(mq.q, ev.target);
+        if (ccBtn) {
+          ccBtn.onclick = () => {
+            const spl = splitMatchedQuestionForCard(mq.q);
+            const qCard = {
+              id: `kbfc-q-${stableShortHash(`${it.url}::${mq.q}`)}`,
+              type: it.outcome === "WEAK" ? "mistake" : "trap",
+              typeLabel: "KB Practice Q",
+              subject: it.subject || "general",
+              subjectLabel: subjectLabel(it.subject || "general"),
+              topic: it.title || "Exam Drill",
+              topicKey: it.topic_key || "",
+              front: `Exam Drill (${it.title || "KB"}): ${spl.front}`,
+              hint: it.summary ? it.summary.slice(0, 100) : "Recall exam trigger",
+              back: spl.back || "Answer: Review source.",
+              trigger: spl.back || "",
+              provenance: `[${it.title || "KB Search"}]`,
+              url: it.url || "",
+            };
+            const added = appendQuizFlashcardsToStudio([qCard]);
+            flashBtn(ccBtn, added > 0 ? "Added ✓" : "In Studio ✓");
+          };
+        }
         qBox.appendChild(qi);
       });
       if (matchedQs.length > 3) {
@@ -4099,8 +4614,31 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
         matchedQs.slice(3).forEach(mq => {
           const qi = document.createElement("div");
           qi.className = "q-hit-item";
-          qi.innerHTML = `<span>${highlightTermsHtml(mq.q, qTokObj.origTokens)}</span><button type="button" class="q-copy-btn">Copy Q</button>`;
-          qi.querySelector("button").onclick = ev => copyText(mq.q, ev.target);
+          qi.innerHTML = `<span>${highlightTermsHtml(mq.q, qTokObj.origTokens)}</span><div class="btns"><button type="button" class="q-copy-btn">Copy Q</button><button type="button" class="q-copy-btn q-card-btn">+ Card</button></div>`;
+          const [cqBtn, ccBtn] = qi.querySelectorAll("button");
+          cqBtn.onclick = ev => copyText(mq.q, ev.target);
+          if (ccBtn) {
+            ccBtn.onclick = () => {
+              const spl = splitMatchedQuestionForCard(mq.q);
+              const qCard = {
+                id: `kbfc-q-${stableShortHash(`${it.url}::${mq.q}`)}`,
+                type: it.outcome === "WEAK" ? "mistake" : "trap",
+                typeLabel: "KB Practice Q",
+                subject: it.subject || "general",
+                subjectLabel: subjectLabel(it.subject || "general"),
+                topic: it.title || "Exam Drill",
+                topicKey: it.topic_key || "",
+                front: `Exam Drill (${it.title || "KB"}): ${spl.front}`,
+                hint: it.summary ? it.summary.slice(0, 100) : "Recall exam trigger",
+                back: spl.back || "Answer: Review source.",
+                trigger: spl.back || "",
+                provenance: `[${it.title || "KB Search"}]`,
+                url: it.url || "",
+              };
+              const added = appendQuizFlashcardsToStudio([qCard]);
+              flashBtn(ccBtn, added > 0 ? "Added ✓" : "In Studio ✓");
+            };
+          }
           det.appendChild(qi);
         });
         qBox.appendChild(det);
@@ -4144,7 +4682,30 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
       copyText(urls.join("\n") + "\n\n" + PROMPT_LINE, btns[1]);
     };
     btns[2].onclick = () => showLiveContext(false);
-    btns[3].onclick = () => {
+    btns[3].onclick = async () => {
+      const cachedTxt = window.__kbPackTextCache?.[it.url] || "";
+      await toggleKbResultPinInProject(it, { btnEl: btns[3], preloadedText: cachedTxt, pinLabel: "Pin" });
+    };
+    btns[4].onclick = () => {
+      const prompt = buildSearchTutorSeedPrompt(it, {
+        query: qRaw,
+        matchedQuestions: matchedQs || [],
+      });
+      openProjectTutorWithSeed({
+        prompt,
+        topicScope: it.topic_key || "",
+      });
+    };
+    btns[5].onclick = () => {
+      const cards = buildKbRemediationFlashcards({
+        results: [it],
+        subject: it.subject || "all-study",
+        maxCards: 3,
+      });
+      const added = appendQuizFlashcardsToStudio(cards);
+      flashBtn(btns[5], added > 0 ? `+${added} Card(s) ✓` : "In Studio ✓");
+    };
+    btns[6].onclick = () => {
       if (selectedExtraUrls.has(it.url)) selectedExtraUrls.delete(it.url);
       else selectedExtraUrls.add(it.url);
       runHybridSearch(false);
@@ -4351,11 +4912,15 @@ async function openProjectTutorWithSeed({
   preferArtifact = false,
   searchIntent = "",
   outcomeFilter = "",
+  batchGoal = "",
+  openBatch = false,
 } = {}) {
   switchMode("tutor");
   const cleanPrompt = String(prompt || "").trim();
   const { threads, activeId } = getTutorThreadsState();
-  let targetThread = threads.find(t => t.id === activeId) || threads[0];
+  let targetThread = openBatch
+    ? (threads.find(t => t.role === "coordinator") || threads[0])
+    : (threads.find(t => t.id === activeId) || threads[0]);
   if (targetThread && getRunningThreadIdSet(threads).has(targetThread.id)) {
     targetThread = threads.find(t => !getRunningThreadIdSet(threads).has(t.id)) || targetThread;
   }
@@ -4376,6 +4941,10 @@ async function openProjectTutorWithSeed({
     outcomeFilter: String(outcomeFilter || "").trim(),
   };
 
+  if (openBatch) {
+    tutorBatchOpen = true;
+  }
+
   const scopeSel = document.getElementById("tutorTopicScope");
   if (scopeSel && resolvedScope) {
     scopeSel.value = resolvedScope;
@@ -4385,21 +4954,34 @@ async function openProjectTutorWithSeed({
     artCheck.checked = true;
   }
   const inputBox = document.getElementById("tutorInputBox");
-  if (inputBox) {
+  if (inputBox && !openBatch) {
     inputBox.value = cleanPrompt;
     inputBox.focus();
     inputBox.setSelectionRange(cleanPrompt.length, cleanPrompt.length);
   }
   renderTutorSidebar();
   renderTutorConversation();
-  tutorDynamicController.invalidate();
-  await tutorDynamicController.onDraftChange(cleanPrompt, {
-    topicScope: resolvedScope || getTutorTopicScopeValue(),
-    pinSig: getTutorPinSignature(),
-    intent: resolveActiveTutorRetrievalIntent(targetThread),
-    outcomeFilter: tutorSeedRetrievalMeta.outcomeFilter,
-    immediate: true,
-  });
+
+  if (openBatch) {
+    const batchBox = document.getElementById("tutorBatchInput");
+    const cleanBatch = String(batchGoal || cleanPrompt || "").trim();
+    if (batchBox && cleanBatch) {
+      batchBox.value = cleanBatch;
+      batchBox.focus();
+    }
+  }
+
+  const retrievalSeed = cleanPrompt || String(batchGoal || "").trim();
+  if (retrievalSeed) {
+    tutorDynamicController.invalidate();
+    await tutorDynamicController.onDraftChange(retrievalSeed, {
+      topicScope: resolvedScope || getTutorTopicScopeValue(),
+      pinSig: getTutorPinSignature(),
+      intent: resolveActiveTutorRetrievalIntent(targetThread),
+      outcomeFilter: tutorSeedRetrievalMeta.outcomeFilter,
+      immediate: true,
+    });
+  }
 }
 
 // =========================================================================
@@ -4531,6 +5113,36 @@ function renderJourney() {
     };
   });
 
+  const practiceWeakBtn = document.getElementById("journeyPracticeWeakBtn");
+  if (practiceWeakBtn) {
+    practiceWeakBtn.onclick = () => {
+      const topEntry = mergedTopTopics[0]?.[0] || allMistakes[0]?.topic || "";
+      const qStr = normalizeSearchBridgeQuery(topEntry, 6) || topEntry;
+      studioSubMode = "flashcards";
+      switchMode("studio", { backFrom: "journey" });
+      if (typeof window.__runStudioKbFlashcardBuild === "function") {
+        void window.__runStudioKbFlashcardBuild({
+          queryText: qStr,
+          subjSlug: "all-study",
+          isWeakRadar: true,
+        });
+      }
+    };
+  }
+
+  const dispatchWeakBtn = document.getElementById("journeyDispatchWeakBtn");
+  if (dispatchWeakBtn) {
+    dispatchWeakBtn.onclick = () => {
+      const goal = buildWeakRadarDispatchGoal(mergedTopTopics, allMistakes, 3);
+      void openProjectTutorWithSeed({
+        batchGoal: goal,
+        searchIntent: "studio_remediate",
+        outcomeFilter: "WEAK",
+        openBatch: true,
+      });
+    };
+  }
+
   const mt = document.getElementById("mistakesTable");
   const mtCard = mt?.closest(".card");
   if (mtCard) {
@@ -4569,6 +5181,7 @@ function renderJourney() {
             <td><div class="btns" style="gap:4px;">
               <button type="button" class="batch-btn journey-search-mistake" data-idx="${idx}">Search</button>
               <button type="button" class="idx-btn copy-btn journey-tutor-mistake" data-idx="${idx}">Drill</button>
+              <button type="button" class="batch-btn journey-card-mistake" data-idx="${idx}">+ Card</button>
               ${m.local && m.raw ? `<button type="button" class="batch-btn journey-del-track" data-raw="${escapeHtml(m.raw)}" aria-label="Remove tracked entry">Remove</button>` : ""}
             </div></td>
           </tr>`
@@ -4602,6 +5215,17 @@ function renderJourney() {
         searchIntent: normalizeStudioSearchSubject(m.subject) === "general-awareness" ? "studio_verify_ga" : "studio_remediate",
         outcomeFilter: "WEAK",
       });
+    };
+  });
+
+  mt.querySelectorAll(".journey-card-mistake").forEach(btn => {
+    btn.onclick = () => {
+      const m = allMistakes[Number(btn.dataset.idx)];
+      if (!m) return;
+      const card = buildMistakeRadarFlashcard(m);
+      const added = appendQuizFlashcardsToStudio([card]);
+      btn.classList.add("pinned");
+      flashBtn(btn, added > 0 ? "Saved ✓" : "In Deck ✓");
     };
   });
 
@@ -6868,7 +7492,7 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
     }
   }
 
-  // Phase 6: Also inject any custom-pinned Unified Library items (Notes, Artifacts, Audio Transcripts, Clusters, B2/GitHub Packs)
+  // Phase 6: Also inject any custom-pinned Unified Library items (Notes, Artifacts, Audio Transcripts, Clusters, B2/GitHub Packs, or Search/Studio KB entries)
   if (includePinned && pinSet.size > 0) {
     const libraryCatalog = getFullLibraryCatalog();
     const pinnedCache = loadPinnedLibraryCache();
@@ -6888,7 +7512,26 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
         category: `${libItem.originLabel} · ${libItem.kindLabel}`,
         url: libItem.url || libItem.b2Url || "",
         relPath: libItem.relPath || "",
-        text: txt.slice(0, 12000),
+        text: txt.slice(0, 36000),
+        rawChars: txt.length,
+        pinned: true,
+        origin: "pinned",
+        score: 92,
+      });
+    }
+    for (const entry of Object.values(pinnedCache)) {
+      throwIfAborted();
+      if (!entry?.id || !pinSet.has(entry.id) || addedPinIds.has(entry.id)) continue;
+      const txt = String(entry.text || "").trim();
+      if (!txt) continue;
+      addedPinIds.add(entry.id);
+      sources.push({
+        id: entry.id,
+        title: entry.title || "Pinned KB Study Unit",
+        category: entry.category || "KB Index · Study Unit",
+        url: entry.url || "",
+        relPath: entry.relPath || "",
+        text: txt.slice(0, 36000),
         rawChars: txt.length,
         pinned: true,
         origin: "pinned",
@@ -7064,7 +7707,7 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
     perDocChars: budget.perDocChars,
     perPinnedChars: budget.perPinnedChars,
     unprunedChars,
-    targetQuery: qClean,
+    targetQuery: qAnchorPhrase || qClean,
     budgetTier: budget.tier,
     retrievalMode,
     intent: resolvedIntent,
@@ -7108,18 +7751,33 @@ function renderTutorSidebar() {
   const ta = document.getElementById("tutorInstTextarea");
   if (ta && document.activeElement !== ta) ta.value = inst;
 
-  // Pinned files checklist (Built-in + Library pinned items)
+  // Pinned files checklist (Built-in + Library pinned items + Search/Studio cached pins)
   const pinSet = loadPinnedSourceIds();
   const catalog = getBuiltInPinnedCatalog();
   const builtInIds = new Set(catalog.map(c => c.id));
   const extraPinned = getFullLibraryCatalog().filter(it => pinSet.has(it.id) && !builtInIds.has(it.id));
+  const extraIds = new Set(extraPinned.map(it => it.id));
+  const cachePinned = Object.values(loadPinnedLibraryCache())
+    .filter(e => e?.id && pinSet.has(e.id) && !builtInIds.has(e.id) && !extraIds.has(e.id))
+    .map(e => ({
+      id: e.id,
+      title: e.title || "Pinned KB Study Unit",
+      originLabel: "KB Index",
+      kindLabel: e.category || "Study Unit",
+    }));
+  const allExtraPinned = [...extraPinned, ...cachePinned];
   const pinRoot = document.getElementById("tutorPinList");
   if (pinRoot) {
     pinRoot.innerHTML = "";
     const handlePinToggle = async (itemId, checked) => {
       const cur = loadPinnedSourceIds();
       if (checked) cur.add(itemId);
-      else cur.delete(itemId);
+      else {
+        cur.delete(itemId);
+        if (!builtInIds.has(itemId) && !extraIds.has(itemId)) {
+          removePinnedLibraryCacheEntry(itemId);
+        }
+      }
       savePinnedSourceIds(cur);
       tutorDynamicController.invalidate();
       const packed = await tutorDynamicController.ensureReadyForSubmit(
@@ -7141,7 +7799,7 @@ function renderTutorSidebar() {
       pinRoot.appendChild(lbl);
     });
 
-    extraPinned.forEach(item => {
+    allExtraPinned.forEach(item => {
       const lbl = document.createElement("label");
       lbl.className = "tutor-pin-item";
       lbl.innerHTML = `<input type="checkbox" checked /><span><strong>${escapeHtml(item.title)}</strong><br><span class="meta-tag">${escapeHtml(item.originLabel)} · ${escapeHtml(item.kindLabel)}</span></span>`;
@@ -7553,6 +8211,55 @@ async function toggleLibraryItemPin(item, btnEl = null) {
   renderTutorLibraryHub();
 }
 
+async function toggleKbResultPinInProject(resultItem, { btnEl = null, preloadedText = "", pinLabel = "Pin" } = {}) {
+  const target = resolveLibraryPinTargetForKbResult(resultItem, getFullLibraryCatalog());
+  if (!target?.id) return { pinned: false, id: "" };
+  const cur = loadPinnedSourceIds();
+  const willPin = !cur.has(target.id);
+
+  if (btnEl) btnEl.disabled = true;
+  if (willPin) {
+    if (btnEl) btnEl.textContent = "Pinning...";
+    const itemObj = target.item;
+    let txt = String(preloadedText || itemObj.inlineText || "").trim();
+    if (!txt) {
+      txt = await ensureLibraryItemText(itemObj);
+    }
+    if (txt && !itemObj.inlineText) {
+      savePinnedLibraryCacheEntry(itemObj, txt);
+    } else if (!txt) {
+      savePinnedLibraryCacheEntry(itemObj, `# ${itemObj.title}\n${itemObj.summary || itemObj.url || ""}`);
+    } else if (!target.isCatalogMatch) {
+      savePinnedLibraryCacheEntry(itemObj, txt);
+    }
+    cur.add(target.id);
+  } else {
+    cur.delete(target.id);
+    removePinnedLibraryCacheEntry(target.id);
+  }
+
+  savePinnedSourceIds(cur);
+  tutorDynamicController.invalidate();
+  if (document.getElementById("tutorPanel")?.classList.contains("active")) {
+    const packed = await tutorDynamicController.ensureReadyForSubmit(
+      document.getElementById("tutorInputBox")?.value || "",
+      { topicScope: getTutorTopicScopeValue(), pinSig: getTutorPinSignature(), forceFresh: true }
+    );
+    tutorActiveSources = packed.includedSources;
+    renderTutorRetrievedSources(packed);
+  }
+  renderTutorSidebar();
+  if (tutorLibraryOpen) renderTutorLibraryHub();
+
+  if (btnEl) {
+    btnEl.disabled = false;
+    btnEl.classList.toggle("pinned", willPin);
+    btnEl.setAttribute("aria-pressed", willPin ? "true" : "false");
+    btnEl.textContent = willPin ? "Pinned ✓" : pinLabel;
+  }
+  return { pinned: willPin, id: target.id, item: target.item };
+}
+
 async function insertLibraryItemToComposer(item, btnEl = null) {
   if (!item) return;
   const input = document.getElementById("tutorInputBox");
@@ -7923,6 +8630,30 @@ function renderArtifactQuizRunner(viewer, artifact, quiz) {
         </div>
       </div>` : "";
 
+    const aqSources = resolveArtifactQuizSources(artifact, loadProjectThreads(), tutorActiveSources);
+    const aqCfg = resolveStudioRetrievalConfig({
+      kind: /general|banking|awareness|ga\b/i.test(String(q.subject || quiz.subject || "")) ? "quiz_ga" : "quiz_item",
+      title: q.topic || quiz.topic,
+      topic: q.topic || quiz.topic,
+      subject: q.subject || quiz.subject,
+      promptMarkdown: q.prompt,
+      trigger: q.hint || q.explanation,
+      missed: Boolean(perQ && !perQ.isCorrect && perQ.attempted),
+    });
+    const aqDrawerKey = `${artifact.id}::${q.id}`;
+    const aqDrawer = artifactQuizKbDrawerState.get(aqDrawerKey) || null;
+    const aqDrawerOpen = Boolean(aqDrawer?.open);
+    const aqKbHtml = state.submitted && aqDrawerOpen
+      ? renderStudioKbDrawerHtml({ idPrefix: "aqKb", cfg: aqCfg, state: aqDrawer })
+      : "";
+    const aqCiteKey = String(q.citeKey || "").trim();
+    const aqCiteChip = aqCiteKey
+      ? `<button type="button" class="cite-chip" data-aq-cite="${escapeHtml(aqCiteKey)}">[${escapeHtml(aqCiteKey)}]</button>`
+      : "";
+    const aqExpHtml = q.explanation
+      ? `<div style="margin-top:4px;">${renderMarkdownSafe(q.explanation, aqSources, getAllWorkspaceArtifacts())}</div>`
+      : "";
+
     viewer.innerHTML = `
       <div class="artifact-quiz-runner" data-artifact-id="${escapeHtml(artifact.id)}">
         <div class="aq-topbar">
@@ -7949,9 +8680,16 @@ function renderArtifactQuizRunner(viewer, artifact, quiz) {
           <div class="aq-options">${optsHtml}</div>
           ${state.submitted ? `
             <div class="aq-explanation">
-              <strong>Correct Answer: ${String.fromCharCode(65 + q.correctIndex)}. ${escapeHtml(q.options[q.correctIndex] || "")}</strong>
-              ${q.explanation ? `<div style="margin-top:4px;">${escapeHtml(q.explanation)}</div>` : ""}
+              <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap;">
+                <strong>Correct Answer: ${String.fromCharCode(65 + q.correctIndex)}. ${escapeHtml(q.options[q.correctIndex] || "")} ${aqCiteChip}</strong>
+                <div class="btns" style="width:auto;gap:6px;">
+                  <button type="button" class="batch-btn${aqDrawerOpen ? " pinned" : ""}" id="aqKbContextBtn" aria-expanded="${aqDrawerOpen ? "true" : "false"}" style="min-height:28px;padding:3px 9px;font-size:0.74rem;">${aqDrawerOpen ? "Hide KB Context" : (aqCfg.subject === "general-awareness" ? "Verify Facts in KB" : "KB Context")}</button>
+                  <button type="button" class="batch-btn" id="aqSearchKbBtn" style="min-height:28px;padding:3px 9px;font-size:0.74rem;">Search KB</button>
+                </div>
+              </div>
+              ${aqExpHtml}
               ${perQ && !perQ.isCorrect && perQ.attempted ? `<div class="meta" style="margin-top:4px;color:#fecaca;">Negative mark applied: -${quiz.negativeMark}</div>` : ""}
+              ${aqKbHtml}
             </div>` : ""}
         </div>
         <div class="aq-footer-bar">
@@ -7967,6 +8705,56 @@ function renderArtifactQuizRunner(viewer, artifact, quiz) {
           </div>
         </div>
       </div>`;
+
+    const aqKbContextBtn = viewer.querySelector("#aqKbContextBtn");
+    if (aqKbContextBtn) {
+      aqKbContextBtn.onclick = () => {
+        const cur = artifactQuizKbDrawerState.get(aqDrawerKey);
+        if (cur?.open) {
+          artifactQuizKbDrawerState.set(aqDrawerKey, { ...cur, open: false });
+          draw();
+          return;
+        }
+        if (cur?.data) {
+          artifactQuizKbDrawerState.set(aqDrawerKey, { ...cur, open: true });
+          draw();
+          return;
+        }
+        void loadStudioKbDrawerEvidence(artifactQuizKbDrawerState, aqDrawerKey, aqCfg, draw, {
+          scrollId: "aqKbDrawer",
+        });
+      };
+    }
+    if (state.submitted && aqDrawerOpen) {
+      wireStudioKbDrawerEvents({
+        idPrefix: "aqKb",
+        stateMap: artifactQuizKbDrawerState,
+        itemId: aqDrawerKey,
+        cfg: aqCfg,
+        rerender: draw,
+      });
+    }
+    const aqSearchKbBtn = viewer.querySelector("#aqSearchKbBtn");
+    if (aqSearchKbBtn) {
+      aqSearchKbBtn.onclick = () => {
+        const validSubj = ["maths", "reasoning", "english", "general-awareness"].includes(aqCfg.subject) ? aqCfg.subject : "all-study";
+        openKbSearchWithQuery(aqCfg.query, { subject: validSubj });
+      };
+    }
+    viewer.querySelectorAll("[data-aq-cite], .aq-explanation [data-cite]").forEach(btn => {
+      btn.onclick = () => {
+        const key = btn.dataset.aqCite || btn.dataset.cite;
+        const hasMatch = aqSources.some(s => s.citeKey === key);
+        if (hasMatch) {
+          if (window.innerWidth <= 1080) setTutorMobilePane("chat");
+          showCitationPreview(key, aqSources);
+        } else {
+          void loadStudioKbDrawerEvidence(artifactQuizKbDrawerState, aqDrawerKey, aqCfg, draw, {
+            scrollId: "aqKbDrawer",
+          });
+        }
+      };
+    });
 
     viewer.querySelectorAll("[data-aq-jump]").forEach(btn => {
       btn.onclick = () => {
@@ -8697,9 +9485,16 @@ function renderTutorSideDrawer(thread) {
     item.className = "tutor-side-item";
     const head = document.createElement("div");
     head.className = "tutor-panel-head";
-    const sideMetaHtml = sm.modelUsed
-      ? `<span class="meta">${escapeHtml(sm.modelUsed)}${sm.effectiveThinkingLevel ? ` · ${escapeHtml(sm.effectiveThinkingLevel)}` : ""}</span>`
-      : (sm.effectiveThinkingLevel ? `<span class="meta">${escapeHtml(sm.effectiveThinkingLevel)}</span>` : "");
+    const msgSources = sm.role === "model" ? resolveSideMessageSources(sm, tutorActiveSources) : [];
+    const srcMeta = sm.role === "model" && !sm.isError && msgSources.length
+      ? `${msgSources.length} src`
+      : "";
+    const sideMetaText = [
+      sm.modelUsed || "",
+      sm.effectiveThinkingLevel || "",
+      srcMeta,
+    ].filter(Boolean).join(" · ");
+    const sideMetaHtml = sideMetaText ? `<span class="meta">${escapeHtml(sideMetaText)}</span>` : "";
     head.innerHTML = `<span class="meta-tag ${sm.role === "user" ? "accent" : sm.isError ? "err" : "hit"}">${sm.role === "user" ? "SIDE Q" : "/BTW REPLY"}</span>${sideMetaHtml}`;
     item.appendChild(head);
 
@@ -8708,7 +9503,18 @@ function renderTutorSideDrawer(thread) {
     body.style.marginTop = "4px";
     body.innerHTML = sm.role === "user"
       ? formatStudyRichText(sm.text).replace(/\n/g, "<br>")
-      : renderMarkdownSafe(sm.text, tutorActiveSources, getAllWorkspaceArtifacts());
+      : renderMarkdownSafe(sm.text, msgSources, getAllWorkspaceArtifacts());
+    if (sm.role === "model") {
+      body.querySelectorAll(".cite-chip").forEach(btn => {
+        btn.onclick = () => showCitationPreview(btn.dataset.cite, msgSources);
+      });
+      body.querySelectorAll(".artifact-inline-card").forEach(btn => {
+        btn.onclick = () => {
+          renderArtifactWorkspace(btn.dataset.artifactId);
+          if (window.innerWidth <= 1080) setTutorMobilePane("artifacts");
+        };
+      });
+    }
     item.appendChild(body);
 
     if (sm.role === "model" && !sm.isStreaming && !sm.isError) {
@@ -8751,6 +9557,7 @@ function renderTutorSideDrawer(thread) {
               text: sm.text,
               modelUsed: sm.modelUsed,
               effectiveThinkingLevel: sm.effectiveThinkingLevel,
+              sources: Array.isArray(sm.sources) && sm.sources.length ? sm.sources : undefined,
             },
           ],
         });
@@ -9529,7 +10336,7 @@ async function executeBrowserKbTool(name, args = {}, toolCtx = {}) {
     pipelineAdapters: {
       ...createBrowserPipelineAdapters({ includeMiscInGeneral: false, filterIntent: "tutor" }),
       embedQuery: async ({ query: q, signal }) => {
-        if (!q || q.length < 6) return null;
+        if (!q || q.length < 3) return null;
         const hasBrowserKeys = loadBrowserKeyPool().length > 0;
         const health = hasBrowserKeys ? { serverAiAvailable: true } : await checkServerProjectHealth();
         if (!hasBrowserKeys && !health.serverAiAvailable) return null;
@@ -10178,11 +10985,15 @@ async function executeThreadTurn(threadId, opts = {}) {
   }
   if (topicScope) thread.topicScope = topicScope;
 
-  const packed = await tutorDynamicController.ensureReadyForSubmit(question, {
+  const retrievalQuery = opts.groundingHint ? `${question}\nFocus anchors: ${opts.groundingHint}` : question;
+  const retrievalIntent = opts.retrievalIntentOverride || resolveActiveTutorRetrievalIntent(thread);
+  const retrievalOutcome = opts.outcomeFilterOverride !== undefined ? opts.outcomeFilterOverride : tutorSeedRetrievalMeta.outcomeFilter;
+
+  const packed = await tutorDynamicController.ensureReadyForSubmit(retrievalQuery, {
     topicScope,
     pinSig: getTutorPinSignature(),
-    intent: resolveActiveTutorRetrievalIntent(thread),
-    outcomeFilter: tutorSeedRetrievalMeta.outcomeFilter,
+    intent: retrievalIntent,
+    outcomeFilter: retrievalOutcome,
   });
   tutorSeedRetrievalMeta = { intent: "", outcomeFilter: "" };
   const { activeId } = getTutorThreadsState();
@@ -10938,9 +11749,15 @@ async function launchWorkerTasks(tasks, coordinatorThreadId, opts = {}) {
   const batchGoal = String(opts.batchGoal || "");
   activeSynthBatchId = batchId;
 
+  const enrichedTasks = enrichWorkerTasksWithCoordinatorGrounding(
+    tasks,
+    opts.groundingData || {},
+    DATA.topics || []
+  );
+
   const created = [];
-  for (let i = 0; i < tasks.length; i++) {
-    const t = tasks[i];
+  for (let i = 0; i < enrichedTasks.length; i++) {
+    const t = enrichedTasks[i];
     const worker = ensureThreadSchema({
       id: makeThreadUid("w"),
       title: String(t.title || `Worker ${i + 1}`).slice(0, 56),
@@ -10971,6 +11788,9 @@ async function launchWorkerTasks(tasks, coordinatorThreadId, opts = {}) {
         titleOverride: task.title,
         topicScopeOverride: task.topicScope || "",
         preferArtifactOverride: Boolean(task.preferArtifact),
+        retrievalIntentOverride: task.searchIntent || "tutor",
+        outcomeFilterOverride: task.searchIntent === "studio_remediate" ? "WEAK" : "",
+        groundingHint: task.groundingHint || "",
         workerIndex: index,
       })
     )
@@ -11022,6 +11842,7 @@ async function runCoordinatorAiDispatch(goalText) {
     const browserKeys = loadBrowserKeyPool();
     let data;
     let groundedNote = "";
+    let coordGroundingData = {};
     if (browserKeys.length > 0) {
       let groundingBlock = "";
       try {
@@ -11031,6 +11852,7 @@ async function runCoordinatorAiDispatch(goalText) {
           { citedSources: [], filterEnabled: false }
         );
         const sRes = searchExec?.toolResult || {};
+        coordGroundingData = sRes;
         const localWeak = loadSavedTrackEntries().map(t => [`${t.subject}: ${t.topic}`, 1]);
         const weakTopics = [...localWeak, ...(DATA.journey?.top_topics || [])];
         groundingBlock = buildCoordinatorRetrievalGrounding({
@@ -11123,6 +11945,7 @@ async function runCoordinatorAiDispatch(goalText) {
       if (data.grounding?.hitCount) {
         groundedNote = ` *(grounded against ${data.grounding.hitCount} KB hit${data.grounding.hitCount === 1 ? "" : "s"})*`;
       }
+      coordGroundingData = data.grounding || {};
     }
 
     coordModel.isStreaming = false;
@@ -11141,6 +11964,7 @@ async function runCoordinatorAiDispatch(goalText) {
       batchId: makeThreadUid("batch"),
       batchGoal: goal,
       autoSynthesize: true,
+      groundingData: coordGroundingData,
     });
   } catch (err) {
     coordModel.isStreaming = false;
@@ -11172,10 +11996,20 @@ async function runManualParallelBatch(rawText) {
   });
   coord.status = "idle";
   replaceThreadInCache(appended.thread);
+  let manualGrounding = {};
+  try {
+    const gExec = await executeBrowserKbTool(
+      "search_kb_hybrid",
+      { query: rawText.slice(0, 300), intent: "tutor", topK: 6 },
+      { citedSources: [], filterEnabled: false }
+    );
+    manualGrounding = gExec?.toolResult || {};
+  } catch {}
   await launchWorkerTasks(tasks, coord.id, {
     batchId: makeThreadUid("batch"),
     batchGoal: tasks.map(t => t.title).join(" + "),
     autoSynthesize: true,
+    groundingData: manualGrounding,
   });
 }
 
@@ -11225,6 +12059,10 @@ async function sendSideBtwQuestion(rawQuestion) {
       signal: ctrl.signal,
       intent: "side",
     });
+    mMsg.sources = Array.isArray(packed?.includedSources)
+      ? packed.includedSources.map(serializeSourceForPayload)
+      : [];
+    if (!isEphem) replaceThreadInCache(thread);
     const history = sideArr
       .filter(m => !m.isStreaming && !m.isError)
       .map(m => ({ role: m.role, text: m.text }));
