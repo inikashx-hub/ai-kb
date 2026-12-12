@@ -31,6 +31,7 @@ import {
   parseMultiTaskInput,
   summarizeBatchProgress,
   buildSynthesisContext,
+  buildSynthesisVerificationQuery,
   buildWorkspaceBackupSnapshot,
   parseWorkspaceBackupSnapshot,
   parseWaitRequestFromResponse,
@@ -86,6 +87,8 @@ import {
   normalizeSearchBridgeQuery,
   buildStudyRemediationPrompt,
   buildCoordinatorRetrievalGrounding,
+  formatProjectSourceSignalTags,
+  formatProjectSourcePromptHeader,
 } from "../web/lib/project-core.mjs";
 import { resolveThinkingLevelForModel } from "../web/lib/browser-keys.mjs";
 import { resolveThinkingLevelForModel as resolveServerThinkingLevel } from "../server-keys.mjs";
@@ -1694,6 +1697,227 @@ test("Priority 3: buildCoordinatorRetrievalGrounding builds goal-filtered KB/CDU
   assert.equal(truncated.endsWith("..."), true);
 });
 
+test("Phase 1: assembleProjectContext preserves retrieval signals, merges externalConflicts cleanly, and formats prompt headers", () => {
+  const decls = getKbToolDeclarations();
+  const searchDecl = decls.find(d => d.name === "search_kb_hybrid");
+  assert.ok(searchDecl.parameters.properties.intent);
+  assert.ok(searchDecl.parameters.properties.subject);
+  assert.ok(searchDecl.parameters.properties.outcomeFilter);
 
+  const assembled = assembleProjectContext(
+    [
+      {
+        id: "rag-unit-psl-new",
+        docId: "psl-new",
+        title: "RBI Master Circular PSL",
+        category: "L3 Study Part",
+        subject: "general-awareness",
+        topicKey: "sbi-po/ga/psl",
+        outcome: "BOTTLENECK",
+        bestFacet: "trap",
+        vecReason: "Trap Match",
+        clauseRisk: 0.31,
+        riskScore: 0.22,
+        spikeFlagged: true,
+        viaGraph: true,
+        graphReason: "Priority Sector bridge",
+        hits: ["psl", "weaker"],
+        hooks: ["Weaker sections raised to 12%"],
+        archetypes: ["Numerical Limit"],
+        matchedQuestions: ["What is the current PSL weaker sections target?"],
+        llmVerified: true,
+        score: 0.9,
+        text: "RBI prescribed Priority Sector Lending weaker sections target of 12% of ANBC.",
+      },
+      {
+        id: "rag-unit-psl-old",
+        docId: "psl-old",
+        title: "Legacy GA Notes 2020",
+        category: "L2 Digest",
+        score: 0.7,
+        date: "2020-05-01",
+        text: "Under earlier circular, PSL weaker sections target was 10% of ANBC.",
+      },
+    ],
+    {
+      targetQuery: "priority sector weaker sections",
+      intent: "studio_verify_ga",
+      outcomeFilter: "WEAK",
+      externalConflicts: [
+        {
+          // Duplicate of the 12% vs 10% conflict already present in slice -> must deduplicate cleanly
+          id: "ext-dup",
+          topicLabel: "weaker · sections · target · anbc",
+          unit: "%",
+          relevance: 9,
+          claims: [
+            { normVal: 12, valueText: "12%" },
+            { normVal: 10, valueText: "10%" },
+          ],
+          recencyNote: "2025 source states 12% while 2020 source states 10%.",
+        },
+        {
+          // Pre-slice conflict from outside the truncated excerpt -> must be preserved and claim citeKey enriched!
+          id: "ext-only",
+          topicLabel: "domestic · foreign · psl",
+          unit: "%",
+          relevance: 7,
+          claims: [
+            { docId: "psl-new", title: "RBI Master Circular PSL", normVal: 40, valueText: "40%" },
+            { docId: "other", title: "Foreign Banks Digest", normVal: 32, valueText: "32%" },
+          ],
+          recencyNote: "Total PSL is 40% vs 32% depending on bank category.",
+        },
+      ],
+    }
+  );
 
+  const s1 = assembled.includedSources[0];
+  assert.equal(s1.outcome, "BOTTLENECK");
+  assert.equal(s1.bestFacet, "trap");
+  assert.equal(s1.vecReason, "Trap Match");
+  assert.equal(s1.viaGraph, true);
+  assert.equal(s1.graphReason, "Priority Sector bridge");
+  assert.deepEqual(s1.hooks, ["Weaker sections raised to 12%"]);
+  assert.equal(assembled.budgetStats.intent, "studio_verify_ga");
+  assert.equal(assembled.budgetStats.outcomeFilter, "WEAK");
+  assert.equal(assembled.budgetStats.preSliceConflictCount, 2);
 
+  // Deduplicated: 1 slice conflict + 1 unique external conflict = 2 total
+  assert.equal(assembled.conflicts.length, 2);
+  const extKept = assembled.conflicts.find(c => c.id === "ext-only");
+  assert.ok(extKept);
+  assert.equal(extKept.claims[0].citeKey, "S1");
+
+  const tags = formatProjectSourceSignalTags(s1);
+  assert.ok(tags.includes("Out:BOTTLENECK"));
+  assert.ok(tags.includes("1-Hop Graph: Priority Sector bridge"));
+  assert.ok(tags.includes("Trap Match"));
+  assert.ok(tags.includes("Multi-Clause Risk"));
+
+  const header = formatProjectSourcePromptHeader(s1, { includeCategory: true });
+  assert.match(header, /\[S1\] RBI Master Circular PSL \(L3 Study Part\) \[Out:BOTTLENECK/);
+  assert.match(header, /Matched Q: What is the current PSL weaker sections target\?/);
+
+  const mergedTool = mergeToolSources([], [
+    {
+      id: "tool-1",
+      title: "Commission Slabs",
+      outcome: "SPEED_DRILL",
+      viaGraph: true,
+      graphReason: "Percentage bridge",
+      hooks: ["Base above 20k shifts tier"],
+      text: "Compute tiered commission cleanly.",
+    },
+  ]);
+  assert.equal(mergedTool.addedSources[0].outcome, "SPEED_DRILL");
+  assert.equal(mergedTool.addedSources[0].graphReason, "Percentage bridge");
+  assert.deepEqual(mergedTool.addedSources[0].hooks, ["Base above 20k shifts tier"]);
+});
+
+test("Phase 2: buildSynthesisContext grounds synthesis in worker sources, synth_verify KB sources, conflicts, and verification queries", async () => {
+  const baseWorker = ensureThreadSchema({
+    id: "w-1",
+    role: "worker",
+    status: "ready_review",
+    batchId: "b-psl",
+    topicScope: "sbi-po/ga/psl",
+    title: "PSL Limits Worker",
+  });
+  const turned = appendTurnPairToThread(baseWorker, {
+    userText: "Summarize PSL weaker sections targets.",
+    modelText: "PSL weaker sections is 10% [S1].\n[TRACK | subject: GA | topic: PSL Targets | error: Legacy 10% | action: Verify latest circular]",
+    isStreaming: false,
+    sources: [
+      {
+        citeKey: "S1",
+        id: "psl-old-doc",
+        docId: "psl-old-doc",
+        title: "Legacy GA Notes 2020",
+        category: "L2 Digest",
+        date: "2020-05-01",
+        text: "Under earlier circular, PSL weaker sections target was 10% of ANBC.",
+      },
+    ],
+  });
+  const workers = [turned.thread];
+
+  const vQuery = buildSynthesisVerificationQuery({
+    goal: "Verify PSL Priority Sector limits",
+    focus: "Reconcile weaker sections %",
+    threads: workers,
+    batchId: "b-psl",
+  });
+  assert.match(vQuery, /Verify PSL Priority Sector limits/);
+  assert.match(vQuery, /Worker/);
+  assert.match(vQuery, /Targets/);
+
+  const synth = buildSynthesisContext({
+    threads: workers,
+    batchId: "b-psl",
+    goal: "Verify PSL Priority Sector limits",
+    retrievalQuery: vQuery,
+    retrievalSources: [
+      {
+        citeKey: "S1",
+        id: "psl-new-doc",
+        docId: "psl-new-doc",
+        title: "RBI Master Circular PSL",
+        category: "L3 Study Part",
+        outcome: "BOTTLENECK",
+        date: "2025-04-01",
+        text: "RBI prescribed Priority Sector Lending weaker sections target of 12% of ANBC.",
+      },
+    ],
+    externalConflicts: [
+      {
+        id: "ext-dom-for",
+        topicLabel: "domestic · foreign · psl",
+        unit: "%",
+        relevance: 7,
+        claims: [
+          { docId: "psl-new-doc", title: "RBI Master Circular PSL", normVal: 40, valueText: "40%" },
+          { docId: "other", title: "Foreign Banks Digest", normVal: 32, valueText: "32%" },
+        ],
+        recencyNote: "Total PSL target is 40% vs 32% depending on bank category.",
+      },
+    ],
+  });
+
+  assert.equal(synth.includedSources.length, 2);
+  assert.equal(synth.includedSources[0].citeKey, "S1");
+  assert.equal(synth.includedSources[1].citeKey, "S2");
+  assert.ok(synth.conflicts.length >= 1);
+  assert.match(synth.promptText, /### RETRIEVED KB EVIDENCE & CITATIONS \(CITE AS \[S#\]\)/);
+  assert.match(synth.promptText, /### CROSS-SOURCE CONFLICTS TO RESOLVE IN SYNTHESIS/);
+  assert.match(synth.fallbackPrompt, /RBI Master Circular PSL/);
+
+  const coordInstr = buildToolInstructionsSection("coordinator");
+  assert.match(coordInstr, /In Coordinator or Synthesis mode/i);
+  assert.match(coordInstr, /synth_verify/);
+
+  const workerInstr = buildToolInstructionsSection("worker");
+  assert.doesNotMatch(workerInstr, /In Coordinator or Synthesis mode/i);
+
+  const calls = [];
+  const phases = [];
+  const ctrl = createDynamicRetrievalController({
+    fastDebounceMs: 1,
+    hybridDebounceMs: 2,
+    runRetrieve: async (q, scope, opts) => {
+      calls.push({ q, scope, mode: opts.mode, intent: opts.intent, outcomeFilter: opts.outcomeFilter });
+      return { includedSources: [{ citeKey: "S1", title: "Hit" }], conflicts: [], estTokens: 50 };
+    },
+    onPhaseChange: st => phases.push({ intent: st.intent, outcomeFilter: st.outcomeFilter }),
+  });
+
+  await ctrl.ensureReadyForSubmit("adjectives senior to", {
+    topicScope: "sbi-po/english/adjectives",
+    intent: "studio_remediate",
+    outcomeFilter: "WEAK",
+  });
+  assert.equal(calls.at(-1).intent, "studio_remediate");
+  assert.equal(calls.at(-1).outcomeFilter, "WEAK");
+  assert.equal(phases.at(-1).intent, "studio_remediate");
+  assert.equal(phases.at(-1).outcomeFilter, "WEAK");
+});

@@ -42,6 +42,9 @@ import {
   buildStep1AiStudioRouterPrompt,
   computeSessionLexicalScores,
   formatFilterBorderlinePayload,
+  RETRIEVAL_INTENT_PROFILES,
+  resolveRetrievalIntentProfile,
+  normalizeOutcomeFilter,
   runHybridSearchPipeline,
 } from "../web/lib/search-core.mjs";
 
@@ -1089,4 +1092,139 @@ test("runHybridSearchPipeline handles consolidated graph hops, vecs_idx mapping,
     runHybridSearchPipeline({ query: "priority sector", signal: ac.signal }, mkAdapters()),
     err => err?.name === "AbortError"
   );
+});
+
+test("Phase 1: retrieval intent profiles, outcomeFilter, and CDU signal preservation work end-to-end", async () => {
+  assert.ok(RETRIEVAL_INTENT_PROFILES.studio_remediate);
+  assert.equal(resolveRetrievalIntentProfile("search").outcomeWeights, null);
+  assert.equal(resolveRetrievalIntentProfile("unknown_intent").id, "search");
+  assert.equal(resolveRetrievalIntentProfile("side").id, "tutor");
+  assert.deepEqual([...normalizeOutcomeFilter("WEAK")].sort(), ["BOTTLENECK", "SPEED_DRILL"]);
+  assert.equal(normalizeOutcomeFilter(""), null);
+
+  // Intent-sensitive RRF weighting: studio_remediate prefers trap facet + BOTTLENECK over equal CRUSHED example
+  const crushedCand = {
+    it: { url: "u-crush", doc_id: "d-crush", outcome: "CRUSHED", date: "2026-12-01" },
+    bm: 12,
+    chamfer: 0.72,
+    bestFacet: "example",
+    vecReason: "Example Match",
+  };
+  const bottleneckCand = {
+    it: { url: "u-bn", doc_id: "d-bn", outcome: "BOTTLENECK", date: "2026-12-01" },
+    bm: 12,
+    chamfer: 0.72,
+    bestFacet: "trap",
+    vecReason: "Trap Match",
+  };
+  const remediateRanked = rrfFuseCandidates([crushedCand, bottleneckCand], true, { intent: "studio_remediate" });
+  assert.equal(remediateRanked[0].it.doc_id, "d-bn");
+
+  // Full pipeline outcomeFilter + preserved signal metadata on candidates and coherentUnits
+  const topicItemA = {
+    doc_id: "chats/adj.md",
+    url: "https://x.test/_ai_bundles/packs/english/adj-p1.md",
+    topic_key: "sbi-po/english/adjectives",
+    subject: "english",
+    kind: "subtopic",
+    outcome: "BOTTLENECK",
+    hooks: ["Latinate -ior takes 'to'"],
+    archetypes: ["Error Spotting"],
+    title: "Adjectives Traps [Part 1/2]",
+    part_idx: 1,
+    total_parts: 2,
+    concepts: ["senior", "preferable", "latin"],
+    questions: ["Why does preferable take 'to'?"],
+    body_vocab: "preferable senior latin comparative trap",
+    tok_len: 110,
+  };
+  const topicItemB = {
+    doc_id: "chats/adj.md",
+    url: "https://x.test/_ai_bundles/packs/english/adj-p2.md",
+    topic_key: "sbi-po/english/adjectives",
+    subject: "english",
+    kind: "subtopic",
+    outcome: "CRUSHED",
+    hooks: ["Double comparatives invalid"],
+    archetypes: ["Phrase Replacement"],
+    title: "Adjectives Practice [Part 2/2]",
+    part_idx: 2,
+    total_parts: 2,
+    concepts: ["preferable", "senior"],
+    questions: ["Which preposition follows senior?"],
+    body_vocab: "preferable senior practice example",
+    tok_len: 100,
+  };
+
+  const adapters = {
+    isAborted: () => false,
+    loadBootstrap: async () => ({
+      catalog: {
+        topics: [
+          { topic_key: "sbi-po/english/adjectives", idx_path: "idx/english/adj.json", title: "Adjectives", subject: "english", keywords: ["preferable", "senior"] },
+          { topic_key: "sbi-po/english/adverbs", idx_path: "idx/english/adv.json", title: "Adverbs", subject: "english", keywords: ["modifier"] },
+        ],
+        general_shards: [],
+        topic_graph: {
+          "sbi-po/english/adjectives": [{ topic_key: "sbi-po/english/adverbs", score: 0.78 }],
+        },
+      },
+      fdeRouter: null,
+      fdeTables: null,
+      sessions: [],
+    }),
+    loadShards: async () => {},
+    getShard: p => {
+      if (p === "idx/english/adj.json") return { items: [topicItemA, topicItemB] };
+      if (p === "idx/english/adv.json") {
+        return {
+          items: [
+            {
+              doc_id: "chats/adv.md",
+              url: "https://x.test/_ai_bundles/packs/english/adv-p1.md",
+              topic_key: "sbi-po/english/adverbs",
+              subject: "english",
+              kind: "subtopic",
+              outcome: "BOTTLENECK",
+              hooks: ["Use adjective not adverb after linking/sense verbs"],
+              title: "Examiner Grammar Traps: Adverbs Bridge",
+              part_idx: 1,
+              total_parts: 1,
+              questions: ["Why is preferable confused with adverbial modifiers?"],
+              body_vocab: "preferable latin trap",
+              tok_len: 80,
+            },
+          ],
+        };
+      }
+      return null;
+    },
+    getVecShard: () => null,
+  };
+
+  const filteredOut = await runHybridSearchPipeline(
+    {
+      query: "preferable senior trap",
+      intent: "studio_remediate",
+      outcomeFilter: "BOTTLENECK",
+      minTopics: 1,
+      maxTopics: 1,
+      maxHopTopics: 2,
+      maxHopGeneral: 0,
+      computeCdus: true,
+      computeConflicts: true,
+      queryVecs: null,
+      filterEnabled: false,
+    },
+    adapters
+  );
+
+  assert.equal(filteredOut.intent, "studio_remediate");
+  assert.equal(filteredOut.intentProfile.id, "studio_remediate");
+  assert.ok(filteredOut.candidates.every(c => c.it.outcome === "BOTTLENECK"));
+  assert.equal(filteredOut.candidates.some(c => c.viaGraph && c.graphReason), true);
+  assert.ok(filteredOut.coherentUnits.length >= 1);
+  assert.equal(filteredOut.coherentUnits[0].outcome, "BOTTLENECK");
+  assert.ok(filteredOut.coherentUnits[0].hooks.length >= 1);
+  assert.ok(filteredOut.coherentUnits[0].hits.length >= 1);
 });

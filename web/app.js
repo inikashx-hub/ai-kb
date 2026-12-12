@@ -1,5 +1,6 @@
 import {
   escapeHtml,
+  stripHtmlComments,
   formatStudyRichText,
   parseDailyBriefMarkdown,
   buildFlashcardDeck,
@@ -10,6 +11,9 @@ import {
   computeDeckStats,
   formatTrackLog,
   evaluateQuizAttempt,
+  subjectLabel,
+  normalizeStudioSearchSubject,
+  resolveStudioRetrievalConfig,
 } from "./lib/studio-core.mjs";
 import {
   CALC_STORE_KEY,
@@ -67,6 +71,8 @@ import {
   buildSeedArtifacts,
   buildGroundedPromptExport,
   getArtifactDownloadInfo,
+  formatProjectSourceSignalTags,
+  formatProjectSourcePromptHeader,
   THREAD_STATUS_META,
   makeThreadUid,
   ensureThreadSchema,
@@ -82,6 +88,7 @@ import {
   parseMultiTaskInput,
   summarizeBatchProgress,
   buildSynthesisContext,
+  buildSynthesisVerificationQuery,
   parseWaitRequestFromResponse,
   buildWorkerSteerDirective,
   buildWorkspaceBackupSnapshot,
@@ -699,6 +706,196 @@ function removeCustomQuizFlashcardById(cardId) {
 let QUIZ_STORE_KEY = `ai_kb_quiz_v1::${parsedBrief.date || "latest"}`;
 
 let studioSubMode = "flashcards"; // "flashcards" | "quiz" | "calc"
+const fcKbDrawerState = new Map();
+const quizKbDrawerState = new Map();
+
+async function loadStudioKbDrawerEvidence(
+  stateMap,
+  itemId,
+  cfg,
+  rerender,
+  { autoFallback = true, scrollId = "" } = {}
+) {
+  if (!itemId || !cfg) return;
+  const prev = stateMap.get(itemId) || {
+    open: true,
+    weakOnly: cfg.outcomeFilter === "WEAK",
+    autoBroadened: false,
+    loading: false,
+    error: "",
+    data: null,
+  };
+  const weakOnly = prev.weakOnly !== undefined ? Boolean(prev.weakOnly) : (cfg.outcomeFilter === "WEAK");
+  const nextState = { ...prev, open: true, weakOnly, autoBroadened: false, loading: true, error: "" };
+  stateMap.set(itemId, nextState);
+  rerender();
+
+  try {
+    const baseArgs = {
+      query: cfg.query,
+      subject: cfg.subject || "all-study",
+      intent: cfg.intent || "studio_remediate",
+      outcomeFilter: weakOnly ? "WEAK" : "",
+      topK: 4,
+    };
+    let exec = await executeBrowserKbTool("search_kb_hybrid", baseArgs, { citedSources: [], filterEnabled: false });
+    let effectiveWeakOnly = weakOnly;
+    let autoBroadened = false;
+
+    if (
+      autoFallback &&
+      weakOnly &&
+      !exec?.toolResult?.error &&
+      (!Array.isArray(exec?.toolResult?.results) || exec.toolResult.results.length === 0)
+    ) {
+      const broadenedExec = await executeBrowserKbTool(
+        "search_kb_hybrid",
+        { ...baseArgs, outcomeFilter: "" },
+        { citedSources: [], filterEnabled: false }
+      );
+      if (!broadenedExec?.toolResult?.error) {
+        exec = broadenedExec;
+        effectiveWeakOnly = false;
+        autoBroadened = Array.isArray(broadenedExec?.toolResult?.results) && broadenedExec.toolResult.results.length > 0;
+      }
+    }
+
+    const cur = stateMap.get(itemId);
+    if (!cur || !cur.open) return;
+    stateMap.set(itemId, {
+      ...cur,
+      weakOnly: effectiveWeakOnly,
+      autoBroadened,
+      loading: false,
+      error: exec?.toolResult?.error || "",
+      data: exec?.toolResult || null,
+    });
+  } catch (err) {
+    const cur = stateMap.get(itemId);
+    if (!cur || !cur.open) return;
+    stateMap.set(itemId, {
+      ...cur,
+      loading: false,
+      error: err?.message || "Unable to search local KB index.",
+    });
+  }
+  rerender();
+  if (scrollId && stateMap.get(itemId)?.open) {
+    requestAnimationFrame(() => {
+      document.getElementById(scrollId)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+  }
+}
+
+function renderStudioKbDrawerHtml({ idPrefix, cfg, state }) {
+  if (!state?.open) return "";
+  const weakActive = Boolean(state.weakOnly);
+  const res = state.data || {};
+  const results = Array.isArray(res.results) ? res.results.slice(0, 3) : [];
+  const conflicts = Array.isArray(res.conflicts) ? res.conflicts.slice(0, 2) : [];
+
+  let bodyHtml = "";
+  if (state.loading) {
+    bodyHtml = `<div class="meta">Searching 5-layer KB (${escapeHtml(cfg.intentLabel || "Remediation")})...</div>`;
+  } else if (state.error) {
+    bodyHtml = `<div class="meta err-txt">${escapeHtml(state.error)}</div>`;
+  } else {
+    const broadenedHtml = state.autoBroadened && results.length
+      ? `<div class="meta" style="margin-bottom:4px;">Broadened to all KB slices (no Weak-outcome tags matched this query).</div>`
+      : "";
+    const conflictHtml = conflicts.length
+      ? `<div class="tutor-conflict-strip" style="margin:6px 0;">
+           <div><strong>Divergence Advisory (${conflicts.length})</strong></div>
+           ${conflicts.map(cf => `<div class="tutor-conflict-item">${cf.topicLabel ? `[${escapeHtml(cf.topicLabel)}] ` : ""}${escapeHtml(cf.recencyNote || "")}</div>`).join("")}
+         </div>`
+      : "";
+    const listHtml = results.length
+      ? `<div class="studio-kb-list">
+           ${results.map((r, idx) => {
+             const sigTags = formatProjectSourceSignalTags({
+               outcome: r.outcome,
+               bestFacet: r.bestFacet,
+               vecReason: r.vecReason,
+               spikeFlagged: r.spikeFlagged,
+               clauseRisk: r.clauseRisk,
+               viaGraph: r.viaGraph,
+               graphReason: r.graphReason,
+               llmVerified: r.llmVerified,
+             }).slice(0, 3);
+             if (!sigTags.length && Array.isArray(r.hooks) && r.hooks.length) {
+               sigTags.push(`${r.hooks.length} Hook${r.hooks.length > 1 ? "s" : ""}`);
+             }
+             const sigRow = sigTags.length
+               ? `<div class="tutor-chip-signals" style="margin-top:4px;">${sigTags.map(t => `<span class="meta-tag ${getSourceSignalBadgeTone(t)}">${escapeHtml(t)}</span>`).join(`<span class="meta-sep">·</span>`)}</div>`
+               : "";
+             const rawSnippet = stripHtmlComments(r.summary || "") || (r.hooks?.[0] ? `Hook: ${r.hooks[0]}` : (r.matchedQuestions?.[0] ? `Q: ${r.matchedQuestions[0]}` : ""));
+             const cleanSnippet = rawSnippet.replace(/\s+/g, " ").trim().slice(0, 200);
+             const matchedQ = Array.isArray(r.matchedQuestions) && r.matchedQuestions.length
+               ? `<div class="meta" style="margin-top:3px;">Matched Q: ${escapeHtml(r.matchedQuestions[0].slice(0, 110))}</div>`
+               : "";
+             return `
+               <div class="studio-kb-item">
+                 <div class="studio-kb-item-head">
+                   <strong>${idx + 1}. ${escapeHtml(r.title || "Study Unit")}</strong>
+                   <span class="meta-tag">${escapeHtml(r.category || "Pack")}</span>
+                 </div>
+                 ${sigRow}
+                 ${matchedQ}
+                 ${cleanSnippet ? `<div class="studio-kb-snippet">${escapeHtml(cleanSnippet)}${rawSnippet.length > 200 ? "…" : ""}</div>` : ""}
+               </div>`;
+           }).join("")}
+         </div>`
+      : `<div class="meta">No matching KB slices found for "${escapeHtml(cfg.query)}"${weakActive ? " with Weak Outcomes filter" : ""}. Try broadening in Search KB.</div>`;
+    bodyHtml = `${broadenedHtml}${conflictHtml}${listHtml}`;
+  }
+
+  return `
+    <div class="studio-kb-drawer" id="${escapeHtml(idPrefix)}Drawer">
+      <div class="studio-kb-head">
+        <div class="studio-kb-head-meta">
+          <span class="meta-tag accent">${escapeHtml(cfg.intentLabel || "KB Evidence")}</span>
+          <span class="meta">${escapeHtml(subjectLabel(cfg.subject || "all-study"))} · "${escapeHtml(cfg.query)}"</span>
+        </div>
+        <div class="btns" style="width:auto;gap:6px;">
+          <button type="button" class="batch-btn${weakActive ? " pinned" : ""}" id="${escapeHtml(idPrefix)}WeakBtn" aria-pressed="${weakActive ? "true" : "false"}" style="min-height:28px;padding:3px 9px;font-size:0.74rem;">Weak Outcomes${weakActive ? " ✓" : ""}</button>
+          <button type="button" class="batch-btn" id="${escapeHtml(idPrefix)}OpenSearchBtn" style="min-height:28px;padding:3px 9px;font-size:0.74rem;">Deep Search</button>
+          <button type="button" class="batch-btn" id="${escapeHtml(idPrefix)}CloseBtn" style="min-height:28px;padding:3px 9px;font-size:0.74rem;">Close</button>
+        </div>
+      </div>
+      ${bodyHtml}
+    </div>`;
+}
+
+function wireStudioKbDrawerEvents({ idPrefix, stateMap, itemId, cfg, rerender }) {
+  const weakBtn = document.getElementById(`${idPrefix}WeakBtn`);
+  if (weakBtn) {
+    weakBtn.onclick = () => {
+      const cur = stateMap.get(itemId) || { open: true, weakOnly: false };
+      stateMap.set(itemId, { ...cur, open: true, weakOnly: !cur.weakOnly, autoBroadened: false });
+      void loadStudioKbDrawerEvidence(stateMap, itemId, cfg, rerender, {
+        autoFallback: false,
+        scrollId: `${idPrefix}Drawer`,
+      });
+    };
+  }
+  const openBtn = document.getElementById(`${idPrefix}OpenSearchBtn`);
+  if (openBtn) {
+    openBtn.onclick = () => {
+      const validSubj = ["maths", "reasoning", "english", "general-awareness"].includes(cfg.subject)
+        ? cfg.subject
+        : "all-study";
+      openKbSearchWithQuery(cfg.query, { subject: validSubj, runDeep: true });
+    };
+  }
+  const closeBtn = document.getElementById(`${idPrefix}CloseBtn`);
+  if (closeBtn) {
+    closeBtn.onclick = () => {
+      const cur = stateMap.get(itemId);
+      if (cur) stateMap.set(itemId, { ...cur, open: false });
+      rerender();
+    };
+  }
+}
 let fcSubjectFilter = "all";
 let fcTypeFilter = "all";
 let fcDueOnly = true;
@@ -1237,6 +1434,22 @@ function renderFlashcardsPane() {
       ? "DUE NOW"
       : `NEXT ${cardState.intervalDays}D`;
 
+  const fcCfg = resolveStudioRetrievalConfig({
+    kind: "flashcard",
+    title: card.topic,
+    topic: card.topic,
+    subject: card.subject || card.subjectLabel,
+    type: card.type,
+    front: card.front,
+    hint: card.hint,
+    isWeak: Boolean(cardState?.requeue || card.type === "mistake" || card.type === "trap"),
+  });
+  const fcDrawer = fcKbDrawerState.get(card.id) || null;
+  const fcDrawerOpen = Boolean(fcDrawer?.open);
+  const fcKbHtml = fcFlipped && fcDrawerOpen
+    ? renderStudioKbDrawerHtml({ idPrefix: "fcKb", cfg: fcCfg, state: fcDrawer })
+    : "";
+
   stage.innerHTML = `
     <div class="stage-head">
       <div class="meta" style="margin:0;">
@@ -1276,10 +1489,12 @@ function renderFlashcardsPane() {
           <div class="meta-tag hit" style="margin-bottom:6px;">Optimal Trigger / Rule</div>
           <div style="font-size:0.96rem;line-height:1.55;">${formatStudyRichText(card.back)}</div>
           <div class="btns" style="margin-top:12px;">
+            <button type="button" class="batch-btn${fcDrawerOpen ? " pinned" : ""}" id="fcKbContextBtn" aria-expanded="${fcDrawerOpen ? "true" : "false"}">${fcDrawerOpen ? "Hide KB Context" : (fcCfg.subject === "general-awareness" ? "Verify Facts in KB" : "KB Context")}</button>
             <button type="button" class="batch-btn" id="fcSearchKbBtn">Search KB</button>
             <button type="button" class="idx-btn copy-btn" id="fcAskTutorBtn">Ask Tutor</button>
             <button type="button" class="batch-btn" id="fcCopyTrackOneBtn">Copy [TRACK]</button>
           </div>
+          ${fcKbHtml}
           <div class="sm2-grid" role="group" aria-label="Spaced repetition confidence rating">
             <button type="button" class="sm2-btn sm2-again" data-rate="again"><span>1 · Again</span><span class="sm2-sub">${intervals.again}</span></button>
             <button type="button" class="sm2-btn sm2-hard" data-rate="hard"><span>2 · Hard</span><span class="sm2-sub">${intervals.hard}</span></button>
@@ -1341,14 +1556,41 @@ function renderFlashcardsPane() {
       renderFlashcardsPane();
     };
   }
+  const fcKbContextBtn = document.getElementById("fcKbContextBtn");
+  if (fcKbContextBtn) {
+    fcKbContextBtn.onclick = () => {
+      const cur = fcKbDrawerState.get(card.id);
+      if (cur?.open) {
+        fcKbDrawerState.set(card.id, { ...cur, open: false });
+        renderFlashcardsPane();
+        return;
+      }
+      if (cur?.data) {
+        fcKbDrawerState.set(card.id, { ...cur, open: true });
+        renderFlashcardsPane();
+        return;
+      }
+      void loadStudioKbDrawerEvidence(fcKbDrawerState, card.id, fcCfg, renderFlashcardsPane, {
+        scrollId: "fcKbDrawer",
+      });
+    };
+  }
+  if (fcFlipped && fcDrawerOpen) {
+    wireStudioKbDrawerEvents({
+      idPrefix: "fcKb",
+      stateMap: fcKbDrawerState,
+      itemId: card.id,
+      cfg: fcCfg,
+      rerender: renderFlashcardsPane,
+    });
+  }
   const searchKbBtn = document.getElementById("fcSearchKbBtn");
   if (searchKbBtn) {
     searchKbBtn.onclick = () => {
-      const qStr = normalizeSearchBridgeQuery(`${card.topic} ${card.front} ${card.hint || ""}`, 7) || card.topic;
-      const validSubj = ["maths", "reasoning", "english", "general-awareness"].includes(card.subject)
-        ? card.subject
+      const validSubj = ["maths", "reasoning", "english", "general-awareness"].includes(fcCfg.subject)
+        ? fcCfg.subject
         : "all-study";
-      openKbSearchWithQuery(qStr, { subject: validSubj });
+      openKbSearchWithQuery(fcCfg.query, { subject: validSubj });
     };
   }
   const askTutorBtn = document.getElementById("fcAskTutorBtn");
@@ -1369,6 +1611,8 @@ function renderFlashcardsPane() {
       openProjectTutorWithSeed({
         prompt,
         topicScope: matchedTopic?.topic_key || "",
+        searchIntent: fcCfg.intent,
+        outcomeFilter: fcDrawer ? (fcDrawer.weakOnly ? "WEAK" : "") : fcCfg.outcomeFilter,
       });
     };
   }
@@ -1522,6 +1766,19 @@ function renderQuizPane() {
   const isChecked = Boolean(quizState.checked[item.id]);
   const isCorrect = isChecked && picked === item.correctKey;
   const elapsedSec = currentElapsedForQuizItem(item.id);
+  const quizCfg = resolveStudioRetrievalConfig({
+    kind: item.kind === "ga" ? "quiz_ga" : "quiz_item",
+    title: item.title,
+    subject: item.subject || item.subjectLabel,
+    trigger: item.trigger,
+    promptMarkdown: item.promptMarkdown,
+    missed: isChecked && !isCorrect,
+  });
+  const quizDrawer = quizKbDrawerState.get(item.id) || null;
+  const quizDrawerOpen = Boolean(quizDrawer?.open);
+  const quizKbHtml = isChecked && quizDrawerOpen
+    ? renderStudioKbDrawerHtml({ idPrefix: "quizKb", cfg: quizCfg, state: quizDrawer })
+    : "";
 
   stage.innerHTML = `
     <div class="stage-head">
@@ -1569,6 +1826,7 @@ function renderQuizPane() {
         : `<button type="button" class="primary-btn" id="quizNextBtn" style="min-height:44px;">${curIdx + 1 < items.length ? "Next Question →" : "Finish & Open Summary"}</button>
            <button type="button" class="batch-btn" id="quizRedoItemBtn">Redo Question</button>
            <button type="button" class="batch-btn" id="quizTrackItemBtn">Copy [TRACK]</button>
+           <button type="button" class="batch-btn${quizDrawerOpen ? " pinned" : ""}" id="quizKbContextBtn" aria-expanded="${quizDrawerOpen ? "true" : "false"}">${quizDrawerOpen ? "Hide KB Context" : (quizCfg.subject === "general-awareness" ? "Verify Facts in KB" : "KB Context")}</button>
            <button type="button" class="batch-btn" id="quizSearchKbBtn">Search KB</button>
            <button type="button" class="idx-btn copy-btn" id="quizAskTutorBtn">Ask Tutor</button>`}
     </div>
@@ -1583,6 +1841,7 @@ function renderQuizPane() {
           <div class="trigger-box ${isCorrect ? "" : "missed"}">
             <strong>5-Second Trigger:</strong> ${formatStudyRichText(item.trigger)}
           </div>` : ""}
+        ${quizKbHtml}
       </div>` : ""}`;
 
   // Option selection (re-clicking selected option deselects)
@@ -1666,12 +1925,40 @@ function renderQuizPane() {
     };
   }
 
+  const quizKbContextBtn = document.getElementById("quizKbContextBtn");
+  if (quizKbContextBtn) {
+    quizKbContextBtn.onclick = () => {
+      const cur = quizKbDrawerState.get(item.id);
+      if (cur?.open) {
+        quizKbDrawerState.set(item.id, { ...cur, open: false });
+        renderQuizPane();
+        return;
+      }
+      if (cur?.data) {
+        quizKbDrawerState.set(item.id, { ...cur, open: true });
+        renderQuizPane();
+        return;
+      }
+      void loadStudioKbDrawerEvidence(quizKbDrawerState, item.id, quizCfg, renderQuizPane, {
+        scrollId: "quizKbDrawer",
+      });
+    };
+  }
+  if (isChecked && quizDrawerOpen) {
+    wireStudioKbDrawerEvents({
+      idPrefix: "quizKb",
+      stateMap: quizKbDrawerState,
+      itemId: item.id,
+      cfg: quizCfg,
+      rerender: renderQuizPane,
+    });
+  }
+
   const quizSearchKbBtn = document.getElementById("quizSearchKbBtn");
   if (quizSearchKbBtn) {
     quizSearchKbBtn.onclick = () => {
-      const qStr = normalizeSearchBridgeQuery(`${item.title} ${item.trigger || item.promptMarkdown}`, 7) || item.title;
-      const validSubj = ["maths", "reasoning", "english", "general-awareness"].includes(item.subject) ? item.subject : "all-study";
-      openKbSearchWithQuery(qStr, { subject: validSubj });
+      const validSubj = ["maths", "reasoning", "english", "general-awareness"].includes(quizCfg.subject) ? quizCfg.subject : "all-study";
+      openKbSearchWithQuery(quizCfg.query, { subject: validSubj });
     };
   }
 
@@ -1693,6 +1980,8 @@ function renderQuizPane() {
       openProjectTutorWithSeed({
         prompt,
         topicScope: matchedTopic?.topic_key || "",
+        searchIntent: quizCfg.intent,
+        outcomeFilter: quizDrawer ? (quizDrawer.weakOnly ? "WEAK" : "") : quizCfg.outcomeFilter,
       });
     };
   }
@@ -1788,8 +2077,14 @@ function renderQuizPane() {
             subjectLabel: srcItem.subjectLabel || "",
           };
         });
+        const batchCfg = resolveStudioRetrievalConfig({
+          kind: "quiz_batch_summary",
+          items: weakDetails,
+        });
         openProjectTutorWithSeed({
           prompt: buildStudyRemediationPrompt({ kind: "quiz_batch_summary", items: weakDetails }),
+          searchIntent: batchCfg.intent,
+          outcomeFilter: "WEAK",
         });
       };
     }
@@ -2285,6 +2580,12 @@ function renderCalcStage() {
   const weakText = sum.weakestOp
     ? `Bottleneck: ${OP_GLYPHS[sum.weakestOp] || sum.weakestOp} (${sum.opStats[sum.weakestOp]?.pct ?? 0}% acc)`
     : "Clean across all operations";
+  const showCalcTutorBtn = Boolean(sum.weakestOp || sum.correct < sum.total);
+  const calcCfg = resolveStudioRetrievalConfig({
+    kind: "calc_summary",
+    presetLabel: sum.presetLabel,
+    weakestOp: sum.weakestOp,
+  });
 
   stage.innerHTML = `
     <div class="stage-head">
@@ -2294,6 +2595,7 @@ function renderCalcStage() {
       </div>
       <div class="btns">
         <button type="button" class="calc-primary-cta" id="calcRunAgainBtn">Run Again</button>
+        ${showCalcTutorBtn ? `<button type="button" class="idx-btn copy-btn" id="calcAskTutorBtn">Drill Shortcuts in Tutor</button>` : ""}
         <button type="button" class="good-btn" id="calcCopyTrackBtn">Copy [TRACK] Log</button>
         <button type="button" id="calcBackIdleBtn">Setup</button>
       </div>
@@ -2318,6 +2620,30 @@ function renderCalcStage() {
     </div>`;
 
   document.getElementById("calcRunAgainBtn").onclick = () => startCalcDrillSession();
+  const calcTutorBtn = document.getElementById("calcAskTutorBtn");
+  if (calcTutorBtn) {
+    calcTutorBtn.onclick = () => {
+      const missedPrompts = sum.results
+        .filter(r => !r.isCorrect)
+        .slice(0, 4)
+        .map(r => `${r.prompt} (ans ${r.expected})`)
+        .join("; ");
+      const matchedTopic = (DATA.topics || []).find(t =>
+        /calc|simplification|number|percentage|ratio/i.test(`${t.title || ""} ${t.topic_key || ""}`)
+      );
+      openProjectTutorWithSeed({
+        prompt: [
+          `Rapid Calc Speed Remediation (${sum.presetLabel}):`,
+          `- Accuracy: ${sum.correct}/${sum.total} (${sum.accuracyPct}%) · Avg ${sum.avgSec}s/Q · ${weakText}`,
+          missedPrompts ? `- Missed expressions: ${missedPrompts}` : "",
+          "Give me 3 mental math shortcuts/approximations targeting my bottleneck and 4 timed rapid-fire drills without answers first.",
+        ].filter(Boolean).join("\n"),
+        topicScope: matchedTopic?.topic_key || "",
+        searchIntent: calcCfg.intent,
+        outcomeFilter: calcCfg.outcomeFilter,
+      });
+    };
+  }
   document.getElementById("calcBackIdleBtn").onclick = () => {
     calcSession = createIdleCalcSession();
     renderCalcStatsGrid();
@@ -4019,7 +4345,13 @@ function openKbSearchWithQuery(query = "", { subject = "all-study", topicKey = "
   }
 }
 
-async function openProjectTutorWithSeed({ prompt = "", topicScope = "", preferArtifact = false } = {}) {
+async function openProjectTutorWithSeed({
+  prompt = "",
+  topicScope = "",
+  preferArtifact = false,
+  searchIntent = "",
+  outcomeFilter = "",
+} = {}) {
   switchMode("tutor");
   const cleanPrompt = String(prompt || "").trim();
   const { threads, activeId } = getTutorThreadsState();
@@ -4038,6 +4370,11 @@ async function openProjectTutorWithSeed({ prompt = "", topicScope = "", preferAr
   } else if (targetThread) {
     saveProjectThreads(threads, targetThread.id);
   }
+
+  tutorSeedRetrievalMeta = {
+    intent: String(searchIntent || "").trim(),
+    outcomeFilter: String(outcomeFilter || "").trim(),
+  };
 
   const scopeSel = document.getElementById("tutorTopicScope");
   if (scopeSel && resolvedScope) {
@@ -4059,6 +4396,8 @@ async function openProjectTutorWithSeed({ prompt = "", topicScope = "", preferAr
   await tutorDynamicController.onDraftChange(cleanPrompt, {
     topicScope: resolvedScope || getTutorTopicScopeValue(),
     pinSig: getTutorPinSignature(),
+    intent: resolveActiveTutorRetrievalIntent(targetThread),
+    outcomeFilter: tutorSeedRetrievalMeta.outcomeFilter,
     immediate: true,
   });
 }
@@ -4260,6 +4599,8 @@ function renderJourney() {
           action: m.action,
         }),
         topicScope: matchedTopic?.topic_key || "",
+        searchIntent: normalizeStudioSearchSubject(m.subject) === "general-awareness" ? "studio_verify_ga" : "studio_remediate",
+        outcomeFilter: "WEAK",
       });
     };
   });
@@ -4298,6 +4639,12 @@ let tutorThreadsCache = null;
 const tutorThreadAbortMap = new Map();
 const tutorSideAbortMap = new Map();
 let tutorActiveSources = [];
+let tutorSeedRetrievalMeta = { intent: "", outcomeFilter: "" };
+
+function resolveActiveTutorRetrievalIntent(thread = null) {
+  if (tutorSeedRetrievalMeta.intent) return tutorSeedRetrievalMeta.intent;
+  return thread?.role === "coordinator" ? "synth_verify" : "tutor";
+}
 let tutorActiveArtifactId = "";
 let tutorArtifactMode = "preview"; // "preview" | "source"
 let tutorMobilePane = "chat";
@@ -6508,8 +6855,9 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
   };
   throwIfAborted();
 
-  const pinSet = loadPinnedSourceIds();
-  const pinnedCatalog = getBuiltInPinnedCatalog();
+  const includePinned = opts.includePinned !== false;
+  const pinSet = includePinned ? loadPinnedSourceIds() : new Set();
+  const pinnedCatalog = includePinned ? getBuiltInPinnedCatalog() : [];
   const sources = [];
   const addedPinIds = new Set();
 
@@ -6521,7 +6869,7 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
   }
 
   // Phase 6: Also inject any custom-pinned Unified Library items (Notes, Artifacts, Audio Transcripts, Clusters, B2/GitHub Packs)
-  if (pinSet.size > 0) {
+  if (includePinned && pinSet.size > 0) {
     const libraryCatalog = getFullLibraryCatalog();
     const pinnedCache = loadPinnedLibraryCache();
     for (const libItem of libraryCatalog) {
@@ -6563,6 +6911,11 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
   });
 
   const photoObj = opts.photoObj || null;
+  const searchIntent = opts.intent === "side" ? "tutor" : (opts.intent || "tutor");
+  const outcomeFilter = String(opts.outcomeFilter || "").trim();
+  let externalConflicts = [];
+  let resolvedIntent = searchIntent;
+
   if (qClean || topicScopeKey || photoObj) {
     await ensureSearchBootstrap();
     throwIfAborted();
@@ -6586,38 +6939,55 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
     const reuseCacheKey = !photoObj
       ? `${qClean}::${qAnchorPhrase}::${topicScopeKey}::${activeExam}`
       : "";
-    const pipelineOut = await runHybridSearchPipeline(
-      {
-        query: qClean,
-        qAnchor: qAnchorPhrase || qClean,
-        tokenizeText: `${qClean} ${qAnchorPhrase}`.trim(),
-        filterQuery: qAnchorPhrase || qClean || (photoObj ? "question photo" : ""),
-        activeExam,
-        activeSearchSubj: "all-study",
-        activeSearchTopicKey: topicScopeKey,
-        includeMisc: false,
-        intent: "tutor",
-        queryVecs,
-        minTopics: 4,
-        maxTopics: 10,
-        maxHopTopics: 2,
-        maxHopGeneral: 2,
-        topKCutoff: 16,
-        maxRefinements: 180,
-        keepEmptyTokenCandidates: false,
-        filterEnabled: retrievalMode === "hybrid" && Boolean(qClean || photoObj),
-        computeCdus: false,
-        computeConflicts: false,
-        reuseCacheKey,
-        reuseState: lastTutorRetrievalReuseState,
-        signal,
-      },
-      createBrowserPipelineAdapters({ includeMiscInGeneral: false, filterIntent: "tutor" })
-    );
+    const basePipelineParams = {
+      query: qClean,
+      qAnchor: qAnchorPhrase || qClean,
+      tokenizeText: `${qClean} ${qAnchorPhrase}`.trim(),
+      filterQuery: qAnchorPhrase || qClean || (photoObj ? "question photo" : ""),
+      activeExam,
+      activeSearchSubj: "all-study",
+      activeSearchTopicKey: topicScopeKey,
+      includeMisc: false,
+      intent: searchIntent,
+      outcomeFilter,
+      queryVecs,
+      minTopics: 4,
+      maxTopics: 10,
+      maxHopTopics: 2,
+      maxHopGeneral: 2,
+      topKCutoff: 16,
+      maxRefinements: 180,
+      keepEmptyTokenCandidates: false,
+      filterEnabled: retrievalMode === "hybrid" && Boolean(qClean || photoObj),
+      computeCdus: false,
+      computeConflicts: Boolean(qClean || photoObj),
+      reuseCacheKey,
+      reuseState: lastTutorRetrievalReuseState,
+      signal,
+    };
+    const pipelineAdapters = createBrowserPipelineAdapters({ includeMiscInGeneral: false, filterIntent: searchIntent });
+    let pipelineOut = await runHybridSearchPipeline(basePipelineParams, pipelineAdapters);
     throwIfAborted();
     if (pipelineOut.reusableState) {
       lastTutorRetrievalReuseState = pipelineOut.reusableState;
     }
+    if (
+      outcomeFilter &&
+      (!Array.isArray(pipelineOut.candidates) || pipelineOut.candidates.length === 0) &&
+      pipelineOut.totalScanned > 0
+    ) {
+      pipelineOut = await runHybridSearchPipeline(
+        {
+          ...basePipelineParams,
+          outcomeFilter: "",
+          reuseState: pipelineOut.reusableState || lastTutorRetrievalReuseState,
+        },
+        pipelineAdapters
+      );
+      throwIfAborted();
+    }
+    externalConflicts = Array.isArray(pipelineOut.conflicts) ? pipelineOut.conflicts : [];
+    resolvedIntent = pipelineOut.intent || searchIntent;
 
     const candidates = pipelineOut.candidates;
     if (pipelineOut.totalScanned && (pipelineOut.qTokObj.allTokens.length || queryVecs)) {
@@ -6661,7 +7031,19 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
           partCount: u.partCount,
           title: u.title,
           category: u.it.kind === "topic_rollup" ? "L1 Mastery" : u.it.kind === "distilled" ? "L2 Digest" : "L3 Study Part",
-          outcome: u.it.outcome || "",
+          subject: u.it.subject || "",
+          topicKey: u.it.topic_key || "",
+          outcome: u.outcome || u.it.outcome || "",
+          bestFacet: u.bestFacet || "",
+          vecReason: u.vecReason || "",
+          clauseRisk: Number(u.clauseRisk || 0),
+          riskScore: Number(u.riskScore || 0),
+          spikeFlagged: Boolean(u.spikeFlagged),
+          viaGraph: Boolean(u.viaGraph),
+          graphReason: u.graphReason || "",
+          hits: Array.isArray(u.hits) ? u.hits.slice(0, 8) : [],
+          hooks: Array.isArray(u.hooks) ? u.hooks.slice(0, 6) : [],
+          archetypes: Array.isArray(u.archetypes) ? u.archetypes.slice(0, 6) : [],
           date: u.it.date || "",
           llmVerified: u.llmVerified,
           matchedQuestions: u.matchedQs.slice(0, 6).map(m => m.q),
@@ -6685,6 +7067,9 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
     targetQuery: qClean,
     budgetTier: budget.tier,
     retrievalMode,
+    intent: resolvedIntent,
+    outcomeFilter,
+    externalConflicts,
   });
 }
 
@@ -6816,6 +7201,7 @@ function renderTutorSidebar() {
         tutorEditingNodeId = "";
         tutorPastingNodeId = "";
         tutorSteerOpen = false;
+        tutorSeedRetrievalMeta = { intent: "", outcomeFilter: "" };
         if (tutorBtwEphemeral) ephemeralSideMessages = [];
         saveProjectThreads(threads, th.id);
         renderTutorAll();
@@ -7015,11 +7401,26 @@ const tutorDynamicController = createDynamicRetrievalController({
 function scheduleTutorDynamicUpdate({ immediate = false } = {}) {
   const inputBox = document.getElementById("tutorInputBox");
   const draft = inputBox ? inputBox.value : "";
+  if (!String(draft || "").trim()) {
+    tutorSeedRetrievalMeta = { intent: "", outcomeFilter: "" };
+  }
+  const { threads, activeId } = getTutorThreadsState();
+  const activeThread = threads.find(t => t.id === activeId) || threads[0];
   return tutorDynamicController.onDraftChange(draft, {
     topicScope: getTutorTopicScopeValue(),
     pinSig: getTutorPinSignature(),
+    intent: resolveActiveTutorRetrievalIntent(activeThread),
+    outcomeFilter: tutorSeedRetrievalMeta.outcomeFilter,
     immediate,
   });
+}
+
+function getSourceSignalBadgeTone(tag = "") {
+  if (/BOTTLENECK|Clause Risk|Spike/i.test(tag)) return "err";
+  if (/SPEED_DRILL/i.test(tag)) return "warn";
+  if (/CRUSHED|LLM-Verified/i.test(tag)) return "hit";
+  if (/1-Hop Graph|Trap|Concept|Example|Problem|CDU|Q Match|Hooks?/i.test(tag)) return "accent";
+  return "";
 }
 
 function renderTutorRetrievedSources(packed) {
@@ -7042,7 +7443,19 @@ function renderTutorRetrievedSources(packed) {
       const charLen = Number(s.chars || (s.text ? s.text.length : 0));
       const cduTag = s.isCoherentUnit && Array.isArray(s.partRange) ? `CDU p${s.partRange[0]}–${s.partRange[1]} · ` : "";
       const originNote = s.pinned ? " · Pinned" : "";
-      b.innerHTML = `<span class="meta-tag accent">[${escapeHtml(s.citeKey)}]</span> ${escapeHtml(s.title)} <span class="meta">(${cduTag}${Math.max(1, Math.round(charLen / 1024))} KB${originNote})</span>`;
+      const signalTags = formatProjectSourceSignalTags(s)
+        .filter(t => !/^CDU p\d+/.test(t))
+        .slice(0, 3);
+      if (signalTags.length < 2 && Array.isArray(s.matchedQuestions) && s.matchedQuestions.length) {
+        signalTags.push(`${s.matchedQuestions.length} Q Match`);
+      }
+      if (signalTags.length < 2 && Array.isArray(s.hooks) && s.hooks.length) {
+        signalTags.push(`${s.hooks.length} Hook${s.hooks.length > 1 ? "s" : ""}`);
+      }
+      const signalHtml = signalTags.length
+        ? `<div class="tutor-chip-signals">${signalTags.map(t => `<span class="meta-tag ${getSourceSignalBadgeTone(t)}">${escapeHtml(t)}</span>`).join(`<span class="meta-sep">·</span>`)}</div>`
+        : "";
+      b.innerHTML = `<div><span class="meta-tag accent">[${escapeHtml(s.citeKey)}]</span> ${escapeHtml(s.title)} <span class="meta">(${cduTag}${Math.max(1, Math.round(charLen / 1024))} KB${originNote})</span></div>${signalHtml}`;
       b.onclick = () => showCitationPreview(s.citeKey, packed.includedSources);
       root.appendChild(b);
     });
@@ -7069,14 +7482,43 @@ function showCitationPreview(citeKey, sourcesPool) {
     drawer.classList.add("hidden");
     return;
   }
+  const signalTags = formatProjectSourceSignalTags(src);
+  const metaRows = [];
+  if (signalTags.length) {
+    metaRows.push(`<div class="tutor-cite-signals">${signalTags.map(t => `<span class="meta-tag ${getSourceSignalBadgeTone(t)}">${escapeHtml(t)}</span>`).join(`<span class="meta-sep">·</span>`)}</div>`);
+  }
+  if (src.topicKey || src.date) {
+    const scopeParts = [];
+    if (src.topicKey) scopeParts.push(`Topic: ${src.topicKey}`);
+    if (src.date) scopeParts.push(`Date: ${src.date}`);
+    metaRows.push(`<div class="meta">${escapeHtml(scopeParts.join(" · "))}</div>`);
+  }
+  if (Array.isArray(src.matchedQuestions) && src.matchedQuestions.length) {
+    metaRows.push(`<div class="meta">Matched Q: ${escapeHtml(src.matchedQuestions.slice(0, 3).join(" | "))}</div>`);
+  }
+  if (Array.isArray(src.hooks) && src.hooks.length) {
+    metaRows.push(`<div class="meta">Hooks: ${escapeHtml(src.hooks.slice(0, 4).join(" · "))}</div>`);
+  }
+  const metaBlock = metaRows.length
+    ? `<div class="tutor-cite-meta">${metaRows.join("")}</div>`
+    : "";
+  const cleanPreviewText = stripHtmlComments(src.text || "") || String(src.text || "");
   drawer.classList.remove("hidden");
   drawer.innerHTML = `
     <div class="tutor-panel-head" style="margin-bottom:6px;">
       <strong>[${escapeHtml(src.citeKey)}] ${escapeHtml(src.title)} (${escapeHtml(src.category)})</strong>
       <button type="button" class="batch-btn" id="closeCiteDrawerBtn" style="min-height:28px;padding:3px 8px;">Close</button>
     </div>
-    <div class="meta" style="white-space:pre-wrap;color:#cbd5e1;">${escapeHtml(src.text.slice(0, 1200))}${src.text.length > 1200 ? "\n..." : ""}</div>`;
+    ${metaBlock}
+    <div class="meta" style="white-space:pre-wrap;color:#cbd5e1;">${escapeHtml(cleanPreviewText.slice(0, 1200))}${cleanPreviewText.length > 1200 ? "\n..." : ""}</div>`;
   document.getElementById("closeCiteDrawerBtn").onclick = () => drawer.classList.add("hidden");
+  const topbarH = document.querySelector(".topbar")?.getBoundingClientRect().height || 72;
+  const drawerRect = drawer.getBoundingClientRect();
+  if (drawerRect.top < topbarH + 12) {
+    window.scrollBy({ top: drawerRect.top - (topbarH + 14), behavior: "auto" });
+  } else if (drawerRect.bottom > window.innerHeight - 12) {
+    window.scrollBy({ top: drawerRect.bottom - window.innerHeight + 14, behavior: "auto" });
+  }
 }
 
 async function toggleLibraryItemPin(item, btnEl = null) {
@@ -8812,12 +9254,39 @@ function sleepBrowserMs(ms, signal) {
   });
 }
 
+function serializeSourceForPayload(s = {}) {
+  return {
+    citeKey: s.citeKey,
+    id: s.id,
+    title: s.title,
+    category: s.category,
+    url: s.url || "",
+    relPath: s.relPath || "",
+    ...(s.subject ? { subject: s.subject } : {}),
+    ...(s.topicKey ? { topicKey: s.topicKey } : {}),
+    ...(s.outcome ? { outcome: s.outcome } : {}),
+    ...(s.bestFacet ? { bestFacet: s.bestFacet } : {}),
+    ...(s.vecReason ? { vecReason: s.vecReason } : {}),
+    ...(s.clauseRisk ? { clauseRisk: Number(s.clauseRisk) } : {}),
+    ...(s.riskScore ? { riskScore: Number(s.riskScore) } : {}),
+    ...(s.spikeFlagged ? { spikeFlagged: true } : {}),
+    ...(s.viaGraph ? { viaGraph: true } : {}),
+    ...(s.graphReason ? { graphReason: s.graphReason } : {}),
+    ...(s.llmVerified ? { llmVerified: true } : {}),
+    ...(s.isCoherentUnit ? { isCoherentUnit: true, partRange: s.partRange, partCount: s.partCount } : {}),
+    ...(Array.isArray(s.matchedQuestions) && s.matchedQuestions.length ? { matchedQuestions: s.matchedQuestions.slice(0, 4) } : {}),
+    ...(Array.isArray(s.hooks) && s.hooks.length ? { hooks: s.hooks.slice(0, 4) } : {}),
+    ...(Array.isArray(s.archetypes) && s.archetypes.length ? { archetypes: s.archetypes.slice(0, 4) } : {}),
+    text: s.text,
+  };
+}
+
 function buildBrowserTutorSystemPrompt({ instructions = "", projectMemory = "", threadRole = "coordinator", sources = [], conflicts = [], preferArtifact = false, toolsEnabled = false } = {}) {
   const parts = [];
   if (instructions.trim()) parts.push(`## Project Instructions\n${instructions.trim()}`);
   if (projectMemory.trim()) parts.push(`## Shared Project Memory\n${projectMemory.trim()}`);
   if (toolsEnabled && threadRole !== "side") {
-    parts.push(buildToolInstructionsSection());
+    parts.push(buildToolInstructionsSection(threadRole));
   }
   if (threadRole === "side") {
     parts.push("## Mode: /btw Side Question\nAnswer concisely in 2–5 crisp bullets without rewriting main workspace artifacts.");
@@ -8836,7 +9305,9 @@ function buildBrowserTutorSystemPrompt({ instructions = "", projectMemory = "", 
     parts.push("Wrap self-contained deliverables in <kb-artifact title=\"Title\" type=\"markdown\">...</kb-artifact>.");
   }
   if (Array.isArray(sources) && sources.length) {
-    const srcText = sources.map(s => `[${s.citeKey}] ${s.title} (${s.category || "Source"})\n${String(s.text || "").slice(0, 12000)}`).join("\n\n---\n\n");
+    const srcText = sources
+      .map(s => `${formatProjectSourcePromptHeader(s, { includeCategory: true })}\n${String(s.text || "").slice(0, 12000)}`)
+      .join("\n\n---\n\n");
     parts.push(`## Retrieved Project Knowledge Sources\n${srcText}`);
   }
   if (Array.isArray(conflicts) && conflicts.length) {
@@ -9131,6 +9602,7 @@ async function runBrowserGeminiToolLoop({
   fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS,
   workerOffset = 0,
   topicScope = "",
+  defaultIntent = "tutor",
   initialSources = [],
   signal,
   onMeta,
@@ -9189,6 +9661,7 @@ async function runBrowserGeminiToolLoop({
       const toolCtx = {
         citedSources: initialSources.map(s => ({ ...s })),
         topicScope: String(topicScope || ""),
+        defaultIntent: String(defaultIntent || "tutor"),
         filterEnabled: resolveRoleExecutionRoute(loadRoleRouting(), "filter").enabled,
         signal: signal || null,
       };
@@ -9708,22 +10181,17 @@ async function executeThreadTurn(threadId, opts = {}) {
   const packed = await tutorDynamicController.ensureReadyForSubmit(question, {
     topicScope,
     pinSig: getTutorPinSignature(),
+    intent: resolveActiveTutorRetrievalIntent(thread),
+    outcomeFilter: tutorSeedRetrievalMeta.outcomeFilter,
   });
+  tutorSeedRetrievalMeta = { intent: "", outcomeFilter: "" };
   const { activeId } = getTutorThreadsState();
   if (thread.id === activeId) {
     tutorActiveSources = packed.includedSources;
     renderTutorRetrievedSources(packed);
   }
 
-  const packedCiteSources = packed.includedSources.map(s => ({
-    citeKey: s.citeKey,
-    id: s.id,
-    title: s.title,
-    category: s.category,
-    url: s.url || "",
-    relPath: s.relPath || "",
-    text: s.text,
-  }));
+  const packedCiteSources = packed.includedSources.map(serializeSourceForPayload);
 
   let turnResult;
   if (opts.mode === "edit" && opts.targetNodeId) {
@@ -9777,8 +10245,7 @@ async function executeThreadTurn(threadId, opts = {}) {
     historyMessages.pop();
   }
 
-  const hasCoordMcp = mcpConnectors.some(c => c.enabled && c.allowCoordinator);
-  const useWorkerTools = enableTools && (thread.role === "worker" || (thread.role === "coordinator" && hasCoordMcp));
+  const useWorkerTools = enableTools && thread.role !== "side";
 
   if (wantBackground) {
     if (!serverProjectHealth.checked) await checkServerProjectHealth();
@@ -9804,15 +10271,7 @@ async function executeThreadTurn(threadId, opts = {}) {
           filterEnabled: resolveRoleExecutionRoute(loadRoleRouting(), "filter").enabled,
           enableTools: useWorkerTools,
           workerIndex: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
-          sources: packed.includedSources.map(s => ({
-            citeKey: s.citeKey,
-            id: s.id,
-            title: s.title,
-            category: s.category,
-            url: s.url,
-            relPath: s.relPath,
-            text: s.text,
-          })),
+          sources: packedCiteSources,
           preferArtifact,
           primaryModel: roleRoute.primaryModel,
           fallbackModels: roleRoute.fallbackModels,
@@ -9925,6 +10384,7 @@ async function executeThreadTurn(threadId, opts = {}) {
           fallbackModels: roleRoute.fallbackModels,
           workerOffset: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
           topicScope: thread.topicScope || "",
+          defaultIntent: thread.role === "coordinator" ? "synth_verify" : "tutor",
           initialSources: packedCiteSources,
           signal: ctrl.signal,
           onMeta: meta => {
@@ -9966,15 +10426,7 @@ async function executeThreadTurn(threadId, opts = {}) {
           filterEnabled: resolveRoleExecutionRoute(loadRoleRouting(), "filter").enabled,
           enableTools: useWorkerTools,
           workerIndex: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
-          sources: packed.includedSources.map(s => ({
-            citeKey: s.citeKey,
-            id: s.id,
-            title: s.title,
-            category: s.category,
-            url: s.url,
-            relPath: s.relPath,
-            text: s.text,
-          })),
+          sources: packedCiteSources,
           preferArtifact,
           primaryModel: roleRoute.primaryModel,
           fallbackModels: roleRoute.fallbackModels,
@@ -10110,7 +10562,9 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
   const workers = threads.filter(t => t.role !== "coordinator");
   if (!workers.length) return;
 
-  const synth = buildSynthesisContext({
+  const instructions = loadProjectInstructions();
+  const projectMemory = loadProjectMemory();
+  let synth = buildSynthesisContext({
     threads,
     batchId,
     goal,
@@ -10119,8 +10573,8 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
     journey: DATA.journey || null,
     semanticClusters: DATA.semantic_clusters || [],
     masteryDocs: DATA.mastery_docs || [],
-    projectMemory: loadProjectMemory(),
-    instructions: loadProjectInstructions(),
+    projectMemory,
+    instructions,
   });
   if (!synth.workerCount) return;
 
@@ -10131,12 +10585,18 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
     : `/synthesize ${synth.workerCount} worker${synth.workerCount === 1 ? "" : "s"}${synth.goal ? ` — ${synth.goal.slice(0, 90)}` : ""}`;
 
   const wantBackground = Boolean(tutorBgMode);
+  const enableToolsCheckbox = document.getElementById("tutorToolsCheck");
+  const useCoordTools = enableToolsCheckbox ? Boolean(enableToolsCheckbox.checked) : true;
+  const filterEnabled = resolveRoleExecutionRoute(loadRoleRouting(), "filter").enabled;
+  const initialSynthSources = (synth.includedSources || []).map(serializeSourceForPayload);
+
   let turnResult = null;
   if (targetModelNodeId) {
     turnResult = retryFromModelNode(coord, targetModelNodeId, {
       modelText: wantBackground
         ? `Submitting background synthesis across ${synth.workerCount} worker outputs...`
-        : `Synthesizing ${synth.workerCount} parallel worker outputs with Mistake Radar & L1 Mastery...`,
+        : `Synthesizing ${synth.workerCount} parallel worker outputs & verifying against 5-layer KB...`,
+      sources: initialSynthSources,
       isStreaming: true,
     });
   }
@@ -10145,7 +10605,8 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
       userText: synthUserText,
       modelText: wantBackground
         ? `Submitting background synthesis across ${synth.workerCount} worker outputs...`
-        : `Synthesizing ${synth.workerCount} parallel worker outputs with Mistake Radar & L1 Mastery...`,
+        : `Synthesizing ${synth.workerCount} parallel worker outputs & verifying against 5-layer KB...`,
+      sources: initialSynthSources,
       isStreaming: true,
     });
   }
@@ -10171,8 +10632,68 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
   const coordRoute = resolveRoleExecutionRoute(loadRoleRouting(), "coordinator");
   const thinkingLevel = coordRoute.thinkingLevel;
   const preferArtifact = Boolean(document.getElementById("tutorArtifactModeCheck")?.checked);
-  const instructions = loadProjectInstructions();
-  const projectMemory = loadProjectMemory();
+
+  // Run fresh synth_verify KB retrieval so synthesis resolves worker claims against full 5-layer KB evidence
+  try {
+    const synthQuery = buildSynthesisVerificationQuery({
+      goal: synth.goal,
+      focus,
+      threads,
+      batchId,
+      workerIds: synth.workerIds,
+    });
+    if (synthQuery && !ctrl.signal.aborted) {
+      const verifyPacked = await retrieveProjectSources(synthQuery, "", {
+        intent: "synth_verify",
+        includePinned: false,
+        mode: "hybrid",
+        signal: ctrl.signal,
+      }).catch(err => {
+        if (err?.name === "AbortError" || ctrl.signal.aborted) throw err;
+        return null;
+      });
+      if (verifyPacked && (verifyPacked.includedSources?.length || verifyPacked.conflicts?.length)) {
+        synth = buildSynthesisContext({
+          threads,
+          batchId,
+          goal,
+          workerIds,
+          focus,
+          journey: DATA.journey || null,
+          semanticClusters: DATA.semantic_clusters || [],
+          masteryDocs: DATA.mastery_docs || [],
+          retrievalSources: verifyPacked.includedSources || [],
+          externalConflicts: verifyPacked.conflicts || [],
+          retrievalQuery: synthQuery,
+          projectMemory,
+          instructions,
+        });
+      }
+    }
+  } catch (err) {
+    if (err?.name === "AbortError" || ctrl.signal.aborted) {
+      modelNode.isStreaming = false;
+      modelNode.text = "Synthesis stopped.";
+      coord.status = "idle";
+      tutorThreadAbortMap.delete(coord.id);
+      coord.updatedAt = todayIso();
+      replaceThreadInCache(coord);
+      renderTutorSidebar();
+      renderTutorConversation();
+      return;
+    }
+  }
+
+  const packedSynthSources = (synth.includedSources || []).map(serializeSourceForPayload);
+  modelNode.sources = packedSynthSources;
+  if (getTutorThreadsState().activeId === coord.id && packedSynthSources.length) {
+    tutorActiveSources = packedSynthSources;
+    renderTutorRetrievedSources({
+      includedSources: packedSynthSources,
+      conflicts: synth.conflicts || [],
+      estTokens: Math.ceil(packedSynthSources.reduce((acc, s) => acc + String(s.text || "").length, 0) / 4),
+    });
+  }
 
   if (wantBackground) {
     if (!serverProjectHealth.checked) await checkServerProjectHealth();
@@ -10189,10 +10710,14 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
         body: JSON.stringify({
           kind: "synthesize",
           threadId: coord.id,
+          threadRole: "coordinator",
           clientJobId: makeThreadUid("job"),
           promptText: synth.promptText,
           instructions,
           projectMemory,
+          filterEnabled,
+          enableTools: useCoordTools,
+          sources: packedSynthSources,
           preferArtifact,
           primaryModel: coordRoute.primaryModel,
           fallbackModels: coordRoute.fallbackModels,
@@ -10252,38 +10777,81 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
         renderTutorConversation();
       }
     };
+    const applyToolEvent = evt => {
+      if (!evt) return;
+      modelNode.toolCalls = upsertToolCallEvent(modelNode.toolCalls, evt);
+      if (getTutorThreadsState().activeId === coord.id) {
+        renderTutorConversation();
+      }
+    };
+    const applySourcesAppend = extraSources => {
+      if (!Array.isArray(extraSources) || !extraSources.length) return;
+      const merged = mergeToolSources(modelNode.sources || packedSynthSources, extraSources);
+      modelNode.sources = merged.allSources;
+      if (getTutorThreadsState().activeId === coord.id) {
+        tutorActiveSources = merged.allSources;
+        renderTutorRetrievedSources({
+          includedSources: merged.allSources,
+          conflicts: synth.conflicts || [],
+          estTokens: Math.ceil(merged.allSources.reduce((acc, s) => acc + String(s.text || "").length, 0) / 4),
+        });
+        renderTutorConversation();
+      }
+    };
 
     const browserKeys = loadBrowserKeyPool();
     if (browserKeys.length > 0) {
       const systemInstruction = [
         "You are the Chief-of-Staff Project Coordinator for an SBI PO 2027 study workspace.",
         "Multiple parallel worker threads have finished executing sub-tasks. Your job is Two-Way Coordinator Synthesis:",
-        "1. Synthesize the combined findings across all workers into one clear, structured executive study brief (avoid repeating raw fluff).",
-        "2. Cross-reference worker outputs against any Weak Areas & Mistake Radar, Semantic Cluster Links, and L1 Topic Mastery anchors provided.",
-        "3. Call out any gaps, contradictions, or workers that failed/stalled so the student knows what still needs attention.",
+        "1. Synthesize the combined findings across all workers into one clear, structured executive study brief (avoid repeating raw fluff), citing verified evidence with [S1]/[S2].",
+        "2. Cross-reference worker outputs against any Weak Areas & Mistake Radar, Semantic Cluster Links, L1 Topic Mastery anchors, and Retrieved KB Evidence provided.",
+        "3. Explicitly resolve any Cross-Source Conflicts or call out gaps/stalled workers so the student knows what still needs attention.",
         "4. End with a prioritized 1-2-3 Next Drill Plan.",
         "5. Optionally emit <kb-memory>- 1-line cross-thread insight</kb-memory> for reusable takeaways, and preserve/summarize key [TRACK | ...] items if gaps were flagged.",
         preferArtifact
           ? '6. When a combined comparison table or consolidated reference sheet adds clear value, wrap it in <kb-artifact title="Consolidated Study Brief" type="markdown|table">...</kb-artifact>.'
           : "6. Keep the synthesis crisp in conversational markdown unless a consolidated <kb-artifact> table clearly improves revision.",
+        useCoordTools ? `\n${buildToolInstructionsSection("coordinator")}` : "",
         instructions.trim() ? `\n### Project Instructions\n${instructions.trim()}` : "",
         projectMemory.trim() ? `\n### Shared Project Memory\n${projectMemory.trim()}` : "",
       ].filter(Boolean).join("\n");
 
-      await streamBrowserGeminiChat({
-        keys: browserKeys,
-        contents: [{ role: "user", parts: [{ text: synth.promptText }] }],
-        systemInstruction,
-        requestedLevel: thinkingLevel,
-        primaryModel: coordRoute.primaryModel,
-        fallbackModels: coordRoute.fallbackModels,
-        signal: ctrl.signal,
-        onMeta: meta => {
-          if (meta.model) modelNode.modelUsed = meta.model;
-          if (meta.thinkingLevel) modelNode.effectiveThinkingLevel = meta.thinkingLevel;
-        },
-        onChunk: applyChunk,
-      });
+      if (useCoordTools) {
+        await runBrowserGeminiToolLoop({
+          keys: browserKeys,
+          contents: [{ role: "user", parts: [{ text: synth.promptText }] }],
+          systemInstruction,
+          requestedLevel: thinkingLevel,
+          primaryModel: coordRoute.primaryModel,
+          fallbackModels: coordRoute.fallbackModels,
+          defaultIntent: "synth_verify",
+          initialSources: packedSynthSources,
+          signal: ctrl.signal,
+          onMeta: meta => {
+            if (meta.model) modelNode.modelUsed = meta.model;
+            if (meta.thinkingLevel) modelNode.effectiveThinkingLevel = meta.thinkingLevel;
+          },
+          onToolEvent: applyToolEvent,
+          onSourcesAppend: applySourcesAppend,
+          onChunk: applyChunk,
+        });
+      } else {
+        await streamBrowserGeminiChat({
+          keys: browserKeys,
+          contents: [{ role: "user", parts: [{ text: synth.promptText }] }],
+          systemInstruction,
+          requestedLevel: thinkingLevel,
+          primaryModel: coordRoute.primaryModel,
+          fallbackModels: coordRoute.fallbackModels,
+          signal: ctrl.signal,
+          onMeta: meta => {
+            if (meta.model) modelNode.modelUsed = meta.model;
+            if (meta.thinkingLevel) modelNode.effectiveThinkingLevel = meta.thinkingLevel;
+          },
+          onChunk: applyChunk,
+        });
+      }
     } else {
       const resp = await fetch(resolveSiteUrl("api/project/synthesize"), {
         method: "POST",
@@ -10294,6 +10862,9 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
           instructions,
           projectMemory,
           preferArtifact,
+          enableTools: useCoordTools,
+          filterEnabled,
+          sources: packedSynthSources,
           primaryModel: coordRoute.primaryModel,
           fallbackModels: coordRoute.fallbackModels,
           thinkingLevel,
@@ -10325,6 +10896,8 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
             modelNode.fallbackFrom = obj.meta.fallbackFrom || "";
             if (obj.meta.thinkingLevel) modelNode.effectiveThinkingLevel = obj.meta.thinkingLevel;
           }
+          if (obj.toolEvent) applyToolEvent(obj.toolEvent);
+          if (obj.sourcesAppend) applySourcesAppend(obj.sourcesAppend);
           if (obj.chunk) applyChunk(obj.chunk);
         }
       }
@@ -10454,7 +11027,7 @@ async function runCoordinatorAiDispatch(goalText) {
       try {
         const searchExec = await executeBrowserKbTool(
           "search_kb_hybrid",
-          { query: goal.slice(0, 360), topK: 6 },
+          { query: goal.slice(0, 360), intent: "tutor", topK: 6 },
           { citedSources: [], filterEnabled: false }
         );
         const sRes = searchExec?.toolResult || {};
@@ -10695,13 +11268,7 @@ async function sendSideBtwQuestion(rawQuestion) {
           threadRole: "side",
           topicScope: thread.topicScope || "",
           filterEnabled: resolveRoleExecutionRoute(loadRoleRouting(), "filter").enabled,
-          sources: packed.includedSources.map(s => ({
-            citeKey: s.citeKey,
-            title: s.title,
-            category: s.category,
-            relPath: s.relPath,
-            text: s.text,
-          })),
+          sources: packed.includedSources.map(serializeSourceForPayload),
           primaryModel: sideRoute.primaryModel,
           fallbackModels: sideRoute.fallbackModels,
           thinkingLevel: sideRoute.thinkingLevel,

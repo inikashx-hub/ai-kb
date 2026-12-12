@@ -38,6 +38,7 @@ import {
   buildRoleFallbackModels,
   buildToolInstructionsSection,
   extractGeminiFunctionCalls,
+  formatProjectSourcePromptHeader,
   getKbToolDeclarations,
   makeThreadUid,
   normalizeRoleThinkingLevel,
@@ -496,7 +497,7 @@ function buildTutorSystemPrompt({
   ];
 
   if (toolsEnabled && threadRole !== 'side') {
-    parts.push('', buildToolInstructionsSection());
+    parts.push('', buildToolInstructionsSection(threadRole));
     const activeMcp = (Array.isArray(mcpConnectors) ? mcpConnectors : []).filter(
       c => c && c.enabled !== false && Array.isArray(c.tools) && c.tools.length > 0
     );
@@ -562,7 +563,8 @@ function buildTutorSystemPrompt({
       const diskText = s.relPath ? readAllowedKbFile(s.relPath) : '';
       const body = String(diskText || s.text || '').trim().slice(0, 12000);
       if (!body) continue;
-      parts.push(`\n[${key}] ${title}${s.category ? ` (${String(s.category).slice(0, 40)})` : ''}\n${body}`);
+      const header = formatProjectSourcePromptHeader({ ...s, citeKey: key, title }, { includeCategory: true });
+      parts.push(`\n${header}\n${body}`);
     }
   }
 
@@ -610,8 +612,7 @@ function parseChatRequestParams(body = {}) {
     ? body.fallbackModels.map(m => normalizeRoutableModelId(m, '')).filter(Boolean)
     : buildRoleFallbackModels(requestedPrimaryModel, threadRole);
   const enabledMcpConnectors = threadRole !== 'side' ? mcpRegistry.listEnabledForRole(threadRole) : [];
-  const hasActiveMcpTools = enabledMcpConnectors.some(c => Array.isArray(c.tools) && c.tools.length > 0);
-  const toolsEnabled = threadRole !== 'side' && (body.enableTools === true || (body.enableTools !== false && (threadRole === 'worker' || hasActiveMcpTools)));
+  const toolsEnabled = threadRole !== 'side' && body.enableTools !== false;
   const workerOffset = Number.isInteger(body.workerIndex) ? body.workerIndex : 0;
   const initialSources = Array.isArray(body.sources) ? body.sources : [];
   const topicScope = String(body.topicScope || '').trim().slice(0, 120);
@@ -783,6 +784,7 @@ async function runServerChatCascade({
       const toolCtx = {
         rootDir: ROOT_REAL,
         topicScope: params.topicScope || '',
+        defaultIntent: params.threadRole === 'coordinator' ? 'synth_verify' : 'tutor',
         filterEnabled: params.filterEnabled !== false,
         abortSignal: attemptController.signal,
         citedSources: initialSources.map(s => ({ ...s })),
@@ -1298,6 +1300,7 @@ async function resumeServerChatAfterApproval({
   const toolCtx = {
     rootDir: ROOT_REAL,
     topicScope: String(topicScope || ''),
+    defaultIntent: threadRole === 'coordinator' ? 'synth_verify' : 'tutor',
     filterEnabled: filterEnabled !== false,
     abortSignal: resumeToolController.signal,
     citedSources: Array.isArray(citedSources) ? citedSources.map(s => ({ ...s })) : [],
@@ -1524,18 +1527,22 @@ function parseSynthesizeRequestParams(body = {}) {
   const cleanInst = String(body.instructions || '').trim().slice(0, 8000);
   const cleanMem = String(body.projectMemory || '').trim().slice(0, 6000);
   const preferArtifact = Boolean(body.preferArtifact);
+  const enableTools = Boolean(body.enableTools);
+  const filterEnabled = body.filterEnabled !== false;
+  const initialSources = Array.isArray(body.sources) ? body.sources : [];
 
   const systemInstruction = [
     'You are the Chief-of-Staff Project Coordinator for an SBI PO 2027 study workspace.',
     'Multiple parallel worker threads have finished executing sub-tasks. Your job is Two-Way Coordinator Synthesis:',
     '1. Synthesize the combined findings across all workers into one clear, structured executive study brief (avoid repeating raw fluff).',
-    '2. Cross-reference worker outputs against any Weak Areas & Mistake Radar, Semantic Cluster Links, and L1 Topic Mastery anchors provided.',
-    '3. Call out any gaps, contradictions, or workers that failed/stalled so the student knows what still needs attention.',
+    '2. Cross-reference worker outputs against any Weak Areas & Mistake Radar, Semantic Cluster Links, L1 Topic Mastery anchors, and Retrieved KB Evidence ([S#]) provided.',
+    '3. Call out any gaps, cross-source contradictions, or workers that failed/stalled so the student knows what still needs attention.',
     '4. End with a prioritized 1-2-3 Next Drill Plan.',
     '5. Optionally emit <kb-memory>- 1-line cross-thread insight</kb-memory> for reusable takeaways, and preserve/summarize key [TRACK | ...] items if gaps were flagged.',
     preferArtifact
       ? '6. When a combined comparison table or consolidated reference sheet adds clear value, wrap it in <kb-artifact title="Consolidated Study Brief" type="markdown|table">...</kb-artifact>.'
       : '6. Keep the synthesis crisp in conversational markdown unless a consolidated <kb-artifact> table clearly improves revision.',
+    enableTools ? `\n${buildToolInstructionsSection('coordinator')}` : '',
     cleanInst ? `\n### Project Instructions\n${cleanInst}` : '',
     cleanMem ? `\n### Shared Project Memory\n${cleanMem}` : '',
   ]
@@ -1547,6 +1554,9 @@ function parseSynthesizeRequestParams(body = {}) {
     requestedPrimaryModel,
     requestedLevel,
     roleFallbackModels,
+    enableTools,
+    filterEnabled,
+    initialSources,
     systemInstruction,
   };
 }
@@ -1563,6 +1573,9 @@ async function runServerSynthesizeCascade({
     requestedPrimaryModel,
     requestedLevel,
     roleFallbackModels,
+    enableTools = false,
+    filterEnabled = true,
+    initialSources = [],
     systemInstruction,
   } = params;
 
@@ -1630,22 +1643,138 @@ async function runServerSynthesizeCascade({
         thinkingLevel: effectiveLevelKey,
         requestedThinkingLevel: requestedLevel,
       });
-      const stream = await client.models.generateContentStream({
-        model: step.model,
-        contents: [{ role: 'user', parts: [{ text: promptText }] }],
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
-          abortSignal: attemptController.signal,
-        },
-      });
-      for await (const chunk of stream) {
+
+      const baseContents = [{ role: 'user', parts: [{ text: promptText }] }];
+      if (!enableTools) {
+        const stream = await client.models.generateContentStream({
+          model: step.model,
+          contents: baseContents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            abortSignal: attemptController.signal,
+          },
+        });
+        for await (const chunk of stream) {
+          if (isAborted()) break;
+          bumpStreamTimer();
+          const text = chunk?.text;
+          if (text) {
+            sentAnyChunk = true;
+            callbacks.onChunk?.(text);
+          }
+        }
+        return;
+      }
+
+      const MAX_TOOL_ROUNDS = 4;
+      const toolDecls = getKbToolDeclarations();
+      const toolCtx = {
+        rootDir: ROOT_REAL,
+        topicScope: '',
+        defaultIntent: 'synth_verify',
+        filterEnabled: filterEnabled !== false,
+        abortSignal: attemptController.signal,
+        citedSources: initialSources.map(s => ({ ...s })),
+        embedClauses: clauses => embedClausesServer(clauses),
+        filterCandidates: payload =>
+          filterCandidatesServer({
+            ...payload,
+            isAborted: () => Boolean(isAborted() || attemptController.signal.aborted),
+          }),
+      };
+      const loopContents = baseContents;
+
+      for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         if (isAborted()) break;
+        const response = await client.models.generateContent({
+          model: step.model,
+          contents: loopContents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            tools: [{ functionDeclarations: toolDecls }],
+            abortSignal: attemptController.signal,
+          },
+        });
         bumpStreamTimer();
-        const text = chunk?.text;
-        if (text) {
+
+        const extracted = extractGeminiFunctionCalls(response);
+        const calls = extracted.functionCalls;
+        const answerText = extracted.text || (!calls.length && typeof response?.text === 'string' ? response.text : '');
+
+        if (calls.length > 0 && round < MAX_TOOL_ROUNDS - 1) {
+          if (extracted.content) {
+            loopContents.push(extracted.content);
+          }
+          const responseParts = [];
+          for (const fc of calls) {
+            if (isAborted()) break;
+            const callId = fc.id || makeThreadUid('tc');
+            const layerHint = getKbToolLayerHint(fc.name);
+            sentAnyChunk = true;
+            callbacks.onToolEvent?.({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: 'running',
+              layerLabel: layerHint,
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            const exec = await executeServerKbTool(fc.name, fc.args, toolCtx);
+            bumpStreamTimer();
+            if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
+              callbacks.onSourcesAppend?.(exec.addedSources);
+            }
+            callbacks.onToolEvent?.({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: exec.toolResult?.error ? 'error' : 'done',
+              summary: exec.summary,
+              layerLabel: exec.layerLabel || layerHint,
+              durationMs: exec.durationMs || 0,
+              addedCiteKeys: (exec.addedSources || []).map(s => s.citeKey),
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: exec.toolResult },
+              },
+            });
+          }
+          loopContents.push({ role: 'user', parts: responseParts });
+          continue;
+        }
+
+        if (answerText) {
           sentAnyChunk = true;
-          callbacks.onChunk?.(text);
+          callbacks.onChunk?.(answerText);
+          return;
+        }
+        break;
+      }
+
+      if (!isAborted()) {
+        const finalStream = await client.models.generateContentStream({
+          model: step.model,
+          contents: loopContents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            abortSignal: attemptController.signal,
+          },
+        });
+        for await (const chunk of finalStream) {
+          if (isAborted()) break;
+          bumpStreamTimer();
+          const text = chunk?.text;
+          if (text) {
+            sentAnyChunk = true;
+            callbacks.onChunk?.(text);
+          }
         }
       }
     };
@@ -1953,7 +2082,7 @@ app.post('/api/project/dispatch', async (req, res) => {
     const [searchOut, radarOut] = await Promise.all([
       executeServerKbTool(
         'search_kb_hybrid',
-        { query: goal.slice(0, 360), topicKey: String(body.topicScope || '').trim(), topK: 6 },
+        { query: goal.slice(0, 360), topicKey: String(body.topicScope || '').trim(), intent: 'tutor', topK: 6 },
         { rootDir: __dirname, citedSources: [], filterEnabled: false }
       ),
       executeServerKbTool('get_weak_radar_and_clusters', {}, { rootDir: __dirname, citedSources: [] }),
@@ -2246,6 +2375,21 @@ app.post('/api/project/synthesize', async (req, res) => {
         activeAttemptController = ctrl;
       },
       callbacks: {
+        onMeta: meta => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ meta })}\n\n`);
+          }
+        },
+        onToolEvent: evt => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ toolEvent: evt })}\n\n`);
+          }
+        },
+        onSourcesAppend: sources => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ sourcesAppend: sources })}\n\n`);
+          }
+        },
         onChunk: text => {
           if (!aborted && !res.writableEnded) {
             res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);

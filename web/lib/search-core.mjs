@@ -827,6 +827,7 @@ export function siftMaxScoreBatch(entries = [], {
         chamfer: 0,
         minClauseSim: 0,
         clauseRisk: 0,
+        bestFacet: "",
         vecReason: "",
         binEst: 0,
         binUpper: 0,
@@ -874,6 +875,7 @@ export function siftMaxScoreBatch(entries = [], {
         chamfer: 0,
         minClauseSim: 0,
         clauseRisk: 0,
+        bestFacet: "",
         vecReason: "",
         binEst: 0,
         binUpper: 0,
@@ -890,6 +892,7 @@ export function siftMaxScoreBatch(entries = [], {
         chamfer: 0,
         minClauseSim: 0,
         clauseRisk: 0,
+        bestFacet: "",
         vecReason: "",
         binEst: cand.binEst,
         binUpper: cand.binUpper,
@@ -1306,6 +1309,78 @@ export function selectStage1Shards({
   };
 }
 
+export const RETRIEVAL_INTENT_PROFILES = {
+  search: {
+    id: "search",
+    chamferWeight: 1.15,
+    outcomeWeights: null,
+    facetWeights: null,
+  },
+  tutor: {
+    id: "tutor",
+    chamferWeight: 1.15,
+    outcomeWeights: { BOTTLENECK: 1.08, SPEED_DRILL: 1.04, CRUSHED: 0.98 },
+    facetWeights: { trap: 1.05, mastery: 1.04, pattern: 1.04 },
+  },
+  drill: {
+    id: "drill",
+    chamferWeight: 1.15,
+    outcomeWeights: { BOTTLENECK: 1.08, SPEED_DRILL: 1.04, CRUSHED: 0.98 },
+    facetWeights: { trap: 1.08, problems: 1.06, pattern: 1.04 },
+  },
+  studio_remediate: {
+    id: "studio_remediate",
+    chamferWeight: 1.15,
+    outcomeWeights: { BOTTLENECK: 1.12, SPEED_DRILL: 1.06, CRUSHED: 0.96 },
+    facetWeights: { trap: 1.10, pattern: 1.08, mastery: 1.05 },
+  },
+  studio_problems: {
+    id: "studio_problems",
+    chamferWeight: 1.15,
+    outcomeWeights: { BOTTLENECK: 1.06, SPEED_DRILL: 1.08, CRUSHED: 0.98 },
+    facetWeights: { problems: 1.12, trap: 1.05, pattern: 1.04 },
+  },
+  studio_verify_ga: {
+    id: "studio_verify_ga",
+    chamferWeight: 1.10,
+    outcomeWeights: null,
+    facetWeights: { chapter: 1.08, concept: 1.05 },
+  },
+  synth_verify: {
+    id: "synth_verify",
+    chamferWeight: 1.12,
+    outcomeWeights: null,
+    facetWeights: { mastery: 1.06, concept: 1.05, pattern: 1.04 },
+  },
+};
+
+export function resolveRetrievalIntentProfile(intent = "search") {
+  const key = String(intent || "search").trim().toLowerCase();
+  if (key === "side") return RETRIEVAL_INTENT_PROFILES.tutor;
+  return RETRIEVAL_INTENT_PROFILES[key] || RETRIEVAL_INTENT_PROFILES.search;
+}
+
+export function normalizeOutcomeFilter(outcomeFilter = "") {
+  if (!outcomeFilter) return null;
+  const rawList = Array.isArray(outcomeFilter)
+    ? outcomeFilter
+    : String(outcomeFilter)
+        .split(/[\s,|/]+/)
+        .filter(Boolean);
+  const out = new Set();
+  for (const raw of rawList) {
+    const up = String(raw || "").trim().toUpperCase();
+    if (!up || up === "ALL" || up === "ANY") return null;
+    if (up === "WEAK" || up === "NON_CRUSHED") {
+      out.add("BOTTLENECK");
+      out.add("SPEED_DRILL");
+    } else if (up === "BOTTLENECK" || up === "SPEED_DRILL" || up === "CRUSHED") {
+      out.add(up);
+    }
+  }
+  return out.size ? Array.from(out) : null;
+}
+
 export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
   const byBm = [...candidates].sort((a, b) => b.bm - a.bm);
   const byCh = [...candidates].sort((a, b) => b.chamfer - a.chamfer);
@@ -1313,7 +1388,7 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
   const maxCh = byCh[0]?.chamfer || 1;
   const bmRank = new Map(byBm.map((c, i) => [`${c.it.url}::${c.it.doc_id}`, i + 1]));
   const chRank = new Map(byCh.map((c, i) => [`${c.it.url}::${c.it.doc_id}`, i + 1]));
-  const intent = String(opts.intent || "search");
+  const profile = resolveRetrievalIntentProfile(opts.intent || "search");
   const hasLexInPool = candidates.some(c => Number(c.bm || 0) > 0);
   const hasVecInPool = Boolean(useVectors) && candidates.some(c => Number(c.chamfer || 0) >= 0.25);
 
@@ -1328,7 +1403,7 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
       rC *= 1.0 - Math.min(0.25, 0.45 * clauseRisk);
     }
 
-    let base = rB + (useVectors ? rC * 1.15 : 0);
+    let base = rB + (useVectors ? rC * profile.chamferWeight : 0);
     let singleChannelRisk = 0;
     if (hasLexInPool && hasVecInPool) {
       const bmPos = Number(c.bm || 0) > 0;
@@ -1344,11 +1419,16 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
       base *= 1.0 - Math.min(0.18, 0.25 * lexRisk);
     }
 
-    if (intent === "tutor" || intent === "drill") {
+    if (profile.outcomeWeights) {
       const outcome = String(c.it?.outcome || "").toUpperCase();
-      if (outcome === "BOTTLENECK") base *= 1.08;
-      else if (outcome === "SPEED_DRILL") base *= 1.04;
-      else if (outcome === "CRUSHED") base *= 0.98;
+      if (outcome && profile.outcomeWeights[outcome]) {
+        base *= profile.outcomeWeights[outcome];
+      }
+    }
+
+    if (useVectors && profile.facetWeights && c.bestFacet && Number(c.chamfer || 0) >= 0.25) {
+      const fw = profile.facetWeights[String(c.bestFacet).toLowerCase()];
+      if (fw) base *= fw;
     }
 
     const combinedClauseRisk = useVectors ? 0.65 * clauseRisk + 0.35 * lexRisk : lexRisk;
@@ -1751,6 +1831,9 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
 
     const dedupQs = [];
     const seenQ = new Set();
+    const hookSet = new Set();
+    const archSet = new Set();
+    const hitSet = new Set();
     for (const g of group) {
       for (const mq of g.matchedQs || []) {
         if (mq?.q && !seenQ.has(mq.q)) {
@@ -1758,7 +1841,21 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
           dedupQs.push(mq);
         }
       }
+      for (const h of g?.it?.hooks || []) {
+        if (h) hookSet.add(String(h));
+      }
+      for (const a of g?.it?.archetypes || []) {
+        if (a) archSet.add(String(a));
+      }
+      for (const ht of g?.hits || []) {
+        if (ht) hitSet.add(String(ht));
+      }
     }
+
+    const graphGroupMember = group.find(g => g?.viaGraph || g?.graphReason);
+    const outcome = String(
+      pit.outcome || group.find(g => g?.it?.outcome)?.it?.outcome || ""
+    ).toUpperCase();
 
     units.push({
       cduId: isCoherentUnit ? `cdu-${baseKey}-p${firstPart}-${lastPart}` : `unit-${candUrlOrId(primary)}`,
@@ -1771,6 +1868,17 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
       it: pit,
       score: Math.max(...group.map(g => Number(g?.rrf || g?.score || g?.bm || g?.chamfer || 0))),
       llmVerified: group.some(g => Boolean(g?.llmVerified)),
+      bestFacet: primary.bestFacet || "",
+      vecReason: primary.vecReason || "",
+      clauseRisk: Number(primary.clauseRisk || 0),
+      riskScore: Number(primary.riskScore || 0),
+      spikeFlagged: Boolean(group.some(g => Boolean(g?.spikeFlagged))),
+      viaGraph: Boolean(graphGroupMember),
+      graphReason: graphGroupMember?.graphReason || "",
+      outcome,
+      hooks: Array.from(hookSet).slice(0, 6),
+      archetypes: Array.from(archSet).slice(0, 6),
+      hits: Array.from(hitSet).slice(0, 8),
       title: isCoherentUnit
         ? `${rawBaseTitle} [Coherent Parts ${firstPart}–${lastPart}${totalParts > 1 ? `/${totalParts}` : ""}]`
         : String(pit.title || pit.session || "Study Unit"),
@@ -2424,7 +2532,10 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
   const includeMisc = params.includeMisc !== undefined
     ? Boolean(params.includeMisc)
     : (activeSearchSubj === "all" || activeSearchSubj === "miscellaneous");
-  const intent = String(params.intent || "search").trim() || "search";
+  const intentProfile = resolveRetrievalIntentProfile(params.intent || "search");
+  const intent = intentProfile.id;
+  const outcomeTargets = normalizeOutcomeFilter(params.outcomeFilter);
+  const outcomeSet = outcomeTargets ? new Set(outcomeTargets) : null;
   const minTopics = Math.max(1, Number(params.minTopics ?? 5));
   const maxTopics = Math.max(minTopics, Number(params.maxTopics ?? 12));
   const maxHopTopics = Math.max(0, Number(params.maxHopTopics ?? 3));
@@ -2751,7 +2862,15 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
   });
 
   const rawCandidates = siftBatch.scored
-    .filter(e => (keepEmptyTokenCandidates && !tokens.length) || e.bm > 0 || e.chamfer >= minChamfer)
+    .filter(e => {
+      const hasScore = (keepEmptyTokenCandidates && !tokens.length) || e.bm > 0 || e.chamfer >= minChamfer;
+      if (!hasScore) return false;
+      if (outcomeSet) {
+        const oc = String(e.it?.outcome || "").trim().toUpperCase();
+        if (!oc || !outcomeSet.has(oc)) return false;
+      }
+      return true;
+    })
     .map(e => ({
       it: e.it,
       bm: e.bm,
@@ -2761,6 +2880,7 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       clauseRisk: e.clauseRisk || 0,
       hits: e.hits || [],
       matchedQs: e.matchedQs || [],
+      bestFacet: e.bestFacet || "",
       vecReason: e.vecReason || "",
       spikeFlagged: Boolean(e.spikeFlagged),
       binEst: e.binEst || 0,
@@ -2870,6 +2990,9 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     qTokObj,
     activeSearchSubj,
     activeSearchTopicKey,
+    intent,
+    intentProfile,
+    outcomeFilter: outcomeTargets,
     hasVecs,
     allTopics,
     targetTopics: expanded.targetTopics || [],

@@ -102,7 +102,7 @@ export function parseDailyBriefMarkdown(mdText) {
   const solutionsPart = sec3Split.slice(1).join("\n");
 
   const items = [];
-  const blockRegex = /(?:^|\n)###\s+(Drill|Question|Q)\s*(\d+)\s*(?:[:.\u2014\u2013-]\s*([^\n]+)|\(([^)\n]+)\)|([^\n]*))\n([\s\S]*?)(?=\n###\s+(?:Drill|Question|Q\s*\d)|\n##\s+\d+\.|\s*$)/g;
+  const blockRegex = /(?:^|\n)###\s+(Drill|Question|Q|GA)\s*[-–—]?\s*(\d+)\s*(?:[:.\u2014\u2013-]\s*([^\n]+)|\(([^)\n]+)\)|([^\n]*))\n([\s\S]*?)(?=\n###\s+(?:Drill|Question|Q|GA)\s*[-–—]?\s*\d|\n##\s+\d+\.|\s*$)/g;
 
   let m;
   while ((m = blockRegex.exec(questionsPart)) !== null) {
@@ -189,14 +189,14 @@ export function parseDailyBriefMarkdown(mdText) {
   };
 
   if (solutionsPart.trim()) {
-    const legacySolRegex = /(?:^|\n)####\s+(Drill|Question)\s+(\d+)(?:\s*:\s*([^\n]+))?\s*\n([\s\S]*?)(?=\n####\s+(?:Drill|Question)\s+\d+|\n###\s+|\n---+\s*\n>\s*Generated|\s*$)/g;
+    const legacySolRegex = /(?:^|\n)####\s+(Drill|Question|Q|GA)\s*[-–—]?\s*(\d+)(?:\s*:\s*([^\n]+))?\s*\n([\s\S]*?)(?=\n####\s+(?:Drill|Question|Q|GA)\s*[-–—]?\s*\d+|\n###\s+|\n---+\s*\n>\s*Generated|\s*$)/g;
     let sm;
     while ((sm = legacySolRegex.exec(solutionsPart)) !== null) {
       const kind = sm[1].toLowerCase() === "drill" ? "drill" : "ga";
       applySolution(`${kind}-${Number(sm[2])}`, (sm[3] || "").trim(), (sm[4] || "").trim());
     }
 
-    const numberedSolRegex = /(?:^|\n)\d+\.\s+\*\*(Drill|Question|Q)\s*(\d+)\s*[\u2014\u2013:-]\s*Answer:\s*([^\n]+?)(?:\*\*)?\s*\n([\s\S]*?)(?=\n\d+\.\s+\*\*(?:Drill|Question|Q)\s*\d+|\n###\s+|\n---+\s*(?:\n|$)|\s*$)/g;
+    const numberedSolRegex = /(?:^|\n)\d+\.\s+\*\*(Drill|Question|Q|GA)\s*[-–—]?\s*(\d+)\s*(?:[\u2014\u2013:-]\s*)?(?:Answer:\s*)?([^\n]+?)(?:\*\*)?\s*\n([\s\S]*?)(?=\n\d+\.\s+\*\*(?:Drill|Question|Q|GA)\s*[-–—]?\s*\d+|\n###\s+|\n---+\s*(?:\n|$)|\s*$)/g;
     let nm;
     while ((nm = numberedSolRegex.exec(solutionsPart)) !== null) {
       const kind = nm[1].toLowerCase() === "drill" ? "drill" : "ga";
@@ -548,3 +548,103 @@ export function evaluateQuizAttempt(items, answersMap = {}, timingsMap = {}, slo
     trackLogs,
   };
 }
+
+const STUDIO_STOPWORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "your", "when",
+  "what", "which", "where", "how", "why", "who", "are", "was", "were", "have",
+  "has", "had", "not", "but", "about", "part", "chapter", "distilled", "daily",
+  "practice", "brief", "drill", "question", "pattern", "analysis", "study",
+]);
+
+function cleanStudioSearchTokens(raw = "", maxWords = 8) {
+  const tokens = String(raw || "")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/[^a-zA-Z0-9.%/-]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const picked = [];
+  const seen = new Set();
+  for (const tok of tokens) {
+    const clean = tok.replace(/^[./-]+|[./-]+$/g, "");
+    if (!clean) continue;
+    const low = clean.toLowerCase();
+    if (clean.length < 2 || STUDIO_STOPWORDS.has(low) || seen.has(low)) continue;
+    seen.add(low);
+    picked.push(clean);
+    if (picked.length >= Math.max(1, Number(maxWords) || 8)) break;
+  }
+  return picked.join(" ");
+}
+
+export function normalizeStudioSearchSubject(raw = "") {
+  const low = String(raw || "").trim().toLowerCase();
+  if (!low) return "all-study";
+  if (low === "general awareness" || low === "general-awareness" || low === "ga") return "general-awareness";
+  if (low === "maths" || low === "quant" || low === "quantitative aptitude") return "maths";
+  if (low === "reasoning") return "reasoning";
+  if (low === "english") return "english";
+  if (["all", "all-study", "miscellaneous"].includes(low)) return low;
+  return inferSubjectFromText(low);
+}
+
+export function resolveStudioRetrievalConfig(input = {}) {
+  const kind = String(input?.kind || "quiz_item").trim();
+  const isSpeedDrill = kind === "calc_summary" || kind === "speed_drill";
+  const explicitSubject = input?.subject ? normalizeStudioSearchSubject(input.subject) : "";
+  const fallbackSubj = isSpeedDrill
+    ? "maths"
+    : inferSubjectFromText(
+        `${input?.title || ""} ${input?.topic || ""} ${input?.front || ""} ${input?.promptMarkdown || ""}`
+      );
+  const subject = explicitSubject && explicitSubject !== "all-study"
+    ? explicitSubject
+    : fallbackSubj || "all-study";
+
+  let intent = "studio_remediate";
+  let intentLabel = "Trap Remediation";
+  if (isSpeedDrill) {
+    intent = "studio_problems";
+    intentLabel = "Speed & Shortcut Drills";
+  } else if (subject === "general-awareness" || kind === "quiz_ga") {
+    intent = "studio_verify_ga";
+    intentLabel = "GA Fact Verify";
+  }
+
+  const explicitOutcome = String(input?.outcomeFilter || "").trim().toUpperCase();
+  const inferredWeak =
+    kind === "quiz_batch_summary" ||
+    Boolean(input?.isWeak) ||
+    String(input?.type || "").toLowerCase() === "mistake" ||
+    Boolean(input?.missed);
+  const outcomeFilter = explicitOutcome || (inferredWeak ? "WEAK" : "");
+
+  const rawQueryParts =
+    kind === "calc_summary"
+      ? [
+          input?.presetLabel || "mental math calculation",
+          input?.weakestOp ? `${input.weakestOp} shortcut percentage` : "speed shortcut",
+        ]
+      : kind === "quiz_batch_summary"
+        ? (Array.isArray(input?.items) ? input.items.slice(0, 4).map(it => it.title || it.label || "") : [])
+        : [
+            input?.topic || input?.title || "",
+            input?.hint || input?.trigger || "",
+            input?.front || input?.promptMarkdown || "",
+          ];
+
+  const query =
+    cleanStudioSearchTokens(rawQueryParts.filter(Boolean).join(" "), 8) ||
+    String(input?.topic || input?.title || "SBI PO traps").trim().slice(0, 80);
+
+  return {
+    kind,
+    subject,
+    intent,
+    intentLabel,
+    outcomeFilter,
+    query,
+  };
+}
+

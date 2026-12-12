@@ -13,6 +13,8 @@ import {
   computeDeckStats,
   evaluateQuizAttempt,
   formatStudyRichText,
+  normalizeStudioSearchSubject,
+  resolveStudioRetrievalConfig,
 } from "../web/lib/studio-core.mjs";
 
 const SAMPLE_DAILY_BRIEF_MD = `# Daily Practice Brief (2026-12-05)
@@ -275,5 +277,54 @@ test("formatStudyRichText escapes XSS payloads and renders lightweight math/mark
   assert.match(out, /<strong>Ratio<\/strong>/);
   assert.match(out, /⇒ 11:5/);
   assert.match(out, /<code class="inline-code">code<\/code>/);
+});
+
+test("Phase 2: normalizeStudioSearchSubject and resolveStudioRetrievalConfig map Studio items to search intents & WEAK filters", () => {
+  assert.equal(normalizeStudioSearchSubject("General Awareness"), "general-awareness");
+  assert.equal(normalizeStudioSearchSubject("Quant"), "maths");
+  assert.equal(normalizeStudioSearchSubject("Quantitative Aptitude"), "maths");
+  assert.equal(normalizeStudioSearchSubject("Reasoning"), "reasoning");
+  assert.equal(normalizeStudioSearchSubject(""), "all-study");
+
+  const gaCfg = resolveStudioRetrievalConfig({
+    kind: "quiz_ga",
+    title: "PSL Weaker Sections Target",
+    subject: "general-awareness",
+    trigger: "12% ANBC sub-target under RBI master circular",
+    missed: true,
+  });
+  assert.equal(gaCfg.intent, "studio_verify_ga");
+  assert.equal(gaCfg.subject, "general-awareness");
+  assert.equal(gaCfg.outcomeFilter, "WEAK");
+  assert.match(gaCfg.query, /PSL/i);
+
+  const trapCfg = resolveStudioRetrievalConfig({
+    kind: "flashcard",
+    title: "Adjectives",
+    topic: "Adjectives",
+    subject: "English",
+    type: "trap",
+    front: "Slow Habit: Using than after senior",
+    hint: "Latinate comparatives use to",
+    isWeak: true,
+  });
+  assert.equal(trapCfg.intent, "studio_remediate");
+  assert.equal(trapCfg.subject, "english");
+  assert.equal(trapCfg.outcomeFilter, "WEAK");
+
+  const calcCfg = resolveStudioRetrievalConfig({
+    kind: "calc_summary",
+    presetLabel: "2-Digit Multiplication Sprint",
+    weakestOp: "*",
+  });
+  assert.equal(calcCfg.intent, "studio_problems");
+  assert.equal(calcCfg.subject, "maths");
+  assert.match(calcCfg.query, /Multiplication/i);
+
+  const batchCfg = resolveStudioRetrievalConfig({
+    kind: "quiz_batch_summary",
+    items: [{ title: "Ratio" }, { title: "Syllogism" }],
+  });
+  assert.equal(batchCfg.outcomeFilter, "WEAK");
 });
 

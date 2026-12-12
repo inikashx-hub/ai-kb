@@ -180,16 +180,20 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
   if (name === "search_kb_hybrid") {
     const query = String(args?.query || "").trim();
     const topicKeyFilter = String(args?.topicKey || ctx?.topicScope || "").trim();
+    const intent = String(args?.intent || ctx?.defaultIntent || "tutor").trim() || "tutor";
+    const subject = String(args?.subject || "all-study").trim() || "all-study";
+    const outcomeFilter = String(args?.outcomeFilter || "").trim();
     const topK = Math.max(1, Math.min(8, Number(args?.topK) || 5));
 
     const out = await runHybridSearchPipeline(
       {
         query,
         activeExam: adapters.activeExam ?? "",
-        activeSearchSubj: "all-study",
+        activeSearchSubj: subject,
         activeSearchTopicKey: topicKeyFilter,
         includeMisc: false,
-        intent: "tutor",
+        intent,
+        outcomeFilter,
         minTopics: 5,
         maxTopics: 12,
         maxHopTopics: 3,
@@ -215,6 +219,12 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       partRange: u.partRange,
       partCount: u.partCount,
       urls: u.urls,
+      bestFacet: u.bestFacet || "",
+      vecReason: u.vecReason || "",
+      outcome: u.outcome || "",
+      viaGraph: Boolean(u.viaGraph),
+      graphReason: u.graphReason || "",
+      matchedQuestions: (u.matchedQs || []).slice(0, 4).map((m) => m.q),
     }));
     const results = topFused.map((c, idx) => ({
       id: c.it?.url || `${c.it?.doc_id || "res"}#${c.it?.part_idx || idx}`,
@@ -230,11 +240,17 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       score: Number((c.rrf || c.bm || c.chamfer || 0).toFixed(4)),
       chamfer: Number((c.chamfer || 0).toFixed(4)),
       riskScore: Number((c.riskScore || 0).toFixed(4)),
+      clauseRisk: Number((c.clauseRisk || 0).toFixed(4)),
+      bestFacet: c.bestFacet || "",
       vecReason: c.vecReason || "",
       spikeFlagged: Boolean(c.spikeFlagged),
       viaGraph: Boolean(c.viaGraph),
+      graphReason: c.graphReason || "",
       llmVerified: Boolean(c.llmVerified),
       retrievalLayer: out.retrievalLabel,
+      hits: (c.hits || []).slice(0, 6),
+      hooks: (c.it?.hooks || []).slice(0, 4),
+      archetypes: (c.it?.archetypes || []).slice(0, 4),
       matchedQuestions: (c.matchedQs || []).slice(0, 3).map((mq) => mq.q),
       summary: String(c.it?.summary || "").slice(0, 260),
     }));
@@ -243,8 +259,12 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
       toolResult: {
         query,
         topicKey: topicKeyFilter,
+        intent: out.intent || intent,
+        subject,
+        outcomeFilter,
         totalScanned: out.totalScanned,
         graphExpandedShards: out.graphTopicSet.size + out.graphGenSet.size,
+        graphEdgeReasons: out.graphEdgeReasons || {},
         siftMaxStats: out.siftMaxStats,
         finalFilter: {
           used: Boolean(out.filterInfo.used),
@@ -467,6 +487,20 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
     const cleanedBaseTitle = isCoherentUnit
       ? `${String(rawTitle).replace(/\s*\[Part\s+\d+\/\d+([^\]]*)\]\s*$/i, "").trim()} [Parts ${partRange[0]}–${partRange[1]}]`
       : rawTitle;
+    const itemOutcome = String(
+      matchedItem?.outcome || siblingCandidates.find((p) => p?.outcome)?.outcome || ""
+    ).toUpperCase();
+    const itemTopicKey = String(matchedItem?.topic_key || "");
+    const itemSubject = String(matchedItem?.subject || "");
+    const itemHooks = Array.from(
+      new Set(siblingCandidates.flatMap((p) => (Array.isArray(p?.hooks) ? p.hooks : [])))
+    ).slice(0, 6);
+    const itemArchetypes = Array.from(
+      new Set(siblingCandidates.flatMap((p) => (Array.isArray(p?.archetypes) ? p.archetypes : [])))
+    ).slice(0, 6);
+    const itemQuestions = Array.from(
+      new Set(siblingCandidates.flatMap((p) => (Array.isArray(p?.questions) ? p.questions : [])))
+    ).slice(0, 6);
 
     const merged = mergeToolSources(existingSources, [
       {
@@ -475,6 +509,12 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         category: resolvedCategory,
         url: /^https?:\/\//i.test(resolvedUrl) ? resolvedUrl : "",
         relPath,
+        outcome: itemOutcome,
+        topicKey: itemTopicKey,
+        subject: itemSubject,
+        hooks: itemHooks,
+        archetypes: itemArchetypes,
+        matchedQuestions: itemQuestions,
         ...(cduId ? { cduId } : {}),
         ...(isCoherentUnit ? { isCoherentUnit: true, partRange, partCount } : {}),
         text: excerpt,
@@ -493,6 +533,12 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         citeKey: assigned?.citeKey || "",
         title: cleanedBaseTitle,
         category: resolvedCategory,
+        subject: itemSubject,
+        topicKey: itemTopicKey,
+        outcome: itemOutcome,
+        hooks: itemHooks,
+        archetypes: itemArchetypes,
+        matchedQuestions: itemQuestions,
         url: /^https?:\/\//i.test(resolvedUrl) ? resolvedUrl : "",
         relPath,
         isCoherentUnit,

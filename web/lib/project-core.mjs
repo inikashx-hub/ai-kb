@@ -62,6 +62,131 @@ export function cleanMentorProfileInstructions(rawMd) {
   return txt || DEFAULT_MENTOR_FALLBACK;
 }
 
+function pickPreservedSourceSignals(src = {}) {
+  return {
+    subject: String(src.subject || "").trim(),
+    topicKey: String(src.topicKey || src.topic_key || "").trim(),
+    outcome: String(src.outcome || "").trim().toUpperCase(),
+    bestFacet: String(src.bestFacet || "").trim(),
+    vecReason: String(src.vecReason || "").trim(),
+    clauseRisk: Number(src.clauseRisk || 0),
+    riskScore: Number(src.riskScore || 0),
+    spikeFlagged: Boolean(src.spikeFlagged),
+    viaGraph: Boolean(src.viaGraph),
+    graphReason: String(src.graphReason || "").trim(),
+    hits: Array.isArray(src.hits) ? src.hits.slice(0, 8).map(h => String(h || "").trim()).filter(Boolean) : [],
+    hooks: Array.isArray(src.hooks) ? src.hooks.slice(0, 6).map(h => String(h || "").trim()).filter(Boolean) : [],
+    archetypes: Array.isArray(src.archetypes) ? src.archetypes.slice(0, 6).map(a => String(a || "").trim()).filter(Boolean) : [],
+  };
+}
+
+export function formatProjectSourceSignalTags(src = {}) {
+  const tags = [];
+  const outcome = String(src.outcome || "").trim().toUpperCase();
+  if (outcome) tags.push(`Out:${outcome}`);
+  if (src.isCoherentUnit && Array.isArray(src.partRange)) {
+    tags.push(`CDU p${src.partRange[0]}–${src.partRange[1]}`);
+  }
+  if (src.viaGraph) {
+    const gr = String(src.graphReason || "").trim();
+    tags.push(gr ? `1-Hop Graph: ${gr}` : "1-Hop Graph");
+  }
+  const vecReason = String(src.vecReason || "").trim();
+  const bestFacet = String(src.bestFacet || "").trim();
+  if (vecReason) tags.push(vecReason);
+  else if (bestFacet) tags.push(`Facet:${bestFacet}`);
+  if (src.llmVerified) tags.push("LLM-Verified");
+  if (Number(src.clauseRisk || 0) >= 0.25) tags.push("Multi-Clause Risk");
+  if (src.spikeFlagged) tags.push("Spike-Damped");
+  return tags;
+}
+
+export function formatProjectSourcePromptHeader(src = {}, opts = {}) {
+  const key = String(src.citeKey || "S?").slice(0, 12);
+  const title = String(src.title || "Source").trim();
+  const parenthetical =
+    opts.includeCategory && src.category
+      ? ` (${String(src.category).trim()})`
+      : opts.includeUrl && src.url
+        ? ` (${String(src.url).trim()})`
+        : "";
+  const tags = formatProjectSourceSignalTags(src);
+  const tagSuffix = tags.length ? ` [${tags.join(" | ")}]` : "";
+  const matchedQs = Array.isArray(src.matchedQuestions)
+    ? src.matchedQuestions.map(q => String(q || "").trim()).filter(Boolean).slice(0, 2)
+    : [];
+  const qLine = opts.includeMatchedQuestions !== false && matchedQs.length
+    ? `\nMatched Q: ${matchedQs.join(" | ")}`
+    : "";
+  return `[${key}] ${title}${parenthetical}${tagSuffix}${qLine}`;
+}
+
+function getConflictDedupeInfo(cf = {}) {
+  const unit = String(cf.unit || "").trim().toLowerCase();
+  const topic = String(cf.topicLabel || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const topicTokens = new Set(topic.split(/[^a-z0-9]+/).filter(Boolean));
+  const vals = (Array.isArray(cf.claims) ? cf.claims : [])
+    .map(c => String(c?.normVal ?? c?.valueText ?? "").trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .join(",");
+  return { unit, topic, topicTokens, vals };
+}
+
+function isSameNormalizedConflict(aInfo, bInfo) {
+  if (aInfo.unit !== bInfo.unit || aInfo.vals !== bInfo.vals) return false;
+  if (aInfo.topic === bInfo.topic) return true;
+  let overlap = 0;
+  for (const tok of aInfo.topicTokens) {
+    if (bInfo.topicTokens.has(tok)) overlap += 1;
+  }
+  return overlap >= 2;
+}
+
+function enrichConflictClaimCiteKeys(cf, includedSources = []) {
+  if (!cf || typeof cf !== "object") return null;
+  const claims = Array.isArray(cf.claims)
+    ? cf.claims.map(cl => {
+        if (!cl || typeof cl !== "object") return cl;
+        if (cl.citeKey) return cl;
+        const docNeedle = String(cl.docId || "").trim().toLowerCase();
+        const titleNeedle = String(cl.title || "").trim().toLowerCase();
+        const match = (includedSources || []).find(s => {
+          const sid = String(s.id || "").toLowerCase();
+          const stitle = String(s.title || "").toLowerCase();
+          if (docNeedle && (sid === docNeedle || sid.includes(docNeedle) || String(s.url || "").toLowerCase().includes(docNeedle))) {
+            return true;
+          }
+          return Boolean(titleNeedle && stitle && (stitle === titleNeedle || stitle.includes(titleNeedle) || titleNeedle.includes(stitle)));
+        });
+        return match ? { ...cl, citeKey: match.citeKey } : cl;
+      })
+    : [];
+  return { ...cf, claims };
+}
+
+function mergeExternalAndSliceConflicts(sliceConflicts = [], externalConflicts = [], includedSources = [], maxConflicts = 4) {
+  const merged = [];
+  const seenInfos = [];
+  for (const cf of Array.isArray(sliceConflicts) ? sliceConflicts : []) {
+    const info = getConflictDedupeInfo(cf);
+    if (seenInfos.some(prev => isSameNormalizedConflict(prev, info))) continue;
+    seenInfos.push(info);
+    merged.push(cf);
+    if (merged.length >= maxConflicts) return merged;
+  }
+  for (const rawCf of Array.isArray(externalConflicts) ? externalConflicts : []) {
+    const cf = enrichConflictClaimCiteKeys(rawCf, includedSources);
+    if (!cf) continue;
+    const info = getConflictDedupeInfo(cf);
+    if (seenInfos.some(prev => isSameNormalizedConflict(prev, info))) continue;
+    seenInfos.push(info);
+    merged.push(cf);
+    if (merged.length >= maxConflicts) break;
+  }
+  return merged;
+}
+
 export function assembleProjectContext(sources, opts = {}) {
   const maxChars = Math.max(2000, Number(opts.maxChars || 48000));
   const defaultDynamicCap = Math.max(1200, Number(opts.perDocChars || 9000));
@@ -104,6 +229,7 @@ export function assembleProjectContext(sources, opts = {}) {
       partRange: Array.isArray(src.partRange) ? src.partRange.slice(0, 2) : null,
       partCount: Number(src.partCount || (src.isCoherentUnit ? 2 : 1)),
       matchedQuestions: Array.isArray(src.matchedQuestions) ? src.matchedQuestions.slice(0, 6) : [],
+      ...pickPreservedSourceSignals(src),
       text: cleanText,
     });
   }
@@ -143,6 +269,7 @@ export function assembleProjectContext(sources, opts = {}) {
       relPath: src.relPath,
       pinned: src.pinned,
       origin: src.origin,
+      score: src.score,
       rawChars: src.rawChars,
       llmVerified: src.llmVerified,
       date: src.date,
@@ -151,6 +278,7 @@ export function assembleProjectContext(sources, opts = {}) {
       partRange: src.partRange,
       partCount: src.partCount,
       matchedQuestions: src.matchedQuestions,
+      ...pickPreservedSourceSignals(src),
       chars: excerpt.length,
       truncated,
       text: excerpt,
@@ -161,10 +289,12 @@ export function assembleProjectContext(sources, opts = {}) {
   const savedChars = Math.max(0, unprunedChars - usedChars);
   const savedPct = unprunedChars > 0 ? Math.round((savedChars / unprunedChars) * 100) : 0;
   const targetQueryStr = String(opts.targetQuery || "").trim();
-  const conflicts = detectCrossSourceContradictions(includedSources, targetQueryStr, {
+  const sliceConflicts = detectCrossSourceContradictions(includedSources, targetQueryStr, {
     ignoreQueryFilter: !targetQueryStr,
     maxConflicts: 4,
   });
+  const externalConflicts = Array.isArray(opts.externalConflicts) ? opts.externalConflicts : [];
+  const conflicts = mergeExternalAndSliceConflicts(sliceConflicts, externalConflicts, includedSources, 4);
   const coherentUnitCount = includedSources.filter(s => s.isCoherentUnit).length;
 
   return {
@@ -183,9 +313,12 @@ export function assembleProjectContext(sources, opts = {}) {
       dynamicCount,
       coherentUnitCount,
       conflictCount: conflicts.length,
+      preSliceConflictCount: externalConflicts.length,
       targetQuery: targetQueryStr,
       budgetTier: String(opts.budgetTier || "standard"),
       retrievalMode: String(opts.retrievalMode || "hybrid"),
+      intent: String(opts.intent || "tutor"),
+      outcomeFilter: String(opts.outcomeFilter || ""),
     },
   };
 }
@@ -874,7 +1007,7 @@ export function buildGroundedPromptExport({ instructions, sources, question, pro
   if (Array.isArray(sources) && sources.length) {
     lines.push("### PINNED & RETRIEVED STUDY CONTEXT");
     for (const s of sources) {
-      lines.push(`\n[${s.citeKey}] ${s.title}${s.url ? ` (${s.url})` : ""}`);
+      lines.push(`\n${formatProjectSourcePromptHeader(s, { includeUrl: true })}`);
       lines.push(s.text);
     }
     lines.push("");
@@ -1417,9 +1550,13 @@ export function buildSynthesisContext({
   journey = null,
   semanticClusters = [],
   masteryDocs = [],
+  retrievalSources = [],
+  externalConflicts = [],
+  retrievalQuery = "",
   projectMemory = "",
   instructions = "",
   maxChars = 36000,
+  maxEvidenceSources = 8,
 } = {}) {
   const normalized = (Array.isArray(threads) ? threads : []).map(ensureThreadSchema);
   const allWorkers = normalized.filter(t => t.role !== "coordinator");
@@ -1448,6 +1585,7 @@ export function buildSynthesisContext({
   const allMemoryNotes = [];
   const allTrackTags = [];
   const allArtifactRefs = [];
+  const collectedWorkerSources = [];
   const seenMem = new Set();
   const seenTrack = new Set();
   const matchedTopicScopes = new Set();
@@ -1459,6 +1597,17 @@ export function buildSynthesisContext({
     const modelTurns = activeNodes.filter(n => n.role === "model" && !n.isStreaming);
     const lastModel = modelTurns.length ? modelTurns[modelTurns.length - 1] : null;
     const rawReply = String(lastModel?.text || "").trim();
+
+    if (Array.isArray(lastModel?.sources)) {
+      for (const ws of lastModel.sources) {
+        if (ws && typeof ws === "object" && String(ws.text || "").trim()) {
+          collectedWorkerSources.push({
+            ...ws,
+            ...pickPreservedSourceSignals(ws),
+          });
+        }
+      }
+    }
 
     const memParsed = parseMemoryNotesFromResponse(rawReply);
     for (const note of memParsed.notes) {
@@ -1582,6 +1731,51 @@ export function buildSynthesisContext({
     }
   });
 
+  const normalizedRetrievalSources = (Array.isArray(retrievalSources) ? retrievalSources : [])
+    .filter(s => s && typeof s === "object" && String(s.text || "").trim())
+    .map(s => ({ ...s, ...pickPreservedSourceSignals(s) }));
+  // Re-index merged sources cleanly from S1..Sn without colliding worker citeKeys
+  const seededRetrievalForMerge = normalizedRetrievalSources.map((s, idx) => ({ ...s, citeKey: `S${idx + 1}` }));
+  const workerForMerge = collectedWorkerSources.map(s => ({ ...s, citeKey: "" }));
+  const mergedEvidence = mergeToolSources(seededRetrievalForMerge, workerForMerge);
+  const includedSources = mergedEvidence.allSources.slice(0, Math.max(1, Number(maxEvidenceSources) || 8));
+
+  const synthConflictQuery = [
+    effectiveGoal,
+    focus,
+    retrievalQuery,
+    ...workersIncluded.map(w => w.title),
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  const sliceConflicts = includedSources.length >= 2
+    ? detectCrossSourceContradictions(includedSources, synthConflictQuery, {
+        ignoreQueryFilter: !synthConflictQuery,
+        maxConflicts: 4,
+      })
+    : [];
+  const synthConflicts = mergeExternalAndSliceConflicts(
+    sliceConflicts,
+    externalConflicts,
+    includedSources,
+    4
+  );
+
+  if (includedSources.length) {
+    promptParts.push("", "### RETRIEVED KB EVIDENCE & CITATIONS (CITE AS [S#])");
+    for (const s of includedSources) {
+      const header = formatProjectSourcePromptHeader(s, { includeCategory: true });
+      const snippet = stripHtmlComments(s.text || "").replace(/\s+\n/g, "\n").trim().slice(0, 620);
+      promptParts.push(header, snippet);
+    }
+  }
+  if (synthConflicts.length) {
+    promptParts.push("", "### CROSS-SOURCE CONFLICTS TO RESOLVE IN SYNTHESIS");
+    for (const cf of synthConflicts) {
+      promptParts.push(`- [${cf.topicLabel || "Divergence"}] ${cf.recencyNote || ""}`.trim());
+    }
+  }
   if (allMemoryNotes.length) {
     promptParts.push("", "### NEW MEMORY TAKEAWAYS EMITTED BY WORKERS", ...allMemoryNotes.map(n => `- ${n}`));
   }
@@ -1593,15 +1787,19 @@ export function buildSynthesisContext({
   const fallbackPrompt = buildGroundedPromptExport({
     instructions,
     projectMemory,
-    sources: [],
+    sources: includedSources,
+    conflicts: synthConflicts,
     question: promptText,
   });
 
   return {
     goal: effectiveGoal,
+    synthesisQuery: synthConflictQuery,
     workersIncluded,
     workerCount: workersIncluded.length,
     workerIds: workersIncluded.map(w => w.id),
+    includedSources,
+    conflicts: synthConflicts,
     memoryNotes: allMemoryNotes,
     trackTags: allTrackTags,
     artifactRefs: allArtifactRefs,
@@ -1611,6 +1809,52 @@ export function buildSynthesisContext({
     promptText,
     fallbackPrompt,
   };
+}
+
+export function buildSynthesisVerificationQuery({
+  goal = "",
+  focus = "",
+  threads = [],
+  batchId = "",
+  workerIds = [],
+} = {}) {
+  const normalized = (Array.isArray(threads) ? threads : []).map(ensureThreadSchema);
+  const allWorkers = normalized.filter(t => t.role !== "coordinator");
+  const explicitSet = new Set(Array.isArray(workerIds) ? workerIds.filter(Boolean) : []);
+  const selected = explicitSet.size
+    ? allWorkers.filter(w => explicitSet.has(w.id))
+    : batchId
+      ? allWorkers.filter(w => w.batchId === batchId)
+      : allWorkers.filter(w => w.status !== "resolved").slice(0, 6);
+
+  const chunks = [];
+  if (goal && String(goal).trim()) chunks.push(String(goal).trim());
+  if (focus && String(focus).trim()) chunks.push(String(focus).trim());
+  for (const w of selected.slice(0, 4)) {
+    if (w.title) chunks.push(w.title);
+    if (w.topicScope) chunks.push(String(w.topicScope).split("/").pop().replace(/-/g, " "));
+    const activeNodes = getActiveThreadNodes(w);
+    const lastModel = [...activeNodes].reverse().find(n => n.role === "model" && !n.isStreaming);
+    const tracks = extractTrackTags(lastModel?.text || "");
+    for (const tr of tracks.slice(0, 2)) {
+      const f = parseTrackTagFields(tr);
+      if (f.topic && f.topic !== "General") chunks.push(f.topic);
+    }
+  }
+  const seen = new Set();
+  const words = [];
+  for (const chunk of chunks) {
+    for (const tok of String(chunk || "").replace(/[^a-zA-Z0-9.%/-]+/g, " ").trim().split(/\s+/)) {
+      if (!tok || tok.length < 2) continue;
+      const low = tok.toLowerCase();
+      if (seen.has(low)) continue;
+      seen.add(low);
+      words.push(tok);
+      if (words.join(" ").length >= 220) break;
+    }
+    if (words.join(" ").length >= 220) break;
+  }
+  return words.join(" ").slice(0, 240).trim();
 }
 
 export const WORKSPACE_BACKUP_SCHEMA = "ai-kb-project-backup-v1";
@@ -1776,6 +2020,18 @@ export function getKbToolDeclarations() {
           topicKey: {
             type: "STRING",
             description: "Optional topic_key (e.g. sbi-po/english/adjectives) to restrict retrieval to a single topic shard.",
+          },
+          subject: {
+            type: "STRING",
+            description: "Optional subject filter such as all-study, quant, reasoning, english, or general-awareness.",
+          },
+          intent: {
+            type: "STRING",
+            description: "Optional retrieval profile: tutor, drill, studio_remediate, studio_problems, studio_verify_ga, or synth_verify.",
+          },
+          outcomeFilter: {
+            type: "STRING",
+            description: "Optional outcome filter: BOTTLENECK, SPEED_DRILL, CRUSHED, or WEAK (matches BOTTLENECK + SPEED_DRILL).",
           },
           topK: {
             type: "INTEGER",
@@ -1955,6 +2211,20 @@ export function mergeToolSources(existingSources = [], newSources = []) {
       category: String(raw.category || "KB Tool").slice(0, 60),
       url: String(raw.url || ""),
       relPath: String(raw.relPath || ""),
+      ...(raw.subject ? { subject: String(raw.subject) } : {}),
+      ...(raw.topicKey ? { topicKey: String(raw.topicKey) } : {}),
+      ...(raw.outcome ? { outcome: String(raw.outcome).toUpperCase() } : {}),
+      ...(raw.bestFacet ? { bestFacet: String(raw.bestFacet) } : {}),
+      ...(raw.vecReason ? { vecReason: String(raw.vecReason) } : {}),
+      ...(raw.clauseRisk ? { clauseRisk: Number(raw.clauseRisk) } : {}),
+      ...(raw.riskScore ? { riskScore: Number(raw.riskScore) } : {}),
+      ...(raw.spikeFlagged ? { spikeFlagged: true } : {}),
+      ...(raw.viaGraph ? { viaGraph: true } : {}),
+      ...(raw.graphReason ? { graphReason: String(raw.graphReason) } : {}),
+      ...(Array.isArray(raw.hits) && raw.hits.length ? { hits: raw.hits.slice(0, 8) } : {}),
+      ...(Array.isArray(raw.hooks) && raw.hooks.length ? { hooks: raw.hooks.slice(0, 6) } : {}),
+      ...(Array.isArray(raw.archetypes) && raw.archetypes.length ? { archetypes: raw.archetypes.slice(0, 6) } : {}),
+      ...(Array.isArray(raw.matchedQuestions) && raw.matchedQuestions.length ? { matchedQuestions: raw.matchedQuestions.slice(0, 6) } : {}),
       ...(raw.cduId ? { cduId: String(raw.cduId) } : {}),
       ...(raw.isCoherentUnit
         ? {
@@ -2037,14 +2307,18 @@ export function extractGeminiFunctionCalls(candidateOrResponse) {
   };
 }
 
-export function buildToolInstructionsSection() {
-  return [
+export function buildToolInstructionsSection(role = "worker") {
+  const lines = [
     "### 5-Layer Knowledge Base Tools",
     "- You have live read/search tools over the student's 5-layer KB (`search_kb_hybrid`, `read_topic_mastery`, `read_pack_section`, `get_weak_radar_and_clusters`).",
     "- Whenever the pre-loaded [S#] sources are incomplete, too brief, or you need exact rules/examples from another pack or L1 Topic Mastery, call the relevant tool BEFORE answering instead of guessing.",
     "- When `read_pack_section`, `read_topic_mastery`, or `get_weak_radar_and_clusters` returns a `citeKey` (for example `S4`), cite that exact `[S4]` marker inline in your answer.",
     "- Keep tool calls targeted (typically 1 to 3 calls) and then synthesize a clean, exam-focused answer.",
-  ].join("\n");
+  ];
+  if (role === "coordinator") {
+    lines.push("- In Coordinator or Synthesis mode, prefer `search_kb_hybrid` with `intent: \"synth_verify\"` when verifying factual claims, resolving conflicting figures across sources, or checking missing sub-topics.");
+  }
+  return lines.join("\n");
 }
 
 // =========================================================================
@@ -2966,7 +3240,7 @@ export function createDynamicRetrievalController({
   let settledKey = "";
   let settledSnapshot = null;
   let currentKey = "";
-  let currentMeta = { draftText: "", topicScope: "", pinSig: "" };
+  let currentMeta = { draftText: "", topicScope: "", pinSig: "", intent: "", outcomeFilter: "" };
   let phase = "idle";
   let lastError = "";
   let disposed = false;
@@ -2980,6 +3254,8 @@ export function createDynamicRetrievalController({
         key: currentKey,
         draftText: currentMeta.draftText,
         topicScope: currentMeta.topicScope,
+        intent: currentMeta.intent,
+        outcomeFilter: currentMeta.outcomeFilter,
         settledKey,
         hasSettledSnapshot: Boolean(settledSnapshot && settledKey === currentKey),
         error: lastError,
@@ -3007,12 +3283,12 @@ export function createDynamicRetrievalController({
     }
   };
 
-  const buildKey = (draftText, topicScope, pinSig) => {
+  const buildKey = (draftText, topicScope, pinSig, intent = "", outcomeFilter = "") => {
     const norm = normalizeDynamicDraftQuery(draftText);
-    return `${norm.retrieveQuery}::${String(topicScope || "").trim()}::${String(pinSig || "").trim()}`;
+    return `${norm.retrieveQuery}::${String(topicScope || "").trim()}::${String(pinSig || "").trim()}::${String(intent || "").trim()}::${String(outcomeFilter || "").trim()}`;
   };
 
-  const executeRun = async ({ rawText, topicScope, pinSig, mode, mySeq, targetKey }) => {
+  const executeRun = async ({ rawText, topicScope, pinSig, intent = "", outcomeFilter = "", mode, mySeq, targetKey }) => {
     abortInFlight();
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     activeAbort = ctrl;
@@ -3025,6 +3301,8 @@ export function createDynamicRetrievalController({
           mode,
           signal,
           seq: mySeq,
+          ...(intent ? { intent } : {}),
+          ...(outcomeFilter ? { outcomeFilter } : {}),
         });
         if (disposed || mySeq !== seq || signal?.aborted || currentKey !== targetKey) {
           return { stale: true, result: null };
@@ -3058,13 +3336,21 @@ export function createDynamicRetrievalController({
     return promise;
   };
 
-  const onDraftChange = (rawText = "", { topicScope = "", pinSig = "", immediate = false } = {}) => {
+  const onDraftChange = (rawText = "", { topicScope = "", pinSig = "", intent = "", outcomeFilter = "", immediate = false } = {}) => {
     if (disposed) return null;
     const norm = normalizeDynamicDraftQuery(rawText);
-    const targetKey = buildKey(rawText, topicScope, pinSig);
+    const cleanIntent = String(intent || "").trim();
+    const cleanOutcome = String(outcomeFilter || "").trim();
+    const targetKey = buildKey(rawText, topicScope, pinSig, cleanIntent, cleanOutcome);
     const sameDraft = targetKey === currentKey;
 
-    currentMeta = { draftText: String(rawText || ""), topicScope: String(topicScope || ""), pinSig: String(pinSig || "") };
+    currentMeta = {
+      draftText: String(rawText || ""),
+      topicScope: String(topicScope || ""),
+      pinSig: String(pinSig || ""),
+      intent: cleanIntent,
+      outcomeFilter: cleanOutcome,
+    };
 
     if (sameDraft && settledSnapshot && settledKey === targetKey && !immediate) {
       setPhase("ready");
@@ -3082,44 +3368,46 @@ export function createDynamicRetrievalController({
         setPhase("typing_short");
       }
       if (!norm.raw || (!norm.shouldFastRetrieve && norm.isSlashCommand)) {
-        return executeRun({ rawText: "", topicScope, pinSig, mode: "fast", mySeq, targetKey });
+        return executeRun({ rawText: "", topicScope, pinSig, intent: cleanIntent, outcomeFilter: cleanOutcome, mode: "fast", mySeq, targetKey });
       }
       if (topicScope) {
         fastTimer = setTimeoutFn(() => {
           fastTimer = null;
           if (disposed || mySeq !== seq || currentKey !== targetKey) return;
-          executeRun({ rawText: "", topicScope, pinSig, mode: "fast", mySeq, targetKey });
+          executeRun({ rawText: "", topicScope, pinSig, intent: cleanIntent, outcomeFilter: cleanOutcome, mode: "fast", mySeq, targetKey });
         }, fastDebounceMs);
       }
       return { scheduled: Boolean(topicScope), key: targetKey, seq: mySeq };
     }
 
     if (immediate) {
-      return executeRun({ rawText: norm.retrieveQuery, topicScope, pinSig, mode: "hybrid", mySeq, targetKey });
+      return executeRun({ rawText: norm.retrieveQuery, topicScope, pinSig, intent: cleanIntent, outcomeFilter: cleanOutcome, mode: "hybrid", mySeq, targetKey });
     }
 
     setPhase("typing");
     fastTimer = setTimeoutFn(() => {
       fastTimer = null;
       if (disposed || mySeq !== seq || currentKey !== targetKey) return;
-      executeRun({ rawText: norm.retrieveQuery, topicScope, pinSig, mode: "fast", mySeq, targetKey });
+      executeRun({ rawText: norm.retrieveQuery, topicScope, pinSig, intent: cleanIntent, outcomeFilter: cleanOutcome, mode: "fast", mySeq, targetKey });
     }, fastDebounceMs);
 
     if (norm.shouldHybridRetrieve || topicScope) {
       hybridTimer = setTimeoutFn(() => {
         hybridTimer = null;
         if (disposed || mySeq !== seq || currentKey !== targetKey) return;
-        executeRun({ rawText: norm.retrieveQuery, topicScope, pinSig, mode: "hybrid", mySeq, targetKey });
+        executeRun({ rawText: norm.retrieveQuery, topicScope, pinSig, intent: cleanIntent, outcomeFilter: cleanOutcome, mode: "hybrid", mySeq, targetKey });
       }, hybridDebounceMs);
     }
 
     return { scheduled: true, key: targetKey, seq: mySeq };
   };
 
-  const ensureReadyForSubmit = async (rawText = "", { topicScope = "", pinSig = "", forceFresh = false } = {}) => {
+  const ensureReadyForSubmit = async (rawText = "", { topicScope = "", pinSig = "", intent = "", outcomeFilter = "", forceFresh = false } = {}) => {
     const norm = normalizeDynamicDraftQuery(rawText);
     const effectiveQuery = norm.retrieveQuery || "";
-    const targetKey = buildKey(rawText, topicScope, pinSig);
+    const cleanIntent = String(intent || "").trim();
+    const cleanOutcome = String(outcomeFilter || "").trim();
+    const targetKey = buildKey(rawText, topicScope, pinSig, cleanIntent, cleanOutcome);
 
     if (!forceFresh && settledSnapshot && settledKey === targetKey) {
       return settledSnapshot;
@@ -3138,7 +3426,13 @@ export function createDynamicRetrievalController({
       }
     }
 
-    currentMeta = { draftText: String(rawText || ""), topicScope: String(topicScope || ""), pinSig: String(pinSig || "") };
+    currentMeta = {
+      draftText: String(rawText || ""),
+      topicScope: String(topicScope || ""),
+      pinSig: String(pinSig || ""),
+      intent: cleanIntent,
+      outcomeFilter: cleanOutcome,
+    };
     currentKey = targetKey;
     seq += 1;
     const mySeq = seq;
@@ -3146,10 +3440,15 @@ export function createDynamicRetrievalController({
     abortInFlight();
 
     const mode = effectiveQuery || topicScope ? "hybrid" : "fast";
-    const runRes = await executeRun({ rawText: effectiveQuery, topicScope, pinSig, mode, mySeq, targetKey });
+    const runRes = await executeRun({ rawText: effectiveQuery, topicScope, pinSig, intent: cleanIntent, outcomeFilter: cleanOutcome, mode, mySeq, targetKey });
     if (runRes?.result) return runRes.result;
     if (settledSnapshot && settledKey === targetKey) return settledSnapshot;
-    return runRetrieve(effectiveQuery, topicScope, { mode, seq: mySeq });
+    return runRetrieve(effectiveQuery, topicScope, {
+      mode,
+      seq: mySeq,
+      ...(cleanIntent ? { intent: cleanIntent } : {}),
+      ...(cleanOutcome ? { outcomeFilter: cleanOutcome } : {}),
+    });
   };
 
   const invalidate = () => {
@@ -3854,7 +4153,12 @@ export function buildCoordinatorRetrievalGrounding({
       const span = cdu && Array.isArray(cdu.partRange)
         ? ` [CDU parts ${cdu.partRange[0]}-${cdu.partRange[1]}]`
         : "";
-      return `- [Hit ${i + 1}] ${r.title || "Study Unit"} (${r.category || "KB"} · ${topicPart}${span})${qPreview}`;
+      const signals = [];
+      if (r.outcome) signals.push(`Out:${r.outcome}`);
+      if (r.viaGraph) signals.push(r.graphReason ? `Graph:${r.graphReason}` : "1-Hop Graph");
+      if (r.vecReason) signals.push(r.vecReason);
+      const sigStr = signals.length ? ` · ${signals.join(" · ")}` : "";
+      return `- [Hit ${i + 1}] ${r.title || "Study Unit"} (${r.category || "KB"} · ${topicPart}${span}${sigStr})${qPreview}`;
     });
     sections.push(`Matching KB Evidence (${hits.length} hits):\n${hitLines.join("\n")}`);
   }

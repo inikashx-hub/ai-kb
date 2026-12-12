@@ -254,3 +254,119 @@ test('executeKbToolCore handles all 4 tools, ensureReady, CDU sibling stitching,
     err => err?.name === 'AbortError'
   );
 });
+
+test('Phase 1: search_kb_hybrid & read_pack_section forward intent/subject/outcomeFilter and preserve rich metadata', async () => {
+  const urlBn = 'https://cdn.example/_ai_bundles/packs/quant/si-bn-p1.md';
+  const urlCr = 'https://cdn.example/_ai_bundles/packs/quant/si-cr-p1.md';
+  const shard = {
+    shard_key: 'sbi-po/quant/si-ci',
+    items: [
+      {
+        doc_id: 'chats/si-bn.md',
+        url: urlBn,
+        topic_key: 'sbi-po/quant/si-ci',
+        subject: 'quant',
+        kind: 'subtopic',
+        outcome: 'BOTTLENECK',
+        hooks: ['Never add simple percentages in 2-year compounding'],
+        archetypes: ['Installments', 'Difference Shortcut'],
+        title: 'SI CI Bottleneck Traps [Part 1/1]',
+        part_idx: 1,
+        total_parts: 1,
+        concepts: ['compound', 'interest', 'trap'],
+        questions: ['How to avoid slab trap in CI?'],
+        body_vocab: 'compound*4 interest*4 trap*3 slab',
+        tok_len: 110,
+      },
+      {
+        doc_id: 'chats/si-cr.md',
+        url: urlCr,
+        topic_key: 'sbi-po/quant/si-ci',
+        subject: 'quant',
+        kind: 'subtopic',
+        outcome: 'CRUSHED',
+        hooks: ['Base formula check'],
+        archetypes: ['Drill'],
+        title: 'SI CI Crushed Review [Part 1/1]',
+        part_idx: 1,
+        total_parts: 1,
+        concepts: ['compound', 'interest'],
+        questions: ['Basic CI calculation?'],
+        body_vocab: 'compound*3 interest*3 basic',
+        tok_len: 90,
+      },
+    ],
+  };
+
+  const adapters = {
+    loadPackText: async (u) => (u === urlBn ? '# Bottleneck Pack\nSlab trap explained clearly.' : '# Crushed Pack\nBasic CI.'),
+    getLoadedShards: () => [shard],
+    pipelineAdapters: {
+      isAborted: () => false,
+      loadBootstrap: async () => ({
+        catalog: {
+          topics: [{ topic_key: 'sbi-po/quant/si-ci', idx_path: 'idx/si.json', title: 'SI & CI', subject: 'quant' }],
+          general_shards: [],
+          topic_graph: {},
+        },
+        fdeRouter: null,
+        fdeTables: null,
+        sessions: [],
+      }),
+      loadShards: async () => {},
+      getShard: (k) => (k === 'idx/si.json' ? shard : null),
+      getVecShard: () => null,
+      embedQuery: async () => [],
+      filterCandidates: async () => null,
+    },
+  };
+
+  const ctx = { citedSources: [], filterEnabled: false };
+  const res = await executeKbToolCore(
+    'search_kb_hybrid',
+    {
+      query: 'compound interest',
+      intent: 'studio_remediate',
+      subject: 'quant',
+      outcomeFilter: 'BOTTLENECK',
+      topK: 4,
+    },
+    ctx,
+    adapters
+  );
+
+  assert.equal(res.toolResult.intent, 'studio_remediate');
+  assert.equal(res.toolResult.subject, 'quant');
+  assert.equal(res.toolResult.outcomeFilter, 'BOTTLENECK');
+  assert.equal(res.toolResult.results.length, 1);
+  assert.equal(res.toolResult.results[0].outcome, 'BOTTLENECK');
+  assert.equal(res.toolResult.results[0].hooks[0], 'Never add simple percentages in 2-year compounding');
+  assert.ok(Array.isArray(res.toolResult.results[0].hits));
+  assert.equal(res.toolResult.coherentUnits[0].outcome, 'BOTTLENECK');
+  assert.ok(Array.isArray(res.toolResult.coherentUnits[0].matchedQuestions));
+
+  const pack = await executeKbToolCore('read_pack_section', { urlOrDocId: urlBn, query: 'slab trap' }, ctx, adapters);
+  assert.equal(pack.toolResult.found, true);
+  assert.equal(pack.toolResult.outcome, 'BOTTLENECK');
+  assert.equal(pack.toolResult.topicKey, 'sbi-po/quant/si-ci');
+  assert.equal(pack.addedSources[0].outcome, 'BOTTLENECK');
+  assert.equal(pack.addedSources[0].hooks[0], 'Never add simple percentages in 2-year compounding');
+  assert.equal(pack.addedSources[0].matchedQuestions[0], 'How to avoid slab trap in CI?');
+
+  const synthDefault = await executeKbToolCore(
+    'search_kb_hybrid',
+    { query: 'compound interest', topK: 3 },
+    { citedSources: [], filterEnabled: false, defaultIntent: 'synth_verify' },
+    adapters
+  );
+  assert.equal(synthDefault.toolResult.intent, 'synth_verify');
+
+  const explicitOverride = await executeKbToolCore(
+    'search_kb_hybrid',
+    { query: 'compound interest', intent: 'studio_remediate', topK: 3 },
+    { citedSources: [], filterEnabled: false, defaultIntent: 'synth_verify' },
+    adapters
+  );
+  assert.equal(explicitOverride.toolResult.intent, 'studio_remediate');
+});
+

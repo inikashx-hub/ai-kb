@@ -13,6 +13,7 @@ import {
 import {
   KB_TOOL_NAMES,
   buildToolInstructionsSection,
+  formatProjectSourcePromptHeader,
   getKbToolDeclarations,
 } from "../../web/lib/project-core.mjs";
 import {
@@ -485,7 +486,7 @@ function buildTutorSystemInstruction({ instructions, projectMemory, sources, con
     "If you uncover a reusable cross-thread rule or blind spot, optionally emit <kb-memory>- Concise takeaway</kb-memory>.",
   ];
   if (toolsEnabled && threadRole !== "side") {
-    parts.push("\n" + buildToolInstructionsSection());
+    parts.push("\n" + buildToolInstructionsSection(threadRole));
   }
   if (threadRole === "side") {
     parts.push("Side-Thread (/btw) Mode: answer crisply in 3-6 lines.");
@@ -509,7 +510,11 @@ function buildTutorSystemInstruction({ instructions, projectMemory, sources, con
     parts.push("\n### Loaded Project Knowledge Sources");
     for (const s of sources.slice(0, 12)) {
       if (!s?.text) continue;
-      parts.push(`\n[${s.citeKey || "S1"}] ${s.title || "Source"}\n${String(s.text).slice(0, 10000)}`);
+      const header = formatProjectSourcePromptHeader(
+        { ...s, citeKey: s.citeKey || "S1", title: s.title || "Source" },
+        { includeCategory: true }
+      );
+      parts.push(`\n${header}\n${String(s.text).slice(0, 10000)}`);
     }
   }
   if (Array.isArray(conflicts) && conflicts.length) {
@@ -1881,6 +1886,7 @@ export class WorkspaceDO {
     const sources = Array.isArray(addedSources) ? [...addedSources] : [];
     const toolCtx = {
       topicScope: String(topicScope || ""),
+      defaultIntent: threadRole === "coordinator" || kind === "synthesize" ? "synth_verify" : "tutor",
       filterEnabled: filterEnabled !== false,
       abortSignal: signal || null,
       citedSources: Array.isArray(citedSources) ? citedSources.map((s) => ({ ...s })) : [...sources],
@@ -2196,7 +2202,9 @@ export class WorkspaceDO {
     const topicScope = String(body.topicScope || "").trim().slice(0, 120);
     const filterEnabled = body.filterEnabled !== false;
     const initialSources = Array.isArray(body.sources) ? body.sources : [];
-    const enableTools = kind === "chat" && body.enableTools !== false && threadRole !== "side";
+    const enableTools = kind === "synthesize"
+      ? body.enableTools === true
+      : (body.enableTools !== false && threadRole !== "side");
 
     let contents;
     let systemInstruction = "";
@@ -2206,6 +2214,7 @@ export class WorkspaceDO {
       systemInstruction = [
         "You are the Chief-of-Staff Project Coordinator for an SBI PO 2027 study workspace.",
         "Synthesize worker outputs into one structured study brief with prioritized next drills.",
+        enableTools ? `\n${buildToolInstructionsSection("coordinator")}` : "",
         body.instructions ? `\n### Project Instructions\n${String(body.instructions).slice(0, 8000)}` : "",
         body.projectMemory ? `\n### Shared Project Memory\n${String(body.projectMemory).slice(0, 6000)}` : "",
       ].filter(Boolean).join("\n");
@@ -2235,12 +2244,12 @@ export class WorkspaceDO {
       });
     }
 
-    const mcpBundle = enableTools
+    const mcpBundle = enableTools && kind === "chat"
       ? this.buildWorkerMcpToolBundle(threadRole)
       : { declarations: [], toolLookup: new Map() };
     const kbDeclarations = enableTools ? getKbToolDeclarations() : [];
 
-    if ((kbDeclarations.length > 0 || mcpBundle.declarations.length > 0) && kind === "chat") {
+    if (kbDeclarations.length > 0 || mcpBundle.declarations.length > 0) {
       try {
         await this.continueWorkerToolLoop({
           jobId,
