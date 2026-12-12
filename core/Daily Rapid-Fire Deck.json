@@ -1,0 +1,54 @@
+{
+  "date": "2026-12-12",
+  "model": "gemini-4-hydrogen:high",
+  "items": [
+    {
+      "id": "sbi-int-01",
+      "category": "Motivation & Career Fit",
+      "title": "Why SBI PO Over Other Careers or Private Banks?",
+      "framework": "Scale-Stability-Service Triangle (30-second pitch: Institutional Reach + Structured Growth + Grassroots Impact)",
+      "prompt": "You are starting a long preparation journey for SBI PO 2027. Why choose a Public Sector Bank like SBI—with frequent rural transfers and high operational pressure—over a fast-track private bank role or SSC/regulatory exams?",
+      "sample_opener": "Sir/Ma'am, SBI offers a rare combination of sovereign-backed scale and meritocratic career progression that very few institutions match. While private banks offer speed, SBI lets a young Probationary Officer manage real credit underwriting and financial inclusion at the grassroots within the first few years, building leadership under pressure."
+    },
+    {
+      "id": "sbi-int-02",
+      "category": "Banking & Monetary Policy",
+      "title": "Inflation vs. Growth Dilemma in RBI Policy",
+      "framework": "Dual-Mandate Balance (Headline CPI vs. Core Inflation -> Repo Transmission -> Credit Demand Impact)",
+      "prompt": "If food inflation remains volatile while industrial credit demand starts slowing down, how should the RBI balance rate cuts versus holding the Repo rate, and how does that affect an SBI branch's loan book?",
+      "sample_opener": "Sir/Ma'am, under its flexible inflation-targeting mandate, the RBI cannot ignore persistent food inflation because it risks unanchoring household inflation expectations. At the branch level, holding the Repo rate keeps external benchmark-linked lending rates firm, which protects net interest margins but requires us to focus on working-capital efficiency for MSME borrowers."
+    },
+    {
+      "id": "sbi-int-03",
+      "category": "Situational & Ethical Judgment",
+      "title": "KYC Compliance vs. Urgent Customer Distress",
+      "framework": "Policy Integrity + Empathetic De-escalation (Acknowledge Emotion -> Cite Non-Negotiable Regulatory Guardrail -> Offer Legitimate Workaround)",
+      "prompt": "Imagine you are an Assistant Manager at a semi-urban SBI branch. A long-standing elderly pensioner wants an urgent high-value account modification without valid biometric/KYC documents and asks you to 'adjust just for today.' How do you handle this?",
+      "sample_opener": "Sir/Ma'am, my first step would be to seat the gentleman comfortably and acknowledge his urgency so he feels heard rather than dismissed. While I cannot bypass RBI KYC norms under any circumstance—because compliance protects both the customer from fraud and the bank from regulatory risk—I would immediately check alternative officially valid documents or arrange doorstep banking support if eligible."
+    },
+    {
+      "id": "sbi-ge-04",
+      "category": "Group Exercise (GE) Prioritization",
+      "title": "Digital Banking Units vs. Brick-and-Mortar Branches",
+      "framework": "Cost-Access-Trust Matrix (Segment by Customer Literacy, Transaction Complexity, and Unit Economics)",
+      "prompt": "In your Group Exercise, SBI has a fixed expansion budget for an aspirational district. Should the bank prioritize 10 Digital Banking Units (DBUs) and BC points, or 2 full-fledged physical branches? State your opening stance.",
+      "sample_opener": "Thank you, friends. Rather than viewing digital and physical channels as competing choices, I propose a hub-and-spoke allocation: one full-fledged branch as the credit-underwriting and trust hub, paired with five to six low-cost Business Correspondent and DBU touchpoints to capture high-frequency deposits and payments."
+    },
+    {
+      "id": "sbi-int-05",
+      "category": "Self-Awareness & Resilience",
+      "title": "Managing a 246-Day Foundation Marathon",
+      "framework": "Process-over-Outcome Loop (Baseline Audit -> Mistake Tagging -> Spaced Revision)",
+      "prompt": "Most aspirants burn out or lose direction when starting preparation eight months before Prelims. How do you plan to stay objective and measure genuine improvement before mock scores stabilize?",
+      "sample_opener": "Sir/Ma'am, early preparation often fails when students chase mock volume without fixing underlying reasoning or calculation habits. I treat the first phase as concept calibration—logging why an error happened, whether it was a reading trap or a conceptual gap, and revisiting those specific weaknesses on a scheduled cycle so progress stays measurable."
+    },
+    {
+      "id": "sbi-conv-06",
+      "category": "Conversation Initiation & Communication",
+      "title": "Pitching Digital Safety to a First-Time Rural Customer",
+      "framework": "Relatable Analogy + 1 Actionable Habit (Keep jargon zero; connect to physical cash safety)",
+      "prompt": "Initiate a friendly 45-second conversation with a small vegetable vendor who is hesitant to use YONO/UPI because he fears losing money to phone fraud.",
+      "sample_opener": "Namaste Kaka, I completely understand why you prefer keeping cash in your pocket where you can count it. Think of UPI like a locked cash box where only your 4-digit key can open it—as long as you never share your PIN or click unknown links, nobody can take a single rupee, and every sale goes straight into your bank account earning interest."
+    }
+  ]
+}

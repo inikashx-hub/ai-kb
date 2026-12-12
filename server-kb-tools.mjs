@@ -1,0 +1,312 @@
+import fs from 'fs';
+import path from 'path';
+import {
+  ballCarving,
+  buildMuveraProjectionTables,
+  centerQueryVecs,
+  decomposeQueryClauses,
+} from './web/lib/search-core.mjs';
+import {
+  executeKbToolCore,
+  extractRelPathFromUrl as extractRelPathCore,
+} from './web/lib/kb-tools-core.mjs';
+
+const kbCacheByRoot = new Map();
+
+function getRootState(rootDir) {
+  const realRoot = fs.realpathSync(rootDir);
+  if (!kbCacheByRoot.has(realRoot)) {
+    kbCacheByRoot.set(realRoot, {
+      realRoot,
+      catalog: null,
+      dataJson: null,
+      fdeRouter: null,
+      fdeTables: null,
+      shards: new Map(),
+      vecShards: new Map(),
+      queryVecCache: new Map(),
+      packs: new Map(),
+    });
+  }
+  return kbCacheByRoot.get(realRoot);
+}
+
+function readAllowedFile(realRoot, relPath) {
+  if (typeof relPath !== 'string' || !relPath.trim()) return '';
+  const cleaned = relPath.trim().replace(/^\/+/, '').replace(/\\/g, '/');
+  const resolved = path.resolve(realRoot, cleaned);
+  if (!fs.existsSync(resolved)) return '';
+  let realTarget;
+  try {
+    realTarget = fs.realpathSync(resolved);
+  } catch {
+    return '';
+  }
+  const allowedDirs = ['_ai_bundles', 'core', 'distilled', 'tracker'].map(d =>
+    path.resolve(realRoot, d)
+  );
+  const isMentor = realTarget === path.resolve(realRoot, 'mentor-profile.md');
+  const isAllowed = isMentor || allowedDirs.some(d => realTarget.startsWith(d + path.sep));
+  if (!isAllowed) return '';
+  try {
+    const st = fs.statSync(realTarget);
+    const maxBytes = realTarget.endsWith('.json') ? 6_000_000 : 1_500_000;
+    if (!st.isFile() || st.size > maxBytes) return '';
+    return fs.readFileSync(realTarget, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+function loadEmbeddedKbData(state) {
+  if (state.dataJson) return state.dataJson;
+  try {
+    const htmlPath = path.join(state.realRoot, 'index.html');
+    if (fs.existsSync(htmlPath)) {
+      const html = fs.readFileSync(htmlPath, 'utf8');
+      const m = html.match(/<script\s+id=["']kb-data["'][^>]*>([\s\S]*?)<\/script>/i);
+      if (m && m[1]) {
+        state.dataJson = JSON.parse(m[1]);
+        return state.dataJson;
+      }
+    }
+  } catch {}
+  state.dataJson = {};
+  return state.dataJson;
+}
+
+function loadCatalog(state) {
+  if (state.catalog) return state.catalog;
+  const raw = readAllowedFile(state.realRoot, '_ai_bundles/idx/catalog.json');
+  if (raw) {
+    try {
+      state.catalog = JSON.parse(raw);
+      return state.catalog;
+    } catch {}
+  }
+  state.catalog = { topics: [], general_shards: [], global_df: {}, total_units: 0 };
+  return state.catalog;
+}
+
+function loadShard(state, relPath) {
+  if (!relPath) return null;
+  const clean = String(relPath).replace(/^\/+/, '');
+  if (state.shards.has(clean)) return state.shards.get(clean);
+  const raw = readAllowedFile(state.realRoot, clean);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    state.shards.set(clean, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function loadFdeRouter(state, catalog) {
+  if (state.fdeRouter) return state.fdeRouter;
+  const fdePath = catalog?.fde_router || '_ai_bundles/vecs/fde-router.json';
+  const raw = readAllowedFile(state.realRoot, fdePath);
+  if (!raw) {
+    state.fdeRouter = { entries: [] };
+    return state.fdeRouter;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    state.fdeRouter = parsed;
+    state.fdeTables = buildMuveraProjectionTables(parsed);
+    return state.fdeRouter;
+  } catch {
+    state.fdeRouter = { entries: [] };
+    return state.fdeRouter;
+  }
+}
+
+function loadVecShard(state, relPath) {
+  if (!relPath) return null;
+  const clean = String(relPath).replace(/^\/+/, '');
+  if (state.vecShards.has(clean)) return state.vecShards.get(clean);
+  const raw = readAllowedFile(state.realRoot, clean);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    state.vecShards.set(clean, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function embedQueryClausesServer(state, query, ctx, signal = null) {
+  const clean = String(query || '').trim();
+  if (!clean || signal?.aborted || ctx?.abortSignal?.aborted) return null;
+  if (typeof ctx?.embedClauses !== 'function') return null;
+
+  const cacheKey = clean.toLowerCase();
+  if (state.queryVecCache.has(cacheKey)) {
+    return state.queryVecCache.get(cacheKey);
+  }
+  try {
+    const clauses = decomposeQueryClauses(clean);
+    const vecs = await ctx.embedClauses(clauses);
+    if (signal?.aborted || ctx?.abortSignal?.aborted) return null;
+    if (Array.isArray(vecs) && vecs.length > 0) {
+      const centered = centerQueryVecs(vecs, state.fdeTables?.meanVec || null);
+      const carved = ballCarving(centered, 0.85);
+      if (state.queryVecCache.size >= 60) {
+        const firstKey = state.queryVecCache.keys().next().value;
+        state.queryVecCache.delete(firstKey);
+      }
+      state.queryVecCache.set(cacheKey, carved);
+      return carved;
+    }
+  } catch {}
+  return null;
+}
+
+export function extractRelPathFromUrl(rawUrl, b2BaseUrl = '') {
+  return extractRelPathCore(rawUrl, b2BaseUrl);
+}
+
+async function loadPackContent(state, urlOrRel, b2BaseUrl = '', signal = null) {
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+  }
+  const rawInput = String(urlOrRel || '').trim();
+  if (!rawInput) return '';
+  if (state.packs.has(rawInput)) return state.packs.get(rawInput);
+
+  const rel = extractRelPathCore(rawInput, b2BaseUrl);
+  if (rel) {
+    const localText = readAllowedFile(state.realRoot, rel);
+    if (localText) {
+      state.packs.set(rawInput, localText);
+      return localText;
+    }
+  }
+
+  const candidateUrls = [];
+  if (/^https?:\/\//i.test(rawInput)) candidateUrls.push(rawInput);
+  const b2 = String(b2BaseUrl || '').trim().replace(/\/+$/, '');
+  if (rel && b2) candidateUrls.push(`${b2}/${rel}`);
+
+  for (const remoteUrl of Array.from(new Set(candidateUrls))) {
+    if (signal?.aborted) {
+      throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+    }
+    const timeoutSig = AbortSignal.timeout(4500);
+    const fetchSignal =
+      signal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([signal, timeoutSig])
+        : signal || timeoutSig;
+    try {
+      const resp = await fetch(remoteUrl, { signal: fetchSignal });
+      if (resp.ok) {
+        const text = await resp.text();
+        if (text) {
+          state.packs.set(rawInput, text);
+          return text;
+        }
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError' && signal?.aborted) throw err;
+    }
+  }
+  return '';
+}
+
+export async function executeServerKbTool(name, args = {}, ctx = {}) {
+  const rootDir = ctx.rootDir || process.cwd();
+  const state = getRootState(rootDir);
+  const catalog = loadCatalog(state);
+  const kbData = loadEmbeddedKbData(state);
+  const b2BaseUrl = String(kbData.b2_base_url || '');
+  const abortSignal = ctx?.abortSignal || null;
+
+  const adapters = {
+    b2BaseUrl,
+    activeExam: String(ctx?.activeExam || ''),
+    extractRelPath: u => extractRelPathCore(u, b2BaseUrl),
+    pipelineAdapters: {
+      isAborted: () => Boolean(abortSignal?.aborted),
+      loadBootstrap: () => {
+        const fdeRouter = loadFdeRouter(state, catalog);
+        return {
+          catalog,
+          fdeRouter,
+          fdeTables: state.fdeTables,
+          sessions: kbData.sessions || catalog.sessions || [],
+        };
+      },
+      embedQuery: ({ query: q, signal }) => embedQueryClausesServer(state, q, ctx, signal),
+      loadShards: (descriptors, { loadVecs }) => {
+        for (const d of descriptors) {
+          if (d?.idx_path) loadShard(state, d.idx_path);
+          if (loadVecs && d?.vecs_path) loadVecShard(state, d.vecs_path);
+        }
+      },
+      getShard: p => loadShard(state, p),
+      getVecShard: p => loadVecShard(state, p),
+      filterCandidates:
+        typeof ctx?.filterCandidates === 'function'
+          ? ({ query: fq, intent, payloadCandidates, signal }) =>
+              ctx.filterCandidates({
+                query: fq,
+                intent,
+                candidates: payloadCandidates,
+                isAborted: () => Boolean(signal?.aborted || abortSignal?.aborted),
+              })
+          : null,
+    },
+    getTopics: () =>
+      Array.isArray(kbData.topics) && kbData.topics.length
+        ? kbData.topics
+        : Array.isArray(catalog.topics)
+        ? catalog.topics
+        : [],
+    loadPackText: (targetUrl, opts = {}) =>
+      loadPackContent(state, targetUrl, b2BaseUrl, opts?.signal || abortSignal),
+    loadMasteryMarkdown: (matched, opts = {}) =>
+      loadPackContent(state, matched.l1_rel_path || matched.l1_url || '', b2BaseUrl, opts?.signal || abortSignal),
+    getLoadedShards: () => Array.from(state.shards.values()),
+    loadShardsForLookup: () => {
+      const allShardMeta = [
+        ...(catalog.topics || []).map(t => ({ idx_path: t.idx_path })),
+        ...(catalog.general_shards || []).map(s => ({ idx_path: s.idx_path })),
+      ];
+      const loaded = [];
+      for (const sm of allShardMeta) {
+        if (!sm?.idx_path) continue;
+        const clean = String(sm.idx_path).replace(/^\/+/, '');
+        if (state.shards.has(clean)) continue;
+        const sh = loadShard(state, clean);
+        if (sh) loaded.push(sh);
+      }
+      return loaded;
+    },
+    getRadarData: ({ subjectFilter = '' } = {}) => {
+      const journey = kbData.journey && typeof kbData.journey === 'object' ? kbData.journey : {};
+      const clusters = Array.isArray(kbData.semantic_clusters) ? kbData.semantic_clusters : [];
+      const semanticClusters = clusters
+        .filter(c => {
+          if (!subjectFilter) return true;
+          const hay = `${c.label || ''} ${(c.subjects || []).join(' ')} ${(c.concepts || []).join(' ')}`.toLowerCase();
+          return hay.includes(subjectFilter);
+        })
+        .slice(0, 6)
+        .map(c => ({
+          label: c.label || c.slug || 'Cluster',
+          subjects: c.subjects || [],
+          concepts: (c.concepts || []).slice(0, 6),
+          url: c.url || '',
+        }));
+      const topTopics = (Array.isArray(journey.top_topics) ? journey.top_topics : []).slice(0, 8);
+      const mistakes = (Array.isArray(journey.mistakes) ? journey.mistakes : [])
+        .filter(m => !subjectFilter || String(m.subject || '').toLowerCase().includes(subjectFilter))
+        .slice(0, 10);
+      return { topTopics, mistakes, semanticClusters };
+    },
+  };
+
+  return executeKbToolCore(name, args, ctx, adapters);
+}

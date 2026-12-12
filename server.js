@@ -1,0 +1,4361 @@
+import express from 'express';
+import http from 'http';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { WebSocketServer, WebSocket } from 'ws';
+import {
+  Behavior,
+  GoogleGenAI,
+  InteractionStatus,
+  Modality,
+  ThinkingLevel,
+  Type,
+} from '@google/genai';
+import {
+  DEFAULT_PRIMARY_TEXT_MODEL,
+  DEFAULT_FALLBACK_TEXT_MODELS,
+  resolveThinkingLevelForModel,
+  collectGeminiApiKeys,
+  shouldRotateGeminiKey,
+  isKeyAuthOrDisabledError,
+  isModelWideOverloadError,
+  isModelUnavailableError,
+  isVertexExpressKey,
+  unwrapGeminiError,
+  formatGeminiError,
+  buildTextModelAttemptSequence,
+  findNextCascadeIndex,
+} from './server-keys.mjs';
+import {
+  buildAudioRubricRequest,
+  normalizeAudioMimeType,
+  parseAudioRubricAnswers,
+  validateBlitzPayload,
+  validateSingleAudioPayload,
+} from './lib/decisions.js';
+import {
+  buildCoordinatorRetrievalGrounding,
+  buildRoleFallbackModels,
+  buildToolInstructionsSection,
+  extractGeminiFunctionCalls,
+  formatProjectSourcePromptHeader,
+  getKbToolDeclarations,
+  makeThreadUid,
+  normalizeRoleThinkingLevel,
+  normalizeRoutableModelId,
+  validateEdgeRelayTargetUrl,
+} from './web/lib/project-core.mjs';
+import {
+  buildMcpGeminiToolDeclarations,
+  buildMcpWriteApprovalRequest,
+  formatMcpToolResultAsCitation,
+} from './web/lib/mcp-core.mjs';
+import {
+  validateEditedToolArgs,
+  verifyCookieRequestOrigin,
+} from './web/lib/duet-core.mjs';
+import {
+  buildDualOrderFilterPayloads,
+  fuseDualOrderFilterVerdicts,
+} from './web/lib/search-core.mjs';
+import { executeServerKbTool } from './server-kb-tools.mjs';
+import { createBackgroundJobStore, isValidBackgroundJobId } from './server-jobs.mjs';
+import { createMcpRegistry } from './server-mcp.mjs';
+import { createLocalEdgeRouter } from './server-edge.mjs';
+import {
+  WORKSPACE_OAUTH_SCOPES,
+  WORKSPACE_SLOTS,
+  buildWorkspaceWriteApprovalRequest,
+  executeMorningBriefSync,
+  executeWorkspaceProxyAction,
+  executeWorkspaceTool,
+  extractTransientWorkspaceTokens,
+  getWorkspaceToolDeclarations,
+  isWorkspaceTool,
+  isWorkspaceWriteTool,
+} from './web/lib/workspace-core.mjs';
+import {
+  buildWebInteractiveApprovalRequest,
+  formatWebCitationSource,
+  getWebRunnerToolDeclarations,
+  isWebInteractiveTool,
+  isWebRunnerTool,
+} from './web/lib/web-runner-core.mjs';
+import {
+  detectBrowserCapability,
+  runWebBrowseExtract,
+  runWebInteractiveStep,
+} from './server-browser.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_REAL = fs.realpathSync(__dirname);
+
+const ALLOWED_KB_DIRS = ['_ai_bundles', 'core', 'distilled'].map(d =>
+  path.resolve(ROOT_REAL, d)
+);
+const MENTOR_PROFILE_PATH = path.resolve(ROOT_REAL, 'mentor-profile.md');
+
+let preferredKeyIndex = 0;
+const unavailableModels = new Map();
+const overloadedFallbackModels = new Map();
+const pairCooldowns = new Map();
+const disabledKeyCooldowns = new Map();
+let disabledKeyPoolSignature = '';
+const UNAVAILABLE_MODEL_TTL_MS = 10 * 60 * 1000;
+const OVERLOAD_COOLDOWN_TTL_MS = 90 * 1000;
+const KEY_QUOTA_COOLDOWN_TTL_MS = 2 * 60 * 1000;
+const DISABLED_KEY_COOLDOWN_TTL_MS = 60 * 60 * 1000;
+
+function getSkippedModels() {
+  const now = Date.now();
+  const skipped = new Set();
+  for (const [model, expiresAt] of unavailableModels.entries()) {
+    if (expiresAt > now) {
+      skipped.add(model);
+    } else {
+      unavailableModels.delete(model);
+    }
+  }
+  for (const [model, expiresAt] of overloadedFallbackModels.entries()) {
+    if (expiresAt > now) {
+      skipped.add(model);
+    } else {
+      overloadedFallbackModels.delete(model);
+    }
+  }
+  return skipped;
+}
+
+function getCooldownPairs() {
+  const now = Date.now();
+  const cooling = new Set();
+  for (const [pairKey, expiresAt] of pairCooldowns.entries()) {
+    if (expiresAt > now) {
+      cooling.add(pairKey);
+    } else {
+      pairCooldowns.delete(pairKey);
+    }
+  }
+  return cooling;
+}
+
+function syncDisabledKeyPool(keys) {
+  const sig = Array.isArray(keys) ? keys.join('\n') : '';
+  if (sig !== disabledKeyPoolSignature) {
+    disabledKeyCooldowns.clear();
+    pairCooldowns.clear();
+    overloadedFallbackModels.clear();
+    unavailableModels.clear();
+    disabledKeyPoolSignature = sig;
+  }
+}
+
+function getDisabledKeySet(keys) {
+  syncDisabledKeyPool(keys);
+  const now = Date.now();
+  const disabled = new Set();
+  for (const [idx, expiresAt] of disabledKeyCooldowns.entries()) {
+    if (expiresAt > now) {
+      disabled.add(idx);
+    } else {
+      disabledKeyCooldowns.delete(idx);
+    }
+  }
+  return disabled;
+}
+
+function markKeyDisabled(idx) {
+  if (!Number.isInteger(idx)) return;
+  disabledKeyCooldowns.set(idx, Date.now() + DISABLED_KEY_COOLDOWN_TTL_MS);
+}
+
+function clearKeyDisabled(idx) {
+  if (!Number.isInteger(idx)) return;
+  disabledKeyCooldowns.delete(idx);
+}
+
+function markPairCooldown(model, idx) {
+  if (!model || !Number.isInteger(idx)) return;
+  pairCooldowns.set(`${model}:${idx}`, Date.now() + KEY_QUOTA_COOLDOWN_TTL_MS);
+}
+
+function markModelUnavailable(model) {
+  if (!model || model === DEFAULT_PRIMARY_TEXT_MODEL || model === 'gemini-3.1-flash-lite') return;
+  unavailableModels.set(model, Date.now() + UNAVAILABLE_MODEL_TTL_MS);
+}
+
+function markFallbackOverloaded(model) {
+  if (!model || model === DEFAULT_PRIMARY_TEXT_MODEL || model === 'gemini-3.1-flash-lite') return;
+  overloadedFallbackModels.set(model, Date.now() + OVERLOAD_COOLDOWN_TTL_MS);
+}
+
+const THINKING_LEVEL_MAP = {
+  MINIMAL: ThinkingLevel.MINIMAL,
+  LOW: ThinkingLevel.LOW,
+  MEDIUM: ThinkingLevel.MEDIUM,
+  HIGH: ThinkingLevel.HIGH,
+  XHIGH: ThinkingLevel.XHIGH,
+};
+
+function sleepWithAbort(ms, isAborted) {
+  const wait = Number(ms || 0);
+  if (wait <= 0) return Promise.resolve();
+  return new Promise(resolve => {
+    const t = setTimeout(resolve, wait);
+    if (isAborted && isAborted()) {
+      clearTimeout(t);
+      resolve();
+    }
+  });
+}
+
+function getGeminiApiKeys() {
+  return collectGeminiApiKeys(process.env);
+}
+
+function getOrderedKeyEntries(keys, offset = 0) {
+  const n = keys.length;
+  if (!n) return [];
+  const disabledSet = getDisabledKeySet(keys);
+  const step = Number.isInteger(offset) && offset > 0 ? offset : 0;
+  const start = (((preferredKeyIndex + step) % n) + n) % n;
+  const healthy = [];
+  const disabled = [];
+  for (let i = 0; i < n; i++) {
+    const idx = (start + i) % n;
+    const entry = { idx, apiKey: keys[idx] };
+    if (disabledSet.has(idx)) {
+      disabled.push(entry);
+    } else {
+      healthy.push(entry);
+    }
+  }
+  return healthy.length > 0 ? healthy : disabled;
+}
+
+const liveAiClients = new Map();
+
+function createAiClient(apiKey, apiVersion, { useVertex = false } = {}) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) return null;
+  const opts = {
+    apiKey: cleanKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  };
+  if (useVertex && isVertexExpressKey(cleanKey) && apiVersion !== 'v1beta') {
+    opts.vertexai = true;
+  }
+  if (apiVersion) opts.apiVersion = apiVersion;
+  return new GoogleGenAI(opts);
+}
+
+async function embedClausesServer(clauses) {
+  const cleanClauses = (Array.isArray(clauses) ? clauses : [])
+    .map(c => String(c || '').trim().slice(0, 600))
+    .filter(Boolean)
+    .slice(0, 6);
+  if (!cleanClauses.length) return [];
+  const keys = getGeminiApiKeys();
+  if (!keys.length) return [];
+  const orderedKeys = getOrderedKeyEntries(keys);
+  for (let pos = 0; pos < orderedKeys.length; pos++) {
+    const { idx, apiKey } = orderedKeys[pos];
+    const ai = createAiClient(apiKey);
+    if (!ai) continue;
+    const runEmbed = async client => {
+      const resp = await client.models.embedContent({
+        model: 'gemini-embedding-2',
+        contents: cleanClauses.map(c => `task: search result | query: ${c}`),
+        config: { outputDimensionality: 256 },
+      });
+      return (resp?.embeddings || []).map(e => e?.values || []).filter(v => v.length === 256);
+    };
+    try {
+      let vectors;
+      try {
+        vectors = await runEmbed(ai);
+      } catch (primaryErr) {
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) throw primaryErr;
+        const vertexAi = createAiClient(apiKey, undefined, { useVertex: true });
+        if (!vertexAi) throw primaryErr;
+        vectors = await runEmbed(vertexAi);
+      }
+      clearKeyDisabled(idx);
+      preferredKeyIndex = idx;
+      return vectors;
+    } catch (err) {
+      if (isKeyAuthOrDisabledError(err)) markKeyDisabled(idx);
+      if (
+        pos + 1 < orderedKeys.length &&
+        (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
+      ) {
+        preferredKeyIndex = orderedKeys[pos + 1].idx;
+        continue;
+      }
+      return [];
+    }
+  }
+  return [];
+}
+
+async function filterCandidatesServer({ query, intent = 'tutor', candidates = [], isAborted = null, timeoutMs = 5500 } = {}) {
+  const cleanQuery = String(query || '').trim().slice(0, 600);
+  const cleanCandidates = (Array.isArray(candidates) ? candidates : [])
+    .slice(0, 8)
+    .map(c => ({
+      id: String(c?.id || '').slice(0, 240),
+      title: String(c?.title || '').slice(0, 140),
+      subject: String(c?.subject || '').slice(0, 60),
+      outcome: String(c?.outcome || '-').slice(0, 32),
+      chamfer: Number(c?.chamfer || 0).toFixed(3),
+      bm25f: Number(c?.bm25f || 0).toFixed(2),
+      matchedQ: String(c?.matchedQ || '').slice(0, 140),
+      hooks: String(c?.hooks || '').slice(0, 160),
+      summary: String(c?.summary || '').slice(0, 220),
+    }))
+    .filter(c => c.id);
+
+  if (!cleanQuery || cleanCandidates.length < 2) {
+    return { keep_ids: [], drop_ids: [], reason: 'insufficient_candidates', modelUsed: 'gemini-3.5-flash-lite', thinkingLevel: 'HIGH' };
+  }
+
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return null;
+  }
+
+  const dual = buildDualOrderFilterPayloads(cleanQuery, cleanCandidates, { intent });
+  const schema = {
+    type: Type.OBJECT,
+    properties: {
+      keep_ids: { type: Type.ARRAY, items: { type: Type.STRING } },
+      drop_ids: { type: Type.ARRAY, items: { type: Type.STRING } },
+      reason: { type: Type.STRING },
+    },
+    required: ['keep_ids', 'drop_ids'],
+  };
+
+  const boundedMs = Math.max(1500, Math.min(12000, Number(timeoutMs) || 5500));
+  const orderedKeys = getOrderedKeyEntries(keys);
+  for (let pos = 0; pos < orderedKeys.length; pos++) {
+    if (isAborted && isAborted()) return null;
+    const { idx, apiKey } = orderedKeys[pos];
+    const ai = createAiClient(apiKey);
+    if (!ai) continue;
+
+    const attemptCtrl = new AbortController();
+    const timer = setTimeout(() => {
+      try {
+        attemptCtrl.abort(new Error(`Filter request timed out after ${boundedMs}ms`));
+      } catch {}
+    }, boundedMs);
+
+    const runPass = async (client, promptText) => {
+      const resp = await client.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: [{ role: 'user', parts: [{ text: promptText }] }],
+        config: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+          abortSignal: attemptCtrl.signal,
+          responseSchema: schema,
+        },
+      });
+      const parsed = JSON.parse(String(resp?.text || '{}').trim() || '{}');
+      return {
+        keep_ids: Array.isArray(parsed.keep_ids) ? parsed.keep_ids.map(x => String(x || '').trim()).filter(Boolean) : [],
+        drop_ids: Array.isArray(parsed.drop_ids) ? parsed.drop_ids.map(x => String(x || '').trim()).filter(Boolean) : [],
+        reason: String(parsed.reason || 'ambiguous_rrf_margin').slice(0, 160),
+      };
+    };
+
+    const runFilter = async client => {
+      const [fwdRes, revRes] = await Promise.allSettled([
+        runPass(client, dual.forward.prompt),
+        runPass(client, dual.reverse.prompt),
+      ]);
+      const fwdVerdict = fwdRes.status === 'fulfilled' ? fwdRes.value : null;
+      const revVerdict = revRes.status === 'fulfilled' ? revRes.value : null;
+      if (!fwdVerdict && !revVerdict) {
+        throw (fwdRes.reason || revRes.reason || new Error('Dual-order filter passes failed'));
+      }
+      const fusedList = fuseDualOrderFilterVerdicts(cleanCandidates, fwdVerdict, revVerdict, { maxPool: cleanCandidates.length });
+      const keptIdSet = new Set(fusedList.map(c => c.id));
+      const keepIds = fusedList.filter(c => c.llmVerified).map(c => c.id);
+      const dropIds = cleanCandidates.map(c => c.id).filter(id => !keptIdSet.has(id));
+      const reason = fusedList[0]?.filterReason || fwdVerdict?.reason || revVerdict?.reason || 'debiased_dual_order_consensus';
+      return {
+        keep_ids: keepIds,
+        drop_ids: dropIds,
+        forward: fwdVerdict,
+        reverse: revVerdict,
+        debiasedConsensus: Boolean(fwdVerdict && revVerdict),
+        reason: String(reason).slice(0, 160),
+        modelUsed: 'gemini-3.5-flash-lite',
+        thinkingLevel: 'HIGH',
+      };
+    };
+
+    try {
+      let result;
+      try {
+        result = await Promise.race([
+          runFilter(ai),
+          new Promise((_, rej) => {
+            attemptCtrl.signal.addEventListener('abort', () => rej(new Error('Filter attempt aborted or timed out')), { once: true });
+          }),
+        ]);
+      } catch (primaryErr) {
+        if (isAborted && isAborted()) return null;
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex = isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) throw primaryErr;
+        const vertexAi = createAiClient(apiKey, undefined, { useVertex: true });
+        if (!vertexAi) throw primaryErr;
+        result = await Promise.race([
+          runFilter(vertexAi),
+          new Promise((_, rej) => {
+            attemptCtrl.signal.addEventListener('abort', () => rej(new Error('Filter attempt aborted or timed out')), { once: true });
+          }),
+        ]);
+      }
+      clearTimeout(timer);
+      clearKeyDisabled(idx);
+      preferredKeyIndex = idx;
+      return result;
+    } catch (err) {
+      clearTimeout(timer);
+      if (isAborted && isAborted()) return null;
+      if (isKeyAuthOrDisabledError(err)) markKeyDisabled(idx);
+      if (
+        pos + 1 < orderedKeys.length &&
+        (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
+      ) {
+        preferredKeyIndex = orderedKeys[pos + 1].idx;
+        continue;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+function getLiveAiClient(apiKey) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) return null;
+  if (!liveAiClients.has(cleanKey)) {
+    liveAiClients.set(
+      cleanKey,
+      new GoogleGenAI({
+        apiKey: cleanKey,
+        apiVersion: 'v1beta',
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      })
+    );
+  }
+  return liveAiClients.get(cleanKey);
+}
+
+function handleDecisionApiError(res, err) {
+  const rawStatus = Number(err?.status || err?.statusCode || err?.code);
+  const status =
+    Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus < 600
+      ? rawStatus
+      : 502;
+  const message = formatGeminiError(err, 'Decisions API request failed.');
+  console.error(`[decisions-api] HTTP ${status}: ${message}`);
+  res.status(status).json({ error: message });
+}
+
+function readAllowedKbFile(relPath) {
+  if (typeof relPath !== 'string' || !relPath.trim()) return '';
+  const cleaned = relPath.trim().replace(/^\/+/, '');
+  const resolved = path.resolve(ROOT_REAL, cleaned);
+  if (!fs.existsSync(resolved)) return '';
+  let realTarget;
+  try {
+    realTarget = fs.realpathSync(resolved);
+  } catch {
+    return '';
+  }
+  const isMentor = realTarget === MENTOR_PROFILE_PATH;
+  const isAllowedDir = ALLOWED_KB_DIRS.some(dir =>
+    realTarget.startsWith(dir + path.sep)
+  );
+  if (!isMentor && !isAllowedDir) return '';
+  try {
+    const stat = fs.statSync(realTarget);
+    if (!stat.isFile() || stat.size > 350_000) return '';
+    return fs.readFileSync(realTarget, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+function getKbToolLayerHint(name) {
+  if (name === 'search_kb_hybrid') return 'BM25F + RRF';
+  if (name === 'read_topic_mastery') return 'L1 Precache';
+  if (name === 'read_pack_section') return 'Local + B2 Pack';
+  if (name === 'get_weak_radar_and_clusters') return 'Semantic + Radar';
+  if (isWorkspaceTool(name)) return 'Google Workspace';
+  if (isWebRunnerTool(name)) return 'Web Browser';
+  return 'KB Tool';
+}
+
+function readPublicFirebaseConfig() {
+  try {
+    const cfgPath = path.join(ROOT_REAL, 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) return null;
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    if (!raw || !raw.apiKey || !raw.authDomain) return null;
+    return {
+      apiKey: String(raw.apiKey),
+      authDomain: String(raw.authDomain),
+      projectId: String(raw.projectId || ''),
+      appId: String(raw.appId || ''),
+      oAuthClientId: String(raw.oAuthClientId || ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
+  const mcpEntry = mcpBundle?.toolLookup?.get(fc?.name);
+  if (mcpEntry && mcpEntry.accessLevel === 'write') {
+    const callId = fc.id || makeThreadUid('tc');
+    const approval = buildMcpWriteApprovalRequest({
+      callId,
+      serverId: mcpEntry.connector.id,
+      serverName: mcpEntry.connector.name,
+      toolName: fc.name,
+      rawToolName: mcpEntry.tool.name,
+      args: fc.args,
+      inputSchema: mcpEntry.tool.inputSchema || null,
+      runtime: 'express',
+    });
+    return {
+      requiresApproval: true,
+      callId,
+      approval,
+      eventSummary: `Awaiting approval: ${mcpEntry.connector.name} · ${mcpEntry.tool.name}`,
+      layerLabel: `MCP Write · ${mcpEntry.connector.name}`,
+      pendingCallMeta: {
+        callId,
+        fc,
+        category: 'mcp',
+        serverId: mcpEntry.connector.id,
+        serverName: mcpEntry.connector.name,
+        rawToolName: mcpEntry.tool.name,
+      },
+    };
+  }
+  if (isWorkspaceWriteTool(fc?.name)) {
+    const callId = fc.id || makeThreadUid('tc');
+    const approval = buildWorkspaceWriteApprovalRequest({
+      callId,
+      toolName: fc.name,
+      args: fc.args || {},
+      topicScope: toolCtx?.topicScope || '',
+      runtime: 'express',
+    });
+    const pa = approval.pendingToolAction;
+    return {
+      requiresApproval: true,
+      callId,
+      approval,
+      eventSummary: `Awaiting Workspace approval: ${pa.slotLabel} · ${fc.name}`,
+      layerLabel: `Workspace Write · ${pa.slotLabel}`,
+      pendingCallMeta: {
+        callId,
+        fc,
+        category: 'workspace',
+        serverId: pa.serverId,
+        serverName: pa.serverName,
+        rawToolName: fc.name,
+      },
+    };
+  }
+  if (isWebInteractiveTool(fc?.name)) {
+    const callId = fc.id || makeThreadUid('tc');
+    const approval = buildWebInteractiveApprovalRequest({
+      callId,
+      args: fc.args || {},
+      runtime: 'express',
+    });
+    const pa = approval.pendingToolAction;
+    return {
+      requiresApproval: true,
+      callId,
+      approval,
+      eventSummary: `Awaiting Browser approval: ${fc.args?.action || 'step'} ${fc.args?.selector || ''}`.slice(0, 120),
+      layerLabel: 'Browser Action · HITL',
+      pendingCallMeta: {
+        callId,
+        fc,
+        category: 'browser',
+        serverId: pa.serverId,
+        serverName: pa.serverName,
+        rawToolName: fc.name,
+      },
+    };
+  }
+  return { requiresApproval: false, mcpEntry };
+}
+
+function buildTutorSystemPrompt({
+  instructions,
+  sources,
+  preferArtifact,
+  projectMemory,
+  threadRole,
+  toolsEnabled = false,
+  mcpConnectors = [],
+}) {
+  const parts = [
+    'You are the dedicated SBI PO 2027 Project Tutor working inside the user\'s curated study workspace.',
+    'Follow the Project Instructions below strictly while grounding every factual claim in the numbered Project Knowledge Sources.',
+    '',
+    '### Grounding & Citation Rules',
+    '- When referencing rules, numbers, traps, or examples from a loaded source, cite it inline with [S1], [S2], etc.',
+    '- If the loaded sources do not cover part of the question, state clearly what is missing from loaded sources before giving general banking exam guidance.',
+    '- Keep explanations concise, crisp, and exam-oriented (Mains depth first, then fastest Prelims shortcut).',
+    '- Whenever you diagnose a conceptual gap or error in the student\'s attempt, append a single [TRACK | Subject: ... | Topic: ... | Platform: Tutor | Error: ... | Action: ...] line at the end.',
+    '- If you uncover a reusable rule, recurring blind spot, or cross-topic pattern worth sharing with sibling worker threads, optionally append <kb-memory>- Concise 1-line takeaway</kb-memory> at the end.',
+  ];
+
+  if (toolsEnabled && threadRole !== 'side') {
+    parts.push('', buildToolInstructionsSection(threadRole));
+    const activeMcp = (Array.isArray(mcpConnectors) ? mcpConnectors : []).filter(
+      c => c && c.enabled !== false && Array.isArray(c.tools) && c.tools.length > 0
+    );
+    if (activeMcp.length) {
+      parts.push(
+        '',
+        '### Connected External MCP Tools',
+        '- Read-only MCP tools execute automatically and cite returned data cleanly.',
+        '- Write/mutating MCP tools (marked [WRITE — requires user approval]) will pause the thread and ask the student for confirmation before executing. Only call write tools when the student asks to record, log, save, or modify study records.',
+        ...activeMcp.map(c => `- ${c.name} (${c.transport}): ${c.tools.map(t => t.name).slice(0, 8).join(', ')}`)
+      );
+    }
+  }
+
+  if (threadRole === 'side') {
+    parts.push(
+      '',
+      '### Side-Thread (/btw) Mode',
+      '- Answer this quick side question crisply and directly in 3-6 lines so the student can stay focused on their main thread.'
+    );
+  } else if (threadRole === 'coordinator') {
+    parts.push(
+      '',
+      '### Project Coordinator Mode',
+      '- Act as the chief-of-staff coordinator across the student\'s parallel study threads, synthesizing takeaways from Shared Project Memory and guiding priorities.'
+    );
+  } else if (threadRole === 'worker') {
+    parts.push(
+      '',
+      '### Parallel Worker Clarification Protocol (<kb-wait>)',
+      '- Execute focused study tasks directly with exact [S1]/[S2] source citations whenever the prompt is clear.',
+      '- Only if a critical scope choice would materially change the deliverable (for example: Prelims speed drill vs. Mains DI depth, difficulty tier, or subtopic selection), pause and append ONE clarification tag at the end:',
+      '  <kb-wait question="Crisp 1-sentence question for the student?" options="Option A|Option B|Option C" detail="Optional 1-line context"></kb-wait>',
+      '- Once the student replies with clarification, proceed directly with the full answer and do NOT emit another <kb-wait> loop.'
+    );
+  }
+
+  parts.push(
+    '',
+    '### Interactive Artifacts Protocol',
+    preferArtifact
+      ? '- The user explicitly requested an interactive Artifact deliverable for this turn. Wrap the main structured deliverable (cheat-sheet, comparison table, timed quiz, or self-contained HTML+JS interactive explainer) inside <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz">...</kb-artifact>.'
+      : '- When the user asks for a reusable cheat-sheet, comparison table, drill quiz, or visual explainer, wrap that standalone deliverable in <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz">...</kb-artifact> and keep conversational guidance outside the tag.',
+    '- For type="html", output clean self-contained HTML + inline <style> + inline <script> (dark slate palette compatible, zero external CDNs or network calls; optional host bridge window.__AIKB_BRIDGE__.emitTrack({subject,topic,error,action}) and saveState(obj)).',
+    '- For type="quiz", output valid JSON matching {"questions":[{"id":"q1","question":"...","options":["...","...","...","..."],"correctIndex":0,"explanation":"...","subject":"Quant","topic":"..."}],"timeLimitSec":300,"negativeMark":0.25}.'
+  );
+
+  const cleanInst = String(instructions || '').trim().slice(0, 8000);
+  if (cleanInst) {
+    parts.push('', '### Project Instructions', cleanInst);
+  }
+
+  const cleanMem = String(projectMemory || '').trim().slice(0, 6000);
+  if (cleanMem) {
+    parts.push('', '### Shared Project Memory (Cross-Thread Insights)', cleanMem);
+  }
+
+  if (Array.isArray(sources) && sources.length) {
+    parts.push('', '### Loaded Project Knowledge Sources');
+    for (const s of sources.slice(0, 14)) {
+      const key = String(s.citeKey || 'S?').slice(0, 8);
+      const title = String(s.title || 'Source').slice(0, 140);
+      const diskText = s.relPath ? readAllowedKbFile(s.relPath) : '';
+      const body = String(diskText || s.text || '').trim().slice(0, 12000);
+      if (!body) continue;
+      const header = formatProjectSourcePromptHeader({ ...s, citeKey: key, title }, { includeCategory: true });
+      parts.push(`\n${header}\n${body}`);
+    }
+  }
+
+  return parts.join('\n');
+}
+
+const app = express();
+app.set('trust proxy', 1);
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = '0.0.0.0';
+
+app.use(express.json({ limit: '28mb' }));
+
+const mcpRegistry = createMcpRegistry({ rootDir: ROOT_REAL, allowLocalhost: true });
+
+const serverJobStore = createBackgroundJobStore({
+  maxJobs: 32,
+  ttlMs: 30 * 60 * 1000,
+});
+let localEdge = null;
+
+function parseChatRequestParams(body = {}, extra = {}) {
+  const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+  if (!rawMessages.length) {
+    return { error: 'messages array is required' };
+  }
+
+  const contents = rawMessages
+    .slice(-16)
+    .map(m => ({
+      role: m?.role === 'model' ? 'model' : 'user',
+      parts: [{ text: String(m?.text || '').slice(0, 16000) }],
+    }))
+    .filter(m => m.parts[0].text.trim().length > 0);
+
+  while (contents.length && contents[0].role === 'model') contents.shift();
+  while (contents.length && contents[contents.length - 1].role === 'model') contents.pop();
+
+  if (!contents.length) {
+    return { error: 'At least one non-empty user message is required' };
+  }
+
+  const threadRole = body.threadRole === 'side' ? 'side' : (body.threadRole === 'coordinator' ? 'coordinator' : 'worker');
+  const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
+  const requestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
+  const roleFallbackModels = Array.isArray(body.fallbackModels)
+    ? body.fallbackModels.map(m => normalizeRoutableModelId(m, '')).filter(Boolean)
+    : buildRoleFallbackModels(requestedPrimaryModel, threadRole);
+  const enabledMcpConnectors = threadRole !== 'side' ? mcpRegistry.listEnabledForRole(threadRole) : [];
+  const toolsEnabled = threadRole !== 'side' && body.enableTools !== false;
+  const workerOffset = Number.isInteger(body.workerIndex) ? body.workerIndex : 0;
+  const initialSources = Array.isArray(body.sources) ? body.sources : [];
+  const topicScope = String(body.topicScope || '').trim().slice(0, 120);
+  const filterEnabled = body.filterEnabled !== false;
+  const workspaceTokens = extra?.workspaceTokens && typeof extra.workspaceTokens === 'object' ? extra.workspaceTokens : {};
+
+  const systemInstruction = buildTutorSystemPrompt({
+    instructions: body.instructions,
+    sources: initialSources,
+    preferArtifact: Boolean(body.preferArtifact),
+    projectMemory: body.projectMemory,
+    threadRole,
+    toolsEnabled,
+    mcpConnectors: enabledMcpConnectors,
+  });
+
+  return {
+    contents,
+    threadRole,
+    requestedPrimaryModel,
+    requestedLevel,
+    roleFallbackModels,
+    toolsEnabled,
+    enabledMcpConnectors,
+    workerOffset,
+    initialSources,
+    topicScope,
+    filterEnabled,
+    workspaceTokens,
+    systemInstruction,
+  };
+}
+
+async function runServerChatCascade({
+  keys,
+  params,
+  callbacks = {},
+  isAborted = () => false,
+  registerController = () => {},
+}) {
+  const {
+    contents,
+    requestedPrimaryModel,
+    requestedLevel,
+    roleFallbackModels,
+    toolsEnabled,
+    workerOffset,
+    initialSources,
+    systemInstruction,
+  } = params;
+
+  const attempts = buildTextModelAttemptSequence({
+    keys,
+    workerOffset,
+    preferredKeyIndex,
+    primaryModel: requestedPrimaryModel,
+    fallbackModels: roleFallbackModels,
+    skippedModels: getSkippedModels(),
+    cooldownPairs: getCooldownPairs(),
+    disabledKeys: getDisabledKeySet(keys),
+  });
+  const requestDisabledKeys = new Set();
+  let primaryTimeoutCount = 0;
+  let lastErr = null;
+  let completed = false;
+  let usedModel = requestedPrimaryModel;
+  let usedThinkingLevel = resolveThinkingLevelForModel(requestedLevel, requestedPrimaryModel);
+
+  for (let pos = 0; pos < attempts.length; pos++) {
+    if (isAborted()) break;
+    const step = attempts[pos];
+    if (requestDisabledKeys.has(step.idx)) {
+      continue;
+    }
+    if (step.delayMs > 0) {
+      await sleepWithAbort(step.delayMs, isAborted);
+      if (isAborted()) break;
+    }
+
+    const ai = createAiClient(step.apiKey);
+    if (!ai) continue;
+
+    const hasMoreModels = attempts
+      .slice(pos + 1)
+      .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
+    const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
+    const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
+    let firstChunkTimeoutMs;
+    if (!hasMoreModels) {
+      firstChunkTimeoutMs =
+        effectiveLevelKey === 'XHIGH'
+          ? 70000
+          : effectiveLevelKey === 'HIGH'
+          ? 55000
+          : 38000;
+    } else if (!step.isFallbackModel) {
+      const basePrimaryMs =
+        effectiveLevelKey === 'XHIGH'
+          ? 70000
+          : effectiveLevelKey === 'HIGH'
+          ? 55000
+          : effectiveLevelKey === 'LOW'
+          ? 24000
+          : 35000;
+      firstChunkTimeoutMs =
+        primaryTimeoutCount > 0 ? Math.min(basePrimaryMs, 20000) : basePrimaryMs;
+    } else {
+      firstChunkTimeoutMs =
+        effectiveLevelKey === 'HIGH' ? 35000 : effectiveLevelKey === 'LOW' ? 18000 : 25000;
+    }
+    const idleChunkTimeoutMs = 20000;
+
+    const attemptController = new AbortController();
+    registerController(attemptController);
+    let timedOut = false;
+    let attemptTimer = setTimeout(() => {
+      timedOut = true;
+      attemptController.abort(
+        new Error(`Gemini request timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`)
+      );
+    }, firstChunkTimeoutMs);
+
+    const bumpStreamTimer = () => {
+      clearTimeout(attemptTimer);
+      attemptTimer = setTimeout(() => {
+        timedOut = true;
+        attemptController.abort(new Error(`Gemini stream stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
+      }, idleChunkTimeoutMs);
+    };
+
+    let sentAnyChunk = false;
+    let pausedForApproval = false;
+    let pausedApprovalObj = null;
+    const runStreamWithClient = async client => {
+      callbacks.onMeta?.({
+        model: step.model,
+        fallbackFrom: step.model !== requestedPrimaryModel ? requestedPrimaryModel : '',
+        thinkingLevel: effectiveLevelKey,
+        requestedThinkingLevel: requestedLevel,
+      });
+
+      if (!toolsEnabled) {
+        const stream = await client.models.generateContentStream({
+          model: step.model,
+          contents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            abortSignal: attemptController.signal,
+          },
+        });
+
+        for await (const chunk of stream) {
+          if (isAborted()) break;
+          bumpStreamTimer();
+          const text = chunk?.text;
+          if (text) {
+            sentAnyChunk = true;
+            callbacks.onChunk?.(text);
+          }
+        }
+        return;
+      }
+
+      const MAX_TOOL_ROUNDS = 4;
+      const mcpBundle = buildMcpGeminiToolDeclarations(
+        params.enabledMcpConnectors || mcpRegistry.listEnabledForRole(params.threadRole),
+        params.threadRole
+      );
+      const toolDecls = [
+        ...getKbToolDeclarations(),
+        ...getWorkspaceToolDeclarations(),
+        ...getWebRunnerToolDeclarations(),
+        ...mcpBundle.declarations,
+      ];
+      const toolCtx = {
+        rootDir: ROOT_REAL,
+        topicScope: params.topicScope || '',
+        defaultIntent: params.threadRole === 'coordinator' ? 'synth_verify' : 'tutor',
+        filterEnabled: params.filterEnabled !== false,
+        workspaceTokens: params.workspaceTokens || {},
+        abortSignal: attemptController.signal,
+        citedSources: initialSources.map(s => ({ ...s })),
+        embedClauses: clauses => embedClausesServer(clauses),
+        filterCandidates: payload =>
+          filterCandidatesServer({
+            ...payload,
+            isAborted: () => Boolean(isAborted() || attemptController.signal.aborted),
+          }),
+      };
+      const loopContents = contents.map(c => ({
+        role: c.role,
+        parts: Array.isArray(c.parts) ? c.parts.map(p => ({ ...p })) : [],
+      }));
+
+      for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+        if (isAborted()) break;
+        const response = await client.models.generateContent({
+          model: step.model,
+          contents: loopContents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            tools: [{ functionDeclarations: toolDecls }],
+            abortSignal: attemptController.signal,
+          },
+        });
+        bumpStreamTimer();
+
+        const extracted = extractGeminiFunctionCalls(response);
+        const calls = extracted.functionCalls;
+        const answerText = extracted.text || (!calls.length && typeof response?.text === 'string' ? response.text : '');
+
+        if (calls.length > 0 && round < MAX_TOOL_ROUNDS - 1) {
+          if (extracted.content) {
+            loopContents.push(extracted.content);
+          }
+          const responseParts = [];
+          for (let callIdx = 0; callIdx < calls.length; callIdx++) {
+            const fc = calls[callIdx];
+            if (isAborted()) break;
+            const approvalGate = checkToolRequiresApproval(fc, mcpBundle, toolCtx);
+            const callId = approvalGate.callId || fc.id || makeThreadUid('tc');
+            const layerHint = getKbToolLayerHint(fc.name);
+            sentAnyChunk = true;
+
+            if (approvalGate.requiresApproval) {
+              callbacks.onToolEvent?.({
+                id: callId,
+                name: fc.name,
+                args: fc.args,
+                status: 'waiting_approval',
+                summary: approvalGate.eventSummary,
+                layerLabel: approvalGate.layerLabel,
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              callbacks.onToolApproval?.({
+                approval: approvalGate.approval,
+                loopState: {
+                  model: step.model,
+                  thinkingLevel: effectiveLevelKey,
+                  requestedLevel,
+                  requestedPrimaryModel,
+                  threadRole: params.threadRole,
+                  topicScope: params.topicScope || '',
+                  filterEnabled: params.filterEnabled !== false,
+                  systemInstruction,
+                  loopContents,
+                  pendingCall: approvalGate.pendingCallMeta,
+                  remainingCalls: calls.slice(callIdx + 1),
+                  completedResponseParts: responseParts,
+                  citedSources: toolCtx.citedSources,
+                  round,
+                  maxRounds: MAX_TOOL_ROUNDS,
+                },
+              });
+              pausedForApproval = true;
+              pausedApprovalObj = approvalGate.approval;
+              return;
+            }
+
+            const execOut = await runExpressSingleToolCall({
+              fc,
+              mcpLookup: mcpBundle.toolLookup,
+              toolCtx,
+              callbacks,
+            });
+            bumpStreamTimer();
+            if (execOut?.responsePart) {
+              responseParts.push(execOut.responsePart);
+            }
+          }
+          loopContents.push({ role: 'user', parts: responseParts });
+          continue;
+        }
+
+        if (answerText) {
+          sentAnyChunk = true;
+          callbacks.onChunk?.(answerText);
+          return;
+        }
+        break;
+      }
+
+      if (!isAborted()) {
+        const finalStream = await client.models.generateContentStream({
+          model: step.model,
+          contents: loopContents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            abortSignal: attemptController.signal,
+          },
+        });
+        for await (const chunk of finalStream) {
+          if (isAborted()) break;
+          bumpStreamTimer();
+          const text = chunk?.text;
+          if (text) {
+            sentAnyChunk = true;
+            callbacks.onChunk?.(text);
+          }
+        }
+      }
+    };
+
+    try {
+      try {
+        await runStreamWithClient(ai);
+      } catch (primaryErr) {
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          !isAborted() &&
+          !sentAnyChunk &&
+          !timedOut &&
+          isVertexExpressKey(step.apiKey) &&
+          [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) {
+          throw primaryErr;
+        }
+        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        if (!vertexAi) {
+          throw primaryErr;
+        }
+        try {
+          await runStreamWithClient(vertexAi);
+        } catch (vertexErr) {
+          throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+        }
+      }
+      clearTimeout(attemptTimer);
+
+      clearKeyDisabled(step.idx);
+      preferredKeyIndex = step.idx;
+      usedModel = step.model;
+      usedThinkingLevel = effectiveLevelKey;
+      completed = true;
+      break;
+    } catch (err) {
+      clearTimeout(attemptTimer);
+      const finalErr = timedOut
+        ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
+        : err;
+      lastErr = finalErr;
+      if (isAborted() || sentAnyChunk) break;
+
+      if (!step.isFallbackModel && timedOut) {
+        primaryTimeoutCount += 1;
+      }
+
+      if (isModelUnavailableError(finalErr)) {
+        const hasNonVertexSameModel = attempts
+          .slice(pos + 1)
+          .some(
+            a =>
+              a.model === step.model &&
+              !isVertexExpressKey(a.apiKey) &&
+              !requestDisabledKeys.has(a.idx)
+          );
+        if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
+          markModelUnavailable(step.model);
+        }
+      } else if (isKeyAuthOrDisabledError(finalErr)) {
+        markKeyDisabled(step.idx);
+        requestDisabledKeys.add(step.idx);
+      } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
+        markFallbackOverloaded(step.model);
+      } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
+        markPairCooldown(step.model, step.idx);
+      }
+
+      let nextPos = -1;
+      if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
+        nextPos = attempts.findIndex(
+          (a, idx) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
+        );
+      }
+      if (nextPos === -1) {
+        nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+      }
+      if (nextPos === -1) break;
+
+      preferredKeyIndex = attempts[nextPos].idx;
+      pos = nextPos - 1;
+      continue;
+    } finally {
+      clearTimeout(attemptTimer);
+      registerController(null);
+    }
+  }
+
+  return {
+    completed,
+    pausedForApproval,
+    approval: pausedApprovalObj,
+    lastErr,
+    meta: {
+      model: usedModel,
+      fallbackFrom: usedModel !== requestedPrimaryModel ? requestedPrimaryModel : '',
+      thinkingLevel: usedThinkingLevel,
+      requestedThinkingLevel: requestedLevel,
+    },
+  };
+}
+
+async function runExpressSingleToolCall({
+  fc,
+  mcpLookup,
+  toolCtx,
+  callbacks,
+  forceMcpDecision = null,
+}) {
+  const callId = fc.id || makeThreadUid('tc');
+  const mcpEntry = mcpLookup.get(fc.name);
+  const isWsWrite = isWorkspaceWriteTool(fc.name);
+  const isWebWrite = isWebInteractiveTool(fc.name);
+  const layerHint = mcpEntry
+    ? `MCP · ${mcpEntry.connector.name}`
+    : getKbToolLayerHint(fc.name);
+  const t0 = Date.now();
+
+  if (forceMcpDecision && (mcpEntry || isWsWrite || isWebWrite)) {
+    const labelName = mcpEntry ? `${mcpEntry.connector.name} · ${mcpEntry.tool.name}` : fc.name;
+    const writeLayer = mcpEntry
+      ? `MCP Write · ${mcpEntry.connector.name}`
+      : isWsWrite
+        ? 'Workspace Write'
+        : 'Browser Action';
+
+    if (!forceMcpDecision.approved) {
+      const deniedRes = { denied: true, reason: 'Denied by student in approval gate' };
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: 'error',
+        summary: `Denied: ${labelName}`,
+        layerLabel: writeLayer,
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: deniedRes },
+          },
+        },
+      };
+    }
+
+    let finalArgs = fc.args && typeof fc.args === 'object' ? { ...fc.args } : {};
+    if (forceMcpDecision.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)) {
+      if (mcpEntry) {
+        const argCheck = validateEditedToolArgs(mcpEntry.tool.inputSchema || {}, forceMcpDecision.args);
+        finalArgs = argCheck.ok ? argCheck.args : forceMcpDecision.args;
+      } else {
+        finalArgs = forceMcpDecision.args;
+      }
+    }
+
+    callbacks.onToolEvent?.({
+      id: callId,
+      name: fc.name,
+      args: finalArgs,
+      status: 'running',
+      layerLabel: writeLayer,
+      durationMs: 0,
+      addedCiteKeys: [],
+    });
+
+    try {
+      let exec;
+      if (mcpEntry) {
+        const rawRes = await mcpRegistry.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, finalArgs);
+        const cited = formatMcpToolResultAsCitation(
+          mcpEntry.connector.name,
+          mcpEntry.tool.name,
+          rawRes,
+          toolCtx.citedSources
+        );
+        toolCtx.citedSources = cited.allSources;
+        exec = {
+          toolResult: { ok: !rawRes?.isError, citeKey: cited.citeKey, content: cited.textSummary },
+          addedSources: cited.addedSources,
+          summary: `Approved & ran ${mcpEntry.tool.name}${cited.citeKey ? ` [${cited.citeKey}]` : ''}`,
+          layerLabel: writeLayer,
+          durationMs: Date.now() - t0,
+        };
+      } else if (isWsWrite) {
+        exec = await executeWorkspaceTool({
+          toolName: fc.name,
+          args: finalArgs,
+          tokensMap: toolCtx.workspaceTokens || {},
+          topicScope: toolCtx.topicScope || '',
+          citedSources: toolCtx.citedSources,
+          confirmed: true,
+          signal: toolCtx.abortSignal,
+        });
+        toolCtx.citedSources = exec.allSources || toolCtx.citedSources;
+      } else {
+        const stepRes = await runWebInteractiveStep({ ...finalArgs, approved: true });
+        if (!stepRes.ok) {
+          exec = {
+            toolResult: { ok: false, error: stepRes.error || 'Interactive browser step failed', runner: stepRes.runner },
+            addedSources: [],
+            summary: `Browser step failed: ${String(stepRes.error || '').slice(0, 72)}`,
+            layerLabel: writeLayer,
+            durationMs: Date.now() - t0,
+          };
+        } else {
+          const cited = formatWebCitationSource({
+            url: stepRes.url,
+            title: stepRes.title,
+            text: stepRes.textMarkdown,
+            runner: stepRes.runner,
+            existingSources: toolCtx.citedSources,
+          });
+          toolCtx.citedSources = cited.allSources;
+          exec = {
+            toolResult: {
+              ok: true,
+              citeKey: cited.citeKey,
+              url: stepRes.url,
+              title: stepRes.title,
+              runner: stepRes.runner,
+              content: stepRes.textMarkdown,
+              interactiveElements: stepRes.interactiveElements,
+            },
+            addedSources: cited.addedSources,
+            summary: `Browser ${stepRes.action}: ${stepRes.title?.slice(0, 32) || stepRes.url}${cited.citeKey ? ` [${cited.citeKey}]` : ''}`,
+            layerLabel: writeLayer,
+            durationMs: Date.now() - t0,
+          };
+        }
+      }
+
+      if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
+        callbacks.onSourcesAppend?.(exec.addedSources);
+      }
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: finalArgs,
+        status: exec.toolResult?.error ? 'error' : 'done',
+        summary: exec.summary,
+        layerLabel: exec.layerLabel || writeLayer,
+        durationMs: exec.durationMs || (Date.now() - t0),
+        addedCiteKeys: (exec.addedSources || []).map(s => s.citeKey),
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: exec.toolResult },
+          },
+        },
+      };
+    } catch (err) {
+      const msg = String(err?.message || 'Approved action failed');
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: finalArgs,
+        status: 'error',
+        summary: `Failed: ${msg.slice(0, 80)}`,
+        layerLabel: writeLayer,
+        durationMs: Date.now() - t0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: { error: msg } },
+          },
+        },
+      };
+    }
+  }
+
+  callbacks.onToolEvent?.({
+    id: callId,
+    name: fc.name,
+    args: fc.args,
+    status: 'running',
+    layerLabel: layerHint,
+    durationMs: 0,
+    addedCiteKeys: [],
+  });
+
+  let exec;
+  if (mcpEntry) {
+    try {
+      const rawRes = await mcpRegistry.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, fc.args);
+      const cited = formatMcpToolResultAsCitation(
+        mcpEntry.connector.name,
+        mcpEntry.tool.name,
+        rawRes,
+        toolCtx.citedSources
+      );
+      toolCtx.citedSources = cited.allSources;
+      exec = {
+        toolResult: { ok: !rawRes?.isError, citeKey: cited.citeKey, content: cited.textSummary },
+        addedSources: cited.addedSources,
+        summary: `${mcpEntry.connector.name}: ${mcpEntry.tool.name}${cited.citeKey ? ` [${cited.citeKey}]` : ''}`,
+        layerLabel: `MCP Read · ${mcpEntry.connector.name}`,
+        durationMs: Date.now() - t0,
+      };
+    } catch (mcpErr) {
+      exec = {
+        toolResult: { error: String(mcpErr?.message || 'MCP execution failed') },
+        addedSources: [],
+        summary: `Error: ${String(mcpErr?.message || 'MCP failed').slice(0, 80)}`,
+        layerLabel: `MCP · ${mcpEntry.connector.name}`,
+        durationMs: Date.now() - t0,
+      };
+    }
+  } else if (isWorkspaceTool(fc.name)) {
+    exec = await executeWorkspaceTool({
+      toolName: fc.name,
+      args: fc.args || {},
+      tokensMap: toolCtx.workspaceTokens || {},
+      topicScope: toolCtx.topicScope || '',
+      citedSources: toolCtx.citedSources,
+      confirmed: false,
+      signal: toolCtx.abortSignal,
+      getWeakRadar: async () => {
+        const rOut = await executeServerKbTool('get_weak_radar_and_clusters', {}, toolCtx);
+        return {
+          topTopics: rOut?.toolResult?.recurringWeakTopics || [],
+          mistakes: rOut?.toolResult?.recentMistakes || [],
+        };
+      },
+    });
+    toolCtx.citedSources = exec.allSources || toolCtx.citedSources;
+  } else if (fc.name === 'web_browse_extract') {
+    try {
+      const webRes = await runWebBrowseExtract({
+        url: fc.args?.url,
+        selector: fc.args?.selector,
+        maxChars: fc.args?.maxChars,
+        signal: toolCtx.abortSignal,
+      });
+      const cited = formatWebCitationSource({
+        url: webRes.url,
+        title: webRes.title,
+        text: webRes.textMarkdown,
+        runner: webRes.runner,
+        existingSources: toolCtx.citedSources,
+      });
+      toolCtx.citedSources = cited.allSources;
+      exec = {
+        toolResult: {
+          ok: true,
+          citeKey: cited.citeKey,
+          url: webRes.url,
+          title: webRes.title,
+          runner: webRes.runner,
+          content: webRes.textMarkdown,
+          headings: webRes.headings?.slice(0, 8) || [],
+          links: webRes.links?.slice(0, 8) || [],
+          interactiveElements: webRes.interactiveElements?.slice(0, 12) || [],
+        },
+        addedSources: cited.addedSources,
+        summary: `Web (${webRes.runner}): ${String(webRes.title || webRes.url).slice(0, 36)}${cited.citeKey ? ` [${cited.citeKey}]` : ''}`,
+        layerLabel: webRes.runner === 'playwright' ? 'Browser · Chromium' : 'Web · Fetch',
+        durationMs: Date.now() - t0,
+      };
+    } catch (webErr) {
+      exec = {
+        toolResult: { error: String(webErr?.message || 'Web extraction failed') },
+        addedSources: [],
+        summary: `Web error: ${String(webErr?.message || '').slice(0, 72)}`,
+        layerLabel: 'Web Browser',
+        durationMs: Date.now() - t0,
+      };
+    }
+  } else {
+    exec = await executeServerKbTool(fc.name, fc.args, toolCtx);
+  }
+
+  if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
+    callbacks.onSourcesAppend?.(exec.addedSources);
+  }
+  callbacks.onToolEvent?.({
+    id: callId,
+    name: fc.name,
+    args: fc.args,
+    status: exec.toolResult?.error ? 'error' : 'done',
+    summary: exec.summary,
+    layerLabel: exec.layerLabel || layerHint,
+    durationMs: exec.durationMs || (Date.now() - t0),
+    addedCiteKeys: (exec.addedSources || []).map(s => s.citeKey),
+  });
+  return {
+    responsePart: {
+      functionResponse: {
+        ...(fc.id ? { id: fc.id } : {}),
+        name: fc.name,
+        response: { result: exec.toolResult },
+      },
+    },
+  };
+}
+
+async function resumeServerChatAfterApproval({
+  keys,
+  pausedState,
+  decision = {},
+  workspaceTokens = {},
+  callbacks = {},
+  isAborted = () => false,
+  registerController = () => {},
+}) {
+  const {
+    model,
+    thinkingLevel = 'HIGH',
+    requestedLevel = 'HIGH',
+    requestedPrimaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
+    threadRole = 'worker',
+    topicScope = '',
+    filterEnabled = true,
+    systemInstruction = '',
+    loopContents = [],
+    pendingCall,
+    remainingCalls = [],
+    completedResponseParts = [],
+    citedSources = [],
+    round = 0,
+    maxRounds = 4,
+  } = pausedState || {};
+
+  const resumeToolController = new AbortController();
+  registerController(resumeToolController);
+
+  const mcpBundle = buildMcpGeminiToolDeclarations(
+    mcpRegistry.listEnabledForRole(threadRole),
+    threadRole
+  );
+  const toolDecls = [
+    ...getKbToolDeclarations(),
+    ...getWorkspaceToolDeclarations(),
+    ...getWebRunnerToolDeclarations(),
+    ...mcpBundle.declarations,
+  ];
+  const toolCtx = {
+    rootDir: ROOT_REAL,
+    topicScope: String(topicScope || ''),
+    defaultIntent: threadRole === 'coordinator' ? 'synth_verify' : 'tutor',
+    filterEnabled: filterEnabled !== false,
+    workspaceTokens: workspaceTokens && typeof workspaceTokens === 'object' ? workspaceTokens : {},
+    abortSignal: resumeToolController.signal,
+    citedSources: Array.isArray(citedSources) ? citedSources.map(s => ({ ...s })) : [],
+    embedClauses: clauses => embedClausesServer(clauses),
+    filterCandidates: payload =>
+      filterCandidatesServer({
+        ...payload,
+        isAborted: () => Boolean(isAborted() || resumeToolController.signal.aborted),
+      }),
+  };
+
+  callbacks.onMeta?.({
+    model: model || requestedPrimaryModel,
+    fallbackFrom: model && model !== requestedPrimaryModel ? requestedPrimaryModel : '',
+    thinkingLevel,
+    requestedThinkingLevel: requestedLevel,
+  });
+
+  const responseParts = Array.isArray(completedResponseParts) ? [...completedResponseParts] : [];
+  if (pendingCall?.fc) {
+    const firstOut = await runExpressSingleToolCall({
+      fc: pendingCall.fc,
+      mcpLookup: mcpBundle.toolLookup,
+      toolCtx,
+      callbacks,
+      forceMcpDecision: {
+        approved: Boolean(decision.approved),
+        args: decision.args,
+      },
+    });
+    if (firstOut?.responsePart) {
+      responseParts.push(firstOut.responsePart);
+    }
+  }
+
+  for (let i = 0; i < remainingCalls.length; i++) {
+    if (isAborted()) {
+      return { completed: false, pausedForApproval: false, lastErr: new Error('Aborted'), meta: { model, thinkingLevel, requestedThinkingLevel: requestedLevel } };
+    }
+    const fc = remainingCalls[i];
+    const approvalGate = checkToolRequiresApproval(fc, mcpBundle, toolCtx);
+    if (approvalGate.requiresApproval) {
+      callbacks.onToolEvent?.({
+        id: approvalGate.callId,
+        name: fc.name,
+        args: fc.args,
+        status: 'waiting_approval',
+        summary: approvalGate.eventSummary,
+        layerLabel: approvalGate.layerLabel,
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+      callbacks.onToolApproval?.({
+        approval: approvalGate.approval,
+        loopState: {
+          model,
+          thinkingLevel,
+          requestedLevel,
+          requestedPrimaryModel,
+          threadRole,
+          topicScope: String(topicScope || ''),
+          filterEnabled: filterEnabled !== false,
+          systemInstruction,
+          loopContents,
+          pendingCall: approvalGate.pendingCallMeta,
+          remainingCalls: remainingCalls.slice(i + 1),
+          completedResponseParts: responseParts,
+          citedSources: toolCtx.citedSources,
+          round,
+          maxRounds,
+        },
+      });
+      return {
+        completed: true,
+        pausedForApproval: true,
+        approval: approvalGate.approval,
+        meta: { model, thinkingLevel, requestedThinkingLevel: requestedLevel },
+      };
+    }
+    const out = await runExpressSingleToolCall({ fc, mcpLookup: mcpBundle.toolLookup, toolCtx, callbacks });
+    if (out?.responsePart) responseParts.push(out.responsePart);
+  }
+
+  const nextContents = [...loopContents, { role: 'user', parts: responseParts }];
+  const orderedKeys = getOrderedKeyEntries(keys);
+  let lastErr = null;
+
+  for (const { apiKey } of orderedKeys) {
+    if (isAborted()) break;
+    const client = createAiClient(apiKey);
+    if (!client) continue;
+    const ctrl = new AbortController();
+    registerController(ctrl);
+    const effectiveThinkingLevel = THINKING_LEVEL_MAP[thinkingLevel] || ThinkingLevel.HIGH;
+    try {
+      for (let r = round + 1; r < maxRounds; r++) {
+        if (isAborted()) break;
+        const response = await client.models.generateContent({
+          model: model || requestedPrimaryModel,
+          contents: nextContents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            tools: [{ functionDeclarations: toolDecls }],
+            abortSignal: ctrl.signal,
+          },
+        });
+        const extracted = extractGeminiFunctionCalls(response);
+        const calls = extracted.functionCalls;
+        const answerText = extracted.text || (!calls.length && typeof response?.text === 'string' ? response.text : '');
+        if (calls.length > 0 && r < maxRounds - 1) {
+          if (extracted.content) nextContents.push(extracted.content);
+          const roundParts = [];
+          for (let ci = 0; ci < calls.length; ci++) {
+            const fc = calls[ci];
+            const approvalGate = checkToolRequiresApproval(fc, mcpBundle, toolCtx);
+            if (approvalGate.requiresApproval) {
+              callbacks.onToolEvent?.({
+                id: approvalGate.callId,
+                name: fc.name,
+                args: fc.args,
+                status: 'waiting_approval',
+                summary: approvalGate.eventSummary,
+                layerLabel: approvalGate.layerLabel,
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              callbacks.onToolApproval?.({
+                approval: approvalGate.approval,
+                loopState: {
+                  model: model || requestedPrimaryModel,
+                  thinkingLevel,
+                  requestedLevel,
+                  requestedPrimaryModel,
+                  threadRole,
+                  topicScope: String(topicScope || ''),
+                  filterEnabled: filterEnabled !== false,
+                  systemInstruction,
+                  loopContents: nextContents,
+                  pendingCall: approvalGate.pendingCallMeta,
+                  remainingCalls: calls.slice(ci + 1),
+                  completedResponseParts: roundParts,
+                  citedSources: toolCtx.citedSources,
+                  round: r,
+                  maxRounds,
+                },
+              });
+              return {
+                completed: true,
+                pausedForApproval: true,
+                approval: approvalGate.approval,
+                meta: { model: model || requestedPrimaryModel, thinkingLevel, requestedThinkingLevel: requestedLevel },
+              };
+            }
+            const out = await runExpressSingleToolCall({ fc, mcpLookup: mcpBundle.toolLookup, toolCtx, callbacks });
+            if (out?.responsePart) roundParts.push(out.responsePart);
+          }
+          nextContents.push({ role: 'user', parts: roundParts });
+          continue;
+        }
+        if (answerText) {
+          callbacks.onChunk?.(answerText);
+          return {
+            completed: true,
+            pausedForApproval: false,
+            meta: { model: model || requestedPrimaryModel, thinkingLevel, requestedThinkingLevel: requestedLevel },
+          };
+        }
+        break;
+      }
+
+      const finalStream = await client.models.generateContentStream({
+        model: model || requestedPrimaryModel,
+        contents: nextContents,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+          abortSignal: ctrl.signal,
+        },
+      });
+      for await (const chunk of finalStream) {
+        if (isAborted()) break;
+        const text = chunk?.text;
+        if (text) callbacks.onChunk?.(text);
+      }
+      return {
+        completed: true,
+        pausedForApproval: false,
+        meta: { model: model || requestedPrimaryModel, thinkingLevel, requestedThinkingLevel: requestedLevel },
+      };
+    } catch (err) {
+      lastErr = err;
+    } finally {
+      registerController(null);
+    }
+  }
+  return {
+    completed: false,
+    pausedForApproval: false,
+    lastErr,
+    meta: { model: model || requestedPrimaryModel, thinkingLevel, requestedThinkingLevel: requestedLevel },
+  };
+}
+
+function parseSynthesizeRequestParams(body = {}) {
+  const promptText = String(body.promptText || '').trim().slice(0, 40000);
+  if (!promptText) {
+    return { error: 'promptText is required' };
+  }
+
+  const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
+  const requestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
+  const roleFallbackModels = Array.isArray(body.fallbackModels)
+    ? body.fallbackModels.map(m => normalizeRoutableModelId(m, '')).filter(Boolean)
+    : buildRoleFallbackModels(requestedPrimaryModel, 'coordinator');
+  const cleanInst = String(body.instructions || '').trim().slice(0, 8000);
+  const cleanMem = String(body.projectMemory || '').trim().slice(0, 6000);
+  const preferArtifact = Boolean(body.preferArtifact);
+  const enableTools = Boolean(body.enableTools);
+  const filterEnabled = body.filterEnabled !== false;
+  const initialSources = Array.isArray(body.sources) ? body.sources : [];
+
+  const systemInstruction = [
+    'You are the Chief-of-Staff Project Coordinator for an SBI PO 2027 study workspace.',
+    'Multiple parallel worker threads have finished executing sub-tasks. Your job is Two-Way Coordinator Synthesis:',
+    '1. Synthesize the combined findings across all workers into one clear, structured executive study brief (avoid repeating raw fluff).',
+    '2. Cross-reference worker outputs against any Weak Areas & Mistake Radar, Semantic Cluster Links, L1 Topic Mastery anchors, and Retrieved KB Evidence ([S#]) provided.',
+    '3. Call out any gaps, cross-source contradictions, or workers that failed/stalled so the student knows what still needs attention.',
+    '4. End with a prioritized 1-2-3 Next Drill Plan.',
+    '5. Optionally emit <kb-memory>- 1-line cross-thread insight</kb-memory> for reusable takeaways, and preserve/summarize key [TRACK | ...] items if gaps were flagged.',
+    preferArtifact
+      ? '6. When a combined comparison table or consolidated reference sheet adds clear value, wrap it in <kb-artifact title="Consolidated Study Brief" type="markdown|table">...</kb-artifact>.'
+      : '6. Keep the synthesis crisp in conversational markdown unless a consolidated <kb-artifact> table clearly improves revision.',
+    enableTools ? `\n${buildToolInstructionsSection('coordinator')}` : '',
+    cleanInst ? `\n### Project Instructions\n${cleanInst}` : '',
+    cleanMem ? `\n### Shared Project Memory\n${cleanMem}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return {
+    promptText,
+    requestedPrimaryModel,
+    requestedLevel,
+    roleFallbackModels,
+    enableTools,
+    filterEnabled,
+    initialSources,
+    systemInstruction,
+  };
+}
+
+async function runServerSynthesizeCascade({
+  keys,
+  params,
+  callbacks = {},
+  isAborted = () => false,
+  registerController = () => {},
+}) {
+  const {
+    promptText,
+    requestedPrimaryModel,
+    requestedLevel,
+    roleFallbackModels,
+    enableTools = false,
+    filterEnabled = true,
+    initialSources = [],
+    systemInstruction,
+  } = params;
+
+  const attempts = buildTextModelAttemptSequence({
+    keys,
+    workerOffset: 0,
+    preferredKeyIndex,
+    primaryModel: requestedPrimaryModel,
+    fallbackModels: roleFallbackModels,
+    skippedModels: getSkippedModels(),
+    cooldownPairs: getCooldownPairs(),
+    disabledKeys: getDisabledKeySet(keys),
+  });
+  const requestDisabledKeys = new Set();
+  let primaryTimeoutCount = 0;
+  let lastErr = null;
+  let completed = false;
+  let usedModel = requestedPrimaryModel;
+  let usedThinkingLevel = resolveThinkingLevelForModel(requestedLevel, requestedPrimaryModel);
+
+  for (let pos = 0; pos < attempts.length; pos++) {
+    if (isAborted()) break;
+    const step = attempts[pos];
+    if (requestDisabledKeys.has(step.idx)) continue;
+    if (step.delayMs > 0) {
+      await sleepWithAbort(step.delayMs, isAborted);
+      if (isAborted()) break;
+    }
+    const ai = createAiClient(step.apiKey);
+    if (!ai) continue;
+
+    const hasMoreModels = attempts
+      .slice(pos + 1)
+      .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
+    const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
+    const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
+    const firstChunkTimeoutMs = !hasMoreModels
+      ? (effectiveLevelKey === 'XHIGH' ? 70000 : 50000)
+      : !step.isFallbackModel
+      ? (primaryTimeoutCount > 0 ? 22000 : 48000)
+      : 30000;
+    const idleChunkTimeoutMs = 20000;
+
+    const attemptController = new AbortController();
+    registerController(attemptController);
+    let timedOut = false;
+    let attemptTimer = setTimeout(() => {
+      timedOut = true;
+      attemptController.abort(new Error(`Gemini synthesis timed out after ${Math.round(firstChunkTimeoutMs / 1000)}s`));
+    }, firstChunkTimeoutMs);
+
+    const bumpStreamTimer = () => {
+      clearTimeout(attemptTimer);
+      attemptTimer = setTimeout(() => {
+        timedOut = true;
+        attemptController.abort(new Error(`Gemini synthesis stalled after ${Math.round(idleChunkTimeoutMs / 1000)}s`));
+      }, idleChunkTimeoutMs);
+    };
+
+    let sentAnyChunk = false;
+    const runStreamWithClient = async client => {
+      callbacks.onMeta?.({
+        model: step.model,
+        fallbackFrom: step.model !== requestedPrimaryModel ? requestedPrimaryModel : '',
+        thinkingLevel: effectiveLevelKey,
+        requestedThinkingLevel: requestedLevel,
+      });
+
+      const baseContents = [{ role: 'user', parts: [{ text: promptText }] }];
+      if (!enableTools) {
+        const stream = await client.models.generateContentStream({
+          model: step.model,
+          contents: baseContents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            abortSignal: attemptController.signal,
+          },
+        });
+        for await (const chunk of stream) {
+          if (isAborted()) break;
+          bumpStreamTimer();
+          const text = chunk?.text;
+          if (text) {
+            sentAnyChunk = true;
+            callbacks.onChunk?.(text);
+          }
+        }
+        return;
+      }
+
+      const MAX_TOOL_ROUNDS = 4;
+      const toolDecls = getKbToolDeclarations();
+      const toolCtx = {
+        rootDir: ROOT_REAL,
+        topicScope: '',
+        defaultIntent: 'synth_verify',
+        filterEnabled: filterEnabled !== false,
+        abortSignal: attemptController.signal,
+        citedSources: initialSources.map(s => ({ ...s })),
+        embedClauses: clauses => embedClausesServer(clauses),
+        filterCandidates: payload =>
+          filterCandidatesServer({
+            ...payload,
+            isAborted: () => Boolean(isAborted() || attemptController.signal.aborted),
+          }),
+      };
+      const loopContents = baseContents;
+
+      for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+        if (isAborted()) break;
+        const response = await client.models.generateContent({
+          model: step.model,
+          contents: loopContents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            tools: [{ functionDeclarations: toolDecls }],
+            abortSignal: attemptController.signal,
+          },
+        });
+        bumpStreamTimer();
+
+        const extracted = extractGeminiFunctionCalls(response);
+        const calls = extracted.functionCalls;
+        const answerText = extracted.text || (!calls.length && typeof response?.text === 'string' ? response.text : '');
+
+        if (calls.length > 0 && round < MAX_TOOL_ROUNDS - 1) {
+          if (extracted.content) {
+            loopContents.push(extracted.content);
+          }
+          const responseParts = [];
+          for (const fc of calls) {
+            if (isAborted()) break;
+            const callId = fc.id || makeThreadUid('tc');
+            const layerHint = getKbToolLayerHint(fc.name);
+            sentAnyChunk = true;
+            callbacks.onToolEvent?.({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: 'running',
+              layerLabel: layerHint,
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            const exec = await executeServerKbTool(fc.name, fc.args, toolCtx);
+            bumpStreamTimer();
+            if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
+              callbacks.onSourcesAppend?.(exec.addedSources);
+            }
+            callbacks.onToolEvent?.({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: exec.toolResult?.error ? 'error' : 'done',
+              summary: exec.summary,
+              layerLabel: exec.layerLabel || layerHint,
+              durationMs: exec.durationMs || 0,
+              addedCiteKeys: (exec.addedSources || []).map(s => s.citeKey),
+            });
+            responseParts.push({
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: exec.toolResult },
+              },
+            });
+          }
+          loopContents.push({ role: 'user', parts: responseParts });
+          continue;
+        }
+
+        if (answerText) {
+          sentAnyChunk = true;
+          callbacks.onChunk?.(answerText);
+          return;
+        }
+        break;
+      }
+
+      if (!isAborted()) {
+        const finalStream = await client.models.generateContentStream({
+          model: step.model,
+          contents: loopContents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            abortSignal: attemptController.signal,
+          },
+        });
+        for await (const chunk of finalStream) {
+          if (isAborted()) break;
+          bumpStreamTimer();
+          const text = chunk?.text;
+          if (text) {
+            sentAnyChunk = true;
+            callbacks.onChunk?.(text);
+          }
+        }
+      }
+    };
+
+    try {
+      try {
+        await runStreamWithClient(ai);
+      } catch (primaryErr) {
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          !isAborted() &&
+          !sentAnyChunk &&
+          !timedOut &&
+          isVertexExpressKey(step.apiKey) &&
+          [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) throw primaryErr;
+        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        if (!vertexAi) throw primaryErr;
+        try {
+          await runStreamWithClient(vertexAi);
+        } catch (vertexErr) {
+          throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+        }
+      }
+      clearTimeout(attemptTimer);
+      clearKeyDisabled(step.idx);
+      preferredKeyIndex = step.idx;
+      usedModel = step.model;
+      usedThinkingLevel = effectiveLevelKey;
+      completed = true;
+      break;
+    } catch (err) {
+      clearTimeout(attemptTimer);
+      const finalErr = timedOut
+        ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
+        : err;
+      lastErr = finalErr;
+      if (isAborted() || sentAnyChunk) break;
+      if (!step.isFallbackModel && timedOut) primaryTimeoutCount += 1;
+
+      if (isModelUnavailableError(finalErr)) {
+        const hasNonVertexSameModel = attempts
+          .slice(pos + 1)
+          .some(a => a.model === step.model && !isVertexExpressKey(a.apiKey) && !requestDisabledKeys.has(a.idx));
+        if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) markModelUnavailable(step.model);
+      } else if (isKeyAuthOrDisabledError(finalErr)) {
+        markKeyDisabled(step.idx);
+        requestDisabledKeys.add(step.idx);
+      } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
+        markFallbackOverloaded(step.model);
+      } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
+        markPairCooldown(step.model, step.idx);
+      }
+
+      let nextPos = -1;
+      if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
+        nextPos = attempts.findIndex((a, idx) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx));
+      }
+      if (nextPos === -1) nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+      if (nextPos === -1) break;
+      preferredKeyIndex = attempts[nextPos].idx;
+      pos = nextPos - 1;
+    } finally {
+      clearTimeout(attemptTimer);
+      registerController(null);
+    }
+  }
+
+  return {
+    completed,
+    lastErr,
+    meta: {
+      model: usedModel,
+      fallbackFrom: usedModel !== requestedPrimaryModel ? requestedPrimaryModel : '',
+      thinkingLevel: usedThinkingLevel,
+      requestedThinkingLevel: requestedLevel,
+    },
+  };
+}
+
+app.get('/api/project/firebase-config', (_req, res) => {
+  const cfg = readPublicFirebaseConfig();
+  if (!cfg) {
+    return res.status(404).json({ ok: false, configured: false, error: 'firebase-applet-config.json is not present.' });
+  }
+  return res.json({ ok: true, configured: true, config: cfg });
+});
+
+app.get('/api/project/health', (_req, res) => {
+  const keys = getGeminiApiKeys();
+  const browserCap = detectBrowserCapability();
+  const fbCfg = readPublicFirebaseConfig();
+  res.json({
+    ok: true,
+    serverAiAvailable: keys.length > 0,
+    backgroundJobsAvailable: keys.length > 0,
+    mcpAvailable: true,
+    browserRunner: browserCap.browserRunner,
+    workspaceOAuthConfigured: Boolean(fbCfg?.apiKey && fbCfg?.authDomain),
+    workspaceSlots: WORKSPACE_SLOTS.map(s => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),
+    workspaceScopes: WORKSPACE_OAUTH_SCOPES,
+    keyCount: keys.length,
+    model: 'gemini-4-hydrogen',
+  });
+});
+
+app.post('/api/workspace/proxy', async (req, res) => {
+  const body = req.body || {};
+  const tokensMap = extractTransientWorkspaceTokens(req);
+  try {
+    const out = await executeWorkspaceProxyAction({
+      action: body.action || '',
+      slot: body.slot || '',
+      subject: body.subject || '',
+      topicScope: body.topicScope || '',
+      args: body.args && typeof body.args === 'object' ? body.args : body,
+      tokensMap,
+      confirmed: body.confirmed === true,
+    });
+    return res.json(out);
+  } catch (err) {
+    const status = err?.status || 400;
+    return res.status(status).json({ error: String(err?.message || 'Workspace action failed'), slot: err?.slot || '' });
+  }
+});
+
+app.all('/api/workspace/morning-brief', async (req, res) => {
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    return res.status(405).json({ error: 'Use GET or POST' });
+  }
+  const tokensMap = extractTransientWorkspaceTokens(req);
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  let weakTopics = [];
+  let recentMistakes = [];
+  try {
+    const radarOut = await executeServerKbTool('get_weak_radar_and_clusters', {}, { rootDir: ROOT_REAL, citedSources: [] });
+    weakTopics = radarOut?.toolResult?.recurringWeakTopics || [];
+    recentMistakes = radarOut?.toolResult?.recentMistakes || [];
+  } catch {}
+  try {
+    const brief = await executeMorningBriefSync({
+      tokensMap,
+      focusSlot: String(req.query?.slot || body.focusSlot || 'all'),
+      weakTopics,
+      recentMistakes,
+      connectedSlotProfiles: body.connectedSlotProfiles || {},
+    });
+    return res.json({ ok: true, runtime: 'express', brief });
+  } catch (err) {
+    return res.status(500).json({ error: String(err?.message || 'Morning brief failed') });
+  }
+});
+
+app.post('/api/browser/run', async (req, res) => {
+  const body = req.body || {};
+  try {
+    const out = await runWebBrowseExtract({
+      url: String(body.url || ''),
+      selector: String(body.selector || ''),
+      maxChars: Number(body.maxChars) || 12000,
+    });
+    return res.json(out);
+  } catch (err) {
+    return res.status(err?.status || 500).json({ error: String(err?.message || 'Browser extraction failed') });
+  }
+});
+
+app.post('/api/browser/step', async (req, res) => {
+  const body = req.body || {};
+  try {
+    const out = await runWebInteractiveStep({
+      url: String(body.url || ''),
+      action: String(body.action || 'click'),
+      selector: String(body.selector || ''),
+      value: body.value ?? '',
+      approved: body.approved === true,
+      submitConfirm: body.submitConfirm === true,
+      maxChars: Number(body.maxChars) || 10000,
+    });
+    if (!out.ok) {
+      return res.status(422).json(out);
+    }
+    return res.json(out);
+  } catch (err) {
+    return res.status(err?.status || 500).json({ error: String(err?.message || 'Browser interactive step failed') });
+  }
+});
+
+app.post('/api/project/chat', async (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'Server GEMINI_API_KEY is not configured. Configure GEMINI_API_KEY on the server or copy the grounded prompt to an external model.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const params = parseChatRequestParams(req.body || {}, {
+    workspaceTokens: extractTransientWorkspaceTokens(req),
+  });
+  if (params.error) {
+    return res.status(400).json({ error: params.error });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(': connected\n\n');
+
+  let aborted = false;
+  let activeAttemptController = null;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      aborted = true;
+      activeAttemptController?.abort(new Error('Client disconnected'));
+    }
+  });
+
+  const keepaliveTimer = setInterval(() => {
+    if (!aborted && !res.writableEnded) {
+      try { res.write(': keepalive\n\n'); } catch {}
+    }
+  }, 4000);
+
+  let result = { completed: false, pausedForApproval: false, approval: null, lastErr: null, meta: {} };
+  try {
+    result = await runServerChatCascade({
+      keys,
+      params,
+      isAborted: () => aborted,
+      registerController: ctrl => {
+        activeAttemptController = ctrl;
+      },
+      callbacks: {
+        onMeta: meta => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ meta })}\n\n`);
+          }
+        },
+        onChunk: text => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
+          }
+        },
+        onToolEvent: evt => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ toolEvent: evt })}\n\n`);
+          }
+        },
+        onSourcesAppend: addedSources => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ sourcesAppend: addedSources })}\n\n`);
+          }
+        },
+        onToolApproval: ({ approval, loopState }) => {
+          if (!aborted && !res.writableEnded && approval?.pendingToolAction?.approvalId) {
+            mcpRegistry.savePendingApproval(approval.pendingToolAction.approvalId, loopState);
+            res.write(`data: ${JSON.stringify({ toolApproval: approval })}\n\n`);
+          }
+        },
+      },
+    });
+  } finally {
+    clearInterval(keepaliveTimer);
+  }
+
+  if (!aborted) {
+    if (result.completed) {
+      res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true, paused: Boolean(result.pausedForApproval) })}\n\n`);
+    } else {
+      const msg = formatGeminiError(result.lastErr, 'Gemini generation failed');
+      console.error('[project-chat] all cascade attempts failed:', msg);
+      res.write(`data: ${JSON.stringify({ error: msg })}\n\n`);
+    }
+    res.end();
+  }
+});
+
+app.post('/api/project/chat/resume-tool', async (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'Server GEMINI_API_KEY is not configured.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+  const body = req.body || {};
+  const approvalId = String(body.approvalId || '').trim();
+  const pausedState = mcpRegistry.consumePendingApproval(approvalId);
+  if (!pausedState) {
+    return res.status(404).json({ error: 'Pending tool approval session expired or was already resolved.' });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(': connected\n\n');
+
+  let aborted = false;
+  let activeAttemptController = null;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      aborted = true;
+      activeAttemptController?.abort(new Error('Client disconnected'));
+    }
+  });
+
+  const keepaliveTimer = setInterval(() => {
+    if (!aborted && !res.writableEnded) {
+      try { res.write(': keepalive\n\n'); } catch {}
+    }
+  }, 4000);
+
+  let result = { completed: false, pausedForApproval: false, lastErr: null, meta: {} };
+  try {
+    result = await resumeServerChatAfterApproval({
+      keys,
+      pausedState,
+      decision: { approved: Boolean(body.approved), args: body.args },
+      workspaceTokens: extractTransientWorkspaceTokens(req),
+      isAborted: () => aborted,
+      registerController: ctrl => { activeAttemptController = ctrl; },
+      callbacks: {
+        onMeta: meta => {
+          if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ meta })}\n\n`);
+        },
+        onChunk: text => {
+          if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
+        },
+        onToolEvent: evt => {
+          if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ toolEvent: evt })}\n\n`);
+        },
+        onSourcesAppend: addedSources => {
+          if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ sourcesAppend: addedSources })}\n\n`);
+        },
+        onToolApproval: ({ approval, loopState }) => {
+          if (!aborted && !res.writableEnded && approval?.pendingToolAction?.approvalId) {
+            mcpRegistry.savePendingApproval(approval.pendingToolAction.approvalId, loopState);
+            res.write(`data: ${JSON.stringify({ toolApproval: approval })}\n\n`);
+          }
+        },
+      },
+    });
+  } finally {
+    clearInterval(keepaliveTimer);
+  }
+
+  if (!aborted) {
+    if (result.completed) {
+      res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true, paused: Boolean(result.pausedForApproval) })}\n\n`);
+    } else {
+      res.write(`data: ${JSON.stringify({ error: formatGeminiError(result.lastErr, 'Tool approval resume failed') })}\n\n`);
+    }
+    res.end();
+  }
+});
+
+app.post('/api/project/dispatch', async (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'Server GEMINI_API_KEY is not configured. Add GEMINI_API_KEY in Settings > Secrets, or use the manual Parallel Split launcher.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const body = req.body || {};
+  const goal = String(body.goal || '').trim().slice(0, 4000);
+  if (!goal) {
+    return res.status(400).json({ error: 'goal string is required' });
+  }
+
+  const availableTopics = (Array.isArray(body.availableTopics) ? body.availableTopics : [])
+    .slice(0, 40)
+    .map(t => ({
+      topic_key: String(t?.topic_key || '').slice(0, 80),
+      title: String(t?.title || '').slice(0, 80),
+      subject: String(t?.subject || '').slice(0, 40),
+    }))
+    .filter(t => t.topic_key);
+  const validTopicKeys = new Set(availableTopics.map(t => t.topic_key));
+
+  const topicCatalogText = availableTopics.length
+    ? availableTopics.map(t => `- ${t.topic_key} (${t.subject}: ${t.title})`).join('\n')
+    : '(General study topics)';
+
+  const cleanInst = String(body.instructions || '').trim().slice(0, 4000);
+  const cleanMem = String(body.projectMemory || '').trim().slice(0, 3000);
+
+  let groundingBlock = '';
+  let groundingMeta = {
+    hitCount: 0,
+    cduCount: 0,
+    weakCount: 0,
+    clusterCount: 0,
+    conflictCount: 0,
+    suggestedTopicKeys: [],
+  };
+  try {
+    const [searchOut, radarOut] = await Promise.all([
+      executeServerKbTool(
+        'search_kb_hybrid',
+        { query: goal.slice(0, 360), topicKey: String(body.topicScope || '').trim(), intent: 'tutor', topK: 6 },
+        { rootDir: __dirname, citedSources: [], filterEnabled: false }
+      ),
+      executeServerKbTool('get_weak_radar_and_clusters', {}, { rootDir: __dirname, citedSources: [] }),
+    ]);
+    const sRes = searchOut?.toolResult || {};
+    const rRes = radarOut?.toolResult || {};
+    groundingBlock = buildCoordinatorRetrievalGrounding({
+      goal,
+      searchResults: sRes.results || [],
+      coherentUnits: sRes.coherentUnits || [],
+      weakTopics: rRes.recurringWeakTopics || [],
+      semanticClusters: rRes.semanticClusters || [],
+      conflicts: sRes.conflicts || [],
+    });
+    const suggestedTopicKeys = Array.from(
+      new Set(
+        (sRes.results || [])
+          .map(r => r.topicKey)
+          .filter(k => k && validTopicKeys.has(k))
+      )
+    ).slice(0, 4);
+    groundingMeta = {
+      hitCount: Array.isArray(sRes.results) ? sRes.results.length : 0,
+      cduCount: Array.isArray(sRes.coherentUnits) ? sRes.coherentUnits.filter(u => u.isCoherentUnit).length : 0,
+      weakCount: Array.isArray(rRes.recurringWeakTopics) ? rRes.recurringWeakTopics.length : 0,
+      clusterCount: Array.isArray(rRes.semanticClusters) ? rRes.semanticClusters.length : 0,
+      conflictCount: Array.isArray(sRes.conflicts) ? sRes.conflicts.length : 0,
+      suggestedTopicKeys,
+    };
+  } catch {
+    groundingBlock = '';
+  }
+
+  const systemInstruction = [
+    'You are the Project Coordinator for an SBI PO 2027 study workspace.',
+    'Decompose the user\'s study goal into 2 to 4 focused, non-overlapping parallel worker tasks that can execute independently at the same time.',
+    'Match each task to the closest topic_key from Available Topics when clear, using any Matching KB Evidence topic_key hints below.',
+    'Set preferArtifact true when a task should produce a cheat-sheet, trap table, quiz, or HTML reference.',
+    cleanInst ? `\n### Project Instructions\n${cleanInst}` : '',
+    cleanMem ? `\n### Shared Project Memory\n${cleanMem}` : '',
+    `\n### Available Topics\n${topicCatalogText}`,
+    groundingBlock,
+  ].filter(Boolean).join('\n');
+
+  const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
+  const requestedLevel = normalizeRoleThinkingLevel(body.thinkingLevel, 'HIGH', true);
+  const roleFallbackModels = Array.isArray(body.fallbackModels)
+    ? body.fallbackModels.map(m => normalizeRoutableModelId(m, '')).filter(Boolean)
+    : buildRoleFallbackModels(requestedPrimaryModel, 'coordinator');
+
+  const attempts = buildTextModelAttemptSequence({
+    keys,
+    workerOffset: 0,
+    preferredKeyIndex,
+    primaryModel: requestedPrimaryModel,
+    fallbackModels: roleFallbackModels,
+    skippedModels: getSkippedModels(),
+    cooldownPairs: getCooldownPairs(),
+    disabledKeys: getDisabledKeySet(keys),
+  });
+  const requestDisabledKeys = new Set();
+  let primaryTimeoutCount = 0;
+  let lastErr = null;
+  let aborted = false;
+  let activeAttemptController = null;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      aborted = true;
+      activeAttemptController?.abort(new Error('Client disconnected'));
+    }
+  });
+
+  for (let pos = 0; pos < attempts.length; pos++) {
+    if (aborted) break;
+    const step = attempts[pos];
+    if (requestDisabledKeys.has(step.idx)) {
+      continue;
+    }
+    if (step.delayMs > 0) {
+      await sleepWithAbort(step.delayMs, () => aborted);
+      if (aborted) break;
+    }
+    const ai = createAiClient(step.apiKey);
+    if (!ai) continue;
+
+    const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
+    const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
+    const hasMoreModels = attempts
+      .slice(pos + 1)
+      .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
+    const timeoutMs = !hasMoreModels
+      ? 45000
+      : !step.isFallbackModel
+      ? (primaryTimeoutCount > 0 ? 24000 : 38000)
+      : 28000;
+    const attemptController = new AbortController();
+    activeAttemptController = attemptController;
+    let timedOut = false;
+    const attemptTimer = setTimeout(() => {
+      timedOut = true;
+      attemptController.abort(new Error(`Gemini request timed out after ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
+
+    const runDispatchWithClient = client =>
+      client.models.generateContent({
+        model: step.model,
+        contents: `Decompose this study objective into parallel worker threads:\n\n${goal}`,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+          abortSignal: attemptController.signal,
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              coordinatorNote: {
+                type: Type.STRING,
+                description: 'Concise 1-2 sentence Coordinator summary explaining how work was split.',
+              },
+              tasks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING, description: 'Short 3-6 word worker thread title.' },
+                    prompt: { type: Type.STRING, description: 'Self-contained study prompt for this worker thread.' },
+                    topicScope: { type: Type.STRING, description: 'Matching topic_key from Available Topics, or empty string.' },
+                    preferArtifact: { type: Type.BOOLEAN, description: 'True if deliverable suits an interactive Artifact.' },
+                  },
+                  required: ['title', 'prompt', 'topicScope', 'preferArtifact'],
+                },
+              },
+            },
+            required: ['coordinatorNote', 'tasks'],
+          },
+        },
+      });
+
+    try {
+      let resp;
+      try {
+        resp = await runDispatchWithClient(ai);
+      } catch (primaryErr) {
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          !aborted &&
+          !timedOut &&
+          isVertexExpressKey(step.apiKey) &&
+          [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) {
+          throw primaryErr;
+        }
+        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        if (!vertexAi) {
+          throw primaryErr;
+        }
+        try {
+          resp = await runDispatchWithClient(vertexAi);
+        } catch (vertexErr) {
+          throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+        }
+      }
+      clearTimeout(attemptTimer);
+      clearKeyDisabled(step.idx);
+      preferredKeyIndex = step.idx;
+      const parsed = JSON.parse((resp.text || '{}').trim());
+      const rawTasks = Array.isArray(parsed.tasks) ? parsed.tasks : [];
+      const tasks = rawTasks
+        .slice(0, 4)
+        .map((t, i) => ({
+          title: String(t?.title || `Study Worker ${i + 1}`).trim().slice(0, 60),
+          prompt: String(t?.prompt || '').trim().slice(0, 1500),
+          topicScope: validTopicKeys.has(String(t?.topicScope || '')) ? String(t.topicScope) : '',
+          preferArtifact: Boolean(t?.preferArtifact),
+        }))
+        .filter(t => t.prompt.length > 0);
+      return res.json({
+        coordinatorNote: String(parsed.coordinatorNote || 'Split goal into parallel study workers.').slice(0, 500),
+        modelUsed: step.model,
+        thinkingLevel: resolveThinkingLevelForModel(requestedLevel, step.model),
+        grounding: groundingMeta,
+        tasks,
+      });
+    } catch (err) {
+      clearTimeout(attemptTimer);
+      const finalErr = timedOut
+        ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
+        : err;
+      lastErr = finalErr;
+      if (aborted) break;
+
+      if (!step.isFallbackModel && timedOut) {
+        primaryTimeoutCount += 1;
+      }
+
+      if (isModelUnavailableError(finalErr)) {
+        const hasNonVertexSameModel = attempts
+          .slice(pos + 1)
+          .some(
+            a =>
+              a.model === step.model &&
+              !isVertexExpressKey(a.apiKey) &&
+              !requestDisabledKeys.has(a.idx)
+          );
+        if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
+          markModelUnavailable(step.model);
+        }
+      } else if (isKeyAuthOrDisabledError(finalErr)) {
+        markKeyDisabled(step.idx);
+        requestDisabledKeys.add(step.idx);
+      } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
+        markFallbackOverloaded(step.model);
+      } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
+        markPairCooldown(step.model, step.idx);
+      }
+
+      let nextPos = -1;
+      if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
+        nextPos = attempts.findIndex(
+          (a, idx) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
+        );
+      }
+      if (nextPos === -1) {
+        nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+      }
+      if (nextPos === -1) break;
+
+      preferredKeyIndex = attempts[nextPos].idx;
+      pos = nextPos - 1;
+    } finally {
+      clearTimeout(attemptTimer);
+      if (activeAttemptController === attemptController) {
+        activeAttemptController = null;
+      }
+    }
+  }
+
+  const dispatchErrMsg = formatGeminiError(lastErr, 'Coordinator dispatch failed');
+  console.error('[project-dispatch] all cascade attempts failed:', dispatchErrMsg);
+  const { code: dispatchCode } = unwrapGeminiError(lastErr);
+  const dispatchStatus =
+    lastErr?.status || (dispatchCode >= 400 && dispatchCode < 600 ? dispatchCode : 502);
+  return res.status(dispatchStatus).json({
+    error: dispatchErrMsg,
+  });
+});
+
+app.post('/api/project/synthesize', async (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'Server GEMINI_API_KEY is not configured. Copy the grounded synthesis prompt or paste an external reply.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const params = parseSynthesizeRequestParams(req.body || {});
+  if (params.error) {
+    return res.status(400).json({ error: params.error });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(': connected\n\n');
+
+  let aborted = false;
+  let activeAttemptController = null;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      aborted = true;
+      activeAttemptController?.abort(new Error('Client disconnected'));
+    }
+  });
+
+  const keepaliveTimer = setInterval(() => {
+    if (!aborted && !res.writableEnded) {
+      try { res.write(': keepalive\n\n'); } catch {}
+    }
+  }, 4000);
+
+  let result = { completed: false, lastErr: null, meta: {} };
+  try {
+    result = await runServerSynthesizeCascade({
+      keys,
+      params,
+      isAborted: () => aborted,
+      registerController: ctrl => {
+        activeAttemptController = ctrl;
+      },
+      callbacks: {
+        onMeta: meta => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ meta })}\n\n`);
+          }
+        },
+        onToolEvent: evt => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ toolEvent: evt })}\n\n`);
+          }
+        },
+        onSourcesAppend: sources => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ sourcesAppend: sources })}\n\n`);
+          }
+        },
+        onChunk: text => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
+          }
+        },
+      },
+    });
+  } finally {
+    clearInterval(keepaliveTimer);
+  }
+
+  if (!aborted) {
+    if (result.completed) {
+      res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+    } else {
+      const msg = formatGeminiError(result.lastErr, 'Coordinator synthesis failed');
+      console.error('[project-synthesize] all cascade attempts failed:', msg);
+      res.write(`data: ${JSON.stringify({ error: msg })}\n\n`);
+    }
+    res.end();
+  }
+});
+
+function startExpressBackgroundJob(body = {}, { routineId = '', onSettled = null, workspaceTokens = {} } = {}) {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return {
+      errorStatus: 503,
+      error: 'Server GEMINI_API_KEY is not configured for background jobs. Configure an Edge Job Relay URL or turn off Background mode.',
+      code: 'MISSING_API_KEY',
+    };
+  }
+
+  const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
+  const params = kind === 'synthesize'
+    ? parseSynthesizeRequestParams(body)
+    : parseChatRequestParams(body, { workspaceTokens });
+
+  if (params.error) {
+    return { errorStatus: 400, error: params.error };
+  }
+
+  const jobController = new AbortController();
+  const job = serverJobStore.createJob({
+    jobId: body.clientJobId,
+    kind,
+    requestedThinkingLevel: params.requestedLevel,
+    primaryModel: params.requestedPrimaryModel,
+    abortController: jobController,
+  });
+
+  const jobSignal = serverJobStore.getAbortSignal(job.jobId);
+  let activeAttemptController = null;
+  jobSignal?.addEventListener('abort', () => {
+    activeAttemptController?.abort(new Error('Background job cancelled'));
+  }, { once: true });
+
+  const threadIdForNotif = String(body.threadId || (routineId ? `routine-${routineId}` : '')).slice(0, 80);
+  const titleForNotif = String(body.threadTitle || 'Background Worker').slice(0, 80);
+
+  void (async () => {
+    let pausedByApproval = false;
+    let gatheredText = '';
+    const gatheredTools = [];
+    try {
+      const runner = kind === 'synthesize' ? runServerSynthesizeCascade : runServerChatCascade;
+      const result = await runner({
+        keys,
+        params,
+        isAborted: () => Boolean(jobSignal?.aborted),
+        registerController: ctrl => {
+          activeAttemptController = ctrl;
+        },
+        callbacks: {
+          onMeta: meta => serverJobStore.setMeta(job.jobId, meta),
+          onChunk: chunk => {
+            gatheredText += String(chunk || '');
+            serverJobStore.appendChunk(job.jobId, chunk);
+          },
+          onToolEvent: evt => {
+            if (evt) gatheredTools.push(evt);
+            serverJobStore.upsertToolEvent(job.jobId, evt);
+          },
+          onSourcesAppend: sources => serverJobStore.appendSources(job.jobId, sources),
+          onToolApproval: ({ approval, loopState }) => {
+            pausedByApproval = true;
+            const pendingAction = { ...approval.pendingToolAction, jobId: job.jobId, runtime: 'express' };
+            serverJobStore.pauseJobForApproval(job.jobId, {
+              pendingToolAction: pendingAction,
+              pausedLoopState: loopState,
+            });
+            localEdge?.addNotification({
+              kind: 'worker_waiting',
+              threadId: threadIdForNotif,
+              title: `Approval Needed · ${titleForNotif}`,
+              body: approval?.question || pendingAction.summary || 'Review pending write action in Tasks.',
+            });
+          },
+        },
+      });
+
+      if (jobSignal?.aborted || pausedByApproval || result.pausedForApproval) return;
+      if (result.completed) {
+        serverJobStore.finishJob(job.jobId, result.meta);
+        if (onSettled) {
+          onSettled({ fullText: gatheredText, toolCalls: gatheredTools, error: '' });
+        } else {
+          localEdge?.addNotification({
+            kind: 'worker_ready',
+            threadId: threadIdForNotif,
+            title: `Ready · ${titleForNotif}`,
+            body: gatheredText.slice(0, 140).replace(/\s+/g, ' ') || 'Background study task finished.',
+          });
+        }
+      } else {
+        const msg = formatGeminiError(result.lastErr, 'Background job failed');
+        console.error(`[project-jobs:${job.jobId}] all cascade attempts failed:`, msg);
+        serverJobStore.failJob(job.jobId, msg);
+        if (onSettled) {
+          onSettled({ fullText: gatheredText, toolCalls: gatheredTools, error: msg });
+        } else {
+          localEdge?.addNotification({
+            kind: 'worker_error',
+            threadId: threadIdForNotif,
+            title: `Failed · ${titleForNotif}`,
+            body: msg.slice(0, 140),
+          });
+        }
+      }
+    } catch (err) {
+      if (!jobSignal?.aborted && !pausedByApproval) {
+        const errMsg = formatGeminiError(err, 'Background job failed');
+        serverJobStore.failJob(job.jobId, errMsg);
+        if (onSettled) {
+          onSettled({ fullText: gatheredText, toolCalls: gatheredTools, error: errMsg });
+        }
+      }
+    }
+  })();
+
+  return { ok: true, job };
+}
+
+app.post('/api/project/jobs', (req, res) => {
+  const out = startExpressBackgroundJob(req.body || {}, {
+    workspaceTokens: extractTransientWorkspaceTokens(req),
+  });
+  if (out.errorStatus) {
+    return res.status(out.errorStatus).json({ error: out.error, ...(out.code ? { code: out.code } : {}) });
+  }
+  return res.status(202).json({
+    ok: true,
+    ...out.job,
+  });
+});
+
+app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({ error: 'Server GEMINI_API_KEY is not configured.', code: 'MISSING_API_KEY' });
+  }
+  const jobId = String(req.params.jobId || '').trim();
+  if (!isValidBackgroundJobId(jobId)) {
+    return res.status(400).json({ error: 'Invalid jobId format' });
+  }
+  const ctrl = new AbortController();
+  const resumed = serverJobStore.resumeJobFromPause(jobId, ctrl);
+  if (!resumed || !resumed.pausedLoopState) {
+    return res.status(404).json({ error: 'Background job not waiting for tool approval' });
+  }
+  const body = req.body || {};
+  const jobSignal = ctrl.signal;
+  let activeAttemptController = null;
+  jobSignal.addEventListener('abort', () => {
+    activeAttemptController?.abort(new Error('Background job cancelled'));
+  }, { once: true });
+
+  void (async () => {
+    let pausedAgain = false;
+    let gatheredText = '';
+    try {
+      const result = await resumeServerChatAfterApproval({
+        keys,
+        pausedState: resumed.pausedLoopState,
+        decision: { approved: Boolean(body.approved), args: body.args },
+        workspaceTokens: extractTransientWorkspaceTokens(req),
+        isAborted: () => jobSignal.aborted,
+        registerController: c => { activeAttemptController = c; },
+        callbacks: {
+          onMeta: meta => serverJobStore.setMeta(jobId, meta),
+          onChunk: chunk => {
+            gatheredText += String(chunk || '');
+            serverJobStore.appendChunk(jobId, chunk);
+          },
+          onToolEvent: evt => serverJobStore.upsertToolEvent(jobId, evt),
+          onSourcesAppend: sources => serverJobStore.appendSources(jobId, sources),
+          onToolApproval: ({ approval, loopState }) => {
+            pausedAgain = true;
+            const pendingAction = { ...approval.pendingToolAction, jobId, runtime: 'express' };
+            serverJobStore.pauseJobForApproval(jobId, { pendingToolAction: pendingAction, pausedLoopState: loopState });
+            localEdge?.addNotification({
+              kind: 'worker_waiting',
+              threadId: '',
+              title: 'Approval Needed',
+              body: approval?.question || pendingAction.summary || 'Review pending write action.',
+            });
+          },
+        },
+      });
+      if (jobSignal.aborted || pausedAgain || result.pausedForApproval) return;
+      if (result.completed) {
+        serverJobStore.finishJob(jobId, result.meta);
+        localEdge?.addNotification({
+          kind: 'worker_ready',
+          threadId: '',
+          title: 'Approved Action Completed',
+          body: gatheredText.slice(0, 140).replace(/\s+/g, ' ') || 'Background task finished after approval.',
+        });
+      } else {
+        serverJobStore.failJob(jobId, formatGeminiError(result.lastErr, 'Background tool resume failed'));
+      }
+    } catch (err) {
+      if (!jobSignal.aborted && !pausedAgain) {
+        serverJobStore.failJob(jobId, formatGeminiError(err, 'Background tool resume failed'));
+      }
+    }
+  })();
+
+  return res.json({ ok: true, ...resumed.job });
+});
+
+app.get('/api/mcp/connectors', (_req, res) => {
+  res.json({ ok: true, runtime: 'express', connectors: mcpRegistry.listPublic() });
+});
+
+app.post('/api/mcp/connectors', async (req, res) => {
+  try {
+    const out = await mcpRegistry.upsertConnector(req.body || {});
+    return res.status(201).json({ ok: true, runtime: 'express', ...out });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to add MCP connector') });
+  }
+});
+
+app.post('/api/mcp/connectors/:id/refresh', async (req, res) => {
+  try {
+    const connector = await mcpRegistry.refreshConnector(req.params.id);
+    return res.json({ ok: true, runtime: 'express', connector });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to refresh MCP connector') });
+  }
+});
+
+app.post('/api/mcp/connectors/:id/toggle', (req, res) => {
+  try {
+    const connector = mcpRegistry.toggleConnector(req.params.id, req.body || {});
+    return res.json({ ok: true, runtime: 'express', connector });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to update MCP connector') });
+  }
+});
+
+app.delete('/api/mcp/connectors/:id', (req, res) => {
+  try {
+    const deleted = mcpRegistry.removeConnector(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'Connector not found' });
+    return res.json({ ok: true, deleted: true });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Cannot delete connector') });
+  }
+});
+
+app.post('/api/mcp/resources/read', async (req, res) => {
+  const { serverId, uri } = req.body || {};
+  try {
+    const data = await mcpRegistry.readResource(serverId, uri);
+    return res.json({ ok: true, runtime: 'express', ...data });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to read MCP resource') });
+  }
+});
+
+app.post('/api/mcp/tools/execute', async (req, res) => {
+  const host = String(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000');
+  const proto = req.secure || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http';
+  const allowed = [`${proto}://${host}`, 'http://localhost:3000', 'http://127.0.0.1:3000'];
+  const originHdr = String(req.get('origin') || '').trim();
+  if (/^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(originHdr)) {
+    allowed.push(originHdr);
+  }
+  const originCheck = verifyCookieRequestOrigin(req.headers, allowed);
+  if (!originCheck.ok) {
+    return res.status(403).json({ error: 'Cross-site MCP execution rejected.' });
+  }
+  const { serverId, toolName, args = {} } = req.body || {};
+  if (!serverId || !toolName) {
+    return res.status(400).json({ error: 'serverId and toolName are required.' });
+  }
+  try {
+    const conn = mcpRegistry.getConnector(serverId);
+    const toolMeta = conn?.tools?.find(t => t.name === toolName);
+    let cleanArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+    if (toolMeta?.inputSchema) {
+      const checked = validateEditedToolArgs(toolMeta.inputSchema, cleanArgs);
+      if (!checked.ok) {
+        return res.status(400).json({ error: checked.error || 'Invalid tool arguments.' });
+      }
+      cleanArgs = checked.args;
+    }
+    const rawRes = await mcpRegistry.executeTool(serverId, toolName, cleanArgs);
+    const cited = formatMcpToolResultAsCitation(conn?.name || serverId, toolName, rawRes, []);
+    return res.json({
+      ok: !rawRes?.isError,
+      runtime: 'express',
+      result: rawRes,
+      content: cited.textSummary,
+      addedSources: cited.addedSources,
+      citeKey: cited.citeKey,
+    });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'MCP execution failed') });
+  }
+});
+
+app.get('/api/project/jobs', (req, res) => {
+  const rawIds = typeof req.query.ids === 'string' ? req.query.ids.split(',').filter(Boolean).slice(0, 24) : [];
+  return res.json({
+    ok: true,
+    jobs: serverJobStore.listJobs(rawIds),
+  });
+});
+
+app.get('/api/project/jobs/:jobId', (req, res) => {
+  const jobId = String(req.params.jobId || '').trim();
+  if (!isValidBackgroundJobId(jobId)) {
+    return res.status(400).json({ error: 'Invalid jobId format' });
+  }
+  const job = serverJobStore.getJob(jobId);
+  if (!job) {
+    return res.status(404).json({ error: 'Background job not found or expired' });
+  }
+  return res.json({
+    ok: true,
+    ...job,
+  });
+});
+
+app.post('/api/project/jobs/:jobId/cancel', (req, res) => {
+  const jobId = String(req.params.jobId || '').trim();
+  if (!isValidBackgroundJobId(jobId)) {
+    return res.status(400).json({ error: 'Invalid jobId format' });
+  }
+  const job = serverJobStore.cancelJob(jobId);
+  if (!job) {
+    return res.status(404).json({ error: 'Background job not found or expired' });
+  }
+  return res.json({
+    ok: true,
+    ...job,
+  });
+});
+
+app.post('/api/project/embed', async (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'Server GEMINI_API_KEY is not configured for Deep Search.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const { clauses, photo } = req.body || {};
+  const isPhoto = Boolean(photo && typeof photo.b64 === 'string' && photo.b64.length > 0);
+  const cleanClauses = !isPhoto
+    ? (Array.isArray(clauses) ? clauses : [])
+        .map(c => String(c || '').trim().slice(0, 600))
+        .filter(Boolean)
+        .slice(0, 6)
+    : [];
+
+  if (!isPhoto && !cleanClauses.length) {
+    return res.status(400).json({ error: 'clauses or photo is required' });
+  }
+
+  const mimeType =
+    isPhoto && typeof photo.mime === 'string' && /^image\/[a-zA-Z0-9+.-]+$/.test(photo.mime)
+      ? photo.mime
+      : 'image/jpeg';
+
+  let clientClosed = false;
+  const routeAbortCtrl = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      try {
+        routeAbortCtrl.abort(new Error('Client aborted request'));
+      } catch {}
+    }
+  });
+
+  const orderedKeys = getOrderedKeyEntries(keys);
+  let lastErr = null;
+  const perAttemptTimeoutMs = 5000;
+
+  for (let pos = 0; pos < orderedKeys.length; pos++) {
+    if (clientClosed) return;
+    const { idx, apiKey } = orderedKeys[pos];
+    const ai = createAiClient(apiKey);
+    if (!ai) continue;
+
+    const attemptCtrl = new AbortController();
+    const onRouteAbort = () => {
+      try {
+        attemptCtrl.abort(new Error('Client closed'));
+      } catch {}
+    };
+    routeAbortCtrl.signal.addEventListener('abort', onRouteAbort, { once: true });
+    const attemptTimer = setTimeout(() => {
+      try {
+        attemptCtrl.abort(new Error(`Embedding request timed out after ${perAttemptTimeoutMs}ms`));
+      } catch {}
+    }, perAttemptTimeoutMs);
+
+    const runEmbedWithClient = async client => {
+      const embedPromise = (async () => {
+        if (isPhoto) {
+          const resp = await client.models.embedContent({
+            model: 'gemini-embedding-2',
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: 'task: search result | query: match banking exam question concept and trap' },
+                  { inlineData: { mimeType, data: photo.b64 } },
+                ],
+              },
+            ],
+            config: { outputDimensionality: 256, abortSignal: attemptCtrl.signal },
+          });
+          const vals = resp?.embeddings?.[0]?.values || resp?.embedding?.values || [];
+          return { vectors: vals.length === 256 ? [vals] : [] };
+        }
+
+        const resp = await client.models.embedContent({
+          model: 'gemini-embedding-2',
+          contents: cleanClauses.map(c => `task: search result | query: ${c}`),
+          config: { outputDimensionality: 256, abortSignal: attemptCtrl.signal },
+        });
+        const vectors = (resp?.embeddings || [])
+          .map(e => e?.values || [])
+          .filter(v => v.length === 256);
+        return { vectors };
+      })();
+
+      return Promise.race([
+        embedPromise,
+        new Promise((_, rej) => {
+          attemptCtrl.signal.addEventListener(
+            'abort',
+            () => rej(Object.assign(new Error('Embedding attempt timed out'), { status: 504 })),
+            { once: true }
+          );
+        }),
+      ]);
+    };
+
+    try {
+      let payload;
+      try {
+        payload = await runEmbedWithClient(ai);
+      } catch (primaryErr) {
+        if (clientClosed) return;
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) throw primaryErr;
+        const vertexAi = createAiClient(apiKey, undefined, { useVertex: true });
+        if (!vertexAi) throw primaryErr;
+        try {
+          payload = await runEmbedWithClient(vertexAi);
+        } catch (vertexErr) {
+          throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+        }
+      }
+      if (clientClosed || res.writableEnded) return;
+      clearKeyDisabled(idx);
+      preferredKeyIndex = idx;
+      return res.json(payload);
+    } catch (err) {
+      if (clientClosed || res.writableEnded) return;
+      lastErr = err;
+      if (isKeyAuthOrDisabledError(err)) {
+        markKeyDisabled(idx);
+      }
+      if (
+        pos + 1 < orderedKeys.length &&
+        Number(err?.status) !== 504 &&
+        (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
+      ) {
+        preferredKeyIndex = orderedKeys[pos + 1].idx;
+        continue;
+      }
+      break;
+    } finally {
+      clearTimeout(attemptTimer);
+      routeAbortCtrl.signal.removeEventListener('abort', onRouteAbort);
+    }
+  }
+
+  if (clientClosed || res.writableEnded) return;
+  return res.status(lastErr?.status || 502).json({
+    error: formatGeminiError(lastErr, 'Embedding request failed'),
+  });
+});
+
+app.post('/api/project/filter', async (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'Server GEMINI_API_KEY is not configured for Flash-Lite borderline reranking.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const { query, intent, candidates } = req.body || {};
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery || !Array.isArray(candidates) || candidates.length < 2) {
+    return res.status(400).json({ error: 'query and at least 2 candidates are required' });
+  }
+
+  let clientClosed = false;
+  res.on('close', () => {
+    if (!res.writableEnded) clientClosed = true;
+  });
+
+  const result = await filterCandidatesServer({
+    query: cleanQuery,
+    intent: String(intent || 'tutor'),
+    candidates,
+    isAborted: () => clientClosed,
+  });
+  if (clientClosed || res.writableEnded) return;
+  if (!result) {
+    return res.status(502).json({ error: 'Flash-Lite candidate filter failed across server keys' });
+  }
+  return res.json(result);
+});
+
+app.post('/api/project/search', async (req, res) => {
+  const body = req.body || {};
+  const query = String(body.query || '').trim().slice(0, 800);
+  const topicKey = String(body.topicKey || '').trim().slice(0, 120);
+  if (!query && !topicKey) {
+    return res.status(400).json({ error: 'query or topicKey is required' });
+  }
+
+  const topK = Math.max(1, Math.min(8, Number(body.topK) || 5));
+  const useVectors = Boolean(body.useVectors);
+  const filterEnabled = body.filterEnabled !== false && useVectors && Boolean(query);
+  const includeRadar = Boolean(body.includeRadar);
+  const subject = String(body.subject || '').trim().slice(0, 60);
+  const intent = String(body.intent || '').trim().slice(0, 40);
+  const outcomeFilter = String(body.outcomeFilter || '').trim().slice(0, 40);
+
+  const ac = new AbortController();
+  let clientClosed = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      ac.abort();
+    }
+  });
+
+  try {
+    const toolCtx = {
+      rootDir: __dirname,
+      topicScope: topicKey,
+      ...(intent ? { defaultIntent: intent } : {}),
+      filterEnabled,
+      abortSignal: ac.signal,
+      citedSources: [],
+      embedClauses: useVectors ? clauses => embedClausesServer(clauses) : null,
+      filterCandidates:
+        filterEnabled
+          ? payload =>
+              filterCandidatesServer({
+                ...payload,
+                isAborted: () => Boolean(clientClosed || ac.signal.aborted),
+              })
+          : null,
+    };
+
+    const [searchOut, radarOut] = await Promise.all([
+      executeServerKbTool(
+        'search_kb_hybrid',
+        {
+          query,
+          topicKey,
+          ...(subject ? { subject } : {}),
+          ...(intent ? { intent } : {}),
+          ...(outcomeFilter ? { outcomeFilter } : {}),
+          topK,
+        },
+        toolCtx
+      ),
+      includeRadar
+        ? executeServerKbTool('get_weak_radar_and_clusters', { subject }, {
+            rootDir: __dirname,
+            abortSignal: ac.signal,
+            citedSources: [],
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (clientClosed || res.writableEnded) return;
+    return res.json({
+      ok: true,
+      layerLabel: searchOut.layerLabel,
+      durationMs: searchOut.durationMs,
+      ...searchOut.toolResult,
+      ...(radarOut ? { radar: radarOut.toolResult } : {}),
+    });
+  } catch (err) {
+    if (clientClosed || res.writableEnded || err?.name === 'AbortError') return;
+    return res.status(500).json({ error: String(err?.message || 'KB search failed') });
+  }
+});
+
+app.post('/api/project/pack', async (req, res) => {
+  const body = req.body || {};
+  const mode = body.mode === 'mastery' ? 'mastery' : 'pack';
+  const urlOrDocId = String(body.urlOrDocId || '').trim().slice(0, 600);
+  const topicKey = String(body.topicKey || '').trim().slice(0, 120);
+  const query = String(body.query || '').trim().slice(0, 500);
+
+  if (mode === 'pack' && !urlOrDocId) {
+    return res.status(400).json({ error: 'urlOrDocId is required when reading a pack section' });
+  }
+  if (mode === 'mastery' && !topicKey) {
+    return res.status(400).json({ error: 'topicKey is required when reading topic mastery' });
+  }
+
+  const ac = new AbortController();
+  let clientClosed = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      ac.abort();
+    }
+  });
+
+  try {
+    const out =
+      mode === 'mastery'
+        ? await executeServerKbTool(
+            'read_topic_mastery',
+            { topicKey, query },
+            { rootDir: __dirname, abortSignal: ac.signal, citedSources: [] }
+          )
+        : await executeServerKbTool(
+            'read_pack_section',
+            {
+              urlOrDocId,
+              query,
+              maxChars: Number(body.maxChars) || 4800,
+              includeSiblings: body.includeSiblings !== false,
+            },
+            { rootDir: __dirname, abortSignal: ac.signal, citedSources: [] }
+          );
+
+    if (clientClosed || res.writableEnded) return;
+    const status = out.toolResult?.found === false ? 404 : 200;
+    return res.status(status).json({
+      ok: status === 200,
+      layerLabel: out.layerLabel,
+      durationMs: out.durationMs,
+      ...out.toolResult,
+    });
+  } catch (err) {
+    if (clientClosed || res.writableEnded || err?.name === 'AbortError') return;
+    return res.status(500).json({ error: String(err?.message || 'Pack read failed') });
+  }
+});
+
+app.post('/api/decisions/score-audio', async (req, res) => {
+  const checked = validateSingleAudioPayload(req.body);
+  if (!checked.ok) {
+    return res.status(checked.status).json({ error: checked.error });
+  }
+
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error:
+        'GEMINI_API_KEY is not configured on the server. Set GEMINI_API_KEY in server environment secrets to score audio with Gemini Decision 1.',
+    });
+  }
+
+  const orderedKeys = getOrderedKeyEntries(keys);
+  let lastErr = null;
+  for (let pos = 0; pos < orderedKeys.length; pos++) {
+    const { idx, apiKey } = orderedKeys[pos];
+    const decisionsAi = createAiClient(apiKey, 'v1beta');
+    if (!decisionsAi) continue;
+    try {
+      const payload = buildAudioRubricRequest(checked.value);
+      const result = await decisionsAi.decisions.create(payload);
+      const parsed = parseAudioRubricAnswers(result, {
+        initiationFocus: checked.value.initiationFocus,
+      });
+      preferredKeyIndex = idx;
+      return res.json({
+        ...parsed,
+        title: checked.value.title,
+        onsetDelaySec: checked.value.onsetDelaySec,
+        durationSec: checked.value.durationSec,
+      });
+    } catch (err) {
+      lastErr = err;
+      if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
+        preferredKeyIndex = orderedKeys[pos + 1].idx;
+        continue;
+      }
+      break;
+    }
+  }
+
+  return handleDecisionApiError(res, lastErr);
+});
+
+app.post('/api/decisions/score-blitz', async (req, res) => {
+  const checked = validateBlitzPayload(req.body);
+  if (!checked.ok) {
+    return res.status(checked.status).json({ error: checked.error });
+  }
+
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error:
+        'GEMINI_API_KEY is not configured on the server. Set GEMINI_API_KEY in server environment secrets to score blitz clips with Gemini Decision 1.',
+    });
+  }
+
+  const orderedKeys = getOrderedKeyEntries(keys);
+  let lastErr = null;
+  for (let pos = 0; pos < orderedKeys.length; pos++) {
+    const { idx, apiKey } = orderedKeys[pos];
+    const decisionsAi = createAiClient(apiKey, 'v1beta');
+    if (!decisionsAi) continue;
+    try {
+      const clipResults = await Promise.all(
+        checked.value.clips.map(async (clip, index) => {
+          const payload = buildAudioRubricRequest(clip);
+          const result = await decisionsAi.decisions.create(payload);
+          const parsed = parseAudioRubricAnswers(result, {
+            initiationFocus: clip.initiationFocus,
+          });
+          return {
+            index: index + 1,
+            title: clip.title,
+            prompt: clip.prompt,
+            onsetDelaySec: clip.onsetDelaySec,
+            durationSec: clip.durationSec,
+            ...parsed,
+          };
+        })
+      );
+
+      preferredKeyIndex = idx;
+      const avgScore5 = Number(
+        (
+          clipResults.reduce((sum, item) => sum + item.overallScore5, 0) /
+          clipResults.length
+        ).toFixed(2)
+      );
+
+      return res.json({
+        model: 'gemini-decision-1',
+        clipCount: clipResults.length,
+        averageScore5: avgScore5,
+        recommendedLogScore: Math.max(1, Math.min(5, Math.round(avgScore5))),
+        clips: clipResults,
+      });
+    } catch (err) {
+      lastErr = err;
+      if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
+        preferredKeyIndex = orderedKeys[pos + 1].idx;
+        continue;
+      }
+      break;
+    }
+  }
+
+  return handleDecisionApiError(res, lastErr);
+});
+
+async function runGenerateContentCascade({
+  keys,
+  contents,
+  systemInstruction = '',
+  requestedLevel = 'HIGH',
+  primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
+  fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS,
+  res,
+}) {
+  const attempts = buildTextModelAttemptSequence({
+    keys,
+    workerOffset: 0,
+    preferredKeyIndex,
+    primaryModel,
+    fallbackModels,
+    skippedModels: getSkippedModels(),
+    cooldownPairs: getCooldownPairs(),
+    disabledKeys: getDisabledKeySet(keys),
+  });
+  const requestDisabledKeys = new Set();
+  let primaryTimeoutCount = 0;
+  let lastErr = null;
+  let aborted = false;
+  let activeAttemptController = null;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      aborted = true;
+      activeAttemptController?.abort(new Error('Client disconnected'));
+    }
+  });
+
+  for (let pos = 0; pos < attempts.length; pos++) {
+    if (aborted) break;
+    const step = attempts[pos];
+    if (requestDisabledKeys.has(step.idx)) continue;
+    if (step.delayMs > 0) {
+      await sleepWithAbort(step.delayMs, () => aborted);
+      if (aborted) break;
+    }
+
+    const ai = createAiClient(step.apiKey);
+    if (!ai) continue;
+
+    const effectiveLevelKey = resolveThinkingLevelForModel(requestedLevel, step.model);
+    const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.HIGH;
+    const hasMoreModels = attempts
+      .slice(pos + 1)
+      .some(a => a.model !== step.model && !requestDisabledKeys.has(a.idx));
+    const highBudget = effectiveLevelKey === 'HIGH' || effectiveLevelKey === 'XHIGH';
+    const timeoutMs = !hasMoreModels
+      ? (highBudget ? 55000 : 45000)
+      : !step.isFallbackModel
+      ? (primaryTimeoutCount > 0 ? 22000 : (highBudget ? 55000 : 32000))
+      : (highBudget ? 35000 : 28000);
+
+    const attemptController = new AbortController();
+    activeAttemptController = attemptController;
+    let timedOut = false;
+    const attemptTimer = setTimeout(() => {
+      timedOut = true;
+      attemptController.abort(new Error(`Gemini request timed out after ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
+
+    const runWithClient = client => {
+      const config = {
+        thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+        abortSignal: attemptController.signal,
+      };
+      if (systemInstruction) config.systemInstruction = systemInstruction;
+      return client.models.generateContent({
+        model: step.model,
+        contents,
+        config,
+      });
+    };
+
+    try {
+      let resp;
+      try {
+        resp = await runWithClient(ai);
+      } catch (primaryErr) {
+        const { code: primaryCode } = unwrapGeminiError(primaryErr);
+        const canFallbackVertex =
+          !aborted &&
+          !timedOut &&
+          isVertexExpressKey(step.apiKey) &&
+          [400, 401, 403, 404].includes(primaryCode);
+        if (!canFallbackVertex) throw primaryErr;
+        const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+        if (!vertexAi) throw primaryErr;
+        try {
+          resp = await runWithClient(vertexAi);
+        } catch (vertexErr) {
+          throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+        }
+      }
+      clearTimeout(attemptTimer);
+      clearKeyDisabled(step.idx);
+      preferredKeyIndex = step.idx;
+      const text = String(resp?.text || '').trim();
+      if (!text) {
+        throw new Error('Gemini returned an empty response.');
+      }
+      return {
+        ok: true,
+        text,
+        model: step.model,
+        thinkingLevel: effectiveLevelKey,
+      };
+    } catch (err) {
+      clearTimeout(attemptTimer);
+      const finalErr = timedOut
+        ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
+        : err;
+      lastErr = finalErr;
+      if (aborted) break;
+
+      if (!step.isFallbackModel && timedOut) {
+        primaryTimeoutCount += 1;
+      }
+
+      if (isModelUnavailableError(finalErr)) {
+        const hasNonVertexSameModel = attempts
+          .slice(pos + 1)
+          .some(
+            a =>
+              a.model === step.model &&
+              !isVertexExpressKey(a.apiKey) &&
+              !requestDisabledKeys.has(a.idx)
+          );
+        if (!isVertexExpressKey(step.apiKey) || !hasNonVertexSameModel) {
+          markModelUnavailable(step.model);
+        }
+      } else if (isKeyAuthOrDisabledError(finalErr)) {
+        markKeyDisabled(step.idx);
+        requestDisabledKeys.add(step.idx);
+      } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
+        markFallbackOverloaded(step.model);
+      } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
+        markPairCooldown(step.model, step.idx);
+      }
+
+      let nextPos = -1;
+      if (!step.isFallbackModel && timedOut && primaryTimeoutCount >= 2 && hasMoreModels) {
+        nextPos = attempts.findIndex(
+          (a, idx) => idx > pos && a.model !== step.model && !requestDisabledKeys.has(a.idx)
+        );
+      }
+      if (nextPos === -1) {
+        nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+      }
+      if (nextPos === -1) break;
+      preferredKeyIndex = attempts[nextPos].idx;
+      pos = nextPos - 1;
+    } finally {
+      clearTimeout(attemptTimer);
+      if (activeAttemptController === attemptController) {
+        activeAttemptController = null;
+      }
+    }
+  }
+
+  return { ok: false, aborted, error: lastErr };
+}
+
+app.post('/api/audio/audit', async (req, res) => {
+  const checked = validateSingleAudioPayload(req.body);
+  if (!checked.ok) {
+    return res.status(checked.status).json({ error: checked.error });
+  }
+
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to audit spoken responses.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const { prompt, audioB64, mimeType, onsetDelaySec } = checked.value;
+  const evalPrompt = `Evaluate this SBI PO candidate's spoken answer for: "${prompt}". Measured start delay: ${onsetDelaySec ?? 'unknown'}s. Give crisp feedback on: (1) Hesitation/fillers in first 5s, (2) Content & structure (O-B-Q/P-R-E-P), (3) One sharper 2-sentence model opener.`;
+
+  const outcome = await runGenerateContentCascade({
+    keys,
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: evalPrompt },
+          { inlineData: { mimeType, data: audioB64 } },
+        ],
+      },
+    ],
+    requestedLevel: 'HIGH',
+    res,
+  });
+
+  if (outcome.aborted) return;
+  if (!outcome.ok) {
+    const errMsg = formatGeminiError(outcome.error, 'Audio audit failed');
+    const { code } = unwrapGeminiError(outcome.error);
+    const status = outcome.error?.status || (code >= 400 && code < 600 ? code : 502);
+    return res.status(status).json({ error: errMsg });
+  }
+
+  return res.json({
+    feedback: outcome.text,
+    model: outcome.model,
+    thinkingLevel: outcome.thinkingLevel,
+  });
+});
+
+app.post('/api/audio/blitz-audit', async (req, res) => {
+  const checked = validateBlitzPayload(req.body);
+  if (!checked.ok) {
+    return res.status(checked.status).json({ error: checked.error });
+  }
+
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to audit blitz sessions.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const parts = [
+    {
+      text:
+        'You are an SBI PO Interview Panelist auditing a Rapid-Fire Blitz. For each numbered question + audio clip, score Fluency/Onset, Banking/Logical sharpness, and give 1 sharper 2-sentence model reply:\n' +
+        checked.value.clips
+          .map(
+            (n, i) =>
+              `Q${i + 1}: ${n.prompt} (Onset: ${n.onsetDelaySec ?? '-'}s, Dur: ${n.durationSec ?? '-'}s)`
+          )
+          .join('\n'),
+    },
+  ];
+  for (const clip of checked.value.clips) {
+    parts.push({ inlineData: { mimeType: clip.mimeType, data: clip.audioB64 } });
+  }
+
+  const outcome = await runGenerateContentCascade({
+    keys,
+    contents: [{ role: 'user', parts }],
+    requestedLevel: 'HIGH',
+    res,
+  });
+
+  if (outcome.aborted) return;
+  if (!outcome.ok) {
+    const errMsg = formatGeminiError(outcome.error, 'Blitz audit failed');
+    const { code } = unwrapGeminiError(outcome.error);
+    const status = outcome.error?.status || (code >= 400 && code < 600 ? code : 502);
+    return res.status(status).json({ error: errMsg });
+  }
+
+  return res.json({
+    feedback: outcome.text,
+    model: outcome.model,
+    thinkingLevel: outcome.thinkingLevel,
+  });
+});
+
+app.post('/api/audio/lite-4g', async (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to use 4G Panelist.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+
+  const body = req.body || {};
+  const scenarioPrompt = String(body.scenarioPrompt || '').trim().slice(0, 1200);
+  if (!scenarioPrompt) {
+    return res.status(400).json({ error: 'scenarioPrompt string is required' });
+  }
+
+  const rawHistory = Array.isArray(body.history) ? body.history.slice(-8) : [];
+  const contents = [];
+  for (const turn of rawHistory) {
+    const role = turn?.role === 'model' ? 'model' : 'user';
+    const rawParts = Array.isArray(turn?.parts) ? turn.parts.slice(0, 4) : [];
+    const safeParts = [];
+    for (const p of rawParts) {
+      if (typeof p?.text === 'string' && p.text.trim()) {
+        safeParts.push({ text: p.text.slice(0, 8000) });
+      } else if (p?.inlineData && typeof p.inlineData.data === 'string') {
+        const mimeType = normalizeAudioMimeType(p.inlineData.mimeType || 'audio/webm');
+        const b64 = String(p.inlineData.data || '').replace(/\s+/g, '');
+        if (!mimeType || b64.length < 16 || b64.length > 8 * 1024 * 1024 || !/^[A-Za-z0-9+/=_-]+$/.test(b64)) {
+          return res.status(400).json({ error: 'Invalid audio attachment in history.' });
+        }
+        safeParts.push({ inlineData: { mimeType, data: b64 } });
+      }
+    }
+    if (safeParts.length) {
+      contents.push({ role, parts: safeParts });
+    }
+  }
+  while (contents.length && contents[0].role === 'model') contents.shift();
+  while (contents.length && contents[contents.length - 1].role === 'model') contents.pop();
+  if (!contents.length) {
+    return res.status(400).json({ error: 'At least one user turn is required.' });
+  }
+
+  const systemInstruction = `You are a sharp SBI PO Rapid-Fire Interviewer. Active topic: ${scenarioPrompt}. Give 1 brief reaction on clarity/logic + immediately ask 1 crisp rapid-fire follow-up question (MAX 40 words total, plain conversational text).`;
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(': connected\n\n');
+
+  let aborted = false;
+  let activeAttemptController = null;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      aborted = true;
+      activeAttemptController?.abort(new Error('Client disconnected'));
+    }
+  });
+
+  const keepaliveTimer = setInterval(() => {
+    if (!aborted && !res.writableEnded) {
+      try { res.write(': keepalive\n\n'); } catch {}
+    }
+  }, 4000);
+
+  const primaryModel = 'gemini-3.5-flash-lite';
+  const fallbackModels = ['gemini-3.6-flash', DEFAULT_PRIMARY_TEXT_MODEL, 'gemini-3.1-flash-lite'];
+  const attempts = buildTextModelAttemptSequence({
+    keys,
+    workerOffset: 0,
+    preferredKeyIndex,
+    primaryModel,
+    fallbackModels,
+    skippedModels: getSkippedModels(),
+    cooldownPairs: getCooldownPairs(),
+    disabledKeys: getDisabledKeySet(keys),
+  });
+  const requestDisabledKeys = new Set();
+  let lastErr = null;
+  let completed = false;
+  let usedModel = primaryModel;
+  let usedThinkingLevel = 'MINIMAL';
+
+  try {
+    for (let pos = 0; pos < attempts.length; pos++) {
+      if (aborted) break;
+      const step = attempts[pos];
+      if (requestDisabledKeys.has(step.idx)) continue;
+      if (step.delayMs > 0) {
+        await sleepWithAbort(step.delayMs, () => aborted);
+        if (aborted) break;
+      }
+
+      const ai = createAiClient(step.apiKey);
+      if (!ai) continue;
+
+      const effectiveLevelKey = resolveThinkingLevelForModel('MINIMAL', step.model);
+      const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevelKey] || ThinkingLevel.MINIMAL;
+      const attemptController = new AbortController();
+      activeAttemptController = attemptController;
+      let timedOut = false;
+      let attemptTimer = setTimeout(() => {
+        timedOut = true;
+        attemptController.abort(new Error('Gemini 4G Lite request timed out'));
+      }, 18000);
+
+      const bumpStreamTimer = () => {
+        clearTimeout(attemptTimer);
+        attemptTimer = setTimeout(() => {
+          timedOut = true;
+          attemptController.abort(new Error('Gemini 4G Lite stream stalled'));
+        }, 18000);
+      };
+
+      let sentAnyChunk = false;
+      const runStreamWithClient = async client => {
+        const stream = await client.models.generateContentStream({
+          model: step.model,
+          contents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            abortSignal: attemptController.signal,
+          },
+        });
+        for await (const chunk of stream) {
+          if (aborted) break;
+          bumpStreamTimer();
+          const text = chunk?.text;
+          if (text) {
+            sentAnyChunk = true;
+            res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
+          }
+        }
+      };
+
+      try {
+        try {
+          await runStreamWithClient(ai);
+        } catch (primaryErr) {
+          const { code: primaryCode } = unwrapGeminiError(primaryErr);
+          const canFallbackVertex =
+            !aborted &&
+            !sentAnyChunk &&
+            !timedOut &&
+            isVertexExpressKey(step.apiKey) &&
+            [400, 401, 403, 404].includes(primaryCode);
+          if (!canFallbackVertex) throw primaryErr;
+          const vertexAi = createAiClient(step.apiKey, undefined, { useVertex: true });
+          if (!vertexAi) throw primaryErr;
+          try {
+            await runStreamWithClient(vertexAi);
+          } catch (vertexErr) {
+            throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
+          }
+        }
+        clearTimeout(attemptTimer);
+        if (!sentAnyChunk) {
+          throw new Error('Empty 4G Lite stream response.');
+        }
+        clearKeyDisabled(step.idx);
+        preferredKeyIndex = step.idx;
+        usedModel = step.model;
+        usedThinkingLevel = effectiveLevelKey;
+        completed = true;
+        break;
+      } catch (err) {
+        clearTimeout(attemptTimer);
+        const finalErr = timedOut
+          ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })
+          : err;
+        lastErr = finalErr;
+        if (aborted || sentAnyChunk) break;
+
+        if (isModelUnavailableError(finalErr)) {
+          markModelUnavailable(step.model);
+        } else if (isKeyAuthOrDisabledError(finalErr)) {
+          markKeyDisabled(step.idx);
+          requestDisabledKeys.add(step.idx);
+        } else if (step.isFallbackModel && isModelWideOverloadError(finalErr)) {
+          markFallbackOverloaded(step.model);
+        } else if (!isModelWideOverloadError(finalErr) && shouldRotateGeminiKey(finalErr)) {
+          markPairCooldown(step.model, step.idx);
+        }
+
+        const nextPos = findNextCascadeIndex(attempts, pos, finalErr, requestDisabledKeys);
+        if (nextPos === -1) break;
+        preferredKeyIndex = attempts[nextPos].idx;
+        pos = nextPos - 1;
+      } finally {
+        clearTimeout(attemptTimer);
+        if (activeAttemptController === attemptController) {
+          activeAttemptController = null;
+        }
+      }
+    }
+  } finally {
+    clearInterval(keepaliveTimer);
+  }
+
+  if (!aborted) {
+    if (completed) {
+      res.write(`data: ${JSON.stringify({ meta: { model: usedModel, thinkingLevel: usedThinkingLevel } })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+    } else {
+      res.write(`data: ${JSON.stringify({ error: formatGeminiError(lastErr, '4G Lite request failed') })}\n\n`);
+    }
+    res.end();
+  }
+});
+
+localEdge = createLocalEdgeRouter({
+  rootDir: ROOT_REAL,
+  serverJobStore,
+  mcpRegistry,
+  hasGeminiKeys: () => getGeminiApiKeys().length > 0,
+  dispatchBackgroundTurn: ({ threadId, threadRole, topicScope, goalPrompt, routineId, notifyMode, onSettled }) => {
+    const out = startExpressBackgroundJob(
+      {
+        kind: 'chat',
+        threadId,
+        threadRole,
+        topicScope,
+        notifyMode,
+        messages: [{ role: 'user', text: goalPrompt }],
+        enableTools: true,
+      },
+      { routineId, onSettled }
+    );
+    return out.job || null;
+  },
+});
+
+app.use('/api/edge', localEdge.router);
+
+app.post('/api/edge-relay', async (req, res) => {
+  const { url, method = 'GET', headers = {}, body = null } = req.body || {};
+  const check = validateEdgeRelayTargetUrl(url);
+  if (!check.ok) {
+    return res.status(400).json({ error: check.error });
+  }
+  const cleanMethod = String(method || 'GET').toUpperCase();
+  if (!['GET', 'POST', 'PUT', 'DELETE'].includes(cleanMethod)) {
+    return res.status(405).json({ error: 'Unsupported relay method.' });
+  }
+
+  const fwdHeaders = new Headers();
+  if (headers && typeof headers === 'object') {
+    for (const [k, v] of Object.entries(headers)) {
+      const lower = String(k || '').toLowerCase();
+      if (
+        ['authorization', 'x-workspace-token', 'x-google-workspace-tokens', 'content-type'].includes(lower) &&
+        typeof v === 'string' &&
+        v
+      ) {
+        fwdHeaders.set(k, v.slice(0, 16384));
+      }
+    }
+  }
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 28_000);
+  try {
+    const fetchOpts = {
+      method: cleanMethod,
+      headers: fwdHeaders,
+      redirect: 'error',
+      signal: ctrl.signal,
+    };
+    if (cleanMethod !== 'GET' && body !== null && body !== undefined) {
+      fetchOpts.body = typeof body === 'string' ? body : JSON.stringify(body);
+      if (!fwdHeaders.has('Content-Type')) {
+        fwdHeaders.set('Content-Type', 'application/json');
+      }
+    }
+    const upstream = await fetch(check.url, fetchOpts);
+    const ct = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
+    const text = await upstream.text();
+    res.status(upstream.status);
+    res.setHeader('Content-Type', ct);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(text);
+  } catch (err) {
+    const msg = err?.name === 'AbortError' ? 'Edge relay request timed out' : (err?.message || 'Unable to reach Cloudflare Worker');
+    return res.status(502).json({ error: msg });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+app.use(
+  express.static(__dirname, {
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith('.md') || filePath.endsWith('.txt')) {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      }
+    },
+  })
+);
+
+app.get('/', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+const server = http.createServer(app);
+const liveWss = new WebSocketServer({
+  server,
+  path: '/api/live',
+  maxPayload: 4 * 1024 * 1024,
+});
+
+function sendWsJson(ws, payload) {
+  if (ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {}
+  }
+}
+
+liveWss.on('connection', clientWs => {
+  let session = null;
+  let closed = false;
+  let connecting = false;
+  let sampleRate = 16000;
+
+  const cleanup = () => {
+    closed = true;
+    const active = session;
+    session = null;
+    if (active) {
+      try { active.close(); } catch {}
+    }
+  };
+
+  clientWs.on('close', cleanup);
+  clientWs.on('error', cleanup);
+
+  clientWs.on('message', async raw => {
+    if (closed) return;
+    let msg;
+    try {
+      msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
+    } catch {
+      sendWsJson(clientWs, { type: 'error', error: 'Invalid JSON frame.' });
+      return;
+    }
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'setup') {
+      if (session || connecting) return;
+      connecting = true;
+      const keys = getGeminiApiKeys();
+      if (!keys.length) {
+        connecting = false;
+        sendWsJson(clientWs, {
+          type: 'error',
+          error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+        });
+        clientWs.close();
+        return;
+      }
+
+      const scenarioPrompt = String(msg.prompt || 'Introduce yourself briefly.').trim().slice(0, 1200);
+      sampleRate = Number(msg.sampleRate) === 8000 ? 8000 : 16000;
+      const initMode = Boolean(msg.initMode);
+      const voiceMode = msg.mode === 'thread' ? 'thread' : 'drill';
+      const ctx = msg.threadContext && typeof msg.threadContext === 'object' ? msg.threadContext : {};
+      const thinkingLevel = voiceMode === 'thread' ? ThinkingLevel.HIGH : (initMode ? ThinkingLevel.MINIMAL : ThinkingLevel.HIGH);
+      const orderedKeys = getOrderedKeyEntries(keys);
+      let lastErr = null;
+
+      const liveSystemInstruction = voiceMode === 'thread'
+        ? [
+            'You are the SBI PO 2027 Study Tutor in Voice-in-Chat mode.',
+            ctx.title ? `Current thread: ${String(ctx.title).slice(0, 140)}.` : '',
+            ctx.topicScope ? `Focused topic scope: ${String(ctx.topicScope).slice(0, 120)}.` : '',
+            ctx.memory ? `Shared study memory:\n${String(ctx.memory).slice(0, 1500)}` : '',
+            ctx.historySummary ? `Recent thread context:\n${String(ctx.historySummary).slice(0, 2000)}` : '',
+            'Use your read-only KB and tracker tools cleanly when the student asks about rules, formulas, weak areas, or mock scores.',
+            'Give crisp, high-signal spoken explanations in 2-4 concise sentences unless solving step-by-step.',
+          ].filter(Boolean).join('\n')
+        : `You are an SBI PO Rapid-Fire Interviewer & coach. Prompt: ${scenarioPrompt}. Wait for the candidate to speak first, then give sharp 1-2 sentence feedback + rapid follow-up.`;
+
+      const liveTools = voiceMode === 'thread'
+        ? [
+            {
+              functionDeclarations: [
+                ...getKbToolDeclarations().map(d => ({ ...d, behavior: Behavior.NON_BLOCKING })),
+                {
+                  name: 'list_study_backlog',
+                  description: 'List SBI PO tracker files, mistake log counts, and mock study summaries.',
+                  behavior: Behavior.NON_BLOCKING,
+                  parameters: {
+                    type: Type.OBJECT,
+                    properties: {
+                      subject: { type: Type.STRING, description: 'Optional subject filter (Quant, Reasoning, English, GA)' },
+                    },
+                  },
+                },
+              ],
+            },
+          ]
+        : undefined;
+
+      for (let pos = 0; pos < orderedKeys.length; pos++) {
+        if (closed) break;
+        const { idx, apiKey } = orderedKeys[pos];
+        const liveAi = getLiveAiClient(apiKey);
+        if (!liveAi) continue;
+
+        let sawOpenOrMsg = false;
+        try {
+          const liveConfig = {
+            responseModalities: [Modality.AUDIO],
+            thinkingConfig: { thinkingLevel },
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            realtimeInputConfig: {
+              automaticActivityDetection: {
+                disabled: false,
+                endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+                silenceDurationMs: initMode ? 350 : 600,
+              },
+            },
+            contextWindowCompression: { slidingWindow: {} },
+            systemInstruction: liveSystemInstruction,
+            ...(liveTools ? { tools: liveTools } : {}),
+          };
+
+          const liveSession = await liveAi.live.connect({
+            model: 'gemini-4-live',
+            config: liveConfig,
+            callbacks: {
+              onmessage: async message => {
+                sawOpenOrMsg = true;
+                if (Array.isArray(message?.toolCall?.functionCalls) && message.toolCall.functionCalls.length) {
+                  const functionResponses = [];
+                  for (const fc of message.toolCall.functionCalls) {
+                    const callId = fc.id || makeThreadUid('livetc');
+                    sendWsJson(clientWs, {
+                      type: 'toolEvent',
+                      id: callId,
+                      name: fc.name,
+                      status: 'running',
+                    });
+                    let resultObj = {};
+                    let summary = fc.name;
+                    try {
+                      if (fc.name === 'list_study_backlog') {
+                        const raw = await mcpRegistry.executeTool('study-actions', 'list_study_backlog', fc.args || {});
+                        resultObj = { content: raw?.content?.[0]?.text || JSON.stringify(raw) };
+                        summary = 'Loaded study backlog';
+                      } else {
+                        const exec = await executeServerKbTool(fc.name, fc.args || {}, {
+                          rootDir: ROOT_REAL,
+                          topicScope: String(ctx.topicScope || ''),
+                          defaultIntent: 'tutor',
+                          filterEnabled: false,
+                          citedSources: [],
+                        });
+                        resultObj = exec.toolResult || {};
+                        summary = exec.summary || fc.name;
+                      }
+                      sendWsJson(clientWs, {
+                        type: 'toolEvent',
+                        id: callId,
+                        name: fc.name,
+                        status: 'done',
+                        summary,
+                      });
+                    } catch (toolErr) {
+                      resultObj = { error: String(toolErr?.message || 'Tool execution failed') };
+                      sendWsJson(clientWs, {
+                        type: 'toolEvent',
+                        id: callId,
+                        name: fc.name,
+                        status: 'error',
+                        summary: resultObj.error,
+                      });
+                    }
+                    functionResponses.push({
+                      id: fc.id,
+                      name: fc.name,
+                      response: resultObj,
+                    });
+                  }
+                  if (session === liveSession && !closed) {
+                    try {
+                      liveSession.sendToolResponse({ functionResponses });
+                    } catch {}
+                  }
+                }
+
+                const sc = message?.serverContent;
+                if (!sc) return;
+                if (sc.interrupted) {
+                  sendWsJson(clientWs, { type: 'interrupted' });
+                }
+                if (sc.inputTranscription?.text) {
+                  sendWsJson(clientWs, { type: 'inputTranscript', text: sc.inputTranscription.text });
+                }
+                if (sc.outputTranscription?.text) {
+                  sendWsJson(clientWs, { type: 'outputTranscript', text: sc.outputTranscription.text });
+                }
+                for (const part of sc.modelTurn?.parts || []) {
+                  if (part.inlineData?.data) {
+                    sendWsJson(clientWs, { type: 'audio', data: part.inlineData.data });
+                  }
+                  if (part.text && !part.thought) {
+                    sendWsJson(clientWs, { type: 'text', text: part.text });
+                  }
+                }
+                const istat = sc.interactionStatus;
+                if (istat || sc.turnComplete) {
+                  sendWsJson(clientWs, {
+                    type: 'status',
+                    interactionStatus:
+                      istat === InteractionStatus.IN_PROGRESS
+                        ? 'IN_PROGRESS'
+                        : istat === InteractionStatus.IDLE
+                        ? 'IDLE'
+                        : String(istat || ''),
+                    turnComplete: Boolean(sc.turnComplete),
+                  });
+                }
+              },
+              onerror: errEvent => {
+                if (closed) return;
+                const errText = formatGeminiError(errEvent?.error || errEvent, 'Gemini Live Voice error.');
+                sendWsJson(clientWs, { type: 'error', error: errText });
+              },
+              onclose: () => {
+                if (session === liveSession) {
+                  session = null;
+                  if (!closed) {
+                    try { clientWs.close(); } catch {}
+                  }
+                }
+              },
+            },
+          });
+
+          if (closed) {
+            try { liveSession.close(); } catch {}
+            return;
+          }
+          clearKeyDisabled(idx);
+          preferredKeyIndex = idx;
+          session = liveSession;
+          connecting = false;
+          sendWsJson(clientWs, {
+            type: 'ready',
+            sampleRate,
+            voiceMode,
+            thinkingLevel: voiceMode === 'thread' ? 'HIGH' : (initMode ? 'MINIMAL' : 'HIGH'),
+          });
+          return;
+        } catch (err) {
+          lastErr = err;
+          if (!sawOpenOrMsg && isKeyAuthOrDisabledError(err)) {
+            markKeyDisabled(idx);
+          }
+          if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
+            continue;
+          }
+          break;
+        }
+      }
+
+      connecting = false;
+      if (!closed) {
+        sendWsJson(clientWs, {
+          type: 'error',
+          error: formatGeminiError(lastErr, 'Unable to connect to Gemini Live Voice.'),
+        });
+        try { clientWs.close(); } catch {}
+      }
+      return;
+    }
+
+    if (!session) return;
+
+    if (msg.type === 'audio' && typeof msg.data === 'string' && msg.data.length > 0 && msg.data.length <= 2 * 1024 * 1024 && /^[A-Za-z0-9+/=]+$/.test(msg.data)) {
+      const rate = Number(msg.sampleRate) === 8000 ? 8000 : sampleRate;
+      const mimeType =
+        typeof msg.mimeType === 'string' && /^audio\/pcm;rate=(8000|16000)$/.test(msg.mimeType)
+          ? msg.mimeType
+          : `audio/pcm;rate=${rate}`;
+      try {
+        session.sendRealtimeInput({
+          audio: { data: msg.data, mimeType },
+        });
+      } catch (err) {
+        sendWsJson(clientWs, { type: 'error', error: formatGeminiError(err, 'Audio send failed.') });
+      }
+    } else if (msg.type === 'audioStreamEnd') {
+      try {
+        session.sendRealtimeInput({ audioStreamEnd: true });
+      } catch {}
+    } else if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
+      try {
+        session.sendClientContent({
+          turns: [{ role: 'user', parts: [{ text: msg.text.trim().slice(0, 2000) }] }],
+          turnComplete: true,
+        });
+      } catch {}
+    }
+  });
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`AI KB server listening at http://${HOST}:${PORT}`);
+});

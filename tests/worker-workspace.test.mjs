@@ -1,0 +1,1165 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import worker, {
+  WorkspaceDO,
+  collectGeminiKeys,
+  resolveThinkingLevelForModel,
+} from "../workers/worker-workspace/worker.mjs";
+import workerB2 from "../workers/worker-b2/worker.mjs";
+
+function createTestHarness({ geminiHandler, pagesHandler } = {}) {
+  const db = new DatabaseSync(":memory:");
+  const pendingWaitUntil = [];
+  const wsEvents = [];
+  const mockSockets = [
+    {
+      send(msg) {
+        wsEvents.push(JSON.parse(msg));
+      },
+      deserializeAttachment() {
+        return { clientId: "other-tab" };
+      },
+      close() {},
+    },
+  ];
+  let nextAlarmMs = null;
+
+  const kvStore = new Map();
+  const mockKv = {
+    async getWithMetadata(key) {
+      const entry = kvStore.get(key);
+      if (!entry) return { value: null, metadata: null };
+      return { value: entry.value.slice(0), metadata: { ...entry.metadata } };
+    },
+    async put(key, value, opts = {}) {
+      const buf = value instanceof ArrayBuffer
+        ? value.slice(0)
+        : new TextEncoder().encode(String(value)).buffer;
+      kvStore.set(key, { value: buf, metadata: opts.metadata || {} });
+    },
+    async delete(key) {
+      kvStore.delete(key);
+    },
+  };
+
+  const b2Bucket = new Map();
+  const b2Env = {
+    B2_ENDPOINT: "s3.us-west-004.backblazeb2.com",
+    B2_BUCKET: "ai-kb-vault-test",
+    B2_KEY_ID: "b2-key",
+    B2_APP_KEY: "b2-secret",
+    VAULT_SECRET: "shared-vault-secret",
+    KB_CACHE: mockKv,
+    __FETCH_B2: async (url, init) => {
+      if (init.method === "PUT") {
+        b2Bucket.set(url, {
+          body: new Uint8Array(init.body),
+          contentType: init.headers.get("content-type") || "application/json",
+          etag: "\"b2-etag\"",
+        });
+        return new Response(null, { status: 200, headers: { ETag: "\"b2-etag\"" } });
+      }
+      if (init.method === "DELETE") {
+        b2Bucket.delete(url);
+        return new Response(null, { status: 204 });
+      }
+      if (init.method === "GET") {
+        const hit = b2Bucket.get(url);
+        if (!hit) return new Response("Not Found", { status: 404 });
+        return new Response(hit.body, {
+          status: 200,
+          headers: {
+            "Content-Type": hit.contentType,
+            "Content-Length": String(hit.body.byteLength),
+            "ETag": hit.etag,
+          },
+        });
+      }
+      return new Response("Method Not Allowed", { status: 405 });
+    },
+  };
+
+  const doCtx = {
+    storage: {
+      sql: {
+        exec(query, ...params) {
+          if (params.length === 0 && !/^\s*SELECT\b/i.test(query)) {
+            db.exec(query);
+            return { toArray: () => [] };
+          }
+          const stmt = db.prepare(query);
+          if (/^\s*SELECT\b/i.test(query)) {
+            const rows = stmt.all(...params);
+            return { toArray: () => rows };
+          }
+          stmt.run(...params);
+          return { toArray: () => [] };
+        },
+      },
+      async setAlarm(ms) {
+        nextAlarmMs = ms;
+      },
+    },
+    waitUntil(p) {
+      pendingWaitUntil.push(Promise.resolve(p));
+    },
+    blockConcurrencyWhile(fn) {
+      return fn();
+    },
+    getWebSockets() {
+      return mockSockets;
+    },
+  };
+
+  const env = {
+    WORKSPACE_AUTH_SECRET: "ws-secret-9999",
+    VAULT_SECRET: "shared-vault-secret",
+    GEMINI_API_KEY: "AIzaTestKeyPrimary",
+    GEMINI_API_KEY_1: "AQ.VertexExpressKey",
+    PAGES_ORIGIN: "https://inikashx-hub.github.io/ai-kb",
+    B2_VAULT: {
+      fetch: (req) => workerB2.fetch(req, b2Env, { waitUntil: (p) => pendingWaitUntil.push(Promise.resolve(p)) }),
+    },
+    __FETCH_GEMINI: geminiHandler || (async () => makeSseResponse(["Default reply"])),
+    __FETCH_PAGES: pagesHandler || (async () => new Response("Pages Mock", { status: 200 })),
+  };
+
+  const doInstance = new WorkspaceDO(doCtx, env);
+  env.WORKSPACE_DO = {
+    idFromName(name) {
+      return name;
+    },
+    get() {
+      return {
+        fetch: (req) => doInstance.fetch(req),
+      };
+    },
+  };
+
+  return {
+    env,
+    doInstance,
+    b2Bucket,
+    kvStore,
+    wsEvents,
+    getNextAlarmMs: () => nextAlarmMs,
+    async flush() {
+      while (pendingWaitUntil.length) {
+        const batch = pendingWaitUntil.splice(0, pendingWaitUntil.length);
+        await Promise.allSettled(batch);
+      }
+    },
+  };
+}
+
+function makeSseResponse(textChunks) {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const chunk of textChunks) {
+        const payload = JSON.stringify({ candidates: [{ content: { parts: [{ text: chunk }] } }] });
+        controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
+      }
+      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
+test("Worker 1 helpers collect deduplicated Gemini keys and clamp thinking levels safely", () => {
+  const keys = collectGeminiKeys({
+    GEMINI_API_KEY: "k1, k2",
+    GEMINI_API_KEYS: "k2\n'k3'",
+    GEMINI_API_KEY_2: "k5",
+    GEMINI_API_KEY_1: "k4",
+  });
+  assert.deepEqual(keys, ["k1", "k2", "k3", "k4", "k5"]);
+  assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-4-hydrogen"), "XHIGH");
+  assert.equal(resolveThinkingLevelForModel("XHIGH", "gemini-3.8-flash"), "HIGH");
+  assert.equal(resolveThinkingLevelForModel("MINIMAL", "gemini-4-hydrogen"), "LOW");
+});
+
+test("Worker 1: enforces Bearer auth (fail-closed 503/401), strict CORS, public health, and Pages passthrough", async () => {
+  const { env } = createTestHarness({
+    pagesHandler: async (url) => new Response(`Fetched:${url}`, { status: 200 }),
+  });
+
+  // 1. Public health
+  const health = await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/health"), env);
+  assert.equal(health.status, 200);
+  const healthJson = await health.json();
+  assert.equal(healthJson.ok, true);
+  assert.equal(healthJson.geminiConfigured, true);
+  assert.equal(healthJson.vaultConfigured, true);
+
+  // 2. Pages & Workers Static Assets passthrough
+  const page = await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/"), env);
+  assert.equal(page.status, 200);
+  assert.equal(await page.text(), "Fetched:https://inikashx-hub.github.io/ai-kb/index.html");
+
+  const assetsPage = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/web/app.js"),
+    {
+      ...env,
+      ASSETS: {
+        fetch: async (req) => new Response(`Asset:${new URL(req.url).pathname}`, { status: 200 }),
+      },
+    }
+  );
+  assert.equal(assetsPage.status, 200);
+  assert.equal(await assetsPage.text(), "Asset:/web/app.js");
+
+  // 3. Fail-closed 503 if WORKSPACE_AUTH_SECRET missing
+  const r503 = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/state"),
+    { ...env, WORKSPACE_AUTH_SECRET: "" }
+  );
+  assert.equal(r503.status, 503);
+
+  // 4. Reject bad token + omit untrusted Origin CORS
+  const r401 = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", {
+      headers: {
+        Origin: "https://attacker.invalid",
+        Authorization: "Bearer wrong-token",
+      },
+    }),
+    env
+  );
+  assert.equal(r401.status, 401);
+  assert.equal(r401.headers.get("Access-Control-Allow-Origin"), null);
+
+  // 5. Authorized request with allowed Origin reflects Origin cleanly
+  const r200 = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", {
+      headers: {
+        Origin: "https://inikashx-hub.github.io",
+        Authorization: "Bearer ws-secret-9999",
+      },
+    }),
+    env
+  );
+  assert.equal(r200.status, 200);
+  assert.equal(r200.headers.get("Access-Control-Allow-Origin"), "https://inikashx-hub.github.io");
+});
+
+test("Worker 1 DO: syncs workspace with optimistic revision conflicts, pins threads, offloads >10KB artifacts & notes to Worker 2 Vault", async () => {
+  const { env, kvStore, wsEvents, flush } = createTestHarness();
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  const largeHtml = "<div>" + "A".repeat(11_000) + "</div>";
+  const sync1 = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        baseRevision: 0,
+        clientId: "tab-1",
+        instructions: "Teach SBI PO depth",
+        projectMemory: "- Check denominators first",
+        btwEphemeral: true,
+        customNotes: [{ id: "n1", title: "Ratio Note", subject: "Quant", content: "Base first" }],
+        threads: [
+          { id: "thread-coordinator", title: "Coordinator", role: "coordinator", status: "idle", nodes: [] },
+          { id: "w-1", title: "Adjectives", role: "worker", status: "idle", pinned: false, nodes: [] },
+          { id: "w-2", title: "Syllogisms", role: "worker", status: "idle", pinned: false, nodes: [] },
+        ],
+        artifacts: [{ id: "art-big-1", title: "Interactive Table", type: "html", content: largeHtml }],
+      }),
+    }),
+    env
+  );
+  assert.equal(sync1.status, 200);
+  const s1Json = await sync1.json();
+  assert.equal(s1Json.revision, 1);
+  await flush();
+
+  // Verify WebSocket broadcast and Vault offload (notes + >10KB artifact)
+  assert.equal(wsEvents.some((e) => e.type === "workspace_sync" && e.revision === 1), true);
+  assert.equal(kvStore.has("b2:workspace/notes.json"), true);
+  assert.equal(kvStore.has("b2:workspace/artifacts/art-big-1.html"), true);
+
+  // Stale baseRevision (0 < 1) triggers 409 conflict
+  const stale = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ baseRevision: 0, instructions: "Overwrite attempt" }),
+    }),
+    env
+  );
+  assert.equal(stale.status, 409);
+  const staleJson = await stale.json();
+  assert.equal(staleJson.serverRevision, 1);
+
+  // Pin w-2 and verify state lists pinned worker ahead of unpinned worker
+  const pinResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/threads/w-2/pin", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ pinned: true }),
+    }),
+    env
+  );
+  assert.equal(pinResp.status, 200);
+  const stateResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }),
+    env
+  );
+  const state = await stateResp.json();
+  assert.equal(state.threads[0].id, "w-2");
+  assert.equal(state.threads[0].pinned, true);
+  assert.equal(state.btwEphemeral, true);
+
+  // Mint ephemeral single-use WS ticket
+  const ticketResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/ws-ticket", {
+      method: "POST",
+      headers: authHdr,
+    }),
+    env
+  );
+  assert.equal(ticketResp.status, 200);
+  const ticketJson = await ticketResp.json();
+  assert.match(ticketJson.ticket, /^wst-/);
+});
+
+test("Worker 1 DO: background Gemini job falls back on primary error, updates SQLite thread, extracts <kb-memory> & [TRACK], and supports cancel", async () => {
+  const seenUrls = [];
+  const { env, kvStore, flush } = createTestHarness({
+    geminiHandler: async (url) => {
+      seenUrls.push(url);
+      if (url.includes("gemini-4-hydrogen")) {
+        return new Response("Overloaded", { status: 503 });
+      }
+      return makeSseResponse([
+        "Latin -ior adjectives take 'to' [S1].\n",
+        "<kb-memory>\n- Senior and preferable always take 'to'.\n</kb-memory>\n",
+        "[TRACK | Subject: English | Topic: Adjectives | Platform: Tutor | Error: Conceptual | Action: Pair with 'to']",
+      ]);
+    },
+  });
+
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  // Seed thread first
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        threads: [
+          {
+            id: "w-adj",
+            title: "Adjectives",
+            role: "worker",
+            status: "running",
+            nodes: [
+              { id: "u1", role: "user", text: "Explain senior than" },
+              { id: "m1", role: "model", parentId: "u1", text: "Running...", isStreaming: true },
+            ],
+          },
+        ],
+      }),
+    }),
+    env
+  );
+
+  // Enqueue job
+  const jobCreate = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        clientJobId: "job-adj-001",
+        threadId: "w-adj",
+        targetNodeId: "m1",
+        kind: "chat",
+        primaryModel: "gemini-4-hydrogen",
+        fallbackModels: ["gemini-3.8-flash"],
+        thinkingLevel: "XHIGH",
+        messages: [{ role: "user", text: "Explain senior than" }],
+      }),
+    }),
+    env
+  );
+  assert.equal(jobCreate.status, 202);
+  await flush();
+
+  // Check completed job status and fallback metadata
+  const jobGet = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-adj-001", { headers: authHdr }),
+    env
+  );
+  const jobJson = await jobGet.json();
+  assert.equal(jobJson.status, "done");
+  assert.equal(jobJson.modelUsed, "gemini-3.8-flash");
+  assert.equal(jobJson.fallbackFrom, "gemini-4-hydrogen");
+  assert.equal(jobJson.effectiveThinkingLevel, "HIGH");
+  assert.match(jobJson.text, /Latin -ior adjectives/);
+  assert.equal(seenUrls.some((u) => u.includes("gemini-3.8-flash")), true);
+
+  // Thread moved to ready_review, shared memory updated, notifications populated, and [TRACK] written to Vault
+  const stateResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }),
+    env
+  );
+  const state = await stateResp.json();
+  assert.equal(state.threads[0].status, "ready_review");
+  assert.match(state.projectMemory, /Senior and preferable always take 'to'/);
+  assert.equal(state.notifications.length, 1);
+  assert.equal(state.notifications[0].read, false);
+  assert.equal(kvStore.has("b2:workspace/tracks.json"), true);
+
+  // Mark notifications read
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/notifications/read", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({}),
+    }),
+    env
+  );
+  const stateAfterRead = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }), env)
+  ).json();
+  assert.equal(stateAfterRead.notifications[0].read, true);
+
+  // Cancel job path
+  let abortSeen = false;
+  env.__FETCH_GEMINI = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      init.signal.addEventListener("abort", () => {
+        abortSeen = true;
+        reject(new Error("Aborted"));
+      });
+    });
+
+  const cCreate = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        clientJobId: "job-cancel-1",
+        kind: "synthesize",
+        promptText: "Synthesize study progress",
+      }),
+    }),
+    env
+  );
+  assert.equal(cCreate.status, 202);
+  const cResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-cancel-1/cancel", {
+      method: "POST",
+      headers: authHdr,
+    }),
+    env
+  );
+  const cJson = await cResp.json();
+  assert.equal(cJson.status, "cancelled");
+  assert.equal(abortSeen, true);
+  await flush();
+});
+
+test("Worker 1 DO: alarm reminders, XSS-safe /s/<token> shares, and scheduled daily brief + B2 snapshot", async () => {
+  const { env, doInstance, kvStore, getNextAlarmMs, flush } = createTestHarness({
+    geminiHandler: async () => makeSseResponse(["## Daily Cron Brief\n1. Drill Latinate comparatives."]),
+    pagesHandler: async () => new Response("# Hot Core\nKey facts here.", { status: 200 }),
+  });
+
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  // 1. Schedule a reminder and trigger DO alarm when due
+  const remResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/reminders", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ threadId: "w-ratio", message: "Review Ratio traps", delayMs: 60_000 }),
+    }),
+    env
+  );
+  assert.equal(remResp.status, 201);
+  const remJson = await remResp.json();
+  assert.ok(getNextAlarmMs() > Date.now());
+
+  const getRemResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/reminders", {
+      headers: authHdr,
+    }),
+    env
+  );
+  assert.equal(getRemResp.status, 200);
+  const getRemJson = await getRemResp.json();
+  assert.ok(Array.isArray(getRemJson.reminders));
+  assert.ok(getRemJson.reminders.some((r) => r.id === remJson.reminder.id && r.message === "Review Ratio traps"));
+
+  // Move fire_at_ms into the past to simulate alarm trigger time
+  doInstance.sql.exec("UPDATE reminders SET fire_at_ms = ? WHERE id = ?", Date.now() - 1000, remJson.reminder.id);
+  await doInstance.alarm();
+
+  const stateWithAlarm = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }), env)
+  ).json();
+  assert.equal(stateWithAlarm.reminders.length, 0);
+  assert.equal(stateWithAlarm.notifications.some((n) => n.kind === "reminder" && n.body === "Review Ratio traps"), true);
+
+  // 2. Create share link with untrusted XSS payload + HTML artifact, verify CSP & escaping on /s/<token>
+  const shareCreate = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/shares", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        thread: {
+          id: "w-xss",
+          title: "Trap <script>alert(1)</script>",
+          role: "worker",
+          nodes: [
+            { role: "user", text: "<img src=x onerror=alert(2)>" },
+            { role: "model", text: '<kb-artifact title="Chart" type="html"><p>Safe card</p></kb-artifact>' },
+          ],
+        },
+      }),
+    }),
+    env
+  );
+  assert.equal(shareCreate.status, 201);
+  const shareInfo = await shareCreate.json();
+  await flush();
+
+  const publicShareHtmlResp = await worker.fetch(
+    new Request(`https://ai-kb.inikashx.workers.dev${shareInfo.sharePath}`),
+    env
+  );
+  assert.equal(publicShareHtmlResp.status, 200);
+  assert.match(publicShareHtmlResp.headers.get("Content-Security-Policy") || "", /default-src 'none'/);
+  const html = await publicShareHtmlResp.text();
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(html, /<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc=/);
+  assert.doesNotMatch(html, /allow-same-origin/);
+
+  const publicShareJsonResp = await worker.fetch(
+    new Request(`https://ai-kb.inikashx.workers.dev${shareInfo.sharePath}?format=json`),
+    env
+  );
+  assert.equal(publicShareJsonResp.status, 200);
+  const snapJson = await publicShareJsonResp.json();
+  assert.equal(snapJson.schema, "ai-kb-share-v1");
+
+  // Delete share -> public route returns 404
+  const delShare = await worker.fetch(
+    new Request(`https://ai-kb.inikashx.workers.dev/api/edge/shares/${shareInfo.token}`, {
+      method: "DELETE",
+      headers: authHdr,
+    }),
+    env
+  );
+  assert.equal(delShare.status, 200);
+  const deletedView = await worker.fetch(
+    new Request(`https://ai-kb.inikashx.workers.dev${shareInfo.sharePath}`),
+    env
+  );
+  assert.equal(deletedView.status, 404);
+
+  // 3. Scheduled Cron daily brief
+  const today = new Date().toISOString().slice(0, 10);
+  await worker.scheduled({}, env, { waitUntil: (p) => doInstance.ctx.waitUntil(p) });
+  await flush();
+
+  const stateAfterCron = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }), env)
+  ).json();
+  const cronThread = stateAfterCron.threads.find((t) => t.id === `cron-brief-${today}`);
+  assert.ok(cronThread);
+  assert.equal(cronThread.pinned, true);
+  assert.equal(cronThread.status, "ready_review");
+  assert.equal(kvStore.has(`b2:workspace/briefs/${today}.json`), true);
+  assert.equal(kvStore.has(`b2:workspace/snapshots/${today}.json`), true);
+});
+
+test("Worker 1 DO: MCP connector management (built-in, Streamable HTTP discovery, SSRF block) & write-approval pause/resume tool loop", async () => {
+  let geminiCallCount = 0;
+  const { env, flush } = createTestHarness({
+    geminiHandler: async (_url, init) => {
+      geminiCallCount += 1;
+      const body = JSON.parse(init.body || "{}");
+      if (geminiCallCount === 1) {
+        assert.ok(Array.isArray(body.tools?.[0]?.functionDeclarations));
+        assert.ok(body.tools[0].functionDeclarations.some(d => d.name === "mcp__edge-study-vault__save_vault_study_note"));
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      thoughtSignature: "sig_edge_1",
+                      functionCall: {
+                        id: "fc-write-1",
+                        name: "mcp__edge-study-vault__save_vault_study_note",
+                        args: { title: "Ratio Note", subject: "Quant", content: "Scale common terms first." },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (geminiCallCount === 2) {
+        // Verify tool response part reached Gemini on resume
+        const lastMsg = body.contents[body.contents.length - 1];
+        assert.equal(lastMsg.parts[0].functionResponse.name, "mcp__edge-study-vault__save_vault_study_note");
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [{ text: "Saved your Ratio note cleanly to Edge Vault." }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return makeSseResponse(["Done."]);
+    },
+  });
+
+  env.__FETCH_MCP = async (_url, init) => {
+    const rpc = JSON.parse(init.body || "{}");
+    if (rpc.method === "initialize") {
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-03-26" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "Mcp-Session-Id": "edge-sess-1" },
+      });
+    }
+    if (rpc.method === "notifications/initialized") {
+      return new Response(null, { status: 202 });
+    }
+    if (rpc.method === "tools/list") {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: rpc.id,
+          result: { tools: [{ name: "lookup_bank_terms", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: { q: { type: "string" } } } }] },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (rpc.method === "resources/list") {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: rpc.id,
+          result: { resources: [{ uri: "bank://glossary", name: "Banking Glossary", mimeType: "text/markdown" }] },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response("{}", { status: 200 });
+  };
+
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  // 1. Default built-in Edge Vault connector listed
+  const list1 = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors", { headers: authHdr }), env)
+  ).json();
+  assert.equal(list1.connectors.some(c => c.id === "edge-study-vault"), true);
+
+  // 2. Reject stdio and private IP URLs (SSRF guard)
+  const badStdio = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ name: "Bad Stdio", transport: "stdio", command: "node" }),
+    }),
+    env
+  );
+  assert.equal(badStdio.status, 400);
+
+  const badSsrf = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ name: "Bad SSRF", transport: "streamable_http", endpoint: "https://169.254.169.254/mcp" }),
+    }),
+    env
+  );
+  assert.equal(badSsrf.status, 400);
+
+  // 3. Add remote HTTPS Streamable HTTP connector -> discovers tools & resources
+  const addHttp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ name: "Banking MCP", transport: "streamable_http", endpoint: "https://mcp.example.com/rpc" }),
+    }),
+    env
+  );
+  assert.equal(addHttp.status, 201);
+  const addJson = await addHttp.json();
+  assert.equal(addJson.connector.status, "connected");
+  assert.equal(addJson.connector.tools[0].name, "lookup_bank_terms");
+
+  // 4. Seed thread & enqueue background Gemini job -> pauses on MCP write tool
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        threads: [
+          {
+            id: "w-mcp-edge",
+            title: "Vault Save Worker",
+            role: "worker",
+            status: "running",
+            nodes: [
+              { id: "u1", role: "user", text: "Save a Ratio note" },
+              { id: "m1", role: "model", parentId: "u1", text: "Working...", isStreaming: true },
+            ],
+          },
+        ],
+      }),
+    }),
+    env
+  );
+
+  const jobCreate = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        clientJobId: "job-mcp-edge-1",
+        threadId: "w-mcp-edge",
+        targetNodeId: "m1",
+        kind: "chat",
+        primaryModel: "gemini-4-hydrogen",
+        messages: [{ role: "user", text: "Save a Ratio note" }],
+      }),
+    }),
+    env
+  );
+  assert.equal(jobCreate.status, 202);
+  await flush();
+
+  const pausedJob = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-mcp-edge-1", { headers: authHdr }), env)
+  ).json();
+  assert.equal(pausedJob.status, "waiting_approval");
+  assert.equal(pausedJob.pendingToolAction.rawToolName, "save_vault_study_note");
+
+  // Thread moved to waiting with mcp_write_approval clarification
+  const pausedState = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }), env)
+  ).json();
+  const pausedThread = pausedState.threads.find(t => t.id === "w-mcp-edge");
+  assert.equal(pausedThread.status, "waiting");
+  assert.equal(pausedThread.clarification.kind, "mcp_write_approval");
+
+  // 5. Approve & execute tool -> resumes loop -> job finishes with "done" and note saved in customNotes
+  const resolveResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-mcp-edge-1/resolve-tool", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        approved: true,
+        args: { title: "Ratio Note Edited", subject: "Quant", content: "Scale common terms first." },
+      }),
+    }),
+    env
+  );
+  assert.equal(resolveResp.status, 200);
+  await flush();
+
+  const doneJob = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-mcp-edge-1", { headers: authHdr }), env)
+  ).json();
+  assert.equal(doneJob.status, "done");
+  assert.match(doneJob.text, /Saved your Ratio note cleanly/);
+
+  const finalState = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }), env)
+  ).json();
+  assert.equal(finalState.customNotes.some(n => n.title === "Ratio Note Edited"), true);
+});
+
+test("Worker 1 Durable Object executes 4-layer KB tools (search_kb_hybrid + read_pack_section CDU stitching) cleanly", async () => {
+  let geminiRound = 0;
+  let capturedGenerateRequests = [];
+  const p1Url = "https://inikashx-hub.github.io/ai-kb/_ai_bundles/packs/quant/mixtures-p1.md";
+  const p2Url = "https://inikashx-hub.github.io/ai-kb/_ai_bundles/packs/quant/mixtures-p2.md";
+  const shardPath = "_ai_bundles/idx/topics/mixtures.json";
+
+  const mockCatalog = {
+    topics: [
+      {
+        topic_key: "sbi-po/quant/mixtures",
+        topic_slug: "mixtures",
+        title: "Alligation & Mixtures",
+        subject: "quant",
+        idx_path: shardPath,
+        l1_url: "https://inikashx-hub.github.io/ai-kb/_ai_bundles/topics/mixtures.md",
+        l1_rel_path: "_ai_bundles/topics/mixtures.md",
+      },
+    ],
+    general_shards: [],
+    topic_graph: {},
+  };
+
+  const mockShard = {
+    shard_key: "sbi-po/quant/mixtures",
+    items: [
+      {
+        doc_id: "chats/mixtures.md",
+        url: p1Url,
+        topic_key: "sbi-po/quant/mixtures",
+        subject: "quant",
+        kind: "subtopic",
+        title: "Mixtures Alligation [Part 1/2]",
+        part_idx: 1,
+        total_parts: 2,
+        concepts: ["alligation", "replacement", "milk"],
+        questions: ["Repeated replacement formula in mixtures?"],
+        body_tf: "alligation*4 replacement*5 milk*4 final*(1-y/V)^n",
+        tok_len: 100,
+        summary: "Mixtures p1",
+      },
+      {
+        doc_id: "chats/mixtures.md",
+        url: p2Url,
+        topic_key: "sbi-po/quant/mixtures",
+        subject: "quant",
+        kind: "subtopic",
+        title: "Mixtures Alligation [Part 2/2]",
+        part_idx: 2,
+        total_parts: 2,
+        concepts: ["ratio", "vessel"],
+        questions: ["Two vessels mixed in unequal ratio?"],
+        body_tf: "vessel*4 unequal*3 ratio*4 LCM*3",
+        tok_len: 95,
+        summary: "Mixtures p2",
+      },
+    ],
+  };
+
+  const { env, wsEvents, flush } = createTestHarness({
+    pagesHandler: async (url) => {
+      if (url.endsWith("/_ai_bundles/idx/catalog.json")) {
+        return new Response(JSON.stringify(mockCatalog), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.endsWith(`/${shardPath}`)) {
+        return new Response(JSON.stringify(mockShard), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === p1Url) {
+        return new Response("# Mixtures Part 1\nUse Final = Initial * (1 - R/V)^n for replacement.", { status: 200 });
+      }
+      if (url === p2Url) {
+        return new Response("# Mixtures Part 2\nMake total vessel capacities equal by LCM before mixing.", { status: 200 });
+      }
+      return new Response("Not Found", { status: 404 });
+    },
+    geminiHandler: async (url, init) => {
+      if (String(url).includes(":embedContent")) {
+        return new Response("Embed disabled in unit test", { status: 404 });
+      }
+      const body = JSON.parse(init.body || "{}");
+      capturedGenerateRequests.push(body);
+      geminiRound += 1;
+      if (geminiRound === 1) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      functionCall: {
+                        id: "kb-call-1",
+                        name: "search_kb_hybrid",
+                        args: { query: "replacement vessel formula", topK: 4 },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (geminiRound === 2) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      functionCall: {
+                        id: "kb-call-2",
+                        name: "read_pack_section",
+                        args: { urlOrDocId: p1Url, query: "LCM unequal vessel" },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [{ text: "Use Final = Initial*(1-R/V)^n and equalize vessels via LCM [S2]." }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    },
+  });
+
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        threads: [
+          {
+            id: "w-kb-edge",
+            title: "Mixtures Deep Retrieval",
+            role: "worker",
+            status: "running",
+            nodes: [
+              { id: "u1", role: "user", text: "Explain replacement and unequal vessel mixing" },
+              { id: "m1", role: "model", parentId: "u1", text: "Searching...", isStreaming: true },
+            ],
+          },
+        ],
+      }),
+    }),
+    env
+  );
+
+  const jobResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        clientJobId: "job-kb-edge-1",
+        threadId: "w-kb-edge",
+        targetNodeId: "m1",
+        kind: "chat",
+        primaryModel: "gemini-4-hydrogen",
+        topicScope: "sbi-po/quant/mixtures",
+        filterEnabled: false,
+        sources: [
+          { citeKey: "S1", id: "pre-1", title: "Initial Mixtures Note", text: "Pre-retrieved summary" },
+        ],
+        messages: [{ role: "user", text: "Explain replacement and unequal vessel mixing" }],
+      }),
+    }),
+    env
+  );
+  assert.equal(jobResp.status, 202);
+  await flush();
+
+  const doneJob = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-kb-edge-1", { headers: authHdr }), env)
+  ).json();
+
+  assert.equal(doneJob.status, "done");
+  assert.match(doneJob.text, /equalize vessels via LCM \[S2\]/);
+  assert.equal(doneJob.toolCalls.length, 2);
+  assert.equal(doneJob.toolCalls[0].name, "search_kb_hybrid");
+  assert.equal(doneJob.toolCalls[1].name, "read_pack_section");
+  assert.equal(doneJob.toolCalls[1].layerLabel, "CDU + Sibling Pack");
+  assert.equal(doneJob.addedSources.length, 1);
+  assert.equal(doneJob.addedSources[0].citeKey, "S2");
+  assert.equal(doneJob.addedSources[0].isCoherentUnit, true);
+  assert.deepEqual(doneJob.addedSources[0].partRange, [1, 2]);
+
+  // Verify search_kb_hybrid returned hits, topicScope, and filterEnabled: false into round 2 contents
+  const round2Parts = capturedGenerateRequests[1].contents.at(-1).parts;
+  const searchToolResult = round2Parts[0].functionResponse.response.result;
+  assert.ok(searchToolResult.results.length >= 1);
+  assert.equal(searchToolResult.topicKey, "sbi-po/quant/mixtures");
+  assert.equal(searchToolResult.finalFilter.used, false);
+  assert.equal(searchToolResult.finalFilter.reason, "disabled_by_routing");
+
+  // Verify round 3 read_pack_section returned stitched CDU excerpt with S2
+  const round3Parts = capturedGenerateRequests[2].contents.at(-1).parts;
+  const packResult = round3Parts[0].functionResponse.response.result;
+  assert.equal(packResult.citeKey, "S2");
+  assert.match(packResult.excerpt, /equal.*LCM|LCM before mixing/i);
+
+  // Verify WS broadcasts included job_tool_event & job_sources_append
+  assert.ok(wsEvents.some(e => e.type === "job_tool_event" && e.toolEvent?.name === "read_pack_section" && e.toolEvent?.status === "done"));
+  assert.ok(wsEvents.some(e => e.type === "job_sources_append" && e.sources?.[0]?.citeKey === "S2"));
+});
+
+test("worker-workspace: Workspace proxy/morning-brief token isolation, SSRF web extract, CORS, and HITL ws_tasks_upsert", async () => {
+  let callTurn = 0;
+  const { env, flush } = createTestHarness({
+    geminiHandler: async () => {
+      callTurn += 1;
+      if (callTurn === 1) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      functionCall: {
+                        id: "ws-write-1",
+                        name: "ws_tasks_upsert",
+                        args: { slot: "maths", title: "Practice 15 Ratio sets" },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [{ text: "Added task to your Maths Google Tasks list." }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    },
+  });
+
+  // 1. CORS preflight advertises X-Google-Workspace-Tokens
+  const optRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/workspace/proxy", {
+      method: "OPTIONS",
+      headers: { Origin: "https://inikashx-hub.github.io" },
+    }),
+    env
+  );
+  assert.equal(optRes.status, 204);
+  assert.match(optRes.headers.get("Access-Control-Allow-Headers") || "", /X-Google-Workspace-Tokens/i);
+
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  // 2. /api/edge/web/extract rejects SSRF private IP
+  const ssrfRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/web/extract", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ url: "http://169.254.169.254/latest/meta-data" }),
+    }),
+    env
+  );
+  assert.equal(ssrfRes.status, 400);
+
+  // 3. Background job pauses on ws_tasks_upsert with waiting_approval & records workspace traceStep after resolve
+  const wsTokensHdr = JSON.stringify({ maths: "ya29.transient-maths-token" });
+  const jobRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs", {
+      method: "POST",
+      headers: { ...authHdr, "X-Google-Workspace-Tokens": wsTokensHdr },
+      body: JSON.stringify({
+        clientJobId: "job-ws-hitl-1",
+        threadId: "t-ws-hitl",
+        kind: "chat",
+        messages: [{ role: "user", text: "Add Practice 15 Ratio sets to my Maths Google Tasks." }],
+      }),
+    }),
+    env
+  );
+  assert.equal(jobRes.status, 202);
+  await flush();
+
+  const waitJob = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-ws-hitl-1", { headers: authHdr }),
+      env
+    )
+  ).json();
+  assert.equal(waitJob.status, "waiting_approval");
+  assert.equal(waitJob.pendingToolAction.category, "workspace");
+  assert.equal(waitJob.pendingToolAction.toolName, "ws_tasks_upsert");
+  // Token must NEVER appear inside serialized job or paused state
+  assert.ok(!JSON.stringify(waitJob).includes("ya29.transient-maths-token"));
+
+  // Deny approval on resolve-tool (with fresh header) cleanly settles job & records traceStep
+  const resolveRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-ws-hitl-1/resolve-tool", {
+      method: "POST",
+      headers: { ...authHdr, "X-Google-Workspace-Tokens": wsTokensHdr },
+      body: JSON.stringify({
+        approvalId: waitJob.pendingToolAction.approvalId,
+        approved: false,
+      }),
+    }),
+    env
+  );
+  assert.equal(resolveRes.status, 200);
+  await flush();
+
+  const settled = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-ws-hitl-1", { headers: authHdr }),
+      env
+    )
+  ).json();
+  assert.equal(settled.status, "done");
+  assert.ok(Array.isArray(settled.traceSteps) && settled.traceSteps.length >= 1);
+  assert.equal(settled.traceSteps[0].kind, "workspace");
+});
+
+

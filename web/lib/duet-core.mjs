@@ -1,0 +1,1162 @@
+/**
+ * Shared Duet core utilities: signed cookie sessions, PBKDF2 passcode hashing,
+ * WebAuthn passkey registration/assertion verification, routine scheduling,
+ * RFC 8291 Web Push encryption + VAPID JWT signing, and editable HITL args.
+ * Pure WebCrypto + standard JS so it runs identically in Node 22+, Browsers, and Workers.
+ */
+
+export const SESSION_COOKIE_NAME = 'ai_kb_session';
+export const DEFAULT_SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+export const PBKDF2_ITERATIONS = 120_000;
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+export function utf8ToBytes(str) {
+  return textEncoder.encode(String(str ?? ''));
+}
+
+export function bytesToUtf8(bytes) {
+  return textDecoder.decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+}
+
+export function bytesToBase64(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(u8).toString('base64');
+  }
+  let bin = '';
+  for (let i = 0; i < u8.length; i++) {
+    bin += String.fromCharCode(u8[i]);
+  }
+  return btoa(bin);
+}
+
+export function base64ToBytes(str) {
+  const clean = String(str || '').trim();
+  if (!clean) return new Uint8Array(0);
+  if (typeof Buffer !== 'undefined') {
+    return new Uint8Array(Buffer.from(clean, 'base64'));
+  }
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+export function bytesToBase64Url(bytes) {
+  return bytesToBase64(bytes)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+export function base64UrlToBytes(str) {
+  const s = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  const pad = s.length % 4 ? '='.repeat(4 - (s.length % 4)) : '';
+  return base64ToBytes(s + pad);
+}
+
+export function concatBytes(...arrays) {
+  let total = 0;
+  for (const a of arrays) total += a.length;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const a of arrays) {
+    out.set(a, offset);
+    offset += a.length;
+  }
+  return out;
+}
+
+export function constantTimeEqual(a, b) {
+  const x = typeof a === 'string' ? utf8ToBytes(a) : new Uint8Array(a || 0);
+  const y = typeof b === 'string' ? utf8ToBytes(b) : new Uint8Array(b || 0);
+  if (x.length !== y.length) return false;
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) {
+    diff |= x[i] ^ y[i];
+  }
+  return diff === 0;
+}
+
+export function randomTokenBase64Url(byteLength = 32) {
+  const buf = new Uint8Array(byteLength);
+  globalThis.crypto.getRandomValues(buf);
+  return bytesToBase64Url(buf);
+}
+
+export async function sha256Bytes(input) {
+  const bytes = typeof input === 'string' ? utf8ToBytes(input) : new Uint8Array(input);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return new Uint8Array(digest);
+}
+
+// ---------------------------------------------------------------------------
+// Signed Session Cookies & Passcode Hashing
+// ---------------------------------------------------------------------------
+
+async function importHmacKey(secretInput) {
+  const raw =
+    secretInput instanceof Uint8Array
+      ? secretInput
+      : utf8ToBytes(String(secretInput || ''));
+  if (!raw.length) throw new Error('Signing secret cannot be empty.');
+  return globalThis.crypto.subtle.importKey(
+    'raw',
+    raw,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify']
+  );
+}
+
+export async function createSignedSessionToken(
+  payload,
+  secretInput,
+  ttlMs = DEFAULT_SESSION_TTL_MS,
+  nowMs = Date.now()
+) {
+  const body = {
+    sid: String(payload?.sid || randomTokenBase64Url(18)),
+    sub: String(payload?.sub || 'workspace-owner'),
+    method: String(payload?.method || 'passcode'),
+    label: String(payload?.label || ''),
+    iat: nowMs,
+    exp: nowMs + Math.max(60_000, Number(ttlMs || DEFAULT_SESSION_TTL_MS)),
+  };
+  const encodedPayload = bytesToBase64Url(utf8ToBytes(JSON.stringify(body)));
+  const key = await importHmacKey(secretInput);
+  const sig = await globalThis.crypto.subtle.sign('HMAC', key, utf8ToBytes(encodedPayload));
+  return `${encodedPayload}.${bytesToBase64Url(new Uint8Array(sig))}`;
+}
+
+export async function verifySignedSessionToken(token, secretInput, nowMs = Date.now()) {
+  const raw = String(token || '').trim();
+  const dot = raw.indexOf('.');
+  if (dot <= 0 || dot >= raw.length - 1) {
+    return { ok: false, reason: 'malformed' };
+  }
+  const encodedPayload = raw.slice(0, dot);
+  const encodedSig = raw.slice(dot + 1);
+  if (!encodedPayload || !encodedSig || encodedSig.includes('.')) {
+    return { ok: false, reason: 'malformed' };
+  }
+  try {
+    const key = await importHmacKey(secretInput);
+    const sigBytes = base64UrlToBytes(encodedSig);
+    const valid = await globalThis.crypto.subtle.verify(
+      'HMAC',
+      key,
+      sigBytes,
+      utf8ToBytes(encodedPayload)
+    );
+    if (!valid) return { ok: false, reason: 'invalid_signature' };
+    const parsed = JSON.parse(bytesToUtf8(base64UrlToBytes(encodedPayload)));
+    if (!parsed || typeof parsed !== 'object' || !parsed.sid) {
+      return { ok: false, reason: 'invalid_payload' };
+    }
+    if (!Number.isFinite(parsed.exp) || parsed.exp <= nowMs) {
+      return { ok: false, reason: 'expired' };
+    }
+    return { ok: true, payload: parsed };
+  } catch {
+    return { ok: false, reason: 'invalid_token' };
+  }
+}
+
+export function parseCookieHeader(headerValue) {
+  const out = {};
+  const raw = String(headerValue || '');
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+export function formatSessionCookieHeader(token, options = {}) {
+  const name = String(options.name || SESSION_COOKIE_NAME);
+  const clear = Boolean(options.clear);
+  const isSecure = options.isSecure !== false;
+  const maxAgeSec = clear
+    ? 0
+    : Math.max(60, Math.floor(Number(options.maxAgeSec || DEFAULT_SESSION_TTL_MS / 1000)));
+  const parts = [
+    `${name}=${clear ? '' : encodeURIComponent(String(token || ''))}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=None',
+    'Partitioned',
+    `Max-Age=${maxAgeSec}`,
+  ];
+  if (isSecure) {
+    parts.splice(4, 0, 'Secure');
+  }
+  return parts.join('; ');
+}
+
+export function verifyCookieRequestOrigin(headers, allowedOrigins = []) {
+  const h =
+    headers && typeof headers.get === 'function'
+      ? name => headers.get(name) || ''
+      : name => {
+          if (!headers || typeof headers !== 'object') return '';
+          return headers[name] || headers[name.toLowerCase()] || '';
+        };
+
+  const originHeader = String(h('origin') || '').trim();
+  const refererHeader = String(h('referer') || '').trim();
+  const hostHeader = String(h('x-forwarded-host') || h('host') || '').trim().toLowerCase();
+
+  let requestOrigin = '';
+  if (originHeader && originHeader !== 'null') {
+    try {
+      requestOrigin = new URL(originHeader).origin.toLowerCase();
+    } catch {
+      return { ok: false, reason: 'invalid_origin' };
+    }
+  } else if (refererHeader) {
+    try {
+      requestOrigin = new URL(refererHeader).origin.toLowerCase();
+    } catch {
+      return { ok: false, reason: 'invalid_referer' };
+    }
+  } else {
+    // Non-browser callers or same-origin navigation without Origin header
+    if (String(h('x-requested-with') || '').trim()) return { ok: true };
+    return { ok: false, reason: 'missing_origin' };
+  }
+
+  if (hostHeader) {
+    try {
+      const parsedOrigin = new URL(requestOrigin);
+      if (parsedOrigin.host.toLowerCase() === hostHeader) {
+        return { ok: true, origin: requestOrigin };
+      }
+    } catch {}
+  }
+
+  const normalizedAllowed = new Set(
+    (Array.isArray(allowedOrigins) ? allowedOrigins : [])
+      .map(o => {
+        try {
+          return new URL(String(o || '').trim()).origin.toLowerCase();
+        } catch {
+          return '';
+        }
+      })
+      .filter(Boolean)
+  );
+  if (normalizedAllowed.has(requestOrigin)) {
+    return { ok: true, origin: requestOrigin };
+  }
+  return { ok: false, reason: 'origin_mismatch', origin: requestOrigin };
+}
+
+export async function hashPasscode(passcode, iterations = PBKDF2_ITERATIONS) {
+  const clean = String(passcode || '');
+  if (clean.length < 6) {
+    throw new Error('Passcode must be at least 6 characters.');
+  }
+  const salt = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(salt);
+  const keyMaterial = await globalThis.crypto.subtle.importKey(
+    'raw',
+    utf8ToBytes(clean),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await globalThis.crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+    keyMaterial,
+    256
+  );
+  return `pbkdf2_sha256$${iterations}$${bytesToBase64Url(salt)}$${bytesToBase64Url(
+    new Uint8Array(bits)
+  )}`;
+}
+
+export async function verifyPasscodeHash(passcode, storedHash) {
+  const parts = String(storedHash || '').split('$');
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2_sha256') return false;
+  const iterations = Number(parts[1]);
+  if (!Number.isInteger(iterations) || iterations < 10_000 || iterations > 2_000_000) {
+    return false;
+  }
+  try {
+    const salt = base64UrlToBytes(parts[2]);
+    const expected = base64UrlToBytes(parts[3]);
+    const keyMaterial = await globalThis.crypto.subtle.importKey(
+      'raw',
+      utf8ToBytes(String(passcode || '')),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const derived = await globalThis.crypto.subtle.deriveBits(
+      { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+      keyMaterial,
+      expected.length * 8
+    );
+    return constantTimeEqual(new Uint8Array(derived), expected);
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Minimal Zero-Dep CBOR Decoder + WebAuthn Passkey Verification
+// ---------------------------------------------------------------------------
+
+export function decodeCbor(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let pos = 0;
+
+  function readUint(additional) {
+    if (additional < 24) return additional;
+    if (additional === 24) {
+      return u8[pos++];
+    }
+    if (additional === 25) {
+      const val = (u8[pos] << 8) | u8[pos + 1];
+      pos += 2;
+      return val;
+    }
+    if (additional === 26) {
+      const val =
+        ((u8[pos] << 24) >>> 0) + (u8[pos + 1] << 16) + (u8[pos + 2] << 8) + u8[pos + 3];
+      pos += 4;
+      return val;
+    }
+    if (additional === 27) {
+      let val = 0n;
+      for (let i = 0; i < 8; i++) {
+        val = (val << 8n) | BigInt(u8[pos + i]);
+      }
+      pos += 8;
+      return Number(val);
+    }
+    throw new Error(`Unsupported CBOR length info: ${additional}`);
+  }
+
+  function readItem() {
+    if (pos >= u8.length) throw new Error('Unexpected end of CBOR input.');
+    const initial = u8[pos++];
+    const major = initial >> 5;
+    const additional = initial & 0x1f;
+
+    if (major === 0) return readUint(additional);
+    if (major === 1) return -1 - readUint(additional);
+    if (major === 2) {
+      const len = readUint(additional);
+      const slice = u8.slice(pos, pos + len);
+      pos += len;
+      return slice;
+    }
+    if (major === 3) {
+      const len = readUint(additional);
+      const slice = u8.slice(pos, pos + len);
+      pos += len;
+      return bytesToUtf8(slice);
+    }
+    if (major === 4) {
+      const len = readUint(additional);
+      const arr = [];
+      for (let i = 0; i < len; i++) arr.push(readItem());
+      return arr;
+    }
+    if (major === 5) {
+      const len = readUint(additional);
+      const obj = {};
+      for (let i = 0; i < len; i++) {
+        const key = readItem();
+        obj[String(key)] = readItem();
+      }
+      return obj;
+    }
+    if (major === 6) {
+      readUint(additional); // tag ignored
+      return readItem();
+    }
+    if (major === 7) {
+      if (additional === 20) return false;
+      if (additional === 21) return true;
+      if (additional === 22) return null;
+      if (additional === 23) return undefined;
+      if (additional === 25 || additional === 26 || additional === 27) {
+        pos += additional === 25 ? 2 : additional === 26 ? 4 : 8;
+        return 0;
+      }
+    }
+    throw new Error(`Unsupported CBOR major type ${major}/${additional}`);
+  }
+
+  return readItem();
+}
+
+export function parseAuthenticatorData(authDataInput) {
+  const bytes =
+    authDataInput instanceof Uint8Array
+      ? authDataInput
+      : base64UrlToBytes(String(authDataInput || ''));
+  if (bytes.length < 37) {
+    throw new Error('Authenticator data is too short.');
+  }
+  const rpIdHash = bytes.slice(0, 32);
+  const flags = bytes[32];
+  const signCount =
+    ((bytes[33] << 24) >>> 0) + (bytes[34] << 16) + (bytes[35] << 8) + bytes[36];
+  const userPresent = Boolean(flags & 0x01);
+  const userVerified = Boolean(flags & 0x04);
+  const hasAttestedCredentialData = Boolean(flags & 0x40);
+
+  let credentialId = null;
+  let cosePublicKey = null;
+  if (hasAttestedCredentialData) {
+    if (bytes.length < 55) throw new Error('Missing attested credential data.');
+    const credIdLen = (bytes[53] << 8) | bytes[54];
+    const credStart = 55;
+    const credEnd = credStart + credIdLen;
+    if (bytes.length < credEnd) throw new Error('Truncated credentialId.');
+    credentialId = bytes.slice(credStart, credEnd);
+    cosePublicKey = decodeCbor(bytes.slice(credEnd));
+  }
+
+  return {
+    rpIdHash,
+    flags,
+    userPresent,
+    userVerified,
+    hasAttestedCredentialData,
+    signCount,
+    credentialId,
+    cosePublicKey,
+  };
+}
+
+// Fixed ASN.1 DER SubjectPublicKeyInfo header for P-256 (prime256v1 / secp256r1) uncompressed point
+const P256_SPKI_PREFIX = new Uint8Array([
+  0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
+  0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+  0x04,
+]);
+
+function encodeDerLength(len) {
+  if (len < 128) return new Uint8Array([len]);
+  if (len < 256) return new Uint8Array([0x81, len]);
+  return new Uint8Array([0x82, (len >> 8) & 0xff, len & 0xff]);
+}
+
+function wrapDerTag(tag, content) {
+  return concatBytes(new Uint8Array([tag]), encodeDerLength(content.length), content);
+}
+
+function encodeDerUnsignedInteger(bytes) {
+  const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let i = 0;
+  while (i < raw.length - 1 && raw[i] === 0) i++;
+  const trimmed = raw.slice(i);
+  const body = trimmed[0] >= 0x80 ? concatBytes(new Uint8Array([0]), trimmed) : trimmed;
+  return wrapDerTag(0x02, body);
+}
+
+export function coseKeyToSpkiBase64(coseKey) {
+  if (!coseKey || typeof coseKey !== 'object') {
+    throw new Error('Missing COSE public key.');
+  }
+  const kty = Number(coseKey['1']);
+  const alg = Number(coseKey['3']);
+  if (kty === 2) {
+    // EC2 (ES256 P-256)
+    const crv = Number(coseKey['-1']);
+    const x = coseKey['-2'];
+    const y = coseKey['-3'];
+    if (crv !== 1 || !(x instanceof Uint8Array) || !(y instanceof Uint8Array) || x.length !== 32 || y.length !== 32) {
+      throw new Error('Only P-256 EC2 passkeys are supported.');
+    }
+    const spki = concatBytes(P256_SPKI_PREFIX, x, y);
+    return { spkiBase64: bytesToBase64(spki), algorithm: alg || -7, kty: 2 };
+  }
+  if (kty === 3) {
+    // RSA (RS256)
+    const n = coseKey['-1'];
+    const e = coseKey['-2'];
+    if (!(n instanceof Uint8Array) || !(e instanceof Uint8Array)) {
+      throw new Error('Invalid RSA COSE key.');
+    }
+    const rsaSeq = wrapDerTag(0x30, concatBytes(encodeDerUnsignedInteger(n), encodeDerUnsignedInteger(e)));
+    const rsaOid = new Uint8Array([
+      0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01,
+      0x05, 0x00,
+    ]);
+    const bitString = wrapDerTag(0x03, concatBytes(new Uint8Array([0x00]), rsaSeq));
+    const spki = wrapDerTag(0x30, concatBytes(rsaOid, bitString));
+    return { spkiBase64: bytesToBase64(spki), algorithm: alg || -257, kty: 3 };
+  }
+  throw new Error(`Unsupported COSE key type: ${kty}`);
+}
+
+export function derEcdsaToP1363(derSig, coordinateLength = 32) {
+  const u8 = derSig instanceof Uint8Array ? derSig : new Uint8Array(derSig);
+  if (u8.length === coordinateLength * 2) return u8;
+  let pos = 0;
+  if (u8[pos++] !== 0x30) throw new Error('Invalid DER ECDSA sequence.');
+  let seqLen = u8[pos++];
+  if (seqLen & 0x80) {
+    const lenBytes = seqLen & 0x7f;
+    seqLen = 0;
+    for (let i = 0; i < lenBytes; i++) seqLen = (seqLen << 8) | u8[pos++];
+  }
+  function readIntFixed() {
+    if (u8[pos++] !== 0x02) throw new Error('Invalid DER ECDSA integer.');
+    const len = u8[pos++];
+    const slice = u8.slice(pos, pos + len);
+    pos += len;
+    const out = new Uint8Array(coordinateLength);
+    let srcStart = 0;
+    while (srcStart < slice.length && slice[srcStart] === 0 && slice.length - srcStart > coordinateLength) {
+      srcStart++;
+    }
+    const clean = slice.slice(srcStart);
+    if (clean.length > coordinateLength) throw new Error('ECDSA coordinate overflow.');
+    out.set(clean, coordinateLength - clean.length);
+    return out;
+  }
+  const r = readIntFixed();
+  const s = readIntFixed();
+  return concatBytes(r, s);
+}
+
+async function verifyWebAuthnClientDataAndRp({
+  clientDataJSONB64U,
+  expectedType,
+  expectedChallenge,
+  expectedOrigins,
+  expectedRpIds,
+  rpIdHash,
+}) {
+  const clientDataBytes = base64UrlToBytes(clientDataJSONB64U);
+  const clientData = JSON.parse(bytesToUtf8(clientDataBytes));
+  if (clientData.type !== expectedType) {
+    return { ok: false, error: `Unexpected WebAuthn type: ${clientData.type}` };
+  }
+  if (!constantTimeEqual(String(clientData.challenge || ''), String(expectedChallenge || ''))) {
+    return { ok: false, error: 'WebAuthn challenge mismatch.' };
+  }
+  const origin = String(clientData.origin || '').toLowerCase();
+  const allowedOriginSet = new Set(
+    (Array.isArray(expectedOrigins) ? expectedOrigins : [])
+      .map(o => {
+        try {
+          return new URL(String(o)).origin.toLowerCase();
+        } catch {
+          return '';
+        }
+      })
+      .filter(Boolean)
+  );
+  if (allowedOriginSet.size > 0 && !allowedOriginSet.has(origin)) {
+    return { ok: false, error: `Unexpected WebAuthn origin: ${origin}` };
+  }
+  const rpList = (Array.isArray(expectedRpIds) ? expectedRpIds : []).filter(Boolean);
+  let matchedRpId = '';
+  for (const rpId of rpList) {
+    const expectedHash = await sha256Bytes(rpId);
+    if (constantTimeEqual(rpIdHash, expectedHash)) {
+      matchedRpId = rpId;
+      break;
+    }
+  }
+  if (!matchedRpId) {
+    return { ok: false, error: 'WebAuthn RP ID hash mismatch.' };
+  }
+  return { ok: true, clientDataBytes, clientData, matchedRpId };
+}
+
+export async function verifyPasskeyRegistrationResponse({
+  clientDataJSONB64U,
+  attestationObjectB64U,
+  expectedChallenge,
+  expectedOrigins,
+  expectedRpIds,
+}) {
+  const attBytes = base64UrlToBytes(attestationObjectB64U);
+  const att = decodeCbor(attBytes);
+  const authDataBytes = att?.authData;
+  if (!(authDataBytes instanceof Uint8Array)) {
+    return { ok: false, error: 'Missing authData in attestationObject.' };
+  }
+  const parsedAuth = parseAuthenticatorData(authDataBytes);
+  if (!parsedAuth.userPresent) {
+    return { ok: false, error: 'User presence flag was not set.' };
+  }
+  if (!parsedAuth.hasAttestedCredentialData || !parsedAuth.credentialId || !parsedAuth.cosePublicKey) {
+    return { ok: false, error: 'Missing attested credential data.' };
+  }
+
+  const check = await verifyWebAuthnClientDataAndRp({
+    clientDataJSONB64U,
+    expectedType: 'webauthn.create',
+    expectedChallenge,
+    expectedOrigins,
+    expectedRpIds,
+    rpIdHash: parsedAuth.rpIdHash,
+  });
+  if (!check.ok) return check;
+
+  const { spkiBase64, algorithm, kty } = coseKeyToSpkiBase64(parsedAuth.cosePublicKey);
+  const spkiBytes = base64ToBytes(spkiBase64);
+  if (kty === 2) {
+    await globalThis.crypto.subtle.importKey(
+      'spki',
+      spkiBytes,
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['verify']
+    );
+  } else {
+    await globalThis.crypto.subtle.importKey(
+      'spki',
+      spkiBytes,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+  }
+
+  return {
+    ok: true,
+    credentialId: bytesToBase64Url(parsedAuth.credentialId),
+    publicKeySpki: spkiBase64,
+    algorithm,
+    signCount: parsedAuth.signCount,
+    rpId: check.matchedRpId,
+  };
+}
+
+export async function verifyPasskeyAssertionResponse({
+  clientDataJSONB64U,
+  authenticatorDataB64U,
+  signatureB64U,
+  expectedChallenge,
+  expectedOrigins,
+  expectedRpIds,
+  publicKeySpki,
+  algorithm = -7,
+  previousSignCount = 0,
+}) {
+  const authDataBytes = base64UrlToBytes(authenticatorDataB64U);
+  const parsedAuth = parseAuthenticatorData(authDataBytes);
+  if (!parsedAuth.userPresent) {
+    return { ok: false, error: 'User presence flag was not set.' };
+  }
+
+  const check = await verifyWebAuthnClientDataAndRp({
+    clientDataJSONB64U,
+    expectedType: 'webauthn.get',
+    expectedChallenge,
+    expectedOrigins,
+    expectedRpIds,
+    rpIdHash: parsedAuth.rpIdHash,
+  });
+  if (!check.ok) return check;
+
+  const prev = Number(previousSignCount || 0);
+  if (prev > 0 && parsedAuth.signCount > 0 && parsedAuth.signCount <= prev) {
+    return { ok: false, error: 'Passkey signCount did not advance.' };
+  }
+
+  const clientDataHash = await sha256Bytes(check.clientDataBytes);
+  const signedBytes = concatBytes(authDataBytes, clientDataHash);
+  const rawSig = base64UrlToBytes(signatureB64U);
+  const spkiBytes = base64ToBytes(publicKeySpki);
+
+  let verified = false;
+  if (Number(algorithm) === -257) {
+    const key = await globalThis.crypto.subtle.importKey(
+      'spki',
+      spkiBytes,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+    verified = await globalThis.crypto.subtle.verify(
+      { name: 'RSASSA-PKCS1-v1_5' },
+      key,
+      rawSig,
+      signedBytes
+    );
+  } else {
+    const key = await globalThis.crypto.subtle.importKey(
+      'spki',
+      spkiBytes,
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['verify']
+    );
+    const p1363Sig = derEcdsaToP1363(rawSig, 32);
+    verified = await globalThis.crypto.subtle.verify(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      key,
+      p1363Sig,
+      signedBytes
+    );
+  }
+
+  if (!verified) {
+    return { ok: false, error: 'Invalid passkey cryptographic signature.' };
+  }
+
+  return {
+    ok: true,
+    signCount: parsedAuth.signCount,
+    rpId: check.matchedRpId,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Autonomous Routine Scheduling & Workflow Templates
+// ---------------------------------------------------------------------------
+
+export const ROUTINE_TEMPLATES = [
+  {
+    id: 'morning-brief-radar',
+    title: 'Morning Study Brief & Weak Radar',
+    description: 'Synthesize pending reviews, weak topics, and today’s top 2 study drills.',
+    scheduleKind: 'daily',
+    scheduleValue: '07:30',
+    targetRole: 'coordinator',
+    notifyMode: 'always',
+    topicScope: 'SBI PO 2027',
+    goalPrompt:
+      'Review Weak Radar, recent mistakes, and any scheduled study events. Write a crisp 3-item action plan for today and save a concise summary note.',
+  },
+  {
+    id: 'evening-pyq-drill',
+    title: 'Evening PYQ & Mistake Remediation',
+    description: 'Targeted drills for Quant DI, Puzzles, or RC traps based on logged errors.',
+    scheduleKind: 'daily',
+    scheduleValue: '20:00',
+    targetRole: 'quant',
+    notifyMode: 'non_empty',
+    topicScope: 'Quant & Reasoning',
+    goalPrompt:
+      'Inspect recent errors and weak clusters in KB. Generate 5 high-yield timed practice drills with traps and step-by-step shortcuts.',
+  },
+  {
+    id: 'ga-banking-scan',
+    title: 'Banking & GA Digest Scan',
+    description: 'Check current affairs packs every 6 hours and summarize high-probability topics.',
+    scheduleKind: 'interval',
+    scheduleValue: '360',
+    targetRole: 'synthesizer',
+    notifyMode: 'if_findings',
+    topicScope: 'General Awareness',
+    goalPrompt:
+      'Scan the latest General Awareness and RBI/banking packs in the KB. Highlight only actionable updates and quiz me on 3 testable facts.',
+  },
+  {
+    id: 'workspace-study-sync',
+    title: 'Google Calendar & Tasks Prep',
+    description: 'Check upcoming Workspace study blocks and stage a follow-up drill.',
+    scheduleKind: 'daily',
+    scheduleValue: '06:45',
+    targetRole: 'coordinator',
+    notifyMode: 'if_findings',
+    topicScope: 'Schedule & Prep',
+    goalPrompt:
+      'Read workspace/schedule_digest.json or calendar context if present, align today’s SBI PO focus block, and queue a 25-minute starter drill.',
+  },
+];
+
+export function computeNextRoutineRunMs(routine, nowMs = Date.now()) {
+  if (!routine || routine.enabled === false || routine.enabled === 0) return 0;
+  const kind = String(routine.scheduleKind || routine.schedule_kind || 'daily').toLowerCase();
+  const val = String(routine.scheduleValue || routine.schedule_value || '').trim();
+  if (kind === 'webhook' || kind === 'manual') return 0;
+  if (kind === 'interval') {
+    const mins = Math.max(5, Math.min(10080, Number.parseInt(val || '60', 10) || 60));
+    return nowMs + mins * 60_000;
+  }
+  // Daily HH:MM in specified timezoneOffsetMin (minutes ahead of UTC, e.g. +330 for IST)
+  const match = val.match(/^(\d{1,2}):(\d{2})$/);
+  const hour = match ? Math.max(0, Math.min(23, Number.parseInt(match[1], 10))) : 8;
+  const minute = match ? Math.max(0, Math.min(59, Number.parseInt(match[2], 10))) : 0;
+  const tzOffsetMin = Number.isFinite(Number(routine.timezoneOffsetMin ?? routine.timezone_offset_min))
+    ? Number(routine.timezoneOffsetMin ?? routine.timezone_offset_min)
+    : 330;
+  const offsetMs = tzOffsetMin * 60_000;
+  const localNow = new Date(nowMs + offsetMs);
+  const localTargetUtcMs = Date.UTC(
+    localNow.getUTCFullYear(),
+    localNow.getUTCMonth(),
+    localNow.getUTCDate(),
+    hour,
+    minute,
+    0,
+    0
+  );
+  let targetUtcMs = localTargetUtcMs - offsetMs;
+  if (targetUtcMs <= nowMs + 5_000) {
+    targetUtcMs += 24 * 60 * 60_000;
+  }
+  return targetUtcMs;
+}
+
+export function normalizeRoutineRecord(input, nowMs = Date.now()) {
+  const id = String(input?.id || `rtn_${randomTokenBase64Url(6)}`)
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 48);
+  const scheduleKind = ['daily', 'interval', 'webhook', 'manual'].includes(
+    String(input?.scheduleKind || '').toLowerCase()
+  )
+    ? String(input.scheduleKind).toLowerCase()
+    : 'daily';
+  const scheduleValue =
+    scheduleKind === 'interval'
+      ? String(Math.max(5, Math.min(10080, Number.parseInt(input?.scheduleValue || '60', 10) || 60)))
+      : scheduleKind === 'daily'
+      ? /^\d{1,2}:\d{2}$/.test(String(input?.scheduleValue || ''))
+        ? String(input.scheduleValue)
+        : '08:00'
+      : '';
+  const enabled = input?.enabled !== false && input?.enabled !== 0;
+  const timezoneOffsetMin = Number.isFinite(Number(input?.timezoneOffsetMin))
+    ? Math.max(-720, Math.min(840, Math.trunc(Number(input.timezoneOffsetMin))))
+    : 330;
+  const targetRole = ['coordinator', 'worker', 'quant', 'reasoning', 'english', 'synthesizer', 'critic'].includes(
+    String(input?.targetRole || '').toLowerCase()
+  )
+    ? String(input.targetRole).toLowerCase()
+    : 'coordinator';
+  const notifyMode = ['always', 'non_empty', 'if_findings', 'never'].includes(
+    String(input?.notifyMode || '').toLowerCase()
+  )
+    ? String(input.notifyMode).toLowerCase()
+    : 'always';
+  const allowedConnectors = Array.isArray(input?.allowedConnectors)
+    ? input.allowedConnectors.map(s => String(s || '').trim()).filter(Boolean).slice(0, 12)
+    : [];
+
+  const normalized = {
+    id: id || `rtn_${Date.now().toString(36)}`,
+    title: String(input?.title || 'Study Routine').trim().slice(0, 120) || 'Study Routine',
+    enabled,
+    scheduleKind,
+    scheduleValue,
+    timezoneOffsetMin,
+    goalPrompt: String(input?.goalPrompt || '').trim().slice(0, 4000),
+    topicScope: String(input?.topicScope || 'SBI PO 2027').trim().slice(0, 120),
+    targetRole,
+    allowedConnectors,
+    notifyMode,
+    webhookSecret: String(input?.webhookSecret || '').trim().slice(0, 128),
+    lastRunAt: String(input?.lastRunAt || ''),
+    lastJobId: String(input?.lastJobId || ''),
+    lastStatus: String(input?.lastStatus || ''),
+    nextRunMs: 0,
+    updatedAt: new Date(nowMs).toISOString(),
+  };
+  normalized.nextRunMs = computeNextRoutineRunMs(normalized, nowMs);
+  return normalized;
+}
+
+export function shouldDeliverRoutineResult(notifyMode, text, toolCalls = []) {
+  const mode = String(notifyMode || 'always').toLowerCase();
+  if (mode === 'never') return false;
+  const clean = String(text || '').trim();
+  if (mode === 'non_empty') return clean.length > 0;
+  if (mode === 'if_findings') {
+    if (!clean) return false;
+    if (/^no[_\s-]?action[_\s-]?needed/i.test(clean)) return false;
+    return (Array.isArray(toolCalls) && toolCalls.length > 0) || clean.length >= 40;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Dep Web Push VAPID JWT & RFC 8291 (aes128gcm) Payload Encryption
+// ---------------------------------------------------------------------------
+
+function rawP1363FromEcPrivateKeyJwk(jwk) {
+  return base64UrlToBytes(jwk.d);
+}
+
+export async function generateVapidKeyPair() {
+  const kp = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const jwk = await globalThis.crypto.subtle.exportKey('jwk', kp.privateKey);
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', kp.publicKey));
+  return {
+    publicKey: bytesToBase64Url(rawPub),
+    privateKeyJwk: jwk,
+    privateKey: bytesToBase64Url(rawP1363FromEcPrivateKeyJwk(jwk)),
+  };
+}
+
+export async function importVapidPrivateKey(privateKeyB64U, publicKeyB64U) {
+  const dBytes = base64UrlToBytes(privateKeyB64U);
+  const pubBytes = base64UrlToBytes(publicKeyB64U);
+  if (pubBytes.length !== 65 || pubBytes[0] !== 0x04 || dBytes.length !== 32) {
+    throw new Error('Invalid VAPID P-256 keypair format.');
+  }
+  const jwk = {
+    kty: 'EC',
+    crv: 'P-256',
+    x: bytesToBase64Url(pubBytes.slice(1, 33)),
+    y: bytesToBase64Url(pubBytes.slice(33, 65)),
+    d: bytesToBase64Url(dBytes),
+    ext: true,
+  };
+  return globalThis.crypto.subtle.importKey(
+    'jwk',
+    jwk,
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign']
+  );
+}
+
+export async function buildVapidAuthHeader({
+  endpoint,
+  subject = 'mailto:study@localhost',
+  publicKey,
+  privateKey,
+  ttlSec = 12 * 60 * 60,
+  nowSec = Math.floor(Date.now() / 1000),
+}) {
+  const parsed = new URL(endpoint);
+  const headerB64 = bytesToBase64Url(utf8ToBytes(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const claimsB64 = bytesToBase64Url(
+    utf8ToBytes(
+      JSON.stringify({
+        aud: parsed.origin,
+        exp: nowSec + Math.min(86_400, Math.max(60, Number(ttlSec || 43_200))),
+        sub: String(subject || 'mailto:study@localhost'),
+      })
+    )
+  );
+  const unsigned = `${headerB64}.${claimsB64}`;
+  const key = await importVapidPrivateKey(privateKey, publicKey);
+  const sigBuf = await globalThis.crypto.subtle.sign(
+    { name: 'ECDSA', hash: 'SHA-256' },
+    key,
+    utf8ToBytes(unsigned)
+  );
+  const jwt = `${unsigned}.${bytesToBase64Url(new Uint8Array(sigBuf))}`;
+  return `vapid t=${jwt}, k=${publicKey}`;
+}
+
+async function hkdfExpand(prkBytes, infoBytes, length) {
+  const hmacKey = await globalThis.crypto.subtle.importKey(
+    'raw',
+    prkBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const input = concatBytes(infoBytes, new Uint8Array([0x01]));
+  const out = new Uint8Array(await globalThis.crypto.subtle.sign('HMAC', hmacKey, input));
+  return out.slice(0, length);
+}
+
+async function hkdfExtract(saltBytes, ikmBytes) {
+  const key = await globalThis.crypto.subtle.importKey(
+    'raw',
+    saltBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  return new Uint8Array(await globalThis.crypto.subtle.sign('HMAC', key, ikmBytes));
+}
+
+export async function encryptWebPushPayload(subscription, payloadInput) {
+  const p256dh = subscription?.keys?.p256dh || subscription?.p256dh;
+  const auth = subscription?.keys?.auth || subscription?.auth;
+  const uaPublicBytes = base64UrlToBytes(p256dh);
+  const authSecretBytes = base64UrlToBytes(auth);
+  if (uaPublicBytes.length !== 65 || authSecretBytes.length < 12) {
+    throw new Error('Invalid push subscription keys.');
+  }
+
+  const plaintext =
+    typeof payloadInput === 'string'
+      ? utf8ToBytes(payloadInput)
+      : utf8ToBytes(JSON.stringify(payloadInput ?? {}));
+
+  const asKp = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' },
+    true,
+    ['deriveBits']
+  );
+  const asPublicBytes = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', asKp.publicKey));
+  const uaPublicKey = await globalThis.crypto.subtle.importKey(
+    'raw',
+    uaPublicBytes,
+    { name: 'ECDH', namedCurve: 'P-256' },
+    false,
+    []
+  );
+  const ecdhSecret = new Uint8Array(
+    await globalThis.crypto.subtle.deriveBits(
+      { name: 'ECDH', public: uaPublicKey },
+      asKp.privateKey,
+      256
+    )
+  );
+
+  const salt = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(salt);
+
+  // RFC 8291 key schedule
+  const prkKey = await hkdfExtract(authSecretBytes, ecdhSecret);
+  const keyInfo = concatBytes(utf8ToBytes('WebPush: info\x00'), uaPublicBytes, asPublicBytes);
+  const ikm = await hkdfExpand(prkKey, keyInfo, 32);
+
+  const prk = await hkdfExtract(salt, ikm);
+  const cek = await hkdfExpand(prk, utf8ToBytes('Content-Encoding: aes128gcm\x00'), 16);
+  const nonce = await hkdfExpand(prk, utf8ToBytes('Content-Encoding: nonce\x00'), 12);
+
+  const aesKey = await globalThis.crypto.subtle.importKey(
+    'raw',
+    cek,
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt']
+  );
+  const paddedRecord = concatBytes(plaintext, new Uint8Array([0x02]));
+  const ciphertext = new Uint8Array(
+    await globalThis.crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: nonce },
+      aesKey,
+      paddedRecord
+    )
+  );
+
+  // RFC 8188 header: salt(16) || rs(4 BE) || idlen(1) || keyid(65)
+  const rs = new Uint8Array(4);
+  new DataView(rs.buffer).setUint32(0, 4096, false);
+  const header = concatBytes(salt, rs, new Uint8Array([asPublicBytes.length]), asPublicBytes);
+  return concatBytes(header, ciphertext);
+}
+
+// ---------------------------------------------------------------------------
+// HITL Editable Argument Validation & Dashboard Summaries
+// ---------------------------------------------------------------------------
+
+export function validateEditedToolArgs(schema, rawArgsOrJson) {
+  let parsed = rawArgsOrJson;
+  if (typeof rawArgsOrJson === 'string') {
+    const trimmed = rawArgsOrJson.trim();
+    if (!trimmed) {
+      parsed = {};
+    } else {
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch (err) {
+        return { ok: false, error: `Invalid JSON arguments: ${err?.message || 'parse error'}` };
+      }
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Tool arguments must be a JSON object.' };
+  }
+
+  const out = { ...parsed };
+  const props = schema && typeof schema.properties === 'object' ? schema.properties : {};
+  const requiredList = Array.isArray(schema?.required) ? schema.required : [];
+
+  for (const [key, propSchema] of Object.entries(props)) {
+    if (!(key in out) || out[key] === undefined) continue;
+    const t = String(propSchema?.type || '').toLowerCase();
+    const val = out[key];
+    if (t === 'number' || t === 'integer') {
+      if (typeof val === 'string' && val.trim() !== '') {
+        const num = Number(val);
+        if (!Number.isFinite(num)) {
+          return { ok: false, error: `Field "${key}" must be a valid ${t}.` };
+        }
+        out[key] = t === 'integer' ? Math.trunc(num) : num;
+      } else if (typeof val !== 'number' || !Number.isFinite(val)) {
+        return { ok: false, error: `Field "${key}" must be a ${t}.` };
+      }
+    } else if (t === 'boolean') {
+      if (typeof val === 'string') {
+        if (val.toLowerCase() === 'true') out[key] = true;
+        else if (val.toLowerCase() === 'false') out[key] = false;
+        else return { ok: false, error: `Field "${key}" must be true or false.` };
+      } else {
+        out[key] = Boolean(val);
+      }
+    }
+  }
+
+  for (const reqKey of requiredList) {
+    const val = out[reqKey];
+    if (val === undefined || val === null || (typeof val === 'string' && !val.trim())) {
+      return { ok: false, error: `Required field "${reqKey}" cannot be empty.` };
+    }
+  }
+
+  return { ok: true, args: out };
+}
+
+export function buildEditableToolFields(schema, currentArgs = {}) {
+  const props = schema && typeof schema.properties === 'object' ? schema.properties : {};
+  const reqSet = new Set(Array.isArray(schema?.required) ? schema.required : []);
+  const argObj = currentArgs && typeof currentArgs === 'object' ? currentArgs : {};
+  const keys = Array.from(new Set([...Object.keys(props), ...Object.keys(argObj)]));
+  return keys.map(name => {
+    const def = props[name] && typeof props[name] === 'object' ? props[name] : {};
+    const type = String(def.type || (typeof argObj[name] === 'number' ? 'number' : typeof argObj[name] === 'boolean' ? 'boolean' : typeof argObj[name] === 'object' ? 'json' : 'string')).toLowerCase();
+    return {
+      name,
+      type,
+      description: String(def.description || ''),
+      required: reqSet.has(name),
+      enumValues: Array.isArray(def.enum) ? def.enum : null,
+      value: name in argObj ? argObj[name] : def.default ?? '',
+    };
+  });
+}
+
+export function summarizeTaskCounts(jobs = [], reminders = [], routines = []) {
+  let needsApproval = 0;
+  let running = 0;
+  let completed = 0;
+  for (const j of Array.isArray(jobs) ? jobs : []) {
+    const status = String(j?.status || '').toLowerCase();
+    if (status === 'waiting_approval') needsApproval++;
+    else if (status === 'running' || status === 'queued' || status === 'pending') running++;
+    else if (status === 'completed' || status === 'done' || status === 'failed' || status === 'error') completed++;
+  }
+  const activeReminders = (Array.isArray(reminders) ? reminders : []).filter(
+    r => String(r?.status || 'pending') === 'pending'
+  ).length;
+  const activeRoutines = (Array.isArray(routines) ? routines : []).filter(
+    r => r && r.enabled !== false && r.enabled !== 0 && Number(r.nextRunMs || 0) > 0
+  ).length;
+  return {
+    needsApproval,
+    running,
+    scheduled: activeReminders + activeRoutines,
+    completed,
+  };
+}

@@ -1,0 +1,4562 @@
+import {
+  FINAL_FILTER_LEVEL,
+  FINAL_FILTER_MODEL,
+  ballCarving,
+  buildDualOrderFilterPayloads,
+  buildMuveraProjectionTables,
+  centerQueryVecs,
+  decomposeQueryClauses,
+  detectCrossSourceContradictions,
+  fuseDualOrderFilterVerdicts,
+  selectCandidatesForFinalFilter,
+} from "../../web/lib/search-core.mjs";
+import {
+  KB_TOOL_NAMES,
+  buildToolInstructionsSection,
+  formatProjectSourcePromptHeader,
+  getKbToolDeclarations,
+} from "../../web/lib/project-core.mjs";
+import {
+  executeKbToolCore,
+  extractRelPathFromUrl,
+  extractWeakRadarFromHotCore,
+  getKbToolLayerHint,
+} from "../../web/lib/kb-tools-core.mjs";
+import {
+  SESSION_COOKIE_NAME,
+  DEFAULT_SESSION_TTL_MS,
+  createSignedSessionToken,
+  verifySignedSessionToken,
+  parseCookieHeader,
+  formatSessionCookieHeader,
+  verifyCookieRequestOrigin,
+  hashPasscode,
+  verifyPasscodeHash,
+  verifyPasskeyRegistrationResponse,
+  verifyPasskeyAssertionResponse,
+  computeNextRoutineRunMs,
+  normalizeRoutineRecord,
+  shouldDeliverRoutineResult,
+  ROUTINE_TEMPLATES,
+  generateVapidKeyPair,
+  buildVapidAuthHeader,
+  encryptWebPushPayload,
+  randomTokenBase64Url,
+} from "../../web/lib/duet-core.mjs";
+import {
+  WORKSPACE_OAUTH_SCOPES,
+  WORKSPACE_SLOTS,
+  buildWorkspaceWriteApprovalRequest,
+  executeMorningBriefSync,
+  executeWorkspaceProxyAction,
+  executeWorkspaceTool,
+  extractTransientWorkspaceTokens,
+  getWorkspaceToolDeclarations,
+  isWorkspaceTool,
+  isWorkspaceWriteTool,
+} from "../../web/lib/workspace-core.mjs";
+import {
+  appendTraceStep,
+  buildWebInteractiveApprovalRequest,
+  extractReadableHtmlDocument,
+  formatWebCitationSource,
+  getWebRunnerToolDeclarations,
+  isWebInteractiveTool,
+  validatePublicWebUrl,
+} from "../../web/lib/web-runner-core.mjs";
+
+const DEFAULT_PRIMARY_TEXT_MODEL = "gemini-4-hydrogen";
+const DEFAULT_FALLBACK_TEXT_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+];
+const XHIGH_CAPABLE_MODELS = new Set(["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]);
+const VALID_JOB_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
+const VALID_SHARE_TOKEN_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+const DEFAULT_PAGES_ORIGIN = "https://inikashx-hub.github.io/ai-kb";
+const DEFAULT_ALLOWED_ORIGINS = [
+  "https://ai-kb.inikashx.workers.dev",
+  "https://inikashx-hub.github.io",
+  "https://ais-dev-nbddc6zhmgy4wgpz4h64oj-459884315710.asia-northeast1.run.app",
+  "https://ais-pre-nbddc6zhmgy4wgpz4h64oj-459884315710.asia-northeast1.run.app",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+];
+const MAX_JOB_TEXT_CHARS = 240_000;
+const ARTIFACT_OFFLOAD_THRESHOLD_BYTES = 10 * 1024;
+const ARTIFACT_SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
+const EDGE_BUILTIN_MCP_ID = "edge-study-vault";
+const MCP_WRITE_VERB_RE = /^(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|log|mark|complete|archive|set|put|patch|save|modify|edit|assign|clear|revoke)(?:_|$)/i;
+const MCP_WRITE_SUFFIX_RE = /_(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|log|save|modify|edit|set|put|patch)$/i;
+
+const enc = new TextEncoder();
+
+function sanitizeMcpId(rawId = "", fallback = "") {
+  const s = String(rawId || fallback || "mcp").trim().toLowerCase();
+  const clean = s.replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28);
+  return clean || makeUid("mcp").slice(0, 24);
+}
+
+function classifyWorkerMcpTool(tool = {}) {
+  const ann = tool?.annotations && typeof tool.annotations === "object" ? tool.annotations : {};
+  if (ann.destructiveHint === true || ann.readOnlyHint === false) return "write";
+  const name = String(tool?.name || "").trim();
+  if (ann.readOnlyHint === true && !MCP_WRITE_VERB_RE.test(name) && !MCP_WRITE_SUFFIX_RE.test(name)) return "read";
+  if (MCP_WRITE_VERB_RE.test(name) || MCP_WRITE_SUFFIX_RE.test(name)) return "write";
+  return "read";
+}
+
+function isPrivateWorkerHost(rawHost = "") {
+  const host = String(rawHost || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return true;
+  if (host === "localhost" || host === "0.0.0.0" || host === "::" || host === "::1" || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) {
+    return true;
+  }
+  const m4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (m4) {
+    const [a, b] = [Number(m4[1]), Number(m4[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  if (/^(?:fc|fd|fe[89ab])[0-9a-f]{2}:/i.test(host) || host.startsWith("::ffff:127.") || host.startsWith("::ffff:10.") || host.startsWith("::ffff:192.168.")) {
+    return true;
+  }
+  return false;
+}
+
+function validateWorkerMcpUrl(rawUrl = "", { allowLocalhost = false } = {}) {
+  const s = String(rawUrl || "").trim();
+  if (!s) return { ok: false, error: "MCP endpoint URL is required." };
+  let parsed;
+  try { parsed = new URL(s); } catch { return { ok: false, error: "Invalid MCP endpoint URL." }; }
+  if (parsed.username || parsed.password) return { ok: false, error: "Credentials in MCP URL are not allowed." };
+  const proto = parsed.protocol.toLowerCase();
+  const isPriv = isPrivateWorkerHost(parsed.hostname);
+  if (proto === "https:") {
+    if (isPriv && !allowLocalhost) return { ok: false, error: "Private or internal MCP hosts are blocked." };
+    return { ok: true, url: parsed.toString() };
+  }
+  if (proto === "http:" && allowLocalhost && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")) {
+    return { ok: true, url: parsed.toString() };
+  }
+  return { ok: false, error: "Worker remote MCP endpoint must use https:// on a public host." };
+}
+
+function convertWorkerJsonSchemaToGemini(schema = {}, depth = 0) {
+  if (!schema || typeof schema !== "object" || depth > 5) return { type: "OBJECT", properties: {} };
+  let src = schema;
+  if (Array.isArray(src.anyOf) && src.anyOf.length) src = src.anyOf.find((x) => x && x.type !== "null") || src.anyOf[0];
+  else if (Array.isArray(src.oneOf) && src.oneOf.length) src = src.oneOf.find((x) => x && x.type !== "null") || src.oneOf[0];
+  const rawT = Array.isArray(src.type) ? (src.type.find((x) => x !== "null") || "string") : String(src.type || (src.properties ? "object" : src.items ? "array" : "string")).toLowerCase();
+  const typeMap = { object: "OBJECT", array: "ARRAY", integer: "INTEGER", number: "NUMBER", boolean: "BOOLEAN" };
+  const gType = typeMap[rawT] || "STRING";
+  const out = { type: gType };
+  if (src.description) out.description = String(src.description).slice(0, 280);
+  if (gType === "OBJECT") {
+    const props = {};
+    const srcProps = src.properties && typeof src.properties === "object" ? src.properties : {};
+    for (const [k, v] of Object.entries(srcProps).slice(0, 20)) {
+      if (v && typeof v === "object") props[String(k).slice(0, 48)] = convertWorkerJsonSchemaToGemini(v, depth + 1);
+    }
+    out.properties = props;
+    if (Array.isArray(src.required)) {
+      const req = src.required.map((r) => String(r)).filter((r) => r in props);
+      if (req.length) out.required = req;
+    }
+  } else if (gType === "ARRAY") {
+    out.items = convertWorkerJsonSchemaToGemini(src.items || { type: "string" }, depth + 1);
+  } else if (Array.isArray(src.enum) && src.enum.length && gType === "STRING") {
+    out.enum = src.enum.map((e) => String(e)).slice(0, 24);
+  }
+  return out;
+}
+
+function parseWorkerMcpBody(contentType = "", rawText = "", targetId = null) {
+  const ct = String(contentType || "").toLowerCase();
+  const txt = String(rawText || "").trim();
+  if (!txt) return { ok: false, error: "Empty response from MCP server" };
+  const matchMsg = (obj) => {
+    if (!obj || typeof obj !== "object") return false;
+    if (targetId !== null && targetId !== undefined && obj.id !== undefined) return String(obj.id) === String(targetId);
+    return "result" in obj || "error" in obj;
+  };
+  if (ct.includes("text/event-stream") || (!txt.startsWith("{") && !txt.startsWith("[") && txt.includes("data:"))) {
+    const msgs = [];
+    for (const ln of txt.split(/\r?\n/)) {
+      const t = ln.trim();
+      if (!t.startsWith("data:")) continue;
+      const p = t.slice(5).trim();
+      if (!p || p === "[DONE]") continue;
+      try { msgs.push(JSON.parse(p)); } catch {}
+    }
+    const matched = msgs.find(matchMsg) || msgs[msgs.length - 1];
+    if (!matched) return { ok: false, error: "No valid JSON-RPC message in MCP stream" };
+    if (matched.error) return { ok: false, error: matched.error.message || JSON.stringify(matched.error) };
+    return { ok: true, result: matched.result };
+  }
+  try {
+    const parsed = JSON.parse(txt);
+    const msg = Array.isArray(parsed) ? (parsed.find(matchMsg) || parsed[0]) : parsed;
+    if (!msg || typeof msg !== "object") return { ok: false, error: "Malformed JSON-RPC response" };
+    if (msg.error) return { ok: false, error: msg.error.message || JSON.stringify(msg.error) };
+    return { ok: true, result: msg.result };
+  } catch {
+    return { ok: false, error: "Invalid JSON from MCP server" };
+  }
+}
+
+const EDGE_BUILTIN_TOOLS = [
+  {
+    name: "search_workspace_threads",
+    description: "Search synced workspace threads and Shared Project Memory stored on Cloudflare Worker 1.",
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: "object",
+      properties: { query: { type: "string", description: "Keyword or topic to search across synced threads & memory" } },
+    },
+  },
+  {
+    name: "read_vault_tracks",
+    description: "Read synced [TRACK] mistake logs from Cloudflare Worker 2 Vault.",
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: "object",
+      properties: { limit: { type: "integer", description: "Max entries to return (default 12)" } },
+    },
+  },
+  {
+    name: "save_vault_study_note",
+    description: "Save a structured study note into synced Custom Notes and Worker 2 Vault.",
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Concise note title" },
+        subject: { type: "string", description: "Subject (Quant, Reasoning, English, GA)" },
+        content: { type: "string", description: "Markdown study note body" },
+      },
+      required: ["title", "content"],
+    },
+  },
+  {
+    name: "schedule_duet_checkin",
+    description: "Schedule a proactive Duet study reminder check-in notification (after delayMinutes).",
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        message: { type: "string", description: "Reminder message shown in Tasks & Push" },
+        threadId: { type: "string", description: "Optional thread ID to focus" },
+        delayMinutes: { type: "integer", description: "Minutes from now to fire (default 60)" },
+      },
+      required: ["message"],
+    },
+  },
+  {
+    name: "upsert_study_routine",
+    description: "Create or update an autonomous recurring study routine on Worker 1.",
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Routine name" },
+        scheduleKind: { type: "string", enum: ["daily", "interval", "webhook"], description: "Trigger kind" },
+        scheduleValue: { type: "string", description: "HH:MM for daily or minutes for interval" },
+        goalPrompt: { type: "string", description: "Prompt executed when routine fires" },
+        topicScope: { type: "string", description: "Optional SBI PO subject/topic" },
+      },
+      required: ["title", "goalPrompt"],
+    },
+  },
+];
+
+const EDGE_BUILTIN_RESOURCES = [
+  {
+    uri: "edge://study-memory",
+    name: "Synced Project Memory",
+    description: "Cross-thread study memory and pinned document IDs synced in Worker 1.",
+    mimeType: "text/markdown",
+  },
+  {
+    uri: "edge://track-radar",
+    name: "Vault [TRACK] Radar",
+    description: "Synced mistake tracker entries persisted in Worker 2 B2 Vault.",
+    mimeType: "text/markdown",
+  },
+];
+
+function makeUid(prefix = "id") {
+  const rand = crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").slice(0, 10) : Math.random().toString(36).slice(2, 10);
+  return `${prefix}-${Date.now().toString(36)}-${rand}`;
+}
+
+async function constantTimeEqual(a, b) {
+  const sa = String(a || "");
+  const sb = String(b || "");
+  if (!sa || !sb) return false;
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(sa)),
+    crypto.subtle.digest("SHA-256", enc.encode(sb)),
+  ]);
+  const ua = new Uint8Array(da);
+  const ub = new Uint8Array(db);
+  let diff = sa.length ^ sb.length;
+  for (let i = 0; i < ua.length; i++) {
+    diff |= ua[i] ^ ub[i];
+  }
+  return diff === 0;
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function splitKeyValues(raw) {
+  return String(raw || "")
+    .split(/[\r\n,;]+/)
+    .map((p) => p.trim().replace(/^['"]+|['"]+$/g, "").trim())
+    .filter(Boolean);
+}
+
+export function collectGeminiKeys(env = {}) {
+  const ordered = [];
+  for (const base of ["GEMINI_API_KEY", "GEMINI_API_KEYS"]) {
+    if (env[base]) ordered.push(...splitKeyValues(env[base]));
+  }
+  const numbered = [];
+  for (const [k, v] of Object.entries(env)) {
+    const m = /^GEMINI_API_KEY_(\d+)$/.exec(k);
+    if (m && v) numbered.push([Number(m[1]), v]);
+  }
+  numbered.sort((a, b) => a[0] - b[0]);
+  for (const [, v] of numbered) ordered.push(...splitKeyValues(v));
+
+  const seen = new Set();
+  return ordered.filter((k) => {
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+function isVertexExpressKey(apiKey) {
+  return String(apiKey || "").trim().startsWith("AQ.");
+}
+
+export function resolveThinkingLevelForModel(requestedLevel, model) {
+  const upper = String(requestedLevel || "HIGH").trim().toUpperCase();
+  const norm = ["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"].includes(upper) ? upper : "HIGH";
+  const m = String(model || "").trim();
+  if (norm === "XHIGH" && !XHIGH_CAPABLE_MODELS.has(m)) return "HIGH";
+  if (norm === "MINIMAL" && XHIGH_CAPABLE_MODELS.has(m)) return "LOW";
+  return norm;
+}
+
+function buildModelAttemptList(keys, primaryModel, fallbackModels, workerOffset = 0) {
+  if (!keys.length) return [];
+  const start = ((Number(workerOffset) || 0) % keys.length + keys.length) % keys.length;
+  const orderedKeys = [];
+  for (let i = 0; i < keys.length; i++) {
+    orderedKeys.push(keys[(start + i) % keys.length]);
+  }
+  const primary = String(primaryModel || DEFAULT_PRIMARY_TEXT_MODEL).trim() || DEFAULT_PRIMARY_TEXT_MODEL;
+  const fallbacks = Array.isArray(fallbackModels) && fallbackModels.length
+    ? fallbackModels.map((m) => String(m || "").trim()).filter(Boolean)
+    : DEFAULT_FALLBACK_TEXT_MODELS;
+
+  const models = [primary, ...fallbacks.filter((m) => m !== primary)];
+  const attempts = [];
+  for (const model of models) {
+    for (const apiKey of orderedKeys) {
+      attempts.push({ model, apiKey, isFallback: model !== primary });
+    }
+  }
+  return attempts;
+}
+
+function buildGeminiUrl(model, action, apiKey, { useVertex = false, altSse = false } = {}) {
+  const base = useVertex && isVertexExpressKey(apiKey)
+    ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:${action}`
+    : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:${action}`;
+  const qs = new URLSearchParams();
+  if (altSse) qs.set("alt", "sse");
+  qs.set("key", apiKey);
+  return `${base}?${qs.toString()}`;
+}
+
+function parseMemoryNotes(rawText) {
+  const raw = String(rawText || "").replace(/\r\n/g, "\n");
+  const notes = [];
+  const cleanText = raw.replace(/<kb-memory\b[^>]*>([\s\S]*?)<\/kb-memory>/gi, (_m, body) => {
+    for (const line of String(body || "").split("\n")) {
+      const clean = line.replace(/^[-*•]\s*/, "").trim();
+      if (clean) notes.push(clean);
+    }
+    return "";
+  }).trim();
+  return { cleanText, notes };
+}
+
+function mergeMemoryLines(existing, additions, maxChars = 6000) {
+  const lines = String(existing || "")
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0);
+  const seen = new Set(lines.map((l) => l.replace(/^[-*•]\s*/, "").trim().toLowerCase()));
+  for (const note of additions || []) {
+    const clean = String(note || "").replace(/^[-*•]\s*/, "").replace(/\s+/g, " ").trim();
+    if (clean.length < 4) continue;
+    const norm = clean.toLowerCase();
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    lines.push(`- ${clean}`);
+  }
+  while (lines.join("\n").length > maxChars && lines.length > 1) {
+    lines.shift();
+  }
+  return lines.join("\n").slice(0, maxChars);
+}
+
+function parseWaitTag(rawText) {
+  const m = String(rawText || "").match(/<kb-wait\b([^>]*)>([\s\S]*?)<\/kb-wait>/i)
+    || String(rawText || "").match(/<kb-wait\b([^>]*)\/>/i);
+  if (!m) return null;
+  const attrs = {};
+  const attrRe = /([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let am;
+  while ((am = attrRe.exec(m[1] || "")) !== null) {
+    attrs[am[1].toLowerCase()] = (am[2] ?? am[3] ?? "").trim();
+  }
+  const options = attrs.options
+    ? attrs.options.split(/\s*[|;]\s*/).map((s) => s.trim()).filter(Boolean).slice(0, 4)
+    : [];
+  const question = String(attrs.question || (m[2] || "").trim() || "How should this worker proceed?").slice(0, 240);
+  const detail = String(attrs.detail || attrs.context || "").slice(0, 320);
+  return { question, options, detail };
+}
+
+function extractTrackTags(text) {
+  const matches = String(text || "").match(/\[TRACK\s*\|[^\]\n]+\]/gi) || [];
+  return Array.from(new Set(matches.map((t) => t.replace(/\s+/g, " ").trim())));
+}
+
+function parseArtifacts(rawText, idPrefix = "art") {
+  const artifacts = [];
+  let seq = 0;
+  const closedRe = /<(kb-artifact|artifact)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  const cleanText = String(rawText || "").replace(closedRe, (_m, _tag, attrStr, body) => {
+    const attrs = {};
+    const attrRe = /([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let am;
+    while ((am = attrRe.exec(attrStr || "")) !== null) {
+      attrs[am[1].toLowerCase()] = (am[2] ?? am[3] ?? "").trim();
+    }
+    const content = String(body || "").trim();
+    if (!content) return "";
+    seq += 1;
+    const id = `${idPrefix}-${seq}`;
+    const type = ["html", "svg", "quiz", "table", "markdown"].includes((attrs.type || "").toLowerCase())
+      ? attrs.type.toLowerCase()
+      : (/^(?:<!doctype html|<html|<svg)/i.test(content) ? "html" : "markdown");
+    artifacts.push({ id, title: attrs.title || `Study Artifact ${seq}`, type, content });
+    return `\n\n[[ARTIFACT:${id}|${attrs.title || `Study Artifact ${seq}`}|${type}]]\n\n`;
+  });
+  return { cleanText, artifacts };
+}
+
+function buildCorsHeaders(request, env) {
+  const url = new URL(request.url);
+  const origin = request.headers.get("Origin");
+  const extra = String(env.ALLOWED_ORIGINS || "")
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const allowed = new Set([url.origin, ...DEFAULT_ALLOWED_ORIGINS, ...extra]);
+  const headers = {
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, X-Workspace-Token, X-Google-Workspace-Tokens, Content-Type, X-Webhook-Secret, X-Requested-With",
+    "Vary": "Origin",
+  };
+  if (origin && (allowed.has(origin) || /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(origin))) {
+    headers["Access-Control-Allow-Origin"] = origin;
+    headers["Access-Control-Allow-Credentials"] = "true";
+  }
+  return headers;
+}
+
+async function fetchWorkerPublicHtml(rawUrl, { maxChars = 12000, signal = null, allowLoopbackForTest = false, maxRedirects = 5 } = {}) {
+  let currentUrl = String(rawUrl || "").trim();
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const chk = validatePublicWebUrl(currentUrl, { allowLoopbackForTest });
+    if (!chk.ok) {
+      const err = new Error(chk.error);
+      err.status = 400;
+      throw err;
+    }
+    const resp = await fetch(chk.url, {
+      method: "GET",
+      redirect: "manual",
+      ...(signal ? { signal } : {}),
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; AI-KB-Duet-Edge/1.0)",
+        Accept: "text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.8",
+      },
+    });
+    if ([301, 302, 303, 307, 308].includes(resp.status)) {
+      const loc = resp.headers.get("location") || "";
+      if (!loc) throw new Error(`Redirect (${resp.status}) missing Location header.`);
+      currentUrl = new URL(loc, chk.url).toString();
+      continue;
+    }
+    const body = await resp.text();
+    if (!resp.ok) {
+      const err = new Error(`Target site returned HTTP ${resp.status}`);
+      err.status = resp.status >= 400 && resp.status < 500 ? 400 : 502;
+      throw err;
+    }
+    const ct = String(resp.headers.get("content-type") || "").toLowerCase();
+    const extracted = ct.includes("text/plain") || ct.includes("application/json")
+      ? { title: chk.hostname, textMarkdown: body.slice(0, maxChars), headings: [], links: [], interactiveElements: [] }
+      : extractReadableHtmlDocument(body, chk.url, maxChars);
+    return {
+      ok: true,
+      runner: "http-fallback",
+      url: chk.url,
+      title: extracted.title || chk.hostname,
+      textMarkdown: extracted.textMarkdown,
+      headings: extracted.headings,
+      links: extracted.links,
+      interactiveElements: extracted.interactiveElements,
+    };
+  }
+  throw new Error("Too many redirects while fetching target URL.");
+}
+
+function jsonRes(obj, status = 200, corsHeaders = {}) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: {
+      ...corsHeaders,
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+async function verifyWorkspaceAuth(request, env) {
+  const auth = request.headers.get("Authorization") || "";
+  const bearer = /^Bearer\s+(.+)$/i.test(auth) ? auth.replace(/^Bearer\s+/i, "").trim() : "";
+  const xTok = request.headers.get("X-Workspace-Token") || "";
+  const provided = bearer || xTok;
+  const cookies = parseCookieHeader(request.headers.get("Cookie") || "");
+  const sessionCookie = cookies[SESSION_COOKIE_NAME] || "";
+
+  const secret = String(env.WORKSPACE_AUTH_SECRET || "").trim();
+  if (!provided && sessionCookie) {
+    return { ok: true, mode: "cookie", cookieToken: sessionCookie };
+  }
+  if (!secret) return { ok: false, reason: "missing_secret" };
+  if (!provided) return { ok: false, reason: "unauthorized" };
+  const ok = await constantTimeEqual(provided, secret);
+  return { ok, mode: "bearer", reason: ok ? "ok" : "unauthorized" };
+}
+
+async function callB2Vault(env, keyPath, { method = "GET", body = null, contentType = "" } = {}) {
+  const cleanKey = String(keyPath || "").replace(/^\/+/, "");
+  const headers = new Headers();
+  if (env.VAULT_SECRET) headers.set("X-Vault-Token", String(env.VAULT_SECRET));
+  if (contentType) headers.set("Content-Type", contentType);
+
+  if (typeof env.__FETCH_VAULT === "function") {
+    return env.__FETCH_VAULT(`https://b2-vault.internal/${cleanKey}`, {
+      method,
+      headers,
+      ...(body !== null ? { body } : {}),
+    });
+  }
+  if (env.B2_VAULT && typeof env.B2_VAULT.fetch === "function") {
+    return env.B2_VAULT.fetch(
+      new Request(`https://b2-vault.internal/${cleanKey}`, {
+        method,
+        headers,
+        ...(body !== null ? { body } : {}),
+      })
+    );
+  }
+  const baseUrl = String(env.B2_VAULT_URL || "").trim().replace(/\/+$/, "");
+  if (!baseUrl) {
+    return null;
+  }
+  return fetch(`${baseUrl}/${cleanKey}`, {
+    method,
+    headers,
+    ...(body !== null ? { body } : {}),
+  });
+}
+
+function buildTutorSystemInstruction({ instructions, projectMemory, sources, conflicts = [], threadRole, preferArtifact, toolsEnabled = false }) {
+  const parts = [
+    "You are the dedicated SBI PO 2027 Project Tutor working inside the student's synced study workspace.",
+    "Ground factual claims in the loaded Knowledge Sources using inline citations like [S1], [S2].",
+    "Whenever you diagnose a conceptual gap, append [TRACK | Subject: ... | Topic: ... | Platform: Tutor | Error: ... | Action: ...] at the end.",
+    "If you uncover a reusable cross-thread rule or blind spot, optionally emit <kb-memory>- Concise takeaway</kb-memory>.",
+  ];
+  if (toolsEnabled && threadRole !== "side") {
+    parts.push("\n" + buildToolInstructionsSection(threadRole));
+  }
+  if (threadRole === "side") {
+    parts.push("Side-Thread (/btw) Mode: answer crisply in 3-6 lines.");
+  } else if (threadRole === "coordinator") {
+    parts.push("Project Coordinator Mode: synthesize cross-thread insights and guide priorities.");
+  } else if (threadRole === "worker") {
+    parts.push(
+      'Worker Clarification Protocol: only if a critical ambiguity blocks delivery, pause with <kb-wait question="..." options="A|B|C" detail="..."></kb-wait>.'
+    );
+  }
+  if (preferArtifact) {
+    parts.push('Wrap standalone deliverables inside <kb-artifact title="..." type="markdown|table|html|quiz">...</kb-artifact>.');
+  }
+  if (String(instructions || "").trim()) {
+    parts.push("\n### Project Instructions\n" + String(instructions).trim().slice(0, 8000));
+  }
+  if (String(projectMemory || "").trim()) {
+    parts.push("\n### Shared Project Memory\n" + String(projectMemory).trim().slice(0, 6000));
+  }
+  if (Array.isArray(sources) && sources.length) {
+    parts.push("\n### Loaded Project Knowledge Sources");
+    for (const s of sources.slice(0, 12)) {
+      if (!s?.text) continue;
+      const header = formatProjectSourcePromptHeader(
+        { ...s, citeKey: s.citeKey || "S1", title: s.title || "Source" },
+        { includeCategory: true }
+      );
+      parts.push(`\n${header}\n${String(s.text).slice(0, 10000)}`);
+    }
+  }
+  if (Array.isArray(conflicts) && conflicts.length) {
+    parts.push(
+      "\n### Evidence Divergence Advisory\n" +
+        conflicts.map((c) => `- ${c.recencyNote}`).join("\n") +
+        "\nReconcile differing figures by date, institution, or scope and cite both [Sx]."
+    );
+  }
+  return parts.join("\n");
+}
+
+async function streamGeminiJob({
+  env,
+  contents,
+  systemInstruction,
+  primaryModel,
+  fallbackModels,
+  requestedThinkingLevel,
+  workerOffset = 0,
+  signal,
+  onMeta,
+  onChunk,
+}) {
+  const keys = collectGeminiKeys(env);
+  if (!keys.length) {
+    throw new Error("No GEMINI_API_KEY configured on Worker 1");
+  }
+  const attempts = buildModelAttemptList(keys, primaryModel, fallbackModels, workerOffset);
+  const fetcher = typeof env.__FETCH_GEMINI === "function" ? env.__FETCH_GEMINI : fetch;
+  let lastErr = null;
+
+  for (const step of attempts) {
+    if (signal?.aborted) throw new Error("Cancelled by user");
+    const effectiveLevel = resolveThinkingLevelForModel(requestedThinkingLevel, step.model);
+    const bodyObj = {
+      contents,
+      generationConfig: { thinkingConfig: { thinkingLevel: effectiveLevel } },
+    };
+    if (systemInstruction) {
+      bodyObj.systemInstruction = { parts: [{ text: systemInstruction }] };
+    }
+
+    const invokeStream = async (useVertex) => {
+      const url = buildGeminiUrl(step.model, "streamGenerateContent", step.apiKey, {
+        useVertex,
+        altSse: true,
+      });
+      return fetcher(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify(bodyObj),
+      });
+    };
+
+    try {
+      let resp = await invokeStream(false);
+      if (!resp.ok && isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(resp.status)) {
+        resp = await invokeStream(true);
+      }
+      if (!resp.ok || !resp.body) {
+        const errBody = await resp.text().catch(() => "");
+        const err = new Error(errBody.slice(0, 300) || `Gemini HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
+      }
+
+      onMeta?.({
+        model: step.model,
+        fallbackFrom: step.isFallback ? primaryModel : "",
+        thinkingLevel: effectiveLevel,
+        requestedThinkingLevel,
+      });
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let emittedText = false;
+
+      while (true) {
+        if (signal?.aborted) break;
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+        for (const rawLine of lines) {
+          const ln = rawLine.replace(/\r$/, "");
+          if (!ln.startsWith("data:")) continue;
+          const payload = ln.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+          let obj;
+          try {
+            obj = JSON.parse(payload);
+          } catch {
+            continue;
+          }
+          const parts = obj?.candidates?.[0]?.content?.parts || [];
+          for (const p of parts) {
+            if (!p?.thought && typeof p?.text === "string" && p.text) {
+              emittedText = true;
+              onChunk?.(p.text);
+            }
+          }
+        }
+      }
+
+      if (signal?.aborted) throw new Error("Cancelled by user");
+      if (!emittedText) throw new Error("Gemini returned an empty stream");
+      return {
+        model: step.model,
+        fallbackFrom: step.isFallback ? primaryModel : "",
+        thinkingLevel: effectiveLevel,
+      };
+    } catch (err) {
+      lastErr = err;
+      if (signal?.aborted) throw err;
+    }
+  }
+  throw lastErr || new Error("All Gemini cascade attempts failed");
+}
+
+function renderShareHtml(snapshot) {
+  const title = escapeHtml(snapshot?.title || "Shared Study Thread");
+  const role = escapeHtml(snapshot?.role === "coordinator" ? "Coordinator Brief" : "Worker Thread");
+  const updated = escapeHtml(snapshot?.updatedAt || "");
+  const nodes = Array.isArray(snapshot?.nodes) ? snapshot.nodes : [];
+  const artifacts = Array.isArray(snapshot?.artifacts) ? snapshot.artifacts : [];
+
+  const turnsHtml = nodes
+    .map((n) => {
+      const who = n.role === "user" ? "STUDENT" : "AI TUTOR";
+      const cls = n.role === "user" ? "turn user" : "turn model";
+      const safeBody = escapeHtml(n.text || "").replace(/\n/g, "<br>");
+      return `<div class="${cls}"><div class="who">${who}</div><div class="body">${safeBody}</div></div>`;
+    })
+    .join("\n");
+
+  const artifactsHtml = artifacts
+    .map((a) => {
+      const aTitle = escapeHtml(a.title || "Artifact");
+      const aType = escapeHtml(String(a.type || "markdown").toUpperCase());
+      if (a.type === "html") {
+        const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(ARTIFACT_SANDBOX_CSP)}" />`;
+        const rawHtml = String(a.content || "");
+        const srcdocHtml = /<head[\s>]/i.test(rawHtml)
+          ? rawHtml.replace(/<head([^>]*)>/i, `<head$1>${cspMeta}`)
+          : `<!DOCTYPE html><html><head>${cspMeta}</head><body>${rawHtml}</body></html>`;
+        return `<section class="artifact"><h3>${aType}: ${aTitle}</h3><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtml(srcdocHtml)}" title="${aTitle}"></iframe></section>`;
+      }
+      if (a.type === "quiz") {
+        let quiz = null;
+        try { quiz = JSON.parse(String(a.content || "")); } catch {}
+        const qs = Array.isArray(quiz?.questions) ? quiz.questions : [];
+        if (qs.length) {
+          const cards = qs.map((q, qi) => {
+            const opts = (Array.isArray(q.options) ? q.options : []).map((o, oi) =>
+              `<li>${String.fromCharCode(65 + oi)}. ${escapeHtml(String(o || ""))}</li>`
+            ).join("");
+            const ansIdx = Number.isInteger(q.correctIndex) ? q.correctIndex : 0;
+            const ansLetter = String.fromCharCode(65 + ansIdx);
+            return `<div class="quiz-q"><div><strong>Q${qi + 1}.</strong> ${escapeHtml(String(q.question || ""))}</div><ul>${opts}</ul><details><summary>Answer (${ansLetter})</summary><p>${escapeHtml(String(q.explanation || ""))}</p></details></div>`;
+          }).join("");
+          return `<section class="artifact"><h3>${aType}: ${aTitle}</h3>${cards}</section>`;
+        }
+      }
+      return `<section class="artifact"><h3>${aType}: ${aTitle}</h3><pre>${escapeHtml(a.content || "")}</pre></section>`;
+    })
+    .join("\n");
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${title} — AI KB Shared Snapshot</title>
+  <style>
+    body{margin:0;background:#0b1020;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif;line-height:1.55;}
+    main{max-width:880px;margin:0 auto;padding:28px 18px 64px;}
+    header{border-bottom:1px solid #283454;padding-bottom:14px;margin-bottom:22px;}
+    .badge{display:inline-block;padding:2px 8px;border-radius:4px;background:#1e293b;color:#38bdf8;font-size:12px;font-weight:600;}
+    h1{margin:8px 0 4px;font-size:1.35rem;}
+    .meta{color:#94a3b8;font-size:0.85rem;}
+    .turn{background:#141b2d;border:1px solid #283454;border-radius:8px;padding:14px 16px;margin-bottom:14px;}
+    .turn.user{background:#17223b;border-color:#334155;}
+    .who{font-size:11px;font-weight:700;letter-spacing:.06em;color:#38bdf8;margin-bottom:6px;}
+    .artifact{margin-top:20px;background:#141b2d;border:1px solid #283454;border-radius:8px;padding:14px;}
+    .artifact iframe{width:100%;height:400px;border:1px solid #334155;border-radius:6px;background:#0f172a;}
+    .quiz-q{border-top:1px solid #283454;padding:10px 0;margin-top:8px;}
+    .quiz-q ul{list-style:none;padding-left:12px;margin:6px 0;}
+    .quiz-q details{color:#94a3b8;font-size:0.85rem;margin-top:6px;}
+    pre{white-space:pre-wrap;word-break:break-word;margin:0;font-family:ui-monospace,monospace;font-size:0.85rem;color:#cbd5e1;}
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="badge">${role} · Read-Only Snapshot</span>
+      <h1>${title}</h1>
+      <div class="meta">${updated ? `Updated ${updated}` : "AI KB Study Workspace"}</div>
+    </header>
+    ${turnsHtml || '<div class="meta">No messages in this snapshot.</div>'}
+    ${artifactsHtml}
+  </main>
+</body>
+</html>`;
+}
+
+export class WorkspaceDO {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.sql = ctx.storage.sql;
+    this.activeJobControllers = new Map();
+    this.kbRuntimeCache = {
+      catalog: null,
+      fdeRouter: null,
+      fdeTables: null,
+      shards: new Map(),
+      vecShards: new Map(),
+      packs: new Map(),
+      queryVecs: new Map(),
+    };
+    this.schemaReady = false;
+    if (typeof this.ctx.blockConcurrencyWhile === "function") {
+      this.ctx.blockConcurrencyWhile(async () => {
+        this.ensureSchema();
+      });
+    } else {
+      this.ensureSchema();
+    }
+  }
+
+  ensureSchema() {
+    if (this.schemaReady) return;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS workspace_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS threads (
+        id TEXT PRIMARY KEY,
+        role TEXT NOT NULL,
+        status TEXT NOT NULL,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        data_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS jobs (
+        job_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        text TEXT NOT NULL,
+        model_used TEXT NOT NULL,
+        effective_thinking_level TEXT NOT NULL,
+        fallback_from TEXT NOT NULL,
+        requested_thinking_level TEXT NOT NULL,
+        tool_calls_json TEXT NOT NULL,
+        added_sources_json TEXT NOT NULL,
+        error TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS reminders (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        message TEXT NOT NULL,
+        fire_at_ms INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        read INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS ws_tickets (
+        ticket TEXT PRIMARY KEY,
+        expires_at_ms INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS mcp_connectors (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        transport TEXT NOT NULL,
+        endpoint TEXT NOT NULL DEFAULT '',
+        headers_json TEXT NOT NULL DEFAULT '{}',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        enabled_roles_json TEXT NOT NULL DEFAULT '["coordinator","worker"]',
+        write_policy TEXT NOT NULL DEFAULT 'ask',
+        status TEXT NOT NULL DEFAULT 'connected',
+        last_error TEXT NOT NULL DEFAULT '',
+        last_synced_at TEXT NOT NULL DEFAULT '',
+        tools_json TEXT NOT NULL DEFAULT '[]',
+        resources_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS passkeys (
+        credential_id TEXT PRIMARY KEY,
+        user_handle TEXT NOT NULL,
+        label TEXT NOT NULL,
+        public_key_spki TEXT NOT NULL,
+        algorithm INTEGER NOT NULL DEFAULT -7,
+        sign_count INTEGER NOT NULL DEFAULT 0,
+        transports_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        method TEXT NOT NULL,
+        label TEXT NOT NULL DEFAULT '',
+        expires_at_ms INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS auth_challenges (
+        challenge TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        expires_at_ms INTEGER NOT NULL,
+        meta_json TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE TABLE IF NOT EXISTS routines (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        schedule_kind TEXT NOT NULL DEFAULT 'daily',
+        schedule_value TEXT NOT NULL DEFAULT '08:00',
+        timezone_offset_min INTEGER NOT NULL DEFAULT 330,
+        goal_prompt TEXT NOT NULL,
+        topic_scope TEXT NOT NULL DEFAULT '',
+        target_role TEXT NOT NULL DEFAULT 'coordinator',
+        allowed_connectors_json TEXT NOT NULL DEFAULT '[]',
+        notify_mode TEXT NOT NULL DEFAULT 'always',
+        webhook_secret TEXT NOT NULL DEFAULT '',
+        last_run_at TEXT NOT NULL DEFAULT '',
+        next_run_ms INTEGER NOT NULL DEFAULT 0,
+        last_job_id TEXT NOT NULL DEFAULT '',
+        last_status TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS push_subscriptions (
+        endpoint TEXT PRIMARY KEY,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        label TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    const jobCols = this.sql.exec("PRAGMA table_info(jobs)").toArray().map((c) => c.name);
+    if (!jobCols.includes("pending_tool_json")) {
+      this.sql.exec("ALTER TABLE jobs ADD COLUMN pending_tool_json TEXT NOT NULL DEFAULT ''");
+    }
+    if (!jobCols.includes("paused_state_json")) {
+      this.sql.exec("ALTER TABLE jobs ADD COLUMN paused_state_json TEXT NOT NULL DEFAULT ''");
+    }
+    if (!jobCols.includes("routine_id")) {
+      this.sql.exec("ALTER TABLE jobs ADD COLUMN routine_id TEXT NOT NULL DEFAULT ''");
+    }
+    if (!jobCols.includes("trigger_source")) {
+      this.sql.exec("ALTER TABLE jobs ADD COLUMN trigger_source TEXT NOT NULL DEFAULT 'manual'");
+    }
+    if (!jobCols.includes("final_args_json")) {
+      this.sql.exec("ALTER TABLE jobs ADD COLUMN final_args_json TEXT NOT NULL DEFAULT ''");
+    }
+    if (!jobCols.includes("trace_steps_json")) {
+      this.sql.exec("ALTER TABLE jobs ADD COLUMN trace_steps_json TEXT NOT NULL DEFAULT '[]'");
+    }
+    // Seed or refresh built-in Edge Workspace Vault MCP tools
+    const builtinRows = this.sql.exec("SELECT id FROM mcp_connectors WHERE id = ?", EDGE_BUILTIN_MCP_ID).toArray();
+    const nowIso = new Date().toISOString();
+    if (!builtinRows.length) {
+      this.sql.exec(
+        `INSERT INTO mcp_connectors (id, name, transport, endpoint, headers_json, enabled, enabled_roles_json, write_policy, status, last_error, last_synced_at, tools_json, resources_json, updated_at)
+         VALUES (?, ?, 'builtin', '', '{}', 1, '["coordinator","worker"]', 'ask', 'connected', '', ?, ?, ?, ?)`,
+        EDGE_BUILTIN_MCP_ID,
+        "Edge Workspace Vault MCP",
+        nowIso,
+        JSON.stringify(EDGE_BUILTIN_TOOLS),
+        JSON.stringify(EDGE_BUILTIN_RESOURCES),
+        nowIso
+      );
+    } else {
+      this.sql.exec(
+        "UPDATE mcp_connectors SET tools_json = ?, resources_json = ? WHERE id = ?",
+        JSON.stringify(EDGE_BUILTIN_TOOLS),
+        JSON.stringify(EDGE_BUILTIN_RESOURCES),
+        EDGE_BUILTIN_MCP_ID
+      );
+    }
+    this.schemaReady = true;
+  }
+
+  getMeta(key, fallback = "") {
+    const rows = this.sql.exec("SELECT value FROM workspace_meta WHERE key = ?", key).toArray();
+    return rows.length ? String(rows[0].value) : fallback;
+  }
+
+  setMeta(key, value, nowIso = new Date().toISOString()) {
+    this.sql.exec(
+      "INSERT INTO workspace_meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+      key,
+      String(value ?? ""),
+      nowIso
+    );
+  }
+
+  getRevision() {
+    return Number(this.getMeta("revision", "0")) || 0;
+  }
+
+  bumpRevision(nowIso = new Date().toISOString()) {
+    const next = this.getRevision() + 1;
+    this.setMeta("revision", String(next), nowIso);
+    this.setMeta("updatedAt", nowIso, nowIso);
+    return next;
+  }
+
+  broadcast(eventObj, excludeClientId = "") {
+    const sockets = typeof this.ctx.getWebSockets === "function" ? this.ctx.getWebSockets() : [];
+    const payload = JSON.stringify(eventObj);
+    for (const ws of sockets) {
+      try {
+        const att = typeof ws.deserializeAttachment === "function" ? ws.deserializeAttachment() : null;
+        if (excludeClientId && att?.clientId === excludeClientId) continue;
+        ws.send(payload);
+      } catch {}
+    }
+  }
+
+  addNotification({ kind = "info", threadId = "", title = "", body = "" }) {
+    const id = makeUid("notif");
+    const createdAt = new Date().toISOString();
+    this.sql.exec(
+      "INSERT INTO notifications (id, kind, thread_id, title, body, created_at, read) VALUES (?, ?, ?, ?, ?, ?, 0)",
+      id,
+      String(kind).slice(0, 40),
+      String(threadId).slice(0, 80),
+      String(title).slice(0, 140),
+      String(body).slice(0, 400),
+      createdAt
+    );
+    // Prune older notifications beyond 50
+    this.sql.exec(
+      "DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY created_at DESC LIMIT 50)"
+    );
+    const notif = { id, kind, threadId, title, body, createdAt, read: false };
+    this.broadcast({ type: "notification", notification: notif });
+    if (["worker_ready", "worker_waiting", "cron_brief", "routine", "reminder"].includes(kind)) {
+      const pushPromise = this.dispatchWebPush({
+        title: notif.title,
+        body: notif.body,
+        kind: notif.kind,
+        threadId: notif.threadId,
+        url: kind === "worker_waiting" ? "/?mode=tasks" : threadId ? `/?thread=${encodeURIComponent(threadId)}` : "/?mode=tasks",
+      }).catch(() => {});
+      if (typeof this.ctx.waitUntil === "function") {
+        this.ctx.waitUntil(pushPromise);
+      }
+    }
+    return notif;
+  }
+
+  getCookieSigningSecret() {
+    const fromEnv = String(this.env.SESSION_SIGNING_SECRET || this.env.WORKSPACE_AUTH_SECRET || "").trim();
+    if (fromEnv) return fromEnv;
+    let stored = this.getMeta("internalSessionKey", "");
+    if (!stored) {
+      stored = randomTokenBase64Url(32);
+      this.setMeta("internalSessionKey", stored);
+    }
+    return stored;
+  }
+
+  async getOrCreateVapidKeys() {
+    const pubEnv = String(this.env.VAPID_PUBLIC_KEY || "").trim();
+    const privEnv = String(this.env.VAPID_PRIVATE_KEY || "").trim();
+    const subject = String(this.env.VAPID_SUBJECT || "mailto:study@localhost").trim();
+    if (pubEnv && privEnv) return { publicKey: pubEnv, privateKey: privEnv, subject };
+    let pub = this.getMeta("vapidPublicKey", "");
+    let priv = this.getMeta("vapidPrivateKey", "");
+    if (!pub || !priv) {
+      const kp = await generateVapidKeyPair();
+      pub = kp.publicKey;
+      priv = kp.privateKey;
+      this.setMeta("vapidPublicKey", pub);
+      this.setMeta("vapidPrivateKey", priv);
+    }
+    return { publicKey: pub, privateKey: priv, subject };
+  }
+
+  async dispatchWebPush(payloadObj) {
+    const subs = this.sql.exec("SELECT endpoint, p256dh, auth FROM push_subscriptions LIMIT 25").toArray();
+    if (!subs.length) return { sent: 0, removed: 0 };
+    const vapid = await this.getOrCreateVapidKeys();
+    const fetcher = typeof this.env.__FETCH_PUSH === "function" ? this.env.__FETCH_PUSH : fetch;
+    let sent = 0;
+    let removed = 0;
+    for (const sub of subs) {
+      try {
+        const authHdr = await buildVapidAuthHeader({
+          endpoint: sub.endpoint,
+          subject: vapid.subject,
+          publicKey: vapid.publicKey,
+          privateKey: vapid.privateKey,
+        });
+        const bodyBytes = await encryptWebPushPayload(sub, payloadObj);
+        const resp = await fetcher(sub.endpoint, {
+          method: "POST",
+          headers: {
+            "Authorization": authHdr,
+            "Content-Encoding": "aes128gcm",
+            "Content-Type": "application/octet-stream",
+            "TTL": "3600",
+          },
+          body: bodyBytes,
+        });
+        if (resp.status === 404 || resp.status === 410) {
+          this.sql.exec("DELETE FROM push_subscriptions WHERE endpoint = ?", sub.endpoint);
+          removed += 1;
+        } else if (resp.ok) {
+          sent += 1;
+        }
+      } catch {}
+    }
+    return { sent, removed };
+  }
+
+  listRoutines() {
+    return this.sql.exec("SELECT * FROM routines ORDER BY updated_at DESC").toArray().map((r) => {
+      let allowedConnectors = [];
+      try { allowedConnectors = JSON.parse(r.allowed_connectors_json || "[]"); } catch {}
+      return {
+        id: r.id,
+        title: r.title,
+        enabled: Boolean(r.enabled),
+        scheduleKind: r.schedule_kind,
+        scheduleValue: r.schedule_value,
+        timezoneOffsetMin: Number(r.timezone_offset_min ?? 330),
+        goalPrompt: r.goal_prompt,
+        topicScope: r.topic_scope,
+        targetRole: r.target_role,
+        allowedConnectors,
+        notifyMode: r.notify_mode,
+        hasWebhookSecret: Boolean(r.webhook_secret),
+        lastRunAt: r.last_run_at,
+        nextRunMs: Number(r.next_run_ms || 0),
+        lastJobId: r.last_job_id,
+        lastStatus: r.last_status,
+        updatedAt: r.updated_at,
+      };
+    });
+  }
+
+  upsertRoutineRecord(input) {
+    const nowMs = Date.now();
+    const norm = normalizeRoutineRecord(input, nowMs);
+    if (!norm.webhookSecret) {
+      const existing = this.sql.exec("SELECT webhook_secret FROM routines WHERE id = ?", norm.id).toArray();
+      norm.webhookSecret = existing[0]?.webhook_secret || randomTokenBase64Url(16);
+    }
+    this.sql.exec(
+      `INSERT INTO routines (id, title, enabled, schedule_kind, schedule_value, timezone_offset_min, goal_prompt, topic_scope, target_role, allowed_connectors_json, notify_mode, webhook_secret, last_run_at, next_run_ms, last_job_id, last_status, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET title=excluded.title, enabled=excluded.enabled, schedule_kind=excluded.schedule_kind, schedule_value=excluded.schedule_value, timezone_offset_min=excluded.timezone_offset_min, goal_prompt=excluded.goal_prompt, topic_scope=excluded.topic_scope, target_role=excluded.target_role, allowed_connectors_json=excluded.allowed_connectors_json, notify_mode=excluded.notify_mode, webhook_secret=excluded.webhook_secret, next_run_ms=excluded.next_run_ms, updated_at=excluded.updated_at`,
+      norm.id,
+      norm.title,
+      norm.enabled ? 1 : 0,
+      norm.scheduleKind,
+      norm.scheduleValue,
+      norm.timezoneOffsetMin,
+      norm.goalPrompt,
+      norm.topicScope,
+      norm.targetRole,
+      JSON.stringify(norm.allowedConnectors),
+      norm.notifyMode,
+      norm.webhookSecret,
+      norm.lastRunAt,
+      norm.nextRunMs,
+      norm.lastJobId,
+      norm.lastStatus,
+      norm.updatedAt
+    );
+    return { ...this.listRoutines().find((r) => r.id === norm.id), webhookSecret: norm.webhookSecret };
+  }
+
+  async triggerRoutineById(routineId, triggerSource = "manual") {
+    const rows = this.sql.exec("SELECT * FROM routines WHERE id = ?", routineId).toArray();
+    if (!rows.length) return null;
+    const r = rows[0];
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const nextRunMs = computeNextRoutineRunMs(r, nowMs);
+    const jobId = makeUid("job");
+    const threadId = `routine-${r.id}`;
+
+    this.sql.exec(
+      `INSERT INTO jobs (job_id, thread_id, kind, status, text, model_used, effective_thinking_level, fallback_from, requested_thinking_level, tool_calls_json, added_sources_json, error, routine_id, trigger_source, created_at, updated_at, updated_at_ms)
+       VALUES (?, ?, 'chat', 'running', '', ?, 'HIGH', '', 'HIGH', '[]', '[]', '', ?, ?, ?, ?, ?)`,
+      jobId,
+      threadId,
+      DEFAULT_PRIMARY_TEXT_MODEL,
+      r.id,
+      triggerSource,
+      nowIso,
+      nowIso,
+      nowMs
+    );
+    this.sql.exec(
+      "UPDATE routines SET last_run_at = ?, next_run_ms = ?, last_job_id = ?, last_status = 'running', updated_at = ? WHERE id = ?",
+      nowIso,
+      nextRunMs,
+      jobId,
+      nowIso,
+      r.id
+    );
+
+    const threadObj = {
+      id: threadId,
+      title: `Routine · ${r.title}`,
+      role: r.target_role === "coordinator" ? "coordinator" : "worker",
+      status: "running",
+      pinned: true,
+      parentId: "thread-coordinator",
+      topicScope: r.topic_scope || "",
+      bgJobId: jobId,
+      bgJobStatus: "running",
+      unread: true,
+      updatedAt: nowIso.slice(0, 10),
+      activeRootId: "",
+      nodes: [
+        { id: makeUid("u"), parentId: null, role: "user", text: r.goal_prompt, activeChildId: "" },
+      ],
+      sideMessages: [],
+    };
+    this.sql.exec(
+      "INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, 'running', 1, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET status='running', updated_at=excluded.updated_at, data_json=excluded.data_json",
+      threadId,
+      threadObj.role,
+      nowIso,
+      JSON.stringify(threadObj)
+    );
+
+    let enrichedPrompt = String(r.goal_prompt || "");
+    try {
+      const digestRaw = this.getMeta("scheduleDigestJson", "");
+      if (digestRaw) {
+        const sd = JSON.parse(digestRaw);
+        const evLines = (sd?.upcomingEvents || []).slice(0, 6).map((e) => `- [${e.slot}] ${e.summary} (${e.start || ""})`);
+        const tkLines = (sd?.dueTasks || []).slice(0, 6).map((t) => `- [${t.slot}] ${t.title}`);
+        const alLines = (sd?.examAlerts || []).slice(0, 5).map((a) => `- [${a.slot}] ${a.subject}`);
+        if (evLines.length || tkLines.length || alLines.length) {
+          enrichedPrompt += `\n\n### Synced Google Workspace Schedule Digest (${sd.updatedAt || "recent"})\n` +
+            (evLines.length ? `Calendar:\n${evLines.join("\n")}\n` : "") +
+            (tkLines.length ? `Due Tasks:\n${tkLines.join("\n")}\n` : "") +
+            (alLines.length ? `Exam Alerts:\n${alLines.join("\n")}\n` : "");
+        }
+      }
+    } catch {}
+
+    const ctrl = new AbortController();
+    this.activeJobControllers.set(jobId, ctrl);
+    const runPromise = this.runBackgroundGeminiJob(
+      jobId,
+      {
+        kind: "chat",
+        threadId,
+        threadRole: threadObj.role,
+        topicScope: r.topic_scope || "",
+        primaryModel: DEFAULT_PRIMARY_TEXT_MODEL,
+        thinkingLevel: "HIGH",
+        enableTools: true,
+        routineId: r.id,
+        notifyMode: r.notify_mode || "always",
+        messages: [{ role: "user", text: enrichedPrompt }],
+      },
+      ctrl.signal
+    );
+    if (typeof this.ctx.waitUntil === "function") {
+      this.ctx.waitUntil(runPromise);
+    }
+    return { jobId, threadId, routineId: r.id, nextRunMs };
+  }
+
+  getFullState() {
+    const threadRows = this.sql
+      .exec("SELECT id, pinned, data_json FROM threads ORDER BY pinned DESC, sort_order ASC, updated_at DESC")
+      .toArray();
+    const threads = [];
+    for (const row of threadRows) {
+      try {
+        const parsed = JSON.parse(row.data_json);
+        parsed.pinned = Boolean(row.pinned);
+        threads.push(parsed);
+      } catch {}
+    }
+
+    const notifications = this.sql
+      .exec("SELECT id, kind, thread_id, title, body, created_at, read FROM notifications ORDER BY created_at DESC LIMIT 30")
+      .toArray()
+      .map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        threadId: r.thread_id,
+        title: r.title,
+        body: r.body,
+        createdAt: r.created_at,
+        read: Boolean(r.read),
+      }));
+
+    const reminders = this.sql
+      .exec("SELECT id, thread_id, message, fire_at_ms, status, created_at FROM reminders WHERE status = 'pending' ORDER BY fire_at_ms ASC LIMIT 30")
+      .toArray()
+      .map((r) => ({
+        id: r.id,
+        threadId: r.thread_id,
+        message: r.message,
+        fireAtMs: Number(r.fire_at_ms),
+        status: r.status,
+        createdAt: r.created_at,
+      }));
+
+    let pinnedIds = [];
+    let roleRouting = null;
+    let customNotes = [];
+    try { pinnedIds = JSON.parse(this.getMeta("pinnedIds", "[]")); } catch {}
+    try { const rr = this.getMeta("roleRouting", ""); roleRouting = rr ? JSON.parse(rr) : null; } catch {}
+    try { customNotes = JSON.parse(this.getMeta("customNotes", "[]")); } catch {}
+
+    return {
+      ok: true,
+      revision: this.getRevision(),
+      updatedAt: this.getMeta("updatedAt", ""),
+      instructions: this.getMeta("instructions", ""),
+      projectMemory: this.getMeta("projectMemory", ""),
+      pinnedIds: Array.isArray(pinnedIds) ? pinnedIds : [],
+      roleRouting,
+      btwEphemeral: this.getMeta("btwEphemeral", "0") === "1",
+      activeThreadId: this.getMeta("activeThreadId", "thread-coordinator"),
+      customNotes: Array.isArray(customNotes) ? customNotes : [],
+      threads,
+      notifications,
+      reminders,
+      routines: this.listRoutines(),
+      vaultConnected: Boolean(this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT),
+    };
+  }
+
+  serializeJobRow(r) {
+    if (!r) return null;
+    let toolCalls = [];
+    let traceSteps = [];
+    let addedSources = [];
+    let pendingToolAction = null;
+    try { toolCalls = JSON.parse(r.tool_calls_json || "[]"); } catch {}
+    try { traceSteps = JSON.parse(r.trace_steps_json || "[]"); } catch {}
+    try { addedSources = JSON.parse(r.added_sources_json || "[]"); } catch {}
+    try { pendingToolAction = r.pending_tool_json ? JSON.parse(r.pending_tool_json) : null; } catch {}
+    return {
+      jobId: r.job_id,
+      threadId: r.thread_id || "",
+      kind: r.kind,
+      status: r.status,
+      text: r.text,
+      modelUsed: r.model_used,
+      effectiveThinkingLevel: r.effective_thinking_level,
+      fallbackFrom: r.fallback_from,
+      requestedThinkingLevel: r.requested_thinking_level,
+      toolCalls,
+      traceSteps,
+      addedSources,
+      pendingToolAction,
+      routineId: r.routine_id || "",
+      triggerSource: r.trigger_source || "manual",
+      error: r.error,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  getJob(jobId) {
+    const rows = this.sql.exec("SELECT * FROM jobs WHERE job_id = ?", jobId).toArray();
+    return rows.length ? this.serializeJobRow(rows[0]) : null;
+  }
+
+  async scheduleNextAlarm() {
+    if (typeof this.ctx.storage?.setAlarm !== "function") return;
+    const remRows = this.sql
+      .exec("SELECT MIN(fire_at_ms) AS next_ms FROM reminders WHERE status = 'pending'")
+      .toArray();
+    const rtnRows = this.sql
+      .exec("SELECT MIN(next_run_ms) AS next_ms FROM routines WHERE enabled = 1 AND next_run_ms > 0")
+      .toArray();
+    const candidates = [Number(remRows?.[0]?.next_ms || 0), Number(rtnRows?.[0]?.next_ms || 0)].filter((v) => v > 0);
+    const nextMs = candidates.length ? Math.min(...candidates) : 0;
+    if (nextMs > 0) {
+      await this.ctx.storage.setAlarm(nextMs);
+    }
+  }
+
+  async alarm() {
+    this.ensureSchema();
+    const now = Date.now();
+    const due = this.sql
+      .exec("SELECT id, thread_id, message FROM reminders WHERE status = 'pending' AND fire_at_ms <= ?", now)
+      .toArray();
+    for (const r of due) {
+      this.sql.exec("UPDATE reminders SET status = 'fired' WHERE id = ?", r.id);
+      const notif = this.addNotification({
+        kind: "reminder",
+        threadId: r.thread_id,
+        title: "Thread Reminder",
+        body: r.message || "Scheduled study thread check-in.",
+      });
+      this.broadcast({
+        type: "reminder_fired",
+        reminderId: r.id,
+        threadId: r.thread_id,
+        message: r.message,
+        notification: notif,
+      });
+    }
+    const dueRoutines = this.sql
+      .exec("SELECT id FROM routines WHERE enabled = 1 AND next_run_ms > 0 AND next_run_ms <= ?", now)
+      .toArray();
+    for (const rtn of dueRoutines) {
+      await this.triggerRoutineById(rtn.id, "alarm").catch(() => {});
+    }
+    await this.scheduleNextAlarm();
+  }
+
+  async webSocketMessage(ws, message) {
+    try {
+      const data = typeof message === "string" ? JSON.parse(message) : null;
+      if (data?.type === "ping") {
+        ws.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+      }
+    } catch {}
+  }
+
+  async webSocketClose(ws) {
+    try { ws.close(); } catch {}
+  }
+
+  listMcpConnectorsPublic() {
+    const rows = this.sql.exec("SELECT * FROM mcp_connectors ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, updated_at DESC", EDGE_BUILTIN_MCP_ID).toArray();
+    return rows.map((r) => {
+      let headers = {};
+      let enabledRoles = ["coordinator", "worker"];
+      let tools = [];
+      let resources = [];
+      try { headers = JSON.parse(r.headers_json || "{}"); } catch {}
+      try { enabledRoles = JSON.parse(r.enabled_roles_json || '["coordinator","worker"]'); } catch {}
+      try { tools = JSON.parse(r.tools_json || "[]"); } catch {}
+      try { resources = JSON.parse(r.resources_json || "[]"); } catch {}
+      const headerKeys = Object.keys(headers || {});
+      return {
+        id: r.id,
+        name: r.name,
+        transport: r.transport,
+        endpoint: r.endpoint,
+        builtIn: r.transport === "builtin",
+        enabled: Boolean(r.enabled),
+        enabledRoles,
+        writePolicy: r.write_policy === "deny" ? "deny" : "ask",
+        hasAuth: headerKeys.length > 0,
+        authHeaderName: headerKeys[0] || "",
+        status: r.status,
+        lastError: r.last_error,
+        lastSyncedAt: r.last_synced_at,
+        tools: (Array.isArray(tools) ? tools : []).map((t) => ({
+          name: String(t?.name || ""),
+          description: String(t?.description || ""),
+          accessLevel: classifyWorkerMcpTool(t),
+          inputSchema: t?.inputSchema || { type: "object", properties: {} },
+        })),
+        resources: Array.isArray(resources) ? resources : [],
+      };
+    });
+  }
+
+  getMcpConnectorRow(id) {
+    const cleanId = sanitizeMcpId(id);
+    const rows = this.sql.exec("SELECT * FROM mcp_connectors WHERE id = ?", cleanId).toArray();
+    return rows.length ? rows[0] : null;
+  }
+
+  buildWorkerMcpToolBundle(role = "worker") {
+    if (role === "side") return { declarations: [], toolLookup: new Map() };
+    const cleanRole = role === "coordinator" ? "coordinator" : "worker";
+    const rows = this.sql.exec("SELECT * FROM mcp_connectors WHERE enabled = 1").toArray();
+    const declarations = [];
+    const toolLookup = new Map();
+    for (const r of rows) {
+      let roles = ["coordinator", "worker"];
+      let tools = [];
+      try { roles = JSON.parse(r.enabled_roles_json || '["coordinator","worker"]'); } catch {}
+      if (!Array.isArray(roles) || !roles.includes(cleanRole)) continue;
+      const writePolicy = r.write_policy === "deny" ? "deny" : "ask";
+      try { tools = JSON.parse(r.tools_json || "[]"); } catch {}
+      for (const tool of Array.isArray(tools) ? tools : []) {
+        if (!tool?.name || declarations.length >= 16) continue;
+        const accessLevel = classifyWorkerMcpTool(tool);
+        if (accessLevel === "write" && writePolicy === "deny") continue;
+        const srv = sanitizeMcpId(r.id);
+        const fn = String(tool.name).replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32) || "tool";
+        const qualifiedName = `mcp__${srv}__${fn}`.slice(0, 64);
+        if (toolLookup.has(qualifiedName)) continue;
+        const prefix = accessLevel === "write" ? "[WRITE — requires user approval] " : "";
+        declarations.push({
+          name: qualifiedName,
+          description: `${prefix}[MCP: ${r.name}] ${String(tool.description || tool.name)}`.slice(0, 400),
+          parameters: convertWorkerJsonSchemaToGemini(tool.inputSchema || { type: "object", properties: {} }),
+        });
+        toolLookup.set(qualifiedName, { connectorRow: r, tool, accessLevel, qualifiedName });
+      }
+    }
+    return { declarations, toolLookup };
+  }
+
+  async callWorkerMcpHttp(connectorRow, payload, sessionId = "") {
+    const allowLocalhost = this.env.ALLOW_LOCAL_MCP_TEST === "1";
+    const check = validateWorkerMcpUrl(connectorRow.endpoint, { allowLocalhost });
+    if (!check.ok) throw new Error(check.error);
+
+    let storedHeaders = {};
+    try { storedHeaders = JSON.parse(connectorRow.headers_json || "{}"); } catch {}
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      "Accept": "application/json, text/event-stream",
+    });
+    if (sessionId) headers.set("Mcp-Session-Id", sessionId);
+    for (const [k, v] of Object.entries(storedHeaders || {})) {
+      if (/^[a-zA-Z0-9-]+$/.test(k) && typeof v === "string" && v) {
+        headers.set(k, v.slice(0, 2048));
+      }
+    }
+    const fetcher = typeof this.env.__FETCH_MCP === "function" ? this.env.__FETCH_MCP : fetch;
+    const resp = await fetcher(check.url, {
+      method: "POST",
+      headers,
+      redirect: "error",
+      body: JSON.stringify(payload),
+    });
+    const nextSessionId = resp.headers.get("Mcp-Session-Id") || resp.headers.get("mcp-session-id") || sessionId;
+    const ct = resp.headers.get("content-type") || "";
+    const rawText = await resp.text().catch(() => "");
+    if (!resp.ok) throw new Error(`MCP server HTTP ${resp.status}: ${rawText.slice(0, 200)}`);
+    if (payload.id === undefined || payload.id === null) return { ok: true, result: null, sessionId: nextSessionId };
+    const parsed = parseWorkerMcpBody(ct, rawText, payload.id);
+    if (!parsed.ok) throw new Error(parsed.error);
+    return { ok: true, result: parsed.result, sessionId: nextSessionId };
+  }
+
+  async discoverWorkerMcpConnector(connectorRow) {
+    if (connectorRow.transport === "builtin") {
+      return { tools: EDGE_BUILTIN_TOOLS, resources: EDGE_BUILTIN_RESOURCES };
+    }
+    const initResp = await this.callWorkerMcpHttp(connectorRow, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: { tools: {}, resources: {} }, clientInfo: { name: "ai-kb-edge", version: "1.0.0" } },
+    });
+    const sessionId = initResp.sessionId || "";
+    try {
+      await this.callWorkerMcpHttp(connectorRow, { jsonrpc: "2.0", method: "notifications/initialized", params: {} }, sessionId);
+    } catch {}
+    const toolsResp = await this.callWorkerMcpHttp(connectorRow, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, sessionId);
+    let resources = [];
+    try {
+      const resResp = await this.callWorkerMcpHttp(connectorRow, { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} }, sessionId);
+      if (Array.isArray(resResp.result?.resources)) resources = resResp.result.resources;
+    } catch {}
+    return {
+      tools: Array.isArray(toolsResp.result?.tools) ? toolsResp.result.tools : [],
+      resources,
+    };
+  }
+
+  async executeWorkerMcpTool(connectorRow, rawToolName, args = {}) {
+    if (connectorRow.transport === "builtin") {
+      const nowIso = new Date().toISOString();
+      if (rawToolName === "search_workspace_threads") {
+        const q = String(args?.query || "").trim().toLowerCase();
+        const mem = this.getMeta("projectMemory", "");
+        const rows = this.sql.exec("SELECT id, data_json FROM threads ORDER BY updated_at DESC LIMIT 12").toArray();
+        const hits = [];
+        for (const r of rows) {
+          try {
+            const th = JSON.parse(r.data_json);
+            const txt = `${th.title || ""} ${(th.nodes || []).slice(-2).map((n) => n.text).join(" ")}`;
+            if (!q || txt.toLowerCase().includes(q)) {
+              hits.push(`[Thread: ${th.title || th.id}] ${txt.slice(0, 320)}`);
+            }
+          } catch {}
+        }
+        if (mem && (!q || mem.toLowerCase().includes(q))) {
+          hits.unshift(`[Shared Memory]\n${mem.slice(0, 1200)}`);
+        }
+        return { content: [{ type: "text", text: hits.join("\n\n") || "No matching workspace entries found." }] };
+      }
+      if (rawToolName === "read_vault_tracks") {
+        const limit = Math.max(1, Math.min(25, Number(args?.limit) || 12));
+        const resp = await callB2Vault(this.env, "workspace/tracks.json", { method: "GET" });
+        let tracks = [];
+        if (resp?.ok) {
+          const parsed = await resp.json().catch(() => null);
+          if (Array.isArray(parsed?.tracks)) tracks = parsed.tracks;
+        }
+        return { content: [{ type: "text", text: tracks.slice(0, limit).map((t) => `${t.recordedAt?.slice(0, 10) || ""} ${t.tag}`).join("\n") || "No synced [TRACK] logs found in Vault." }] };
+      }
+      if (rawToolName === "save_vault_study_note") {
+        const title = String(args?.title || "Study Note").trim().slice(0, 120);
+        const subject = String(args?.subject || "General").trim().slice(0, 48);
+        const content = String(args?.content || "").trim().slice(0, 8000);
+        if (!content) return { isError: true, content: [{ type: "text", text: "Note content is required." }] };
+        let notes = [];
+        try { notes = JSON.parse(this.getMeta("customNotes", "[]")); } catch {}
+        if (!Array.isArray(notes)) notes = [];
+        const note = { id: makeUid("note"), title, subject, content, updatedAt: nowIso };
+        notes.unshift(note);
+        notes = notes.slice(0, 40);
+        this.setMeta("customNotes", JSON.stringify(notes), nowIso);
+        await callB2Vault(this.env, "workspace/notes.json", {
+          method: "PUT",
+          body: JSON.stringify({ updatedAt: nowIso, notes }),
+          contentType: "application/json; charset=utf-8",
+        }).catch(() => {});
+        this.bumpRevision(nowIso);
+        return { content: [{ type: "text", text: `Saved note "${title}" (${subject}) to Edge Vault.` }] };
+      }
+      if (rawToolName === "schedule_duet_checkin") {
+        const message = String(args?.message || "").trim().slice(0, 240);
+        if (!message) return { isError: true, content: [{ type: "text", text: "Reminder message is required." }] };
+        const delayMinutes = Math.max(1, Math.min(43200, Number.parseInt(args?.delayMinutes ?? 60, 10) || 60));
+        const threadId = String(args?.threadId || "thread-coordinator").trim().slice(0, 80);
+        const id = makeUid("rem");
+        const fireAtMs = Date.now() + delayMinutes * 60_000;
+        this.sql.exec(
+          "INSERT INTO reminders (id, thread_id, message, fire_at_ms, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
+          id,
+          threadId,
+          message,
+          fireAtMs,
+          nowIso
+        );
+        await this.scheduleNextAlarm();
+        return { content: [{ type: "text", text: `Scheduled proactive Duet check-in "${message}" in ${delayMinutes} min (id: ${id}).` }] };
+      }
+      if (rawToolName === "upsert_study_routine") {
+        const title = String(args?.title || "").trim().slice(0, 120);
+        const goalPrompt = String(args?.goalPrompt || "").trim().slice(0, 4000);
+        if (!title || !goalPrompt) {
+          return { isError: true, content: [{ type: "text", text: "Both title and goalPrompt are required." }] };
+        }
+        const saved = this.upsertRoutineRecord({
+          title,
+          scheduleKind: String(args?.scheduleKind || "daily"),
+          scheduleValue: String(args?.scheduleValue || "08:00"),
+          goalPrompt,
+          topicScope: String(args?.topicScope || "SBI PO 2027"),
+          enabled: true,
+        });
+        await this.scheduleNextAlarm();
+        return { content: [{ type: "text", text: `Saved autonomous routine "${saved.title}" (${saved.scheduleKind} ${saved.scheduleValue}).` }] };
+      }
+      return { isError: true, content: [{ type: "text", text: `Unknown built-in Edge tool: ${rawToolName}` }] };
+    }
+
+    const initResp = await this.callWorkerMcpHttp(connectorRow, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "ai-kb-edge", version: "1.0.0" } },
+    });
+    const sessionId = initResp.sessionId || "";
+    try {
+      await this.callWorkerMcpHttp(connectorRow, { jsonrpc: "2.0", method: "notifications/initialized", params: {} }, sessionId);
+    } catch {}
+    const callResp = await this.callWorkerMcpHttp(
+      connectorRow,
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} } },
+      sessionId
+    );
+    return callResp.result || { content: [{ type: "text", text: "Completed." }] };
+  }
+
+  async readWorkerMcpResource(serverId, uri) {
+    const row = this.getMcpConnectorRow(serverId);
+    if (!row) throw new Error(`Connector "${serverId}" not found.`);
+    if (row.transport === "builtin") {
+      if (uri === "edge://study-memory") {
+        const mem = this.getMeta("projectMemory", "") || "No shared project memory recorded yet.";
+        return { contents: [{ uri, mimeType: "text/markdown", text: `# Synced Shared Project Memory\n\n${mem}` }] };
+      }
+      if (uri === "edge://track-radar") {
+        const tr = await this.executeWorkerMcpTool(row, "read_vault_tracks", { limit: 20 });
+        return { contents: [{ uri, mimeType: "text/markdown", text: tr?.content?.[0]?.text || "" }] };
+      }
+      return { contents: [] };
+    }
+    const initResp = await this.callWorkerMcpHttp(row, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "ai-kb-edge", version: "1.0.0" } },
+    });
+    const sessionId = initResp.sessionId || "";
+    const resResp = await this.callWorkerMcpHttp(row, { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri } }, sessionId);
+    return resResp.result || { contents: [] };
+  }
+
+  async fetchWorkerKbText(rawUrlOrRel, signal = null) {
+    const rawInput = String(rawUrlOrRel || "").trim();
+    if (!rawInput) return "";
+    const cache = this.kbRuntimeCache;
+    if (cache.packs.has(rawInput)) return cache.packs.get(rawInput);
+
+    const b2BaseUrl = String(this.env.B2_PUBLIC_URL || "").trim().replace(/\/+$/, "");
+    const cleanRel = extractRelPathFromUrl(rawInput, b2BaseUrl);
+    const pagesBase = String(this.env.PAGES_ORIGIN || DEFAULT_PAGES_ORIGIN).replace(/\/+$/, "");
+    const pagesFetcher = typeof this.env.__FETCH_PAGES === "function" ? this.env.__FETCH_PAGES : fetch;
+
+    const saveCache = (txt) => {
+      if (cache.packs.size >= 48) {
+        const firstKey = cache.packs.keys().next().value;
+        if (firstKey !== undefined) cache.packs.delete(firstKey);
+      }
+      cache.packs.set(rawInput, txt);
+      return txt;
+    };
+
+    if (cleanRel) {
+      if (this.env.ASSETS && typeof this.env.ASSETS.fetch === "function") {
+        try {
+          const resp = await this.env.ASSETS.fetch(new Request(`https://assets.internal/${cleanRel}`), { signal });
+          if (resp?.ok) {
+            const txt = await resp.text();
+            if (txt) return saveCache(txt);
+          }
+        } catch {}
+      }
+      if (pagesBase) {
+        try {
+          const resp = await pagesFetcher(`${pagesBase}/${cleanRel}`, signal ? { signal } : undefined);
+          if (resp?.ok) {
+            const txt = await resp.text();
+            if (txt) return saveCache(txt);
+          }
+        } catch (err) {
+          if (err?.name === "AbortError" || signal?.aborted) throw err;
+        }
+      }
+      if (cleanRel.startsWith("_ai_bundles/") && (this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT)) {
+        try {
+          const resp = await callB2Vault(this.env, cleanRel, { method: "GET" });
+          if (resp?.ok) {
+            const txt = await resp.text();
+            if (txt) return saveCache(txt);
+          }
+        } catch {}
+      }
+    }
+
+    if (/^https?:\/\//i.test(rawInput)) {
+      const allowedHost =
+        (pagesBase && rawInput.startsWith(pagesBase)) ||
+        (b2BaseUrl && rawInput.startsWith(b2BaseUrl)) ||
+        rawInput.startsWith("https://raw.githubusercontent.com/") ||
+        typeof this.env.__FETCH_PAGES === "function";
+      if (allowedHost) {
+        try {
+          const resp = await pagesFetcher(rawInput, signal ? { signal } : undefined);
+          if (resp?.ok) {
+            const txt = await resp.text();
+            if (txt) return saveCache(txt);
+          }
+        } catch (err) {
+          if (err?.name === "AbortError" || signal?.aborted) throw err;
+        }
+      }
+    }
+    return "";
+  }
+
+  async fetchWorkerKbJson(relPath, signal = null) {
+    const raw = await this.fetchWorkerKbText(relPath, signal);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  async embedWorkerQueryClauses(clauses = [], signal = null) {
+    const keys = collectGeminiKeys(this.env);
+    if (!keys.length || !Array.isArray(clauses) || !clauses.length) return null;
+    const fetcher = typeof this.env.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
+    const orderedClauses = clauses.slice(0, 6);
+
+    for (const apiKey of keys.slice(0, 3)) {
+      const invokeEmbed = async (clause, useVertex) => {
+        const url = buildGeminiUrl("gemini-embedding-2", "embedContent", apiKey, { useVertex });
+        const resp = await fetcher(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify({
+            content: { parts: [{ text: `task: search result | query: ${clause}` }] },
+            outputDimensionality: 256,
+          }),
+        });
+        if (!resp?.ok) {
+          const err = new Error(`Embed HTTP ${resp?.status || 500}`);
+          err.status = resp?.status;
+          throw err;
+        }
+        const data = await resp.json().catch(() => null);
+        return Array.isArray(data?.embedding?.values) ? data.embedding.values : [];
+      };
+
+      try {
+        const vecs = await Promise.all(
+          orderedClauses.map(async (clause) => {
+            try {
+              return await invokeEmbed(clause, false);
+            } catch (primaryErr) {
+              if (signal?.aborted) throw primaryErr;
+              if (isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(Number(primaryErr?.status))) {
+                return invokeEmbed(clause, true);
+              }
+              throw primaryErr;
+            }
+          })
+        );
+        const valid = vecs.filter((v) => Array.isArray(v) && v.length === 256);
+        if (valid.length > 0) return valid;
+      } catch (err) {
+        if (signal?.aborted || err?.name === "AbortError") throw err;
+      }
+    }
+    return null;
+  }
+
+  async callWorkerGeminiJson({ prompt, responseSchema, model = FINAL_FILTER_MODEL, thinkingLevel = FINAL_FILTER_LEVEL, signal = null }) {
+    const keys = collectGeminiKeys(this.env);
+    if (!keys.length) return null;
+    const attempts = buildModelAttemptList(keys, model, [model, "gemini-3.1-flash-lite"], 0);
+    const fetcher = typeof this.env.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
+
+    for (const step of attempts.slice(0, 4)) {
+      if (signal?.aborted) throw new Error("Cancelled by user");
+      const effLevel = resolveThinkingLevelForModel(thinkingLevel, step.model);
+      const genConfig = {
+        thinkingConfig: { thinkingLevel: effLevel },
+        responseMimeType: "application/json",
+      };
+      if (responseSchema) genConfig.responseSchema = responseSchema;
+      const bodyObj = {
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: genConfig,
+      };
+      const invoke = (useVertex) =>
+        fetcher(buildGeminiUrl(step.model, "generateContent", step.apiKey, { useVertex }), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify(bodyObj),
+        });
+      try {
+        let resp = await invoke(false);
+        if (!resp?.ok && isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(Number(resp?.status))) {
+          resp = await invoke(true);
+        }
+        if (!resp?.ok) continue;
+        const data = await resp.json().catch(() => null);
+        const rawText = (data?.candidates?.[0]?.content?.parts || [])
+          .filter((p) => !p?.thought && typeof p?.text === "string")
+          .map((p) => p.text)
+          .join("")
+          .trim();
+        if (!rawText) continue;
+        return { parsed: JSON.parse(rawText), model: step.model, thinkingLevel: effLevel };
+      } catch (err) {
+        if (signal?.aborted || err?.name === "AbortError") throw err;
+      }
+    }
+    return null;
+  }
+
+  async executeWorkerKbTool(name, args = {}, toolCtx = {}) {
+    const cache = this.kbRuntimeCache;
+    const b2BaseUrl = String(this.env.B2_PUBLIC_URL || "").trim();
+
+    const loadCatalog = async (sig) => {
+      if (cache.catalog) return cache.catalog;
+      const cat = await this.fetchWorkerKbJson("_ai_bundles/idx/catalog.json", sig);
+      cache.catalog = cat || { topics: [], general_shards: [], global_df: {}, total_units: 0 };
+      return cache.catalog;
+    };
+
+    const loadShard = async (relPath, sig) => {
+      const clean = String(relPath || "").replace(/^\/+/, "");
+      if (!clean) return null;
+      if (cache.shards.has(clean)) return cache.shards.get(clean);
+      const parsed = await this.fetchWorkerKbJson(clean, sig);
+      if (parsed) cache.shards.set(clean, parsed);
+      return parsed;
+    };
+
+    const loadVecShard = async (relPath, sig) => {
+      const clean = String(relPath || "").replace(/^\/+/, "");
+      if (!clean) return null;
+      if (cache.vecShards.has(clean)) return cache.vecShards.get(clean);
+      const parsed = await this.fetchWorkerKbJson(clean, sig);
+      if (parsed) cache.vecShards.set(clean, parsed);
+      return parsed;
+    };
+
+    const ensureFdeTables = async (cat, sig) => {
+      if (cache.fdeTables) return cache.fdeTables;
+      const fdePath = cat?.fde_router || "_ai_bundles/vecs/fde-router.json";
+      const parsed = await this.fetchWorkerKbJson(fdePath, sig);
+      cache.fdeRouter = parsed || { entries: [] };
+      cache.fdeTables = buildMuveraProjectionTables(cache.fdeRouter);
+      return cache.fdeTables;
+    };
+
+    const pipelineAdapters = {
+      isAborted: () => Boolean(toolCtx?.abortSignal?.aborted),
+      loadBootstrap: async ({ signal } = {}) => {
+        const sig = signal || toolCtx?.abortSignal || null;
+        const catalog = await loadCatalog(sig);
+        const fdeTables = await ensureFdeTables(catalog, sig);
+        return {
+          catalog,
+          fdeRouter: cache.fdeRouter,
+          fdeTables,
+          sessions: catalog?.sessions || [],
+        };
+      },
+      loadShards: async (descriptors = [], { loadVecs = false, signal = null } = {}) => {
+        const sig = signal || toolCtx?.abortSignal || null;
+        await Promise.all(
+          (descriptors || []).map(async (d) => {
+            if (d?.idx_path) await loadShard(d.idx_path, sig);
+            if (loadVecs && d?.vecs_path) await loadVecShard(d.vecs_path, sig);
+          })
+        );
+      },
+      getShard: (p) => cache.shards.get(String(p || "").replace(/^\/+/, "")) || null,
+      getVecShard: (p) => cache.vecShards.get(String(p || "").replace(/^\/+/, "")) || null,
+      embedQuery: async ({ query, signal }) => {
+        const clean = String(query || "").trim();
+        if (!clean || clean.length < 6) return null;
+        const cKey = clean.toLowerCase();
+        if (cache.queryVecs.has(cKey)) return cache.queryVecs.get(cKey);
+        const clauses = decomposeQueryClauses(clean);
+        const raw = await this.embedWorkerQueryClauses(clauses, signal);
+        if (!raw || !raw.length) return null;
+        const cat = await loadCatalog(signal);
+        const tables = await ensureFdeTables(cat, signal);
+        const carved = ballCarving(centerQueryVecs(raw, tables?.meanVec || null), 0.85);
+        if (cache.queryVecs.size >= 32) {
+          const firstKey = cache.queryVecs.keys().next().value;
+          if (firstKey !== undefined) cache.queryVecs.delete(firstKey);
+        }
+        cache.queryVecs.set(cKey, carved);
+        return carved;
+      },
+      filterCandidates: async ({ query, candidates, decision, useVectors, signal }) => {
+        const sel = decision || selectCandidatesForFinalFilter(candidates, { query, useVectors, maxPool: 6 });
+        if (!sel?.required) {
+          return { candidates, used: false, reason: sel?.reason || "not_required", model: FINAL_FILTER_MODEL };
+        }
+        try {
+          const dual = buildDualOrderFilterPayloads(query, sel.borderline, { intent: "tutor" });
+          const [fwdRes, revRes] = await Promise.allSettled([
+            this.callWorkerGeminiJson({
+              prompt: dual.forward.prompt,
+              responseSchema: dual.forward.responseSchema,
+              signal,
+            }),
+            this.callWorkerGeminiJson({
+              prompt: dual.reverse.prompt,
+              responseSchema: dual.reverse.responseSchema,
+              signal,
+            }),
+          ]);
+          const fwdParsed = fwdRes.status === "fulfilled" ? fwdRes.value?.parsed : null;
+          const revParsed = revRes.status === "fulfilled" ? revRes.value?.parsed : null;
+          if (!fwdParsed && !revParsed) {
+            return { candidates, used: false, reason: "filter_fallback", model: FINAL_FILTER_MODEL };
+          }
+          const reranked = fuseDualOrderFilterVerdicts(candidates, fwdParsed, revParsed);
+          const usedInfo = fwdRes.status === "fulfilled" && fwdRes.value ? fwdRes.value : revRes.value;
+          return {
+            candidates: reranked,
+            used: true,
+            debiasedConsensus: Boolean(fwdParsed && revParsed),
+            reason: reranked[0]?.filterReason || fwdParsed?.reason || revParsed?.reason || sel.reason,
+            model: usedInfo?.model || FINAL_FILTER_MODEL,
+            thinkingLevel: usedInfo?.thinkingLevel || FINAL_FILTER_LEVEL,
+          };
+        } catch (err) {
+          if (signal?.aborted || err?.name === "AbortError") throw err;
+          return { candidates, used: false, reason: "filter_fallback", model: FINAL_FILTER_MODEL };
+        }
+      },
+    };
+
+    const adapters = {
+      b2BaseUrl,
+      pipelineAdapters,
+      getTopics: async (sig) => {
+        const cat = await loadCatalog(sig);
+        return cat?.topics || [];
+      },
+      loadPackText: async (urlOrRel, opts = {}) => this.fetchWorkerKbText(urlOrRel, opts?.signal || null),
+      getLoadedShards: () => Array.from(cache.shards.values()),
+      loadShardsForLookup: async (_urlOrDocId, { signal } = {}) => {
+        const cat = await loadCatalog(signal);
+        const paths = [
+          ...(cat?.topics || []).map((t) => t.idx_path),
+          ...(cat?.general_shards || []).map((s) => s.idx_path),
+        ].filter(Boolean);
+        const loaded = [];
+        for (const p of paths) {
+          if (cache.shards.has(String(p).replace(/^\/+/, ""))) continue;
+          const sh = await loadShard(p, signal);
+          if (sh) loaded.push(sh);
+        }
+        return loaded;
+      },
+      getRadarData: async ({ subjectFilter, signal } = {}) => {
+        const [hotCoreMd, tracksResp, coreShard] = await Promise.all([
+          this.fetchWorkerKbText("_ai_bundles/hot-core.md", signal).catch(() => ""),
+          callB2Vault(this.env, "workspace/tracks.json", { method: "GET" })
+            .then((r) => (r?.ok ? r.json().catch(() => null) : null))
+            .catch(() => null),
+          loadShard("_ai_bundles/idx/general/core.json", signal).catch(() => null),
+        ]);
+        const vaultTracks = Array.isArray(tracksResp?.tracks) ? tracksResp.tracks : [];
+        const extracted = extractWeakRadarFromHotCore(hotCoreMd, vaultTracks, subjectFilter);
+        const semItems = (coreShard?.items || [])
+          .filter((it) => it?.kind === "semantic")
+          .filter((it) => !subjectFilter || `${it.title || ""} ${it.subject || ""} ${(it.keywords || []).join(" ")}`.toLowerCase().includes(subjectFilter))
+          .slice(0, 6)
+          .map((it) => ({
+            label: String(it.title || "Cluster").replace(/^Cluster:\s*/i, ""),
+            subjects: it.subject ? [it.subject] : [],
+            concepts: Array.isArray(it.keywords) ? it.keywords.slice(0, 6) : [],
+            url: it.url || "",
+          }));
+        return {
+          topTopics: extracted.topTopics,
+          mistakes: extracted.mistakes,
+          semanticClusters: semItems,
+        };
+      },
+    };
+
+    return executeKbToolCore(name, args, toolCtx, adapters);
+  }
+
+  async callGeminiGenerateWithTools({ env, model, fallbackModels, requestedLevel, contents, systemInstruction, toolDeclarations, signal }) {
+    const keys = collectGeminiKeys(env);
+    if (!keys.length) throw new Error("No GEMINI_API_KEY configured on Worker 1");
+    const attempts = buildModelAttemptList(keys, model, fallbackModels, 0);
+    const fetcher = typeof env.__FETCH_GEMINI === "function" ? env.__FETCH_GEMINI : fetch;
+    let lastErr = null;
+    for (const step of attempts) {
+      if (signal?.aborted) throw new Error("Cancelled by user");
+      const effectiveLevel = resolveThinkingLevelForModel(requestedLevel, step.model);
+      const bodyObj = {
+        contents,
+        generationConfig: { thinkingConfig: { thinkingLevel: effectiveLevel } },
+      };
+      if (systemInstruction) bodyObj.systemInstruction = { parts: [{ text: systemInstruction }] };
+      if (Array.isArray(toolDeclarations) && toolDeclarations.length) {
+        bodyObj.tools = [{ functionDeclarations: toolDeclarations }];
+      }
+      const invoke = (useVertex) =>
+        fetcher(buildGeminiUrl(step.model, "generateContent", step.apiKey, { useVertex }), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify(bodyObj),
+        });
+      try {
+        let resp = await invoke(false);
+        if (!resp.ok && isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(resp.status)) {
+          resp = await invoke(true);
+        }
+        if (!resp.ok) {
+          const t = await resp.text().catch(() => "");
+          const err = new Error(t.slice(0, 300) || `Gemini HTTP ${resp.status}`);
+          err.status = resp.status;
+          throw err;
+        }
+        const ct = (resp.headers.get("content-type") || "").toLowerCase();
+        const rawBody = await resp.text();
+        let candidateContent = null;
+        const functionCalls = [];
+        const texts = [];
+        if (ct.includes("text/event-stream") || rawBody.trim().startsWith("data:")) {
+          const allParts = [];
+          for (const line of rawBody.split(/\r?\n/)) {
+            const clean = line.trim();
+            if (!clean.startsWith("data:")) continue;
+            const payload = clean.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+            try {
+              const obj = JSON.parse(payload);
+              const c = obj?.candidates?.[0]?.content;
+              const pList = Array.isArray(c?.parts) ? c.parts : [];
+              for (const p of pList) {
+                allParts.push(p);
+                if (p?.functionCall?.name) {
+                  functionCalls.push({
+                    id: p.functionCall.id || makeUid("tc"),
+                    name: String(p.functionCall.name),
+                    args: p.functionCall.args && typeof p.functionCall.args === "object" ? p.functionCall.args : {},
+                  });
+                } else if (!p?.thought && typeof p?.text === "string" && p.text) {
+                  texts.push(p.text);
+                }
+              }
+            } catch {}
+          }
+          candidateContent = allParts.length ? { role: "model", parts: allParts } : null;
+        } else {
+          const data = JSON.parse(rawBody);
+          candidateContent = data?.candidates?.[0]?.content || null;
+          const parts = Array.isArray(candidateContent?.parts) ? candidateContent.parts : [];
+          for (const p of parts) {
+            if (p?.functionCall?.name) {
+              functionCalls.push({
+                id: p.functionCall.id || makeUid("tc"),
+                name: String(p.functionCall.name),
+                args: p.functionCall.args && typeof p.functionCall.args === "object" ? p.functionCall.args : {},
+              });
+            } else if (!p?.thought && typeof p?.text === "string" && p.text) {
+              texts.push(p.text);
+            }
+          }
+        }
+        return {
+          model: step.model,
+          fallbackFrom: step.isFallback ? model : "",
+          thinkingLevel: effectiveLevel,
+          content: candidateContent,
+          functionCalls,
+          text: texts.join(""),
+        };
+      } catch (err) {
+        lastErr = err;
+        if (signal?.aborted) throw err;
+      }
+    }
+    throw lastErr || new Error("Gemini generateContent failed");
+  }
+
+  async settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText, meta, addedSources }) {
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    this.sql.exec(
+      "UPDATE jobs SET status = 'done', text = ?, model_used = ?, fallback_from = ?, effective_thinking_level = ?, added_sources_json = ?, pending_tool_json = '', paused_state_json = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ? AND status = 'running'",
+      fullText,
+      meta.model,
+      meta.fallbackFrom || "",
+      meta.thinkingLevel,
+      JSON.stringify(Array.isArray(addedSources) ? addedSources : []),
+      nowIso,
+      now,
+      jobId
+    );
+
+    const memParsed = parseMemoryNotes(fullText);
+    if (memParsed.notes.length) {
+      const mergedMem = mergeMemoryLines(this.getMeta("projectMemory", ""), memParsed.notes);
+      this.setMeta("projectMemory", mergedMem, nowIso);
+    }
+    const waitReq = parseWaitTag(memParsed.cleanText);
+    const tracks = extractTrackTags(memParsed.cleanText);
+    if (tracks.length) {
+      await this.appendTracksToVault(tracks, nowIso);
+    }
+
+    if (threadId) {
+      const tRows = this.sql.exec("SELECT data_json FROM threads WHERE id = ?", threadId).toArray();
+      if (tRows.length) {
+        try {
+          const th = JSON.parse(tRows[0].data_json);
+          const nextStatus = th.role === "coordinator" ? "idle" : waitReq ? "waiting" : "ready_review";
+          th.status = nextStatus;
+          th.bgJobId = "";
+          th.bgJobStatus = "";
+          th.updatedAt = nowIso.slice(0, 10);
+          if (waitReq) {
+            th.clarification = { ...waitReq, modelNodeId: targetNodeId, resolvedAnswer: "" };
+          } else {
+            th.clarification = null;
+          }
+          if (Array.isArray(th.nodes)) {
+            const target = (targetNodeId && th.nodes.find((n) => n.id === targetNodeId))
+              || [...th.nodes].reverse().find((n) => n.role === "model" && n.bgJobId === jobId);
+            if (target) {
+              target.text = fullText;
+              target.isStreaming = false;
+              target.isError = false;
+              target.modelUsed = meta.model;
+              target.effectiveThinkingLevel = meta.thinkingLevel;
+              delete target.bgJobId;
+            }
+          }
+          this.sql.exec(
+            "UPDATE threads SET status = ?, updated_at = ?, data_json = ? WHERE id = ?",
+            nextStatus,
+            nowIso,
+            JSON.stringify(th),
+            threadId
+          );
+        } catch {}
+      }
+    }
+
+    const jobRows = this.sql.exec("SELECT routine_id, tool_calls_json FROM jobs WHERE job_id = ?", jobId).toArray();
+    const routineId = jobRows[0]?.routine_id || "";
+    let notifyMode = "always";
+    let toolCalls = [];
+    try { toolCalls = JSON.parse(jobRows[0]?.tool_calls_json || "[]"); } catch {}
+    if (routineId) {
+      const rtnRows = this.sql.exec("SELECT notify_mode FROM routines WHERE id = ?", routineId).toArray();
+      if (rtnRows.length) notifyMode = rtnRows[0].notify_mode || "always";
+      this.sql.exec("UPDATE routines SET last_status = 'done', updated_at = ? WHERE id = ?", nowIso, routineId);
+    }
+
+    const revision = this.bumpRevision(nowIso);
+    this.broadcast({ type: "job_done", jobId, threadId, status: "done", revision, meta, text: fullText });
+    if (!routineId || shouldDeliverRoutineResult(notifyMode, fullText, toolCalls)) {
+      this.addNotification({
+        kind: waitReq ? "worker_waiting" : routineId ? "routine" : "worker_ready",
+        threadId,
+        title: waitReq
+          ? "Worker Waiting on You"
+          : routineId
+          ? "Routine Check-In Ready"
+          : kind === "synthesize"
+          ? "Coordinator Synthesis Ready"
+          : "Background Worker Settled",
+        body: waitReq ? waitReq.question : (fullText.slice(0, 120).replace(/\s+/g, " ") || "Output ready for review."),
+      });
+    }
+  }
+
+  async pauseWorkerJobForApproval({ jobId, threadId, targetNodeId, meta, toolCalls, addedSources, pendingAction, pausedState }) {
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    this.sql.exec(
+      `UPDATE jobs SET status = 'waiting_approval', model_used = ?, fallback_from = ?, effective_thinking_level = ?,
+       tool_calls_json = ?, added_sources_json = ?, pending_tool_json = ?, paused_state_json = ?, updated_at = ?, updated_at_ms = ?
+       WHERE job_id = ?`,
+      meta.model || "",
+      meta.fallbackFrom || "",
+      meta.thinkingLevel || "",
+      JSON.stringify(toolCalls || []),
+      JSON.stringify(addedSources || []),
+      JSON.stringify(pendingAction),
+      JSON.stringify(pausedState),
+      nowIso,
+      now,
+      jobId
+    );
+
+    const clarification = {
+      kind: "mcp_write_approval",
+      question: `Approve external write action "${pendingAction.rawToolName}" on ${pendingAction.serverName}?`,
+      detail: pendingAction.summary || "Review arguments before running this external write tool.",
+      options: ["Approve & Run", "Deny"],
+      modelNodeId: targetNodeId || "",
+      resolvedAnswer: "",
+      pendingToolAction: pendingAction,
+    };
+
+    if (threadId) {
+      const tRows = this.sql.exec("SELECT data_json FROM threads WHERE id = ?", threadId).toArray();
+      if (tRows.length) {
+        try {
+          const th = JSON.parse(tRows[0].data_json);
+          th.status = "waiting";
+          th.bgJobId = jobId;
+          th.bgJobStatus = "waiting_approval";
+          th.updatedAt = nowIso.slice(0, 10);
+          th.clarification = clarification;
+          this.sql.exec(
+            "UPDATE threads SET status = 'waiting', updated_at = ?, data_json = ? WHERE id = ?",
+            nowIso,
+            JSON.stringify(th),
+            threadId
+          );
+        } catch {}
+      }
+    }
+
+    const revision = this.bumpRevision(nowIso);
+    this.broadcast({
+      type: "job_waiting_approval",
+      jobId,
+      threadId,
+      status: "waiting_approval",
+      revision,
+      pendingToolAction: pendingAction,
+      clarification,
+    });
+    this.addNotification({
+      kind: "worker_waiting",
+      threadId,
+      title: `Approval Required: ${pendingAction.rawToolName}`,
+      body: pendingAction.summary || "External write tool waiting for confirmation.",
+    });
+  }
+
+  async continueWorkerToolLoop({ jobId, kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, toolCalls, traceSteps = [], addedSources, round, maxRounds, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, citedSources = null, workspaceTokens = {} }) {
+    const threadRole = loopContents?.threadRole || "worker";
+    const mcpBundle = this.buildWorkerMcpToolBundle(threadRole);
+    const kbDeclarations = enableTools !== false && threadRole !== "side" ? getKbToolDeclarations() : [];
+    const wsDeclarations = enableTools !== false && threadRole !== "side" ? getWorkspaceToolDeclarations() : [];
+    const webDeclarations = enableTools !== false && threadRole !== "side" ? getWebRunnerToolDeclarations() : [];
+    const kbToolSet = new Set(KB_TOOL_NAMES);
+    const allToolDeclarations = [...kbDeclarations, ...wsDeclarations, ...webDeclarations, ...mcpBundle.declarations];
+    const activeContents = Array.isArray(loopContents.messages) ? [...loopContents.messages] : [...(loopContents || [])];
+    const records = Array.isArray(toolCalls) ? [...toolCalls] : [];
+    let traces = Array.isArray(traceSteps) ? [...traceSteps] : [];
+    const sources = Array.isArray(addedSources) ? [...addedSources] : [];
+    const toolCtx = {
+      topicScope: String(topicScope || ""),
+      defaultIntent: threadRole === "coordinator" || kind === "synthesize" ? "synth_verify" : "tutor",
+      filterEnabled: filterEnabled !== false,
+      workspaceTokens: workspaceTokens && typeof workspaceTokens === "object" ? workspaceTokens : {},
+      abortSignal: signal || null,
+      citedSources: Array.isArray(citedSources) ? citedSources.map((s) => ({ ...s })) : [...sources],
+    };
+    let lastMeta = { model: primaryModel, fallbackFrom: "", thinkingLevel: requestedLevel };
+
+    const upsertToolRecord = (rec) => {
+      const idx = records.findIndex((t) => t.id === rec.id);
+      if (idx >= 0) records[idx] = { ...records[idx], ...rec };
+      else records.push(rec);
+      traces = appendTraceStep(traces, rec, 40);
+      const now = Date.now();
+      this.sql.exec(
+        "UPDATE jobs SET tool_calls_json = ?, trace_steps_json = ?, added_sources_json = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+        JSON.stringify(records),
+        JSON.stringify(traces),
+        JSON.stringify(sources),
+        new Date(now).toISOString(),
+        now,
+        jobId
+      );
+      this.broadcast({ type: "job_tool_event", jobId, threadId, toolEvent: rec });
+    };
+
+    const runSingleKbCall = async (fc) => {
+      const callId = fc.id || makeUid("tc");
+      const layerHint = getKbToolLayerHint(fc.name);
+      upsertToolRecord({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: "running",
+        layerLabel: layerHint,
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+      try {
+        const exec = await this.executeWorkerKbTool(fc.name, fc.args, toolCtx);
+        if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
+          for (const src of exec.addedSources) {
+            sources.push(src);
+          }
+          this.broadcast({ type: "job_sources_append", jobId, threadId, sources: exec.addedSources });
+        }
+        upsertToolRecord({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: exec.toolResult?.error ? "error" : "done",
+          summary: exec.summary || fc.name,
+          layerLabel: exec.layerLabel || layerHint,
+          durationMs: Number(exec.durationMs || 0),
+          addedCiteKeys: (exec.addedSources || []).map((s) => s.citeKey).filter(Boolean),
+        });
+        return {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: exec.toolResult },
+          },
+        };
+      } catch (err) {
+        if (signal?.aborted || err?.name === "AbortError") throw err;
+        const msg = String(err?.message || "KB tool call failed");
+        upsertToolRecord({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: "error",
+          summary: msg.slice(0, 80),
+          layerLabel: layerHint,
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        return {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: { error: msg } },
+          },
+        };
+      }
+    };
+
+    const runSingleMcpCall = async (fc, decisionOverride = null) => {
+      const entry = mcpBundle.toolLookup.get(fc.name);
+      if (!entry) {
+        return {
+          functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { error: `Tool "${fc.name}" unavailable on Edge Worker` } } },
+        };
+      }
+      const { connectorRow, tool } = entry;
+      const callId = fc.id || makeUid("tc");
+      const t0 = Date.now();
+
+      if (decisionOverride && !decisionOverride.approved) {
+        upsertToolRecord({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: "error",
+          summary: `Denied: ${connectorRow.name} · ${tool.name}`,
+          layerLabel: `MCP Write · ${connectorRow.name}`,
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        return {
+          functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { denied: true, reason: "Denied by student in Wait/Steer banner" } } },
+        };
+      }
+
+      const finalArgs = decisionOverride?.args && typeof decisionOverride.args === "object" && !Array.isArray(decisionOverride.args)
+        ? decisionOverride.args
+        : fc.args;
+      upsertToolRecord({
+        id: callId,
+        name: fc.name,
+        args: finalArgs,
+        status: "running",
+        layerLabel: `MCP · ${connectorRow.name}`,
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+
+      try {
+        const rawRes = await this.executeWorkerMcpTool(connectorRow, tool.name, finalArgs);
+        const textBlocks = (Array.isArray(rawRes?.content) ? rawRes.content : [])
+          .filter((b) => b?.type === "text" && b.text)
+          .map((b) => String(b.text));
+        const textSummary = textBlocks.join("\n\n").slice(0, 10000) || JSON.stringify(rawRes ?? {});
+        const nextIdx = sources.length + 1;
+        const citeKey = `M${nextIdx}`;
+        const src = {
+          citeKey,
+          id: `mcp-${sanitizeMcpId(connectorRow.name)}-${sanitizeMcpId(tool.name)}-${sources.length}`,
+          title: `${connectorRow.name}: ${tool.name}`,
+          category: `MCP · ${connectorRow.name}`,
+          url: "",
+          relPath: "",
+          text: textSummary,
+        };
+        if (!rawRes?.isError && textSummary) {
+          sources.push(src);
+          this.broadcast({ type: "job_sources_append", jobId, threadId, sources: [src] });
+        }
+        upsertToolRecord({
+          id: callId,
+          name: fc.name,
+          args: finalArgs,
+          status: rawRes?.isError ? "error" : "done",
+          summary: `${connectorRow.name}: ${tool.name} [${citeKey}]`,
+          layerLabel: `MCP · ${connectorRow.name}`,
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [citeKey],
+        });
+        return {
+          functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { ok: !rawRes?.isError, citeKey, content: textSummary } } },
+        };
+      } catch (err) {
+        const msg = String(err?.message || "MCP call failed");
+        upsertToolRecord({
+          id: callId,
+          name: fc.name,
+          args: finalArgs,
+          status: "error",
+          summary: msg.slice(0, 80),
+          layerLabel: `MCP · ${connectorRow.name}`,
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { error: msg } } },
+        };
+      }
+    };
+
+    const runSingleWorkspaceOrWebCall = async (fc, decisionOverride = null) => {
+      const callId = fc.id || makeUid("tc");
+      const t0 = Date.now();
+
+      if (decisionOverride && !decisionOverride.approved) {
+        upsertToolRecord({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: "error",
+          summary: `Denied: ${fc.name}`,
+          layerLabel: isWorkspaceTool(fc.name) ? "Workspace Write" : "Browser Action",
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        return {
+          functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { denied: true, reason: "Denied by student in approval gate" } } },
+        };
+      }
+
+      const finalArgs = decisionOverride?.args && typeof decisionOverride.args === "object" && !Array.isArray(decisionOverride.args)
+        ? decisionOverride.args
+        : (fc.args || {});
+
+      upsertToolRecord({
+        id: callId,
+        name: fc.name,
+        args: finalArgs,
+        status: "running",
+        layerLabel: isWorkspaceTool(fc.name) ? "Google Workspace" : "Web · Fetch",
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+
+      if (isWorkspaceTool(fc.name)) {
+        const exec = await executeWorkspaceTool({
+          toolName: fc.name,
+          args: finalArgs,
+          tokensMap: toolCtx.workspaceTokens || {},
+          topicScope: toolCtx.topicScope || "",
+          citedSources: toolCtx.citedSources,
+          confirmed: Boolean(decisionOverride?.approved && isWorkspaceWriteTool(fc.name)),
+          signal,
+          getWeakRadar: async () => {
+            const rOut = await this.executeWorkerKbTool("get_weak_radar_and_clusters", {}, toolCtx);
+            return {
+              topTopics: rOut?.toolResult?.recurringWeakTopics || [],
+              mistakes: rOut?.toolResult?.recentMistakes || [],
+            };
+          },
+        });
+        toolCtx.citedSources = exec.allSources || toolCtx.citedSources;
+        if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
+          for (const src of exec.addedSources) sources.push(src);
+          this.broadcast({ type: "job_sources_append", jobId, threadId, sources: exec.addedSources });
+        }
+        upsertToolRecord({
+          id: callId,
+          name: fc.name,
+          args: finalArgs,
+          status: exec.toolResult?.error ? "error" : "done",
+          summary: exec.summary,
+          layerLabel: exec.layerLabel,
+          durationMs: exec.durationMs || (Date.now() - t0),
+          addedCiteKeys: (exec.addedSources || []).map((s) => s.citeKey).filter(Boolean),
+        });
+        return {
+          functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: exec.toolResult } },
+        };
+      }
+
+      if (fc.name === "web_browse_extract") {
+        try {
+          const webRes = await fetchWorkerPublicHtml(finalArgs?.url, {
+            maxChars: Number(finalArgs?.maxChars) || 12000,
+            signal,
+            allowLoopbackForTest: this.env.ALLOW_LOCAL_MCP_TEST === "1",
+          });
+          const cited = formatWebCitationSource({
+            url: webRes.url,
+            title: webRes.title,
+            text: webRes.textMarkdown,
+            runner: "http-fallback",
+            existingSources: toolCtx.citedSources,
+          });
+          toolCtx.citedSources = cited.allSources;
+          if (cited.addedSources.length > 0) {
+            for (const src of cited.addedSources) sources.push(src);
+            this.broadcast({ type: "job_sources_append", jobId, threadId, sources: cited.addedSources });
+          }
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: finalArgs,
+            status: "done",
+            summary: `Web (edge): ${String(webRes.title || webRes.url).slice(0, 36)}${cited.citeKey ? ` [${cited.citeKey}]` : ""}`,
+            layerLabel: "Web · Edge Fetch",
+            durationMs: Date.now() - t0,
+            addedCiteKeys: cited.addedSources.map((s) => s.citeKey).filter(Boolean),
+          });
+          return {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: {
+                result: {
+                  ok: true,
+                  citeKey: cited.citeKey,
+                  url: webRes.url,
+                  title: webRes.title,
+                  runner: "http-fallback",
+                  content: webRes.textMarkdown,
+                  interactiveElements: webRes.interactiveElements?.slice(0, 10) || [],
+                },
+              },
+            },
+          };
+        } catch (webErr) {
+          const msg = String(webErr?.message || "Edge web fetch failed");
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: finalArgs,
+            status: "error",
+            summary: msg.slice(0, 72),
+            layerLabel: "Web · Edge Fetch",
+            durationMs: Date.now() - t0,
+            addedCiteKeys: [],
+          });
+          return {
+            functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { error: msg } } },
+          };
+        }
+      }
+
+      // Interactive browser steps cannot click/type in pure Worker edge mode
+      const msg = "Live interactive browser clicks/fills require the local Express Chromium runner; use read extraction on Edge.";
+      upsertToolRecord({
+        id: callId,
+        name: fc.name,
+        args: finalArgs,
+        status: "error",
+        summary: "Requires Express Playwright runner",
+        layerLabel: "Browser · Fallback",
+        durationMs: Date.now() - t0,
+        addedCiteKeys: [],
+      });
+      return {
+        functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { ok: false, runner: "http-fallback", error: msg } } },
+      };
+    };
+
+    const handleCallsBatch = async (callsList, curRound, initialParts = [], firstDecision = null) => {
+      const responseParts = [...initialParts];
+      for (let i = 0; i < callsList.length; i++) {
+        const fc = callsList[i];
+        const entry = mcpBundle.toolLookup.get(fc.name);
+        const isFirstResumed = i === 0 && Boolean(firstDecision);
+        const isMcpWrite = Boolean(entry && entry.accessLevel === "write");
+        const isWsWrite = isWorkspaceWriteTool(fc.name);
+        const isWebWrite = isWebInteractiveTool(fc.name);
+
+        if (!isFirstResumed && (isMcpWrite || isWsWrite || isWebWrite)) {
+          const callId = fc.id || makeUid("tc");
+          const approvalId = makeUid("appr");
+          let pendingAction;
+          let waitLayer = "";
+          let waitSummary = "";
+          if (isMcpWrite) {
+            pendingAction = {
+              approvalId,
+              callId,
+              serverId: entry.connectorRow.id,
+              serverName: entry.connectorRow.name,
+              toolName: fc.name,
+              rawToolName: entry.tool.name,
+              args: fc.args,
+              inputSchema: entry.tool.inputSchema || { type: "object", properties: {} },
+              summary: `${entry.connectorRow.name} → ${entry.tool.name}(${JSON.stringify(fc.args || {}).slice(0, 120)})`,
+              jobId,
+              runtime: "worker",
+            };
+            waitLayer = `MCP Write · ${entry.connectorRow.name}`;
+            waitSummary = `Awaiting approval: ${entry.connectorRow.name} · ${entry.tool.name}`;
+          } else if (isWsWrite) {
+            const reqObj = buildWorkspaceWriteApprovalRequest({
+              approvalId,
+              callId,
+              toolName: fc.name,
+              args: fc.args || {},
+              topicScope: toolCtx.topicScope || "",
+              jobId,
+              runtime: "worker",
+            });
+            pendingAction = reqObj.pendingToolAction;
+            waitLayer = `Workspace Write · ${pendingAction.slotLabel}`;
+            waitSummary = `Awaiting Workspace approval: ${pendingAction.slotLabel} · ${fc.name}`;
+          } else {
+            const reqObj = buildWebInteractiveApprovalRequest({
+              approvalId,
+              callId,
+              args: fc.args || {},
+              jobId,
+              runtime: "worker",
+            });
+            pendingAction = reqObj.pendingToolAction;
+            waitLayer = "Browser Action · HITL";
+            waitSummary = `Awaiting Browser approval: ${fc.args?.action || "step"}`;
+          }
+
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: fc.args,
+            status: "waiting_approval",
+            summary: waitSummary,
+            layerLabel: waitLayer,
+            durationMs: 0,
+            addedCiteKeys: [],
+          });
+          await this.pauseWorkerJobForApproval({
+            jobId,
+            threadId,
+            targetNodeId,
+            meta: lastMeta,
+            toolCalls: records,
+            addedSources: sources,
+            pendingAction,
+            pausedState: {
+              kind,
+              threadId,
+              targetNodeId,
+              primaryModel,
+              fallbackModels,
+              requestedLevel,
+              workerOffset,
+              systemInstruction,
+              threadRole,
+              topicScope: toolCtx.topicScope,
+              filterEnabled: toolCtx.filterEnabled,
+              enableTools: enableTools !== false,
+              citedSources: toolCtx.citedSources,
+              loopContents: activeContents,
+              pendingCall: fc,
+              remainingCalls: callsList.slice(i + 1),
+              completedResponseParts: responseParts,
+              toolCalls: records,
+              traceSteps: traces,
+              addedSources: sources,
+              round: curRound,
+              maxRounds,
+            },
+          });
+          return { paused: true };
+        }
+        let outPart;
+        if (kbToolSet.has(fc.name)) {
+          outPart = await runSingleKbCall(fc);
+        } else if (isWorkspaceTool(fc.name) || fc.name === "web_browse_extract" || isWebInteractiveTool(fc.name)) {
+          outPart = await runSingleWorkspaceOrWebCall(fc, isFirstResumed ? firstDecision : null);
+        } else {
+          outPart = await runSingleMcpCall(fc, isFirstResumed ? firstDecision : null);
+        }
+        responseParts.push(outPart);
+      }
+      activeContents.push({ role: "user", parts: responseParts });
+      return { paused: false };
+    };
+
+    if (pendingCall) {
+      const batchRes = await handleCallsBatch([pendingCall, ...remainingCalls], round, completedResponseParts, forceDecision);
+      if (batchRes.paused) return { paused: true };
+      round += 1;
+    }
+
+    for (let r = round; r < maxRounds; r++) {
+      if (signal?.aborted) throw new Error("Cancelled by user");
+      const gen = await this.callGeminiGenerateWithTools({
+        env: this.env,
+        model: primaryModel,
+        fallbackModels,
+        requestedLevel,
+        contents: activeContents,
+        systemInstruction,
+        toolDeclarations: allToolDeclarations,
+        signal,
+      });
+      lastMeta = { model: gen.model, fallbackFrom: gen.fallbackFrom, thinkingLevel: gen.thinkingLevel };
+      this.broadcast({ type: "job_meta", jobId, threadId, meta: lastMeta });
+
+      if (gen.functionCalls.length > 0 && r < maxRounds - 1) {
+        if (gen.content) activeContents.push(gen.content);
+        const batchRes = await handleCallsBatch(gen.functionCalls, r, [], null);
+        if (batchRes.paused) return { paused: true };
+        continue;
+      }
+
+      if (gen.text) {
+        this.broadcast({ type: "job_chunk", jobId, threadId, chunk: gen.text });
+        await this.settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText: gen.text, meta: lastMeta, addedSources: sources });
+        return { paused: false };
+      }
+      break;
+    }
+
+    let fullText = "";
+    const streamMeta = await streamGeminiJob({
+      env: this.env,
+      contents: activeContents,
+      systemInstruction,
+      primaryModel,
+      fallbackModels,
+      requestedThinkingLevel: requestedLevel,
+      workerOffset,
+      signal,
+      onMeta: (m) => this.broadcast({ type: "job_meta", jobId, threadId, meta: m }),
+      onChunk: (chunk) => {
+        if (fullText.length < MAX_JOB_TEXT_CHARS) fullText += chunk.slice(0, MAX_JOB_TEXT_CHARS - fullText.length);
+        this.broadcast({ type: "job_chunk", jobId, threadId, chunk });
+      },
+    });
+    await this.settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText, meta: streamMeta, addedSources: sources });
+    return { paused: false };
+  }
+
+  async runBackgroundGeminiJob(jobId, body, signal, workspaceTokens = {}) {
+    const kind = body.kind === "synthesize" ? "synthesize" : "chat";
+    const threadId = String(body.threadId || "").trim();
+    const targetNodeId = String(body.targetNodeId || "").trim();
+    const primaryModel = String(body.primaryModel || body.model || DEFAULT_PRIMARY_TEXT_MODEL).trim();
+    const requestedLevel = String(body.thinkingLevel || "HIGH").trim().toUpperCase();
+    const fallbackModels = Array.isArray(body.fallbackModels) ? body.fallbackModels : DEFAULT_FALLBACK_TEXT_MODELS;
+    const threadRole = body.threadRole === "coordinator" ? "coordinator" : body.threadRole === "side" ? "side" : "worker";
+    const topicScope = String(body.topicScope || "").trim().slice(0, 120);
+    const filterEnabled = body.filterEnabled !== false;
+    const initialSources = Array.isArray(body.sources) ? body.sources : [];
+    const enableTools = kind === "synthesize"
+      ? body.enableTools === true
+      : (body.enableTools !== false && threadRole !== "side");
+
+    let contents;
+    let systemInstruction = "";
+    if (kind === "synthesize") {
+      const promptText = String(body.promptText || "").trim().slice(0, 40000);
+      contents = [{ role: "user", parts: [{ text: promptText }] }];
+      systemInstruction = [
+        "You are the Chief-of-Staff Project Coordinator for an SBI PO 2027 study workspace.",
+        "Synthesize worker outputs into one structured study brief with prioritized next drills.",
+        enableTools ? `\n${buildToolInstructionsSection("coordinator")}` : "",
+        body.instructions ? `\n### Project Instructions\n${String(body.instructions).slice(0, 8000)}` : "",
+        body.projectMemory ? `\n### Shared Project Memory\n${String(body.projectMemory).slice(0, 6000)}` : "",
+      ].filter(Boolean).join("\n");
+    } else {
+      const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+      contents = rawMessages
+        .slice(-16)
+        .map((m) => ({
+          role: m?.role === "model" ? "model" : "user",
+          parts: [{ text: String(m?.text || "").slice(0, 16000) }],
+        }))
+        .filter((m) => m.parts[0].text.trim().length > 0);
+      while (contents.length && contents[0].role === "model") contents.shift();
+      while (contents.length && contents[contents.length - 1].role === "model") contents.pop();
+      const lastUserText = [...contents].reverse().find((m) => m.role === "user")?.parts?.[0]?.text || "";
+      const conflicts = initialSources.length
+        ? detectCrossSourceContradictions(initialSources, lastUserText, { ignoreQueryFilter: !lastUserText, maxConflicts: 4 })
+        : [];
+      systemInstruction = buildTutorSystemInstruction({
+        instructions: body.instructions || this.getMeta("instructions", ""),
+        projectMemory: body.projectMemory || this.getMeta("projectMemory", ""),
+        sources: initialSources,
+        conflicts,
+        threadRole,
+        preferArtifact: Boolean(body.preferArtifact),
+        toolsEnabled: enableTools,
+      });
+    }
+
+    const mcpBundle = enableTools
+      ? this.buildWorkerMcpToolBundle(threadRole)
+      : { declarations: [], toolLookup: new Map() };
+    const kbDeclarations = enableTools ? getKbToolDeclarations() : [];
+
+    if (enableTools || mcpBundle.declarations.length > 0) {
+      try {
+        await this.continueWorkerToolLoop({
+          jobId,
+          kind,
+          threadId,
+          targetNodeId,
+          primaryModel,
+          fallbackModels,
+          requestedLevel,
+          workerOffset: Number(body.workerIndex || 0),
+          systemInstruction,
+          loopContents: { messages: contents, threadRole },
+          toolCalls: [],
+          traceSteps: [],
+          addedSources: [],
+          round: 0,
+          maxRounds: 4,
+          signal,
+          topicScope,
+          filterEnabled,
+          enableTools,
+          citedSources: initialSources.map((s) => ({ ...s })),
+          workspaceTokens,
+        });
+      } catch (err) {
+        const now = Date.now();
+        const nowIso = new Date(now).toISOString();
+        const rows = this.sql.exec("SELECT status FROM jobs WHERE job_id = ?", jobId).toArray();
+        const isCancelled = rows[0]?.status === "cancelled" || signal?.aborted;
+        if (!isCancelled) {
+          const msg = String(err?.message || "Background Gemini tool job failed").slice(0, 1200);
+          this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, nowIso, now, jobId);
+          this.broadcast({ type: "job_error", jobId, threadId, error: msg });
+        }
+      } finally {
+        this.activeJobControllers.delete(jobId);
+      }
+      return;
+    }
+
+    let fullText = "";
+    let lastFlushMs = 0;
+    const flushText = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastFlushMs < 350) return;
+      lastFlushMs = now;
+      this.sql.exec(
+        "UPDATE jobs SET text = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ? AND status = 'running'",
+        fullText.slice(0, MAX_JOB_TEXT_CHARS),
+        new Date(now).toISOString(),
+        now,
+        jobId
+      );
+    };
+
+    try {
+      const meta = await streamGeminiJob({
+        env: this.env,
+        contents,
+        systemInstruction,
+        primaryModel,
+        fallbackModels,
+        requestedThinkingLevel: requestedLevel,
+        workerOffset: Number(body.workerIndex || 0),
+        signal,
+        onMeta: (m) => {
+          const now = Date.now();
+          this.sql.exec(
+            "UPDATE jobs SET model_used = ?, fallback_from = ?, effective_thinking_level = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+            String(m.model || ""),
+            String(m.fallbackFrom || ""),
+            String(m.thinkingLevel || ""),
+            new Date(now).toISOString(),
+            now,
+            jobId
+          );
+          this.broadcast({ type: "job_meta", jobId, threadId, meta: m });
+        },
+        onChunk: (chunk) => {
+          if (fullText.length < MAX_JOB_TEXT_CHARS) {
+            fullText += chunk.slice(0, MAX_JOB_TEXT_CHARS - fullText.length);
+          }
+          flushText(false);
+          this.broadcast({ type: "job_chunk", jobId, threadId, chunk });
+        },
+      });
+
+      await this.settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText, meta, addedSources: [] });
+    } catch (err) {
+      const now = Date.now();
+      const nowIso = new Date(now).toISOString();
+      const rows = this.sql.exec("SELECT status FROM jobs WHERE job_id = ?", jobId).toArray();
+      const isCancelled = rows[0]?.status === "cancelled" || signal?.aborted;
+      if (!isCancelled) {
+        const msg = String(err?.message || "Background Gemini job failed").slice(0, 1200);
+        this.sql.exec(
+          "UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+          msg,
+          nowIso,
+          now,
+          jobId
+        );
+        this.broadcast({ type: "job_error", jobId, threadId, error: msg });
+        this.addNotification({
+          kind: "worker_error",
+          threadId,
+          title: "Background Job Failed",
+          body: msg.slice(0, 160),
+        });
+      }
+    } finally {
+      this.activeJobControllers.delete(jobId);
+    }
+  }
+
+  async appendTracksToVault(newTags, nowIso) {
+    if (!newTags?.length) return;
+    try {
+      const curResp = await callB2Vault(this.env, "workspace/tracks.json", { method: "GET" });
+      let existing = [];
+      if (curResp && curResp.ok) {
+        const parsed = await curResp.json().catch(() => null);
+        if (Array.isArray(parsed?.tracks)) existing = parsed.tracks;
+      }
+      const seen = new Set(existing.map((e) => e.tag));
+      for (const tag of newTags) {
+        if (!seen.has(tag)) {
+          seen.add(tag);
+          existing.unshift({ tag, recordedAt: nowIso });
+        }
+      }
+      const payload = JSON.stringify({ updatedAt: nowIso, tracks: existing.slice(0, 500) });
+      await callB2Vault(this.env, "workspace/tracks.json", {
+        method: "PUT",
+        body: payload,
+        contentType: "application/json; charset=utf-8",
+      });
+    } catch {}
+  }
+
+  async runCronDailyBrief() {
+    const today = new Date().toISOString().slice(0, 10);
+    const nowIso = new Date().toISOString();
+
+    let tracksSummary = "";
+    let notesSummary = "";
+    let hotCoreExcerpt = "";
+
+    try {
+      const trResp = await callB2Vault(this.env, "workspace/tracks.json", { method: "GET" });
+      if (trResp?.ok) {
+        const data = await trResp.json().catch(() => null);
+        if (Array.isArray(data?.tracks) && data.tracks.length) {
+          tracksSummary = data.tracks.slice(0, 12).map((t) => t.tag).join("\n");
+        }
+      }
+    } catch {}
+
+    try {
+      const ntResp = await callB2Vault(this.env, "workspace/notes.json", { method: "GET" });
+      if (ntResp?.ok) {
+        const data = await ntResp.json().catch(() => null);
+        if (Array.isArray(data?.notes) && data.notes.length) {
+          notesSummary = data.notes
+            .slice(0, 8)
+            .map((n) => `- [${n.subject || "Study"}] ${n.title}: ${String(n.content || "").slice(0, 240)}`)
+            .join("\n");
+        }
+      }
+    } catch {}
+
+    let scheduleDigestSummary = "";
+    try {
+      const sdResp = await callB2Vault(this.env, "workspace/schedule_digest.json", { method: "GET" });
+      if (sdResp?.ok) {
+        const sd = await sdResp.json().catch(() => null);
+        if (sd && typeof sd === "object") {
+          scheduleDigestSummary = JSON.stringify(sd).slice(0, 2400);
+        }
+      }
+    } catch {}
+    if (!scheduleDigestSummary) {
+      const metaDigest = this.getMeta("scheduleDigestJson", "");
+      if (metaDigest) scheduleDigestSummary = metaDigest.slice(0, 2400);
+    }
+
+    const pagesBase = String(this.env.PAGES_ORIGIN || DEFAULT_PAGES_ORIGIN).replace(/\/+$/, "");
+    const fetcher = typeof this.env.__FETCH_PAGES === "function" ? this.env.__FETCH_PAGES : fetch;
+    try {
+      const hc = await fetcher(`${pagesBase}/_ai_bundles/hot-core.md`);
+      if (hc.ok) {
+        hotCoreExcerpt = (await hc.text()).slice(0, 8000);
+      }
+    } catch {}
+
+    const promptText = [
+      `Generate a concise Scheduled Daily Study Brief for ${today} (SBI PO 2027).`,
+      "Focus on recurring traps from recent [TRACK] logs, custom notes, Shared Project Memory, and today's calendar/tasks schedule digest, plus 3 crisp warm-up drills.",
+      tracksSummary ? `\n### Recent [TRACK] Mistake Logs\n${tracksSummary}` : "",
+      notesSummary ? `\n### Custom Notes\n${notesSummary}` : "",
+      scheduleDigestSummary ? `\n### Study Schedule Digest (Google Calendar & Tasks)\n${scheduleDigestSummary}` : "",
+      hotCoreExcerpt ? `\n### Hot Core Study Context\n${hotCoreExcerpt}` : "",
+    ].filter(Boolean).join("\n");
+
+    const cronSystem = buildTutorSystemInstruction({
+      instructions: this.getMeta("instructions", ""),
+      projectMemory: this.getMeta("projectMemory", ""),
+      sources: [],
+      threadRole: "coordinator",
+      preferArtifact: true,
+      toolsEnabled: true,
+    });
+
+    const cronMcp = this.buildWorkerMcpToolBundle("coordinator");
+    const cronReadDecls = [
+      ...getKbToolDeclarations(),
+      ...cronMcp.declarations.filter((d) => cronMcp.toolLookup.get(d.name)?.accessLevel === "read"),
+    ];
+    const cronContents = [{ role: "user", parts: [{ text: promptText }] }];
+
+    let briefText = "";
+    let meta = { model: DEFAULT_PRIMARY_TEXT_MODEL, fallbackFrom: "", thinkingLevel: "HIGH" };
+    for (let step = 0; step < 3; step++) {
+      const gen = await this.callGeminiGenerateWithTools({
+        env: this.env,
+        model: DEFAULT_PRIMARY_TEXT_MODEL,
+        fallbackModels: DEFAULT_FALLBACK_TEXT_MODELS,
+        requestedLevel: "HIGH",
+        contents: cronContents,
+        systemInstruction: cronSystem,
+        toolDeclarations: cronReadDecls,
+      });
+      meta = { model: gen.model, fallbackFrom: gen.fallbackFrom, thinkingLevel: gen.thinkingLevel };
+      if (gen.functionCalls?.length && step < 2) {
+        if (gen.content) cronContents.push(gen.content);
+        const respParts = [];
+        for (const fc of gen.functionCalls) {
+          if (KB_TOOL_NAMES.includes(fc.name)) {
+            const out = await this.executeWorkerKbTool(fc.name, fc.args, { defaultIntent: "synth_verify", filterEnabled: true });
+            respParts.push({ functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: out.toolResult } } });
+          } else {
+            const entry = cronMcp.toolLookup.get(fc.name);
+            if (entry && entry.accessLevel === "read") {
+              const out = await this.executeWorkerMcpTool(entry.connectorRow, entry.tool.name, fc.args).catch((e) => ({ isError: true, content: [{ type: "text", text: e.message }] }));
+              respParts.push({ functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: out } } });
+            }
+          }
+        }
+        cronContents.push({ role: "user", parts: respParts });
+        continue;
+      }
+      if (gen.text) {
+        briefText = gen.text;
+        break;
+      }
+    }
+    if (!briefText) {
+      meta = await streamGeminiJob({
+        env: this.env,
+        contents: cronContents,
+        systemInstruction: cronSystem,
+        primaryModel: DEFAULT_PRIMARY_TEXT_MODEL,
+        fallbackModels: DEFAULT_FALLBACK_TEXT_MODELS,
+        requestedThinkingLevel: "HIGH",
+        onChunk: (c) => { briefText += c; },
+      });
+    }
+
+    const threadId = `cron-brief-${today}`;
+    const uId = makeUid("u");
+    const mId = makeUid("m");
+    const threadObj = {
+      id: threadId,
+      title: `Daily Cron Brief (${today})`,
+      role: "worker",
+      status: "ready_review",
+      pinned: true,
+      parentId: "thread-coordinator",
+      topicScope: "",
+      unread: true,
+      updatedAt: today,
+      activeRootId: uId,
+      nodes: [
+        { id: uId, parentId: null, role: "user", text: `Scheduled daily brief for ${today}`, activeChildId: mId },
+        { id: mId, parentId: uId, role: "model", text: briefText, modelUsed: meta.model, effectiveThinkingLevel: meta.thinkingLevel, activeChildId: "" },
+      ],
+      sideMessages: [],
+    };
+
+    this.sql.exec(
+      "INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, 'worker', 'ready_review', 1, -1, ?, ?) ON CONFLICT(id) DO UPDATE SET status='ready_review', pinned=1, updated_at=excluded.updated_at, data_json=excluded.data_json",
+      threadId,
+      nowIso,
+      JSON.stringify(threadObj)
+    );
+
+    const revision = this.bumpRevision(nowIso);
+    const briefDoc = JSON.stringify({ date: today, generatedAt: nowIso, model: meta.model, briefText });
+    await callB2Vault(this.env, `workspace/briefs/${today}.json`, {
+      method: "PUT",
+      body: briefDoc,
+      contentType: "application/json; charset=utf-8",
+    });
+
+    // Also store a daily workspace snapshot in B2
+    const snapshotJson = JSON.stringify(this.getFullState());
+    await callB2Vault(this.env, `workspace/snapshots/${today}.json`, {
+      method: "PUT",
+      body: snapshotJson,
+      contentType: "application/json; charset=utf-8",
+    });
+
+    this.broadcast({ type: "cron_brief_ready", date: today, threadId, revision });
+    this.addNotification({
+      kind: "cron_brief",
+      threadId,
+      title: `Daily Study Brief Ready (${today})`,
+      body: "Scheduled Coordinator synthesis finished and saved to workspace & B2.",
+    });
+
+    return { ok: true, date: today, threadId, revision };
+  }
+
+  async fetch(request) {
+    this.ensureSchema();
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+
+    const issueSessionCookie = async (method, label = "") => {
+      const nowMs = Date.now();
+      const sid = randomTokenBase64Url(16);
+      const expiresAtMs = nowMs + DEFAULT_SESSION_TTL_MS;
+      this.sql.exec(
+        "INSERT INTO sessions (id, method, label, expires_at_ms, created_at) VALUES (?, ?, ?, ?, ?)",
+        sid,
+        String(method || "passcode"),
+        String(label || "").slice(0, 64),
+        expiresAtMs,
+        new Date(nowMs).toISOString()
+      );
+      this.sql.exec("DELETE FROM sessions WHERE expires_at_ms < ?", nowMs);
+      const token = await createSignedSessionToken(
+        { sid, sub: "workspace-owner", method, label },
+        this.getCookieSigningSecret(),
+        DEFAULT_SESSION_TTL_MS,
+        nowMs
+      );
+      return { token, expiresAtMs, cookieHeader: formatSessionCookieHeader(token, { isSecure: url.protocol === "https:" || url.hostname === "localhost" || url.hostname === "127.0.0.1" }) };
+    };
+
+    const allowedOriginsList = [
+      url.origin,
+      ...DEFAULT_ALLOWED_ORIGINS,
+      ...String(this.env.ALLOWED_ORIGINS || "").split(/[\s,]+/).filter(Boolean),
+    ];
+
+    // Auth & Passkey endpoints (public entrypoints + session-authenticated passkey management)
+    if (pathname === "/api/edge/auth/status" && request.method === "GET") {
+      const hasEnvSecret = Boolean(String(this.env.WORKSPACE_AUTH_SECRET || "").trim());
+      const passcodeHash = this.getMeta("passcodeHash", "");
+      const passkeyCount = this.sql.exec("SELECT COUNT(*) AS cnt FROM passkeys").toArray()[0]?.cnt || 0;
+      const cookies = parseCookieHeader(request.headers.get("Cookie") || "");
+      const tok = cookies[SESSION_COOKIE_NAME] || "";
+      let authenticated = false;
+      let method = "";
+      let expiresAtMs = 0;
+      if (tok) {
+        const ver = await verifySignedSessionToken(tok, this.getCookieSigningSecret());
+        if (ver.ok) {
+          const rows = this.sql.exec("SELECT id, method, expires_at_ms FROM sessions WHERE id = ? AND expires_at_ms >= ?", ver.payload.sid, Date.now()).toArray();
+          if (rows.length) {
+            authenticated = true;
+            method = rows[0].method;
+            expiresAtMs = Number(rows[0].expires_at_ms);
+          }
+        }
+      }
+      return jsonRes({
+        ok: true,
+        authenticated,
+        method,
+        expiresAtMs,
+        needsBootstrap: !hasEnvSecret && !passcodeHash,
+        passkeyCount: Number(passkeyCount),
+      });
+    }
+
+    if (pathname === "/api/edge/auth/bootstrap" && request.method === "POST") {
+      const hasEnvSecret = Boolean(String(this.env.WORKSPACE_AUTH_SECRET || "").trim());
+      if (hasEnvSecret || this.getMeta("passcodeHash", "")) {
+        return jsonRes({ error: "Workspace passcode is already configured." }, 409);
+      }
+      const body = await request.json().catch(() => ({}));
+      const passcode = String(body.passcode || "");
+      if (passcode.length < 6) return jsonRes({ error: "Passcode must be at least 6 characters." }, 400);
+      const hash = await hashPasscode(passcode);
+      this.setMeta("passcodeHash", hash);
+      const sess = await issueSessionCookie("passcode", body.label || "Initial Browser");
+      return new Response(JSON.stringify({ ok: true, authenticated: true, expiresAtMs: sess.expiresAtMs, sessionToken: sess.token }), {
+        status: 201,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Set-Cookie": sess.cookieHeader },
+      });
+    }
+
+    if (pathname === "/api/edge/auth/login" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const passcode = String(body.passcode || "");
+      const envSecret = String(this.env.WORKSPACE_AUTH_SECRET || "").trim();
+      const storedHash = this.getMeta("passcodeHash", "");
+      if (!envSecret && !storedHash) {
+        return jsonRes({ error: "Workspace not initialized yet. Claim passcode first.", needsBootstrap: true }, 400);
+      }
+      const valid = envSecret ? await constantTimeEqual(passcode, envSecret) : await verifyPasscodeHash(passcode, storedHash);
+      if (!valid) return jsonRes({ error: "Incorrect workspace passcode." }, 401);
+      const sess = await issueSessionCookie("passcode", body.label || "Browser Session");
+      return new Response(JSON.stringify({ ok: true, authenticated: true, expiresAtMs: sess.expiresAtMs, sessionToken: sess.token }), {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Set-Cookie": sess.cookieHeader },
+      });
+    }
+
+    if (pathname === "/api/edge/auth/logout" && request.method === "POST") {
+      const cookies = parseCookieHeader(request.headers.get("Cookie") || "");
+      const tok = cookies[SESSION_COOKIE_NAME] || "";
+      if (tok) {
+        const ver = await verifySignedSessionToken(tok, this.getCookieSigningSecret());
+        if (ver.ok) this.sql.exec("DELETE FROM sessions WHERE id = ?", ver.payload.sid);
+      }
+      return new Response(JSON.stringify({ ok: true, authenticated: false }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Set-Cookie": formatSessionCookieHeader("", { clear: true, isSecure: url.protocol === "https:" || url.hostname === "localhost" || url.hostname === "127.0.0.1" }),
+        },
+      });
+    }
+
+    if (pathname === "/api/edge/auth/passkey/login-options" && request.method === "POST") {
+      const challenge = randomTokenBase64Url(32);
+      const nowMs = Date.now();
+      this.sql.exec("DELETE FROM auth_challenges WHERE expires_at_ms < ?", nowMs);
+      this.sql.exec("INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'login', ?, '{}')", challenge, nowMs + 180_000);
+      const creds = this.sql.exec("SELECT credential_id, transports_json FROM passkeys").toArray();
+      return jsonRes({
+        ok: true,
+        challenge,
+        rpId: url.hostname,
+        allowCredentials: creds.map((c) => {
+          let transports = [];
+          try { transports = JSON.parse(c.transports_json || "[]"); } catch {}
+          return { id: c.credential_id, type: "public-key", transports };
+        }),
+      });
+    }
+
+    if (pathname === "/api/edge/auth/passkey/login-verify" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const credentialId = String(body.id || body.rawId || "").trim();
+      const challenge = String(body.challenge || "").trim();
+      const chRows = this.sql.exec("SELECT * FROM auth_challenges WHERE challenge = ? AND kind = 'login' AND expires_at_ms >= ?", challenge, Date.now()).toArray();
+      if (!chRows.length) return jsonRes({ error: "Expired or invalid passkey challenge." }, 400);
+      this.sql.exec("DELETE FROM auth_challenges WHERE challenge = ?", challenge);
+      const pkRows = this.sql.exec("SELECT * FROM passkeys WHERE credential_id = ?", credentialId).toArray();
+      if (!pkRows.length) return jsonRes({ error: "Passkey credential not registered." }, 401);
+      const pk = pkRows[0];
+      const resp = body.response || {};
+      const ver = await verifyPasskeyAssertionResponse({
+        clientDataJSONB64U: resp.clientDataJSON,
+        authenticatorDataB64U: resp.authenticatorData,
+        signatureB64U: resp.signature,
+        expectedChallenge: challenge,
+        expectedOrigins: allowedOriginsList,
+        expectedRpIds: [url.hostname, "localhost", "127.0.0.1"],
+        publicKeySpki: pk.public_key_spki,
+        algorithm: Number(pk.algorithm || -7),
+        previousSignCount: Number(pk.sign_count || 0),
+      });
+      if (!ver.ok) return jsonRes({ error: ver.error || "Passkey assertion failed." }, 401);
+      this.sql.exec("UPDATE passkeys SET sign_count = ? WHERE credential_id = ?", ver.signCount, credentialId);
+      const sess = await issueSessionCookie("passkey", pk.label || "Passkey");
+      return new Response(JSON.stringify({ ok: true, authenticated: true, method: "passkey", expiresAtMs: sess.expiresAtMs, sessionToken: sess.token }), {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Set-Cookie": sess.cookieHeader },
+      });
+    }
+
+    // Webhook trigger endpoint (secret-authenticated per routine)
+    const webhookMatch = pathname.match(/^\/api\/edge\/webhooks\/([a-zA-Z0-9_-]{4,48})$/);
+    if (webhookMatch && request.method === "POST") {
+      const rtnId = webhookMatch[1];
+      const rows = this.sql.exec("SELECT webhook_secret FROM routines WHERE id = ?", rtnId).toArray();
+      if (!rows.length) return jsonRes({ error: "Routine not found" }, 404);
+      const authHdr = request.headers.get("Authorization") || "";
+      const bearer = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.replace(/^Bearer\s+/i, "").trim() : "";
+      const provided = bearer || request.headers.get("X-Webhook-Secret") || url.searchParams.get("token") || "";
+      if (!rows[0].webhook_secret || !(await constantTimeEqual(provided, rows[0].webhook_secret))) {
+        return jsonRes({ error: "Invalid webhook secret" }, 401);
+      }
+      const triggered = await this.triggerRoutineById(rtnId, "webhook");
+      return jsonRes({ ok: true, ...triggered }, 202);
+    }
+
+    // Internal cookie session check when outer fetch forwarded a cookie-only request
+    if (request.headers.get("X-Internal-Auth-Mode") === "cookie") {
+      const cookies = parseCookieHeader(request.headers.get("Cookie") || "");
+      const tok = cookies[SESSION_COOKIE_NAME] || "";
+      const ver = await verifySignedSessionToken(tok, this.getCookieSigningSecret());
+      if (!ver.ok) return jsonRes({ error: "Session expired or invalid" }, 401);
+      const sRows = this.sql.exec("SELECT id FROM sessions WHERE id = ? AND expires_at_ms >= ?", ver.payload.sid, Date.now()).toArray();
+      if (!sRows.length) return jsonRes({ error: "Session revoked or expired" }, 401);
+      if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method.toUpperCase())) {
+        const originCheck = verifyCookieRequestOrigin(request.headers, allowedOriginsList);
+        if (!originCheck.ok) return jsonRes({ error: `CSRF origin check failed (${originCheck.reason})` }, 403);
+      }
+    }
+
+    // Authenticated passkey enrollment & listing endpoints
+    if (pathname === "/api/edge/auth/passkeys" && request.method === "GET") {
+      const rows = this.sql.exec("SELECT credential_id, label, algorithm, created_at FROM passkeys ORDER BY created_at DESC").toArray();
+      return jsonRes({ ok: true, passkeys: rows.map((r) => ({ id: r.credential_id, label: r.label, algorithm: Number(r.algorithm), createdAt: r.created_at })) });
+    }
+
+    if (pathname === "/api/edge/auth/passkey/register-options" && request.method === "POST") {
+      const challenge = randomTokenBase64Url(32);
+      const nowMs = Date.now();
+      const userHandle = randomTokenBase64Url(16);
+      this.sql.exec("DELETE FROM auth_challenges WHERE expires_at_ms < ?", nowMs);
+      this.sql.exec("INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'register', ?, ?)", challenge, nowMs + 180_000, JSON.stringify({ userHandle }));
+      const existing = this.sql.exec("SELECT credential_id FROM passkeys").toArray();
+      return jsonRes({
+        ok: true,
+        challenge,
+        rp: { id: url.hostname, name: "AI KB — SBI PO 2027" },
+        user: { id: userHandle, name: "owner@ai-kb", displayName: "Study Owner" },
+        pubKeyCredParams: [
+          { type: "public-key", alg: -7 },
+          { type: "public-key", alg: -257 },
+        ],
+        excludeCredentials: existing.map((c) => ({ id: c.credential_id, type: "public-key" })),
+      });
+    }
+
+    if (pathname === "/api/edge/auth/passkey/register-verify" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const challenge = String(body.challenge || "").trim();
+      const chRows = this.sql.exec("SELECT meta_json FROM auth_challenges WHERE challenge = ? AND kind = 'register' AND expires_at_ms >= ?", challenge, Date.now()).toArray();
+      if (!chRows.length) return jsonRes({ error: "Expired or invalid registration challenge." }, 400);
+      this.sql.exec("DELETE FROM auth_challenges WHERE challenge = ?", challenge);
+      let userHandle = "owner";
+      try { userHandle = JSON.parse(chRows[0].meta_json || "{}").userHandle || "owner"; } catch {}
+      const resp = body.response || {};
+      const ver = await verifyPasskeyRegistrationResponse({
+        clientDataJSONB64U: resp.clientDataJSON,
+        attestationObjectB64U: resp.attestationObject,
+        expectedChallenge: challenge,
+        expectedOrigins: allowedOriginsList,
+        expectedRpIds: [url.hostname, "localhost", "127.0.0.1"],
+      });
+      if (!ver.ok) return jsonRes({ error: ver.error || "Passkey registration failed." }, 400);
+      const label = String(body.label || "Passkey Device").trim().slice(0, 64) || "Passkey Device";
+      const nowIso = new Date().toISOString();
+      this.sql.exec(
+        "INSERT INTO passkeys (credential_id, user_handle, label, public_key_spki, algorithm, sign_count, transports_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ver.credentialId,
+        userHandle,
+        label,
+        ver.publicKeySpki,
+        ver.algorithm,
+        ver.signCount,
+        JSON.stringify(Array.isArray(resp.transports) ? resp.transports : []),
+        nowIso
+      );
+      return jsonRes({ ok: true, passkey: { id: ver.credentialId, label, createdAt: nowIso } }, 201);
+    }
+
+    const pkDelMatch = pathname.match(/^\/api\/edge\/auth\/passkeys\/([a-zA-Z0-9_-]{6,180})$/);
+    if (pkDelMatch && request.method === "DELETE") {
+      this.sql.exec("DELETE FROM passkeys WHERE credential_id = ?", pkDelMatch[1]);
+      return jsonRes({ ok: true, deleted: true });
+    }
+
+    // WebSocket upgrade route (ticket already validated or validated here)
+    if (pathname === "/api/edge/ws" && request.method === "GET") {
+      if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
+        return jsonRes({ error: "Expected WebSocket upgrade" }, 426);
+      }
+      const ticket = String(url.searchParams.get("ticket") || "").trim();
+      if (!ticket) return jsonRes({ error: "Missing WebSocket ticket" }, 401);
+      const now = Date.now();
+      this.sql.exec("DELETE FROM ws_tickets WHERE expires_at_ms < ?", now);
+      const rows = this.sql
+        .exec("SELECT ticket, expires_at_ms FROM ws_tickets WHERE ticket = ? AND expires_at_ms >= ?", ticket, now)
+        .toArray();
+      if (!rows.length) {
+        return jsonRes({ error: "Invalid or expired WebSocket ticket" }, 401);
+      }
+      this.sql.exec("DELETE FROM ws_tickets WHERE ticket = ?", ticket);
+
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      const clientId = String(url.searchParams.get("clientId") || makeUid("ws"));
+      if (typeof this.ctx.acceptWebSocket === "function") {
+        this.ctx.acceptWebSocket(server);
+        if (typeof server.serializeAttachment === "function") {
+          server.serializeAttachment({ clientId });
+        }
+      } else {
+        server.accept();
+      }
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    if (pathname === "/api/edge/ws-ticket" && request.method === "POST") {
+      const ticket = makeUid("wst");
+      const expiresAtMs = Date.now() + 60_000;
+      this.sql.exec("INSERT INTO ws_tickets (ticket, expires_at_ms) VALUES (?, ?)", ticket, expiresAtMs);
+      return jsonRes({ ok: true, ticket, expiresAtMs });
+    }
+
+    if (pathname === "/api/edge/state" && request.method === "GET") {
+      return jsonRes(this.getFullState());
+    }
+
+    if (pathname === "/api/edge/sync" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return jsonRes({ error: "Invalid JSON payload" }, 400);
+      }
+      const curRev = this.getRevision();
+      if (
+        !body.force &&
+        body.baseRevision !== undefined &&
+        Number.isFinite(Number(body.baseRevision)) &&
+        Number(body.baseRevision) < curRev
+      ) {
+        return jsonRes(
+          { error: "Workspace has newer cloud state", serverRevision: curRev, state: this.getFullState() },
+          409
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      if (typeof body.instructions === "string") this.setMeta("instructions", body.instructions.slice(0, 8000), nowIso);
+      if (typeof body.projectMemory === "string") this.setMeta("projectMemory", body.projectMemory.slice(0, 6000), nowIso);
+      if (Array.isArray(body.pinnedIds)) this.setMeta("pinnedIds", JSON.stringify(body.pinnedIds.slice(0, 40)), nowIso);
+      if (body.roleRouting && typeof body.roleRouting === "object") this.setMeta("roleRouting", JSON.stringify(body.roleRouting), nowIso);
+      if (typeof body.btwEphemeral === "boolean") this.setMeta("btwEphemeral", body.btwEphemeral ? "1" : "0", nowIso);
+      if (typeof body.activeThreadId === "string") this.setMeta("activeThreadId", body.activeThreadId.slice(0, 80), nowIso);
+
+      if (Array.isArray(body.customNotes)) {
+        const cleanNotes = body.customNotes.slice(0, 40);
+        this.setMeta("customNotes", JSON.stringify(cleanNotes), nowIso);
+        const notesPut = callB2Vault(this.env, "workspace/notes.json", {
+          method: "PUT",
+          body: JSON.stringify({ updatedAt: nowIso, notes: cleanNotes }),
+          contentType: "application/json; charset=utf-8",
+        }).catch(() => {});
+        if (typeof this.ctx.waitUntil === "function") {
+          this.ctx.waitUntil(notesPut);
+        }
+      }
+
+      if (Array.isArray(body.threads)) {
+        const incoming = body.threads.slice(0, 24);
+        const keepIds = [];
+        for (let idx = 0; idx < incoming.length; idx++) {
+          const th = incoming[idx];
+          if (!th || !th.id) continue;
+          const id = String(th.id).slice(0, 80);
+          keepIds.push(id);
+          const role = th.role === "coordinator" ? "coordinator" : "worker";
+          const status = String(th.status || "idle").slice(0, 24);
+          const pinned = th.pinned ? 1 : 0;
+          const updatedAt = String(th.updatedAt || nowIso).slice(0, 40);
+          this.sql.exec(
+            "INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET role=excluded.role, status=excluded.status, pinned=excluded.pinned, sort_order=excluded.sort_order, updated_at=excluded.updated_at, data_json=excluded.data_json",
+            id,
+            role,
+            status,
+            pinned,
+            idx,
+            updatedAt,
+            JSON.stringify(th)
+          );
+        }
+        if (body.replaceThreads === true) {
+          const existingRows = this.sql.exec("SELECT id FROM threads").toArray();
+          const keepSet = new Set(keepIds);
+          for (const r of existingRows) {
+            if (!keepSet.has(r.id)) {
+              this.sql.exec("DELETE FROM threads WHERE id = ?", r.id);
+            }
+          }
+        }
+      }
+
+      // Offload large artifacts (>10 KB) to Worker 2 B2+KV asynchronously
+      if (Array.isArray(body.artifacts)) {
+        for (const art of body.artifacts.slice(0, 20)) {
+          if (!art?.id || typeof art.content !== "string") continue;
+          if (enc.encode(art.content).byteLength >= ARTIFACT_OFFLOAD_THRESHOLD_BYTES) {
+            const safeId = String(art.id).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64);
+            const ext = art.type === "html" ? "html" : "md";
+            const ct = ext === "html" ? "text/html; charset=utf-8" : "text/markdown; charset=utf-8";
+            this.ctx.waitUntil?.(
+              callB2Vault(this.env, `workspace/artifacts/${safeId}.${ext}`, {
+                method: "PUT",
+                body: art.content,
+                contentType: ct,
+              }).catch(() => {})
+            );
+          }
+        }
+      }
+
+      const revision = this.bumpRevision(nowIso);
+      this.broadcast({ type: "workspace_sync", revision, updatedAt: nowIso }, String(body.clientId || ""));
+      return jsonRes({ ok: true, revision, updatedAt: nowIso });
+    }
+
+    const pinMatch = pathname.match(/^\/api\/edge\/threads\/([a-zA-Z0-9_-]{2,80})\/pin$/);
+    if (pinMatch && request.method === "POST") {
+      const threadId = pinMatch[1];
+      const body = await request.json().catch(() => ({}));
+      const rows = this.sql.exec("SELECT pinned, data_json FROM threads WHERE id = ?", threadId).toArray();
+      if (!rows.length) return jsonRes({ error: "Thread not found" }, 404);
+      const nextPinned = typeof body.pinned === "boolean" ? (body.pinned ? 1 : 0) : (rows[0].pinned ? 0 : 1);
+      const parsed = JSON.parse(rows[0].data_json);
+      parsed.pinned = Boolean(nextPinned);
+      const nowIso = new Date().toISOString();
+      this.sql.exec(
+        "UPDATE threads SET pinned = ?, updated_at = ?, data_json = ? WHERE id = ?",
+        nextPinned,
+        nowIso,
+        JSON.stringify(parsed),
+        threadId
+      );
+      const revision = this.bumpRevision(nowIso);
+      this.broadcast({ type: "thread_pinned", threadId, pinned: Boolean(nextPinned), revision });
+      return jsonRes({ ok: true, threadId, pinned: Boolean(nextPinned), revision });
+    }
+
+    if (pathname === "/api/edge/notifications/read" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      if (Array.isArray(body.ids) && body.ids.length) {
+        for (const id of body.ids.slice(0, 50)) {
+          this.sql.exec("UPDATE notifications SET read = 1 WHERE id = ?", String(id));
+        }
+      } else {
+        this.sql.exec("UPDATE notifications SET read = 1");
+      }
+      return jsonRes({ ok: true });
+    }
+
+    if (pathname === "/api/edge/reminders" && request.method === "GET") {
+      const rows = this.sql.exec("SELECT id, thread_id, message, fire_at_ms, status, created_at FROM reminders ORDER BY fire_at_ms ASC LIMIT 50").toArray();
+      const reminders = rows.map((r) => ({
+        id: r.id,
+        threadId: r.thread_id,
+        message: r.message,
+        fireAtMs: Number(r.fire_at_ms) || 0,
+        status: r.status,
+        createdAt: r.created_at,
+      }));
+      return jsonRes({ ok: true, reminders });
+    }
+
+    if (pathname === "/api/edge/reminders" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const threadId = String(body.threadId || "thread-coordinator").slice(0, 80);
+      const message = String(body.message || "Review thread milestone").trim().slice(0, 240);
+      const delayMs = Number(body.delayMs || 0);
+      const fireAtMs = Number.isFinite(Number(body.fireAtMs)) && Number(body.fireAtMs) > Date.now()
+        ? Number(body.fireAtMs)
+        : Date.now() + Math.max(5_000, Math.min(30 * 86_400_000, delayMs || 3_600_000));
+      const id = makeUid("rem");
+      const createdAt = new Date().toISOString();
+      this.sql.exec(
+        "INSERT INTO reminders (id, thread_id, message, fire_at_ms, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
+        id,
+        threadId,
+        message,
+        fireAtMs,
+        createdAt
+      );
+      await this.scheduleNextAlarm();
+      return jsonRes({ ok: true, reminder: { id, threadId, message, fireAtMs, status: "pending", createdAt } }, 201);
+    }
+
+    const remDelMatch = pathname.match(/^\/api\/edge\/reminders\/([a-zA-Z0-9_-]{4,64})$/);
+    if (remDelMatch && request.method === "DELETE") {
+      this.sql.exec("DELETE FROM reminders WHERE id = ?", remDelMatch[1]);
+      await this.scheduleNextAlarm();
+      return jsonRes({ ok: true, deleted: true });
+    }
+
+    if (pathname === "/api/edge/shares" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const threadId = String(body.threadId || "").trim();
+      let threadObj = body.thread && typeof body.thread === "object" ? body.thread : null;
+      if (!threadObj && threadId) {
+        const rows = this.sql.exec("SELECT data_json FROM threads WHERE id = ?", threadId).toArray();
+        if (rows.length) {
+          try { threadObj = JSON.parse(rows[0].data_json); } catch {}
+        }
+      }
+      if (!threadObj) {
+        return jsonRes({ error: "Thread not found to share" }, 404);
+      }
+
+      const token = makeUid("sh").replace(/[^a-zA-Z0-9_-]/g, "");
+      const rawNodes = Array.isArray(body.nodes)
+        ? body.nodes
+        : Array.isArray(threadObj.nodes)
+        ? threadObj.nodes
+        : [];
+      const sanitizedNodes = rawNodes.slice(-40).map((n) => ({
+        role: n.role === "user" ? "user" : "model",
+        text: String(n.text || ""),
+      }));
+      const artifacts = Array.isArray(body.artifacts)
+        ? body.artifacts.slice(0, 10)
+        : sanitizedNodes.flatMap((n, idx) => (n.role === "model" ? parseArtifacts(n.text, `sh-${idx}`).artifacts : []));
+
+      const snapshot = {
+        schema: "ai-kb-share-v1",
+        token,
+        title: String(threadObj.title || "Shared Study Thread").slice(0, 120),
+        role: threadObj.role === "coordinator" ? "coordinator" : "worker",
+        updatedAt: threadObj.updatedAt || new Date().toISOString().slice(0, 10),
+        sharedAt: new Date().toISOString(),
+        nodes: sanitizedNodes,
+        artifacts,
+      };
+
+      const vaultResp = await callB2Vault(this.env, `shares/${token}.json`, {
+        method: "PUT",
+        body: JSON.stringify(snapshot),
+        contentType: "application/json; charset=utf-8",
+      });
+      if (!vaultResp || !vaultResp.ok) {
+        return jsonRes({ error: "Unable to persist share snapshot to Worker 2 Vault" }, 502);
+      }
+
+      return jsonRes({
+        ok: true,
+        token,
+        key: `shares/${token}.json`,
+        sharePath: `/s/${token}`,
+        shareUrl: `${url.origin}/s/${token}`,
+      }, 201);
+    }
+
+    const shareDelMatch = pathname.match(/^\/api\/edge\/shares\/([a-zA-Z0-9_-]{8,64})$/);
+    if (shareDelMatch && request.method === "DELETE") {
+      const token = shareDelMatch[1];
+      const vaultResp = await callB2Vault(this.env, `shares/${token}.json`, { method: "DELETE" });
+      if (!vaultResp || (!vaultResp.ok && vaultResp.status !== 404)) {
+        return jsonRes({ error: "Failed to delete share from Worker 2 Vault" }, 502);
+      }
+      return jsonRes({ ok: true, token, deleted: true });
+    }
+
+    if (pathname === "/api/edge/vault/snapshot" && request.method === "POST") {
+      const snap = this.getFullState();
+      const key = `workspace/snapshots/${new Date().toISOString().slice(0, 10)}.json`;
+      const vaultResp = await callB2Vault(this.env, key, {
+        method: "PUT",
+        body: JSON.stringify(snap),
+        contentType: "application/json; charset=utf-8",
+      });
+      if (!vaultResp || !vaultResp.ok) {
+        return jsonRes({ error: "Snapshot upload to Worker 2 Vault failed" }, 502);
+      }
+      return jsonRes({ ok: true, key, revision: snap.revision });
+    }
+
+    if (pathname === "/api/edge/vault/notes" && (request.method === "GET" || request.method === "POST")) {
+      if (request.method === "GET") {
+        const resp = await callB2Vault(this.env, "workspace/notes.json", { method: "GET" });
+        if (!resp || resp.status === 404) return jsonRes({ ok: true, notes: [] });
+        if (!resp.ok) return jsonRes({ error: "Failed to read notes from Vault" }, 502);
+        const data = await resp.json().catch(() => ({ notes: [] }));
+        return jsonRes({ ok: true, notes: data.notes || [] });
+      }
+      const body = await request.json().catch(() => ({}));
+      const notes = Array.isArray(body.notes) ? body.notes.slice(0, 60) : [];
+      const nowIso = new Date().toISOString();
+      this.setMeta("customNotes", JSON.stringify(notes), nowIso);
+      const resp = await callB2Vault(this.env, "workspace/notes.json", {
+        method: "PUT",
+        body: JSON.stringify({ updatedAt: nowIso, notes }),
+        contentType: "application/json; charset=utf-8",
+      });
+      if (!resp || !resp.ok) return jsonRes({ error: "Failed to save notes to Vault" }, 502);
+      return jsonRes({ ok: true, count: notes.length });
+    }
+
+    if (pathname === "/api/edge/vault/tracks" && (request.method === "GET" || request.method === "POST")) {
+      if (request.method === "GET") {
+        const resp = await callB2Vault(this.env, "workspace/tracks.json", { method: "GET" });
+        if (!resp || resp.status === 404) return jsonRes({ ok: true, tracks: [] });
+        if (!resp.ok) return jsonRes({ error: "Failed to read tracks from Vault" }, 502);
+        const data = await resp.json().catch(() => ({ tracks: [] }));
+        return jsonRes({ ok: true, tracks: data.tracks || [] });
+      }
+      const body = await request.json().catch(() => ({}));
+      const tags = Array.isArray(body.tracks) ? body.tracks.slice(0, 50) : [];
+      await this.appendTracksToVault(tags, new Date().toISOString());
+      return jsonRes({ ok: true, added: tags.length });
+    }
+
+    // Background jobs contract (/api/project/jobs & /api/edge/jobs)
+    const isCreateJob = (pathname === "/api/project/jobs" || pathname === "/api/edge/jobs") && request.method === "POST";
+    if (isCreateJob) {
+      if (!collectGeminiKeys(this.env).length) {
+        return jsonRes({ error: "GEMINI_API_KEY is not configured on Worker 1", code: "MISSING_API_KEY" }, 503);
+      }
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return jsonRes({ error: "Invalid JSON body" }, 400);
+      }
+      const kind = body.kind === "synthesize" ? "synthesize" : "chat";
+      if (kind === "chat" && (!Array.isArray(body.messages) || !body.messages.length)) {
+        return jsonRes({ error: "messages array is required" }, 400);
+      }
+      if (kind === "synthesize" && !String(body.promptText || "").trim()) {
+        return jsonRes({ error: "promptText is required" }, 400);
+      }
+
+      let jobId = String(body.clientJobId || "").trim();
+      if (!VALID_JOB_ID_RE.test(jobId) || this.getJob(jobId)) {
+        jobId = makeUid("job");
+      }
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const primaryModel = String(body.primaryModel || body.model || DEFAULT_PRIMARY_TEXT_MODEL).slice(0, 80);
+      const reqLevel = String(body.thinkingLevel || "HIGH").slice(0, 24);
+      const threadId = String(body.threadId || "").slice(0, 80);
+
+      this.sql.exec(
+        `INSERT INTO jobs (job_id, thread_id, kind, status, text, model_used, effective_thinking_level, fallback_from, requested_thinking_level, tool_calls_json, added_sources_json, error, created_at, updated_at, updated_at_ms)
+         VALUES (?, ?, ?, 'running', '', ?, ?, '', ?, '[]', '[]', '', ?, ?, ?)`,
+        jobId,
+        threadId,
+        kind,
+        primaryModel,
+        reqLevel,
+        reqLevel,
+        nowIso,
+        nowIso,
+        nowMs
+      );
+
+      // Keep job table bounded
+      this.sql.exec(
+        "DELETE FROM jobs WHERE status != 'running' AND job_id NOT IN (SELECT job_id FROM jobs ORDER BY updated_at_ms DESC LIMIT 48)"
+      );
+
+      const ctrl = new AbortController();
+      this.activeJobControllers.set(jobId, ctrl);
+      const workspaceTokens = extractTransientWorkspaceTokens(request);
+      const runPromise = this.runBackgroundGeminiJob(jobId, body, ctrl.signal, workspaceTokens);
+      if (typeof this.ctx.waitUntil === "function") {
+        this.ctx.waitUntil(runPromise);
+      }
+
+      const job = this.getJob(jobId);
+      return jsonRes({ ok: true, ...job }, 202);
+    }
+
+    if ((pathname === "/api/project/jobs" || pathname === "/api/edge/jobs") && request.method === "GET") {
+      const rawIds = String(url.searchParams.get("ids") || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => VALID_JOB_ID_RE.test(s))
+        .slice(0, 24);
+      const rows = this.sql.exec("SELECT * FROM jobs ORDER BY updated_at_ms DESC LIMIT 32").toArray();
+      const filterSet = rawIds.length ? new Set(rawIds) : null;
+      const jobs = rows
+        .map((r) => this.serializeJobRow(r))
+        .filter((j) => !filterSet || filterSet.has(j.jobId));
+      return jsonRes({ ok: true, jobs });
+    }
+
+    const jobGetMatch = pathname.match(/^\/api\/(?:project|edge)\/jobs\/([a-zA-Z0-9_-]{4,64})$/);
+    if (jobGetMatch && request.method === "GET") {
+      const job = this.getJob(jobGetMatch[1]);
+      if (!job) return jsonRes({ error: "Background job not found" }, 404);
+      return jsonRes({ ok: true, ...job });
+    }
+
+    const jobCancelMatch = pathname.match(/^\/api\/(?:project|edge)\/jobs\/([a-zA-Z0-9_-]{4,64})\/cancel$/);
+    if (jobCancelMatch && request.method === "POST") {
+      const jobId = jobCancelMatch[1];
+      const job = this.getJob(jobId);
+      if (!job) return jsonRes({ error: "Background job not found" }, 404);
+      if (job.status === "running" || job.status === "waiting_approval") {
+        const nowMs = Date.now();
+        this.sql.exec(
+          "UPDATE jobs SET status = 'cancelled', pending_tool_json = '', paused_state_json = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+          new Date(nowMs).toISOString(),
+          nowMs,
+          jobId
+        );
+        const ctrl = this.activeJobControllers.get(jobId);
+        if (ctrl) {
+          try { ctrl.abort(new Error("Cancelled by user")); } catch {}
+        }
+        this.broadcast({ type: "job_cancelled", jobId, threadId: job.threadId });
+      }
+      return jsonRes({ ok: true, ...this.getJob(jobId) });
+    }
+
+    const jobResolveToolMatch = pathname.match(/^\/api\/(?:project|edge)\/jobs\/([a-zA-Z0-9_-]{4,64})\/resolve-tool$/);
+    if (jobResolveToolMatch && request.method === "POST") {
+      const jobId = jobResolveToolMatch[1];
+      const rows = this.sql.exec("SELECT * FROM jobs WHERE job_id = ?", jobId).toArray();
+      if (!rows.length) return jsonRes({ error: "Background job not found" }, 404);
+      const r = rows[0];
+      if (r.status !== "waiting_approval" || !r.paused_state_json) {
+        return jsonRes({ error: "Background job is not waiting for tool approval" }, 400);
+      }
+      let pausedState;
+      try { pausedState = JSON.parse(r.paused_state_json); } catch { pausedState = null; }
+      if (!pausedState) return jsonRes({ error: "Corrupted paused job state" }, 500);
+
+      const body = await request.json().catch(() => ({}));
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      this.sql.exec(
+        "UPDATE jobs SET status = 'running', pending_tool_json = '', paused_state_json = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+        nowIso,
+        nowMs,
+        jobId
+      );
+      if (pausedState.threadId) {
+        const tRows = this.sql.exec("SELECT data_json FROM threads WHERE id = ?", pausedState.threadId).toArray();
+        if (tRows.length) {
+          try {
+            const th = JSON.parse(tRows[0].data_json);
+            th.status = "running";
+            th.bgJobStatus = "running";
+            th.clarification = null;
+            this.sql.exec("UPDATE threads SET status = 'running', updated_at = ?, data_json = ? WHERE id = ?", nowIso, JSON.stringify(th), pausedState.threadId);
+          } catch {}
+        }
+      }
+
+      const ctrl = new AbortController();
+      this.activeJobControllers.set(jobId, ctrl);
+      const resumePromise = this.continueWorkerToolLoop({
+        jobId,
+        kind: pausedState.kind || "chat",
+        threadId: pausedState.threadId || "",
+        targetNodeId: pausedState.targetNodeId || "",
+        primaryModel: pausedState.primaryModel || DEFAULT_PRIMARY_TEXT_MODEL,
+        fallbackModels: pausedState.fallbackModels || DEFAULT_FALLBACK_TEXT_MODELS,
+        requestedLevel: pausedState.requestedLevel || "HIGH",
+        workerOffset: pausedState.workerOffset || 0,
+        systemInstruction: pausedState.systemInstruction || "",
+        loopContents: { messages: pausedState.loopContents || [], threadRole: pausedState.threadRole || "worker" },
+        toolCalls: pausedState.toolCalls || [],
+        traceSteps: pausedState.traceSteps || [],
+        addedSources: pausedState.addedSources || [],
+        round: Number(pausedState.round || 0),
+        maxRounds: Number(pausedState.maxRounds || 4),
+        signal: ctrl.signal,
+        remainingCalls: pausedState.remainingCalls || [],
+        pendingCall: pausedState.pendingCall,
+        completedResponseParts: pausedState.completedResponseParts || [],
+        forceDecision: { approved: Boolean(body.approved), args: body.args },
+        topicScope: pausedState.topicScope || "",
+        filterEnabled: pausedState.filterEnabled !== false,
+        enableTools: pausedState.enableTools !== false,
+        citedSources: pausedState.citedSources || null,
+        workspaceTokens: extractTransientWorkspaceTokens(request),
+      }).catch((err) => {
+        const errIso = new Date().toISOString();
+        const msg = String(err?.message || "Tool resume failed").slice(0, 1200);
+        this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, errIso, Date.now(), jobId);
+        this.broadcast({ type: "job_error", jobId, threadId: pausedState.threadId || "", error: msg });
+      }).finally(() => {
+        this.activeJobControllers.delete(jobId);
+      });
+
+      if (typeof this.ctx.waitUntil === "function") {
+        this.ctx.waitUntil(resumePromise);
+      }
+      return jsonRes({ ok: true, ...this.getJob(jobId) });
+    }
+
+    // Worker 1 MCP Connector Management Routes
+    if (pathname === "/api/edge/mcp/connectors" && request.method === "GET") {
+      return jsonRes({ ok: true, runtime: "worker", connectors: this.listMcpConnectorsPublic() });
+    }
+
+    if (pathname === "/api/edge/mcp/connectors" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== "object") return jsonRes({ error: "Invalid JSON payload" }, 400);
+      if (body.transport === "stdio") {
+        return jsonRes({ error: "Local stdio connectors require the local Express server; Cloudflare Worker supports Streamable HTTP (HTTPS) and built-in Edge Vault connectors." }, 400);
+      }
+      const name = String(body.name || "").trim().slice(0, 80);
+      if (!name) return jsonRes({ error: "Connector name is required." }, 400);
+      const id = sanitizeMcpId(body.id, name);
+      if (id === EDGE_BUILTIN_MCP_ID) return jsonRes({ error: "Reserved built-in connector ID." }, 400);
+
+      const urlCheck = validateWorkerMcpUrl(body.endpoint || "", { allowLocalhost: this.env.ALLOW_LOCAL_MCP_TEST === "1" });
+      if (!urlCheck.ok) return jsonRes({ error: urlCheck.error }, 400);
+
+      const storedHeaders = body.headers && typeof body.headers === "object" ? { ...body.headers } : {};
+      if (body.authToken && !storedHeaders.Authorization) {
+        storedHeaders.Authorization = String(body.authToken).startsWith("Bearer ") ? String(body.authToken) : `Bearer ${body.authToken}`;
+      }
+      const roles = Array.isArray(body.enabledRoles) ? body.enabledRoles.filter((r) => r === "coordinator" || r === "worker") : ["coordinator", "worker"];
+      const writePolicy = body.writePolicy === "deny" ? "deny" : "ask";
+      const nowIso = new Date().toISOString();
+
+      let tools = [];
+      let resources = [];
+      let status = "connected";
+      let lastError = "";
+      try {
+        const disc = await this.discoverWorkerMcpConnector({ transport: "streamable_http", endpoint: urlCheck.url, headers_json: JSON.stringify(storedHeaders) });
+        tools = disc.tools;
+        resources = disc.resources;
+      } catch (err) {
+        status = "error";
+        lastError = String(err?.message || "MCP discovery failed").slice(0, 240);
+      }
+
+      this.sql.exec(
+        `INSERT INTO mcp_connectors (id, name, transport, endpoint, headers_json, enabled, enabled_roles_json, write_policy, status, last_error, last_synced_at, tools_json, resources_json, updated_at)
+         VALUES (?, ?, 'streamable_http', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, endpoint=excluded.endpoint, headers_json=excluded.headers_json, enabled=excluded.enabled, enabled_roles_json=excluded.enabled_roles_json, write_policy=excluded.write_policy, status=excluded.status, last_error=excluded.last_error, last_synced_at=excluded.last_synced_at, tools_json=excluded.tools_json, resources_json=excluded.resources_json, updated_at=excluded.updated_at`,
+        id,
+        name,
+        urlCheck.url,
+        JSON.stringify(storedHeaders),
+        body.enabled === false ? 0 : 1,
+        JSON.stringify(roles.length ? roles : ["coordinator", "worker"]),
+        writePolicy,
+        status,
+        lastError,
+        nowIso,
+        JSON.stringify(tools),
+        JSON.stringify(resources),
+        nowIso
+      );
+      const connector = this.listMcpConnectorsPublic().find((c) => c.id === id);
+      return jsonRes({ ok: true, runtime: "worker", connector, discoveryError: lastError }, 201);
+    }
+
+    const mcpRefreshMatch = pathname.match(/^\/api\/edge\/mcp\/connectors\/([a-zA-Z0-9_-]{2,40})\/refresh$/);
+    if (mcpRefreshMatch && request.method === "POST") {
+      const row = this.getMcpConnectorRow(mcpRefreshMatch[1]);
+      if (!row) return jsonRes({ error: "Connector not found" }, 404);
+      const nowIso = new Date().toISOString();
+      try {
+        const disc = await this.discoverWorkerMcpConnector(row);
+        this.sql.exec(
+          "UPDATE mcp_connectors SET status = 'connected', last_error = '', last_synced_at = ?, tools_json = ?, resources_json = ?, updated_at = ? WHERE id = ?",
+          nowIso,
+          JSON.stringify(disc.tools),
+          JSON.stringify(disc.resources),
+          nowIso,
+          row.id
+        );
+        return jsonRes({ ok: true, runtime: "worker", connector: this.listMcpConnectorsPublic().find((c) => c.id === row.id) });
+      } catch (err) {
+        const msg = String(err?.message || "Refresh failed").slice(0, 240);
+        this.sql.exec("UPDATE mcp_connectors SET status = 'error', last_error = ?, updated_at = ? WHERE id = ?", msg, nowIso, row.id);
+        return jsonRes({ error: msg }, 400);
+      }
+    }
+
+    const mcpToggleMatch = pathname.match(/^\/api\/edge\/mcp\/connectors\/([a-zA-Z0-9_-]{2,40})\/toggle$/);
+    if (mcpToggleMatch && request.method === "POST") {
+      const row = this.getMcpConnectorRow(mcpToggleMatch[1]);
+      if (!row) return jsonRes({ error: "Connector not found" }, 404);
+      const body = await request.json().catch(() => ({}));
+      const enabled = typeof body.enabled === "boolean" ? (body.enabled ? 1 : 0) : row.enabled;
+      const roles = Array.isArray(body.enabledRoles) ? JSON.stringify(body.enabledRoles.filter((r) => r === "coordinator" || r === "worker")) : row.enabled_roles_json;
+      const writePolicy = body.writePolicy === "deny" || body.writePolicy === "ask" ? body.writePolicy : row.write_policy;
+      this.sql.exec(
+        "UPDATE mcp_connectors SET enabled = ?, enabled_roles_json = ?, write_policy = ?, updated_at = ? WHERE id = ?",
+        enabled,
+        roles,
+        writePolicy,
+        new Date().toISOString(),
+        row.id
+      );
+      return jsonRes({ ok: true, runtime: "worker", connector: this.listMcpConnectorsPublic().find((c) => c.id === row.id) });
+    }
+
+    const mcpDelMatch = pathname.match(/^\/api\/edge\/mcp\/connectors\/([a-zA-Z0-9_-]{2,40})$/);
+    if (mcpDelMatch && request.method === "DELETE") {
+      const cleanId = sanitizeMcpId(mcpDelMatch[1]);
+      if (cleanId === EDGE_BUILTIN_MCP_ID) return jsonRes({ error: "Built-in Edge connector cannot be deleted." }, 400);
+      this.sql.exec("DELETE FROM mcp_connectors WHERE id = ?", cleanId);
+      return jsonRes({ ok: true, deleted: true });
+    }
+
+    if (pathname === "/api/edge/mcp/resources/read" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      try {
+        const resData = await this.readWorkerMcpResource(body.serverId, body.uri);
+        return jsonRes({ ok: true, runtime: "worker", ...resData });
+      } catch (err) {
+        return jsonRes({ error: String(err?.message || "Failed to read MCP resource") }, 400);
+      }
+    }
+
+    // Duet Autonomous Routines & Templates
+    if (pathname === "/api/edge/routines" && request.method === "GET") {
+      return jsonRes({ ok: true, routines: this.listRoutines(), templates: ROUTINE_TEMPLATES });
+    }
+
+    if (pathname === "/api/edge/routines" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== "object" || !String(body.goalPrompt || "").trim()) {
+        return jsonRes({ error: "goalPrompt is required" }, 400);
+      }
+      const saved = this.upsertRoutineRecord(body);
+      await this.scheduleNextAlarm();
+      return jsonRes({ ok: true, routine: saved }, 201);
+    }
+
+    const rtnIdMatch = pathname.match(/^\/api\/edge\/routines\/([a-zA-Z0-9_-]{3,48})$/);
+    if (rtnIdMatch && request.method === "PUT") {
+      const body = await request.json().catch(() => ({}));
+      const existing = this.listRoutines().find((r) => r.id === rtnIdMatch[1]);
+      if (!existing) {
+        return jsonRes({ error: "Routine not found" }, 404);
+      }
+      const saved = this.upsertRoutineRecord({ ...existing, ...body, id: rtnIdMatch[1] });
+      await this.scheduleNextAlarm();
+      return jsonRes({ ok: true, routine: saved });
+    }
+    if (rtnIdMatch && request.method === "DELETE") {
+      this.sql.exec("DELETE FROM routines WHERE id = ?", rtnIdMatch[1]);
+      await this.scheduleNextAlarm();
+      return jsonRes({ ok: true, deleted: true });
+    }
+
+    const rtnRunMatch = pathname.match(/^\/api\/edge\/routines\/([a-zA-Z0-9_-]{3,48})\/run$/);
+    if (rtnRunMatch && request.method === "POST") {
+      if (!collectGeminiKeys(this.env).length) {
+        return jsonRes({ error: "GEMINI_API_KEY is not configured on Worker 1", code: "MISSING_API_KEY" }, 503);
+      }
+      const out = await this.triggerRoutineById(rtnRunMatch[1], "manual");
+      if (!out) return jsonRes({ error: "Routine not found" }, 404);
+      await this.scheduleNextAlarm();
+      return jsonRes({ ok: true, ...out }, 202);
+    }
+
+    // Web Push VAPID & Subscription endpoints
+    if (pathname === "/api/edge/push/vapid-public-key" && request.method === "GET") {
+      const v = await this.getOrCreateVapidKeys();
+      return jsonRes({ ok: true, publicKey: v.publicKey });
+    }
+
+    if (pathname === "/api/edge/push/subscribe" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const sub = body.subscription || body;
+      const endpoint = String(sub?.endpoint || "").trim();
+      const p256dh = String(sub?.keys?.p256dh || "").trim();
+      const auth = String(sub?.keys?.auth || "").trim();
+      if (!/^https:\/\//i.test(endpoint) || !p256dh || !auth) {
+        return jsonRes({ error: "Valid HTTPS Web Push subscription is required." }, 400);
+      }
+      const nowIso = new Date().toISOString();
+      this.sql.exec(
+        `INSERT INTO push_subscriptions (endpoint, p256dh, auth, label, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, label=excluded.label, updated_at=excluded.updated_at`,
+        endpoint,
+        p256dh,
+        auth,
+        String(body.label || "Browser Device").slice(0, 64),
+        nowIso,
+        nowIso
+      );
+      return jsonRes({ ok: true, subscribed: true });
+    }
+
+    if (pathname === "/api/edge/push/unsubscribe" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const endpoint = String(body.endpoint || "").trim();
+      if (endpoint) this.sql.exec("DELETE FROM push_subscriptions WHERE endpoint = ?", endpoint);
+      return jsonRes({ ok: true, subscribed: false });
+    }
+
+    if (pathname === "/api/edge/push/test" && request.method === "POST") {
+      const res = await this.dispatchWebPush({
+        title: "AI KB Duet Push Test",
+        body: "Background alerts & approval notifications are active on this device.",
+        kind: "test",
+        url: "/?mode=tasks",
+      });
+      return jsonRes({ ok: true, ...res });
+    }
+
+    // Coordinator Dispatch & Dual-Order Final Filter on Edge
+    if (pathname === "/api/edge/dispatch" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const goal = String(body.goal || "").trim().slice(0, 4000);
+      if (!goal) return jsonRes({ error: "Goal prompt is required" }, 400);
+      const gen = await this.callWorkerGeminiJson({
+        model: DEFAULT_PRIMARY_TEXT_MODEL,
+        thinkingLevel: "LOW",
+        prompt: `Break this SBI PO 2027 study goal into 2 to 4 parallel specialist worker threads (quant, reasoning, english, ga):\nGoal: ${goal}`,
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            planSummary: { type: "STRING" },
+            tasks: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  title: { type: "STRING" },
+                  topicScope: { type: "STRING" },
+                  prompt: { type: "STRING" },
+                },
+                required: ["title", "prompt"],
+              },
+            },
+          },
+          required: ["planSummary", "tasks"],
+        },
+      });
+      if (!gen?.parsed?.tasks?.length) {
+        return jsonRes({ error: "Unable to dispatch sub-tasks" }, 502);
+      }
+      return jsonRes({ ok: true, planSummary: gen.parsed.planSummary || "", tasks: gen.parsed.tasks.slice(0, 4) });
+    }
+
+    if (pathname === "/api/edge/filter" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const query = String(body.query || "").trim();
+      const candidates = Array.isArray(body.candidates) ? body.candidates : [];
+      if (!query || !candidates.length) return jsonRes({ ok: true, candidates, used: false });
+      const dual = buildDualOrderFilterPayloads(query, candidates.slice(0, 8), { intent: body.intent || "search" });
+      const [fwd, rev] = await Promise.allSettled([
+        this.callWorkerGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema }),
+        this.callWorkerGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema }),
+      ]);
+      const fwdParsed = fwd.status === "fulfilled" ? fwd.value?.parsed : null;
+      const revParsed = rev.status === "fulfilled" ? rev.value?.parsed : null;
+      if (!fwdParsed && !revParsed) return jsonRes({ ok: true, candidates, used: false });
+      return jsonRes({ ok: true, candidates: fuseDualOrderFilterVerdicts(candidates, fwdParsed, revParsed), used: true });
+    }
+
+    if (pathname === "/api/edge/workspace/schedule-digest" && (request.method === "GET" || request.method === "POST")) {
+      if (request.method === "GET") {
+        const raw = this.getMeta("scheduleDigestJson", "");
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            return jsonRes({ ok: true, digest: parsed, updatedAt: parsed?.updatedAt || "" });
+          } catch {}
+        }
+        const vaultResp = await callB2Vault(this.env, "workspace/schedule_digest.json", { method: "GET" }).catch(() => null);
+        if (vaultResp?.ok) {
+          const parsed = await vaultResp.json().catch(() => null);
+          return jsonRes({ ok: true, digest: parsed, updatedAt: parsed?.updatedAt || "" });
+        }
+        return jsonRes({ ok: true, digest: null });
+      }
+      const raw = await request.json().catch(() => ({}));
+      const nowIso = new Date().toISOString();
+      const safeDigest = {
+        version: Number(raw?.version || 1),
+        updatedAt: nowIso,
+        slots: raw?.slots && typeof raw.slots === "object"
+          ? Object.fromEntries(
+              Object.entries(raw.slots).map(([k, v]) => [
+                String(k).slice(0, 24),
+                { label: String(v?.label || k).slice(0, 40), email: String(v?.email || "").slice(0, 120), connected: Boolean(v?.connected) },
+              ])
+            )
+          : {},
+        upcomingEvents: Array.isArray(raw?.upcomingEvents) ? raw.upcomingEvents.slice(0, 12) : [],
+        dueTasks: Array.isArray(raw?.dueTasks) ? raw.dueTasks.slice(0, 12) : [],
+        examAlerts: Array.isArray(raw?.examAlerts) ? raw.examAlerts.slice(0, 10) : [],
+        weakTopics: Array.isArray(raw?.weakTopics) ? raw.weakTopics.slice(0, 8) : [],
+      };
+      const serialized = JSON.stringify(safeDigest);
+      this.setMeta("scheduleDigestJson", serialized, nowIso);
+      await callB2Vault(this.env, "workspace/schedule_digest.json", {
+        method: "PUT",
+        body: serialized,
+        contentType: "application/json; charset=utf-8",
+      }).catch(() => null);
+      return jsonRes({ ok: true, updatedAt: nowIso });
+    }
+
+    if (pathname === "/api/edge/workspace/proxy" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const tokensMap = extractTransientWorkspaceTokens(request);
+      try {
+        const out = await executeWorkspaceProxyAction({
+          action: body.action || "",
+          slot: body.slot || "",
+          subject: body.subject || "",
+          topicScope: body.topicScope || "",
+          args: body.args && typeof body.args === "object" ? body.args : body,
+          tokensMap,
+          confirmed: body.confirmed === true,
+        });
+        return jsonRes(out);
+      } catch (err) {
+        return jsonRes({ error: String(err?.message || "Workspace proxy failed"), slot: err?.slot || "" }, err?.status || 400);
+      }
+    }
+
+    if (pathname === "/api/edge/workspace/morning-brief" && (request.method === "GET" || request.method === "POST")) {
+      const tokensMap = extractTransientWorkspaceTokens(request);
+      const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
+      let weakTopics = [];
+      let recentMistakes = [];
+      try {
+        const rOut = await this.executeWorkerKbTool("get_weak_radar_and_clusters", {}, {});
+        weakTopics = rOut?.toolResult?.recurringWeakTopics || [];
+        recentMistakes = rOut?.toolResult?.recentMistakes || [];
+      } catch {}
+      const brief = await executeMorningBriefSync({
+        tokensMap,
+        focusSlot: String(url.searchParams.get("slot") || body?.focusSlot || "all"),
+        weakTopics,
+        recentMistakes,
+        connectedSlotProfiles: body?.connectedSlotProfiles || {},
+      });
+      return jsonRes({ ok: true, runtime: "worker", brief });
+    }
+
+    if ((pathname === "/api/edge/web/extract" || pathname === "/api/browser/run") && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      try {
+        const out = await fetchWorkerPublicHtml(String(body?.url || ""), {
+          maxChars: Number(body?.maxChars) || 12000,
+          allowLoopbackForTest: this.env.ALLOW_LOCAL_MCP_TEST === "1",
+        });
+        return jsonRes(out);
+      } catch (err) {
+        return jsonRes({ error: String(err?.message || "Edge web extraction failed") }, err?.status || 500);
+      }
+    }
+
+    if (pathname === "/internal/cron-brief" && request.method === "POST") {
+      const res = await this.runCronDailyBrief();
+      return jsonRes(res);
+    }
+
+    return jsonRes({ error: "Not Found" }, 404);
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+    const corsHeaders = buildCorsHeaders(request, env);
+
+    // Health endpoint (non-sensitive)
+    if ((pathname === "/api/edge/health" || pathname === "/api/project/health") && request.method === "GET") {
+      return jsonRes(
+        {
+          ok: true,
+          worker: "ai-kb-workspace",
+          authRequired: true,
+          browserRunner: "http-fallback",
+          workspaceOAuthConfigured: true,
+          workspaceSlots: WORKSPACE_SLOTS.map((s) => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),
+          workspaceScopes: WORKSPACE_OAUTH_SCOPES,
+          vaultConfigured: Boolean(env.B2_VAULT || env.B2_VAULT_URL || env.__FETCH_VAULT),
+          geminiConfigured: collectGeminiKeys(env).length > 0,
+          defaultModel: DEFAULT_PRIMARY_TEXT_MODEL,
+        },
+        200,
+        corsHeaders
+      );
+    }
+
+    // Public read-only share route (/s/<token>)
+    const sharePageMatch = pathname.match(/^\/s\/([a-zA-Z0-9_-]{8,64})$/);
+    if (sharePageMatch && (request.method === "GET" || request.method === "HEAD")) {
+      const token = sharePageMatch[1];
+      const resp = await callB2Vault(env, `shares/${token}.json`, { method: "GET" });
+      if (!resp || resp.status === 404) {
+        return new Response("Shared snapshot not found or expired.", { status: 404 });
+      }
+      if (!resp.ok) {
+        return new Response("Unable to load shared snapshot.", { status: 502 });
+      }
+      const snapshot = await resp.json().catch(() => null);
+      if (!snapshot) return new Response("Invalid share snapshot.", { status: 502 });
+
+      if (url.searchParams.get("format") === "json") {
+        return new Response(JSON.stringify(snapshot), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "public, max-age=3600",
+          },
+        });
+      }
+      return new Response(renderShareHtml(snapshot), {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "public, max-age=3600",
+          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'",
+        },
+      });
+    }
+
+    // Edge API & durable background jobs routes
+    const isEdgeApi = pathname.startsWith("/api/edge/") || pathname.startsWith("/api/project/jobs");
+    if (isEdgeApi) {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: corsHeaders });
+      }
+
+      const publicAuthEndpoints = new Set([
+        "/api/edge/ws",
+        "/api/edge/auth/status",
+        "/api/edge/auth/bootstrap",
+        "/api/edge/auth/login",
+        "/api/edge/auth/logout",
+        "/api/edge/auth/passkey/login-options",
+        "/api/edge/auth/passkey/login-verify",
+      ]);
+      const isPublicWebhook = /^\/api\/edge\/webhooks\/[a-zA-Z0-9_-]{4,48}$/.test(pathname);
+
+      let fwdRequest = request;
+      if (!publicAuthEndpoints.has(pathname) && !isPublicWebhook) {
+        const auth = await verifyWorkspaceAuth(request, env);
+        if (!auth.ok) {
+          if (auth.reason === "missing_secret") {
+            return jsonRes({ error: "WORKSPACE_AUTH_SECRET is not configured on Worker 1" }, 503, corsHeaders);
+          }
+          return jsonRes({ error: "Unauthorized workspace access" }, 401, corsHeaders);
+        }
+        if (auth.mode === "cookie") {
+          const h = new Headers(request.headers);
+          h.set("X-Internal-Auth-Mode", "cookie");
+          fwdRequest = new Request(request, { headers: h });
+        } else {
+          const h = new Headers(request.headers);
+          h.delete("X-Internal-Auth-Mode");
+          fwdRequest = new Request(request, { headers: h });
+        }
+      } else {
+        const h = new Headers(request.headers);
+        h.delete("X-Internal-Auth-Mode");
+        fwdRequest = new Request(request, { headers: h });
+      }
+
+      if (!env.WORKSPACE_DO) {
+        return jsonRes({ error: "WORKSPACE_DO binding is not configured" }, 500, corsHeaders);
+      }
+
+      const id = env.WORKSPACE_DO.idFromName(String(env.WORKSPACE_ID || "default-workspace"));
+      const stub = env.WORKSPACE_DO.get(id);
+      const doResp = await stub.fetch(fwdRequest);
+
+      if (doResp.status === 101) return doResp;
+
+      const outHeaders = new Headers(doResp.headers);
+      for (const [k, v] of Object.entries(corsHeaders)) outHeaders.set(k, v);
+      return new Response(doResp.body, {
+        status: doResp.status,
+        statusText: doResp.statusText,
+        headers: outHeaders,
+      });
+    }
+
+    // Static site passthrough (Workers Static Assets or GitHub Pages proxy)
+    if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
+      return env.ASSETS.fetch(request);
+    }
+
+    const pagesOrigin = String(env.PAGES_ORIGIN || DEFAULT_PAGES_ORIGIN).replace(/\/+$/, "");
+    if (pagesOrigin && (request.method === "GET" || request.method === "HEAD")) {
+      const targetUrl = `${pagesOrigin}${pathname === "/" ? "/index.html" : pathname}${url.search}`;
+      const fetcher = typeof env.__FETCH_PAGES === "function" ? env.__FETCH_PAGES : fetch;
+      return fetcher(targetUrl, { method: request.method });
+    }
+
+    return jsonRes({ ok: true, worker: "ai-kb-workspace", message: "Edge workspace relay ready" }, 200);
+  },
+
+  async scheduled(_controller, env, ctx) {
+    if (!env.WORKSPACE_DO) return;
+    const id = env.WORKSPACE_DO.idFromName(String(env.WORKSPACE_ID || "default-workspace"));
+    const stub = env.WORKSPACE_DO.get(id);
+    const run = stub.fetch(
+      new Request("https://workspace.internal/internal/cron-brief", { method: "POST" })
+    );
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(run);
+    } else {
+      await run;
+    }
+  },
+};

@@ -1,0 +1,300 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker, { normalizeAndValidateKey } from "../workers/worker-b2/worker.mjs";
+
+function createMockKv() {
+  const store = new Map();
+  return {
+    store,
+    async getWithMetadata(key) {
+      const item = store.get(key);
+      if (!item) return { value: null, metadata: null };
+      return { value: item.value.slice(0), metadata: { ...item.metadata } };
+    },
+    async put(key, value, opts = {}) {
+      const buf = value instanceof ArrayBuffer
+        ? value.slice(0)
+        : new TextEncoder().encode(String(value)).buffer;
+      store.set(key, {
+        value: buf,
+        metadata: opts.metadata || {},
+        expirationTtl: opts.expirationTtl || 0,
+      });
+    },
+    async delete(key) {
+      store.delete(key);
+    },
+  };
+}
+
+function createBaseEnv(overrides = {}) {
+  return {
+    B2_ENDPOINT: "s3.us-west-004.backblazeb2.com",
+    B2_BUCKET: "ai-kb-private",
+    B2_KEY_ID: "key-id-test",
+    B2_APP_KEY: "app-key-test",
+    VAULT_SECRET: "vault-secret-123456",
+    KB_CACHE: createMockKv(),
+    ...overrides,
+  };
+}
+
+test("Worker 2: normalizeAndValidateKey enforces strict traversal and scope allowlist", () => {
+  assert.equal(normalizeAndValidateKey("/").status, "root");
+  assert.equal(normalizeAndValidateKey("/%E0%A4%A").status, "bad");
+  assert.equal(normalizeAndValidateKey("/core/../secrets.json").status, "bad");
+  assert.equal(normalizeAndValidateKey("/core/%2e%2e/secrets.json").status, "bad");
+  assert.equal(normalizeAndValidateKey("/core/foo\\bar.md").status, "bad");
+  assert.equal(normalizeAndValidateKey("/core/bad\x01.md").status, "bad");
+
+  assert.equal(normalizeAndValidateKey("/.env").status, "forbidden");
+  assert.equal(normalizeAndValidateKey("/_ai_bundles/audio/malware.exe").status, "forbidden");
+  assert.equal(normalizeAndValidateKey("/workspace/unknown.md").status, "forbidden");
+  assert.equal(normalizeAndValidateKey("/shares/short.json").status, "forbidden");
+
+  const pub = normalizeAndValidateKey("/core/Daily%20Practice%20Brief.md");
+  assert.equal(pub.status, "ok");
+  assert.equal(pub.scope, "public_bundle");
+  assert.equal(pub.writable, false);
+  assert.equal(pub.key, "core/Daily Practice Brief.md");
+
+  const share = normalizeAndValidateKey("/shares/sh_abc1234567.json");
+  assert.equal(share.status, "ok");
+  assert.equal(share.scope, "share");
+  assert.equal(share.writable, true);
+
+  const priv = normalizeAndValidateKey("/workspace/artifacts/study-1.html");
+  assert.equal(priv.status, "ok");
+  assert.equal(priv.scope, "private_workspace");
+  assert.equal(priv.writable, true);
+
+  const notes = normalizeAndValidateKey("/workspace/notes.json");
+  assert.equal(notes.status, "ok");
+  assert.equal(notes.scope, "private_workspace");
+  assert.equal(notes.writable, true);
+});
+
+test("Worker 2: blocks bucket listing queries, unsupported methods, and returns health JSON on root", async () => {
+  const env = createBaseEnv();
+
+  const rootResp = await worker.fetch(new Request("https://ai-kb-b2.workers.dev/"), env);
+  assert.equal(rootResp.status, 200);
+  const rootJson = await rootResp.json();
+  assert.equal(rootJson.ok, true);
+  assert.equal(rootJson.service, "ai-kb-b2");
+  assert.equal(rootJson.kvEnabled, true);
+
+  const listResp = await worker.fetch(new Request("https://ai-kb-b2.workers.dev/core/x.md?list-type=2"), env);
+  assert.equal(listResp.status, 403);
+
+  const prefixResp = await worker.fetch(new Request("https://ai-kb-b2.workers.dev/core/x.md?prefix=core/"), env);
+  assert.equal(prefixResp.status, 403);
+
+  const postResp = await worker.fetch(new Request("https://ai-kb-b2.workers.dev/core/x.md", { method: "POST" }), env);
+  assert.equal(postResp.status, 405);
+});
+
+test("Worker 2: public GET caches in KV (MISS -> HIT), supports Range 206, 416, and 304 If-None-Match", async () => {
+  const b2Objects = new Map([
+    [
+      "https://s3.us-west-004.backblazeb2.com/ai-kb-private/_ai_bundles/audio/daily.mp3",
+      {
+        body: new TextEncoder().encode("0123456789ABCDEF"),
+        contentType: "audio/mpeg",
+        etag: "\"etag-mp3-1\"",
+      },
+    ],
+  ]);
+  let b2FetchCount = 0;
+  const ctxPromises = [];
+  const ctx = { waitUntil: (p) => ctxPromises.push(Promise.resolve(p)) };
+  const env = createBaseEnv({
+    __FETCH_B2: async (url) => {
+      b2FetchCount++;
+      const obj = b2Objects.get(url);
+      if (!obj) return new Response("Not Found", { status: 404 });
+      return new Response(obj.body, {
+        status: 200,
+        headers: {
+          "Content-Type": obj.contentType,
+          "Content-Length": String(obj.body.byteLength),
+          "ETag": obj.etag,
+        },
+      });
+    },
+  });
+
+  // 1. First request -> MISS, populates KV
+  const r1 = await worker.fetch(new Request("https://ai-kb-b2.workers.dev/_ai_bundles/audio/daily.mp3"), env, ctx);
+  await Promise.all(ctxPromises);
+  assert.equal(r1.status, 200);
+  assert.equal(r1.headers.get("X-KB-Cache"), "MISS");
+  assert.equal(r1.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.equal(r1.headers.get("Cache-Control"), "public, max-age=604800, immutable");
+  assert.equal(await r1.text(), "0123456789ABCDEF");
+  assert.equal(b2FetchCount, 1);
+
+  // 2. Second request with Range -> HIT from KV without B2 fetch
+  const r2 = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/_ai_bundles/audio/daily.mp3", {
+      headers: { Range: "bytes=2-5" },
+    }),
+    env,
+    ctx
+  );
+  assert.equal(r2.status, 206);
+  assert.equal(r2.headers.get("X-KB-Cache"), "HIT");
+  assert.equal(r2.headers.get("Content-Range"), "bytes 2-5/16");
+  assert.equal(await r2.text(), "2345");
+  assert.equal(b2FetchCount, 1);
+
+  // 3. Invalid Range -> 416
+  const r416 = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/_ai_bundles/audio/daily.mp3", {
+      headers: { Range: "bytes=99-120" },
+    }),
+    env,
+    ctx
+  );
+  assert.equal(r416.status, 416);
+
+  // 4. Conditional GET with matching ETag -> 304
+  const r304 = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/_ai_bundles/audio/daily.mp3", {
+      headers: { "If-None-Match": "\"etag-mp3-1\"" },
+    }),
+    env,
+    ctx
+  );
+  assert.equal(r304.status, 304);
+});
+
+test("Worker 2: private workspace & writes fail closed on auth, enforce strict CORS, sign SigV4 PUT/DELETE, and invalidate KV", async () => {
+  const b2Storage = new Map();
+  let lastPutRequest = null;
+
+  const envNoSecret = createBaseEnv({ VAULT_SECRET: "" });
+  const unconfiguredResp = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/workspace/notes.json"),
+    envNoSecret
+  );
+  assert.equal(unconfiguredResp.status, 503);
+
+  const env = createBaseEnv({
+    __FETCH_B2: async (url, init) => {
+      if (init.method === "PUT") {
+        lastPutRequest = { url, headers: Object.fromEntries(init.headers.entries()), body: init.body };
+        b2Storage.set(url, {
+          body: new Uint8Array(init.body),
+          contentType: init.headers.get("content-type") || "application/json",
+          etag: "\"b2-etag-put\"",
+        });
+        return new Response(null, { status: 200, headers: { ETag: "\"b2-etag-put\"" } });
+      }
+      if (init.method === "DELETE") {
+        b2Storage.delete(url);
+        return new Response(null, { status: 204 });
+      }
+      if (init.method === "GET") {
+        const entry = b2Storage.get(url);
+        if (!entry) return new Response("Not Found", { status: 404 });
+        return new Response(entry.body, {
+          status: 200,
+          headers: {
+            "Content-Type": entry.contentType,
+            "Content-Length": String(entry.body.byteLength),
+            "ETag": entry.etag,
+          },
+        });
+      }
+      return new Response("Method Not Allowed", { status: 405 });
+    },
+  });
+
+  // Unauthenticated private read -> 401 + no wildcard CORS
+  const badRead = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/workspace/notes.json", {
+      headers: { Origin: "https://evil.example" },
+    }),
+    env
+  );
+  assert.equal(badRead.status, 401);
+  assert.equal(badRead.headers.get("Access-Control-Allow-Origin"), null);
+
+  // Authenticated write to read-only public bundle -> 403
+  const readOnlyPut = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/core/Daily%20Practice%20Brief.md", {
+      method: "PUT",
+      headers: { "X-Vault-Token": "vault-secret-123456" },
+      body: "blocked",
+    }),
+    env
+  );
+  assert.equal(readOnlyPut.status, 403);
+
+  // Authorized PUT to private workspace/notes.json with allowed Origin
+  const payload = JSON.stringify({ notes: [{ id: "n1", title: "Ratio", content: "Denominator first" }] });
+  const putResp = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/workspace/notes.json", {
+      method: "PUT",
+      headers: {
+        "Origin": "https://ai-kb.inikashx.workers.dev",
+        "X-Vault-Token": "vault-secret-123456",
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      body: payload,
+    }),
+    env
+  );
+  assert.equal(putResp.status, 200);
+  assert.equal(putResp.headers.get("Access-Control-Allow-Origin"), "https://ai-kb.inikashx.workers.dev");
+  const putJson = await putResp.json();
+  assert.equal(putJson.ok, true);
+  assert.equal(putJson.kvCached, true);
+
+  // Verify SigV4 sorted SignedHeaders & non-empty payload sha256
+  assert.ok(lastPutRequest);
+  assert.match(lastPutRequest.headers.authorization, /SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date/);
+  assert.notEqual(
+    lastPutRequest.headers["x-amz-content-sha256"],
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  );
+
+  // Authorized read hits write-through KV immediately without calling B2 again
+  let getCalledAfterPut = false;
+  const origFetchB2 = env.__FETCH_B2;
+  env.__FETCH_B2 = async (url, init) => {
+    if (init.method === "GET") getCalledAfterPut = true;
+    return origFetchB2(url, init);
+  };
+  const hitResp = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/workspace/notes.json", {
+      headers: { Authorization: "Bearer vault-secret-123456" },
+    }),
+    env
+  );
+  assert.equal(hitResp.status, 200);
+  assert.equal(hitResp.headers.get("X-KB-Cache"), "HIT");
+  assert.equal(getCalledAfterPut, false);
+  const readData = await hitResp.json();
+  assert.equal(readData.notes[0].title, "Ratio");
+
+  // Authorized DELETE removes object from both B2 and KV
+  const delResp = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/workspace/notes.json", {
+      method: "DELETE",
+      headers: { "X-Vault-Token": "vault-secret-123456" },
+    }),
+    env
+  );
+  assert.equal(delResp.status, 200);
+  assert.equal(env.KB_CACHE.store.has("b2:workspace/notes.json"), false);
+
+  const afterDel = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/workspace/notes.json", {
+      headers: { "X-Vault-Token": "vault-secret-123456" },
+    }),
+    env
+  );
+  assert.equal(afterDel.status, 404);
+});

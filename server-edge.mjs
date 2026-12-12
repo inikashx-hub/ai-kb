@@ -1,0 +1,1070 @@
+import express from 'express';
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  SESSION_COOKIE_NAME,
+  DEFAULT_SESSION_TTL_MS,
+  ROUTINE_TEMPLATES,
+  buildVapidAuthHeader,
+  computeNextRoutineRunMs,
+  constantTimeEqual,
+  createSignedSessionToken,
+  encryptWebPushPayload,
+  formatSessionCookieHeader,
+  generateVapidKeyPair,
+  hashPasscode,
+  normalizeRoutineRecord,
+  parseCookieHeader,
+  randomTokenBase64Url,
+  shouldDeliverRoutineResult,
+  verifyCookieRequestOrigin,
+  verifyPasscodeHash,
+  verifyPasskeyAssertionResponse,
+  verifyPasskeyRegistrationResponse,
+  verifySignedSessionToken,
+} from './web/lib/duet-core.mjs';
+import { makeThreadUid } from './web/lib/project-core.mjs';
+
+const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
+
+export function createLocalEdgeRouter({
+  rootDir = process.cwd(),
+  dbPath = '',
+  serverJobStore = null,
+  mcpRegistry = null,
+  dispatchBackgroundTurn = null,
+  hasGeminiKeys = () => false,
+  fetchImpl = globalThis.fetch,
+  startScheduler = true,
+} = {}) {
+  const realRoot = fs.realpathSync(rootDir);
+  const resolvedDbPath = dbPath
+    ? dbPath
+    : path.resolve(realRoot, '.data', 'workspace-local.sqlite');
+
+  if (resolvedDbPath !== ':memory:') {
+    const dir = path.dirname(resolvedDbPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  }
+
+  const db = new DatabaseSync(resolvedDbPath);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS workspace_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS threads (
+      id TEXT PRIMARY KEY,
+      role TEXT NOT NULL,
+      status TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      data_json TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS reminders (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      message TEXT NOT NULL,
+      fire_at_ms INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      read INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS passkeys (
+      credential_id TEXT PRIMARY KEY,
+      user_handle TEXT NOT NULL,
+      label TEXT NOT NULL,
+      public_key_spki TEXT NOT NULL,
+      algorithm INTEGER NOT NULL DEFAULT -7,
+      sign_count INTEGER NOT NULL DEFAULT 0,
+      transports_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      method TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      expires_at_ms INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS auth_challenges (
+      challenge TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      expires_at_ms INTEGER NOT NULL,
+      meta_json TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE TABLE IF NOT EXISTS routines (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      schedule_kind TEXT NOT NULL DEFAULT 'daily',
+      schedule_value TEXT NOT NULL DEFAULT '08:00',
+      timezone_offset_min INTEGER NOT NULL DEFAULT 330,
+      goal_prompt TEXT NOT NULL,
+      topic_scope TEXT NOT NULL DEFAULT '',
+      target_role TEXT NOT NULL DEFAULT 'coordinator',
+      allowed_connectors_json TEXT NOT NULL DEFAULT '[]',
+      notify_mode TEXT NOT NULL DEFAULT 'always',
+      webhook_secret TEXT NOT NULL DEFAULT '',
+      last_run_at TEXT NOT NULL DEFAULT '',
+      next_run_ms INTEGER NOT NULL DEFAULT 0,
+      last_job_id TEXT NOT NULL DEFAULT '',
+      last_status TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      endpoint TEXT PRIMARY KEY,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS workspace_docs (
+      key_path TEXT PRIMARY KEY,
+      content TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+
+  const getMeta = (key, fallback = '') => {
+    const row = db.prepare('SELECT value FROM workspace_meta WHERE key = ?').get(key);
+    return row ? String(row.value) : fallback;
+  };
+
+  const setMeta = (key, value, nowIso = new Date().toISOString()) => {
+    db.prepare(
+      'INSERT INTO workspace_meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at'
+    ).run(key, String(value ?? ''), nowIso);
+  };
+
+  const getRevision = () => Number(getMeta('revision', '0')) || 0;
+  const bumpRevision = (nowIso = new Date().toISOString()) => {
+    const next = getRevision() + 1;
+    setMeta('revision', String(next), nowIso);
+    setMeta('updatedAt', nowIso, nowIso);
+    return next;
+  };
+
+  const getSigningSecret = () => {
+    const fromEnv = String(process.env.SESSION_SIGNING_SECRET || process.env.WORKSPACE_AUTH_SECRET || '').trim();
+    if (fromEnv) return fromEnv;
+    if (resolvedDbPath === ':memory:') return EPHEMERAL_SESSION_KEY;
+    let persisted = getMeta('sessionSigningSecret', '');
+    if (!persisted) {
+      persisted = randomTokenBase64Url(32);
+      setMeta('sessionSigningSecret', persisted);
+    }
+    return persisted;
+  };
+
+  const getOrCreateVapidKeys = async () => {
+    const pubEnv = String(process.env.VAPID_PUBLIC_KEY || '').trim();
+    const privEnv = String(process.env.VAPID_PRIVATE_KEY || '').trim();
+    const subject = String(process.env.VAPID_SUBJECT || 'mailto:study@localhost').trim();
+    if (pubEnv && privEnv) return { publicKey: pubEnv, privateKey: privEnv, subject };
+    let pub = getMeta('vapidPublicKey', '');
+    let priv = getMeta('vapidPrivateKey', '');
+    if (!pub || !priv) {
+      const kp = await generateVapidKeyPair();
+      pub = kp.publicKey;
+      priv = kp.privateKey;
+      setMeta('vapidPublicKey', pub);
+      setMeta('vapidPrivateKey', priv);
+    }
+    return { publicKey: pub, privateKey: priv, subject };
+  };
+
+  const dispatchWebPush = async payloadObj => {
+    const subs = db.prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions LIMIT 25').all();
+    if (!subs.length) return { sent: 0, removed: 0 };
+    const vapid = await getOrCreateVapidKeys();
+    let sent = 0;
+    let removed = 0;
+    for (const sub of subs) {
+      try {
+        const authHdr = await buildVapidAuthHeader({
+          endpoint: sub.endpoint,
+          subject: vapid.subject,
+          publicKey: vapid.publicKey,
+          privateKey: vapid.privateKey,
+        });
+        const bodyBytes = await encryptWebPushPayload(sub, payloadObj);
+        const resp = await fetchImpl(sub.endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: authHdr,
+            'Content-Encoding': 'aes128gcm',
+            'Content-Type': 'application/octet-stream',
+            TTL: '3600',
+          },
+          body: bodyBytes,
+        });
+        if (resp.status === 404 || resp.status === 410) {
+          db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(sub.endpoint);
+          removed += 1;
+        } else if (resp.ok) {
+          sent += 1;
+        }
+      } catch {}
+    }
+    return { sent, removed };
+  };
+
+  const addNotification = ({ kind = 'info', threadId = '', title = '', body = '' }) => {
+    const id = makeThreadUid('notif');
+    const createdAt = new Date().toISOString();
+    db.prepare(
+      'INSERT INTO notifications (id, kind, thread_id, title, body, created_at, read) VALUES (?, ?, ?, ?, ?, ?, 0)'
+    ).run(id, String(kind).slice(0, 40), String(threadId).slice(0, 80), String(title).slice(0, 140), String(body).slice(0, 400), createdAt);
+    db.prepare(
+      'DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY created_at DESC LIMIT 50)'
+    ).run();
+    const notif = { id, kind, threadId, title, body, createdAt, read: false };
+    if (['worker_ready', 'worker_waiting', 'cron_brief', 'routine', 'reminder'].includes(kind)) {
+      void dispatchWebPush({
+        title: notif.title,
+        body: notif.body,
+        kind: notif.kind,
+        threadId: notif.threadId,
+        url: kind === 'worker_waiting' ? '/?mode=tasks' : threadId ? `/?thread=${encodeURIComponent(threadId)}` : '/?mode=tasks',
+      }).catch(() => {});
+    }
+    return notif;
+  };
+
+  const listRoutines = () =>
+    db
+      .prepare('SELECT * FROM routines ORDER BY updated_at DESC')
+      .all()
+      .map(r => {
+        let allowedConnectors = [];
+        try { allowedConnectors = JSON.parse(r.allowed_connectors_json || '[]'); } catch {}
+        return {
+          id: r.id,
+          title: r.title,
+          enabled: Boolean(r.enabled),
+          scheduleKind: r.schedule_kind,
+          scheduleValue: r.schedule_value,
+          timezoneOffsetMin: Number(r.timezone_offset_min ?? 330),
+          goalPrompt: r.goal_prompt,
+          topicScope: r.topic_scope,
+          targetRole: r.target_role,
+          allowedConnectors,
+          notifyMode: r.notify_mode,
+          hasWebhookSecret: Boolean(r.webhook_secret),
+          lastRunAt: r.last_run_at,
+          nextRunMs: Number(r.next_run_ms || 0),
+          lastJobId: r.last_job_id,
+          lastStatus: r.last_status,
+          updatedAt: r.updated_at,
+        };
+      });
+
+  const upsertRoutineRecord = input => {
+    const nowMs = Date.now();
+    const norm = normalizeRoutineRecord(input, nowMs);
+    if (!norm.webhookSecret) {
+      const existing = db.prepare('SELECT webhook_secret FROM routines WHERE id = ?').get(norm.id);
+      norm.webhookSecret = existing?.webhook_secret || randomTokenBase64Url(16);
+    }
+    db.prepare(
+      `INSERT INTO routines (id, title, enabled, schedule_kind, schedule_value, timezone_offset_min, goal_prompt, topic_scope, target_role, allowed_connectors_json, notify_mode, webhook_secret, last_run_at, next_run_ms, last_job_id, last_status, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET title=excluded.title, enabled=excluded.enabled, schedule_kind=excluded.schedule_kind, schedule_value=excluded.schedule_value, timezone_offset_min=excluded.timezone_offset_min, goal_prompt=excluded.goal_prompt, topic_scope=excluded.topic_scope, target_role=excluded.target_role, allowed_connectors_json=excluded.allowed_connectors_json, notify_mode=excluded.notify_mode, webhook_secret=excluded.webhook_secret, next_run_ms=excluded.next_run_ms, updated_at=excluded.updated_at`
+    ).run(
+      norm.id,
+      norm.title,
+      norm.enabled ? 1 : 0,
+      norm.scheduleKind,
+      norm.scheduleValue,
+      norm.timezoneOffsetMin,
+      norm.goalPrompt,
+      norm.topicScope,
+      norm.targetRole,
+      JSON.stringify(norm.allowedConnectors),
+      norm.notifyMode,
+      norm.webhookSecret,
+      norm.lastRunAt,
+      norm.nextRunMs,
+      norm.lastJobId,
+      norm.lastStatus,
+      norm.updatedAt
+    );
+    const saved = listRoutines().find(r => r.id === norm.id);
+    return { ...saved, webhookSecret: norm.webhookSecret };
+  };
+
+  const createReminder = ({ threadId = 'thread-coordinator', message = 'Study check-in', delayMs = 3_600_000, fireAtMs = 0 }) => {
+    const id = makeThreadUid('rem');
+    const createdAt = new Date().toISOString();
+    const targetMs =
+      Number.isFinite(Number(fireAtMs)) && Number(fireAtMs) > Date.now()
+        ? Number(fireAtMs)
+        : Date.now() + Math.max(5_000, Math.min(30 * 86_400_000, Number(delayMs) || 3_600_000));
+    db.prepare(
+      "INSERT INTO reminders (id, thread_id, message, fire_at_ms, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)"
+    ).run(id, String(threadId).slice(0, 80), String(message).trim().slice(0, 240), targetMs, createdAt);
+    return { id, threadId, message, fireAtMs: targetMs, status: 'pending', createdAt };
+  };
+
+  const listReminders = (limit = 50) => {
+    return db
+      .prepare('SELECT id, thread_id, message, fire_at_ms, status, created_at FROM reminders ORDER BY fire_at_ms ASC LIMIT ?')
+      .all(limit)
+      .map(r => ({
+        id: r.id,
+        threadId: r.thread_id,
+        message: r.message,
+        fireAtMs: Number(r.fire_at_ms) || 0,
+        status: r.status,
+        createdAt: r.created_at,
+      }));
+  };
+
+  if (mcpRegistry && typeof mcpRegistry.setDuetHooks === 'function') {
+    mcpRegistry.setDuetHooks({
+      createReminder,
+      upsertRoutine: upsertRoutineRecord,
+    });
+  }
+
+  const triggerRoutineById = async (routineId, triggerSource = 'manual') => {
+    const r = db.prepare('SELECT * FROM routines WHERE id = ?').get(routineId);
+    if (!r) return null;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const nextRunMs = computeNextRoutineRunMs(r, nowMs);
+    const threadId = `routine-${r.id}`;
+
+    const role = r.target_role === 'coordinator' ? 'coordinator' : 'worker';
+    const userMsgId = makeThreadUid('u');
+    const modelMsgId = makeThreadUid('m');
+
+    let enrichedGoalPrompt = String(r.goal_prompt || '');
+    try {
+      const dRow = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
+      if (dRow?.content) {
+        const parsedDigest = JSON.parse(dRow.content);
+        const evLines = (parsedDigest?.upcomingEvents || []).slice(0, 6).map(e => `- [${e.slot}] ${e.summary} (${e.start || ''})`);
+        const taskLines = (parsedDigest?.dueTasks || []).slice(0, 6).map(t => `- [${t.slot}] ${t.title}`);
+        const alertLines = (parsedDigest?.examAlerts || []).slice(0, 5).map(a => `- [${a.slot}] ${a.subject}`);
+        if (evLines.length || taskLines.length || alertLines.length) {
+          enrichedGoalPrompt += `\n\n### Synced Google Workspace Schedule Digest (${parsedDigest.updatedAt || 'recent'})\n` +
+            (evLines.length ? `Calendar:\n${evLines.join('\n')}\n` : '') +
+            (taskLines.length ? `Due Tasks:\n${taskLines.join('\n')}\n` : '') +
+            (alertLines.length ? `Exam Alerts:\n${alertLines.join('\n')}\n` : '');
+        }
+      }
+    } catch {}
+
+    if (typeof dispatchBackgroundTurn === 'function' && hasGeminiKeys()) {
+      const dispatched = dispatchBackgroundTurn({
+        threadId,
+        threadRole: role,
+        topicScope: r.topic_scope || '',
+        goalPrompt: enrichedGoalPrompt,
+        routineId: r.id,
+        notifyMode: r.notify_mode || 'always',
+        onSettled: ({ fullText, toolCalls = [], error = '' }) => {
+          const settledAt = new Date().toISOString();
+          db.prepare('UPDATE routines SET last_status = ?, updated_at = ? WHERE id = ?').run(
+            error ? 'error' : 'done',
+            settledAt,
+            r.id
+          );
+          if (!error && shouldDeliverRoutineResult(r.notify_mode, fullText, toolCalls)) {
+            addNotification({
+              kind: 'routine',
+              threadId,
+              title: `Routine Ready · ${r.title}`,
+              body: fullText.slice(0, 140).replace(/\s+/g, ' ') || 'Autonomous study run finished.',
+            });
+          } else if (error) {
+            addNotification({
+              kind: 'worker_error',
+              threadId,
+              title: `Routine Failed · ${r.title}`,
+              body: error.slice(0, 140),
+            });
+          }
+        },
+      });
+      const jobId = dispatched?.jobId || makeThreadUid('job');
+      db.prepare(
+        'UPDATE routines SET last_run_at = ?, next_run_ms = ?, last_job_id = ?, last_status = ?, updated_at = ? WHERE id = ?'
+      ).run(nowIso, nextRunMs, jobId, 'running', nowIso, r.id);
+
+      const threadObj = {
+        id: threadId,
+        title: `Routine · ${r.title}`,
+        role,
+        status: 'running',
+        pinned: true,
+        parentId: 'thread-coordinator',
+        topicScope: r.topic_scope || '',
+        bgJobId: jobId,
+        bgJobStatus: 'running',
+        unread: true,
+        updatedAt: nowIso.slice(0, 10),
+        activeRootId: userMsgId,
+        nodes: [
+          { id: userMsgId, parentId: null, role: 'user', text: r.goal_prompt, activeChildId: modelMsgId },
+          { id: modelMsgId, parentId: userMsgId, role: 'model', text: '', isStreaming: true, bgJobId: jobId, activeChildId: '' },
+        ],
+        sideMessages: [],
+      };
+      db.prepare(
+        'INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, ?, 1, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at, data_json=excluded.data_json'
+      ).run(threadId, role, 'running', nowIso, JSON.stringify(threadObj));
+      bumpRevision(nowIso);
+      return { jobId, threadId, routineId: r.id, nextRunMs, triggerSource };
+    }
+
+    return { missingKey: true, routineId: r.id };
+  };
+
+  const getFullState = () => {
+    const threadRows = db
+      .prepare('SELECT id, pinned, data_json FROM threads ORDER BY pinned DESC, sort_order ASC, updated_at DESC')
+      .all();
+    const threads = [];
+    for (const row of threadRows) {
+      try {
+        const parsed = JSON.parse(row.data_json);
+        parsed.pinned = Boolean(row.pinned);
+        threads.push(parsed);
+      } catch {}
+    }
+
+    const notifications = db
+      .prepare('SELECT id, kind, thread_id, title, body, created_at, read FROM notifications ORDER BY created_at DESC LIMIT 30')
+      .all()
+      .map(r => ({
+        id: r.id,
+        kind: r.kind,
+        threadId: r.thread_id,
+        title: r.title,
+        body: r.body,
+        createdAt: r.created_at,
+        read: Boolean(r.read),
+      }));
+
+    const reminders = db
+      .prepare("SELECT id, thread_id, message, fire_at_ms, status, created_at FROM reminders WHERE status = 'pending' ORDER BY fire_at_ms ASC LIMIT 30")
+      .all()
+      .map(r => ({
+        id: r.id,
+        threadId: r.thread_id,
+        message: r.message,
+        fireAtMs: Number(r.fire_at_ms),
+        status: r.status,
+        createdAt: r.created_at,
+      }));
+
+    let pinnedIds = [];
+    let roleRouting = null;
+    let customNotes = [];
+    try { pinnedIds = JSON.parse(getMeta('pinnedIds', '[]')); } catch {}
+    try { const rr = getMeta('roleRouting', ''); roleRouting = rr ? JSON.parse(rr) : null; } catch {}
+    try { customNotes = JSON.parse(getMeta('customNotes', '[]')); } catch {}
+
+    return {
+      ok: true,
+      runtime: 'express',
+      revision: getRevision(),
+      updatedAt: getMeta('updatedAt', ''),
+      instructions: getMeta('instructions', ''),
+      projectMemory: getMeta('projectMemory', ''),
+      pinnedIds: Array.isArray(pinnedIds) ? pinnedIds : [],
+      roleRouting,
+      btwEphemeral: getMeta('btwEphemeral', '0') === '1',
+      activeThreadId: getMeta('activeThreadId', 'thread-coordinator'),
+      customNotes: Array.isArray(customNotes) ? customNotes : [],
+      threads,
+      notifications,
+      reminders,
+      routines: listRoutines(),
+      vaultConnected: false,
+    };
+  };
+
+  const getAllowedOriginsForReq = req => {
+    const host = String(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000');
+    const proto = req.secure || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http';
+    const origins = [`${proto}://${host}`, 'http://localhost:3000', 'http://127.0.0.1:3000'];
+    const originHdr = String(req.get('origin') || '').trim();
+    if (/^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(originHdr)) {
+      origins.push(originHdr);
+    }
+    return origins;
+  };
+
+  const getRequestOriginInfo = req => {
+    const rawHost = String(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000');
+    const hostname = rawHost.split(':')[0] || 'localhost';
+    const isSecure = Boolean(req.secure || req.get('x-forwarded-proto') === 'https' || hostname === 'localhost' || hostname === '127.0.0.1');
+    return { rawHost, hostname, isSecure };
+  };
+
+  const authenticateSessionOrBearer = async req => {
+    const authHdr = req.get('authorization') || '';
+    const bearer = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.replace(/^Bearer\s+/i, '').trim() : '';
+    const xTok = req.get('x-workspace-token') || '';
+    const provided = bearer || xTok;
+    const envSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
+
+    if (provided) {
+      if (!envSecret) return { ok: false, status: 503, error: 'WORKSPACE_AUTH_SECRET is not set on server.' };
+      const match = await constantTimeEqual(provided, envSecret);
+      return match ? { ok: true, mode: 'bearer' } : { ok: false, status: 401, error: 'Invalid workspace token.' };
+    }
+
+    const cookies = parseCookieHeader(req.headers.cookie || '');
+    const tok = cookies[SESSION_COOKIE_NAME] || '';
+    if (!tok) return { ok: false, status: 401, error: 'Authentication required.' };
+    const ver = await verifySignedSessionToken(tok, getSigningSecret());
+    if (!ver.ok) return { ok: false, status: 401, error: 'Session expired or invalid.' };
+    const row = db
+      .prepare('SELECT id, method, expires_at_ms FROM sessions WHERE id = ? AND expires_at_ms >= ?')
+      .get(ver.payload.sid, Date.now());
+    if (!row) return { ok: false, status: 401, error: 'Session revoked or expired.' };
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase())) {
+      const originCheck = verifyCookieRequestOrigin(req.headers, getAllowedOriginsForReq(req));
+      if (!originCheck.ok) {
+        return { ok: false, status: 403, error: `Cross-site origin rejected (${originCheck.reason}).` };
+      }
+    }
+    return { ok: true, mode: 'cookie', sessionId: row.id, method: row.method };
+  };
+
+  const issueCookieResponse = async (res, req, method, label = '', status = 200, extraJson = {}) => {
+    const nowMs = Date.now();
+    const sid = randomTokenBase64Url(16);
+    const expiresAtMs = nowMs + DEFAULT_SESSION_TTL_MS;
+    db.prepare(
+      'INSERT INTO sessions (id, method, label, expires_at_ms, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).run(sid, method, String(label || '').slice(0, 64), expiresAtMs, new Date(nowMs).toISOString());
+    db.prepare('DELETE FROM sessions WHERE expires_at_ms < ?').run(nowMs);
+    const token = await createSignedSessionToken(
+      { sid, sub: 'workspace-owner', method, label },
+      getSigningSecret(),
+      DEFAULT_SESSION_TTL_MS,
+      nowMs
+    );
+    const { isSecure } = getRequestOriginInfo(req);
+    res.setHeader('Set-Cookie', formatSessionCookieHeader(token, { isSecure }));
+    return res.status(status).json({
+      ok: true,
+      authenticated: true,
+      method,
+      expiresAtMs,
+      ...extraJson,
+    });
+  };
+
+  const router = express.Router();
+
+  router.get('/health', (_req, res) => {
+    res.json({
+      ok: true,
+      runtime: 'express',
+      worker: 'ai-kb-local-edge',
+      authRequired: true,
+      vaultConfigured: false,
+      geminiConfigured: hasGeminiKeys(),
+    });
+  });
+
+  router.get('/auth/status', async (req, res) => {
+    const hasEnvSecret = Boolean(String(process.env.WORKSPACE_AUTH_SECRET || '').trim());
+    const passcodeHash = getMeta('passcodeHash', '');
+    const passkeyCountRow = db.prepare('SELECT COUNT(*) AS cnt FROM passkeys').get();
+    const cookies = parseCookieHeader(req.headers.cookie || '');
+    const tok = cookies[SESSION_COOKIE_NAME] || '';
+    let authenticated = false;
+    let method = '';
+    let expiresAtMs = 0;
+    if (tok) {
+      const ver = await verifySignedSessionToken(tok, getSigningSecret());
+      if (ver.ok) {
+        const row = db
+          .prepare('SELECT id, method, expires_at_ms FROM sessions WHERE id = ? AND expires_at_ms >= ?')
+          .get(ver.payload.sid, Date.now());
+        if (row) {
+          authenticated = true;
+          method = row.method;
+          expiresAtMs = Number(row.expires_at_ms);
+        }
+      }
+    }
+    res.json({
+      ok: true,
+      runtime: 'express',
+      authenticated,
+      method,
+      expiresAtMs,
+      needsBootstrap: !hasEnvSecret && !passcodeHash,
+      passkeyCount: Number(passkeyCountRow?.cnt || 0),
+    });
+  });
+
+  router.post('/auth/bootstrap', async (req, res) => {
+    const originCheck = verifyCookieRequestOrigin(req.headers, getAllowedOriginsForReq(req));
+    if (!originCheck.ok) return res.status(403).json({ error: 'Invalid request origin.' });
+    const hasEnvSecret = Boolean(String(process.env.WORKSPACE_AUTH_SECRET || '').trim());
+    if (hasEnvSecret || getMeta('passcodeHash', '')) {
+      return res.status(409).json({ error: 'Workspace passcode is already configured.' });
+    }
+    const passcode = String(req.body?.passcode || '');
+    if (passcode.length < 6) {
+      return res.status(400).json({ error: 'Passcode must be at least 6 characters.' });
+    }
+    const hash = await hashPasscode(passcode);
+    setMeta('passcodeHash', hash);
+    return issueCookieResponse(res, req, 'passcode', req.body?.label || 'Initial Browser', 201);
+  });
+
+  router.post('/auth/login', async (req, res) => {
+    const originCheck = verifyCookieRequestOrigin(req.headers, getAllowedOriginsForReq(req));
+    if (!originCheck.ok) return res.status(403).json({ error: 'Invalid request origin.' });
+    const passcode = String(req.body?.passcode || '');
+    const envSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
+    const storedHash = getMeta('passcodeHash', '');
+    if (!envSecret && !storedHash) {
+      return res.status(400).json({ error: 'Claim your initial workspace passcode first.', needsBootstrap: true });
+    }
+    const valid = envSecret ? await constantTimeEqual(passcode, envSecret) : await verifyPasscodeHash(passcode, storedHash);
+    if (!valid) return res.status(401).json({ error: 'Incorrect workspace passcode.' });
+    return issueCookieResponse(res, req, 'passcode', req.body?.label || 'Browser Session', 200);
+  });
+
+  router.post('/auth/logout', async (req, res) => {
+    const cookies = parseCookieHeader(req.headers.cookie || '');
+    const tok = cookies[SESSION_COOKIE_NAME] || '';
+    if (tok) {
+      const ver = await verifySignedSessionToken(tok, getSigningSecret());
+      if (ver.ok) db.prepare('DELETE FROM sessions WHERE id = ?').run(ver.payload.sid);
+    }
+    const { isSecure } = getRequestOriginInfo(req);
+    res.setHeader('Set-Cookie', formatSessionCookieHeader('', { clear: true, isSecure }));
+    res.json({ ok: true, authenticated: false });
+  });
+
+  router.post('/auth/passkey/login-options', (req, res) => {
+    const challenge = randomTokenBase64Url(32);
+    const nowMs = Date.now();
+    db.prepare('DELETE FROM auth_challenges WHERE expires_at_ms < ?').run(nowMs);
+    db.prepare("INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'login', ?, '{}')").run(
+      challenge,
+      nowMs + 180_000
+    );
+    const { hostname } = getRequestOriginInfo(req);
+    const creds = db.prepare('SELECT credential_id, transports_json FROM passkeys').all();
+    res.json({
+      ok: true,
+      challenge,
+      rpId: hostname,
+      allowCredentials: creds.map(c => {
+        let transports = [];
+        try { transports = JSON.parse(c.transports_json || '[]'); } catch {}
+        return { id: c.credential_id, type: 'public-key', transports };
+      }),
+    });
+  });
+
+  router.post('/auth/passkey/login-verify', async (req, res) => {
+    const originCheck = verifyCookieRequestOrigin(req.headers, getAllowedOriginsForReq(req));
+    if (!originCheck.ok) return res.status(403).json({ error: 'Invalid request origin.' });
+    const body = req.body || {};
+    const credentialId = String(body.id || body.rawId || '').trim();
+    const challenge = String(body.challenge || '').trim();
+    const chRow = db
+      .prepare("SELECT challenge FROM auth_challenges WHERE challenge = ? AND kind = 'login' AND expires_at_ms >= ?")
+      .get(challenge, Date.now());
+    if (!chRow) return res.status(400).json({ error: 'Expired or invalid passkey challenge.' });
+    db.prepare('DELETE FROM auth_challenges WHERE challenge = ?').run(challenge);
+    const pk = db.prepare('SELECT * FROM passkeys WHERE credential_id = ?').get(credentialId);
+    if (!pk) return res.status(401).json({ error: 'Passkey credential not registered.' });
+    const resp = body.response || {};
+    const { hostname } = getRequestOriginInfo(req);
+    const ver = await verifyPasskeyAssertionResponse({
+      clientDataJSONB64U: resp.clientDataJSON,
+      authenticatorDataB64U: resp.authenticatorData,
+      signatureB64U: resp.signature,
+      expectedChallenge: challenge,
+      expectedOrigins: getAllowedOriginsForReq(req),
+      expectedRpIds: [hostname, 'localhost', '127.0.0.1'],
+      publicKeySpki: pk.public_key_spki,
+      algorithm: Number(pk.algorithm || -7),
+      previousSignCount: Number(pk.sign_count || 0),
+    });
+    if (!ver.ok) return res.status(401).json({ error: ver.error || 'Passkey verification failed.' });
+    db.prepare('UPDATE passkeys SET sign_count = ? WHERE credential_id = ?').run(ver.signCount, credentialId);
+    return issueCookieResponse(res, req, 'passkey', pk.label || 'Passkey', 200);
+  });
+
+  router.post('/webhooks/:routineId', async (req, res) => {
+    const rtnId = String(req.params.routineId || '').trim();
+    const row = db.prepare('SELECT webhook_secret FROM routines WHERE id = ?').get(rtnId);
+    if (!row) return res.status(404).json({ error: 'Routine not found' });
+    const authHdr = req.get('authorization') || '';
+    const bearer = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.replace(/^Bearer\s+/i, '').trim() : '';
+    const provided = bearer || req.get('x-webhook-secret') || String(req.query.token || '');
+    if (!row.webhook_secret || !(await constantTimeEqual(provided, row.webhook_secret))) {
+      return res.status(401).json({ error: 'Invalid webhook secret' });
+    }
+    const out = await triggerRoutineById(rtnId, 'webhook');
+    if (out?.missingKey) {
+      return res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server.', code: 'MISSING_API_KEY' });
+    }
+    return res.status(202).json({ ok: true, ...out });
+  });
+
+  // Protected routes middleware
+  const requireAuth = async (req, res, next) => {
+    const auth = await authenticateSessionOrBearer(req);
+    if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
+    req.edgeAuth = auth;
+    next();
+  };
+
+  router.get('/auth/passkeys', requireAuth, (_req, res) => {
+    const rows = db.prepare('SELECT credential_id, label, algorithm, created_at FROM passkeys ORDER BY created_at DESC').all();
+    res.json({
+      ok: true,
+      passkeys: rows.map(r => ({ id: r.credential_id, label: r.label, algorithm: Number(r.algorithm), createdAt: r.created_at })),
+    });
+  });
+
+  router.post('/auth/passkey/register-options', requireAuth, (req, res) => {
+    const challenge = randomTokenBase64Url(32);
+    const nowMs = Date.now();
+    const userHandle = randomTokenBase64Url(16);
+    db.prepare('DELETE FROM auth_challenges WHERE expires_at_ms < ?').run(nowMs);
+    db.prepare("INSERT INTO auth_challenges (challenge, kind, expires_at_ms, meta_json) VALUES (?, 'register', ?, ?)").run(
+      challenge,
+      nowMs + 180_000,
+      JSON.stringify({ userHandle })
+    );
+    const { hostname } = getRequestOriginInfo(req);
+    const existing = db.prepare('SELECT credential_id FROM passkeys').all();
+    res.json({
+      ok: true,
+      challenge,
+      rp: { id: hostname, name: 'AI KB — SBI PO 2027' },
+      user: { id: userHandle, name: 'owner@ai-kb', displayName: 'Study Owner' },
+      pubKeyCredParams: [
+        { type: 'public-key', alg: -7 },
+        { type: 'public-key', alg: -257 },
+      ],
+      excludeCredentials: existing.map(c => ({ id: c.credential_id, type: 'public-key' })),
+    });
+  });
+
+  router.post('/auth/passkey/register-verify', requireAuth, async (req, res) => {
+    const body = req.body || {};
+    const challenge = String(body.challenge || '').trim();
+    const chRow = db
+      .prepare("SELECT meta_json FROM auth_challenges WHERE challenge = ? AND kind = 'register' AND expires_at_ms >= ?")
+      .get(challenge, Date.now());
+    if (!chRow) return res.status(400).json({ error: 'Expired or invalid registration challenge.' });
+    db.prepare('DELETE FROM auth_challenges WHERE challenge = ?').run(challenge);
+    let userHandle = 'owner';
+    try { userHandle = JSON.parse(chRow.meta_json || '{}').userHandle || 'owner'; } catch {}
+    const resp = body.response || {};
+    const { hostname } = getRequestOriginInfo(req);
+    const ver = await verifyPasskeyRegistrationResponse({
+      clientDataJSONB64U: resp.clientDataJSON,
+      attestationObjectB64U: resp.attestationObject,
+      expectedChallenge: challenge,
+      expectedOrigins: getAllowedOriginsForReq(req),
+      expectedRpIds: [hostname, 'localhost', '127.0.0.1'],
+    });
+    if (!ver.ok) return res.status(400).json({ error: ver.error || 'Passkey registration failed.' });
+    const label = String(body.label || 'Passkey Device').trim().slice(0, 64) || 'Passkey Device';
+    const nowIso = new Date().toISOString();
+    db.prepare(
+      'INSERT INTO passkeys (credential_id, user_handle, label, public_key_spki, algorithm, sign_count, transports_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      ver.credentialId,
+      userHandle,
+      label,
+      ver.publicKeySpki,
+      ver.algorithm,
+      ver.signCount,
+      JSON.stringify(Array.isArray(resp.transports) ? resp.transports : []),
+      nowIso
+    );
+    res.status(201).json({ ok: true, passkey: { id: ver.credentialId, label, createdAt: nowIso } });
+  });
+
+  router.delete('/auth/passkeys/:id', requireAuth, (req, res) => {
+    db.prepare('DELETE FROM passkeys WHERE credential_id = ?').run(String(req.params.id || ''));
+    res.json({ ok: true, deleted: true });
+  });
+
+  router.get('/state', requireAuth, (_req, res) => {
+    res.json(getFullState());
+  });
+
+  router.post('/sync', requireAuth, (req, res) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object') return res.status(400).json({ error: 'Invalid JSON payload' });
+    const curRev = getRevision();
+    if (!body.force && body.baseRevision !== undefined && Number.isFinite(Number(body.baseRevision)) && Number(body.baseRevision) < curRev) {
+      return res.status(409).json({ error: 'Workspace has newer cloud state', serverRevision: curRev, state: getFullState() });
+    }
+    const nowIso = new Date().toISOString();
+    if (typeof body.instructions === 'string') setMeta('instructions', body.instructions.slice(0, 8000), nowIso);
+    if (typeof body.projectMemory === 'string') setMeta('projectMemory', body.projectMemory.slice(0, 6000), nowIso);
+    if (Array.isArray(body.pinnedIds)) setMeta('pinnedIds', JSON.stringify(body.pinnedIds.slice(0, 40)), nowIso);
+    if (body.roleRouting && typeof body.roleRouting === 'object') setMeta('roleRouting', JSON.stringify(body.roleRouting), nowIso);
+    if (typeof body.btwEphemeral === 'boolean') setMeta('btwEphemeral', body.btwEphemeral ? '1' : '0', nowIso);
+    if (typeof body.activeThreadId === 'string') setMeta('activeThreadId', body.activeThreadId.slice(0, 80), nowIso);
+    if (Array.isArray(body.customNotes)) setMeta('customNotes', JSON.stringify(body.customNotes.slice(0, 40)), nowIso);
+
+    if (Array.isArray(body.threads)) {
+      const incoming = body.threads.slice(0, 24);
+      const keepIds = [];
+      for (let idx = 0; idx < incoming.length; idx++) {
+        const th = incoming[idx];
+        if (!th || !th.id) continue;
+        const id = String(th.id).slice(0, 80);
+        keepIds.push(id);
+        const role = th.role === 'coordinator' ? 'coordinator' : 'worker';
+        const status = String(th.status || 'idle').slice(0, 24);
+        const pinned = th.pinned ? 1 : 0;
+        const updatedAt = String(th.updatedAt || nowIso).slice(0, 40);
+        db.prepare(
+          'INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET role=excluded.role, status=excluded.status, pinned=excluded.pinned, sort_order=excluded.sort_order, updated_at=excluded.updated_at, data_json=excluded.data_json'
+        ).run(id, role, status, pinned, idx, updatedAt, JSON.stringify(th));
+      }
+      if (body.replaceThreads === true) {
+        const keepSet = new Set(keepIds);
+        for (const r of db.prepare('SELECT id FROM threads').all()) {
+          if (!keepSet.has(r.id)) db.prepare('DELETE FROM threads WHERE id = ?').run(r.id);
+        }
+      }
+    }
+    const revision = bumpRevision(nowIso);
+    res.json({ ok: true, revision, updatedAt: nowIso });
+  });
+
+  router.post('/threads/:threadId/pin', requireAuth, (req, res) => {
+    const threadId = String(req.params.threadId || '');
+    const row = db.prepare('SELECT pinned, data_json FROM threads WHERE id = ?').get(threadId);
+    if (!row) return res.status(404).json({ error: 'Thread not found' });
+    const nextPinned = typeof req.body?.pinned === 'boolean' ? (req.body.pinned ? 1 : 0) : (row.pinned ? 0 : 1);
+    const parsed = JSON.parse(row.data_json);
+    parsed.pinned = Boolean(nextPinned);
+    const nowIso = new Date().toISOString();
+    db.prepare('UPDATE threads SET pinned = ?, updated_at = ?, data_json = ? WHERE id = ?').run(
+      nextPinned,
+      nowIso,
+      JSON.stringify(parsed),
+      threadId
+    );
+    const revision = bumpRevision(nowIso);
+    res.json({ ok: true, threadId, pinned: Boolean(nextPinned), revision });
+  });
+
+  router.post('/notifications/read', requireAuth, (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    if (ids.length) {
+      const stmt = db.prepare('UPDATE notifications SET read = 1 WHERE id = ?');
+      for (const id of ids.slice(0, 50)) stmt.run(String(id));
+    } else {
+      db.prepare('UPDATE notifications SET read = 1').run();
+    }
+    res.json({ ok: true });
+  });
+
+  router.get('/reminders', requireAuth, (_req, res) => {
+    res.json({ ok: true, reminders: listReminders() });
+  });
+
+  router.post('/reminders', requireAuth, (req, res) => {
+    const reminder = createReminder(req.body || {});
+    res.status(201).json({ ok: true, reminder });
+  });
+
+  router.delete('/reminders/:id', requireAuth, (req, res) => {
+    db.prepare('DELETE FROM reminders WHERE id = ?').run(String(req.params.id || ''));
+    res.json({ ok: true, deleted: true });
+  });
+
+  router.get('/routines', requireAuth, (_req, res) => {
+    res.json({ ok: true, routines: listRoutines(), templates: ROUTINE_TEMPLATES });
+  });
+
+  router.post('/routines', requireAuth, (req, res) => {
+    if (!req.body || typeof req.body !== 'object' || !String(req.body.goalPrompt || '').trim()) {
+      return res.status(400).json({ error: 'goalPrompt is required' });
+    }
+    const saved = upsertRoutineRecord(req.body);
+    res.status(201).json({ ok: true, routine: saved });
+  });
+
+  router.put('/routines/:id', requireAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const existing = listRoutines().find(r => r.id === id);
+    if (!existing) return res.status(404).json({ error: 'Routine not found' });
+    const saved = upsertRoutineRecord({ ...existing, ...(req.body || {}), id });
+    res.json({ ok: true, routine: saved });
+  });
+
+  router.delete('/routines/:id', requireAuth, (req, res) => {
+    db.prepare('DELETE FROM routines WHERE id = ?').run(String(req.params.id || ''));
+    res.json({ ok: true, deleted: true });
+  });
+
+  router.post('/routines/:id/run', requireAuth, async (req, res) => {
+    const out = await triggerRoutineById(String(req.params.id || ''), 'manual');
+    if (!out) return res.status(404).json({ error: 'Routine not found' });
+    if (out.missingKey) {
+      return res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+        code: 'MISSING_API_KEY',
+      });
+    }
+    res.status(202).json({ ok: true, ...out });
+  });
+
+  router.get('/push/vapid-public-key', requireAuth, async (_req, res) => {
+    const v = await getOrCreateVapidKeys();
+    res.json({ ok: true, publicKey: v.publicKey });
+  });
+
+  router.post('/push/subscribe', requireAuth, (req, res) => {
+    const sub = req.body?.subscription || req.body || {};
+    const endpoint = String(sub.endpoint || '').trim();
+    const p256dh = String(sub.keys?.p256dh || '').trim();
+    const auth = String(sub.keys?.auth || '').trim();
+    if (!/^https:\/\//i.test(endpoint) || !p256dh || !auth) {
+      return res.status(400).json({ error: 'Valid HTTPS Web Push subscription is required.' });
+    }
+    const nowIso = new Date().toISOString();
+    db.prepare(
+      'INSERT INTO push_subscriptions (endpoint, p256dh, auth, label, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, label=excluded.label, updated_at=excluded.updated_at'
+    ).run(endpoint, p256dh, auth, String(req.body?.label || 'Browser Device').slice(0, 64), nowIso, nowIso);
+    res.json({ ok: true, subscribed: true });
+  });
+
+  router.post('/push/unsubscribe', requireAuth, (req, res) => {
+    const endpoint = String(req.body?.endpoint || '').trim();
+    if (endpoint) db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+    res.json({ ok: true, subscribed: false });
+  });
+
+  router.post('/push/test', requireAuth, async (_req, res) => {
+    const result = await dispatchWebPush({
+      title: 'AI KB Duet Push Test',
+      body: 'Background alerts & approval notifications are active on this device.',
+      kind: 'test',
+      url: '/?mode=tasks',
+    });
+    res.json({ ok: true, ...result });
+  });
+
+  router.post('/workspace/schedule-digest', requireAuth, (req, res) => {
+    const raw = req.body && typeof req.body === 'object' ? req.body : {};
+    const nowIso = new Date().toISOString();
+    const safeDigest = {
+      version: Number(raw.version || 1),
+      updatedAt: nowIso,
+      slots: raw.slots && typeof raw.slots === 'object'
+        ? Object.fromEntries(
+            Object.entries(raw.slots).map(([k, v]) => [
+              String(k).slice(0, 24),
+              { label: String(v?.label || k).slice(0, 40), email: String(v?.email || '').slice(0, 120), connected: Boolean(v?.connected) },
+            ])
+          )
+        : {},
+      upcomingEvents: Array.isArray(raw.upcomingEvents) ? raw.upcomingEvents.slice(0, 12) : [],
+      dueTasks: Array.isArray(raw.dueTasks) ? raw.dueTasks.slice(0, 12) : [],
+      examAlerts: Array.isArray(raw.examAlerts) ? raw.examAlerts.slice(0, 10) : [],
+      weakTopics: Array.isArray(raw.weakTopics) ? raw.weakTopics.slice(0, 8) : [],
+    };
+    const payload = JSON.stringify(safeDigest);
+    db.prepare(
+      'INSERT INTO workspace_docs (key_path, content, updated_at) VALUES (?, ?, ?) ON CONFLICT(key_path) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at'
+    ).run('workspace/schedule_digest.json', payload, nowIso);
+    res.json({ ok: true, updatedAt: nowIso });
+  });
+
+  router.get('/workspace/schedule-digest', requireAuth, (_req, res) => {
+    const row = db.prepare('SELECT content, updated_at FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
+    if (!row) return res.json({ ok: true, digest: null });
+    try {
+      return res.json({ ok: true, digest: JSON.parse(row.content), updatedAt: row.updated_at });
+    } catch {
+      return res.json({ ok: true, digest: null });
+    }
+  });
+
+  router.get('/jobs', requireAuth, (_req, res) => {
+    const jobs = serverJobStore ? serverJobStore.listJobs([]) : [];
+    res.json({ ok: true, jobs });
+  });
+
+  let schedulerTimer = null;
+  if (startScheduler) {
+    schedulerTimer = setInterval(() => {
+      try {
+        const now = Date.now();
+        const dueReminders = db
+          .prepare("SELECT id, thread_id, message FROM reminders WHERE status = 'pending' AND fire_at_ms <= ?")
+          .all(now);
+        for (const r of dueReminders) {
+          db.prepare("UPDATE reminders SET status = 'fired' WHERE id = ?").run(r.id);
+          addNotification({
+            kind: 'reminder',
+            threadId: r.thread_id,
+            title: 'Thread Reminder',
+            body: r.message || 'Scheduled study check-in.',
+          });
+        }
+        const dueRoutines = db
+          .prepare('SELECT id FROM routines WHERE enabled = 1 AND next_run_ms > 0 AND next_run_ms <= ?')
+          .all(now);
+        for (const rtn of dueRoutines) {
+          void triggerRoutineById(rtn.id, 'scheduler').catch(() => {});
+        }
+      } catch {}
+    }, 20_000);
+    schedulerTimer.unref?.();
+  }
+
+  return {
+    router,
+    db,
+    close: () => {
+      if (schedulerTimer) clearInterval(schedulerTimer);
+      try { db.close(); } catch {}
+    },
+    addNotification,
+    createReminder,
+    upsertRoutineRecord,
+    triggerRoutineById,
+    getFullState,
+    getScheduleDigest: () => {
+      const row = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
+      try { return row ? JSON.parse(row.content) : null; } catch { return null; }
+    },
+  };
+}

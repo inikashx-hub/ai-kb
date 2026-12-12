@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "AI KB — SBI PO 2027",
+  "short_name": "AI KB Duet",
+  "description": "Autonomous SBI PO 2027 study chief-of-staff with 5-layer hybrid retrieval, scheduled study routines, voice-in-chat, and Workspace sync.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0b111e",
+  "background_color": "#0b111e",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "./web/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./web/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./web/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
