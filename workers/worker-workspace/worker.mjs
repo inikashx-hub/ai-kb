@@ -1,3 +1,27 @@
+import {
+  FINAL_FILTER_LEVEL,
+  FINAL_FILTER_MODEL,
+  ballCarving,
+  buildDualOrderFilterPayloads,
+  buildMuveraProjectionTables,
+  centerQueryVecs,
+  decomposeQueryClauses,
+  detectCrossSourceContradictions,
+  fuseDualOrderFilterVerdicts,
+  selectCandidatesForFinalFilter,
+} from "../../web/lib/search-core.mjs";
+import {
+  KB_TOOL_NAMES,
+  buildToolInstructionsSection,
+  getKbToolDeclarations,
+} from "../../web/lib/project-core.mjs";
+import {
+  executeKbToolCore,
+  extractRelPathFromUrl,
+  extractWeakRadarFromHotCore,
+  getKbToolLayerHint,
+} from "../../web/lib/kb-tools-core.mjs";
+
 const DEFAULT_PRIMARY_TEXT_MODEL = "gemini-4-hydrogen";
 const DEFAULT_FALLBACK_TEXT_MODELS = [
   "gemini-3.8-flash",
@@ -19,8 +43,179 @@ const DEFAULT_ALLOWED_ORIGINS = [
 ];
 const MAX_JOB_TEXT_CHARS = 240_000;
 const ARTIFACT_OFFLOAD_THRESHOLD_BYTES = 10 * 1024;
+const ARTIFACT_SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
+const EDGE_BUILTIN_MCP_ID = "edge-study-vault";
+const MCP_WRITE_VERB_RE = /^(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|log|mark|complete|archive|set|put|patch|save|modify|edit|assign|clear|revoke)(?:_|$)/i;
+const MCP_WRITE_SUFFIX_RE = /_(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|log|save|modify|edit|set|put|patch)$/i;
 
 const enc = new TextEncoder();
+
+function sanitizeMcpId(rawId = "", fallback = "") {
+  const s = String(rawId || fallback || "mcp").trim().toLowerCase();
+  const clean = s.replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28);
+  return clean || makeUid("mcp").slice(0, 24);
+}
+
+function classifyWorkerMcpTool(tool = {}) {
+  const ann = tool?.annotations && typeof tool.annotations === "object" ? tool.annotations : {};
+  if (ann.destructiveHint === true || ann.readOnlyHint === false) return "write";
+  const name = String(tool?.name || "").trim();
+  if (ann.readOnlyHint === true && !MCP_WRITE_VERB_RE.test(name) && !MCP_WRITE_SUFFIX_RE.test(name)) return "read";
+  if (MCP_WRITE_VERB_RE.test(name) || MCP_WRITE_SUFFIX_RE.test(name)) return "write";
+  return "read";
+}
+
+function isPrivateWorkerHost(rawHost = "") {
+  const host = String(rawHost || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return true;
+  if (host === "localhost" || host === "0.0.0.0" || host === "::" || host === "::1" || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) {
+    return true;
+  }
+  const m4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (m4) {
+    const [a, b] = [Number(m4[1]), Number(m4[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  if (/^(?:fc|fd|fe[89ab])[0-9a-f]{2}:/i.test(host) || host.startsWith("::ffff:127.") || host.startsWith("::ffff:10.") || host.startsWith("::ffff:192.168.")) {
+    return true;
+  }
+  return false;
+}
+
+function validateWorkerMcpUrl(rawUrl = "", { allowLocalhost = false } = {}) {
+  const s = String(rawUrl || "").trim();
+  if (!s) return { ok: false, error: "MCP endpoint URL is required." };
+  let parsed;
+  try { parsed = new URL(s); } catch { return { ok: false, error: "Invalid MCP endpoint URL." }; }
+  if (parsed.username || parsed.password) return { ok: false, error: "Credentials in MCP URL are not allowed." };
+  const proto = parsed.protocol.toLowerCase();
+  const isPriv = isPrivateWorkerHost(parsed.hostname);
+  if (proto === "https:") {
+    if (isPriv && !allowLocalhost) return { ok: false, error: "Private or internal MCP hosts are blocked." };
+    return { ok: true, url: parsed.toString() };
+  }
+  if (proto === "http:" && allowLocalhost && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")) {
+    return { ok: true, url: parsed.toString() };
+  }
+  return { ok: false, error: "Worker remote MCP endpoint must use https:// on a public host." };
+}
+
+function convertWorkerJsonSchemaToGemini(schema = {}, depth = 0) {
+  if (!schema || typeof schema !== "object" || depth > 5) return { type: "OBJECT", properties: {} };
+  let src = schema;
+  if (Array.isArray(src.anyOf) && src.anyOf.length) src = src.anyOf.find((x) => x && x.type !== "null") || src.anyOf[0];
+  else if (Array.isArray(src.oneOf) && src.oneOf.length) src = src.oneOf.find((x) => x && x.type !== "null") || src.oneOf[0];
+  const rawT = Array.isArray(src.type) ? (src.type.find((x) => x !== "null") || "string") : String(src.type || (src.properties ? "object" : src.items ? "array" : "string")).toLowerCase();
+  const typeMap = { object: "OBJECT", array: "ARRAY", integer: "INTEGER", number: "NUMBER", boolean: "BOOLEAN" };
+  const gType = typeMap[rawT] || "STRING";
+  const out = { type: gType };
+  if (src.description) out.description = String(src.description).slice(0, 280);
+  if (gType === "OBJECT") {
+    const props = {};
+    const srcProps = src.properties && typeof src.properties === "object" ? src.properties : {};
+    for (const [k, v] of Object.entries(srcProps).slice(0, 20)) {
+      if (v && typeof v === "object") props[String(k).slice(0, 48)] = convertWorkerJsonSchemaToGemini(v, depth + 1);
+    }
+    out.properties = props;
+    if (Array.isArray(src.required)) {
+      const req = src.required.map((r) => String(r)).filter((r) => r in props);
+      if (req.length) out.required = req;
+    }
+  } else if (gType === "ARRAY") {
+    out.items = convertWorkerJsonSchemaToGemini(src.items || { type: "string" }, depth + 1);
+  } else if (Array.isArray(src.enum) && src.enum.length && gType === "STRING") {
+    out.enum = src.enum.map((e) => String(e)).slice(0, 24);
+  }
+  return out;
+}
+
+function parseWorkerMcpBody(contentType = "", rawText = "", targetId = null) {
+  const ct = String(contentType || "").toLowerCase();
+  const txt = String(rawText || "").trim();
+  if (!txt) return { ok: false, error: "Empty response from MCP server" };
+  const matchMsg = (obj) => {
+    if (!obj || typeof obj !== "object") return false;
+    if (targetId !== null && targetId !== undefined && obj.id !== undefined) return String(obj.id) === String(targetId);
+    return "result" in obj || "error" in obj;
+  };
+  if (ct.includes("text/event-stream") || (!txt.startsWith("{") && !txt.startsWith("[") && txt.includes("data:"))) {
+    const msgs = [];
+    for (const ln of txt.split(/\r?\n/)) {
+      const t = ln.trim();
+      if (!t.startsWith("data:")) continue;
+      const p = t.slice(5).trim();
+      if (!p || p === "[DONE]") continue;
+      try { msgs.push(JSON.parse(p)); } catch {}
+    }
+    const matched = msgs.find(matchMsg) || msgs[msgs.length - 1];
+    if (!matched) return { ok: false, error: "No valid JSON-RPC message in MCP stream" };
+    if (matched.error) return { ok: false, error: matched.error.message || JSON.stringify(matched.error) };
+    return { ok: true, result: matched.result };
+  }
+  try {
+    const parsed = JSON.parse(txt);
+    const msg = Array.isArray(parsed) ? (parsed.find(matchMsg) || parsed[0]) : parsed;
+    if (!msg || typeof msg !== "object") return { ok: false, error: "Malformed JSON-RPC response" };
+    if (msg.error) return { ok: false, error: msg.error.message || JSON.stringify(msg.error) };
+    return { ok: true, result: msg.result };
+  } catch {
+    return { ok: false, error: "Invalid JSON from MCP server" };
+  }
+}
+
+const EDGE_BUILTIN_TOOLS = [
+  {
+    name: "search_workspace_threads",
+    description: "Search synced workspace threads and Shared Project Memory stored on Cloudflare Worker 1.",
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: "object",
+      properties: { query: { type: "string", description: "Keyword or topic to search across synced threads & memory" } },
+    },
+  },
+  {
+    name: "read_vault_tracks",
+    description: "Read synced [TRACK] mistake logs from Cloudflare Worker 2 Vault.",
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: "object",
+      properties: { limit: { type: "integer", description: "Max entries to return (default 12)" } },
+    },
+  },
+  {
+    name: "save_vault_study_note",
+    description: "Save a structured study note into synced Custom Notes and Worker 2 Vault.",
+    annotations: { readOnlyHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Concise note title" },
+        subject: { type: "string", description: "Subject (Quant, Reasoning, English, GA)" },
+        content: { type: "string", description: "Markdown study note body" },
+      },
+      required: ["title", "content"],
+    },
+  },
+];
+
+const EDGE_BUILTIN_RESOURCES = [
+  {
+    uri: "edge://study-memory",
+    name: "Synced Project Memory",
+    description: "Cross-thread study memory and pinned document IDs synced in Worker 1.",
+    mimeType: "text/markdown",
+  },
+  {
+    uri: "edge://track-radar",
+    name: "Vault [TRACK] Radar",
+    description: "Synced mistake tracker entries persisted in Worker 2 B2 Vault.",
+    mimeType: "text/markdown",
+  },
+];
 
 function makeUid(prefix = "id") {
   const rand = crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").slice(0, 10) : Math.random().toString(36).slice(2, 10);
@@ -282,13 +477,16 @@ async function callB2Vault(env, keyPath, { method = "GET", body = null, contentT
   });
 }
 
-function buildTutorSystemInstruction({ instructions, projectMemory, sources, threadRole, preferArtifact }) {
+function buildTutorSystemInstruction({ instructions, projectMemory, sources, conflicts = [], threadRole, preferArtifact, toolsEnabled = false }) {
   const parts = [
     "You are the dedicated SBI PO 2027 Project Tutor working inside the student's synced study workspace.",
     "Ground factual claims in the loaded Knowledge Sources using inline citations like [S1], [S2].",
     "Whenever you diagnose a conceptual gap, append [TRACK | Subject: ... | Topic: ... | Platform: Tutor | Error: ... | Action: ...] at the end.",
     "If you uncover a reusable cross-thread rule or blind spot, optionally emit <kb-memory>- Concise takeaway</kb-memory>.",
   ];
+  if (toolsEnabled && threadRole !== "side") {
+    parts.push("\n" + buildToolInstructionsSection());
+  }
   if (threadRole === "side") {
     parts.push("Side-Thread (/btw) Mode: answer crisply in 3-6 lines.");
   } else if (threadRole === "coordinator") {
@@ -313,6 +511,13 @@ function buildTutorSystemInstruction({ instructions, projectMemory, sources, thr
       if (!s?.text) continue;
       parts.push(`\n[${s.citeKey || "S1"}] ${s.title || "Source"}\n${String(s.text).slice(0, 10000)}`);
     }
+  }
+  if (Array.isArray(conflicts) && conflicts.length) {
+    parts.push(
+      "\n### Evidence Divergence Advisory\n" +
+        conflicts.map((c) => `- ${c.recencyNote}`).join("\n") +
+        "\nReconcile differing figures by date, institution, or scope and cite both [Sx]."
+    );
   }
   return parts.join("\n");
 }
@@ -449,7 +654,28 @@ function renderShareHtml(snapshot) {
       const aTitle = escapeHtml(a.title || "Artifact");
       const aType = escapeHtml(String(a.type || "markdown").toUpperCase());
       if (a.type === "html") {
-        return `<section class="artifact"><h3>${aType}: ${aTitle}</h3><iframe sandbox="" referrerpolicy="no-referrer" srcdoc="${escapeHtml(a.content || "")}" title="${aTitle}"></iframe></section>`;
+        const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(ARTIFACT_SANDBOX_CSP)}" />`;
+        const rawHtml = String(a.content || "");
+        const srcdocHtml = /<head[\s>]/i.test(rawHtml)
+          ? rawHtml.replace(/<head([^>]*)>/i, `<head$1>${cspMeta}`)
+          : `<!DOCTYPE html><html><head>${cspMeta}</head><body>${rawHtml}</body></html>`;
+        return `<section class="artifact"><h3>${aType}: ${aTitle}</h3><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtml(srcdocHtml)}" title="${aTitle}"></iframe></section>`;
+      }
+      if (a.type === "quiz") {
+        let quiz = null;
+        try { quiz = JSON.parse(String(a.content || "")); } catch {}
+        const qs = Array.isArray(quiz?.questions) ? quiz.questions : [];
+        if (qs.length) {
+          const cards = qs.map((q, qi) => {
+            const opts = (Array.isArray(q.options) ? q.options : []).map((o, oi) =>
+              `<li>${String.fromCharCode(65 + oi)}. ${escapeHtml(String(o || ""))}</li>`
+            ).join("");
+            const ansIdx = Number.isInteger(q.correctIndex) ? q.correctIndex : 0;
+            const ansLetter = String.fromCharCode(65 + ansIdx);
+            return `<div class="quiz-q"><div><strong>Q${qi + 1}.</strong> ${escapeHtml(String(q.question || ""))}</div><ul>${opts}</ul><details><summary>Answer (${ansLetter})</summary><p>${escapeHtml(String(q.explanation || ""))}</p></details></div>`;
+          }).join("");
+          return `<section class="artifact"><h3>${aType}: ${aTitle}</h3>${cards}</section>`;
+        }
       }
       return `<section class="artifact"><h3>${aType}: ${aTitle}</h3><pre>${escapeHtml(a.content || "")}</pre></section>`;
     })
@@ -472,7 +698,10 @@ function renderShareHtml(snapshot) {
     .turn.user{background:#17223b;border-color:#334155;}
     .who{font-size:11px;font-weight:700;letter-spacing:.06em;color:#38bdf8;margin-bottom:6px;}
     .artifact{margin-top:20px;background:#141b2d;border:1px solid #283454;border-radius:8px;padding:14px;}
-    .artifact iframe{width:100%;height:380px;border:1px solid #334155;border-radius:6px;background:#0f172a;}
+    .artifact iframe{width:100%;height:400px;border:1px solid #334155;border-radius:6px;background:#0f172a;}
+    .quiz-q{border-top:1px solid #283454;padding:10px 0;margin-top:8px;}
+    .quiz-q ul{list-style:none;padding-left:12px;margin:6px 0;}
+    .quiz-q details{color:#94a3b8;font-size:0.85rem;margin-top:6px;}
     pre{white-space:pre-wrap;word-break:break-word;margin:0;font-family:ui-monospace,monospace;font-size:0.85rem;color:#cbd5e1;}
   </style>
 </head>
@@ -496,6 +725,15 @@ export class WorkspaceDO {
     this.env = env;
     this.sql = ctx.storage.sql;
     this.activeJobControllers = new Map();
+    this.kbRuntimeCache = {
+      catalog: null,
+      fdeRouter: null,
+      fdeTables: null,
+      shards: new Map(),
+      vecShards: new Map(),
+      packs: new Map(),
+      queryVecs: new Map(),
+    };
     this.schemaReady = false;
     if (typeof this.ctx.blockConcurrencyWhile === "function") {
       this.ctx.blockConcurrencyWhile(async () => {
@@ -561,7 +799,45 @@ export class WorkspaceDO {
         ticket TEXT PRIMARY KEY,
         expires_at_ms INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS mcp_connectors (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        transport TEXT NOT NULL,
+        endpoint TEXT NOT NULL DEFAULT '',
+        headers_json TEXT NOT NULL DEFAULT '{}',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        enabled_roles_json TEXT NOT NULL DEFAULT '["coordinator","worker"]',
+        write_policy TEXT NOT NULL DEFAULT 'ask',
+        status TEXT NOT NULL DEFAULT 'connected',
+        last_error TEXT NOT NULL DEFAULT '',
+        last_synced_at TEXT NOT NULL DEFAULT '',
+        tools_json TEXT NOT NULL DEFAULT '[]',
+        resources_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL
+      );
     `);
+    const jobCols = this.sql.exec("PRAGMA table_info(jobs)").toArray().map((c) => c.name);
+    if (!jobCols.includes("pending_tool_json")) {
+      this.sql.exec("ALTER TABLE jobs ADD COLUMN pending_tool_json TEXT NOT NULL DEFAULT ''");
+    }
+    if (!jobCols.includes("paused_state_json")) {
+      this.sql.exec("ALTER TABLE jobs ADD COLUMN paused_state_json TEXT NOT NULL DEFAULT ''");
+    }
+    // Seed built-in Edge Workspace Vault MCP if missing
+    const builtinRows = this.sql.exec("SELECT id FROM mcp_connectors WHERE id = ?", EDGE_BUILTIN_MCP_ID).toArray();
+    if (!builtinRows.length) {
+      const nowIso = new Date().toISOString();
+      this.sql.exec(
+        `INSERT INTO mcp_connectors (id, name, transport, endpoint, headers_json, enabled, enabled_roles_json, write_policy, status, last_error, last_synced_at, tools_json, resources_json, updated_at)
+         VALUES (?, ?, 'builtin', '', '{}', 1, '["coordinator","worker"]', 'ask', 'connected', '', ?, ?, ?, ?)`,
+        EDGE_BUILTIN_MCP_ID,
+        "Edge Workspace Vault MCP",
+        nowIso,
+        JSON.stringify(EDGE_BUILTIN_TOOLS),
+        JSON.stringify(EDGE_BUILTIN_RESOURCES),
+        nowIso
+      );
+    }
     this.schemaReady = true;
   }
 
@@ -690,8 +966,10 @@ export class WorkspaceDO {
     if (!r) return null;
     let toolCalls = [];
     let addedSources = [];
+    let pendingToolAction = null;
     try { toolCalls = JSON.parse(r.tool_calls_json || "[]"); } catch {}
     try { addedSources = JSON.parse(r.added_sources_json || "[]"); } catch {}
+    try { pendingToolAction = r.pending_tool_json ? JSON.parse(r.pending_tool_json) : null; } catch {}
     return {
       jobId: r.job_id,
       threadId: r.thread_id || "",
@@ -704,6 +982,7 @@ export class WorkspaceDO {
       requestedThinkingLevel: r.requested_thinking_level,
       toolCalls,
       addedSources,
+      pendingToolAction,
       error: r.error,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
@@ -764,6 +1043,1148 @@ export class WorkspaceDO {
     try { ws.close(); } catch {}
   }
 
+  listMcpConnectorsPublic() {
+    const rows = this.sql.exec("SELECT * FROM mcp_connectors ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, updated_at DESC", EDGE_BUILTIN_MCP_ID).toArray();
+    return rows.map((r) => {
+      let headers = {};
+      let enabledRoles = ["coordinator", "worker"];
+      let tools = [];
+      let resources = [];
+      try { headers = JSON.parse(r.headers_json || "{}"); } catch {}
+      try { enabledRoles = JSON.parse(r.enabled_roles_json || '["coordinator","worker"]'); } catch {}
+      try { tools = JSON.parse(r.tools_json || "[]"); } catch {}
+      try { resources = JSON.parse(r.resources_json || "[]"); } catch {}
+      const headerKeys = Object.keys(headers || {});
+      return {
+        id: r.id,
+        name: r.name,
+        transport: r.transport,
+        endpoint: r.endpoint,
+        builtIn: r.transport === "builtin",
+        enabled: Boolean(r.enabled),
+        enabledRoles,
+        writePolicy: r.write_policy === "deny" ? "deny" : "ask",
+        hasAuth: headerKeys.length > 0,
+        authHeaderName: headerKeys[0] || "",
+        status: r.status,
+        lastError: r.last_error,
+        lastSyncedAt: r.last_synced_at,
+        tools: (Array.isArray(tools) ? tools : []).map((t) => ({
+          name: String(t?.name || ""),
+          description: String(t?.description || ""),
+          accessLevel: classifyWorkerMcpTool(t),
+          inputSchema: t?.inputSchema || { type: "object", properties: {} },
+        })),
+        resources: Array.isArray(resources) ? resources : [],
+      };
+    });
+  }
+
+  getMcpConnectorRow(id) {
+    const cleanId = sanitizeMcpId(id);
+    const rows = this.sql.exec("SELECT * FROM mcp_connectors WHERE id = ?", cleanId).toArray();
+    return rows.length ? rows[0] : null;
+  }
+
+  buildWorkerMcpToolBundle(role = "worker") {
+    if (role === "side") return { declarations: [], toolLookup: new Map() };
+    const cleanRole = role === "coordinator" ? "coordinator" : "worker";
+    const rows = this.sql.exec("SELECT * FROM mcp_connectors WHERE enabled = 1").toArray();
+    const declarations = [];
+    const toolLookup = new Map();
+    for (const r of rows) {
+      let roles = ["coordinator", "worker"];
+      let tools = [];
+      try { roles = JSON.parse(r.enabled_roles_json || '["coordinator","worker"]'); } catch {}
+      if (!Array.isArray(roles) || !roles.includes(cleanRole)) continue;
+      const writePolicy = r.write_policy === "deny" ? "deny" : "ask";
+      try { tools = JSON.parse(r.tools_json || "[]"); } catch {}
+      for (const tool of Array.isArray(tools) ? tools : []) {
+        if (!tool?.name || declarations.length >= 16) continue;
+        const accessLevel = classifyWorkerMcpTool(tool);
+        if (accessLevel === "write" && writePolicy === "deny") continue;
+        const srv = sanitizeMcpId(r.id);
+        const fn = String(tool.name).replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32) || "tool";
+        const qualifiedName = `mcp__${srv}__${fn}`.slice(0, 64);
+        if (toolLookup.has(qualifiedName)) continue;
+        const prefix = accessLevel === "write" ? "[WRITE — requires user approval] " : "";
+        declarations.push({
+          name: qualifiedName,
+          description: `${prefix}[MCP: ${r.name}] ${String(tool.description || tool.name)}`.slice(0, 400),
+          parameters: convertWorkerJsonSchemaToGemini(tool.inputSchema || { type: "object", properties: {} }),
+        });
+        toolLookup.set(qualifiedName, { connectorRow: r, tool, accessLevel, qualifiedName });
+      }
+    }
+    return { declarations, toolLookup };
+  }
+
+  async callWorkerMcpHttp(connectorRow, payload, sessionId = "") {
+    const allowLocalhost = this.env.ALLOW_LOCAL_MCP_TEST === "1";
+    const check = validateWorkerMcpUrl(connectorRow.endpoint, { allowLocalhost });
+    if (!check.ok) throw new Error(check.error);
+
+    let storedHeaders = {};
+    try { storedHeaders = JSON.parse(connectorRow.headers_json || "{}"); } catch {}
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      "Accept": "application/json, text/event-stream",
+    });
+    if (sessionId) headers.set("Mcp-Session-Id", sessionId);
+    for (const [k, v] of Object.entries(storedHeaders || {})) {
+      if (/^[a-zA-Z0-9-]+$/.test(k) && typeof v === "string" && v) {
+        headers.set(k, v.slice(0, 2048));
+      }
+    }
+    const fetcher = typeof this.env.__FETCH_MCP === "function" ? this.env.__FETCH_MCP : fetch;
+    const resp = await fetcher(check.url, {
+      method: "POST",
+      headers,
+      redirect: "error",
+      body: JSON.stringify(payload),
+    });
+    const nextSessionId = resp.headers.get("Mcp-Session-Id") || resp.headers.get("mcp-session-id") || sessionId;
+    const ct = resp.headers.get("content-type") || "";
+    const rawText = await resp.text().catch(() => "");
+    if (!resp.ok) throw new Error(`MCP server HTTP ${resp.status}: ${rawText.slice(0, 200)}`);
+    if (payload.id === undefined || payload.id === null) return { ok: true, result: null, sessionId: nextSessionId };
+    const parsed = parseWorkerMcpBody(ct, rawText, payload.id);
+    if (!parsed.ok) throw new Error(parsed.error);
+    return { ok: true, result: parsed.result, sessionId: nextSessionId };
+  }
+
+  async discoverWorkerMcpConnector(connectorRow) {
+    if (connectorRow.transport === "builtin") {
+      return { tools: EDGE_BUILTIN_TOOLS, resources: EDGE_BUILTIN_RESOURCES };
+    }
+    const initResp = await this.callWorkerMcpHttp(connectorRow, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: { tools: {}, resources: {} }, clientInfo: { name: "ai-kb-edge", version: "1.0.0" } },
+    });
+    const sessionId = initResp.sessionId || "";
+    try {
+      await this.callWorkerMcpHttp(connectorRow, { jsonrpc: "2.0", method: "notifications/initialized", params: {} }, sessionId);
+    } catch {}
+    const toolsResp = await this.callWorkerMcpHttp(connectorRow, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, sessionId);
+    let resources = [];
+    try {
+      const resResp = await this.callWorkerMcpHttp(connectorRow, { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} }, sessionId);
+      if (Array.isArray(resResp.result?.resources)) resources = resResp.result.resources;
+    } catch {}
+    return {
+      tools: Array.isArray(toolsResp.result?.tools) ? toolsResp.result.tools : [],
+      resources,
+    };
+  }
+
+  async executeWorkerMcpTool(connectorRow, rawToolName, args = {}) {
+    if (connectorRow.transport === "builtin") {
+      const nowIso = new Date().toISOString();
+      if (rawToolName === "search_workspace_threads") {
+        const q = String(args?.query || "").trim().toLowerCase();
+        const mem = this.getMeta("projectMemory", "");
+        const rows = this.sql.exec("SELECT id, data_json FROM threads ORDER BY updated_at DESC LIMIT 12").toArray();
+        const hits = [];
+        for (const r of rows) {
+          try {
+            const th = JSON.parse(r.data_json);
+            const txt = `${th.title || ""} ${(th.nodes || []).slice(-2).map((n) => n.text).join(" ")}`;
+            if (!q || txt.toLowerCase().includes(q)) {
+              hits.push(`[Thread: ${th.title || th.id}] ${txt.slice(0, 320)}`);
+            }
+          } catch {}
+        }
+        if (mem && (!q || mem.toLowerCase().includes(q))) {
+          hits.unshift(`[Shared Memory]\n${mem.slice(0, 1200)}`);
+        }
+        return { content: [{ type: "text", text: hits.join("\n\n") || "No matching workspace entries found." }] };
+      }
+      if (rawToolName === "read_vault_tracks") {
+        const limit = Math.max(1, Math.min(25, Number(args?.limit) || 12));
+        const resp = await callB2Vault(this.env, "workspace/tracks.json", { method: "GET" });
+        let tracks = [];
+        if (resp?.ok) {
+          const parsed = await resp.json().catch(() => null);
+          if (Array.isArray(parsed?.tracks)) tracks = parsed.tracks;
+        }
+        return { content: [{ type: "text", text: tracks.slice(0, limit).map((t) => `${t.recordedAt?.slice(0, 10) || ""} ${t.tag}`).join("\n") || "No synced [TRACK] logs found in Vault." }] };
+      }
+      if (rawToolName === "save_vault_study_note") {
+        const title = String(args?.title || "Study Note").trim().slice(0, 120);
+        const subject = String(args?.subject || "General").trim().slice(0, 48);
+        const content = String(args?.content || "").trim().slice(0, 8000);
+        if (!content) return { isError: true, content: [{ type: "text", text: "Note content is required." }] };
+        let notes = [];
+        try { notes = JSON.parse(this.getMeta("customNotes", "[]")); } catch {}
+        if (!Array.isArray(notes)) notes = [];
+        const note = { id: makeUid("note"), title, subject, content, updatedAt: nowIso };
+        notes.unshift(note);
+        notes = notes.slice(0, 40);
+        this.setMeta("customNotes", JSON.stringify(notes), nowIso);
+        await callB2Vault(this.env, "workspace/notes.json", {
+          method: "PUT",
+          body: JSON.stringify({ updatedAt: nowIso, notes }),
+          contentType: "application/json; charset=utf-8",
+        }).catch(() => {});
+        this.bumpRevision(nowIso);
+        return { content: [{ type: "text", text: `Saved note "${title}" (${subject}) to Edge Vault.` }] };
+      }
+      return { isError: true, content: [{ type: "text", text: `Unknown built-in Edge tool: ${rawToolName}` }] };
+    }
+
+    const initResp = await this.callWorkerMcpHttp(connectorRow, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "ai-kb-edge", version: "1.0.0" } },
+    });
+    const sessionId = initResp.sessionId || "";
+    try {
+      await this.callWorkerMcpHttp(connectorRow, { jsonrpc: "2.0", method: "notifications/initialized", params: {} }, sessionId);
+    } catch {}
+    const callResp = await this.callWorkerMcpHttp(
+      connectorRow,
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} } },
+      sessionId
+    );
+    return callResp.result || { content: [{ type: "text", text: "Completed." }] };
+  }
+
+  async readWorkerMcpResource(serverId, uri) {
+    const row = this.getMcpConnectorRow(serverId);
+    if (!row) throw new Error(`Connector "${serverId}" not found.`);
+    if (row.transport === "builtin") {
+      if (uri === "edge://study-memory") {
+        const mem = this.getMeta("projectMemory", "") || "No shared project memory recorded yet.";
+        return { contents: [{ uri, mimeType: "text/markdown", text: `# Synced Shared Project Memory\n\n${mem}` }] };
+      }
+      if (uri === "edge://track-radar") {
+        const tr = await this.executeWorkerMcpTool(row, "read_vault_tracks", { limit: 20 });
+        return { contents: [{ uri, mimeType: "text/markdown", text: tr?.content?.[0]?.text || "" }] };
+      }
+      return { contents: [] };
+    }
+    const initResp = await this.callWorkerMcpHttp(row, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "ai-kb-edge", version: "1.0.0" } },
+    });
+    const sessionId = initResp.sessionId || "";
+    const resResp = await this.callWorkerMcpHttp(row, { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri } }, sessionId);
+    return resResp.result || { contents: [] };
+  }
+
+  async fetchWorkerKbText(rawUrlOrRel, signal = null) {
+    const rawInput = String(rawUrlOrRel || "").trim();
+    if (!rawInput) return "";
+    const cache = this.kbRuntimeCache;
+    if (cache.packs.has(rawInput)) return cache.packs.get(rawInput);
+
+    const b2BaseUrl = String(this.env.B2_PUBLIC_URL || "").trim().replace(/\/+$/, "");
+    const cleanRel = extractRelPathFromUrl(rawInput, b2BaseUrl);
+    const pagesBase = String(this.env.PAGES_ORIGIN || DEFAULT_PAGES_ORIGIN).replace(/\/+$/, "");
+    const pagesFetcher = typeof this.env.__FETCH_PAGES === "function" ? this.env.__FETCH_PAGES : fetch;
+
+    const saveCache = (txt) => {
+      if (cache.packs.size >= 48) {
+        const firstKey = cache.packs.keys().next().value;
+        if (firstKey !== undefined) cache.packs.delete(firstKey);
+      }
+      cache.packs.set(rawInput, txt);
+      return txt;
+    };
+
+    if (cleanRel) {
+      if (this.env.ASSETS && typeof this.env.ASSETS.fetch === "function") {
+        try {
+          const resp = await this.env.ASSETS.fetch(new Request(`https://assets.internal/${cleanRel}`), { signal });
+          if (resp?.ok) {
+            const txt = await resp.text();
+            if (txt) return saveCache(txt);
+          }
+        } catch {}
+      }
+      if (pagesBase) {
+        try {
+          const resp = await pagesFetcher(`${pagesBase}/${cleanRel}`, signal ? { signal } : undefined);
+          if (resp?.ok) {
+            const txt = await resp.text();
+            if (txt) return saveCache(txt);
+          }
+        } catch (err) {
+          if (err?.name === "AbortError" || signal?.aborted) throw err;
+        }
+      }
+      if (cleanRel.startsWith("_ai_bundles/") && (this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT)) {
+        try {
+          const resp = await callB2Vault(this.env, cleanRel, { method: "GET" });
+          if (resp?.ok) {
+            const txt = await resp.text();
+            if (txt) return saveCache(txt);
+          }
+        } catch {}
+      }
+    }
+
+    if (/^https?:\/\//i.test(rawInput)) {
+      const allowedHost =
+        (pagesBase && rawInput.startsWith(pagesBase)) ||
+        (b2BaseUrl && rawInput.startsWith(b2BaseUrl)) ||
+        rawInput.startsWith("https://raw.githubusercontent.com/") ||
+        typeof this.env.__FETCH_PAGES === "function";
+      if (allowedHost) {
+        try {
+          const resp = await pagesFetcher(rawInput, signal ? { signal } : undefined);
+          if (resp?.ok) {
+            const txt = await resp.text();
+            if (txt) return saveCache(txt);
+          }
+        } catch (err) {
+          if (err?.name === "AbortError" || signal?.aborted) throw err;
+        }
+      }
+    }
+    return "";
+  }
+
+  async fetchWorkerKbJson(relPath, signal = null) {
+    const raw = await this.fetchWorkerKbText(relPath, signal);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  async embedWorkerQueryClauses(clauses = [], signal = null) {
+    const keys = collectGeminiKeys(this.env);
+    if (!keys.length || !Array.isArray(clauses) || !clauses.length) return null;
+    const fetcher = typeof this.env.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
+    const orderedClauses = clauses.slice(0, 6);
+
+    for (const apiKey of keys.slice(0, 3)) {
+      const invokeEmbed = async (clause, useVertex) => {
+        const url = buildGeminiUrl("gemini-embedding-2", "embedContent", apiKey, { useVertex });
+        const resp = await fetcher(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify({
+            content: { parts: [{ text: `task: search result | query: ${clause}` }] },
+            outputDimensionality: 256,
+          }),
+        });
+        if (!resp?.ok) {
+          const err = new Error(`Embed HTTP ${resp?.status || 500}`);
+          err.status = resp?.status;
+          throw err;
+        }
+        const data = await resp.json().catch(() => null);
+        return Array.isArray(data?.embedding?.values) ? data.embedding.values : [];
+      };
+
+      try {
+        const vecs = await Promise.all(
+          orderedClauses.map(async (clause) => {
+            try {
+              return await invokeEmbed(clause, false);
+            } catch (primaryErr) {
+              if (signal?.aborted) throw primaryErr;
+              if (isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(Number(primaryErr?.status))) {
+                return invokeEmbed(clause, true);
+              }
+              throw primaryErr;
+            }
+          })
+        );
+        const valid = vecs.filter((v) => Array.isArray(v) && v.length === 256);
+        if (valid.length > 0) return valid;
+      } catch (err) {
+        if (signal?.aborted || err?.name === "AbortError") throw err;
+      }
+    }
+    return null;
+  }
+
+  async callWorkerGeminiJson({ prompt, responseSchema, model = FINAL_FILTER_MODEL, thinkingLevel = FINAL_FILTER_LEVEL, signal = null }) {
+    const keys = collectGeminiKeys(this.env);
+    if (!keys.length) return null;
+    const attempts = buildModelAttemptList(keys, model, [model, "gemini-3.1-flash-lite"], 0);
+    const fetcher = typeof this.env.__FETCH_GEMINI === "function" ? this.env.__FETCH_GEMINI : fetch;
+
+    for (const step of attempts.slice(0, 4)) {
+      if (signal?.aborted) throw new Error("Cancelled by user");
+      const effLevel = resolveThinkingLevelForModel(thinkingLevel, step.model);
+      const genConfig = {
+        thinkingConfig: { thinkingLevel: effLevel },
+        responseMimeType: "application/json",
+      };
+      if (responseSchema) genConfig.responseSchema = responseSchema;
+      const bodyObj = {
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: genConfig,
+      };
+      const invoke = (useVertex) =>
+        fetcher(buildGeminiUrl(step.model, "generateContent", step.apiKey, { useVertex }), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify(bodyObj),
+        });
+      try {
+        let resp = await invoke(false);
+        if (!resp?.ok && isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(Number(resp?.status))) {
+          resp = await invoke(true);
+        }
+        if (!resp?.ok) continue;
+        const data = await resp.json().catch(() => null);
+        const rawText = (data?.candidates?.[0]?.content?.parts || [])
+          .filter((p) => !p?.thought && typeof p?.text === "string")
+          .map((p) => p.text)
+          .join("")
+          .trim();
+        if (!rawText) continue;
+        return { parsed: JSON.parse(rawText), model: step.model, thinkingLevel: effLevel };
+      } catch (err) {
+        if (signal?.aborted || err?.name === "AbortError") throw err;
+      }
+    }
+    return null;
+  }
+
+  async executeWorkerKbTool(name, args = {}, toolCtx = {}) {
+    const cache = this.kbRuntimeCache;
+    const b2BaseUrl = String(this.env.B2_PUBLIC_URL || "").trim();
+
+    const loadCatalog = async (sig) => {
+      if (cache.catalog) return cache.catalog;
+      const cat = await this.fetchWorkerKbJson("_ai_bundles/idx/catalog.json", sig);
+      cache.catalog = cat || { topics: [], general_shards: [], global_df: {}, total_units: 0 };
+      return cache.catalog;
+    };
+
+    const loadShard = async (relPath, sig) => {
+      const clean = String(relPath || "").replace(/^\/+/, "");
+      if (!clean) return null;
+      if (cache.shards.has(clean)) return cache.shards.get(clean);
+      const parsed = await this.fetchWorkerKbJson(clean, sig);
+      if (parsed) cache.shards.set(clean, parsed);
+      return parsed;
+    };
+
+    const loadVecShard = async (relPath, sig) => {
+      const clean = String(relPath || "").replace(/^\/+/, "");
+      if (!clean) return null;
+      if (cache.vecShards.has(clean)) return cache.vecShards.get(clean);
+      const parsed = await this.fetchWorkerKbJson(clean, sig);
+      if (parsed) cache.vecShards.set(clean, parsed);
+      return parsed;
+    };
+
+    const ensureFdeTables = async (cat, sig) => {
+      if (cache.fdeTables) return cache.fdeTables;
+      const fdePath = cat?.fde_router || "_ai_bundles/vecs/fde-router.json";
+      const parsed = await this.fetchWorkerKbJson(fdePath, sig);
+      cache.fdeRouter = parsed || { entries: [] };
+      cache.fdeTables = buildMuveraProjectionTables(cache.fdeRouter);
+      return cache.fdeTables;
+    };
+
+    const pipelineAdapters = {
+      isAborted: () => Boolean(toolCtx?.abortSignal?.aborted),
+      loadBootstrap: async ({ signal } = {}) => {
+        const sig = signal || toolCtx?.abortSignal || null;
+        const catalog = await loadCatalog(sig);
+        const fdeTables = await ensureFdeTables(catalog, sig);
+        return {
+          catalog,
+          fdeRouter: cache.fdeRouter,
+          fdeTables,
+          sessions: catalog?.sessions || [],
+        };
+      },
+      loadShards: async (descriptors = [], { loadVecs = false, signal = null } = {}) => {
+        const sig = signal || toolCtx?.abortSignal || null;
+        await Promise.all(
+          (descriptors || []).map(async (d) => {
+            if (d?.idx_path) await loadShard(d.idx_path, sig);
+            if (loadVecs && d?.vecs_path) await loadVecShard(d.vecs_path, sig);
+          })
+        );
+      },
+      getShard: (p) => cache.shards.get(String(p || "").replace(/^\/+/, "")) || null,
+      getVecShard: (p) => cache.vecShards.get(String(p || "").replace(/^\/+/, "")) || null,
+      embedQuery: async ({ query, signal }) => {
+        const clean = String(query || "").trim();
+        if (!clean || clean.length < 6) return null;
+        const cKey = clean.toLowerCase();
+        if (cache.queryVecs.has(cKey)) return cache.queryVecs.get(cKey);
+        const clauses = decomposeQueryClauses(clean);
+        const raw = await this.embedWorkerQueryClauses(clauses, signal);
+        if (!raw || !raw.length) return null;
+        const cat = await loadCatalog(signal);
+        const tables = await ensureFdeTables(cat, signal);
+        const carved = ballCarving(centerQueryVecs(raw, tables?.meanVec || null), 0.85);
+        if (cache.queryVecs.size >= 32) {
+          const firstKey = cache.queryVecs.keys().next().value;
+          if (firstKey !== undefined) cache.queryVecs.delete(firstKey);
+        }
+        cache.queryVecs.set(cKey, carved);
+        return carved;
+      },
+      filterCandidates: async ({ query, candidates, decision, useVectors, signal }) => {
+        const sel = decision || selectCandidatesForFinalFilter(candidates, { query, useVectors, maxPool: 6 });
+        if (!sel?.required) {
+          return { candidates, used: false, reason: sel?.reason || "not_required", model: FINAL_FILTER_MODEL };
+        }
+        try {
+          const dual = buildDualOrderFilterPayloads(query, sel.borderline, { intent: "tutor" });
+          const [fwdRes, revRes] = await Promise.allSettled([
+            this.callWorkerGeminiJson({
+              prompt: dual.forward.prompt,
+              responseSchema: dual.forward.responseSchema,
+              signal,
+            }),
+            this.callWorkerGeminiJson({
+              prompt: dual.reverse.prompt,
+              responseSchema: dual.reverse.responseSchema,
+              signal,
+            }),
+          ]);
+          const fwdParsed = fwdRes.status === "fulfilled" ? fwdRes.value?.parsed : null;
+          const revParsed = revRes.status === "fulfilled" ? revRes.value?.parsed : null;
+          if (!fwdParsed && !revParsed) {
+            return { candidates, used: false, reason: "filter_fallback", model: FINAL_FILTER_MODEL };
+          }
+          const reranked = fuseDualOrderFilterVerdicts(candidates, fwdParsed, revParsed);
+          const usedInfo = fwdRes.status === "fulfilled" && fwdRes.value ? fwdRes.value : revRes.value;
+          return {
+            candidates: reranked,
+            used: true,
+            debiasedConsensus: Boolean(fwdParsed && revParsed),
+            reason: reranked[0]?.filterReason || fwdParsed?.reason || revParsed?.reason || sel.reason,
+            model: usedInfo?.model || FINAL_FILTER_MODEL,
+            thinkingLevel: usedInfo?.thinkingLevel || FINAL_FILTER_LEVEL,
+          };
+        } catch (err) {
+          if (signal?.aborted || err?.name === "AbortError") throw err;
+          return { candidates, used: false, reason: "filter_fallback", model: FINAL_FILTER_MODEL };
+        }
+      },
+    };
+
+    const adapters = {
+      b2BaseUrl,
+      pipelineAdapters,
+      getTopics: async (sig) => {
+        const cat = await loadCatalog(sig);
+        return cat?.topics || [];
+      },
+      loadPackText: async (urlOrRel, opts = {}) => this.fetchWorkerKbText(urlOrRel, opts?.signal || null),
+      getLoadedShards: () => Array.from(cache.shards.values()),
+      loadShardsForLookup: async (_urlOrDocId, { signal } = {}) => {
+        const cat = await loadCatalog(signal);
+        const paths = [
+          ...(cat?.topics || []).map((t) => t.idx_path),
+          ...(cat?.general_shards || []).map((s) => s.idx_path),
+        ].filter(Boolean);
+        const loaded = [];
+        for (const p of paths) {
+          if (cache.shards.has(String(p).replace(/^\/+/, ""))) continue;
+          const sh = await loadShard(p, signal);
+          if (sh) loaded.push(sh);
+        }
+        return loaded;
+      },
+      getRadarData: async ({ subjectFilter, signal } = {}) => {
+        const [hotCoreMd, tracksResp, coreShard] = await Promise.all([
+          this.fetchWorkerKbText("_ai_bundles/hot-core.md", signal).catch(() => ""),
+          callB2Vault(this.env, "workspace/tracks.json", { method: "GET" })
+            .then((r) => (r?.ok ? r.json().catch(() => null) : null))
+            .catch(() => null),
+          loadShard("_ai_bundles/idx/general/core.json", signal).catch(() => null),
+        ]);
+        const vaultTracks = Array.isArray(tracksResp?.tracks) ? tracksResp.tracks : [];
+        const extracted = extractWeakRadarFromHotCore(hotCoreMd, vaultTracks, subjectFilter);
+        const semItems = (coreShard?.items || [])
+          .filter((it) => it?.kind === "semantic")
+          .filter((it) => !subjectFilter || `${it.title || ""} ${it.subject || ""} ${(it.keywords || []).join(" ")}`.toLowerCase().includes(subjectFilter))
+          .slice(0, 6)
+          .map((it) => ({
+            label: String(it.title || "Cluster").replace(/^Cluster:\s*/i, ""),
+            subjects: it.subject ? [it.subject] : [],
+            concepts: Array.isArray(it.keywords) ? it.keywords.slice(0, 6) : [],
+            url: it.url || "",
+          }));
+        return {
+          topTopics: extracted.topTopics,
+          mistakes: extracted.mistakes,
+          semanticClusters: semItems,
+        };
+      },
+    };
+
+    return executeKbToolCore(name, args, toolCtx, adapters);
+  }
+
+  async callGeminiGenerateWithTools({ env, model, fallbackModels, requestedLevel, contents, systemInstruction, toolDeclarations, signal }) {
+    const keys = collectGeminiKeys(env);
+    if (!keys.length) throw new Error("No GEMINI_API_KEY configured on Worker 1");
+    const attempts = buildModelAttemptList(keys, model, fallbackModels, 0);
+    const fetcher = typeof env.__FETCH_GEMINI === "function" ? env.__FETCH_GEMINI : fetch;
+    let lastErr = null;
+    for (const step of attempts) {
+      if (signal?.aborted) throw new Error("Cancelled by user");
+      const effectiveLevel = resolveThinkingLevelForModel(requestedLevel, step.model);
+      const bodyObj = {
+        contents,
+        generationConfig: { thinkingConfig: { thinkingLevel: effectiveLevel } },
+      };
+      if (systemInstruction) bodyObj.systemInstruction = { parts: [{ text: systemInstruction }] };
+      if (Array.isArray(toolDeclarations) && toolDeclarations.length) {
+        bodyObj.tools = [{ functionDeclarations: toolDeclarations }];
+      }
+      const invoke = (useVertex) =>
+        fetcher(buildGeminiUrl(step.model, "generateContent", step.apiKey, { useVertex }), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify(bodyObj),
+        });
+      try {
+        let resp = await invoke(false);
+        if (!resp.ok && isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(resp.status)) {
+          resp = await invoke(true);
+        }
+        if (!resp.ok) {
+          const t = await resp.text().catch(() => "");
+          const err = new Error(t.slice(0, 300) || `Gemini HTTP ${resp.status}`);
+          err.status = resp.status;
+          throw err;
+        }
+        const ct = (resp.headers.get("content-type") || "").toLowerCase();
+        const rawBody = await resp.text();
+        let candidateContent = null;
+        const functionCalls = [];
+        const texts = [];
+        if (ct.includes("text/event-stream") || rawBody.trim().startsWith("data:")) {
+          const allParts = [];
+          for (const line of rawBody.split(/\r?\n/)) {
+            const clean = line.trim();
+            if (!clean.startsWith("data:")) continue;
+            const payload = clean.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+            try {
+              const obj = JSON.parse(payload);
+              const c = obj?.candidates?.[0]?.content;
+              const pList = Array.isArray(c?.parts) ? c.parts : [];
+              for (const p of pList) {
+                allParts.push(p);
+                if (p?.functionCall?.name) {
+                  functionCalls.push({
+                    id: p.functionCall.id || makeUid("tc"),
+                    name: String(p.functionCall.name),
+                    args: p.functionCall.args && typeof p.functionCall.args === "object" ? p.functionCall.args : {},
+                  });
+                } else if (!p?.thought && typeof p?.text === "string" && p.text) {
+                  texts.push(p.text);
+                }
+              }
+            } catch {}
+          }
+          candidateContent = allParts.length ? { role: "model", parts: allParts } : null;
+        } else {
+          const data = JSON.parse(rawBody);
+          candidateContent = data?.candidates?.[0]?.content || null;
+          const parts = Array.isArray(candidateContent?.parts) ? candidateContent.parts : [];
+          for (const p of parts) {
+            if (p?.functionCall?.name) {
+              functionCalls.push({
+                id: p.functionCall.id || makeUid("tc"),
+                name: String(p.functionCall.name),
+                args: p.functionCall.args && typeof p.functionCall.args === "object" ? p.functionCall.args : {},
+              });
+            } else if (!p?.thought && typeof p?.text === "string" && p.text) {
+              texts.push(p.text);
+            }
+          }
+        }
+        return {
+          model: step.model,
+          fallbackFrom: step.isFallback ? model : "",
+          thinkingLevel: effectiveLevel,
+          content: candidateContent,
+          functionCalls,
+          text: texts.join(""),
+        };
+      } catch (err) {
+        lastErr = err;
+        if (signal?.aborted) throw err;
+      }
+    }
+    throw lastErr || new Error("Gemini generateContent failed");
+  }
+
+  async settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText, meta, addedSources }) {
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    this.sql.exec(
+      "UPDATE jobs SET status = 'done', text = ?, model_used = ?, fallback_from = ?, effective_thinking_level = ?, added_sources_json = ?, pending_tool_json = '', paused_state_json = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ? AND status = 'running'",
+      fullText,
+      meta.model,
+      meta.fallbackFrom || "",
+      meta.thinkingLevel,
+      JSON.stringify(Array.isArray(addedSources) ? addedSources : []),
+      nowIso,
+      now,
+      jobId
+    );
+
+    const memParsed = parseMemoryNotes(fullText);
+    if (memParsed.notes.length) {
+      const mergedMem = mergeMemoryLines(this.getMeta("projectMemory", ""), memParsed.notes);
+      this.setMeta("projectMemory", mergedMem, nowIso);
+    }
+    const waitReq = parseWaitTag(memParsed.cleanText);
+    const tracks = extractTrackTags(memParsed.cleanText);
+    if (tracks.length) {
+      await this.appendTracksToVault(tracks, nowIso);
+    }
+
+    if (threadId) {
+      const tRows = this.sql.exec("SELECT data_json FROM threads WHERE id = ?", threadId).toArray();
+      if (tRows.length) {
+        try {
+          const th = JSON.parse(tRows[0].data_json);
+          const nextStatus = th.role === "coordinator" ? "idle" : waitReq ? "waiting" : "ready_review";
+          th.status = nextStatus;
+          th.bgJobId = "";
+          th.bgJobStatus = "";
+          th.updatedAt = nowIso.slice(0, 10);
+          if (waitReq) {
+            th.clarification = { ...waitReq, modelNodeId: targetNodeId, resolvedAnswer: "" };
+          } else {
+            th.clarification = null;
+          }
+          if (Array.isArray(th.nodes)) {
+            const target = (targetNodeId && th.nodes.find((n) => n.id === targetNodeId))
+              || [...th.nodes].reverse().find((n) => n.role === "model" && n.bgJobId === jobId);
+            if (target) {
+              target.text = fullText;
+              target.isStreaming = false;
+              target.isError = false;
+              target.modelUsed = meta.model;
+              target.effectiveThinkingLevel = meta.thinkingLevel;
+              delete target.bgJobId;
+            }
+          }
+          this.sql.exec(
+            "UPDATE threads SET status = ?, updated_at = ?, data_json = ? WHERE id = ?",
+            nextStatus,
+            nowIso,
+            JSON.stringify(th),
+            threadId
+          );
+        } catch {}
+      }
+    }
+
+    const revision = this.bumpRevision(nowIso);
+    this.broadcast({ type: "job_done", jobId, threadId, status: "done", revision, meta, text: fullText });
+    this.addNotification({
+      kind: waitReq ? "worker_waiting" : "worker_ready",
+      threadId,
+      title: waitReq ? "Worker Waiting on You" : (kind === "synthesize" ? "Coordinator Synthesis Ready" : "Background Worker Settled"),
+      body: waitReq ? waitReq.question : (fullText.slice(0, 120).replace(/\s+/g, " ") || "Output ready for review."),
+    });
+  }
+
+  async pauseWorkerJobForApproval({ jobId, threadId, targetNodeId, meta, toolCalls, addedSources, pendingAction, pausedState }) {
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    this.sql.exec(
+      `UPDATE jobs SET status = 'waiting_approval', model_used = ?, fallback_from = ?, effective_thinking_level = ?,
+       tool_calls_json = ?, added_sources_json = ?, pending_tool_json = ?, paused_state_json = ?, updated_at = ?, updated_at_ms = ?
+       WHERE job_id = ?`,
+      meta.model || "",
+      meta.fallbackFrom || "",
+      meta.thinkingLevel || "",
+      JSON.stringify(toolCalls || []),
+      JSON.stringify(addedSources || []),
+      JSON.stringify(pendingAction),
+      JSON.stringify(pausedState),
+      nowIso,
+      now,
+      jobId
+    );
+
+    const clarification = {
+      kind: "mcp_write_approval",
+      question: `Approve external write action "${pendingAction.rawToolName}" on ${pendingAction.serverName}?`,
+      detail: pendingAction.summary || "Review arguments before running this external write tool.",
+      options: ["Approve & Run", "Deny"],
+      modelNodeId: targetNodeId || "",
+      resolvedAnswer: "",
+      pendingToolAction: pendingAction,
+    };
+
+    if (threadId) {
+      const tRows = this.sql.exec("SELECT data_json FROM threads WHERE id = ?", threadId).toArray();
+      if (tRows.length) {
+        try {
+          const th = JSON.parse(tRows[0].data_json);
+          th.status = "waiting";
+          th.bgJobId = jobId;
+          th.bgJobStatus = "waiting_approval";
+          th.updatedAt = nowIso.slice(0, 10);
+          th.clarification = clarification;
+          this.sql.exec(
+            "UPDATE threads SET status = 'waiting', updated_at = ?, data_json = ? WHERE id = ?",
+            nowIso,
+            JSON.stringify(th),
+            threadId
+          );
+        } catch {}
+      }
+    }
+
+    const revision = this.bumpRevision(nowIso);
+    this.broadcast({
+      type: "job_waiting_approval",
+      jobId,
+      threadId,
+      status: "waiting_approval",
+      revision,
+      pendingToolAction: pendingAction,
+      clarification,
+    });
+    this.addNotification({
+      kind: "worker_waiting",
+      threadId,
+      title: `Approval Required: ${pendingAction.rawToolName}`,
+      body: pendingAction.summary || "External write tool waiting for confirmation.",
+    });
+  }
+
+  async continueWorkerToolLoop({ jobId, kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, toolCalls, addedSources, round, maxRounds, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, citedSources = null }) {
+    const threadRole = loopContents?.threadRole || "worker";
+    const mcpBundle = this.buildWorkerMcpToolBundle(threadRole);
+    const kbDeclarations = enableTools !== false && threadRole !== "side" ? getKbToolDeclarations() : [];
+    const kbToolSet = new Set(KB_TOOL_NAMES);
+    const allToolDeclarations = [...kbDeclarations, ...mcpBundle.declarations];
+    const activeContents = Array.isArray(loopContents.messages) ? [...loopContents.messages] : [...(loopContents || [])];
+    const records = Array.isArray(toolCalls) ? [...toolCalls] : [];
+    const sources = Array.isArray(addedSources) ? [...addedSources] : [];
+    const toolCtx = {
+      topicScope: String(topicScope || ""),
+      filterEnabled: filterEnabled !== false,
+      abortSignal: signal || null,
+      citedSources: Array.isArray(citedSources) ? citedSources.map((s) => ({ ...s })) : [...sources],
+    };
+    let lastMeta = { model: primaryModel, fallbackFrom: "", thinkingLevel: requestedLevel };
+
+    const upsertToolRecord = (rec) => {
+      const idx = records.findIndex((t) => t.id === rec.id);
+      if (idx >= 0) records[idx] = { ...records[idx], ...rec };
+      else records.push(rec);
+      const now = Date.now();
+      this.sql.exec(
+        "UPDATE jobs SET tool_calls_json = ?, added_sources_json = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+        JSON.stringify(records),
+        JSON.stringify(sources),
+        new Date(now).toISOString(),
+        now,
+        jobId
+      );
+      this.broadcast({ type: "job_tool_event", jobId, threadId, toolEvent: rec });
+    };
+
+    const runSingleKbCall = async (fc) => {
+      const callId = fc.id || makeUid("tc");
+      const layerHint = getKbToolLayerHint(fc.name);
+      upsertToolRecord({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: "running",
+        layerLabel: layerHint,
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+      try {
+        const exec = await this.executeWorkerKbTool(fc.name, fc.args, toolCtx);
+        if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
+          for (const src of exec.addedSources) {
+            sources.push(src);
+          }
+          this.broadcast({ type: "job_sources_append", jobId, threadId, sources: exec.addedSources });
+        }
+        upsertToolRecord({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: exec.toolResult?.error ? "error" : "done",
+          summary: exec.summary || fc.name,
+          layerLabel: exec.layerLabel || layerHint,
+          durationMs: Number(exec.durationMs || 0),
+          addedCiteKeys: (exec.addedSources || []).map((s) => s.citeKey).filter(Boolean),
+        });
+        return {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: exec.toolResult },
+          },
+        };
+      } catch (err) {
+        if (signal?.aborted || err?.name === "AbortError") throw err;
+        const msg = String(err?.message || "KB tool call failed");
+        upsertToolRecord({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: "error",
+          summary: msg.slice(0, 80),
+          layerLabel: layerHint,
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        return {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: { error: msg } },
+          },
+        };
+      }
+    };
+
+    const runSingleMcpCall = async (fc, decisionOverride = null) => {
+      const entry = mcpBundle.toolLookup.get(fc.name);
+      if (!entry) {
+        return {
+          functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { error: `Tool "${fc.name}" unavailable on Edge Worker` } } },
+        };
+      }
+      const { connectorRow, tool } = entry;
+      const callId = fc.id || makeUid("tc");
+      const t0 = Date.now();
+
+      if (decisionOverride && !decisionOverride.approved) {
+        upsertToolRecord({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: "error",
+          summary: `Denied: ${connectorRow.name} · ${tool.name}`,
+          layerLabel: `MCP Write · ${connectorRow.name}`,
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        return {
+          functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { denied: true, reason: "Denied by student in Wait/Steer banner" } } },
+        };
+      }
+
+      const finalArgs = decisionOverride?.args && typeof decisionOverride.args === "object" && !Array.isArray(decisionOverride.args)
+        ? decisionOverride.args
+        : fc.args;
+      upsertToolRecord({
+        id: callId,
+        name: fc.name,
+        args: finalArgs,
+        status: "running",
+        layerLabel: `MCP · ${connectorRow.name}`,
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+
+      try {
+        const rawRes = await this.executeWorkerMcpTool(connectorRow, tool.name, finalArgs);
+        const textBlocks = (Array.isArray(rawRes?.content) ? rawRes.content : [])
+          .filter((b) => b?.type === "text" && b.text)
+          .map((b) => String(b.text));
+        const textSummary = textBlocks.join("\n\n").slice(0, 10000) || JSON.stringify(rawRes ?? {});
+        const nextIdx = sources.length + 1;
+        const citeKey = `M${nextIdx}`;
+        const src = {
+          citeKey,
+          id: `mcp-${sanitizeMcpId(connectorRow.name)}-${sanitizeMcpId(tool.name)}-${sources.length}`,
+          title: `${connectorRow.name}: ${tool.name}`,
+          category: `MCP · ${connectorRow.name}`,
+          url: "",
+          relPath: "",
+          text: textSummary,
+        };
+        if (!rawRes?.isError && textSummary) {
+          sources.push(src);
+          this.broadcast({ type: "job_sources_append", jobId, threadId, sources: [src] });
+        }
+        upsertToolRecord({
+          id: callId,
+          name: fc.name,
+          args: finalArgs,
+          status: rawRes?.isError ? "error" : "done",
+          summary: `${connectorRow.name}: ${tool.name} [${citeKey}]`,
+          layerLabel: `MCP · ${connectorRow.name}`,
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [citeKey],
+        });
+        return {
+          functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { ok: !rawRes?.isError, citeKey, content: textSummary } } },
+        };
+      } catch (err) {
+        const msg = String(err?.message || "MCP call failed");
+        upsertToolRecord({
+          id: callId,
+          name: fc.name,
+          args: finalArgs,
+          status: "error",
+          summary: msg.slice(0, 80),
+          layerLabel: `MCP · ${connectorRow.name}`,
+          durationMs: Date.now() - t0,
+          addedCiteKeys: [],
+        });
+        return {
+          functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { error: msg } } },
+        };
+      }
+    };
+
+    const handleCallsBatch = async (callsList, curRound, initialParts = [], firstDecision = null) => {
+      const responseParts = [...initialParts];
+      for (let i = 0; i < callsList.length; i++) {
+        const fc = callsList[i];
+        const entry = mcpBundle.toolLookup.get(fc.name);
+        const shouldAsk = !(i === 0 && firstDecision) && entry && entry.accessLevel === "write";
+        if (shouldAsk) {
+          const callId = fc.id || makeUid("tc");
+          const approvalId = makeUid("appr");
+          const pendingAction = {
+            approvalId,
+            callId,
+            serverId: entry.connectorRow.id,
+            serverName: entry.connectorRow.name,
+            toolName: fc.name,
+            rawToolName: entry.tool.name,
+            args: fc.args,
+            summary: `${entry.connectorRow.name} → ${entry.tool.name}(${JSON.stringify(fc.args || {}).slice(0, 120)})`,
+            jobId,
+            runtime: "worker",
+          };
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: fc.args,
+            status: "waiting_approval",
+            summary: `Awaiting approval: ${entry.connectorRow.name} · ${entry.tool.name}`,
+            layerLabel: `MCP Write · ${entry.connectorRow.name}`,
+            durationMs: 0,
+            addedCiteKeys: [],
+          });
+          await this.pauseWorkerJobForApproval({
+            jobId,
+            threadId,
+            targetNodeId,
+            meta: lastMeta,
+            toolCalls: records,
+            addedSources: sources,
+            pendingAction,
+            pausedState: {
+              kind,
+              threadId,
+              targetNodeId,
+              primaryModel,
+              fallbackModels,
+              requestedLevel,
+              workerOffset,
+              systemInstruction,
+              threadRole,
+              topicScope: toolCtx.topicScope,
+              filterEnabled: toolCtx.filterEnabled,
+              enableTools: enableTools !== false,
+              citedSources: toolCtx.citedSources,
+              loopContents: activeContents,
+              pendingCall: fc,
+              remainingCalls: callsList.slice(i + 1),
+              completedResponseParts: responseParts,
+              toolCalls: records,
+              addedSources: sources,
+              round: curRound,
+              maxRounds,
+            },
+          });
+          return { paused: true };
+        }
+        const outPart = kbToolSet.has(fc.name)
+          ? await runSingleKbCall(fc)
+          : await runSingleMcpCall(fc, i === 0 ? firstDecision : null);
+        responseParts.push(outPart);
+      }
+      activeContents.push({ role: "user", parts: responseParts });
+      return { paused: false };
+    };
+
+    if (pendingCall) {
+      const batchRes = await handleCallsBatch([pendingCall, ...remainingCalls], round, completedResponseParts, forceDecision);
+      if (batchRes.paused) return { paused: true };
+      round += 1;
+    }
+
+    for (let r = round; r < maxRounds; r++) {
+      if (signal?.aborted) throw new Error("Cancelled by user");
+      const gen = await this.callGeminiGenerateWithTools({
+        env: this.env,
+        model: primaryModel,
+        fallbackModels,
+        requestedLevel,
+        contents: activeContents,
+        systemInstruction,
+        toolDeclarations: allToolDeclarations,
+        signal,
+      });
+      lastMeta = { model: gen.model, fallbackFrom: gen.fallbackFrom, thinkingLevel: gen.thinkingLevel };
+      this.broadcast({ type: "job_meta", jobId, threadId, meta: lastMeta });
+
+      if (gen.functionCalls.length > 0 && r < maxRounds - 1) {
+        if (gen.content) activeContents.push(gen.content);
+        const batchRes = await handleCallsBatch(gen.functionCalls, r, [], null);
+        if (batchRes.paused) return { paused: true };
+        continue;
+      }
+
+      if (gen.text) {
+        this.broadcast({ type: "job_chunk", jobId, threadId, chunk: gen.text });
+        await this.settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText: gen.text, meta: lastMeta, addedSources: sources });
+        return { paused: false };
+      }
+      break;
+    }
+
+    let fullText = "";
+    const streamMeta = await streamGeminiJob({
+      env: this.env,
+      contents: activeContents,
+      systemInstruction,
+      primaryModel,
+      fallbackModels,
+      requestedThinkingLevel: requestedLevel,
+      workerOffset,
+      signal,
+      onMeta: (m) => this.broadcast({ type: "job_meta", jobId, threadId, meta: m }),
+      onChunk: (chunk) => {
+        if (fullText.length < MAX_JOB_TEXT_CHARS) fullText += chunk.slice(0, MAX_JOB_TEXT_CHARS - fullText.length);
+        this.broadcast({ type: "job_chunk", jobId, threadId, chunk });
+      },
+    });
+    await this.settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText, meta: streamMeta, addedSources: sources });
+    return { paused: false };
+  }
+
   async runBackgroundGeminiJob(jobId, body, signal) {
     const kind = body.kind === "synthesize" ? "synthesize" : "chat";
     const threadId = String(body.threadId || "").trim();
@@ -771,6 +2192,11 @@ export class WorkspaceDO {
     const primaryModel = String(body.primaryModel || body.model || DEFAULT_PRIMARY_TEXT_MODEL).trim();
     const requestedLevel = String(body.thinkingLevel || "HIGH").trim().toUpperCase();
     const fallbackModels = Array.isArray(body.fallbackModels) ? body.fallbackModels : DEFAULT_FALLBACK_TEXT_MODELS;
+    const threadRole = body.threadRole === "coordinator" ? "coordinator" : body.threadRole === "side" ? "side" : "worker";
+    const topicScope = String(body.topicScope || "").trim().slice(0, 120);
+    const filterEnabled = body.filterEnabled !== false;
+    const initialSources = Array.isArray(body.sources) ? body.sources : [];
+    const enableTools = kind === "chat" && body.enableTools !== false && threadRole !== "side";
 
     let contents;
     let systemInstruction = "";
@@ -794,13 +2220,63 @@ export class WorkspaceDO {
         .filter((m) => m.parts[0].text.trim().length > 0);
       while (contents.length && contents[0].role === "model") contents.shift();
       while (contents.length && contents[contents.length - 1].role === "model") contents.pop();
+      const lastUserText = [...contents].reverse().find((m) => m.role === "user")?.parts?.[0]?.text || "";
+      const conflicts = initialSources.length
+        ? detectCrossSourceContradictions(initialSources, lastUserText, { ignoreQueryFilter: !lastUserText, maxConflicts: 4 })
+        : [];
       systemInstruction = buildTutorSystemInstruction({
         instructions: body.instructions || this.getMeta("instructions", ""),
         projectMemory: body.projectMemory || this.getMeta("projectMemory", ""),
-        sources: Array.isArray(body.sources) ? body.sources : [],
-        threadRole: body.threadRole === "coordinator" ? "coordinator" : body.threadRole === "side" ? "side" : "worker",
+        sources: initialSources,
+        conflicts,
+        threadRole,
         preferArtifact: Boolean(body.preferArtifact),
+        toolsEnabled: enableTools,
       });
+    }
+
+    const mcpBundle = enableTools
+      ? this.buildWorkerMcpToolBundle(threadRole)
+      : { declarations: [], toolLookup: new Map() };
+    const kbDeclarations = enableTools ? getKbToolDeclarations() : [];
+
+    if ((kbDeclarations.length > 0 || mcpBundle.declarations.length > 0) && kind === "chat") {
+      try {
+        await this.continueWorkerToolLoop({
+          jobId,
+          kind,
+          threadId,
+          targetNodeId,
+          primaryModel,
+          fallbackModels,
+          requestedLevel,
+          workerOffset: Number(body.workerIndex || 0),
+          systemInstruction,
+          loopContents: { messages: contents, threadRole },
+          toolCalls: [],
+          addedSources: [],
+          round: 0,
+          maxRounds: 4,
+          signal,
+          topicScope,
+          filterEnabled,
+          enableTools,
+          citedSources: initialSources.map((s) => ({ ...s })),
+        });
+      } catch (err) {
+        const now = Date.now();
+        const nowIso = new Date(now).toISOString();
+        const rows = this.sql.exec("SELECT status FROM jobs WHERE job_id = ?", jobId).toArray();
+        const isCancelled = rows[0]?.status === "cancelled" || signal?.aborted;
+        if (!isCancelled) {
+          const msg = String(err?.message || "Background Gemini tool job failed").slice(0, 1200);
+          this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, nowIso, now, jobId);
+          this.broadcast({ type: "job_error", jobId, threadId, error: msg });
+        }
+      } finally {
+        this.activeJobControllers.delete(jobId);
+      }
+      return;
     }
 
     let fullText = "";
@@ -850,77 +2326,7 @@ export class WorkspaceDO {
         },
       });
 
-      const now = Date.now();
-      const nowIso = new Date(now).toISOString();
-      this.sql.exec(
-        "UPDATE jobs SET status = 'done', text = ?, model_used = ?, fallback_from = ?, effective_thinking_level = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ? AND status = 'running'",
-        fullText,
-        meta.model,
-        meta.fallbackFrom,
-        meta.thinkingLevel,
-        nowIso,
-        now,
-        jobId
-      );
-
-      // Update shared memory, thread status, and offload tracks/large artifacts if present
-      const memParsed = parseMemoryNotes(fullText);
-      if (memParsed.notes.length) {
-        const mergedMem = mergeMemoryLines(this.getMeta("projectMemory", ""), memParsed.notes);
-        this.setMeta("projectMemory", mergedMem, nowIso);
-      }
-      const waitReq = parseWaitTag(memParsed.cleanText);
-      const tracks = extractTrackTags(memParsed.cleanText);
-      if (tracks.length) {
-        await this.appendTracksToVault(tracks, nowIso);
-      }
-
-      if (threadId) {
-        const tRows = this.sql.exec("SELECT data_json FROM threads WHERE id = ?", threadId).toArray();
-        if (tRows.length) {
-          try {
-            const th = JSON.parse(tRows[0].data_json);
-            const nextStatus = th.role === "coordinator" ? "idle" : waitReq ? "waiting" : "ready_review";
-            th.status = nextStatus;
-            th.bgJobId = "";
-            th.bgJobStatus = "";
-            th.updatedAt = nowIso.slice(0, 10);
-            if (waitReq) {
-              th.clarification = { ...waitReq, modelNodeId: targetNodeId, resolvedAnswer: "" };
-            } else {
-              th.clarification = null;
-            }
-            if (Array.isArray(th.nodes)) {
-              const target = (targetNodeId && th.nodes.find((n) => n.id === targetNodeId))
-                || [...th.nodes].reverse().find((n) => n.role === "model" && n.bgJobId === jobId);
-              if (target) {
-                target.text = fullText;
-                target.isStreaming = false;
-                target.isError = false;
-                target.modelUsed = meta.model;
-                target.effectiveThinkingLevel = meta.thinkingLevel;
-                delete target.bgJobId;
-              }
-            }
-            this.sql.exec(
-              "UPDATE threads SET status = ?, updated_at = ?, data_json = ? WHERE id = ?",
-              nextStatus,
-              nowIso,
-              JSON.stringify(th),
-              threadId
-            );
-          } catch {}
-        }
-      }
-
-      const revision = this.bumpRevision(nowIso);
-      this.broadcast({ type: "job_done", jobId, threadId, status: "done", revision, meta, text: fullText });
-      this.addNotification({
-        kind: waitReq ? "worker_waiting" : "worker_ready",
-        threadId,
-        title: waitReq ? "Worker Waiting on You" : (kind === "synthesize" ? "Coordinator Synthesis Ready" : "Background Worker Settled"),
-        body: waitReq ? waitReq.question : (fullText.slice(0, 120).replace(/\s+/g, " ") || "Output ready for review."),
-      });
+      await this.settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText, meta, addedSources: [] });
     } catch (err) {
       const now = Date.now();
       const nowIso = new Date(now).toISOString();
@@ -1500,10 +2906,10 @@ export class WorkspaceDO {
       const jobId = jobCancelMatch[1];
       const job = this.getJob(jobId);
       if (!job) return jsonRes({ error: "Background job not found" }, 404);
-      if (job.status === "running") {
+      if (job.status === "running" || job.status === "waiting_approval") {
         const nowMs = Date.now();
         this.sql.exec(
-          "UPDATE jobs SET status = 'cancelled', updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+          "UPDATE jobs SET status = 'cancelled', pending_tool_json = '', paused_state_json = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
           new Date(nowMs).toISOString(),
           nowMs,
           jobId
@@ -1515,6 +2921,204 @@ export class WorkspaceDO {
         this.broadcast({ type: "job_cancelled", jobId, threadId: job.threadId });
       }
       return jsonRes({ ok: true, ...this.getJob(jobId) });
+    }
+
+    const jobResolveToolMatch = pathname.match(/^\/api\/(?:project|edge)\/jobs\/([a-zA-Z0-9_-]{4,64})\/resolve-tool$/);
+    if (jobResolveToolMatch && request.method === "POST") {
+      const jobId = jobResolveToolMatch[1];
+      const rows = this.sql.exec("SELECT * FROM jobs WHERE job_id = ?", jobId).toArray();
+      if (!rows.length) return jsonRes({ error: "Background job not found" }, 404);
+      const r = rows[0];
+      if (r.status !== "waiting_approval" || !r.paused_state_json) {
+        return jsonRes({ error: "Background job is not waiting for tool approval" }, 400);
+      }
+      let pausedState;
+      try { pausedState = JSON.parse(r.paused_state_json); } catch { pausedState = null; }
+      if (!pausedState) return jsonRes({ error: "Corrupted paused job state" }, 500);
+
+      const body = await request.json().catch(() => ({}));
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      this.sql.exec(
+        "UPDATE jobs SET status = 'running', pending_tool_json = '', paused_state_json = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+        nowIso,
+        nowMs,
+        jobId
+      );
+      if (pausedState.threadId) {
+        const tRows = this.sql.exec("SELECT data_json FROM threads WHERE id = ?", pausedState.threadId).toArray();
+        if (tRows.length) {
+          try {
+            const th = JSON.parse(tRows[0].data_json);
+            th.status = "running";
+            th.bgJobStatus = "running";
+            th.clarification = null;
+            this.sql.exec("UPDATE threads SET status = 'running', updated_at = ?, data_json = ? WHERE id = ?", nowIso, JSON.stringify(th), pausedState.threadId);
+          } catch {}
+        }
+      }
+
+      const ctrl = new AbortController();
+      this.activeJobControllers.set(jobId, ctrl);
+      const resumePromise = this.continueWorkerToolLoop({
+        jobId,
+        kind: pausedState.kind || "chat",
+        threadId: pausedState.threadId || "",
+        targetNodeId: pausedState.targetNodeId || "",
+        primaryModel: pausedState.primaryModel || DEFAULT_PRIMARY_TEXT_MODEL,
+        fallbackModels: pausedState.fallbackModels || DEFAULT_FALLBACK_TEXT_MODELS,
+        requestedLevel: pausedState.requestedLevel || "HIGH",
+        workerOffset: pausedState.workerOffset || 0,
+        systemInstruction: pausedState.systemInstruction || "",
+        loopContents: { messages: pausedState.loopContents || [], threadRole: pausedState.threadRole || "worker" },
+        toolCalls: pausedState.toolCalls || [],
+        addedSources: pausedState.addedSources || [],
+        round: Number(pausedState.round || 0),
+        maxRounds: Number(pausedState.maxRounds || 4),
+        signal: ctrl.signal,
+        remainingCalls: pausedState.remainingCalls || [],
+        pendingCall: pausedState.pendingCall,
+        completedResponseParts: pausedState.completedResponseParts || [],
+        forceDecision: { approved: Boolean(body.approved), args: body.args },
+        topicScope: pausedState.topicScope || "",
+        filterEnabled: pausedState.filterEnabled !== false,
+        enableTools: pausedState.enableTools !== false,
+        citedSources: pausedState.citedSources || null,
+      }).catch((err) => {
+        const errIso = new Date().toISOString();
+        const msg = String(err?.message || "Tool resume failed").slice(0, 1200);
+        this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, errIso, Date.now(), jobId);
+        this.broadcast({ type: "job_error", jobId, threadId: pausedState.threadId || "", error: msg });
+      }).finally(() => {
+        this.activeJobControllers.delete(jobId);
+      });
+
+      if (typeof this.ctx.waitUntil === "function") {
+        this.ctx.waitUntil(resumePromise);
+      }
+      return jsonRes({ ok: true, ...this.getJob(jobId) });
+    }
+
+    // Worker 1 MCP Connector Management Routes
+    if (pathname === "/api/edge/mcp/connectors" && request.method === "GET") {
+      return jsonRes({ ok: true, runtime: "worker", connectors: this.listMcpConnectorsPublic() });
+    }
+
+    if (pathname === "/api/edge/mcp/connectors" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== "object") return jsonRes({ error: "Invalid JSON payload" }, 400);
+      if (body.transport === "stdio") {
+        return jsonRes({ error: "Local stdio connectors require the local Express server; Cloudflare Worker supports Streamable HTTP (HTTPS) and built-in Edge Vault connectors." }, 400);
+      }
+      const name = String(body.name || "").trim().slice(0, 80);
+      if (!name) return jsonRes({ error: "Connector name is required." }, 400);
+      const id = sanitizeMcpId(body.id, name);
+      if (id === EDGE_BUILTIN_MCP_ID) return jsonRes({ error: "Reserved built-in connector ID." }, 400);
+
+      const urlCheck = validateWorkerMcpUrl(body.endpoint || "", { allowLocalhost: this.env.ALLOW_LOCAL_MCP_TEST === "1" });
+      if (!urlCheck.ok) return jsonRes({ error: urlCheck.error }, 400);
+
+      const storedHeaders = body.headers && typeof body.headers === "object" ? { ...body.headers } : {};
+      if (body.authToken && !storedHeaders.Authorization) {
+        storedHeaders.Authorization = String(body.authToken).startsWith("Bearer ") ? String(body.authToken) : `Bearer ${body.authToken}`;
+      }
+      const roles = Array.isArray(body.enabledRoles) ? body.enabledRoles.filter((r) => r === "coordinator" || r === "worker") : ["coordinator", "worker"];
+      const writePolicy = body.writePolicy === "deny" ? "deny" : "ask";
+      const nowIso = new Date().toISOString();
+
+      let tools = [];
+      let resources = [];
+      let status = "connected";
+      let lastError = "";
+      try {
+        const disc = await this.discoverWorkerMcpConnector({ transport: "streamable_http", endpoint: urlCheck.url, headers_json: JSON.stringify(storedHeaders) });
+        tools = disc.tools;
+        resources = disc.resources;
+      } catch (err) {
+        status = "error";
+        lastError = String(err?.message || "MCP discovery failed").slice(0, 240);
+      }
+
+      this.sql.exec(
+        `INSERT INTO mcp_connectors (id, name, transport, endpoint, headers_json, enabled, enabled_roles_json, write_policy, status, last_error, last_synced_at, tools_json, resources_json, updated_at)
+         VALUES (?, ?, 'streamable_http', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, endpoint=excluded.endpoint, headers_json=excluded.headers_json, enabled=excluded.enabled, enabled_roles_json=excluded.enabled_roles_json, write_policy=excluded.write_policy, status=excluded.status, last_error=excluded.last_error, last_synced_at=excluded.last_synced_at, tools_json=excluded.tools_json, resources_json=excluded.resources_json, updated_at=excluded.updated_at`,
+        id,
+        name,
+        urlCheck.url,
+        JSON.stringify(storedHeaders),
+        body.enabled === false ? 0 : 1,
+        JSON.stringify(roles.length ? roles : ["coordinator", "worker"]),
+        writePolicy,
+        status,
+        lastError,
+        nowIso,
+        JSON.stringify(tools),
+        JSON.stringify(resources),
+        nowIso
+      );
+      const connector = this.listMcpConnectorsPublic().find((c) => c.id === id);
+      return jsonRes({ ok: true, runtime: "worker", connector, discoveryError: lastError }, 201);
+    }
+
+    const mcpRefreshMatch = pathname.match(/^\/api\/edge\/mcp\/connectors\/([a-zA-Z0-9_-]{2,40})\/refresh$/);
+    if (mcpRefreshMatch && request.method === "POST") {
+      const row = this.getMcpConnectorRow(mcpRefreshMatch[1]);
+      if (!row) return jsonRes({ error: "Connector not found" }, 404);
+      const nowIso = new Date().toISOString();
+      try {
+        const disc = await this.discoverWorkerMcpConnector(row);
+        this.sql.exec(
+          "UPDATE mcp_connectors SET status = 'connected', last_error = '', last_synced_at = ?, tools_json = ?, resources_json = ?, updated_at = ? WHERE id = ?",
+          nowIso,
+          JSON.stringify(disc.tools),
+          JSON.stringify(disc.resources),
+          nowIso,
+          row.id
+        );
+        return jsonRes({ ok: true, runtime: "worker", connector: this.listMcpConnectorsPublic().find((c) => c.id === row.id) });
+      } catch (err) {
+        const msg = String(err?.message || "Refresh failed").slice(0, 240);
+        this.sql.exec("UPDATE mcp_connectors SET status = 'error', last_error = ?, updated_at = ? WHERE id = ?", msg, nowIso, row.id);
+        return jsonRes({ error: msg }, 400);
+      }
+    }
+
+    const mcpToggleMatch = pathname.match(/^\/api\/edge\/mcp\/connectors\/([a-zA-Z0-9_-]{2,40})\/toggle$/);
+    if (mcpToggleMatch && request.method === "POST") {
+      const row = this.getMcpConnectorRow(mcpToggleMatch[1]);
+      if (!row) return jsonRes({ error: "Connector not found" }, 404);
+      const body = await request.json().catch(() => ({}));
+      const enabled = typeof body.enabled === "boolean" ? (body.enabled ? 1 : 0) : row.enabled;
+      const roles = Array.isArray(body.enabledRoles) ? JSON.stringify(body.enabledRoles.filter((r) => r === "coordinator" || r === "worker")) : row.enabled_roles_json;
+      const writePolicy = body.writePolicy === "deny" || body.writePolicy === "ask" ? body.writePolicy : row.write_policy;
+      this.sql.exec(
+        "UPDATE mcp_connectors SET enabled = ?, enabled_roles_json = ?, write_policy = ?, updated_at = ? WHERE id = ?",
+        enabled,
+        roles,
+        writePolicy,
+        new Date().toISOString(),
+        row.id
+      );
+      return jsonRes({ ok: true, runtime: "worker", connector: this.listMcpConnectorsPublic().find((c) => c.id === row.id) });
+    }
+
+    const mcpDelMatch = pathname.match(/^\/api\/edge\/mcp\/connectors\/([a-zA-Z0-9_-]{2,40})$/);
+    if (mcpDelMatch && request.method === "DELETE") {
+      const cleanId = sanitizeMcpId(mcpDelMatch[1]);
+      if (cleanId === EDGE_BUILTIN_MCP_ID) return jsonRes({ error: "Built-in Edge connector cannot be deleted." }, 400);
+      this.sql.exec("DELETE FROM mcp_connectors WHERE id = ?", cleanId);
+      return jsonRes({ ok: true, deleted: true });
+    }
+
+    if (pathname === "/api/edge/mcp/resources/read" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      try {
+        const resData = await this.readWorkerMcpResource(body.serverId, body.uri);
+        return jsonRes({ ok: true, runtime: "worker", ...resData });
+      } catch (err) {
+        return jsonRes({ error: String(err?.message || "Failed to read MCP resource") }, 400);
+      }
     }
 
     if (pathname === "/internal/cron-brief" && request.method === "POST") {

@@ -70,6 +70,22 @@ import {
   sortNotificationsNewestFirst,
   formatNotificationTimeLabel,
   resolveSplitPaneThread,
+  ARTIFACT_SANDBOX_CSP,
+  normalizeArtifactKey,
+  normalizeArtifactQuizData,
+  evaluateArtifactQuiz,
+  mergeVersionedArtifacts,
+  groupArtifactsByVersion,
+  buildSandboxedArtifactSrcdoc,
+  validateArtifactBridgeMessage,
+  pickWorkerToReduce,
+  removeWorkersFromList,
+  clearResolvedWorkers,
+  removeCustomArtifactById,
+  removeSavedTrackEntry,
+  normalizeSearchBridgeQuery,
+  buildStudyRemediationPrompt,
+  buildCoordinatorRetrievalGrounding,
 } from "../web/lib/project-core.mjs";
 import { resolveThinkingLevelForModel } from "../web/lib/browser-keys.mjs";
 import { resolveThinkingLevelForModel as resolveServerThinkingLevel } from "../server-keys.mjs";
@@ -873,7 +889,7 @@ test("Phase 5: applyBackgroundJobToThread hydrates streaming progress, <kb-wait>
 });
 
 test("Phase 6: classifyLibraryStorageOrigin, normalizeCustomLibraryNote, and catalog unification work deterministically", () => {
-  assert.deepEqual(LIBRARY_FILTER_GROUPS, ["all", "mastery", "b2", "clusters", "artifacts", "custom"]);
+  assert.deepEqual(LIBRARY_FILTER_GROUPS, ["all", "mastery", "b2", "clusters", "artifacts", "connectors", "custom"]);
   assert.equal(LIBRARY_ORIGIN_META.b2.label, "Cloudflare · B2");
 
   // Origin classification
@@ -1298,4 +1314,386 @@ test("Option 4: assembleProjectContext surfaces CDUs & quantitative conflicts an
   assert.match(exported, /### EVIDENCE DIVERGENCE ADVISORY/);
   assert.match(exported, /2025 source states 12%/);
 });
+
+test("Phase 9: normalizeArtifactQuizData & evaluateArtifactQuiz compute -0.25 SBI PO scores, tracks, and flashcards", () => {
+  const rawQuiz = `\`\`\`json
+  {
+    "title": "Adjectives & Ratio Speed Drill",
+    "subject": "Mixed",
+    "topic": "Prelims Traps",
+    "marksPerQuestion": 1,
+    "negativeMark": 0.25,
+    "timeLimitSec": 180,
+    "questions": [
+      {
+        "id": "q1",
+        "prompt": "He is senior ___ me in service.",
+        "options": ["than", "to", "from", "over"],
+        "answer": "B",
+        "subject": "English",
+        "topic": "Adjectives",
+        "explanation": "Latinate comparatives ending in -ior take 'to'."
+      },
+      {
+        "id": "q2",
+        "prompt": "If A:B = 2:3 and B:C = 4:5, find A:C.",
+        "options": ["8:15", "6:15", "2:5", "4:15"],
+        "correctIndex": 0,
+        "subject": "Quant",
+        "topic": "Ratio",
+        "explanation": "Scale B to LCM 12: A:B:C = 8:12:15."
+      },
+      {
+        "id": "q3",
+        "prompt": "Preferable takes ___ instead of more.",
+        "options": ["than", "to", "very", "most"],
+        "correctIndex": 1,
+        "subject": "English",
+        "topic": "Adjectives",
+        "explanation": "Preferable is inherently comparative and uses 'to'."
+      }
+    ]
+  }
+  \`\`\``;
+
+  const parsed = normalizeArtifactQuizData(rawQuiz);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.quiz.questions.length, 3);
+  assert.equal(parsed.quiz.questions[0].correctIndex, 1);
+  assert.equal(parsed.quiz.negativeMark, 0.25);
+
+  // Q1 correct (+1), Q2 wrong (-0.25), Q3 unanswered but slow (80s -> Time-Trap track)
+  const res = evaluateArtifactQuiz(
+    parsed.quiz,
+    { q1: 1, q2: 2 },
+    { q1: 18, q2: 22, q3: 80 }
+  );
+  assert.equal(res.total, 3);
+  assert.equal(res.attempted, 2);
+  assert.equal(res.correct, 1);
+  assert.equal(res.wrong, 1);
+  assert.equal(res.unanswered, 1);
+  assert.equal(res.rawScore, 0.75);
+  assert.equal(res.maxScore, 3);
+  assert.equal(res.accuracyPct, 50);
+  assert.equal(res.totalSec, 120);
+  assert.equal(res.trackTags.length, 2);
+  assert.match(res.trackTags[0], /Topic: Ratio/);
+  assert.match(res.trackTags[1], /Error: Time-Trap/);
+  assert.equal(res.flashcards.length, 2);
+
+  assert.equal(normalizeArtifactQuizData("{invalid json").ok, false);
+  assert.equal(normalizeArtifactQuizData({ questions: [{ prompt: "Empty opts", options: ["only one"] }] }).ok, false);
+});
+
+test("Phase 9: mergeVersionedArtifacts & groupArtifactsByVersion track v1/v2 versions by artifactKey", () => {
+  assert.equal(normalizeArtifactKey("Ratio Trap Matrix!!", "Fallback"), "ratio-trap-matrix");
+
+  const parsed = parseArtifactsFromResponse(
+    `<kb-artifact title="Ratio Cheat Sheet" type="quiz" key="ratio_cheat" version="1">{"questions":[{"prompt":"2:3 = ?","options":["4:6","5:6"],"correctIndex":0}]}</kb-artifact>`,
+    "turn-1"
+  );
+  assert.equal(parsed.artifacts[0].artifactKey, "ratio-cheat");
+  assert.equal(parsed.artifacts[0].type, "quiz");
+  assert.equal(parsed.artifacts[0].version, 1);
+
+  let list = mergeVersionedArtifacts([], parsed.artifacts, { sourceLabel: "Ratio Worker", createdAt: "2026-12-11" });
+  list = mergeVersionedArtifacts(
+    list,
+    [{ id: "turn-2-1", title: "Ratio Cheat Sheet v2", type: "quiz", artifactKey: "ratio_cheat", version: 1, content: '{"questions":[{"prompt":"3:4","options":["6:8","7:8"],"correctIndex":0}]}' }],
+    { sourceLabel: "Ratio Worker", createdAt: "2026-12-11" }
+  );
+  const grouped = groupArtifactsByVersion(list);
+  assert.equal(grouped.groups.length, 1);
+  assert.equal(grouped.groups[0].versions.length, 2);
+  assert.equal(grouped.groups[0].versions[0].version, 1);
+  assert.equal(grouped.groups[0].versions[1].version, 2);
+  assert.equal(grouped.groups[0].latest.id, "turn-2-1");
+});
+
+test("Phase 9: buildSandboxedArtifactSrcdoc & validateArtifactBridgeMessage enforce CSP, nonce, and typed payloads", () => {
+  const htmlDoc = buildSandboxedArtifactSrcdoc("<div><h1>Compound Interest</h1></div>", {
+    title: "CI Visualizer",
+    bridgeNonce: "nonce_abc_123",
+    initialState: { principal: 10000 },
+  });
+  assert.match(htmlDoc, new RegExp(ARTIFACT_SANDBOX_CSP.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(htmlDoc, /var NONCE = "nonce_abc_123"/);
+  assert.match(htmlDoc, /"principal":10000/);
+
+  // Nonce mismatch is rejected
+  assert.equal(
+    validateArtifactBridgeMessage({ __aikbBridge: true, nonce: "wrong", action: "resize", payload: { height: 500 } }, "nonce_abc_123").ok,
+    false
+  );
+
+  // Resize clamps between 180 and 1600
+  const resizeOk = validateArtifactBridgeMessage({ __aikbBridge: true, nonce: "nonce_abc_123", action: "resize", payload: { height: 2400 } }, "nonce_abc_123");
+  assert.equal(resizeOk.ok, true);
+  assert.equal(resizeOk.payload.height, 1600);
+
+  // emit_track formats sanitized [TRACK] tag
+  const trackOk = validateArtifactBridgeMessage(
+    { __aikbBridge: true, nonce: "nonce_abc_123", action: "emit_track", payload: { subject: "Quant", topic: "CI|SI", action: "Compare effective rate" } },
+    "nonce_abc_123"
+  );
+  assert.equal(trackOk.ok, true);
+  assert.match(trackOk.payload.tag, /^\[TRACK \| Subject: Quant \| Topic: CI SI \|/);
+
+  // save_state blocks > 24KB state payloads
+  const oversize = validateArtifactBridgeMessage(
+    { __aikbBridge: true, nonce: "nonce_abc_123", action: "save_state", payload: { state: { blob: "X".repeat(25000) } } },
+    "nonce_abc_123"
+  );
+  assert.equal(oversize.ok, false);
+});
+
+test("Phase 9: applyBackgroundJobToThread handles waiting_approval & Library catalog includes MCP resources", () => {
+  const base = ensureThreadSchema({
+    id: "w-mcp",
+    title: "Mock Log Worker",
+    role: "worker",
+    status: "running",
+    bgJobId: "job-mcp-1",
+    bgJobStatus: "running",
+    nodes: [
+      { id: "u1", role: "user", text: "Save my Quant scorecard" },
+      { id: "m1", role: "model", parentId: "u1", text: "Checking...", isStreaming: true, bgJobId: "job-mcp-1" },
+    ],
+  });
+
+  const paused = applyBackgroundJobToThread(
+    base,
+    "m1",
+    {
+      jobId: "job-mcp-1",
+      status: "waiting_approval",
+      pendingToolAction: {
+        approvalId: "appr-1",
+        serverId: "study-actions",
+        serverName: "Study Actions MCP",
+        rawToolName: "log_mock_scorecard",
+        args: { title: "Prelims Quant #1", score: 24, maxScore: 35 },
+        summary: "Study Actions MCP -> log_mock_scorecard(...)",
+      },
+    },
+    { isThreadActive: false }
+  );
+  assert.equal(paused.settled, true);
+  assert.equal(paused.waitingApproval, true);
+  assert.equal(paused.thread.status, "waiting");
+  assert.equal(paused.thread.bgJobStatus, "waiting_approval");
+  assert.equal(paused.thread.clarification?.kind, "mcp_write_approval");
+  assert.equal(paused.thread.clarification?.pendingToolAction?.approvalId, "appr-1");
+
+  const reloaded = ensureThreadSchema(
+    { ...paused.thread, bgJobId: "job-mcp-1", bgJobStatus: "waiting_approval" },
+    { normalizeInterrupted: true }
+  );
+  assert.equal(reloaded.status, "waiting");
+  assert.equal(reloaded.bgJobId, "job-mcp-1");
+  assert.equal(reloaded.bgJobStatus, "waiting_approval");
+  assert.equal(reloaded.clarification?.pendingToolAction?.rawToolName, "log_mock_scorecard");
+
+  const endpoints = resolveEdgeApiEndpoints("", "https://ai-kb.inikashx.workers.dev");
+  assert.equal(endpoints?.mcpConnectorsUrl, "https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors");
+  assert.equal(endpoints?.jobResolveToolUrl("job-mcp-1"), "https://ai-kb.inikashx.workers.dev/api/edge/jobs/job-mcp-1/resolve-tool");
+
+  const catalog = buildUnifiedLibraryCatalog({
+    mcpResources: [
+      {
+        serverId: "study-actions",
+        serverName: "Study Actions MCP",
+        uri: "study://mock-scores",
+        name: "Mock Scorecards",
+        description: "Verified SBI PO scores",
+      },
+    ],
+  });
+  const mcpItem = catalog.find(x => x.filterGroup === "connectors");
+  assert.ok(mcpItem);
+  assert.equal(mcpItem.origin, "mcp");
+  assert.equal(filterUnifiedLibrary(catalog, { filterGroup: "connectors" }).length, 1);
+  assert.equal(filterUnifiedLibrary(catalog, { origin: "mcp" }).length, 1);
+});
+
+test("Worker reduction, resolved cleanup, custom artifact removal, and track entry removal preserve coordinator and fall back cleanly", () => {
+  const threads = [
+    { id: "coord-1", role: "coordinator", status: "idle", title: "Project Coordinator", nodes: [] },
+    { id: "w-empty", role: "worker", status: "idle", title: "Empty Worker", nodes: [] },
+    { id: "w-res", role: "worker", status: "resolved", title: "Done Worker", nodes: [{ id: "u1", role: "user", text: "hi" }] },
+    { id: "w-run", role: "worker", status: "running", title: "Busy Worker", nodes: [{ id: "u2", role: "user", text: "go" }] },
+  ];
+
+  // Picks empty non-active worker first, never coordinator
+  assert.equal(pickWorkerToReduce(threads, "w-run")?.id, "w-empty");
+  assert.equal(pickWorkerToReduce([threads[0]], "coord-1"), null);
+
+  // If the empty worker is the active one and a resolved worker also exists, prefer empty or non-active gracefully
+  assert.equal(pickWorkerToReduce(threads, "w-empty")?.id, "w-empty");
+
+  // Removing active worker falls back to coordinator cleanly and refuses to remove coordinator
+  const remActive = removeWorkersFromList(threads, ["coord-1", "w-run"], "w-run");
+  assert.equal(remActive.removedThreads.length, 1);
+  assert.equal(remActive.removedThreads[0].id, "w-run");
+  assert.equal(remActive.nextThreads.some(t => t.id === "coord-1"), true);
+  assert.equal(remActive.nextActiveId, "coord-1");
+
+  // Clear resolved removes only resolved workers
+  const cleared = clearResolvedWorkers(threads, "w-res");
+  assert.equal(cleared.removedThreads.map(t => t.id).join(","), "w-res");
+  assert.equal(cleared.nextThreads.length, 3);
+  assert.equal(cleared.nextActiveId, "coord-1");
+
+  // Custom artifact removal & track entry removal
+  const artRes = removeCustomArtifactById([{ id: "a1" }, { id: "a2" }], "a1");
+  assert.equal(artRes.removedArtifact?.id, "a1");
+  assert.deepEqual(artRes.nextArtifacts.map(a => a.id), ["a2"]);
+
+  const trkRes = removeSavedTrackEntry([{ raw: "t1" }, { raw: "t2" }], "t1");
+  assert.equal(trkRes.removedEntry?.raw, "t1");
+  assert.deepEqual(trkRes.nextEntries.map(e => e.raw), ["t2"]);
+});
+
+test("Priority 3: normalizeSearchBridgeQuery strips noise, deduplicates, preserves numbers, and caps words", () => {
+  const cleaned = normalizeSearchBridgeQuery(
+    "[Daily Practice Brief] Pattern Chapter https://example.com/ref What is the Simple Interest 20% for 18 months vs compound interest 20% rule?",
+    6
+  );
+  assert.doesNotMatch(cleaned, /https|Brief|What|Chapter|Daily/i);
+  assert.match(cleaned, /Simple/);
+  assert.match(cleaned, /Interest/);
+  assert.match(cleaned, /20%/);
+  assert.match(cleaned, /18/);
+  assert.equal(cleaned.split(/\s+/).length, 6);
+  // 20% appears only once even though it appeared twice
+  assert.equal(cleaned.match(/20%/g)?.length, 1);
+  assert.equal(normalizeSearchBridgeQuery("   "), "");
+});
+
+test("Priority 3: buildStudyRemediationPrompt handles quiz_item, quiz_batch_summary, weak_radar, and semantic_cluster", () => {
+  const singleQuiz = buildStudyRemediationPrompt({
+    kind: "quiz_item",
+    title: "SI & CI Difference",
+    subject: "Maths",
+    promptMarkdown: "Find difference between CI and SI for 2 years at 10%.",
+    picked: "B",
+    expected: "A",
+    thoughtProcess: "Use P*(R/100)^2 shortcut.",
+    trigger: "2-yr diff = R^2/100 % of P",
+  });
+  assert.match(singleQuiz, /picked \(B\) instead of \(A\)/);
+  assert.match(singleQuiz, /SI & CI Difference \(Maths\)/);
+  assert.match(singleQuiz, /5-Second Trigger: 2-yr diff/);
+
+  const batchQuiz = buildStudyRemediationPrompt({
+    kind: "quiz_batch_summary",
+    items: [
+      { label: "Q1", title: "Adjectives", subjectLabel: "English", picked: "C", expected: "B", elapsedSec: 52.4 },
+      { label: "Q2", title: "Ratio", subjectLabel: "Maths", picked: "A", expected: "D", elapsedSec: 19.2 },
+    ],
+  });
+  assert.match(batchQuiz, /1\. Q1 \(English\): picked \(C\), expected \(B\) in 52\.4s/);
+  assert.match(batchQuiz, /2\. Q2 \(Maths\): picked \(A\), expected \(D\) in 19\.2s/);
+
+  const radar = buildStudyRemediationPrompt({
+    kind: "weak_radar",
+    subject: "Quant",
+    title: "Time & Work",
+    error: "Inverted efficiency ratio",
+    action: "Drill total work LCM setup",
+  });
+  assert.match(radar, /Quant — Time & Work/);
+  assert.match(radar, /Observed mistake: Inverted efficiency ratio/);
+  assert.match(radar, /Planned corrective drill: Drill total work LCM setup/);
+
+  const cluster = buildStudyRemediationPrompt({
+    kind: "semantic_cluster",
+    title: "Latinate Comparatives",
+    subject: "English",
+    concepts: ["senior to", "preferable to", "elder vs older"],
+  });
+  assert.match(cluster, /"Latinate Comparatives" semantic cluster \(English\)/);
+  assert.match(cluster, /Core concepts to connect: senior to, preferable to, elder vs older/);
+
+  const flashcard = buildStudyRemediationPrompt({
+    kind: "flashcard",
+    title: "Adjectives Order",
+    subject: "English",
+    front: "What is OSASCOMP order?",
+    back: "Opinion, Size, Age, Shape, Color, Origin, Material, Purpose",
+    hint: "Think OPS or general-to-specific",
+    typeLabel: "Core Habit",
+    provenance: "[S1]",
+  });
+  assert.match(flashcard, /Help me master this active recall flashcard trap in English — Adjectives Order:/);
+  assert.match(flashcard, /Front Cue \/ Prompt:\nWhat is OSASCOMP order\?/);
+  assert.match(flashcard, /Optimal Trigger \/ Rule:\nOpinion, Size, Age/);
+  assert.match(flashcard, /Recall Cue: Think OPS/);
+  assert.match(flashcard, /Card Type: Core Habit · \[S1\]/);
+});
+
+test("Priority 3: buildCoordinatorRetrievalGrounding builds goal-filtered KB/CDU/radar/cluster/conflict brief and respects maxChars", () => {
+  assert.equal(buildCoordinatorRetrievalGrounding({ goal: "anything" }), "");
+
+  const grounding = buildCoordinatorRetrievalGrounding({
+    goal: "Master PSL priority sector guidelines and adjectives traps",
+    searchResults: [
+      {
+        title: "RBI PSL Circular",
+        category: "GA",
+        topicKey: "sbi-po/ga/rbi-psl",
+        url: "https://kb.test/psl-p1.md",
+        matchedQuestions: ["What is the domestic bank target under priority sector lending?"],
+      },
+      {
+        title: "Adjectives Mastery",
+        category: "English",
+        subject: "english",
+        url: "https://kb.test/adj.md",
+      },
+    ],
+    coherentUnits: [
+      {
+        isCoherentUnit: true,
+        urls: ["https://kb.test/psl-p1.md", "https://kb.test/psl-p2.md"],
+        partRange: [1, 2],
+      },
+    ],
+    weakTopics: [
+      ["English -> Adjectives", 4],
+      { label: "Quant -> SI/CI" },
+    ],
+    semanticClusters: [
+      { label: "Priority Sector Lending Rules", subjects: ["ga"], concepts: ["ANBC", "weaker sections"] },
+      { label: "Puzzles Seating", subjects: ["reasoning"], concepts: ["circular table"] },
+    ],
+    conflicts: [
+      { topicLabel: "Weaker Sections", recencyNote: "2025 source states 12% while 2020 source states 10%." },
+    ],
+  });
+
+  assert.match(grounding, /### KB Evidence & Weak Radar Matching Goal/);
+  assert.match(grounding, /\[Hit 1\] RBI PSL Circular .*topic_key=sbi-po\/ga\/rbi-psl \[CDU parts 1-2\]/);
+  assert.match(grounding, /Q: "What is the domestic bank target/);
+  assert.match(grounding, /English -> Adjectives \(4x\)/);
+  assert.match(grounding, /Relevant Semantic Clusters:\n- Priority Sector Lending Rules: ANBC, weaker sections/);
+  assert.doesNotMatch(grounding, /Puzzles Seating/);
+  assert.match(grounding, /Cross-Source Divergences to Verify:\n- Weaker Sections: 2025 source states 12%/);
+
+  const truncated = buildCoordinatorRetrievalGrounding({
+    goal: "priority sector",
+    searchResults: Array.from({ length: 6 }, (_, i) => ({
+      title: `Long Study Document Title Number ${i + 1} `.repeat(3),
+      topicKey: `topic-${i + 1}`,
+      matchedQuestions: ["A very detailed sample question string ".repeat(3)],
+    })),
+    maxChars: 240,
+  });
+  assert.ok(truncated.length <= 240);
+  assert.equal(truncated.endsWith("..."), true);
+});
+
+
+
 

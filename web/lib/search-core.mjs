@@ -1644,7 +1644,7 @@ export function getBaseDocumentKey(item = {}) {
   return "";
 }
 
-function getCandidateChapterKey(it = {}) {
+export function getCandidateChapterKey(it = {}) {
   if (Number.isFinite(Number(it.chapter_num)) && Number(it.chapter_num) > 0) {
     return `ch:${Number(it.chapter_num)}`;
   }
@@ -2358,6 +2358,535 @@ export function buildStep1AiStudioRouterPrompt({
   };
 
   return { prompt: promptLines.join("\n"), responseSchema };
+}
+
+export function computeSessionLexicalScores(sessions = [], qTokObj = null) {
+  const sessLexByTopic = {};
+  const origTokens = qTokObj?.origTokens || [];
+  if (!origTokens.length || !Array.isArray(sessions) || !sessions.length) {
+    return sessLexByTopic;
+  }
+  for (const s of sessions) {
+    if (!s?.topic_key) continue;
+    const hay = `${s.title || ""} ${(s.keywords || []).join(" ")}`.toLowerCase();
+    let hits = 0;
+    for (const tok of origTokens) {
+      if (hay.includes(tok)) hits++;
+    }
+    if (hits > (sessLexByTopic[s.topic_key] || 0)) {
+      sessLexByTopic[s.topic_key] = hits;
+    }
+  }
+  return sessLexByTopic;
+}
+
+export function formatFilterBorderlinePayload(borderline = []) {
+  return (Array.isArray(borderline) ? borderline : []).map(c => {
+    const it = c?.it || c || {};
+    return {
+      id: `${it.doc_id || it.url || ""}#${it.part_idx || 1}`,
+      title: it.title || it.session || "Pack",
+      subject: it.subject || "study",
+      outcome: it.outcome || "-",
+      chamfer: Number(c?.chamfer || 0),
+      bm25f: Number(c?.bm ?? c?.bm25f ?? 0),
+      matchedQ: c?.matchedQ || c?.matchedQs?.[0]?.q || "",
+      hooks: Array.isArray(it.hooks) ? it.hooks.slice(0, 2).join(" | ") : "",
+      summary: String(it.summary || "").slice(0, 180),
+    };
+  });
+}
+
+function makePipelineAbortError() {
+  return Object.assign(new Error("Aborted"), { name: "AbortError" });
+}
+
+export async function runHybridSearchPipeline(params = {}, adapters = {}) {
+  const signal = params.signal || null;
+  const isAdapterAborted = () => Boolean(signal?.aborted || (typeof adapters.isAborted === "function" && adapters.isAborted()));
+  const checkAborted = () => {
+    if (isAdapterAborted()) {
+      throw makePipelineAbortError();
+    }
+  };
+  checkAborted();
+
+  const query = String(params.query || "").trim();
+  const qAnchor = String(params.qAnchor || query).trim();
+  const tokenizeText = String(
+    params.tokenizeText || (qAnchor && qAnchor !== query ? `${query} ${qAnchor}` : query)
+  ).trim();
+  const filterQuery = String(params.filterQuery || qAnchor || query).trim();
+
+  const activeExam = String(params.activeExam || "").trim();
+  const activeSearchSubj = String(params.activeSearchSubj || "all-study").trim();
+  const activeSearchTopicKey = String(params.activeSearchTopicKey || "").trim();
+  const includeMisc = params.includeMisc !== undefined
+    ? Boolean(params.includeMisc)
+    : (activeSearchSubj === "all" || activeSearchSubj === "miscellaneous");
+  const intent = String(params.intent || "search").trim() || "search";
+  const minTopics = Math.max(1, Number(params.minTopics ?? 5));
+  const maxTopics = Math.max(minTopics, Number(params.maxTopics ?? 12));
+  const maxHopTopics = Math.max(0, Number(params.maxHopTopics ?? 3));
+  const maxHopGeneral = Math.max(0, Number(params.maxHopGeneral ?? 2));
+  const topKCutoff = Math.max(8, Number(params.topKCutoff ?? 24));
+  const maxRefinements = Math.max(40, Number(params.maxRefinements ?? 240));
+  const maxFilterPool = Math.max(2, Number(params.maxFilterPool ?? 6));
+  const applyEmptyQueryItemCap = Boolean(params.applyEmptyQueryItemCap);
+  const keepEmptyTokenCandidates = params.keepEmptyTokenCandidates !== undefined
+    ? Boolean(params.keepEmptyTokenCandidates)
+    : true;
+  const minChamfer = Number.isFinite(Number(params.minChamfer)) ? Number(params.minChamfer) : 0.36;
+  const computeCdus = params.computeCdus !== false;
+  const computeConflicts = params.computeConflicts !== false;
+  const cduTopN = Math.max(1, Number(params.cduTopN ?? 12));
+  const maxCdus = Math.max(1, Number(params.maxCdus ?? 10));
+  const maxGroupParts = Math.max(1, Number(params.maxGroupParts ?? 3));
+  const maxConflicts = Math.max(1, Number(params.maxConflicts ?? 4));
+  const filterEnabled = params.filterEnabled !== false;
+
+  const boot = (await adapters.loadBootstrap?.()) || {};
+  checkAborted();
+  const catalog = boot.catalog || {};
+  const fdeRouter = boot.fdeRouter || { entries: [] };
+  const fdeTables = boot.fdeTables || null;
+
+  const rawTopics = Array.isArray(boot.allTopics) ? boot.allTopics : (catalog.topics || []);
+  const allTopics = rawTopics.filter(t => {
+    if (t?.exam && activeExam && t.exam !== activeExam) return false;
+    if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && t?.subject !== activeSearchSubj) return false;
+    return true;
+  });
+
+  const rawGeneral = Array.isArray(boot.generalShards)
+    ? boot.generalShards
+    : Array.isArray(catalog.general_shards) && catalog.general_shards.length
+      ? catalog.general_shards
+      : catalog.general_idx
+        ? [{ idx_path: catalog.general_idx, vecs_path: catalog.general_vecs || null }]
+        : [];
+  const allGenShards = rawGeneral.filter(s => includeMisc || s?.shard_id !== "misc");
+  const sessions = Array.isArray(boot.sessions) ? boot.sessions : (catalog.sessions || []);
+
+  const qLow = normalizeCommaNumsJs((qAnchor || query).toLowerCase());
+  const qTokObj = tokenizeQuery(tokenizeText.toLowerCase());
+  const tokens = qTokObj.allTokens;
+  const sessLexByTopic = params.sessLexByTopic || computeSessionLexicalScores(sessions, qTokObj);
+
+  let queryVecs = params.queryVecs !== undefined ? params.queryVecs : null;
+  if (params.queryVecs === undefined && typeof adapters.embedQuery === "function") {
+    queryVecs = await adapters.embedQuery({ query, qAnchor, signal });
+    checkAborted();
+  }
+  const hasVecs = Boolean(queryVecs?.length);
+  const qSignWords = hasVecs ? queryVecs.map(packBinarySignWords) : null;
+
+  // Stage 1: Wide shard selection with a single consolidated 1-hop graph pass
+  const stage1 = selectStage1Shards({
+    allTopics,
+    generalShards: allGenShards,
+    fdeEntries: fdeRouter?.entries || [],
+    fdeTables: hasVecs ? fdeTables : null,
+    queryVecs,
+    qTokObj,
+    sessLexByTopic,
+    topicGraph: catalog?.topic_graph || {},
+    activeExam,
+    activeSearchSubj,
+    activeSearchTopicKey,
+    minTopics,
+    maxTopics,
+    includeMisc,
+    expandGraph: false,
+  });
+
+  const stage1Descriptors = [];
+  const seenStage1Paths = new Set();
+  for (const t of stage1.targetTopics || []) {
+    if (t?.idx_path && !seenStage1Paths.has(t.idx_path)) {
+      seenStage1Paths.add(t.idx_path);
+      stage1Descriptors.push({ idx_path: t.idx_path, vecs_path: t.vecs_path || null });
+    }
+  }
+  for (const s of stage1.targetGeneral || []) {
+    if (s?.idx_path && !seenStage1Paths.has(s.idx_path)) {
+      seenStage1Paths.add(s.idx_path);
+      stage1Descriptors.push({ idx_path: s.idx_path, vecs_path: s.vecs_path || null });
+    }
+  }
+
+  if (stage1Descriptors.length && typeof adapters.loadShards === "function") {
+    await adapters.loadShards(stage1Descriptors, { loadVecs: hasVecs, signal });
+    checkAborted();
+  }
+
+  const getShard = typeof adapters.getShard === "function" ? adapters.getShard : () => null;
+  const getVecShard = typeof adapters.getVecShard === "function" ? adapters.getVecShard : () => null;
+
+  const loadedStage1Shards = stage1Descriptors.map(d => getShard(d.idx_path)).filter(Boolean);
+  const hasQuerySignal = (qTokObj.origTokens?.length || 0) > 0 || hasVecs;
+  const expanded = (hasQuerySignal && !activeSearchTopicKey && (maxHopTopics > 0 || maxHopGeneral > 0))
+    ? expandStage1GraphHops({
+        targetTopics: stage1.targetTopics,
+        targetGeneral: stage1.targetGeneral,
+        allTopics,
+        generalShards: allGenShards,
+        topicGraph: catalog?.topic_graph || {},
+        loadedShards: loadedStage1Shards,
+        activeExam,
+        activeSearchSubj,
+        activeSearchTopicKey,
+        includeMisc,
+        maxHopTopics,
+        maxHopGeneral,
+      })
+    : {
+        targetTopics: [...(stage1.targetTopics || [])],
+        targetGeneral: [...(stage1.targetGeneral || [])],
+        graphExpandedTopicKeys: [],
+        graphExpandedGeneralIds: [],
+        graphEdgeReasons: {},
+      };
+
+  const graphTopicSet = new Set(expanded.graphExpandedTopicKeys || []);
+  const graphGenSet = new Set(expanded.graphExpandedGeneralIds || []);
+  const graphEdgeReasons = { ...(expanded.graphEdgeReasons || {}) };
+
+  const extraDescriptors = [];
+  for (const t of expanded.targetTopics || []) {
+    if (t?.idx_path && !seenStage1Paths.has(t.idx_path)) {
+      seenStage1Paths.add(t.idx_path);
+      extraDescriptors.push({ idx_path: t.idx_path, vecs_path: t.vecs_path || null });
+    }
+  }
+  for (const s of expanded.targetGeneral || []) {
+    if (s?.idx_path && !seenStage1Paths.has(s.idx_path)) {
+      seenStage1Paths.add(s.idx_path);
+      extraDescriptors.push({ idx_path: s.idx_path, vecs_path: s.vecs_path || null });
+    }
+  }
+  if (extraDescriptors.length && typeof adapters.loadShards === "function") {
+    await adapters.loadShards(extraDescriptors, { loadVecs: hasVecs, signal });
+    checkAborted();
+  }
+
+  const activePools = [];
+  for (const t of expanded.targetTopics || []) {
+    if (t?.idx_path) {
+      activePools.push({
+        idxPath: t.idx_path,
+        vecsPath: t.vecs_path || null,
+        viaGraph: graphTopicSet.has(t.topic_key),
+        graphReason: graphEdgeReasons[t.topic_key] || "",
+      });
+    }
+  }
+  for (const s of expanded.targetGeneral || []) {
+    if (s?.idx_path) {
+      activePools.push({
+        idxPath: s.idx_path,
+        vecsPath: s.vecs_path || null,
+        viaGraph: graphGenSet.has(s.shard_id),
+        graphReason: graphEdgeReasons[s.shard_id] || "",
+      });
+    }
+  }
+
+  const poolSignature = activePools.map(p => p.idxPath).join("|");
+  const reuseCacheKey = String(params.reuseCacheKey || "");
+  const reuseState = params.reuseState || null;
+  const canReuseLexical = Boolean(
+    reuseState &&
+    reuseCacheKey &&
+    reuseState.cacheKey === reuseCacheKey &&
+    reuseState.poolSignature === poolSignature &&
+    Array.isArray(reuseState.itemRecords)
+  );
+
+  let batchEntries = [];
+  let totalScanned = 0;
+  let reusableState = null;
+
+  if (canReuseLexical) {
+    totalScanned = reuseState.itemRecords.length;
+    const vecCacheByPath = new Map();
+    const resolveVecInfo = vecsPath => {
+      if (!hasVecs || !vecsPath) return null;
+      if (vecCacheByPath.has(vecsPath)) return vecCacheByPath.get(vecsPath);
+      const vecData = getVecShard(vecsPath);
+      const decodedVecs = vecData ? prepareShardDocVecs(vecData) : null;
+      const val = { vecData, decodedVecs };
+      vecCacheByPath.set(vecsPath, val);
+      return val;
+    };
+
+    batchEntries = reuseState.itemRecords.map(rec => {
+      const vecInfo = resolveVecInfo(rec.vecsPath);
+      const p2vSlot = rec.vecSlot;
+      const docVecs = (hasVecs && vecInfo?.vecData?.p2v?.[p2vSlot] && vecInfo.decodedVecs)
+        ? vecInfo.vecData.p2v[p2vSlot].map(vi => vecInfo.decodedVecs[vi]).filter(Boolean)
+        : [];
+      return {
+        it: rec.it,
+        bm: rec.bm,
+        lexClauseRisk: rec.lexClauseRisk,
+        hits: rec.hits,
+        matchedQs: rec.matchedQs,
+        docVecs,
+        viaGraph: rec.viaGraph,
+        graphReason: rec.graphReason,
+        forceExact: rec.bm > 0,
+      };
+    });
+    reusableState = reuseState;
+  } else {
+    const rawItems = [];
+    const seenPools = new Set();
+    for (const pool of activePools) {
+      if (!pool.idxPath || seenPools.has(pool.idxPath)) continue;
+      seenPools.add(pool.idxPath);
+      const idxData = getShard(pool.idxPath);
+      if (!idxData?.items) continue;
+      const vecData = hasVecs && pool.vecsPath ? getVecShard(pool.vecsPath) : null;
+      const decodedVecs = hasVecs && vecData ? prepareShardDocVecs(vecData) : null;
+      idxData.items.forEach((it, idx) => {
+        if (activeSearchSubj === "all-study" && (it.subject === "miscellaneous" || (it.subject === "distilled" && it.source_subject === "miscellaneous"))) return;
+        if (!includeMisc && it.subject === "miscellaneous") return;
+        if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && it.subject !== activeSearchSubj && it.source_subject !== activeSearchSubj) return;
+        if (applyEmptyQueryItemCap && tokens.length === 0 && !hasVecs && it.kind !== "topic_rollup" && it.kind !== "core" && !it.is_kb_pattern) {
+          if (!activeSearchTopicKey && idx > 8) return;
+        }
+        const vecSlot = (it.vecs_idx !== undefined && it.vecs_idx !== null) ? it.vecs_idx : idx;
+        rawItems.push({
+          it,
+          idx,
+          vecSlot,
+          vecsPath: pool.vecsPath || null,
+          vecData,
+          decodedVecs,
+          viaGraph: pool.viaGraph,
+          graphReason: pool.graphReason,
+        });
+      });
+    }
+
+    totalScanned = rawItems.length;
+    const idfMap = {};
+    let avgDocLen = 280;
+    if (rawItems.length) {
+      let sumLen = 0;
+      const df = {};
+      const nItems = Math.max(catalog?.total_units || 0, rawItems.length);
+      const globalDf = catalog?.global_df || {};
+      for (const { it } of rawItems) {
+        const bmPrep = prepItemBm25(it);
+        sumLen += bmPrep.docLen;
+        if (tokens.length) {
+          for (const t of tokens) {
+            if (bmPrep.titleWords.has(t) || bmPrep.qWords.has(t) || bmPrep.metaWords.has(t) || bmPrep.bodyWords.has(t)) {
+              df[t] = (df[t] || 0) + 1;
+            }
+          }
+        }
+      }
+      avgDocLen = sumLen / rawItems.length;
+      for (const t of tokens) {
+        const effDf = Math.max(globalDf[t] || 0, df[t] || 0);
+        idfMap[t] = Math.log((nItems + 1) / (effDf + 0.5)) + 0.5;
+      }
+    }
+
+    const itemRecords = [];
+    batchEntries = rawItems.map(({ it, idx, vecSlot, vecsPath, vecData, decodedVecs, viaGraph, graphReason }) => {
+      const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
+      const docVecs = (hasVecs && vecData?.p2v?.[vecSlot] && decodedVecs)
+        ? vecData.p2v[vecSlot].map(vi => decodedVecs[vi]).filter(Boolean)
+        : [];
+      const rec = {
+        it,
+        idx,
+        vecSlot,
+        vecsPath,
+        bm: bm.score,
+        lexClauseRisk: bm.lexClauseRisk || 0,
+        hits: bm.hits || [],
+        matchedQs: bm.matchedQs || [],
+        viaGraph: Boolean(viaGraph),
+        graphReason: graphReason || "",
+      };
+      itemRecords.push(rec);
+      return {
+        it,
+        bm: rec.bm,
+        lexClauseRisk: rec.lexClauseRisk,
+        hits: rec.hits,
+        matchedQs: rec.matchedQs,
+        docVecs,
+        viaGraph: rec.viaGraph,
+        graphReason: rec.graphReason,
+        forceExact: rec.bm > 0,
+      };
+    });
+
+    if (reuseCacheKey) {
+      reusableState = {
+        cacheKey: reuseCacheKey,
+        poolSignature,
+        itemRecords,
+        avgDocLen,
+        idfMap,
+      };
+    }
+  }
+
+  const siftBatch = siftMaxScoreBatch(batchEntries, {
+    queryVecs,
+    qSignWords,
+    dim: 256,
+    boundMargin: 0.24,
+    basePruneFloor: 0.24,
+    topKCutoff,
+    maxRefinements,
+    isForceExact: e => e.bm > 0,
+  });
+
+  const rawCandidates = siftBatch.scored
+    .filter(e => (keepEmptyTokenCandidates && !tokens.length) || e.bm > 0 || e.chamfer >= minChamfer)
+    .map(e => ({
+      it: e.it,
+      bm: e.bm,
+      lexClauseRisk: e.lexClauseRisk || 0,
+      chamfer: e.chamfer,
+      minClauseSim: e.minClauseSim || 0,
+      clauseRisk: e.clauseRisk || 0,
+      hits: e.hits || [],
+      matchedQs: e.matchedQs || [],
+      vecReason: e.vecReason || "",
+      spikeFlagged: Boolean(e.spikeFlagged),
+      binEst: e.binEst || 0,
+      binUpper: e.binUpper || 0,
+      viaGraph: Boolean(e.viaGraph),
+      graphReason: e.graphReason || "",
+    }));
+
+  let candidates = rrfFuseCandidates(rawCandidates, hasVecs, { intent });
+  let filterInfo = {
+    used: false,
+    reason: filterEnabled ? (hasVecs ? "not_requested" : "offline_bm25f") : "disabled_by_routing",
+    model: filterEnabled ? "" : "off",
+    kept: 0,
+    dropped: 0,
+  };
+
+  if (filterEnabled && typeof adapters.filterCandidates === "function" && filterQuery && candidates.length >= 2) {
+    const decision = selectCandidatesForFinalFilter(candidates, {
+      query: filterQuery,
+      useVectors: hasVecs,
+      minPool: 2,
+      maxPool: maxFilterPool,
+      decisiveMargin: 0.25,
+    });
+    if (decision.required && decision.borderline.length >= 2) {
+      try {
+        const payloadCandidates = formatFilterBorderlinePayload(decision.borderline);
+        const ff = await adapters.filterCandidates({
+          query: filterQuery,
+          intent,
+          candidates,
+          decision,
+          payloadCandidates,
+          useVectors: hasVecs,
+          signal,
+        });
+        checkAborted();
+        if (ff && Array.isArray(ff.candidates)) {
+          const prevLen = candidates.length;
+          candidates = ff.candidates;
+          filterInfo = {
+            used: Boolean(ff.used),
+            debiasedConsensus: Boolean(ff.debiasedConsensus),
+            reason: ff.reason || decision.reason || "borderline",
+            model: ff.model || ff.modelUsed || FINAL_FILTER_MODEL,
+            thinkingLevel: ff.thinkingLevel || FINAL_FILTER_LEVEL,
+            kept: ff.kept ?? (ff.used ? ff.candidates.filter(c => c.llmVerified).length : 0),
+            dropped: ff.dropped ?? (ff.used ? Math.max(0, prevLen - ff.candidates.length) : 0),
+          };
+        } else if (ff && (Array.isArray(ff.keep_ids) || Array.isArray(ff.drop_ids) || ff.forward || ff.reverse)) {
+          const prevLen = candidates.length;
+          candidates = applyFinalFilterVerdicts(candidates, ff);
+          const dropCount = Array.isArray(ff.drop_ids) ? ff.drop_ids.length : Math.max(0, prevLen - candidates.length);
+          const keptCount = Math.max(0, decision.borderline.length - dropCount);
+          filterInfo = {
+            used: true,
+            debiasedConsensus: Boolean(ff.debiasedConsensus || (ff.forward && ff.reverse)),
+            reason: ff.reason || decision.reason || "borderline",
+            model: ff.modelUsed || ff.model || FINAL_FILTER_MODEL,
+            thinkingLevel: ff.thinkingLevel || FINAL_FILTER_LEVEL,
+            kept: keptCount,
+            dropped: dropCount,
+          };
+        } else {
+          filterInfo = { used: false, reason: ff?.reason || "empty_filter_response", model: "", kept: 0, dropped: 0 };
+        }
+      } catch (err) {
+        if (err?.name === "AbortError" || isAdapterAborted()) throw err;
+        filterInfo = { used: false, reason: "filter_error", model: "", kept: 0, dropped: 0 };
+      }
+    } else {
+      filterInfo = { used: false, reason: decision.reason || "decisive_top_match", model: "", kept: 0, dropped: 0 };
+    }
+  }
+
+  const coherentUnits = computeCdus && candidates.length
+    ? stitchCoherentDocumentUnits(candidates.slice(0, cduTopN), candidates, {
+        maxUnits: maxCdus,
+        maxGroupParts,
+        query,
+      })
+    : [];
+
+  const conflicts = computeConflicts && query && candidates.length >= 2
+    ? detectCrossSourceContradictions(
+        candidates.slice(0, cduTopN).map((c, idx) => ({
+          id: c.it?.url || `${c.it?.doc_id || "res"}#${c.it?.part_idx || idx}`,
+          docId: c.it?.doc_id || c.it?.url || "",
+          title: c.it?.title || c.it?.session || "Study Unit",
+          date: c.it?.date || "",
+          matchedQs: c.matchedQs,
+          it: c.it,
+        })),
+        query,
+        { maxConflicts }
+      )
+    : [];
+
+  const retrievalLabel = hasVecs
+    ? (filterInfo.used ? "MUVERA + SiftMax + Flash-Lite" : "MUVERA + SiftMax + RRF")
+    : (filterInfo.used ? "BM25F + Flash-Lite" : "BM25F + Outcome RRF");
+
+  return {
+    query,
+    qAnchor,
+    qTokObj,
+    activeSearchSubj,
+    activeSearchTopicKey,
+    hasVecs,
+    allTopics,
+    targetTopics: expanded.targetTopics || [],
+    targetGeneral: expanded.targetGeneral || [],
+    graphTopicSet,
+    graphGenSet,
+    graphEdgeReasons,
+    totalScanned,
+    siftBatch,
+    siftMaxStats: hasVecs ? siftBatch.stats : null,
+    candidates,
+    filterInfo,
+    coherentUnits,
+    conflicts,
+    retrievalLabel,
+    reusableState,
+  };
 }
 
 

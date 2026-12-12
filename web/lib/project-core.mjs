@@ -211,37 +211,264 @@ function normalizeArtifactType(rawType, content) {
   return "markdown";
 }
 
+export function normalizeArtifactKey(rawKey = "", fallbackTitle = "") {
+  const src = String(rawKey || fallbackTitle || "").trim().toLowerCase();
+  return src
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+}
+
+export function normalizeArtifactQuizData(rawInput, fallbackTitle = "Study Drill Quiz") {
+  let obj = rawInput;
+  if (typeof rawInput === "string") {
+    let cleaned = rawInput.trim();
+    const fenceMatch = cleaned.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i);
+    if (fenceMatch) cleaned = fenceMatch[1].trim();
+    if (!cleaned.startsWith("{") && !cleaned.startsWith("[")) {
+      const braceStart = cleaned.indexOf("{");
+      const braceEnd = cleaned.lastIndexOf("}");
+      if (braceStart !== -1 && braceEnd > braceStart) {
+        cleaned = cleaned.slice(braceStart, braceEnd + 1);
+      }
+    }
+    try {
+      obj = JSON.parse(cleaned);
+    } catch {
+      return { ok: false, error: "Quiz payload must be valid JSON." };
+    }
+  }
+
+  if (Array.isArray(obj)) {
+    obj = { questions: obj };
+  }
+  if (!obj || typeof obj !== "object") {
+    return { ok: false, error: "Quiz JSON must be an object with a questions array." };
+  }
+
+  const rawQuestions = Array.isArray(obj.questions)
+    ? obj.questions
+    : Array.isArray(obj.items)
+    ? obj.items
+    : [];
+  const questions = [];
+  for (let i = 0; i < rawQuestions.length && questions.length < 30; i++) {
+    const q = rawQuestions[i];
+    if (!q || typeof q !== "object") continue;
+    const prompt = String(q.prompt || q.question || q.q || "").trim().slice(0, 2000);
+    const rawOpts = Array.isArray(q.options) ? q.options : Array.isArray(q.choices) ? q.choices : [];
+    const options = rawOpts
+      .map(o => String(o ?? "").trim().slice(0, 500))
+      .filter(Boolean)
+      .slice(0, 5);
+    if (!prompt || options.length < 2) continue;
+
+    let correctIndex = Number.isInteger(Number(q.correctIndex))
+      ? Number(q.correctIndex)
+      : Number.isInteger(Number(q.answerIndex))
+      ? Number(q.answerIndex)
+      : -1;
+    if (correctIndex < 0 && typeof q.answer === "string") {
+      const ans = q.answer.trim().toUpperCase();
+      if (/^[A-E]$/.test(ans)) correctIndex = ans.charCodeAt(0) - 65;
+      else {
+        const matchIdx = options.findIndex(o => o.toLowerCase() === q.answer.trim().toLowerCase());
+        if (matchIdx >= 0) correctIndex = matchIdx;
+      }
+    }
+    if (correctIndex < 0 || correctIndex >= options.length) correctIndex = 0;
+
+    questions.push({
+      id: String(q.id || `q${questions.length + 1}`).slice(0, 40),
+      prompt,
+      passage: String(q.passage || q.context || "").trim().slice(0, 2500),
+      options,
+      correctIndex,
+      hint: String(q.hint || "").trim().slice(0, 500),
+      explanation: String(q.explanation || q.solution || "").trim().slice(0, 1800),
+      subject: String(q.subject || obj.subject || "SBI PO").trim().slice(0, 48),
+      topic: String(q.topic || obj.topic || "Mixed Drill").trim().slice(0, 80),
+      conceptTag: String(q.conceptTag || q.tag || "").trim().slice(0, 80),
+      citeKey: String(q.citeKey || "").trim().slice(0, 12),
+    });
+  }
+
+  if (!questions.length) {
+    return { ok: false, error: "Quiz must contain at least 1 question with 2+ options." };
+  }
+
+  const rawMarks = Number(obj.marksPerQuestion);
+  const marksPerQuestion = Number.isFinite(rawMarks) && rawMarks > 0 && rawMarks <= 10 ? rawMarks : 1;
+  const rawNeg = Number(obj.negativeMark);
+  const negativeMark = Number.isFinite(rawNeg) && rawNeg >= 0 && rawNeg <= 5 ? rawNeg : 0.25;
+  const rawLimit = Number(obj.timeLimitSec || obj.durationSec);
+  const timeLimitSec = Number.isFinite(rawLimit) && rawLimit >= 30 && rawLimit <= 7200
+    ? Math.round(rawLimit)
+    : Math.max(90, questions.length * 45);
+
+  return {
+    ok: true,
+    quiz: {
+      title: String(obj.title || fallbackTitle || "Study Drill Quiz").trim().slice(0, 120),
+      subject: String(obj.subject || questions[0].subject || "SBI PO").trim().slice(0, 48),
+      topic: String(obj.topic || questions[0].topic || "Mixed Drill").trim().slice(0, 80),
+      timeLimitSec,
+      marksPerQuestion,
+      negativeMark,
+      questions,
+    },
+  };
+}
+
+export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}) {
+  if (!quiz || !Array.isArray(quiz.questions) || !quiz.questions.length) {
+    return {
+      total: 0,
+      attempted: 0,
+      correct: 0,
+      wrong: 0,
+      unanswered: 0,
+      rawScore: 0,
+      maxScore: 0,
+      accuracyPct: 0,
+      totalSec: 0,
+      perQuestion: [],
+      trackTags: [],
+      flashcards: [],
+    };
+  }
+  const marksPerQ = Number(quiz.marksPerQuestion) > 0 ? Number(quiz.marksPerQuestion) : 1;
+  const negMark = Number(quiz.negativeMark) >= 0 ? Number(quiz.negativeMark) : 0.25;
+
+  let correct = 0;
+  let wrong = 0;
+  let unanswered = 0;
+  let totalSec = 0;
+  const perQuestion = [];
+  const trackTags = [];
+  const flashcards = [];
+  const seenTracks = new Set();
+
+  for (const q of quiz.questions) {
+    const rawAns = answersMap[q.id];
+    const hasAns = rawAns !== undefined && rawAns !== null && rawAns !== "" && Number.isInteger(Number(rawAns));
+    const selectedIndex = hasAns ? Number(rawAns) : -1;
+    const isCorrect = hasAns && selectedIndex === q.correctIndex;
+    const elapsedSec = Math.max(0, Math.round(Number(timingsMap[q.id] || 0)));
+    totalSec += elapsedSec;
+
+    if (!hasAns) unanswered += 1;
+    else if (isCorrect) correct += 1;
+    else wrong += 1;
+
+    const isSlow = elapsedSec > 75;
+    let trackTag = "";
+    if ((hasAns && !isCorrect) || isSlow) {
+      const errType = hasAns && !isCorrect ? (isSlow ? "Time-Trap" : "Conceptual") : "Time-Trap";
+      const act = q.explanation
+        ? q.explanation.replace(/\s+/g, " ").slice(0, 110)
+        : `Review ${q.topic || quiz.topic}: ${q.options[q.correctIndex] || ""}`.slice(0, 110);
+      trackTag = `[TRACK | Subject: ${q.subject || quiz.subject} | Topic: ${q.topic || quiz.topic} | Platform: Artifact Quiz | Error: ${errType} | Action: ${act}]`;
+      if (!seenTracks.has(trackTag)) {
+        seenTracks.add(trackTag);
+        trackTags.push(trackTag);
+      }
+      flashcards.push({
+        id: `quizfc-${q.id}-${q.prompt.slice(0, 18).replace(/[^a-z0-9]/gi, "").toLowerCase()}`,
+        subject: q.subject || quiz.subject || "SBI PO",
+        topic: q.topic || quiz.topic || "Artifact Drill",
+        type: "Artifact Drill",
+        front: q.prompt,
+        back: `Answer: ${q.options[q.correctIndex] || ""}${q.explanation ? `\n\n${q.explanation}` : ""}`,
+        hint: q.hint || "",
+      });
+    }
+
+    perQuestion.push({
+      id: q.id,
+      selectedIndex,
+      correctIndex: q.correctIndex,
+      attempted: hasAns,
+      isCorrect,
+      isSlow,
+      elapsedSec,
+      trackTag,
+    });
+  }
+
+  const attempted = correct + wrong;
+  const rawScore = Number((correct * marksPerQ - wrong * negMark).toFixed(2));
+  const maxScore = Number((quiz.questions.length * marksPerQ).toFixed(2));
+  const accuracyPct = attempted > 0 ? Math.round((correct / attempted) * 100) : 0;
+
+  return {
+    total: quiz.questions.length,
+    attempted,
+    correct,
+    wrong,
+    unanswered,
+    rawScore,
+    maxScore,
+    accuracyPct,
+    totalSec,
+    perQuestion,
+    trackTags,
+    flashcards,
+  };
+}
+
 export function parseArtifactsFromResponse(rawMarkdown, idPrefix = "art") {
   const raw = String(rawMarkdown || "").replace(/\r\n/g, "\n");
   const artifacts = [];
   let seq = 0;
 
-  // 1. Parse closed <kb-artifact ...>...</kb-artifact> or <artifact ...>...</artifact>
-  const closedRe = /<(kb-artifact|artifact)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
-  let cleanText = raw.replace(closedRe, (_full, _tag, attrStr, body) => {
-    const attrs = parseTagAttrs(attrStr);
+  const pushCapturedArtifact = (attrs, body) => {
     const content = String(body || "").trim();
     if (!content) return "";
     seq += 1;
     const id = `${idPrefix}-${seq}`;
     const title = attrs.title || `Study Artifact ${seq}`;
     const type = normalizeArtifactType(attrs.type, content);
-    artifacts.push({ id, title, type, content });
+    const parsedVersion = Number.parseInt(String(attrs.version || ""), 10);
+    const version = Number.isFinite(parsedVersion) && parsedVersion >= 1 ? parsedVersion : 1;
+    const artifactKey = attrs.key ? normalizeArtifactKey(attrs.key, title) : "";
+
+    let quizData = null;
+    let normalizedContent = content;
+    if (type === "quiz") {
+      const quizRes = normalizeArtifactQuizData(content, title);
+      if (quizRes.ok) {
+        quizData = quizRes.quiz;
+        normalizedContent = JSON.stringify(quizRes.quiz, null, 2);
+      }
+    }
+
+    artifacts.push({
+      id,
+      title,
+      type,
+      content: normalizedContent,
+      ...(artifactKey ? { artifactKey } : {}),
+      version,
+      ...(quizData ? { quizData } : {}),
+    });
     return `\n\n[[ARTIFACT:${id}|${title}|${type}]]\n\n`;
+  };
+
+  // 1. Parse closed <kb-artifact ...>...</kb-artifact> or <artifact ...>...</artifact>
+  const closedRe = /<(kb-artifact|artifact)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  let cleanText = raw.replace(closedRe, (_full, _tag, attrStr, body) => {
+    return pushCapturedArtifact(parseTagAttrs(attrStr), body);
   });
 
   // 2. Parse explicit ```artifact fenced blocks if no XML tags already captured that region
   const fencedRe = /```artifact(?:\s+([^\n]*))?\n([\s\S]*?)```/gi;
   cleanText = cleanText.replace(fencedRe, (_full, header, body) => {
-    const content = String(body || "").trim();
-    if (!content) return "";
-    seq += 1;
     const attrs = parseTagAttrs(header || "");
-    const title = attrs.title || (header && !header.includes("=") ? header.trim() : `Study Artifact ${seq}`);
-    const type = normalizeArtifactType(attrs.type, content);
-    const id = `${idPrefix}-${seq}`;
-    artifacts.push({ id, title, type, content });
-    return `\n\n[[ARTIFACT:${id}|${title}|${type}]]\n\n`;
+    if (!attrs.title && header && !header.includes("=")) {
+      attrs.title = header.trim();
+    }
+    return pushCapturedArtifact(attrs, body);
   });
 
   // 3. Detect unclosed streaming artifact tag at end of partial stream
@@ -691,16 +918,18 @@ export function ensureThreadSchema(rawThread, opts = {}) {
   const normalizeInterrupted = Boolean(opts.normalizeInterrupted);
 
   const validBgJobId = isValidJobId(th.bgJobId) ? String(th.bgJobId).trim() : "";
-  const validBgJobStatus = ["running", "done", "error", "cancelled"].includes(th.bgJobStatus)
+  const validBgJobStatus = ["running", "waiting_approval", "done", "error", "cancelled"].includes(th.bgJobStatus)
     ? th.bgJobStatus
     : "";
   const hasRecoverableBgJob = Boolean(validBgJobId && validBgJobStatus === "running");
+  const hasWaitingApprovalBgJob = Boolean(validBgJobId && validBgJobStatus === "waiting_approval");
 
   const status = normalizeInterrupted && !hasRecoverableBgJob && rawStatus === "running"
     ? "idle"
-    : (hasRecoverableBgJob ? "running" : rawStatus);
-  const bgJobId = !normalizeInterrupted || hasRecoverableBgJob ? validBgJobId : "";
-  const bgJobStatus = !normalizeInterrupted || hasRecoverableBgJob ? validBgJobStatus : "";
+    : (hasRecoverableBgJob ? "running" : hasWaitingApprovalBgJob ? "waiting" : rawStatus);
+  const keepBg = !normalizeInterrupted || hasRecoverableBgJob || hasWaitingApprovalBgJob;
+  const bgJobId = keepBg ? validBgJobId : "";
+  const bgJobStatus = keepBg ? validBgJobStatus : "";
   const bgJobEndpoint = bgJobId ? normalizeEdgeRelayUrl(th.bgJobEndpoint) : "";
 
   let nodes = Array.isArray(th.nodes)
@@ -755,8 +984,25 @@ export function ensureThreadSchema(rawThread, opts = {}) {
   }
 
   const rawClar = th.clarification && typeof th.clarification === "object" ? th.clarification : null;
+  let pendingToolAction = null;
+  if (rawClar?.pendingToolAction && typeof rawClar.pendingToolAction === "object" && (rawClar.pendingToolAction.toolName || rawClar.pendingToolAction.rawToolName)) {
+    const pta = rawClar.pendingToolAction;
+    pendingToolAction = {
+      approvalId: String(pta.approvalId || "").slice(0, 80),
+      callId: String(pta.callId || "").slice(0, 80),
+      serverId: String(pta.serverId || "").slice(0, 48),
+      serverName: String(pta.serverName || pta.serverId || "MCP Server").slice(0, 80),
+      toolName: String(pta.toolName || pta.rawToolName || "").slice(0, 64),
+      rawToolName: String(pta.rawToolName || pta.toolName || "").slice(0, 64),
+      args: pta.args && typeof pta.args === "object" && !Array.isArray(pta.args) ? pta.args : {},
+      summary: String(pta.summary || "").slice(0, 320),
+      jobId: String(pta.jobId || "").slice(0, 64),
+      runtime: String(pta.runtime || "express").slice(0, 24),
+    };
+  }
   const clarification = rawClar && rawClar.question
     ? {
+        kind: rawClar.kind === "mcp_write_approval" ? "mcp_write_approval" : "clarification",
         question: String(rawClar.question || "").slice(0, 240),
         options: Array.isArray(rawClar.options)
           ? rawClar.options.map(x => String(x || "").trim().slice(0, 64)).filter(Boolean).slice(0, 4)
@@ -764,6 +1010,7 @@ export function ensureThreadSchema(rawThread, opts = {}) {
         detail: String(rawClar.detail || "").slice(0, 320),
         modelNodeId: String(rawClar.modelNodeId || ""),
         resolvedAnswer: String(rawClar.resolvedAnswer || "").slice(0, 600),
+        ...(pendingToolAction ? { pendingToolAction } : {}),
       }
     : null;
 
@@ -1375,6 +1622,7 @@ export function buildWorkspaceBackupSnapshot({
   projectMemory = "",
   pinnedIds = [],
   customArtifacts = [],
+  artifactStates = null,
   btwEphemeral = false,
   roleRouting = null,
   edgeRelayUrl = "",
@@ -1385,6 +1633,14 @@ export function buildWorkspaceBackupSnapshot({
   const validActive = safeThreads.some(t => t.id === activeThreadId)
     ? activeThreadId
     : (safeThreads[0]?.id || "thread-coordinator");
+
+  const cleanArtStates = artifactStates && typeof artifactStates === "object" && !Array.isArray(artifactStates)
+    ? Object.fromEntries(
+        Object.entries(artifactStates)
+          .slice(0, 40)
+          .map(([k, v]) => [String(k).slice(0, 80), v])
+      )
+    : undefined;
 
   return {
     schema: WORKSPACE_BACKUP_SCHEMA,
@@ -1405,10 +1661,13 @@ export function buildWorkspaceBackupSnapshot({
         id: String(a.id),
         title: String(a.title || "Study Artifact").slice(0, 120),
         type: normalizeArtifactType(a.type, a.content),
+        ...(a.artifactKey ? { artifactKey: normalizeArtifactKey(a.artifactKey, a.title) } : {}),
+        version: Number.isFinite(Number(a.version)) && Number(a.version) >= 1 ? Number(a.version) : 1,
         sourceLabel: String(a.sourceLabel || "Restored").slice(0, 80),
         createdAt: String(a.createdAt || ""),
         content: String(a.content),
       })),
+    ...(cleanArtStates ? { artifactStates: cleanArtStates } : {}),
     customLibraryNotes: (Array.isArray(customLibraryNotes) ? customLibraryNotes : [])
       .map(n => normalizeCustomLibraryNote(n))
       .filter(Boolean)
@@ -1451,6 +1710,8 @@ export function parseWorkspaceBackupSnapshot(rawInput) {
       id: String(a.id),
       title: String(a.title || "Study Artifact").slice(0, 120),
       type: normalizeArtifactType(a.type, a.content),
+      ...(a.artifactKey ? { artifactKey: normalizeArtifactKey(a.artifactKey, a.title) } : {}),
+      version: Number.isFinite(Number(a.version)) && Number(a.version) >= 1 ? Number(a.version) : 1,
       sourceLabel: String(a.sourceLabel || "Restored").slice(0, 80),
       createdAt: String(a.createdAt || ""),
       content: String(a.content),
@@ -1458,6 +1719,10 @@ export function parseWorkspaceBackupSnapshot(rawInput) {
 
   const pinnedIds = Array.isArray(obj.pinnedIds)
     ? Array.from(new Set(obj.pinnedIds.map(x => String(x || "").trim()).filter(Boolean)))
+    : null;
+
+  const artifactStates = obj.artifactStates && typeof obj.artifactStates === "object" && !Array.isArray(obj.artifactStates)
+    ? obj.artifactStates
     : null;
 
   return {
@@ -1475,6 +1740,7 @@ export function parseWorkspaceBackupSnapshot(rawInput) {
       activeThreadId,
       threads,
       customArtifacts,
+      ...(artifactStates ? { artifactStates } : {}),
       customLibraryNotes: (Array.isArray(obj.customLibraryNotes) ? obj.customLibraryNotes : [])
         .map(n => normalizeCustomLibraryNote(n))
         .filter(Boolean)
@@ -1689,6 +1955,14 @@ export function mergeToolSources(existingSources = [], newSources = []) {
       category: String(raw.category || "KB Tool").slice(0, 60),
       url: String(raw.url || ""),
       relPath: String(raw.relPath || ""),
+      ...(raw.cduId ? { cduId: String(raw.cduId) } : {}),
+      ...(raw.isCoherentUnit
+        ? {
+            isCoherentUnit: true,
+            partRange: Array.isArray(raw.partRange) ? raw.partRange.slice(0, 2) : null,
+            partCount: Number(raw.partCount || 2),
+          }
+        : {}),
       text: String(raw.text || "").slice(0, 12000),
     };
     base.push(entry);
@@ -2004,6 +2278,37 @@ export function applyBackgroundJobToThread(rawThread, targetNodeId, jobSnap, opt
     return { thread, modelNode, settled: false, completedCleanly: false };
   }
 
+  if (snapStatus === "waiting_approval") {
+    if (snapText) {
+      modelNode.text = snapText;
+    }
+    modelNode.isStreaming = false;
+    modelNode.isError = false;
+    modelNode.bgJobId = snapJobId;
+    thread.bgJobId = snapJobId;
+    thread.bgJobStatus = "waiting_approval";
+    if (opts.endpointBase) thread.bgJobEndpoint = opts.endpointBase;
+    thread.status = "waiting";
+    const pendingTool = snap.pendingToolAction || snap.clarification?.pendingToolAction || null;
+    thread.clarification = snap.clarification || {
+      kind: "mcp_write_approval",
+      question: pendingTool
+        ? `Allow external connector action "${pendingTool.toolName}" on ${pendingTool.serverName || pendingTool.serverId}?`
+        : "Approve external MCP write action before continuing.",
+      detail: pendingTool
+        ? `Review or edit JSON arguments before executing on ${pendingTool.runtime === "worker" ? "Cloudflare Worker" : "Express server"}.`
+        : "Review arguments below.",
+      options: [],
+      modelNodeId: modelNode.id,
+      resolvedAnswer: "",
+      ...(pendingTool ? { pendingToolAction: pendingTool } : {}),
+    };
+    if (!opts.isThreadActive) {
+      thread.unread = true;
+    }
+    return { thread, modelNode, settled: true, waitingApproval: true, completedCleanly: false };
+  }
+
   // Settled states: done | cancelled | error
   thread.bgJobId = "";
   thread.bgJobStatus = "";
@@ -2062,12 +2367,13 @@ export function applyBackgroundJobToThread(rawThread, targetNodeId, jobSnap, opt
 // Phase 6: Unified Project Library Hub Helpers
 // =========================================================================
 
-export const LIBRARY_FILTER_GROUPS = ["all", "mastery", "b2", "clusters", "artifacts", "custom"];
+export const LIBRARY_FILTER_GROUPS = ["all", "mastery", "b2", "clusters", "artifacts", "connectors", "custom"];
 
 export const LIBRARY_ORIGIN_META = {
   local: { key: "local", label: "Local", tagClass: "hit" },
   github: { key: "github", label: "GitHub Pages", tagClass: "accent" },
   b2: { key: "b2", label: "Cloudflare · B2", tagClass: "warn" },
+  mcp: { key: "mcp", label: "MCP Connector", tagClass: "accent" },
 };
 
 export function classifyLibraryStorageOrigin({
@@ -2140,6 +2446,7 @@ export function buildUnifiedLibraryCatalog({
   sidxShards = [],
   audioTracks = [],
   artifacts = [],
+  mcpResources = [],
   customNotes = [],
   b2BaseUrl = "",
 } = {}) {
@@ -2161,6 +2468,7 @@ export function buildUnifiedLibraryCatalog({
       String(entry.inlineText || "").slice(0, 800),
       entry.url,
       entry.relPath,
+      entry.mcpUri,
     ]
       .filter(Boolean)
       .join(" ")
@@ -2200,7 +2508,13 @@ export function buildUnifiedLibraryCatalog({
   // 2. Workspace & Seed Artifacts (Local)
   for (const art of Array.isArray(artifacts) ? artifacts : []) {
     if (!art || !art.id || !art.content) continue;
-    const typeLabel = art.type === "table" ? "Table Artifact" : art.type === "html" ? "HTML Artifact" : "Markdown Artifact";
+    const typeLabel = art.type === "table"
+      ? "Table Artifact"
+      : art.type === "html" || art.type === "svg"
+      ? "HTML Interactive"
+      : art.type === "quiz"
+      ? "Quiz Artifact"
+      : "Markdown Artifact";
     pushItem({
       id: `lib-art-${art.id}`,
       artifactId: art.id,
@@ -2217,6 +2531,35 @@ export function buildUnifiedLibraryCatalog({
       inlineText: `# ${art.title || "Artifact"}\n\n${String(art.content || "")}`,
       pinnable: true,
       deletable: false,
+    });
+  }
+
+  // 2b. Connected MCP Server Resources
+  for (const res of Array.isArray(mcpResources) ? mcpResources : []) {
+    if (!res || (!res.uri && !res.id)) continue;
+    const serverId = String(res.serverId || "mcp").slice(0, 48);
+    const uri = String(res.uri || res.id || "").trim();
+    const id = `lib-mcp-${serverId}-${normalizeArtifactKey(uri, res.name || "res")}`;
+    pushItem({
+      id,
+      title: String(res.name || res.title || uri || "MCP Resource").slice(0, 140),
+      filterGroup: "connectors",
+      kindLabel: res.serverName ? `MCP · ${res.serverName}` : "MCP Resource",
+      origin: "mcp",
+      subject: String(res.mimeType || "Connector").slice(0, 48),
+      sizeKb: Math.max(1, Math.round(Number(res.sizeKb || 0) || Math.ceil(String(res.inlineText || "").length / 1024) || 2)),
+      summary: String(res.description || uri || "").slice(0, 150),
+      url: "",
+      b2Url: "",
+      relPath: "",
+      mcpServerId: serverId,
+      mcpServerName: String(res.serverName || serverId),
+      mcpUri: uri,
+      mcpRuntime: String(res.runtime || "express"),
+      inlineText: String(res.inlineText || ""),
+      pinnable: true,
+      deletable: false,
+      artifactId: "",
     });
   }
 
@@ -2419,9 +2762,11 @@ export function formatLibraryOriginStats(items = []) {
     local: 0,
     github: 0,
     b2: 0,
+    mcp: 0,
     mastery: 0,
     clusters: 0,
     artifacts: 0,
+    connectors: 0,
     custom: 0,
   };
   for (const it of list) {
@@ -2429,11 +2774,12 @@ export function formatLibraryOriginStats(items = []) {
     if (it.origin === "local") stats.local += 1;
     else if (it.origin === "b2") stats.b2 += 1;
     else if (it.origin === "github") stats.github += 1;
+    else if (it.origin === "mcp") stats.mcp += 1;
 
     if (it.filterGroup === "mastery") stats.mastery += 1;
-    else if (it.filterGroup === "b2") stats.b2 = stats.b2; // origin & group tracked separately
     if (it.filterGroup === "clusters") stats.clusters += 1;
     else if (it.filterGroup === "artifacts") stats.artifacts += 1;
+    else if (it.filterGroup === "connectors") stats.connectors += 1;
     else if (it.filterGroup === "custom") stats.custom += 1;
   }
   stats.b2Group = list.filter(it => it?.filterGroup === "b2").length;
@@ -2888,6 +3234,10 @@ export function resolveEdgeApiEndpoints(rawRelayUrl = "", locationOrigin = "") {
     vaultSnapshotUrl: `${origin}/api/edge/vault/snapshot`,
     vaultNotesUrl: `${origin}/api/edge/vault/notes`,
     vaultTracksUrl: `${origin}/api/edge/vault/tracks`,
+    mcpConnectorsUrl: `${origin}/api/edge/mcp/connectors`,
+    mcpRefreshUrl: id => `${origin}/api/edge/mcp/connectors/${encodeURIComponent(String(id || ""))}/refresh`,
+    mcpReadResourceUrl: `${origin}/api/edge/mcp/resources/read`,
+    jobResolveToolUrl: jobId => `${origin}/api/edge/jobs/${encodeURIComponent(String(jobId || ""))}/resolve-tool`,
     jobsUrl: `${origin}/api/project/jobs`,
   };
 }
@@ -3037,7 +3387,7 @@ export function resolveSplitPaneThread(threads = [], primaryThreadId = "", prefe
 }
 
 const VALID_WORKERS_DEV_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.workers\.dev$/i;
-const VALID_EDGE_RELAY_PATH_RE = /^\/api\/(?:edge\/|project\/jobs(?:\/[a-zA-Z0-9_-]{4,64}(?:\/cancel)?)?$|project\/health$)/;
+const VALID_EDGE_RELAY_PATH_RE = /^\/api\/(?:edge\/|project\/jobs(?:\/[a-zA-Z0-9_-]{4,64}(?:\/(?:cancel|resolve-tool))?)?$|project\/health$)/;
 
 export function validateEdgeRelayTargetUrl(rawUrl = "") {
   const s = String(rawUrl || "").trim();
@@ -3066,3 +3416,487 @@ export function validateEdgeRelayTargetUrl(rawUrl = "") {
   }
   return { ok: true, url: parsed.toString(), origin: parsed.origin, pathname: parsed.pathname };
 }
+
+// =========================================================================
+// Phase 9: Interactive Artifact Sandbox Bridge & Version Grouping
+// =========================================================================
+
+export const ARTIFACT_SANDBOX_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
+
+export function mergeVersionedArtifacts(existingList = [], incomingList = [], { sourceLabel = "", createdAt = "" } = {}) {
+  const next = Array.isArray(existingList) ? existingList.map(a => ({ ...a })) : [];
+  for (const raw of Array.isArray(incomingList) ? incomingList : []) {
+    if (!raw || !raw.id || !raw.content) continue;
+    const entry = {
+      ...raw,
+      sourceLabel: String(raw.sourceLabel || sourceLabel || "Tutor").slice(0, 80),
+      createdAt: String(raw.createdAt || createdAt || ""),
+      version: Number.isFinite(Number(raw.version)) && Number(raw.version) >= 1 ? Number(raw.version) : 1,
+    };
+    if (entry.artifactKey) {
+      entry.artifactKey = normalizeArtifactKey(entry.artifactKey, entry.title);
+    }
+
+    const sameIdIdx = next.findIndex(x => x.id === entry.id);
+    if (sameIdIdx >= 0) {
+      next[sameIdIdx] = { ...next[sameIdIdx], ...entry };
+      continue;
+    }
+
+    if (entry.artifactKey) {
+      const sameKeyEntries = next.filter(x => x.artifactKey === entry.artifactKey);
+      if (sameKeyEntries.length > 0) {
+        const maxVer = Math.max(...sameKeyEntries.map(x => Number(x.version || 1)));
+        if (entry.version <= maxVer) {
+          entry.version = maxVer + 1;
+        }
+      }
+    }
+    next.unshift(entry);
+  }
+  return next.slice(0, 36);
+}
+
+export function groupArtifactsByVersion(artifacts = []) {
+  const list = Array.isArray(artifacts) ? artifacts.filter(a => a && a.id) : [];
+  const groupsMap = new Map();
+  const byId = new Map();
+
+  for (const art of list) {
+    byId.set(art.id, art);
+    const groupKey = art.artifactKey
+      ? `key:${art.artifactKey}`
+      : `id:${art.id}`;
+    if (!groupsMap.has(groupKey)) {
+      groupsMap.set(groupKey, {
+        groupKey,
+        versions: [],
+        latest: art,
+      });
+    }
+    groupsMap.get(groupKey).versions.push(art);
+  }
+
+  const groups = [];
+  for (const g of groupsMap.values()) {
+    g.versions.sort((a, b) => Number(a.version || 1) - Number(b.version || 1));
+    g.latest = g.versions[g.versions.length - 1];
+    groups.push(g);
+  }
+
+  return { groups, byId };
+}
+
+export function buildSandboxedArtifactSrcdoc(rawHtml, {
+  title = "Study Artifact",
+  bridgeNonce = "",
+  initialState = null,
+} = {}) {
+  const raw = String(rawHtml || "").trim();
+  const safeNonce = String(bridgeNonce || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+  const safeInitialJson = JSON.stringify(initialState && typeof initialState === "object" ? initialState : null)
+    .replace(/</g, "\\u003c");
+
+  const themeAndBridgeHead = `
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_SANDBOX_CSP}" />
+<title>${escapeHtml(title)}</title>
+<style>
+  :root {
+    --bg: #0b111e;
+    --surface: #131c2e;
+    --surface-2: #19243a;
+    --surface-inset: #0e1626;
+    --border: #26334d;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #2563eb;
+    --ok: #10b981;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    color-scheme: dark;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  body { padding: 16px; }
+  button, input, select { font-family: inherit; }
+  button {
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    cursor: pointer;
+    font-weight: 600;
+  }
+  button:hover { border-color: var(--accent); }
+  .tabular { font-variant-numeric: tabular-nums; }
+</style>
+<script>
+(function(){
+  var NONCE = ${JSON.stringify(safeNonce)};
+  var INIT_STATE = ${safeInitialJson};
+  function send(action, payload) {
+    try {
+      window.parent.postMessage({ __aikbBridge: true, nonce: NONCE, action: action, payload: payload || {} }, "*");
+    } catch (e) {}
+  }
+  window.__AIKB_BRIDGE__ = {
+    nonce: NONCE,
+    initialState: INIT_STATE,
+    emitTrack: function(data) { send("emit_track", typeof data === "string" ? { raw: data } : data); },
+    emitMemory: function(note) { send("emit_memory", { note: String(note || "") }); },
+    askTutor: function(question) { send("ask_tutor", { question: String(question || "") }); },
+    saveState: function(state) { send("save_state", { state: state || {} }); },
+    reportHeight: function() {
+      var h = Math.max(document.documentElement.scrollHeight || 0, document.body ? document.body.scrollHeight : 0);
+      if (h > 0) send("resize", { height: h });
+    }
+  };
+  window.addEventListener("load", function() {
+    window.__AIKB_BRIDGE__.reportHeight();
+    if (typeof ResizeObserver === "function" && document.body) {
+      new ResizeObserver(function() { window.__AIKB_BRIDGE__.reportHeight(); }).observe(document.body);
+    }
+  });
+})();
+</script>`;
+
+  if (/<html[\s>]/i.test(raw)) {
+    if (/<head[\s>]/i.test(raw)) {
+      return raw.replace(/<head([^>]*)>/i, `<head$1>${themeAndBridgeHead}`);
+    }
+    return raw.replace(/<html([^>]*)>/i, `<html$1><head>${themeAndBridgeHead}</head>`);
+  }
+  return `<!DOCTYPE html><html lang="en"><head>${themeAndBridgeHead}</head><body>${raw}</body></html>`;
+}
+
+export function validateArtifactBridgeMessage(data, expectedNonce = "") {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return { ok: false, error: "Invalid bridge payload" };
+  }
+  if (data.__aikbBridge !== true) {
+    return { ok: false, error: "Missing bridge marker" };
+  }
+  if (!expectedNonce || String(data.nonce || "") !== String(expectedNonce)) {
+    return { ok: false, error: "Invalid sandbox nonce" };
+  }
+  const action = String(data.action || "").trim();
+  const p = data.payload && typeof data.payload === "object" && !Array.isArray(data.payload) ? data.payload : {};
+
+  if (action === "resize") {
+    const height = Math.max(180, Math.min(1600, Math.round(Number(p.height) || 360)));
+    return { ok: true, action, payload: { height } };
+  }
+  if (action === "emit_track") {
+    let tag = "";
+    if (typeof p.raw === "string" && /^\[TRACK\s*\|/i.test(p.raw.trim())) {
+      tag = p.raw.replace(/[\r\n<>]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 280);
+    } else {
+      const subj = String(p.subject || "General").replace(/[|\[\]<>\r\n]+/g, " ").trim().slice(0, 40) || "General";
+      const topic = String(p.topic || "Practice").replace(/[|\[\]<>\r\n]+/g, " ").trim().slice(0, 60) || "Practice";
+      const err = String(p.error || "Conceptual").replace(/[|\[\]<>\r\n]+/g, " ").trim().slice(0, 40) || "Conceptual";
+      const act = String(p.action || p.drill || "Review interactive visualizer scenario").replace(/[|\[\]<>\r\n]+/g, " ").trim().slice(0, 120);
+      tag = `[TRACK | Subject: ${subj} | Topic: ${topic} | Platform: Artifact Sandbox | Error: ${err} | Action: ${act}]`;
+    }
+    return { ok: true, action, payload: { tag } };
+  }
+  if (action === "emit_memory") {
+    const note = String(p.note || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 320);
+    if (note.length < 4) return { ok: false, error: "Memory note too short" };
+    return { ok: true, action, payload: { note } };
+  }
+  if (action === "ask_tutor") {
+    const question = String(p.question || "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 500);
+    if (!question) return { ok: false, error: "Empty question" };
+    return { ok: true, action, payload: { question } };
+  }
+  if (action === "save_state") {
+    let serialized = "";
+    try {
+      serialized = JSON.stringify(p.state ?? {});
+    } catch {
+      return { ok: false, error: "Unserializable artifact state" };
+    }
+    if (serialized.length > 24_000) {
+      return { ok: false, error: "Artifact state exceeds 24 KB limit" };
+    }
+    return { ok: true, action, payload: { state: JSON.parse(serialized) } };
+  }
+  return { ok: false, error: "Unsupported bridge action" };
+}
+
+export function pickWorkerToReduce(threads = [], activeId = "") {
+  const list = Array.isArray(threads) ? threads : [];
+  const workers = list.filter(t => t && t.role !== "coordinator");
+  if (!workers.length) return null;
+
+  const tiers = [
+    t => t.status !== "running" && (!Array.isArray(t.nodes) || t.nodes.length === 0),
+    t => t.status === "resolved",
+    t => t.status !== "running",
+    () => true,
+  ];
+
+  for (const predicate of tiers) {
+    const matches = workers.filter(predicate);
+    if (!matches.length) continue;
+    const nonActive = matches.find(t => t.id !== activeId);
+    return nonActive || matches[0];
+  }
+  return workers[0];
+}
+
+export function removeWorkersFromList(threads = [], removeIds = [], activeId = "") {
+  const list = Array.isArray(threads) ? threads : [];
+  const idSet = new Set((Array.isArray(removeIds) ? removeIds : [removeIds]).map(x => String(x || "")).filter(Boolean));
+  const removedThreads = [];
+  const nextThreads = [];
+
+  for (const t of list) {
+    if (!t) continue;
+    if (t.role !== "coordinator" && idSet.has(t.id)) {
+      removedThreads.push(t);
+    } else {
+      nextThreads.push(t);
+    }
+  }
+
+  let nextActiveId = String(activeId || "");
+  if (!nextThreads.some(t => t.id === nextActiveId)) {
+    const coord = nextThreads.find(t => t.role === "coordinator");
+    nextActiveId = (coord && coord.id) || nextThreads[0]?.id || "";
+  }
+  return { nextThreads, removedThreads, nextActiveId };
+}
+
+export function clearResolvedWorkers(threads = [], activeId = "") {
+  const list = Array.isArray(threads) ? threads : [];
+  const resolvedIds = list
+    .filter(t => t && t.role !== "coordinator" && t.status === "resolved")
+    .map(t => t.id);
+  return removeWorkersFromList(list, resolvedIds, activeId);
+}
+
+export function removeCustomArtifactById(artifacts = [], targetId = "") {
+  const list = Array.isArray(artifacts) ? artifacts : [];
+  const cleanId = String(targetId || "");
+  if (!cleanId) return { nextArtifacts: [...list], removedArtifact: null };
+  let removedArtifact = null;
+  const nextArtifacts = [];
+  for (const art of list) {
+    if (art && art.id === cleanId && !removedArtifact) {
+      removedArtifact = art;
+    } else if (art) {
+      nextArtifacts.push(art);
+    }
+  }
+  return { nextArtifacts, removedArtifact };
+}
+
+export function removeSavedTrackEntry(entries = [], targetRaw = "") {
+  const list = Array.isArray(entries) ? entries : [];
+  const key = String(targetRaw || "");
+  if (!key) return { nextEntries: [...list], removedEntry: null };
+  let removedEntry = null;
+  const nextEntries = [];
+  for (const item of list) {
+    if (item && item.raw === key && !removedEntry) {
+      removedEntry = item;
+    } else if (item) {
+      nextEntries.push(item);
+    }
+  }
+  return { nextEntries, removedEntry };
+}
+
+export function normalizeSearchBridgeQuery(raw = "", maxWords = 8) {
+  const stopWords = new Set([
+    "the", "and", "for", "with", "that", "this", "from", "into", "your", "when",
+    "what", "which", "where", "how", "why", "who", "are", "was", "were", "have",
+    "has", "had", "not", "but", "about", "part", "chapter", "distilled", "daily",
+    "practice", "brief", "drill", "question", "pattern", "analysis", "study",
+  ]);
+  const tokens = String(raw || "")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/[^a-zA-Z0-9.%/-]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const picked = [];
+  const seen = new Set();
+  for (const tok of tokens) {
+    const clean = tok.replace(/^[./-]+|[./-]+$/g, "");
+    if (!clean) continue;
+    const low = clean.toLowerCase();
+    if (clean.length < 2 || stopWords.has(low) || seen.has(low)) continue;
+    seen.add(low);
+    picked.push(clean);
+    if (picked.length >= Math.max(1, Number(maxWords) || 8)) break;
+  }
+  return picked.join(" ");
+}
+
+export function buildStudyRemediationPrompt(input = {}) {
+  const kind = String(input?.kind || "quiz_item");
+  const title = String(input?.title || "Study Concept").trim();
+  const subject = String(input?.subject || "").trim();
+
+  if (kind === "semantic_cluster") {
+    const concepts = (Array.isArray(input?.concepts) ? input.concepts : []).filter(Boolean).slice(0, 6);
+    return [
+      `Synthesize key exam traps and decision rules across the "${title}" semantic cluster${subject ? ` (${subject})` : ""}.`,
+      concepts.length ? `Core concepts to connect: ${concepts.join(", ")}.` : "",
+      "Compare overlapping exceptions across sources, cite matching [S#] references, and end with 2 exam-style trap drills.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  if (kind === "weak_radar") {
+    const error = String(input?.error || "").trim();
+    const action = String(input?.action || "").trim();
+    return [
+      `Help me fix this recurring Mistake Radar gap in ${subject ? `${subject} — ` : ""}${title}.`,
+      error ? `Observed mistake: ${error}` : "",
+      action ? `Planned corrective drill: ${action}` : "",
+      "Pull the exact rule or shortcut from my KB sources with [S#] citations, explain why the trap happens, and give 2 targeted practice checks.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  if (kind === "flashcard") {
+    const front = String(input?.front || input?.promptMarkdown || "").trim().slice(0, 700);
+    const back = String(input?.back || "").trim().slice(0, 500);
+    const hint = String(input?.hint || "").trim().slice(0, 200);
+    const typeLabel = String(input?.typeLabel || "").trim();
+    const provenance = String(input?.provenance || "").trim();
+
+    return [
+      `Help me master this active recall flashcard trap in ${subject ? `${subject} — ` : ""}${title}:`,
+      front ? `\nFront Cue / Prompt:\n${front}` : "",
+      back ? `\nOptimal Trigger / Rule:\n${back}` : "",
+      hint ? `\nRecall Cue: ${hint}` : "",
+      typeLabel || provenance ? `\nCard Type: ${[typeLabel, provenance].filter(Boolean).join(" · ")}` : "",
+      "\nPull supporting patterns and exam exceptions from matching KB sources with [S#] citations, explain why this trap occurs in SBI PO questions, and provide two targeted verification checks.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  if (kind === "quiz_batch_summary") {
+    const items = Array.isArray(input?.items) ? input.items.slice(0, 6) : [];
+    const lines = items.map(
+      (it, i) =>
+        `${i + 1}. ${it.label || it.title} (${it.subjectLabel || it.subject || "General"}): picked (${it.picked || "?"}), expected (${it.expected || "?"}) in ${Number(it.elapsedSec || 0).toFixed(1)}s`
+    );
+    return [
+      "Build a focused remediation plan for these missed/slow Daily Practice Brief items:",
+      ...lines,
+      "For each item, pull supporting KB rules or patterns, pinpoint the fastest 5-second exam trigger, and give one similar speed check.",
+    ].join("\n");
+  }
+
+  // Default: single quiz_item
+  const promptText = String(input?.promptMarkdown || "").trim().slice(0, 700);
+  const picked = String(input?.picked || "").trim();
+  const expected = String(input?.expected || "").trim();
+  const trigger = String(input?.trigger || "").trim();
+  const thoughtProcess = String(input?.thoughtProcess || "").trim().slice(0, 320);
+
+  return [
+    `Break down why I ${picked && expected && picked !== expected ? `picked (${picked}) instead of (${expected})` : "need faster mastery"} on ${title}${subject ? ` (${subject})` : ""}:`,
+    promptText ? `\nQuestion:\n${promptText}` : "",
+    thoughtProcess ? `\nBrief solution note: ${thoughtProcess}` : "",
+    trigger ? `\n5-Second Trigger: ${trigger}` : "",
+    "\nCross-reference relevant KB patterns/notes using [S#] citations, clarify the decision boundary, and pose one slight variation to verify.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function buildCoordinatorRetrievalGrounding({
+  goal = "",
+  searchResults = [],
+  coherentUnits = [],
+  weakTopics = [],
+  semanticClusters = [],
+  conflicts = [],
+  maxChars = 2600,
+} = {}) {
+  const sections = [];
+  const cleanGoal = String(goal || "").trim().toLowerCase();
+  const goalTerms = cleanGoal.split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+
+  const hits = Array.isArray(searchResults) ? searchResults.slice(0, 6) : [];
+  if (hits.length) {
+    const hitLines = hits.map((r, i) => {
+      const topicPart = r.topicKey ? `topic_key=${r.topicKey}` : r.subject ? `subject=${r.subject}` : "general";
+      const qPreview = Array.isArray(r.matchedQuestions) && r.matchedQuestions[0]
+        ? ` · Q: "${String(r.matchedQuestions[0]).slice(0, 90)}"`
+        : "";
+      const cdu = (Array.isArray(coherentUnits) ? coherentUnits : []).find(
+        u => u.isCoherentUnit && Array.isArray(u.urls) && r.url && u.urls.includes(r.url)
+      );
+      const span = cdu && Array.isArray(cdu.partRange)
+        ? ` [CDU parts ${cdu.partRange[0]}-${cdu.partRange[1]}]`
+        : "";
+      return `- [Hit ${i + 1}] ${r.title || "Study Unit"} (${r.category || "KB"} · ${topicPart}${span})${qPreview}`;
+    });
+    sections.push(`Matching KB Evidence (${hits.length} hits):\n${hitLines.join("\n")}`);
+  }
+
+  const weakList = (Array.isArray(weakTopics) ? weakTopics : []).slice(0, 6);
+  if (weakList.length) {
+    const weakLines = weakList.map(entry => {
+      if (Array.isArray(entry)) return `- ${entry[0]} (${entry[1]}x)`;
+      return `- ${String(entry?.label || entry?.topic || entry || "").trim()}`;
+    });
+    sections.push(`Recurring Weak Topics / Mistake Radar:\n${weakLines.join("\n")}`);
+  }
+
+  const clusterList = (Array.isArray(semanticClusters) ? semanticClusters : [])
+    .filter(c => {
+      if (!c?.label) return false;
+      if (!goalTerms.length) return true;
+      const hay = `${c.label} ${(c.concepts || []).join(" ")} ${(c.subjects || []).join(" ")}`.toLowerCase();
+      return goalTerms.some(t => hay.includes(t));
+    })
+    .slice(0, 4);
+  if (clusterList.length) {
+    sections.push(
+      `Relevant Semantic Clusters:\n${clusterList
+        .map(c => `- ${c.label}: ${(c.concepts || []).slice(0, 4).join(", ")}`)
+        .join("\n")}`
+    );
+  }
+
+  const conflictList = Array.isArray(conflicts) ? conflicts.slice(0, 3) : [];
+  if (conflictList.length) {
+    sections.push(
+      `Cross-Source Divergences to Verify:\n${conflictList
+        .map(cf => `- ${cf.topicLabel || "Metric"}: ${cf.recencyNote || ""}`.trim())
+        .join("\n")}`
+    );
+  }
+
+  if (!sections.length) return "";
+  const joined = `\n### KB Evidence & Weak Radar Matching Goal\n${sections.join("\n\n")}`;
+  return joined.length > maxChars ? `${joined.slice(0, Math.max(200, maxChars - 3))}...` : joined;
+}
+
+
+

@@ -34,6 +34,7 @@ import {
   validateSingleAudioPayload,
 } from './lib/decisions.js';
 import {
+  buildCoordinatorRetrievalGrounding,
   buildRoleFallbackModels,
   buildToolInstructionsSection,
   extractGeminiFunctionCalls,
@@ -44,11 +45,17 @@ import {
   validateEdgeRelayTargetUrl,
 } from './web/lib/project-core.mjs';
 import {
+  buildMcpGeminiToolDeclarations,
+  buildMcpWriteApprovalRequest,
+  formatMcpToolResultAsCitation,
+} from './web/lib/mcp-core.mjs';
+import {
   buildDualOrderFilterPayloads,
   fuseDualOrderFilterVerdicts,
 } from './web/lib/search-core.mjs';
 import { executeServerKbTool } from './server-kb-tools.mjs';
 import { createBackgroundJobStore, isValidBackgroundJobId } from './server-jobs.mjs';
+import { createMcpRegistry } from './server-mcp.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -467,7 +474,15 @@ function getKbToolLayerHint(name) {
   return 'KB Tool';
 }
 
-function buildTutorSystemPrompt({ instructions, sources, preferArtifact, projectMemory, threadRole, toolsEnabled = false }) {
+function buildTutorSystemPrompt({
+  instructions,
+  sources,
+  preferArtifact,
+  projectMemory,
+  threadRole,
+  toolsEnabled = false,
+  mcpConnectors = [],
+}) {
   const parts = [
     'You are the dedicated SBI PO 2027 Project Tutor working inside the user\'s curated study workspace.',
     'Follow the Project Instructions below strictly while grounding every factual claim in the numbered Project Knowledge Sources.',
@@ -482,6 +497,18 @@ function buildTutorSystemPrompt({ instructions, sources, preferArtifact, project
 
   if (toolsEnabled && threadRole !== 'side') {
     parts.push('', buildToolInstructionsSection());
+    const activeMcp = (Array.isArray(mcpConnectors) ? mcpConnectors : []).filter(
+      c => c && c.enabled !== false && Array.isArray(c.tools) && c.tools.length > 0
+    );
+    if (activeMcp.length) {
+      parts.push(
+        '',
+        '### Connected External MCP Tools',
+        '- Read-only MCP tools execute automatically and cite returned data cleanly.',
+        '- Write/mutating MCP tools (marked [WRITE — requires user approval]) will pause the thread and ask the student for confirmation before executing. Only call write tools when the student asks to record, log, save, or modify study records.',
+        ...activeMcp.map(c => `- ${c.name} (${c.transport}): ${c.tools.map(t => t.name).slice(0, 8).join(', ')}`)
+      );
+    }
   }
 
   if (threadRole === 'side') {
@@ -511,9 +538,10 @@ function buildTutorSystemPrompt({ instructions, sources, preferArtifact, project
     '',
     '### Interactive Artifacts Protocol',
     preferArtifact
-      ? '- The user explicitly requested an interactive Artifact deliverable for this turn. Wrap the main structured deliverable (cheat-sheet, comparison table, drill quiz, or self-contained HTML+CSS explainer) inside <kb-artifact title="Concise Descriptive Title" type="markdown|table|html|quiz">...</kb-artifact>.'
-      : '- When the user asks for a reusable cheat-sheet, comparison table, drill quiz, or visual explainer, wrap that standalone deliverable in <kb-artifact title="Concise Descriptive Title" type="markdown|table|html|quiz">...</kb-artifact> and keep conversational guidance outside the tag.',
-    '- For type="html", output clean self-contained HTML + inline <style> (dark slate palette compatible, zero external CDNs or network calls).'
+      ? '- The user explicitly requested an interactive Artifact deliverable for this turn. Wrap the main structured deliverable (cheat-sheet, comparison table, timed quiz, or self-contained HTML+JS interactive explainer) inside <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz">...</kb-artifact>.'
+      : '- When the user asks for a reusable cheat-sheet, comparison table, drill quiz, or visual explainer, wrap that standalone deliverable in <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz">...</kb-artifact> and keep conversational guidance outside the tag.',
+    '- For type="html", output clean self-contained HTML + inline <style> + inline <script> (dark slate palette compatible, zero external CDNs or network calls; optional host bridge window.__AIKB_BRIDGE__.emitTrack({subject,topic,error,action}) and saveState(obj)).',
+    '- For type="quiz", output valid JSON matching {"questions":[{"id":"q1","question":"...","options":["...","...","...","..."],"correctIndex":0,"explanation":"...","subject":"Quant","topic":"..."}],"timeLimitSec":300,"negativeMark":0.25}.'
   );
 
   const cleanInst = String(instructions || '').trim().slice(0, 8000);
@@ -547,6 +575,8 @@ const HOST = '0.0.0.0';
 
 app.use(express.json({ limit: '28mb' }));
 
+const mcpRegistry = createMcpRegistry({ rootDir: ROOT_REAL, allowLocalhost: true });
+
 const serverJobStore = createBackgroundJobStore({
   maxJobs: 32,
   ttlMs: 30 * 60 * 1000,
@@ -579,9 +609,13 @@ function parseChatRequestParams(body = {}) {
   const roleFallbackModels = Array.isArray(body.fallbackModels)
     ? body.fallbackModels.map(m => normalizeRoutableModelId(m, '')).filter(Boolean)
     : buildRoleFallbackModels(requestedPrimaryModel, threadRole);
-  const toolsEnabled = threadRole !== 'side' && (body.enableTools === true || (body.enableTools !== false && threadRole === 'worker'));
+  const enabledMcpConnectors = threadRole !== 'side' ? mcpRegistry.listEnabledForRole(threadRole) : [];
+  const hasActiveMcpTools = enabledMcpConnectors.some(c => Array.isArray(c.tools) && c.tools.length > 0);
+  const toolsEnabled = threadRole !== 'side' && (body.enableTools === true || (body.enableTools !== false && (threadRole === 'worker' || hasActiveMcpTools)));
   const workerOffset = Number.isInteger(body.workerIndex) ? body.workerIndex : 0;
   const initialSources = Array.isArray(body.sources) ? body.sources : [];
+  const topicScope = String(body.topicScope || '').trim().slice(0, 120);
+  const filterEnabled = body.filterEnabled !== false;
 
   const systemInstruction = buildTutorSystemPrompt({
     instructions: body.instructions,
@@ -590,6 +624,7 @@ function parseChatRequestParams(body = {}) {
     projectMemory: body.projectMemory,
     threadRole,
     toolsEnabled,
+    mcpConnectors: enabledMcpConnectors,
   });
 
   return {
@@ -599,8 +634,11 @@ function parseChatRequestParams(body = {}) {
     requestedLevel,
     roleFallbackModels,
     toolsEnabled,
+    enabledMcpConnectors,
     workerOffset,
     initialSources,
+    topicScope,
+    filterEnabled,
     systemInstruction,
   };
 }
@@ -703,6 +741,8 @@ async function runServerChatCascade({
     };
 
     let sentAnyChunk = false;
+    let pausedForApproval = false;
+    let pausedApprovalObj = null;
     const runStreamWithClient = async client => {
       callbacks.onMeta?.({
         model: step.model,
@@ -735,12 +775,23 @@ async function runServerChatCascade({
       }
 
       const MAX_TOOL_ROUNDS = 4;
-      const toolDecls = getKbToolDeclarations();
+      const mcpBundle = buildMcpGeminiToolDeclarations(
+        params.enabledMcpConnectors || mcpRegistry.listEnabledForRole(params.threadRole),
+        params.threadRole
+      );
+      const toolDecls = [...getKbToolDeclarations(), ...mcpBundle.declarations];
       const toolCtx = {
         rootDir: ROOT_REAL,
+        topicScope: params.topicScope || '',
+        filterEnabled: params.filterEnabled !== false,
+        abortSignal: attemptController.signal,
         citedSources: initialSources.map(s => ({ ...s })),
         embedClauses: clauses => embedClausesServer(clauses),
-        filterCandidates: payload => filterCandidatesServer(payload),
+        filterCandidates: payload =>
+          filterCandidatesServer({
+            ...payload,
+            isAborted: () => Boolean(isAborted() || attemptController.signal.aborted),
+          }),
       };
       const loopContents = contents.map(c => ({
         role: c.role,
@@ -770,11 +821,67 @@ async function runServerChatCascade({
             loopContents.push(extracted.content);
           }
           const responseParts = [];
-          for (const fc of calls) {
+          for (let callIdx = 0; callIdx < calls.length; callIdx++) {
+            const fc = calls[callIdx];
             if (isAborted()) break;
             const callId = fc.id || makeThreadUid('tc');
-            const layerHint = getKbToolLayerHint(fc.name);
+            const mcpEntry = mcpBundle.toolLookup.get(fc.name);
+            const layerHint = mcpEntry
+              ? `MCP · ${mcpEntry.connector.name}`
+              : getKbToolLayerHint(fc.name);
             sentAnyChunk = true;
+
+            if (mcpEntry && mcpEntry.accessLevel === 'write') {
+              const approval = buildMcpWriteApprovalRequest({
+                callId,
+                serverId: mcpEntry.connector.id,
+                serverName: mcpEntry.connector.name,
+                toolName: fc.name,
+                rawToolName: mcpEntry.tool.name,
+                args: fc.args,
+                runtime: 'express',
+              });
+              callbacks.onToolEvent?.({
+                id: callId,
+                name: fc.name,
+                args: fc.args,
+                status: 'waiting_approval',
+                summary: `Awaiting approval: ${mcpEntry.connector.name} · ${mcpEntry.tool.name}`,
+                layerLabel: `MCP Write · ${mcpEntry.connector.name}`,
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              callbacks.onToolApproval?.({
+                approval,
+                loopState: {
+                  model: step.model,
+                  thinkingLevel: effectiveLevelKey,
+                  requestedLevel,
+                  requestedPrimaryModel,
+                  threadRole: params.threadRole,
+                  topicScope: params.topicScope || '',
+                  filterEnabled: params.filterEnabled !== false,
+                  systemInstruction,
+                  loopContents,
+                  pendingCall: {
+                    callId,
+                    fc,
+                    serverId: mcpEntry.connector.id,
+                    serverName: mcpEntry.connector.name,
+                    rawToolName: mcpEntry.tool.name,
+                  },
+                  remainingCalls: calls.slice(callIdx + 1),
+                  completedResponseParts: responseParts,
+                  citedSources: toolCtx.citedSources,
+                  round,
+                  maxRounds: MAX_TOOL_ROUNDS,
+                },
+              });
+              pausedForApproval = true;
+              pausedApprovalObj = approval;
+              return;
+            }
+
             callbacks.onToolEvent?.({
               id: callId,
               name: fc.name,
@@ -785,7 +892,42 @@ async function runServerChatCascade({
               addedCiteKeys: [],
             });
 
-            const exec = await executeServerKbTool(fc.name, fc.args, toolCtx);
+            let exec;
+            if (mcpEntry) {
+              const t0 = Date.now();
+              try {
+                const rawRes = await mcpRegistry.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, fc.args);
+                const cited = formatMcpToolResultAsCitation(
+                  mcpEntry.connector.name,
+                  mcpEntry.tool.name,
+                  rawRes,
+                  toolCtx.citedSources
+                );
+                toolCtx.citedSources = cited.allSources;
+                exec = {
+                  toolResult: {
+                    ok: !rawRes?.isError,
+                    citeKey: cited.citeKey,
+                    content: cited.textSummary,
+                  },
+                  addedSources: cited.addedSources,
+                  summary: `${mcpEntry.connector.name}: ${mcpEntry.tool.name}${cited.citeKey ? ` [${cited.citeKey}]` : ''}`,
+                  layerLabel: `MCP Read · ${mcpEntry.connector.name}`,
+                  durationMs: Date.now() - t0,
+                };
+              } catch (mcpErr) {
+                exec = {
+                  toolResult: { error: String(mcpErr?.message || 'MCP execution failed') },
+                  addedSources: [],
+                  summary: `Error: ${String(mcpErr?.message || 'MCP failed').slice(0, 80)}`,
+                  layerLabel: `MCP · ${mcpEntry.connector.name}`,
+                  durationMs: Date.now() - t0,
+                };
+              }
+            } else {
+              exec = await executeServerKbTool(fc.name, fc.args, toolCtx);
+            }
+
             bumpStreamTimer();
             if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
               callbacks.onSourcesAppend?.(exec.addedSources);
@@ -930,6 +1072,8 @@ async function runServerChatCascade({
 
   return {
     completed,
+    pausedForApproval,
+    approval: pausedApprovalObj,
     lastErr,
     meta: {
       model: usedModel,
@@ -937,6 +1081,432 @@ async function runServerChatCascade({
       thinkingLevel: usedThinkingLevel,
       requestedThinkingLevel: requestedLevel,
     },
+  };
+}
+
+async function runExpressSingleToolCall({
+  fc,
+  mcpLookup,
+  toolCtx,
+  callbacks,
+  forceMcpDecision = null,
+}) {
+  const callId = fc.id || makeThreadUid('tc');
+  const mcpEntry = mcpLookup.get(fc.name);
+  const layerHint = mcpEntry
+    ? `MCP · ${mcpEntry.connector.name}`
+    : getKbToolLayerHint(fc.name);
+  const t0 = Date.now();
+
+  if (mcpEntry && forceMcpDecision) {
+    if (!forceMcpDecision.approved) {
+      const deniedRes = { denied: true, reason: 'Denied by student in Wait/Steer banner' };
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: 'error',
+        summary: `Denied: ${mcpEntry.connector.name} · ${mcpEntry.tool.name}`,
+        layerLabel: `MCP Write · ${mcpEntry.connector.name}`,
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: deniedRes },
+          },
+        },
+      };
+    }
+
+    const finalArgs =
+      forceMcpDecision.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)
+        ? forceMcpDecision.args
+        : fc.args;
+    callbacks.onToolEvent?.({
+      id: callId,
+      name: fc.name,
+      args: finalArgs,
+      status: 'running',
+      layerLabel: `MCP Write · ${mcpEntry.connector.name}`,
+      durationMs: 0,
+      addedCiteKeys: [],
+    });
+    try {
+      const rawRes = await mcpRegistry.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, finalArgs);
+      const cited = formatMcpToolResultAsCitation(
+        mcpEntry.connector.name,
+        mcpEntry.tool.name,
+        rawRes,
+        toolCtx.citedSources
+      );
+      toolCtx.citedSources = cited.allSources;
+      if (Array.isArray(cited.addedSources) && cited.addedSources.length > 0) {
+        callbacks.onSourcesAppend?.(cited.addedSources);
+      }
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: finalArgs,
+        status: rawRes?.isError ? 'error' : 'done',
+        summary: `Approved & ran ${mcpEntry.tool.name}${cited.citeKey ? ` [${cited.citeKey}]` : ''}`,
+        layerLabel: `MCP Write · ${mcpEntry.connector.name}`,
+        durationMs: Date.now() - t0,
+        addedCiteKeys: cited.addedSources.map(s => s.citeKey),
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: {
+              result: {
+                ok: !rawRes?.isError,
+                citeKey: cited.citeKey,
+                content: cited.textSummary,
+              },
+            },
+          },
+        },
+      };
+    } catch (err) {
+      const msg = String(err?.message || 'MCP write action failed');
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: finalArgs,
+        status: 'error',
+        summary: `Write failed: ${msg.slice(0, 80)}`,
+        layerLabel: `MCP Write · ${mcpEntry.connector.name}`,
+        durationMs: Date.now() - t0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: { error: msg } },
+          },
+        },
+      };
+    }
+  }
+
+  callbacks.onToolEvent?.({
+    id: callId,
+    name: fc.name,
+    args: fc.args,
+    status: 'running',
+    layerLabel: layerHint,
+    durationMs: 0,
+    addedCiteKeys: [],
+  });
+
+  let exec;
+  if (mcpEntry) {
+    try {
+      const rawRes = await mcpRegistry.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, fc.args);
+      const cited = formatMcpToolResultAsCitation(
+        mcpEntry.connector.name,
+        mcpEntry.tool.name,
+        rawRes,
+        toolCtx.citedSources
+      );
+      toolCtx.citedSources = cited.allSources;
+      exec = {
+        toolResult: { ok: !rawRes?.isError, citeKey: cited.citeKey, content: cited.textSummary },
+        addedSources: cited.addedSources,
+        summary: `${mcpEntry.connector.name}: ${mcpEntry.tool.name}${cited.citeKey ? ` [${cited.citeKey}]` : ''}`,
+        layerLabel: `MCP Read · ${mcpEntry.connector.name}`,
+        durationMs: Date.now() - t0,
+      };
+    } catch (mcpErr) {
+      exec = {
+        toolResult: { error: String(mcpErr?.message || 'MCP execution failed') },
+        addedSources: [],
+        summary: `Error: ${String(mcpErr?.message || 'MCP failed').slice(0, 80)}`,
+        layerLabel: `MCP · ${mcpEntry.connector.name}`,
+        durationMs: Date.now() - t0,
+      };
+    }
+  } else {
+    exec = await executeServerKbTool(fc.name, fc.args, toolCtx);
+  }
+
+  if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
+    callbacks.onSourcesAppend?.(exec.addedSources);
+  }
+  callbacks.onToolEvent?.({
+    id: callId,
+    name: fc.name,
+    args: fc.args,
+    status: exec.toolResult?.error ? 'error' : 'done',
+    summary: exec.summary,
+    layerLabel: exec.layerLabel || layerHint,
+    durationMs: exec.durationMs || 0,
+    addedCiteKeys: (exec.addedSources || []).map(s => s.citeKey),
+  });
+  return {
+    responsePart: {
+      functionResponse: {
+        ...(fc.id ? { id: fc.id } : {}),
+        name: fc.name,
+        response: { result: exec.toolResult },
+      },
+    },
+  };
+}
+
+async function resumeServerChatAfterApproval({
+  keys,
+  pausedState,
+  decision = {},
+  callbacks = {},
+  isAborted = () => false,
+  registerController = () => {},
+}) {
+  const {
+    model,
+    thinkingLevel = 'HIGH',
+    requestedLevel = 'HIGH',
+    requestedPrimaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
+    threadRole = 'worker',
+    topicScope = '',
+    filterEnabled = true,
+    systemInstruction = '',
+    loopContents = [],
+    pendingCall,
+    remainingCalls = [],
+    completedResponseParts = [],
+    citedSources = [],
+    round = 0,
+    maxRounds = 4,
+  } = pausedState || {};
+
+  const resumeToolController = new AbortController();
+  registerController(resumeToolController);
+
+  const mcpBundle = buildMcpGeminiToolDeclarations(
+    mcpRegistry.listEnabledForRole(threadRole),
+    threadRole
+  );
+  const toolDecls = [...getKbToolDeclarations(), ...mcpBundle.declarations];
+  const toolCtx = {
+    rootDir: ROOT_REAL,
+    topicScope: String(topicScope || ''),
+    filterEnabled: filterEnabled !== false,
+    abortSignal: resumeToolController.signal,
+    citedSources: Array.isArray(citedSources) ? citedSources.map(s => ({ ...s })) : [],
+    embedClauses: clauses => embedClausesServer(clauses),
+    filterCandidates: payload =>
+      filterCandidatesServer({
+        ...payload,
+        isAborted: () => Boolean(isAborted() || resumeToolController.signal.aborted),
+      }),
+  };
+
+  callbacks.onMeta?.({
+    model: model || requestedPrimaryModel,
+    fallbackFrom: model && model !== requestedPrimaryModel ? requestedPrimaryModel : '',
+    thinkingLevel,
+    requestedThinkingLevel: requestedLevel,
+  });
+
+  const responseParts = Array.isArray(completedResponseParts) ? [...completedResponseParts] : [];
+  if (pendingCall?.fc) {
+    const firstOut = await runExpressSingleToolCall({
+      fc: pendingCall.fc,
+      mcpLookup: mcpBundle.toolLookup,
+      toolCtx,
+      callbacks,
+      forceMcpDecision: {
+        approved: Boolean(decision.approved),
+        args: decision.args,
+      },
+    });
+    if (firstOut?.responsePart) {
+      responseParts.push(firstOut.responsePart);
+    }
+  }
+
+  for (let i = 0; i < remainingCalls.length; i++) {
+    if (isAborted()) {
+      return { completed: false, pausedForApproval: false, lastErr: new Error('Aborted'), meta: { model, thinkingLevel, requestedThinkingLevel: requestedLevel } };
+    }
+    const fc = remainingCalls[i];
+    const mcpEntry = mcpBundle.toolLookup.get(fc.name);
+    if (mcpEntry && mcpEntry.accessLevel === 'write') {
+      const approval = buildMcpWriteApprovalRequest({
+        callId: fc.id || makeThreadUid('tc'),
+        serverId: mcpEntry.connector.id,
+        serverName: mcpEntry.connector.name,
+        toolName: fc.name,
+        rawToolName: mcpEntry.tool.name,
+        args: fc.args,
+        runtime: 'express',
+      });
+      callbacks.onToolApproval?.({
+        approval,
+        loopState: {
+          model,
+          thinkingLevel,
+          requestedLevel,
+          requestedPrimaryModel,
+          threadRole,
+          topicScope: String(topicScope || ''),
+          filterEnabled: filterEnabled !== false,
+          systemInstruction,
+          loopContents,
+          pendingCall: {
+            callId: approval.pendingToolAction.callId,
+            fc,
+            serverId: mcpEntry.connector.id,
+            serverName: mcpEntry.connector.name,
+            rawToolName: mcpEntry.tool.name,
+          },
+          remainingCalls: remainingCalls.slice(i + 1),
+          completedResponseParts: responseParts,
+          citedSources: toolCtx.citedSources,
+          round,
+          maxRounds,
+        },
+      });
+      return {
+        completed: true,
+        pausedForApproval: true,
+        approval,
+        meta: { model, thinkingLevel, requestedThinkingLevel: requestedLevel },
+      };
+    }
+    const out = await runExpressSingleToolCall({ fc, mcpLookup: mcpBundle.toolLookup, toolCtx, callbacks });
+    if (out?.responsePart) responseParts.push(out.responsePart);
+  }
+
+  const nextContents = [...loopContents, { role: 'user', parts: responseParts }];
+  const orderedKeys = getOrderedKeyEntries(keys);
+  let lastErr = null;
+
+  for (const { apiKey } of orderedKeys) {
+    if (isAborted()) break;
+    const client = createAiClient(apiKey);
+    if (!client) continue;
+    const ctrl = new AbortController();
+    registerController(ctrl);
+    const effectiveThinkingLevel = THINKING_LEVEL_MAP[thinkingLevel] || ThinkingLevel.HIGH;
+    try {
+      for (let r = round + 1; r < maxRounds; r++) {
+        if (isAborted()) break;
+        const response = await client.models.generateContent({
+          model: model || requestedPrimaryModel,
+          contents: nextContents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+            tools: [{ functionDeclarations: toolDecls }],
+            abortSignal: ctrl.signal,
+          },
+        });
+        const extracted = extractGeminiFunctionCalls(response);
+        const calls = extracted.functionCalls;
+        const answerText = extracted.text || (!calls.length && typeof response?.text === 'string' ? response.text : '');
+        if (calls.length > 0 && r < maxRounds - 1) {
+          if (extracted.content) nextContents.push(extracted.content);
+          const roundParts = [];
+          for (let ci = 0; ci < calls.length; ci++) {
+            const fc = calls[ci];
+            const mcpEntry = mcpBundle.toolLookup.get(fc.name);
+            if (mcpEntry && mcpEntry.accessLevel === 'write') {
+              const approval = buildMcpWriteApprovalRequest({
+                callId: fc.id || makeThreadUid('tc'),
+                serverId: mcpEntry.connector.id,
+                serverName: mcpEntry.connector.name,
+                toolName: fc.name,
+                rawToolName: mcpEntry.tool.name,
+                args: fc.args,
+                runtime: 'express',
+              });
+              callbacks.onToolApproval?.({
+                approval,
+                loopState: {
+                  model: model || requestedPrimaryModel,
+                  thinkingLevel,
+                  requestedLevel,
+                  requestedPrimaryModel,
+                  threadRole,
+                  systemInstruction,
+                  loopContents: nextContents,
+                  pendingCall: {
+                    callId: approval.pendingToolAction.callId,
+                    fc,
+                    serverId: mcpEntry.connector.id,
+                    serverName: mcpEntry.connector.name,
+                    rawToolName: mcpEntry.tool.name,
+                  },
+                  remainingCalls: calls.slice(ci + 1),
+                  completedResponseParts: roundParts,
+                  citedSources: toolCtx.citedSources,
+                  round: r,
+                  maxRounds,
+                },
+              });
+              return {
+                completed: true,
+                pausedForApproval: true,
+                approval,
+                meta: { model: model || requestedPrimaryModel, thinkingLevel, requestedThinkingLevel: requestedLevel },
+              };
+            }
+            const out = await runExpressSingleToolCall({ fc, mcpLookup: mcpBundle.toolLookup, toolCtx, callbacks });
+            if (out?.responsePart) roundParts.push(out.responsePart);
+          }
+          nextContents.push({ role: 'user', parts: roundParts });
+          continue;
+        }
+        if (answerText) {
+          callbacks.onChunk?.(answerText);
+          return {
+            completed: true,
+            pausedForApproval: false,
+            meta: { model: model || requestedPrimaryModel, thinkingLevel, requestedThinkingLevel: requestedLevel },
+          };
+        }
+        break;
+      }
+
+      const finalStream = await client.models.generateContentStream({
+        model: model || requestedPrimaryModel,
+        contents: nextContents,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+          abortSignal: ctrl.signal,
+        },
+      });
+      for await (const chunk of finalStream) {
+        if (isAborted()) break;
+        const text = chunk?.text;
+        if (text) callbacks.onChunk?.(text);
+      }
+      return {
+        completed: true,
+        pausedForApproval: false,
+        meta: { model: model || requestedPrimaryModel, thinkingLevel, requestedThinkingLevel: requestedLevel },
+      };
+    } catch (err) {
+      lastErr = err;
+    } finally {
+      registerController(null);
+    }
+  }
+  return {
+    completed: false,
+    pausedForApproval: false,
+    lastErr,
+    meta: { model: model || requestedPrimaryModel, thinkingLevel, requestedThinkingLevel: requestedLevel },
   };
 }
 
@@ -1162,6 +1732,7 @@ app.get('/api/project/health', (_req, res) => {
     ok: true,
     serverAiAvailable: keys.length > 0,
     backgroundJobsAvailable: keys.length > 0,
+    mcpAvailable: true,
     keyCount: keys.length,
     model: 'gemini-4-hydrogen',
   });
@@ -1202,7 +1773,7 @@ app.post('/api/project/chat', async (req, res) => {
     }
   }, 4000);
 
-  let result = { completed: false, lastErr: null, meta: {} };
+  let result = { completed: false, pausedForApproval: false, approval: null, lastErr: null, meta: {} };
   try {
     result = await runServerChatCascade({
       keys,
@@ -1212,6 +1783,11 @@ app.post('/api/project/chat', async (req, res) => {
         activeAttemptController = ctrl;
       },
       callbacks: {
+        onMeta: meta => {
+          if (!aborted && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ meta })}\n\n`);
+          }
+        },
         onChunk: text => {
           if (!aborted && !res.writableEnded) {
             res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
@@ -1227,6 +1803,12 @@ app.post('/api/project/chat', async (req, res) => {
             res.write(`data: ${JSON.stringify({ sourcesAppend: addedSources })}\n\n`);
           }
         },
+        onToolApproval: ({ approval, loopState }) => {
+          if (!aborted && !res.writableEnded && approval?.pendingToolAction?.approvalId) {
+            mcpRegistry.savePendingApproval(approval.pendingToolAction.approvalId, loopState);
+            res.write(`data: ${JSON.stringify({ toolApproval: approval })}\n\n`);
+          }
+        },
       },
     });
   } finally {
@@ -1236,11 +1818,91 @@ app.post('/api/project/chat', async (req, res) => {
   if (!aborted) {
     if (result.completed) {
       res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
-      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true, paused: Boolean(result.pausedForApproval) })}\n\n`);
     } else {
       const msg = formatGeminiError(result.lastErr, 'Gemini generation failed');
       console.error('[project-chat] all cascade attempts failed:', msg);
       res.write(`data: ${JSON.stringify({ error: msg })}\n\n`);
+    }
+    res.end();
+  }
+});
+
+app.post('/api/project/chat/resume-tool', async (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({
+      error: 'Server GEMINI_API_KEY is not configured.',
+      code: 'MISSING_API_KEY',
+    });
+  }
+  const body = req.body || {};
+  const approvalId = String(body.approvalId || '').trim();
+  const pausedState = mcpRegistry.consumePendingApproval(approvalId);
+  if (!pausedState) {
+    return res.status(404).json({ error: 'Pending tool approval session expired or was already resolved.' });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(': connected\n\n');
+
+  let aborted = false;
+  let activeAttemptController = null;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      aborted = true;
+      activeAttemptController?.abort(new Error('Client disconnected'));
+    }
+  });
+
+  const keepaliveTimer = setInterval(() => {
+    if (!aborted && !res.writableEnded) {
+      try { res.write(': keepalive\n\n'); } catch {}
+    }
+  }, 4000);
+
+  let result = { completed: false, pausedForApproval: false, lastErr: null, meta: {} };
+  try {
+    result = await resumeServerChatAfterApproval({
+      keys,
+      pausedState,
+      decision: { approved: Boolean(body.approved), args: body.args },
+      isAborted: () => aborted,
+      registerController: ctrl => { activeAttemptController = ctrl; },
+      callbacks: {
+        onMeta: meta => {
+          if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ meta })}\n\n`);
+        },
+        onChunk: text => {
+          if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
+        },
+        onToolEvent: evt => {
+          if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ toolEvent: evt })}\n\n`);
+        },
+        onSourcesAppend: addedSources => {
+          if (!aborted && !res.writableEnded) res.write(`data: ${JSON.stringify({ sourcesAppend: addedSources })}\n\n`);
+        },
+        onToolApproval: ({ approval, loopState }) => {
+          if (!aborted && !res.writableEnded && approval?.pendingToolAction?.approvalId) {
+            mcpRegistry.savePendingApproval(approval.pendingToolAction.approvalId, loopState);
+            res.write(`data: ${JSON.stringify({ toolApproval: approval })}\n\n`);
+          }
+        },
+      },
+    });
+  } finally {
+    clearInterval(keepaliveTimer);
+  }
+
+  if (!aborted) {
+    if (result.completed) {
+      res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true, paused: Boolean(result.pausedForApproval) })}\n\n`);
+    } else {
+      res.write(`data: ${JSON.stringify({ error: formatGeminiError(result.lastErr, 'Tool approval resume failed') })}\n\n`);
     }
     res.end();
   }
@@ -1278,14 +1940,62 @@ app.post('/api/project/dispatch', async (req, res) => {
   const cleanInst = String(body.instructions || '').trim().slice(0, 4000);
   const cleanMem = String(body.projectMemory || '').trim().slice(0, 3000);
 
+  let groundingBlock = '';
+  let groundingMeta = {
+    hitCount: 0,
+    cduCount: 0,
+    weakCount: 0,
+    clusterCount: 0,
+    conflictCount: 0,
+    suggestedTopicKeys: [],
+  };
+  try {
+    const [searchOut, radarOut] = await Promise.all([
+      executeServerKbTool(
+        'search_kb_hybrid',
+        { query: goal.slice(0, 360), topicKey: String(body.topicScope || '').trim(), topK: 6 },
+        { rootDir: __dirname, citedSources: [], filterEnabled: false }
+      ),
+      executeServerKbTool('get_weak_radar_and_clusters', {}, { rootDir: __dirname, citedSources: [] }),
+    ]);
+    const sRes = searchOut?.toolResult || {};
+    const rRes = radarOut?.toolResult || {};
+    groundingBlock = buildCoordinatorRetrievalGrounding({
+      goal,
+      searchResults: sRes.results || [],
+      coherentUnits: sRes.coherentUnits || [],
+      weakTopics: rRes.recurringWeakTopics || [],
+      semanticClusters: rRes.semanticClusters || [],
+      conflicts: sRes.conflicts || [],
+    });
+    const suggestedTopicKeys = Array.from(
+      new Set(
+        (sRes.results || [])
+          .map(r => r.topicKey)
+          .filter(k => k && validTopicKeys.has(k))
+      )
+    ).slice(0, 4);
+    groundingMeta = {
+      hitCount: Array.isArray(sRes.results) ? sRes.results.length : 0,
+      cduCount: Array.isArray(sRes.coherentUnits) ? sRes.coherentUnits.filter(u => u.isCoherentUnit).length : 0,
+      weakCount: Array.isArray(rRes.recurringWeakTopics) ? rRes.recurringWeakTopics.length : 0,
+      clusterCount: Array.isArray(rRes.semanticClusters) ? rRes.semanticClusters.length : 0,
+      conflictCount: Array.isArray(sRes.conflicts) ? sRes.conflicts.length : 0,
+      suggestedTopicKeys,
+    };
+  } catch {
+    groundingBlock = '';
+  }
+
   const systemInstruction = [
     'You are the Project Coordinator for an SBI PO 2027 study workspace.',
     'Decompose the user\'s study goal into 2 to 4 focused, non-overlapping parallel worker tasks that can execute independently at the same time.',
-    'Match each task to the closest topic_key from Available Topics when clear, or leave topicScope empty string.',
+    'Match each task to the closest topic_key from Available Topics when clear, using any Matching KB Evidence topic_key hints below.',
     'Set preferArtifact true when a task should produce a cheat-sheet, trap table, quiz, or HTML reference.',
     cleanInst ? `\n### Project Instructions\n${cleanInst}` : '',
     cleanMem ? `\n### Shared Project Memory\n${cleanMem}` : '',
     `\n### Available Topics\n${topicCatalogText}`,
+    groundingBlock,
   ].filter(Boolean).join('\n');
 
   const requestedPrimaryModel = normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL);
@@ -1424,6 +2134,7 @@ app.post('/api/project/dispatch', async (req, res) => {
         coordinatorNote: String(parsed.coordinatorNote || 'Split goal into parallel study workers.').slice(0, 500),
         modelUsed: step.model,
         thinkingLevel: resolveThinkingLevelForModel(requestedLevel, step.model),
+        grounding: groundingMeta,
         tasks,
       });
     } catch (err) {
@@ -1594,6 +2305,7 @@ app.post('/api/project/jobs', (req, res) => {
   }, { once: true });
 
   void (async () => {
+    let pausedByApproval = false;
     try {
       const runner = kind === 'synthesize' ? runServerSynthesizeCascade : runServerChatCascade;
       const result = await runner({
@@ -1608,10 +2320,18 @@ app.post('/api/project/jobs', (req, res) => {
           onChunk: chunk => serverJobStore.appendChunk(job.jobId, chunk),
           onToolEvent: evt => serverJobStore.upsertToolEvent(job.jobId, evt),
           onSourcesAppend: sources => serverJobStore.appendSources(job.jobId, sources),
+          onToolApproval: ({ approval, loopState }) => {
+            pausedByApproval = true;
+            const pendingAction = { ...approval.pendingToolAction, jobId: job.jobId, runtime: 'express' };
+            serverJobStore.pauseJobForApproval(job.jobId, {
+              pendingToolAction: pendingAction,
+              pausedLoopState: loopState,
+            });
+          },
         },
       });
 
-      if (jobSignal?.aborted) return;
+      if (jobSignal?.aborted || pausedByApproval || result.pausedForApproval) return;
       if (result.completed) {
         serverJobStore.finishJob(job.jobId, result.meta);
       } else {
@@ -1620,7 +2340,7 @@ app.post('/api/project/jobs', (req, res) => {
         serverJobStore.failJob(job.jobId, msg);
       }
     } catch (err) {
-      if (!jobSignal?.aborted) {
+      if (!jobSignal?.aborted && !pausedByApproval) {
         serverJobStore.failJob(job.jobId, formatGeminiError(err, 'Background job failed'));
       }
     }
@@ -1630,6 +2350,115 @@ app.post('/api/project/jobs', (req, res) => {
     ok: true,
     ...job,
   });
+});
+
+app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
+  const keys = getGeminiApiKeys();
+  if (!keys.length) {
+    return res.status(503).json({ error: 'Server GEMINI_API_KEY is not configured.', code: 'MISSING_API_KEY' });
+  }
+  const jobId = String(req.params.jobId || '').trim();
+  if (!isValidBackgroundJobId(jobId)) {
+    return res.status(400).json({ error: 'Invalid jobId format' });
+  }
+  const ctrl = new AbortController();
+  const resumed = serverJobStore.resumeJobFromPause(jobId, ctrl);
+  if (!resumed || !resumed.pausedLoopState) {
+    return res.status(404).json({ error: 'Background job not waiting for tool approval' });
+  }
+  const body = req.body || {};
+  const jobSignal = ctrl.signal;
+  let activeAttemptController = null;
+  jobSignal.addEventListener('abort', () => {
+    activeAttemptController?.abort(new Error('Background job cancelled'));
+  }, { once: true });
+
+  void (async () => {
+    let pausedAgain = false;
+    try {
+      const result = await resumeServerChatAfterApproval({
+        keys,
+        pausedState: resumed.pausedLoopState,
+        decision: { approved: Boolean(body.approved), args: body.args },
+        isAborted: () => jobSignal.aborted,
+        registerController: c => { activeAttemptController = c; },
+        callbacks: {
+          onMeta: meta => serverJobStore.setMeta(jobId, meta),
+          onChunk: chunk => serverJobStore.appendChunk(jobId, chunk),
+          onToolEvent: evt => serverJobStore.upsertToolEvent(jobId, evt),
+          onSourcesAppend: sources => serverJobStore.appendSources(jobId, sources),
+          onToolApproval: ({ approval, loopState }) => {
+            pausedAgain = true;
+            const pendingAction = { ...approval.pendingToolAction, jobId, runtime: 'express' };
+            serverJobStore.pauseJobForApproval(jobId, { pendingToolAction: pendingAction, pausedLoopState: loopState });
+          },
+        },
+      });
+      if (jobSignal.aborted || pausedAgain || result.pausedForApproval) return;
+      if (result.completed) {
+        serverJobStore.finishJob(jobId, result.meta);
+      } else {
+        serverJobStore.failJob(jobId, formatGeminiError(result.lastErr, 'Background tool resume failed'));
+      }
+    } catch (err) {
+      if (!jobSignal.aborted && !pausedAgain) {
+        serverJobStore.failJob(jobId, formatGeminiError(err, 'Background tool resume failed'));
+      }
+    }
+  })();
+
+  return res.json({ ok: true, ...resumed.job });
+});
+
+app.get('/api/mcp/connectors', (_req, res) => {
+  res.json({ ok: true, runtime: 'express', connectors: mcpRegistry.listPublic() });
+});
+
+app.post('/api/mcp/connectors', async (req, res) => {
+  try {
+    const out = await mcpRegistry.upsertConnector(req.body || {});
+    return res.status(201).json({ ok: true, runtime: 'express', ...out });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to add MCP connector') });
+  }
+});
+
+app.post('/api/mcp/connectors/:id/refresh', async (req, res) => {
+  try {
+    const connector = await mcpRegistry.refreshConnector(req.params.id);
+    return res.json({ ok: true, runtime: 'express', connector });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to refresh MCP connector') });
+  }
+});
+
+app.post('/api/mcp/connectors/:id/toggle', (req, res) => {
+  try {
+    const connector = mcpRegistry.toggleConnector(req.params.id, req.body || {});
+    return res.json({ ok: true, runtime: 'express', connector });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to update MCP connector') });
+  }
+});
+
+app.delete('/api/mcp/connectors/:id', (req, res) => {
+  try {
+    const deleted = mcpRegistry.removeConnector(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'Connector not found' });
+    return res.json({ ok: true, deleted: true });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Cannot delete connector') });
+  }
+});
+
+app.post('/api/mcp/resources/read', async (req, res) => {
+  const { serverId, uri } = req.body || {};
+  try {
+    const data = await mcpRegistry.readResource(serverId, uri);
+    return res.json({ ok: true, runtime: 'express', ...data });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to read MCP resource') });
+  }
 });
 
 app.get('/api/project/jobs', (req, res) => {
@@ -1699,7 +2528,7 @@ app.post('/api/project/embed', async (req, res) => {
 
   let clientClosed = false;
   const routeAbortCtrl = new AbortController();
-  req.on('close', () => {
+  res.on('close', () => {
     if (!res.writableEnded) {
       clientClosed = true;
       try {
@@ -1839,7 +2668,7 @@ app.post('/api/project/filter', async (req, res) => {
   }
 
   let clientClosed = false;
-  req.on('close', () => {
+  res.on('close', () => {
     if (!res.writableEnded) clientClosed = true;
   });
 
@@ -1854,6 +2683,128 @@ app.post('/api/project/filter', async (req, res) => {
     return res.status(502).json({ error: 'Flash-Lite candidate filter failed across server keys' });
   }
   return res.json(result);
+});
+
+app.post('/api/project/search', async (req, res) => {
+  const body = req.body || {};
+  const query = String(body.query || '').trim().slice(0, 800);
+  const topicKey = String(body.topicKey || '').trim().slice(0, 120);
+  if (!query && !topicKey) {
+    return res.status(400).json({ error: 'query or topicKey is required' });
+  }
+
+  const topK = Math.max(1, Math.min(8, Number(body.topK) || 5));
+  const useVectors = Boolean(body.useVectors);
+  const filterEnabled = body.filterEnabled !== false && useVectors && Boolean(query);
+  const includeRadar = Boolean(body.includeRadar);
+  const subject = String(body.subject || '').trim().slice(0, 60);
+
+  const ac = new AbortController();
+  let clientClosed = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      ac.abort();
+    }
+  });
+
+  try {
+    const toolCtx = {
+      rootDir: __dirname,
+      topicScope: topicKey,
+      filterEnabled,
+      abortSignal: ac.signal,
+      citedSources: [],
+      embedClauses: useVectors ? clauses => embedClausesServer(clauses) : null,
+      filterCandidates:
+        filterEnabled
+          ? payload =>
+              filterCandidatesServer({
+                ...payload,
+                isAborted: () => Boolean(clientClosed || ac.signal.aborted),
+              })
+          : null,
+    };
+
+    const [searchOut, radarOut] = await Promise.all([
+      executeServerKbTool('search_kb_hybrid', { query, topicKey, topK }, toolCtx),
+      includeRadar
+        ? executeServerKbTool('get_weak_radar_and_clusters', { subject }, {
+            rootDir: __dirname,
+            abortSignal: ac.signal,
+            citedSources: [],
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (clientClosed || res.writableEnded) return;
+    return res.json({
+      ok: true,
+      layerLabel: searchOut.layerLabel,
+      durationMs: searchOut.durationMs,
+      ...searchOut.toolResult,
+      ...(radarOut ? { radar: radarOut.toolResult } : {}),
+    });
+  } catch (err) {
+    if (clientClosed || res.writableEnded || err?.name === 'AbortError') return;
+    return res.status(500).json({ error: String(err?.message || 'KB search failed') });
+  }
+});
+
+app.post('/api/project/pack', async (req, res) => {
+  const body = req.body || {};
+  const mode = body.mode === 'mastery' ? 'mastery' : 'pack';
+  const urlOrDocId = String(body.urlOrDocId || '').trim().slice(0, 600);
+  const topicKey = String(body.topicKey || '').trim().slice(0, 120);
+  const query = String(body.query || '').trim().slice(0, 500);
+
+  if (mode === 'pack' && !urlOrDocId) {
+    return res.status(400).json({ error: 'urlOrDocId is required when reading a pack section' });
+  }
+  if (mode === 'mastery' && !topicKey) {
+    return res.status(400).json({ error: 'topicKey is required when reading topic mastery' });
+  }
+
+  const ac = new AbortController();
+  let clientClosed = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      ac.abort();
+    }
+  });
+
+  try {
+    const out =
+      mode === 'mastery'
+        ? await executeServerKbTool(
+            'read_topic_mastery',
+            { topicKey, query },
+            { rootDir: __dirname, abortSignal: ac.signal, citedSources: [] }
+          )
+        : await executeServerKbTool(
+            'read_pack_section',
+            {
+              urlOrDocId,
+              query,
+              maxChars: Number(body.maxChars) || 4800,
+              includeSiblings: body.includeSiblings !== false,
+            },
+            { rootDir: __dirname, abortSignal: ac.signal, citedSources: [] }
+          );
+
+    if (clientClosed || res.writableEnded) return;
+    const status = out.toolResult?.found === false ? 404 : 200;
+    return res.status(status).json({
+      ok: status === 200,
+      layerLabel: out.layerLabel,
+      durationMs: out.durationMs,
+      ...out.toolResult,
+    });
+  } catch (err) {
+    if (clientClosed || res.writableEnded || err?.name === 'AbortError') return;
+    return res.status(500).json({ error: String(err?.message || 'Pack read failed') });
+  }
 });
 
 app.post('/api/decisions/score-audio', async (req, res) => {

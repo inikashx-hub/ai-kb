@@ -538,7 +538,8 @@ test("Worker 1 DO: alarm reminders, XSS-safe /s/<token> shares, and scheduled da
   const html = await publicShareHtmlResp.text();
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
-  assert.match(html, /<iframe sandbox="" referrerpolicy="no-referrer" srcdoc=/);
+  assert.match(html, /<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc=/);
+  assert.doesNotMatch(html, /allow-same-origin/);
 
   const publicShareJsonResp = await worker.fetch(
     new Request(`https://ai-kb.inikashx.workers.dev${shareInfo.sharePath}?format=json`),
@@ -578,3 +579,448 @@ test("Worker 1 DO: alarm reminders, XSS-safe /s/<token> shares, and scheduled da
   assert.equal(kvStore.has(`b2:workspace/briefs/${today}.json`), true);
   assert.equal(kvStore.has(`b2:workspace/snapshots/${today}.json`), true);
 });
+
+test("Worker 1 DO: MCP connector management (built-in, Streamable HTTP discovery, SSRF block) & write-approval pause/resume tool loop", async () => {
+  let geminiCallCount = 0;
+  const { env, flush } = createTestHarness({
+    geminiHandler: async (_url, init) => {
+      geminiCallCount += 1;
+      const body = JSON.parse(init.body || "{}");
+      if (geminiCallCount === 1) {
+        assert.ok(Array.isArray(body.tools?.[0]?.functionDeclarations));
+        assert.ok(body.tools[0].functionDeclarations.some(d => d.name === "mcp__edge-study-vault__save_vault_study_note"));
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      thoughtSignature: "sig_edge_1",
+                      functionCall: {
+                        id: "fc-write-1",
+                        name: "mcp__edge-study-vault__save_vault_study_note",
+                        args: { title: "Ratio Note", subject: "Quant", content: "Scale common terms first." },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (geminiCallCount === 2) {
+        // Verify tool response part reached Gemini on resume
+        const lastMsg = body.contents[body.contents.length - 1];
+        assert.equal(lastMsg.parts[0].functionResponse.name, "mcp__edge-study-vault__save_vault_study_note");
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [{ text: "Saved your Ratio note cleanly to Edge Vault." }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return makeSseResponse(["Done."]);
+    },
+  });
+
+  env.__FETCH_MCP = async (_url, init) => {
+    const rpc = JSON.parse(init.body || "{}");
+    if (rpc.method === "initialize") {
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-03-26" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "Mcp-Session-Id": "edge-sess-1" },
+      });
+    }
+    if (rpc.method === "notifications/initialized") {
+      return new Response(null, { status: 202 });
+    }
+    if (rpc.method === "tools/list") {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: rpc.id,
+          result: { tools: [{ name: "lookup_bank_terms", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: { q: { type: "string" } } } }] },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (rpc.method === "resources/list") {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: rpc.id,
+          result: { resources: [{ uri: "bank://glossary", name: "Banking Glossary", mimeType: "text/markdown" }] },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response("{}", { status: 200 });
+  };
+
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  // 1. Default built-in Edge Vault connector listed
+  const list1 = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors", { headers: authHdr }), env)
+  ).json();
+  assert.equal(list1.connectors.some(c => c.id === "edge-study-vault"), true);
+
+  // 2. Reject stdio and private IP URLs (SSRF guard)
+  const badStdio = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ name: "Bad Stdio", transport: "stdio", command: "node" }),
+    }),
+    env
+  );
+  assert.equal(badStdio.status, 400);
+
+  const badSsrf = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ name: "Bad SSRF", transport: "streamable_http", endpoint: "https://169.254.169.254/mcp" }),
+    }),
+    env
+  );
+  assert.equal(badSsrf.status, 400);
+
+  // 3. Add remote HTTPS Streamable HTTP connector -> discovers tools & resources
+  const addHttp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ name: "Banking MCP", transport: "streamable_http", endpoint: "https://mcp.example.com/rpc" }),
+    }),
+    env
+  );
+  assert.equal(addHttp.status, 201);
+  const addJson = await addHttp.json();
+  assert.equal(addJson.connector.status, "connected");
+  assert.equal(addJson.connector.tools[0].name, "lookup_bank_terms");
+
+  // 4. Seed thread & enqueue background Gemini job -> pauses on MCP write tool
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        threads: [
+          {
+            id: "w-mcp-edge",
+            title: "Vault Save Worker",
+            role: "worker",
+            status: "running",
+            nodes: [
+              { id: "u1", role: "user", text: "Save a Ratio note" },
+              { id: "m1", role: "model", parentId: "u1", text: "Working...", isStreaming: true },
+            ],
+          },
+        ],
+      }),
+    }),
+    env
+  );
+
+  const jobCreate = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        clientJobId: "job-mcp-edge-1",
+        threadId: "w-mcp-edge",
+        targetNodeId: "m1",
+        kind: "chat",
+        primaryModel: "gemini-4-hydrogen",
+        messages: [{ role: "user", text: "Save a Ratio note" }],
+      }),
+    }),
+    env
+  );
+  assert.equal(jobCreate.status, 202);
+  await flush();
+
+  const pausedJob = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-mcp-edge-1", { headers: authHdr }), env)
+  ).json();
+  assert.equal(pausedJob.status, "waiting_approval");
+  assert.equal(pausedJob.pendingToolAction.rawToolName, "save_vault_study_note");
+
+  // Thread moved to waiting with mcp_write_approval clarification
+  const pausedState = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }), env)
+  ).json();
+  const pausedThread = pausedState.threads.find(t => t.id === "w-mcp-edge");
+  assert.equal(pausedThread.status, "waiting");
+  assert.equal(pausedThread.clarification.kind, "mcp_write_approval");
+
+  // 5. Approve & execute tool -> resumes loop -> job finishes with "done" and note saved in customNotes
+  const resolveResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-mcp-edge-1/resolve-tool", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        approved: true,
+        args: { title: "Ratio Note Edited", subject: "Quant", content: "Scale common terms first." },
+      }),
+    }),
+    env
+  );
+  assert.equal(resolveResp.status, 200);
+  await flush();
+
+  const doneJob = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-mcp-edge-1", { headers: authHdr }), env)
+  ).json();
+  assert.equal(doneJob.status, "done");
+  assert.match(doneJob.text, /Saved your Ratio note cleanly/);
+
+  const finalState = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }), env)
+  ).json();
+  assert.equal(finalState.customNotes.some(n => n.title === "Ratio Note Edited"), true);
+});
+
+test("Worker 1 Durable Object executes 4-layer KB tools (search_kb_hybrid + read_pack_section CDU stitching) cleanly", async () => {
+  let geminiRound = 0;
+  let capturedGenerateRequests = [];
+  const p1Url = "https://inikashx-hub.github.io/ai-kb/_ai_bundles/packs/quant/mixtures-p1.md";
+  const p2Url = "https://inikashx-hub.github.io/ai-kb/_ai_bundles/packs/quant/mixtures-p2.md";
+  const shardPath = "_ai_bundles/idx/topics/mixtures.json";
+
+  const mockCatalog = {
+    topics: [
+      {
+        topic_key: "sbi-po/quant/mixtures",
+        topic_slug: "mixtures",
+        title: "Alligation & Mixtures",
+        subject: "quant",
+        idx_path: shardPath,
+        l1_url: "https://inikashx-hub.github.io/ai-kb/_ai_bundles/topics/mixtures.md",
+        l1_rel_path: "_ai_bundles/topics/mixtures.md",
+      },
+    ],
+    general_shards: [],
+    topic_graph: {},
+  };
+
+  const mockShard = {
+    shard_key: "sbi-po/quant/mixtures",
+    items: [
+      {
+        doc_id: "chats/mixtures.md",
+        url: p1Url,
+        topic_key: "sbi-po/quant/mixtures",
+        subject: "quant",
+        kind: "subtopic",
+        title: "Mixtures Alligation [Part 1/2]",
+        part_idx: 1,
+        total_parts: 2,
+        concepts: ["alligation", "replacement", "milk"],
+        questions: ["Repeated replacement formula in mixtures?"],
+        body_tf: "alligation*4 replacement*5 milk*4 final*(1-y/V)^n",
+        tok_len: 100,
+        summary: "Mixtures p1",
+      },
+      {
+        doc_id: "chats/mixtures.md",
+        url: p2Url,
+        topic_key: "sbi-po/quant/mixtures",
+        subject: "quant",
+        kind: "subtopic",
+        title: "Mixtures Alligation [Part 2/2]",
+        part_idx: 2,
+        total_parts: 2,
+        concepts: ["ratio", "vessel"],
+        questions: ["Two vessels mixed in unequal ratio?"],
+        body_tf: "vessel*4 unequal*3 ratio*4 LCM*3",
+        tok_len: 95,
+        summary: "Mixtures p2",
+      },
+    ],
+  };
+
+  const { env, wsEvents, flush } = createTestHarness({
+    pagesHandler: async (url) => {
+      if (url.endsWith("/_ai_bundles/idx/catalog.json")) {
+        return new Response(JSON.stringify(mockCatalog), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.endsWith(`/${shardPath}`)) {
+        return new Response(JSON.stringify(mockShard), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === p1Url) {
+        return new Response("# Mixtures Part 1\nUse Final = Initial * (1 - R/V)^n for replacement.", { status: 200 });
+      }
+      if (url === p2Url) {
+        return new Response("# Mixtures Part 2\nMake total vessel capacities equal by LCM before mixing.", { status: 200 });
+      }
+      return new Response("Not Found", { status: 404 });
+    },
+    geminiHandler: async (url, init) => {
+      if (String(url).includes(":embedContent")) {
+        return new Response("Embed disabled in unit test", { status: 404 });
+      }
+      const body = JSON.parse(init.body || "{}");
+      capturedGenerateRequests.push(body);
+      geminiRound += 1;
+      if (geminiRound === 1) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      functionCall: {
+                        id: "kb-call-1",
+                        name: "search_kb_hybrid",
+                        args: { query: "replacement vessel formula", topK: 4 },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (geminiRound === 2) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      functionCall: {
+                        id: "kb-call-2",
+                        name: "read_pack_section",
+                        args: { urlOrDocId: p1Url, query: "LCM unequal vessel" },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [{ text: "Use Final = Initial*(1-R/V)^n and equalize vessels via LCM [S2]." }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    },
+  });
+
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        threads: [
+          {
+            id: "w-kb-edge",
+            title: "Mixtures Deep Retrieval",
+            role: "worker",
+            status: "running",
+            nodes: [
+              { id: "u1", role: "user", text: "Explain replacement and unequal vessel mixing" },
+              { id: "m1", role: "model", parentId: "u1", text: "Searching...", isStreaming: true },
+            ],
+          },
+        ],
+      }),
+    }),
+    env
+  );
+
+  const jobResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        clientJobId: "job-kb-edge-1",
+        threadId: "w-kb-edge",
+        targetNodeId: "m1",
+        kind: "chat",
+        primaryModel: "gemini-4-hydrogen",
+        topicScope: "sbi-po/quant/mixtures",
+        filterEnabled: false,
+        sources: [
+          { citeKey: "S1", id: "pre-1", title: "Initial Mixtures Note", text: "Pre-retrieved summary" },
+        ],
+        messages: [{ role: "user", text: "Explain replacement and unequal vessel mixing" }],
+      }),
+    }),
+    env
+  );
+  assert.equal(jobResp.status, 202);
+  await flush();
+
+  const doneJob = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-kb-edge-1", { headers: authHdr }), env)
+  ).json();
+
+  assert.equal(doneJob.status, "done");
+  assert.match(doneJob.text, /equalize vessels via LCM \[S2\]/);
+  assert.equal(doneJob.toolCalls.length, 2);
+  assert.equal(doneJob.toolCalls[0].name, "search_kb_hybrid");
+  assert.equal(doneJob.toolCalls[1].name, "read_pack_section");
+  assert.equal(doneJob.toolCalls[1].layerLabel, "CDU + Sibling Pack");
+  assert.equal(doneJob.addedSources.length, 1);
+  assert.equal(doneJob.addedSources[0].citeKey, "S2");
+  assert.equal(doneJob.addedSources[0].isCoherentUnit, true);
+  assert.deepEqual(doneJob.addedSources[0].partRange, [1, 2]);
+
+  // Verify search_kb_hybrid returned hits, topicScope, and filterEnabled: false into round 2 contents
+  const round2Parts = capturedGenerateRequests[1].contents.at(-1).parts;
+  const searchToolResult = round2Parts[0].functionResponse.response.result;
+  assert.ok(searchToolResult.results.length >= 1);
+  assert.equal(searchToolResult.topicKey, "sbi-po/quant/mixtures");
+  assert.equal(searchToolResult.finalFilter.used, false);
+  assert.equal(searchToolResult.finalFilter.reason, "disabled_by_routing");
+
+  // Verify round 3 read_pack_section returned stitched CDU excerpt with S2
+  const round3Parts = capturedGenerateRequests[2].contents.at(-1).parts;
+  const packResult = round3Parts[0].functionResponse.response.result;
+  assert.equal(packResult.citeKey, "S2");
+  assert.match(packResult.excerpt, /equal.*LCM|LCM before mixing/i);
+
+  // Verify WS broadcasts included job_tool_event & job_sources_append
+  assert.ok(wsEvents.some(e => e.type === "job_tool_event" && e.toolEvent?.name === "read_pack_section" && e.toolEvent?.status === "done"));
+  assert.ok(wsEvents.some(e => e.type === "job_sources_append" && e.sources?.[0]?.citeKey === "S2"));
+});
+

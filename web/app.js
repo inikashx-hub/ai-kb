@@ -29,31 +29,22 @@ import {
   FINAL_FILTER_MODEL,
   FINAL_FILTER_LEVEL,
   tokenizeQuery,
-  prepItemBm25,
-  bm25fScore,
   decomposeQueryClauses,
-  dotFloat,
   centerQueryVecs,
   ballCarving,
   decodeInt8B64,
-  packBinarySignWords,
-  prepareShardDocVecs,
-  siftMaxScoreBatch,
-  expandStage1GraphHops,
-  selectStage1Shards,
   buildMuveraProjectionTables,
-  buildQueryMuveraFDE,
-  rrfFuseCandidates,
   selectCandidatesForFinalFilter,
+  formatFilterBorderlinePayload,
   buildDualOrderFilterPayloads,
   fuseDualOrderFilterVerdicts,
   applyFinalFilterVerdicts,
   sliceAnchorBlock,
   stitchCoherentDocumentUnits,
   mergeCoherentUnitTexts,
-  detectCrossSourceContradictions,
   extractPackExcerpts,
   normalizeCommaNumsJs,
+  runHybridSearchPipeline,
   AI_STUDIO_ANSWER_PROMPT,
   AI_STUDIO_SIDX_PROMPT,
   buildAiStudioPromptExport,
@@ -123,7 +114,30 @@ import {
   sortNotificationsNewestFirst,
   formatNotificationTimeLabel,
   resolveSplitPaneThread,
+  ARTIFACT_SANDBOX_CSP,
+  normalizeArtifactKey,
+  normalizeArtifactQuizData,
+  evaluateArtifactQuiz,
+  mergeVersionedArtifacts,
+  groupArtifactsByVersion,
+  buildSandboxedArtifactSrcdoc,
+  validateArtifactBridgeMessage,
+  pickWorkerToReduce,
+  removeWorkersFromList,
+  clearResolvedWorkers,
+  removeCustomArtifactById,
+  removeSavedTrackEntry,
+  normalizeSearchBridgeQuery,
+  buildStudyRemediationPrompt,
+  buildCoordinatorRetrievalGrounding,
 } from "./lib/project-core.mjs";
+import { executeKbToolCore, getKbToolLayerHint } from "./lib/kb-tools-core.mjs";
+import {
+  MCP_MAX_TOOLS_PER_TURN,
+  normalizeMcpConnectorPublic,
+  validateMcpEndpointUrl,
+  validateStdioCommand,
+} from "./lib/mcp-core.mjs";
 import {
   BROWSER_KEYS_STORAGE_KEY,
   DEFAULT_PRIMARY_TEXT_MODEL,
@@ -284,6 +298,7 @@ let catalogObj = null;
 let fdeRouterObj = null;
 let muveraTables = null;
 let lastDeepPhotoVecs = null;
+let lastTutorRetrievalReuseState = null;
 let lastSmartBundlePayload = null;
 let lastSearchCandidates = [];
 let searchSeq = 0;
@@ -310,6 +325,8 @@ const PROJECT_BG_MODE_KEY = "ai_kb_project_bg_mode_v1";
 const PROJECT_EDGE_RELAY_KEY = "ai_kb_project_edge_relay_v1";
 const PROJECT_CUSTOM_NOTES_KEY = "ai_kb_project_custom_notes_v1";
 const PROJECT_PINNED_CACHE_KEY = "ai_kb_project_pinned_cache_v1";
+const PROJECT_ARTIFACT_STATES_KEY = "ai_kb_project_artifact_states_v1";
+const PROJECT_QUIZ_FLASHCARDS_KEY = "ai_kb_quiz_flashcards_v1";
 const SAVED_TRACKS_KEY = "ai_kb_saved_tracks_v1";
 
 let browserPreferredKeyIndex = 0;
@@ -510,7 +527,17 @@ function initKeysUI() {
         refreshLiveCoachVisibility();
       };
     }
+
+    const keysBackBtn = document.getElementById("keysBackNavBtn");
+    if (keysBackBtn) {
+      keysBackBtn.onclick = () => {
+        const target = backNavState.keysBackTo || "audio";
+        backNavState.keysBackTo = "";
+        switchMode(target);
+      };
+    }
   }
+  syncContextBackButtons();
   renderKeysTab();
 }
 
@@ -562,6 +589,7 @@ async function checkServerProjectHealth(force = false) {
         checked: true,
         serverAiAvailable: Boolean(j.serverAiAvailable),
         backgroundJobsAvailable: Boolean(j.backgroundJobsAvailable ?? j.serverAiAvailable),
+        mcpAvailable: Boolean(j.mcpAvailable ?? true),
         model: j.model || "gemini-4-hydrogen",
       };
       return serverProjectHealth;
@@ -571,20 +599,104 @@ async function checkServerProjectHealth(force = false) {
     checked: true,
     serverAiAvailable: false,
     backgroundJobsAvailable: false,
+    mcpAvailable: false,
     model: "gemini-4-hydrogen",
   };
   return serverProjectHealth;
 }
 
+function loadSavedQuizFlashcards() {
+  try {
+    const arr = JSON.parse(safeGet(PROJECT_QUIZ_FLASHCARDS_KEY, "[]"));
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
 // Studio State
-const parsedBrief = DATA.daily_brief_md
+let parsedBrief = DATA.daily_brief_md
   ? parseDailyBriefMarkdown(DATA.daily_brief_md)
   : (DATA.daily_brief || { date: "", items: [] });
 const flashcardDeck = buildFlashcardDeck({
   journalRecords: DATA.journal_records || [],
   masteryDocs: DATA.mastery_docs || [],
 });
-const QUIZ_STORE_KEY = `ai_kb_quiz_v1::${parsedBrief.date || "latest"}`;
+for (const savedCard of loadSavedQuizFlashcards()) {
+  if (savedCard && savedCard.id && !flashcardDeck.some(c => c.id === savedCard.id)) {
+    flashcardDeck.push(savedCard);
+  }
+}
+
+function appendQuizFlashcardsToStudio(cards = []) {
+  const saved = loadSavedQuizFlashcards();
+  let addedCount = 0;
+  for (const raw of Array.isArray(cards) ? cards : []) {
+    if (!raw || !raw.front || !raw.back) continue;
+    const subjLabel = String(raw.subject || "SBI PO").trim() || "SBI PO";
+    const subjSlug = subjLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "sbi-po";
+    const entry = {
+      id: String(raw.id || `quizfc-${Math.random().toString(36).slice(2, 9)}`),
+      subject: subjSlug,
+      subjectLabel: subjLabel,
+      topic: String(raw.topic || "Artifact Quiz").trim() || "Artifact Quiz",
+      type: "mistake",
+      typeLabel: "Artifact Quiz",
+      front: String(raw.front).trim(),
+      back: String(raw.back).trim(),
+      hint: String(raw.hint || "").trim(),
+      provenance: "Artifact Quiz",
+    };
+    if (!flashcardDeck.some(c => c.id === entry.id)) {
+      flashcardDeck.unshift(entry);
+      addedCount += 1;
+    }
+    if (!saved.some(c => c.id === entry.id)) {
+      saved.unshift(entry);
+    }
+  }
+  if (addedCount > 0) {
+    safeSet(PROJECT_QUIZ_FLASHCARDS_KEY, JSON.stringify(saved.slice(0, 80)));
+    const subjSel = document.getElementById("fcSubjectFilter");
+    if (subjSel) {
+      const existingVals = new Set(Array.from(subjSel.options).map(o => o.value));
+      for (const c of flashcardDeck) {
+        if (!existingVals.has(c.subject)) {
+          existingVals.add(c.subject);
+          const opt = document.createElement("option");
+          opt.value = c.subject;
+          opt.textContent = c.subjectLabel || c.subject;
+          subjSel.appendChild(opt);
+        }
+      }
+    }
+    if (typeof rebuildFlashcardQueue === "function") rebuildFlashcardQueue(true);
+    if (typeof renderStudioStats === "function") renderStudioStats();
+    if (activeMode === "studio" && studioSubMode === "flashcards" && typeof renderFlashcardsPane === "function") {
+      renderFlashcardsPane();
+    }
+  }
+  return addedCount;
+}
+
+function isCustomQuizFlashcard(cardId) {
+  if (!cardId) return false;
+  return loadSavedQuizFlashcards().some(c => c && c.id === cardId);
+}
+
+function removeCustomQuizFlashcardById(cardId) {
+  const saved = loadSavedQuizFlashcards();
+  const idx = flashcardDeck.findIndex(c => c && c.id === cardId);
+  const removedCard = idx >= 0 ? flashcardDeck[idx] : null;
+  if (idx >= 0) flashcardDeck.splice(idx, 1);
+  const nextSaved = saved.filter(c => c && c.id !== cardId);
+  if (nextSaved.length !== saved.length) {
+    safeSet(PROJECT_QUIZ_FLASHCARDS_KEY, JSON.stringify(nextSaved.slice(0, 80)));
+  }
+  return removedCard;
+}
+
+let QUIZ_STORE_KEY = `ai_kb_quiz_v1::${parsedBrief.date || "latest"}`;
 
 let studioSubMode = "flashcards"; // "flashcards" | "quiz" | "calc"
 let fcSubjectFilter = "all";
@@ -596,6 +708,43 @@ let fcFlipped = false;
 let fcHintShown = false;
 let fcStartMs = 0;
 let fcTimerHandle = null;
+let fcHistoryStack = [];
+
+function pushFcHistory(entry) {
+  if (!entry || !entry.cardId) return;
+  fcHistoryStack.push(entry);
+  if (fcHistoryStack.length > 30) {
+    fcHistoryStack = fcHistoryStack.slice(-30);
+  }
+}
+
+function undoLastFlashcardStep() {
+  const entry = fcHistoryStack.pop();
+  if (!entry) return;
+  if (entry.type === "rate") {
+    const progress = loadSm2Progress();
+    if (entry.hadProgressKey && entry.prevProgressEntry) {
+      progress[entry.cardId] = entry.prevProgressEntry;
+    } else {
+      delete progress[entry.cardId];
+    }
+    saveSm2Progress(progress);
+    renderStudioStats();
+  }
+  fcCurrentId = entry.cardId;
+  rebuildFlashcardQueue(true);
+  if (!fcQueue.some(c => c.id === entry.cardId) && fcDueOnly) {
+    fcDueOnly = false;
+    const dueEl = document.getElementById("fcDueOnlyCheck");
+    if (dueEl) dueEl.checked = false;
+    rebuildFlashcardQueue(true);
+  }
+  fcCurrentId = fcQueue.some(c => c.id === entry.cardId) ? entry.cardId : (fcQueue[0]?.id || "");
+  fcFlipped = false;
+  fcHintShown = false;
+  fcStartMs = Date.now();
+  renderFlashcardsPane();
+}
 
 let quizSectionFilter = "all";
 let quizCurrentId = "";
@@ -676,6 +825,66 @@ document.getElementById("subInfo").textContent =
 const quickStudioBtn = document.getElementById("quickStudioBtn");
 if (quickStudioBtn && parsedBrief.items.length) {
   quickStudioBtn.textContent = `Daily Brief (${parsedBrief.items.length})`;
+}
+if (!DATA.daily_brief_md && (!parsedBrief.items || !parsedBrief.items.length)) {
+  void (async () => {
+    try {
+      const resp = await fetch(resolveSiteUrl("core/Daily Practice Brief.md"));
+      if (!resp.ok) return;
+      const md = await resp.text();
+      if (!md || !md.trim()) return;
+      DATA.daily_brief_md = md;
+      const nextParsed = parseDailyBriefMarkdown(md);
+      if (nextParsed?.items?.length) {
+        parsedBrief = nextParsed;
+        QUIZ_STORE_KEY = `ai_kb_quiz_v1::${parsedBrief.date || "latest"}`;
+        quizState = loadQuizState();
+        if (quickStudioBtn) quickStudioBtn.textContent = `Daily Brief (${parsedBrief.items.length})`;
+        if (typeof renderStudioStats === "function") renderStudioStats();
+        if (activeMode === "studio" && studioSubMode === "quiz" && typeof renderQuizPane === "function") {
+          renderQuizPane();
+        }
+      }
+    } catch {}
+  })();
+}
+
+if (!DATA.mastery_docs || !DATA.mastery_docs.length) {
+  void (async () => {
+    try {
+      const topic = (DATA.topics || [])[0];
+      if (!topic?.l1_rel_path) return;
+      const resp = await fetch(resolveSiteUrl(topic.l1_rel_path));
+      if (!resp.ok) return;
+      const md = await resp.text();
+      if (!md || !md.trim()) return;
+      DATA.mastery_docs = [
+        {
+          topic_key: topic.topic_key,
+          topic_slug: topic.topic_slug,
+          subject: topic.subject,
+          title: topic.title,
+          topic_label: topic.title || topic.topic_label || topic.topic_key,
+          markdown: md,
+        },
+      ];
+      const newDeck = buildFlashcardDeck({
+        journalRecords: DATA.journal_records || [],
+        masteryDocs: DATA.mastery_docs,
+      });
+      for (const card of newDeck) {
+        if (!flashcardDeck.some(c => c.id === card.id)) {
+          flashcardDeck.push(card);
+        }
+      }
+      refreshStudioNavBadge();
+      renderStudioStats();
+      if (activeMode === "studio" && studioSubMode === "flashcards") {
+        rebuildFlashcardQueue(true);
+        renderFlashcardsPane();
+      }
+    } catch {}
+  })();
 }
 
 function flashBtn(btn, label) {
@@ -815,7 +1024,49 @@ function stopStudioTimers() {
   }
 }
 
-function switchMode(mode) {
+const backNavState = {
+  keysBackTo: "",
+  studioBackTo: "",
+};
+
+function getModeDisplayName(mode) {
+  const names = {
+    packs: "Packs",
+    tutor: "Project",
+    studio: "Studio",
+    search: "Search",
+    semantic: "Clusters",
+    journey: "Journey",
+    audio: "Audio",
+    keys: "Keys",
+  };
+  return names[mode] || "Workspace";
+}
+
+function syncContextBackButtons() {
+  const keysBtn = document.getElementById("keysBackNavBtn");
+  if (keysBtn) {
+    const hasBack = Boolean(backNavState.keysBackTo && backNavState.keysBackTo !== "keys");
+    keysBtn.classList.toggle("hidden", !hasBack);
+    keysBtn.textContent = hasBack ? `← Back to ${getModeDisplayName(backNavState.keysBackTo)}` : "← Back";
+  }
+  const studioBtn = document.getElementById("studioBackNavBtn");
+  if (studioBtn) {
+    const hasBack = Boolean(backNavState.studioBackTo && backNavState.studioBackTo !== "studio");
+    studioBtn.classList.toggle("hidden", !hasBack);
+    studioBtn.textContent = hasBack ? `← Back to ${getModeDisplayName(backNavState.studioBackTo)}` : "← Back";
+  }
+}
+
+function switchMode(mode, opts = {}) {
+  const prevMode = activeMode;
+  if (opts.backFrom && opts.backFrom !== mode) {
+    if (mode === "keys") backNavState.keysBackTo = opts.backFrom;
+    if (mode === "studio") backNavState.studioBackTo = opts.backFrom;
+  } else if (!opts.preserveBackNav) {
+    if (mode === "keys") backNavState.keysBackTo = prevMode && prevMode !== "keys" ? prevMode : "";
+    if (mode === "studio") backNavState.studioBackTo = prevMode && prevMode !== "studio" ? prevMode : "";
+  }
   activeMode = mode;
   document.querySelectorAll(".mode-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
   ["packs", "tutor", "studio", "search", "semantic", "journey", "audio", "keys"].forEach(m => {
@@ -833,6 +1084,7 @@ function switchMode(mode) {
       mode === "tutor" || mode === "studio" || mode === "journey" || mode === "audio" || mode === "keys"
     );
   }
+  syncContextBackButtons();
   if (mode !== "studio") stopStudioTimers();
   if (mode === "tutor") initAndRenderTutor();
   if (mode === "studio") initAndRenderStudio();
@@ -847,8 +1099,9 @@ document.querySelectorAll(".mode-btn").forEach(btn => {
 });
 
 quickStudioBtn.onclick = () => {
+  const originMode = activeMode !== "studio" ? activeMode : "";
   studioSubMode = "quiz";
-  switchMode("studio");
+  switchMode("studio", { backFrom: originMode });
 };
 
 // =========================================================================
@@ -940,6 +1193,7 @@ function renderFlashcardsPane() {
             : "Add topic-mastery profiles or journal entries to populate active recall cards."}
         </div>
         <div class="btns" style="margin-top:8px;">
+          ${fcHistoryStack.length ? `<button type="button" class="batch-btn" id="fcEmptyBackUndoBtn">&larr; Back / Undo</button>` : ""}
           ${totalCount ? `<button type="button" class="primary-btn" id="fcShowAllBtn">Review All (${totalCount})</button>` : ""}
           <button type="button" class="good-btn" id="fcGoQuizBtn">Open Daily Brief Quiz (${parsedBrief.items.length})</button>
         </div>
@@ -947,6 +1201,10 @@ function renderFlashcardsPane() {
     panel.innerHTML = `
       <div class="title">Queue Summary</div>
       <div class="meta">0 cards currently due in this filter.</div>`;
+    const emptyUndoBtn = document.getElementById("fcEmptyBackUndoBtn");
+    if (emptyUndoBtn) {
+      emptyUndoBtn.onclick = () => undoLastFlashcardStep();
+    }
     const showAllBtn = document.getElementById("fcShowAllBtn");
     if (showAllBtn) {
       showAllBtn.onclick = () => {
@@ -972,6 +1230,7 @@ function renderFlashcardsPane() {
   const cardState = progress[card.id] || null;
   const intervals = previewSM2Intervals(cardState, today);
   const elapsedSec = ((Date.now() - fcStartMs) / 1000).toFixed(1);
+  const isCustomCard = isCustomQuizFlashcard(card.id);
   const statusLabel = cardState?.requeue
     ? "RE-QUEUED"
     : isCardDue(cardState, today)
@@ -1006,7 +1265,10 @@ function renderFlashcardsPane() {
         ${!fcFlipped
           ? `<button type="button" class="primary-btn" id="fcFlipBtn" style="min-height:44px;padding:10px 20px;">Reveal 5s Trigger &amp; Answer (Space)</button>
              ${card.hint ? `<button type="button" id="fcHintBtn" style="min-height:44px;">${fcHintShown ? "Hide Hint" : "Show Hint (H)"}</button>` : ""}`
-          : `<button type="button" id="fcNextSkipBtn">Skip to Next</button>`}
+          : `<button type="button" class="batch-btn" id="fcUnflipBtn">Hide Answer</button>
+             <button type="button" id="fcNextSkipBtn">Skip to Next</button>`}
+        ${fcHistoryStack.length ? `<button type="button" class="batch-btn" id="fcBackUndoBtn">&larr; Back / Undo</button>` : ""}
+        ${isCustomCard ? `<button type="button" class="batch-btn" id="fcRemoveCustomBtn">Remove Card</button>` : ""}
       </div>
 
       ${fcFlipped ? `
@@ -1014,7 +1276,9 @@ function renderFlashcardsPane() {
           <div class="meta-tag hit" style="margin-bottom:6px;">Optimal Trigger / Rule</div>
           <div style="font-size:0.96rem;line-height:1.55;">${formatStudyRichText(card.back)}</div>
           <div class="btns" style="margin-top:12px;">
-            <button type="button" class="batch-btn" id="fcCopyTrackOneBtn">Copy [TRACK] for This Card</button>
+            <button type="button" class="batch-btn" id="fcSearchKbBtn">Search KB</button>
+            <button type="button" class="idx-btn copy-btn" id="fcAskTutorBtn">Ask Tutor</button>
+            <button type="button" class="batch-btn" id="fcCopyTrackOneBtn">Copy [TRACK]</button>
           </div>
           <div class="sm2-grid" role="group" aria-label="Spaced repetition confidence rating">
             <button type="button" class="sm2-btn sm2-again" data-rate="again"><span>1 · Again</span><span class="sm2-sub">${intervals.again}</span></button>
@@ -1034,6 +1298,28 @@ function renderFlashcardsPane() {
       renderFlashcardsPane();
     };
   }
+  const unflipBtn = document.getElementById("fcUnflipBtn");
+  if (unflipBtn) {
+    unflipBtn.onclick = () => {
+      fcFlipped = false;
+      fcStartMs = Date.now();
+      renderFlashcardsPane();
+    };
+  }
+  const backUndoBtn = document.getElementById("fcBackUndoBtn");
+  if (backUndoBtn) {
+    backUndoBtn.onclick = () => undoLastFlashcardStep();
+  }
+  const removeCustomBtn = document.getElementById("fcRemoveCustomBtn");
+  if (removeCustomBtn) {
+    removeCustomBtn.onclick = () => {
+      removeCustomQuizFlashcardById(card.id);
+      fcHistoryStack = fcHistoryStack.filter(h => h.cardId !== card.id);
+      rebuildFlashcardQueue(false);
+      renderStudioStats();
+      renderFlashcardsPane();
+    };
+  }
   const hintBtn = document.getElementById("fcHintBtn");
   if (hintBtn) {
     hintBtn.onclick = () => {
@@ -1044,12 +1330,46 @@ function renderFlashcardsPane() {
   const skipBtn = document.getElementById("fcNextSkipBtn");
   if (skipBtn) {
     skipBtn.onclick = () => {
+      if (fcQueue.length > 1) {
+        pushFcHistory({ type: "skip", cardId: card.id });
+      }
       const next = fcQueue[(cardIdx + 1) % fcQueue.length];
       fcCurrentId = next.id;
       fcFlipped = false;
       fcHintShown = false;
       fcStartMs = Date.now();
       renderFlashcardsPane();
+    };
+  }
+  const searchKbBtn = document.getElementById("fcSearchKbBtn");
+  if (searchKbBtn) {
+    searchKbBtn.onclick = () => {
+      const qStr = normalizeSearchBridgeQuery(`${card.topic} ${card.front} ${card.hint || ""}`, 7) || card.topic;
+      const validSubj = ["maths", "reasoning", "english", "general-awareness"].includes(card.subject)
+        ? card.subject
+        : "all-study";
+      openKbSearchWithQuery(qStr, { subject: validSubj });
+    };
+  }
+  const askTutorBtn = document.getElementById("fcAskTutorBtn");
+  if (askTutorBtn) {
+    askTutorBtn.onclick = () => {
+      const prompt = buildStudyRemediationPrompt({
+        kind: "flashcard",
+        title: card.topic,
+        subject: card.subjectLabel,
+        front: card.front,
+        back: card.back,
+        hint: card.hint,
+        typeLabel: card.typeLabel,
+        provenance: card.provenance,
+      });
+      const hay = `${card.topic} ${card.subjectLabel}`.toLowerCase();
+      const matchedTopic = (DATA.topics || []).find(t => hay.includes(String(t.title || "").toLowerCase()));
+      openProjectTutorWithSeed({
+        prompt,
+        topicScope: matchedTopic?.topic_key || "",
+      });
     };
   }
   const trackOneBtn = document.getElementById("fcCopyTrackOneBtn");
@@ -1089,6 +1409,9 @@ function renderFlashcardsPane() {
       <span class="queue-item-title">${i + 1}. ${escapeHtml(cleanFront.slice(0, 74))}${cleanFront.length > 74 ? "…" : ""}</span>
       <span class="queue-item-meta">${escapeHtml(qCard.typeLabel)} · ${escapeHtml(tag)}</span>`;
     btn.onclick = () => {
+      if (qCard.id !== card.id) {
+        pushFcHistory({ type: "jump", cardId: card.id });
+      }
       fcCurrentId = qCard.id;
       fcFlipped = false;
       fcHintShown = false;
@@ -1105,6 +1428,15 @@ function rateCurrentFlashcard(rating) {
   if (!fcCurrentId) return;
   const today = todayIso();
   const progress = loadSm2Progress();
+  const hadProgressKey = Object.prototype.hasOwnProperty.call(progress, fcCurrentId);
+  const prevProgressEntry = hadProgressKey && progress[fcCurrentId] ? { ...progress[fcCurrentId] } : null;
+  pushFcHistory({
+    type: "rate",
+    cardId: fcCurrentId,
+    hadProgressKey,
+    prevProgressEntry,
+  });
+
   const nextState = scheduleCardSM2(progress[fcCurrentId], rating, today);
   progress[fcCurrentId] = nextState;
   saveSm2Progress(progress);
@@ -1230,10 +1562,15 @@ function renderQuizPane() {
     </div>
 
     <div class="btns" style="margin-top:14px;">
+      <button type="button" class="batch-btn" id="quizPrevBtn" ${curIdx === 0 ? "disabled" : ""}>&larr; Previous</button>
       ${!isChecked
-        ? `<button type="button" class="primary-btn" id="quizCheckBtn" ${picked ? "" : "disabled"} style="min-height:44px;padding:10px 20px;">Check Answer (Enter)</button>`
+        ? `<button type="button" class="primary-btn" id="quizCheckBtn" ${picked ? "" : "disabled"} style="min-height:44px;padding:10px 20px;">Check Answer (Enter)</button>
+           ${picked ? `<button type="button" class="batch-btn" id="quizClearChoiceBtn">Clear Choice</button>` : ""}`
         : `<button type="button" class="primary-btn" id="quizNextBtn" style="min-height:44px;">${curIdx + 1 < items.length ? "Next Question →" : "Finish & Open Summary"}</button>
-           <button type="button" class="batch-btn" id="quizTrackItemBtn">Copy [TRACK]</button>`}
+           <button type="button" class="batch-btn" id="quizRedoItemBtn">Redo Question</button>
+           <button type="button" class="batch-btn" id="quizTrackItemBtn">Copy [TRACK]</button>
+           <button type="button" class="batch-btn" id="quizSearchKbBtn">Search KB</button>
+           <button type="button" class="idx-btn copy-btn" id="quizAskTutorBtn">Ask Tutor</button>`}
     </div>
 
     ${isChecked ? `
@@ -1248,16 +1585,40 @@ function renderQuizPane() {
           </div>` : ""}
       </div>` : ""}`;
 
-  // Option selection
+  // Option selection (re-clicking selected option deselects)
   stage.querySelectorAll(".opt-btn").forEach(btn => {
     btn.onclick = () => {
       if (quizState.checked[item.id]) return;
-      quizState.answers[item.id] = btn.dataset.opt;
+      if (quizState.answers[item.id] === btn.dataset.opt) {
+        delete quizState.answers[item.id];
+      } else {
+        quizState.answers[item.id] = btn.dataset.opt;
+      }
       saveQuizState();
       flushActiveQuizTiming();
       renderQuizPane();
     };
   });
+
+  const prevBtn = document.getElementById("quizPrevBtn");
+  if (prevBtn) {
+    prevBtn.onclick = () => {
+      if (curIdx <= 0) return;
+      flushActiveQuizTiming();
+      quizCurrentId = items[curIdx - 1].id;
+      renderQuizPane();
+    };
+  }
+
+  const clearChoiceBtn = document.getElementById("quizClearChoiceBtn");
+  if (clearChoiceBtn) {
+    clearChoiceBtn.onclick = () => {
+      if (quizState.checked[item.id]) return;
+      delete quizState.answers[item.id];
+      saveQuizState();
+      renderQuizPane();
+    };
+  }
 
   const checkBtn = document.getElementById("quizCheckBtn");
   if (checkBtn) {
@@ -1278,6 +1639,19 @@ function renderQuizPane() {
     };
   }
 
+  const redoItemBtn = document.getElementById("quizRedoItemBtn");
+  if (redoItemBtn) {
+    redoItemBtn.onclick = () => {
+      delete quizState.checked[item.id];
+      delete quizState.answers[item.id];
+      delete quizState.timings[item.id];
+      quizActiveStartMs = Date.now();
+      saveQuizState();
+      renderStudioStats();
+      renderQuizPane();
+    };
+  }
+
   const trackItemBtn = document.getElementById("quizTrackItemBtn");
   if (trackItemBtn) {
     trackItemBtn.onclick = () => {
@@ -1289,6 +1663,37 @@ function renderQuizPane() {
         action: item.trigger || `Review ${item.label}`,
       });
       copyText(log, trackItemBtn);
+    };
+  }
+
+  const quizSearchKbBtn = document.getElementById("quizSearchKbBtn");
+  if (quizSearchKbBtn) {
+    quizSearchKbBtn.onclick = () => {
+      const qStr = normalizeSearchBridgeQuery(`${item.title} ${item.trigger || item.promptMarkdown}`, 7) || item.title;
+      const validSubj = ["maths", "reasoning", "english", "general-awareness"].includes(item.subject) ? item.subject : "all-study";
+      openKbSearchWithQuery(qStr, { subject: validSubj });
+    };
+  }
+
+  const quizAskTutorBtn = document.getElementById("quizAskTutorBtn");
+  if (quizAskTutorBtn) {
+    quizAskTutorBtn.onclick = () => {
+      const prompt = buildStudyRemediationPrompt({
+        kind: "quiz_item",
+        title: item.title,
+        subject: item.subjectLabel,
+        promptMarkdown: item.promptMarkdown,
+        picked,
+        expected: item.correctKey,
+        thoughtProcess: item.thoughtProcess,
+        trigger: item.trigger,
+      });
+      const hay = `${item.title} ${item.subjectLabel}`.toLowerCase();
+      const matchedTopic = (DATA.topics || []).find(t => hay.includes(String(t.title || "").toLowerCase()));
+      openProjectTutorWithSeed({
+        prompt,
+        topicScope: matchedTopic?.topic_key || "",
+      });
     };
   }
 
@@ -1335,6 +1740,9 @@ function renderQuizPane() {
             </div>
           </div>
           <div class="btns">
+            <button type="button" class="idx-btn copy-btn" id="quizSummaryTutorBtn" ${evalRes.trackLogs.length ? "" : "disabled"}>
+              Drill Weak in Tutor
+            </button>
             <button type="button" class="good-btn" id="copyQuizTrackAllBtn" ${evalRes.trackLogs.length ? "" : "disabled"}>
               Copy Weak/Slow [TRACK] (${evalRes.trackLogs.length})
             </button>
@@ -1367,6 +1775,23 @@ function renderQuizPane() {
     const copyAllBtn = document.getElementById("copyQuizTrackAllBtn");
     if (copyAllBtn && evalRes.trackLogs.length) {
       copyAllBtn.onclick = () => copyText(evalRes.trackLogs.join("\n"), copyAllBtn);
+    }
+    const quizSummaryTutorBtn = document.getElementById("quizSummaryTutorBtn");
+    if (quizSummaryTutorBtn && evalRes.trackLogs.length) {
+      quizSummaryTutorBtn.onclick = () => {
+        const weakDetails = evalRes.details.filter(d => !d.isCorrect || d.isSlow).map(d => {
+          const srcItem = items.find(it => it.id === d.id) || {};
+          return {
+            ...d,
+            label: srcItem.label || d.id,
+            title: srcItem.title || d.id,
+            subjectLabel: srcItem.subjectLabel || "",
+          };
+        });
+        openProjectTutorWithSeed({
+          prompt: buildStudyRemediationPrompt({ kind: "quiz_batch_summary", items: weakDetails }),
+        });
+      };
     }
   } else {
     summaryEl.classList.add("hidden");
@@ -2228,6 +2653,15 @@ function initAndRenderStudio() {
       copyText(lines.join("\n"), btn);
     };
 
+    const studioBackBtn = document.getElementById("studioBackNavBtn");
+    if (studioBackBtn) {
+      studioBackBtn.onclick = () => {
+        const target = backNavState.studioBackTo || "packs";
+        backNavState.studioBackTo = "";
+        switchMode(target);
+      };
+    }
+
     document.getElementById("tabFlashcardsBtn").onclick = () => switchStudioSubMode("flashcards");
     document.getElementById("tabQuizBtn").onclick = () => switchStudioSubMode("quiz");
     const tabCalcBtn = document.getElementById("tabCalcBtn");
@@ -2698,8 +3132,40 @@ function getDecodedFde(entry) {
   return entry._decoded;
 }
 
-function getDecodedShardVecs(vecData) {
-  return prepareShardDocVecs(vecData);
+function createBrowserPipelineAdapters({ includeMiscInGeneral = false, filterIntent = "tutor" } = {}) {
+  return {
+    loadBootstrap: async () => {
+      await ensureSearchBootstrap();
+      const rawGen = getGeneralShardList();
+      return {
+        catalog: catalogObj || { topics: DATA.topics || [] },
+        fdeRouter: fdeRouterObj || { entries: [] },
+        fdeTables: fdeRouterObj ? getMuveraTables() : null,
+        sessions: catalogObj?.sessions || [],
+        allTopics: catalogObj?.topics || DATA.topics || [],
+        generalShards: includeMiscInGeneral ? rawGen : rawGen.filter(s => s?.shard_id !== "misc"),
+      };
+    },
+    loadShards: async (descriptors, { loadVecs }) => {
+      await Promise.all(
+        descriptors.map(async d => {
+          const jobs = [];
+          if (d?.idx_path) jobs.push(fetchJsonCached(d.idx_path));
+          if (loadVecs && d?.vecs_path) jobs.push(fetchJsonCached(d.vecs_path));
+          if (jobs.length) await Promise.all(jobs);
+        })
+      );
+    },
+    getShard: relPath => (relPath ? shardCache[relPath] || null : null),
+    getVecShard: relPath => (relPath ? shardCache[relPath] || null : null),
+    filterCandidates: ({ query: fq, intent, candidates, decision, useVectors, signal }) =>
+      maybeApplyBrowserFinalFilter(fq, candidates, {
+        useVectors,
+        intent: intent || filterIntent,
+        signal,
+        preDecision: decision,
+      }),
+  };
 }
 
 function createLinkedTimeoutSignal(outerSignal, timeoutMs) {
@@ -2968,9 +3434,6 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
   if (mySeq !== searchSeq) return;
 
   const qRaw = activeDocQuery.trim();
-  const qLow = normalizeCommaNumsJs(qRaw.toLowerCase());
-  const qTokObj = tokenizeQuery(qLow);
-  const tokens = qTokObj.allTokens;
   const st = document.getElementById("searchStatusLine");
   const root = document.getElementById("docSearchRoot");
   const banner = document.getElementById("smartBundleBanner");
@@ -2995,220 +3458,59 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     }
   }
 
-  const allTopics = (catalogObj?.topics || DATA.topics || []).filter(t => {
-    if (t.exam && t.exam !== activeExam) return false;
-    if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && t.subject !== activeSearchSubj) return false;
-    return true;
-  });
-
-  const sessLexByTopic = {};
-  if (tokens.length && catalogObj?.sessions?.length) {
-    for (const s of catalogObj.sessions) {
-      const hay = `${s.title} ${(s.keywords || []).join(" ")}`.toLowerCase();
-      let hits = 0;
-      for (const tok of qTokObj.origTokens) {
-        if (hay.includes(tok)) hits++;
-      }
-      if (hits > (sessLexByTopic[s.topic_key] || 0)) sessLexByTopic[s.topic_key] = hits;
-    }
-  }
-
-  const allGenShards = getGeneralShardList();
   const includeMisc = activeSearchSubj === "all" || activeSearchSubj === "miscellaneous";
-  const stage1 = selectStage1Shards({
-    allTopics,
-    generalShards: allGenShards,
-    fdeEntries: fdeRouterObj?.entries || [],
-    fdeTables: queryVecs ? getMuveraTables() : null,
-    queryVecs,
-    qTokObj,
-    sessLexByTopic,
-    topicGraph: catalogObj?.topic_graph || {},
-    activeExam,
-    activeSearchSubj,
-    activeSearchTopicKey,
-    minTopics: 5,
-    maxTopics: 12,
-    includeMisc,
-  });
-
-  const fetchShardsPair = async (topicsList, generalList) => {
-    await Promise.all([
-      ...topicsList.map(async t => {
-        if (t?.idx_path) await fetchJsonCached(t.idx_path);
-        if (queryVecs && t?.vecs_path) await fetchJsonCached(t.vecs_path);
-      }),
-      ...generalList.map(async s => {
-        if (s?.idx_path) await fetchJsonCached(s.idx_path);
-        if (queryVecs && s?.vecs_path) await fetchJsonCached(s.vecs_path);
-      }),
-    ]);
-  };
-
-  await fetchShardsPair(stage1.targetTopics, stage1.targetGeneral);
+  let pipelineOut;
+  try {
+    pipelineOut = await runHybridSearchPipeline(
+      {
+        query: qRaw,
+        filterQuery: qRaw || (photoObj ? "question photo" : ""),
+        activeExam,
+        activeSearchSubj,
+        activeSearchTopicKey,
+        includeMisc,
+        intent: "search",
+        queryVecs,
+        minTopics: 5,
+        maxTopics: 12,
+        maxHopTopics: 3,
+        maxHopGeneral: 2,
+        topKCutoff: 24,
+        maxRefinements: 240,
+        applyEmptyQueryItemCap: true,
+        keepEmptyTokenCandidates: true,
+        filterEnabled: useDeepVectors && Boolean(qRaw || photoObj),
+        cduTopN: 12,
+        maxCdus: 10,
+        maxGroupParts: 3,
+        computeCdus: true,
+        computeConflicts: Boolean(qRaw.trim()),
+        maxConflicts: 3,
+      },
+      {
+        ...createBrowserPipelineAdapters({ includeMiscInGeneral: includeMisc, filterIntent: "search" }),
+        isAborted: () => mySeq !== searchSeq,
+      }
+    );
+  } catch (err) {
+    if (err?.name === "AbortError" || mySeq !== searchSeq) return;
+    throw err;
+  }
   if (mySeq !== searchSeq) return;
 
-  const loadedStage1Shards = [
-    ...stage1.targetTopics.map(t => shardCache[t.idx_path]).filter(Boolean),
-    ...stage1.targetGeneral.map(s => shardCache[s.idx_path]).filter(Boolean),
-  ];
-  const expanded = expandStage1GraphHops({
-    targetTopics: stage1.targetTopics,
-    targetGeneral: stage1.targetGeneral,
+  const {
+    qTokObj,
     allTopics,
-    generalShards: allGenShards,
-    topicGraph: catalogObj?.topic_graph || {},
-    loadedShards: loadedStage1Shards,
-    activeExam,
-    activeSearchSubj,
-    activeSearchTopicKey,
-    includeMisc,
-    maxHopTopics: 3,
-    maxHopGeneral: 2,
-  });
-
-  const extraTopics = expanded.targetTopics.filter(
-    t => !stage1.targetTopics.some(prev => prev.topic_key === t.topic_key)
-  );
-  const extraGeneral = expanded.targetGeneral.filter(
-    s => !stage1.targetGeneral.some(prev => prev.shard_id === s.shard_id)
-  );
-  if (extraTopics.length || extraGeneral.length) {
-    await fetchShardsPair(extraTopics, extraGeneral);
-    if (mySeq !== searchSeq) return;
-  }
-
-  const targetTopics = expanded.targetTopics;
-  const generalShards = expanded.targetGeneral;
-  const graphTopicSet = new Set([...(stage1.graphExpandedTopicKeys || []), ...(expanded.graphExpandedTopicKeys || [])]);
-  const graphGenSet = new Set([...(stage1.graphExpandedGeneralIds || []), ...(expanded.graphExpandedGeneralIds || [])]);
-  const graphEdgeReasons = { ...(stage1.graphEdgeReasons || {}), ...(expanded.graphEdgeReasons || {}) };
-
-  const activePools = [];
-  targetTopics.forEach(t => {
-    if (t?.idx_path) {
-      activePools.push({
-        idxPath: t.idx_path,
-        vecsPath: t.vecs_path || null,
-        viaGraph: graphTopicSet.has(t.topic_key),
-        graphReason: graphEdgeReasons[t.topic_key] || "",
-      });
-    }
-  });
-  generalShards.forEach(s => {
-    if (s?.idx_path) {
-      activePools.push({
-        idxPath: s.idx_path,
-        vecsPath: s.vecs_path || null,
-        viaGraph: graphGenSet.has(s.shard_id),
-        graphReason: graphEdgeReasons[s.shard_id] || "",
-      });
-    }
-  });
-
-  const rawItems = [];
-  const seenPools = new Set();
-  activePools.forEach(({ idxPath, vecsPath, viaGraph, graphReason }) => {
-    if (seenPools.has(idxPath)) return;
-    seenPools.add(idxPath);
-    const idxData = shardCache[idxPath];
-    if (!idxData?.items) return;
-    const vecData = vecsPath ? shardCache[vecsPath] : null;
-    const decodedVecs = queryVecs ? getDecodedShardVecs(vecData) : null;
-    idxData.items.forEach((it, idx) => {
-      if (activeSearchSubj === "all-study" && (it.subject === "miscellaneous" || (it.subject === "distilled" && it.source_subject === "miscellaneous"))) return;
-      if (activeSearchSubj !== "all" && activeSearchSubj !== "all-study" && it.subject !== activeSearchSubj && it.source_subject !== activeSearchSubj) return;
-      rawItems.push({ it, idx, vecData, decodedVecs, viaGraph, graphReason });
-    });
-  });
-
-  const idfMap = {};
-  let avgDocLen = 280;
-  if (rawItems.length) {
-    let sumLen = 0;
-    const df = {};
-    const nItems = Math.max(catalogObj?.total_units || 0, rawItems.length);
-    const globalDf = catalogObj?.global_df || {};
-    rawItems.forEach(({ it }) => {
-      const bm = prepItemBm25(it);
-      sumLen += bm.docLen;
-      if (tokens.length) {
-        tokens.forEach(t => {
-          if (bm.titleWords.has(t) || bm.qWords.has(t) || bm.metaWords.has(t) || bm.bodyWords.has(t)) {
-            df[t] = (df[t] || 0) + 1;
-          }
-        });
-      }
-    });
-    avgDocLen = sumLen / rawItems.length;
-    tokens.forEach(t => {
-      const effDf = Math.max(globalDf[t] || 0, df[t] || 0);
-      idfMap[t] = Math.log((nItems + 1) / (effDf + 0.5)) + 0.5;
-    });
-  }
-
-  const batchEntries = [];
-  rawItems.forEach(({ it, idx, vecData, decodedVecs, viaGraph, graphReason }) => {
-    if (tokens.length === 0 && !queryVecs && it.kind !== "topic_rollup" && it.kind !== "core" && !it.is_kb_pattern) {
-      if (!activeSearchTopicKey && idx > 8) return;
-    }
-    const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
-    const docVecs = (queryVecs && vecData?.p2v?.[idx] && decodedVecs)
-      ? vecData.p2v[idx].map(vi => decodedVecs[vi]).filter(Boolean)
-      : [];
-    batchEntries.push({
-      it,
-      bm: bm.score,
-      lexClauseRisk: bm.lexClauseRisk || 0,
-      hits: bm.hits,
-      matchedQs: bm.matchedQs || [],
-      docVecs,
-      viaGraph,
-      graphReason,
-      forceExact: bm.score > 0,
-    });
-  });
-
-  const qSignWords = queryVecs ? queryVecs.map(packBinarySignWords) : null;
-  const siftBatch = siftMaxScoreBatch(batchEntries, {
-    queryVecs,
-    qSignWords,
-    dim: 256,
-    boundMargin: 0.24,
-    basePruneFloor: 0.24,
-    topKCutoff: 24,
-    maxRefinements: 240,
-    isForceExact: e => e.bm > 0,
-  });
-
-  const rawCandidates = siftBatch.scored
-    .filter(e => !tokens.length || e.bm > 0 || e.chamfer >= 0.36)
-    .map(e => ({
-      it: e.it,
-      bm: e.bm,
-      lexClauseRisk: e.lexClauseRisk || 0,
-      chamfer: e.chamfer,
-      minClauseSim: e.minClauseSim || 0,
-      clauseRisk: e.clauseRisk || 0,
-      hits: e.hits,
-      matchedQs: e.matchedQs,
-      vecReason: e.vecReason || "",
-      spikeFlagged: Boolean(e.spikeFlagged),
-      viaGraph: Boolean(e.viaGraph),
-      graphReason: e.graphReason || "",
-    }));
-
-  let candidates = rrfFuseCandidates(rawCandidates, Boolean(queryVecs), { intent: "search" });
-  let filterInfo = { used: false, reason: "offline_bm25f" };
-  if (useDeepVectors && (qRaw || photoObj) && candidates.length >= 2) {
-    const ff = await maybeApplyBrowserFinalFilter(qRaw || "question photo", candidates, {
-      useVectors: Boolean(queryVecs),
-      intent: "search",
-    });
-    if (mySeq !== searchSeq) return;
-    candidates = ff.candidates;
-    filterInfo = ff;
-  }
+    targetTopics,
+    graphTopicSet,
+    graphGenSet,
+    siftBatch,
+    candidates,
+    filterInfo,
+    coherentUnits: searchCdus,
+    conflicts: searchConflicts,
+  } = pipelineOut;
+  const tokens = qTokObj.allTokens;
 
   lastSearchCandidates = candidates;
   const topTopicKey = candidates[0]?.it?.topic_key || "";
@@ -3369,34 +3671,20 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     return "";
   }
 
-  const searchCdus = stitchCoherentDocumentUnits(candidates.slice(0, 12), candidates, {
-    maxUnits: 10,
-    maxGroupParts: 3,
-  });
   const cduByUrl = new Map();
   searchCdus.forEach(u => {
     if (!u.isCoherentUnit) return;
     u.urls.forEach(url => cduByUrl.set(url, u));
   });
 
-  if (qRaw.trim().length > 0 && candidates.length >= 2) {
-    const conflictInputs = candidates.slice(0, 12).map((c, idx) => ({
-      id: c.it?.url || `${c.it?.doc_id || "res"}#${c.it?.part_idx || idx}`,
-      title: c.it?.title || c.it?.session || "Study Unit",
-      date: c.it?.date || "",
-      matchedQs: c.matchedQs,
-      it: c.it,
-    }));
-    const searchConflicts = detectCrossSourceContradictions(conflictInputs, qRaw, { maxConflicts: 3 });
-    if (searchConflicts.length) {
-      const cBanner = document.createElement("div");
-      cBanner.className = "conflict-banner";
-      cBanner.innerHTML = `
-        <div class="title" style="color:var(--warn-text);">Cross-Source Evidence Divergence (${searchConflicts.length})</div>
-        <div class="meta">Different study sources quote distinct figures for related conditions — verify date/scope before locking an answer:</div>
-        ${searchConflicts.map(cf => `<div class="conflict-item"><span class="meta-tag warn">${escapeHtml(cf.topicLabel)}</span> · ${escapeHtml(cf.recencyNote)}</div>`).join("")}`;
-      root.appendChild(cBanner);
-    }
+  if (searchConflicts.length) {
+    const cBanner = document.createElement("div");
+    cBanner.className = "conflict-banner";
+    cBanner.innerHTML = `
+      <div class="title" style="color:var(--warn-text);">Cross-Source Evidence Divergence (${searchConflicts.length})</div>
+      <div class="meta">Different study sources quote distinct figures for related conditions — verify date/scope before locking an answer:</div>
+      ${searchConflicts.map(cf => `<div class="conflict-item"><span class="meta-tag warn">${escapeHtml(cf.topicLabel)}</span> · ${escapeHtml(cf.recencyNote)}</div>`).join("")}`;
+    root.appendChild(cBanner);
   }
 
   if (qTokObj.origTokens.length) {
@@ -3713,6 +4001,69 @@ async function runAiStudioRouter() {
 }
 
 // =========================================================================
+// Cross-Tab Search & Project Tutor Remediation Bridges
+// =========================================================================
+function openKbSearchWithQuery(query = "", { subject = "all-study", topicKey = "", runDeep = false } = {}) {
+  if (searchDebounce) {
+    clearTimeout(searchDebounce);
+    searchDebounce = null;
+  }
+  activeDocQuery = String(query || "").trim();
+  activeSearchSubj = subject || "all-study";
+  activeSearchTopicKey = topicKey || "";
+  const box = document.getElementById("docSearchBox");
+  if (box) box.value = activeDocQuery;
+  switchMode("search");
+  if (runDeep && activeDocQuery) {
+    setTimeout(() => void runHybridSearch(true), 60);
+  }
+}
+
+async function openProjectTutorWithSeed({ prompt = "", topicScope = "", preferArtifact = false } = {}) {
+  switchMode("tutor");
+  const cleanPrompt = String(prompt || "").trim();
+  const { threads, activeId } = getTutorThreadsState();
+  let targetThread = threads.find(t => t.id === activeId) || threads[0];
+  if (targetThread && getRunningThreadIdSet(threads).has(targetThread.id)) {
+    targetThread = threads.find(t => !getRunningThreadIdSet(threads).has(t.id)) || targetThread;
+  }
+
+  let resolvedScope = String(topicScope || "").trim();
+  if (resolvedScope && !(DATA.topics || []).some(t => t.topic_key === resolvedScope)) {
+    resolvedScope = "";
+  }
+  if (targetThread && resolvedScope) {
+    targetThread.topicScope = resolvedScope;
+    saveProjectThreads(threads, targetThread.id);
+  } else if (targetThread) {
+    saveProjectThreads(threads, targetThread.id);
+  }
+
+  const scopeSel = document.getElementById("tutorTopicScope");
+  if (scopeSel && resolvedScope) {
+    scopeSel.value = resolvedScope;
+  }
+  const artCheck = document.getElementById("tutorArtifactModeCheck");
+  if (artCheck && preferArtifact) {
+    artCheck.checked = true;
+  }
+  const inputBox = document.getElementById("tutorInputBox");
+  if (inputBox) {
+    inputBox.value = cleanPrompt;
+    inputBox.focus();
+    inputBox.setSelectionRange(cleanPrompt.length, cleanPrompt.length);
+  }
+  renderTutorSidebar();
+  renderTutorConversation();
+  tutorDynamicController.invalidate();
+  await tutorDynamicController.onDraftChange(cleanPrompt, {
+    topicScope: resolvedScope || getTutorTopicScopeValue(),
+    pinSig: getTutorPinSignature(),
+    immediate: true,
+  });
+}
+
+// =========================================================================
 // Semantic Clusters & Journey
 // =========================================================================
 function renderSemantic() {
@@ -3739,16 +4090,37 @@ function renderSemantic() {
           <div class="meta tabular"><span class="meta-tag accent">${c.size} docs</span><span class="meta-sep">·</span>Folders: ${escapeHtml(c.subjects.join(", "))}<br>Concepts: ${escapeHtml(c.concepts.slice(0, 6).join(", "))}</div>
         </div>
         <div class="btns">
+          <button type="button" class="batch-btn sem-search-btn">Search KB</button>
+          <button type="button" class="idx-btn copy-btn sem-tutor-btn">Ask Tutor</button>
           <button type="button" class="copy-btn">Copy Cluster</button>
-          <button type="button" class="idx-btn copy-btn">Copy Cluster+Sources</button>
+          <button type="button" class="batch-btn copy-btn">Copy Cluster+Sources</button>
         </div>
       </div>`;
-    const btns = card.querySelectorAll("button");
-    btns[0].onclick = () => copyText(c.url + "\n\n" + PROMPT_LINE, btns[0]);
-    btns[1].onclick = () => {
+    const searchBtn = card.querySelector(".sem-search-btn");
+    const tutorBtn = card.querySelector(".sem-tutor-btn");
+    const copyBtns = card.querySelectorAll(".copy-btn:not(.sem-tutor-btn)");
+    searchBtn.onclick = () => {
+      const qStr = normalizeSearchBridgeQuery(`${c.label} ${(c.concepts || []).slice(0, 4).join(" ")}`, 7) || c.label;
+      const singleSubj = c.subjects?.length === 1 && ["maths", "reasoning", "english", "general-awareness"].includes(c.subjects[0])
+        ? c.subjects[0]
+        : "all-study";
+      openKbSearchWithQuery(qStr, { subject: singleSubj });
+    };
+    tutorBtn.onclick = () => {
+      openProjectTutorWithSeed({
+        prompt: buildStudyRemediationPrompt({
+          kind: "semantic_cluster",
+          title: c.label,
+          subject: (c.subjects || []).join(", "),
+          concepts: c.concepts || [],
+        }),
+      });
+    };
+    copyBtns[0].onclick = () => copyText(c.url + "\n\n" + PROMPT_LINE, copyBtns[0]);
+    copyBtns[1].onclick = () => {
       const cUrls = c.urls && c.urls.length ? c.urls : [c.url];
       const all = Array.from(new Set([...cUrls, ...(c.source_pack_urls || [])])).slice(0, MAX_URLS);
-      copyText(all.join("\n") + "\n\n" + PROMPT_LINE, btns[1]);
+      copyText(all.join("\n") + "\n\n" + PROMPT_LINE, copyBtns[1]);
     };
     root.appendChild(card);
   });
@@ -3804,16 +4176,104 @@ function renderJourney() {
 
   const wt = document.getElementById("weakTopicsBox");
   wt.innerHTML = mergedTopTopics.length
-    ? mergedTopTopics.map(([k, v]) => `<span class="meta-tag">${escapeHtml(k)} (${v}x)</span>`).join(`<span class="meta-sep">·</span>`)
+    ? `<div class="tabs" style="margin:0;">${mergedTopTopics
+        .map(
+          ([k, v]) =>
+            `<button type="button" class="chip journey-weak-chip" data-topic="${escapeHtml(k)}" title="Search KB for ${escapeHtml(k)}">${escapeHtml(k)} (${v}x)</button>`
+        )
+        .join("")}</div>`
     : `<div class="meta">No [TRACK | ...] or implicit cognitive traps logged yet. Use Project Tutor, Studio Flashcards, or Daily Brief Quiz to capture [TRACK] entries.</div>`;
 
+  wt.querySelectorAll(".journey-weak-chip").forEach(btn => {
+    btn.onclick = () => {
+      const topicRaw = btn.dataset.topic || "";
+      const qStr = normalizeSearchBridgeQuery(topicRaw, 6) || topicRaw;
+      openKbSearchWithQuery(qStr);
+    };
+  });
+
   const mt = document.getElementById("mistakesTable");
-  mt.innerHTML = "<tr><th>Date</th><th>Subject / Topic</th><th>Error</th><th>Drill</th></tr>" +
+  const mtCard = mt?.closest(".card");
+  if (mtCard) {
+    let localBar = document.getElementById("journeyLocalTracksBar");
+    if (localTracks.length) {
+      if (!localBar) {
+        localBar = document.createElement("div");
+        localBar.id = "journeyLocalTracksBar";
+        localBar.className = "row";
+        localBar.style.marginBottom = "8px";
+        mtCard.insertBefore(localBar, mt);
+      }
+      localBar.innerHTML = `
+        <span class="meta tabular">${localTracks.length} local [TRACK] entr${localTracks.length === 1 ? "y" : "ies"} saved in browser</span>
+        <button type="button" class="batch-btn" id="journeyClearLocalTracksBtn">Clear Local [TRACK] (${localTracks.length})</button>`;
+      const clearLocalBtn = document.getElementById("journeyClearLocalTracksBtn");
+      if (clearLocalBtn) {
+        clearLocalBtn.onclick = () => {
+          safeSet(SAVED_TRACKS_KEY, "[]");
+          renderJourney();
+        };
+      }
+    } else if (localBar) {
+      localBar.remove();
+    }
+  }
+
+  mt.innerHTML = "<tr><th>Date</th><th>Subject / Topic</th><th>Error</th><th>Drill</th><th>Actions</th></tr>" +
     (allMistakes.length
-      ? allMistakes.slice(0, 45).map(m =>
-          `<tr><td class="tabular">${escapeHtml(m.date)}${m.local ? ' <span class="meta-tag hit">LOCAL</span>' : ""}</td><td><strong>${escapeHtml(m.subject)}</strong> · ${escapeHtml(m.topic)}</td><td>${escapeHtml(m.error)}</td><td>${escapeHtml(m.action)}</td></tr>`
+      ? allMistakes.slice(0, 45).map((m, idx) =>
+          `<tr>
+            <td class="tabular">${escapeHtml(m.date)}${m.local ? ' <span class="meta-tag hit">LOCAL</span>' : ""}</td>
+            <td><strong>${escapeHtml(m.subject)}</strong> · ${escapeHtml(m.topic)}</td>
+            <td>${escapeHtml(m.error)}</td>
+            <td>${escapeHtml(m.action)}</td>
+            <td><div class="btns" style="gap:4px;">
+              <button type="button" class="batch-btn journey-search-mistake" data-idx="${idx}">Search</button>
+              <button type="button" class="idx-btn copy-btn journey-tutor-mistake" data-idx="${idx}">Drill</button>
+              ${m.local && m.raw ? `<button type="button" class="batch-btn journey-del-track" data-raw="${escapeHtml(m.raw)}" aria-label="Remove tracked entry">Remove</button>` : ""}
+            </div></td>
+          </tr>`
         ).join("")
-      : "<tr><td colspan='4' class='meta'>Pending first tracked mistake.</td></tr>");
+      : "<tr><td colspan='5' class='meta'>Pending first tracked mistake.</td></tr>");
+
+  mt.querySelectorAll(".journey-search-mistake").forEach(btn => {
+    btn.onclick = () => {
+      const m = allMistakes[Number(btn.dataset.idx)];
+      if (!m) return;
+      const qStr = normalizeSearchBridgeQuery(`${m.topic} ${m.error}`, 7) || m.topic;
+      openKbSearchWithQuery(qStr);
+    };
+  });
+
+  mt.querySelectorAll(".journey-tutor-mistake").forEach(btn => {
+    btn.onclick = () => {
+      const m = allMistakes[Number(btn.dataset.idx)];
+      if (!m) return;
+      const hay = `${m.subject} ${m.topic}`.toLowerCase();
+      const matchedTopic = (DATA.topics || []).find(t => hay.includes(String(t.title || "").toLowerCase()));
+      openProjectTutorWithSeed({
+        prompt: buildStudyRemediationPrompt({
+          kind: "weak_radar",
+          title: m.topic,
+          subject: m.subject,
+          error: m.error,
+          action: m.action,
+        }),
+        topicScope: matchedTopic?.topic_key || "",
+      });
+    };
+  });
+
+  mt.querySelectorAll(".journey-del-track").forEach(btn => {
+    btn.onclick = () => {
+      const raw = btn.dataset.raw || "";
+      const { nextEntries, removedEntry } = removeSavedTrackEntry(loadSavedTrackEntries(), raw);
+      if (removedEntry) {
+        safeSet(SAVED_TRACKS_KEY, JSON.stringify(nextEntries));
+        renderJourney();
+      }
+    };
+  });
 
   const mkt = document.getElementById("mocksTable");
   mkt.innerHTML = "<tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>%ile</th><th>Weakest</th></tr>" +
@@ -3860,6 +4320,76 @@ let tutorLibFilter = "all";
 let tutorLibOrigin = "all";
 let tutorLibQuery = "";
 let tutorLibPreviewItemId = "";
+let activeArtifactBridgeNonce = "";
+let activeArtifactIframe = null;
+let artifactQuizTimerHandle = null;
+let mcpConnectors = [];
+let mcpResources = [];
+let mcpRuntimeMode = "express";
+let mcpLoadedOnce = false;
+let mcpAddOpen = false;
+let mcpLoadError = "";
+let tutorUndoEntry = null;
+let tutorUndoTimer = null;
+
+function clearTutorUndoBanner() {
+  if (tutorUndoTimer) {
+    clearTimeout(tutorUndoTimer);
+    tutorUndoTimer = null;
+  }
+  tutorUndoEntry = null;
+  const banner = document.getElementById("tutorUndoBanner");
+  if (banner) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+  }
+}
+
+function showTutorUndoBanner({ label, onUndo, durationMs = 18000 } = {}) {
+  const banner = document.getElementById("tutorUndoBanner");
+  if (!banner || !label || typeof onUndo !== "function") return;
+  if (tutorUndoTimer) {
+    clearTimeout(tutorUndoTimer);
+    tutorUndoTimer = null;
+  }
+  tutorUndoEntry = { label, onUndo };
+  banner.classList.remove("hidden");
+  banner.innerHTML = "";
+
+  const textEl = document.createElement("span");
+  textEl.textContent = label;
+  const btns = document.createElement("div");
+  btns.className = "btns";
+
+  const undoBtn = document.createElement("button");
+  undoBtn.type = "button";
+  undoBtn.className = "primary-btn";
+  undoBtn.id = "tutorUndoActionBtn";
+  undoBtn.textContent = "Undo";
+  undoBtn.onclick = () => {
+    const fn = tutorUndoEntry?.onUndo;
+    clearTutorUndoBanner();
+    if (typeof fn === "function") fn();
+  };
+
+  const dismissBtn = document.createElement("button");
+  dismissBtn.type = "button";
+  dismissBtn.className = "batch-btn";
+  dismissBtn.id = "tutorUndoDismissBtn";
+  dismissBtn.textContent = "Dismiss";
+  dismissBtn.onclick = () => clearTutorUndoBanner();
+
+  btns.appendChild(undoBtn);
+  btns.appendChild(dismissBtn);
+  banner.appendChild(textEl);
+  banner.appendChild(btns);
+
+  if (durationMs > 0) {
+    tutorUndoTimer = setTimeout(() => {
+      clearTutorUndoBanner();
+    }, durationMs);
+  }
+}
 
 // Phase 8: Cloudflare Edge Cloud Sync, WebSocket, Pinning, Alerts, Reminders, Share & Split View
 const LOCAL_NOTIFS_KEY = "ai_kb_local_notifications_v1";
@@ -4166,6 +4696,7 @@ function renderTutorRoutingPopover() {
       wsStatusEl.textContent = `Cloud synced · Rev ${edgeRevision}${edgeVaultConnected ? " · B2 Vault ready" : ""}`;
     }
   }
+  renderMcpSection();
 }
 
 function loadProjectInstructions() {
@@ -4237,8 +4768,38 @@ function loadCustomArtifacts() {
 }
 
 function saveCustomArtifacts(list) {
-  safeSet(PROJECT_ARTIFACTS_KEY, JSON.stringify(list.slice(0, 30)));
+  safeSet(PROJECT_ARTIFACTS_KEY, JSON.stringify((Array.isArray(list) ? list : []).slice(0, 36)));
   scheduleEdgeWorkspaceSync();
+}
+
+function loadArtifactStates() {
+  try {
+    const raw = JSON.parse(safeGet(PROJECT_ARTIFACT_STATES_KEY, "{}"));
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveArtifactStates(map) {
+  const entries = Object.entries(map && typeof map === "object" ? map : {}).slice(0, 40);
+  safeSet(PROJECT_ARTIFACT_STATES_KEY, JSON.stringify(Object.fromEntries(entries)));
+  scheduleEdgeWorkspaceSync();
+}
+
+function getArtifactState(artifactId) {
+  if (!artifactId) return {};
+  const all = loadArtifactStates();
+  return all[artifactId] && typeof all[artifactId] === "object" ? all[artifactId] : {};
+}
+
+function setArtifactState(artifactId, patch = {}) {
+  if (!artifactId) return {};
+  const all = loadArtifactStates();
+  const prev = all[artifactId] && typeof all[artifactId] === "object" ? all[artifactId] : {};
+  all[artifactId] = { ...prev, ...patch };
+  saveArtifactStates(all);
+  return all[artifactId];
 }
 
 function getAllWorkspaceArtifacts() {
@@ -4337,6 +4898,10 @@ function applyMergedCloudPayloadToLocal(cloud = {}) {
     }
     tutorBtwEphemeral = Boolean(merged.btwEphemeral);
     safeSet(PROJECT_BTW_MODE_KEY, tutorBtwEphemeral ? "1" : "0");
+    if (cloud.artifactStates && typeof cloud.artifactStates === "object" && !Array.isArray(cloud.artifactStates)) {
+      const mergedStates = { ...loadArtifactStates(), ...cloud.artifactStates };
+      safeSet(PROJECT_ARTIFACT_STATES_KEY, JSON.stringify(mergedStates));
+    }
 
     tutorThreadsCache = null;
     saveProjectThreads(merged.threads, merged.activeThreadId);
@@ -4414,6 +4979,7 @@ async function pushEdgeWorkspaceSync({ force = false, silent = true } = {}) {
         threads,
         replaceThreads: true,
         artifacts: loadCustomArtifacts(),
+        artifactStates: loadArtifactStates(),
       };
     };
 
@@ -4557,7 +5123,7 @@ function handleEdgeWsMessage(raw) {
     return;
   }
 
-  if (msg.type === "job_meta" || msg.type === "job_chunk" || msg.type === "job_done" || msg.type === "job_error" || msg.type === "job_cancelled") {
+  if (msg.type === "job_meta" || msg.type === "job_chunk" || msg.type === "job_done" || msg.type === "job_error" || msg.type === "job_cancelled" || msg.type === "job_waiting_approval") {
     const jobId = msg.jobId;
     if (!jobId) return;
     const threads = loadProjectThreads();
@@ -4568,6 +5134,8 @@ function handleEdgeWsMessage(raw) {
 
     const status = msg.type === "job_done"
       ? "done"
+      : msg.type === "job_waiting_approval"
+      ? "waiting_approval"
       : msg.type === "job_error"
       ? "error"
       : msg.type === "job_cancelled"
@@ -4585,6 +5153,8 @@ function handleEdgeWsMessage(raw) {
       effectiveThinkingLevel: msg.effectiveThinkingLevel || targetNode.effectiveThinkingLevel,
       toolCalls: msg.toolCalls,
       addedSources: msg.addedSources,
+      pendingToolAction: msg.pendingToolAction || null,
+      clarification: msg.clarification || null,
     };
 
     const isActive = getTutorThreadsState().activeId === th.id;
@@ -4721,6 +5291,7 @@ async function unlockAndSyncEdgeWorkspace(rawToken = "") {
     await connectEdgeWebSocket();
     await pushEdgeWorkspaceSync({ force: false, silent: true });
     setEdgeAuthNotice(`Unlocked · Synced with ${endpoints.origin} (rev ${edgeRevision}).`, "ok");
+    await loadMcpConnectors({ quiet: true });
     await renderTutorAll();
     resumePendingBackgroundJobs({ forcePollNow: true });
   } catch (err) {
@@ -4746,9 +5317,358 @@ function lockEdgeWorkspace() {
   edgeNotifications = loadLocalNotifications();
   edgeReminders = loadLocalReminders();
   setEdgeAuthNotice("Cloud sync locked · Token cleared from memory.", "info");
+  void loadMcpConnectors({ quiet: true });
   renderTutorRoutingPopover();
   refreshTutorStatusSummary();
   renderTutorAlertsUi();
+}
+
+// =========================================================================
+// Phase 9: Connectors & MCP Management Helpers (Express + Edge Parity)
+// =========================================================================
+
+function getMcpApiEndpoints() {
+  const endpoints = getEdgeEndpoints();
+  if (edgeWorkspaceUnlocked && edgeWorkspaceToken && endpoints?.mcpConnectorsUrl) {
+    return {
+      runtime: "worker",
+      useEdge: true,
+      connectorsUrl: endpoints.mcpConnectorsUrl,
+      refreshUrl: endpoints.mcpRefreshUrl,
+      toggleUrl: endpoints.mcpToggleUrl,
+      deleteUrl: endpoints.mcpDeleteUrl,
+      readResourceUrl: endpoints.mcpReadResourceUrl,
+    };
+  }
+  if (window.location.protocol === "file:") return null;
+  return {
+    runtime: "express",
+    useEdge: false,
+    connectorsUrl: resolveSiteUrl("api/mcp/connectors"),
+    refreshUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}/refresh`),
+    toggleUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}/toggle`),
+    deleteUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}`),
+    readResourceUrl: resolveSiteUrl("api/mcp/resources/read"),
+  };
+}
+
+async function mcpFetchJson(url, opts = {}, useEdge = false) {
+  if (useEdge) return edgeFetchJson(url, opts);
+  const resp = await fetch(url, { cache: "no-store", ...opts });
+  const data = await resp.json().catch(() => ({}));
+  return { ok: resp.ok, status: resp.status, data };
+}
+
+function rebuildFlattenedMcpResources() {
+  const flat = [];
+  for (const conn of mcpConnectors) {
+    if (!conn || !conn.enabled || !Array.isArray(conn.resources)) continue;
+    for (const r of conn.resources) {
+      if (!r || !r.uri) continue;
+      flat.push({
+        serverId: conn.id,
+        serverName: conn.name,
+        runtime: mcpRuntimeMode,
+        uri: r.uri,
+        name: r.name || r.uri,
+        description: r.description || "",
+        mimeType: r.mimeType || "text/plain",
+      });
+    }
+  }
+  mcpResources = flat;
+}
+
+async function loadMcpConnectors({ quiet = true } = {}) {
+  const api = getMcpApiEndpoints();
+  if (!api) {
+    mcpConnectors = [];
+    mcpResources = [];
+    mcpLoadedOnce = true;
+    mcpLoadError = "MCP connectors require Express server or unlocked Cloudflare Worker.";
+    renderMcpSection();
+    return [];
+  }
+  try {
+    const res = await mcpFetchJson(api.connectorsUrl, { method: "GET" }, api.useEdge);
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    const list = Array.isArray(res.data?.connectors) ? res.data.connectors : [];
+    mcpConnectors = list.map(c => normalizeMcpConnectorPublic(c)).filter(Boolean);
+    mcpRuntimeMode = res.data?.runtime || api.runtime;
+    mcpLoadedOnce = true;
+    mcpLoadError = "";
+    rebuildFlattenedMcpResources();
+  } catch (err) {
+    mcpLoadedOnce = true;
+    if (!quiet) mcpLoadError = err?.message || "Failed to load MCP connectors.";
+  }
+  renderMcpSection();
+  if (tutorLibraryOpen) renderTutorLibraryHub();
+  return mcpConnectors;
+}
+
+function setMcpFormNotice(msg = "", kind = "info") {
+  const el = document.getElementById("tutorMcpFormNotice");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+function renderMcpSection() {
+  const summaryEl = document.getElementById("tutorMcpSummary");
+  const listEl = document.getElementById("tutorMcpList");
+  const addForm = document.getElementById("tutorMcpAddForm");
+  const addBtn = document.getElementById("tutorMcpToggleAddBtn");
+  const transportSel = document.getElementById("tutorMcpTransportSelect");
+  const httpFields = document.getElementById("tutorMcpHttpFields");
+  const stdioFields = document.getElementById("tutorMcpStdioFields");
+
+  if (addForm) addForm.classList.toggle("hidden", !mcpAddOpen);
+  if (addBtn) addBtn.setAttribute("aria-expanded", mcpAddOpen ? "true" : "false");
+
+  const api = getMcpApiEndpoints();
+  if (transportSel) {
+    const stdioOpt = transportSel.querySelector('option[value="stdio"]');
+    if (stdioOpt) {
+      stdioOpt.disabled = Boolean(api?.useEdge);
+      stdioOpt.textContent = api?.useEdge ? "Local stdio (Express only)" : "Local stdio (Express)";
+    }
+    if (api?.useEdge && transportSel.value === "stdio") transportSel.value = "http";
+    const isStdio = transportSel.value === "stdio";
+    if (httpFields) httpFields.classList.toggle("hidden", isStdio);
+    if (stdioFields) stdioFields.classList.toggle("hidden", !isStdio);
+  }
+
+  const totalTools = mcpConnectors.reduce((acc, c) => acc + (c.enabled ? (c.tools?.length || 0) : 0), 0);
+  const enabledCount = mcpConnectors.filter(c => c.enabled).length;
+  if (summaryEl) {
+    if (mcpLoadError) {
+      summaryEl.textContent = mcpLoadError;
+      summaryEl.className = "meta err-txt tabular";
+    } else if (!mcpLoadedOnce) {
+      summaryEl.textContent = "Loading active MCP connectors...";
+      summaryEl.className = "meta tabular";
+    } else {
+      const rtLabel = mcpRuntimeMode === "worker" ? "Cloudflare Worker" : "Express";
+      summaryEl.className = "meta tabular";
+      summaryEl.textContent = `${enabledCount}/${mcpConnectors.length} active (${rtLabel}) · ${totalTools} tools (cap ${MCP_MAX_TOOLS_PER_TURN}/turn) · ${mcpResources.length} resources`;
+    }
+  }
+
+  if (!listEl) return;
+  listEl.innerHTML = "";
+  if (!mcpConnectors.length) {
+    const empty = document.createElement("div");
+    empty.className = "meta";
+    empty.textContent = mcpLoadedOnce
+      ? "No MCP connectors configured yet. Click + Add Connector above to connect an external tool server."
+      : "Connecting to MCP registry...";
+    listEl.appendChild(empty);
+    return;
+  }
+
+  mcpConnectors.forEach(conn => {
+    const card = document.createElement("div");
+    card.className = "tutor-mcp-card" + (conn.enabled ? "" : " disabled");
+    card.dataset.mcpId = conn.id;
+
+    const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
+    const scopeParts = [];
+    if (roles.includes("coordinator")) scopeParts.push("Coord");
+    if (roles.includes("worker")) scopeParts.push("Workers");
+    const policyLabel = (conn.writePolicy === "deny" || conn.writePolicy === "read_only") ? "Read-only" : "Ask writes";
+    const statusCls = conn.status === "error" ? "err" : (conn.enabled ? "hit" : "");
+    const statusText = conn.enabled ? (conn.status || "ready") : "disabled";
+    const isBuiltIn = Boolean(conn.builtIn || conn.transport === "builtin");
+
+    card.innerHTML = `
+      <div>
+        <div class="tutor-mcp-card-head">
+          <div class="tutor-mcp-card-title">${escapeHtml(conn.name)}</div>
+          <span class="meta-tag ${statusCls}">${escapeHtml(statusText)}</span>
+        </div>
+        <div class="tutor-mcp-card-meta tabular">
+          <span>${escapeHtml(conn.transport)}</span>
+          <span>·</span>
+          <span>${conn.tools.length} tools</span>
+          <span>·</span>
+          <span>${conn.resources.length} res</span>
+          <span>·</span>
+          <span>${escapeHtml(scopeParts.join("+") || "None")}</span>
+          <span>·</span>
+          <span>${escapeHtml(policyLabel)}</span>
+        </div>
+        ${conn.lastError ? `<div class="meta err-txt" style="margin-top:4px;">${escapeHtml(conn.lastError)}</div>` : ""}
+      </div>
+      <div class="tutor-mcp-card-actions"></div>`;
+
+    const actRow = card.querySelector(".tutor-mcp-card-actions");
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "batch-btn";
+    toggleBtn.textContent = conn.enabled ? "Disable" : "Enable";
+    toggleBtn.onclick = () => void handleToggleMcpConnector(conn.id, { enabled: !conn.enabled });
+    actRow.appendChild(toggleBtn);
+
+    const refreshBtn = document.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.className = "batch-btn";
+    refreshBtn.textContent = "Refresh";
+    refreshBtn.onclick = () => void handleRefreshMcpConnector(conn.id, refreshBtn);
+    actRow.appendChild(refreshBtn);
+
+    if (!isBuiltIn) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "rec-btn";
+      delBtn.textContent = "Remove";
+      delBtn.onclick = () => void handleDeleteMcpConnector(conn.id);
+      actRow.appendChild(delBtn);
+    }
+
+    listEl.appendChild(card);
+  });
+}
+
+async function handleToggleMcpConnector(id, patch) {
+  const api = getMcpApiEndpoints();
+  if (!api) return;
+  try {
+    const res = await mcpFetchJson(api.toggleUrl(id), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }, api.useEdge);
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    await loadMcpConnectors({ quiet: false });
+  } catch (err) {
+    mcpLoadError = err?.message || "Failed to update connector.";
+    renderMcpSection();
+  }
+}
+
+async function handleRefreshMcpConnector(id, btnEl = null) {
+  const api = getMcpApiEndpoints();
+  if (!api) return;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Refreshing...";
+  }
+  try {
+    const res = await mcpFetchJson(api.refreshUrl(id), { method: "POST" }, api.useEdge);
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    await loadMcpConnectors({ quiet: false });
+  } catch (err) {
+    mcpLoadError = err?.message || "Refresh failed.";
+    renderMcpSection();
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = "Refresh";
+    }
+  }
+}
+
+async function handleDeleteMcpConnector(id) {
+  const api = getMcpApiEndpoints();
+  if (!api) return;
+  try {
+    const res = await mcpFetchJson(api.deleteUrl(id), { method: "DELETE" }, api.useEdge);
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    await loadMcpConnectors({ quiet: false });
+  } catch (err) {
+    mcpLoadError = err?.message || "Failed to delete connector.";
+    renderMcpSection();
+  }
+}
+
+async function handleAddMcpConnector() {
+  const api = getMcpApiEndpoints();
+  if (!api) {
+    setMcpFormNotice("Server or unlocked Cloudflare Worker required for MCP connectors.", "err");
+    return;
+  }
+  const name = document.getElementById("tutorMcpNameInput")?.value.trim() || "";
+  const rawTransport = document.getElementById("tutorMcpTransportSelect")?.value || "http";
+  const transport = rawTransport === "stdio" ? "stdio" : "streamable_http";
+  const rawPolicy = document.getElementById("tutorMcpPolicySelect")?.value || "ask";
+  const writePolicy = (rawPolicy === "read_only" || rawPolicy === "deny") ? "deny" : "ask";
+  const allowCoordinator = Boolean(document.getElementById("tutorMcpCoordCheck")?.checked);
+  const allowWorker = Boolean(document.getElementById("tutorMcpWorkerCheck")?.checked);
+  const enabledRoles = [];
+  if (allowCoordinator) enabledRoles.push("coordinator");
+  if (allowWorker) enabledRoles.push("worker");
+
+  if (!name) {
+    setMcpFormNotice("Enter a connector name first.", "err");
+    return;
+  }
+
+  const payload = {
+    name,
+    transport,
+    writePolicy,
+    enabledRoles: enabledRoles.length ? enabledRoles : ["coordinator", "worker"],
+    enabled: true,
+  };
+
+  if (transport === "streamable_http") {
+    const endpoint = document.getElementById("tutorMcpEndpointInput")?.value.trim() || "";
+    const check = validateMcpEndpointUrl(endpoint, { allowLocalhost: !api.useEdge });
+    if (!check.ok) {
+      setMcpFormNotice(check.error, "err");
+      return;
+    }
+    payload.endpoint = check.url;
+    const tok = document.getElementById("tutorMcpAuthInput")?.value.trim() || "";
+    if (tok) payload.authToken = tok;
+  } else {
+    const cmd = document.getElementById("tutorMcpCommandInput")?.value.trim() || "";
+    const argsRaw = document.getElementById("tutorMcpArgsInput")?.value.trim() || "";
+    const argsList = argsRaw ? argsRaw.split(/\s+/).filter(Boolean) : [];
+    const check = validateStdioCommand(cmd, argsList);
+    if (!check.ok) {
+      setMcpFormNotice(check.error, "err");
+      return;
+    }
+    payload.command = check.command;
+    payload.args = check.args;
+  }
+
+  const saveBtn = document.getElementById("tutorMcpSaveBtn");
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Connecting...";
+  }
+  setMcpFormNotice("Running MCP initialize & tool discovery...", "info");
+  try {
+    const res = await mcpFetchJson(api.connectorsUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }, api.useEdge);
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    if (document.getElementById("tutorMcpNameInput")) document.getElementById("tutorMcpNameInput").value = "";
+    if (document.getElementById("tutorMcpEndpointInput")) document.getElementById("tutorMcpEndpointInput").value = "";
+    if (document.getElementById("tutorMcpAuthInput")) document.getElementById("tutorMcpAuthInput").value = "";
+    if (document.getElementById("tutorMcpCommandInput")) document.getElementById("tutorMcpCommandInput").value = "";
+    if (document.getElementById("tutorMcpArgsInput")) document.getElementById("tutorMcpArgsInput").value = "";
+    setMcpFormNotice("Connected and discovered tools & resources.", "ok");
+    mcpAddOpen = false;
+    await loadMcpConnectors({ quiet: false });
+  } catch (err) {
+    setMcpFormNotice(err?.message || "Failed to connect MCP server.", "err");
+  } finally {
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Connect & Discover";
+    }
+  }
 }
 
 async function triggerEdgeVaultSnapshot() {
@@ -4823,6 +5743,11 @@ function renderTutorAlertsUi() {
       : "No alerts yet. Fired reminders and background worker completions appear here.";
   }
 
+  const clearAllBtn = document.getElementById("tutorNotifClearBtn");
+  if (clearAllBtn) {
+    clearAllBtn.disabled = sorted.length === 0;
+  }
+
   const listEl = document.getElementById("tutorNotifList");
   if (!listEl) return;
   if (!sorted.length) {
@@ -4842,6 +5767,11 @@ function renderTutorAlertsUi() {
         <div class="meta tabular">${escapeHtml(timeLbl || item.createdAt || "")}${item.read ? " · Read" : " · Unread"}</div>
       </div>`;
 
+    const actions = document.createElement("div");
+    actions.className = "btns";
+    actions.style.width = "auto";
+    actions.style.marginTop = "0";
+
     if (item.threadId) {
       const jumpBtn = document.createElement("button");
       jumpBtn.type = "button";
@@ -4855,9 +5785,45 @@ function renderTutorAlertsUi() {
           renderTutorAll();
         }
       };
-      row.appendChild(jumpBtn);
+      actions.appendChild(jumpBtn);
     }
+
+    const dismissBtn = document.createElement("button");
+    dismissBtn.type = "button";
+    dismissBtn.className = "batch-btn tutor-notif-dismiss";
+    dismissBtn.textContent = "×";
+    dismissBtn.setAttribute("aria-label", `Dismiss alert ${item.title || ""}`);
+    dismissBtn.title = "Dismiss alert";
+    dismissBtn.onclick = () => {
+      const prevNotifs = [...edgeNotifications];
+      saveLocalNotifications(edgeNotifications.filter(n => n.id !== item.id));
+      renderTutorAlertsUi();
+      showTutorUndoBanner({
+        label: `Dismissed alert "${item.title || "Notification"}"`,
+        onUndo: () => {
+          saveLocalNotifications(prevNotifs);
+          renderTutorAlertsUi();
+        },
+      });
+    };
+    actions.appendChild(dismissBtn);
+
+    row.appendChild(actions);
     listEl.appendChild(row);
+  });
+}
+
+function clearAllAlerts() {
+  if (!edgeNotifications.length) return;
+  const prevNotifs = [...edgeNotifications];
+  saveLocalNotifications([]);
+  renderTutorAlertsUi();
+  showTutorUndoBanner({
+    label: `Cleared ${prevNotifs.length} alert${prevNotifs.length === 1 ? "" : "s"}`,
+    onUndo: () => {
+      saveLocalNotifications(prevNotifs);
+      renderTutorAlertsUi();
+    },
   });
 }
 
@@ -5324,6 +6290,7 @@ function getFullLibraryCatalog() {
     sidxShards: DATA.sidx_shards || [],
     audioTracks: DATA.audio?.tracks || [],
     artifacts: getAllWorkspaceArtifacts(),
+    mcpResources,
     customNotes: loadCustomLibraryNotes(),
     b2BaseUrl: DATA.b2_base_url || "",
   });
@@ -5337,6 +6304,23 @@ async function ensureLibraryItemText(item) {
   const cache = loadPinnedLibraryCache();
   if (cache[item.id]?.text) {
     return cache[item.id].text;
+  }
+  if (item.origin === "mcp" && item.mcpServerId && item.mcpUri) {
+    const api = getMcpApiEndpoints();
+    if (api?.readResourceUrl) {
+      try {
+        const res = await mcpFetchJson(api.readResourceUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ serverId: item.mcpServerId, uri: item.mcpUri }),
+        }, api.useEdge);
+        if (res.ok && res.data?.text) {
+          item.inlineText = String(res.data.text);
+          return item.inlineText.trim();
+        }
+      } catch {}
+    }
+    return String(item.summary || "").trim();
   }
   const primary = item.url || item.b2Url || item.relPath || "";
   let fetched = primary ? await loadPackTextSafe(primary) : "";
@@ -5354,7 +6338,7 @@ function getBuiltInPinnedCatalog() {
   (DATA.mastery_docs || []).forEach(d => {
     list.push({
       id: `pin-mastery-${d.topic_key}`,
-      title: `L1 Mastery: ${d.topic_label}`,
+      title: `L1 Mastery: ${d.topic_label || d.title || d.topic_key || "Core"}`,
       category: "L1 Mastery",
       text: d.markdown || "",
       score: 100,
@@ -5420,7 +6404,7 @@ async function loadPackTextSafe(rawUrl, { signal = null } = {}) {
   return "";
 }
 
-async function maybeApplyBrowserFinalFilter(query, candidates, { useVectors = false, intent = "tutor", signal = null, timeoutMs = 2400 } = {}) {
+async function maybeApplyBrowserFinalFilter(query, candidates, { useVectors = false, intent = "tutor", signal = null, timeoutMs = 2400, preDecision = null } = {}) {
   if (signal?.aborted) {
     throw Object.assign(new Error("Aborted"), { name: "AbortError" });
   }
@@ -5428,7 +6412,7 @@ async function maybeApplyBrowserFinalFilter(query, candidates, { useVectors = fa
   if (!filterRoute.enabled) {
     return { candidates, used: false, reason: "disabled_by_routing", model: "off" };
   }
-  const sel = selectCandidatesForFinalFilter(candidates, { query, useVectors, maxPool: 6 });
+  const sel = preDecision || selectCandidatesForFinalFilter(candidates, { query, useVectors, maxPool: 6 });
   if (!sel.required) {
     return { candidates, used: false, reason: sel.reason, model: filterRoute.primaryModel };
   }
@@ -5487,20 +6471,7 @@ async function maybeApplyBrowserFinalFilter(query, candidates, { useVectors = fa
       return { candidates, used: false, reason: "no_api_keys", model: filterRoute.primaryModel };
     }
     try {
-      const payloadCandidates = sel.borderline.map(c => {
-        const it = c.it || {};
-        return {
-          id: `${it.doc_id || it.url || ""}#${it.part_idx || 1}`,
-          title: it.title || it.session || "Pack",
-          subject: it.subject || "study",
-          outcome: it.outcome || "-",
-          chamfer: Number(c.chamfer || 0),
-          bm25f: Number(c.bm || 0),
-          matchedQ: c.matchedQs?.[0]?.q || "",
-          hooks: Array.isArray(it.hooks) ? it.hooks.slice(0, 2).join(" | ") : "",
-          summary: String(it.summary || "").slice(0, 180),
-        };
-      });
+      const payloadCandidates = formatFilterBorderlinePayload(sel.borderline);
       const resp = await fetch(resolveSiteUrl("api/project/filter"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -5591,22 +6562,19 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
     intent: opts.intent || norm.slashCmd,
   });
 
-  if (qClean || topicScopeKey) {
+  const photoObj = opts.photoObj || null;
+  if (qClean || topicScopeKey || photoObj) {
     await ensureSearchBootstrap();
     throwIfAborted();
-    const allTopics = (catalogObj?.topics || DATA.topics || []).filter(t => !t.exam || t.exam === activeExam);
-    const qLow = normalizeCommaNumsJs((qAnchorPhrase || qClean).toLowerCase());
-    const qTokObj = tokenizeQuery(`${qClean} ${qAnchorPhrase}`.trim());
-    const tokens = qTokObj.allTokens;
 
     let queryVecs = null;
-    if (retrievalMode === "hybrid" && norm.shouldHybridRetrieve && qClean.length >= 4) {
+    if (retrievalMode === "hybrid" && ((norm.shouldHybridRetrieve && qClean.length >= 4) || photoObj)) {
       const hasBrowserKeys = loadBrowserKeyPool().length > 0;
       const health = hasBrowserKeys ? { serverAiAvailable: true } : await checkServerProjectHealth();
       throwIfAborted();
       if (hasBrowserKeys || health.serverAiAvailable) {
         try {
-          queryVecs = await embedQueryFanOut(qAnchorPhrase || qClean, null, { signal });
+          queryVecs = await embedQueryFanOut(qAnchorPhrase || qClean, photoObj, { signal });
         } catch (err) {
           if (err?.name === "AbortError" || signal?.aborted) throw err;
           queryVecs = null;
@@ -5615,152 +6583,44 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
     }
     throwIfAborted();
 
-    const allGenShards = getGeneralShardList().filter(s => s?.shard_id !== "misc");
-    const stage1 = selectStage1Shards({
-      allTopics,
-      generalShards: allGenShards,
-      fdeEntries: fdeRouterObj?.entries || [],
-      fdeTables: queryVecs ? getMuveraTables() : null,
-      queryVecs,
-      qTokObj,
-      topicGraph: catalogObj?.topic_graph || {},
-      activeExam,
-      activeSearchSubj: "all-study",
-      activeSearchTopicKey: topicScopeKey,
-      minTopics: 4,
-      maxTopics: 10,
-      includeMisc: false,
-    });
-
-    const fetchShardsPair = async (topicsList, generalList) => {
-      await Promise.all([
-        ...topicsList.map(async t => {
-          if (t?.idx_path) await fetchJsonCached(t.idx_path);
-          if (queryVecs && t?.vecs_path) await fetchJsonCached(t.vecs_path);
-        }),
-        ...generalList.map(async s => {
-          if (s?.idx_path) await fetchJsonCached(s.idx_path);
-          if (queryVecs && s?.vecs_path) await fetchJsonCached(s.vecs_path);
-        }),
-      ]);
-    };
-    await fetchShardsPair(stage1.targetTopics, stage1.targetGeneral);
-    throwIfAborted();
-
-    const loadedShards = [
-      ...stage1.targetTopics.map(t => shardCache[t.idx_path]).filter(Boolean),
-      ...stage1.targetGeneral.map(s => shardCache[s.idx_path]).filter(Boolean),
-    ];
-    const expanded = expandStage1GraphHops({
-      targetTopics: stage1.targetTopics,
-      targetGeneral: stage1.targetGeneral,
-      allTopics,
-      generalShards: allGenShards,
-      topicGraph: catalogObj?.topic_graph || {},
-      loadedShards,
-      activeExam,
-      activeSearchSubj: "all-study",
-      activeSearchTopicKey: topicScopeKey,
-      includeMisc: false,
-      maxHopTopics: 2,
-      maxHopGeneral: 2,
-    });
-    const extraTopics = expanded.targetTopics.filter(t => !stage1.targetTopics.some(p => p.topic_key === t.topic_key));
-    const extraGeneral = expanded.targetGeneral.filter(s => !stage1.targetGeneral.some(p => p.shard_id === s.shard_id));
-    if (extraTopics.length || extraGeneral.length) {
-      await fetchShardsPair(extraTopics, extraGeneral);
-      throwIfAborted();
-    }
-
-    const pools = [];
-    expanded.targetTopics.forEach(t => { if (t?.idx_path) pools.push([t.idx_path, t.vecs_path]); });
-    expanded.targetGeneral.forEach(s => { if (s?.idx_path) pools.push([s.idx_path, s.vecs_path || null]); });
-
-    const rawItems = [];
-    const seenPools = new Set();
-    pools.forEach(([idxPath, vecsPath]) => {
-      if (seenPools.has(idxPath)) return;
-      seenPools.add(idxPath);
-      const idxData = shardCache[idxPath];
-      if (!idxData?.items) return;
-      const vecData = vecsPath ? shardCache[vecsPath] : null;
-      const decodedVecs = queryVecs ? getDecodedShardVecs(vecData) : null;
-      idxData.items.forEach((it, idx) => {
-        if (it.subject === "miscellaneous") return;
-        rawItems.push({ it, idx, vecData, decodedVecs });
-      });
-    });
-
-    if (rawItems.length && (tokens.length || queryVecs)) {
-      let sumLen = 0;
-      const df = {};
-      const globalDf = catalogObj?.global_df || {};
-      const nItems = Math.max(catalogObj?.total_units || 0, rawItems.length);
-      rawItems.forEach(({ it }) => {
-        const bm = prepItemBm25(it);
-        sumLen += bm.docLen;
-        tokens.forEach(t => {
-          if (bm.titleWords.has(t) || bm.qWords.has(t) || bm.metaWords.has(t) || bm.bodyWords.has(t)) {
-            df[t] = (df[t] || 0) + 1;
-          }
-        });
-      });
-      const avgDocLen = sumLen / rawItems.length;
-      const idfMap = {};
-      tokens.forEach(t => {
-        const effDf = Math.max(globalDf[t] || 0, df[t] || 0);
-        idfMap[t] = Math.log((nItems + 1) / (effDf + 0.5)) + 0.5;
-      });
-
-      const batchEntries = rawItems.map(({ it, idx, vecData, decodedVecs }) => {
-        const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
-        const docVecs = (queryVecs && vecData?.p2v?.[idx] && decodedVecs)
-          ? vecData.p2v[idx].map(vi => decodedVecs[vi]).filter(Boolean)
-          : [];
-        return {
-          it,
-          bm: bm.score,
-          lexClauseRisk: bm.lexClauseRisk || 0,
-          matchedQs: bm.matchedQs || [],
-          docVecs,
-          forceExact: bm.score > 0,
-        };
-      });
-      const siftBatch = siftMaxScoreBatch(batchEntries, {
+    const reuseCacheKey = !photoObj
+      ? `${qClean}::${qAnchorPhrase}::${topicScopeKey}::${activeExam}`
+      : "";
+    const pipelineOut = await runHybridSearchPipeline(
+      {
+        query: qClean,
+        qAnchor: qAnchorPhrase || qClean,
+        tokenizeText: `${qClean} ${qAnchorPhrase}`.trim(),
+        filterQuery: qAnchorPhrase || qClean || (photoObj ? "question photo" : ""),
+        activeExam,
+        activeSearchSubj: "all-study",
+        activeSearchTopicKey: topicScopeKey,
+        includeMisc: false,
+        intent: "tutor",
         queryVecs,
-        qSignWords: queryVecs ? queryVecs.map(packBinarySignWords) : null,
-        dim: 256,
-        boundMargin: 0.24,
-        basePruneFloor: 0.24,
+        minTopics: 4,
+        maxTopics: 10,
+        maxHopTopics: 2,
+        maxHopGeneral: 2,
         topKCutoff: 16,
         maxRefinements: 180,
-        isForceExact: e => e.bm > 0,
-      });
+        keepEmptyTokenCandidates: false,
+        filterEnabled: retrievalMode === "hybrid" && Boolean(qClean || photoObj),
+        computeCdus: false,
+        computeConflicts: false,
+        reuseCacheKey,
+        reuseState: lastTutorRetrievalReuseState,
+        signal,
+      },
+      createBrowserPipelineAdapters({ includeMiscInGeneral: false, filterIntent: "tutor" })
+    );
+    throwIfAborted();
+    if (pipelineOut.reusableState) {
+      lastTutorRetrievalReuseState = pipelineOut.reusableState;
+    }
 
-      const rawCandidates = siftBatch.scored
-        .filter(e => e.bm > 0 || e.chamfer >= 0.36)
-        .map(e => ({
-          it: e.it,
-          bm: e.bm,
-          lexClauseRisk: e.lexClauseRisk || 0,
-          chamfer: e.chamfer,
-          minClauseSim: e.minClauseSim || 0,
-          clauseRisk: e.clauseRisk || 0,
-          spikeFlagged: Boolean(e.spikeFlagged),
-          matchedQs: e.matchedQs,
-          vecReason: e.vecReason || "",
-        }));
-
-      let candidates = rrfFuseCandidates(rawCandidates, Boolean(queryVecs), { intent: "tutor" });
-      if (retrievalMode === "hybrid" && qClean && candidates.length >= 2) {
-        const ff = await maybeApplyBrowserFinalFilter(qAnchorPhrase || qClean, candidates, {
-          useVectors: Boolean(queryVecs),
-          intent: opts.intent === "side" ? "tutor" : "tutor",
-          signal,
-        });
-        throwIfAborted();
-        candidates = ff.candidates;
-      }
+    const candidates = pipelineOut.candidates;
+    if (pipelineOut.totalScanned && (pipelineOut.qTokObj.allTokens.length || queryVecs)) {
 
       budget = computeAdaptiveContextBudget(queryText, candidates, {
         hasPinned: sources.length > 0,
@@ -5921,6 +6781,10 @@ function renderTutorSidebar() {
     const runN = runningIds.size;
     countEl.textContent = runN > 0 ? `${runN} running · ${threads.length}` : String(threads.length);
   }
+  const reduceBtn = document.getElementById("tutorReduceWorkerBtn");
+  if (reduceBtn) {
+    reduceBtn.classList.toggle("hidden", overview.workerCount === 0);
+  }
 
   const tRoot = document.getElementById("tutorThreadList");
   if (tRoot) {
@@ -5976,17 +6840,7 @@ function renderTutorSidebar() {
         del.textContent = "×";
         del.setAttribute("aria-label", `Delete '${th.title}'`);
         del.title = `Delete '${th.title}'`;
-        del.onclick = () => {
-          const ctrl = tutorThreadAbortMap.get(th.id);
-          if (ctrl) ctrl.abort();
-          if (tutorBgPollMap.has(th.id) || isThreadBackgroundActive(th)) {
-            cancelBackgroundJob(th.id, { skipThreadUpdate: true });
-          }
-          const latest = loadProjectThreads();
-          const next = latest.filter(x => x.id !== th.id);
-          saveProjectThreads(next, th.id === activeId ? next[0]?.id : activeId);
-          renderTutorAll();
-        };
+        del.onclick = () => removeWorkerThreadsByIds([th.id]);
         row.appendChild(del);
       }
       tRoot.appendChild(row);
@@ -6325,7 +7179,8 @@ function renderTutorLibraryHub() {
 
   const statsEl = document.getElementById("tutorLibStats");
   if (statsEl) {
-    statsEl.textContent = `${fullStats.total} items · GitHub Pages ${fullStats.github} · Cloudflare · B2 ${fullStats.b2} · Local ${fullStats.local}`;
+    const mcpPart = fullStats.mcp > 0 ? ` · MCP ${fullStats.mcp}` : "";
+    statsEl.textContent = `${fullStats.total} items · GitHub Pages ${fullStats.github} · Cloudflare · B2 ${fullStats.b2}${mcpPart} · Local ${fullStats.local}`;
   }
 
   const originSel = document.getElementById("tutorLibOriginSelect");
@@ -6341,6 +7196,7 @@ function renderTutorLibraryHub() {
     b2: originStats.b2Group,
     clusters: originStats.clusters,
     artifacts: originStats.artifacts,
+    connectors: originStats.connectors,
     custom: originStats.custom,
   };
   const tabBaseLabels = {
@@ -6349,6 +7205,7 @@ function renderTutorLibraryHub() {
     b2: "B2 Cold & Audio",
     clusters: "Clusters & sidx",
     artifacts: "Artifacts",
+    connectors: "Connectors",
     custom: "Custom Notes",
   };
   document.querySelectorAll("#tutorLibFilterTabs .seg-btn").forEach(tabBtn => {
@@ -6497,58 +7354,463 @@ function setTutorMobilePane(pane) {
   });
 }
 
+function stopArtifactQuizTimer() {
+  if (artifactQuizTimerHandle) {
+    clearInterval(artifactQuizTimerHandle);
+    artifactQuizTimerHandle = null;
+  }
+}
+
+function showArtifactBridgeToast(message = "") {
+  const metaEl = document.getElementById("artifactMetaDisplay");
+  if (!metaEl || !message) return;
+  const prev = metaEl.dataset.baseMeta || metaEl.textContent;
+  metaEl.dataset.baseMeta = prev;
+  metaEl.textContent = message;
+  metaEl.classList.add("ok-txt");
+  setTimeout(() => {
+    metaEl.classList.remove("ok-txt");
+    if (metaEl.dataset.baseMeta !== undefined) {
+      metaEl.textContent = metaEl.dataset.baseMeta;
+    }
+  }, 3200);
+}
+
+function formatSecMmSs(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function renderArtifactQuizRunner(viewer, artifact, quiz) {
+  stopArtifactQuizTimer();
+  const saved = getArtifactState(artifact.id);
+  const state = {
+    answers: saved.answers && typeof saved.answers === "object" ? { ...saved.answers } : {},
+    timings: saved.timings && typeof saved.timings === "object" ? { ...saved.timings } : {},
+    currentIndex: Math.max(0, Math.min(quiz.questions.length - 1, Number(saved.currentIndex) || 0)),
+    submitted: Boolean(saved.submitted),
+    remainingSec: Number.isFinite(Number(saved.remainingSec))
+      ? Math.max(0, Number(saved.remainingSec))
+      : Number(quiz.timeLimitSec || 180),
+    hintOpen: false,
+    qEnteredAt: Date.now(),
+  };
+
+  const persistQuizState = () => {
+    setArtifactState(artifact.id, {
+      answers: state.answers,
+      timings: state.timings,
+      currentIndex: state.currentIndex,
+      submitted: state.submitted,
+      remainingSec: state.remainingSec,
+    });
+  };
+
+  const commitQuestionElapsed = () => {
+    const q = quiz.questions[state.currentIndex];
+    if (!q || state.submitted) return;
+    const spent = Math.max(0, Math.round((Date.now() - state.qEnteredAt) / 1000));
+    state.timings[q.id] = (Number(state.timings[q.id]) || 0) + spent;
+    state.qEnteredAt = Date.now();
+  };
+
+  const submitQuiz = () => {
+    commitQuestionElapsed();
+    state.submitted = true;
+    stopArtifactQuizTimer();
+    persistQuizState();
+    draw();
+  };
+
+  const draw = () => {
+    const total = quiz.questions.length;
+    const q = quiz.questions[state.currentIndex];
+    const evalRes = state.submitted ? evaluateArtifactQuiz(quiz, state.answers, state.timings) : null;
+    const perQ = evalRes?.perQuestion?.[state.currentIndex] || null;
+    const attemptedCount = quiz.questions.filter(item => {
+      const v = state.answers[item.id];
+      return v !== undefined && v !== null && v !== "" && Number.isInteger(Number(v));
+    }).length;
+
+    const paletteHtml = quiz.questions.map((item, idx) => {
+      const ans = state.answers[item.id];
+      const hasAns = ans !== undefined && ans !== null && ans !== "" && Number.isInteger(Number(ans));
+      const pq = evalRes?.perQuestion?.[idx];
+      let cls = "aq-pill-nav";
+      if (idx === state.currentIndex) cls += " current";
+      if (state.submitted && pq) {
+        if (pq.attempted && pq.isCorrect) cls += " correct";
+        else if (pq.attempted && !pq.isCorrect) cls += " wrong";
+      } else if (hasAns) {
+        cls += " answered";
+      }
+      return `<button type="button" class="${cls}" data-aq-jump="${idx}" aria-label="Question ${idx + 1}">${idx + 1}</button>`;
+    }).join("");
+
+    const selectedIdx = Number.isInteger(Number(state.answers[q.id])) ? Number(state.answers[q.id]) : -1;
+    const optsHtml = q.options.map((optText, oIdx) => {
+      const keyChar = String.fromCharCode(65 + oIdx);
+      let cls = "aq-opt-btn";
+      if (state.submitted) {
+        if (oIdx === q.correctIndex) cls += " correct";
+        else if (oIdx === selectedIdx && oIdx !== q.correctIndex) cls += " wrong";
+      } else if (oIdx === selectedIdx) {
+        cls += " selected";
+      }
+      return `<button type="button" class="${cls}" data-aq-opt="${oIdx}" ${state.submitted ? "disabled" : ""}>
+        <span class="aq-opt-key">${keyChar}.</span>
+        <span>${escapeHtml(optText)}</span>
+      </button>`;
+    }).join("");
+
+    const summaryHtml = evalRes ? `
+      <div class="aq-summary-banner" data-testid="artifact-quiz-summary">
+        <div class="aq-summary-stats tabular">
+          <strong>Score: ${evalRes.rawScore} / ${evalRes.maxScore}</strong>
+          <span>Accuracy: ${evalRes.accuracyPct}%</span>
+          <span>Correct: ${evalRes.correct}</span>
+          <span>Wrong: ${evalRes.wrong}</span>
+          <span>Unanswered: ${evalRes.unanswered}</span>
+        </div>
+        <div class="aq-summary-actions">
+          <button type="button" class="good-btn" id="aqSaveTrackBtn" ${evalRes.trackTags.length ? "" : "disabled"}>Save Wrong to [TRACK] (${evalRes.trackTags.length})</button>
+          <button type="button" class="batch-btn" id="aqAddStudioBtn" ${evalRes.flashcards.length ? "" : "disabled"}>Add Missed to Studio (${evalRes.flashcards.length})</button>
+          <button type="button" class="batch-btn" id="aqRetryBtn">Retry Quiz</button>
+        </div>
+      </div>` : "";
+
+    viewer.innerHTML = `
+      <div class="artifact-quiz-runner" data-artifact-id="${escapeHtml(artifact.id)}">
+        <div class="aq-topbar">
+          <div class="aq-telemetry tabular">
+            <strong>${escapeHtml(quiz.subject)} · ${escapeHtml(quiz.topic)}</strong>
+            <span>·</span>
+            <span>+${quiz.marksPerQuestion} / -${quiz.negativeMark}</span>
+            <span>·</span>
+            <span>${attemptedCount}/${total} answered</span>
+          </div>
+          <div class="aq-timer tabular ${state.remainingSec <= 30 && !state.submitted ? "warn" : ""}" id="aqTimerDisplay">${state.submitted ? "Submitted" : formatSecMmSs(state.remainingSec)}</div>
+        </div>
+        ${summaryHtml}
+        <div class="aq-palette">${paletteHtml}</div>
+        <div class="aq-question-card">
+          <div class="aq-telemetry tabular">
+            <span class="meta-tag accent">Q${state.currentIndex + 1} / ${total}</span>
+            <span>${escapeHtml(q.subject)} · ${escapeHtml(q.topic)}</span>
+            ${q.hint && !state.submitted ? `<button type="button" class="batch-btn" id="aqHintToggleBtn" style="min-height:26px;padding:2px 8px;font-size:0.72rem;">${state.hintOpen ? "Hide Hint" : "Hint"}</button>` : ""}
+          </div>
+          ${q.passage ? `<div class="aq-passage">${escapeHtml(q.passage)}</div>` : ""}
+          <div class="aq-q-prompt">${escapeHtml(q.prompt)}</div>
+          ${q.hint && state.hintOpen && !state.submitted ? `<div class="hint-box" style="margin:0;"><strong>Cue:</strong> ${escapeHtml(q.hint)}</div>` : ""}
+          <div class="aq-options">${optsHtml}</div>
+          ${state.submitted ? `
+            <div class="aq-explanation">
+              <strong>Correct Answer: ${String.fromCharCode(65 + q.correctIndex)}. ${escapeHtml(q.options[q.correctIndex] || "")}</strong>
+              ${q.explanation ? `<div style="margin-top:4px;">${escapeHtml(q.explanation)}</div>` : ""}
+              ${perQ && !perQ.isCorrect && perQ.attempted ? `<div class="meta" style="margin-top:4px;color:#fecaca;">Negative mark applied: -${quiz.negativeMark}</div>` : ""}
+            </div>` : ""}
+        </div>
+        <div class="aq-footer-bar">
+          <div class="btns">
+            <button type="button" class="batch-btn" id="aqPrevBtn" ${state.currentIndex === 0 ? "disabled" : ""}>Previous</button>
+            <button type="button" class="batch-btn" id="aqNextBtn" ${state.currentIndex >= total - 1 ? "disabled" : ""}>Next</button>
+          </div>
+          <div class="btns">
+            ${!state.submitted
+              ? `${selectedIdx >= 0 ? `<button type="button" class="batch-btn" id="aqClearChoiceBtn">Clear Choice</button>` : ""}
+                 <button type="button" class="primary-btn" id="aqSubmitBtn">Submit Quiz</button>`
+              : ""}
+          </div>
+        </div>
+      </div>`;
+
+    viewer.querySelectorAll("[data-aq-jump]").forEach(btn => {
+      btn.onclick = () => {
+        commitQuestionElapsed();
+        state.currentIndex = Number(btn.dataset.aqJump) || 0;
+        state.hintOpen = false;
+        state.qEnteredAt = Date.now();
+        persistQuizState();
+        draw();
+      };
+    });
+
+    viewer.querySelectorAll("[data-aq-opt]").forEach(btn => {
+      btn.onclick = () => {
+        if (state.submitted) return;
+        const optIdx = Number(btn.dataset.aqOpt);
+        if (Number(state.answers[q.id]) === optIdx) {
+          delete state.answers[q.id];
+        } else {
+          state.answers[q.id] = optIdx;
+        }
+        persistQuizState();
+        draw();
+      };
+    });
+
+    const clearAqBtn = viewer.querySelector("#aqClearChoiceBtn");
+    if (clearAqBtn) {
+      clearAqBtn.onclick = () => {
+        if (state.submitted) return;
+        delete state.answers[q.id];
+        persistQuizState();
+        draw();
+      };
+    }
+
+    const hintBtn = viewer.querySelector("#aqHintToggleBtn");
+    if (hintBtn) {
+      hintBtn.onclick = () => {
+        state.hintOpen = !state.hintOpen;
+        draw();
+      };
+    }
+
+    const prevBtn = viewer.querySelector("#aqPrevBtn");
+    if (prevBtn) {
+      prevBtn.onclick = () => {
+        if (state.currentIndex <= 0) return;
+        commitQuestionElapsed();
+        state.currentIndex -= 1;
+        state.hintOpen = false;
+        state.qEnteredAt = Date.now();
+        persistQuizState();
+        draw();
+      };
+    }
+
+    const nextBtn = viewer.querySelector("#aqNextBtn");
+    if (nextBtn) {
+      nextBtn.onclick = () => {
+        if (state.currentIndex >= total - 1) return;
+        commitQuestionElapsed();
+        state.currentIndex += 1;
+        state.hintOpen = false;
+        state.qEnteredAt = Date.now();
+        persistQuizState();
+        draw();
+      };
+    }
+
+    const submitBtn = viewer.querySelector("#aqSubmitBtn");
+    if (submitBtn) submitBtn.onclick = submitQuiz;
+
+    const saveTrackBtn = viewer.querySelector("#aqSaveTrackBtn");
+    if (saveTrackBtn && evalRes) {
+      saveTrackBtn.onclick = () => {
+        let added = 0;
+        for (const tag of evalRes.trackTags) {
+          if (saveTrackEntryToLocal(tag)) added += 1;
+        }
+        if (activeMode === "journey") renderJourney();
+        flashBtn(saveTrackBtn, added > 0 ? `Saved ${added} [TRACK] ✓` : "Already Saved ✓");
+      };
+    }
+
+    const addStudioBtn = viewer.querySelector("#aqAddStudioBtn");
+    if (addStudioBtn && evalRes) {
+      addStudioBtn.onclick = () => {
+        const added = appendQuizFlashcardsToStudio(evalRes.flashcards);
+        flashBtn(addStudioBtn, added > 0 ? `Added ${added} Cards ✓` : "Already in Studio ✓");
+      };
+    }
+
+    const retryBtn = viewer.querySelector("#aqRetryBtn");
+    if (retryBtn) {
+      retryBtn.onclick = () => {
+        state.answers = {};
+        state.timings = {};
+        state.currentIndex = 0;
+        state.submitted = false;
+        state.remainingSec = Number(quiz.timeLimitSec || 180);
+        state.hintOpen = false;
+        state.qEnteredAt = Date.now();
+        persistQuizState();
+        startTimer();
+        draw();
+      };
+    }
+  };
+
+  const startTimer = () => {
+    stopArtifactQuizTimer();
+    if (state.submitted || state.remainingSec <= 0) return;
+    artifactQuizTimerHandle = setInterval(() => {
+      if (state.submitted) {
+        stopArtifactQuizTimer();
+        return;
+      }
+      state.remainingSec = Math.max(0, state.remainingSec - 1);
+      const timerEl = document.getElementById("aqTimerDisplay");
+      if (timerEl) {
+        timerEl.textContent = formatSecMmSs(state.remainingSec);
+        timerEl.classList.toggle("warn", state.remainingSec <= 30);
+      }
+      if (state.remainingSec % 5 === 0) persistQuizState();
+      if (state.remainingSec <= 0) {
+        submitQuiz();
+      }
+    }, 1000);
+  };
+
+  draw();
+  startTimer();
+}
+
 function renderArtifactWorkspace(selectId = "") {
+  stopArtifactQuizTimer();
+  activeArtifactIframe = null;
+  activeArtifactBridgeNonce = "";
+
   const artifacts = getAllWorkspaceArtifacts();
   const sel = document.getElementById("artifactSelect");
+  const verSel = document.getElementById("artifactVersionSelect");
   const titleEl = document.getElementById("artifactTitleDisplay");
+  const metaEl = document.getElementById("artifactMetaDisplay");
   const viewer = document.getElementById("artifactViewerBody");
   const mobTab = document.getElementById("tutorMobileArtTab");
+  const removeBtn = document.getElementById("artifactRemoveBtn");
   if (mobTab) mobTab.textContent = artifacts.length ? `Artifacts (${artifacts.length})` : "Artifacts";
 
   if (!artifacts.length) {
     if (sel) sel.innerHTML = "<option>No artifacts yet</option>";
+    if (verSel) verSel.classList.add("hidden");
+    if (removeBtn) removeBtn.classList.add("hidden");
     if (titleEl) titleEl.textContent = "No artifact selected";
-    if (viewer) viewer.innerHTML = `<div class="meta">Ask the Project Tutor to generate a cheat-sheet, comparison table, or HTML visualizer.</div>`;
+    if (metaEl) metaEl.textContent = "";
+    if (viewer) viewer.innerHTML = `<div class="meta">Ask the Project Tutor to generate a cheat-sheet, comparison table, interactive quiz, or HTML visualizer.</div>`;
     return;
   }
 
-  if (selectId && artifacts.some(a => a.id === selectId)) {
+  const { groups, byId } = groupArtifactsByVersion(artifacts);
+
+  if (selectId && byId.has(selectId)) {
     tutorActiveArtifactId = selectId;
-  } else if (!artifacts.some(a => a.id === tutorActiveArtifactId)) {
-    tutorActiveArtifactId = artifacts[0].id;
+  } else if (!byId.has(tutorActiveArtifactId)) {
+    tutorActiveArtifactId = groups[0]?.latest?.id || artifacts[0].id;
   }
 
-  const cur = artifacts.find(a => a.id === tutorActiveArtifactId) || artifacts[0];
+  const cur = byId.get(tutorActiveArtifactId) || artifacts[0];
+  const curGroup = groups.find(g => g.versions.some(v => v.id === cur.id)) || { versions: [cur], latest: cur };
+
   if (sel) {
     sel.innerHTML = "";
-    artifacts.forEach(a => {
+    groups.forEach(g => {
+      const latest = g.latest;
       const opt = document.createElement("option");
-      opt.value = a.id;
-      opt.textContent = `[${a.type.toUpperCase()}] ${a.title}`;
-      opt.selected = a.id === cur.id;
+      const containsCur = g.versions.some(v => v.id === cur.id);
+      opt.value = containsCur ? cur.id : latest.id;
+      const verNote = g.versions.length > 1 ? ` · ${g.versions.length}v` : "";
+      opt.textContent = `[${String(latest.type || "markdown").toUpperCase()}] ${latest.title}${verNote}`;
+      opt.selected = containsCur;
       sel.appendChild(opt);
     });
   }
+
+  if (verSel) {
+    if (curGroup.versions.length > 1) {
+      verSel.classList.remove("hidden");
+      verSel.innerHTML = "";
+      curGroup.versions.forEach((v, idx) => {
+        const opt = document.createElement("option");
+        opt.value = v.id;
+        opt.textContent = `v${v.version || idx + 1}`;
+        opt.selected = v.id === cur.id;
+        verSel.appendChild(opt);
+      });
+    } else {
+      verSel.classList.add("hidden");
+      verSel.innerHTML = "";
+    }
+  }
+
   if (titleEl) titleEl.textContent = cur.title;
+  if (metaEl) {
+    const metaText = [
+      String(cur.type || "markdown").toUpperCase(),
+      `v${cur.version || 1}`,
+      cur.sourceLabel || "Workspace",
+      cur.createdAt || "",
+    ].filter(Boolean).join(" · ");
+    metaEl.dataset.baseMeta = metaText;
+    metaEl.textContent = metaText;
+  }
 
   document.getElementById("artModePreviewBtn").classList.toggle("active", tutorArtifactMode === "preview");
   document.getElementById("artModeSourceBtn").classList.toggle("active", tutorArtifactMode === "source");
+  if (removeBtn) {
+    const isCustomArtifact = loadCustomArtifacts().some(a => a && a.id === cur.id);
+    removeBtn.classList.toggle("hidden", !isCustomArtifact);
+  }
 
   if (!viewer) return;
   if (tutorArtifactMode === "source") {
     viewer.innerHTML = `<pre class="artifact-source-pre"><code>${escapeHtml(cur.content)}</code></pre>`;
-  } else if (cur.type === "html") {
+  } else if (cur.type === "html" || cur.type === "svg") {
+    const nonce = makeThreadUid("art");
+    activeArtifactBridgeNonce = nonce;
+    const savedState = getArtifactState(cur.id);
+    const wrappedHtml = cur.type === "svg" && !/<html[\s>]/i.test(cur.content)
+      ? `<div style="display:flex;justify-content:center;align-items:center;min-height:220px;">${cur.content}</div>`
+      : cur.content;
     const iframe = document.createElement("iframe");
     iframe.className = "artifact-iframe";
-    iframe.setAttribute("sandbox", "");
+    iframe.setAttribute("sandbox", "allow-scripts");
     iframe.setAttribute("referrerpolicy", "no-referrer");
-    iframe.title = cur.title || "Artifact Preview";
-    iframe.srcdoc = cur.content;
+    iframe.title = cur.title || "Interactive Artifact Preview";
+    iframe.srcdoc = buildSandboxedArtifactSrcdoc(wrappedHtml, {
+      title: cur.title || "Interactive Study Artifact",
+      bridgeNonce: nonce,
+      initialState: savedState?.sandboxState || null,
+    });
     viewer.innerHTML = "";
     viewer.appendChild(iframe);
+    activeArtifactIframe = iframe;
+  } else if (cur.type === "quiz") {
+    const quiz = cur.quizData || normalizeArtifactQuizData(cur.content, cur.title).quiz;
+    if (quiz) {
+      renderArtifactQuizRunner(viewer, cur, quiz);
+    } else {
+      viewer.innerHTML = renderMarkdownSafe(cur.content, tutorActiveSources, artifacts);
+    }
   } else {
     viewer.innerHTML = renderMarkdownSafe(cur.content, tutorActiveSources, artifacts);
   }
+}
+
+function removeWorkerThreadsByIds(rawIds = [], { label = "" } = {}) {
+  const { threads: latest, activeId } = getTutorThreadsState();
+  const prevSnapshot = JSON.parse(JSON.stringify(latest));
+  const prevActiveId = activeId;
+  const idList = (Array.isArray(rawIds) ? rawIds : [rawIds]).filter(Boolean);
+  for (const id of idList) {
+    const th = latest.find(t => t.id === id);
+    if (!th || th.role === "coordinator") continue;
+    const ctrl = tutorThreadAbortMap.get(id);
+    if (ctrl) ctrl.abort();
+    if (tutorBgPollMap.has(id) || isThreadBackgroundActive(th)) {
+      cancelBackgroundJob(id, { skipThreadUpdate: true });
+    }
+  }
+  const { nextThreads, removedThreads, nextActiveId } = removeWorkersFromList(latest, idList, activeId);
+  if (!removedThreads.length) return false;
+  tutorSteerOpen = false;
+  saveProjectThreads(nextThreads, nextActiveId);
+  renderTutorAll();
+  const undoLabel = label || (removedThreads.length === 1
+    ? `Removed worker "${removedThreads[0].title}"`
+    : `Removed ${removedThreads.length} workers`);
+  showTutorUndoBanner({
+    label: undoLabel,
+    onUndo: () => {
+      saveProjectThreads(prevSnapshot, prevActiveId);
+      renderTutorAll();
+    },
+  });
+  return true;
 }
 
 function syncTutorComposerControls(thread) {
@@ -6608,6 +7870,16 @@ function syncTutorComposerControls(thread) {
     pinHeaderBtn.textContent = thread.pinned ? "Pinned ✓" : "Pin";
   }
 
+  const backCoordBtn = document.getElementById("tutorBackToCoordBtn");
+  if (backCoordBtn) {
+    backCoordBtn.classList.toggle("hidden", !thread || thread.role === "coordinator");
+  }
+
+  const removeWorkerBtn = document.getElementById("tutorRemoveWorkerBtn");
+  if (removeWorkerBtn) {
+    removeWorkerBtn.classList.toggle("hidden", !thread || thread.role === "coordinator");
+  }
+
   const synthBtn = document.getElementById("tutorSynthesizeBtn");
   if (synthBtn) {
     const threads = loadProjectThreads();
@@ -6658,8 +7930,11 @@ function renderTutorBatchProgressBar() {
     </div>
     <div class="btns">
       ${hasAnyBgJobs ? `<button type="button" class="batch-btn" id="tutorBarSyncBtn">Sync Jobs</button>` : ""}
+      ${stats.running > 0 ? `<button type="button" class="rec-btn" id="tutorBarStopAllBtn">Stop All (${stats.running})</button>` : ""}
       ${showClarifyJump ? `<button type="button" class="warn-btn" id="tutorBarClarifyBtn">Clarify Waiting (${stats.waiting})</button>` : ""}
-      ${activeThread?.role !== "coordinator" ? '<button type="button" class="batch-btn" id="tutorBarCoordBtn">Coordinator</button>' : ""}
+      ${activeThread?.role !== "coordinator" ? '<button type="button" class="batch-btn" id="tutorBarCoordBtn">&larr; Coordinator</button>' : ""}
+      ${stats.resolved > 0 ? `<button type="button" class="batch-btn" id="tutorBarClearResolvedBtn">Clear Resolved (${stats.resolved})</button>` : ""}
+      ${stats.total > 0 && stats.running === 0 ? `<button type="button" class="batch-btn" id="tutorBarReduceBtn">&minus; 1 Worker</button>` : ""}
       <button type="button" class="good-btn" id="tutorBarSynthBtn" ${(stats.running > 0 || coordRunning || stats.total === 0) ? "disabled" : ""}>${stats.running > 0 ? "Workers Running..." : coordRunning ? "Synthesizing..." : "Synthesize"}</button>
     </div>`;
 
@@ -6667,6 +7942,21 @@ function renderTutorBatchProgressBar() {
   if (syncBtn) {
     syncBtn.onclick = () => {
       resumePendingBackgroundJobs({ forcePollNow: true });
+    };
+  }
+
+  const stopAllBtn = document.getElementById("tutorBarStopAllBtn");
+  if (stopAllBtn) {
+    stopAllBtn.onclick = () => {
+      for (const th of threads) {
+        if (!runningIds.has(th.id)) continue;
+        const ctrl = tutorThreadAbortMap.get(th.id);
+        if (ctrl) ctrl.abort();
+        if (tutorBgPollMap.has(th.id) || isThreadBackgroundActive(th)) {
+          cancelBackgroundJob(th.id);
+        }
+      }
+      renderTutorAll();
     };
   }
 
@@ -6688,8 +7978,29 @@ function renderTutorBatchProgressBar() {
   const coordBtn = document.getElementById("tutorBarCoordBtn");
   if (coordBtn && coord) {
     coordBtn.onclick = () => {
+      tutorSteerOpen = false;
       saveProjectThreads(threads, coord.id);
       renderTutorAll();
+    };
+  }
+
+  const clearResolvedBtn = document.getElementById("tutorBarClearResolvedBtn");
+  if (clearResolvedBtn) {
+    clearResolvedBtn.onclick = () => {
+      const resolvedIds = clearResolvedWorkers(threads, activeId).removedThreads.map(w => w.id);
+      if (resolvedIds.length) {
+        removeWorkerThreadsByIds(resolvedIds, {
+          label: `Cleared ${resolvedIds.length} resolved worker${resolvedIds.length === 1 ? "" : "s"}`,
+        });
+      }
+    };
+  }
+
+  const barReduceBtn = document.getElementById("tutorBarReduceBtn");
+  if (barReduceBtn) {
+    barReduceBtn.onclick = () => {
+      const victim = pickWorkerToReduce(threads, activeId);
+      if (victim) removeWorkerThreadsByIds([victim.id]);
     };
   }
 
@@ -6709,7 +8020,7 @@ function renderTutorWaitSteerBanner(thread) {
   if (!banner) return;
   const isWorker = Boolean(thread && thread.role !== "coordinator");
   const isRunning = Boolean(thread && getRunningThreadIdSet().has(thread.id));
-  const isWaiting = Boolean(isWorker && !isRunning && thread.status === "waiting");
+  const isWaiting = Boolean(thread && !isRunning && thread.status === "waiting");
   const showSteer = Boolean(isWorker && !isRunning && !isWaiting && tutorSteerOpen);
 
   if (!isWaiting && !showSteer) {
@@ -6724,6 +8035,83 @@ function renderTutorWaitSteerBanner(thread) {
 
   if (isWaiting) {
     const clar = thread.clarification || {};
+    if (clar.kind === "mcp_write_approval" && clar.pendingToolAction) {
+      const pending = clar.pendingToolAction;
+      const argsFormatted = JSON.stringify(pending.args || {}, null, 2);
+      const runtimeLabel = pending.runtime === "worker" ? "Cloudflare Worker" : "Express Server";
+      banner.innerHTML = `
+        <div class="tutor-mcp-approval-box" data-testid="mcp-approval-banner">
+          <div class="tutor-panel-head">
+            <div class="tutor-side-head-left">
+              <span class="meta-tag warn">MCP WRITE APPROVAL</span>
+              <span class="meta">${escapeHtml(pending.serverName || pending.serverId || "Connector")} · ${escapeHtml(runtimeLabel)}</span>
+            </div>
+          </div>
+          <div class="tutor-wait-question">${escapeHtml(clar.question || `Approve tool "${pending.rawToolName || pending.toolName}"?`)}</div>
+          <div class="tutor-mcp-approval-meta">
+            <span>Tool: <code>${escapeHtml(pending.rawToolName || pending.toolName || "")}</code></span>
+            ${pending.summary ? `<span>· ${escapeHtml(pending.summary)}</span>` : ""}
+          </div>
+          <pre class="tutor-mcp-approval-args" id="tutorMcpArgsPre">${escapeHtml(argsFormatted)}</pre>
+          <textarea class="tutor-mcp-approval-editor hidden" id="tutorMcpArgsTextarea" rows="5" aria-label="Edit MCP tool JSON arguments"></textarea>
+          <div class="meta err-txt hidden" id="tutorMcpApprovalErr" role="status"></div>
+          <div class="tutor-mcp-approval-actions">
+            <button type="button" class="good-btn" id="tutorMcpApproveBtn">Approve &amp; Run</button>
+            <button type="button" class="batch-btn" id="tutorMcpEditArgsBtn" aria-expanded="false">Edit Args</button>
+            <button type="button" class="rec-btn" id="tutorMcpDenyBtn">Deny</button>
+          </div>
+        </div>`;
+
+      const argsPre = banner.querySelector("#tutorMcpArgsPre");
+      const argsTa = banner.querySelector("#tutorMcpArgsTextarea");
+      const editBtn = banner.querySelector("#tutorMcpEditArgsBtn");
+      const errEl = banner.querySelector("#tutorMcpApprovalErr");
+      const approveBtn = banner.querySelector("#tutorMcpApproveBtn");
+      const denyBtn = banner.querySelector("#tutorMcpDenyBtn");
+      if (argsTa) argsTa.value = argsFormatted;
+
+      if (editBtn && argsTa && argsPre) {
+        editBtn.onclick = () => {
+          const opening = argsTa.classList.contains("hidden");
+          argsTa.classList.toggle("hidden", !opening);
+          argsPre.classList.toggle("hidden", opening);
+          editBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+          if (opening) argsTa.focus();
+        };
+      }
+
+      const getParsedArgsOverride = () => {
+        if (!argsTa || argsTa.classList.contains("hidden")) return pending.args || {};
+        try {
+          const parsed = JSON.parse(argsTa.value || "{}");
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error("Arguments must be a JSON object.");
+          }
+          return parsed;
+        } catch (err) {
+          if (errEl) {
+            errEl.textContent = err?.message || "Invalid JSON arguments.";
+            errEl.classList.remove("hidden");
+          }
+          return null;
+        }
+      };
+
+      if (approveBtn) {
+        approveBtn.onclick = () => {
+          const parsedArgs = getParsedArgsOverride();
+          if (parsedArgs === null) return;
+          void resolveMcpToolApproval(thread.id, { approved: true, args: parsedArgs });
+        };
+      }
+      if (denyBtn) {
+        denyBtn.onclick = () => {
+          void resolveMcpToolApproval(thread.id, { approved: false });
+        };
+      }
+      return;
+    }
+
     const question = clar.question || "This worker paused for clarification or error recovery — guide its next step below.";
     const detail = clar.detail || "";
     const options = Array.isArray(clar.options) ? clar.options : [];
@@ -7383,14 +8771,11 @@ function ingestModelOutputs(thread, modelNode, { finalizeStatus = false } = {}) 
   const waitParsed = parseWaitRequestFromResponse(memParsed.cleanText);
   const parsed = parseArtifactsFromResponse(waitParsed.cleanText, `art-${modelNode.id}`);
   if (parsed.artifacts.length) {
-    const custom = loadCustomArtifacts();
-    for (const a of parsed.artifacts) {
-      const existingIdx = custom.findIndex(x => x.id === a.id);
-      const entry = { ...a, sourceLabel: thread.title, createdAt: todayIso() };
-      if (existingIdx >= 0) custom[existingIdx] = entry;
-      else custom.unshift(entry);
-    }
-    saveCustomArtifacts(custom);
+    const nextCustom = mergeVersionedArtifacts(loadCustomArtifacts(), parsed.artifacts, {
+      sourceLabel: thread.title,
+      createdAt: todayIso(),
+    });
+    saveCustomArtifacts(nextCustom);
     const { activeId } = getTutorThreadsState();
     if (thread.id === activeId) {
       renderArtifactWorkspace(parsed.artifacts[parsed.artifacts.length - 1].id);
@@ -7664,377 +9049,77 @@ async function callBrowserGeminiGenerate({
 
 
 async function executeBrowserKbTool(name, args = {}, toolCtx = {}) {
-  const t0 = Date.now();
-  const existingSources = Array.isArray(toolCtx.citedSources) ? toolCtx.citedSources : [];
-
-  if (name === "search_kb_hybrid") {
-    await ensureSearchBootstrap();
-    const query = String(args?.query || "").trim();
-    const topicKeyFilter = String(args?.topicKey || "").trim();
-    const topK = Math.max(1, Math.min(8, Number(args?.topK) || 5));
-
-    const allTopics = (catalogObj?.topics || DATA.topics || []).filter(t => !t.exam || t.exam === activeExam);
-    const qLow = normalizeCommaNumsJs(query.toLowerCase());
-    const qTokObj = tokenizeQuery(qLow);
-    const tokens = qTokObj.allTokens;
-
-    let queryVecs = null;
-    if (query.length >= 6) {
-      const hasBrowserKeys = loadBrowserKeyPool().length > 0;
-      const health = hasBrowserKeys ? { serverAiAvailable: true } : await checkServerProjectHealth();
-      if (hasBrowserKeys || health.serverAiAvailable) {
+  const b2BaseUrl = DATA.b2_base_url || "";
+  const adapters = {
+    b2BaseUrl,
+    activeExam,
+    ensureReady: () => ensureSearchBootstrap(),
+    extractRelPath: u => extractRepoRelPath(u, b2BaseUrl),
+    pipelineAdapters: {
+      ...createBrowserPipelineAdapters({ includeMiscInGeneral: false, filterIntent: "tutor" }),
+      embedQuery: async ({ query: q, signal }) => {
+        if (!q || q.length < 6) return null;
+        const hasBrowserKeys = loadBrowserKeyPool().length > 0;
+        const health = hasBrowserKeys ? { serverAiAvailable: true } : await checkServerProjectHealth();
+        if (!hasBrowserKeys && !health.serverAiAvailable) return null;
         try {
-          queryVecs = await embedQueryFanOut(query, null);
-        } catch {
-          queryVecs = null;
+          return await embedQueryFanOut(q, null, { signal });
+        } catch (err) {
+          if (err?.name === "AbortError" || signal?.aborted) throw err;
+          return null;
         }
-      }
-    }
-
-    const allGenShards = getGeneralShardList().filter(s => s?.shard_id !== "misc");
-    const stage1 = selectStage1Shards({
-      allTopics,
-      generalShards: allGenShards,
-      fdeEntries: fdeRouterObj?.entries || [],
-      fdeTables: queryVecs ? getMuveraTables() : null,
-      queryVecs,
-      qTokObj,
-      topicGraph: catalogObj?.topic_graph || {},
-      activeExam,
-      activeSearchSubj: "all-study",
-      activeSearchTopicKey: topicKeyFilter,
-      minTopics: 5,
-      maxTopics: 12,
-      includeMisc: false,
-    });
-
-    const fetchShardsPair = async (topicsList, generalList) => {
-      await Promise.all([
-        ...topicsList.map(async t => {
-          if (t?.idx_path) await fetchJsonCached(t.idx_path);
-          if (queryVecs && t?.vecs_path) await fetchJsonCached(t.vecs_path);
-        }),
-        ...generalList.map(async s => {
-          if (s?.idx_path) await fetchJsonCached(s.idx_path);
-          if (queryVecs && s?.vecs_path) await fetchJsonCached(s.vecs_path);
-        }),
-      ]);
-    };
-    await fetchShardsPair(stage1.targetTopics, stage1.targetGeneral);
-
-    const loadedShards = [
-      ...stage1.targetTopics.map(t => shardCache[t.idx_path]).filter(Boolean),
-      ...stage1.targetGeneral.map(s => shardCache[s.idx_path]).filter(Boolean),
-    ];
-    const expanded = expandStage1GraphHops({
-      targetTopics: stage1.targetTopics,
-      targetGeneral: stage1.targetGeneral,
-      allTopics,
-      generalShards: allGenShards,
-      topicGraph: catalogObj?.topic_graph || {},
-      loadedShards,
-      activeExam,
-      activeSearchSubj: "all-study",
-      activeSearchTopicKey: topicKeyFilter,
-      includeMisc: false,
-      maxHopTopics: 3,
-      maxHopGeneral: 2,
-    });
-    const extraTopics = expanded.targetTopics.filter(t => !stage1.targetTopics.some(p => p.topic_key === t.topic_key));
-    const extraGeneral = expanded.targetGeneral.filter(s => !stage1.targetGeneral.some(p => p.shard_id === s.shard_id));
-    if (extraTopics.length || extraGeneral.length) {
-      await fetchShardsPair(extraTopics, extraGeneral);
-    }
-
-    const graphTopicSet = new Set([...(stage1.graphExpandedTopicKeys || []), ...(expanded.graphExpandedTopicKeys || [])]);
-    const graphGenSet = new Set([...(stage1.graphExpandedGeneralIds || []), ...(expanded.graphExpandedGeneralIds || [])]);
-
-    const pools = [];
-    expanded.targetTopics.forEach(t => { if (t?.idx_path) pools.push({ idxPath: t.idx_path, vecsPath: t.vecs_path || null, viaGraph: graphTopicSet.has(t.topic_key) }); });
-    expanded.targetGeneral.forEach(s => { if (s?.idx_path) pools.push({ idxPath: s.idx_path, vecsPath: s.vecs_path || null, viaGraph: graphGenSet.has(s.shard_id) }); });
-
-    const rawItems = [];
-    const seenPools = new Set();
-    pools.forEach(({ idxPath, vecsPath, viaGraph }) => {
-      if (seenPools.has(idxPath)) return;
-      seenPools.add(idxPath);
-      const idxData = shardCache[idxPath];
-      if (!idxData?.items) return;
-      const vecData = vecsPath ? shardCache[vecsPath] : null;
-      const decodedVecs = queryVecs ? getDecodedShardVecs(vecData) : null;
-      idxData.items.forEach((it, idx) => {
-        if (it.subject === "miscellaneous") return;
-        rawItems.push({ it, idx, vecData, decodedVecs, viaGraph });
-      });
-    });
-
-    let results = [];
-    let siftMaxStats = null;
-    let finalFilterInfo = { used: false, reason: "offline" };
-    if (rawItems.length) {
-      let sumLen = 0;
-      const df = {};
-      const globalDf = catalogObj?.global_df || {};
-      const nItems = Math.max(catalogObj?.total_units || 0, rawItems.length);
-      rawItems.forEach(({ it }) => {
-        const bm = prepItemBm25(it);
-        sumLen += bm.docLen;
-        tokens.forEach(t => {
-          if (bm.titleWords.has(t) || bm.qWords.has(t) || bm.metaWords.has(t) || bm.bodyWords.has(t)) {
-            df[t] = (df[t] || 0) + 1;
-          }
-        });
-      });
-      const avgDocLen = sumLen / rawItems.length;
-      const idfMap = {};
-      tokens.forEach(t => {
-        const effDf = Math.max(globalDf[t] || 0, df[t] || 0);
-        idfMap[t] = Math.log((nItems + 1) / (effDf + 0.5)) + 0.5;
-      });
-
-      const batchEntries = rawItems.map(({ it, idx, vecData, decodedVecs, viaGraph }) => {
-        const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
-        const docVecs = (queryVecs && vecData?.p2v?.[idx] && decodedVecs)
-          ? vecData.p2v[idx].map(vi => decodedVecs[vi]).filter(Boolean)
-          : [];
-        return {
-          it,
-          bm: bm.score,
-          lexClauseRisk: bm.lexClauseRisk || 0,
-          matchedQs: bm.matchedQs || [],
-          docVecs,
-          viaGraph,
-          forceExact: bm.score > 0,
-        };
-      });
-      const siftBatch = siftMaxScoreBatch(batchEntries, {
-        queryVecs,
-        qSignWords: queryVecs ? queryVecs.map(packBinarySignWords) : null,
-        dim: 256,
-        boundMargin: 0.24,
-        basePruneFloor: 0.24,
-        topKCutoff: Math.max(16, topK * 3),
-        maxRefinements: 220,
-        isForceExact: e => e.bm > 0,
-      });
-      siftMaxStats = queryVecs ? siftBatch.stats : null;
-
-      const rawCandidates = siftBatch.scored
-        .filter(e => e.bm > 0 || e.chamfer >= 0.36 || !tokens.length)
-        .map(e => ({
-          it: e.it,
-          bm: e.bm,
-          lexClauseRisk: e.lexClauseRisk || 0,
-          chamfer: e.chamfer,
-          minClauseSim: e.minClauseSim || 0,
-          clauseRisk: e.clauseRisk || 0,
-          vecReason: e.vecReason || "",
-          spikeFlagged: Boolean(e.spikeFlagged),
-          viaGraph: Boolean(e.viaGraph),
-          matchedQs: e.matchedQs,
-        }));
-
-      let fused = rrfFuseCandidates(rawCandidates, Boolean(queryVecs), { intent: "tutor" });
-      if (query && fused.length >= 2) {
-        const ff = await maybeApplyBrowserFinalFilter(query, fused, {
-          useVectors: Boolean(queryVecs),
-          intent: "tutor",
-        });
-        fused = ff.candidates;
-        finalFilterInfo = { used: Boolean(ff.used), reason: ff.reason || "" };
-      }
-      const retrievalLabel = queryVecs
-        ? (finalFilterInfo.used ? "MUVERA + SiftMax + Flash-Lite" : "MUVERA + SiftMax + RRF")
-        : (finalFilterInfo.used ? "BM25F + Flash-Lite" : "BM25F + Outcome RRF");
-
-      results = fused.slice(0, topK).map(c => ({
-        docId: c.it?.doc_id || c.it?.url || "",
-        url: c.it?.url || "",
-        relPath: extractRepoRelPath(c.it?.url || "", DATA.b2_base_url || ""),
-        title: c.it?.title || c.it?.session || "Study Unit",
-        subject: c.it?.subject || "",
-        topicKey: c.it?.topic_key || "",
-        category: c.it?.kind === "topic_rollup" ? "L1 Mastery" : c.it?.kind === "distilled" ? "L2 Digest" : "L3 Study Part",
-        outcome: c.it?.outcome || "",
-        score: Number((c.rrf || c.bm || c.chamfer || 0).toFixed(4)),
-        chamfer: Number((c.chamfer || 0).toFixed(4)),
-        riskScore: Number((c.riskScore || 0).toFixed(4)),
-        vecReason: c.vecReason || "",
-        spikeFlagged: Boolean(c.spikeFlagged),
-        viaGraph: Boolean(c.viaGraph),
-        llmVerified: Boolean(c.llmVerified),
-        retrievalLayer: retrievalLabel,
-        matchedQuestions: (c.matchedQs || []).slice(0, 3).map(mq => mq.q),
-        summary: String(c.it?.summary || "").slice(0, 260),
-      }));
-    }
-
-    const activeLayerLabel = queryVecs
-      ? (finalFilterInfo.used ? "MUVERA + SiftMax + Flash-Lite" : "MUVERA + SiftMax + RRF")
-      : (finalFilterInfo.used ? "BM25F + Flash-Lite" : "BM25F + Outcome RRF");
-
-    return {
-      toolResult: {
-        query,
-        topicKey: topicKeyFilter,
-        totalScanned: rawItems.length,
-        graphExpandedShards: graphTopicSet.size + graphGenSet.size,
-        siftMaxStats,
-        finalFilter: finalFilterInfo,
-        results,
       },
-      addedSources: [],
-      summary: `${results.length} hit${results.length === 1 ? "" : "s"} for "${query.slice(0, 40)}"`,
-      layerLabel: activeLayerLabel,
-      durationMs: Date.now() - t0,
-    };
-  }
+    },
+    getTopics: () =>
+      Array.isArray(DATA.topics) && DATA.topics.length ? DATA.topics : (catalogObj?.topics || []),
+    loadMasteryMarkdown: async (matched, { signal } = {}) => {
+      const embedded = (DATA.mastery_docs || []).find(d => d.topic_key === matched.topic_key);
+      if (embedded?.markdown) return embedded.markdown;
+      return loadPackTextSafe(matched.l1_url || matched.l1_rel_path || "", { signal });
+    },
+    loadPackText: (u, { signal } = {}) => loadPackTextSafe(u, { signal }),
+    getLoadedShards: () => Object.values(shardCache || {}),
+    loadShardsForLookup: async () => {
+      const allMeta = [
+        ...(catalogObj?.topics || DATA.topics || []),
+        ...getGeneralShardList(),
+      ];
+      const unloaded = allMeta
+        .map(m => m?.idx_path)
+        .filter(p => p && !shardCache[p]);
+      if (!unloaded.length) return [];
+      const fetched = await Promise.all(
+        unloaded.slice(0, 16).map(p => fetchJsonCached(p).catch(() => null))
+      );
+      return fetched.filter(Boolean);
+    },
+    getRadarData: ({ subjectFilter = "" } = {}) => {
+      const j = DATA.journey || {};
+      const clusters = Array.isArray(DATA.semantic_clusters) ? DATA.semantic_clusters : [];
+      const semanticClusters = clusters
+        .filter(
+          c =>
+            !subjectFilter ||
+            `${c.label || ""} ${(c.subjects || []).join(" ")} ${(c.concepts || []).join(" ")}`
+              .toLowerCase()
+              .includes(subjectFilter)
+        )
+        .slice(0, 6)
+        .map(c => ({
+          label: c.label || c.slug || "Cluster",
+          subjects: c.subjects || [],
+          concepts: (c.concepts || []).slice(0, 6),
+          url: c.url || "",
+        }));
+      const topTopics = (j.top_topics || []).slice(0, 8);
+      const mistakes = (j.mistakes || [])
+        .filter(m => !subjectFilter || String(m.subject || "").toLowerCase().includes(subjectFilter))
+        .slice(0, 10);
+      return { topTopics, mistakes, semanticClusters };
+    },
+  };
 
-  if (name === "read_topic_mastery") {
-    const topicKey = String(args?.topicKey || "").trim();
-    const topics = Array.isArray(DATA.topics) && DATA.topics.length ? DATA.topics : (catalogObj?.topics || []);
-    const matched = topicKey
-      ? topics.find(t => t.topic_key === topicKey || t.topic_slug === topicKey || String(t.title || "").toLowerCase() === topicKey.toLowerCase())
-      : null;
-
-    if (!matched) {
-      return {
-        toolResult: {
-          found: false,
-          requestedTopicKey: topicKey,
-          availableTopics: topics.slice(0, 25).map(t => ({ topic_key: t.topic_key, title: t.title, subject: t.subject })),
-        },
-        addedSources: [],
-        summary: topicKey ? `Topic "${topicKey}" not found` : `Listed ${topics.length} KB topics`,
-        layerLabel: "L1 Catalog",
-        durationMs: Date.now() - t0,
-      };
-    }
-
-    const embedded = (DATA.mastery_docs || []).find(d => d.topic_key === matched.topic_key);
-    const md = embedded?.markdown || (await loadPackTextSafe(matched.l1_url || matched.l1_rel_path || ""));
-    if (!md) {
-      return {
-        toolResult: { found: false, topicKey: matched.topic_key, error: "L1 Mastery document unavailable" },
-        addedSources: [],
-        summary: `L1 Mastery missing for ${matched.title}`,
-        layerLabel: "L1 Precache",
-        durationMs: Date.now() - t0,
-      };
-    }
-
-    const masteryQuery = String(args?.query || "").trim();
-    const excerpt = (masteryQuery && md.length > 8500)
-      ? sliceAnchorBlock(md, masteryQuery, 8500)
-      : md.slice(0, 8500);
-    const merged = mergeToolSources(existingSources, [{
-      id: `tool-l1-${matched.topic_key}`,
-      title: `L1 Mastery: ${matched.title}`,
-      category: "L1 Mastery",
-      url: matched.l1_url || "",
-      relPath: matched.l1_rel_path || "",
-      text: excerpt,
-    }]);
-    toolCtx.citedSources = merged.allSources;
-    const assigned = merged.addedSources[0] || merged.allSources.find(s => s.id === `tool-l1-${matched.topic_key}`);
-
-    return {
-      toolResult: { found: true, citeKey: assigned?.citeKey || "", topicKey: matched.topic_key, title: matched.title, content: excerpt },
-      addedSources: merged.addedSources,
-      summary: `Loaded L1 Mastery: ${matched.title}${assigned?.citeKey ? ` [${assigned.citeKey}]` : ""}`,
-      layerLabel: "L1 Precache",
-      durationMs: Date.now() - t0,
-    };
-  }
-
-  if (name === "read_pack_section") {
-    const urlOrDocId = String(args?.urlOrDocId || "").trim();
-    const query = String(args?.query || "").trim();
-    const maxChars = Math.max(800, Math.min(9000, Number(args?.maxChars) || 4800));
-    if (!urlOrDocId) {
-      return { toolResult: { found: false, error: "urlOrDocId is required" }, addedSources: [], summary: "Missing pack path", layerLabel: "B2 Pack", durationMs: Date.now() - t0 };
-    }
-
-    let resolvedUrl = urlOrDocId;
-    let resolvedTitle = "";
-    let resolvedCategory = "L3 Study Part";
-    Object.values(shardCache || {}).forEach(sh => {
-      if (resolvedTitle || !Array.isArray(sh?.items)) return;
-      const hit = sh.items.find(it => it.url === urlOrDocId || it.doc_id === urlOrDocId || extractRepoRelPath(it.url, DATA.b2_base_url || "") === urlOrDocId.replace(/^\/+/, ""));
-      if (hit) {
-        resolvedUrl = hit.url || urlOrDocId;
-        resolvedTitle = hit.title || hit.session || "";
-        resolvedCategory = hit.kind === "topic_rollup" ? "L1 Mastery" : hit.kind === "distilled" ? "L2 Digest" : hit.kind === "semantic" ? "Semantic Cluster" : "L3 Study Part";
-      }
-    });
-
-    const md = await loadPackTextSafe(resolvedUrl);
-    if (!md) {
-      return { toolResult: { found: false, urlOrDocId, error: "Pack content unreachable across local, GitHub Pages, or Backblaze B2" }, addedSources: [], summary: `Pack unreachable: ${urlOrDocId.slice(0, 38)}`, layerLabel: "B2 Pack", durationMs: Date.now() - t0 };
-    }
-
-    const relPath = extractRepoRelPath(resolvedUrl, DATA.b2_base_url || "");
-    const title = resolvedTitle || relPath.split("/").pop()?.replace(/\.md$/i, "") || "Study Pack";
-    const excerpt = sliceAnchorBlock(md, query, maxChars);
-
-    const merged = mergeToolSources(existingSources, [{
-      id: `tool-pack-${relPath || resolvedUrl}`,
-      title,
-      category: resolvedCategory,
-      url: /^https?:\/\//i.test(resolvedUrl) ? resolvedUrl : "",
-      relPath,
-      text: excerpt,
-    }]);
-    toolCtx.citedSources = merged.allSources;
-    const assigned = merged.addedSources[0] || merged.allSources.find(s => (relPath && s.relPath === relPath) || s.title === title);
-
-    return {
-      toolResult: { found: true, citeKey: assigned?.citeKey || "", title, category: resolvedCategory, url: resolvedUrl, excerpt, chars: excerpt.length },
-      addedSources: merged.addedSources,
-      summary: `Read "${title.slice(0, 36)}" (${excerpt.length} chars)${assigned?.citeKey ? ` [${assigned.citeKey}]` : ""}`,
-      layerLabel: "B2 + Shard Pack",
-      durationMs: Date.now() - t0,
-    };
-  }
-
-  if (name === "get_weak_radar_and_clusters") {
-    const subjectFilter = String(args?.subject || "").trim().toLowerCase();
-    const j = DATA.journey || {};
-    const clusters = Array.isArray(DATA.semantic_clusters) ? DATA.semantic_clusters : [];
-    const filteredClusters = clusters
-      .filter(c => !subjectFilter || `${c.label || ""} ${(c.subjects || []).join(" ")} ${(c.concepts || []).join(" ")}`.toLowerCase().includes(subjectFilter))
-      .slice(0, 6)
-      .map(c => ({ label: c.label || c.slug || "Cluster", subjects: c.subjects || [], concepts: (c.concepts || []).slice(0, 6), url: c.url || "" }));
-    const topTopics = (j.top_topics || []).slice(0, 8);
-    const mistakes = (j.mistakes || []).filter(m => !subjectFilter || String(m.subject || "").toLowerCase().includes(subjectFilter)).slice(0, 10);
-
-    const summaryMd = [
-      "# Weak Areas & Semantic Cluster Radar",
-      topTopics.length ? `Top Recurring Topics: ${topTopics.map(([k, v]) => `${k} (${v})`).join(", ")}` : "Top Recurring Topics: None logged",
-      ...mistakes.map(m => `- [${m.subject || "Study"} / ${m.topic || "General"}] ${m.error || "Gap"}: ${m.action || ""}`),
-      ...filteredClusters.map(c => `- Cluster ${c.label}: ${c.concepts.slice(0, 4).join("; ")}`),
-    ].join("\n");
-
-    const merged = mergeToolSources(existingSources, [{
-      id: `tool-radar-${subjectFilter || "all"}`,
-      title: `Weak Radar & Semantic Clusters${subjectFilter ? ` (${subjectFilter})` : ""}`,
-      category: "Tracker + Semantic",
-      relPath: "_ai_bundles/hot-core.md",
-      text: summaryMd,
-    }]);
-    toolCtx.citedSources = merged.allSources;
-    const assigned = merged.addedSources[0] || merged.allSources.find(s => s.id === `tool-radar-${subjectFilter || "all"}`);
-
-    return {
-      toolResult: { citeKey: assigned?.citeKey || "", recurringWeakTopics: topTopics, recentMistakes: mistakes, semanticClusters: filteredClusters },
-      addedSources: merged.addedSources,
-      summary: `Radar: ${topTopics.length} weak topics, ${filteredClusters.length} clusters${assigned?.citeKey ? ` [${assigned.citeKey}]` : ""}`,
-      layerLabel: "Semantic + Radar",
-      durationMs: Date.now() - t0,
-    };
-  }
-
-  return { toolResult: { error: `Unknown tool: ${name}` }, addedSources: [], summary: `Unknown tool: ${name}`, layerLabel: "Unknown", durationMs: Date.now() - t0 };
+  return executeKbToolCore(name, args, toolCtx, adapters);
 }
 
 async function runBrowserGeminiToolLoop({
@@ -8045,6 +9130,7 @@ async function runBrowserGeminiToolLoop({
   primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
   fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS,
   workerOffset = 0,
+  topicScope = "",
   initialSources = [],
   signal,
   onMeta,
@@ -8100,7 +9186,12 @@ async function runBrowserGeminiToolLoop({
 
     try {
       let useVertex = false;
-      const toolCtx = { citedSources: initialSources.map(s => ({ ...s })) };
+      const toolCtx = {
+        citedSources: initialSources.map(s => ({ ...s })),
+        topicScope: String(topicScope || ""),
+        filterEnabled: resolveRoleExecutionRoute(loadRoleRouting(), "filter").enabled,
+        signal: signal || null,
+      };
       const loopContents = contents.map(c => ({ role: c.role, parts: c.parts.map(p => ({ ...p })) }));
 
       for (let round = 0; round < 4; round++) {
@@ -8135,7 +9226,7 @@ async function runBrowserGeminiToolLoop({
               name: fc.name,
               args: fc.args,
               status: "running",
-              layerLabel: fc.name === "search_kb_hybrid" ? "BM25F + MUVERA" : "KB Tool",
+              layerLabel: getKbToolLayerHint(fc.name),
               durationMs: 0,
               addedCiteKeys: [],
             });
@@ -8293,6 +9384,7 @@ function pollBackgroundJob(threadId, targetNodeId, jobId, endpointBase = "") {
         const isActive = getTutorThreadsState().activeId === threadId;
         const applied = applyBackgroundJobToThread(curThread, targetNodeId, snap, {
           isThreadActive: isActive,
+          endpointBase: base,
         });
         if (applied.modelNode) {
           if (applied.completedCleanly) {
@@ -8378,7 +9470,8 @@ function resumePendingBackgroundJobs({ forcePollNow = false } = {}) {
   const threads = loadProjectThreads();
   let found = 0;
   for (const th of threads) {
-    if (!isThreadBackgroundActive(th)) continue;
+    const canResume = isThreadBackgroundActive(th) || (isValidJobId(th.bgJobId) && th.bgJobStatus === "waiting_approval");
+    if (!canResume) continue;
     found += 1;
     const targetNode = [...(th.nodes || [])].reverse().find(n => n.role === "model" && n.bgJobId === th.bgJobId);
     const endpoint = resolveBackgroundJobEndpointBase(th.bgJobEndpoint || "");
@@ -8387,6 +9480,193 @@ function resumePendingBackgroundJobs({ forcePollNow = false } = {}) {
     }
   }
   return found;
+}
+
+async function consumeProjectChatSseStream(resp, {
+  modelNode,
+  onToolEvent,
+  onSourcesAppend,
+  onChunk,
+} = {}) {
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let pausedToolApproval = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    const lines = buf.split("\n");
+    buf = lines.pop() || "";
+
+    for (const rawLn of lines) {
+      const ln = rawLn.replace(/\r$/, "");
+      if (!ln.startsWith("data:")) continue;
+      const jStr = ln.slice(5).trim();
+      if (!jStr) continue;
+      let obj = null;
+      try { obj = JSON.parse(jStr); } catch { continue; }
+      if (obj.error) throw new Error(obj.error);
+      if (obj.meta && modelNode) {
+        if (obj.meta.model) modelNode.modelUsed = obj.meta.model;
+        modelNode.fallbackFrom = obj.meta.fallbackFrom || "";
+        if (obj.meta.thinkingLevel) {
+          modelNode.effectiveThinkingLevel = obj.meta.thinkingLevel;
+        }
+      }
+      if (obj.toolEvent) onToolEvent?.(obj.toolEvent);
+      if (obj.sourcesAppend) onSourcesAppend?.(obj.sourcesAppend);
+      if (obj.toolApproval) pausedToolApproval = obj.toolApproval;
+      if (obj.chunk) onChunk?.(obj.chunk);
+    }
+  }
+  return { pausedToolApproval };
+}
+
+async function resolveMcpToolApproval(threadId, { approved = false, args = undefined } = {}) {
+  const threads = loadProjectThreads();
+  const thread = threads.find(t => t.id === threadId);
+  if (!thread || getRunningThreadIdSet(threads).has(thread.id)) return;
+  const clar = thread.clarification || {};
+  const pending = clar.pendingToolAction || {};
+  const targetNode = [...(thread.nodes || [])].reverse().find(n => n.id === clar.modelNodeId || n.role === "model");
+  if (!targetNode) return;
+
+  thread.clarification = null;
+
+  // Background Express or Cloudflare Worker Job Resume
+  if (pending.mode !== "sse" && (isValidJobId(pending.jobId) || isValidJobId(thread.bgJobId))) {
+    const jobId = pending.jobId || thread.bgJobId;
+    const isWorkerRuntime = pending.runtime === "worker" || (edgeWorkspaceUnlocked && Boolean(getEdgeEndpoints()?.jobResolveToolUrl));
+    const endpoints = getEdgeEndpoints(thread.bgJobEndpoint || "");
+    const resolveUrl = isWorkerRuntime && endpoints?.jobResolveToolUrl
+      ? endpoints.jobResolveToolUrl(jobId)
+      : resolveSiteUrl(`api/project/jobs/${encodeURIComponent(jobId)}/resolve-tool`);
+    const pollBase = isWorkerRuntime && endpoints?.jobsUrl
+      ? endpoints.jobsUrl
+      : resolveBackgroundJobEndpointBase(thread.bgJobEndpoint || "");
+
+    thread.status = "running";
+    thread.bgJobStatus = "running";
+    targetNode.isStreaming = true;
+    targetNode.isError = false;
+    replaceThreadInCache(thread);
+    renderTutorSidebar();
+    renderTutorConversation();
+
+    try {
+      const resp = await edgeRelayAwareFetch(resolveUrl, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          approvalId: pending.approvalId || "",
+          approved: Boolean(approved),
+          args,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || `Failed to resolve tool (${resp.status})`);
+      await pollBackgroundJob(thread.id, targetNode.id, jobId, pollBase);
+    } catch (err) {
+      targetNode.isStreaming = false;
+      targetNode.isError = true;
+      targetNode.text = `${targetNode.text || ""}\n\n[MCP Tool Resume Notice]: ${err?.message || "Failed to resume job."}`.trim();
+      thread.status = thread.role === "worker" ? "waiting" : "idle";
+      thread.bgJobStatus = "";
+      replaceThreadInCache(thread);
+      renderTutorSidebar();
+      renderTutorConversation();
+    }
+    return;
+  }
+
+  // Express Foreground SSE Resume
+  if (!pending.approvalId) return;
+  const ctrl = new AbortController();
+  tutorThreadAbortMap.set(thread.id, ctrl);
+  thread.status = "running";
+  targetNode.isStreaming = true;
+  targetNode.isError = false;
+  replaceThreadInCache(thread);
+  renderTutorSidebar();
+  renderTutorConversation();
+
+  let fullText = String(targetNode.text || "").replace(/^Retrieving study sources[\s\S]*$/i, "");
+  let completedCleanly = false;
+  try {
+    const resp = await fetch(resolveSiteUrl("api/project/chat/resume-tool"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        approvalId: pending.approvalId,
+        approved: Boolean(approved),
+        args,
+      }),
+    });
+    if (!resp.ok) {
+      const errJson = await resp.json().catch(() => ({}));
+      throw new Error(errJson.error || `Server returned HTTP ${resp.status}`);
+    }
+    const { pausedToolApproval } = await consumeProjectChatSseStream(resp, {
+      modelNode: targetNode,
+      onToolEvent: evt => {
+        targetNode.toolCalls = upsertToolCallEvent(targetNode.toolCalls, evt);
+        if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
+      },
+      onSourcesAppend: extra => {
+        if (!Array.isArray(extra) || !extra.length) return;
+        const merged = mergeToolSources(targetNode.sources || [], extra);
+        targetNode.sources = merged.allSources;
+        if (getTutorThreadsState().activeId === thread.id) {
+          tutorActiveSources = merged.allSources;
+          renderTutorConversation();
+        }
+      },
+      onChunk: chunk => {
+        fullText += chunk;
+        targetNode.text = fullText;
+        ingestModelOutputs(thread, targetNode);
+        if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
+      },
+    });
+
+    targetNode.isStreaming = false;
+    if (pausedToolApproval?.pendingToolAction) {
+      targetNode.text = fullText.trim() || targetNode.text;
+      thread.status = "waiting";
+      thread.clarification = {
+        ...pausedToolApproval,
+        modelNodeId: targetNode.id,
+        pendingToolAction: { ...pausedToolApproval.pendingToolAction, mode: "sse" },
+      };
+    } else {
+      targetNode.text = fullText.trim() || "Tool action completed.";
+      ingestModelOutputs(thread, targetNode, { finalizeStatus: true });
+      if (thread.role !== "worker") thread.status = "idle";
+      completedCleanly = true;
+    }
+  } catch (err) {
+    targetNode.isStreaming = false;
+    if (err?.name !== "AbortError") {
+      targetNode.isError = true;
+      targetNode.text = `${fullText ? `${fullText}\n\n` : ""}${err?.message || "Failed to resume tool call."}`;
+      thread.status = thread.role === "worker" ? "waiting" : "idle";
+    } else {
+      thread.status = "idle";
+    }
+  } finally {
+    tutorThreadAbortMap.delete(thread.id);
+    thread.updatedAt = todayIso();
+    replaceThreadInCache(thread);
+    renderTutorSidebar();
+    if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
+    else renderTutorBatchProgressBar();
+  }
+  if (completedCleanly) {
+    await maybeTriggerDeferredBatchSynthesis(thread);
+  }
 }
 
 async function executeThreadTurn(threadId, opts = {}) {
@@ -8497,7 +9777,8 @@ async function executeThreadTurn(threadId, opts = {}) {
     historyMessages.pop();
   }
 
-  const useWorkerTools = enableTools && thread.role === "worker";
+  const hasCoordMcp = mcpConnectors.some(c => c.enabled && c.allowCoordinator);
+  const useWorkerTools = enableTools && (thread.role === "worker" || (thread.role === "coordinator" && hasCoordMcp));
 
   if (wantBackground) {
     if (!serverProjectHealth.checked) await checkServerProjectHealth();
@@ -8519,6 +9800,8 @@ async function executeThreadTurn(threadId, opts = {}) {
           instructions,
           projectMemory,
           threadRole: thread.role,
+          topicScope: thread.topicScope || "",
+          filterEnabled: resolveRoleExecutionRoute(loadRoleRouting(), "filter").enabled,
           enableTools: useWorkerTools,
           workerIndex: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
           sources: packed.includedSources.map(s => ({
@@ -8641,6 +9924,7 @@ async function executeThreadTurn(threadId, opts = {}) {
           primaryModel: roleRoute.primaryModel,
           fallbackModels: roleRoute.fallbackModels,
           workerOffset: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
+          topicScope: thread.topicScope || "",
           initialSources: packedCiteSources,
           signal: ctrl.signal,
           onMeta: meta => {
@@ -8678,6 +9962,8 @@ async function executeThreadTurn(threadId, opts = {}) {
           instructions,
           projectMemory,
           threadRole: thread.role,
+          topicScope: thread.topicScope || "",
+          filterEnabled: resolveRoleExecutionRoute(loadRoleRouting(), "filter").enabled,
           enableTools: useWorkerTools,
           workerIndex: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
           sources: packed.includedSources.map(s => ({
@@ -8701,36 +9987,29 @@ async function executeThreadTurn(threadId, opts = {}) {
         throw new Error(errJson.error || `Server returned HTTP ${resp.status}`);
       }
 
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
+      const { pausedToolApproval } = await consumeProjectChatSseStream(resp, {
+        modelNode,
+        onToolEvent: applyToolEvent,
+        onSourcesAppend: applySourcesAppend,
+        onChunk: applyChunk,
+      });
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split("\n");
-        buf = lines.pop() || "";
-
-        for (const rawLn of lines) {
-          const ln = rawLn.replace(/\r$/, "");
-          if (!ln.startsWith("data:")) continue;
-          const jStr = ln.slice(5).trim();
-          if (!jStr) continue;
-          let obj = null;
-          try { obj = JSON.parse(jStr); } catch { continue; }
-          if (obj.error) throw new Error(obj.error);
-          if (obj.meta) {
-            if (obj.meta.model) modelNode.modelUsed = obj.meta.model;
-            modelNode.fallbackFrom = obj.meta.fallbackFrom || "";
-            if (obj.meta.thinkingLevel) {
-              modelNode.effectiveThinkingLevel = obj.meta.thinkingLevel;
-            }
-          }
-          if (obj.toolEvent) applyToolEvent(obj.toolEvent);
-          if (obj.sourcesAppend) applySourcesAppend(obj.sourcesAppend);
-          if (obj.chunk) applyChunk(obj.chunk);
-        }
+      if (pausedToolApproval?.pendingToolAction) {
+        modelNode.text = fullText.trim() || "Waiting for MCP connector approval...";
+        modelNode.isStreaming = false;
+        thread.status = "waiting";
+        thread.clarification = {
+          ...pausedToolApproval,
+          modelNodeId: modelNode.id,
+          pendingToolAction: { ...pausedToolApproval.pendingToolAction, mode: "sse" },
+        };
+        tutorThreadAbortMap.delete(thread.id);
+        thread.updatedAt = todayIso();
+        replaceThreadInCache(thread);
+        renderTutorSidebar();
+        if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
+        else renderTutorBatchProgressBar();
+        return;
       }
     }
 
@@ -9169,14 +10448,47 @@ async function runCoordinatorAiDispatch(goalText) {
     const coordRoute = resolveRoleExecutionRoute(loadRoleRouting(), "coordinator");
     const browserKeys = loadBrowserKeyPool();
     let data;
+    let groundedNote = "";
     if (browserKeys.length > 0) {
+      let groundingBlock = "";
+      try {
+        const searchExec = await executeBrowserKbTool(
+          "search_kb_hybrid",
+          { query: goal.slice(0, 360), topK: 6 },
+          { citedSources: [], filterEnabled: false }
+        );
+        const sRes = searchExec?.toolResult || {};
+        const localWeak = loadSavedTrackEntries().map(t => [`${t.subject}: ${t.topic}`, 1]);
+        const weakTopics = [...localWeak, ...(DATA.journey?.top_topics || [])];
+        groundingBlock = buildCoordinatorRetrievalGrounding({
+          goal,
+          searchResults: sRes.results || [],
+          coherentUnits: sRes.coherentUnits || [],
+          weakTopics,
+          semanticClusters: DATA.semantic_clusters || [],
+          conflicts: sRes.conflicts || [],
+        });
+        if (sRes.results?.length) {
+          groundedNote = ` *(grounded against ${sRes.results.length} KB hit${sRes.results.length === 1 ? "" : "s"})*`;
+        }
+      } catch {
+        groundingBlock = "";
+      }
+
       const topicsList = (DATA.topics || []).map(t => `- ${t.topic_key}: ${t.title} (${t.subject})`).join("\n");
       const gen = await callBrowserGeminiGenerate({
         keys: browserKeys,
         requestedLevel: coordRoute.thinkingLevel,
         primaryModel: coordRoute.primaryModel,
         fallbackModels: coordRoute.fallbackModels,
-        systemInstruction: `You are an SBI PO Study Project Coordinator. Split the user's goal into 2–4 independent parallel worker threads.\nAvailable Topics:\n${topicsList || "None"}`,
+        systemInstruction: [
+          "You are an SBI PO Study Project Coordinator. Split the user's goal into 2–4 independent parallel worker threads.",
+          "Match each task's topicScope to the closest topic_key when clear using Matching KB Evidence hints below.",
+          `\nAvailable Topics:\n${topicsList || "None"}`,
+          groundingBlock,
+        ]
+          .filter(Boolean)
+          .join("\n"),
         contents: [{ role: "user", parts: [{ text: `Decompose this study objective into parallel worker threads:\n\n${goal}` }] }],
         responseMimeType: "application/json",
         responseSchema: {
@@ -9235,6 +10547,9 @@ async function runCoordinatorAiDispatch(goalText) {
       if (!resp.ok || !Array.isArray(data.tasks) || !data.tasks.length) {
         throw new Error(data.error || "Coordinator could not split tasks.");
       }
+      if (data.grounding?.hitCount) {
+        groundedNote = ` *(grounded against ${data.grounding.hitCount} KB hit${data.grounding.hitCount === 1 ? "" : "s"})*`;
+      }
     }
 
     coordModel.isStreaming = false;
@@ -9242,7 +10557,7 @@ async function runCoordinatorAiDispatch(goalText) {
       coordModel.modelUsed = data.modelUsed;
       coordModel.effectiveThinkingLevel = data.thinkingLevel || coordRoute.thinkingLevel;
     }
-    coordModel.text = `${data.coordinatorNote}\n\nLaunched **${data.tasks.length} parallel worker threads**:\n` +
+    coordModel.text = `${data.coordinatorNote}${groundedNote}\n\nLaunched **${data.tasks.length} parallel worker threads**:\n` +
       data.tasks.map((t, idx) => `${idx + 1}. **${t.title}** — ${t.prompt}`).join("\n");
     coordThread.status = "idle";
     replaceThreadInCache(coordThread);
@@ -9378,6 +10693,8 @@ async function sendSideBtwQuestion(rawQuestion) {
           instructions: loadProjectInstructions(),
           projectMemory: loadProjectMemory(),
           threadRole: "side",
+          topicScope: thread.topicScope || "",
+          filterEnabled: resolveRoleExecutionRoute(loadRoleRouting(), "filter").enabled,
           sources: packed.includedSources.map(s => ({
             citeKey: s.citeKey,
             title: s.title,
@@ -9576,8 +10893,39 @@ function initAndRenderTutor() {
         const next = !tutorRoutingOpen;
         if (next) closeTopPopoversExcept("routing");
         tutorRoutingOpen = next;
+        if (next && !mcpLoadedOnce) void loadMcpConnectors({ quiet: true });
         renderTopPopovers();
       };
+    }
+
+    const mcpToggleAddBtn = document.getElementById("tutorMcpToggleAddBtn");
+    if (mcpToggleAddBtn) {
+      mcpToggleAddBtn.onclick = () => {
+        mcpAddOpen = !mcpAddOpen;
+        setMcpFormNotice("");
+        renderMcpSection();
+        if (mcpAddOpen) document.getElementById("tutorMcpNameInput")?.focus();
+      };
+    }
+    const mcpCancelAddBtn = document.getElementById("tutorMcpCancelAddBtn");
+    if (mcpCancelAddBtn) {
+      mcpCancelAddBtn.onclick = () => {
+        mcpAddOpen = false;
+        setMcpFormNotice("");
+        renderMcpSection();
+      };
+    }
+    const mcpTransportSel = document.getElementById("tutorMcpTransportSelect");
+    if (mcpTransportSel) {
+      mcpTransportSel.onchange = () => renderMcpSection();
+    }
+    const mcpSaveBtn = document.getElementById("tutorMcpSaveBtn");
+    if (mcpSaveBtn) {
+      mcpSaveBtn.onclick = () => void handleAddMcpConnector();
+    }
+    const mcpReloadBtn = document.getElementById("tutorMcpReloadBtn");
+    if (mcpReloadBtn) {
+      mcpReloadBtn.onclick = () => void loadMcpConnectors({ quiet: false });
     }
     const routingCloseBtn = document.getElementById("tutorRoutingCloseBtn");
     if (routingCloseBtn) {
@@ -9595,6 +10943,7 @@ function initAndRenderTutor() {
         if (next) closeTopPopoversExcept("library");
         tutorLibraryOpen = next;
         renderTopPopovers();
+        if (next && !mcpLoadedOnce) void loadMcpConnectors({ quiet: true });
       };
     }
 
@@ -9659,6 +11008,10 @@ function initAndRenderTutor() {
     const notifMarkReadBtn = document.getElementById("tutorNotifMarkReadBtn");
     if (notifMarkReadBtn) {
       notifMarkReadBtn.onclick = () => void markAllAlertsRead();
+    }
+    const notifClearBtn = document.getElementById("tutorNotifClearBtn");
+    if (notifClearBtn) {
+      notifClearBtn.onclick = () => clearAllAlerts();
     }
 
     const remindBtn = document.getElementById("tutorRemindBtn");
@@ -9987,10 +11340,22 @@ function initAndRenderTutor() {
       renderTutorSidebar();
     };
     document.getElementById("tutorClearMemBtn").onclick = () => {
+      const prevMem = loadProjectMemory();
       saveProjectMemory("");
       document.getElementById("tutorMemTextarea").value = "";
       flashBtn(document.getElementById("tutorClearMemBtn"), "Cleared ✓");
       renderTutorSidebar();
+      if (prevMem.trim()) {
+        showTutorUndoBanner({
+          label: "Cleared Shared Project Memory",
+          onUndo: () => {
+            saveProjectMemory(prevMem);
+            const ta = document.getElementById("tutorMemTextarea");
+            if (ta) ta.value = prevMem;
+            renderTutorSidebar();
+          },
+        });
+      }
     };
 
     document.getElementById("tutorToggleInstBtn").onclick = () => {
@@ -10010,12 +11375,58 @@ function initAndRenderTutor() {
     };
 
     document.getElementById("tutorResetInstBtn").onclick = () => {
+      const prevInst = safeGet(PROJECT_INST_KEY, "");
       safeDel(PROJECT_INST_KEY);
       document.getElementById("tutorInstTextarea").value = DEFAULT_PROJECT_INST;
       scheduleEdgeWorkspaceSync();
       flashBtn(document.getElementById("tutorResetInstBtn"), "Reset ✓");
       renderTutorSidebar();
+      if (prevInst && prevInst.trim() !== DEFAULT_PROJECT_INST.trim()) {
+        showTutorUndoBanner({
+          label: "Reset Project Instructions to default",
+          onUndo: () => {
+            safeSet(PROJECT_INST_KEY, prevInst);
+            const ta = document.getElementById("tutorInstTextarea");
+            if (ta) ta.value = prevInst;
+            scheduleEdgeWorkspaceSync();
+            renderTutorSidebar();
+          },
+        });
+      }
     };
+
+    const reduceWorkerBtn = document.getElementById("tutorReduceWorkerBtn");
+    if (reduceWorkerBtn) {
+      reduceWorkerBtn.onclick = () => {
+        const { threads, activeId } = getTutorThreadsState();
+        const victim = pickWorkerToReduce(threads, activeId);
+        if (victim) removeWorkerThreadsByIds([victim.id]);
+      };
+    }
+
+    const backToCoordBtn = document.getElementById("tutorBackToCoordBtn");
+    if (backToCoordBtn) {
+      backToCoordBtn.onclick = () => {
+        const threads = loadProjectThreads();
+        const coord = threads.find(t => t.role === "coordinator") || threads[0];
+        if (!coord) return;
+        tutorSteerOpen = false;
+        saveProjectThreads(threads, coord.id);
+        renderTutorAll();
+        if (window.innerWidth <= 1080) setTutorMobilePane("chat");
+      };
+    }
+
+    const removeActiveWorkerBtn = document.getElementById("tutorRemoveWorkerBtn");
+    if (removeActiveWorkerBtn) {
+      removeActiveWorkerBtn.onclick = () => {
+        const { threads, activeId } = getTutorThreadsState();
+        const th = threads.find(t => t.id === activeId);
+        if (th && th.role !== "coordinator") {
+          removeWorkerThreadsByIds([th.id]);
+        }
+      };
+    }
 
     document.getElementById("tutorNewThreadBtn").onclick = () => {
       const threads = loadProjectThreads();
@@ -10143,6 +11554,7 @@ function initAndRenderTutor() {
         projectMemory: loadProjectMemory(),
         pinnedIds: Array.from(loadPinnedSourceIds()),
         customArtifacts: loadCustomArtifacts(),
+        artifactStates: loadArtifactStates(),
         customLibraryNotes: loadCustomLibraryNotes(),
         btwEphemeral: tutorBtwEphemeral,
         roleRouting: loadRoleRouting(),
@@ -10180,6 +11592,9 @@ function initAndRenderTutor() {
           savePinnedSourceIds(new Set(d.pinnedIds));
         }
         saveCustomArtifacts(d.customArtifacts || []);
+        if (d.artifactStates && typeof d.artifactStates === "object") {
+          saveArtifactStates(d.artifactStates);
+        }
         if (Array.isArray(d.customLibraryNotes)) {
           saveCustomLibraryNotes(d.customLibraryNotes);
         }
@@ -10279,6 +11694,49 @@ function initAndRenderTutor() {
     document.getElementById("artifactSelect").onchange = ev => {
       renderArtifactWorkspace(ev.target.value);
     };
+    const verSel = document.getElementById("artifactVersionSelect");
+    if (verSel) {
+      verSel.onchange = ev => {
+        renderArtifactWorkspace(ev.target.value);
+      };
+    }
+
+    window.addEventListener("message", ev => {
+      if (!activeArtifactIframe || ev.source !== activeArtifactIframe.contentWindow) return;
+      const parsed = validateArtifactBridgeMessage(ev.data, activeArtifactBridgeNonce);
+      if (!parsed.ok) return;
+      const curId = tutorActiveArtifactId;
+      if (parsed.action === "resize") {
+        activeArtifactIframe.style.height = `${parsed.payload.height}px`;
+        return;
+      }
+      if (parsed.action === "emit_track") {
+        saveTrackEntryToLocal(parsed.payload.tag);
+        if (activeMode === "journey") renderJourney();
+        showArtifactBridgeToast("Saved interactive insight to [TRACK] Journey ✓");
+        return;
+      }
+      if (parsed.action === "emit_memory") {
+        saveProjectMemory(mergeProjectMemory(loadProjectMemory(), [parsed.payload.note]));
+        renderTutorSidebar();
+        showArtifactBridgeToast("Saved insight to Shared Project Memory ✓");
+        return;
+      }
+      if (parsed.action === "ask_tutor") {
+        const inp = document.getElementById("tutorInputBox");
+        if (inp) {
+          inp.value = parsed.payload.question;
+          scheduleTutorDynamicUpdate({ immediate: true });
+          inp.focus();
+          if (window.innerWidth <= 1080) setTutorMobilePane("chat");
+        }
+        return;
+      }
+      if (parsed.action === "save_state" && curId) {
+        setArtifactState(curId, { sandboxState: parsed.payload.state });
+      }
+    });
+
     document.getElementById("artModePreviewBtn").onclick = () => {
       tutorArtifactMode = "preview";
       renderArtifactWorkspace();
@@ -10304,6 +11762,30 @@ function initAndRenderTutor() {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
 
+    const artRemoveBtn = document.getElementById("artifactRemoveBtn");
+    if (artRemoveBtn) {
+      artRemoveBtn.onclick = () => {
+        const customList = loadCustomArtifacts();
+        const prevSnapshot = [...customList];
+        const targetId = tutorActiveArtifactId;
+        const { nextArtifacts, removedArtifact } = removeCustomArtifactById(customList, targetId);
+        if (!removedArtifact) return;
+        saveCustomArtifacts(nextArtifacts);
+        tutorActiveArtifactId = "";
+        renderArtifactWorkspace();
+        if (tutorLibraryOpen) renderTutorLibraryHub();
+        showTutorUndoBanner({
+          label: `Removed artifact "${removedArtifact.title || "Untitled"}"`,
+          onUndo: () => {
+            saveCustomArtifacts(prevSnapshot);
+            tutorActiveArtifactId = removedArtifact.id;
+            renderArtifactWorkspace(removedArtifact.id);
+            if (tutorLibraryOpen) renderTutorLibraryHub();
+          },
+        });
+      };
+    }
+
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible" && activeMode === "tutor") {
         resumePendingBackgroundJobs({ forcePollNow: true });
@@ -10315,6 +11797,7 @@ function initAndRenderTutor() {
     refreshTutorStatusSummary();
     renderTutorRoutingPopover();
   });
+  void loadMcpConnectors({ quiet: true });
   refreshTutorStatusSummary();
 
   renderTutorAll();
@@ -10371,6 +11854,28 @@ function renderSpeakingStats() {
     <div class="stat-card"><div class="stat-label">Active Days</div><div class="stat-num">${days.size}</div></div>
     <div class="stat-card"><div class="stat-label">Avg Start Delay</div><div class="stat-num">${avgDelay}</div></div>
     <div class="stat-card"><div class="stat-label">Avg Confidence</div><div class="stat-num">${avgScore}</div></div>`;
+  const copySpeakBtn = document.getElementById("copySpeakingTrackBtn");
+  if (copySpeakBtn && copySpeakBtn.parentElement) {
+    let undoSpeakBtn = document.getElementById("undoSpeakLogBtn");
+    if (!undoSpeakBtn) {
+      undoSpeakBtn = document.createElement("button");
+      undoSpeakBtn.type = "button";
+      undoSpeakBtn.id = "undoSpeakLogBtn";
+      undoSpeakBtn.className = "batch-btn";
+      undoSpeakBtn.textContent = "Undo Last Log";
+      undoSpeakBtn.onclick = () => {
+        const cur = getSpeakLogs();
+        if (!cur.length) return;
+        cur.shift();
+        saveSpeakLogs(cur);
+        renderSpeakingStats();
+        const timerLine = document.getElementById("drillTimerLine");
+        if (timerLine) timerLine.textContent = "Removed last confidence log.";
+      };
+      copySpeakBtn.parentElement.appendChild(undoSpeakBtn);
+    }
+    undoSpeakBtn.classList.toggle("hidden", logs.length === 0);
+  }
 }
 
 function renderScenario() {
@@ -10524,7 +12029,7 @@ function initAudioAndSpeakingUI() {
 
   const openKeysBtn = document.getElementById("openKeysFromAudioBtn");
   if (openKeysBtn) {
-    openKeysBtn.onclick = () => switchMode("keys");
+    openKeysBtn.onclick = () => switchMode("keys", { backFrom: "audio" });
   }
 
   const modeSel = document.getElementById("coachModeSelect");
@@ -10559,6 +12064,16 @@ function initAudioAndSpeakingUI() {
     const sc = list[scenarioIdx % Math.max(1, list.length)];
     if (sc) speakLocal(sc.prompt);
   };
+  const prevScenarioBtn = document.getElementById("prevScenarioBtn");
+  if (prevScenarioBtn) {
+    prevScenarioBtn.onclick = () => {
+      const list = DATA.interview_scenarios || [];
+      if (!list.length) return;
+      scenarioIdx = (scenarioIdx - 1 + list.length) % list.length;
+      renderScenario();
+      document.getElementById("aiFeedbackBox").classList.add("hidden");
+    };
+  }
   document.getElementById("nextScenarioBtn").onclick = () => {
     scenarioIdx++;
     renderScenario();

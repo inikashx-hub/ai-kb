@@ -40,6 +40,9 @@ import {
   buildAiStudioPromptExport,
   extractUrlsFromRouterOutput,
   buildStep1AiStudioRouterPrompt,
+  computeSessionLexicalScores,
+  formatFilterBorderlinePayload,
+  runHybridSearchPipeline,
 } from "../web/lib/search-core.mjs";
 
 test("tokenizeQuery expands banking synonyms and preserves domain terms & comma numbers", () => {
@@ -810,4 +813,280 @@ test("Option 4: extractQuantitativeClaims & detectCrossSourceContradictions catc
     { ignoreQueryFilter: true }
   );
   assert.equal(guarded.length, 0);
+});
+
+test("computeSessionLexicalScores & formatFilterBorderlinePayload normalize inputs cleanly", () => {
+  const qTok = tokenizeQuery("priority sector weaker");
+  const scores = computeSessionLexicalScores([
+    { topic_key: "sbi-po/ga/psl", title: "Priority Sector Lending", keywords: ["weaker", "anbc"] },
+    { topic_key: "sbi-po/ga/psl", title: "Priority Sector Basics", keywords: [] },
+    { topic_key: "sbi-po/english/nouns", title: "Nouns", keywords: ["grammar"] },
+    { title: "Missing topic key", keywords: ["priority"] },
+  ], qTok);
+
+  assert.equal(scores["sbi-po/ga/psl"], 3);
+  assert.equal(scores["sbi-po/english/nouns"] || 0, 0);
+  assert.deepEqual(computeSessionLexicalScores([], qTok), {});
+
+  const payload = formatFilterBorderlinePayload([
+    {
+      bm: 11.5,
+      chamfer: 0.72,
+      matchedQs: [{ q: "What is PSL target?" }],
+      it: {
+        doc_id: "doc-psl",
+        part_idx: 2,
+        title: "PSL Norms",
+        subject: "general-awareness",
+        outcome: "BOTTLENECK",
+        hooks: ["hook-a", "hook-b", "hook-c"],
+        summary: "Short summary text",
+      },
+    },
+  ]);
+  assert.equal(payload.length, 1);
+  assert.equal(payload[0].id, "doc-psl#2");
+  assert.equal(payload[0].bm25f, 11.5);
+  assert.equal(payload[0].chamfer, 0.72);
+  assert.equal(payload[0].matchedQ, "What is PSL target?");
+  assert.equal(payload[0].hooks, "hook-a | hook-b");
+});
+
+test("runHybridSearchPipeline handles consolidated graph hops, vecs_idx mapping, fast->hybrid reuseState, filterEnabled, and AbortSignal", async () => {
+  const vQuery = makeDenseUnitVec(11);
+  const vSkipped = makeDenseUnitVec(22);
+  const vMatchA = makeDenseUnitVec(i => vQuery[i] + 0.015 * Math.cos(i));
+  const vMatchB = makeDenseUnitVec(i => vQuery[i] + 0.025 * Math.sin(i));
+
+  const encSkipped = encodeInt8B64(vSkipped);
+  const encMatchA = encodeInt8B64(vMatchA);
+  const encMatchB = encodeInt8B64(vMatchB);
+
+  const catalog = {
+    total_units: 10,
+    global_df: { priority: 2, sector: 2 },
+    topics: [
+      {
+        topic_key: "sbi-po/ga/psl",
+        exam: "sbi-po",
+        subject: "general-awareness",
+        title: "Priority Sector Lending",
+        keywords: ["priority", "sector", "psl"],
+        idx_path: "shards/psl.idx.json",
+        vecs_path: "shards/psl.vecs.json",
+      },
+      {
+        topic_key: "sbi-po/ga/rbi",
+        exam: "sbi-po",
+        subject: "general-awareness",
+        title: "RBI Guidelines",
+        keywords: ["rbi"],
+        idx_path: "shards/rbi.idx.json",
+        vecs_path: "shards/rbi.vecs.json",
+      },
+    ],
+    general_shards: [
+      {
+        shard_id: "compendiums",
+        shard_key: "__general__::compendiums",
+        title: "GA Compendiums",
+        subjects: ["general-awareness"],
+        idx_path: "shards/comp.idx.json",
+        vecs_path: "shards/comp.vecs.json",
+      },
+    ],
+    topic_graph: {
+      "sbi-po/ga/psl": [{ topic_key: "sbi-po/ga/rbi", score: 0.85 }],
+    },
+  };
+
+  // Shard psl contains item 0 with subject="miscellaneous" (filtered out in all-study),
+  // item 1 using fallback idx=1, and item 2 with explicit vecs_idx=5!
+  const shards = {
+    "shards/psl.idx.json": {
+      items: [
+        {
+          doc_id: "misc-skip",
+          url: "https://example.com/misc.md",
+          subject: "miscellaneous",
+          title: "Priority Sector Misc Note",
+          body_vocab: "priority sector misc",
+          questions: [],
+        },
+        {
+          doc_id: "psl-doc",
+          part_idx: 1,
+          total_parts: 2,
+          chapter_num: 1,
+          url: "https://example.com/psl-p1.md",
+          subject: "general-awareness",
+          outcome: "BOTTLENECK",
+          date: "2024-01-01",
+          title: "Priority Sector Targets [Part 1/2]",
+          questions: ["Priority sector weaker sections is 10%?"],
+          body_vocab: "priority sector weaker sections 10%",
+          related: [{ url: "https://example.com/document-aaaa-ch01.md", title: "Compendium Ch 1" }],
+        },
+        {
+          doc_id: "psl-doc#p2",
+          vecs_idx: 5,
+          part_idx: 2,
+          total_parts: 2,
+          chapter_num: 1,
+          url: "https://example.com/psl-p2.md",
+          subject: "general-awareness",
+          outcome: "CRUSHED",
+          date: "2025-05-01",
+          title: "Priority Sector Revised [Part 2/2]",
+          questions: ["Priority sector weaker sections is 12%?"],
+          body_vocab: "priority sector weaker sections 12%",
+        },
+      ],
+    },
+    "shards/rbi.idx.json": {
+      items: [
+        {
+          doc_id: "rbi-doc",
+          part_idx: 1,
+          url: "https://example.com/rbi.md",
+          subject: "general-awareness",
+          date: "2025-06-01",
+          title: "RBI Weaker Sections Circular",
+          questions: ["Priority sector weaker sections threshold 12%"],
+          body_vocab: "priority sector weaker sections 12% circular",
+        },
+      ],
+    },
+    "shards/comp.idx.json": {
+      items: [
+        {
+          doc_id: "comp-1",
+          part_idx: 1,
+          url: "https://example.com/document-aaaa-ch01.md",
+          subject: "general-awareness",
+          title: "Compendium PSL",
+          body_vocab: "compendium priority sector",
+        },
+      ],
+    },
+  };
+
+  const vecShards = {
+    "shards/psl.vecs.json": {
+      vecs: [
+        { f: "body", b: encSkipped.b, s: encSkipped.s, b1: encodeBinarySignB64(packBinarySignWords(vSkipped)) },
+        { f: "concept", b: encMatchA.b, s: encMatchA.s, b1: encodeBinarySignB64(packBinarySignWords(vMatchA)) },
+        { f: "hook", b: encMatchB.b, s: encMatchB.s, b1: encodeBinarySignB64(packBinarySignWords(vMatchB)) },
+      ],
+      p2v: {
+        0: [0],
+        1: [1],
+        5: [2],
+      },
+    },
+    "shards/rbi.vecs.json": { vecs: [], p2v: {} },
+    "shards/comp.vecs.json": { vecs: [], p2v: {} },
+  };
+
+  const loadCalls = [];
+  let getShardCalls = 0;
+  let filterCallCount = 0;
+
+  const mkAdapters = ({ filterImpl = null } = {}) => ({
+    loadBootstrap: async () => ({
+      catalog,
+      sessions: [{ topic_key: "sbi-po/ga/psl", title: "Priority Sector Drill", keywords: ["weaker"] }],
+    }),
+    loadShards: async (descs, opts) => {
+      loadCalls.push({ paths: descs.map(d => d.idx_path), loadVecs: opts.loadVecs });
+    },
+    getShard: p => {
+      getShardCalls++;
+      return shards[p] || null;
+    },
+    getVecShard: p => vecShards[p] || null,
+    filterCandidates: filterImpl,
+  });
+
+  // Phase 1 ("fast"): lexical only, filter disabled, capture reuseState
+  const phase1 = await runHybridSearchPipeline(
+    {
+      query: "priority sector weaker sections",
+      activeExam: "sbi-po",
+      activeSearchSubj: "all-study",
+      intent: "tutor",
+      minTopics: 1,
+      maxTopics: 1,
+      maxHopTopics: 1,
+      maxHopGeneral: 1,
+      queryVecs: null,
+      filterEnabled: false,
+      reuseCacheKey: "k1",
+      computeCdus: true,
+      computeConflicts: true,
+    },
+    mkAdapters({
+      filterImpl: async () => {
+        filterCallCount++;
+        return null;
+      },
+    })
+  );
+
+  assert.equal(filterCallCount, 0, "filterEnabled: false must bypass filterCandidates");
+  assert.equal(phase1.filterInfo.reason, "disabled_by_routing");
+  assert.equal(phase1.hasVecs, false);
+  // Filtered out misc-skip item, so totalScanned counts 1 misc skipped + remaining 2 psl + 1 rbi + 1 comp = 4 items
+  assert.equal(phase1.totalScanned, 4);
+  assert.ok(!phase1.candidates.some(c => c.it.doc_id === "misc-skip"), "miscellaneous skipped in all-study");
+  assert.ok(phase1.graphTopicSet.has("sbi-po/ga/rbi"), "1-hop graph topic must load");
+  assert.ok(phase1.targetGeneral.some(s => s.shard_id === "compendiums"), "eligible general compendium must load");
+  assert.ok(phase1.reusableState, "reuseState returned when reuseCacheKey provided");
+  assert.ok(phase1.coherentUnits.length >= 1);
+
+  // Verify no duplicate idx_path requested across loadShards calls
+  const flatLoaded = loadCalls.flatMap(c => c.paths);
+  assert.equal(flatLoaded.length, new Set(flatLoaded).size, "No redundant duplicate shard loads");
+
+  // Phase 2 ("hybrid"): pass Phase-1 reusableState & vectors; verify lexical shards skipped on cache hit and vecs_idx=5 decoded
+  const shardCallsBeforePhase2 = getShardCalls;
+  const phase2 = await runHybridSearchPipeline(
+    {
+      query: "priority sector weaker sections",
+      activeExam: "sbi-po",
+      activeSearchSubj: "all-study",
+      intent: "tutor",
+      minTopics: 1,
+      maxTopics: 1,
+      maxHopTopics: 1,
+      maxHopGeneral: 1,
+      queryVecs: [vQuery],
+      filterEnabled: true,
+      reuseCacheKey: "k1",
+      reuseState: phase1.reusableState,
+    },
+    mkAdapters({
+      filterImpl: async ({ payloadCandidates }) => ({
+        keep_ids: payloadCandidates.slice(0, 2).map(c => c.id),
+        drop_ids: [],
+        reason: "verified top matches",
+      }),
+    })
+  );
+
+  assert.equal(phase2.hasVecs, true);
+  // getShard is only called for expanded stage-1 shards to run hop discovery, NOT re-scanning all rawItems via getShard?
+  // Wait: reuseState still skips lexical prepItemBm25/bm25fScore loop; check chamfer vector score for psl-doc#p2 (vecs_idx=5)
+  const docP2 = phase2.candidates.find(c => c.it.doc_id === "psl-doc#p2");
+  assert.ok(docP2, "vecs_idx=5 item must be present");
+  assert.ok(docP2.chamfer > 0.85, `Expected high chamfer via vecs_idx=5, got ${docP2.chamfer}`);
+  assert.ok(getShardCalls > shardCallsBeforePhase2);
+
+  // AbortSignal cancellation check
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(
+    runHybridSearchPipeline({ query: "priority sector", signal: ac.signal }, mkAdapters()),
+    err => err?.name === "AbortError"
+  );
 });

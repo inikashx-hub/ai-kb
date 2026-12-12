@@ -78,6 +78,8 @@
           <button type="button" class="batch-btn" id="tutorResolveBtn">Resolve</button>
           <button type="button" class="batch-btn" id="tutorSynthesizeBtn" title="Synthesize worker outputs into Coordinator brief (/synthesize)">Synthesize Workers</button>
           <button type="button" class="batch-btn" id="tutorExportThreadBtn">Export .md</button>
+          <button type="button" class="batch-btn hidden" id="tutorBackToCoordBtn" title="Return to Project Coordinator">&larr; Coordinator</button>
+          <button type="button" class="rec-btn hidden" id="tutorRemoveWorkerBtn" title="Remove this worker thread (Undo available)">Remove Worker</button>
           <button type="button" class="primary-btn" id="tutorNewThreadBtn">+ New Worker</button>
         </div>
       </div>
@@ -206,6 +208,51 @@
             <span class="meta hidden" id="tutorEdgeAuthNotice" role="status" aria-live="polite"></span>
           </div>
         </div>
+        <div class="tutor-mcp-section" id="tutorMcpSection">
+          <div class="tutor-mcp-head">
+            <div>
+              <strong>Connectors &amp; MCP Servers</strong>
+              <div class="meta tabular" id="tutorMcpSummary">Loading active MCP connectors...</div>
+            </div>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="tutorMcpToggleAddBtn" aria-expanded="false" aria-controls="tutorMcpAddForm">+ Add Connector</button>
+              <button type="button" class="batch-btn" id="tutorMcpReloadBtn">Refresh All</button>
+            </div>
+          </div>
+          <div class="tutor-mcp-list" id="tutorMcpList"></div>
+          <form class="tutor-mcp-add-form hidden" id="tutorMcpAddForm">
+            <div class="tutor-mcp-form-grid">
+              <input type="text" id="tutorMcpNameInput" maxlength="64" placeholder="Connector Name (e.g. Anki Vault MCP)" aria-label="MCP Connector name" />
+              <select id="tutorMcpTransportSelect" aria-label="MCP Transport">
+                <option value="http">Streamable HTTP (HTTPS)</option>
+                <option value="stdio">Local stdio (Express only)</option>
+              </select>
+              <select id="tutorMcpPolicySelect" aria-label="Write tool approval policy">
+                <option value="ask">Ask before write tools</option>
+                <option value="read_only">Read-only (block writes)</option>
+              </select>
+            </div>
+            <div class="tutor-mcp-http-fields" id="tutorMcpHttpFields">
+              <input type="url" id="tutorMcpEndpointInput" placeholder="https://mcp.example.com/mcp (HTTPS required)" aria-label="MCP Server HTTPS URL" />
+              <input type="password" id="tutorMcpAuthInput" autocomplete="off" spellcheck="false" placeholder="Optional Bearer Token (stored only on server/Worker)" aria-label="Optional MCP Bearer Token" />
+            </div>
+            <div class="tutor-mcp-stdio-fields hidden" id="tutorMcpStdioFields">
+              <input type="text" id="tutorMcpCommandInput" placeholder="Command binary (node, npx, python3, uvx)" aria-label="Local stdio command" />
+              <input type="text" id="tutorMcpArgsInput" placeholder="Arguments (e.g. ./scripts/my-mcp.mjs)" aria-label="Local stdio arguments" />
+            </div>
+            <div class="tutor-mcp-form-foot">
+              <div class="tutor-mcp-scopes">
+                <label class="checkbox-label"><input type="checkbox" id="tutorMcpCoordCheck" checked /> Coordinator</label>
+                <label class="checkbox-label"><input type="checkbox" id="tutorMcpWorkerCheck" checked /> Workers</label>
+              </div>
+              <div class="btns">
+                <button type="button" class="good-btn" id="tutorMcpSaveBtn">Connect &amp; Discover</button>
+                <button type="button" class="batch-btn" id="tutorMcpCancelAddBtn">Cancel</button>
+              </div>
+            </div>
+            <div class="meta hidden" id="tutorMcpFormNotice" role="status" aria-live="polite"></div>
+          </form>
+        </div>
       </div>
 
       <div id="tutorLibraryHub" class="tutor-library-hub hidden" role="region" aria-label="Unified Project Library Hub">
@@ -241,6 +288,7 @@
             <option value="all">All Origins</option>
             <option value="github">GitHub Pages</option>
             <option value="b2">Cloudflare · B2</option>
+            <option value="mcp">MCP Connector</option>
             <option value="local">Local</option>
           </select>
         </div>
@@ -251,6 +299,7 @@
           <button type="button" class="seg-btn" data-lib-filter="b2" role="tab" aria-selected="false">B2 Cold &amp; Audio</button>
           <button type="button" class="seg-btn" data-lib-filter="clusters" role="tab" aria-selected="false">Clusters &amp; sidx</button>
           <button type="button" class="seg-btn" data-lib-filter="artifacts" role="tab" aria-selected="false">Artifacts</button>
+          <button type="button" class="seg-btn" data-lib-filter="connectors" role="tab" aria-selected="false">Connectors</button>
           <button type="button" class="seg-btn" data-lib-filter="custom" role="tab" aria-selected="false">Custom Notes</button>
         </div>
 
@@ -280,6 +329,7 @@
           </div>
           <div class="btns">
             <button type="button" class="batch-btn" id="tutorNotifMarkReadBtn">Mark all read</button>
+            <button type="button" class="batch-btn" id="tutorNotifClearBtn">Clear All</button>
             <button type="button" class="batch-btn" id="tutorNotifCloseBtn">Done</button>
           </div>
         </div>
@@ -345,6 +395,7 @@
               <span class="section-title" style="margin:0;">Thread Overview</span>
               <div class="btns">
                 <span class="meta-tag tabular" id="tutorThreadCount">1</span>
+                <button type="button" class="batch-btn hidden" id="tutorReduceWorkerBtn" title="Remove 1 worker thread (Undo available)">&minus; Reduce</button>
                 <button type="button" class="batch-btn" id="tutorOpenBatchBtn" aria-expanded="false">+ Parallel</button>
               </div>
             </div>
@@ -433,6 +484,8 @@
 
           <div class="tutor-batch-progress hidden" id="tutorBatchProgressBar" aria-live="polite"></div>
 
+          <div class="tutor-undo-banner hidden" id="tutorUndoBanner" role="status" aria-live="polite"></div>
+
           <div class="tutor-wait-banner hidden" id="tutorWaitSteerBanner" aria-live="polite"></div>
 
           <div class="tutor-messages" id="tutorMessages"></div>
@@ -520,6 +573,7 @@
             <div>
               <div class="section-title" style="margin:0;">Artifacts Workspace</div>
               <div class="title" id="artifactTitleDisplay" style="margin-top:3px;font-size:0.94rem;">No artifact selected</div>
+              <div class="meta tabular artifact-meta-line" id="artifactMetaDisplay"></div>
             </div>
             <div class="segmented" style="padding:2px;">
               <button type="button" class="seg-btn active" id="artModePreviewBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Preview</button>
@@ -529,8 +583,10 @@
 
           <div class="tutor-artifact-bar">
             <select id="artifactSelect" aria-label="Select workspace artifact"></select>
+            <select id="artifactVersionSelect" class="hidden" aria-label="Select artifact version"></select>
             <button type="button" class="batch-btn" id="artifactCopyBtn">Copy</button>
             <button type="button" class="batch-btn" id="artifactDownloadBtn">Download</button>
+            <button type="button" class="batch-btn hidden" id="artifactRemoveBtn" title="Remove generated artifact (Undo available)">Remove</button>
           </div>
 
           <div class="artifact-viewer" id="artifactViewerBody"></div>
@@ -548,6 +604,7 @@
           <button type="button" class="seg-btn" id="tabCalcBtn" role="tab" aria-selected="false">Rapid Calc</button>
         </div>
         <div class="btns" id="studioExportWrap">
+          <button type="button" class="batch-btn hidden" id="studioBackNavBtn">&larr; Back</button>
           <button type="button" class="batch-btn" id="studioCopyWeakBtn">Copy Weak [TRACK]</button>
         </div>
       </div>
@@ -722,6 +779,7 @@
           </div>
           <div class="btns">
             <button type="button" id="speakPromptBtn">Ask Aloud</button>
+            <button type="button" id="prevScenarioBtn">Prev Prompt</button>
             <button type="button" id="nextScenarioBtn">Next Prompt</button>
             <button type="button" id="toggleHintBtn">Show Framework</button>
           </div>
@@ -785,7 +843,10 @@
               Keys entered here are saved strictly inside your browser&apos;s <code class="inline-code">localStorage</code> (never uploaded to any repository). Every AI function—Project Coordinator, Parallel Workers, Deep Search, Audio Audit, 4G SSE Coach, and Live Voice—selects and rotates keys 1..N directly from this tab, making GitHub Pages work standalone.
             </div>
           </div>
-          <span class="meta-tag accent tabular" id="keysPoolCountTag">0 saved</span>
+          <div class="btns" style="align-items:center;">
+            <button type="button" class="batch-btn hidden" id="keysBackNavBtn">&larr; Back</button>
+            <span class="meta-tag accent tabular" id="keysPoolCountTag">0 saved</span>
+          </div>
         </div>
 
         <div class="key-vault-warn" style="margin-top:10px;">

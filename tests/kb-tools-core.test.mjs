@@ -1,0 +1,256 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  extractRelPathFromUrl,
+  getKbToolLayerHint,
+  findAdjacentShardParts,
+  extractWeakRadarFromHotCore,
+  executeKbToolCore,
+} from '../web/lib/kb-tools-core.mjs';
+
+test('getKbToolLayerHint and extractRelPathFromUrl normalize URLs and labels', () => {
+  assert.equal(getKbToolLayerHint('search_kb_hybrid'), 'Stage-1/2/3 Hybrid');
+  assert.equal(getKbToolLayerHint('read_topic_mastery'), 'L1 Precache');
+  assert.equal(getKbToolLayerHint('read_pack_section'), 'CDU + Pack');
+  assert.equal(getKbToolLayerHint('get_weak_radar_and_clusters'), 'Semantic + Radar');
+
+  assert.equal(
+    extractRelPathFromUrl('https://raw.githubusercontent.com/u/r/main/_ai_bundles/packs/quant/p1.md'),
+    '_ai_bundles/packs/quant/p1.md'
+  );
+  assert.equal(
+    extractRelPathFromUrl('https://b2.example.com/bucket/vault/note.md', 'https://b2.example.com/bucket'),
+    'vault/note.md'
+  );
+  assert.equal(extractRelPathFromUrl('/_ai_bundles/hot-core.md'), '_ai_bundles/hot-core.md');
+});
+
+test('findAdjacentShardParts recovers p+1 or p-1 respecting base doc and chapter boundaries', () => {
+  const shardItems = [
+    {
+      doc_id: 'chats/compendium.md',
+      url: 'https://x.test/_ai_bundles/packs/ch01-rbi-p1.md',
+      title: 'RBI Compendium [Part 1/3 · Ch01 RBI Policy]',
+      part_idx: 1,
+      total_parts: 3,
+    },
+    {
+      doc_id: 'chats/compendium.md',
+      url: 'https://x.test/_ai_bundles/packs/ch01-rbi-p2.md',
+      title: 'RBI Compendium [Part 2/3 · Ch01 RBI Policy]',
+      part_idx: 2,
+      total_parts: 3,
+    },
+    {
+      doc_id: 'chats/compendium.md',
+      url: 'https://x.test/_ai_bundles/packs/ch01-rbi-p3.md',
+      title: 'RBI Compendium [Part 3/3 · Ch01 RBI Policy]',
+      part_idx: 3,
+      total_parts: 3,
+    },
+    {
+      doc_id: 'chats/compendium.md',
+      url: 'https://x.test/_ai_bundles/packs/ch02-banking-p1.md',
+      title: 'RBI Compendium [Part 1/2 · Ch02 Banking]',
+      part_idx: 1,
+      total_parts: 2,
+    },
+    {
+      doc_id: 'chats/other.md',
+      url: 'https://x.test/_ai_bundles/packs/other-p2.md',
+      title: 'Other [Part 2/2]',
+      part_idx: 2,
+      total_parts: 2,
+    },
+  ];
+
+  // From p1 of ch01 -> stitches [p1, p2]
+  const fromP1 = findAdjacentShardParts(shardItems, shardItems[0], 1);
+  assert.deepEqual(fromP1.map(x => x.part_idx), [1, 2]);
+  assert.equal(fromP1[1].url.endsWith('ch01-rbi-p2.md'), true);
+
+  // From p3 (tail) of ch01 -> falls back to p-1 -> [p2, p3]
+  const fromP3 = findAdjacentShardParts(shardItems, shardItems[2], 1);
+  assert.deepEqual(fromP3.map(x => x.part_idx), [2, 3]);
+
+  // From p1 of ch02 (even though ch01 has part 2) -> chapter boundary stops cross-chapter stitching
+  const fromCh2P1 = findAdjacentShardParts(shardItems, shardItems[3], 1);
+  assert.deepEqual(fromCh2P1.map(x => x.url), [shardItems[3].url]);
+});
+
+test('extractWeakRadarFromHotCore aggregates [TRACK] logs, vault tracks, bullets, and subjectFilter', () => {
+  const md = `
+# Weak Radar
+- **Quant: Compound Interest** (4): Slab splitting error
+- **English: Adjectives** (2): senior takes to not than
+- [TRACK | subject: Quant | topic: Time & Work | error: Forgot efficiency LCM | action: Normalize units first]
+- [TRACK | subject: Reasoning | topic: Seating | error: Missed inward direction | action: Sketch both cases]
+`;
+  const all = extractWeakRadarFromHotCore(md, [
+    '[TRACK | subject: Quant | topic: Ratios | error: Did not balance common term | action: Scale B first]',
+  ]);
+  assert.ok(all.topTopics.some(([k, v]) => k === 'Quant: Compound Interest' && v === 4));
+  assert.ok(all.mistakes.some(m => m.topic === 'Time & Work'));
+  assert.ok(all.mistakes.some(m => m.topic === 'Ratios'));
+
+  const quantOnly = extractWeakRadarFromHotCore(md, [], 'quant');
+  assert.equal(quantOnly.mistakes.every(m => m.subject.toLowerCase().includes('quant')), true);
+  assert.equal(quantOnly.topTopics.some(([k]) => k.includes('English')), false);
+});
+
+test('executeKbToolCore handles all 4 tools, ensureReady, CDU sibling stitching, S1/S2 numbering, and abort', async () => {
+  let ensureCount = 0;
+  const part1 = 'https://cdn.example/_ai_bundles/packs/quant/si-ci-p1.md';
+  const part2 = 'https://cdn.example/_ai_bundles/packs/quant/si-ci-p2.md';
+  const shard = {
+    shard_key: 'sbi-po/quant/si-ci',
+    items: [
+      {
+        doc_id: 'chats/si-ci.md',
+        url: part1,
+        topic_key: 'sbi-po/quant/si-ci',
+        subject: 'quant',
+        kind: 'subtopic',
+        title: 'SI CI Practice [Part 1/2]',
+        part_idx: 1,
+        total_parts: 2,
+        concepts: ['compound', 'interest', 'slab'],
+        questions: ['How to compute 2-year compound interest?'],
+        body_tf: 'compound*4 interest*4 slab*3 effective rate',
+        tok_len: 120,
+        summary: 'SI CI part 1',
+      },
+      {
+        doc_id: 'chats/si-ci.md',
+        url: part2,
+        topic_key: 'sbi-po/quant/si-ci',
+        subject: 'quant',
+        kind: 'subtopic',
+        title: 'SI CI Practice [Part 2/2]',
+        part_idx: 2,
+        total_parts: 2,
+        concepts: ['compound', 'difference'],
+        questions: ['How to find CI - SI difference?'],
+        body_tf: 'difference*3 ci*3 si*3 two years',
+        tok_len: 95,
+        summary: 'SI CI part 2',
+      },
+    ],
+  };
+
+  const adapters = {
+    ensureReady: async () => {
+      ensureCount++;
+    },
+    getTopics: async () => [
+      {
+        topic_key: 'sbi-po/quant/si-ci',
+        topic_slug: 'si-ci',
+        title: 'SI & CI',
+        subject: 'quant',
+        l1_url: 'https://cdn.example/_ai_bundles/topics/si-ci.md',
+        l1_rel_path: '_ai_bundles/topics/si-ci.md',
+      },
+    ],
+    loadMasteryMarkdown: async () => '# SI & CI L1 Mastery\nFormula summary: CI - SI = P(r/100)^2.',
+    getLoadedShards: () => [shard],
+    loadPackText: async (url) => {
+      if (url === part1) return '# Part 1\nUse slab method for 2-year compounding: R1 + R2 + R1R2/100.';
+      if (url === part2) return '# Part 2\nCI minus SI shortcut for two years equals P*(r/100)^2.';
+      return '';
+    },
+    getRadarData: async () => ({
+      topTopics: [['Quant: SI & CI', 3]],
+      mistakes: [{ subject: 'Quant', topic: 'SI & CI', error: 'Slab sign', action: 'Keep decimal places' }],
+      semanticClusters: [{ label: 'Interest Models', concepts: ['Effective rate', 'Installments'] }],
+    }),
+    pipelineAdapters: {
+      isAborted: () => false,
+      loadBootstrap: async () => ({
+        catalog: {
+          topics: [{ topic_key: 'sbi-po/quant/si-ci', idx_path: 'idx/topics/si-ci.json', title: 'SI & CI', subject: 'quant' }],
+          general_shards: [],
+          topic_graph: {},
+        },
+        fdeRouter: null,
+        fdeTables: null,
+        sessions: {},
+      }),
+      loadShards: async () => {},
+      getShard: (k) => (k === 'idx/topics/si-ci.json' ? shard : null),
+      getVecShard: () => null,
+      embedQuery: async () => [],
+      filterCandidates: async () => null,
+    },
+  };
+
+  const ctx = {
+    topicScope: 'sbi-po/quant/si-ci',
+    filterEnabled: false,
+    citedSources: [{ citeKey: 'S1', id: 'initial-1', title: 'Initial Context', text: 'Pre-retrieved context' }],
+  };
+
+  // 1. search_kb_hybrid honors topicScope and filterEnabled: false
+  const sRes = await executeKbToolCore('search_kb_hybrid', { query: 'compound interest', topK: 3 }, ctx, adapters);
+  assert.equal(ensureCount, 1);
+  assert.equal(sRes.toolResult.topicKey, 'sbi-po/quant/si-ci');
+  assert.equal(sRes.toolResult.finalFilter.used, false);
+  assert.equal(sRes.toolResult.finalFilter.reason, 'disabled_by_routing');
+  assert.ok(sRes.toolResult.results.length >= 1);
+
+  // 2. read_topic_mastery assigns S2 without overwriting S1
+  const mRes = await executeKbToolCore('read_topic_mastery', { topicKey: 'sbi-po/quant/si-ci' }, ctx, adapters);
+  assert.equal(mRes.toolResult.found, true);
+  assert.equal(mRes.toolResult.citeKey, 'S2');
+  assert.equal(mRes.addedSources[0].citeKey, 'S2');
+
+  // 3. read_pack_section stitches p1 + p2 into CDU and assigns S3
+  const pRes = await executeKbToolCore(
+    'read_pack_section',
+    { urlOrDocId: part1, query: 'shortcut for two years' },
+    ctx,
+    adapters
+  );
+  assert.equal(pRes.toolResult.found, true);
+  assert.equal(pRes.toolResult.isCoherentUnit, true);
+  assert.deepEqual(pRes.toolResult.partRange, [1, 2]);
+  assert.equal(pRes.toolResult.partCount, 2);
+  assert.equal(pRes.toolResult.citeKey, 'S3');
+  assert.equal(pRes.addedSources[0].isCoherentUnit, true);
+  assert.deepEqual(pRes.addedSources[0].partRange, [1, 2]);
+  assert.match(pRes.toolResult.excerpt, /slab method/i);
+  assert.match(pRes.toolResult.excerpt, /CI minus SI shortcut/i);
+
+  // 4. get_weak_radar_and_clusters assigns S4
+  const rRes = await executeKbToolCore('get_weak_radar_and_clusters', { subject: 'quant' }, ctx, adapters);
+  assert.equal(rRes.toolResult.citeKey, 'S4');
+  assert.equal(rRes.toolResult.recurringWeakTopics[0][0], 'Quant: SI & CI');
+  assert.equal(rRes.toolResult.semanticClusters.length, 1);
+
+  // 5. Missing topic returns availableTopics list cleanly
+  const miss = await executeKbToolCore('read_topic_mastery', { topicKey: 'unknown-xyz' }, ctx, adapters);
+  assert.equal(miss.toolResult.found, false);
+  assert.equal(miss.toolResult.availableTopics.length, 1);
+
+  // 6. Abort signal respected
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(
+    executeKbToolCore(
+      'search_kb_hybrid',
+      { query: 'compound' },
+      { abortSignal: ac.signal, citedSources: [] },
+      {
+        ensureReady: async (sig) => {
+          if (sig?.aborted) {
+            const e = new Error('Aborted');
+            e.name = 'AbortError';
+            throw e;
+          }
+        },
+        pipelineAdapters: adapters.pipelineAdapters,
+      }
+    ),
+    err => err?.name === 'AbortError'
+  );
+});

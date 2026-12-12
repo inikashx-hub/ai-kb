@@ -27,6 +27,7 @@ function serializePublicJob(job) {
     requestedThinkingLevel: job.requestedThinkingLevel,
     toolCalls: job.toolCalls.map(t => ({ ...t })),
     addedSources: job.addedSources.map(s => ({ ...s })),
+    pendingToolAction: job.pendingToolAction ? { ...job.pendingToolAction } : null,
     error: job.error,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
@@ -42,10 +43,12 @@ export function createBackgroundJobStore({
   const ttl = Math.max(1000, Number(ttlMs) || 30 * 60 * 1000);
   const jobs = new Map();
 
+  const isActiveStatus = status => status === "running" || status === "waiting_approval";
+
   const pruneExpired = () => {
     const now = nowFn();
     for (const [id, job] of jobs.entries()) {
-      if (job.status !== "running" && now - job.updatedAtMs > ttl) {
+      if (!isActiveStatus(job.status) && now - job.updatedAtMs > ttl) {
         jobs.delete(id);
       }
     }
@@ -58,7 +61,7 @@ export function createBackgroundJobStore({
     let candidateKey = "";
     let candidateTs = Infinity;
     for (const [id, job] of jobs.entries()) {
-      if (job.status !== "running" && job.updatedAtMs < candidateTs) {
+      if (!isActiveStatus(job.status) && job.updatedAtMs < candidateTs) {
         candidateTs = job.updatedAtMs;
         candidateKey = id;
       }
@@ -107,6 +110,8 @@ export function createBackgroundJobStore({
       requestedThinkingLevel: String(requestedThinkingLevel || "HIGH").slice(0, 24),
       toolCalls: [],
       addedSources: [],
+      pendingToolAction: null,
+      pausedLoopState: null,
       error: "",
       createdAt: iso,
       updatedAt: iso,
@@ -147,6 +152,7 @@ export function createBackgroundJobStore({
         effectiveThinkingLevel: job.effectiveThinkingLevel,
         textLength: job.text.length,
         toolCount: job.toolCalls.length,
+        pendingToolAction: job.pendingToolAction ? { ...job.pendingToolAction } : null,
         error: job.error,
         createdAt: job.createdAt,
         updatedAt: job.updatedAt,
@@ -191,7 +197,7 @@ export function createBackgroundJobStore({
   const upsertToolEvent = (jobId, evt) => {
     const id = normalizeBackgroundJobId(jobId);
     const job = id ? jobs.get(id) : null;
-    if (!job || job.status !== "running" || !evt) return null;
+    if (!job || !isActiveStatus(job.status) || !evt) return null;
     const norm = normalizeToolCallRecord(evt);
     if (!norm) return serializePublicJob(job);
     const idx = job.toolCalls.findIndex(t => t.id === norm.id);
@@ -207,7 +213,7 @@ export function createBackgroundJobStore({
   const appendSources = (jobId, sources) => {
     const id = normalizeBackgroundJobId(jobId);
     const job = id ? jobs.get(id) : null;
-    if (!job || job.status !== "running" || !Array.isArray(sources)) return null;
+    if (!job || !isActiveStatus(job.status) || !Array.isArray(sources)) return null;
     const seen = new Set(job.addedSources.map(s => String(s.citeKey || s.id || "")));
     for (const s of sources) {
       if (!s || job.addedSources.length >= MAX_JOB_SOURCES) break;
@@ -228,6 +234,35 @@ export function createBackgroundJobStore({
     return serializePublicJob(job);
   };
 
+  const pauseJobForApproval = (jobId, { pendingToolAction = null, pausedLoopState = null, meta = null } = {}) => {
+    const id = normalizeBackgroundJobId(jobId);
+    const job = id ? jobs.get(id) : null;
+    if (!job || job.status !== "running") return null;
+    if (meta && typeof meta === "object") {
+      if (meta.model) job.modelUsed = String(meta.model).slice(0, 80);
+      if (meta.fallbackFrom !== undefined) job.fallbackFrom = String(meta.fallbackFrom || "").slice(0, 80);
+      if (meta.thinkingLevel) job.effectiveThinkingLevel = String(meta.thinkingLevel).slice(0, 24);
+    }
+    job.status = "waiting_approval";
+    job.pendingToolAction = pendingToolAction ? { ...pendingToolAction } : null;
+    job.pausedLoopState = pausedLoopState || null;
+    touch(job);
+    return serializePublicJob(job);
+  };
+
+  const resumeJobFromPause = (jobId, abortController = null) => {
+    const id = normalizeBackgroundJobId(jobId);
+    const job = id ? jobs.get(id) : null;
+    if (!job || job.status !== "waiting_approval") return null;
+    const pausedLoopState = job.pausedLoopState;
+    job.status = "running";
+    job.pendingToolAction = null;
+    job.pausedLoopState = null;
+    job.abortController = abortController || new AbortController();
+    touch(job);
+    return { job: serializePublicJob(job), pausedLoopState };
+  };
+
   const finishJob = (jobId, finalMeta = null) => {
     const id = normalizeBackgroundJobId(jobId);
     const job = id ? jobs.get(id) : null;
@@ -239,7 +274,9 @@ export function createBackgroundJobStore({
       if (finalMeta.requestedThinkingLevel) job.requestedThinkingLevel = String(finalMeta.requestedThinkingLevel).slice(0, 24);
     }
     job.status = "done";
-    job.toolCalls = job.toolCalls.map(t => (t.status === "running" ? { ...t, status: "done" } : t));
+    job.pendingToolAction = null;
+    job.pausedLoopState = null;
+    job.toolCalls = job.toolCalls.map(t => (t.status === "running" || t.status === "waiting_approval" ? { ...t, status: "done" } : t));
     touch(job);
     return serializePublicJob(job);
   };
@@ -250,8 +287,10 @@ export function createBackgroundJobStore({
     if (!job) return null;
     if (job.status === "cancelled") return serializePublicJob(job);
     job.status = "error";
+    job.pendingToolAction = null;
+    job.pausedLoopState = null;
     job.error = String(errMsg || "Background job failed.").slice(0, 1200);
-    job.toolCalls = job.toolCalls.map(t => (t.status === "running" ? { ...t, status: "error" } : t));
+    job.toolCalls = job.toolCalls.map(t => (t.status === "running" || t.status === "waiting_approval" ? { ...t, status: "error" } : t));
     touch(job);
     return serializePublicJob(job);
   };
@@ -260,9 +299,11 @@ export function createBackgroundJobStore({
     const id = normalizeBackgroundJobId(jobId);
     const job = id ? jobs.get(id) : null;
     if (!job) return null;
-    if (job.status === "running") {
+    if (isActiveStatus(job.status)) {
       job.status = "cancelled";
-      job.toolCalls = job.toolCalls.map(t => (t.status === "running" ? { ...t, status: "error" } : t));
+      job.pendingToolAction = null;
+      job.pausedLoopState = null;
+      job.toolCalls = job.toolCalls.map(t => (t.status === "running" || t.status === "waiting_approval" ? { ...t, status: "error" } : t));
       try {
         job.abortController?.abort(new Error("Cancelled by user"));
       } catch {}
@@ -280,6 +321,8 @@ export function createBackgroundJobStore({
     appendChunk,
     upsertToolEvent,
     appendSources,
+    pauseJobForApproval,
+    resumeJobFromPause,
     finishJob,
     failJob,
     cancelJob,
