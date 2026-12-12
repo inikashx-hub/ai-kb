@@ -12,6 +12,8 @@ const DEFAULT_PAGES_ORIGIN = "https://inikashx-hub.github.io/ai-kb";
 const DEFAULT_ALLOWED_ORIGINS = [
   "https://ai-kb.inikashx.workers.dev",
   "https://inikashx-hub.github.io",
+  "https://ais-dev-nbddc6zhmgy4wgpz4h64oj-459884315710.asia-northeast1.run.app",
+  "https://ais-pre-nbddc6zhmgy4wgpz4h64oj-459884315710.asia-northeast1.run.app",
   "http://localhost:3000",
   "http://127.0.0.1:3000",
 ];

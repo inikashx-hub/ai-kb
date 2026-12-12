@@ -112,6 +112,12 @@ import {
   buildUnifiedLibraryCatalog,
   filterUnifiedLibrary,
   formatLibraryOriginStats,
+  resolveEdgeApiEndpoints,
+  mergeCloudAndLocalWorkspaceState,
+  parseReminderPresetMs,
+  sortNotificationsNewestFirst,
+  formatNotificationTimeLabel,
+  resolveSplitPaneThread,
 } from "./lib/project-core.mjs";
 import {
   BROWSER_KEYS_STORAGE_KEY,
@@ -508,19 +514,22 @@ function refreshTutorStatusSummary() {
   if (!st) return;
   const browserKeys = loadBrowserKeyPool();
   const routeSummary = formatRoleRoutingSummary(loadRoleRouting());
+  const cloudBadge = edgeWorkspaceUnlocked
+    ? (edgeWsStatus === "live" ? " · Edge Cloud Live" : ` · Edge Synced (rev ${edgeRevision})`)
+    : "";
   if (browserKeys.length > 0) {
-    st.textContent = `Browser Key Pool (${browserKeys.length} key${browserKeys.length === 1 ? "" : "s"}) · ${routeSummary}`;
+    st.textContent = `Browser Key Pool (${browserKeys.length} key${browserKeys.length === 1 ? "" : "s"}) · ${routeSummary}${cloudBadge}`;
     return;
   }
   if (serverProjectHealth.serverAiAvailable) {
-    st.textContent = `Server Gemini active · ${routeSummary}`;
+    st.textContent = `Server Gemini active · ${routeSummary}${cloudBadge}`;
     return;
   }
   if (!serverProjectHealth.checked) {
-    st.textContent = `Checking AI availability... · ${routeSummary}`;
+    st.textContent = `Checking AI availability... · ${routeSummary}${cloudBadge}`;
     return;
   }
-  st.textContent = `No browser keys saved (Copy Grounded Prompt ready) · ${routeSummary}`;
+  st.textContent = `No browser keys saved (Copy Grounded Prompt ready) · ${routeSummary}${cloudBadge}`;
 }
 
 let serverProjectHealth = {
@@ -3725,6 +3734,9 @@ function saveTrackEntryToLocal(tagStr) {
     local: true,
   });
   safeSet(SAVED_TRACKS_KEY, JSON.stringify(existing.slice(0, 80)));
+  if (typeof syncTrackTagToEdgeVault === "function") {
+    void syncTrackTagToEdgeVault(tagStr);
+  }
   return true;
 }
 
@@ -3805,11 +3817,77 @@ let tutorLibOrigin = "all";
 let tutorLibQuery = "";
 let tutorLibPreviewItemId = "";
 
+// Phase 8: Cloudflare Edge Cloud Sync, WebSocket, Pinning, Alerts, Reminders, Share & Split View
+const LOCAL_NOTIFS_KEY = "ai_kb_local_notifications_v1";
+const LOCAL_REMINDERS_KEY = "ai_kb_local_reminders_v1";
+let edgeWorkspaceToken = ""; // STRICTLY IN-MEMORY ONLY — never persisted to localStorage/sessionStorage
+let edgeWorkspaceUnlocked = false;
+let edgeRevision = 0;
+const edgeClientId = makeThreadUid("client");
+let edgeWs = null;
+let edgeWsStatus = "locked"; // "locked" | "connecting" | "live" | "offline" | "error"
+let edgeWsPingTimer = null;
+let edgeWsReconnectTimer = null;
+let edgeWsReconnectDelay = 1500;
+let edgeSyncTimer = null;
+let edgeSyncInFlight = false;
+let edgeSyncPending = false;
+let edgeVaultConnected = false;
+let edgeUseExpressRelay = false;
+let suppressEdgeSync = false;
+let tutorNotifOpen = false;
+let tutorRemindOpen = false;
+let tutorRemindPreset = "15m";
+let tutorShareOpen = false;
+let edgeLastShare = null;
+let tutorSplitOpen = false;
+let tutorSplitThreadId = "";
+let edgeNotifications = loadLocalNotifications();
+let edgeReminders = loadLocalReminders();
+const localReminderTimerMap = new Map();
+
+function loadLocalNotifications() {
+  try {
+    const arr = JSON.parse(safeGet(LOCAL_NOTIFS_KEY, "[]"));
+    return Array.isArray(arr) ? arr.slice(0, 40) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalNotifications(list) {
+  const clean = (Array.isArray(list) ? list : []).slice(0, 40);
+  edgeNotifications = clean;
+  if (!edgeWorkspaceUnlocked) {
+    safeSet(LOCAL_NOTIFS_KEY, JSON.stringify(clean));
+  }
+  return clean;
+}
+
+function loadLocalReminders() {
+  try {
+    const arr = JSON.parse(safeGet(LOCAL_REMINDERS_KEY, "[]"));
+    return Array.isArray(arr) ? arr.slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalReminders(list) {
+  const clean = (Array.isArray(list) ? list : []).slice(0, 20);
+  edgeReminders = clean;
+  if (!edgeWorkspaceUnlocked) {
+    safeSet(LOCAL_REMINDERS_KEY, JSON.stringify(clean));
+  }
+  return clean;
+}
+
 function loadEdgeRelayUrl() {
   return normalizeEdgeRelayUrl(safeGet(PROJECT_EDGE_RELAY_KEY, ""));
 }
 
 function saveEdgeRelayUrl(rawUrl) {
+  edgeUseExpressRelay = false;
   const trimmed = String(rawUrl || "").trim();
   if (!trimmed) {
     safeDel(PROJECT_EDGE_RELAY_KEY);
@@ -3823,11 +3901,88 @@ function saveEdgeRelayUrl(rawUrl) {
   return { ok: true, url: clean };
 }
 
+function getEdgeEndpoints(preferredRelay = "") {
+  return resolveEdgeApiEndpoints(preferredRelay || loadEdgeRelayUrl(), window.location.origin);
+}
+
+function edgeAuthHeaders(extra = {}) {
+  const headers = { ...extra };
+  if (edgeWorkspaceToken) {
+    headers.Authorization = `Bearer ${edgeWorkspaceToken}`;
+  }
+  return headers;
+}
+
+function isRemoteWorkersDevFetch(urlStr) {
+  try {
+    const parsed = new URL(urlStr, window.location.href);
+    return (
+      parsed.protocol === "https:" &&
+      parsed.hostname.endsWith(".workers.dev") &&
+      parsed.origin !== window.location.origin
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function edgeRelayAwareFetch(url, opts = {}) {
+  const canTryExpressRelay =
+    window.location.protocol !== "file:" &&
+    !window.location.hostname.endsWith(".workers.dev") &&
+    isRemoteWorkersDevFetch(url);
+
+  const callExpressRelay = async () => {
+    const relayResp = await fetch(resolveSiteUrl("api/edge-relay"), {
+      method: "POST",
+      cache: "no-store",
+      signal: opts.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url,
+        method: opts.method || "GET",
+        headers: opts.headers || {},
+        body: opts.body ?? null,
+      }),
+    });
+    if (relayResp.status === 404) {
+      return null;
+    }
+    edgeUseExpressRelay = true;
+    return relayResp;
+  };
+
+  if (canTryExpressRelay && edgeUseExpressRelay) {
+    const rel = await callExpressRelay();
+    if (rel) return rel;
+  }
+
+  try {
+    return await fetch(url, { ...opts, cache: "no-store" });
+  } catch (err) {
+    if (err?.name === "AbortError") throw err;
+    if (canTryExpressRelay) {
+      try {
+        const rel = await callExpressRelay();
+        if (rel) return rel;
+      } catch (relayErr) {
+        if (relayErr?.name === "AbortError") throw relayErr;
+      }
+    }
+    const targetOrigin = (() => {
+      try { return new URL(url).origin; } catch { return url; }
+    })();
+    throw new Error(
+      `Network / CORS error reaching ${targetOrigin}. Check the Worker URL or add ${window.location.origin} to ALLOWED_ORIGINS in Cloudflare Worker Settings.`
+    );
+  }
+}
+
 function resolveBackgroundJobEndpointBase(preferredRelay = "") {
-  const explicit = normalizeEdgeRelayUrl(preferredRelay);
-  if (explicit) return `${explicit}/jobs`;
-  const configured = loadEdgeRelayUrl();
-  if (configured) return `${configured}/jobs`;
+  const explicitEndpoints = preferredRelay
+    ? resolveEdgeApiEndpoints(preferredRelay, window.location.origin)
+    : getEdgeEndpoints();
+  if (explicitEndpoints?.jobsUrl) return explicitEndpoints.jobsUrl;
   if (window.location.protocol !== "file:" && (!serverProjectHealth.checked || serverProjectHealth.backgroundJobsAvailable || serverProjectHealth.serverAiAvailable)) {
     return resolveSiteUrl("api/project/jobs");
   }
@@ -3854,7 +4009,28 @@ function loadRoleRouting() {
 function saveRoleRouting(nextRouting) {
   const normalized = normalizeRoleRouting(nextRouting);
   safeSet(PROJECT_ROLE_ROUTING_KEY, JSON.stringify(normalized));
+  scheduleEdgeWorkspaceSync();
   return normalized;
+}
+
+function setEdgeAuthNotice(message = "", kind = "info") {
+  const el = document.getElementById("tutorEdgeAuthNotice");
+  if (!el) return;
+  if (!message) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = message;
+  el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+function closeTopPopoversExcept(keep = "") {
+  if (keep !== "routing") tutorRoutingOpen = false;
+  if (keep !== "library") tutorLibraryOpen = false;
+  if (keep !== "notif") tutorNotifOpen = false;
+  if (keep !== "remind") tutorRemindOpen = false;
+  if (keep !== "share") tutorShareOpen = false;
 }
 
 function renderTutorRoutingPopover() {
@@ -3897,19 +4073,54 @@ function renderTutorRoutingPopover() {
     presetBtn.setAttribute("aria-pressed", matches ? "true" : "false");
   });
 
+  const endpoints = getEdgeEndpoints();
   const relayUrl = loadEdgeRelayUrl();
   const relayInp = document.getElementById("tutorEdgeRelayInput");
   if (relayInp && document.activeElement !== relayInp) {
-    relayInp.value = relayUrl;
+    relayInp.value = relayUrl || (endpoints?.autoDetected ? endpoints.origin : "");
   }
   const relayStatus = document.getElementById("tutorEdgeRelayStatus");
   if (relayStatus && !relayStatus.dataset.customNotice) {
-    relayStatus.className = relayUrl ? "meta ok-txt" : "meta";
-    relayStatus.textContent = relayUrl
-      ? `Edge Relay active: ${relayUrl}/jobs`
+    relayStatus.className = endpoints ? "meta ok-txt" : "meta";
+    relayStatus.textContent = endpoints
+      ? (endpoints.autoDetected ? `Auto-detected Worker: ${endpoints.origin}` : `Edge Worker: ${endpoints.origin}`)
       : serverProjectHealth.serverAiAvailable
-      ? "Express server /api/project/jobs active for Background mode"
-      : "Optional: enter a Cloudflare Worker URL for static-site Background jobs";
+      ? "Express /api/project/jobs active locally · Enter Worker URL to enable Edge Sync"
+      : "Enter your Cloudflare Worker URL to enable Edge Sync & Background jobs";
+  }
+
+  const tokenInp = document.getElementById("tutorEdgeTokenInput");
+  const unlockBtn = document.getElementById("tutorEdgeUnlockBtn");
+  const lockBtn = document.getElementById("tutorEdgeLockBtn");
+  const syncNowBtn = document.getElementById("tutorEdgeSyncNowBtn");
+  const snapBtn = document.getElementById("tutorEdgeVaultSnapBtn");
+  const wsStatusEl = document.getElementById("tutorEdgeWsStatus");
+
+  if (tokenInp) {
+    tokenInp.disabled = edgeWorkspaceUnlocked;
+    if (!edgeWorkspaceUnlocked && !edgeWorkspaceToken && document.activeElement !== tokenInp && !tokenInp.value) {
+      tokenInp.placeholder = "Workspace Access Token (kept strictly in memory, never saved to disk)";
+    }
+  }
+  if (unlockBtn) unlockBtn.classList.toggle("hidden", edgeWorkspaceUnlocked);
+  if (lockBtn) lockBtn.classList.toggle("hidden", !edgeWorkspaceUnlocked);
+  if (syncNowBtn) syncNowBtn.classList.toggle("hidden", !edgeWorkspaceUnlocked);
+  if (snapBtn) snapBtn.classList.toggle("hidden", !edgeWorkspaceUnlocked);
+
+  if (wsStatusEl) {
+    if (!edgeWorkspaceUnlocked) {
+      wsStatusEl.className = "meta tabular";
+      wsStatusEl.textContent = "Cloud sync locked · Local workspace active";
+    } else if (edgeWsStatus === "live") {
+      wsStatusEl.className = "meta ok-txt tabular";
+      wsStatusEl.textContent = `Live WebSocket connected · Rev ${edgeRevision}${edgeVaultConnected ? " · B2 Vault ready" : ""}`;
+    } else if (edgeWsStatus === "connecting") {
+      wsStatusEl.className = "meta tabular";
+      wsStatusEl.textContent = `Connecting live WebSocket... · Rev ${edgeRevision}`;
+    } else {
+      wsStatusEl.className = "meta tabular";
+      wsStatusEl.textContent = `Cloud synced · Rev ${edgeRevision}${edgeVaultConnected ? " · B2 Vault ready" : ""}`;
+    }
   }
 }
 
@@ -3923,6 +4134,7 @@ function loadProjectMemory() {
 
 function saveProjectMemory(memText) {
   safeSet(PROJECT_MEMORY_KEY, String(memText || "").slice(0, 6000));
+  scheduleEdgeWorkspaceSync();
 }
 
 function loadPinnedSourceIds() {
@@ -3939,6 +4151,7 @@ function loadPinnedSourceIds() {
 
 function savePinnedSourceIds(pinSet) {
   safeSet(PROJECT_PINS_KEY, JSON.stringify(Array.from(pinSet)));
+  scheduleEdgeWorkspaceSync();
 }
 
 function loadProjectThreads() {
@@ -3958,6 +4171,7 @@ function saveProjectThreads(threads, activeId) {
   tutorThreadsCache = ensureCoordinatorThread(threads, todayIso()).slice(0, 24);
   safeSet(PROJECT_THREADS_KEY, JSON.stringify(tutorThreadsCache));
   if (activeId) safeSet("ai_kb_project_active_thread", activeId);
+  scheduleEdgeWorkspaceSync();
 }
 
 function replaceThreadInCache(updatedThread) {
@@ -3980,6 +4194,7 @@ function loadCustomArtifacts() {
 
 function saveCustomArtifacts(list) {
   safeSet(PROJECT_ARTIFACTS_KEY, JSON.stringify(list.slice(0, 30)));
+  scheduleEdgeWorkspaceSync();
 }
 
 function getAllWorkspaceArtifacts() {
@@ -4024,7 +4239,997 @@ function saveCustomLibraryNotes(notes) {
     if (list.length >= 40) break;
   }
   safeSet(PROJECT_CUSTOM_NOTES_KEY, JSON.stringify(list));
+  scheduleEdgeWorkspaceSync();
+  void syncNotesToEdgeVault(list);
   return list;
+}
+
+// =========================================================================
+// Phase 8 Edge Cloud Sync, WebSocket, Pinning, Alerts, Reminders & Split
+// =========================================================================
+
+async function edgeFetchJson(url, opts = {}) {
+  const resp = await edgeRelayAwareFetch(url, {
+    ...opts,
+    headers: edgeAuthHeaders(opts.headers || {}),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (resp.status === 401 || resp.status === 403) {
+    edgeWorkspaceUnlocked = false;
+    edgeWorkspaceToken = "";
+    edgeWsStatus = "locked";
+    closeEdgeWebSocket();
+    renderTutorRoutingPopover();
+    refreshTutorStatusSummary();
+    throw Object.assign(new Error(data.error || "Workspace token rejected (401)."), { status: resp.status, data });
+  }
+  return { ok: resp.ok, status: resp.status, data };
+}
+
+function applyMergedCloudPayloadToLocal(cloud = {}) {
+  suppressEdgeSync = true;
+  try {
+    const { threads: localThreads, activeId: localActiveId } = getTutorThreadsState();
+    const merged = mergeCloudAndLocalWorkspaceState(
+      {
+        threads: localThreads,
+        activeThreadId: localActiveId,
+        pinnedIds: Array.from(loadPinnedSourceIds()),
+        customNotes: loadCustomLibraryNotes(),
+        projectMemory: loadProjectMemory(),
+        instructions: loadProjectInstructions(),
+        roleRouting: loadRoleRouting(),
+        btwEphemeral: tutorBtwEphemeral,
+      },
+      cloud
+    );
+
+    if (merged.instructions) safeSet(PROJECT_INST_KEY, merged.instructions);
+    safeSet(PROJECT_MEMORY_KEY, merged.projectMemory || "");
+    safeSet(PROJECT_PINS_KEY, JSON.stringify(merged.pinnedIds));
+    safeSet(PROJECT_CUSTOM_NOTES_KEY, JSON.stringify(merged.customNotes));
+    if (merged.roleRouting) {
+      safeSet(PROJECT_ROLE_ROUTING_KEY, JSON.stringify(merged.roleRouting));
+    }
+    tutorBtwEphemeral = Boolean(merged.btwEphemeral);
+    safeSet(PROJECT_BTW_MODE_KEY, tutorBtwEphemeral ? "1" : "0");
+
+    tutorThreadsCache = null;
+    saveProjectThreads(merged.threads, merged.activeThreadId);
+
+    if (Array.isArray(cloud.notifications)) {
+      edgeNotifications = sortNotificationsNewestFirst(cloud.notifications);
+    }
+    if (Array.isArray(cloud.reminders)) {
+      edgeReminders = cloud.reminders;
+    }
+  } finally {
+    suppressEdgeSync = false;
+  }
+}
+
+async function syncNotesToEdgeVault(notes) {
+  if (!edgeWorkspaceUnlocked || !edgeWorkspaceToken || suppressEdgeSync) return;
+  const endpoints = getEdgeEndpoints();
+  if (!endpoints?.vaultNotesUrl) return;
+  try {
+    await edgeFetchJson(endpoints.vaultNotesUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ notes }),
+    });
+  } catch {}
+}
+
+async function syncTrackTagToEdgeVault(tagStr) {
+  if (!edgeWorkspaceUnlocked || !edgeWorkspaceToken || !tagStr) return;
+  const endpoints = getEdgeEndpoints();
+  if (!endpoints?.vaultTracksUrl) return;
+  try {
+    await edgeFetchJson(endpoints.vaultTracksUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tracks: [tagStr] }),
+    });
+  } catch {}
+}
+
+function scheduleEdgeWorkspaceSync() {
+  if (suppressEdgeSync || !edgeWorkspaceUnlocked || !edgeWorkspaceToken) return;
+  if (edgeSyncTimer) clearTimeout(edgeSyncTimer);
+  edgeSyncTimer = setTimeout(() => {
+    edgeSyncTimer = null;
+    void pushEdgeWorkspaceSync();
+  }, 900);
+}
+
+async function pushEdgeWorkspaceSync({ force = false, silent = true } = {}) {
+  if (!edgeWorkspaceUnlocked || !edgeWorkspaceToken) return { ok: false, error: "Cloud sync locked." };
+  const endpoints = getEdgeEndpoints();
+  if (!endpoints?.syncUrl) return { ok: false, error: "Configure a Cloudflare Worker URL first." };
+
+  if (edgeSyncInFlight) {
+    edgeSyncPending = true;
+    return { ok: true, queued: true };
+  }
+  edgeSyncInFlight = true;
+  try {
+    const buildPayload = () => {
+      const { threads, activeId } = getTutorThreadsState();
+      return {
+        baseRevision: edgeRevision,
+        force: Boolean(force),
+        clientId: edgeClientId,
+        instructions: loadProjectInstructions(),
+        projectMemory: loadProjectMemory(),
+        pinnedIds: Array.from(loadPinnedSourceIds()),
+        roleRouting: loadRoleRouting(),
+        btwEphemeral: tutorBtwEphemeral,
+        activeThreadId: activeId,
+        customNotes: loadCustomLibraryNotes(),
+        threads,
+        replaceThreads: true,
+        artifacts: loadCustomArtifacts(),
+      };
+    };
+
+    let res = await edgeFetchJson(endpoints.syncUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(buildPayload()),
+    });
+
+    if (res.status === 409 && res.data?.state) {
+      edgeRevision = Number(res.data.serverRevision || res.data.state.revision || 0);
+      applyMergedCloudPayloadToLocal(res.data.state);
+      res = await edgeFetchJson(endpoints.syncUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildPayload()),
+      });
+    }
+
+    if (!res.ok) {
+      if (!silent) setEdgeAuthNotice(res.data?.error || `Sync failed (HTTP ${res.status})`, "err");
+      return { ok: false, error: res.data?.error || `HTTP ${res.status}` };
+    }
+
+    edgeRevision = Number(res.data?.revision || edgeRevision);
+    renderTutorRoutingPopover();
+    refreshTutorStatusSummary();
+    if (!silent) setEdgeAuthNotice(`Synced workspace at revision ${edgeRevision}.`, "ok");
+    return { ok: true, revision: edgeRevision };
+  } catch (err) {
+    if (!silent) setEdgeAuthNotice(err?.message || "Edge sync error.", "err");
+    return { ok: false, error: err?.message || "Edge sync error." };
+  } finally {
+    edgeSyncInFlight = false;
+    if (edgeSyncPending) {
+      edgeSyncPending = false;
+      void pushEdgeWorkspaceSync();
+    }
+  }
+}
+
+function closeEdgeWebSocket() {
+  if (edgeWsPingTimer) {
+    clearInterval(edgeWsPingTimer);
+    edgeWsPingTimer = null;
+  }
+  if (edgeWsReconnectTimer) {
+    clearTimeout(edgeWsReconnectTimer);
+    edgeWsReconnectTimer = null;
+  }
+  if (edgeWs) {
+    try { edgeWs.close(); } catch {}
+    edgeWs = null;
+  }
+}
+
+function pushLocalNotification({ title = "Workspace Update", body = "", threadId = "", kind = "info" } = {}) {
+  const entry = {
+    id: makeThreadUid("notif"),
+    kind,
+    title: String(title || "Study Update").slice(0, 120),
+    body: String(body || "").slice(0, 320),
+    threadId: String(threadId || ""),
+    read: false,
+    createdAt: new Date().toISOString(),
+  };
+  const next = sortNotificationsNewestFirst([entry, ...edgeNotifications.filter(n => n.id !== entry.id)]).slice(0, 40);
+  saveLocalNotifications(next);
+  renderTutorAlertsUi();
+}
+
+function handleEdgeWsMessage(raw) {
+  let msg = null;
+  try {
+    msg = JSON.parse(typeof raw === "string" ? raw : "");
+  } catch {
+    return;
+  }
+  if (!msg || typeof msg !== "object") return;
+
+  if (msg.type === "workspace_sync") {
+    if (msg.revision) edgeRevision = Math.max(edgeRevision, Number(msg.revision));
+    if (msg.clientId !== edgeClientId) {
+      const endpoints = getEdgeEndpoints();
+      if (endpoints?.stateUrl && edgeWorkspaceUnlocked) {
+        void edgeFetchJson(endpoints.stateUrl).then(r => {
+          if (r.ok && r.data?.ok) {
+            edgeRevision = Number(r.data.revision || edgeRevision);
+            applyMergedCloudPayloadToLocal(r.data);
+            renderTutorAll();
+          }
+        }).catch(() => {});
+      }
+    }
+    renderTutorRoutingPopover();
+    return;
+  }
+
+  if (msg.type === "thread_pinned") {
+    if (msg.revision) edgeRevision = Math.max(edgeRevision, Number(msg.revision));
+    const threads = loadProjectThreads();
+    const target = threads.find(t => t.id === msg.threadId);
+    if (target) {
+      target.pinned = Boolean(msg.pinned);
+      suppressEdgeSync = true;
+      try { replaceThreadInCache(target); } finally { suppressEdgeSync = false; }
+      renderTutorSidebar();
+      renderTutorConversation();
+    }
+    return;
+  }
+
+  if (msg.type === "notification" || msg.type === "reminder_fired" || msg.type === "cron_brief_ready") {
+    const notif = msg.notification || {
+      id: msg.id || makeThreadUid("notif"),
+      kind: msg.type,
+      title: msg.title || (msg.type === "cron_brief_ready" ? "Daily Study Brief Ready" : "Reminder Due"),
+      body: msg.body || msg.message || "",
+      threadId: msg.threadId || "",
+      read: false,
+      createdAt: msg.createdAt || new Date().toISOString(),
+    };
+    edgeNotifications = sortNotificationsNewestFirst([notif, ...edgeNotifications.filter(n => n.id !== notif.id)]).slice(0, 40);
+    if (msg.type === "reminder_fired" && msg.reminderId) {
+      edgeReminders = edgeReminders.filter(r => r.id !== msg.reminderId);
+      if (tutorRemindOpen) renderTutorRemindPopover();
+    }
+    renderTutorAlertsUi();
+    return;
+  }
+
+  if (msg.type === "reminder_scheduled" && msg.reminder) {
+    edgeReminders = [msg.reminder, ...edgeReminders.filter(r => r.id !== msg.reminder.id)].slice(0, 20);
+    if (tutorRemindOpen) renderTutorRemindPopover();
+    return;
+  }
+
+  if (msg.type === "reminder_deleted" && msg.reminderId) {
+    edgeReminders = edgeReminders.filter(r => r.id !== msg.reminderId);
+    if (tutorRemindOpen) renderTutorRemindPopover();
+    return;
+  }
+
+  if (msg.type === "job_meta" || msg.type === "job_chunk" || msg.type === "job_done" || msg.type === "job_error" || msg.type === "job_cancelled") {
+    const jobId = msg.jobId;
+    if (!jobId) return;
+    const threads = loadProjectThreads();
+    const th = threads.find(t => t.bgJobId === jobId || t.id === msg.threadId);
+    if (!th) return;
+    const targetNode = [...(th.nodes || [])].reverse().find(n => n.role === "model" && n.bgJobId === jobId);
+    if (!targetNode) return;
+
+    const status = msg.type === "job_done"
+      ? "done"
+      : msg.type === "job_error"
+      ? "error"
+      : msg.type === "job_cancelled"
+      ? "cancelled"
+      : "running";
+
+    const snap = {
+      jobId,
+      status,
+      text: msg.type === "job_chunk"
+        ? ((targetNode.text === "Running in background..." || targetNode.text === "Submitting background job..." || targetNode.text === "Running in background (safe to reload or close tab)...") ? msg.chunk : `${targetNode.text || ""}${msg.chunk || ""}`)
+        : (msg.text !== undefined ? msg.text : targetNode.text),
+      error: msg.error || "",
+      modelUsed: msg.modelUsed || targetNode.modelUsed,
+      effectiveThinkingLevel: msg.effectiveThinkingLevel || targetNode.effectiveThinkingLevel,
+      toolCalls: msg.toolCalls,
+      addedSources: msg.addedSources,
+    };
+
+    const isActive = getTutorThreadsState().activeId === th.id;
+    const applied = applyBackgroundJobToThread(th, targetNode.id, snap, { isThreadActive: isActive });
+    if (applied.modelNode && applied.completedCleanly) {
+      ingestModelOutputs(applied.thread, applied.modelNode, { finalizeStatus: false });
+    }
+    applied.thread.updatedAt = todayIso();
+    suppressEdgeSync = true;
+    try { replaceThreadInCache(applied.thread); } finally { suppressEdgeSync = false; }
+    if (applied.settled) {
+      const poll = tutorBgPollMap.get(th.id);
+      if (poll) {
+        poll.cancelled = true;
+        if (poll.timerId) clearTimeout(poll.timerId);
+        tutorBgPollMap.delete(th.id);
+      }
+      if (applied.completedCleanly) void maybeTriggerDeferredBatchSynthesis(applied.thread);
+    }
+    renderTutorSidebar();
+    if (isActive) renderTutorConversation();
+    else {
+      renderTutorBatchProgressBar();
+      if (tutorSplitOpen) renderTutorSplitPane();
+    }
+  }
+}
+
+async function connectEdgeWebSocket() {
+  closeEdgeWebSocket();
+  if (!edgeWorkspaceUnlocked || !edgeWorkspaceToken) {
+    edgeWsStatus = "locked";
+    return;
+  }
+  const endpoints = getEdgeEndpoints();
+  if (!endpoints?.wsTicketUrl || typeof WebSocket !== "function") return;
+
+  edgeWsStatus = "connecting";
+  renderTutorRoutingPopover();
+  refreshTutorStatusSummary();
+
+  try {
+    const res = await edgeFetchJson(endpoints.wsTicketUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clientId: edgeClientId }),
+    });
+    if (!res.ok || !res.data?.ticket) {
+      edgeWsStatus = "offline";
+      renderTutorRoutingPopover();
+      return;
+    }
+
+    const ws = new WebSocket(endpoints.wsUrl(res.data.ticket, edgeClientId));
+    edgeWs = ws;
+    ws.onopen = () => {
+      if (edgeWs !== ws) return;
+      edgeWsStatus = "live";
+      edgeWsReconnectDelay = 1500;
+      renderTutorRoutingPopover();
+      refreshTutorStatusSummary();
+      edgeWsPingTimer = setInterval(() => {
+        if (edgeWs && edgeWs.readyState === WebSocket.OPEN) {
+          try { edgeWs.send(JSON.stringify({ type: "ping" })); } catch {}
+        }
+      }, 25_000);
+    };
+    ws.onmessage = ev => handleEdgeWsMessage(ev.data);
+    ws.onclose = () => {
+      if (edgeWsPingTimer) {
+        clearInterval(edgeWsPingTimer);
+        edgeWsPingTimer = null;
+      }
+      if (edgeWs === ws) edgeWs = null;
+      if (edgeWorkspaceUnlocked && edgeWorkspaceToken) {
+        edgeWsStatus = "offline";
+        renderTutorRoutingPopover();
+        refreshTutorStatusSummary();
+        edgeWsReconnectTimer = setTimeout(() => {
+          edgeWsReconnectTimer = null;
+          if (edgeWorkspaceUnlocked && edgeWorkspaceToken) void connectEdgeWebSocket();
+        }, edgeWsReconnectDelay);
+        edgeWsReconnectDelay = Math.min(30_000, Math.round(edgeWsReconnectDelay * 1.8));
+      } else {
+        edgeWsStatus = "locked";
+      }
+    };
+    ws.onerror = () => {
+      if (edgeWs === ws) edgeWsStatus = "error";
+    };
+  } catch {
+    edgeWsStatus = "offline";
+    renderTutorRoutingPopover();
+  }
+}
+
+async function unlockAndSyncEdgeWorkspace(rawToken = "") {
+  const token = String(rawToken || "").trim();
+  const endpoints = getEdgeEndpoints();
+  if (!endpoints) {
+    setEdgeAuthNotice("Enter and save your Cloudflare Worker URL above first.", "err");
+    return;
+  }
+  if (!token) {
+    setEdgeAuthNotice("Enter your WORKSPACE_AUTH_SECRET token to unlock cloud sync.", "err");
+    document.getElementById("tutorEdgeTokenInput")?.focus();
+    return;
+  }
+
+  setEdgeAuthNotice("Unlocking Edge Workspace & syncing...", "info");
+  edgeWorkspaceToken = token;
+  try {
+    const res = await edgeFetchJson(endpoints.stateUrl);
+    if (!res.ok || !res.data?.ok) {
+      throw new Error(res.data?.error || `HTTP ${res.status}`);
+    }
+    edgeWorkspaceUnlocked = true;
+    edgeRevision = Number(res.data.revision || 0);
+    edgeVaultConnected = Boolean(res.data.vaultConnected);
+    applyMergedCloudPayloadToLocal(res.data);
+
+    // Pull any Vault custom notes and merge seamlessly
+    if (edgeVaultConnected && endpoints.vaultNotesUrl) {
+      try {
+        const vn = await edgeFetchJson(endpoints.vaultNotesUrl);
+        if (vn.ok && Array.isArray(vn.data?.notes) && vn.data.notes.length) {
+          applyMergedCloudPayloadToLocal({ customNotes: vn.data.notes });
+        }
+      } catch {}
+    }
+
+    const tokEl = document.getElementById("tutorEdgeTokenInput");
+    if (tokEl) tokEl.value = "";
+    await connectEdgeWebSocket();
+    await pushEdgeWorkspaceSync({ force: false, silent: true });
+    setEdgeAuthNotice(`Unlocked · Synced with ${endpoints.origin} (rev ${edgeRevision}).`, "ok");
+    await renderTutorAll();
+    resumePendingBackgroundJobs({ forcePollNow: true });
+  } catch (err) {
+    edgeWorkspaceToken = "";
+    edgeWorkspaceUnlocked = false;
+    edgeWsStatus = "locked";
+    setEdgeAuthNotice(err?.message || "Failed to unlock Edge Workspace.", "err");
+    renderTutorRoutingPopover();
+    refreshTutorStatusSummary();
+  }
+}
+
+function lockEdgeWorkspace() {
+  edgeWorkspaceToken = "";
+  edgeWorkspaceUnlocked = false;
+  edgeUseExpressRelay = false;
+  edgeWsStatus = "locked";
+  closeEdgeWebSocket();
+  if (edgeSyncTimer) {
+    clearTimeout(edgeSyncTimer);
+    edgeSyncTimer = null;
+  }
+  edgeNotifications = loadLocalNotifications();
+  edgeReminders = loadLocalReminders();
+  setEdgeAuthNotice("Cloud sync locked · Token cleared from memory.", "info");
+  renderTutorRoutingPopover();
+  refreshTutorStatusSummary();
+  renderTutorAlertsUi();
+}
+
+async function triggerEdgeVaultSnapshot() {
+  if (!edgeWorkspaceUnlocked || !edgeWorkspaceToken) {
+    setEdgeAuthNotice("Unlock Cloud Sync first to create a B2 Vault snapshot.", "err");
+    return;
+  }
+  const endpoints = getEdgeEndpoints();
+  if (!endpoints?.vaultSnapshotUrl) return;
+  setEdgeAuthNotice("Saving compressed snapshot to Backblaze B2 Vault...", "info");
+  try {
+    await pushEdgeWorkspaceSync({ silent: true });
+    const res = await edgeFetchJson(endpoints.vaultSnapshotUrl, { method: "POST" });
+    if (!res.ok || !res.data?.ok) {
+      throw new Error(res.data?.error || `HTTP ${res.status}`);
+    }
+    setEdgeAuthNotice(`Saved B2 Vault snapshot (${res.data.key || "ok"}).`, "ok");
+  } catch (err) {
+    setEdgeAuthNotice(err?.message || "Failed to save B2 Vault snapshot.", "err");
+  }
+}
+
+async function toggleThreadPin(threadId, explicitPinned = null) {
+  const threads = loadProjectThreads();
+  const target = threads.find(t => t.id === threadId);
+  if (!target || target.role === "coordinator") return;
+  const nextPinned = typeof explicitPinned === "boolean" ? explicitPinned : !Boolean(target.pinned);
+  target.pinned = nextPinned;
+  target.updatedAt = todayIso();
+
+  if (edgeWorkspaceUnlocked && edgeWorkspaceToken) {
+    suppressEdgeSync = true;
+    try { replaceThreadInCache(target); } finally { suppressEdgeSync = false; }
+    const endpoints = getEdgeEndpoints();
+    if (endpoints?.pinThreadUrl) {
+      try {
+        const res = await edgeFetchJson(endpoints.pinThreadUrl(target.id), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pinned: nextPinned }),
+        });
+        if (res.ok && res.data?.revision) {
+          edgeRevision = Number(res.data.revision);
+        }
+      } catch {}
+    }
+  } else {
+    replaceThreadInCache(target);
+  }
+
+  renderTutorSidebar();
+  renderTutorConversation();
+}
+
+function renderTutorAlertsUi() {
+  const btn = document.getElementById("tutorNotifBtn");
+  const sorted = sortNotificationsNewestFirst(edgeNotifications);
+  const unreadCount = sorted.filter(n => !n.read).length;
+  if (btn) {
+    btn.textContent = unreadCount > 0 ? `Alerts (${unreadCount})` : "Alerts";
+    btn.setAttribute("aria-expanded", tutorNotifOpen ? "true" : "false");
+  }
+
+  const pop = document.getElementById("tutorNotifPopover");
+  if (pop) pop.classList.toggle("hidden", !tutorNotifOpen);
+  if (!tutorNotifOpen) return;
+
+  const sum = document.getElementById("tutorNotifSummary");
+  if (sum) {
+    sum.textContent = sorted.length
+      ? `${sorted.length} alert${sorted.length === 1 ? "" : "s"} · ${unreadCount} unread`
+      : "No alerts yet. Fired reminders and background worker completions appear here.";
+  }
+
+  const listEl = document.getElementById("tutorNotifList");
+  if (!listEl) return;
+  if (!sorted.length) {
+    listEl.innerHTML = `<div class="meta">Inbox is clear. Schedule a study reminder or run background workers to see alerts here.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = "";
+  sorted.forEach(item => {
+    const row = document.createElement("div");
+    row.className = "tutor-notif-item" + (item.read ? "" : " unread");
+    const timeLbl = formatNotificationTimeLabel(item.createdAt);
+    row.innerHTML = `
+      <div class="tutor-notif-body">
+        <div class="tutor-notif-title">${escapeHtml(item.title || "Notification")}</div>
+        ${item.body ? `<div class="tutor-notif-text">${escapeHtml(item.body)}</div>` : ""}
+        <div class="meta tabular">${escapeHtml(timeLbl || item.createdAt || "")}${item.read ? " · Read" : " · Unread"}</div>
+      </div>`;
+
+    if (item.threadId) {
+      const jumpBtn = document.createElement("button");
+      jumpBtn.type = "button";
+      jumpBtn.className = "batch-btn";
+      jumpBtn.textContent = "Open Thread";
+      jumpBtn.onclick = () => {
+        const threads = loadProjectThreads();
+        if (threads.some(t => t.id === item.threadId)) {
+          saveProjectThreads(threads, item.threadId);
+          tutorNotifOpen = false;
+          renderTutorAll();
+        }
+      };
+      row.appendChild(jumpBtn);
+    }
+    listEl.appendChild(row);
+  });
+}
+
+async function markAllAlertsRead() {
+  const unreadIds = edgeNotifications.filter(n => !n.read).map(n => n.id);
+  const updated = edgeNotifications.map(n => ({ ...n, read: true }));
+  saveLocalNotifications(updated);
+  if (edgeWorkspaceUnlocked && edgeWorkspaceToken && unreadIds.length) {
+    const endpoints = getEdgeEndpoints();
+    if (endpoints?.notificationsReadUrl) {
+      try {
+        await edgeFetchJson(endpoints.notificationsReadUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: unreadIds }),
+        });
+      } catch {}
+    }
+  }
+  renderTutorAlertsUi();
+}
+
+function scheduleLocalReminderTimer(rem) {
+  if (!rem || !rem.id || !rem.local) return;
+  if (localReminderTimerMap.has(rem.id)) {
+    clearTimeout(localReminderTimerMap.get(rem.id));
+    localReminderTimerMap.delete(rem.id);
+  }
+  const remaining = Number(rem.fireAtMs || 0) - Date.now();
+  if (remaining <= 0) {
+    fireLocalReminder(rem);
+    return;
+  }
+  // Cap single setTimeout safely to 24h to stay well inside 32-bit timer max
+  const delay = Math.min(86_400_000, remaining);
+  const timerId = setTimeout(() => {
+    localReminderTimerMap.delete(rem.id);
+    if (Number(rem.fireAtMs || 0) <= Date.now() + 2000) {
+      fireLocalReminder(rem);
+    } else {
+      scheduleLocalReminderTimer(rem);
+    }
+  }, delay);
+  localReminderTimerMap.set(rem.id, timerId);
+}
+
+function fireLocalReminder(rem) {
+  const remaining = loadLocalReminders().filter(r => r.id !== rem.id);
+  saveLocalReminders(remaining);
+  pushLocalNotification({
+    kind: "reminder_fired",
+    title: `Study Reminder: ${rem.threadTitle || "Thread"}`,
+    body: rem.message || "Time to review this study thread.",
+    threadId: rem.threadId || "",
+  });
+  if (tutorRemindOpen) renderTutorRemindPopover();
+}
+
+function initLocalRemindersOnBoot() {
+  if (edgeWorkspaceUnlocked) return;
+  const list = loadLocalReminders();
+  list.forEach(r => scheduleLocalReminderTimer(r));
+}
+
+function renderTutorRemindPopover() {
+  const btn = document.getElementById("tutorRemindBtn");
+  const pop = document.getElementById("tutorRemindPopover");
+  if (btn) btn.setAttribute("aria-expanded", tutorRemindOpen ? "true" : "false");
+  if (pop) pop.classList.toggle("hidden", !tutorRemindOpen);
+  if (!tutorRemindOpen) return;
+
+  const { threads, activeId } = getTutorThreadsState();
+  const activeThread = threads.find(t => t.id === activeId) || threads[0];
+  const metaEl = document.getElementById("tutorRemindTargetMeta");
+  if (metaEl && activeThread) {
+    metaEl.textContent = `Target thread: ${activeThread.title} (${edgeWorkspaceUnlocked ? "Cloud Durable Object Alarm" : "Local session reminder"})`;
+  }
+
+  document.querySelectorAll("#tutorRemindPresets [data-remind-preset]").forEach(pBtn => {
+    const active = pBtn.dataset.remindPreset === tutorRemindPreset;
+    pBtn.classList.toggle("active", active);
+    pBtn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+
+  const listEl = document.getElementById("tutorRemindList");
+  if (!listEl) return;
+  if (!edgeReminders.length) {
+    listEl.innerHTML = `<div class="meta">No pending reminders scheduled. Pick a preset time above to schedule one.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = "";
+  edgeReminders.forEach(rem => {
+    const row = document.createElement("div");
+    row.className = "tutor-remind-row";
+    const fireTimeStr = new Date(Number(rem.fireAtMs || Date.now())).toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    row.innerHTML = `
+      <div class="tutor-notif-body">
+        <div class="tutor-notif-title">${escapeHtml(rem.message || "Study Reminder")}</div>
+        <div class="meta tabular">Due ${escapeHtml(fireTimeStr)}${rem.threadTitle ? ` · ${escapeHtml(rem.threadTitle)}` : ""}</div>
+      </div>`;
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "batch-btn";
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.onclick = async () => {
+      if (edgeWorkspaceUnlocked && !rem.local) {
+        const endpoints = getEdgeEndpoints();
+        if (endpoints?.reminderDeleteUrl) {
+          try {
+            await edgeFetchJson(endpoints.reminderDeleteUrl(rem.id), { method: "DELETE" });
+          } catch {}
+        }
+        edgeReminders = edgeReminders.filter(r => r.id !== rem.id);
+      } else {
+        if (localReminderTimerMap.has(rem.id)) {
+          clearTimeout(localReminderTimerMap.get(rem.id));
+          localReminderTimerMap.delete(rem.id);
+        }
+        saveLocalReminders(edgeReminders.filter(r => r.id !== rem.id));
+      }
+      renderTutorRemindPopover();
+    };
+    row.appendChild(cancelBtn);
+    listEl.appendChild(row);
+  });
+}
+
+async function scheduleStudyReminder() {
+  const { threads, activeId } = getTutorThreadsState();
+  const activeThread = threads.find(t => t.id === activeId) || threads[0];
+  if (!activeThread) return;
+
+  const inp = document.getElementById("tutorRemindMsgInput");
+  const notice = document.getElementById("tutorRemindNotice");
+  const rawMsg = (inp?.value || "").trim();
+  const message = rawMsg || `Review "${activeThread.title}"`;
+  const timing = parseReminderPresetMs(tutorRemindPreset);
+
+  if (edgeWorkspaceUnlocked && edgeWorkspaceToken) {
+    const endpoints = getEdgeEndpoints();
+    if (!endpoints?.remindersUrl) return;
+    try {
+      const res = await edgeFetchJson(endpoints.remindersUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          threadId: activeThread.id,
+          message,
+          delayMs: timing.delayMs,
+          fireAtMs: timing.fireAtMs,
+        }),
+      });
+      if (!res.ok || !res.data?.reminder) {
+        throw new Error(res.data?.error || `HTTP ${res.status}`);
+      }
+      const rem = { ...res.data.reminder, threadTitle: activeThread.title };
+      edgeReminders = [rem, ...edgeReminders.filter(r => r.id !== rem.id)].slice(0, 20);
+      if (inp) inp.value = "";
+      if (notice) {
+        notice.className = "meta ok-txt";
+        notice.textContent = `Scheduled Cloud DO alarm (${timing.label}).`;
+      }
+      renderTutorRemindPopover();
+    } catch (err) {
+      if (notice) {
+        notice.className = "meta err-txt";
+        notice.textContent = err?.message || "Failed to schedule reminder.";
+      }
+    }
+    return;
+  }
+
+  const localRem = {
+    id: makeThreadUid("rem"),
+    threadId: activeThread.id,
+    threadTitle: activeThread.title,
+    message,
+    fireAtMs: timing.fireAtMs,
+    local: true,
+    createdAt: new Date().toISOString(),
+  };
+  saveLocalReminders([localRem, ...edgeReminders]);
+  scheduleLocalReminderTimer(localRem);
+  if (inp) inp.value = "";
+  if (notice) {
+    notice.className = "meta ok-txt";
+    notice.textContent = `Scheduled locally (${timing.label}). Unlock Edge Sync in Routing for background Durable Object alarms.`;
+  }
+  renderTutorRemindPopover();
+}
+
+function renderTutorSharePopover() {
+  const btn = document.getElementById("tutorShareBtn");
+  const pop = document.getElementById("tutorSharePopover");
+  if (btn) btn.setAttribute("aria-expanded", tutorShareOpen ? "true" : "false");
+  if (pop) pop.classList.toggle("hidden", !tutorShareOpen);
+  if (!tutorShareOpen) return;
+
+  const { threads, activeId } = getTutorThreadsState();
+  const activeThread = threads.find(t => t.id === activeId) || threads[0];
+  const metaEl = document.getElementById("tutorShareTargetMeta");
+  const createBtn = document.getElementById("tutorShareCreateBtn");
+  const noticeEl = document.getElementById("tutorShareNotice");
+  const resultEl = document.getElementById("tutorShareResult");
+  const linkEl = document.getElementById("tutorShareLinkAnchor");
+
+  if (metaEl && activeThread) {
+    metaEl.textContent = `Active thread: "${activeThread.title}" · Creates a read-only /s/ snapshot hosted by Cloudflare Worker 1.`;
+  }
+  if (createBtn) createBtn.disabled = !activeThread;
+
+  const hasValidShare = Boolean(edgeLastShare && edgeLastShare.url);
+  if (resultEl && linkEl) {
+    resultEl.classList.toggle("hidden", !hasValidShare);
+    if (hasValidShare) {
+      linkEl.href = edgeLastShare.url;
+      linkEl.textContent = edgeLastShare.url;
+    }
+  }
+  if (noticeEl && !edgeWorkspaceUnlocked && !hasValidShare) {
+    noticeEl.className = "meta";
+    noticeEl.textContent = "Unlock Cloudflare Edge Sync inside Routing first to publish or revoke a public /s/ link.";
+  } else if (noticeEl && edgeWorkspaceUnlocked && !noticeEl.dataset.customNotice) {
+    noticeEl.className = "meta hidden";
+    noticeEl.textContent = "";
+  }
+}
+
+async function createEdgeShareLink() {
+  const noticeEl = document.getElementById("tutorShareNotice");
+  const endpoints = getEdgeEndpoints();
+  if (!edgeWorkspaceUnlocked || !edgeWorkspaceToken || !endpoints?.sharesUrl) {
+    if (noticeEl) {
+      noticeEl.dataset.customNotice = "1";
+      noticeEl.className = "meta err-txt";
+      noticeEl.textContent = "Unlock Cloudflare Edge Sync inside Routing first to create a public /s/ share link.";
+    }
+    return;
+  }
+
+  const { threads, activeId } = getTutorThreadsState();
+  const activeThread = threads.find(t => t.id === activeId) || threads[0];
+  if (!activeThread) return;
+
+  const allArtifacts = getAllWorkspaceArtifacts();
+  const nodes = getActiveThreadNodes(activeThread);
+  const matchingArtifacts = allArtifacts.filter(a =>
+    String(a.id || "").includes(activeThread.id) || nodes.some(n => String(n.text || "").includes(a.title))
+  ).slice(0, 6);
+
+  try {
+    const res = await edgeFetchJson(endpoints.sharesUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        threadId: activeThread.id,
+        thread: activeThread,
+        nodes,
+        artifacts: matchingArtifacts,
+      }),
+    });
+    if (!res.ok || !res.data?.token) {
+      throw new Error(res.data?.error || `HTTP ${res.status}`);
+    }
+    const shareUrl = res.data.shareUrl || `${endpoints.origin}${res.data.sharePath || `/s/${res.data.token}`}`;
+    edgeLastShare = {
+      token: res.data.token,
+      url: shareUrl,
+      threadId: activeThread.id,
+      threadTitle: activeThread.title,
+    };
+    if (noticeEl) {
+      noticeEl.dataset.customNotice = "1";
+      noticeEl.className = "meta ok-txt";
+      noticeEl.textContent = `Share link created for "${activeThread.title}".`;
+    }
+    renderTutorSharePopover();
+  } catch (err) {
+    if (noticeEl) {
+      noticeEl.dataset.customNotice = "1";
+      noticeEl.className = "meta err-txt";
+      noticeEl.textContent = err?.message || "Failed to create share link.";
+    }
+  }
+}
+
+async function revokeEdgeShareLink() {
+  if (!edgeLastShare?.token) return;
+  const noticeEl = document.getElementById("tutorShareNotice");
+  const endpoints = getEdgeEndpoints();
+  if (!edgeWorkspaceUnlocked || !endpoints?.shareDeleteUrl) return;
+  try {
+    const res = await edgeFetchJson(endpoints.shareDeleteUrl(edgeLastShare.token), { method: "DELETE" });
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    edgeLastShare = null;
+    if (noticeEl) {
+      noticeEl.dataset.customNotice = "1";
+      noticeEl.className = "meta ok-txt";
+      noticeEl.textContent = "Share link revoked and deleted.";
+    }
+    renderTutorSharePopover();
+  } catch (err) {
+    if (noticeEl) {
+      noticeEl.dataset.customNotice = "1";
+      noticeEl.className = "meta err-txt";
+      noticeEl.textContent = err?.message || "Failed to revoke share link.";
+    }
+  }
+}
+
+function renderTutorSplitPane() {
+  const grid = document.getElementById("tutorGrid");
+  const pane = document.getElementById("tutorSplitPane");
+  const toggleBtn = document.getElementById("tutorSplitToggleBtn");
+  const isDesktop = window.innerWidth > 1080;
+  const showSplit = Boolean(tutorSplitOpen && isDesktop);
+
+  if (grid) grid.classList.toggle("split-open", showSplit);
+  if (pane) pane.classList.toggle("hidden", !showSplit);
+  if (toggleBtn) toggleBtn.setAttribute("aria-expanded", showSplit ? "true" : "false");
+  if (!showSplit) return;
+
+  const { threads, activeId } = getTutorThreadsState();
+  const splitThread = resolveSplitPaneThread(threads, activeId, tutorSplitThreadId);
+  const sel = document.getElementById("tutorSplitThreadSelect");
+  const statusEl = document.getElementById("tutorSplitStatusTag");
+  const focusBtn = document.getElementById("tutorSplitFocusBtn");
+  const msgBox = document.getElementById("tutorSplitMessages");
+
+  if (sel) {
+    sel.innerHTML = "";
+    const otherThreads = threads.filter(t => t.id !== activeId);
+    if (!otherThreads.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "No second thread available yet";
+      sel.appendChild(opt);
+      sel.disabled = true;
+    } else {
+      sel.disabled = false;
+      otherThreads.forEach(t => {
+        const opt = document.createElement("option");
+        opt.value = t.id;
+        opt.textContent = `${t.role === "coordinator" ? "[Coordinator] " : ""}${t.title}`;
+        opt.selected = Boolean(splitThread && t.id === splitThread.id);
+        sel.appendChild(opt);
+      });
+    }
+  }
+
+  if (!splitThread) {
+    tutorSplitThreadId = "";
+    if (statusEl) {
+      statusEl.textContent = "Single thread";
+      statusEl.className = "meta-tag";
+    }
+    if (focusBtn) focusBtn.disabled = true;
+    if (msgBox) {
+      msgBox.innerHTML = `<div class="tutor-empty"><div class="title">No Second Thread to Compare</div><div class="meta">Click <strong>+ New Worker</strong> or <strong>Fork</strong> to create a worker thread, then view Coordinator + Worker side by side here.</div></div>`;
+    }
+    return;
+  }
+
+  tutorSplitThreadId = splitThread.id;
+  if (focusBtn) focusBtn.disabled = false;
+  const isRunning = getRunningThreadIdSet(threads).has(splitThread.id);
+  const effStatus = isRunning ? "running" : splitThread.status;
+  const stMeta = THREAD_STATUS_META[effStatus] || THREAD_STATUS_META.idle;
+  if (statusEl) {
+    statusEl.textContent = stMeta.shortLabel || "Ready";
+    statusEl.className = "meta-tag " + (stMeta.tagClass || "accent");
+  }
+
+  if (!msgBox) return;
+  const nodes = getActiveThreadNodes(splitThread);
+  if (!nodes.length) {
+    msgBox.innerHTML = `<div class="tutor-empty"><div class="title">${escapeHtml(splitThread.title)}</div><div class="meta">No messages in this thread yet. Click <strong>Focus</strong> above to switch to it and ask a question.</div></div>`;
+    return;
+  }
+
+  const allArtifacts = getAllWorkspaceArtifacts();
+  msgBox.innerHTML = "";
+  nodes.forEach(msg => {
+    const card = document.createElement("div");
+    card.className = `tutor-msg ${msg.role}${msg.isError ? " error" : ""}${msg.isSynthesis ? " synthesis" : ""}`;
+    const roleLabel = msg.role === "user"
+      ? "YOU"
+      : (msg.isError ? "TUTOR NOTICE" : (msg.isSynthesis ? "SYNTHESIS" : (splitThread.role === "coordinator" ? "COORDINATOR" : "WORKER")));
+    let bodyHtml = "";
+    if (msg.role === "user") {
+      bodyHtml = `<div class="tutor-msg-body">${formatStudyRichText(msg.text).replace(/\n/g, "<br>")}</div>`;
+    } else if (msg.isError) {
+      bodyHtml = `<div class="tutor-msg-body">${escapeHtml(msg.text)}</div>`;
+    } else {
+      const memStripped = parseMemoryNotesFromResponse(msg.text);
+      const waitParsed = parseWaitRequestFromResponse(memStripped.cleanText);
+      const parsed = parseArtifactsFromResponse(waitParsed.cleanText, `art-${msg.id}`);
+      bodyHtml = `<div class="tutor-msg-body">${renderMarkdownSafe(parsed.cleanText, msg.sources || tutorActiveSources, allArtifacts)}</div>`;
+    }
+    card.innerHTML = `
+      <div class="tutor-msg-head">
+        <span class="meta-tag ${msg.role === "user" ? "accent" : msg.isError ? "err" : "hit"}">${roleLabel}</span>
+        ${msg.modelUsed ? `<span class="meta">${escapeHtml(msg.modelUsed)}</span>` : ""}
+      </div>
+      ${bodyHtml}`;
+    card.querySelectorAll(".artifact-inline-card").forEach(btn => {
+      btn.onclick = () => renderArtifactWorkspace(btn.dataset.artifactId);
+    });
+    msgBox.appendChild(card);
+  });
 }
 
 function loadPinnedLibraryCache() {
@@ -4647,13 +5852,14 @@ function renderTutorSidebar() {
       const effStatus = isRunning ? "running" : th.status;
       const stMeta = THREAD_STATUS_META[effStatus] || THREAD_STATUS_META.idle;
       const turnCount = getActiveThreadNodes(th).length;
-      btn.className = "tutor-thread-btn" + (th.id === activeId ? " active" : "") + (th.unread && th.id !== activeId ? " unread" : "");
+      btn.className = "tutor-thread-btn" + (th.id === activeId ? " active" : "") + (th.pinned ? " pinned" : "") + (th.unread && th.id !== activeId ? " unread" : "");
       const statusTxt = th.role === "coordinator"
         ? (isBgJob ? "Coordinator · Bg Job" : "Coordinator")
         : (isBgJob ? "Bg Job" : stMeta.shortLabel);
+      const pinMeta = th.pinned ? "Pinned · " : "";
       btn.innerHTML = `
         <span class="tutor-thread-title">${escapeHtml(th.title)}</span>
-        <span class="tutor-thread-meta tabular">${escapeHtml(statusTxt)} · ${turnCount} msg${th.unread && th.id !== activeId ? " · New" : ""}</span>`;
+        <span class="tutor-thread-meta tabular">${pinMeta}${escapeHtml(statusTxt)} · ${turnCount} msg${th.unread && th.id !== activeId ? " · New" : ""}</span>`;
       btn.onclick = () => {
         if (th.unread) {
           th.unread = false;
@@ -4670,6 +5876,16 @@ function renderTutorSidebar() {
       row.appendChild(btn);
 
       if (th.role !== "coordinator") {
+        const pinRowBtn = document.createElement("button");
+        pinRowBtn.type = "button";
+        pinRowBtn.className = "batch-btn tutor-thread-pin";
+        pinRowBtn.textContent = th.pinned ? "Pinned" : "Pin";
+        pinRowBtn.setAttribute("aria-pressed", th.pinned ? "true" : "false");
+        pinRowBtn.setAttribute("aria-label", `${th.pinned ? "Unpin" : "Pin"} '${th.title}'`);
+        pinRowBtn.title = th.pinned ? "Unpin thread" : "Pin thread to top of group";
+        pinRowBtn.onclick = () => toggleThreadPin(th.id);
+        row.appendChild(pinRowBtn);
+
         const del = document.createElement("button");
         del.type = "button";
         del.className = "tutor-thread-del";
@@ -5288,6 +6504,14 @@ function syncTutorComposerControls(thread) {
     }
   }
 
+  const pinHeaderBtn = document.getElementById("tutorPinThreadBtn");
+  if (pinHeaderBtn && thread) {
+    const isWorker = thread.role !== "coordinator";
+    pinHeaderBtn.classList.toggle("hidden", !isWorker);
+    pinHeaderBtn.setAttribute("aria-pressed", thread.pinned ? "true" : "false");
+    pinHeaderBtn.textContent = thread.pinned ? "Pinned ✓" : "Pin";
+  }
+
   const synthBtn = document.getElementById("tutorSynthesizeBtn");
   if (synthBtn) {
     const threads = loadProjectThreads();
@@ -5649,6 +6873,8 @@ function renderTutorConversation() {
   renderTutorBatchProgressBar();
   renderTutorWaitSteerBanner(thread);
   renderTutorSideDrawer(thread);
+  renderTutorSplitPane();
+  renderTutorAlertsUi();
 
   const batchPanel = document.getElementById("tutorBatchPanel");
   const openBatchBtn = document.getElementById("tutorOpenBatchBtn");
@@ -6912,7 +8138,9 @@ function pollBackgroundJob(threadId, targetNodeId, jobId, endpointBase = "") {
     }
 
     try {
-      const resp = await fetch(`${base}/${encodeURIComponent(cleanJobId)}`, { cache: "no-store" });
+      const resp = await edgeRelayAwareFetch(`${base}/${encodeURIComponent(cleanJobId)}`, {
+        headers: edgeAuthHeaders(),
+      });
       if (state.cancelled) {
         resolveWait();
         return;
@@ -7020,7 +8248,10 @@ async function cancelBackgroundJob(threadId, opts = {}) {
 
   if (jobId && base) {
     try {
-      await fetch(`${base}/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
+      await edgeRelayAwareFetch(`${base}/${encodeURIComponent(jobId)}/cancel`, {
+        method: "POST",
+        headers: edgeAuthHeaders(),
+      });
     } catch {}
   }
 
@@ -7170,12 +8401,13 @@ async function executeThreadTurn(threadId, opts = {}) {
       if (!bgBase) {
         throw new Error("Background mode requires Server Gemini AI or an Edge Background Relay URL in Model Routing.");
       }
-      const resp = await fetch(bgBase, {
+      const resp = await edgeRelayAwareFetch(bgBase, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
         signal: ctrl.signal,
         body: JSON.stringify({
           kind: "chat",
+          threadId: thread.id,
           clientJobId: makeThreadUid("job"),
           messages: historyMessages,
           instructions,
@@ -7564,12 +8796,13 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
       if (!bgBase) {
         throw new Error("Background synthesis requires Server Gemini AI or an Edge Background Relay URL in Model Routing.");
       }
-      const resp = await fetch(bgBase, {
+      const resp = await edgeRelayAwareFetch(bgBase, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
         signal: ctrl.signal,
         body: JSON.stringify({
           kind: "synthesize",
+          threadId: coord.id,
           clientJobId: makeThreadUid("job"),
           promptText: synth.promptText,
           instructions,
@@ -8195,6 +9428,10 @@ async function renderTutorAll() {
   renderTutorConversation();
   renderTutorRoutingPopover();
   renderTutorLibraryHub();
+  renderTutorAlertsUi();
+  renderTutorRemindPopover();
+  renderTutorSharePopover();
+  renderTutorSplitPane();
   refreshTutorStatusSummary();
   renderArtifactWorkspace();
 }
@@ -8202,6 +9439,7 @@ async function renderTutorAll() {
 function initAndRenderTutor() {
   if (!tutorInited) {
     tutorInited = true;
+    initLocalRemindersOnBoot();
 
     const depthSel = document.getElementById("tutorDepthSelect");
     if (depthSel) {
@@ -8217,18 +9455,28 @@ function initAndRenderTutor() {
       };
     }
 
+    const renderTopPopovers = () => {
+      renderTutorRoutingPopover();
+      renderTutorLibraryHub();
+      renderTutorAlertsUi();
+      renderTutorRemindPopover();
+      renderTutorSharePopover();
+    };
+
     const routingBtn = document.getElementById("tutorRoutingBtn");
     if (routingBtn) {
       routingBtn.onclick = () => {
-        tutorRoutingOpen = !tutorRoutingOpen;
-        renderTutorRoutingPopover();
+        const next = !tutorRoutingOpen;
+        if (next) closeTopPopoversExcept("routing");
+        tutorRoutingOpen = next;
+        renderTopPopovers();
       };
     }
     const routingCloseBtn = document.getElementById("tutorRoutingCloseBtn");
     if (routingCloseBtn) {
       routingCloseBtn.onclick = () => {
         tutorRoutingOpen = false;
-        renderTutorRoutingPopover();
+        renderTopPopovers();
       };
     }
 
@@ -8236,10 +9484,170 @@ function initAndRenderTutor() {
     const libraryBtn = document.getElementById("tutorLibraryBtn");
     if (libraryBtn) {
       libraryBtn.onclick = () => {
-        tutorLibraryOpen = !tutorLibraryOpen;
-        renderTutorLibraryHub();
+        const next = !tutorLibraryOpen;
+        if (next) closeTopPopoversExcept("library");
+        tutorLibraryOpen = next;
+        renderTopPopovers();
       };
     }
+
+    // Phase 8: Pin Thread, Split View, Alerts, Reminders, Share & Edge Cloud Sync controls
+    const pinHeaderBtn = document.getElementById("tutorPinThreadBtn");
+    if (pinHeaderBtn) {
+      pinHeaderBtn.onclick = () => {
+        const { activeId } = getTutorThreadsState();
+        void toggleThreadPin(activeId);
+      };
+    }
+
+    const splitToggleBtn = document.getElementById("tutorSplitToggleBtn");
+    if (splitToggleBtn) {
+      splitToggleBtn.onclick = () => {
+        tutorSplitOpen = !tutorSplitOpen;
+        renderTutorSplitPane();
+      };
+    }
+    const splitCloseBtn = document.getElementById("tutorSplitCloseBtn");
+    if (splitCloseBtn) {
+      splitCloseBtn.onclick = () => {
+        tutorSplitOpen = false;
+        renderTutorSplitPane();
+      };
+    }
+    const splitSelect = document.getElementById("tutorSplitThreadSelect");
+    if (splitSelect) {
+      splitSelect.onchange = () => {
+        tutorSplitThreadId = splitSelect.value || "";
+        renderTutorSplitPane();
+      };
+    }
+    const splitFocusBtn = document.getElementById("tutorSplitFocusBtn");
+    if (splitFocusBtn) {
+      splitFocusBtn.onclick = () => {
+        const { threads, activeId } = getTutorThreadsState();
+        const target = resolveSplitPaneThread(threads, activeId, tutorSplitThreadId);
+        if (!target) return;
+        tutorSplitThreadId = activeId;
+        saveProjectThreads(threads, target.id);
+        renderTutorAll();
+      };
+    }
+
+    const notifBtn = document.getElementById("tutorNotifBtn");
+    if (notifBtn) {
+      notifBtn.onclick = () => {
+        const next = !tutorNotifOpen;
+        if (next) closeTopPopoversExcept("notif");
+        tutorNotifOpen = next;
+        renderTopPopovers();
+      };
+    }
+    const notifCloseBtn = document.getElementById("tutorNotifCloseBtn");
+    if (notifCloseBtn) {
+      notifCloseBtn.onclick = () => {
+        tutorNotifOpen = false;
+        renderTopPopovers();
+      };
+    }
+    const notifMarkReadBtn = document.getElementById("tutorNotifMarkReadBtn");
+    if (notifMarkReadBtn) {
+      notifMarkReadBtn.onclick = () => void markAllAlertsRead();
+    }
+
+    const remindBtn = document.getElementById("tutorRemindBtn");
+    if (remindBtn) {
+      remindBtn.onclick = () => {
+        const next = !tutorRemindOpen;
+        if (next) closeTopPopoversExcept("remind");
+        tutorRemindOpen = next;
+        renderTopPopovers();
+      };
+    }
+    const remindCloseBtn = document.getElementById("tutorRemindCloseBtn");
+    if (remindCloseBtn) {
+      remindCloseBtn.onclick = () => {
+        tutorRemindOpen = false;
+        renderTopPopovers();
+      };
+    }
+    document.querySelectorAll("#tutorRemindPresets [data-remind-preset]").forEach(pBtn => {
+      pBtn.onclick = () => {
+        tutorRemindPreset = pBtn.dataset.remindPreset || "15m";
+        renderTutorRemindPopover();
+      };
+    });
+    const remindSubmitBtn = document.getElementById("tutorRemindSubmitBtn");
+    if (remindSubmitBtn) {
+      remindSubmitBtn.onclick = () => void scheduleStudyReminder();
+    }
+    const remindMsgInp = document.getElementById("tutorRemindMsgInput");
+    if (remindMsgInp) {
+      remindMsgInp.addEventListener("keydown", ev => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          void scheduleStudyReminder();
+        }
+      });
+    }
+
+    const shareBtn = document.getElementById("tutorShareBtn");
+    if (shareBtn) {
+      shareBtn.onclick = () => {
+        const next = !tutorShareOpen;
+        if (next) closeTopPopoversExcept("share");
+        tutorShareOpen = next;
+        renderTopPopovers();
+      };
+    }
+    const shareCloseBtn = document.getElementById("tutorShareCloseBtn");
+    if (shareCloseBtn) {
+      shareCloseBtn.onclick = () => {
+        tutorShareOpen = false;
+        renderTopPopovers();
+      };
+    }
+    const shareCreateBtn = document.getElementById("tutorShareCreateBtn");
+    if (shareCreateBtn) {
+      shareCreateBtn.onclick = () => void createEdgeShareLink();
+    }
+    const shareCopyBtn = document.getElementById("tutorShareCopyBtn");
+    if (shareCopyBtn) {
+      shareCopyBtn.onclick = () => {
+        if (edgeLastShare?.url) copyText(edgeLastShare.url, shareCopyBtn);
+      };
+    }
+    const shareRevokeBtn = document.getElementById("tutorShareRevokeBtn");
+    if (shareRevokeBtn) {
+      shareRevokeBtn.onclick = () => void revokeEdgeShareLink();
+    }
+
+    const edgeUnlockBtn = document.getElementById("tutorEdgeUnlockBtn");
+    const edgeTokInp = document.getElementById("tutorEdgeTokenInput");
+    if (edgeUnlockBtn && edgeTokInp) {
+      edgeUnlockBtn.onclick = () => void unlockAndSyncEdgeWorkspace(edgeTokInp.value);
+      edgeTokInp.addEventListener("keydown", ev => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          void unlockAndSyncEdgeWorkspace(edgeTokInp.value);
+        }
+      });
+    }
+    const edgeLockBtn = document.getElementById("tutorEdgeLockBtn");
+    if (edgeLockBtn) {
+      edgeLockBtn.onclick = () => lockEdgeWorkspace();
+    }
+    const edgeSyncNowBtn = document.getElementById("tutorEdgeSyncNowBtn");
+    if (edgeSyncNowBtn) {
+      edgeSyncNowBtn.onclick = () => void pushEdgeWorkspaceSync({ silent: false });
+    }
+    const edgeSnapBtn = document.getElementById("tutorEdgeVaultSnapBtn");
+    if (edgeSnapBtn) {
+      edgeSnapBtn.onclick = () => void triggerEdgeVaultSnapshot();
+    }
+
+    window.addEventListener("resize", () => {
+      if (activeMode === "tutor") renderTutorSplitPane();
+    });
     const sidebarOpenLibBtn = document.getElementById("tutorSidebarOpenLibBtn");
     if (sidebarOpenLibBtn) {
       sidebarOpenLibBtn.onclick = () => {
@@ -8489,6 +9897,7 @@ function initAndRenderTutor() {
     document.getElementById("tutorSaveInstBtn").onclick = () => {
       const val = document.getElementById("tutorInstTextarea").value.trim() || DEFAULT_PROJECT_INST;
       safeSet(PROJECT_INST_KEY, val);
+      scheduleEdgeWorkspaceSync();
       flashBtn(document.getElementById("tutorSaveInstBtn"), "Saved ✓");
       renderTutorSidebar();
     };
@@ -8496,6 +9905,7 @@ function initAndRenderTutor() {
     document.getElementById("tutorResetInstBtn").onclick = () => {
       safeDel(PROJECT_INST_KEY);
       document.getElementById("tutorInstTextarea").value = DEFAULT_PROJECT_INST;
+      scheduleEdgeWorkspaceSync();
       flashBtn(document.getElementById("tutorResetInstBtn"), "Reset ✓");
       renderTutorSidebar();
     };

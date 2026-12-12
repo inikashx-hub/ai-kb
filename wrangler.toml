@@ -11,7 +11,7 @@ binding = "ASSETS"
 PAGES_ORIGIN = "https://inikashx-hub.github.io/ai-kb"
 B2_VAULT_URL = "https://ai-kb-b2.inikashx.workers.dev"
 WORKSPACE_ID = "default-workspace"
-ALLOWED_ORIGINS = "https://ai-kb.inikashx.workers.dev,https://inikashx-hub.github.io"
+ALLOWED_ORIGINS = "https://ai-kb.inikashx.workers.dev,https://inikashx-hub.github.io,https://ais-dev-nbddc6zhmgy4wgpz4h64oj-459884315710.asia-northeast1.run.app,https://ais-pre-nbddc6zhmgy4wgpz4h64oj-459884315710.asia-northeast1.run.app"
 
 # Private Service Binding to Worker 2 (zero-latency internal B2+KV calls)
 [[services]]

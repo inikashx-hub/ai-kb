@@ -63,6 +63,13 @@ import {
   buildUnifiedLibraryCatalog,
   filterUnifiedLibrary,
   formatLibraryOriginStats,
+  isWorkersDevOrigin,
+  resolveEdgeApiEndpoints,
+  mergeCloudAndLocalWorkspaceState,
+  parseReminderPresetMs,
+  sortNotificationsNewestFirst,
+  formatNotificationTimeLabel,
+  resolveSplitPaneThread,
 } from "../web/lib/project-core.mjs";
 import { resolveThinkingLevelForModel } from "../web/lib/browser-keys.mjs";
 import { resolveThinkingLevelForModel as resolveServerThinkingLevel } from "../server-keys.mjs";
@@ -1119,9 +1126,131 @@ test("Phase 7: createDynamicRetrievalController cancels stale keystrokes, drops 
   controller.dispose();
 });
 
+test("Phase 8: thread pinning, overview sorting, and backup snapshot preservation", () => {
+  const w1 = ensureThreadSchema({ id: "w-1", title: "Unpinned First", role: "worker", status: "idle", pinned: false });
+  const w2 = ensureThreadSchema({ id: "w-2", title: "Pinned Worker", role: "worker", status: "idle", pinned: true });
+  const forked = forkThreadFromNode(w2, "", "Forked Branch");
+  assert.equal(w2.pinned, true);
+  assert.equal(forked.pinned, false);
 
+  const overview = organizeThreadOverview([
+    { id: "coord", role: "coordinator", title: "Coordinator" },
+    w1,
+    w2,
+  ]);
+  assert.equal(overview.pinnedWorkers.length, 1);
+  assert.equal(overview.pinnedWorkers[0].id, "w-2");
+  assert.equal(overview.groups[0].threads[0].id, "w-2");
+  assert.equal(overview.groups[0].threads[1].id, "w-1");
 
+  const snap = buildWorkspaceBackupSnapshot({
+    threads: [w1, w2],
+    activeThreadId: "w-2",
+  });
+  const parsed = parseWorkspaceBackupSnapshot(JSON.stringify(snap));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.data.threads.find(t => t.id === "w-2")?.pinned, true);
+});
 
+test("Phase 8: resolveEdgeApiEndpoints handles workers.dev auto-detect, explicit URL, and jobs path bug fix", () => {
+  assert.equal(isWorkersDevOrigin("https://ai-kb.inikashx.workers.dev"), true);
+  assert.equal(isWorkersDevOrigin("http://localhost:3000"), false);
 
+  assert.equal(resolveEdgeApiEndpoints("", "http://localhost:3000"), null);
 
+  const auto = resolveEdgeApiEndpoints("", "https://ai-kb.inikashx.workers.dev");
+  assert.equal(auto?.autoDetected, true);
+  assert.equal(auto?.origin, "https://ai-kb.inikashx.workers.dev");
+  assert.equal(auto?.jobsUrl, "https://ai-kb.inikashx.workers.dev/api/project/jobs");
+  assert.equal(auto?.stateUrl, "https://ai-kb.inikashx.workers.dev/api/edge/state");
+  assert.equal(
+    auto?.wsUrl("t-123", "c-45"),
+    "wss://ai-kb.inikashx.workers.dev/api/edge/ws?ticket=t-123&clientId=c-45"
+  );
 
+  const explicit = resolveEdgeApiEndpoints("https://ai-kb.inikashx.workers.dev/api/project/jobs/", "http://localhost:3000");
+  assert.equal(explicit?.autoDetected, false);
+  assert.equal(explicit?.origin, "https://ai-kb.inikashx.workers.dev");
+  assert.equal(explicit?.jobsUrl, "https://ai-kb.inikashx.workers.dev/api/project/jobs");
+  assert.equal(explicit?.pinThreadUrl("w/1"), "https://ai-kb.inikashx.workers.dev/api/edge/threads/w%2F1/pin");
+});
+
+test("Phase 8: mergeCloudAndLocalWorkspaceState preserves richer threads, memory, notes, and pins", () => {
+  const merged = mergeCloudAndLocalWorkspaceState(
+    {
+      activeThreadId: "w-local",
+      pinnedIds: ["pin-local"],
+      projectMemory: "- Local mistake note",
+      customNotes: [{ id: "n-loc", title: "Local Note", subject: "Quant", content: "Denom rule" }],
+      threads: [
+        { id: "coord", role: "coordinator", title: "Coordinator", nodes: [{ id: "u1", role: "user", text: "Hi" }] },
+        { id: "w-local", role: "worker", title: "Local Only", pinned: true, nodes: [{ id: "u2", role: "user", text: "Q" }] },
+      ],
+    },
+    {
+      activeThreadId: "coord",
+      pinnedIds: ["pin-cloud"],
+      projectMemory: "- Cloud mistake note",
+      customNotes: [{ id: "n-cld", title: "Cloud Note", subject: "English", content: "Preferable to" }],
+      threads: [
+        {
+          id: "coord",
+          role: "coordinator",
+          title: "Coordinator",
+          nodes: [
+            { id: "u1", role: "user", text: "Hi" },
+            { id: "m1", role: "model", parentId: "u1", text: "Cloud answer" },
+          ],
+        },
+        { id: "w-cloud", role: "worker", title: "Cloud Only", nodes: [] },
+      ],
+    }
+  );
+
+  assert.equal(merged.threads.find(t => t.id === "coord")?.nodes.length, 2);
+  assert.equal(merged.threads.some(t => t.id === "w-local" && t.pinned), true);
+  assert.equal(merged.threads.some(t => t.id === "w-cloud"), true);
+  assert.equal(merged.activeThreadId, "w-local");
+  assert.ok(merged.pinnedIds.includes("pin-cloud"));
+  assert.ok(merged.pinnedIds.includes("pin-local"));
+  assert.equal(merged.customNotes.length, 2);
+  assert.match(merged.projectMemory, /Cloud mistake note/);
+  assert.match(merged.projectMemory, /Local mistake note/);
+});
+
+test("Phase 8: reminder presets, notifications sorting/labels, and split-pane resolution", () => {
+  const baseMs = new Date(2026, 11, 11, 9, 0, 0, 0).getTime();
+  assert.equal(parseReminderPresetMs("15m", baseMs).delayMs, 15 * 60_000);
+  assert.equal(parseReminderPresetMs("1h", baseMs).delayMs, 60 * 60_000);
+  const next7am = parseReminderPresetMs("tomorrow_7am", baseMs);
+  assert.equal(new Date(next7am.fireAtMs).getHours(), 7);
+  assert.equal(new Date(next7am.fireAtMs).getDate(), 12);
+
+  const sorted = sortNotificationsNewestFirst([
+    { id: "n1", createdAt: "2026-12-11T01:00:00.000Z" },
+    { id: "n2", createdAt: "2026-12-11T03:00:00.000Z" },
+  ]);
+  assert.deepEqual(sorted.map(n => n.id), ["n2", "n1"]);
+  assert.equal(formatNotificationTimeLabel("2026-12-11T02:50:00.000Z", Date.parse("2026-12-11T03:00:00.000Z")), "10m ago");
+
+  const threads = [
+    { id: "coord", role: "coordinator", title: "Coordinator" },
+    { id: "w1", role: "worker", title: "W1" },
+    { id: "w2", role: "worker", title: "W2" },
+  ];
+  assert.equal(resolveSplitPaneThread([threads[0]], "coord"), null);
+  assert.equal(resolveSplitPaneThread(threads, "w1", "")?.id, "coord");
+  assert.equal(resolveSplitPaneThread(threads, "coord", "w2")?.id, "w2");
+  assert.equal(resolveSplitPaneThread(threads, "w1", "w1")?.id, "coord");
+});
+
+test("Phase 8b: validateEdgeRelayTargetUrl enforces strict HTTPS *.workers.dev and API path allowlist", async () => {
+  const { validateEdgeRelayTargetUrl } = await import("../web/lib/project-core.mjs");
+  assert.equal(validateEdgeRelayTargetUrl("https://ai-kb.inikashx.workers.dev/api/edge/state").ok, true);
+  assert.equal(validateEdgeRelayTargetUrl("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-123/cancel").ok, true);
+  assert.equal(validateEdgeRelayTargetUrl("http://127.0.0.1:3000/api/edge/state").ok, false);
+  assert.equal(validateEdgeRelayTargetUrl("https://169.254.169.254/latest/meta-data").ok, false);
+  assert.equal(validateEdgeRelayTargetUrl("https://ai-kb.inikashx.workers.dev/internal/cron-brief").ok, false);
+  assert.equal(validateEdgeRelayTargetUrl("https://evil.example.com/api/edge/state").ok, false);
+  assert.equal(validateEdgeRelayTargetUrl("https://user:pass@ai-kb.inikashx.workers.dev/api/edge/state").ok, false);
+});

@@ -752,6 +752,7 @@ export function ensureThreadSchema(rawThread, opts = {}) {
     bgJobStatus,
     clarification,
     topicScope: String(th.topicScope || ""),
+    pinned: Boolean(th.pinned),
     unread: Boolean(th.unread),
     updatedAt: String(th.updatedAt || ""),
     nodes,
@@ -979,6 +980,7 @@ export function forkThreadFromNode(rawThread, upToNodeId = "", newTitle = "", to
     status: "idle",
     parentId: source.id,
     topicScope: source.topicScope || "",
+    pinned: false,
     unread: false,
     updatedAt: todayStr || source.updatedAt,
     activeRootId: newNodes[0]?.id || "",
@@ -1002,13 +1004,22 @@ export function organizeThreadOverview(threads, runtimeRunningIds = new Set()) {
     else buckets.get("idle").push({ ...w, effectiveStatus: "idle" });
   }
 
+  for (const arr of buckets.values()) {
+    arr.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  }
+
   const groups = THREAD_STATUS_ORDER.map(st => ({
     status: st,
     ...THREAD_STATUS_META[st],
     threads: buckets.get(st) || [],
   })).filter(g => g.threads.length > 0);
 
-  return { coordinator, groups, workerCount: workers.length };
+  return {
+    coordinator,
+    groups,
+    workerCount: workers.length,
+    pinnedWorkers: workers.filter(w => w.pinned),
+  };
 }
 
 export function parseSlashCommand(inputText) {
@@ -2795,6 +2806,234 @@ export function createDynamicRetrievalController({
   };
 }
 
+// =========================================================================
+// Phase 8: Cloudflare Edge Workspace, Live WS, Pinning, Alerts & Split View
+// =========================================================================
 
+export function isWorkersDevOrigin(originOrUrl = "") {
+  const s = String(originOrUrl || "").trim();
+  if (!s) return false;
+  try {
+    const parsed = new URL(s.includes("://") ? s : `https://${s}`);
+    return parsed.protocol === "https:" && /\.workers\.dev$/i.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
 
+export function resolveEdgeApiEndpoints(rawRelayUrl = "", locationOrigin = "") {
+  const explicit = normalizeEdgeRelayUrl(rawRelayUrl);
+  const autoDetected = Boolean(!explicit && isWorkersDevOrigin(locationOrigin));
+  const candidate = explicit || (autoDetected ? normalizeEdgeRelayUrl(locationOrigin) : "");
+  if (!candidate) return null;
 
+  const base = candidate.replace(/\/(?:api\/(?:project|edge))$/i, "");
+  let parsed;
+  try {
+    parsed = new URL(base);
+  } catch {
+    return null;
+  }
+  const origin = parsed.origin;
+  const wsOrigin = origin.replace(/^http/i, "ws");
+
+  return {
+    origin,
+    wsOrigin,
+    autoDetected,
+    healthUrl: `${origin}/api/edge/health`,
+    stateUrl: `${origin}/api/edge/state`,
+    syncUrl: `${origin}/api/edge/sync`,
+    wsTicketUrl: `${origin}/api/edge/ws-ticket`,
+    wsUrl: (ticket, clientId = "") => {
+      const qs = new URLSearchParams({ ticket: String(ticket || "") });
+      if (clientId) qs.set("clientId", String(clientId));
+      return `${wsOrigin}/api/edge/ws?${qs.toString()}`;
+    },
+    pinThreadUrl: threadId => `${origin}/api/edge/threads/${encodeURIComponent(String(threadId || ""))}/pin`,
+    notificationsReadUrl: `${origin}/api/edge/notifications/read`,
+    remindersUrl: `${origin}/api/edge/reminders`,
+    reminderDeleteUrl: reminderId => `${origin}/api/edge/reminders/${encodeURIComponent(String(reminderId || ""))}`,
+    sharesUrl: `${origin}/api/edge/shares`,
+    shareDeleteUrl: token => `${origin}/api/edge/shares/${encodeURIComponent(String(token || ""))}`,
+    vaultSnapshotUrl: `${origin}/api/edge/vault/snapshot`,
+    vaultNotesUrl: `${origin}/api/edge/vault/notes`,
+    vaultTracksUrl: `${origin}/api/edge/vault/tracks`,
+    jobsUrl: `${origin}/api/project/jobs`,
+  };
+}
+
+export function mergeCloudAndLocalWorkspaceState(localState = {}, cloudState = {}) {
+  const local = localState && typeof localState === "object" ? localState : {};
+  const cloud = cloudState && typeof cloudState === "object" ? cloudState : {};
+
+  const localThreads = (Array.isArray(local.threads) ? local.threads : []).map(ensureThreadSchema);
+  const cloudThreads = (Array.isArray(cloud.threads) ? cloud.threads : []).map(ensureThreadSchema);
+
+  const mergedById = new Map();
+  for (const th of cloudThreads) {
+    mergedById.set(th.id, th);
+  }
+  for (const lth of localThreads) {
+    const cth = mergedById.get(lth.id);
+    if (!cth) {
+      mergedById.set(lth.id, lth);
+      continue;
+    }
+    const lNodes = Array.isArray(lth.nodes) ? lth.nodes.length : 0;
+    const cNodes = Array.isArray(cth.nodes) ? cth.nodes.length : 0;
+    const lUpdated = String(lth.updatedAt || "");
+    const cUpdated = String(cth.updatedAt || "");
+    if (lNodes > cNodes || (lNodes === cNodes && lUpdated > cUpdated)) {
+      mergedById.set(lth.id, lth);
+    } else if (lNodes === cNodes && lUpdated === cUpdated) {
+      mergedById.set(lth.id, { ...cth, pinned: Boolean(cth.pinned || lth.pinned) });
+    }
+  }
+
+  const threads = ensureCoordinatorThread(Array.from(mergedById.values())).slice(0, 24);
+  const activeCandidate = String(local.activeThreadId || cloud.activeThreadId || "");
+  const activeThreadId = threads.some(t => t.id === activeCandidate)
+    ? activeCandidate
+    : (threads[0]?.id || "thread-coordinator");
+
+  const pinnedIds = Array.from(
+    new Set([
+      ...(Array.isArray(cloud.pinnedIds) ? cloud.pinnedIds : []),
+      ...(Array.isArray(local.pinnedIds) ? local.pinnedIds : []),
+    ].map(x => String(x || "").trim()).filter(Boolean))
+  );
+
+  const cloudNotes = Array.isArray(cloud.customNotes) ? cloud.customNotes : [];
+  const localNotes = Array.isArray(local.customNotes) ? local.customNotes : [];
+  const noteMap = new Map();
+  for (const raw of [...cloudNotes, ...localNotes]) {
+    const clean = normalizeCustomLibraryNote(raw);
+    if (clean && !noteMap.has(clean.id)) {
+      noteMap.set(clean.id, clean);
+    }
+  }
+  const customNotes = Array.from(noteMap.values()).slice(0, 40);
+
+  const localMemLines = String(local.projectMemory || "").split("\n").map(s => s.trim()).filter(Boolean);
+  const cloudMem = String(cloud.projectMemory || "").trim();
+  const projectMemory = cloudMem
+    ? mergeProjectMemory(cloudMem, localMemLines)
+    : String(local.projectMemory || "").trim();
+
+  const instructions = String(cloud.instructions || "").trim() || String(local.instructions || "").trim();
+  const roleRouting = cloud.roleRouting && typeof cloud.roleRouting === "object"
+    ? normalizeRoleRouting(cloud.roleRouting)
+    : (local.roleRouting && typeof local.roleRouting === "object" ? normalizeRoleRouting(local.roleRouting) : null);
+
+  return {
+    threads,
+    activeThreadId,
+    pinnedIds,
+    customNotes,
+    projectMemory,
+    instructions,
+    roleRouting,
+    btwEphemeral: typeof cloud.btwEphemeral === "boolean" ? cloud.btwEphemeral : Boolean(local.btwEphemeral),
+  };
+}
+
+export function parseReminderPresetMs(presetKey = "15m", nowMs = Date.now()) {
+  const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const key = String(presetKey || "").trim().toLowerCase();
+  if (key === "15m") {
+    const delayMs = 15 * 60_000;
+    return { delayMs, fireAtMs: now + delayMs, label: "In 15 min" };
+  }
+  if (key === "1h") {
+    const delayMs = 60 * 60_000;
+    return { delayMs, fireAtMs: now + delayMs, label: "In 1 hour" };
+  }
+  if (key === "3h") {
+    const delayMs = 3 * 60 * 60_000;
+    return { delayMs, fireAtMs: now + delayMs, label: "In 3 hours" };
+  }
+  if (key === "tomorrow_7am") {
+    const d = new Date(now);
+    d.setHours(7, 0, 0, 0);
+    if (d.getTime() <= now + 60_000) {
+      d.setDate(d.getDate() + 1);
+    }
+    const fireAtMs = d.getTime();
+    return { delayMs: Math.max(60_000, fireAtMs - now), fireAtMs, label: "Next 7:00 AM" };
+  }
+  const mins = Number.parseInt(key, 10);
+  if (Number.isFinite(mins) && mins >= 1 && mins <= 10_080) {
+    const delayMs = mins * 60_000;
+    return { delayMs, fireAtMs: now + delayMs, label: `In ${mins} min` };
+  }
+  const fallback = 15 * 60_000;
+  return { delayMs: fallback, fireAtMs: now + fallback, label: "In 15 min" };
+}
+
+export function sortNotificationsNewestFirst(list = []) {
+  return (Array.isArray(list) ? list : [])
+    .filter(n => n && typeof n === "object" && n.id)
+    .slice()
+    .sort((a, b) => {
+      const ta = Date.parse(a.createdAt || "") || 0;
+      const tb = Date.parse(b.createdAt || "") || 0;
+      return tb - ta;
+    });
+}
+
+export function formatNotificationTimeLabel(isoStr = "", nowMs = Date.now()) {
+  const ts = Date.parse(String(isoStr || ""));
+  if (!Number.isFinite(ts)) return "";
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 45) return "Just now";
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86_400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return String(isoStr).slice(0, 10);
+}
+
+export function resolveSplitPaneThread(threads = [], primaryThreadId = "", preferredSplitId = "") {
+  const list = Array.isArray(threads) ? threads : [];
+  if (list.length < 2) return null;
+  if (preferredSplitId && preferredSplitId !== primaryThreadId) {
+    const found = list.find(t => t.id === preferredSplitId);
+    if (found) return found;
+  }
+  const primary = list.find(t => t.id === primaryThreadId);
+  if (primary?.role !== "coordinator") {
+    const coord = list.find(t => t.role === "coordinator" && t.id !== primaryThreadId);
+    if (coord) return coord;
+  }
+  return list.find(t => t.id !== primaryThreadId) || null;
+}
+
+const VALID_WORKERS_DEV_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.workers\.dev$/i;
+const VALID_EDGE_RELAY_PATH_RE = /^\/api\/(?:edge\/|project\/jobs(?:\/[a-zA-Z0-9_-]{4,64}(?:\/cancel)?)?$|project\/health$)/;
+
+export function validateEdgeRelayTargetUrl(rawUrl = "") {
+  const s = String(rawUrl || "").trim();
+  if (!s) return { ok: false, error: "Target URL is required." };
+  let parsed;
+  try {
+    parsed = new URL(s);
+  } catch {
+    return { ok: false, error: "Invalid target URL." };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, error: "Edge relay only permits https:// URLs." };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "Credentials in URL are not allowed." };
+  }
+  if (parsed.port && parsed.port !== "443") {
+    return { ok: false, error: "Custom ports are not allowed on Edge relay." };
+  }
+  const host = String(parsed.hostname || "").toLowerCase();
+  if (!VALID_WORKERS_DEV_HOST_RE.test(host)) {
+    return { ok: false, error: "Edge relay only permits *.workers.dev destinations." };
+  }
+  if (!VALID_EDGE_RELAY_PATH_RE.test(parsed.pathname || "")) {
+    return { ok: false, error: "Target path must be an Edge Workspace or Background Jobs API route." };
+  }
+  return { ok: true, url: parsed.toString(), origin: parsed.origin, pathname: parsed.pathname };
+}

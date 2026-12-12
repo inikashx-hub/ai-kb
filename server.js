@@ -41,6 +41,7 @@ import {
   makeThreadUid,
   normalizeRoleThinkingLevel,
   normalizeRoutableModelId,
+  validateEdgeRelayTargetUrl,
 } from './web/lib/project-core.mjs';
 import { executeServerKbTool } from './server-kb-tools.mjs';
 import { createBackgroundJobStore, isValidBackgroundJobId } from './server-jobs.mjs';
@@ -2421,6 +2422,57 @@ app.post('/api/audio/lite-4g', async (req, res) => {
       res.write(`data: ${JSON.stringify({ error: formatGeminiError(lastErr, '4G Lite request failed') })}\n\n`);
     }
     res.end();
+  }
+});
+
+app.post('/api/edge-relay', async (req, res) => {
+  const { url, method = 'GET', headers = {}, body = null } = req.body || {};
+  const check = validateEdgeRelayTargetUrl(url);
+  if (!check.ok) {
+    return res.status(400).json({ error: check.error });
+  }
+  const cleanMethod = String(method || 'GET').toUpperCase();
+  if (!['GET', 'POST', 'PUT', 'DELETE'].includes(cleanMethod)) {
+    return res.status(405).json({ error: 'Unsupported relay method.' });
+  }
+
+  const fwdHeaders = new Headers();
+  if (headers && typeof headers === 'object') {
+    for (const [k, v] of Object.entries(headers)) {
+      const lower = String(k || '').toLowerCase();
+      if (['authorization', 'x-workspace-token', 'content-type'].includes(lower) && typeof v === 'string' && v) {
+        fwdHeaders.set(k, v.slice(0, 4096));
+      }
+    }
+  }
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 28_000);
+  try {
+    const fetchOpts = {
+      method: cleanMethod,
+      headers: fwdHeaders,
+      redirect: 'error',
+      signal: ctrl.signal,
+    };
+    if (cleanMethod !== 'GET' && body !== null && body !== undefined) {
+      fetchOpts.body = typeof body === 'string' ? body : JSON.stringify(body);
+      if (!fwdHeaders.has('Content-Type')) {
+        fwdHeaders.set('Content-Type', 'application/json');
+      }
+    }
+    const upstream = await fetch(check.url, fetchOpts);
+    const ct = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
+    const text = await upstream.text();
+    res.status(upstream.status);
+    res.setHeader('Content-Type', ct);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(text);
+  } catch (err) {
+    const msg = err?.name === 'AbortError' ? 'Edge relay request timed out' : (err?.message || 'Unable to reach Cloudflare Worker');
+    return res.status(502).json({ error: msg });
+  } finally {
+    clearTimeout(timer);
   }
 });
 

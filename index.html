@@ -65,8 +65,13 @@
             <option value="HIGH" selected>Deep (HIGH)</option>
             <option value="XHIGH">Max (XHIGH)</option>
           </select>
-          <button type="button" class="batch-btn" id="tutorRoutingBtn" aria-expanded="false" aria-controls="tutorRoutingPopover" title="Configure per-role Gemini model and reasoning depth">Routing</button>
+          <button type="button" class="batch-btn" id="tutorRoutingBtn" aria-expanded="false" aria-controls="tutorRoutingPopover" title="Configure per-role Gemini model, reasoning depth, and Cloudflare Edge Sync">Routing</button>
           <button type="button" class="batch-btn" id="tutorLibraryBtn" aria-expanded="false" aria-controls="tutorLibraryHub" title="Unified Project Library Hub: Mastery docs, B2 cold packs &amp; audio transcripts, Clusters/sidx, Artifacts &amp; Custom Notes">Library</button>
+          <button type="button" class="batch-btn" id="tutorPinThreadBtn" aria-pressed="false" title="Pin or unpin this thread in Thread Overview">Pin</button>
+          <button type="button" class="batch-btn" id="tutorSplitToggleBtn" aria-expanded="false" aria-controls="tutorSplitPane" title="Compare two threads side by side on desktop">Split View</button>
+          <button type="button" class="batch-btn" id="tutorRemindBtn" aria-expanded="false" aria-controls="tutorRemindPopover" title="Schedule a study reminder for this thread">Remind</button>
+          <button type="button" class="batch-btn" id="tutorShareBtn" aria-expanded="false" aria-controls="tutorSharePopover" title="Create or revoke a public read-only /s/ snapshot link">Share</button>
+          <button type="button" class="batch-btn" id="tutorNotifBtn" aria-expanded="false" aria-controls="tutorNotifPopover" title="Alerts, reminders, and worker updates">Alerts</button>
           <button type="button" class="batch-btn" id="tutorToggleSideBtn" aria-expanded="false">/btw Side Q</button>
           <button type="button" class="batch-btn hidden" id="tutorSteerBtn" title="Steer or redirect this worker (/steer)">Steer Worker</button>
           <button type="button" class="batch-btn" id="tutorForkThreadBtn">Fork</button>
@@ -177,15 +182,28 @@
         <div class="meta" id="tutorRoutingNote" style="margin-top:8px;">Free tier uses Hydrogen &amp; Flash 3.x with automatic fallback. Paid Gemini keys unlock Gemini 4 Neon &amp; Carbon.</div>
         <div class="tutor-routing-relay">
           <div class="tutor-routing-relay-head">
-            <label for="tutorEdgeRelayInput"><strong>Edge Background Relay (Optional Cloudflare Worker)</strong></label>
-            <span class="meta" id="tutorEdgeRelayStatus">Using Express /api/project/jobs when server AI is active</span>
+            <label for="tutorEdgeRelayInput"><strong>Cloudflare Edge Workspace &amp; Background Relay</strong></label>
+            <span class="meta tabular" id="tutorEdgeRelayStatus">Using Express /api/project/jobs when server AI is active</span>
           </div>
           <div class="tutor-routing-relay-row">
-            <input type="url" id="tutorEdgeRelayInput" placeholder="https://your-worker.your-subdomain.workers.dev" aria-label="Optional Cloudflare Worker Edge Job Relay URL" />
+            <input type="url" id="tutorEdgeRelayInput" placeholder="https://ai-kb.your-subdomain.workers.dev" aria-label="Cloudflare Worker Edge URL" />
             <div class="btns">
-              <button type="button" class="batch-btn" id="tutorSaveRelayBtn">Save Relay</button>
+              <button type="button" class="batch-btn" id="tutorSaveRelayBtn">Save URL</button>
               <button type="button" class="batch-btn" id="tutorClearRelayBtn">Clear</button>
             </div>
+          </div>
+          <div class="tutor-routing-cloud-row">
+            <input type="password" id="tutorEdgeTokenInput" autocomplete="off" spellcheck="false" placeholder="Workspace Access Token (kept strictly in memory, never saved to disk)" aria-label="Workspace Access Token" />
+            <div class="btns">
+              <button type="button" class="good-btn" id="tutorEdgeUnlockBtn">Unlock &amp; Sync</button>
+              <button type="button" class="batch-btn hidden" id="tutorEdgeSyncNowBtn">Sync Now</button>
+              <button type="button" class="batch-btn hidden" id="tutorEdgeVaultSnapBtn" title="Save compressed workspace snapshot to Backblaze B2 Vault">Backup B2 Snapshot</button>
+              <button type="button" class="batch-btn hidden" id="tutorEdgeLockBtn">Lock</button>
+            </div>
+          </div>
+          <div class="tutor-routing-cloud-meta">
+            <span class="meta tabular" id="tutorEdgeWsStatus">Cloud sync locked · Local workspace active</span>
+            <span class="meta hidden" id="tutorEdgeAuthNotice" role="status" aria-live="polite"></span>
           </div>
         </div>
       </div>
@@ -252,6 +270,65 @@
         </div>
 
         <div class="tutor-library-grid" id="tutorLibGrid"></div>
+      </div>
+
+      <div id="tutorNotifPopover" class="tutor-edge-popover hidden" role="region" aria-label="Notifications and alerts inbox">
+        <div class="tutor-routing-head">
+          <div>
+            <strong>Alerts &amp; Worker Inbox</strong>
+            <div class="meta tabular" id="tutorNotifSummary">No notifications yet.</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="tutorNotifMarkReadBtn">Mark all read</button>
+            <button type="button" class="batch-btn" id="tutorNotifCloseBtn">Done</button>
+          </div>
+        </div>
+        <div class="tutor-notif-list" id="tutorNotifList"></div>
+      </div>
+
+      <div id="tutorRemindPopover" class="tutor-edge-popover hidden" role="region" aria-label="Schedule thread reminder">
+        <div class="tutor-routing-head">
+          <div>
+            <strong>Schedule Study Reminder</strong>
+            <div class="meta" id="tutorRemindTargetMeta">Target thread: Project Coordinator</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="tutorRemindCloseBtn">Done</button>
+          </div>
+        </div>
+        <div class="tutor-remind-presets" id="tutorRemindPresets">
+          <button type="button" class="batch-btn active" data-remind-preset="15m">In 15m</button>
+          <button type="button" class="batch-btn" data-remind-preset="1h">In 1h</button>
+          <button type="button" class="batch-btn" data-remind-preset="3h">In 3h</button>
+          <button type="button" class="batch-btn" data-remind-preset="tomorrow_7am">Tomorrow 7:00 AM</button>
+        </div>
+        <div class="tutor-remind-form">
+          <input type="text" id="tutorRemindMsgInput" maxlength="200" placeholder="Reminder note (e.g., Re-test Ratio Denominator traps)" aria-label="Reminder message" />
+          <button type="button" class="good-btn" id="tutorRemindSubmitBtn">Schedule Reminder</button>
+        </div>
+        <div class="meta hidden" id="tutorRemindNotice" role="status" aria-live="polite" style="margin-top:6px;"></div>
+        <div class="tutor-remind-list" id="tutorRemindList"></div>
+      </div>
+
+      <div id="tutorSharePopover" class="tutor-edge-popover hidden" role="region" aria-label="Share read-only thread snapshot">
+        <div class="tutor-routing-head">
+          <div>
+            <strong>Public Read-Only Share Link</strong>
+            <div class="meta" id="tutorShareTargetMeta">Creates a read-only /s/ snapshot of the active thread and linked artifacts.</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="primary-btn" id="tutorShareCreateBtn">Create Share Link</button>
+            <button type="button" class="batch-btn" id="tutorShareCloseBtn">Done</button>
+          </div>
+        </div>
+        <div class="meta hidden" id="tutorShareNotice" role="status" aria-live="polite" style="margin-top:4px;"></div>
+        <div class="tutor-share-result hidden" id="tutorShareResult">
+          <a id="tutorShareLinkAnchor" href="#" target="_blank" rel="noopener noreferrer" class="tutor-share-url"></a>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="tutorShareCopyBtn">Copy Link</button>
+            <button type="button" class="rec-btn" id="tutorShareRevokeBtn">Revoke</button>
+          </div>
+        </div>
       </div>
 
       <div class="tutor-mobile-tabs segmented" id="tutorMobileTabs" role="tablist" aria-label="Project workspace panes">
@@ -417,6 +494,24 @@
               </div>
             </div>
           </div>
+        </section>
+
+        <!-- Secondary Split View Comparison Pane (Desktop) -->
+        <section class="tutor-split-pane hidden" id="tutorSplitPane" aria-label="Side-by-side comparison thread">
+          <div class="tutor-split-head">
+            <div class="tutor-split-head-left">
+              <span class="section-title" style="margin:0;">Compare Thread</span>
+              <span class="meta-tag tabular" id="tutorSplitStatusTag">Ready</span>
+            </div>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="tutorSplitFocusBtn" title="Switch primary active pane to this thread">Focus</button>
+              <button type="button" class="batch-btn" id="tutorSplitCloseBtn">Close</button>
+            </div>
+          </div>
+          <div class="tutor-split-bar">
+            <select id="tutorSplitThreadSelect" aria-label="Select thread for split comparison"></select>
+          </div>
+          <div class="tutor-messages tutor-split-messages" id="tutorSplitMessages"></div>
         </section>
 
         <!-- Right Pane: Interactive Artifacts Workspace -->
