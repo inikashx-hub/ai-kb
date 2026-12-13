@@ -1252,7 +1252,7 @@
           </div>
           <span class="meta-tag" id="nodeLeaseBadge">UNPAIRED</span>
         </div>
-        <div class="meta" style="margin:4px 0 8px;">Tracks an 18-hour pairing lease and static command allowlist check (<code class="inline-code">git</code>, <code class="inline-code">node</code>, <code class="inline-code">npm</code>, <code class="inline-code">ls</code>). No live background OS shell runs from the browser.</div>
+        <div class="meta" style="margin:4px 0 8px;">Tracks an 18-hour pairing lease, static command allowlist (<code class="inline-code">git</code>, <code class="inline-code">node</code>, <code class="inline-code">npm</code>, <code class="inline-code">ls</code>), and live outbound WebSocket tunnel (<code class="inline-code">node bin/companion-node.mjs</code>) for unattended bash, Python, and persistent Chromium execution.</div>
         <div class="duet-node-row">
           <input type="text" id="nodePairNameInput" maxlength="64" placeholder="Node name (e.g. Study MacBook)" aria-label="Companion node name" />
           <select id="nodePairPlatformSelect" aria-label="Companion node platform">
@@ -1302,6 +1302,60 @@
       <div class="btns" style="margin-top:12px;justify-content:flex-end;">
         <button type="button" class="batch-btn" id="wsConfirmCancelBtn">Cancel</button>
         <button type="button" class="good-btn" id="wsConfirmSubmitBtn">Confirm &amp; Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="auth-modal-backdrop hidden" id="browserTakeoverModal" role="dialog" aria-modal="true" aria-labelledby="takeoverModalTitle">
+    <div class="auth-modal-card takeover-modal-card">
+      <div class="tutor-panel-head" style="padding-bottom:10px;border-bottom:1px solid var(--border);margin-bottom:10px;">
+        <div>
+          <span class="meta-tag warn" id="takeoverPrivacyBadge">PRIVACY MODE · KEYSTROKES NOT LOGGED</span>
+          <strong id="takeoverModalTitle" style="display:block;margin-top:4px;">Take Control · Persistent Browser Session</strong>
+          <div class="meta tabular" id="takeoverMetaLine">Checking parked browser session...</div>
+        </div>
+        <button type="button" class="batch-btn" id="takeoverCloseBtn">Close</button>
+      </div>
+
+      <div class="takeover-url-row">
+        <span class="meta">Active URL:</span>
+        <code class="inline-code takeover-url-code" id="takeoverUrlLine">—</code>
+        <button type="button" class="batch-btn" id="takeoverRefreshBtn">Refresh Viewport</button>
+      </div>
+
+      <div class="takeover-preview-frame" id="takeoverPreviewFrame">
+        <img id="takeoverPreviewImg" class="takeover-preview-img hidden" alt="Redacted browser session viewport preview" />
+        <div class="meta" id="takeoverPreviewEmpty">Viewport preview unavailable for this parked session.</div>
+      </div>
+
+      <div class="auth-subpanel" style="margin-top:10px;">
+        <div class="tutor-panel-head" style="margin-bottom:6px;">
+          <strong>Interactive Elements (AXTree &amp; Set-of-Mark)</strong>
+          <span class="meta tabular" id="takeoverTargetCount">0 targets</span>
+        </div>
+        <div class="takeover-som-grid" id="takeoverTargetsList"></div>
+      </div>
+
+      <div class="auth-subpanel" style="margin-top:10px;">
+        <label class="meta" for="takeoverTypeInput" style="display:block;margin-bottom:6px;">
+          <strong>Send Input in Privacy Mode</strong> (never written to trace logs, job history, or storage)
+        </label>
+        <div class="takeover-input-row">
+          <select id="takeoverTargetSelect" aria-label="Target browser element for input"></select>
+          <input type="password" id="takeoverTypeInput" autocomplete="off" spellcheck="false" placeholder="Enter OTP, password, or text..." style="margin-bottom:0;" />
+          <button type="button" class="batch-btn" id="takeoverMaskToggleBtn" aria-pressed="true">Show</button>
+        </div>
+        <div class="btns" style="margin-top:8px;">
+          <button type="button" class="primary-btn" id="takeoverSendInputBtn">Send Masked Input</button>
+          <button type="button" class="batch-btn" id="takeoverEnterBtn">Press Enter</button>
+        </div>
+      </div>
+
+      <div class="meta hidden" id="takeoverModalStatus" role="status" aria-live="polite" style="margin-top:8px;"></div>
+
+      <div class="btns" style="margin-top:12px;justify-content:space-between;">
+        <button type="button" class="rec-btn" id="takeoverTerminateBtn">Close Session</button>
+        <button type="button" class="good-btn" id="takeoverHandbackBtn">Hand Back &amp; Resume Agent</button>
       </div>
     </div>
   </div>

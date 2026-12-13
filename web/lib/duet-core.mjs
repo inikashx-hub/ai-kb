@@ -1145,7 +1145,7 @@ export function summarizeTaskCounts(jobs = [], reminders = [], routines = []) {
   let completed = 0;
   for (const j of Array.isArray(jobs) ? jobs : []) {
     const status = String(j?.status || '').toLowerCase();
-    if (status === 'waiting_approval') needsApproval++;
+    if (status === 'waiting_approval' || status === 'paused_browser_takeover' || status === 'paused_resumable') needsApproval++;
     else if (status === 'running' || status === 'queued' || status === 'pending') running++;
     else if (status === 'completed' || status === 'done' || status === 'failed' || status === 'error') completed++;
   }
@@ -1444,7 +1444,7 @@ export const DEFAULT_OUTBOX_LIMIT = 50;
 export function normalizeOutboxItem(raw = {}, nowIso = new Date().toISOString()) {
   const cleanId = String(raw?.id || '').trim() ||
     `ob_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-  const validKinds = ['brief', 'routine', 'synthesize', 'approval', 'followup', 'study', 'remediation'];
+  const validKinds = ['brief', 'routine', 'synthesize', 'approval', 'followup', 'study', 'remediation', 'browser_takeover'];
   const kind = validKinds.includes(String(raw?.kind || '').toLowerCase())
     ? String(raw.kind).toLowerCase()
     : 'study';
@@ -1473,6 +1473,9 @@ export function normalizeOutboxItem(raw = {}, nowIso = new Date().toISOString())
     threadId: String(raw?.threadId || '').slice(0, 80),
     jobId: String(raw?.jobId || '').slice(0, 64),
     routineId: String(raw?.routineId || '').slice(0, 48),
+    sessionId: String(raw?.sessionId || rawArtifacts[0]?.sessionId || '').slice(0, 80),
+    runId: String(raw?.runId || rawArtifacts[0]?.runId || '').slice(0, 80),
+    url: String(raw?.url || rawArtifacts[0]?.url || '').slice(0, 320),
     contentPreview: String(raw?.contentPreview || raw?.text || '').slice(0, 360),
     artifacts,
     status,
@@ -1624,12 +1627,13 @@ export function evaluateLocalNodeLease(nodeState, nowMs = Date.now()) {
 
 export function validateLocalNodeCommand(commandInput = '', { allowDangerous = false } = {}) {
   const cmd = String(commandInput || '').trim();
-  if (!cmd) return { safe: false, binary: '', requiresApproval: true, reason: 'Command cannot be empty.' };
+  if (!cmd) return { safe: false, allowed: false, binary: '', requiresApproval: true, reason: 'Command cannot be empty.' };
 
   for (const pat of DANGEROUS_COMMAND_PATTERNS) {
     if (pat.test(cmd)) {
       return {
         safe: false,
+        allowed: false,
         binary: cmd.split(/\s+/)[0] || '',
         requiresApproval: true,
         isDangerous: true,
@@ -1644,6 +1648,7 @@ export function validateLocalNodeCommand(commandInput = '', { allowDangerous = f
   if (!LOCAL_NODE_COMMAND_ALLOWLIST.has(binary)) {
     return {
       safe: false,
+      allowed: false,
       binary,
       requiresApproval: true,
       reason: `Command binary "${binary}" is outside default companion allowlist. Human confirmation required.`,
@@ -1652,6 +1657,7 @@ export function validateLocalNodeCommand(commandInput = '', { allowDangerous = f
 
   return {
     safe: true,
+    allowed: true,
     binary,
     requiresApproval: false,
     reason: 'Approved command in allowlist.',

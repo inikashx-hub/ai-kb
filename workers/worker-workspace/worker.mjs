@@ -82,6 +82,7 @@ import {
 import {
   appendTraceStep,
   buildWebInteractiveApprovalRequest,
+  detectLoginOr2faWall,
   extractReadableHtmlDocument,
   formatWebCitationSource,
   getWebRunnerToolDeclarations,
@@ -96,16 +97,28 @@ import {
   isVmWorkspaceTool,
   normalizeWorkspaceRelPath,
   sanitizeSandboxResult,
+  shouldEscalateSandboxTool,
   validateVmToolArgs,
 } from "../../web/lib/sandbox-core.mjs";
 import {
   DEFAULT_MAX_RUN_STEPS,
   DEFAULT_RUN_SLICE_ROUNDS,
+  DEFAULT_WORKER_ALARM_DELAY_MS,
   clampMaxRunSteps,
   clampSliceRounds,
   isTerminalRunState,
   normalizeSandboxMode,
 } from "../../web/lib/run-state-core.mjs";
+import {
+  buildLoopCheckpoint,
+  createRepeatCallDetector,
+  planWorkerSliceExecution,
+} from "../../web/lib/agent-loop-core.mjs";
+import {
+  createCloudflareContainerAdapter,
+  createCompanionNodeManager,
+  selectSandboxRuntimeAdapter,
+} from "../../server-runtime-adapters.mjs";
 import {
   buildInboundInjectionAuditPayload,
   decryptSecretPayloadAsync,
@@ -928,6 +941,20 @@ export class WorkspaceDO {
     this.env = env;
     this.sql = ctx.storage.sql;
     this.activeJobControllers = new Map();
+    this.browserClientSockets = new Set();
+    this.pendingClientRpcs = new Map();
+    this.companionManager = createCompanionNodeManager({
+      defaultRpcTimeoutMs: 25_000,
+      getLocalNodeStatus: () => this.getLocalNodeStatus(),
+      recordHeartbeat: (nodeId) => {
+        try { this.recordLocalNodeHeartbeat(nodeId); } catch {}
+      },
+    });
+    this.containerAdapter = createCloudflareContainerAdapter({
+      sandboxBinding: this.env?.SANDBOX || null,
+      sandboxUrl: String(this.env?.SANDBOX_URL || "").trim(),
+      sandboxSecret: String(this.env?.SANDBOX_SECRET || "").trim(),
+    });
     let parsedQuotaPolicy = { ...DEFAULT_QUOTA_POLICY };
     try {
       if (env?.QUOTA_POLICY_JSON) {
@@ -1147,6 +1174,22 @@ export class WorkspaceDO {
         duration_ms INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS browser_takeover_sessions (
+        session_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL DEFAULT '',
+        job_id TEXT NOT NULL DEFAULT '',
+        thread_id TEXT NOT NULL DEFAULT '',
+        workspace_id TEXT NOT NULL DEFAULT 'default',
+        url TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        controller TEXT NOT NULL DEFAULT 'human',
+        privacy_mode INTEGER NOT NULL DEFAULT 1,
+        reason TEXT NOT NULL DEFAULT 'login_or_2fa_wall',
+        screenshot_data_url TEXT NOT NULL DEFAULT '',
+        interactive_elements_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS idx_worker_agent_run_steps ON agent_run_steps(run_id, seq);
     `);
     const jobCols = this.sql.exec("PRAGMA table_info(jobs)").toArray().map((c) => c.name);
@@ -1155,6 +1198,9 @@ export class WorkspaceDO {
     }
     if (!jobCols.includes("paused_state_json")) {
       this.sql.exec("ALTER TABLE jobs ADD COLUMN paused_state_json TEXT NOT NULL DEFAULT ''");
+    }
+    if (!jobCols.includes("checkpoint_json")) {
+      this.sql.exec("ALTER TABLE jobs ADD COLUMN checkpoint_json TEXT NOT NULL DEFAULT ''");
     }
     if (!jobCols.includes("routine_id")) {
       this.sql.exec("ALTER TABLE jobs ADD COLUMN routine_id TEXT NOT NULL DEFAULT ''");
@@ -1345,7 +1391,7 @@ export class WorkspaceDO {
     }
   }
 
-  addNotification({ kind = "info", threadId = "", title = "", body = "" }) {
+  addNotification({ kind = "info", threadId = "", title = "", body = "", url = "", extraPush = null }) {
     const id = makeUid("notif");
     const createdAt = new Date().toISOString();
     this.sql.exec(
@@ -1363,19 +1409,86 @@ export class WorkspaceDO {
     );
     const notif = { id, kind, threadId, title, body, createdAt, read: false };
     this.broadcast({ type: "notification", notification: notif });
-    if (["worker_ready", "worker_waiting", "cron_brief", "routine", "reminder"].includes(kind)) {
+    if (["worker_ready", "worker_waiting", "cron_brief", "routine", "reminder", "browser_takeover"].includes(kind)) {
+      const targetUrl = url || (kind === "worker_waiting" ? "/?mode=tasks" : threadId ? `/?thread=${encodeURIComponent(threadId)}` : "/?mode=tasks");
       const pushPromise = this.dispatchWebPush({
         title: notif.title,
         body: notif.body,
         kind: notif.kind,
         threadId: notif.threadId,
-        url: kind === "worker_waiting" ? "/?mode=tasks" : threadId ? `/?thread=${encodeURIComponent(threadId)}` : "/?mode=tasks",
+        url: targetUrl,
+        ...(extraPush && typeof extraPush === "object" ? extraPush : {}),
       }).catch(() => {});
       if (typeof this.ctx.waitUntil === "function") {
         this.ctx.waitUntil(pushPromise);
       }
     }
     return notif;
+  }
+
+  async triggerBrowserTakeoverAlert({
+    sessionId = "",
+    runId = "",
+    jobId = "",
+    threadId = "",
+    title = "Take Control Required",
+    reason = "login_or_2fa_required",
+    summary = "An unattended browser run paused at a login or 2FA challenge.",
+    url = "",
+  } = {}) {
+    const cleanSession = String(sessionId || "").trim().slice(0, 80);
+    const cleanRun = String(runId || "").trim().slice(0, 80);
+    const deepLink = `/?takeoverSession=${encodeURIComponent(cleanSession)}&runId=${encodeURIComponent(cleanRun)}`;
+    const safeSummary = String(summary || "").replace(/password\s*[:=]\s*\S+/gi, "password=[REDACTED]").slice(0, 260);
+    const outboxItem = this.addOutboxItem({
+      kind: "browser_takeover",
+      title: String(title || "Take Control Required").slice(0, 140),
+      summary: safeSummary,
+      threadId: String(threadId || "").slice(0, 80),
+      jobId: String(jobId || "").slice(0, 80),
+      sessionId: cleanSession,
+      runId: cleanRun,
+      url: String(url || "").slice(0, 320),
+      contentPreview: `Takeover session parked (${reason}). Open ${deepLink} to sign in with Privacy Mode active.`,
+      artifacts: [
+        {
+          id: cleanSession || cleanRun,
+          title: "Privacy Mode Takeover Session",
+          type: "browser_takeover",
+          kind: "browser_takeover",
+          sessionId: cleanSession,
+          runId: cleanRun,
+          url: String(url || "").slice(0, 500),
+          reason: String(reason || "login_or_2fa_required").slice(0, 80),
+          deepLink,
+        },
+      ],
+      status: "unread",
+      priority: "urgent",
+    });
+    const notif = this.addNotification({
+      kind: "browser_takeover",
+      threadId: String(threadId || "").slice(0, 80),
+      title: String(title || "Take Control Required").slice(0, 140),
+      body: safeSummary,
+      url: deepLink,
+      extraPush: {
+        sessionId: cleanSession,
+        runId: cleanRun,
+        deepLink,
+      },
+    });
+    this.broadcast({
+      type: "browser_takeover_paused",
+      sessionId: cleanSession,
+      runId: cleanRun,
+      jobId: String(jobId || ""),
+      threadId: String(threadId || ""),
+      reason,
+      url: deepLink,
+      outboxItem,
+    });
+    return { ok: true, deepLink, outboxItem, notification: notif };
   }
 
   getCookieSigningSecret() {
@@ -1969,16 +2082,32 @@ export class WorkspaceDO {
     return { ok: true, nodeId: row.node_id, status: "revoked" };
   }
 
+  recordLocalNodeHeartbeat(nodeId = "", nowMs = Date.now()) {
+    const rows = nodeId
+      ? this.sql.exec("SELECT node_id, status FROM local_nodes WHERE node_id = ?", String(nodeId)).toArray()
+      : this.sql.exec("SELECT node_id, status FROM local_nodes ORDER BY paired_at DESC LIMIT 1").toArray();
+    if (!rows.length || rows[0].status === "revoked") return false;
+    const nowIso = new Date(nowMs).toISOString();
+    this.sql.exec(
+      "UPDATE local_nodes SET last_heartbeat_at = ?, status = 'active' WHERE node_id = ? AND status != 'revoked'",
+      nowIso,
+      rows[0].node_id
+    );
+    return true;
+  }
+
   serializeJobRow(r) {
     if (!r) return null;
     let toolCalls = [];
     let traceSteps = [];
     let addedSources = [];
     let pendingToolAction = null;
+    let checkpoint = null;
     try { toolCalls = JSON.parse(r.tool_calls_json || "[]"); } catch {}
     try { traceSteps = JSON.parse(r.trace_steps_json || "[]"); } catch {}
     try { addedSources = JSON.parse(r.added_sources_json || "[]"); } catch {}
     try { pendingToolAction = r.pending_tool_json ? JSON.parse(r.pending_tool_json) : null; } catch {}
+    try { checkpoint = r.checkpoint_json ? JSON.parse(r.checkpoint_json) : null; } catch {}
     return {
       jobId: r.job_id,
       threadId: r.thread_id || "",
@@ -1993,6 +2122,7 @@ export class WorkspaceDO {
       traceSteps,
       addedSources,
       pendingToolAction,
+      ...(checkpoint ? { checkpointRound: Number(checkpoint.round || 0), hasCheckpoint: true } : { hasCheckpoint: false }),
       routineId: r.routine_id || "",
       triggerSource: r.trigger_source || "manual",
       memoryTainted: Boolean(r.memory_tainted),
@@ -2001,6 +2131,154 @@ export class WorkspaceDO {
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     };
+  }
+
+  checkpointWorkerJob(jobId, checkpoint) {
+    if (!checkpoint) return;
+    const now = Date.now();
+    this.sql.exec(
+      "UPDATE jobs SET checkpoint_json = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+      JSON.stringify(checkpoint),
+      new Date(now).toISOString(),
+      now,
+      jobId
+    );
+  }
+
+  serializeTakeoverSessionRow(r) {
+    if (!r) return null;
+    let interactiveElements = [];
+    try { interactiveElements = JSON.parse(r.interactive_elements_json || "[]"); } catch {}
+    return {
+      sessionId: r.session_id,
+      runId: r.run_id || "",
+      jobId: r.job_id || "",
+      threadId: r.thread_id || "",
+      workspaceId: r.workspace_id || "default",
+      url: r.url || "",
+      title: r.title || "",
+      controller: r.controller === "agent" ? "agent" : "human",
+      privacyMode: Boolean(r.privacy_mode),
+      reason: r.reason || "login_or_2fa_wall",
+      screenshotDataUrl: r.screenshot_data_url || "",
+      interactiveElements,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  openOrParkTakeoverSession(opts = {}) {
+    const nowIso = new Date().toISOString();
+    const sid = String(opts.sessionId || "").trim() || makeUid("bsess");
+    const existing = this.sql.exec("SELECT created_at FROM browser_takeover_sessions WHERE session_id = ?", sid).toArray();
+    const createdAt = existing[0]?.created_at || nowIso;
+    const privacyMode = (opts.controller || "human") === "human" ? 1 : (opts.privacyMode ? 1 : 0);
+    this.sql.exec(
+      `INSERT INTO browser_takeover_sessions
+       (session_id, run_id, job_id, thread_id, workspace_id, url, title, controller, privacy_mode, reason, screenshot_data_url, interactive_elements_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(session_id) DO UPDATE SET
+         run_id=excluded.run_id, job_id=excluded.job_id, thread_id=excluded.thread_id,
+         url=excluded.url, title=excluded.title, controller=excluded.controller,
+         privacy_mode=excluded.privacy_mode, reason=excluded.reason,
+         screenshot_data_url=CASE WHEN excluded.screenshot_data_url != '' THEN excluded.screenshot_data_url ELSE browser_takeover_sessions.screenshot_data_url END,
+         interactive_elements_json=excluded.interactive_elements_json, updated_at=excluded.updated_at`,
+      sid,
+      String(opts.runId || ""),
+      String(opts.jobId || ""),
+      String(opts.threadId || ""),
+      String(opts.workspaceId || "default"),
+      String(opts.url || "").slice(0, 600),
+      String(opts.title || "").slice(0, 160),
+      opts.controller === "agent" ? "agent" : "human",
+      privacyMode,
+      String(opts.reason || "login_or_2fa_wall").slice(0, 80),
+      String(opts.screenshotDataUrl || ""),
+      JSON.stringify(Array.isArray(opts.interactiveElements) ? opts.interactiveElements.slice(0, 30) : []),
+      createdAt,
+      nowIso
+    );
+    return this.getTakeoverSession(sid);
+  }
+
+  getTakeoverSession(sessionId) {
+    const rows = this.sql.exec("SELECT * FROM browser_takeover_sessions WHERE session_id = ?", String(sessionId || "")).toArray();
+    return rows.length ? this.serializeTakeoverSessionRow(rows[0]) : null;
+  }
+
+  listTakeoverSessions() {
+    return this.sql
+      .exec("SELECT * FROM browser_takeover_sessions ORDER BY updated_at DESC LIMIT 20")
+      .toArray()
+      .map((r) => this.serializeTakeoverSessionRow(r));
+  }
+
+  async performTakeoverHumanAction(sessionId, payload = {}) {
+    const sess = this.getTakeoverSession(sessionId);
+    if (!sess) return { ok: false, error: "Browser takeover session not found." };
+    // Privacy Mode: ensure human controller & never record text/passwords/secrets in logs or traces
+    const nowIso = new Date().toISOString();
+    let updatedUrl = sess.url;
+    let updatedTitle = sess.title;
+    let screenshotDataUrl = sess.screenshotDataUrl;
+    let interactiveElements = sess.interactiveElements;
+
+    const companionInfo = this.getLocalNodeStatus();
+    if (this.companionManager?.isAvailable?.() && companionInfo?.lease?.valid) {
+      try {
+        const res = await this.companionManager.runBrowserStep({
+          url: sess.url,
+          action: payload.action || "click",
+          selector: payload.selector || "",
+          somId: Number(payload.somId || 0),
+          backendNodeId: Number(payload.backendNodeId || 0),
+          text: typeof payload.text === "string" ? payload.text : "",
+          approved: true,
+        });
+        if (res && res.ok) {
+          updatedUrl = res.url || updatedUrl;
+          updatedTitle = res.title || updatedTitle;
+          screenshotDataUrl = res.screenshotDataUrl || screenshotDataUrl;
+          if (Array.isArray(res.interactiveElements)) interactiveElements = res.interactiveElements;
+        }
+      } catch {}
+    }
+
+    this.sql.exec(
+      "UPDATE browser_takeover_sessions SET controller = 'human', privacy_mode = 1, url = ?, title = ?, screenshot_data_url = ?, interactive_elements_json = ?, updated_at = ? WHERE session_id = ?",
+      updatedUrl,
+      updatedTitle,
+      screenshotDataUrl,
+      JSON.stringify(interactiveElements || []),
+      nowIso,
+      sess.sessionId
+    );
+    // Notice: return ONLY public non-secret metadata (no keystroke echo)
+    return {
+      ok: true,
+      privacyMode: true,
+      keystrokesLogged: false,
+      session: this.getTakeoverSession(sess.sessionId),
+    };
+  }
+
+  handBackTakeoverSession(sessionId) {
+    const sess = this.getTakeoverSession(sessionId);
+    if (!sess) return { ok: false, error: "Browser takeover session not found." };
+    const nowIso = new Date().toISOString();
+    this.sql.exec(
+      "UPDATE browser_takeover_sessions SET controller = 'agent', privacy_mode = 0, updated_at = ? WHERE session_id = ?",
+      nowIso,
+      sess.sessionId
+    );
+    return { ok: true, session: this.getTakeoverSession(sess.sessionId) };
+  }
+
+  closeTakeoverSession(sessionId) {
+    const existing = this.getTakeoverSession(sessionId);
+    if (!existing) return { ok: false, error: "Browser takeover session not found." };
+    this.sql.exec("DELETE FROM browser_takeover_sessions WHERE session_id = ?", existing.sessionId);
+    return { ok: true, closed: true, sessionId: existing.sessionId };
   }
 
   getJob(jobId) {
@@ -2014,7 +2292,7 @@ export class WorkspaceDO {
       .exec("SELECT COUNT(*) AS cnt FROM agent_runs WHERE status = 'running' AND paused_slice_json != ''")
       .toArray();
     if (Number(sliceRows?.[0]?.cnt || 0) > 0) {
-      await this.ctx.storage.setAlarm(Date.now() + 25);
+      await this.ctx.storage.setAlarm(Date.now() + DEFAULT_WORKER_ALARM_DELAY_MS);
       return;
     }
     const remRows = this.sql
@@ -2353,7 +2631,50 @@ export class WorkspaceDO {
     };
   }
 
-  async executeWorkerVmTool(toolName, args = {}) {
+  selectWorkerSandboxRuntime({ isAutonomous = false, preferredRuntime = "" } = {}) {
+    const leaseStatus = this.getLocalNodeStatus();
+    const hasContainerBinding = Boolean(
+      (this.env.SANDBOX && typeof this.env.SANDBOX.fetch === "function") ||
+      String(this.env.SANDBOX_URL || "").trim()
+    );
+    const decision = selectSandboxRuntimeAdapter({
+      preferred: preferredRuntime,
+      companionNodeStatus: leaseStatus,
+      hasCompanionConnection: this.companionManager.isAvailable(),
+      hasCloudflareSandbox: hasContainerBinding,
+      hasDockerOrLocalServer: false,
+      isAutonomous,
+    });
+    const containerOrWorkerAdapter = {
+      type: decision.adapter === "cloudflare_container" ? "cloudflare_container" : "worker_local",
+      isAvailable: () => true,
+      runCode: async (_workspaceId, lang, args) => this.executeRemoteWorkerSandboxDirect(lang, args),
+      executeVmTool: async (toolName, args) => this.execWorkerSqlVmTool(toolName, args),
+    };
+    const adapter = decision.adapter === "companion_node"
+      ? this.companionManager
+      : containerOrWorkerAdapter;
+    return { decision, adapter };
+  }
+
+  async execWorkerSqlVmTool(toolName, args = {}) {
+    const t0 = Date.now();
+    const normArgs = toolName === "vm_exec"
+      ? { ...args, command: args?.command || args?.cmd || "" }
+      : toolName === "vm_list_files"
+        ? { ...args, dirPath: (args?.dirPath ?? args?.path ?? "") === "." ? "" : (args?.dirPath ?? args?.path ?? "") }
+        : args;
+    const v = validateVmToolArgs(toolName, normArgs);
+    if (!v.ok) return { ok: false, error: v.error, durationMs: Date.now() - t0 };
+    if (toolName === "vm_list_files") return await this.listWorkspaceFiles(v.dirPath || ".");
+    if (toolName === "vm_read_file") return await this.readWorkspaceFile(v.path, v.maxChars);
+    if (toolName === "vm_write_file") return await this.writeWorkspaceFile(v.path, v.content);
+    if (toolName === "vm_edit_file") return await this.editWorkspaceFile(v.path, v.oldText, v.newText);
+    if (toolName === "vm_exec") return await this.execWorkspaceCommand(v);
+    return { ok: false, error: `Unknown VM tool: ${toolName}`, durationMs: Date.now() - t0 };
+  }
+
+  async executeWorkerVmTool(toolName, args = {}, opts = {}) {
     const t0 = Date.now();
     const normArgs = toolName === "vm_exec"
       ? { ...args, command: args?.command || args?.cmd || "" }
@@ -2369,29 +2690,25 @@ export class WorkspaceDO {
         durationMs: Date.now() - t0,
       };
     }
-    let res;
-    if (toolName === "vm_list_files") {
-      res = await this.listWorkspaceFiles(v.dirPath || ".");
-    } else if (toolName === "vm_read_file") {
-      res = await this.readWorkspaceFile(v.path, v.maxChars);
-    } else if (toolName === "vm_write_file") {
-      res = await this.writeWorkspaceFile(v.path, v.content);
-    } else if (toolName === "vm_edit_file") {
-      res = await this.editWorkspaceFile(v.path, v.oldText, v.newText);
-    } else if (toolName === "vm_exec") {
-      res = await this.execWorkspaceCommand(v);
-    } else {
-      res = { ok: false, error: `Unknown VM tool: ${toolName}` };
-    }
+    const { decision, adapter } = this.selectWorkerSandboxRuntime({
+      isAutonomous: Boolean(opts.isAutonomous),
+      preferredRuntime: opts.preferredRuntime || "",
+    });
+    const res = await adapter.executeVmTool(toolName, normArgs, { workspaceId: "default" });
+    const runtimeBadge = decision.adapter === "companion_node"
+      ? "Companion Node"
+      : decision.adapter === "cloudflare_container"
+        ? "CF Container"
+        : "Cloud VM";
     const labelMap = {
-      vm_list_files: "Cloud VM · List Files",
-      vm_read_file: "Cloud VM · Read File",
-      vm_write_file: "Cloud VM · Write File",
-      vm_edit_file: "Cloud VM · Edit File",
-      vm_exec: "Cloud VM · Exec",
+      vm_list_files: `${runtimeBadge} · List Files`,
+      vm_read_file: `${runtimeBadge} · Read File`,
+      vm_write_file: `${runtimeBadge} · Write File`,
+      vm_edit_file: `${runtimeBadge} · Edit File`,
+      vm_exec: `${runtimeBadge} · Exec`,
     };
     return {
-      toolResult: res,
+      toolResult: { ...res, runtime: decision.adapter },
       summary: res.ok
         ? (toolName === "vm_list_files"
             ? `${res.files?.length || 0} file(s) in /workspace`
@@ -2399,14 +2716,13 @@ export class WorkspaceDO {
               ? `${v.command} -> exit ${res.exitCode ?? 0}`
               : `${res.path || "workspace"} (${res.bytes ?? 0} B)`)
         : String(res.error || "VM tool error").slice(0, 90),
-      layerLabel: labelMap[toolName] || "Cloud VM",
-      durationMs: Date.now() - t0,
+      layerLabel: labelMap[toolName] || runtimeBadge,
+      durationMs: Number(res.durationMs || Date.now() - t0),
     };
   }
 
-  async executeWorkerSandboxTool(toolName, args = {}) {
+  async executeRemoteWorkerSandboxDirect(lang, args = {}) {
     const t0 = Date.now();
-    const lang = getSandboxLanguageForTool(toolName) || "python";
     const remote = await this.delegateToRemoteWorkerSandbox({
       type: "code",
       language: lang,
@@ -2414,28 +2730,41 @@ export class WorkspaceDO {
       inputJson: args?.inputJson ? String(args.inputJson) : "",
     }).catch((err) => ({ ok: false, error: String(err?.message || "Remote sandbox execution failed") }));
     if (remote) {
-      const sanitized = sanitizeSandboxResult(remote, { toolName, language: lang });
+      const sanitized = sanitizeSandboxResult(remote, {
+        toolName: lang === "javascript" ? "wasm_run_js" : "wasm_run_python",
+        language: lang,
+      });
       if (Array.isArray(remote.createdFilesContent)) {
         for (const f of remote.createdFilesContent) {
           if (f?.path) await this.writeWorkspaceFile(f.path, String(f.content ?? "")).catch(() => {});
         }
       }
-      return {
-        sanitized,
-        durationMs: Number(sanitized.durationMs || Date.now() - t0),
-      };
+      return { ...sanitized, runtime: "cloudflare_container" };
     }
+    return sanitizeSandboxResult(
+      {
+        ok: false,
+        language: lang,
+        error: `Cloudflare Worker isolate cannot spawn ${lang} without a Companion Node tunnel or SANDBOX container binding; use vm_write_file/vm_read_file or connect a Companion Node.`,
+        durationMs: Date.now() - t0,
+      },
+      { toolName: lang === "javascript" ? "wasm_run_js" : "wasm_run_python", language: lang }
+    );
+  }
+
+  async executeWorkerSandboxTool(toolName, args = {}, opts = {}) {
+    const t0 = Date.now();
+    const lang = getSandboxLanguageForTool(toolName) || "python";
+    const { decision, adapter } = this.selectWorkerSandboxRuntime({
+      isAutonomous: Boolean(opts.isAutonomous),
+      preferredRuntime: opts.preferredRuntime || "",
+    });
+    const out = await adapter.runCode("default", lang, args || {});
+    const sanitized = sanitizeSandboxResult(out || {}, { toolName, language: lang });
     return {
-      sanitized: sanitizeSandboxResult(
-        {
-          ok: false,
-          language: lang,
-          error: `Cloudflare Worker isolate cannot spawn ${lang} without a SANDBOX container binding; use vm_write_file/vm_read_file to persist workspace files or run on Express Cloud VM.`,
-          durationMs: Date.now() - t0,
-        },
-        { toolName, language: lang }
-      ),
-      durationMs: Date.now() - t0,
+      sanitized: { ...sanitized, runtime: out?.runtime || decision.adapter },
+      runtime: decision.adapter,
+      durationMs: Number(sanitized.durationMs || Date.now() - t0),
     };
   }
 
@@ -2572,16 +2901,113 @@ export class WorkspaceDO {
     return row;
   }
 
+  hasOpenBrowserClient() {
+    if (this.browserClientSockets.size > 0) return true;
+    const sockets = typeof this.ctx.getWebSockets === "function" ? this.ctx.getWebSockets() : [];
+    for (const ws of sockets) {
+      try {
+        const att = typeof ws.deserializeAttachment === "function" ? ws.deserializeAttachment() : null;
+        if (att?.isBrowserClient) return true;
+      } catch {}
+    }
+    return false;
+  }
+
+  dispatchClientToolOverWs(approval, timeoutMs = 25_000) {
+    let targetWs = null;
+    for (const ws of this.browserClientSockets) {
+      if (ws && ws.readyState === 1) targetWs = ws;
+    }
+    if (!targetWs && typeof this.ctx.getWebSockets === "function") {
+      for (const ws of this.ctx.getWebSockets()) {
+        try {
+          const att = typeof ws.deserializeAttachment === "function" ? ws.deserializeAttachment() : null;
+          if (att?.isBrowserClient) targetWs = ws;
+        } catch {}
+      }
+    }
+    if (!targetWs) return Promise.resolve(null);
+    const rpcId = makeUid("ctool");
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingClientRpcs.delete(rpcId);
+        resolve(null);
+      }, timeoutMs);
+      this.pendingClientRpcs.set(rpcId, {
+        resolve: (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+      });
+      try {
+        targetWs.send(JSON.stringify({
+          type: "client_tool_request",
+          rpcId,
+          approvalId: approval.approvalId,
+          callId: approval.callId,
+          toolName: approval.toolName,
+          args: approval.args,
+          language: approval.language || "python",
+          jobId: approval.jobId || "",
+        }));
+      } catch {
+        clearTimeout(timer);
+        this.pendingClientRpcs.delete(rpcId);
+        resolve(null);
+      }
+    });
+  }
+
   async webSocketMessage(ws, message) {
     try {
       const data = typeof message === "string" ? JSON.parse(message) : null;
-      if (data?.type === "ping") {
+      if (!data || typeof data !== "object") return;
+      if (data.type === "ping") {
         ws.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+        return;
+      }
+      if (data.type === "client_register") {
+        this.browserClientSockets.add(ws);
+        try {
+          const prev = typeof ws.deserializeAttachment === "function" ? (ws.deserializeAttachment() || {}) : {};
+          ws.serializeAttachment?.({ ...prev, isBrowserClient: true, capabilities: Array.isArray(data.capabilities) ? data.capabilities : ["sandbox_wasm"] });
+        } catch {}
+        ws.send(JSON.stringify({ type: "client_registered", ok: true }));
+        return;
+      }
+      if (data.type === "client_tool_result" && data.rpcId) {
+        const pending = this.pendingClientRpcs.get(data.rpcId);
+        if (pending) {
+          this.pendingClientRpcs.delete(data.rpcId);
+          pending.resolve({
+            approved: data.approved !== false,
+            sandboxResult: data.sandboxResult || null,
+            error: data.error || "",
+          });
+        }
+        return;
+      }
+      if (data.type === "node_hello" || data.type === "node_heartbeat" || data.type === "node_rpc_response") {
+        const att = typeof ws.deserializeAttachment === "function" ? (ws.deserializeAttachment() || {}) : {};
+        if (data.type === "node_hello") {
+          const nodeStatus = this.getLocalNodeStatus();
+          const leasedMatch = Boolean(nodeStatus?.node?.nodeId && data.nodeId && nodeStatus.node.nodeId === data.nodeId && nodeStatus.node.status !== "revoked");
+          if (!att.nodeAuthenticated && !leasedMatch) {
+            ws.send(JSON.stringify({ type: "node_error", error: "Unauthorized companion node registration." }));
+            return;
+          }
+          try {
+            ws.serializeAttachment?.({ ...att, isCompanionNode: true, nodeId: data.nodeId });
+          } catch {}
+        }
+        this.companionManager.handleIncomingMessage(ws, data);
       }
     } catch {}
   }
 
   async webSocketClose(ws) {
+    this.browserClientSockets.delete(ws);
+    this.companionManager.unregisterSocket(ws);
     try { ws.close(); } catch {}
   }
 
@@ -3561,11 +3987,187 @@ export class WorkspaceDO {
     });
   }
 
-  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], citedSources = null, workspaceTokens = {} }) {
+  async pauseWorkerJobForBrowserTakeover({ jobId, threadId = "", meta = {}, toolCalls = [], addedSources = [], pausedState = {}, takeover = {} }) {
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    this.sql.exec(
+      `UPDATE jobs SET status = 'paused_browser_takeover', model_used = ?, fallback_from = ?, effective_thinking_level = ?,
+       tool_calls_json = ?, added_sources_json = ?, pending_tool_json = '', paused_state_json = ?, checkpoint_json = ?, updated_at = ?, updated_at_ms = ?
+       WHERE job_id = ?`,
+      meta.model || "",
+      meta.fallbackFrom || "",
+      meta.thinkingLevel || "",
+      JSON.stringify(toolCalls || []),
+      JSON.stringify(addedSources || []),
+      JSON.stringify(pausedState || {}),
+      JSON.stringify(pausedState || {}),
+      nowIso,
+      now,
+      jobId
+    );
+    const pausedRunId = pausedState?.runId || `run-${jobId}`;
+    if (this.getDurableRun(pausedRunId, { includeSteps: false })) {
+      this.appendDurableRunStep(pausedRunId, {
+        round: Number(pausedState?.round || 0),
+        kind: "browser_takeover",
+        toolName: "take_control",
+        status: "paused_takeover",
+        summary: `Paused at login/2FA wall (${takeover?.url || takeover?.session?.url || "browser"})`,
+      });
+      this.updateDurableRun(pausedRunId, "paused_takeover", { modelUsed: meta.model || "", pausedSlice: "" });
+    }
+    if (threadId) {
+      const tRows = this.sql.exec("SELECT data_json FROM threads WHERE id = ?", threadId).toArray();
+      if (tRows.length) {
+        try {
+          const th = JSON.parse(tRows[0].data_json);
+          th.status = "waiting";
+          th.bgJobId = jobId;
+          th.bgJobStatus = "paused_browser_takeover";
+          th.updatedAt = nowIso.slice(0, 10);
+          th.browserTakeover = {
+            sessionId: takeover?.session?.sessionId || "",
+            runId: pausedRunId,
+            url: takeover?.url || takeover?.session?.url || "",
+            reason: takeover?.loginWall?.reason || "login_or_2fa_wall",
+          };
+          this.sql.exec(
+            "UPDATE threads SET status = 'waiting', updated_at = ?, data_json = ? WHERE id = ?",
+            nowIso,
+            JSON.stringify(th),
+            threadId
+          );
+        } catch {}
+      }
+    }
+    this.bumpRevision(nowIso);
+    const sessId = takeover?.session?.sessionId || "";
+    if (sessId) {
+      await this.triggerBrowserTakeoverAlert({
+        sessionId: sessId,
+        runId: pausedRunId,
+        jobId,
+        threadId,
+        title: `Take Control Required${takeover?.title ? ` · ${String(takeover.title).slice(0, 48)}` : ""}`,
+        reason: takeover?.loginWall?.reason || "login_or_2fa_wall",
+        summary: `Automation paused at ${takeover?.url || "protected page"} for Privacy Mode sign-in.`,
+        url: takeover?.url || takeover?.session?.url || "",
+      });
+    }
+  }
+
+  async resumeWorkerJobById(jobId, { overrides = {}, workspaceTokens = {} } = {}) {
+    const rows = this.sql.exec("SELECT * FROM jobs WHERE job_id = ?", String(jobId || "")).toArray();
+    if (!rows.length) return { ok: false, status: 404, error: "Background job not found" };
+    const r = rows[0];
+    let state = null;
+    try {
+      const raw = r.checkpoint_json || r.paused_state_json || "";
+      state = raw ? JSON.parse(raw) : null;
+    } catch {
+      state = null;
+    }
+    if (!state) {
+      return { ok: false, status: 400, error: "Job has no resumable checkpoint state" };
+    }
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    this.sql.exec(
+      "UPDATE jobs SET status = 'running', pending_tool_json = '', paused_state_json = '', error = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
+      nowIso,
+      nowMs,
+      jobId
+    );
+    const threadId = state.threadId || r.thread_id || "";
+    if (threadId) {
+      const tRows = this.sql.exec("SELECT data_json FROM threads WHERE id = ?", threadId).toArray();
+      if (tRows.length) {
+        try {
+          const th = JSON.parse(tRows[0].data_json);
+          th.status = "running";
+          th.bgJobStatus = "running";
+          th.clarification = null;
+          th.browserTakeover = null;
+          this.sql.exec("UPDATE threads SET status = 'running', updated_at = ?, data_json = ? WHERE id = ?", nowIso, JSON.stringify(th), threadId);
+        } catch {}
+      }
+    }
+    const resumeRunId = state.runId || `run-${jobId}`;
+    if (this.getDurableRun(resumeRunId, { includeSteps: false })) {
+      this.appendDurableRunStep(resumeRunId, {
+        round: Number(state.round || 0),
+        kind: "resume",
+        toolName: "checkpoint",
+        status: "running",
+        summary: `Resumed from round ${Number(state.round || 0)}`,
+      });
+      this.updateDurableRun(resumeRunId, "running", { pausedSlice: "", error: "" });
+    }
+    const ctrl = new AbortController();
+    this.activeJobControllers.set(jobId, ctrl);
+    const loopMessages = Array.isArray(state.loopContents?.messages)
+      ? state.loopContents.messages
+      : Array.isArray(state.loopContents)
+        ? state.loopContents
+        : [];
+    const resumePromise = this.continueWorkerToolLoop({
+      jobId,
+      runId: resumeRunId,
+      kind: state.kind || r.kind || "chat",
+      threadId,
+      targetNodeId: state.targetNodeId || "",
+      primaryModel: state.model || state.primaryModel || DEFAULT_PRIMARY_TEXT_MODEL,
+      fallbackModels: state.fallbackModels || DEFAULT_FALLBACK_TEXT_MODELS,
+      requestedLevel: state.requestedLevel || state.thinkingLevel || "HIGH",
+      workerOffset: state.workerOffset || 0,
+      systemInstruction: state.systemInstruction || "",
+      loopContents: { messages: loopMessages, threadRole: state.threadRole || "worker" },
+      toolCalls: state.toolCalls || JSON.parse(r.tool_calls_json || "[]"),
+      traceSteps: state.traceSteps || JSON.parse(r.trace_steps_json || "[]"),
+      addedSources: state.addedSources || JSON.parse(r.added_sources_json || "[]"),
+      round: Number(state.round || 0),
+      maxRounds: clampMaxRunSteps(state.maxRounds || DEFAULT_MAX_RUN_STEPS),
+      sliceRounds: clampSliceRounds(state.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS),
+      sandboxMode: state.sandboxMode || "cloud_vm",
+      sandboxAutoRun: Boolean(overrides.sandboxAutoRun ?? state.sandboxAutoRun),
+      sandboxHasOpenTab: Boolean(overrides.sandboxHasOpenTab ?? state.sandboxHasOpenTab),
+      preferredRuntime: String(overrides.preferredRuntime ?? state.preferredRuntime ?? ""),
+      isAutonomous: Boolean(state.isAutonomous),
+      signal: ctrl.signal,
+      topicScope: state.topicScope || "",
+      filterEnabled: state.filterEnabled !== false,
+      enableTools: state.enableTools !== false,
+      allowedConnectors: state.allowedConnectors || [],
+      taintedReasons: state.taintedReasons || [],
+      citedSources: state.citedSources || null,
+      recentCallSignatures: Array.isArray(state.recentCallSignatures) ? state.recentCallSignatures : [],
+      workspaceTokens,
+    }).catch((err) => {
+      const errIso = new Date().toISOString();
+      const msg = String(err?.message || "Job resume failed").slice(0, 1200);
+      this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, errIso, Date.now(), jobId);
+      this.updateDurableRun(resumeRunId, "failed", { error: msg, pausedSlice: "" });
+      this.broadcast({ type: "job_error", jobId, threadId, error: msg });
+    }).finally(() => {
+      this.activeJobControllers.delete(jobId);
+    });
+    if (typeof this.ctx.waitUntil === "function") {
+      this.ctx.waitUntil(resumePromise);
+    }
+    this.broadcast({ type: "job_resumed", jobId, threadId, round: Number(state.round || 0) });
+    return { ok: true, job: this.getJob(jobId) };
+  }
+
+  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], citedSources = null, recentCallSignatures = [], workspaceTokens = {} }) {
     const activeRunId = runId || this.ensureDurableRunForJob({ jobId, threadId, kind, sandboxMode, primaryModel, maxSteps: maxRounds });
     const effectiveSliceRounds = clampSliceRounds(sliceRounds);
     const normalizedSandboxMode = isAutonomous ? "cloud_vm" : normalizeSandboxMode(sandboxMode);
     const threadRole = loopContents?.threadRole || "worker";
+    const repeatDetector = createRepeatCallDetector({
+      windowSize: 3,
+      maxRepeats: 3,
+      initialHistory: Array.isArray(recentCallSignatures) ? recentCallSignatures : [],
+    });
     const rawMcpBundle = this.buildWorkerMcpToolBundle(threadRole);
     const kbDeclarations = enableTools !== false && threadRole !== "side" ? getKbToolDeclarations() : [];
     const wsDeclarations = enableTools !== false && threadRole !== "side" ? getWorkspaceToolDeclarations() : [];
@@ -3897,17 +4499,39 @@ export class WorkspaceDO {
           addedCiteKeys: (exec.addedSources || []).map((s) => s.citeKey).filter(Boolean),
         });
         return {
-          functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: exec.toolResult } },
+          responsePart: {
+            functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: exec.toolResult } },
+          },
         };
       }
 
+      const { decision: browserRuntimeDecision } = this.selectWorkerSandboxRuntime({
+        isAutonomous,
+        preferredRuntime,
+      });
+      const canUseCompanionBrowser = browserRuntimeDecision.adapter === "companion_node" && this.companionManager.isAvailable();
+
       if (fc.name === "web_browse_extract") {
         try {
-          const webRes = await fetchWorkerPublicHtml(finalArgs?.url, {
-            maxChars: Number(finalArgs?.maxChars) || 12000,
-            signal,
-            allowLoopbackForTest: this.env.ALLOW_LOCAL_MCP_TEST === "1",
-          });
+          let webRes = null;
+          if (canUseCompanionBrowser) {
+            try {
+              webRes = await this.companionManager.runBrowserExtract({
+                url: finalArgs?.url,
+                selector: finalArgs?.selector,
+                maxChars: Number(finalArgs?.maxChars) || 12000,
+              });
+            } catch {
+              webRes = null;
+            }
+          }
+          if (!webRes || !webRes.ok) {
+            webRes = await fetchWorkerPublicHtml(finalArgs?.url, {
+              maxChars: Number(finalArgs?.maxChars) || 12000,
+              signal,
+              allowLoopbackForTest: this.env.ALLOW_LOCAL_MCP_TEST === "1",
+            });
+          }
           const scan = await this.sanitizeWorkerInboundText(webRes.textMarkdown, {
             sourceKind: "web",
             sourceName: webRes.url,
@@ -3921,7 +4545,7 @@ export class WorkspaceDO {
             url: webRes.url,
             title: webRes.title,
             text: scan.text || webRes.textMarkdown,
-            runner: "http-fallback",
+            runner: webRes.runner || (canUseCompanionBrowser ? "companion" : "http-fallback"),
             existingSources: toolCtx.citedSources,
           });
           toolCtx.citedSources = cited.allSources;
@@ -3929,30 +4553,62 @@ export class WorkspaceDO {
             for (const src of cited.addedSources) sources.push(src);
             this.broadcast({ type: "job_sources_append", jobId, threadId, sources: cited.addedSources });
           }
+          const loginWall = webRes.loginWall || detectLoginOr2faWall({
+            url: webRes.url,
+            title: webRes.title,
+            textMarkdown: webRes.textMarkdown,
+            interactiveElements: webRes.interactiveElements,
+          });
+          let takeoverPaused = null;
+          if (isAutonomous && loginWall?.detected) {
+            const parked = this.openOrParkTakeoverSession({
+              runId: activeRunId,
+              jobId,
+              threadId,
+              url: webRes.url,
+              title: webRes.title,
+              controller: "human",
+              reason: loginWall.reason || "login_or_2fa_wall",
+              screenshotDataUrl: webRes.screenshotDataUrl || "",
+              interactiveElements: webRes.interactiveElements || [],
+            });
+            takeoverPaused = {
+              session: parked,
+              loginWall,
+              url: webRes.url,
+              title: webRes.title,
+            };
+          }
           upsertToolRecord({
             id: callId,
             name: fc.name,
             args: finalArgs,
-            status: "done",
-            summary: `Web (edge): ${String(webRes.title || webRes.url).slice(0, 36)}${cited.citeKey ? ` [${cited.citeKey}]` : ""}${scan.flagged ? " (sanitized)" : ""}`,
-            layerLabel: "Web · Edge Fetch",
+            status: takeoverPaused ? "paused_takeover" : "done",
+            summary: takeoverPaused
+              ? `Paused at login/2FA wall (${webRes.url})`
+              : `Web (${canUseCompanionBrowser ? "companion" : "edge"}): ${String(webRes.title || webRes.url).slice(0, 36)}${cited.citeKey ? ` [${cited.citeKey}]` : ""}${scan.flagged ? " (sanitized)" : ""}`,
+            layerLabel: canUseCompanionBrowser ? "Companion · Browser" : "Web · Edge Fetch",
             durationMs: Date.now() - t0,
             addedCiteKeys: cited.addedSources.map((s) => s.citeKey).filter(Boolean),
           });
           return {
-            functionResponse: {
-              ...(fc.id ? { id: fc.id } : {}),
-              name: fc.name,
-              response: {
-                result: {
-                  ok: true,
-                  citeKey: cited.citeKey,
-                  url: webRes.url,
-                  title: webRes.title,
-                  runner: "http-fallback",
-                  content: scan.wrappedText || webRes.textMarkdown,
-                  ...(scan.flagged ? { securityNotice: scan.auditReason || scan.reasons.join("; ") } : {}),
-                  interactiveElements: webRes.interactiveElements?.slice(0, 10) || [],
+            takeoverPaused,
+            responsePart: {
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: {
+                  result: {
+                    ok: true,
+                    citeKey: cited.citeKey,
+                    url: webRes.url,
+                    title: webRes.title,
+                    runner: webRes.runner || (canUseCompanionBrowser ? "companion" : "http-fallback"),
+                    content: scan.wrappedText || webRes.textMarkdown,
+                    ...(scan.flagged ? { securityNotice: scan.auditReason || scan.reasons.join("; ") } : {}),
+                    interactiveElements: webRes.interactiveElements?.slice(0, 12) || [],
+                    ...(takeoverPaused ? { takeoverRequired: true, sessionId: takeoverPaused.session?.sessionId } : {}),
+                  },
                 },
               },
             },
@@ -3970,25 +4626,140 @@ export class WorkspaceDO {
             addedCiteKeys: [],
           });
           return {
-            functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { error: msg } } },
+            responsePart: {
+              functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { error: msg } } },
+            },
           };
         }
       }
 
-      // Interactive browser steps cannot click/type in pure Worker edge mode
-      const msg = "Live interactive browser clicks/fills require the local Express Chromium runner; use read extraction on Edge.";
+      if (canUseCompanionBrowser) {
+        try {
+          const stepRes = await this.companionManager.runBrowserStep({
+            url: finalArgs?.url,
+            action: finalArgs?.action,
+            selector: finalArgs?.selector,
+            somId: Number(finalArgs?.somId || 0),
+            backendNodeId: Number(finalArgs?.backendNodeId || 0),
+            text: finalArgs?.text,
+            key: finalArgs?.key,
+            maxChars: finalArgs?.maxChars,
+            approved: Boolean(decisionOverride?.approved),
+          });
+          const scan = await this.sanitizeWorkerInboundText(stepRes.textMarkdown || "", {
+            sourceKind: "web",
+            sourceName: stepRes.url || finalArgs?.url,
+            maxChars: Number(finalArgs?.maxChars) || 12000,
+            signal,
+          });
+          if (scan.flagged || scan.blockedByAudit) {
+            turnTaintedReasons.push(`Web (${stepRes.url || finalArgs?.url}): ${scan.reasons?.join(", ") || "sanitized"}`);
+          }
+          const cited = formatWebCitationSource({
+            url: stepRes.url || finalArgs?.url,
+            title: stepRes.title || "",
+            text: scan.text || stepRes.textMarkdown || "",
+            runner: stepRes.runner || "companion",
+            existingSources: toolCtx.citedSources,
+          });
+          toolCtx.citedSources = cited.allSources;
+          if (cited.addedSources.length > 0) {
+            for (const src of cited.addedSources) sources.push(src);
+            this.broadcast({ type: "job_sources_append", jobId, threadId, sources: cited.addedSources });
+          }
+          const loginWall = stepRes.loginWall || detectLoginOr2faWall({
+            url: stepRes.url,
+            title: stepRes.title,
+            textMarkdown: stepRes.textMarkdown,
+            interactiveElements: stepRes.interactiveElements,
+          });
+          let takeoverPaused = null;
+          if (isAutonomous && loginWall?.detected) {
+            const parked = this.openOrParkTakeoverSession({
+              runId: activeRunId,
+              jobId,
+              threadId,
+              url: stepRes.url,
+              title: stepRes.title,
+              controller: "human",
+              reason: loginWall.reason || "login_or_2fa_wall",
+              screenshotDataUrl: stepRes.screenshotDataUrl || "",
+              interactiveElements: stepRes.interactiveElements || [],
+            });
+            takeoverPaused = {
+              session: parked,
+              loginWall,
+              url: stepRes.url,
+              title: stepRes.title,
+            };
+          }
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: finalArgs,
+            status: takeoverPaused ? "waiting_approval" : "done",
+            summary: `Browser ${stepRes.action || "step"}: ${String(stepRes.title || stepRes.url || "").slice(0, 32)}`,
+            layerLabel: "Companion · Browser",
+            durationMs: Date.now() - t0,
+            addedCiteKeys: cited.addedSources.map((s) => s.citeKey).filter(Boolean),
+          });
+          return {
+            takeoverPaused,
+            responsePart: {
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: {
+                  result: {
+                    ok: Boolean(stepRes.ok),
+                    citeKey: cited.citeKey,
+                    url: stepRes.url,
+                    title: stepRes.title,
+                    runner: stepRes.runner || "companion",
+                    content: scan.wrappedText || stepRes.textMarkdown || "",
+                    interactiveElements: stepRes.interactiveElements || [],
+                    ...(takeoverPaused ? { takeoverRequired: true, sessionId: takeoverPaused.session?.sessionId } : {}),
+                  },
+                },
+              },
+            },
+          };
+        } catch (compErr) {
+          const msg = String(compErr?.message || "Companion browser step failed");
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: finalArgs,
+            status: "error",
+            summary: msg.slice(0, 72),
+            layerLabel: "Companion · Browser",
+            durationMs: Date.now() - t0,
+            addedCiteKeys: [],
+          });
+          return {
+            responsePart: {
+              functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { ok: false, runner: "companion", error: msg } } },
+            },
+          };
+        }
+      }
+
+      // Interactive browser steps cannot click/type in pure Worker edge mode without a Companion Node
+      const msg = "Live interactive browser clicks/fills require a connected Companion Node or local Express Chromium runner.";
       upsertToolRecord({
         id: callId,
         name: fc.name,
         args: finalArgs,
         status: "error",
-        summary: "Requires Express Playwright runner",
+        summary: "Requires Companion Node or local Chromium",
         layerLabel: "Browser · Fallback",
         durationMs: Date.now() - t0,
         addedCiteKeys: [],
       });
       return {
-        functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { ok: false, runner: "http-fallback", error: msg } } },
+        responsePart: {
+          functionResponse: { ...(fc.id ? { id: fc.id } : {}), name: fc.name, response: { result: { ok: false, runner: "http-fallback", error: msg } } },
+        },
       };
     };
 
@@ -4024,7 +4795,18 @@ export class WorkspaceDO {
         const isWebWrite = isWebInteractiveTool(fc.name);
         const isVm = isVmWorkspaceTool(fc.name);
         const isSandbox = isSandboxTool(fc.name);
-        const sandboxRequiresBrowserHitl = isSandbox && normalizedSandboxMode === "browser_tier0" && !isAutonomous;
+        const escalation = isSandbox
+          ? shouldEscalateSandboxTool({
+              toolName: fc.name,
+              args: fc.args,
+              isAutonomous,
+              hasOpenBrowserTab: Boolean(sandboxHasOpenTab || this.hasOpenBrowserClient()),
+              sandboxAutoRun: Boolean(sandboxAutoRun),
+            })
+          : { escalate: false, reason: "" };
+        const sandboxTier0Eligible = isSandbox && !escalation.escalate && normalizedSandboxMode === "browser_tier0";
+        const canInlineClientSandbox = !isFirstResumed && sandboxTier0Eligible && Boolean(sandboxAutoRun) && this.hasOpenBrowserClient();
+        const sandboxRequiresBrowserHitl = sandboxTier0Eligible && !canInlineClientSandbox;
 
         if (!isFirstResumed && !isVm && (isMcpWrite || isWsWrite || isWebWrite || sandboxRequiresBrowserHitl)) {
           const callId = fc.id || makeUid("tc");
@@ -4150,6 +4932,7 @@ export class WorkspaceDO {
               allowedConnectors: scopedTools.scope,
               taintedReasons: turnTaintedReasons,
               citedSources: toolCtx.citedSources,
+              recentCallSignatures: repeatDetector.getHistory(),
               loopContents: activeContents,
               pendingCall: fc,
               remainingCalls: callsList.slice(i + 1),
@@ -4161,13 +4944,49 @@ export class WorkspaceDO {
               maxRounds,
               sliceRounds: effectiveSliceRounds,
               sandboxMode: normalizedSandboxMode,
+              sandboxAutoRun: Boolean(sandboxAutoRun),
+              sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
+              preferredRuntime,
               isAutonomous,
               runId: activeRunId,
             },
           });
           return { paused: true };
         }
+
+        let inlineClientDecision = isFirstResumed ? firstDecision : null;
+        if (canInlineClientSandbox) {
+          const callId = fc.id || makeUid("tc");
+          const lang = getSandboxLanguageForTool(fc.name) || "python";
+          const reqObj = buildSandboxClientToolRequest({
+            approvalId: makeUid("appr"),
+            callId,
+            toolName: fc.name,
+            args: fc.args || {},
+            jobId,
+            runtime: "worker",
+          });
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: fc.args,
+            status: "running",
+            summary: `Running ${lang === "python" ? "Python (WASM)" : "JS (Worker)"} inline...`,
+            layerLabel: lang === "python" ? "WASM · Python" : "Worker · JavaScript",
+            durationMs: 0,
+            addedCiteKeys: [],
+          });
+          const wsRes = await this.dispatchClientToolOverWs(reqObj.pendingToolAction);
+          if (wsRes && (wsRes.sandboxResult || wsRes.approved !== undefined)) {
+            inlineClientDecision = {
+              approved: wsRes.approved !== false,
+              sandboxResult: wsRes.sandboxResult || { ok: false, error: wsRes.error || "WASM error" },
+            };
+          }
+        }
+
         let outPart;
+        let takeoverPaused = null;
         if (isVm) {
           const callId = fc.id || makeUid("tc");
           upsertToolRecord({
@@ -4179,7 +4998,7 @@ export class WorkspaceDO {
             durationMs: 0,
             addedCiteKeys: [],
           });
-          const vmExec = await this.executeWorkerVmTool(fc.name, fc.args || {});
+          const vmExec = await this.executeWorkerVmTool(fc.name, fc.args || {}, { isAutonomous, preferredRuntime });
           const vmStatus = vmExec.toolResult?.ok === false ? "error" : "done";
           upsertToolRecord({
             id: callId,
@@ -4210,7 +5029,7 @@ export class WorkspaceDO {
           const callId = fc.id || makeUid("tc");
           const lang = getSandboxLanguageForTool(fc.name) || "python";
           const layerLbl = lang === "python" ? "WASM · Python" : "Worker · JavaScript";
-          if (isFirstResumed && !firstDecision?.approved) {
+          if (inlineClientDecision && !inlineClientDecision.approved) {
             upsertToolRecord({
               id: callId,
               name: fc.name,
@@ -4229,12 +5048,12 @@ export class WorkspaceDO {
               },
             };
           } else {
-            const sanitized = (isFirstResumed && firstDecision?.sandboxResult)
-              ? sanitizeSandboxResult(firstDecision.sandboxResult || {}, {
+            const sanitized = (inlineClientDecision && inlineClientDecision.sandboxResult)
+              ? sanitizeSandboxResult(inlineClientDecision.sandboxResult || {}, {
                   toolName: fc.name,
                   language: lang,
                 })
-              : (await this.executeWorkerSandboxTool(fc.name, fc.args || {})).sanitized;
+              : (await this.executeWorkerSandboxTool(fc.name, fc.args || {}, { isAutonomous, preferredRuntime })).sanitized;
             if (sanitized.flagged) turnTaintedReasons.push(`Sandbox (${lang}): sanitized output`);
             upsertToolRecord({
               id: callId,
@@ -4244,7 +5063,9 @@ export class WorkspaceDO {
               summary: sanitized.ok
                 ? `${lang === "python" ? "Python" : "JS"} ran in ${sanitized.durationMs}ms`
                 : (sanitized.error || "Sandbox error").slice(0, 120),
-              layerLabel: layerLbl,
+              layerLabel: sanitized.runtime === "companion_node"
+                ? `Companion · ${lang === "python" ? "Python" : "JS"}`
+                : layerLbl,
               durationMs: sanitized.durationMs,
               addedCiteKeys: [],
             });
@@ -4270,6 +5091,7 @@ export class WorkspaceDO {
                     ...(sanitized.tableData ? { tableData: sanitized.tableData } : {}),
                     filesCreated: sanitized.filesCreated,
                     durationMs: sanitized.durationMs,
+                    ...(sanitized.runtime ? { runtime: sanitized.runtime } : {}),
                     ...(sanitized.error ? { error: sanitized.error } : {}),
                   },
                 },
@@ -4280,13 +5102,70 @@ export class WorkspaceDO {
           outPart = await runSingleKbCall(fc);
           this.appendDurableRunStep(activeRunId, { round: curRound, kind: "kb", toolName: fc.name, status: "done", summary: fc.name });
         } else if (isWorkspaceTool(fc.name) || fc.name === "web_browse_extract" || isWebInteractiveTool(fc.name)) {
-          outPart = await runSingleWorkspaceOrWebCall(fc, isFirstResumed ? firstDecision : null);
-          this.appendDurableRunStep(activeRunId, { round: curRound, kind: isWorkspaceTool(fc.name) ? "workspace" : "browser", toolName: fc.name, status: "done", summary: fc.name });
+          const webOut = await runSingleWorkspaceOrWebCall(fc, isFirstResumed ? firstDecision : null);
+          outPart = webOut.responsePart;
+          takeoverPaused = webOut.takeoverPaused || null;
+          this.appendDurableRunStep(activeRunId, {
+            round: curRound,
+            kind: isWorkspaceTool(fc.name) ? "workspace" : "browser",
+            toolName: fc.name,
+            status: takeoverPaused ? "paused_takeover" : "done",
+            summary: fc.name,
+          });
         } else {
           outPart = await runSingleMcpCall(fc, isFirstResumed ? firstDecision : null);
           this.appendDurableRunStep(activeRunId, { round: curRound, kind: "mcp", toolName: fc.name, status: "done", summary: fc.name });
         }
         responseParts.push(outPart);
+        if (takeoverPaused) {
+          const cp = buildLoopCheckpoint({
+            jobId,
+            runId: activeRunId,
+            kind,
+            threadId,
+            model: lastMeta.model,
+            requestedPrimaryModel: primaryModel,
+            thinkingLevel: lastMeta.thinkingLevel,
+            requestedLevel,
+            workerOffset,
+            threadRole,
+            topicScope: toolCtx.topicScope,
+            filterEnabled: toolCtx.filterEnabled,
+            allowedConnectors: scopedTools.scope,
+            systemInstruction,
+            loopContents: [...activeContents, { role: "user", parts: responseParts }],
+            citedSources: toolCtx.citedSources,
+            taintedReasons: turnTaintedReasons,
+            recentCallSignatures: repeatDetector.getHistory(),
+            sandboxMode: normalizedSandboxMode,
+            sandboxAutoRun: Boolean(sandboxAutoRun),
+            sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
+            preferredRuntime,
+            isAutonomous,
+            round: curRound + 1,
+            maxRounds,
+            sliceRounds: effectiveSliceRounds,
+          });
+          await this.pauseWorkerJobForBrowserTakeover({
+            jobId,
+            threadId,
+            meta: lastMeta,
+            toolCalls: records,
+            addedSources: sources,
+            pausedState: {
+              ...cp,
+              targetNodeId,
+              fallbackModels,
+              loopContents: { messages: [...activeContents, { role: "user", parts: responseParts }], threadRole },
+              toolCalls: records,
+              traceSteps: traces,
+              addedSources: sources,
+              enableTools: enableTools !== false,
+            },
+            takeover: takeoverPaused,
+          });
+          return { paused: true, takeoverPaused: true };
+        }
       }
       activeContents.push({ role: "user", parts: responseParts });
       return { paused: false };
@@ -4296,6 +5175,35 @@ export class WorkspaceDO {
       const batchRes = await handleCallsBatch([pendingCall, ...remainingCalls], round, completedResponseParts, forceDecision);
       if (batchRes.paused) return { paused: true };
       round += 1;
+      const resumedCp = buildLoopCheckpoint({
+        jobId,
+        runId: activeRunId,
+        kind,
+        threadId,
+        model: lastMeta.model,
+        requestedPrimaryModel: primaryModel,
+        thinkingLevel: lastMeta.thinkingLevel,
+        requestedLevel,
+        workerOffset,
+        threadRole,
+        topicScope: toolCtx.topicScope,
+        filterEnabled: toolCtx.filterEnabled,
+        allowedConnectors: scopedTools.scope,
+        systemInstruction,
+        loopContents: activeContents,
+        citedSources: toolCtx.citedSources,
+        taintedReasons: turnTaintedReasons,
+        recentCallSignatures: repeatDetector.getHistory(),
+        sandboxMode: normalizedSandboxMode,
+        sandboxAutoRun: Boolean(sandboxAutoRun),
+        sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
+        preferredRuntime,
+        isAutonomous,
+        round,
+        maxRounds,
+        sliceRounds: effectiveSliceRounds,
+      });
+      this.checkpointWorkerJob(jobId, resumedCp);
       this.updateDurableRun(activeRunId, "running", { currentRound: round, modelUsed: lastMeta.model });
     }
 
@@ -4316,13 +5224,77 @@ export class WorkspaceDO {
       this.broadcast({ type: "job_meta", jobId, threadId, meta: lastMeta });
 
       if (gen.functionCalls.length > 0 && r < maxRounds - 1) {
+        const repeatVerdict = repeatDetector.checkAndRecord(gen.functionCalls);
+        if (repeatVerdict.repeated) {
+          const loopMsg = `\n\n> **Loop Guard:** ${repeatVerdict.promptMessage}`;
+          upsertToolRecord({
+            id: makeUid("loop"),
+            name: repeatVerdict.toolName,
+            args: {},
+            status: "error",
+            summary: repeatVerdict.promptMessage.slice(0, 140),
+            layerLabel: "Loop Guard",
+            durationMs: 0,
+            addedCiteKeys: [],
+          });
+          this.appendDurableRunStep(activeRunId, {
+            round: r,
+            kind: "loop_guard",
+            toolName: repeatVerdict.toolName,
+            status: "stopped",
+            summary: repeatVerdict.promptMessage.slice(0, 200),
+          });
+          const outText = `${gen.text || ""}${loopMsg}`.trim();
+          this.broadcast({ type: "job_chunk", jobId, threadId, chunk: loopMsg });
+          await this.settleCompletedWorkerJob({ jobId, kind, threadId, targetNodeId, fullText: outText, meta: lastMeta, addedSources: sources, taintedReasons: turnTaintedReasons });
+          return { paused: false, loopStopped: true };
+        }
         if (gen.content) activeContents.push(gen.content);
         const batchRes = await handleCallsBatch(gen.functionCalls, r, [], null);
         if (batchRes.paused) return { paused: true };
         roundsInSlice += 1;
+
+        const cp = buildLoopCheckpoint({
+          jobId,
+          runId: activeRunId,
+          kind,
+          threadId,
+          model: lastMeta.model,
+          requestedPrimaryModel: primaryModel,
+          thinkingLevel: lastMeta.thinkingLevel,
+          requestedLevel,
+          workerOffset,
+          threadRole,
+          topicScope: toolCtx.topicScope,
+          filterEnabled: toolCtx.filterEnabled,
+          allowedConnectors: scopedTools.scope,
+          systemInstruction,
+          loopContents: activeContents,
+          citedSources: toolCtx.citedSources,
+          taintedReasons: turnTaintedReasons,
+          recentCallSignatures: repeatDetector.getHistory(),
+          sandboxMode: normalizedSandboxMode,
+          sandboxAutoRun: Boolean(sandboxAutoRun),
+          sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
+          preferredRuntime,
+          isAutonomous,
+          round: r + 1,
+          maxRounds,
+          sliceRounds: effectiveSliceRounds,
+        });
+        this.checkpointWorkerJob(jobId, cp);
         this.updateDurableRun(activeRunId, "running", { currentRound: r + 1, modelUsed: lastMeta.model });
-        if (roundsInSlice >= effectiveSliceRounds && r + 1 < maxRounds - 1 && typeof this.ctx.storage?.setAlarm === "function") {
+
+        const slicePlan = planWorkerSliceExecution({
+          round: r + 1,
+          maxRounds,
+          roundsExecutedInSlice: roundsInSlice,
+          sliceRounds: effectiveSliceRounds,
+          alarmDelayMs: DEFAULT_WORKER_ALARM_DELAY_MS,
+        });
+        if (slicePlan.pauseForSlice && typeof this.ctx.storage?.setAlarm === "function") {
           const nextSliceState = {
+            ...cp,
             jobId,
             kind,
             threadId,
@@ -4340,6 +5312,9 @@ export class WorkspaceDO {
             maxRounds,
             sliceRounds: effectiveSliceRounds,
             sandboxMode: normalizedSandboxMode,
+            sandboxAutoRun: Boolean(sandboxAutoRun),
+            sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
+            preferredRuntime,
             isAutonomous,
             topicScope: toolCtx.topicScope,
             filterEnabled: toolCtx.filterEnabled,
@@ -4347,13 +5322,14 @@ export class WorkspaceDO {
             allowedConnectors: scopedTools.scope,
             taintedReasons: turnTaintedReasons,
             citedSources: toolCtx.citedSources,
+            recentCallSignatures: repeatDetector.getHistory(),
           };
           this.updateDurableRun(activeRunId, "running", {
             currentRound: r + 1,
             modelUsed: lastMeta.model,
             pausedSlice: nextSliceState,
           });
-          await this.ctx.storage.setAlarm(Date.now() + 25);
+          await this.ctx.storage.setAlarm(slicePlan.nextAlarmAtMs);
           return { paused: false, sliced: true };
         }
         continue;
@@ -4432,13 +5408,16 @@ export class WorkspaceDO {
         body.projectMemory ? `\n### Shared Project Memory\n${String(body.projectMemory).slice(0, 6000)}` : "",
       ].filter(Boolean).join("\n");
     } else {
-      const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+      const rawMessages = Array.isArray(body.messages) ? body.messages : (Array.isArray(body.contents) ? body.contents : []);
       contents = rawMessages
         .slice(-16)
-        .map((m) => ({
-          role: m?.role === "model" ? "model" : "user",
-          parts: [{ text: String(m?.text || "").slice(0, 16000) }],
-        }))
+        .map((m) => {
+          const partText = typeof m?.text === "string" ? m.text : (typeof m?.parts?.[0]?.text === "string" ? m.parts[0].text : "");
+          return {
+            role: m?.role === "model" ? "model" : "user",
+            parts: [{ text: String(partText || "").slice(0, 16000) }],
+          };
+        })
         .filter((m) => m.parts[0].text.trim().length > 0);
       while (contents.length && contents[0].role === "model") contents.shift();
       while (contents.length && contents[contents.length - 1].role === "model") contents.pop();
@@ -4503,6 +5482,9 @@ export class WorkspaceDO {
           maxRounds,
           sliceRounds,
           sandboxMode,
+          sandboxAutoRun: Boolean(body.sandboxAutoRun),
+          sandboxHasOpenTab: Boolean(body.sandboxHasOpenTab),
+          preferredRuntime: String(body.preferredRuntime || ""),
           isAutonomous,
           signal,
           topicScope,
@@ -4511,6 +5493,7 @@ export class WorkspaceDO {
           allowedConnectors: scopedInit.scope,
           taintedReasons: [],
           citedSources: initialSources.map((s) => ({ ...s })),
+          recentCallSignatures: [],
           workspaceTokens,
         });
       } catch (err) {
@@ -5075,30 +6058,51 @@ export class WorkspaceDO {
       return jsonRes({ ok: true, deleted: true });
     }
 
-    // WebSocket upgrade route (ticket already validated or validated here)
+    // WebSocket upgrade route (ticket for browser clients; Bearer / active nodeId lease for Companion Nodes)
     if (pathname === "/api/edge/ws" && request.method === "GET") {
       if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
         return jsonRes({ error: "Expected WebSocket upgrade" }, 426);
       }
       const ticket = String(url.searchParams.get("ticket") || "").trim();
-      if (!ticket) return jsonRes({ error: "Missing WebSocket ticket" }, 401);
-      const now = Date.now();
-      this.sql.exec("DELETE FROM ws_tickets WHERE expires_at_ms < ?", now);
-      const rows = this.sql
-        .exec("SELECT ticket, expires_at_ms FROM ws_tickets WHERE ticket = ? AND expires_at_ms >= ?", ticket, now)
-        .toArray();
-      if (!rows.length) {
-        return jsonRes({ error: "Invalid or expired WebSocket ticket" }, 401);
+      const reqNodeId = String(url.searchParams.get("nodeId") || "").trim();
+      const authHeader = String(request.headers.get("Authorization") || "").trim();
+      const secret = String(this.env.WORKSPACE_AUTH_SECRET || "").trim();
+      const bearerMatched = Boolean(secret && authHeader === `Bearer ${secret}`);
+      let nodeAuthenticated = false;
+
+      if (ticket) {
+        const now = Date.now();
+        this.sql.exec("DELETE FROM ws_tickets WHERE expires_at_ms < ?", now);
+        const rows = this.sql
+          .exec("SELECT ticket, expires_at_ms FROM ws_tickets WHERE ticket = ? AND expires_at_ms >= ?", ticket, now)
+          .toArray();
+        if (!rows.length) {
+          return jsonRes({ error: "Invalid or expired WebSocket ticket" }, 401);
+        }
+        this.sql.exec("DELETE FROM ws_tickets WHERE ticket = ?", ticket);
+        nodeAuthenticated = Boolean(reqNodeId);
+      } else if (bearerMatched && reqNodeId) {
+        nodeAuthenticated = true;
+      } else if (reqNodeId) {
+        const nodeStatus = this.getLocalNodeStatus();
+        if (nodeStatus?.node?.nodeId === reqNodeId && nodeStatus?.lease?.valid) {
+          nodeAuthenticated = true;
+        }
       }
-      this.sql.exec("DELETE FROM ws_tickets WHERE ticket = ?", ticket);
+      if (!ticket && !nodeAuthenticated) {
+        return jsonRes({ error: "Missing WebSocket ticket or Companion Node authorization" }, 401);
+      }
 
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
-      const clientId = String(url.searchParams.get("clientId") || makeUid("ws"));
+      const clientId = String(url.searchParams.get("clientId") || reqNodeId || makeUid("ws"));
       if (typeof this.ctx.acceptWebSocket === "function") {
         this.ctx.acceptWebSocket(server);
         if (typeof server.serializeAttachment === "function") {
-          server.serializeAttachment({ clientId });
+          server.serializeAttachment({
+            clientId,
+            ...(reqNodeId ? { nodeId: reqNodeId, nodeAuthenticated } : {}),
+          });
         }
       } else {
         server.accept();
@@ -5418,7 +6422,8 @@ export class WorkspaceDO {
         return jsonRes({ error: "Invalid JSON body" }, 400);
       }
       const kind = body.kind === "synthesize" ? "synthesize" : "chat";
-      if (kind === "chat" && (!Array.isArray(body.messages) || !body.messages.length)) {
+      const rawInputMsgs = Array.isArray(body.messages) ? body.messages : (Array.isArray(body.contents) ? body.contents : []);
+      if (kind === "chat" && !rawInputMsgs.length) {
         return jsonRes({ error: "messages array is required" }, 400);
       }
       if (kind === "synthesize" && !String(body.promptText || "").trim()) {
@@ -5492,7 +6497,7 @@ export class WorkspaceDO {
       const jobId = jobCancelMatch[1];
       const job = this.getJob(jobId);
       if (!job) return jsonRes({ error: "Background job not found" }, 404);
-      if (job.status === "running" || job.status === "waiting_approval") {
+      if (job.status === "running" || job.status === "waiting_approval" || job.status === "paused_resumable" || job.status === "paused_browser_takeover") {
         const nowMs = Date.now();
         this.sql.exec(
           "UPDATE jobs SET status = 'cancelled', pending_tool_json = '', paused_state_json = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ?",
@@ -5508,6 +6513,17 @@ export class WorkspaceDO {
         this.broadcast({ type: "job_cancelled", jobId, threadId: job.threadId });
       }
       return jsonRes({ ok: true, ...this.getJob(jobId) });
+    }
+
+    const jobResumeMatch = pathname.match(/^\/api\/(?:project|edge)\/jobs\/([a-zA-Z0-9_-]{4,64})\/resume$/);
+    if (jobResumeMatch && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const out = await this.resumeWorkerJobById(jobResumeMatch[1], {
+        overrides: body && typeof body === "object" ? body : {},
+        workspaceTokens: extractTransientWorkspaceTokens(request),
+      });
+      if (!out.ok) return jsonRes({ error: out.error || "Unable to resume job" }, out.status || 400);
+      return jsonRes({ ok: true, ...out.job });
     }
 
     const jobResolveToolMatch = pathname.match(/^\/api\/(?:project|edge)\/jobs\/([a-zA-Z0-9_-]{4,64})\/resolve-tool$/);
@@ -6063,10 +7079,21 @@ export class WorkspaceDO {
     if ((pathname === "/api/edge/web/extract" || pathname === "/api/browser/run") && request.method === "POST") {
       const body = await request.json().catch(() => ({}));
       try {
-        const out = await fetchWorkerPublicHtml(String(body?.url || ""), {
-          maxChars: Number(body?.maxChars) || 12000,
-          allowLoopbackForTest: this.env.ALLOW_LOCAL_MCP_TEST === "1",
-        });
+        const { decision } = this.selectWorkerSandboxRuntime({ isAutonomous: Boolean(body?.isAutonomous) });
+        let out = null;
+        if (decision.adapter === "companion_node" && this.companionManager.isAvailable()) {
+          out = await this.companionManager.runBrowserExtract({
+            url: String(body?.url || ""),
+            selector: String(body?.selector || ""),
+            maxChars: Number(body?.maxChars) || 12000,
+          }).catch(() => null);
+        }
+        if (!out || !out.ok) {
+          out = await fetchWorkerPublicHtml(String(body?.url || ""), {
+            maxChars: Number(body?.maxChars) || 12000,
+            allowLoopbackForTest: this.env.ALLOW_LOCAL_MCP_TEST === "1",
+          });
+        }
         const scan = await this.sanitizeWorkerInboundText(out.textMarkdown || "", {
           sourceKind: "web",
           sourceName: out.url,
@@ -6087,22 +7114,83 @@ export class WorkspaceDO {
     if ((pathname === "/api/edge/web/preview" || pathname === "/api/browser/preview") && request.method === "POST") {
       const body = await request.json().catch(() => ({}));
       try {
-        const out = await fetchWorkerPublicHtml(String(body?.url || ""), {
-          maxChars: Number(body?.maxChars) || 4000,
-          allowLoopbackForTest: this.env.ALLOW_LOCAL_MCP_TEST === "1",
-        });
+        const { decision } = this.selectWorkerSandboxRuntime({ isAutonomous: Boolean(body?.isAutonomous) });
+        let out = null;
+        if (decision.adapter === "companion_node" && this.companionManager.isAvailable()) {
+          out = await this.companionManager.runBrowserExtract({
+            url: String(body?.url || ""),
+            maxChars: Number(body?.maxChars) || 4000,
+          }).catch(() => null);
+        }
+        if (!out || !out.ok) {
+          out = await fetchWorkerPublicHtml(String(body?.url || ""), {
+            maxChars: Number(body?.maxChars) || 4000,
+            allowLoopbackForTest: this.env.ALLOW_LOCAL_MCP_TEST === "1",
+          });
+        }
         return jsonRes({
           ok: Boolean(out?.ok),
           runner: out?.runner || "http-fallback",
           url: out?.url || String(body?.url || ""),
           title: out?.title || "",
-          screenshotDataUrl: "",
+          screenshotDataUrl: out?.screenshotDataUrl || "",
           interactiveElements: Array.isArray(out?.interactiveElements) ? out.interactiveElements : [],
-          previewUnavailableReason: "Live visual rendering requires headless Chromium; extracted interactive DOM targets instead.",
+          ...(out?.screenshotDataUrl ? {} : { previewUnavailableReason: "Live visual rendering requires Companion Node or headless Chromium; extracted interactive DOM targets instead." }),
         });
       } catch (err) {
         return jsonRes({ error: String(err?.message || "Edge web preview failed") }, err?.status || 500);
       }
+    }
+
+    if (pathname === "/api/browser/takeover" && request.method === "GET") {
+      return jsonRes({ ok: true, sessions: this.listTakeoverSessions() });
+    }
+
+    if (pathname === "/api/browser/takeover/open" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      if (body?.url) {
+        const urlCheck = validatePublicWebUrl(String(body.url), {
+          allowLoopbackForTest: this.env.ALLOW_LOCAL_MCP_TEST === "1",
+        });
+        if (!urlCheck.ok) return jsonRes({ error: urlCheck.error || "Invalid URL" }, 400);
+      }
+      const session = this.openOrParkTakeoverSession({
+        ...(body && typeof body === "object" ? body : {}),
+        controller: "human",
+      });
+      return jsonRes({ ok: true, session }, 201);
+    }
+
+    const takeoverGetMatch = pathname.match(/^\/api\/browser\/takeover\/([a-zA-Z0-9_-]{4,80})$/);
+    if (takeoverGetMatch && request.method === "GET") {
+      const session = this.getTakeoverSession(takeoverGetMatch[1]);
+      if (!session) return jsonRes({ error: "Takeover session not found" }, 404);
+      return jsonRes({ ok: true, session });
+    }
+    if (takeoverGetMatch && request.method === "DELETE") {
+      const res = this.closeTakeoverSession(takeoverGetMatch[1]);
+      return jsonRes(res, res.ok ? 200 : 404);
+    }
+
+    const takeoverActMatch = pathname.match(/^\/api\/browser\/takeover\/([a-zA-Z0-9_-]{4,80})\/action$/);
+    if (takeoverActMatch && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const res = await this.performTakeoverHumanAction(takeoverActMatch[1], body || {});
+      return jsonRes(res, res.ok ? 200 : 404);
+    }
+
+    const takeoverHandbackMatch = pathname.match(/^\/api\/browser\/takeover\/([a-zA-Z0-9_-]{4,80})\/handback$/);
+    if (takeoverHandbackMatch && request.method === "POST") {
+      const out = this.handBackTakeoverSession(takeoverHandbackMatch[1]);
+      if (!out.ok) return jsonRes(out, 404);
+      let resumedJob = null;
+      if (out.session?.jobId) {
+        const resJob = await this.resumeWorkerJobById(out.session.jobId, {
+          workspaceTokens: extractTransientWorkspaceTokens(request),
+        }).catch(() => null);
+        if (resJob?.ok) resumedJob = resJob.job;
+      }
+      return jsonRes({ ok: true, session: out.session, ...(resumedJob ? { resumedJob } : {}) });
     }
 
     if (pathname === "/api/edge/runs" && request.method === "GET") {

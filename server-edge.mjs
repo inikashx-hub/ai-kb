@@ -317,7 +317,7 @@ export function createLocalEdgeRouter({
     return { sent, removed };
   };
 
-  const addNotification = ({ kind = 'info', threadId = '', title = '', body = '' }) => {
+  const addNotification = ({ kind = 'info', threadId = '', title = '', body = '', url = '', extraPush = null }) => {
     const id = makeThreadUid('notif');
     const createdAt = new Date().toISOString();
     db.prepare(
@@ -328,16 +328,83 @@ export function createLocalEdgeRouter({
     ).run();
     const notif = { id, kind, threadId, title, body, createdAt, read: false };
     emitBroadcast({ type: 'notification', notification: notif });
-    if (['worker_ready', 'worker_waiting', 'cron_brief', 'routine', 'reminder'].includes(kind)) {
+    if (['worker_ready', 'worker_waiting', 'cron_brief', 'routine', 'reminder', 'browser_takeover'].includes(kind)) {
+      const targetUrl = url || (kind === 'worker_waiting' ? '/?mode=tasks' : threadId ? `/?thread=${encodeURIComponent(threadId)}` : '/?mode=tasks');
       void dispatchWebPush({
         title: notif.title,
         body: notif.body,
         kind: notif.kind,
         threadId: notif.threadId,
-        url: kind === 'worker_waiting' ? '/?mode=tasks' : threadId ? `/?thread=${encodeURIComponent(threadId)}` : '/?mode=tasks',
+        url: targetUrl,
+        ...(extraPush && typeof extraPush === 'object' ? extraPush : {}),
       }).catch(() => {});
     }
     return notif;
+  };
+
+  const triggerBrowserTakeoverAlert = async ({
+    sessionId = '',
+    runId = '',
+    jobId = '',
+    threadId = '',
+    title = 'Take Control Required',
+    reason = 'login_or_2fa_required',
+    summary = 'An unattended browser run paused at a login or 2FA challenge.',
+    url = '',
+  } = {}) => {
+    const cleanSession = String(sessionId || '').trim().slice(0, 80);
+    const cleanRun = String(runId || '').trim().slice(0, 80);
+    const deepLink = `/?takeoverSession=${encodeURIComponent(cleanSession)}&runId=${encodeURIComponent(cleanRun)}`;
+    const safeSummary = String(summary || '').replace(/password\s*[:=]\s*\S+/gi, 'password=[REDACTED]').slice(0, 260);
+    const outboxItem = addOutboxItem({
+      kind: 'browser_takeover',
+      title: String(title || 'Take Control Required').slice(0, 140),
+      summary: safeSummary,
+      threadId: String(threadId || '').slice(0, 80),
+      jobId: String(jobId || '').slice(0, 80),
+      sessionId: cleanSession,
+      runId: cleanRun,
+      url: String(url || '').slice(0, 320),
+      contentPreview: `Takeover session parked (${reason}). Open ${deepLink} to sign in with Privacy Mode active.`,
+      artifacts: [
+        {
+          id: cleanSession || cleanRun,
+          title: 'Privacy Mode Takeover Session',
+          type: 'browser_takeover',
+          kind: 'browser_takeover',
+          sessionId: cleanSession,
+          runId: cleanRun,
+          url: String(url || '').slice(0, 500),
+          reason: String(reason || 'login_or_2fa_required').slice(0, 80),
+          deepLink,
+        },
+      ],
+      status: 'unread',
+      priority: 'urgent',
+    });
+    const notif = addNotification({
+      kind: 'browser_takeover',
+      threadId: String(threadId || '').slice(0, 80),
+      title: String(title || 'Take Control Required').slice(0, 140),
+      body: safeSummary,
+      url: deepLink,
+      extraPush: {
+        sessionId: cleanSession,
+        runId: cleanRun,
+        deepLink,
+      },
+    });
+    emitBroadcast({
+      type: 'browser_takeover_paused',
+      sessionId: cleanSession,
+      runId: cleanRun,
+      jobId: String(jobId || ''),
+      threadId: String(threadId || ''),
+      reason,
+      url: deepLink,
+      outboxItem,
+    });
+    return { ok: true, deepLink, outboxItem, notification: notif };
   };
 
   const listRoutines = () =>
@@ -695,6 +762,16 @@ export function createLocalEdgeRouter({
     bumpRevision(nowIso);
     emitBroadcast({ type: 'node_updated' });
     return { ok: true, nodeId: row.node_id, status: 'revoked' };
+  };
+
+  const recordLocalNodeHeartbeat = (nodeId = '', nowMs = Date.now()) => {
+    const row = nodeId
+      ? db.prepare('SELECT node_id FROM local_nodes WHERE node_id = ?').get(nodeId)
+      : db.prepare('SELECT node_id FROM local_nodes ORDER BY paired_at DESC LIMIT 1').get();
+    if (!row) return false;
+    const nowIso = new Date(nowMs).toISOString();
+    db.prepare('UPDATE local_nodes SET last_heartbeat_at = ? WHERE node_id = ?').run(nowIso, row.node_id);
+    return true;
   };
 
   if (mcpRegistry && typeof mcpRegistry.setDuetHooks === 'function') {
@@ -1724,6 +1801,8 @@ export function createLocalEdgeRouter({
       try { db.close(); } catch {}
     },
     addNotification,
+    triggerBrowserTakeoverAlert,
+    dispatchWebPush,
     createReminder,
     upsertRoutineRecord,
     triggerRoutineById,
@@ -1740,6 +1819,7 @@ export function createLocalEdgeRouter({
     pairLocalNode,
     renewLocalNodeLease,
     revokeLocalNode,
+    recordLocalNodeHeartbeat,
     getFullState,
     getQuotaSummary,
     recordQuotaUsage,

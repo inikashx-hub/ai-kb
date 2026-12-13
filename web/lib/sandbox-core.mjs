@@ -143,6 +143,86 @@ export function isAnySandboxTool(name = '') {
   return ALL_SANDBOX_TOOL_NAMES.has(String(name || '').trim());
 }
 
+export const SERVER_ESCALATION_TOOL_NAMES = new Set([
+  'bash',
+  'sandbox_run_python',
+  ...VM_WORKSPACE_TOOL_NAMES,
+]);
+
+const NATIVE_OR_NETWORK_PYTHON_RE =
+  /(?:^|[^\w.])(?:import|from)\s+(?:pandas|matplotlib|pypdf|pypdf2|fitz|seaborn|scipy|sklearn|requests|httpx|urllib|aiohttp|subprocess|socket|shutil|pip|playwright|cv2|PIL)\b|os\.system\s*\(|popen\s*\(/im;
+
+const NATIVE_OR_NETWORK_JS_RE =
+  /\b(?:require|import)\s*\(?\s*['"](?:node:)?(?:child_process|fs|net|http|https|dgram|tls|playwright|puppeteer)['"]|\bfetch\s*\(|\bXMLHttpRequest\b/i;
+
+const WORKSPACE_PATH_TARGET_RE = /(?:^|[\s"'`(])\/?workspace\/[a-zA-Z0-9._/-]+/i;
+
+/**
+ * Determine whether a sandbox/code execution request should stay in Tier-0
+ * browser WASM/Worker or automatically escalate to the server/companion SandboxRuntime.
+ */
+export function shouldEscalateSandboxTool({
+  toolName = '',
+  code = '',
+  args = {},
+  isAutonomous = false,
+  isBackground = false,
+  sandboxMode = 'cloud_vm',
+  autoRun = false,
+  hasOpenTab = true,
+} = {}) {
+  const name = String(toolName || '').trim();
+  const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+  const srcCode = String(code || safeArgs.code || '');
+
+  if (isAutonomous || isBackground) {
+    return { escalate: true, tier: 'server_sandbox', reason: 'autonomous_execution', detectedPackages: [] };
+  }
+  if (SERVER_ESCALATION_TOOL_NAMES.has(name)) {
+    return { escalate: true, tier: 'server_sandbox', reason: 'server_or_shell_tool', detectedPackages: [] };
+  }
+
+  const inputKeys = safeArgs.inputFiles && typeof safeArgs.inputFiles === 'object' ? Object.keys(safeArgs.inputFiles) : [];
+  const targetsWorkspace =
+    WORKSPACE_PATH_TARGET_RE.test(srcCode) ||
+    WORKSPACE_PATH_TARGET_RE.test(String(safeArgs.path || '')) ||
+    WORKSPACE_PATH_TARGET_RE.test(String(safeArgs.cwd || '')) ||
+    inputKeys.some(k => /(?:^|\/)workspace\//i.test(String(k || '')));
+  if (targetsWorkspace) {
+    return { escalate: true, tier: 'server_sandbox', reason: 'workspace_files_targeted', detectedPackages: [] };
+  }
+
+  const detectedPackages = [];
+  const pyMatches = srcCode.match(new RegExp(NATIVE_OR_NETWORK_PYTHON_RE.source, 'gim'));
+  if (pyMatches) detectedPackages.push(...pyMatches.map(m => m.trim()));
+  const jsMatches = srcCode.match(new RegExp(NATIVE_OR_NETWORK_JS_RE.source, 'gi'));
+  if (jsMatches) detectedPackages.push(...jsMatches.map(m => m.trim()));
+
+  if (detectedPackages.length > 0) {
+    return {
+      escalate: true,
+      tier: 'server_sandbox',
+      reason: 'native_or_network_package',
+      detectedPackages: Array.from(new Set(detectedPackages)).slice(0, 8),
+    };
+  }
+
+  if (!hasOpenTab) {
+    return { escalate: true, tier: 'server_sandbox', reason: 'no_open_browser_tab', detectedPackages: [] };
+  }
+
+  const normalizedMode = String(sandboxMode || '').trim().toLowerCase();
+  if (normalizedMode === 'browser_tier0' || (autoRun && normalizedMode === 'tier0_auto')) {
+    return { escalate: false, tier: 'tier0_wasm', reason: 'tier0_browser_eligible', detectedPackages: [] };
+  }
+
+  if (normalizedMode === 'cloud_vm') {
+    return { escalate: true, tier: 'server_sandbox', reason: 'cloud_vm_mode', detectedPackages: [] };
+  }
+
+  return { escalate: false, tier: 'tier0_wasm', reason: 'tier0_browser_eligible', detectedPackages: [] };
+}
+
 export function normalizeSandboxLanguage(raw = '') {
   const clean = String(raw || '').trim().toLowerCase();
   if (clean === 'py' || clean === 'python') return 'python';

@@ -1,4 +1,4 @@
-const CACHE_VERSION = "ai-kb-duet-v6";
+const CACHE_VERSION = "ai-kb-duet-v7";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -16,6 +16,8 @@ const PRECACHE_URLS = [
   "/web/lib/sandbox-core.mjs",
   "/web/lib/sandbox-client.mjs",
   "/web/lib/sandbox-worker.mjs",
+  "/web/lib/run-state-core.mjs",
+  "/web/lib/agent-loop-core.mjs",
   "/web/lib/security-core.mjs",
   "/web/lib/firebase-workspace-auth.mjs",
   "/web/icons/icon-192.png",
@@ -99,6 +101,8 @@ self.addEventListener("push", event => {
     body: "A background study update is ready.",
     url: "/?mode=tasks",
     threadId: "",
+    sessionId: "",
+    runId: "",
     kind: "routine",
   };
   if (event.data) {
@@ -119,10 +123,16 @@ self.addEventListener("push", event => {
       body: payload.body || "Open workspace to review.",
       icon: "/web/icons/icon-192.png",
       badge: "/web/icons/icon-192.png",
-      tag: payload.threadId ? `aikb-${payload.threadId}` : `aikb-${payload.kind || "alert"}`,
+      tag: payload.sessionId
+        ? `aikb-takeover-${payload.sessionId}`
+        : payload.threadId
+          ? `aikb-${payload.threadId}`
+          : `aikb-${payload.kind || "alert"}`,
       data: {
         url: payload.url || "/?mode=tasks",
         threadId: payload.threadId || "",
+        sessionId: payload.sessionId || "",
+        runId: payload.runId || "",
         kind: payload.kind || "info",
       },
     })
@@ -142,6 +152,8 @@ self.addEventListener("notificationclick", event => {
             type: "duet_navigate",
             url: targetUrl,
             threadId: data.threadId || "",
+            sessionId: data.sessionId || "",
+            runId: data.runId || "",
             kind: data.kind || "",
           });
           return;

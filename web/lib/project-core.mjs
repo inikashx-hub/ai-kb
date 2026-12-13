@@ -2831,6 +2831,63 @@ export function applyBackgroundJobToThread(rawThread, targetNodeId, jobSnap, opt
     return { thread, modelNode, settled: true, waitingApproval: true, completedCleanly: false };
   }
 
+  if (snapStatus === "paused_browser_takeover") {
+    if (snapText) {
+      modelNode.text = snapText;
+    }
+    modelNode.isStreaming = false;
+    modelNode.isError = false;
+    modelNode.bgJobId = snapJobId;
+    thread.bgJobId = snapJobId;
+    thread.bgJobStatus = "paused_browser_takeover";
+    if (opts.endpointBase) thread.bgJobEndpoint = opts.endpointBase;
+    thread.status = "waiting";
+    const pendingTool = snap.pendingToolAction || snap.clarification?.pendingToolAction || {};
+    const sessionId = String(pendingTool.sessionId || snap.sessionId || "");
+    const runId = String(pendingTool.runId || snap.runId || "");
+    const targetUrl = String(pendingTool.url || "");
+    thread.clarification = snap.clarification || {
+      kind: "browser_takeover",
+      sessionId,
+      runId,
+      jobId: snapJobId,
+      url: targetUrl,
+      question: `Paused at login or 2FA wall${targetUrl ? ` (${targetUrl})` : ""}. Take Control in Privacy Mode to sign in, then hand back to resume.`,
+      detail: "Browser Privacy Mode never logs passwords or keystrokes.",
+      options: [],
+      modelNodeId: modelNode.id,
+      resolvedAnswer: "",
+      pendingToolAction: { ...pendingTool, sessionId, runId, url: targetUrl },
+    };
+    if (!opts.isThreadActive) {
+      thread.unread = true;
+    }
+    return { thread, modelNode, settled: true, waitingTakeover: true, completedCleanly: false };
+  }
+
+  if (snapStatus === "paused_resumable") {
+    if (snapText) {
+      modelNode.text = snapText;
+    }
+    modelNode.isStreaming = false;
+    modelNode.isError = false;
+    modelNode.bgJobId = snapJobId;
+    thread.bgJobId = snapJobId;
+    thread.bgJobStatus = "paused_resumable";
+    if (opts.endpointBase) thread.bgJobEndpoint = opts.endpointBase;
+    thread.status = "waiting";
+    thread.clarification = snap.clarification || {
+      kind: "paused_resumable",
+      jobId: snapJobId,
+      question: "Background run paused cleanly at a checkpoint and can resume from the last completed tool round.",
+      detail: "Click Resume Run to continue.",
+      options: [],
+      modelNodeId: modelNode.id,
+      resolvedAnswer: "",
+    };
+    return { thread, modelNode, settled: true, pausedResumable: true, completedCleanly: false };
+  }
+
   // Settled states: done | cancelled | error
   thread.bgJobId = "";
   thread.bgJobStatus = "";

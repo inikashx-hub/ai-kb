@@ -866,7 +866,7 @@ test("Worker 1 Durable Object executes 4-layer KB tools (search_kb_hybrid + read
     ],
   };
 
-  const { env, wsEvents, flush } = createTestHarness({
+  const { env, doInstance, wsEvents, getNextAlarmMs, flush } = createTestHarness({
     pagesHandler: async (url) => {
       if (url.endsWith("/_ai_bundles/idx/catalog.json")) {
         return new Response(JSON.stringify(mockCatalog), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -1000,6 +1000,10 @@ test("Worker 1 Durable Object executes 4-layer KB tools (search_kb_hybrid + read
   );
   assert.equal(jobResp.status, 202);
   await flush();
+  if (getNextAlarmMs()) {
+    await doInstance.alarm();
+    await flush();
+  }
 
   const doneJob = await (
     await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/project/jobs/job-kb-edge-1", { headers: authHdr }), env)

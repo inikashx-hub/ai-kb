@@ -1586,6 +1586,19 @@ function initPwaLifecycle() {
     navigator.serviceWorker.addEventListener("message", ev => {
       const msg = ev.data || {};
       if (msg.type === "duet_navigate") {
+        let navSessionId = msg.sessionId || "";
+        let navRunId = msg.runId || "";
+        if (!navSessionId && msg.url) {
+          try {
+            const parsed = new URL(msg.url, window.location.origin);
+            navSessionId = parsed.searchParams.get("takeoverSession") || "";
+            navRunId = navRunId || parsed.searchParams.get("runId") || "";
+          } catch {}
+        }
+        if (navSessionId) {
+          void openBrowserTakeoverModal(navSessionId, navRunId);
+          return;
+        }
         if (msg.threadId) {
           const threads = loadProjectThreads();
           if (threads.some(t => t.id === msg.threadId)) {
@@ -5780,6 +5793,11 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     runCancelUrl: id => (isLocalExpress ? `${resolveSiteUrl("api/runs")}/${encodeURIComponent(id)}/cancel` : `${base}/runs/${encodeURIComponent(id)}/cancel`),
     quotaUrl: `${base}/quota`,
     jobResolveToolUrl: id => `${jobsUrl.replace(/\/+$/, "")}/${encodeURIComponent(id)}/resolve-tool`,
+    jobResumeUrl: id => `${jobsUrl.replace(/\/+$/, "")}/${encodeURIComponent(id)}/resume`,
+    browserTakeoverUrl: (sub = "") => {
+      const root = isLocalExpress ? resolveSiteUrl("api/browser/takeover").replace(/\/+$/, "") : `${origin}/api/browser/takeover`;
+      return sub ? `${root}/${String(sub).replace(/^\/+/, "")}` : root;
+    },
   };
 }
 
@@ -6551,6 +6569,80 @@ function handleEdgeWsMessage(raw) {
     return;
   }
 
+  if (msg.type === "client_tool_request" && msg.rpcId) {
+    const autoRun = loadSandboxAutoRun();
+    if (!autoRun) {
+      if (edgeWs && edgeWs.readyState === WebSocket.OPEN) {
+        try {
+          edgeWs.send(JSON.stringify({
+            type: "client_tool_result",
+            rpcId: msg.rpcId,
+            approved: false,
+            error: "Sandbox auto-run is disabled in browser settings.",
+          }));
+        } catch {}
+      }
+      return;
+    }
+    void executeSandboxToolCall(msg.toolName, msg.args || {}, { threadId: msg.threadId || "" })
+      .then(sbxExec => {
+        if (edgeWs && edgeWs.readyState === WebSocket.OPEN) {
+          edgeWs.send(JSON.stringify({
+            type: "client_tool_result",
+            rpcId: msg.rpcId,
+            approved: true,
+            sandboxResult: sbxExec?.sandboxRun?.result || sbxExec?.toolResult || { ok: false, error: "Empty sandbox result" },
+          }));
+        }
+      })
+      .catch(err => {
+        if (edgeWs && edgeWs.readyState === WebSocket.OPEN) {
+          edgeWs.send(JSON.stringify({
+            type: "client_tool_result",
+            rpcId: msg.rpcId,
+            approved: false,
+            error: String(err?.message || "Browser WASM sandbox execution failed"),
+          }));
+        }
+      });
+    return;
+  }
+
+  if (msg.type === "browser_takeover_paused") {
+    const notif = {
+      id: makeThreadUid("notif"),
+      kind: "browser_takeover",
+      title: msg.title || "Take Control Required",
+      body: msg.summary || "Browser automation paused at login/2FA wall.",
+      threadId: msg.threadId || "",
+      sessionId: msg.sessionId || "",
+      runId: msg.runId || "",
+      url: msg.url || "",
+      read: false,
+      createdAt: msg.createdAt || new Date().toISOString(),
+    };
+    edgeNotifications = sortNotificationsNewestFirst([notif, ...edgeNotifications.filter(n => n.id !== notif.id)]).slice(0, 40);
+    renderTutorAlertsUi();
+    void refreshTasksOutbox();
+    if (activeMode === "tasks") void refreshTasksData();
+    return;
+  }
+
+  if (msg.type === "job_resumed" && msg.jobId) {
+    const threads = loadProjectThreads();
+    const th = threads.find(t => t.bgJobId === msg.jobId || t.id === msg.threadId);
+    if (th) {
+      th.bgJobStatus = "running";
+      th.status = "running";
+      th.clarification = null;
+      replaceThreadInCache(th);
+      const targetNode = [...(th.nodes || [])].reverse().find(n => n.role === "model" && (n.bgJobId === msg.jobId || n.role === "model"));
+      void pollBackgroundJob(th.id, targetNode?.id || "", msg.jobId, resolveBackgroundJobEndpointBase(th.bgJobEndpoint || ""));
+    }
+    if (activeMode === "tasks") void refreshTasksData();
+    return;
+  }
+
   if (msg.type === "job_meta" || msg.type === "job_chunk" || msg.type === "job_done" || msg.type === "job_error" || msg.type === "job_cancelled" || msg.type === "job_waiting_approval") {
     const jobId = msg.jobId;
     if (!jobId) return;
@@ -6642,6 +6734,13 @@ async function connectEdgeWebSocket() {
       if (edgeWs !== ws) return;
       edgeWsStatus = "live";
       edgeWsReconnectDelay = 1500;
+      try {
+        ws.send(JSON.stringify({
+          type: "client_register",
+          clientId: edgeClientId,
+          capabilities: ["sandbox_wasm"],
+        }));
+      } catch {}
       renderTutorRoutingPopover();
       refreshTutorStatusSummary();
       edgeWsPingTimer = setInterval(() => {
@@ -10696,11 +10795,12 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
   const fields = buildEditableToolFields(schema, pending.args || {});
   const argsFormatted = JSON.stringify(pending.args || {}, null, 2);
   const runtimeLabel = pending.runtime === "worker" ? "Cloudflare Worker" : pending.runtime === "browser" ? "Browser Mode" : "Express Server";
+  const isSandboxApproval = pending.category === "sandbox" || Boolean(pending.isClientSandbox) || clar.approvalCategory === "sandbox" || clar.kind === "client_tool_request";
   const badgeText = pending.category === "workspace"
     ? "GOOGLE WORKSPACE APPROVAL"
     : pending.category === "browser"
     ? "BROWSER ACTION APPROVAL"
-    : pending.category === "sandbox"
+    : isSandboxApproval
     ? "WASM SANDBOX EXECUTION"
     : "MCP WRITE APPROVAL";
 
@@ -10993,6 +11093,41 @@ function renderTutorWaitSteerBanner(thread) {
 
   if (isWaiting) {
     const clar = thread.clarification || {};
+    if (clar.kind === "browser_takeover") {
+      const sId = clar.sessionId || clar.pendingToolAction?.sessionId || "";
+      const rId = clar.runId || clar.pendingToolAction?.runId || "";
+      banner.innerHTML = `
+        <div class="tutor-panel-head">
+          <div class="tutor-side-head-left">
+            <span class="meta-tag warn">BROWSER TAKE CONTROL REQUIRED</span>
+            <span class="meta">Privacy Mode · keystrokes never logged</span>
+          </div>
+        </div>
+        <div class="tutor-wait-question">${escapeHtml(clar.question || "Paused at login/2FA wall. Take Control in Privacy Mode to continue.")}</div>
+        <div class="btns" style="margin-top:8px;">
+          <button type="button" class="good-btn" id="tutorTakeoverOpenBtn">Take Control</button>
+        </div>`;
+      const btn = banner.querySelector("#tutorTakeoverOpenBtn");
+      if (btn) btn.onclick = () => void openBrowserTakeoverModal(sId, rId);
+      return;
+    }
+    if (clar.kind === "paused_resumable") {
+      const rJobId = clar.jobId || thread.bgJobId || "";
+      banner.innerHTML = `
+        <div class="tutor-panel-head">
+          <div class="tutor-side-head-left">
+            <span class="meta-tag warn">PAUSED AT CHECKPOINT</span>
+            <span class="meta">Interrupted job can resume from last tool round</span>
+          </div>
+        </div>
+        <div class="tutor-wait-question">${escapeHtml(clar.question || "Background run paused cleanly at a checkpoint.")}</div>
+        <div class="btns" style="margin-top:8px;">
+          <button type="button" class="good-btn" id="tutorResumeJobBtn">Resume Run</button>
+        </div>`;
+      const btn = banner.querySelector("#tutorResumeJobBtn");
+      if (btn) btn.onclick = () => void resumeBackgroundJobById(rJobId, thread.id);
+      return;
+    }
     if ((clar.kind === "mcp_write_approval" || clar.kind === "client_tool_request") && clar.pendingToolAction) {
       const pending = clar.pendingToolAction;
       mountMcpApprovalEditor(banner, pending, clar, {
@@ -13272,7 +13407,7 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
   }
 
   let clientSandboxResult = undefined;
-  if (pending.category === "sandbox" && approved) {
+  if ((pending.category === "sandbox" || pending.isClientSandbox) && approved) {
     const execArgs = args && typeof args === "object" && !Array.isArray(args) ? args : (pending.args || {});
     const sbxExec = await executeSandboxToolCall(pending.toolName, execArgs, { threadId: thread.id });
     if (sbxExec.sandboxRun) {
@@ -13586,6 +13721,8 @@ async function executeThreadTurn(threadId, opts = {}) {
           fallbackModels: roleRoute.fallbackModels,
           thinkingLevel,
           sandboxMode: loadSandboxMode(),
+          sandboxAutoRun: loadSandboxAutoRun(),
+          sandboxHasOpenTab: true,
           maxRounds: 16,
         }),
       });
@@ -13773,6 +13910,8 @@ async function executeThreadTurn(threadId, opts = {}) {
           fallbackModels: roleRoute.fallbackModels,
           thinkingLevel,
           sandboxMode: loadSandboxMode(),
+          sandboxAutoRun: loadSandboxAutoRun(),
+          sandboxHasOpenTab: true,
           maxRounds: 12,
         }),
       });
@@ -16548,7 +16687,26 @@ function renderTasksView() {
         const body = document.createElement("div");
         card.appendChild(body);
         const clar = th.clarification || {};
-        if ((clar.kind === "mcp_write_approval" || clar.kind === "client_tool_request") && clar.pendingToolAction) {
+        if (clar.kind === "browser_takeover") {
+          const sId = clar.sessionId || clar.pendingToolAction?.sessionId || "";
+          const rId = clar.runId || clar.pendingToolAction?.runId || "";
+          body.innerHTML = `<div class="meta" style="margin-bottom:8px;">${escapeHtml(clar.question || "Paused at login or 2FA wall.")}</div>`;
+          const takeBtn = document.createElement("button");
+          takeBtn.type = "button";
+          takeBtn.className = "good-btn";
+          takeBtn.textContent = "Take Control";
+          takeBtn.onclick = () => void openBrowserTakeoverModal(sId, rId);
+          body.appendChild(takeBtn);
+        } else if (clar.kind === "paused_resumable") {
+          const rJobId = clar.jobId || th.bgJobId || "";
+          body.innerHTML = `<div class="meta" style="margin-bottom:8px;">${escapeHtml(clar.question || "Run paused cleanly at checkpoint.")}</div>`;
+          const resBtn = document.createElement("button");
+          resBtn.type = "button";
+          resBtn.className = "good-btn";
+          resBtn.textContent = "Resume Run";
+          resBtn.onclick = () => void resumeBackgroundJobById(rJobId, th.id);
+          body.appendChild(resBtn);
+        } else if ((clar.kind === "mcp_write_approval" || clar.kind === "client_tool_request") && clar.pendingToolAction) {
           mountMcpApprovalEditor(body, clar.pendingToolAction, clar, {
             onApprove: args => void resolveMcpToolApproval(th.id, { approved: true, args }),
             onDeny: () => void resolveMcpToolApproval(th.id, { approved: false }),
@@ -16673,7 +16831,24 @@ function renderTasksView() {
           openBtn.onclick = () => openThreadInProjectMode(j.threadId);
           actions.appendChild(openBtn);
         }
-        if ((s === "running" || s === "queued") && (j.threadId || dr?.runId)) {
+        if (s === "paused_browser_takeover" || s === "paused_takeover") {
+          const sId = j.pendingToolAction?.sessionId || j.sessionId || dr?.pendingToolAction?.sessionId || "";
+          const takeBtn = document.createElement("button");
+          takeBtn.type = "button";
+          takeBtn.className = "good-btn";
+          takeBtn.textContent = "Take Control";
+          takeBtn.onclick = () => void openBrowserTakeoverModal(sId, dr?.runId || j.runId || "");
+          actions.appendChild(takeBtn);
+        }
+        if (s === "paused_resumable" && j.jobId && !j.jobId.startsWith("thr_")) {
+          const resBtn = document.createElement("button");
+          resBtn.type = "button";
+          resBtn.className = "good-btn";
+          resBtn.textContent = "Resume Run";
+          resBtn.onclick = () => void resumeBackgroundJobById(j.jobId, j.threadId || "");
+          actions.appendChild(resBtn);
+        }
+        if ((s === "running" || s === "queued" || s === "paused_resumable" || s === "paused_browser_takeover" || s === "paused_takeover") && (j.threadId || dr?.runId)) {
           const stopBtn = document.createElement("button");
           stopBtn.type = "button";
           stopBtn.className = "rec-btn";
@@ -16880,6 +17055,14 @@ function renderTasksView() {
             }
           };
           actions.appendChild(readBtn);
+        }
+        if (item.kind === "browser_takeover" && (item.sessionId || item.runId)) {
+          const takeBtn = document.createElement("button");
+          takeBtn.type = "button";
+          takeBtn.className = "good-btn";
+          takeBtn.textContent = "Take Control";
+          takeBtn.onclick = () => void openBrowserTakeoverModal(item.sessionId || "", item.runId || "");
+          actions.appendChild(takeBtn);
         }
         if (item.threadId) {
           const openBtn = document.createElement("button");
@@ -17576,6 +17759,396 @@ function initAuthWorkspaceModalListeners() {
     renderMorningBriefCard("tutor");
     renderMorningBriefCard("tasks");
   });
+}
+
+// =========================================================================
+// Privacy Mode Browser Take Control & Resumable Job Helpers
+// =========================================================================
+let browserTakeoverState = {
+  open: false,
+  sessionId: "",
+  runId: "",
+  session: null,
+  busy: false,
+};
+let takeoverListenersInited = false;
+
+function resolveBrowserTakeoverApiUrl(subPath = "") {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (endpoints?.browserTakeoverUrl) {
+    return endpoints.browserTakeoverUrl(subPath);
+  }
+  const base = resolveSiteUrl("api/browser/takeover").replace(/\/+$/, "");
+  return subPath ? `${base}/${String(subPath).replace(/^\/+/, "")}` : base;
+}
+
+function setBrowserTakeoverNotice(msg = "", kind = "info") {
+  const el = document.getElementById("takeoverModalStatus");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+async function resumeBackgroundJobById(jobId, threadId = "") {
+  const cleanId = isValidJobId(jobId) ? String(jobId).trim() : "";
+  if (!cleanId) return;
+  const threads = loadProjectThreads();
+  const th = threads.find(t => t.id === threadId || t.bgJobId === cleanId);
+  const endpoints = getUnifiedEdgeEndpoints(th?.bgJobEndpoint || "");
+  const resumeUrl = endpoints?.jobResumeUrl
+    ? endpoints.jobResumeUrl(cleanId)
+    : resolveSiteUrl(`api/project/jobs/${encodeURIComponent(cleanId)}/resume`);
+
+  try {
+    const resp = await edgeRelayAwareFetch(resumeUrl, {
+      method: "POST",
+      headers: edgeWorkspaceHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.ok === false) {
+      throw new Error(data.error || `Failed to resume job (${resp.status})`);
+    }
+    if (th) {
+      th.bgJobStatus = "running";
+      th.status = "running";
+      th.clarification = null;
+      th.updatedAt = todayIso();
+      replaceThreadInCache(th);
+      const targetNode = [...(th.nodes || [])].reverse().find(n => n.role === "model" && n.bgJobId === cleanId);
+      const pollBase = resolveBackgroundJobEndpointBase(th.bgJobEndpoint || "");
+      void pollBackgroundJob(th.id, targetNode?.id || "", cleanId, pollBase);
+      renderTutorSidebar();
+      if (getTutorThreadsState().activeId === th.id) renderTutorConversation();
+    }
+    if (activeMode === "tasks") await refreshTasksData();
+  } catch (err) {
+    if (activeMode === "tasks") {
+      await refreshTasksData();
+    }
+    console.warn("Resume job failed:", err?.message || err);
+  }
+}
+
+function renderBrowserTakeoverModal() {
+  const modal = document.getElementById("browserTakeoverModal");
+  if (!modal) return;
+  modal.classList.toggle("hidden", !browserTakeoverState.open);
+  if (!browserTakeoverState.open) return;
+
+  const s = browserTakeoverState.session;
+  const metaLine = document.getElementById("takeoverMetaLine");
+  const urlLine = document.getElementById("takeoverUrlLine");
+  const imgEl = document.getElementById("takeoverPreviewImg");
+  const emptyEl = document.getElementById("takeoverPreviewEmpty");
+  const targetsList = document.getElementById("takeoverTargetsList");
+  const targetCount = document.getElementById("takeoverTargetCount");
+  const targetSelect = document.getElementById("takeoverTargetSelect");
+  const sendBtn = document.getElementById("takeoverSendInputBtn");
+  const enterBtn = document.getElementById("takeoverEnterBtn");
+  const handbackBtn = document.getElementById("takeoverHandbackBtn");
+  const termBtn = document.getElementById("takeoverTerminateBtn");
+  const refreshBtn = document.getElementById("takeoverRefreshBtn");
+
+  const hasSession = Boolean(s && s.sessionId);
+  if (metaLine) {
+    metaLine.textContent = hasSession
+      ? `Session ${s.sessionId}${s.runId ? ` · Run ${s.runId}` : ""} · Controller: ${s.controller || "human"}`
+      : browserTakeoverState.sessionId
+      ? `Session ${browserTakeoverState.sessionId} unavailable or closed`
+      : "No active parked browser session";
+  }
+  if (urlLine) urlLine.textContent = s?.url || "—";
+
+  const previewUrl = s?.screenshotDataUrl && isSafePreviewImageDataUrl(s.screenshotDataUrl)
+    ? s.screenshotDataUrl
+    : "";
+  if (imgEl && emptyEl) {
+    if (previewUrl) {
+      imgEl.src = previewUrl;
+      imgEl.classList.remove("hidden");
+      emptyEl.classList.add("hidden");
+    } else {
+      imgEl.removeAttribute("src");
+      imgEl.classList.add("hidden");
+      emptyEl.classList.remove("hidden");
+    }
+  }
+
+  const elements = Array.isArray(s?.interactiveElements) ? s.interactiveElements : [];
+  if (targetCount) targetCount.textContent = `${elements.length} target${elements.length === 1 ? "" : "s"}`;
+
+  if (targetSelect) {
+    targetSelect.innerHTML = "";
+    const defaultOpt = document.createElement("option");
+    defaultOpt.value = "";
+    defaultOpt.textContent = elements.length ? "Select element (#SoM)..." : "Focused element";
+    targetSelect.appendChild(defaultOpt);
+    elements.slice(0, 40).forEach((el, idx) => {
+      const opt = document.createElement("option");
+      const somId = Number(el.somId || idx + 1);
+      opt.value = JSON.stringify({
+        somId,
+        backendNodeId: Number(el.backendNodeId || 0),
+        selector: String(el.selector || ""),
+      });
+      const label = [el.role || el.tag || "control", el.label || el.name || el.placeholder || el.selector || ""].filter(Boolean).join(": ");
+      opt.textContent = `#${somId} ${label.slice(0, 48)}`;
+      targetSelect.appendChild(opt);
+    });
+  }
+
+  if (targetsList) {
+    targetsList.innerHTML = "";
+    if (!elements.length) {
+      targetsList.innerHTML = `<div class="meta">No interactive AXTree targets extracted yet.</div>`;
+    } else {
+      elements.slice(0, 32).forEach((el, idx) => {
+        const somId = Number(el.somId || idx + 1);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "batch-btn takeover-som-btn";
+        btn.disabled = !hasSession || browserTakeoverState.busy;
+        const labelText = el.label || el.name || el.placeholder || el.selector || el.role || "element";
+        btn.innerHTML = `<span class="takeover-som-idx">#${somId}</span> <span>${escapeHtml(String(el.role || el.tag || "btn"))}: ${escapeHtml(String(labelText).slice(0, 34))}</span>`;
+        btn.onclick = () => void submitTakeoverHumanAction({
+          action: "click",
+          somId,
+          backendNodeId: Number(el.backendNodeId || 0),
+          selector: String(el.selector || ""),
+        });
+        targetsList.appendChild(btn);
+      });
+    }
+  }
+
+  [sendBtn, enterBtn, handbackBtn, termBtn, refreshBtn].forEach(b => {
+    if (b) b.disabled = !hasSession || browserTakeoverState.busy;
+  });
+}
+
+async function refreshTakeoverSessionState() {
+  if (!browserTakeoverState.open) return;
+  browserTakeoverState.busy = true;
+  renderBrowserTakeoverModal();
+  try {
+    let targetId = browserTakeoverState.sessionId;
+    if (!targetId) {
+      const listResp = await edgeRelayAwareFetch(resolveBrowserTakeoverApiUrl(""), {
+        headers: edgeAuthHeaders(),
+        cache: "no-store",
+      });
+      const listData = await listResp.json().catch(() => ({}));
+      const list = Array.isArray(listData?.sessions) ? listData.sessions : [];
+      const matched = browserTakeoverState.runId
+        ? list.find(x => x.runId === browserTakeoverState.runId) || list[0]
+        : list[0];
+      targetId = matched?.sessionId || "";
+      if (targetId) browserTakeoverState.sessionId = targetId;
+    }
+
+    if (!targetId) {
+      browserTakeoverState.session = null;
+      setBrowserTakeoverNotice("No active browser session found for this run.", "info");
+      return;
+    }
+
+    const resp = await edgeRelayAwareFetch(resolveBrowserTakeoverApiUrl(encodeURIComponent(targetId)), {
+      headers: edgeAuthHeaders(),
+      cache: "no-store",
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.session) {
+      browserTakeoverState.session = null;
+      setBrowserTakeoverNotice(data?.error || "Browser takeover session expired or already closed.", "err");
+      return;
+    }
+    browserTakeoverState.session = data.session;
+    browserTakeoverState.runId = data.session.runId || browserTakeoverState.runId;
+    setBrowserTakeoverNotice("Privacy Mode active: inputs are sent directly without persistence.", "ok");
+  } catch (err) {
+    browserTakeoverState.session = null;
+    setBrowserTakeoverNotice(err?.message || "Unable to load browser takeover state.", "err");
+  } finally {
+    browserTakeoverState.busy = false;
+    renderBrowserTakeoverModal();
+  }
+}
+
+async function openBrowserTakeoverModal(sessionId = "", runId = "") {
+  browserTakeoverState.open = true;
+  browserTakeoverState.sessionId = String(sessionId || "").trim();
+  browserTakeoverState.runId = String(runId || "").trim();
+  browserTakeoverState.session = null;
+  const typeInp = document.getElementById("takeoverTypeInput");
+  if (typeInp) {
+    typeInp.value = "";
+    typeInp.type = "password";
+  }
+  const maskBtn = document.getElementById("takeoverMaskToggleBtn");
+  if (maskBtn) {
+    maskBtn.textContent = "Show";
+    maskBtn.setAttribute("aria-pressed", "true");
+  }
+  setBrowserTakeoverNotice("Loading parked browser session...", "info");
+  renderBrowserTakeoverModal();
+  await refreshTakeoverSessionState();
+}
+
+function closeBrowserTakeoverModal() {
+  const typeInp = document.getElementById("takeoverTypeInput");
+  if (typeInp) {
+    typeInp.value = "";
+    typeInp.type = "password";
+  }
+  browserTakeoverState.open = false;
+  renderBrowserTakeoverModal();
+}
+
+async function submitTakeoverHumanAction(payload) {
+  const sId = browserTakeoverState.sessionId;
+  if (!sId) return;
+  browserTakeoverState.busy = true;
+  renderBrowserTakeoverModal();
+  setBrowserTakeoverNotice("Sending Privacy Mode action...", "info");
+  try {
+    const resp = await edgeRelayAwareFetch(resolveBrowserTakeoverApiUrl(`${encodeURIComponent(sId)}/action`), {
+      method: "POST",
+      headers: edgeWorkspaceHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.ok === false) {
+      throw new Error(data.error || `Browser action failed (${resp.status})`);
+    }
+    if (data.session) browserTakeoverState.session = data.session;
+    setBrowserTakeoverNotice("Viewport updated (Privacy Mode · no keystrokes recorded).", "ok");
+  } catch (err) {
+    setBrowserTakeoverNotice(err?.message || "Browser takeover action failed.", "err");
+  } finally {
+    browserTakeoverState.busy = false;
+    renderBrowserTakeoverModal();
+  }
+}
+
+async function submitTakeoverMaskedInput() {
+  const typeInp = document.getElementById("takeoverTypeInput");
+  const selectEl = document.getElementById("takeoverTargetSelect");
+  const rawText = typeInp?.value || "";
+  if (!rawText) return;
+  // Clear password/input field immediately before sending; never persist or log rawText
+  typeInp.value = "";
+  let targetSpec = { somId: 0, backendNodeId: 0, selector: "" };
+  try {
+    if (selectEl?.value) targetSpec = { ...targetSpec, ...JSON.parse(selectEl.value) };
+  } catch {}
+  await submitTakeoverHumanAction({
+    action: "type",
+    ...targetSpec,
+    text: rawText,
+    isPassword: true,
+  });
+}
+
+async function handBackTakeoverSession() {
+  const sId = browserTakeoverState.sessionId;
+  if (!sId) return;
+  browserTakeoverState.busy = true;
+  renderBrowserTakeoverModal();
+  setBrowserTakeoverNotice("Handing browser session back to agent...", "info");
+  try {
+    const resp = await edgeRelayAwareFetch(resolveBrowserTakeoverApiUrl(`${encodeURIComponent(sId)}/handback`), {
+      method: "POST",
+      headers: edgeWorkspaceHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.ok === false) {
+      throw new Error(data.error || `Handback failed (${resp.status})`);
+    }
+    closeBrowserTakeoverModal();
+    const resumed = data.resumedJob || null;
+    if (resumed?.jobId) {
+      const threads = loadProjectThreads();
+      const th = threads.find(t => t.bgJobId === resumed.jobId || t.id === resumed.threadId);
+      if (th) {
+        th.bgJobStatus = "running";
+        th.status = "running";
+        th.clarification = null;
+        replaceThreadInCache(th);
+        const node = [...(th.nodes || [])].reverse().find(n => n.role === "model" && n.bgJobId === resumed.jobId);
+        void pollBackgroundJob(th.id, node?.id || "", resumed.jobId, resolveBackgroundJobEndpointBase(th.bgJobEndpoint || ""));
+      }
+    }
+    if (activeMode === "tasks") await refreshTasksData();
+    else renderTutorConversation();
+  } catch (err) {
+    browserTakeoverState.busy = false;
+    setBrowserTakeoverNotice(err?.message || "Failed to hand control back to agent.", "err");
+    renderBrowserTakeoverModal();
+  }
+}
+
+async function closeAndTerminateTakeoverSession() {
+  const sId = browserTakeoverState.sessionId;
+  if (!sId) {
+    closeBrowserTakeoverModal();
+    return;
+  }
+  browserTakeoverState.busy = true;
+  renderBrowserTakeoverModal();
+  try {
+    await edgeRelayAwareFetch(resolveBrowserTakeoverApiUrl(encodeURIComponent(sId)), {
+      method: "DELETE",
+      headers: edgeAuthHeaders(),
+    });
+  } catch {}
+  browserTakeoverState.busy = false;
+  browserTakeoverState.session = null;
+  closeBrowserTakeoverModal();
+  if (activeMode === "tasks") await refreshTasksData();
+}
+
+function initBrowserTakeoverModalListeners() {
+  if (takeoverListenersInited) return;
+  takeoverListenersInited = true;
+  const bind = (id, fn) => {
+    const el = document.getElementById(id);
+    if (el) el.onclick = fn;
+  };
+  bind("takeoverCloseBtn", () => closeBrowserTakeoverModal());
+  bind("takeoverRefreshBtn", () => void refreshTakeoverSessionState());
+  bind("takeoverSendInputBtn", () => void submitTakeoverMaskedInput());
+  bind("takeoverEnterBtn", () => void submitTakeoverHumanAction({ action: "press_enter" }));
+  bind("takeoverHandbackBtn", () => void handBackTakeoverSession());
+  bind("takeoverTerminateBtn", () => void closeAndTerminateTakeoverSession());
+  const maskBtn = document.getElementById("takeoverMaskToggleBtn");
+  const typeInp = document.getElementById("takeoverTypeInput");
+  if (maskBtn && typeInp) {
+    maskBtn.onclick = () => {
+      const masked = typeInp.type === "password";
+      typeInp.type = masked ? "text" : "password";
+      maskBtn.textContent = masked ? "Hide" : "Show";
+      maskBtn.setAttribute("aria-pressed", masked ? "false" : "true");
+    };
+    typeInp.addEventListener("keydown", ev => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        void submitTakeoverMaskedInput();
+      }
+    });
+  }
+  const backdrop = document.getElementById("browserTakeoverModal");
+  if (backdrop) {
+    backdrop.addEventListener("click", ev => {
+      if (ev.target === backdrop) closeBrowserTakeoverModal();
+    });
+  }
 }
 
 function setNodeLeaseNotice(msg = "", kind = "info") {
@@ -19547,11 +20120,14 @@ renderJourney();
 refreshStudioNavBadge();
 syncKeysNavBadge();
 initAuthWorkspaceModalListeners();
+initBrowserTakeoverModalListeners();
 initPwaLifecycle();
 updateTopbarAuthBadge();
 
 try {
   const urlParams = new URLSearchParams(window.location.search || "");
+  const takeoverSession = urlParams.get("takeoverSession");
+  const takeoverRunId = urlParams.get("runId") || "";
   const reqMode = urlParams.get("mode");
   if (reqMode && ["tutor", "tasks", "make", "studio", "packs", "search", "semantic", "journey", "audio", "keys"].includes(reqMode)) {
     const reqThread = urlParams.get("thread");
@@ -19560,6 +20136,10 @@ try {
       if (threads.some(t => t.id === reqThread)) saveProjectThreads(threads, reqThread);
     }
     switchMode(reqMode);
+  }
+  if (takeoverSession) {
+    if (!reqMode) switchMode("tasks");
+    void openBrowserTakeoverModal(takeoverSession, takeoverRunId);
   }
 } catch {}
 

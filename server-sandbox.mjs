@@ -32,7 +32,7 @@ export function normalizeWorkspaceId(raw = '') {
   return clean || DEFAULT_WORKSPACE_ID;
 }
 
-function buildSanitizedEnv(wsRootReal) {
+function buildSanitizedEnv(wsRootReal, proxyEnv = null) {
   const tmpDir = path.join(wsRootReal, '.tmp');
   try {
     if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
@@ -46,7 +46,23 @@ function buildSanitizedEnv(wsRootReal) {
     PYTHONNOUSERSITE: '1',
     PYTHONDONTWRITEBYTECODE: '1',
     NODE_NO_WARNINGS: '1',
+    ...(proxyEnv && typeof proxyEnv === 'object' ? proxyEnv : {}),
   };
+}
+
+const RESTRICTED_BROWSER_PROFILE_PATTERNS = [
+  /\/var\/lib\/browser-profiles/i,
+  /aikb-browser-profiles/i,
+  /browser-profiles/i,
+  /user-data-dir/i,
+];
+
+export function isRestrictedBrowserProfileArg(rawArg = '') {
+  const str = String(rawArg || '').trim();
+  if (!str) return false;
+  const envProfiles = String(process.env.AIKB_BROWSER_PROFILES_DIR || '').trim();
+  if (envProfiles && str.includes(envProfiles)) return true;
+  return RESTRICTED_BROWSER_PROFILE_PATTERNS.some(re => re.test(str));
 }
 
 function listFilesRecursive(baseReal, currentDir = baseReal, relPrefix = '', out = [], limit = 200) {
@@ -167,6 +183,7 @@ export function createExpressSandboxRuntime({
   idleTtlMs = DEFAULT_IDLE_TTL_MS,
   pythonBin = process.env.AIKB_PYTHON_BIN || 'python3',
   nodeBin = process.execPath || 'node',
+  getProxyEnv = null,
 } = {}) {
   const leases = new Map();
 
@@ -187,11 +204,22 @@ export function createExpressSandboxRuntime({
     if (!targetReal.startsWith(baseReal + path.sep)) {
       throw new Error('Workspace realpath escapes base directory.');
     }
-    const artifactsDir = path.join(targetReal, 'artifacts');
-    if (!fs.existsSync(artifactsDir)) {
-      fs.mkdirSync(artifactsDir, { recursive: true });
+    for (const sub of ['artifacts', path.join('handoff', 'downloads'), path.join('handoff', 'uploads')]) {
+      const subDir = path.join(targetReal, sub);
+      if (!fs.existsSync(subDir)) {
+        fs.mkdirSync(subDir, { recursive: true });
+      }
     }
     return { id, rootReal: targetReal };
+  };
+
+  const getHandoffDirs = (workspaceId = DEFAULT_WORKSPACE_ID) => {
+    const { id, rootReal } = resolveWorkspaceRoot(workspaceId);
+    return {
+      workspaceId: id,
+      downloadsDir: path.join(rootReal, 'handoff', 'downloads'),
+      uploadsDir: path.join(rootReal, 'handoff', 'uploads'),
+    };
   };
 
   const resolveSafeTarget = (rootReal, relPath, { allowEmpty = false, mustExistParent = false } = {}) => {
@@ -360,8 +388,11 @@ export function createExpressSandboxRuntime({
       ? cwdInfo.absPath
       : rootReal;
 
-    // Validate path-like args stay strictly within workspace
+    // Validate path-like args stay strictly within workspace & isolated from browser profiles
     for (const arg of checked.args) {
+      if (isRestrictedBrowserProfileArg(arg)) {
+        return { ok: false, error: `Browser profile path access blocked: "${arg.slice(0, 60)}"` };
+      }
       if (arg.startsWith('-')) continue;
       if (arg.includes('/') && !arg.startsWith('http')) {
         const cleanArg = normalizeWorkspaceRelPath(arg, { allowEmpty: true });
@@ -377,7 +408,8 @@ export function createExpressSandboxRuntime({
         ? nodeBin
         : checked.command;
 
-    const env = buildSanitizedEnv(rootReal);
+    const proxyEnv = typeof getProxyEnv === 'function' ? getProxyEnv() : null;
+    const env = buildSanitizedEnv(rootReal, proxyEnv);
     touchLease(id, 'warm');
     const out = await runSubprocess({
       command: commandBin,
@@ -458,7 +490,8 @@ export function createExpressSandboxRuntime({
         fs.writeFileSync(tmpRunnerPath, jsWrapper, 'utf8');
       }
 
-      const env = buildSanitizedEnv(rootReal);
+      const proxyEnv = typeof getProxyEnv === 'function' ? getProxyEnv() : null;
+      const env = buildSanitizedEnv(rootReal, proxyEnv);
       const args = normalizedLang === 'python' ? ['-I', tmpRunnerPath] : [tmpRunnerPath];
       const bin = normalizedLang === 'python' ? pythonBin : nodeBin;
       const runOut = await runSubprocess({
@@ -630,6 +663,7 @@ export function createExpressSandboxRuntime({
 
   return {
     ensureWorkspace,
+    getHandoffDirs,
     exec,
     runCode,
     listFiles,

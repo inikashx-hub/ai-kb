@@ -237,6 +237,134 @@ export function extractReadableHtmlDocument(rawHtml = '', baseUrl = '', maxChars
   };
 }
 
+export const INTERACTIVE_AX_ROLES = new Set([
+  'button',
+  'link',
+  'textbox',
+  'searchbox',
+  'combobox',
+  'listbox',
+  'option',
+  'checkbox',
+  'radio',
+  'switch',
+  'tab',
+  'menuitem',
+  'menuitemcheckbox',
+  'menuitemradio',
+  'slider',
+  'spinbutton',
+]);
+
+function readAxProperty(node = {}, propName = '') {
+  for (const prop of Array.isArray(node?.properties) ? node.properties : []) {
+    if (prop?.name === propName) return prop?.value?.value;
+  }
+  return undefined;
+}
+
+/**
+ * Convert CDP `Accessibility.getFullAXTree` nodes into numbered Set-of-Mark (SoM)
+ * interactive targets that span Shadow DOM, React div[role="button"], and cross-frame controls.
+ */
+export function extractAxTreeInteractiveElements(axNodes = [], { maxElements = 48 } = {}) {
+  const elements = [];
+  const bySomId = new Map();
+  const seenBackendIds = new Set();
+  const cap = Math.max(4, Math.min(120, Number(maxElements) || 48));
+
+  for (const node of Array.isArray(axNodes) ? axNodes : []) {
+    if (elements.length >= cap) break;
+    if (!node || node.ignored) continue;
+    const role = String(node?.role?.value || '').trim().toLowerCase();
+    if (!INTERACTIVE_AX_ROLES.has(role)) continue;
+    if (readAxProperty(node, 'disabled') === true || readAxProperty(node, 'hidden') === true) continue;
+
+    const backendNodeId = Number(node.backendDOMNodeId || 0);
+    if (!Number.isInteger(backendNodeId) || backendNodeId <= 0) continue;
+    if (seenBackendIds.has(backendNodeId)) continue;
+    seenBackendIds.add(backendNodeId);
+
+    const rawName = String(node?.name?.value || '').trim().replace(/\s+/g, ' ');
+    const rawValue = String(node?.value?.value || '').trim().replace(/\s+/g, ' ');
+    const somId = elements.length + 1;
+    const isPassword = Boolean(readAxProperty(node, 'protected'));
+    const safeLabel = (rawName || (isPassword ? 'Password input' : role)).slice(0, 120);
+    const entry = {
+      somId,
+      backendNodeId,
+      frameId: String(node.frameId || ''),
+      role,
+      tag: role,
+      type: isPassword ? 'password' : role,
+      label: safeLabel,
+      ...(rawValue && !isPassword ? { valuePreview: rawValue.slice(0, 60) } : {}),
+      selector: `[data-aikb-som="${somId}"]`,
+    };
+    elements.push(entry);
+    bySomId.set(somId, entry);
+  }
+
+  return { elements, bySomId };
+}
+
+/**
+ * Resolve `somId`, `#somId`, `som:N`, `backendNodeId`, or CSS `selector` for `web_interactive_step`.
+ */
+export function resolveInteractiveTargetSpec(args = {}, elements = []) {
+  const list = Array.isArray(elements) ? elements : [];
+  const rawSom = args?.somId;
+  let somId = Number.isInteger(Number(rawSom)) && Number(rawSom) > 0 ? Number(rawSom) : 0;
+  let backendNodeId = Number.isInteger(Number(args?.backendNodeId)) && Number(args?.backendNodeId) > 0
+    ? Number(args.backendNodeId)
+    : 0;
+  let selector = String(args?.selector || '').trim();
+
+  if (!somId && selector) {
+    const m = selector.match(/^(?:som:|#som-|@)(\d+)$/i);
+    if (m) somId = Number(m[1]);
+  }
+  if (somId > 0 && !backendNodeId) {
+    const hit = list.find(el => Number(el?.somId) === somId);
+    if (hit?.backendNodeId) backendNodeId = Number(hit.backendNodeId);
+    if (hit?.selector && !selector) selector = hit.selector;
+  }
+  return { somId, backendNodeId, selector };
+}
+
+/**
+ * Detect whether a loaded page looks like a login, OTP, 2FA, or SSO checkpoint
+ * that requires pausing an autonomous run for human "Take Control".
+ */
+export function detectLoginOr2faWall({ url = '', title = '', textMarkdown = '', interactiveElements = [] } = {}) {
+  const urlStr = String(url || '').toLowerCase();
+  const titleStr = String(title || '').toLowerCase();
+  const bodyStr = String(textMarkdown || '').slice(0, 4000).toLowerCase();
+  const els = Array.isArray(interactiveElements) ? interactiveElements : [];
+
+  const hasPasswordField = els.some(
+    el => String(el?.type || '').toLowerCase() === 'password' || /password/i.test(String(el?.label || el?.selector || ''))
+  );
+  const urlLooksAuth = /\/(?:login|signin|sign-in|auth|oauth|sso|verify|otp|2fa|challenge)\b|accounts\.google\.com/i.test(urlStr);
+  const textLooks2fa = /(?:two-factor|2fa|verification code|enter otp|one-time password|authenticator app|confirm your identity|security check|captcha)/i.test(
+    `${titleStr}\n${bodyStr}`
+  );
+  const textLooksSignIn = /(?:sign in to continue|log in to continue|enter your password|session expired.*sign in)/i.test(
+    `${titleStr}\n${bodyStr}`
+  );
+
+  if (textLooks2fa) {
+    return { detected: true, reason: '2fa_or_verification_prompt' };
+  }
+  if (hasPasswordField && (urlLooksAuth || textLooksSignIn)) {
+    return { detected: true, reason: 'login_wall_password_prompt' };
+  }
+  if (urlLooksAuth && textLooksSignIn) {
+    return { detected: true, reason: 'sso_login_wall' };
+  }
+  return { detected: false, reason: '' };
+}
+
 // ---------------------------------------------------------------------------
 // Gemini Function Declarations, [W#] Citations & HITL Browser Approval
 // ---------------------------------------------------------------------------
@@ -259,17 +387,20 @@ const WEB_RUNNER_TOOL_DEFS = [
   {
     name: 'web_interactive_step',
     accessLevel: 'write',
-    description: '[HITL GATED — requires user approval] Perform a single interactive browser step (click, fill, select, submit) on a public web page using a selector.',
+    description: '[HITL GATED — requires user approval] Perform a single interactive browser step (click, fill, select, submit) on a public web page using a Set-of-Mark somId (#id), CDP backendNodeId, or CSS selector.',
     parameters: {
       type: 'OBJECT',
       properties: {
         url: { type: 'STRING', description: 'Public URL of the web page.' },
         action: { type: 'STRING', enum: ['click', 'fill', 'select', 'submit'], description: 'Browser interaction type.' },
-        selector: { type: 'STRING', description: 'Target CSS selector from web_browse_extract.' },
+        selector: { type: 'STRING', description: 'Target CSS selector or "som:<id>" from web_browse_extract.' },
+        somId: { type: 'INTEGER', description: 'Set-of-Mark numbered target ID (e.g. 1, 2) from AXTree overlay.' },
+        backendNodeId: { type: 'INTEGER', description: 'Stable CDP backendDOMNodeId across Shadow DOM and iframes.' },
+        sessionId: { type: 'STRING', description: 'Optional persistent BrowserSessionRuntime session ID.' },
         value: { type: 'STRING', description: 'Input or option value (for fill/select).' },
         submitConfirm: { type: 'BOOLEAN', description: 'Must be true when submitting a form.' },
       },
-      required: ['url', 'action', 'selector'],
+      required: ['url', 'action'],
     },
   },
 ];

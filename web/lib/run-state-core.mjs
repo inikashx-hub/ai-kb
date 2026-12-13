@@ -26,7 +26,8 @@ export const SANDBOX_MODES = new Set(['cloud_vm', 'browser_tier0']);
 export const DEFAULT_SANDBOX_MODE = 'cloud_vm';
 export const DEFAULT_MAX_RUN_STEPS = 16;
 export const MAX_ALLOWED_RUN_STEPS = 24;
-export const DEFAULT_RUN_SLICE_ROUNDS = 3;
+export const DEFAULT_RUN_SLICE_ROUNDS = 2;
+export const DEFAULT_WORKER_ALARM_DELAY_MS = 50;
 
 const ALLOWED_TRANSITIONS = new Map([
   ['queued', new Set(['running', 'cancelled', 'failed'])],

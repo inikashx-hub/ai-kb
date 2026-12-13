@@ -35,6 +35,13 @@ function serializePublicJob(job) {
     traceSteps: (job.traceSteps || []).map(s => ({ ...s })),
     addedSources: job.addedSources.map(s => ({ ...s })),
     pendingToolAction: job.pendingToolAction ? { ...job.pendingToolAction } : null,
+    checkpoint: job.checkpoint ? {
+      round: Number(job.checkpoint.round || 0),
+      maxRounds: Number(job.checkpoint.maxRounds || 16),
+      model: String(job.checkpoint.model || ""),
+      taintedReasons: Array.isArray(job.checkpoint.taintedReasons) ? [...job.checkpoint.taintedReasons] : [],
+      checkpointedAt: String(job.checkpoint.checkpointedAt || ""),
+    } : null,
     memoryTainted: Boolean(job.memoryTainted),
     taintReason: String(job.taintReason || ""),
     error: job.error,
@@ -92,6 +99,7 @@ export function createBackgroundJobStore({
         added_sources_json TEXT NOT NULL,
         pending_tool_json TEXT NOT NULL DEFAULT '',
         paused_state_json TEXT NOT NULL DEFAULT '',
+        checkpoint_json TEXT NOT NULL DEFAULT '',
         error TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -99,12 +107,17 @@ export function createBackgroundJobStore({
       );
     `);
 
+    const cols = sqliteDb.prepare("PRAGMA table_info(background_jobs)").all();
+    if (!cols.some(c => c.name === "checkpoint_json")) {
+      sqliteDb.exec("ALTER TABLE background_jobs ADD COLUMN checkpoint_json TEXT NOT NULL DEFAULT ''");
+    }
+
     stmtUpsert = sqliteDb.prepare(`
       INSERT INTO background_jobs (
         job_id, kind, status, text, model_used, effective_thinking_level, fallback_from,
         requested_thinking_level, tool_calls_json, trace_steps_json, added_sources_json,
-        pending_tool_json, paused_state_json, error, created_at, updated_at, updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        pending_tool_json, paused_state_json, checkpoint_json, error, created_at, updated_at, updated_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(job_id) DO UPDATE SET
         kind = excluded.kind,
         status = excluded.status,
@@ -118,6 +131,7 @@ export function createBackgroundJobStore({
         added_sources_json = excluded.added_sources_json,
         pending_tool_json = excluded.pending_tool_json,
         paused_state_json = excluded.paused_state_json,
+        checkpoint_json = excluded.checkpoint_json,
         error = excluded.error,
         updated_at = excluded.updated_at,
         updated_at_ms = excluded.updated_at_ms
@@ -142,6 +156,7 @@ export function createBackgroundJobStore({
         JSON.stringify(job.addedSources || []),
         job.pendingToolAction ? JSON.stringify(job.pendingToolAction) : "",
         job.pausedLoopState ? JSON.stringify(job.pausedLoopState) : "",
+        job.checkpoint ? JSON.stringify(job.checkpoint) : "",
         job.error || "",
         job.createdAt,
         job.updatedAt,
@@ -173,26 +188,36 @@ export function createBackgroundJobStore({
         let updatedAtMs = Number(r.updated_at_ms) || now;
         let pendingToolAction = safeJsonParse(r.pending_tool_json, null);
         let pausedLoopState = safeJsonParse(r.paused_state_json, null);
+        const checkpoint = safeJsonParse(r.checkpoint_json, null);
         let toolCalls = safeJsonParse(r.tool_calls_json, []);
         const traceSteps = safeJsonParse(r.trace_steps_json, []);
         const addedSources = safeJsonParse(r.added_sources_json, []);
         if (!Array.isArray(toolCalls)) toolCalls = [];
 
-        // Live in-flight streams cannot outlive a crashed/restarted Express process,
-        // but waiting_approval HITL pauses preserve full state cleanly across restarts.
+        // Hydrate interrupted running jobs from their last per-round checkpoint instead of failing them.
         if (status === "running") {
-          status = "error";
-          error = error || "Interrupted by server restart before completion.";
-          updatedAtMs = now;
-          updatedAt = new Date(now).toISOString();
-          pendingToolAction = null;
-          pausedLoopState = null;
-          toolCalls = toolCalls.map(t =>
-            t.status === "running" || t.status === "waiting_approval" ? { ...t, status: "error" } : t
-          );
+          if (checkpoint && typeof checkpoint === "object" && Array.isArray(checkpoint.loopContents)) {
+            status = "paused_resumable";
+            updatedAtMs = now;
+            updatedAt = new Date(now).toISOString();
+            pausedLoopState = checkpoint;
+            toolCalls = toolCalls.map(t =>
+              t.status === "running" ? { ...t, status: "done" } : t
+            );
+          } else {
+            status = "error";
+            error = error || "Interrupted by server restart before completion.";
+            updatedAtMs = now;
+            updatedAt = new Date(now).toISOString();
+            pendingToolAction = null;
+            pausedLoopState = null;
+            toolCalls = toolCalls.map(t =>
+              t.status === "running" || t.status === "waiting_approval" ? { ...t, status: "error" } : t
+            );
+          }
         }
 
-        const isActive = status === "waiting_approval";
+        const isActive = status === "waiting_approval" || status === "paused_resumable" || status === "paused_browser_takeover";
         if (!isActive && now - updatedAtMs > ttl) {
           deleteJobFromDb(jobId);
           continue;
@@ -212,6 +237,9 @@ export function createBackgroundJobStore({
           addedSources: Array.isArray(addedSources) ? addedSources : [],
           pendingToolAction,
           pausedLoopState,
+          checkpoint: checkpoint && typeof checkpoint === "object" ? checkpoint : null,
+          memoryTainted: Boolean(checkpoint?.taintedReasons?.length),
+          taintReason: Array.isArray(checkpoint?.taintedReasons) ? checkpoint.taintedReasons.join("; ").slice(0, 180) : "",
           error,
           createdAt: String(r.created_at || updatedAt),
           updatedAt,
@@ -219,7 +247,7 @@ export function createBackgroundJobStore({
           abortController: new AbortController(),
         };
         jobs.set(jobId, hydrated);
-        if (status === "error" && r.status === "running") {
+        if ((status === "error" || status === "paused_resumable") && r.status === "running") {
           persistJob(hydrated);
         }
       }
@@ -228,7 +256,8 @@ export function createBackgroundJobStore({
 
   hydrateFromDb();
 
-  const isActiveStatus = status => status === "running" || status === "waiting_approval";
+  const isActiveStatus = status =>
+    status === "running" || status === "waiting_approval" || status === "paused_resumable" || status === "paused_browser_takeover";
 
   const pruneExpired = () => {
     const now = nowFn();
@@ -302,6 +331,7 @@ export function createBackgroundJobStore({
       addedSources: [],
       pendingToolAction: null,
       pausedLoopState: null,
+      checkpoint: null,
       memoryTainted: false,
       taintReason: "",
       error: "",
@@ -448,6 +478,22 @@ export function createBackgroundJobStore({
     return serializePublicJob(job);
   };
 
+  const checkpointJob = (jobId, checkpoint = null) => {
+    const id = normalizeBackgroundJobId(jobId);
+    const job = id ? jobs.get(id) : null;
+    if (!job || !isActiveStatus(job.status) || !checkpoint || typeof checkpoint !== "object") return null;
+    job.checkpoint = checkpoint;
+    if (checkpoint.model) job.modelUsed = String(checkpoint.model).slice(0, 80);
+    if (checkpoint.thinkingLevel) job.effectiveThinkingLevel = String(checkpoint.thinkingLevel).slice(0, 24);
+    if (Array.isArray(checkpoint.taintedReasons) && checkpoint.taintedReasons.length > 0) {
+      job.memoryTainted = true;
+      job.taintReason = Array.from(new Set(checkpoint.taintedReasons)).join("; ").slice(0, 180);
+    }
+    touch(job);
+    persistJob(job);
+    return serializePublicJob(job);
+  };
+
   const pauseJobForApproval = (jobId, { pendingToolAction = null, pausedLoopState = null, meta = null } = {}) => {
     const id = normalizeBackgroundJobId(jobId);
     const job = id ? jobs.get(id) : null;
@@ -465,11 +511,31 @@ export function createBackgroundJobStore({
     return serializePublicJob(job);
   };
 
+  const pauseJobForBrowserTakeover = (jobId, { pendingToolAction = null, checkpoint = null, meta = null } = {}) => {
+    const id = normalizeBackgroundJobId(jobId);
+    const job = id ? jobs.get(id) : null;
+    if (!job || job.status !== "running") return null;
+    if (meta && typeof meta === "object") {
+      if (meta.model) job.modelUsed = String(meta.model).slice(0, 80);
+      if (meta.fallbackFrom !== undefined) job.fallbackFrom = String(meta.fallbackFrom || "").slice(0, 80);
+      if (meta.thinkingLevel) job.effectiveThinkingLevel = String(meta.thinkingLevel).slice(0, 24);
+    }
+    job.status = "paused_browser_takeover";
+    job.pendingToolAction = pendingToolAction ? { ...pendingToolAction } : null;
+    if (checkpoint && typeof checkpoint === "object") {
+      job.checkpoint = { ...checkpoint };
+      job.pausedLoopState = { ...checkpoint };
+    }
+    touch(job);
+    persistJob(job);
+    return serializePublicJob(job);
+  };
+
   const resumeJobFromPause = (jobId, abortController = null) => {
     const id = normalizeBackgroundJobId(jobId);
     const job = id ? jobs.get(id) : null;
-    if (!job || job.status !== "waiting_approval") return null;
-    const pausedLoopState = job.pausedLoopState;
+    if (!job || (job.status !== "waiting_approval" && job.status !== "paused_resumable" && job.status !== "paused_browser_takeover")) return null;
+    const pausedLoopState = job.pausedLoopState || job.checkpoint;
     job.status = "running";
     job.pendingToolAction = null;
     job.pausedLoopState = null;
@@ -477,6 +543,20 @@ export function createBackgroundJobStore({
     touch(job);
     persistJob(job);
     return { job: serializePublicJob(job), pausedLoopState };
+  };
+
+  const getResumableJobs = () => {
+    const out = [];
+    for (const job of jobs.values()) {
+      if (job.status === "paused_resumable" && (job.checkpoint || job.pausedLoopState)) {
+        out.push({
+          jobId: job.jobId,
+          checkpoint: job.checkpoint || job.pausedLoopState,
+          job: serializePublicJob(job),
+        });
+      }
+    }
+    return out;
   };
 
   const finishJob = (jobId, finalMeta = null) => {
@@ -549,8 +629,11 @@ export function createBackgroundJobStore({
     upsertToolEvent,
     upsertTraceStep,
     appendSources,
+    checkpointJob,
     pauseJobForApproval,
+    pauseJobForBrowserTakeover,
     resumeJobFromPause,
+    getResumableJobs,
     finishJob,
     failJob,
     cancelJob,
