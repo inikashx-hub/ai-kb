@@ -466,6 +466,7 @@
                 <button type="button" class="batch-btn" id="tutorClearMemBtn">Clear</button>
               </div>
             </div>
+            <div id="tutorMemQuarantineWrap" class="tutor-mem-quarantine hidden" aria-live="polite"></div>
           </div>
 
           <div class="tutor-panel">
@@ -665,6 +666,8 @@
         </div>
       </div>
 
+      <div id="tasksQuotaBanner" class="card duet-quota-bar hidden" aria-live="polite"></div>
+
       <div class="duet-view-toolbar">
         <div class="segmented" id="tasksFilterTabs" role="tablist" aria-label="Filter task queue">
           <button type="button" class="seg-btn active" data-tasks-filter="all" role="tab" aria-selected="true">All</button>
@@ -776,6 +779,30 @@
             <select id="makeRoutineScopeSelect">
               <option value="">Auto-Retrieve All Topics</option>
             </select>
+          </div>
+        </div>
+        <div class="duet-scope-group" id="makeRoutineScopeConnectors">
+          <div class="duet-scope-head">
+            <span class="meta"><strong>Allowed Tool Scope (Least Privilege)</strong></span>
+            <span class="meta">Leave all unchecked for full access, or restrict to checked connectors only.</span>
+          </div>
+          <div class="duet-scope-options">
+            <label class="duet-scope-option" for="makeScopeKb">
+              <input type="checkbox" id="makeScopeKb" name="makeRoutineConnector" value="kb" />
+              <span>Knowledge Base (<code>kb</code>)</span>
+            </label>
+            <label class="duet-scope-option" for="makeScopeWorkspace">
+              <input type="checkbox" id="makeScopeWorkspace" name="makeRoutineConnector" value="workspace" />
+              <span>Google Workspace (<code>workspace</code>)</span>
+            </label>
+            <label class="duet-scope-option" for="makeScopeWeb">
+              <input type="checkbox" id="makeScopeWeb" name="makeRoutineConnector" value="web" />
+              <span>Cloud Browser (<code>web</code>)</span>
+            </label>
+            <label class="duet-scope-option" for="makeScopeMcp">
+              <input type="checkbox" id="makeScopeMcp" name="makeRoutineConnector" value="mcp" />
+              <span>External MCP (<code>mcp</code>)</span>
+            </label>
           </div>
         </div>
         <label class="meta" for="makeRoutinePromptInput"><strong>Autonomous Goal Prompt</strong></label>

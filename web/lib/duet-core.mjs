@@ -741,6 +741,7 @@ export const ROUTINE_TEMPLATES = [
     targetRole: 'coordinator',
     notifyMode: 'always',
     topicScope: 'SBI PO 2027',
+    allowedConnectors: ['kb', 'workspace'],
     goalPrompt:
       'Review Weak Radar, recent mistakes, and any scheduled study events. Write a crisp 3-item action plan for today and save a concise summary note.',
   },
@@ -753,6 +754,7 @@ export const ROUTINE_TEMPLATES = [
     targetRole: 'quant',
     notifyMode: 'non_empty',
     topicScope: 'Quant & Reasoning',
+    allowedConnectors: ['kb'],
     goalPrompt:
       'Inspect recent errors and weak clusters in KB. Generate 5 high-yield timed practice drills with traps and step-by-step shortcuts.',
   },
@@ -765,6 +767,7 @@ export const ROUTINE_TEMPLATES = [
     targetRole: 'synthesizer',
     notifyMode: 'if_findings',
     topicScope: 'General Awareness',
+    allowedConnectors: ['kb', 'web'],
     goalPrompt:
       'Scan the latest General Awareness and RBI/banking packs in the KB. Highlight only actionable updates and quiz me on 3 testable facts.',
   },
@@ -777,6 +780,7 @@ export const ROUTINE_TEMPLATES = [
     targetRole: 'coordinator',
     notifyMode: 'if_findings',
     topicScope: 'Schedule & Prep',
+    allowedConnectors: ['kb', 'workspace'],
     goalPrompt:
       'Read workspace/schedule_digest.json or calendar context if present, align today’s SBI PO focus block, and queue a 25-minute starter drill.',
   },
@@ -847,9 +851,7 @@ export function normalizeRoutineRecord(input, nowMs = Date.now()) {
   )
     ? String(input.notifyMode).toLowerCase()
     : 'always';
-  const allowedConnectors = Array.isArray(input?.allowedConnectors)
-    ? input.allowedConnectors.map(s => String(s || '').trim()).filter(Boolean).slice(0, 12)
-    : [];
+  const allowedConnectors = normalizeAllowedConnectors(input?.allowedConnectors);
 
   const normalized = {
     id: id || `rtn_${Date.now().toString(36)}`,
@@ -1160,3 +1162,489 @@ export function summarizeTaskCounts(jobs = [], reminders = [], routines = []) {
     completed,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Least-Privilege Routine Connector Scoping & Rolling Quota Guard
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_CONNECTOR_SCOPES = [
+  { id: 'kb', label: 'Local Study KB', description: 'Search syllabus packs, Weak Radar & Topic Mastery' },
+  { id: 'workspace', label: 'Google Workspace', description: 'Calendar, Gmail, Tasks & Drive notes' },
+  { id: 'web', label: 'Web Browser', description: 'Public URL extraction & interactive steps' },
+  { id: 'mcp', label: 'MCP Connectors', description: 'Connected external MCP tools' },
+];
+
+export function normalizeAllowedConnectors(raw) {
+  const arr = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? raw.split(',').map(s => s.trim())
+      : [];
+  const out = [];
+  const seen = new Set();
+  for (const item of arr) {
+    const clean = String(item || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_:*.-]/g, '')
+      .slice(0, 64);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 16) break;
+  }
+  return out.includes('*') ? ['*'] : out;
+}
+
+export function isToolAllowedByConnectors(toolName = '', allowedConnectors = [], mcpBundle = null) {
+  const cleanName = String(toolName || '').trim();
+  if (!cleanName) return false;
+  const scope = normalizeAllowedConnectors(allowedConnectors);
+  if (!scope.length || scope.includes('*')) return true;
+
+  const scopeSet = new Set(scope);
+  if (scopeSet.has(cleanName.toLowerCase())) return true;
+
+  if (cleanName.startsWith('ws_')) {
+    return scopeSet.has('workspace') || scopeSet.has('workspace:*');
+  }
+  if (cleanName.startsWith('web_')) {
+    return scopeSet.has('web') || scopeSet.has('browser') || scopeSet.has('web:*');
+  }
+  if (cleanName.startsWith('mcp__')) {
+    if (scopeSet.has('mcp') || scopeSet.has('mcp:*')) return true;
+    const mcpEntry = mcpBundle?.toolLookup?.get?.(cleanName);
+    const serverId = String(
+      mcpEntry?.connector?.id || mcpEntry?.connectorRow?.id || cleanName.split('__')[1] || ''
+    )
+      .trim()
+      .toLowerCase();
+    if (!serverId) return false;
+    return scopeSet.has(`mcp:${serverId}`) || scopeSet.has(serverId);
+  }
+  return scopeSet.has('kb') || scopeSet.has('kb:*');
+}
+
+export function filterToolDeclarationsByScope({
+  allowedConnectors = [],
+  kbDeclarations = [],
+  workspaceDeclarations = [],
+  webDeclarations = [],
+  mcpBundle = { declarations: [], toolLookup: new Map() },
+} = {}) {
+  const scope = normalizeAllowedConnectors(allowedConnectors);
+  const unrestricted = !scope.length || scope.includes('*');
+  if (unrestricted) {
+    return {
+      scope,
+      unrestricted: true,
+      kbDeclarations: Array.isArray(kbDeclarations) ? kbDeclarations : [],
+      workspaceDeclarations: Array.isArray(workspaceDeclarations) ? workspaceDeclarations : [],
+      webDeclarations: Array.isArray(webDeclarations) ? webDeclarations : [],
+      mcpBundle: mcpBundle || { declarations: [], toolLookup: new Map() },
+      allDeclarations: [
+        ...(Array.isArray(kbDeclarations) ? kbDeclarations : []),
+        ...(Array.isArray(workspaceDeclarations) ? workspaceDeclarations : []),
+        ...(Array.isArray(webDeclarations) ? webDeclarations : []),
+        ...(Array.isArray(mcpBundle?.declarations) ? mcpBundle.declarations : []),
+      ],
+    };
+  }
+
+  const nextKb = (Array.isArray(kbDeclarations) ? kbDeclarations : []).filter(d =>
+    isToolAllowedByConnectors(d?.name, scope, mcpBundle)
+  );
+  const nextWs = (Array.isArray(workspaceDeclarations) ? workspaceDeclarations : []).filter(d =>
+    isToolAllowedByConnectors(d?.name, scope, mcpBundle)
+  );
+  const nextWeb = (Array.isArray(webDeclarations) ? webDeclarations : []).filter(d =>
+    isToolAllowedByConnectors(d?.name, scope, mcpBundle)
+  );
+  const nextMcpDecls = (Array.isArray(mcpBundle?.declarations) ? mcpBundle.declarations : []).filter(d =>
+    isToolAllowedByConnectors(d?.name, scope, mcpBundle)
+  );
+  const nextLookup = new Map();
+  if (mcpBundle?.toolLookup instanceof Map) {
+    for (const [k, v] of mcpBundle.toolLookup.entries()) {
+      if (isToolAllowedByConnectors(k, scope, mcpBundle)) {
+        nextLookup.set(k, v);
+      }
+    }
+  }
+
+  return {
+    scope,
+    unrestricted: false,
+    kbDeclarations: nextKb,
+    workspaceDeclarations: nextWs,
+    webDeclarations: nextWeb,
+    mcpBundle: { declarations: nextMcpDecls, toolLookup: nextLookup },
+    allDeclarations: [...nextKb, ...nextWs, ...nextWeb, ...nextMcpDecls],
+  };
+}
+
+export const DEFAULT_QUOTA_POLICY = {
+  window5hMs: 5 * 60 * 60 * 1000,
+  window24hMs: 24 * 60 * 60 * 1000,
+  max5hTotal: 120,
+  max24hTotal: 480,
+  max5hAutonomous: 30,
+  max24hAutonomous: 96,
+  softWarnRatio: 0.7,
+  throttleRatio: 0.9,
+};
+
+export function normalizeQuotaLog(rawEvents = [], nowMs = Date.now(), window24hMs = DEFAULT_QUOTA_POLICY.window24hMs) {
+  const cutoff = Number(nowMs) - Math.max(60_000, Number(window24hMs) || DEFAULT_QUOTA_POLICY.window24hMs);
+  const arr = Array.isArray(rawEvents) ? rawEvents : [];
+  const out = [];
+  for (const ev of arr) {
+    if (!ev || typeof ev !== 'object') continue;
+    const ts = Number(ev.ts || 0);
+    if (!Number.isFinite(ts) || ts < cutoff || ts > Number(nowMs) + 60_000) continue;
+    out.push({
+      ts: Math.trunc(ts),
+      kind: ev.kind === 'autonomous' ? 'autonomous' : 'interactive',
+      model: String(ev.model || '').slice(0, 64),
+      routineId: String(ev.routineId || '').slice(0, 48),
+      role: String(ev.role || '').slice(0, 24),
+    });
+  }
+  out.sort((a, b) => a.ts - b.ts);
+  return out.slice(-600);
+}
+
+export function recordQuotaEventToLog(rawEvents = [], evt = {}, nowMs = Date.now()) {
+  const list = normalizeQuotaLog(rawEvents, nowMs);
+  list.push({
+    ts: Math.trunc(Number(evt?.ts || nowMs)),
+    kind: evt?.kind === 'autonomous' ? 'autonomous' : 'interactive',
+    model: String(evt?.model || '').slice(0, 64),
+    routineId: String(evt?.routineId || '').slice(0, 48),
+    role: String(evt?.role || '').slice(0, 24),
+  });
+  return normalizeQuotaLog(list, nowMs);
+}
+
+export function summarizeQuotaUsage(rawEvents = [], policyInput = {}, nowMs = Date.now()) {
+  const policy = { ...DEFAULT_QUOTA_POLICY, ...(policyInput || {}) };
+  const events = normalizeQuotaLog(rawEvents, nowMs, policy.window24hMs);
+  const cut5h = Number(nowMs) - policy.window5hMs;
+
+  let used5hTotal = 0;
+  let used5hAutonomous = 0;
+  let used24hTotal = events.length;
+  let used24hAutonomous = 0;
+  let oldest5hTs = 0;
+
+  for (const ev of events) {
+    const isAuto = ev.kind === 'autonomous';
+    if (isAuto) used24hAutonomous += 1;
+    if (ev.ts >= cut5h) {
+      used5hTotal += 1;
+      if (isAuto) used5hAutonomous += 1;
+      if (!oldest5hTs || ev.ts < oldest5hTs) oldest5hTs = ev.ts;
+    }
+  }
+
+  const pct5hTotal = policy.max5hTotal > 0 ? used5hTotal / policy.max5hTotal : 0;
+  const pct24hTotal = policy.max24hTotal > 0 ? used24hTotal / policy.max24hTotal : 0;
+  const pct5hAutonomous = policy.max5hAutonomous > 0 ? used5hAutonomous / policy.max5hAutonomous : 0;
+  const pct24hAutonomous = policy.max24hAutonomous > 0 ? used24hAutonomous / policy.max24hAutonomous : 0;
+  const peakRatio = Math.max(pct5hTotal, pct24hTotal, pct5hAutonomous, pct24hAutonomous);
+
+  const allowAutonomous =
+    used5hAutonomous < policy.max5hAutonomous &&
+    used24hAutonomous < policy.max24hAutonomous &&
+    used5hTotal < policy.max5hTotal &&
+    used24hTotal < policy.max24hTotal;
+
+  let tier = 'nominal';
+  if (!allowAutonomous || peakRatio >= 1) tier = 'exhausted';
+  else if (peakRatio >= policy.throttleRatio) tier = 'throttled';
+  else if (peakRatio >= policy.softWarnRatio) tier = 'conserving';
+
+  return {
+    used5hTotal,
+    used5hAutonomous,
+    used5hInteractive: Math.max(0, used5hTotal - used5hAutonomous),
+    used24hTotal,
+    used24hAutonomous,
+    used24hInteractive: Math.max(0, used24hTotal - used24hAutonomous),
+    max5hTotal: policy.max5hTotal,
+    max24hTotal: policy.max24hTotal,
+    max5hAutonomous: policy.max5hAutonomous,
+    max24hAutonomous: policy.max24hAutonomous,
+    pct5hTotal: Math.min(1, Number(pct5hTotal.toFixed(3))),
+    pct5hAutonomous: Math.min(1, Number(pct5hAutonomous.toFixed(3))),
+    pct24hTotal: Math.min(1, Number(pct24hTotal.toFixed(3))),
+    pct24hAutonomous: Math.min(1, Number(pct24hAutonomous.toFixed(3))),
+    allowAutonomous,
+    tier,
+    nextReset5hMs: oldest5hTs ? oldest5hTs + policy.window5hMs : 0,
+    updatedAt: new Date(nowMs).toISOString(),
+  };
+}
+
+const THINKING_RANK = { LOW: 1, MEDIUM: 2, HIGH: 3, XHIGH: 4 };
+
+export function resolveQuotaAdaptiveThinking(
+  requestedLevel = 'HIGH',
+  quotaSummary = null,
+  { isAutonomous = false } = {}
+) {
+  const cleanReq = ['LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(String(requestedLevel || '').toUpperCase())
+    ? String(requestedLevel).toUpperCase()
+    : 'HIGH';
+  if (!quotaSummary || typeof quotaSummary !== 'object') {
+    return { effectiveRequestedLevel: cleanReq, throttled: false, reason: '' };
+  }
+
+  let capLevel = 'XHIGH';
+  let reason = '';
+  const autoPressure = Math.max(Number(quotaSummary.pct5hAutonomous || 0), Number(quotaSummary.pct24hAutonomous || 0));
+  const totalPressure = Math.max(Number(quotaSummary.pct5hTotal || 0), Number(quotaSummary.pct24hTotal || 0));
+
+  if (isAutonomous) {
+    if (autoPressure >= 0.9 || totalPressure >= 0.9) {
+      capLevel = 'LOW';
+      reason = 'Autonomous quota conservation (>=90%): stepped reasoning down to LOW.';
+    } else if (autoPressure >= 0.7 || totalPressure >= 0.7) {
+      capLevel = 'MEDIUM';
+      reason = 'Autonomous quota conservation (>=70%): stepped reasoning down to MEDIUM.';
+    }
+  } else if (totalPressure >= 0.9) {
+    capLevel = 'MEDIUM';
+    reason = 'Rolling quota conservation (>=90%): stepped reasoning down to MEDIUM.';
+  }
+
+  if (THINKING_RANK[cleanReq] > THINKING_RANK[capLevel]) {
+    return { effectiveRequestedLevel: capLevel, throttled: true, reason };
+  }
+  return { effectiveRequestedLevel: cleanReq, throttled: false, reason: '' };
+}
+
+// ---------------------------------------------------------------------------
+// P2: Asynchronous Outbox & Deliverables Queue (The 5th Always-On Primitive)
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_OUTBOX_LIMIT = 50;
+
+export function normalizeOutboxItem(raw = {}, nowIso = new Date().toISOString()) {
+  const cleanId = String(raw?.id || '').trim() ||
+    `ob_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const validKinds = ['brief', 'routine', 'synthesize', 'approval', 'followup', 'study', 'remediation'];
+  const kind = validKinds.includes(String(raw?.kind || '').toLowerCase())
+    ? String(raw.kind).toLowerCase()
+    : 'study';
+  const validStatus = ['unread', 'read', 'dismissed'];
+  const status = validStatus.includes(String(raw?.status || '').toLowerCase())
+    ? String(raw.status).toLowerCase()
+    : 'unread';
+  const validPriorities = ['urgent', 'normal', 'low'];
+  const priority = validPriorities.includes(String(raw?.priority || '').toLowerCase())
+    ? String(raw.priority).toLowerCase()
+    : 'normal';
+
+  const rawArtifacts = Array.isArray(raw?.artifacts) ? raw.artifacts : [];
+  const artifacts = rawArtifacts.slice(0, 6).map(a => {
+    const id = String(a?.id || '').trim().slice(0, 64);
+    const title = String(a?.title || (id ? 'Deliverable Artifact' : '')).trim().slice(0, 120);
+    const type = String(a?.type || 'markdown').slice(0, 32);
+    return { id, title, type };
+  }).filter(a => Boolean(a.id || a.title));
+
+  return {
+    id: cleanId.slice(0, 64),
+    kind,
+    title: String(raw?.title || 'Study Deliverable').slice(0, 140),
+    summary: String(raw?.summary || '').slice(0, 320),
+    threadId: String(raw?.threadId || '').slice(0, 80),
+    jobId: String(raw?.jobId || '').slice(0, 64),
+    routineId: String(raw?.routineId || '').slice(0, 48),
+    contentPreview: String(raw?.contentPreview || raw?.text || '').slice(0, 360),
+    artifacts,
+    status,
+    priority,
+    createdAt: String(raw?.createdAt || nowIso),
+    readAt: raw?.readAt ? String(raw.readAt) : (status === 'read' ? nowIso : null),
+  };
+}
+
+export function filterActiveOutboxItems(items = [], statusFilter = 'active') {
+  const list = (Array.isArray(items) ? items : []).map(i => normalizeOutboxItem(i));
+  if (statusFilter === 'unread') {
+    return list.filter(i => i.status === 'unread');
+  }
+  if (statusFilter === 'read') {
+    return list.filter(i => i.status === 'read');
+  }
+  if (statusFilter === 'dismissed') {
+    return list.filter(i => i.status === 'dismissed');
+  }
+  // 'active' means not dismissed (unread or read)
+  return list.filter(i => i.status !== 'dismissed');
+}
+
+export function buildOutboxDigestSummary(items = []) {
+  const unread = filterActiveOutboxItems(items, 'unread');
+  if (!unread.length) {
+    return { count: 0, text: 'No pending deliverables.', titles: [] };
+  }
+  const titles = unread.slice(0, 3).map(i => i.title);
+  const headline = unread.length === 1
+    ? `1 new study deliverable: "${titles[0]}"`
+    : `${unread.length} new study deliverables (${titles.slice(0, 2).join(', ')}${unread.length > 2 ? '…' : ''})`;
+  return {
+    count: unread.length,
+    text: headline,
+    titles,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// P2: Event Inbox & Proactive Agent Follow-Up Timer Engine
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_FOLLOWUP_DELAY_MIN = 60;
+export const MAX_FOLLOWUP_DELAY_MIN = 7 * 24 * 60; // 7 days
+
+export function normalizeFollowupItem(raw = {}, nowMs = Date.now()) {
+  const cleanId = String(raw?.id || '').trim() ||
+    `fu_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const delayMin = Math.max(1, Math.min(MAX_FOLLOWUP_DELAY_MIN, Number(raw?.delayMinutes || DEFAULT_FOLLOWUP_DELAY_MIN)));
+  const dueAtMs = Number.isFinite(Number(raw?.dueAtMs)) && Number(raw.dueAtMs) > 0
+    ? Math.trunc(Number(raw.dueAtMs))
+    : nowMs + delayMin * 60_000;
+  const validStatus = ['pending', 'running', 'completed', 'cancelled'];
+  const status = validStatus.includes(String(raw?.status || '').toLowerCase())
+    ? String(raw.status).toLowerCase()
+    : 'pending';
+
+  return {
+    id: cleanId.slice(0, 64),
+    threadId: String(raw?.threadId || 'thread-coordinator').slice(0, 80),
+    targetRole: String(raw?.targetRole || 'coordinator').slice(0, 24),
+    dueAtMs,
+    prompt: String(raw?.prompt || '').trim().slice(0, 2000),
+    reason: String(raw?.reason || 'Scheduled proactive check-in').slice(0, 200),
+    status,
+    createdAt: String(raw?.createdAt || new Date(nowMs).toISOString()),
+  };
+}
+
+export function isFollowupDue(followup, nowMs = Date.now()) {
+  if (!followup || typeof followup !== 'object') return false;
+  return followup.status === 'pending' && Number(followup.dueAtMs || 0) <= nowMs;
+}
+
+// ---------------------------------------------------------------------------
+// P2: Opt-In Local Companion Node Bridge (18-Hour Time-Bounded Authorization Lease)
+// ---------------------------------------------------------------------------
+
+export const LOCAL_NODE_DEFAULT_LEASE_MS = 18 * 60 * 60 * 1000; // 18 hours (Claude Duet GA specification)
+export const LOCAL_NODE_ALLOWED_PLATFORMS = ['darwin', 'linux', 'win32'];
+export const LOCAL_NODE_COMMAND_ALLOWLIST = new Set([
+  'git', 'npm', 'node', 'ls', 'pwd', 'cat', 'echo', 'grep', 'mkdir', 'touch', 'head', 'tail', 'stat'
+]);
+
+const DANGEROUS_COMMAND_PATTERNS = [
+  /\brm\s+-[rf]{1,2}\s+[/~]/i,
+  /\bcurl\b.{0,60}\|\s*(?:bash|sh|zsh)/i,
+  /\bwget\b.{0,60}\|\s*(?:bash|sh|zsh)/i,
+  /:()\{\s*:\|:&\s*\};:/, // fork bomb
+  /\bdd\s+if=.*of=\/dev\/(?:sd|hd|nvme)/i,
+  /\bmkfs\b/i,
+  /\bchmod\s+-[R\s]*777\s+[/~]/i,
+];
+
+export function createLocalNodeLease({
+  nodeId = '',
+  nodeName = 'My Mac',
+  platform = 'darwin',
+  capabilities = ['fs_read', 'terminal_exec'],
+  nowMs = Date.now(),
+  leaseMs = LOCAL_NODE_DEFAULT_LEASE_MS,
+} = {}) {
+  const cleanId = String(nodeId || '').trim() || `node_${randomTokenBase64Url(8).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12)}`;
+  const cleanPlatform = LOCAL_NODE_ALLOWED_PLATFORMS.includes(String(platform || '').toLowerCase())
+    ? String(platform).toLowerCase()
+    : 'darwin';
+  const cleanCapabilities = Array.isArray(capabilities)
+    ? capabilities.map(c => String(c).trim()).filter(Boolean).slice(0, 8)
+    : ['fs_read', 'terminal_exec'];
+
+  return {
+    nodeId: cleanId.slice(0, 48),
+    nodeName: String(nodeName || 'Companion Node').trim().slice(0, 64),
+    platform: cleanPlatform,
+    status: 'active',
+    capabilities: cleanCapabilities,
+    leaseExpiresAtMs: nowMs + Math.max(60_000, Number(leaseMs) || LOCAL_NODE_DEFAULT_LEASE_MS),
+    pairedAt: new Date(nowMs).toISOString(),
+    lastHeartbeatAt: new Date(nowMs).toISOString(),
+    leaseDurationMs: leaseMs,
+  };
+}
+
+export function evaluateLocalNodeLease(nodeState, nowMs = Date.now()) {
+  if (!nodeState || typeof nodeState !== 'object' || !nodeState.nodeId) {
+    return { valid: false, status: 'unpaired', remainingMs: 0, reason: 'No companion node paired.' };
+  }
+  if (nodeState.status === 'revoked') {
+    return { valid: false, status: 'revoked', remainingMs: 0, reason: 'Local companion node lease was revoked.' };
+  }
+  const exp = Number(nodeState.leaseExpiresAtMs || 0);
+  if (nowMs >= exp) {
+    return {
+      valid: false,
+      status: 'lease_expired',
+      remainingMs: 0,
+      reason: '18-hour companion node lease expired. Re-confirmation required.',
+    };
+  }
+  return {
+    valid: true,
+    status: 'active',
+    remainingMs: exp - nowMs,
+    reason: '',
+  };
+}
+
+export function validateLocalNodeCommand(commandInput = '', { allowDangerous = false } = {}) {
+  const cmd = String(commandInput || '').trim();
+  if (!cmd) return { safe: false, binary: '', requiresApproval: true, reason: 'Command cannot be empty.' };
+
+  for (const pat of DANGEROUS_COMMAND_PATTERNS) {
+    if (pat.test(cmd)) {
+      return {
+        safe: false,
+        binary: cmd.split(/\s+/)[0] || '',
+        requiresApproval: true,
+        isDangerous: true,
+        reason: 'Detected destructive command pattern.',
+      };
+    }
+  }
+
+  const parts = cmd.split(/\s+/);
+  const binary = parts[0]?.replace(/^.*[/\\]/, '').toLowerCase() || '';
+
+  if (!LOCAL_NODE_COMMAND_ALLOWLIST.has(binary)) {
+    return {
+      safe: false,
+      binary,
+      requiresApproval: true,
+      reason: `Command binary "${binary}" is outside default companion allowlist. Human confirmation required.`,
+    };
+  }
+
+  return {
+    safe: true,
+    binary,
+    requiresApproval: false,
+    reason: 'Approved command in allowlist.',
+  };
+}
+
+

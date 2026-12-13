@@ -1,6 +1,8 @@
 import fs from "fs";
 import path from "path";
+import crypto from "node:crypto";
 import { spawn } from "child_process";
+import { DatabaseSync } from "node:sqlite";
 import { makeThreadUid } from "./web/lib/project-core.mjs";
 import {
   classifyMcpToolAccess,
@@ -10,6 +12,67 @@ import {
   validateMcpEndpointUrl,
   validateStdioCommand,
 } from "./web/lib/mcp-core.mjs";
+
+const SEAL_PREFIX = "enc:v1:";
+
+function resolveMcpSealKeyBytes({ encryptionSecret = "", persistDir = "" } = {}) {
+  const envSecret = String(
+    encryptionSecret ||
+      process.env.MCP_ENCRYPTION_SECRET ||
+      process.env.WORKSPACE_AUTH_SECRET ||
+      process.env.SESSION_SIGNING_SECRET ||
+      ""
+  ).trim();
+  if (envSecret) {
+    return crypto.createHash("sha256").update(envSecret, "utf8").digest();
+  }
+  const keyFile = persistDir ? path.join(persistDir, ".mcp-seal.key") : "";
+  if (keyFile) {
+    try {
+      if (fs.existsSync(keyFile)) {
+        const existing = fs.readFileSync(keyFile, "utf8").trim();
+        if (/^[0-9a-f]{64}$/i.test(existing)) {
+          return Buffer.from(existing, "hex");
+        }
+      }
+      if (!fs.existsSync(persistDir)) fs.mkdirSync(persistDir, { recursive: true });
+      const rawHex = crypto.randomBytes(32).toString("hex");
+      fs.writeFileSync(keyFile, rawHex, { encoding: "utf8", mode: 0o600 });
+      return Buffer.from(rawHex, "hex");
+    } catch {}
+  }
+  return crypto.randomBytes(32);
+}
+
+function sealSecretObjectSync(obj, keyBytes) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", keyBytes, iv);
+  const plain = Buffer.from(JSON.stringify(obj), "utf8");
+  const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const combined = Buffer.concat([encrypted, tag]);
+  return `${SEAL_PREFIX}${iv.toString("base64")}:${combined.toString("base64")}`;
+}
+
+function unsealSecretObjectSync(sealed, keyBytes) {
+  if (typeof sealed !== "string" || !sealed.startsWith(SEAL_PREFIX)) return null;
+  const parts = sealed.split(":");
+  if (parts.length !== 4) return null;
+  try {
+    const iv = Buffer.from(parts[2], "base64");
+    const combined = Buffer.from(parts[3], "base64");
+    if (iv.length !== 12 || combined.length < 17) return null;
+    const ct = combined.subarray(0, combined.length - 16);
+    const tag = combined.subarray(combined.length - 16);
+    const decipher = crypto.createDecipheriv("aes-256-gcm", keyBytes, iv);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+    const parsed = JSON.parse(plain);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 const BUILTIN_STUDY_CONNECTOR_ID = "study-actions";
 
@@ -97,6 +160,22 @@ const BUILTIN_TOOLS = [
         topicScope: { type: "string", description: "Optional subject or topic scope" },
       },
       required: ["title", "goalPrompt"],
+    },
+  },
+  {
+    name: "schedule_duet_followup",
+    description: "Schedule a proactive agent follow-up run after delayMinutes (or at dueAtMs). Dispatches background agent check-in and queues a finished deliverable into Outbox.",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Agent prompt or instruction to execute during the follow-up" },
+        reason: { type: "string", description: "Reason for follow-up (e.g., 'Review Quant Sectional errors', 'Post-drill mock review')" },
+        delayMinutes: { type: "integer", description: "Minutes from now to trigger follow-up run (default 60, max 10080)" },
+        threadId: { type: "string", description: "Optional thread ID to run in (default 'thread-coordinator')" },
+        targetRole: { type: "string", description: "Agent role ('coordinator' or 'worker', default 'coordinator')" },
+      },
+      required: ["prompt"],
     },
   },
 ];
@@ -353,6 +432,30 @@ function executeBuiltinStudyTool(realRoot, toolName, args = {}, duetHooks = null
     return { content: [{ type: "text", text: `Routine specification captured for "${title}".` }] };
   }
 
+  if (toolName === "schedule_duet_followup") {
+    const prompt = String(args?.prompt || "").trim().slice(0, 2000);
+    if (!prompt) {
+      return { isError: true, content: [{ type: "text", text: "Followup prompt is required." }] };
+    }
+    const delayMinutes = Math.max(1, Math.min(10080, Number.parseInt(args?.delayMinutes ?? 60, 10) || 60));
+    const reason = String(args?.reason || "Scheduled proactive agent check-in").trim().slice(0, 200);
+    const threadId = String(args?.threadId || "thread-coordinator").trim().slice(0, 80);
+    const targetRole = String(args?.targetRole || "coordinator").trim().slice(0, 24);
+    if (duetHooks && typeof duetHooks.scheduleFollowup === "function") {
+      const fu = duetHooks.scheduleFollowup({
+        threadId,
+        targetRole,
+        delayMinutes,
+        prompt,
+        reason,
+      });
+      return {
+        content: [{ type: "text", text: `Scheduled autonomous agent follow-up "${reason}" in ${delayMinutes} min (id: ${fu?.id || "ok"}).` }],
+      };
+    }
+    return { content: [{ type: "text", text: `Queued agent follow-up "${reason}" in ${delayMinutes} min.` }] };
+  }
+
   return { isError: true, content: [{ type: "text", text: `Unknown built-in tool: ${toolName}` }] };
 }
 
@@ -557,12 +660,39 @@ export function createMcpRegistry({
   allowLocalhost = true,
   approvalTtlMs = 20 * 60 * 1000,
   duetHooks = null,
+  encryptionSecret = "",
+  approvalDbPath = "",
 } = {}) {
   const realRoot = fs.realpathSync(rootDir);
   const persistFile = path.resolve(realRoot, persistRelPath);
+  const sealKeyBytes = resolveMcpSealKeyBytes({
+    encryptionSecret,
+    persistDir: path.dirname(persistFile),
+  });
   const connectors = new Map();
   const pendingApprovals = new Map();
   let activeDuetHooks = duetHooks;
+
+  let approvalDb = null;
+  if (approvalDbPath) {
+    try {
+      if (approvalDbPath !== ":memory:") {
+        const dbDir = path.dirname(approvalDbPath);
+        if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
+      }
+      approvalDb = new DatabaseSync(approvalDbPath);
+      approvalDb.exec(`
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE IF NOT EXISTS pending_tool_approvals (
+          approval_id TEXT PRIMARY KEY,
+          state_json TEXT NOT NULL,
+          created_at_ms INTEGER NOT NULL
+        );
+      `);
+    } catch {
+      approvalDb = null;
+    }
+  }
 
   const buildDefaultBuiltin = () => ({
     id: BUILTIN_STUDY_CONNECTOR_ID,
@@ -579,24 +709,23 @@ export function createMcpRegistry({
     resources: BUILTIN_RESOURCES,
   });
 
-  const loadFromDisk = () => {
-    connectors.set(BUILTIN_STUDY_CONNECTOR_ID, buildDefaultBuiltin());
-    if (!fs.existsSync(persistFile)) return;
-    try {
-      const saved = JSON.parse(fs.readFileSync(persistFile, "utf8"));
-      if (saved?.builtin && typeof saved.builtin === "object") {
-        const cur = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
-        if (typeof saved.builtin.enabled === "boolean") cur.enabled = saved.builtin.enabled;
-        if (Array.isArray(saved.builtin.enabledRoles)) cur.enabledRoles = saved.builtin.enabledRoles;
-        if (saved.builtin.writePolicy === "deny" || saved.builtin.writePolicy === "ask") {
-          cur.writePolicy = saved.builtin.writePolicy;
-        }
-      }
-      for (const raw of Array.isArray(saved?.connectors) ? saved.connectors : []) {
-        if (!raw || !raw.id || raw.id === BUILTIN_STUDY_CONNECTOR_ID) continue;
-        connectors.set(raw.id, raw);
-      }
-    } catch {}
+  const stripSecretsForStorage = conn => {
+    const secrets = {
+      authToken: String(conn.authToken || ""),
+      headers: conn.headers && typeof conn.headers === "object" ? conn.headers : {},
+      envVars: conn.envVars && typeof conn.envVars === "object" ? conn.envVars : {},
+    };
+    const hasSecrets = Boolean(
+      secrets.authToken ||
+        Object.keys(secrets.headers).length > 0 ||
+        Object.keys(secrets.envVars).length > 0
+    );
+    const { authToken: _at, headers: _hdr, envVars: _env, encryptedSecrets: _es, ...rest } = conn;
+    return {
+      ...rest,
+      hasAuth: Boolean(hasSecrets),
+      ...(hasSecrets ? { encryptedSecrets: sealSecretObjectSync(secrets, sealKeyBytes) } : {}),
+    };
   };
 
   const persistToDisk = () => {
@@ -604,7 +733,9 @@ export function createMcpRegistry({
       const dir = path.dirname(persistFile);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const builtin = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
-      const custom = Array.from(connectors.values()).filter(c => c.id !== BUILTIN_STUDY_CONNECTOR_ID);
+      const custom = Array.from(connectors.values())
+        .filter(c => c.id !== BUILTIN_STUDY_CONNECTOR_ID)
+        .map(stripSecretsForStorage);
       fs.writeFileSync(
         persistFile,
         JSON.stringify(
@@ -621,6 +752,47 @@ export function createMcpRegistry({
         "utf8"
       );
     } catch {}
+  };
+
+  const loadFromDisk = () => {
+    connectors.set(BUILTIN_STUDY_CONNECTOR_ID, buildDefaultBuiltin());
+    if (!fs.existsSync(persistFile)) return;
+    let migratedPlaintext = false;
+    try {
+      const saved = JSON.parse(fs.readFileSync(persistFile, "utf8"));
+      if (saved?.builtin && typeof saved.builtin === "object") {
+        const cur = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
+        if (typeof saved.builtin.enabled === "boolean") cur.enabled = saved.builtin.enabled;
+        if (Array.isArray(saved.builtin.enabledRoles)) cur.enabledRoles = saved.builtin.enabledRoles;
+        if (saved.builtin.writePolicy === "deny" || saved.builtin.writePolicy === "ask") {
+          cur.writePolicy = saved.builtin.writePolicy;
+        }
+      }
+      for (const raw of Array.isArray(saved?.connectors) ? saved.connectors : []) {
+        if (!raw || !raw.id || raw.id === BUILTIN_STUDY_CONNECTOR_ID) continue;
+        const hydrated = { ...raw };
+        if (typeof hydrated.encryptedSecrets === "string" && hydrated.encryptedSecrets.startsWith(SEAL_PREFIX)) {
+          const decrypted = unsealSecretObjectSync(hydrated.encryptedSecrets, sealKeyBytes);
+          delete hydrated.encryptedSecrets;
+          if (decrypted) {
+            hydrated.authToken = String(decrypted.authToken || "");
+            hydrated.headers = decrypted.headers && typeof decrypted.headers === "object" ? decrypted.headers : {};
+            hydrated.envVars = decrypted.envVars && typeof decrypted.envVars === "object" ? decrypted.envVars : {};
+          }
+        } else if (
+          hydrated.authToken ||
+          (hydrated.headers && Object.keys(hydrated.headers).length > 0) ||
+          (hydrated.envVars && Object.keys(hydrated.envVars).length > 0)
+        ) {
+          // Legacy unencrypted record -> re-persist with AES-256-GCM encryption
+          migratedPlaintext = true;
+        }
+        connectors.set(hydrated.id, hydrated);
+      }
+    } catch {}
+    if (migratedPlaintext) {
+      persistToDisk();
+    }
   };
 
   loadFromDisk();
@@ -975,24 +1147,57 @@ export function createMcpRegistry({
         pendingApprovals.delete(k);
       }
     }
+    if (approvalDb) {
+      try {
+        approvalDb.prepare("DELETE FROM pending_tool_approvals WHERE created_at_ms < ?").run(now - approvalTtlMs);
+      } catch {}
+    }
   };
 
   const savePendingApproval = (approvalId, state) => {
     prunePendingApprovals();
+    const nowMs = Date.now();
     if (pendingApprovals.size >= 64) {
       const firstKey = pendingApprovals.keys().next().value;
       if (firstKey) pendingApprovals.delete(firstKey);
     }
-    pendingApprovals.set(approvalId, { ...state, createdAtMs: Date.now() });
+    const payload = { ...state, createdAtMs: nowMs };
+    pendingApprovals.set(approvalId, payload);
+    if (approvalDb) {
+      try {
+        approvalDb
+          .prepare(
+            "INSERT INTO pending_tool_approvals (approval_id, state_json, created_at_ms) VALUES (?, ?, ?) ON CONFLICT(approval_id) DO UPDATE SET state_json = excluded.state_json, created_at_ms = excluded.created_at_ms"
+          )
+          .run(String(approvalId), JSON.stringify(payload), nowMs);
+      } catch {}
+    }
   };
 
   const consumePendingApproval = approvalId => {
     prunePendingApprovals();
     const id = String(approvalId || "").trim();
-    if (!id || !pendingApprovals.has(id)) return null;
-    const state = pendingApprovals.get(id);
-    pendingApprovals.delete(id);
-    return state;
+    if (!id) return null;
+    if (pendingApprovals.has(id)) {
+      const state = pendingApprovals.get(id);
+      pendingApprovals.delete(id);
+      if (approvalDb) {
+        try {
+          approvalDb.prepare("DELETE FROM pending_tool_approvals WHERE approval_id = ?").run(id);
+        } catch {}
+      }
+      return state;
+    }
+    if (approvalDb) {
+      try {
+        const row = approvalDb.prepare("SELECT state_json FROM pending_tool_approvals WHERE approval_id = ?").get(id);
+        if (row?.state_json) {
+          approvalDb.prepare("DELETE FROM pending_tool_approvals WHERE approval_id = ?").run(id);
+          return JSON.parse(String(row.state_json));
+        }
+      } catch {}
+    }
+    return null;
   };
 
   return {
@@ -1008,5 +1213,8 @@ export function createMcpRegistry({
     savePendingApproval,
     consumePendingApproval,
     setDuetHooks: hooks => { activeDuetHooks = hooks || null; },
+    close: () => {
+      try { approvalDb?.close?.(); } catch {}
+    },
   };
 }

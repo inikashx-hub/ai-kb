@@ -5,6 +5,7 @@
 
 import { escapeHtml, formatStudyRichText, stripHtmlComments } from "./studio-core.mjs";
 import { detectCrossSourceContradictions, sliceAnchorBlock } from "./search-core.mjs";
+import { isSafePreviewImageDataUrl } from "./security-core.mjs";
 
 export const DEFAULT_MENTOR_FALLBACK = `# Banking Exam Mentor Profile (SBI PO 2027)
 1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
@@ -784,6 +785,141 @@ export function mergeProjectMemory(existingMemory, newNotes, maxChars = 6000) {
   return joined.slice(0, maxChars);
 }
 
+export function normalizeMemoryEntries(entries = [], maxEntries = 80) {
+  const arr = Array.isArray(entries) ? entries : [];
+  const out = [];
+  const seenKey = new Set();
+  for (const raw of arr) {
+    if (!raw || typeof raw !== "object") continue;
+    const text = String(raw.text || "").replace(/^[-*•]\s*/, "").replace(/\s+/g, " ").trim().slice(0, 320);
+    if (text.length < 4) continue;
+    const status = ["approved", "quarantined"].includes(String(raw.status || ""))
+      ? String(raw.status)
+      : "approved";
+    const key = `${status}:${text.toLowerCase()}`;
+    if (seenKey.has(key)) continue;
+    seenKey.add(key);
+    out.push({
+      id: String(raw.id || makeThreadUid("mem")).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48) || makeThreadUid("mem"),
+      text,
+      sourceThreadId: String(raw.sourceThreadId || "").slice(0, 80),
+      sourceTitle: String(raw.sourceTitle || "").slice(0, 96),
+      sourceRole: String(raw.sourceRole || "worker").slice(0, 24),
+      taintedByExternalTool: Boolean(raw.taintedByExternalTool),
+      taintedReason: String(raw.taintedReason || "").replace(/[<>]/g, "").slice(0, 180),
+      status,
+      createdAt: String(raw.createdAt || new Date().toISOString()),
+    });
+    if (out.length >= maxEntries) break;
+  }
+  return out;
+}
+
+export function recordMemoryNotesWithProvenance({
+  existingMemory = "",
+  existingEntries = [],
+  notes = [],
+  sourceThreadId = "",
+  sourceTitle = "",
+  sourceRole = "worker",
+  tainted = false,
+  taintedReason = "",
+  nowIso = new Date().toISOString(),
+} = {}) {
+  const entries = normalizeMemoryEntries(existingEntries, 80);
+  const approvedSet = new Set(
+    String(existingMemory || "")
+      .replace(/\r\n/g, "\n")
+      .split("\n")
+      .map(l => l.replace(/^[-*•]\s*/, "").replace(/\s+/g, " ").trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const pendingSet = new Set(
+    entries.filter(e => e.status === "quarantined").map(e => e.text.toLowerCase())
+  );
+
+  const cleanNotes = [];
+  for (const rawNote of Array.isArray(notes) ? notes : []) {
+    const clean = String(rawNote || "").replace(/^[-*•]\s*/, "").replace(/\s+/g, " ").trim().slice(0, 320);
+    if (clean.length < 4) continue;
+    const norm = clean.toLowerCase();
+    if (approvedSet.has(norm) || pendingSet.has(norm)) continue;
+    if (tainted) pendingSet.add(norm);
+    else approvedSet.add(norm);
+    cleanNotes.push(clean);
+  }
+
+  if (!cleanNotes.length) {
+    return {
+      projectMemory: String(existingMemory || ""),
+      memoryEntries: entries,
+      addedApprovedCount: 0,
+      addedQuarantinedCount: 0,
+    };
+  }
+
+  let nextMemory = String(existingMemory || "");
+  if (!tainted) {
+    nextMemory = mergeProjectMemory(nextMemory, cleanNotes);
+  }
+
+  const newEntries = cleanNotes.map(text => ({
+    id: makeThreadUid("mem"),
+    text,
+    sourceThreadId: String(sourceThreadId || "").slice(0, 80),
+    sourceTitle: String(sourceTitle || "").slice(0, 96),
+    sourceRole: String(sourceRole || "worker").slice(0, 24),
+    taintedByExternalTool: Boolean(tainted),
+    taintedReason: tainted ? String(taintedReason || "Turn ingested external web/connector data").replace(/[<>]/g, "").slice(0, 180) : "",
+    status: tainted ? "quarantined" : "approved",
+    createdAt: nowIso,
+  }));
+
+  const combinedEntries = normalizeMemoryEntries([...newEntries, ...entries], 80);
+  return {
+    projectMemory: nextMemory,
+    memoryEntries: combinedEntries,
+    addedApprovedCount: tainted ? 0 : newEntries.length,
+    addedQuarantinedCount: tainted ? newEntries.length : 0,
+  };
+}
+
+export function resolveQuarantinedMemoryEntry({
+  existingMemory = "",
+  existingEntries = [],
+  entryId = "",
+  action = "approve",
+} = {}) {
+  const entries = normalizeMemoryEntries(existingEntries, 80);
+  const idx = entries.findIndex(e => e.id === String(entryId || ""));
+  if (idx === -1) {
+    return {
+      ok: false,
+      projectMemory: String(existingMemory || ""),
+      memoryEntries: entries,
+      resolvedEntry: null,
+    };
+  }
+  const target = entries[idx];
+  let nextMemory = String(existingMemory || "");
+  let nextEntries;
+  let resolvedEntry;
+  if (action === "approve") {
+    nextMemory = mergeProjectMemory(nextMemory, [target.text]);
+    resolvedEntry = { ...target, status: "approved" };
+    nextEntries = entries.map((e, i) => (i === idx ? resolvedEntry : e));
+  } else {
+    resolvedEntry = { ...target, status: "discarded" };
+    nextEntries = entries.filter((_, i) => i !== idx);
+  }
+  return {
+    ok: true,
+    projectMemory: nextMemory,
+    memoryEntries: nextEntries,
+    resolvedEntry,
+  };
+}
+
 export function extractTrackTags(text) {
   const raw = String(text || "");
   const matches = raw.match(/\[TRACK\s*\|[^\]\n]+\]/gi) || [];
@@ -1166,17 +1302,30 @@ export function ensureThreadSchema(rawThread, opts = {}) {
   let pendingToolAction = null;
   if (rawClar?.pendingToolAction && typeof rawClar.pendingToolAction === "object" && (rawClar.pendingToolAction.toolName || rawClar.pendingToolAction.rawToolName)) {
     const pta = rawClar.pendingToolAction;
+    const cat = String(pta.category || "").trim().toLowerCase();
+    const safePreview = isSafePreviewImageDataUrl(pta.previewImage || "") ? String(pta.previewImage).trim() : "";
     pendingToolAction = {
       approvalId: String(pta.approvalId || "").slice(0, 80),
       callId: String(pta.callId || "").slice(0, 80),
+      ...(cat === "browser" || cat === "workspace" || cat === "mcp" ? { category: cat } : {}),
       serverId: String(pta.serverId || "").slice(0, 48),
       serverName: String(pta.serverName || pta.serverId || "MCP Server").slice(0, 80),
+      ...(pta.slot ? { slot: String(pta.slot).slice(0, 40) } : {}),
+      ...(pta.slotLabel ? { slotLabel: String(pta.slotLabel).slice(0, 64) } : {}),
       toolName: String(pta.toolName || pta.rawToolName || "").slice(0, 64),
       rawToolName: String(pta.rawToolName || pta.toolName || "").slice(0, 64),
       args: pta.args && typeof pta.args === "object" && !Array.isArray(pta.args) ? pta.args : {},
+      ...(pta.inputSchema && typeof pta.inputSchema === "object" && !Array.isArray(pta.inputSchema)
+        ? { inputSchema: pta.inputSchema }
+        : {}),
       summary: String(pta.summary || "").slice(0, 320),
       jobId: String(pta.jobId || "").slice(0, 64),
       runtime: String(pta.runtime || "express").slice(0, 24),
+      ...(pta.mode ? { mode: String(pta.mode).slice(0, 24) } : {}),
+      ...(pta.riskLevel ? { riskLevel: String(pta.riskLevel).slice(0, 24) } : {}),
+      ...(pta.dlpWarning ? { dlpWarning: String(pta.dlpWarning).slice(0, 400) } : {}),
+      ...(Array.isArray(pta.dlpFindings) ? { dlpFindings: pta.dlpFindings.slice(0, 12) } : {}),
+      ...(safePreview ? { previewImage: safePreview } : {}),
     };
   }
   const clarification = rawClar && rawClar.question
@@ -1921,6 +2070,10 @@ export function buildWorkspaceBackupSnapshot({
   roleRouting = null,
   edgeRelayUrl = "",
   customLibraryNotes = [],
+  memoryEntries = [],
+  outboxItems = [],
+  followups = [],
+  companionNode = null,
   exportedAt = "",
 } = {}) {
   const safeThreads = ensureCoordinatorThread(threads, "", { normalizeInterrupted: true }).slice(0, 24);
@@ -1945,6 +2098,7 @@ export function buildWorkspaceBackupSnapshot({
     edgeRelayUrl: normalizeEdgeRelayUrl(edgeRelayUrl),
     instructions: String(instructions || "").slice(0, 8000),
     projectMemory: String(projectMemory || "").slice(0, 6000),
+    memoryEntries: normalizeMemoryEntries(memoryEntries, 80),
     pinnedIds: Array.from(new Set((Array.isArray(pinnedIds) ? pinnedIds : []).map(x => String(x || "").trim()).filter(Boolean))),
     activeThreadId: validActive,
     threads: safeThreads,
@@ -1966,6 +2120,9 @@ export function buildWorkspaceBackupSnapshot({
       .map(n => normalizeCustomLibraryNote(n))
       .filter(Boolean)
       .slice(0, 40),
+    outboxItems: (Array.isArray(outboxItems) ? outboxItems : []).slice(0, 50),
+    followups: (Array.isArray(followups) ? followups : []).slice(0, 50),
+    companionNode: companionNode && typeof companionNode === "object" ? companionNode : null,
   };
 }
 
@@ -2030,6 +2187,10 @@ export function parseWorkspaceBackupSnapshot(rawInput) {
       edgeRelayUrl: normalizeEdgeRelayUrl(obj.edgeRelayUrl || ""),
       instructions: typeof obj.instructions === "string" ? obj.instructions.slice(0, 8000) : "",
       projectMemory: typeof obj.projectMemory === "string" ? obj.projectMemory.slice(0, 6000) : "",
+      memoryEntries: normalizeMemoryEntries(obj.memoryEntries, 80),
+      outboxItems: Array.isArray(obj.outboxItems) ? obj.outboxItems.slice(0, 50) : [],
+      followups: Array.isArray(obj.followups) ? obj.followups.slice(0, 50) : [],
+      companionNode: obj.companionNode && typeof obj.companionNode === "object" ? obj.companionNode : null,
       pinnedIds,
       activeThreadId,
       threads,
@@ -2573,6 +2734,8 @@ export function applyBackgroundJobToThread(rawThread, targetNodeId, jobSnap, opt
   if (snap.modelUsed) modelNode.modelUsed = String(snap.modelUsed).slice(0, 80);
   if (snap.fallbackFrom !== undefined) modelNode.fallbackFrom = String(snap.fallbackFrom || "").slice(0, 80);
   if (snap.effectiveThinkingLevel) modelNode.effectiveThinkingLevel = String(snap.effectiveThinkingLevel).slice(0, 24);
+  if (snap.memoryTainted !== undefined) modelNode.memoryTainted = Boolean(snap.memoryTainted);
+  if (snap.taintReason) modelNode.taintReason = String(snap.taintReason).slice(0, 240);
 
   if (Array.isArray(snap.addedSources) && snap.addedSources.length > 0) {
     const merged = mergeToolSources(modelNode.sources || [], snap.addedSources);
@@ -3600,6 +3763,15 @@ export function resolveEdgeApiEndpoints(rawRelayUrl = "", locationOrigin = "") {
     mcpReadResourceUrl: `${origin}/api/edge/mcp/resources/read`,
     jobResolveToolUrl: jobId => `${origin}/api/edge/jobs/${encodeURIComponent(String(jobId || ""))}/resolve-tool`,
     jobsUrl: `${origin}/api/project/jobs`,
+    quotaUrl: `${origin}/api/edge/quota`,
+    outboxUrl: `${origin}/api/edge/outbox`,
+    outboxItemUrl: id => `${origin}/api/edge/outbox/${encodeURIComponent(String(id || ""))}`,
+    followupsUrl: `${origin}/api/edge/followups`,
+    followupItemUrl: id => `${origin}/api/edge/followups/${encodeURIComponent(String(id || ""))}`,
+    nodeStatusUrl: `${origin}/api/node/status`,
+    nodePairUrl: `${origin}/api/node/pair`,
+    nodeRenewUrl: `${origin}/api/node/renew-lease`,
+    nodeRevokeUrl: `${origin}/api/node/revoke`,
   };
 }
 
@@ -3665,6 +3837,34 @@ export function mergeCloudAndLocalWorkspaceState(localState = {}, cloudState = {
   const roleRouting = cloud.roleRouting && typeof cloud.roleRouting === "object"
     ? normalizeRoleRouting(cloud.roleRouting)
     : (local.roleRouting && typeof local.roleRouting === "object" ? normalizeRoleRouting(local.roleRouting) : null);
+  const memoryEntries = normalizeMemoryEntries([
+    ...(Array.isArray(cloud.memoryEntries) ? cloud.memoryEntries : []),
+    ...(Array.isArray(local.memoryEntries) ? local.memoryEntries : []),
+  ], 80);
+
+  const outboxMap = new Map();
+  for (const raw of [...(Array.isArray(cloud.outboxItems) ? cloud.outboxItems : []), ...(Array.isArray(local.outboxItems) ? local.outboxItems : [])]) {
+    if (raw?.id && !outboxMap.has(raw.id)) {
+      outboxMap.set(raw.id, raw);
+    }
+  }
+  const outboxItems = Array.from(outboxMap.values())
+    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
+    .slice(0, 50);
+
+  const followupMap = new Map();
+  for (const raw of [...(Array.isArray(cloud.followups) ? cloud.followups : []), ...(Array.isArray(local.followups) ? local.followups : [])]) {
+    if (raw?.id && !followupMap.has(raw.id)) {
+      followupMap.set(raw.id, raw);
+    }
+  }
+  const followups = Array.from(followupMap.values())
+    .sort((a, b) => Number(a.dueAtMs || 0) - Number(b.dueAtMs || 0))
+    .slice(0, 50);
+
+  const companionNode = (cloud.companionNode && typeof cloud.companionNode === "object" && cloud.companionNode.status === "active")
+    ? cloud.companionNode
+    : (local.companionNode && typeof local.companionNode === "object" ? local.companionNode : (cloud.companionNode || null));
 
   return {
     threads,
@@ -3672,6 +3872,10 @@ export function mergeCloudAndLocalWorkspaceState(localState = {}, cloudState = {
     pinnedIds,
     customNotes,
     projectMemory,
+    memoryEntries,
+    outboxItems,
+    followups,
+    companionNode,
     instructions,
     roleRouting,
     btwEphemeral: typeof cloud.btwEphemeral === "boolean" ? cloud.btwEphemeral : Boolean(local.btwEphemeral),

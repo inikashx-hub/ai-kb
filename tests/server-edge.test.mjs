@@ -279,3 +279,244 @@ test("server-edge: routines CRUD, webhook auth, reminders, and schedule digest",
     await ctx.close();
   }
 });
+
+test("server-edge P1: allowedConnectors scoping, GET /api/edge/quota, and 429 autonomous quota gating with override", async () => {
+  const dispatched = [];
+  const ctx = await startTestApp({
+    hasGeminiKeys: () => true,
+    quotaPolicy: {
+      max5hTotal: 5,
+      max5hAutonomous: 1,
+      max24hTotal: 10,
+      max24hAutonomous: 4,
+    },
+    dispatchBackgroundTurn: payload => {
+      dispatched.push(payload);
+      return { jobId: `job-scoped-${dispatched.length}` };
+    },
+  });
+  try {
+    const boot = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({ passcode: "p1-edge-pass" }),
+    });
+    const cookieHeader = extractCookieValue(boot.headers.get("set-cookie") || "");
+
+    // Create scoped routine restricted to kb + workspace
+    const createR = await fetch(`${ctx.baseUrl}/routines`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({
+        title: "Scoped Quant Check",
+        scheduleKind: "daily",
+        scheduleValue: "08:00",
+        targetRole: "quant",
+        allowedConnectors: ["kb", "workspace"],
+        goalPrompt: "Audit Ratio traps.",
+      }),
+    });
+    assert.equal(createR.status, 201);
+    const { routine } = await createR.json();
+    assert.deepEqual(routine.allowedConnectors, ["kb", "workspace"]);
+
+    // First manual run succeeds & forwards allowedConnectors + isAutonomous
+    const run1 = await fetch(`${ctx.baseUrl}/routines/${routine.id}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({}),
+    });
+    assert.equal(run1.status, 202);
+    assert.deepEqual(dispatched[0].allowedConnectors, ["kb", "workspace"]);
+    assert.equal(dispatched[0].isAutonomous, true);
+
+    // Record usage so 5h autonomous budget (1) is exhausted, verify GET /api/edge/quota & 429 gate
+    ctx.edge.recordQuotaUsage({ kind: "autonomous", model: "gemini-4-hydrogen", role: "worker" });
+    const qRes = await fetch(`${ctx.baseUrl}/quota`, { headers: { Cookie: cookieHeader } });
+    assert.equal(qRes.status, 200);
+    const qJson = await qRes.json();
+    assert.equal(qJson.quota.allowAutonomous, false);
+    assert.equal(qJson.quota.tier, "exhausted");
+
+    const blockedRun = await fetch(`${ctx.baseUrl}/routines/${routine.id}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({}),
+    });
+    assert.equal(blockedRun.status, 429);
+    const blockedJson = await blockedRun.json();
+    assert.equal(blockedJson.quotaExceeded, true);
+
+    // Explicit overrideQuota: true bypasses pause once
+    const forcedRun = await fetch(`${ctx.baseUrl}/routines/${routine.id}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({ overrideQuota: true }),
+    });
+    assert.equal(forcedRun.status, 202);
+    assert.equal(dispatched.length, 2);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("server-edge P2: Outbox queue CRUD, Follow-ups scheduling, and Local Node 18h lease renew/revoke", async () => {
+  const ctx = await startTestApp({
+    hasGeminiKeys: () => true,
+  });
+
+  try {
+    const bootRes = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({ passcode: "StudyPass2027!" }),
+    });
+    assert.equal(bootRes.status, 201);
+    const setCookie = bootRes.headers.get("set-cookie") || "";
+    const cookieHeader = setCookie.split(";")[0];
+
+    // 1. Outbox REST CRUD
+    const outboxPost = await fetch(`${ctx.baseUrl}/outbox`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({
+        title: "SBI PO English Mastery Summary",
+        summary: "15 high-frequency adjectives mastered.",
+        kind: "study",
+        threadId: "t-english",
+        contentPreview: "Adjectives list...",
+        artifacts: [{ id: "art-adj", title: "Adjectives Card", type: "markdown" }],
+      }),
+    });
+    assert.equal(outboxPost.status, 201);
+    const obPostJson = await outboxPost.json();
+    assert.ok(obPostJson.item.id);
+    assert.equal(obPostJson.item.status, "unread");
+
+    const outboxGet = await fetch(`${ctx.baseUrl}/outbox`, {
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(outboxGet.status, 200);
+    const obGetJson = await outboxGet.json();
+    assert.equal(obGetJson.items.length, 1);
+    assert.equal(obGetJson.summary.count, 1);
+
+    const markRead = await fetch(`${ctx.baseUrl}/outbox/${obPostJson.item.id}/read`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader, Origin: ctx.origin },
+    });
+    assert.equal(markRead.status, 200);
+    const markReadJson = await markRead.json();
+    assert.equal(markReadJson.status, "read");
+
+    const markDismiss = await fetch(`${ctx.baseUrl}/outbox/${obPostJson.item.id}/dismiss`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader, Origin: ctx.origin },
+    });
+    assert.equal(markDismiss.status, 200);
+
+    const outboxAfterDismiss = await fetch(`${ctx.baseUrl}/outbox`, {
+      headers: { Cookie: cookieHeader },
+    });
+    const obAfterDismissJson = await outboxAfterDismiss.json();
+    assert.equal(obAfterDismissJson.items.length, 0);
+
+    // 2. Follow-Ups REST CRUD
+    const fuPost = await fetch(`${ctx.baseUrl}/followups`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({
+        prompt: "Review quadratic equations drill performance",
+        reason: "Post-drill check",
+        delayMinutes: 60,
+        threadId: "t-quant",
+      }),
+    });
+    assert.equal(fuPost.status, 201);
+    const fuPostJson = await fuPost.json();
+    assert.ok(fuPostJson.followup.id);
+    assert.equal(fuPostJson.followup.reason, "Post-drill check");
+
+    const fuGet = await fetch(`${ctx.baseUrl}/followups`, {
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(fuGet.status, 200);
+    const fuGetJson = await fuGet.json();
+    assert.equal(fuGetJson.followups.length, 1);
+
+    const fuDel = await fetch(`${ctx.baseUrl}/followups/${fuPostJson.followup.id}`, {
+      method: "DELETE",
+      headers: { Cookie: cookieHeader, Origin: ctx.origin },
+    });
+    assert.equal(fuDel.status, 200);
+
+    // 3. Local Companion Node Lease & Command Validation
+    const nodeStatusInitial = await fetch(`${ctx.baseUrl}/node/status`, {
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(nodeStatusInitial.status, 200);
+    const initNodeJson = await nodeStatusInitial.json();
+    assert.equal(initNodeJson.lease.status, "unpaired");
+
+    const nodePair = await fetch(`${ctx.baseUrl}/node/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({
+        nodeName: "Study MacBook Air",
+        platform: "darwin",
+      }),
+    });
+    assert.equal(nodePair.status, 201);
+    const nodePairJson = await nodePair.json();
+    assert.equal(nodePairJson.node.nodeName, "Study MacBook Air");
+    assert.equal(nodePairJson.lease.status, "active");
+    assert.ok(nodePairJson.lease.remainingMs > 17 * 3600_000);
+
+    const cmdCheckGit = await fetch(`${ctx.baseUrl}/node/validate-command`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({ command: "git diff" }),
+    });
+    assert.equal(cmdCheckGit.status, 200);
+    const cmdGitJson = await cmdCheckGit.json();
+    assert.equal(cmdGitJson.safe, true);
+
+    const cmdCheckDangerous = await fetch(`${ctx.baseUrl}/node/validate-command`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({ command: "rm -rf /" }),
+    });
+    const cmdDangJson = await cmdCheckDangerous.json();
+    assert.equal(cmdDangJson.safe, false);
+    assert.equal(cmdDangJson.isDangerous, true);
+
+    const nodeRenew = await fetch(`${ctx.baseUrl}/node/renew-lease`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({ nodeId: nodePairJson.node.nodeId }),
+    });
+    assert.equal(nodeRenew.status, 200);
+    const nodeRenewJson = await nodeRenew.json();
+    assert.equal(nodeRenewJson.lease.status, "active");
+
+    const nodeRevoke = await fetch(`${ctx.baseUrl}/node/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({ nodeId: nodePairJson.node.nodeId }),
+    });
+    assert.equal(nodeRevoke.status, 200);
+
+    // 4. Verify getFullState exposes outbox, followups, and companionNode
+    const stateRes = await fetch(`${ctx.baseUrl}/state`, {
+      headers: { Cookie: cookieHeader },
+    });
+    const stateJson = await stateRes.json();
+    assert.ok(Array.isArray(stateJson.outbox));
+    assert.ok(Array.isArray(stateJson.followups));
+    assert.ok(stateJson.companionNode);
+    assert.equal(stateJson.companionNode.lease.status, "revoked");
+  } finally {
+    await ctx.close();
+  }
+});
+

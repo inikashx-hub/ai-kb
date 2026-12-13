@@ -23,14 +23,16 @@ test("server-mcp: built-in study-actions discovers tools/resources, writes safel
   const builtin = initial.find(c => c.id === "study-actions");
   assert.ok(builtin);
   assert.equal(builtin.builtIn, true);
-  assert.equal(builtin.tools.length, 6);
+  assert.equal(builtin.tools.length, 7);
   assert.equal(builtin.resources.length, 2);
 
   let hookedReminder = null;
   let hookedRoutine = null;
+  let hookedFollowup = null;
   reg.setDuetHooks({
     createReminder: p => { hookedReminder = p; return { id: "rem-1", ...p, fireAtMs: Date.now() + 60000 }; },
     upsertRoutine: p => { hookedRoutine = p; return { id: "rtn-1", ...p }; },
+    scheduleFollowup: p => { hookedFollowup = p; return { id: "fu-1", ...p, dueAtMs: Date.now() + 1800000 }; },
   });
 
   // Built-in write tool persists inside tracker/mcp-study-log.json
@@ -55,6 +57,14 @@ test("server-mcp: built-in study-actions discovers tools/resources, writes safel
     delayMinutes: 30,
   });
   assert.equal(hookedReminder?.message, "Revise boat speed traps");
+
+  await reg.executeTool("study-actions", "schedule_duet_followup", {
+    prompt: "Review Quant Sectional errors",
+    reason: "Post-drill mock review",
+    delayMinutes: 45,
+  });
+  assert.equal(hookedFollowup?.reason, "Post-drill mock review");
+  assert.equal(hookedFollowup?.delayMinutes, 45);
 
   await reg.executeTool("study-actions", "upsert_study_routine", {
     title: "Evening Quant",
@@ -239,3 +249,115 @@ test("server-mcp & server-jobs: stdio MCP connector handshake/execution and jobS
   assert.equal(resumed.job.status, "running");
   assert.equal(resumed.pausedLoopState.round, 2);
 });
+
+test("server-mcp & server-jobs: AES-GCM encryption at rest for MCP tokens, SQLite approval state, and durable job survival across restarts", async (t) => {
+  const tmpDir = makeTempWorkspace();
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  let seenAuthHeader = "";
+  const mockServer = http.createServer((req, res) => {
+    seenAuthHeader = String(req.headers.authorization || "");
+    let raw = "";
+    req.on("data", c => { raw += c; });
+    req.on("end", () => {
+      const msg = JSON.parse(raw || "{}");
+      if (msg.method === "notifications/initialized") {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      if (msg.method === "initialize") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-03-26" } }));
+        return;
+      }
+      if (msg.method === "tools/list") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "ping_secure", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {} } }] } }));
+        return;
+      }
+      if (msg.method === "resources/list") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { resources: [] } }));
+        return;
+      }
+      if (msg.method === "tools/call") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "pong-authenticated" }] } }));
+      }
+    });
+  });
+
+  await new Promise(resolve => mockServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => mockServer.close());
+  const port = mockServer.address().port;
+  const dbPath = path.join(tmpDir, ".data", "workspace-local.sqlite");
+
+  // 1. First instance saves HTTP connector with secret authToken & saves pending approval
+  const reg1 = createMcpRegistry({
+    rootDir: tmpDir,
+    persistRelPath: ".data/mcp.json",
+    approvalDbPath: dbPath,
+    allowLocalhost: true,
+  });
+  const added = await reg1.upsertConnector({
+    name: "Vaulted HTTP MCP",
+    transport: "streamable_http",
+    endpoint: `http://127.0.0.1:${port}/mcp`,
+    authToken: "ultra-secret-bearer-token-8899",
+  });
+  assert.equal(added.connector.status, "connected");
+  reg1.savePendingApproval("appr-persist-1", { kind: "chat", round: 3 });
+
+  // Disk file MUST NOT contain plaintext token, MUST contain enc:v1: encryptedSecrets
+  const persistedJsonRaw = fs.readFileSync(path.join(tmpDir, ".data", "mcp.json"), "utf8");
+  assert.ok(!persistedJsonRaw.includes("ultra-secret-bearer-token-8899"), "Plaintext authToken leaked to disk!");
+  assert.match(persistedJsonRaw, /"encryptedSecrets":\s*"enc:v1:/);
+  reg1.close();
+
+  // 2. Fresh instance (simulating server restart) decrypts secrets and retains SQLite pending approval
+  seenAuthHeader = "";
+  const reg2 = createMcpRegistry({
+    rootDir: tmpDir,
+    persistRelPath: ".data/mcp.json",
+    approvalDbPath: dbPath,
+    allowLocalhost: true,
+  });
+  t.after(() => reg2.close());
+  const pubList = reg2.listPublic();
+  const vaulted = pubList.find(c => c.id === added.connector.id);
+  assert.equal(vaulted.hasAuth, true);
+  assert.equal(vaulted.authHeaderName, "Authorization");
+
+  const out = await reg2.executeTool(added.connector.id, "ping_secure", {});
+  assert.equal(out.content[0].text, "pong-authenticated");
+  assert.equal(seenAuthHeader, "Bearer ultra-secret-bearer-token-8899");
+
+  assert.equal(reg2.consumePendingApproval("appr-persist-1")?.round, 3);
+  assert.equal(reg2.consumePendingApproval("appr-persist-1"), null);
+
+  // 3. Background job SQLite persistence & restart behavior
+  const jobs1 = createBackgroundJobStore({ dbPath });
+  jobs1.createJob({ jobId: "job-crashed-run", kind: "chat", threadId: "t1" });
+  jobs1.createJob({ jobId: "job-paused-survive", kind: "chat", threadId: "t2" });
+  jobs1.pauseJobForApproval("job-paused-survive", {
+    pendingToolAction: { approvalId: "appr-job-2", rawToolName: "ws_tasks_upsert", dlpWarning: "UPI notice" },
+    pausedLoopState: { round: 2, threadRole: "worker" },
+    meta: { model: "gemini-4-hydrogen" },
+  });
+  jobs1.close();
+
+  const jobs2 = createBackgroundJobStore({ dbPath });
+  t.after(() => jobs2.close());
+  const crashed = jobs2.getJob("job-crashed-run");
+  assert.equal(crashed.status, "error");
+  assert.match(crashed.error, /server restart/i);
+
+  const waiting = jobs2.getJob("job-paused-survive");
+  assert.equal(waiting.status, "waiting_approval");
+  assert.equal(waiting.pendingToolAction.dlpWarning, "UPI notice");
+  const resumed2 = jobs2.resumeJobFromPause("job-paused-survive");
+  assert.equal(resumed2.job.status, "running");
+  assert.equal(resumed2.pausedLoopState.round, 2);
+});
+

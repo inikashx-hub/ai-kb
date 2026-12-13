@@ -6,7 +6,9 @@ import {
   fetchPublicHtmlWithRedirectGuard,
   runWebBrowseExtract,
   runWebInteractiveStep,
+  runWebVisualPreview,
 } from "../server-browser.mjs";
+import { isSafePreviewImageDataUrl } from "../web/lib/security-core.mjs";
 
 test("server-browser: detects headless browser capability cleanly", () => {
   const cap = detectBrowserCapability();
@@ -83,4 +85,27 @@ test("server-browser: blocks SSRF redirects and enforces HITL approval on intera
       ),
     /submitConfirm/i
   );
+
+  // P1 visual preview enforces SSRF and returns safe extraction metadata against allowed test fixture
+  await assert.rejects(
+    () => runWebVisualPreview({ url: `http://127.0.0.1:${port}/` }),
+    /private|loopback/i
+  );
+  const previewRes = await runWebVisualPreview(
+    { url: `http://127.0.0.1:${port}/`, maxChars: 2000 },
+    { allowLoopbackForTest: true }
+  );
+  assert.equal(previewRes.ok, true);
+  assert.equal(previewRes.title, "SBI Mock Portal");
+  if (previewRes.screenshotDataUrl) {
+    assert.equal(isSafePreviewImageDataUrl(previewRes.screenshotDataUrl), true);
+  }
 });
+
+test("server-browser P1: isSafePreviewImageDataUrl rejects SVG/scripts/oversized URLs and accepts bounded JPEG data URLs", () => {
+  assert.equal(isSafePreviewImageDataUrl("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD="), true);
+  assert.equal(isSafePreviewImageDataUrl("data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+"), false);
+  assert.equal(isSafePreviewImageDataUrl("https://evil.example/a.png"), false);
+  assert.equal(isSafePreviewImageDataUrl("data:image/jpeg;base64," + "A".repeat(500000)), false);
+});
+

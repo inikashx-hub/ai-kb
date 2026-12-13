@@ -305,11 +305,16 @@ export function buildWebInteractiveApprovalRequest({
   modelNodeId = '',
   jobId = '',
   runtime = 'express',
+  previewImage = '',
 } = {}) {
   const url = String(args?.url || '').slice(0, 300);
   const action = String(args?.action || 'click');
   const selector = String(args?.selector || '').slice(0, 140);
   const detail = `${action.toUpperCase()} "${selector}" on ${url || 'page'}`;
+  const cleanPreview =
+    typeof previewImage === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]{16,420000}$/.test(previewImage.trim())
+      ? previewImage.trim()
+      : '';
 
   return {
     kind: 'mcp_write_approval',
@@ -331,6 +336,7 @@ export function buildWebInteractiveApprovalRequest({
       args: args && typeof args === 'object' && !Array.isArray(args) ? { ...args } : {},
       inputSchema: getWebRunnerToolSchema('web_interactive_step'),
       summary: `Browser → ${detail}`.slice(0, 320),
+      ...(cleanPreview ? { previewImage: cleanPreview } : {}),
       jobId: String(jobId || '').slice(0, 64),
       runtime: String(runtime || 'express').slice(0, 24),
     },

@@ -4,9 +4,24 @@ import fs from 'fs';
 import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  DEFAULT_QUOTA_POLICY,
   SESSION_COOKIE_NAME,
   DEFAULT_SESSION_TTL_MS,
   ROUTINE_TEMPLATES,
+  DEFAULT_OUTBOX_LIMIT,
+  normalizeOutboxItem,
+  filterActiveOutboxItems,
+  buildOutboxDigestSummary,
+  DEFAULT_FOLLOWUP_DELAY_MIN,
+  MAX_FOLLOWUP_DELAY_MIN,
+  normalizeFollowupItem,
+  isFollowupDue,
+  LOCAL_NODE_DEFAULT_LEASE_MS,
+  LOCAL_NODE_ALLOWED_PLATFORMS,
+  LOCAL_NODE_COMMAND_ALLOWLIST,
+  createLocalNodeLease,
+  evaluateLocalNodeLease,
+  validateLocalNodeCommand,
   buildVapidAuthHeader,
   computeNextRoutineRunMs,
   constantTimeEqual,
@@ -15,17 +30,20 @@ import {
   formatSessionCookieHeader,
   generateVapidKeyPair,
   hashPasscode,
+  normalizeAllowedConnectors,
   normalizeRoutineRecord,
   parseCookieHeader,
   randomTokenBase64Url,
+  recordQuotaEventToLog,
   shouldDeliverRoutineResult,
+  summarizeQuotaUsage,
   verifyCookieRequestOrigin,
   verifyPasscodeHash,
   verifyPasskeyAssertionResponse,
   verifyPasskeyRegistrationResponse,
   verifySignedSessionToken,
 } from './web/lib/duet-core.mjs';
-import { makeThreadUid } from './web/lib/project-core.mjs';
+import { makeThreadUid, normalizeMemoryEntries } from './web/lib/project-core.mjs';
 
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
 
@@ -38,6 +56,7 @@ export function createLocalEdgeRouter({
   hasGeminiKeys = () => false,
   fetchImpl = globalThis.fetch,
   startScheduler = true,
+  quotaPolicy = null,
 } = {}) {
   const realRoot = fs.realpathSync(rootDir);
   const resolvedDbPath = dbPath
@@ -138,6 +157,41 @@ export function createLocalEdgeRouter({
       content TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS outbox_items (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL DEFAULT 'study',
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      thread_id TEXT NOT NULL DEFAULT '',
+      job_id TEXT NOT NULL DEFAULT '',
+      routine_id TEXT NOT NULL DEFAULT '',
+      content_preview TEXT NOT NULL DEFAULT '',
+      artifacts_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'unread',
+      priority TEXT NOT NULL DEFAULT 'normal',
+      created_at TEXT NOT NULL,
+      read_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS followups (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      target_role TEXT NOT NULL DEFAULT 'coordinator',
+      due_at_ms INTEGER NOT NULL,
+      prompt TEXT NOT NULL,
+      reason TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS local_nodes (
+      node_id TEXT PRIMARY KEY,
+      node_name TEXT NOT NULL,
+      platform TEXT NOT NULL DEFAULT 'darwin',
+      status TEXT NOT NULL DEFAULT 'active',
+      capabilities_json TEXT NOT NULL DEFAULT '["fs_read","terminal_exec"]',
+      lease_expires_at_ms INTEGER NOT NULL,
+      paired_at TEXT NOT NULL,
+      last_heartbeat_at TEXT NOT NULL
+    );
   `);
 
   const getMeta = (key, fallback = '') => {
@@ -157,6 +211,28 @@ export function createLocalEdgeRouter({
     setMeta('revision', String(next), nowIso);
     setMeta('updatedAt', nowIso, nowIso);
     return next;
+  };
+
+  const resolvedQuotaPolicy = {
+    ...DEFAULT_QUOTA_POLICY,
+    ...(quotaPolicy && typeof quotaPolicy === 'object' ? quotaPolicy : {}),
+  };
+
+  const getQuotaLog = () => {
+    try {
+      const parsed = JSON.parse(getMeta('quotaLogJson', '[]'));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const getQuotaSummary = (nowMs = Date.now()) => summarizeQuotaUsage(getQuotaLog(), resolvedQuotaPolicy, nowMs);
+
+  const recordQuotaUsage = (evt = {}, nowMs = Date.now()) => {
+    const nextLog = recordQuotaEventToLog(getQuotaLog(), evt, nowMs);
+    setMeta('quotaLogJson', JSON.stringify(nextLog), new Date(nowMs).toISOString());
+    return summarizeQuotaUsage(nextLog, resolvedQuotaPolicy, nowMs);
   };
 
   const getSigningSecret = () => {
@@ -335,20 +411,298 @@ export function createLocalEdgeRouter({
       }));
   };
 
+  const listOutboxItems = ({ status = 'active', limit = DEFAULT_OUTBOX_LIMIT } = {}) => {
+    let rows;
+    if (status === 'unread' || status === 'read' || status === 'dismissed') {
+      rows = db.prepare('SELECT * FROM outbox_items WHERE status = ? ORDER BY created_at DESC LIMIT ?').all(status, limit);
+    } else if (status === 'all') {
+      rows = db.prepare('SELECT * FROM outbox_items ORDER BY created_at DESC LIMIT ?').all(limit);
+    } else {
+      // 'active' means not dismissed
+      rows = db.prepare("SELECT * FROM outbox_items WHERE status != 'dismissed' ORDER BY created_at DESC LIMIT ?").all(limit);
+    }
+    return rows.map(r => {
+      let artifacts = [];
+      try { artifacts = JSON.parse(r.artifacts_json || '[]'); } catch {}
+      return {
+        id: r.id,
+        kind: r.kind,
+        title: r.title,
+        summary: r.summary,
+        threadId: r.thread_id,
+        jobId: r.job_id,
+        routineId: r.routine_id,
+        contentPreview: r.content_preview,
+        artifacts,
+        status: r.status,
+        priority: r.priority,
+        createdAt: r.created_at,
+        readAt: r.read_at,
+      };
+    });
+  };
+
+  const addOutboxItem = (rawItem = {}) => {
+    const nowIso = new Date().toISOString();
+    const norm = normalizeOutboxItem(rawItem, nowIso);
+    db.prepare(`
+      INSERT INTO outbox_items (id, kind, title, summary, thread_id, job_id, routine_id, content_preview, artifacts_json, status, priority, created_at, read_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET title=excluded.title, summary=excluded.summary, content_preview=excluded.content_preview, artifacts_json=excluded.artifacts_json, status=excluded.status, priority=excluded.priority
+    `).run(
+      norm.id,
+      norm.kind,
+      norm.title,
+      norm.summary,
+      norm.threadId,
+      norm.jobId,
+      norm.routineId,
+      norm.contentPreview,
+      JSON.stringify(norm.artifacts || []),
+      norm.status,
+      norm.priority,
+      norm.createdAt,
+      norm.readAt
+    );
+    db.prepare('DELETE FROM outbox_items WHERE id NOT IN (SELECT id FROM outbox_items ORDER BY created_at DESC LIMIT 100)').run();
+    bumpRevision(nowIso);
+    return norm;
+  };
+
+  const markOutboxItemRead = (id) => {
+    const nowIso = new Date().toISOString();
+    db.prepare("UPDATE outbox_items SET status = 'read', read_at = ? WHERE id = ?").run(nowIso, id);
+    bumpRevision(nowIso);
+    return { ok: true, id, status: 'read', readAt: nowIso };
+  };
+
+  const dismissOutboxItem = (id) => {
+    const nowIso = new Date().toISOString();
+    db.prepare("UPDATE outbox_items SET status = 'dismissed' WHERE id = ?").run(id);
+    bumpRevision(nowIso);
+    return { ok: true, id, status: 'dismissed' };
+  };
+
+  const clearOutbox = () => {
+    const nowIso = new Date().toISOString();
+    db.prepare("UPDATE outbox_items SET status = 'dismissed' WHERE status != 'dismissed'").run();
+    bumpRevision(nowIso);
+    return { ok: true, cleared: true };
+  };
+
+  const listFollowups = ({ status = 'pending', limit = 50 } = {}) => {
+    let rows;
+    if (status && status !== 'all') {
+      rows = db.prepare('SELECT * FROM followups WHERE status = ? ORDER BY due_at_ms ASC LIMIT ?').all(status, limit);
+    } else {
+      rows = db.prepare('SELECT * FROM followups ORDER BY due_at_ms ASC LIMIT ?').all(limit);
+    }
+    return rows.map(r => ({
+      id: r.id,
+      threadId: r.thread_id,
+      targetRole: r.target_role,
+      dueAtMs: Number(r.due_at_ms),
+      prompt: r.prompt,
+      reason: r.reason,
+      status: r.status,
+      createdAt: r.created_at,
+    }));
+  };
+
+  const addFollowup = (raw = {}) => {
+    const nowMs = Date.now();
+    const norm = normalizeFollowupItem(raw, nowMs);
+    db.prepare(`
+      INSERT INTO followups (id, thread_id, target_role, due_at_ms, prompt, reason, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET due_at_ms=excluded.due_at_ms, prompt=excluded.prompt, reason=excluded.reason, status=excluded.status
+    `).run(
+      norm.id,
+      norm.threadId,
+      norm.targetRole,
+      norm.dueAtMs,
+      norm.prompt,
+      norm.reason,
+      norm.status,
+      norm.createdAt
+    );
+    bumpRevision(new Date(nowMs).toISOString());
+    return norm;
+  };
+
+  const cancelFollowup = (id) => {
+    db.prepare("UPDATE followups SET status = 'cancelled' WHERE id = ?").run(id);
+    bumpRevision();
+    return { ok: true, id, status: 'cancelled' };
+  };
+
+  const triggerFollowupById = async (followupId) => {
+    const fu = db.prepare('SELECT * FROM followups WHERE id = ?').get(followupId);
+    if (!fu) return null;
+    const nowMs = Date.now();
+    db.prepare("UPDATE followups SET status = 'running' WHERE id = ?").run(fu.id);
+
+    if (typeof dispatchBackgroundTurn === 'function' && hasGeminiKeys()) {
+      const threadId = fu.thread_id || 'thread-coordinator';
+      const role = fu.target_role === 'coordinator' ? 'coordinator' : 'worker';
+      dispatchBackgroundTurn({
+        threadId,
+        threadRole: role,
+        topicScope: 'SBI PO 2027 Proactive Follow-Up',
+        goalPrompt: `[Scheduled Follow-Up: ${fu.reason || 'Proactive check-in'}]\n\n${fu.prompt}`,
+        isAutonomous: true,
+        onSettled: ({ fullText = '', error = '' }) => {
+          const settledStatus = error ? 'failed' : 'completed';
+          db.prepare("UPDATE followups SET status = ? WHERE id = ?").run(settledStatus, fu.id);
+          if (!error && fullText.trim()) {
+            addOutboxItem({
+              kind: 'followup',
+              title: `Follow-Up: ${fu.reason || 'Check-In'}`,
+              summary: fullText.slice(0, 240).replace(/\s+/g, ' ') || 'Follow-up deliverable complete.',
+              threadId,
+              contentPreview: fullText.slice(0, 360),
+              status: 'unread',
+              priority: 'normal',
+            });
+            addNotification({
+              kind: 'routine',
+              threadId,
+              title: `Follow-Up Delivered · ${fu.reason || 'Study Check-In'}`,
+              body: fullText.slice(0, 140).replace(/\s+/g, ' ') || 'Proactive follow-up delivered to outbox.',
+            });
+          }
+        },
+      });
+      return { ok: true, followupId: fu.id, status: 'running' };
+    }
+    db.prepare("UPDATE followups SET status = 'completed' WHERE id = ?").run(fu.id);
+    return { ok: true, followupId: fu.id, status: 'completed' };
+  };
+
+  const getLocalNodeStatus = (nowMs = Date.now()) => {
+    const row = db.prepare('SELECT * FROM local_nodes ORDER BY paired_at DESC LIMIT 1').get();
+    if (!row) {
+      return {
+        node: null,
+        lease: evaluateLocalNodeLease(null, nowMs),
+      };
+    }
+    let capabilities = [];
+    try { capabilities = JSON.parse(row.capabilities_json || '[]'); } catch {}
+    const node = {
+      nodeId: row.node_id,
+      nodeName: row.node_name,
+      platform: row.platform,
+      status: row.status,
+      capabilities,
+      leaseExpiresAtMs: Number(row.lease_expires_at_ms),
+      pairedAt: row.paired_at,
+      lastHeartbeatAt: row.last_heartbeat_at,
+    };
+    const lease = evaluateLocalNodeLease(node, nowMs);
+    if (!lease.valid && node.status === 'active' && lease.status === 'lease_expired') {
+      db.prepare("UPDATE local_nodes SET status = 'lease_expired' WHERE node_id = ?").run(node.nodeId);
+      node.status = 'lease_expired';
+    }
+    return { node, lease };
+  };
+
+  const pairLocalNode = (data = {}, nowMs = Date.now()) => {
+    const leaseData = createLocalNodeLease({ ...data, nowMs });
+    db.prepare(`
+      INSERT INTO local_nodes (node_id, node_name, platform, status, capabilities_json, lease_expires_at_ms, paired_at, last_heartbeat_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(node_id) DO UPDATE SET
+        node_name=excluded.node_name,
+        platform=excluded.platform,
+        status='active',
+        capabilities_json=excluded.capabilities_json,
+        lease_expires_at_ms=excluded.lease_expires_at_ms,
+        last_heartbeat_at=excluded.last_heartbeat_at
+    `).run(
+      leaseData.nodeId,
+      leaseData.nodeName,
+      leaseData.platform,
+      'active',
+      JSON.stringify(leaseData.capabilities),
+      leaseData.leaseExpiresAtMs,
+      leaseData.pairedAt,
+      leaseData.lastHeartbeatAt
+    );
+    bumpRevision(new Date(nowMs).toISOString());
+    return { ok: true, node: leaseData, lease: evaluateLocalNodeLease(leaseData, nowMs) };
+  };
+
+  const renewLocalNodeLease = (nodeId = '', leaseMs = LOCAL_NODE_DEFAULT_LEASE_MS, nowMs = Date.now()) => {
+    const row = nodeId
+      ? db.prepare('SELECT * FROM local_nodes WHERE node_id = ?').get(nodeId)
+      : db.prepare('SELECT * FROM local_nodes ORDER BY paired_at DESC LIMIT 1').get();
+    if (!row) {
+      return { ok: false, error: 'No companion node found to renew.' };
+    }
+    if (row.status === 'revoked') {
+      return { ok: false, error: 'Cannot renew a revoked companion node lease. Re-pairing required.' };
+    }
+    const newExpiresAtMs = nowMs + Math.max(60_000, Number(leaseMs) || LOCAL_NODE_DEFAULT_LEASE_MS);
+    const nowIso = new Date(nowMs).toISOString();
+    db.prepare(
+      "UPDATE local_nodes SET lease_expires_at_ms = ?, status = 'active', last_heartbeat_at = ? WHERE node_id = ?"
+    ).run(newExpiresAtMs, nowIso, row.node_id);
+    bumpRevision(nowIso);
+    return { ok: true, ...getLocalNodeStatus(nowMs) };
+  };
+
+  const revokeLocalNode = (nodeId = '', nowMs = Date.now()) => {
+    const row = nodeId
+      ? db.prepare('SELECT * FROM local_nodes WHERE node_id = ?').get(nodeId)
+      : db.prepare('SELECT * FROM local_nodes ORDER BY paired_at DESC LIMIT 1').get();
+    if (!row) {
+      return { ok: false, error: 'No companion node found to revoke.' };
+    }
+    const nowIso = new Date(nowMs).toISOString();
+    db.prepare(
+      "UPDATE local_nodes SET status = 'revoked', last_heartbeat_at = ? WHERE node_id = ?"
+    ).run(nowIso, row.node_id);
+    bumpRevision(nowIso);
+    return { ok: true, nodeId: row.node_id, status: 'revoked' };
+  };
+
   if (mcpRegistry && typeof mcpRegistry.setDuetHooks === 'function') {
     mcpRegistry.setDuetHooks({
       createReminder,
       upsertRoutine: upsertRoutineRecord,
+      scheduleFollowup: addFollowup,
+      addOutboxItem,
     });
   }
 
-  const triggerRoutineById = async (routineId, triggerSource = 'manual') => {
+  const triggerRoutineById = async (routineId, triggerSource = 'manual', { overrideQuota = false } = {}) => {
     const r = db.prepare('SELECT * FROM routines WHERE id = ?').get(routineId);
     if (!r) return null;
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const nextRunMs = computeNextRoutineRunMs(r, nowMs);
+    const quota = getQuotaSummary(nowMs);
+    if (!overrideQuota && !quota.allowAutonomous) {
+      db.prepare('UPDATE routines SET last_status = ?, next_run_ms = ?, updated_at = ? WHERE id = ?').run(
+        'quota_paused',
+        nextRunMs,
+        nowIso,
+        r.id
+      );
+      addNotification({
+        kind: 'quota_warning',
+        threadId: `routine-${r.id}`,
+        title: `Quota Paused · ${r.title}`,
+        body: `Autonomous quota limit reached (${quota.used5hAutonomous}/${quota.max5hAutonomous} in 5h). Interactive chat stays available.`,
+      });
+      return { quotaExceeded: true, quota, routineId: r.id, nextRunMs, triggerSource };
+    }
     const threadId = `routine-${r.id}`;
+    let allowedConnectors = [];
+    try {
+      allowedConnectors = normalizeAllowedConnectors(JSON.parse(r.allowed_connectors_json || '[]'));
+    } catch {}
 
     const role = r.target_role === 'coordinator' ? 'coordinator' : 'worker';
     const userMsgId = makeThreadUid('u');
@@ -379,6 +733,8 @@ export function createLocalEdgeRouter({
         goalPrompt: enrichedGoalPrompt,
         routineId: r.id,
         notifyMode: r.notify_mode || 'always',
+        allowedConnectors,
+        isAutonomous: true,
         onSettled: ({ fullText, toolCalls = [], error = '' }) => {
           const settledAt = new Date().toISOString();
           db.prepare('UPDATE routines SET last_status = ?, updated_at = ? WHERE id = ?').run(
@@ -386,13 +742,27 @@ export function createLocalEdgeRouter({
             settledAt,
             r.id
           );
-          if (!error && shouldDeliverRoutineResult(r.notify_mode, fullText, toolCalls)) {
-            addNotification({
-              kind: 'routine',
-              threadId,
-              title: `Routine Ready · ${r.title}`,
-              body: fullText.slice(0, 140).replace(/\s+/g, ' ') || 'Autonomous study run finished.',
-            });
+          if (!error) {
+            if (fullText) {
+              addOutboxItem({
+                kind: 'routine',
+                title: `Routine: ${r.title}`,
+                summary: fullText.slice(0, 240).replace(/\s+/g, ' ') || 'Autonomous study run finished.',
+                threadId,
+                routineId: r.id,
+                contentPreview: fullText.slice(0, 360),
+                status: 'unread',
+                priority: 'normal',
+              });
+            }
+            if (shouldDeliverRoutineResult(r.notify_mode, fullText, toolCalls)) {
+              addNotification({
+                kind: 'routine',
+                threadId,
+                title: `Routine Ready · ${r.title}`,
+                body: fullText.slice(0, 140).replace(/\s+/g, ' ') || 'Autonomous study run finished.',
+              });
+            }
           } else if (error) {
             addNotification({
               kind: 'worker_error',
@@ -431,7 +801,7 @@ export function createLocalEdgeRouter({
         'INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, ?, 1, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at, data_json=excluded.data_json'
       ).run(threadId, role, 'running', nowIso, JSON.stringify(threadObj));
       bumpRevision(nowIso);
-      return { jobId, threadId, routineId: r.id, nextRunMs, triggerSource };
+      return { jobId, threadId, routineId: r.id, nextRunMs, triggerSource, allowedConnectors };
     }
 
     return { missingKey: true, routineId: r.id };
@@ -478,9 +848,11 @@ export function createLocalEdgeRouter({
     let pinnedIds = [];
     let roleRouting = null;
     let customNotes = [];
+    let memoryEntries = [];
     try { pinnedIds = JSON.parse(getMeta('pinnedIds', '[]')); } catch {}
     try { const rr = getMeta('roleRouting', ''); roleRouting = rr ? JSON.parse(rr) : null; } catch {}
     try { customNotes = JSON.parse(getMeta('customNotes', '[]')); } catch {}
+    try { memoryEntries = normalizeMemoryEntries(JSON.parse(getMeta('memoryEntriesJson', '[]')), 80); } catch {}
 
     return {
       ok: true,
@@ -489,6 +861,7 @@ export function createLocalEdgeRouter({
       updatedAt: getMeta('updatedAt', ''),
       instructions: getMeta('instructions', ''),
       projectMemory: getMeta('projectMemory', ''),
+      memoryEntries,
       pinnedIds: Array.isArray(pinnedIds) ? pinnedIds : [],
       roleRouting,
       btwEphemeral: getMeta('btwEphemeral', '0') === '1',
@@ -498,6 +871,10 @@ export function createLocalEdgeRouter({
       notifications,
       reminders,
       routines: listRoutines(),
+      outbox: listOutboxItems({ status: 'active', limit: 30 }),
+      followups: listFollowups({ status: 'pending', limit: 30 }),
+      companionNode: getLocalNodeStatus(),
+      quota: getQuotaSummary(),
       vaultConnected: false,
     };
   };
@@ -832,6 +1209,7 @@ export function createLocalEdgeRouter({
     const nowIso = new Date().toISOString();
     if (typeof body.instructions === 'string') setMeta('instructions', body.instructions.slice(0, 8000), nowIso);
     if (typeof body.projectMemory === 'string') setMeta('projectMemory', body.projectMemory.slice(0, 6000), nowIso);
+    if (Array.isArray(body.memoryEntries)) setMeta('memoryEntriesJson', JSON.stringify(normalizeMemoryEntries(body.memoryEntries, 80)), nowIso);
     if (Array.isArray(body.pinnedIds)) setMeta('pinnedIds', JSON.stringify(body.pinnedIds.slice(0, 40)), nowIso);
     if (body.roleRouting && typeof body.roleRouting === 'object') setMeta('roleRouting', JSON.stringify(body.roleRouting), nowIso);
     if (typeof body.btwEphemeral === 'boolean') setMeta('btwEphemeral', body.btwEphemeral ? '1' : '0', nowIso);
@@ -934,8 +1312,17 @@ export function createLocalEdgeRouter({
   });
 
   router.post('/routines/:id/run', requireAuth, async (req, res) => {
-    const out = await triggerRoutineById(String(req.params.id || ''), 'manual');
+    const out = await triggerRoutineById(String(req.params.id || ''), 'manual', {
+      overrideQuota: req.body?.overrideQuota === true,
+    });
     if (!out) return res.status(404).json({ error: 'Routine not found' });
+    if (out.quotaExceeded) {
+      return res.status(429).json({
+        error: `Autonomous quota limit reached (${out.quota.used5hAutonomous}/${out.quota.max5hAutonomous} in 5h). Interactive chat remains active.`,
+        quotaExceeded: true,
+        quota: out.quota,
+      });
+    }
     if (out.missingKey) {
       return res.status(503).json({
         error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
@@ -943,6 +1330,10 @@ export function createLocalEdgeRouter({
       });
     }
     res.status(202).json({ ok: true, ...out });
+  });
+
+  router.get('/quota', requireAuth, (_req, res) => {
+    res.json({ ok: true, quota: getQuotaSummary() });
   });
 
   router.get('/push/vapid-public-key', requireAuth, async (_req, res) => {
@@ -1022,6 +1413,86 @@ export function createLocalEdgeRouter({
     res.json({ ok: true, jobs });
   });
 
+  // -------------------------------------------------------------------------
+  // P2: Outbox & Deliverables Queue Routes
+  // -------------------------------------------------------------------------
+  router.get('/outbox', requireAuth, (req, res) => {
+    const status = String(req.query.status || 'active');
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || DEFAULT_OUTBOX_LIMIT));
+    const items = listOutboxItems({ status, limit });
+    const summary = buildOutboxDigestSummary(items);
+    res.json({ ok: true, items, summary });
+  });
+
+  router.post('/outbox', requireAuth, (req, res) => {
+    if (!req.body || typeof req.body !== 'object' || !String(req.body.title || '').trim()) {
+      return res.status(400).json({ error: 'title is required' });
+    }
+    const item = addOutboxItem(req.body);
+    res.status(201).json({ ok: true, item });
+  });
+
+  router.post('/outbox/:id/read', requireAuth, (req, res) => {
+    const result = markOutboxItemRead(String(req.params.id || ''));
+    res.json(result);
+  });
+
+  router.post('/outbox/:id/dismiss', requireAuth, (req, res) => {
+    const result = dismissOutboxItem(String(req.params.id || ''));
+    res.json(result);
+  });
+
+  router.post('/outbox/clear', requireAuth, (_req, res) => {
+    res.json(clearOutbox());
+  });
+
+  // -------------------------------------------------------------------------
+  // P2: Event Inbox & Follow-Up Routes
+  // -------------------------------------------------------------------------
+  router.get('/followups', requireAuth, (req, res) => {
+    const status = String(req.query.status || 'pending');
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+    res.json({ ok: true, followups: listFollowups({ status, limit }) });
+  });
+
+  router.post('/followups', requireAuth, (req, res) => {
+    if (!req.body || typeof req.body !== 'object' || !String(req.body.prompt || '').trim()) {
+      return res.status(400).json({ error: 'prompt is required' });
+    }
+    const item = addFollowup(req.body);
+    res.status(201).json({ ok: true, followup: item });
+  });
+
+  router.delete('/followups/:id', requireAuth, (req, res) => {
+    res.json(cancelFollowup(String(req.params.id || '')));
+  });
+
+  // -------------------------------------------------------------------------
+  // P2: Local Companion Node Lease Routes
+  // -------------------------------------------------------------------------
+  router.get('/node/status', requireAuth, (_req, res) => {
+    res.json({ ok: true, ...getLocalNodeStatus() });
+  });
+
+  router.post('/node/pair', requireAuth, (req, res) => {
+    res.status(201).json(pairLocalNode(req.body || {}));
+  });
+
+  router.post('/node/renew-lease', requireAuth, (req, res) => {
+    const { nodeId, leaseMs } = req.body || {};
+    res.json(renewLocalNodeLease(nodeId, leaseMs));
+  });
+
+  router.post('/node/revoke', requireAuth, (req, res) => {
+    const { nodeId } = req.body || {};
+    res.json(revokeLocalNode(nodeId));
+  });
+
+  router.post('/node/validate-command', requireAuth, (req, res) => {
+    const cmd = String(req.body?.command || '');
+    res.json(validateLocalNodeCommand(cmd));
+  });
+
   let schedulerTimer = null;
   if (startScheduler) {
     schedulerTimer = setInterval(() => {
@@ -1045,6 +1516,12 @@ export function createLocalEdgeRouter({
         for (const rtn of dueRoutines) {
           void triggerRoutineById(rtn.id, 'scheduler').catch(() => {});
         }
+        const dueFollowups = db
+          .prepare("SELECT id FROM followups WHERE status = 'pending' AND due_at_ms <= ?")
+          .all(now);
+        for (const fu of dueFollowups) {
+          void triggerFollowupById(fu.id).catch(() => {});
+        }
       } catch {}
     }, 20_000);
     schedulerTimer.unref?.();
@@ -1061,7 +1538,22 @@ export function createLocalEdgeRouter({
     createReminder,
     upsertRoutineRecord,
     triggerRoutineById,
+    listOutboxItems,
+    addOutboxItem,
+    markOutboxItemRead,
+    dismissOutboxItem,
+    clearOutbox,
+    listFollowups,
+    addFollowup,
+    cancelFollowup,
+    triggerFollowupById,
+    getLocalNodeStatus,
+    pairLocalNode,
+    renewLocalNodeLease,
+    revokeLocalNode,
     getFullState,
+    getQuotaSummary,
+    recordQuotaUsage,
     getScheduleDigest: () => {
       const row = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
       try { return row ? JSON.parse(row.content) : null; } catch { return null; }

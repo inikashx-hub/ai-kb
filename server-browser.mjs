@@ -333,8 +333,51 @@ async function evaluateInSession(cdp, sessionId, expression) {
   return res?.result?.value;
 }
 
+async function captureCdpViewportPreview(cdp, sessionId) {
+  try {
+    await cdp.send(
+      'Emulation.setDeviceMetricsOverride',
+      { width: 1280, height: 760, deviceScaleFactor: 1, mobile: false },
+      sessionId
+    );
+  } catch {}
+  for (const quality of [68, 42]) {
+    try {
+      const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality }, sessionId);
+      const b64 = String(shot?.data || '').trim();
+      if (b64 && b64.length <= 280_000 && /^[A-Za-z0-9+/=]+$/.test(b64)) {
+        return `data:image/jpeg;base64,${b64}`;
+      }
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+export async function runWebVisualPreview(
+  { url = '', selector = '', maxChars = 4000, timeoutMs = 15000, signal = null } = {},
+  { allowLoopbackForTest = false } = {}
+) {
+  const out = await runWebBrowseExtract(
+    { url, selector, maxChars, timeoutMs, signal, includeScreenshot: true },
+    { allowLoopbackForTest }
+  );
+  return {
+    ok: Boolean(out?.ok),
+    runner: out?.runner || 'http-fallback',
+    url: out?.url || url,
+    title: out?.title || '',
+    screenshotDataUrl: out?.screenshotDataUrl || '',
+    interactiveElements: Array.isArray(out?.interactiveElements) ? out.interactiveElements : [],
+    ...(out?.screenshotDataUrl
+      ? {}
+      : { previewUnavailableReason: 'Live visual rendering requires headless Chromium; extracted interactive DOM targets instead.' }),
+  };
+}
+
 export async function runWebBrowseExtract(
-  { url = '', selector = '', maxChars = 12000, timeoutMs = 15000, signal = null } = {},
+  { url = '', selector = '', maxChars = 12000, timeoutMs = 15000, signal = null, includeScreenshot = true } = {},
   { allowLoopbackForTest = false } = {}
 ) {
   const urlCheck = validatePublicWebUrl(url, { allowLoopbackForTest });
@@ -375,6 +418,7 @@ export async function runWebBrowseExtract(
         throw err;
       }
 
+      const screenshotDataUrl = includeScreenshot ? await captureCdpViewportPreview(cdp, sessionId) : '';
       const extracted = extractReadableHtmlDocument(snapshot?.html || '', finalCheck.url, maxChars);
       return {
         ok: true,
@@ -385,6 +429,7 @@ export async function runWebBrowseExtract(
         headings: extracted.headings,
         links: extracted.links,
         interactiveElements: extracted.interactiveElements,
+        ...(screenshotDataUrl ? { screenshotDataUrl } : {}),
       };
     } catch (cdpErr) {
       if (cdpErr?.status === 400) throw cdpErr;
@@ -542,6 +587,7 @@ export async function runWebInteractiveStep(
       throw err;
     }
 
+    const screenshotDataUrl = await captureCdpViewportPreview(cdp, sessionId);
     const extracted = extractReadableHtmlDocument(snapshot?.html || '', finalCheck.url, maxChars);
     return {
       ok: true,
@@ -552,6 +598,7 @@ export async function runWebInteractiveStep(
       title: snapshot?.title || extracted.title || finalCheck.hostname,
       textMarkdown: extracted.textMarkdown,
       interactiveElements: extracted.interactiveElements,
+      ...(screenshotDataUrl ? { screenshotDataUrl } : {}),
     };
   } finally {
     if (cdp) await cdp.close();

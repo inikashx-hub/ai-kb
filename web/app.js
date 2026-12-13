@@ -71,6 +71,9 @@ import {
   parseArtifactsFromResponse,
   parseMemoryNotesFromResponse,
   mergeProjectMemory,
+  normalizeMemoryEntries,
+  recordMemoryNotesWithProvenance,
+  resolveQuarantinedMemoryEntry,
   extractTrackTags,
   parseTrackTagFields,
   renderMarkdownSafe,
@@ -164,6 +167,7 @@ import {
 import {
   ROUTINE_TEMPLATES,
   normalizeRoutineRecord,
+  normalizeAllowedConnectors,
   validateEditedToolArgs,
   buildEditableToolFields,
   summarizeTaskCounts,
@@ -209,6 +213,11 @@ import {
   classifyToolTraceKind,
   appendTraceStep,
 } from "./lib/web-runner-core.mjs";
+import {
+  inspectOutboundPayloadDlp,
+  scanAndSanitizeInboundContent,
+  isSafePreviewImageDataUrl,
+} from "./lib/security-core.mjs";
 import {
   connectWorkspaceSlot,
   disconnectWorkspaceSlot,
@@ -377,6 +386,7 @@ const PHONIC_MINTER_STORE = "ai_kb_phonic_minter_url";
 const SM2_STORE_KEY = "ai_kb_sm2_v1";
 const PROJECT_INST_KEY = "ai_kb_project_inst_v1";
 const PROJECT_MEMORY_KEY = "ai_kb_project_memory_v1";
+const PROJECT_MEMORY_ENTRIES_KEY = "ai_kb_project_memory_entries_v1";
 const PROJECT_THREADS_KEY = "ai_kb_project_threads_v1";
 const PROJECT_PINS_KEY = "ai_kb_project_pins_v1";
 const PROJECT_ARTIFACTS_KEY = "ai_kb_project_artifacts_v1";
@@ -5544,6 +5554,7 @@ let edgeAuthState = {
 };
 let edgePasskeys = [];
 let edgeRoutines = [];
+let edgeQuotaSummary = null;
 let edgePushSubscribed = false;
 let authModalOpen = false;
 let edgeRevision = 0;
@@ -5687,6 +5698,7 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     scheduleDigestUrl: isLocalExpress ? `${base}/workspace/schedule-digest` : "",
     edgeJobsListUrl: isLocalExpress ? `${base}/jobs` : jobsUrl,
     jobsUrl,
+    quotaUrl: `${base}/quota`,
     jobResolveToolUrl: id => `${jobsUrl.replace(/\/+$/, "")}/${encodeURIComponent(id)}/resolve-tool`,
   };
 }
@@ -5975,6 +5987,22 @@ function saveProjectMemory(memText) {
   scheduleEdgeWorkspaceSync();
 }
 
+function loadProjectMemoryEntries() {
+  try {
+    const arr = JSON.parse(safeGet(PROJECT_MEMORY_ENTRIES_KEY, "[]"));
+    return normalizeMemoryEntries(arr, 80);
+  } catch {
+    return [];
+  }
+}
+
+function saveProjectMemoryEntries(entries) {
+  const clean = normalizeMemoryEntries(entries, 80);
+  safeSet(PROJECT_MEMORY_ENTRIES_KEY, JSON.stringify(clean));
+  scheduleEdgeWorkspaceSync();
+  return clean;
+}
+
 function loadPinnedSourceIds() {
   try {
     const saved = JSON.parse(safeGet(PROJECT_PINS_KEY, "null"));
@@ -6148,6 +6176,7 @@ function applyMergedCloudPayloadToLocal(cloud = {}) {
         pinnedIds: Array.from(loadPinnedSourceIds()),
         customNotes: loadCustomLibraryNotes(),
         projectMemory: loadProjectMemory(),
+        memoryEntries: loadProjectMemoryEntries(),
         instructions: loadProjectInstructions(),
         roleRouting: loadRoleRouting(),
         btwEphemeral: tutorBtwEphemeral,
@@ -6157,6 +6186,7 @@ function applyMergedCloudPayloadToLocal(cloud = {}) {
 
     if (merged.instructions) safeSet(PROJECT_INST_KEY, merged.instructions);
     safeSet(PROJECT_MEMORY_KEY, merged.projectMemory || "");
+    safeSet(PROJECT_MEMORY_ENTRIES_KEY, JSON.stringify(merged.memoryEntries || []));
     safeSet(PROJECT_PINS_KEY, JSON.stringify(merged.pinnedIds));
     safeSet(PROJECT_CUSTOM_NOTES_KEY, JSON.stringify(merged.customNotes));
     if (merged.roleRouting) {
@@ -6180,6 +6210,9 @@ function applyMergedCloudPayloadToLocal(cloud = {}) {
     }
     if (Array.isArray(cloud.routines)) {
       edgeRoutines = cloud.routines.map(r => normalizeRoutineRecord(r));
+    }
+    if (cloud.quota && typeof cloud.quota === "object") {
+      edgeQuotaSummary = cloud.quota;
     }
   } finally {
     suppressEdgeSync = false;
@@ -6240,6 +6273,7 @@ async function pushEdgeWorkspaceSync({ force = false, silent = true } = {}) {
         clientId: edgeClientId,
         instructions: loadProjectInstructions(),
         projectMemory: loadProjectMemory(),
+        memoryEntries: loadProjectMemoryEntries(),
         pinnedIds: Array.from(loadPinnedSourceIds()),
         roleRouting: loadRoleRouting(),
         btwEphemeral: tutorBtwEphemeral,
@@ -8502,8 +8536,14 @@ function getTutorThreadsState() {
 function renderTutorSidebar() {
   const mem = loadProjectMemory();
   const memLines = mem ? mem.split("\n").filter(l => l.trim()).length : 0;
+  const memEntries = loadProjectMemoryEntries();
+  const quarantined = memEntries.filter(e => e.status === "quarantined");
   const memBadge = document.getElementById("tutorMemBadge");
-  if (memBadge) memBadge.textContent = `${memLines} note${memLines === 1 ? "" : "s"}`;
+  if (memBadge) {
+    memBadge.textContent = quarantined.length > 0
+      ? `${memLines} note${memLines === 1 ? "" : "s"} · ${quarantined.length} held`
+      : `${memLines} note${memLines === 1 ? "" : "s"}`;
+  }
   const memPrev = document.getElementById("tutorMemPreview");
   if (memPrev) {
     memPrev.textContent = mem
@@ -8512,6 +8552,56 @@ function renderTutorSidebar() {
   }
   const memTa = document.getElementById("tutorMemTextarea");
   if (memTa && document.activeElement !== memTa) memTa.value = mem;
+
+  const qWrap = document.getElementById("tutorMemQuarantineWrap");
+  if (qWrap) {
+    if (!quarantined.length) {
+      qWrap.classList.add("hidden");
+      qWrap.innerHTML = "";
+    } else {
+      qWrap.classList.remove("hidden");
+      qWrap.innerHTML = `<div class="tutor-mem-quarantine-head"><span class="tabular">Quarantined Notes (${quarantined.length}) · External taint review</span></div>`;
+      quarantined.forEach(entry => {
+        const item = document.createElement("div");
+        item.className = "tutor-mem-quarantine-item";
+        item.dataset.entryId = entry.id;
+        const reasonTxt = entry.taintedReason || "Turn ingested flagged external web/connector data";
+        item.innerHTML = `
+          <div class="tutor-mem-quarantine-text">${escapeHtml(entry.text)}</div>
+          <div class="duet-card-meta-line">${escapeHtml(entry.sourceTitle || "Worker")} · ${escapeHtml(reasonTxt)}</div>
+          <div class="btns">
+            <button type="button" class="good-btn" data-mem-action="approve">Approve</button>
+            <button type="button" class="rec-btn" data-mem-action="discard">Discard</button>
+          </div>`;
+        item.querySelector('[data-mem-action="approve"]').onclick = () => {
+          const res = resolveQuarantinedMemoryEntry({
+            existingMemory: loadProjectMemory(),
+            existingEntries: loadProjectMemoryEntries(),
+            entryId: entry.id,
+            action: "approve",
+          });
+          if (res.ok) {
+            saveProjectMemory(res.projectMemory);
+            saveProjectMemoryEntries(res.memoryEntries);
+            renderTutorSidebar();
+          }
+        };
+        item.querySelector('[data-mem-action="discard"]').onclick = () => {
+          const res = resolveQuarantinedMemoryEntry({
+            existingMemory: loadProjectMemory(),
+            existingEntries: loadProjectMemoryEntries(),
+            entryId: entry.id,
+            action: "discard",
+          });
+          if (res.ok) {
+            saveProjectMemoryEntries(res.memoryEntries);
+            renderTutorSidebar();
+          }
+        };
+        qWrap.appendChild(item);
+      });
+    }
+  }
 
   const inst = loadProjectInstructions();
   const isCustom = inst.trim() !== DEFAULT_PROJECT_INST.trim();
@@ -10040,6 +10130,11 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
     ? "BROWSER ACTION APPROVAL"
     : "MCP WRITE APPROVAL";
 
+  const safePreviewImg = pending.category === "browser" && isSafePreviewImageDataUrl(pending.previewImage || "")
+    ? pending.previewImage
+    : "";
+  const showBrowserControls = pending.category === "browser";
+
   containerEl.innerHTML = `
     <div class="tutor-mcp-approval-box" data-testid="mcp-approval-banner">
       <div class="tutor-panel-head">
@@ -10054,11 +10149,20 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
         <span>Tool: <code>${escapeHtml(pending.rawToolName || pending.toolName || "")}</code></span>
         ${pending.summary ? `<span>· ${escapeHtml(pending.summary)}</span>` : ""}
       </div>
+      ${pending.dlpWarning ? `<div class="tutor-dlp-warning-box" role="alert"><span class="meta-tag warn">DLP REVIEW</span> <span>${escapeHtml(pending.dlpWarning)}</span></div>` : ""}
+      ${showBrowserControls ? `
+        <div class="duet-browser-preview-wrap ${safePreviewImg ? "" : "hidden"}" data-role="browser-preview-wrap">
+          ${safePreviewImg ? `<img class="duet-browser-preview-img" src="${safePreviewImg}" alt="Cloud Browser viewport preview" />` : `<img class="duet-browser-preview-img hidden" alt="Cloud Browser viewport preview" />`}
+          <div class="duet-browser-preview-cap" data-role="browser-preview-cap">${safePreviewImg ? "Isolated Cloud Browser Viewport Snapshot" : ""}</div>
+        </div>
+      ` : ""}
       <div class="duet-hitl-fields ${fields.length ? "" : "hidden"}" data-role="form-fields"></div>
       <textarea class="tutor-mcp-approval-editor ${fields.length ? "hidden" : ""}" data-role="raw-json" rows="4" aria-label="Edit MCP tool JSON arguments"></textarea>
       <div class="meta err-txt hidden" data-role="error" role="status"></div>
+      <div class="meta hidden" data-role="browser-preview-status" role="status"></div>
       <div class="tutor-mcp-approval-actions">
         <button type="button" class="good-btn" data-role="approve">Approve &amp; Run</button>
+        ${showBrowserControls ? `<button type="button" class="batch-btn" data-role="browser-preview">Preview Viewport</button><button type="button" class="batch-btn" data-role="browser-reextract">Mark Signed In &amp; Re-extract</button>` : ""}
         <button type="button" class="rec-btn" data-role="deny">Deny</button>
       </div>
     </div>`;
@@ -10067,6 +10171,12 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
   const rawTa = containerEl.querySelector('[data-role="raw-json"]');
   const toggleBtn = containerEl.querySelector('[data-role="toggle-raw"]');
   const errEl = containerEl.querySelector('[data-role="error"]');
+  const previewStatusEl = containerEl.querySelector('[data-role="browser-preview-status"]');
+  const previewWrapEl = containerEl.querySelector('[data-role="browser-preview-wrap"]');
+  const previewImgEl = previewWrapEl?.querySelector("img");
+  const previewCapEl = containerEl.querySelector('[data-role="browser-preview-cap"]');
+  const previewBtn = containerEl.querySelector('[data-role="browser-preview"]');
+  const reextractBtn = containerEl.querySelector('[data-role="browser-reextract"]');
   const approveBtn = containerEl.querySelector('[data-role="approve"]');
   const denyBtn = containerEl.querySelector('[data-role="deny"]');
 
@@ -10159,6 +10269,106 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
       toggleBtn.textContent = rawMode ? "Form Mode" : "Raw JSON";
       toggleBtn.setAttribute("aria-expanded", rawMode ? "true" : "false");
       if (errEl) errEl.classList.add("hidden");
+    };
+  }
+
+  const resolvePreviewUrlArg = () => {
+    const cur = rawMode ? validateEditedToolArgs(schema, rawTa?.value || "{}") : collectFormArgs();
+    return String((cur.ok && cur.args?.url) || pending.args?.url || "").trim();
+  };
+
+  const applyBrowserScreenshotData = (dataUrl, labelText) => {
+    if (!previewWrapEl || !previewImgEl || !isSafePreviewImageDataUrl(dataUrl)) return false;
+    pending.previewImage = dataUrl;
+    previewImgEl.src = dataUrl;
+    previewImgEl.classList.remove("hidden");
+    previewWrapEl.classList.remove("hidden");
+    if (previewCapEl) previewCapEl.textContent = labelText || "Isolated Cloud Browser Viewport Snapshot";
+    return true;
+  };
+
+  if (previewBtn) {
+    previewBtn.onclick = async () => {
+      const targetUrl = resolvePreviewUrlArg();
+      if (!targetUrl) {
+        if (errEl) {
+          errEl.textContent = "Enter a valid https:// URL before requesting viewport preview.";
+          errEl.classList.remove("hidden");
+        }
+        return;
+      }
+      if (errEl) errEl.classList.add("hidden");
+      previewBtn.disabled = true;
+      if (previewStatusEl) {
+        previewStatusEl.textContent = "Capturing cloud browser viewport...";
+        previewStatusEl.classList.remove("hidden");
+      }
+      try {
+        const resp = await edgeRelayAwareFetch(resolveSiteUrl("api/browser/preview"), {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ url: targetUrl }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data?.error) throw new Error(data?.error || `Preview failed (${resp.status})`);
+        const shown = applyBrowserScreenshotData(data.screenshotDataUrl, `${data.title || targetUrl} · ${data.runner || "viewport"}`);
+        if (previewStatusEl) {
+          previewStatusEl.textContent = shown
+            ? `Viewport updated (${data.runner || "headless"}).`
+            : `Fetched page text (${data.runner || "http-fallback"}) — graphical Chromium preview unavailable on host.`;
+        }
+      } catch (err) {
+        if (previewStatusEl) previewStatusEl.classList.add("hidden");
+        if (errEl) {
+          errEl.textContent = err?.message || "Failed to capture browser preview.";
+          errEl.classList.remove("hidden");
+        }
+      } finally {
+        previewBtn.disabled = false;
+      }
+    };
+  }
+
+  if (reextractBtn) {
+    reextractBtn.onclick = async () => {
+      const targetUrl = resolvePreviewUrlArg();
+      if (!targetUrl) {
+        if (errEl) {
+          errEl.textContent = "Enter a valid https:// URL before re-extracting.";
+          errEl.classList.remove("hidden");
+        }
+        return;
+      }
+      if (errEl) errEl.classList.add("hidden");
+      reextractBtn.disabled = true;
+      if (previewStatusEl) {
+        previewStatusEl.textContent = "Re-extracting page content in isolated cloud browser...";
+        previewStatusEl.classList.remove("hidden");
+      }
+      try {
+        const resp = await edgeRelayAwareFetch(resolveSiteUrl("api/browser/run"), {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ url: targetUrl, maxChars: 12000 }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data?.error || data?.ok === false) {
+          throw new Error(data?.error || `Re-extraction failed (${resp.status})`);
+        }
+        applyBrowserScreenshotData(data.screenshotDataUrl, `${data.title || targetUrl} · Re-extracted`);
+        const charCount = String(data.textMarkdown || data.markdown || "").length;
+        if (previewStatusEl) {
+          previewStatusEl.textContent = `Re-extracted ${charCount} chars from ${data.finalUrl || targetUrl} (${data.runner || "browser"}). Click Approve & Run or Deny.`;
+        }
+      } catch (err) {
+        if (previewStatusEl) previewStatusEl.classList.add("hidden");
+        if (errEl) {
+          errEl.textContent = err?.message || "Failed to re-extract URL.";
+          errEl.classList.remove("hidden");
+        }
+      } finally {
+        reextractBtn.disabled = false;
+      }
     };
   }
 
@@ -10909,7 +11119,21 @@ function renderTutorConversation() {
 function ingestModelOutputs(thread, modelNode, { finalizeStatus = false } = {}) {
   const memParsed = parseMemoryNotesFromResponse(modelNode.text);
   if (memParsed.notes.length) {
-    saveProjectMemory(mergeProjectMemory(loadProjectMemory(), memParsed.notes));
+    const prov = recordMemoryNotesWithProvenance({
+      existingMemory: loadProjectMemory(),
+      existingEntries: loadProjectMemoryEntries(),
+      notes: memParsed.notes,
+      sourceThreadId: thread.id,
+      sourceTitle: thread.title,
+      sourceRole: thread.role || "worker",
+      tainted: Boolean(modelNode.memoryTainted),
+      taintedReason: modelNode.taintReason || "",
+      nowIso: new Date().toISOString(),
+    });
+    if (prov.addedApprovedCount > 0) saveProjectMemory(prov.projectMemory);
+    if (prov.addedApprovedCount > 0 || prov.addedQuarantinedCount > 0) {
+      saveProjectMemoryEntries(prov.memoryEntries);
+    }
   }
   const waitParsed = parseWaitRequestFromResponse(memParsed.cleanText);
   const parsed = parseArtifactsFromResponse(waitParsed.cleanText, `art-${modelNode.id}`);
@@ -11342,13 +11566,24 @@ async function executeBrowserMcpToolCall(mcpEntry, rawArgs, toolCtx) {
   if (Array.isArray(cite.allSources)) {
     toolCtx.citedSources = cite.allSources;
   }
+  const scan = mcpEntry.connector?.builtIn
+    ? { wrappedText: cite.textSummary, flagged: false }
+    : scanAndSanitizeInboundContent(cite.textSummary, {
+        sourceKind: "mcp",
+        sourceName: `${srvName}:${rawToolName}`,
+        maxChars: 10000,
+      });
+  if (scan.flagged) {
+    if (!Array.isArray(toolCtx.taintedReasons)) toolCtx.taintedReasons = [];
+    toolCtx.taintedReasons.push(`MCP tool ${srvName}:${rawToolName} (${(scan.reasons || []).slice(0, 2).join(", ") || "flagged"})`);
+  }
   return {
     toolResult: {
       citeKey: cite.citeKey || undefined,
-      content: cite.textSummary,
+      content: scan.wrappedText || cite.textSummary,
     },
     addedSources: cite.addedSources || [],
-    summary: cite.citeKey ? `${rawToolName} → [${cite.citeKey}]` : `${rawToolName} completed`,
+    summary: cite.citeKey ? `${rawToolName} → [${cite.citeKey}]${scan.flagged ? " (sanitized)" : ""}` : `${rawToolName} completed`,
     layerLabel: `MCP · ${srvName}`,
     durationMs: Date.now() - t0,
   };
@@ -11397,14 +11632,30 @@ async function executeBrowserWorkspaceToolCall(toolName, rawArgs, toolCtx, { con
     if (Array.isArray(cited.allSources)) {
       toolCtx.citedSources = cited.allSources;
     }
+    const wsScan = scanAndSanitizeInboundContent(textSummary, {
+      sourceKind: "workspace",
+      sourceName: toolName,
+      maxChars: 12000,
+    });
+    if (wsScan.flagged) {
+      if (!Array.isArray(toolCtx.taintedReasons)) toolCtx.taintedReasons = [];
+      toolCtx.taintedReasons.push(`Workspace ${toolName} (${(wsScan.reasons || []).slice(0, 2).join(", ") || "flagged"})`);
+    }
     return {
-      toolResult: {
-        slot: resolvedSlot,
-        citeKey: cited.citeKey || undefined,
-        result: resolvedPayload,
-      },
+      toolResult: wsScan.flagged
+        ? {
+            slot: resolvedSlot,
+            citeKey: cited.citeKey || undefined,
+            sanitizedContent: wsScan.wrappedText,
+            securityNotice: wsScan.reasons.join("; "),
+          }
+        : {
+            slot: resolvedSlot,
+            citeKey: cited.citeKey || undefined,
+            result: resolvedPayload,
+          },
       addedSources: cited.addedSources || [],
-      summary: `${toolName} (${resolvedSlot})${cited.citeKey ? ` → [${cited.citeKey}]` : ""}`,
+      summary: `${toolName} (${resolvedSlot})${cited.citeKey ? ` → [${cited.citeKey}]` : ""}${wsScan.flagged ? " (sanitized)" : ""}`,
       layerLabel: `Workspace · ${data.slotLabel || resolvedSlot}`,
       durationMs: Date.now() - t0,
     };
@@ -11446,12 +11697,21 @@ async function executeBrowserWebExtractToolCall(rawArgs, toolCtx) {
       };
     }
     const pageUrl = data.finalUrl || data.url || targetUrl;
-    const pageText = data.textMarkdown || data.markdown || "";
+    const pageText = data.sanitizedText || data.textMarkdown || data.markdown || "";
     const runnerUsed = data.runner || data.modeUsed || "http-fallback";
+    const webScan = scanAndSanitizeInboundContent(pageText, {
+      sourceKind: "web",
+      sourceName: pageUrl,
+      maxChars: Number(rawArgs?.maxChars) || 10000,
+    });
+    if (webScan.flagged) {
+      if (!Array.isArray(toolCtx.taintedReasons)) toolCtx.taintedReasons = [];
+      toolCtx.taintedReasons.push(`Web page ${pageUrl} (${(webScan.reasons || []).slice(0, 2).join(", ") || "flagged"})`);
+    }
     const cited = formatWebCitationSource({
       url: pageUrl,
       title: data.title || pageUrl,
-      text: pageText,
+      text: webScan.text || pageText,
       runner: runnerUsed,
       existingSources: toolCtx.citedSources || [],
     });
@@ -11464,12 +11724,14 @@ async function executeBrowserWebExtractToolCall(rawArgs, toolCtx) {
         url: pageUrl,
         title: data.title || "",
         runner: runnerUsed,
-        textMarkdown: String(pageText).slice(0, 10000),
-        markdown: String(pageText).slice(0, 10000),
+        textMarkdown: webScan.wrappedText || String(pageText).slice(0, 10000),
+        markdown: webScan.wrappedText || String(pageText).slice(0, 10000),
+        ...(webScan.flagged ? { securityNotice: webScan.reasons.join("; ") } : {}),
         interactiveElements: Array.isArray(data.interactiveElements) ? data.interactiveElements.slice(0, 20) : [],
       },
+      previewImage: isSafePreviewImageDataUrl(data.screenshotDataUrl || "") ? data.screenshotDataUrl : "",
       addedSources: cited.addedSources || [],
-      summary: `Extracted [${cited.citeKey || "W"}] (${runnerUsed})`,
+      summary: `Extracted [${cited.citeKey || "W"}] (${runnerUsed})${webScan.flagged ? " (sanitized)" : ""}`,
       layerLabel: `Browser · ${runnerUsed}`,
       durationMs: Date.now() - t0,
     };
@@ -11630,6 +11892,7 @@ async function runBrowserGeminiToolLoop({
         topicScope: String(topicScope || ""),
         defaultIntent: String(defaultIntent || "tutor"),
         filterEnabled: resolveRoleExecutionRoute(loadRoleRouting(), "filter").enabled,
+        taintedReasons: [],
         signal: signal || null,
       };
       const loopContents = contents.map(c => ({ role: c.role, parts: c.parts.map(p => ({ ...p })) }));
@@ -11665,6 +11928,38 @@ async function runBrowserGeminiToolLoop({
             const isWsWrite = isWorkspaceWriteTool(fc.name);
             const isWebStep = isWebInteractiveTool(fc.name);
             const isMcpWrite = Boolean(mcpEntry && mcpEntry.accessLevel === "write");
+            const dlp = inspectOutboundPayloadDlp(fc.name, fc.args || {});
+
+            if (dlp.blocked) {
+              emittedAnyEvent = true;
+              onToolEvent?.({
+                id: callId,
+                name: fc.name,
+                args: fc.args,
+                status: "error",
+                summary: dlp.blockReason.slice(0, 120),
+                layerLabel: "DLP Guard · Tier 1 Block",
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              onTraceStep?.({
+                id: callId,
+                kind: isWsWrite ? "workspace" : isWebStep ? "browser" : mcpEntry ? "mcp" : "kb",
+                name: fc.name,
+                slotOrHost: "DLP Guard",
+                detail: dlp.blockReason.slice(0, 120),
+                status: "error",
+                durationMs: 0,
+              });
+              responseParts.push({
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { result: { error: dlp.blockReason, blockedByDlp: true, dlpTier: dlp.tier } },
+                },
+              });
+              continue;
+            }
 
             if (isWsWrite || isWebStep || isMcpWrite) {
               const kindTag = isWsWrite ? "workspace" : isWebStep ? "browser" : "mcp";
@@ -11690,7 +11985,7 @@ async function runBrowserGeminiToolLoop({
                 status: "waiting_approval",
                 durationMs: 0,
               });
-              const approvalReq = isWsWrite
+              const baseApprovalReq = isWsWrite
                 ? buildWorkspaceWriteApprovalRequest({
                     callId,
                     toolName: fc.name,
@@ -11713,7 +12008,17 @@ async function runBrowserGeminiToolLoop({
                     inputSchema: mcpEntry.tool.inputSchema || { type: "object", properties: {} },
                     runtime: "browser",
                   });
-              browserApprovalStateMap.set(approvalReq.pendingToolAction.approvalId, {
+              const enrichedPending = dlp.requiresConsent
+                ? {
+                    ...baseApprovalReq.pendingToolAction,
+                    mode: "browser",
+                    riskLevel: dlp.riskLevel || "high",
+                    dlpWarning: dlp.warningSummary,
+                    dlpFindings: dlp.findings,
+                  }
+                : { ...baseApprovalReq.pendingToolAction, mode: "browser" };
+              const approvalReq = { ...baseApprovalReq, pendingToolAction: enrichedPending };
+              browserApprovalStateMap.set(enrichedPending.approvalId, {
                 keys,
                 preferredLevel: requestedLevel,
                 primaryModel,
@@ -11732,10 +12037,7 @@ async function runBrowserGeminiToolLoop({
                 actionCategory: kindTag,
                 remainingCalls: extracted.functionCalls.slice(fcIdx + 1),
               });
-              pausedToolApproval = {
-                ...approvalReq,
-                pendingToolAction: { ...approvalReq.pendingToolAction, mode: "browser" },
-              };
+              pausedToolApproval = approvalReq;
               completed = true;
               break;
             }
@@ -11797,6 +12099,14 @@ async function runBrowserGeminiToolLoop({
               durationMs: exec.durationMs || 0,
               citeKeys: citeKeysOut,
             });
+            if (toolCtx.taintedReasons?.length) {
+              onMeta?.({
+                model: step.model,
+                thinkingLevel: effectiveLevel,
+                memoryTainted: true,
+                taintReason: toolCtx.taintedReasons.join("; "),
+              });
+            }
             responseParts.push({
               functionResponse: {
                 ...(fc.id ? { id: fc.id } : {}),
@@ -11812,6 +12122,14 @@ async function runBrowserGeminiToolLoop({
 
         if (extracted.text) {
           emittedAnyEvent = true;
+          if (toolCtx.taintedReasons?.length) {
+            onMeta?.({
+              model: step.model,
+              thinkingLevel: effectiveLevel,
+              memoryTainted: true,
+              taintReason: toolCtx.taintedReasons.join("; "),
+            });
+          }
           onChunk?.(extracted.text);
           completed = true;
           break;
@@ -12048,6 +12366,7 @@ async function consumeProjectChatSseStream(resp, {
   const decoder = new TextDecoder();
   let buf = "";
   let pausedToolApproval = null;
+  let lastPreviewImage = "";
 
   while (true) {
     const { value, done } = await reader.read();
@@ -12070,11 +12389,37 @@ async function consumeProjectChatSseStream(resp, {
         if (obj.meta.thinkingLevel) {
           modelNode.effectiveThinkingLevel = obj.meta.thinkingLevel;
         }
+        if (obj.meta.memoryTainted !== undefined) {
+          modelNode.memoryTainted = Boolean(obj.meta.memoryTainted);
+        }
+        if (obj.meta.taintReason) {
+          modelNode.taintReason = String(obj.meta.taintReason).slice(0, 240);
+        }
+        if (obj.meta.quotaThrottledReason) {
+          modelNode.quotaThrottledReason = String(obj.meta.quotaThrottledReason).slice(0, 180);
+        }
       }
-      if (obj.toolEvent) onToolEvent?.(obj.toolEvent);
+      if (obj.toolEvent) {
+        if (obj.toolEvent.previewImage && isSafePreviewImageDataUrl(obj.toolEvent.previewImage)) {
+          lastPreviewImage = obj.toolEvent.previewImage;
+        }
+        onToolEvent?.(obj.toolEvent);
+      }
       if (obj.traceStep) onTraceStep?.(obj.traceStep);
       if (obj.sourcesAppend) onSourcesAppend?.(obj.sourcesAppend);
-      if (obj.toolApproval) pausedToolApproval = obj.toolApproval;
+      if (obj.toolApproval) {
+        pausedToolApproval = obj.toolApproval;
+        if (
+          lastPreviewImage &&
+          pausedToolApproval.pendingToolAction?.category === "browser" &&
+          !pausedToolApproval.pendingToolAction.previewImage
+        ) {
+          pausedToolApproval = {
+            ...pausedToolApproval,
+            pendingToolAction: { ...pausedToolApproval.pendingToolAction, previewImage: lastPreviewImage },
+          };
+        }
+      }
       if (obj.chunk) onChunk?.(obj.chunk);
     }
   }
@@ -12125,6 +12470,10 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
       if (approved) {
         const checked = validateEditedToolArgs(pending.inputSchema, args ?? pending.args);
         if (!checked.ok) throw new Error(checked.error || "Invalid tool arguments.");
+        const dlp = inspectOutboundPayloadDlp(saved.fc?.name || "", checked.args || {});
+        if (dlp.blocked) {
+          throw new Error(dlp.blockReason);
+        }
         execResult = saved.mcpEntry
           ? await executeBrowserMcpToolCall(saved.mcpEntry, checked.args, saved.toolCtx)
           : saved.actionCategory === "workspace"
@@ -12216,6 +12565,8 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
         onMeta: meta => {
           if (meta.model) targetNode.modelUsed = meta.model;
           if (meta.thinkingLevel) targetNode.effectiveThinkingLevel = meta.thinkingLevel;
+          if (meta.memoryTainted !== undefined) targetNode.memoryTainted = Boolean(meta.memoryTainted);
+          if (meta.taintReason) targetNode.taintReason = String(meta.taintReason).slice(0, 240);
         },
         onToolEvent: evt => {
           targetNode.toolCalls = upsertToolCallEvent(targetNode.toolCalls, evt);
@@ -12676,6 +13027,8 @@ async function executeThreadTurn(threadId, opts = {}) {
           onMeta: meta => {
             if (meta.model) modelNode.modelUsed = meta.model;
             if (meta.thinkingLevel) modelNode.effectiveThinkingLevel = meta.thinkingLevel;
+            if (meta.memoryTainted !== undefined) modelNode.memoryTainted = Boolean(meta.memoryTainted);
+            if (meta.taintReason) modelNode.taintReason = String(meta.taintReason).slice(0, 240);
           },
           onToolEvent: applyToolEvent,
           onTraceStep: applyTraceStep,
@@ -14562,6 +14915,7 @@ function initAndRenderTutor() {
         activeThreadId: activeId,
         instructions: loadProjectInstructions(),
         projectMemory: loadProjectMemory(),
+        memoryEntries: loadProjectMemoryEntries(),
         pinnedIds: Array.from(loadPinnedSourceIds()),
         customArtifacts: loadCustomArtifacts(),
         artifactStates: loadArtifactStates(),
@@ -14598,6 +14952,9 @@ function initAndRenderTutor() {
         const d = parsed.data;
         safeSet(PROJECT_INST_KEY, d.instructions || DEFAULT_PROJECT_INST);
         saveProjectMemory(d.projectMemory || "");
+        if (Array.isArray(d.memoryEntries)) {
+          saveProjectMemoryEntries(d.memoryEntries);
+        }
         if (Array.isArray(d.pinnedIds)) {
           savePinnedSourceIds(new Set(d.pinnedIds));
         }
@@ -15216,6 +15573,22 @@ async function refreshTasksData() {
         }
       } catch {}
     }
+    if (endpoints.quotaUrl) {
+      try {
+        const qt = await edgeFetchJson(endpoints.quotaUrl);
+        if (qt.ok && qt.data?.quota) {
+          edgeQuotaSummary = qt.data.quota;
+        }
+      } catch {}
+    }
+  } else if (window.location.protocol !== "file:") {
+    try {
+      const qResp = await fetch(resolveSiteUrl("api/project/quota"), { cache: "no-store" });
+      if (qResp.ok) {
+        const qd = await qResp.json().catch(() => ({}));
+        if (qd?.quota) edgeQuotaSummary = qd.quota;
+      }
+    } catch {}
   }
   tasksServerJobs = collected;
   renderTasksView();
@@ -15263,6 +15636,63 @@ function renderTasksView() {
     navTasksBtn.textContent = counts.needsApproval > 0
       ? `Tasks (${counts.needsApproval})`
       : (counts.running > 0 ? `Tasks (${counts.running})` : "Tasks");
+  }
+
+  const quotaBanner = document.getElementById("tasksQuotaBanner");
+  if (quotaBanner) {
+    const q = edgeQuotaSummary;
+    if (!q || typeof q !== "object") {
+      quotaBanner.classList.add("hidden");
+      quotaBanner.innerHTML = "";
+    } else {
+      const total5h = Number(q.used5hTotal || 0);
+      const limit5h = Number(q.max5hTotal || 120);
+      const pct5h = Math.min(100, Math.round(Number(q.pct5hTotal || 0) * 100));
+      const auto5h = Number(q.used5hAutonomous || 0);
+      const limitAuto = Number(q.max5hAutonomous || 30);
+      const total24h = Number(q.used24hTotal || 0);
+      const limit24h = Number(q.max24hTotal || 480);
+      const autoPressure = Math.max(
+        Number(q.pct5hAutonomous || 0),
+        Number(q.pct24hAutonomous || 0),
+        Number(q.pct5hTotal || 0),
+        Number(q.pct24hTotal || 0)
+      );
+      const totalPressure = Math.max(Number(q.pct5hTotal || 0), Number(q.pct24hTotal || 0));
+      const autoPaused = q.allowAutonomous === false || q.tier === "exhausted";
+      const autoCap = autoPaused ? "Paused" : autoPressure >= 0.9 ? "LOW" : autoPressure >= 0.7 ? "MEDIUM" : "";
+      const interactiveCap = totalPressure >= 0.9 ? "MEDIUM" : "Unrestricted";
+      const effortText = autoPaused
+        ? "Autonomous Paused"
+        : autoCap
+        ? `Auto Cap: ${autoCap}`
+        : "Full Effort";
+      const statusCls = autoPaused ? "err" : (autoCap || pct5h >= 70) ? "warn" : "ok";
+      quotaBanner.classList.remove("hidden");
+      quotaBanner.innerHTML = `
+        <div class="duet-quota-head">
+          <strong>Unified Rolling Quota</strong>
+          <span class="duet-status-text ${statusCls} tabular">${escapeHtml(effortText)}</span>
+        </div>
+        <div class="duet-quota-grid">
+          <div class="duet-quota-item">
+            <span class="duet-quota-label">5h Window</span>
+            <span class="duet-quota-val tabular">${total5h} / ${limit5h} (${pct5h}%)</span>
+          </div>
+          <div class="duet-quota-item">
+            <span class="duet-quota-label">5h Autonomous</span>
+            <span class="duet-quota-val tabular">${auto5h} / ${limitAuto}</span>
+          </div>
+          <div class="duet-quota-item">
+            <span class="duet-quota-label">24h Rolling</span>
+            <span class="duet-quota-val tabular">${total24h} / ${limit24h}</span>
+          </div>
+          <div class="duet-quota-item">
+            <span class="duet-quota-label">Interactive Cap</span>
+            <span class="duet-quota-val tabular">${escapeHtml(interactiveCap)}</span>
+          </div>
+        </div>`;
+    }
   }
 
   document.querySelectorAll("#tasksFilterTabs [data-tasks-filter]").forEach(b => {
@@ -15526,6 +15956,28 @@ function setMakeNotice(elId, msg = "", kind = "info") {
   el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
 }
 
+function getSelectedMakeConnectors() {
+  const checked = Array.from(document.querySelectorAll('#makeRoutineScopeConnectors input[name="makeRoutineConnector"]:checked'))
+    .map(el => String(el.value || "").trim())
+    .filter(Boolean);
+  return normalizeAllowedConnectors(checked);
+}
+
+function setMakeConnectorCheckboxes(allowedConnectors = []) {
+  const scope = normalizeAllowedConnectors(allowedConnectors);
+  const unrestricted = !scope.length || scope.includes("*");
+  document.querySelectorAll('#makeRoutineScopeConnectors input[name="makeRoutineConnector"]').forEach(el => {
+    const val = String(el.value || "").toLowerCase();
+    if (unrestricted) {
+      el.checked = false;
+    } else if (val === "mcp") {
+      el.checked = scope.some(s => s === "mcp" || s.startsWith("mcp:"));
+    } else {
+      el.checked = scope.includes(val);
+    }
+  });
+}
+
 function openMakeRoutineEditor(preset = null, opts = {}) {
   const isEdit = Boolean(opts?.isEdit && preset?.id);
   makeEditorOpen = true;
@@ -15553,6 +16005,7 @@ function openMakeRoutineEditor(preset = null, opts = {}) {
   if (scopeSel) {
     scopeSel.value = Array.from(scopeSel.options).some(o => o.value === wantScope) ? wantScope : "";
   }
+  setMakeConnectorCheckboxes(preset?.allowedConnectors || []);
   document.getElementById("makeRoutinePromptInput").value = preset?.goalPrompt || "";
   setMakeNotice("makeRoutineNotice", "");
   document.getElementById("makeRoutineTitleInput")?.focus();
@@ -15600,6 +16053,7 @@ async function saveMakeRoutineFromForm() {
   const targetRole = document.getElementById("makeRoutineRoleSelect")?.value || "coordinator";
   const notifyMode = document.getElementById("makeRoutineNotifySelect")?.value || "always";
   const topicScope = document.getElementById("makeRoutineScopeSelect")?.value || "";
+  const allowedConnectors = getSelectedMakeConnectors();
   const goalPrompt = document.getElementById("makeRoutinePromptInput")?.value.trim() || "";
 
   if (!title || !goalPrompt) {
@@ -15621,6 +16075,7 @@ async function saveMakeRoutineFromForm() {
         targetRole,
         notifyMode,
         topicScope,
+        allowedConnectors,
         goalPrompt,
         timezoneOffsetMin: -new Date().getTimezoneOffset(),
       }),
@@ -15686,6 +16141,9 @@ function renderMakeView() {
         const nextStr = r.enabled && r.nextRunMs
           ? `Next ${new Date(Number(r.nextRunMs)).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
           : (r.enabled ? "Webhook / Manual trigger" : "Paused");
+        const scopeTxt = Array.isArray(r.allowedConnectors) && r.allowedConnectors.length
+          ? `Scope: ${r.allowedConnectors.join(", ")}`
+          : "Scope: all tools";
         card.innerHTML = `
           <div class="row" style="align-items:flex-start;">
             <div style="flex:1;min-width:220px;">
@@ -15694,6 +16152,7 @@ function renderMakeView() {
                 <span class="duet-status-text ${r.enabled ? "ok" : ""}">${r.enabled ? "ENABLED" : "PAUSED"}</span>
                 · ${escapeHtml(r.scheduleKind)}${r.scheduleValue ? ` (${escapeHtml(r.scheduleValue)})` : ""}
                 · Role: ${escapeHtml(r.targetRole)}
+                · ${escapeHtml(scopeTxt)}
                 · Notify: ${escapeHtml(r.notifyMode)}
                 · ${escapeHtml(nextStr)}
                 ${r.lastStatus ? ` · Last: ${escapeHtml(r.lastStatus)}` : ""}
@@ -15708,11 +16167,29 @@ function renderMakeView() {
         runBtn.type = "button";
         runBtn.className = "good-btn";
         runBtn.textContent = "Run Now";
-        runBtn.onclick = async () => {
+        const triggerRoutine = async (overrideQuota = false) => {
           if (!endpoints?.routineRunUrl) return;
           setMakeNotice("makeGlobalNotice", `Running "${r.title}"...`, "info");
-          const res = await edgeFetchJson(endpoints.routineRunUrl(r.id), { method: "POST" });
+          const res = await edgeFetchJson(endpoints.routineRunUrl(r.id), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(overrideQuota ? { overrideQuota: true } : {}),
+          });
           if (!res.ok) {
+            if (res.status === 429 && res.data?.quotaExceeded && !overrideQuota) {
+              const gNotice = document.getElementById("makeGlobalNotice");
+              if (gNotice) {
+                gNotice.className = "meta err-txt";
+                gNotice.textContent = `${res.data?.error || "Autonomous quota exhausted."} `;
+                const forceBtn = document.createElement("button");
+                forceBtn.type = "button";
+                forceBtn.className = "batch-btn";
+                forceBtn.textContent = "Force Run Once";
+                forceBtn.onclick = () => void triggerRoutine(true);
+                gNotice.appendChild(forceBtn);
+              }
+              return;
+            }
             setMakeNotice("makeGlobalNotice", res.data?.error || `Run failed (${res.status})`, "err");
             return;
           }
@@ -15728,6 +16205,7 @@ function renderMakeView() {
             }
           }
         };
+        runBtn.onclick = () => void triggerRoutine(false);
         actions.appendChild(runBtn);
 
         const togBtn = document.createElement("button");
@@ -15791,10 +16269,13 @@ function renderMakeView() {
     ROUTINE_TEMPLATES.forEach(tpl => {
       const card = document.createElement("div");
       card.className = "make-template-card";
+      const tplScope = Array.isArray(tpl.allowedConnectors) && tpl.allowedConnectors.length
+        ? tpl.allowedConnectors.join(", ")
+        : "all tools";
       card.innerHTML = `
         <div>
           <strong>${escapeHtml(tpl.title)}</strong>
-          <div class="duet-card-meta-line tabular">${escapeHtml(tpl.scheduleKind)} · ${escapeHtml(tpl.scheduleValue)} · ${escapeHtml(tpl.targetRole)} · ${escapeHtml(tpl.notifyMode)}</div>
+          <div class="duet-card-meta-line tabular">${escapeHtml(tpl.scheduleKind)} · ${escapeHtml(tpl.scheduleValue)} · ${escapeHtml(tpl.targetRole)} · Scope: ${escapeHtml(tplScope)} · ${escapeHtml(tpl.notifyMode)}</div>
           <div class="meta" style="margin-top:6px;">${escapeHtml(tpl.description)}</div>
         </div>
         <div class="btns" data-role="actions"></div>`;

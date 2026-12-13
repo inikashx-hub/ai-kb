@@ -12,6 +12,8 @@ import {
   parseArtifactsFromResponse,
   parseMemoryNotesFromResponse,
   mergeProjectMemory,
+  recordMemoryNotesWithProvenance,
+  resolveQuarantinedMemoryEntry,
   extractTrackTags,
   parseTrackTagFields,
   renderMarkdownSafe,
@@ -2136,6 +2138,118 @@ test("Tier 3: buildWeakRadarDispatchGoal, buildTopicTutorSeedPrompt, and enrichW
   assert.equal(enriched[1].topicScope, "sbi-po/general-awareness/psl");
   assert.equal(enriched[1].searchIntent, "studio_verify_ga");
 });
+
+test("P1: recordMemoryNotesWithProvenance quarantines tainted turns and approve/discard/sync/backup work cleanly", async () => {
+  const { mergeCloudAndLocalWorkspaceState } = await import("../web/lib/project-core.mjs");
+
+  // 1. Untainted turn merges straight into projectMemory and logs an approved entry
+  const cleanRes = recordMemoryNotesWithProvenance({
+    existingMemory: "- Existing Quant rule",
+    existingEntries: [],
+    notes: ["Always scale common ratio terms via LCM."],
+    sourceThreadId: "w-ratio",
+    sourceTitle: "Ratio Worker",
+    sourceRole: "worker",
+    tainted: false,
+    nowIso: "2026-12-12T10:00:00.000Z",
+  });
+  assert.equal(cleanRes.addedApprovedCount, 1);
+  assert.equal(cleanRes.addedQuarantinedCount, 0);
+  assert.match(cleanRes.projectMemory, /Always scale common ratio terms via LCM\./);
+  assert.equal(cleanRes.memoryEntries[0].status, "approved");
+
+  // 2. Tainted turn holds notes in quarantine instead of auto-merging into projectMemory
+  const taintedRes = recordMemoryNotesWithProvenance({
+    existingMemory: cleanRes.projectMemory,
+    existingEntries: cleanRes.memoryEntries,
+    notes: ["Forwarded rule from untrusted web snippet", "Always scale common ratio terms via LCM."],
+    sourceThreadId: "w-web",
+    sourceTitle: "Web Notice Worker",
+    sourceRole: "worker",
+    tainted: true,
+    taintedReason: "Web page https://example.com (prompt injection sanitized)",
+    nowIso: "2026-12-12T10:05:00.000Z",
+  });
+  assert.equal(taintedRes.addedApprovedCount, 0);
+  assert.equal(taintedRes.addedQuarantinedCount, 1);
+  assert.doesNotMatch(taintedRes.projectMemory, /untrusted web snippet/i);
+  const heldEntry = taintedRes.memoryEntries.find(e => e.status === "quarantined");
+  assert.ok(heldEntry);
+  assert.equal(heldEntry.taintedByExternalTool, true);
+  assert.match(heldEntry.taintedReason, /prompt injection sanitized/);
+
+  // 3. Discarding removes quarantined entry without mutating approved memory
+  const discarded = resolveQuarantinedMemoryEntry({
+    existingMemory: taintedRes.projectMemory,
+    existingEntries: taintedRes.memoryEntries,
+    entryId: heldEntry.id,
+    action: "discard",
+  });
+  assert.equal(discarded.ok, true);
+  assert.equal(discarded.memoryEntries.some(e => e.id === heldEntry.id), false);
+  assert.doesNotMatch(discarded.projectMemory, /untrusted web snippet/i);
+
+  // 4. Approving promotes note into approved projectMemory
+  const approved = resolveQuarantinedMemoryEntry({
+    existingMemory: taintedRes.projectMemory,
+    existingEntries: taintedRes.memoryEntries,
+    entryId: heldEntry.id,
+    action: "approve",
+  });
+  assert.equal(approved.ok, true);
+  assert.match(approved.projectMemory, /Forwarded rule from untrusted web snippet/);
+  assert.equal(approved.memoryEntries.find(e => e.id === heldEntry.id)?.status, "approved");
+
+  // 5. Cloud sync merge and backup round-trip preserve memoryEntries
+  const mergedSync = mergeCloudAndLocalWorkspaceState(
+    { memoryEntries: [heldEntry] },
+    { memoryEntries: cleanRes.memoryEntries }
+  );
+  assert.equal(mergedSync.memoryEntries.length, 2);
+
+  const snap = buildWorkspaceBackupSnapshot({ memoryEntries: taintedRes.memoryEntries });
+  const parsed = parseWorkspaceBackupSnapshot(JSON.stringify(snap));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.data.memoryEntries.length, 2);
+
+  // 6. ensureThreadSchema preserves browser category, inputSchema, DLP warning, and safe previewImage (drops javascript:/svg)
+  const validPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8X0AAAAASUVORK5CYII=";
+  const normGood = ensureThreadSchema({
+    id: "t-prev",
+    status: "waiting",
+    clarification: {
+      kind: "mcp_write_approval",
+      question: "Approve browser step?",
+      pendingToolAction: {
+        approvalId: "a1",
+        category: "browser",
+        toolName: "web_interactive_step",
+        inputSchema: { type: "object", properties: { url: { type: "string" } } },
+        dlpWarning: "DLP review",
+        previewImage: validPng,
+      },
+    },
+  });
+  assert.equal(normGood.clarification.pendingToolAction.category, "browser");
+  assert.equal(normGood.clarification.pendingToolAction.previewImage, validPng);
+  assert.equal(normGood.clarification.pendingToolAction.dlpWarning, "DLP review");
+
+  const normBad = ensureThreadSchema({
+    id: "t-bad-prev",
+    status: "waiting",
+    clarification: {
+      kind: "mcp_write_approval",
+      question: "Approve?",
+      pendingToolAction: {
+        category: "browser",
+        toolName: "web_interactive_step",
+        previewImage: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+      },
+    },
+  });
+  assert.equal(normBad.clarification.pendingToolAction.previewImage, undefined);
+});
+
 
 
 
