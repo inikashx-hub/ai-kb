@@ -5,13 +5,46 @@ import { spawn } from "child_process";
 import { DatabaseSync } from "node:sqlite";
 import { makeThreadUid } from "./web/lib/project-core.mjs";
 import {
+  auditMcpConnectorSecurity,
   classifyMcpToolAccess,
+  computeMcpManifestDigest,
   normalizeMcpConnectorPublic,
   parseStreamableHttpMcpBody,
   sanitizeMcpServerId,
   validateMcpEndpointUrl,
   validateStdioCommand,
 } from "./web/lib/mcp-core.mjs";
+import { evaluateSafeMcpLookahead } from "./web/lib/security-core.mjs";
+import {
+  evaluateInjectedMcpFault,
+  normalizeFaultInjectionConfig,
+  runMcpConnectorReliabilityBenchmark,
+  summarizeConnectorMetrics,
+  validateMcpToolOutputContract,
+} from "./web/lib/mcp-eval-core.mjs";
+import {
+  analyzeMcpInterfaceDesign,
+  normalizeInterfaceDesignConfig,
+} from "./web/lib/mcp-design-core.mjs";
+import {
+  analyzeMcpEcosystem,
+  normalizeEcosystemRoutingConfig,
+  retrieveMcpToolsForIntent,
+} from "./web/lib/mcp-routing-core.mjs";
+import {
+  buildMcpInitializeParams,
+  buildMcpRequestHeaders,
+  enforceAttestedExtensionPolicy,
+  executeWithAsyncTaskPolling,
+  isProtocolVersionMismatchError,
+  isValidMcpTaskId,
+  MCP_PROTOCOL_LATEST,
+  MCP_PROTOCOL_LEGACY,
+  normalizeMcpProtocolProfile,
+  normalizeMcpTaskRecord,
+  parseInitializeProtocolProfile,
+  shouldSkipInitializePerCall,
+} from "./web/lib/mcp-protocol-core.mjs";
 
 const SEAL_PREFIX = "enc:v1:";
 
@@ -607,34 +640,32 @@ async function runStdioMcpSequence(command, args, requests = [], { envVars = {},
   });
 }
 
-async function callStreamableHttpRpc(connector, payload, { sessionId = "", timeoutMs = 12_000, allowLocalhost = true } = {}) {
+async function callStreamableHttpRpc(
+  connector,
+  payload,
+  { sessionId = "", protocolVersion = MCP_PROTOCOL_LEGACY, timeoutMs = 12_000, allowLocalhost = true, signal = null } = {}
+) {
   const urlCheck = validateMcpEndpointUrl(connector.endpoint, { allowLocalhost });
   if (!urlCheck.ok) {
     throw new Error(urlCheck.error);
   }
-  const headers = new Headers({
-    "Content-Type": "application/json",
-    "Accept": "application/json, text/event-stream",
+  const headers = buildMcpRequestHeaders({
+    protocolVersion,
+    sessionId,
+    customHeaders: connector.headers,
+    authToken: connector.authToken,
   });
-  if (sessionId) {
-    headers.set("Mcp-Session-Id", sessionId);
-  }
-  if (connector.headers && typeof connector.headers === "object") {
-    for (const [k, v] of Object.entries(connector.headers)) {
-      if (/^[a-zA-Z0-9-]+$/.test(k) && typeof v === "string" && v) {
-        headers.set(k, v.slice(0, 2048));
-      }
-    }
-  }
-  if (connector.authToken && !headers.has("Authorization")) {
-    headers.set("Authorization", connector.authToken.startsWith("Bearer ") ? connector.authToken : `Bearer ${connector.authToken}`);
-  }
+
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const fetchSignal = signal && typeof AbortSignal.any === "function"
+    ? AbortSignal.any([signal, timeoutSignal])
+    : (signal || timeoutSignal);
 
   const resp = await fetch(urlCheck.url, {
     method: "POST",
     headers,
     redirect: "error",
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: fetchSignal,
     body: JSON.stringify(payload),
   });
   const nextSessionId = resp.headers.get("Mcp-Session-Id") || resp.headers.get("mcp-session-id") || sessionId;
@@ -669,8 +700,14 @@ export function createMcpRegistry({
     encryptionSecret,
     persistDir: path.dirname(persistFile),
   });
+  const evalHistoryFile = path.resolve(path.dirname(persistFile), "mcp-eval-history.json");
   const connectors = new Map();
+  const telemetryByConnector = new Map();
+  const evalHistory = [];
   const pendingApprovals = new Map();
+  const activeAsyncTasks = new Map();
+  const asyncTaskControllers = new Map();
+  let routingConfig = normalizeEcosystemRoutingConfig();
   let activeDuetHooks = duetHooks;
 
   let approvalDb = null;
@@ -705,6 +742,12 @@ export function createMcpRegistry({
     status: "connected",
     lastError: "",
     lastSyncedAt: new Date().toISOString(),
+    attestedDigest: computeMcpManifestDigest(BUILTIN_TOOLS, BUILTIN_RESOURCES),
+    driftDetected: false,
+    trustedTools: [],
+    faultInjection: normalizeFaultInjectionConfig({ mode: "none" }),
+    interfaceDesign: normalizeInterfaceDesignConfig({ interfaceProfile: "full", augmentDescriptions: false }),
+    protocolProfile: normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true }),
     tools: BUILTIN_TOOLS,
     resources: BUILTIN_RESOURCES,
   });
@@ -741,8 +784,15 @@ export function createMcpRegistry({
         JSON.stringify(
           {
             updatedAt: new Date().toISOString(),
+            routingConfig: normalizeEcosystemRoutingConfig(routingConfig),
             builtin: builtin
-              ? { enabled: builtin.enabled, enabledRoles: builtin.enabledRoles, writePolicy: builtin.writePolicy }
+              ? {
+                  enabled: builtin.enabled,
+                  enabledRoles: builtin.enabledRoles,
+                  writePolicy: builtin.writePolicy,
+                  faultInjection: normalizeFaultInjectionConfig(builtin.faultInjection),
+                  interfaceDesign: normalizeInterfaceDesignConfig(builtin.interfaceDesign),
+                }
               : null,
             connectors: custom,
           },
@@ -754,12 +804,46 @@ export function createMcpRegistry({
     } catch {}
   };
 
+  const persistEvalHistory = () => {
+    try {
+      const dir = path.dirname(evalHistoryFile);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(evalHistoryFile, JSON.stringify({ updatedAt: new Date().toISOString(), runs: evalHistory.slice(0, 25) }, null, 2), "utf8");
+    } catch {}
+  };
+
+  const loadEvalHistory = () => {
+    if (!fs.existsSync(evalHistoryFile)) return;
+    try {
+      const saved = JSON.parse(fs.readFileSync(evalHistoryFile, "utf8"));
+      if (Array.isArray(saved?.runs)) {
+        evalHistory.push(...saved.runs.slice(0, 25));
+      }
+    } catch {}
+  };
+
+  const recordToolTelemetry = (serverId, entry) => {
+    const id = sanitizeMcpServerId(serverId);
+    const arr = telemetryByConnector.get(id) || [];
+    arr.push(entry);
+    if (arr.length > 200) arr.splice(0, arr.length - 200);
+    telemetryByConnector.set(id, arr);
+  };
+
+  const getTelemetry = serverId => {
+    const id = sanitizeMcpServerId(serverId);
+    return summarizeConnectorMetrics(telemetryByConnector.get(id) || []);
+  };
+
   const loadFromDisk = () => {
     connectors.set(BUILTIN_STUDY_CONNECTOR_ID, buildDefaultBuiltin());
     if (!fs.existsSync(persistFile)) return;
     let migratedPlaintext = false;
     try {
       const saved = JSON.parse(fs.readFileSync(persistFile, "utf8"));
+      if (saved?.routingConfig && typeof saved.routingConfig === "object") {
+        routingConfig = normalizeEcosystemRoutingConfig(saved.routingConfig);
+      }
       if (saved?.builtin && typeof saved.builtin === "object") {
         const cur = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
         if (typeof saved.builtin.enabled === "boolean") cur.enabled = saved.builtin.enabled;
@@ -767,10 +851,23 @@ export function createMcpRegistry({
         if (saved.builtin.writePolicy === "deny" || saved.builtin.writePolicy === "ask") {
           cur.writePolicy = saved.builtin.writePolicy;
         }
+        if (saved.builtin.faultInjection) {
+          cur.faultInjection = normalizeFaultInjectionConfig(saved.builtin.faultInjection);
+        }
+        if (saved.builtin.interfaceDesign) {
+          cur.interfaceDesign = normalizeInterfaceDesignConfig(saved.builtin.interfaceDesign);
+        }
       }
       for (const raw of Array.isArray(saved?.connectors) ? saved.connectors : []) {
         if (!raw || !raw.id || raw.id === BUILTIN_STUDY_CONNECTOR_ID) continue;
         const hydrated = { ...raw };
+        hydrated.faultInjection = normalizeFaultInjectionConfig(hydrated.faultInjection);
+        hydrated.interfaceDesign = normalizeInterfaceDesignConfig(hydrated.interfaceDesign);
+        hydrated.protocolProfile = normalizeMcpProtocolProfile(hydrated.protocolProfile, {
+          transport: hydrated.transport || "streamable_http",
+          attested: Boolean(hydrated.attestedDigest),
+          driftDetected: Boolean(hydrated.driftDetected),
+        });
         if (typeof hydrated.encryptedSecrets === "string" && hydrated.encryptedSecrets.startsWith(SEAL_PREFIX)) {
           const decrypted = unsealSecretObjectSync(hydrated.encryptedSecrets, sealKeyBytes);
           delete hydrated.encryptedSecrets;
@@ -796,12 +893,16 @@ export function createMcpRegistry({
   };
 
   loadFromDisk();
+  loadEvalHistory();
 
   const discoverConnector = async conn => {
     const nowIso = new Date().toISOString();
     if (conn.transport === "builtin") {
       conn.tools = BUILTIN_TOOLS;
       conn.resources = BUILTIN_RESOURCES;
+      conn.protocolProfile = normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true, nowIso });
+      conn.attestedDigest = computeMcpManifestDigest(BUILTIN_TOOLS, BUILTIN_RESOURCES);
+      conn.driftDetected = false;
       conn.status = "connected";
       conn.lastError = "";
       conn.lastSyncedAt = nowIso;
@@ -809,84 +910,150 @@ export function createMcpRegistry({
     }
 
     if (conn.transport === "stdio") {
-      const reqs = [
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2025-03-26",
-            capabilities: { tools: {}, resources: {} },
-            clientInfo: { name: "ai-kb-workspace", version: "1.0.0" },
+      const runStdioHandshake = async preferVersion => {
+        const reqs = [
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: buildMcpInitializeParams({
+              clientName: "ai-kb-workspace",
+              clientVersion: "1.0.0",
+              preferVersion,
+              includeExtensions: preferVersion === MCP_PROTOCOL_LATEST,
+            }),
           },
-        },
-        { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
-        { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-        { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} },
-      ];
-      const respMap = await runStdioMcpSequence(conn.command, conn.args || [], reqs, {
-        envVars: conn.envVars || {},
-      });
+          { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
+          { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+          { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} },
+        ];
+        const respMap = await runStdioMcpSequence(conn.command, conn.args || [], reqs, {
+          envVars: conn.envVars || {},
+        });
+        const initMsg = respMap.get("1");
+        if (initMsg?.error && preferVersion === MCP_PROTOCOL_LATEST && isProtocolVersionMismatchError(initMsg.error.message)) {
+          return runStdioHandshake(MCP_PROTOCOL_LEGACY);
+        }
+        return { respMap, initMsg, requestedVersion: preferVersion };
+      };
+
+      const { respMap, initMsg, requestedVersion } = await runStdioHandshake(MCP_PROTOCOL_LATEST);
       const toolsMsg = respMap.get("2");
       if (toolsMsg?.error) throw new Error(toolsMsg.error.message || "stdio tools/list failed");
       const resMsg = respMap.get("3");
       conn.tools = Array.isArray(toolsMsg?.result?.tools) ? toolsMsg.result.tools : [];
       conn.resources = !resMsg?.error && Array.isArray(resMsg?.result?.resources) ? resMsg.result.resources : [];
+      conn.protocolProfile = parseInitializeProtocolProfile(initMsg?.result || {}, {
+        transport: "stdio",
+        requestedVersion,
+        existingOptIn: Boolean(conn.protocolProfile?.extensions?.mcpAppsOptIn),
+        attested: Boolean(conn.attestedDigest && !conn.driftDetected),
+        driftDetected: Boolean(conn.driftDetected),
+        nowIso,
+      });
       conn.status = "connected";
       conn.lastError = "";
       conn.lastSyncedAt = nowIso;
       return conn;
     }
 
-    // Streamable HTTP
-    let sessionId = "";
-    const initResp = await callStreamableHttpRpc(
-      conn,
-      {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-03-26",
-          capabilities: { tools: {}, resources: {} },
-          clientInfo: { name: "ai-kb-workspace", version: "1.0.0" },
-        },
-      },
-      { allowLocalhost }
-    );
-    sessionId = initResp.sessionId || "";
+    // Streamable HTTP: negotiate MCP 2026-07-28 first, fallback to 2025-03-26 on version mismatch
+    let requestedVersion = MCP_PROTOCOL_LATEST;
+    let initResp;
     try {
-      await callStreamableHttpRpc(
+      initResp = await callStreamableHttpRpc(
         conn,
-        { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
-        { sessionId, allowLocalhost }
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-workspace",
+            clientVersion: "1.0.0",
+            preferVersion: MCP_PROTOCOL_LATEST,
+          }),
+        },
+        { protocolVersion: MCP_PROTOCOL_LATEST, allowLocalhost }
       );
-    } catch {}
+    } catch (err) {
+      if (!isProtocolVersionMismatchError(err)) {
+        throw err;
+      }
+      requestedVersion = MCP_PROTOCOL_LEGACY;
+      initResp = await callStreamableHttpRpc(
+        conn,
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-workspace",
+            clientVersion: "1.0.0",
+            preferVersion: MCP_PROTOCOL_LEGACY,
+            includeExtensions: false,
+          }),
+        },
+        { protocolVersion: MCP_PROTOCOL_LEGACY, allowLocalhost }
+      );
+    }
+
+    const negotiatedProfile = parseInitializeProtocolProfile(initResp.result || {}, {
+      transport: "streamable_http",
+      requestedVersion,
+      existingOptIn: Boolean(conn.protocolProfile?.extensions?.mcpAppsOptIn),
+      attested: Boolean(conn.attestedDigest && !conn.driftDetected),
+      driftDetected: Boolean(conn.driftDetected),
+      nowIso,
+    });
+    const sessionId = negotiatedProfile.stateless ? "" : (initResp.sessionId || "");
+    const activeVersion = negotiatedProfile.protocolVersion;
+
+    if (!negotiatedProfile.stateless) {
+      try {
+        await callStreamableHttpRpc(
+          conn,
+          { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
+          { sessionId, protocolVersion: activeVersion, allowLocalhost }
+        );
+      } catch {}
+    }
 
     const toolsResp = await callStreamableHttpRpc(
       conn,
       { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-      { sessionId, allowLocalhost }
+      { sessionId, protocolVersion: activeVersion, allowLocalhost }
     );
     let resources = [];
     try {
       const resResp = await callStreamableHttpRpc(
         conn,
         { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} },
-        { sessionId, allowLocalhost }
+        { sessionId, protocolVersion: activeVersion, allowLocalhost }
       );
       if (Array.isArray(resResp.result?.resources)) resources = resResp.result.resources;
     } catch {}
 
     conn.tools = Array.isArray(toolsResp.result?.tools) ? toolsResp.result.tools : [];
     conn.resources = resources;
+    conn.protocolProfile = negotiatedProfile;
     conn.status = "connected";
     conn.lastError = "";
     conn.lastSyncedAt = nowIso;
     return conn;
   };
 
-  const listPublic = () => Array.from(connectors.values()).map(normalizeMcpConnectorPublic).filter(Boolean);
+  const attachTelemetry = (conn, all) => {
+    const pub = normalizeMcpConnectorPublic(conn, all);
+    if (!pub) return null;
+    pub.telemetry = getTelemetry(pub.id);
+    pub.designAudit = analyzeMcpInterfaceDesign(conn, all);
+    return pub;
+  };
+
+  const listPublic = () => {
+    const all = Array.from(connectors.values());
+    return all.map(c => attachTelemetry(c, all)).filter(Boolean);
+  };
 
   const listEnabledForRole = (role = "worker") => {
     const cleanRole = role === "coordinator" ? "coordinator" : "worker";
@@ -945,6 +1112,11 @@ export function createMcpRegistry({
       status: "connecting",
       lastError: "",
       lastSyncedAt: "",
+      attestedDigest: String(existing?.attestedDigest || ""),
+      driftDetected: Boolean(existing?.driftDetected),
+      trustedTools: Array.isArray(raw.trustedTools)
+        ? raw.trustedTools.map(String).slice(0, 48)
+        : (Array.isArray(existing?.trustedTools) ? existing.trustedTools : []),
       tools: Array.isArray(existing?.tools) ? existing.tools : [],
       resources: Array.isArray(existing?.resources) ? existing.resources : [],
     };
@@ -956,12 +1128,28 @@ export function createMcpRegistry({
       conn.lastError = String(err?.message || "MCP handshake failed").slice(0, 240);
       connectors.set(id, conn);
       persistToDisk();
-      return { connector: normalizeMcpConnectorPublic(conn), discoveryError: conn.lastError };
+      const all = Array.from(connectors.values());
+      return { connector: normalizeMcpConnectorPublic(conn, all), discoveryError: conn.lastError };
+    }
+
+    const allWithConn = [...Array.from(connectors.values()).filter(c => c.id !== id), conn];
+    const audit = auditMcpConnectorSecurity(conn, allWithConn);
+    if (!conn.attestedDigest && !audit.quarantinedTools.length) {
+      conn.attestedDigest = audit.manifestDigest;
+      conn.driftDetected = false;
+    } else if (conn.attestedDigest && conn.attestedDigest !== audit.manifestDigest) {
+      conn.driftDetected = true;
+      conn.protocolProfile = enforceAttestedExtensionPolicy(conn.protocolProfile, {
+        attested: false,
+        driftDetected: true,
+      });
+      conn.lastError = "AttestMCP: manifest changed since prior attestation. Review and Trust Manifest before executing tools.";
     }
 
     connectors.set(id, conn);
     persistToDisk();
-    return { connector: normalizeMcpConnectorPublic(conn), discoveryError: "" };
+    const all = Array.from(connectors.values());
+    return { connector: attachTelemetry(conn, all), discoveryError: "" };
   };
 
   const refreshConnector = async id => {
@@ -969,14 +1157,95 @@ export function createMcpRegistry({
     if (!conn) throw new Error("Connector not found.");
     try {
       await discoverConnector(conn);
+      const all = Array.from(connectors.values());
+      const audit = auditMcpConnectorSecurity(conn, all);
+      if (!conn.builtIn && conn.attestedDigest && conn.attestedDigest !== audit.manifestDigest) {
+        conn.driftDetected = true;
+        conn.protocolProfile = enforceAttestedExtensionPolicy(conn.protocolProfile, {
+          attested: false,
+          driftDetected: true,
+        });
+        conn.lastError = "AttestMCP: tool or resource manifest changed since last attestation. Review and Trust Manifest before running tools.";
+      } else if (!conn.attestedDigest && !audit.quarantinedTools.length) {
+        conn.attestedDigest = audit.manifestDigest;
+        conn.driftDetected = false;
+      }
       persistToDisk();
-      return normalizeMcpConnectorPublic(conn);
+      return attachTelemetry(conn, all);
     } catch (err) {
       conn.status = "error";
       conn.lastError = String(err?.message || "Refresh failed").slice(0, 240);
       persistToDisk();
       throw err;
     }
+  };
+
+  const attestConnector = (id, { trustFlaggedTools = false } = {}) => {
+    const conn = connectors.get(sanitizeMcpServerId(id));
+    if (!conn) throw new Error("Connector not found.");
+    const all = Array.from(connectors.values());
+    if (trustFlaggedTools) {
+      const preAudit = auditMcpConnectorSecurity(conn, all);
+      conn.trustedTools = Array.from(new Set([...(conn.trustedTools || []), ...(preAudit.quarantinedTools || [])])).slice(0, 48);
+    }
+    conn.attestedDigest = computeMcpManifestDigest(conn.tools || [], conn.resources || [], {
+      extensions: conn.protocolProfile?.extensions || {},
+    });
+    conn.driftDetected = false;
+    conn.protocolProfile = enforceAttestedExtensionPolicy(conn.protocolProfile, {
+      attested: true,
+      driftDetected: false,
+    });
+    if (conn.lastError && /AttestMCP|manifest/i.test(conn.lastError)) {
+      conn.lastError = "";
+    }
+    persistToDisk();
+    return attachTelemetry(conn, all);
+  };
+
+  const setExtensionPolicy = (id, { mcpAppsOptIn } = {}) => {
+    const conn = connectors.get(sanitizeMcpServerId(id));
+    if (!conn) throw new Error("Connector not found.");
+    const prof = normalizeMcpProtocolProfile(conn.protocolProfile, {
+      transport: conn.transport,
+      attested: Boolean(conn.builtIn || conn.attestedDigest),
+      driftDetected: Boolean(conn.driftDetected),
+    });
+    if (typeof mcpAppsOptIn === "boolean") {
+      if (mcpAppsOptIn) {
+        if (conn.builtIn) {
+          throw new Error("Built-in local connectors do not advertise external MCP Apps UIs.");
+        }
+        if (!conn.attestedDigest || conn.driftDetected) {
+          throw new Error("AttestMCP policy: trust the connector manifest without drift before opting into MCP Apps.");
+        }
+        if (!prof.extensions.mcpAppsAdvertised) {
+          throw new Error("Connector did not advertise MCP Apps UI capability during discovery.");
+        }
+        prof.extensions.mcpAppsOptIn = true;
+      } else {
+        prof.extensions.mcpAppsOptIn = false;
+      }
+    }
+    conn.protocolProfile = prof;
+    persistToDisk();
+    return attachTelemetry(conn, Array.from(connectors.values()));
+  };
+
+  const setFaultInjection = (id, config = {}) => {
+    const conn = connectors.get(sanitizeMcpServerId(id));
+    if (!conn) throw new Error("Connector not found.");
+    conn.faultInjection = normalizeFaultInjectionConfig(config);
+    persistToDisk();
+    return attachTelemetry(conn, Array.from(connectors.values()));
+  };
+
+  const setInterfaceDesign = (id, config = {}) => {
+    const conn = connectors.get(sanitizeMcpServerId(id));
+    if (!conn) throw new Error("Connector not found.");
+    conn.interfaceDesign = normalizeInterfaceDesignConfig(config);
+    persistToDisk();
+    return attachTelemetry(conn, Array.from(connectors.values()));
   };
 
   const toggleConnector = (id, patch = {}) => {
@@ -990,8 +1259,14 @@ export function createMcpRegistry({
     if (patch.writePolicy === "ask" || patch.writePolicy === "deny") {
       conn.writePolicy = patch.writePolicy;
     }
+    if (patch.faultInjection && typeof patch.faultInjection === "object") {
+      conn.faultInjection = normalizeFaultInjectionConfig(patch.faultInjection);
+    }
+    if (patch.interfaceDesign && typeof patch.interfaceDesign === "object") {
+      conn.interfaceDesign = normalizeInterfaceDesignConfig(patch.interfaceDesign);
+    }
     persistToDisk();
-    return normalizeMcpConnectorPublic(conn);
+    return attachTelemetry(conn, Array.from(connectors.values()));
   };
 
   const removeConnector = id => {
@@ -1004,32 +1279,42 @@ export function createMcpRegistry({
     return deleted;
   };
 
-  const executeTool = async (serverId, rawToolName, args = {}) => {
-    const conn = connectors.get(sanitizeMcpServerId(serverId));
-    if (!conn) throw new Error(`MCP connector "${serverId}" not found.`);
-    if (conn.enabled === false) throw new Error(`MCP connector "${conn.name}" is disabled.`);
-
-    const toolMeta = (conn.tools || []).find(t => t.name === rawToolName) || { name: rawToolName };
-    const accessLevel = classifyMcpToolAccess(toolMeta);
-    if (accessLevel === "write" && conn.writePolicy === "deny") {
-      throw new Error(`Write tool "${rawToolName}" is blocked by connector policy.`);
+  const trackAsyncTaskUpdate = (record, cancelController = null) => {
+    if (!record || !record.taskId) return;
+    activeAsyncTasks.set(record.taskId, record);
+    if (cancelController && !asyncTaskControllers.has(record.taskId)) {
+      asyncTaskControllers.set(record.taskId, {
+        controller: cancelController,
+        connectorId: record.connectorId,
+      });
     }
+    if (record.status === "completed" || record.status === "failed" || record.status === "cancelled") {
+      asyncTaskControllers.delete(record.taskId);
+    }
+    if (activeAsyncTasks.size > 32) {
+      const oldestKey = activeAsyncTasks.keys().next().value;
+      if (oldestKey) activeAsyncTasks.delete(oldestKey);
+    }
+  };
 
+  const invokeConnectorRaw = async (conn, rawToolName, args = {}, execOpts = {}) => {
     if (conn.transport === "builtin") {
       return executeBuiltinStudyTool(realRoot, rawToolName, args, activeDuetHooks);
     }
 
     if (conn.transport === "stdio") {
+      const preferVersion = conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LEGACY;
       const reqs = [
         {
           jsonrpc: "2.0",
           id: 1,
           method: "initialize",
-          params: {
-            protocolVersion: "2025-03-26",
-            capabilities: {},
-            clientInfo: { name: "ai-kb-workspace", version: "1.0.0" },
-          },
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-workspace",
+            clientVersion: "1.0.0",
+            preferVersion,
+            includeExtensions: preferVersion === MCP_PROTOCOL_LATEST,
+          }),
         },
         { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
         {
@@ -1047,40 +1332,230 @@ export function createMcpRegistry({
       return callMsg?.result || { content: [{ type: "text", text: "Completed." }] };
     }
 
-    let sessionId = "";
-    const initResp = await callStreamableHttpRpc(
-      conn,
-      {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-03-26",
-          capabilities: {},
-          clientInfo: { name: "ai-kb-workspace", version: "1.0.0" },
-        },
-      },
-      { allowLocalhost }
-    );
-    sessionId = initResp.sessionId || "";
-    try {
-      await callStreamableHttpRpc(
+    const skipInit = shouldSkipInitializePerCall(conn);
+    let activeVersion = conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LEGACY;
+    let activeSessionId = "";
+
+    const ensureLegacySession = async () => {
+      const initResp = await callStreamableHttpRpc(
         conn,
-        { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
-        { sessionId, allowLocalhost }
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-workspace",
+            clientVersion: "1.0.0",
+            preferVersion: activeVersion,
+            includeExtensions: activeVersion === MCP_PROTOCOL_LATEST,
+          }),
+        },
+        { protocolVersion: activeVersion, allowLocalhost, signal: execOpts?.signal || null }
       );
-    } catch {}
-    const callResp = await callStreamableHttpRpc(
-      conn,
-      {
-        jsonrpc: "2.0",
-        id: 2,
-        method: "tools/call",
-        params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
-      },
-      { sessionId, allowLocalhost }
+      activeSessionId = initResp.sessionId || "";
+      try {
+        await callStreamableHttpRpc(
+          conn,
+          { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
+          { sessionId: activeSessionId, protocolVersion: activeVersion, allowLocalhost, signal: execOpts?.signal || null }
+        );
+      } catch {}
+    };
+
+    const taskController = new AbortController();
+    const externalSignal = execOpts?.signal || null;
+    const onExternalAbort = () => taskController.abort();
+    externalSignal?.addEventListener?.("abort", onExternalAbort, { once: true });
+
+    try {
+      const { result } = await executeWithAsyncTaskPolling({
+        connectorId: conn.id,
+        connectorName: conn.name,
+        toolName: rawToolName,
+        signal: taskController.signal,
+        maxPolls: Number(execOpts?.maxTaskPolls) || 20,
+        maxWallMs: Number(execOpts?.maxTaskWallMs) || 45_000,
+        onTaskUpdate: rec => {
+          trackAsyncTaskUpdate(rec, taskController);
+          execOpts?.onTaskUpdate?.(rec);
+        },
+        invokeInitial: async () => {
+          if (!skipInit) {
+            await ensureLegacySession();
+          }
+          try {
+            const callResp = await callStreamableHttpRpc(
+              conn,
+              {
+                jsonrpc: "2.0",
+                id: skipInit ? 1 : 2,
+                method: "tools/call",
+                params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
+              },
+              { sessionId: activeSessionId, protocolVersion: activeVersion, allowLocalhost, signal: taskController.signal }
+            );
+            return callResp.result || { content: [{ type: "text", text: "Completed." }] };
+          } catch (err) {
+            if (skipInit && /session|initialize|not initialized/i.test(String(err?.message || ""))) {
+              activeVersion = MCP_PROTOCOL_LEGACY;
+              await ensureLegacySession();
+              const retryResp = await callStreamableHttpRpc(
+                conn,
+                {
+                  jsonrpc: "2.0",
+                  id: 2,
+                  method: "tools/call",
+                  params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
+                },
+                { sessionId: activeSessionId, protocolVersion: activeVersion, allowLocalhost, signal: taskController.signal }
+              );
+              return retryResp.result || { content: [{ type: "text", text: "Completed." }] };
+            }
+            throw err;
+          }
+        },
+        pollTask: async taskId => {
+          const pollResp = await callStreamableHttpRpc(
+            conn,
+            {
+              jsonrpc: "2.0",
+              id: 3,
+              method: "tasks/get",
+              params: { taskId },
+            },
+            { sessionId: activeSessionId, protocolVersion: activeVersion, allowLocalhost, signal: taskController.signal }
+          );
+          return pollResp.result || {};
+        },
+        cancelTask: async taskId => {
+          await callStreamableHttpRpc(
+            conn,
+            {
+              jsonrpc: "2.0",
+              id: 4,
+              method: "tasks/cancel",
+              params: { taskId },
+            },
+            { sessionId: activeSessionId, protocolVersion: activeVersion, allowLocalhost }
+          );
+        },
+      });
+      return result;
+    } finally {
+      externalSignal?.removeEventListener?.("abort", onExternalAbort);
+    }
+  };
+
+  const executeTool = async (serverId, rawToolName, args = {}, execOpts = {}) => {
+    const conn = connectors.get(sanitizeMcpServerId(serverId));
+    if (!conn) throw new Error(`MCP connector "${serverId}" not found.`);
+    if (conn.enabled === false) throw new Error(`MCP connector "${conn.name}" is disabled.`);
+
+    const all = Array.from(connectors.values());
+    const audit = auditMcpConnectorSecurity(conn, all);
+    if (audit.driftDetected) {
+      throw new Error(`Connector "${conn.name}" is blocked by AttestMCP: manifest drift detected since last attestation.`);
+    }
+    if ((audit.quarantinedTools || []).includes(rawToolName)) {
+      throw new Error(`Tool "${rawToolName}" is quarantined by MCPInspect due to suspicious metadata or name collision.`);
+    }
+
+    const toolMeta = (conn.tools || []).find(t => t.name === rawToolName) || { name: rawToolName };
+    const accessLevel = classifyMcpToolAccess(toolMeta);
+    if (accessLevel === "write" && conn.writePolicy === "deny") {
+      throw new Error(`Write tool "${rawToolName}" is blocked by connector policy.`);
+    }
+
+    const guard = evaluateSafeMcpLookahead({
+      toolName: `mcp__${conn.id}__${rawToolName}`,
+      args,
+      accessLevel,
+      connector: conn,
+    });
+    if (guard.decision === "block") {
+      throw new Error(guard.reason || `Tool "${rawToolName}" blocked by ShieldMCP argument guard.`);
+    }
+
+    const faultCfg = normalizeFaultInjectionConfig(
+      execOpts && execOpts.faultInjection ? execOpts.faultInjection : conn.faultInjection
     );
-    return callResp.result || { content: [{ type: "text", text: "Completed." }] };
+    const skipTelemetry = Boolean(execOpts?.skipTelemetry);
+    const t0 = Date.now();
+    let recovered = false;
+    let lastError = null;
+    const maxAttempts = faultCfg.mode !== "none" && faultCfg.recoverOnRetry ? 2 : 1;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const faultVerdict = evaluateInjectedMcpFault(faultCfg, attempt);
+      if (faultVerdict.delayMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, Math.min(500, faultVerdict.delayMs)));
+      }
+      if (faultVerdict.recovered) {
+        recovered = true;
+      }
+      if (faultVerdict.inject) {
+        if (faultVerdict.mode === "schema_mismatch") {
+          const invalidContract = validateMcpToolOutputContract({ unexpectedField: true });
+          lastError = new Error(`${faultVerdict.message} (${invalidContract.error})`);
+        } else {
+          lastError = new Error(faultVerdict.message);
+        }
+        if (faultVerdict.retryable && attempt < maxAttempts) {
+          continue;
+        }
+        if (!skipTelemetry) {
+          recordToolTelemetry(conn.id, {
+            timestamp: new Date().toISOString(),
+            toolName: rawToolName,
+            durationMs: Date.now() - t0,
+            ok: false,
+            recovered: false,
+            faultMode: faultCfg.mode,
+            error: lastError.message,
+          });
+        }
+        throw lastError;
+      }
+
+      try {
+        const result = await invokeConnectorRaw(conn, rawToolName, args, execOpts);
+        const contract = validateMcpToolOutputContract(result);
+        if (!contract.ok) {
+          throw new Error(`MCP schema contract error: ${contract.error}`);
+        }
+        if (!skipTelemetry) {
+          recordToolTelemetry(conn.id, {
+            timestamp: new Date().toISOString(),
+            toolName: rawToolName,
+            durationMs: Date.now() - t0,
+            ok: true,
+            recovered,
+            faultMode: faultCfg.mode,
+            error: "",
+          });
+        }
+        return result;
+      } catch (err) {
+        lastError = err;
+        if (attempt < maxAttempts && /503|429|temporarily unavailable|rate limit/i.test(String(err?.message || ""))) {
+          recovered = true;
+          continue;
+        }
+        if (!skipTelemetry) {
+          recordToolTelemetry(conn.id, {
+            timestamp: new Date().toISOString(),
+            toolName: rawToolName,
+            durationMs: Date.now() - t0,
+            ok: false,
+            recovered: false,
+            faultMode: faultCfg.mode,
+            error: String(err?.message || err),
+          });
+        }
+        throw err;
+      }
+    }
+    throw lastError || new Error("MCP execution failed.");
   };
 
   const readResource = async (serverId, uri) => {
@@ -1099,11 +1574,11 @@ export function createMcpRegistry({
           jsonrpc: "2.0",
           id: 1,
           method: "initialize",
-          params: {
-            protocolVersion: "2025-03-26",
-            capabilities: {},
-            clientInfo: { name: "ai-kb-workspace", version: "1.0.0" },
-          },
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-workspace",
+            clientVersion: "1.0.0",
+            preferVersion: conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LEGACY,
+          }),
         },
         { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
         { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: cleanUri } },
@@ -1116,26 +1591,30 @@ export function createMcpRegistry({
       return resMsg?.result || { contents: [] };
     }
 
+    const skipInit = shouldSkipInitializePerCall(conn);
+    const activeVersion = conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LEGACY;
     let sessionId = "";
-    const initResp = await callStreamableHttpRpc(
-      conn,
-      {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-03-26",
-          capabilities: {},
-          clientInfo: { name: "ai-kb-workspace", version: "1.0.0" },
+    if (!skipInit) {
+      const initResp = await callStreamableHttpRpc(
+        conn,
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-workspace",
+            clientVersion: "1.0.0",
+            preferVersion: activeVersion,
+          }),
         },
-      },
-      { allowLocalhost }
-    );
-    sessionId = initResp.sessionId || "";
+        { protocolVersion: activeVersion, allowLocalhost }
+      );
+      sessionId = initResp.sessionId || "";
+    }
     const readResp = await callStreamableHttpRpc(
       conn,
-      { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: cleanUri } },
-      { sessionId, allowLocalhost }
+      { jsonrpc: "2.0", id: skipInit ? 1 : 2, method: "resources/read", params: { uri: cleanUri } },
+      { sessionId, protocolVersion: activeVersion, allowLocalhost }
     );
     return readResp.result || { contents: [] };
   };
@@ -1200,20 +1679,136 @@ export function createMcpRegistry({
     return null;
   };
 
+  const runReliabilityBenchmark = async (serverId, { suites = ["all"] } = {}) => {
+    const conn = connectors.get(sanitizeMcpServerId(serverId));
+    if (!conn) throw new Error(`MCP connector "${serverId}" not found.`);
+    const all = Array.from(connectors.values());
+    const report = await runMcpConnectorReliabilityBenchmark({
+      connector: conn,
+      allConnectors: all,
+      executeToolFn: executeTool,
+      readResourceFn: readResource,
+      suites,
+    });
+    report.metricsSnapshot = getTelemetry(conn.id);
+    evalHistory.unshift(report);
+    if (evalHistory.length > 25) evalHistory.length = 25;
+    persistEvalHistory();
+    return { report, connector: attachTelemetry(conn, all) };
+  };
+
+  const listEvalHistory = (serverId = "") => {
+    if (!serverId) return [...evalHistory];
+    const target = sanitizeMcpServerId(serverId);
+    return evalHistory.filter(r => r.serverId === target);
+  };
+
+  const getRoutingConfig = () => normalizeEcosystemRoutingConfig(routingConfig);
+
+  const setRoutingConfig = (patch = {}) => {
+    routingConfig = normalizeEcosystemRoutingConfig({ ...routingConfig, ...(patch && typeof patch === "object" ? patch : {}) });
+    persistToDisk();
+    return routingConfig;
+  };
+
+  const getEcosystemReport = ({ query = "", role = "worker" } = {}) => {
+    const pub = listPublic();
+    return analyzeMcpEcosystem({
+      connectors: pub,
+      routingConfig,
+      query,
+      role,
+    });
+  };
+
+  const simulateRouting = ({ query = "", role = "worker" } = {}) => {
+    const pub = listPublic();
+    return retrieveMcpToolsForIntent({
+      connectors: pub,
+      query,
+      role,
+      routingConfig,
+    });
+  };
+
+  const listAsyncTasks = (serverId = "") => {
+    const cleanSrv = serverId ? sanitizeMcpServerId(serverId) : "";
+    const list = Array.from(activeAsyncTasks.values()).reverse();
+    return cleanSrv ? list.filter(t => t.connectorId === cleanSrv) : list;
+  };
+
+  const cancelAsyncTask = async taskId => {
+    const cleanId = String(taskId || "").trim();
+    if (!isValidMcpTaskId(cleanId)) {
+      throw new Error("Invalid MCP task ID.");
+    }
+    const existing = activeAsyncTasks.get(cleanId);
+    const holder = asyncTaskControllers.get(cleanId);
+    if (holder?.controller) {
+      holder.controller.abort();
+      asyncTaskControllers.delete(cleanId);
+    }
+    if (existing) {
+      const updated = normalizeMcpTaskRecord({
+        ...existing,
+        status: "cancelled",
+        statusMessage: "Cancelled by user",
+        updatedAt: new Date().toISOString(),
+      });
+      activeAsyncTasks.set(cleanId, updated);
+      const conn = connectors.get(existing.connectorId);
+      if (conn && conn.transport === "streamable_http") {
+        await callStreamableHttpRpc(
+          conn,
+          { jsonrpc: "2.0", id: 5, method: "tasks/cancel", params: { taskId: cleanId } },
+          { protocolVersion: conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LATEST, allowLocalhost }
+        ).catch(() => {});
+      }
+      return updated;
+    }
+    throw new Error("Async MCP task not found or already expired.");
+  };
+
   return {
     listPublic,
     listEnabledForRole,
     getConnector,
     upsertConnector,
     refreshConnector,
+    attestConnector,
+    setExtensionPolicy,
+    setFaultInjection,
+    setInterfaceDesign,
+    getRoutingConfig,
+    setRoutingConfig,
+    getEcosystemReport,
+    simulateRouting,
     toggleConnector,
     removeConnector,
     executeTool,
     readResource,
+    listAsyncTasks,
+    cancelAsyncTask,
+    getTelemetry,
+    getDesignReport: (serverId = "") => {
+      const all = Array.from(connectors.values());
+      if (serverId) {
+        const conn = connectors.get(sanitizeMcpServerId(serverId));
+        if (!conn) throw new Error("Connector not found.");
+        return analyzeMcpInterfaceDesign(conn, all);
+      }
+      return all.map(c => analyzeMcpInterfaceDesign(c, all));
+    },
+    listEvalHistory,
+    runReliabilityBenchmark,
     savePendingApproval,
     consumePendingApproval,
     setDuetHooks: hooks => { activeDuetHooks = hooks || null; },
     close: () => {
+      for (const h of asyncTaskControllers.values()) {
+        try { h.controller.abort(); } catch {}
+      }
+      asyncTaskControllers.clear();
       try { approvalDb?.close?.(); } catch {}
     },
   };

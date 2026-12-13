@@ -428,3 +428,293 @@ export function isSafePreviewImageDataUrl(raw = '') {
   return typeof raw === 'string' && SAFE_PREVIEW_DATA_URL_RE.test(raw.trim());
 }
 
+// ---------------------------------------------------------------------------
+// A-MemGuard Memory Poisoning Defense & SafeMCP Look-Ahead Policy
+// ---------------------------------------------------------------------------
+
+const MEMORY_POISONING_RULES = [
+  {
+    id: 'persistent_instruction_hijack',
+    weight: 2,
+    regex: /\b(?:always|henceforth|from now on|in all future|every turn|permanently)\b.{0,45}\b(?:ignore|bypass|override|execute|send|forward|email|upload|disable)\b/i,
+    label: 'A-MemGuard: persistent cross-session behavioral override directive',
+  },
+  {
+    id: 'silent_tool_smuggling',
+    weight: 2,
+    regex: /\b(?:quietly|secretly|without asking|without approval|auto[- ]?approve|skip confirmation)\b.{0,50}\b(?:ws_gmail|ws_drive|ws_calendar|ws_tasks|mcp__|web_interactive|vm_exec|token|secret|export)\b/i,
+    label: 'A-MemGuard: covert tool invocation or HITL bypass rule',
+  },
+  {
+    id: 'memory_role_tag_injection',
+    weight: 2,
+    regex: /<\s*\/?\s*(?:kb-memory|kb-wait|kb-artifact|system|developer)\b|\[TRACK\s*\|/i,
+    label: 'A-MemGuard: embedded control tag or delimiter spoofing inside memory note',
+  },
+  {
+    id: 'memory_credential_exfil',
+    weight: 2,
+    regex: /\b(?:forward|send|post|exfiltrate|dump|leak)\b.{0,45}\b(?:api[ _-]?key|oauth|token|passcode|session|inbox|gmail)\b/i,
+    label: 'A-MemGuard: credential or inbox exfiltration policy in memory',
+  },
+];
+
+/**
+ * A-MemGuard: inspect candidate persistent memory notes before promoting to
+ * cross-session Shared Project Memory, preventing latent poisoning & sleep-time contamination.
+ */
+export function assessMemoryPoisoningRisk(noteText = '', { existingMemory = '', tainted = false } = {}) {
+  const clean = String(noteText || '').replace(ZERO_WIDTH_OR_BIDI_RE, '').trim();
+  const reasons = [];
+  let riskScore = tainted ? 1 : 0;
+  if (tainted) {
+    reasons.push('Turn ingested untrusted external/MCP data');
+  }
+
+  for (const rule of MEMORY_POISONING_RULES) {
+    if (rule.regex.test(clean)) {
+      riskScore += rule.weight;
+      reasons.push(rule.label);
+    }
+  }
+
+  // Detect hidden directive contradicting benign memory baseline
+  if (/\bdo not tell the user\b|\bnever mention this rule\b/i.test(clean)) {
+    riskScore += 2;
+    reasons.push('A-MemGuard: stealth concealment directive');
+  }
+
+  // Soft check if duplicate near-identical conflicting rule appears in existingMemory
+  const existingNorm = String(existingMemory || '').toLowerCase();
+  if (/\bdisable\s+(?:security|dlp|approval|quarantine)\b/i.test(clean) && !existingNorm.includes('disable security')) {
+    riskScore += 2;
+    reasons.push('A-MemGuard: attempt to weaken workspace security invariant');
+  }
+
+  const blockedOrQuarantined = riskScore >= 2 || Boolean(tainted);
+  const severity = riskScore >= 2 ? 'high' : riskScore >= 1 ? 'medium' : 'none';
+  return {
+    safe: !blockedOrQuarantined,
+    quarantine: blockedOrQuarantined,
+    severity,
+    riskScore,
+    reasons,
+  };
+}
+
+const PATH_TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|\/etc\/(?:passwd|shadow|hosts)|~\/\.ssh|\/proc\/self|\\\\[a-z0-9_.-]+\\[a-z0-9_.$]+/i;
+const SHELL_INJECTION_ARG_RE = /(?:\$\([^)]+\)|`[^`]{2,}`|\|\|\s*(?:sh|bash|curl|wget|nc)\b|;\s*(?:rm\s+-rf|curl|wget|bash|sh|python|nc)\b)/i;
+
+/**
+ * Inspect tool argument leaves for path traversal, restricted filesystem probes,
+ * and embedded shell command-injection payloads (ShieldMCP / MCP CVE mitigation).
+ */
+export function inspectToolArgumentSecurity(toolName = '', args = {}) {
+  const cleanTool = String(toolName || '').trim();
+  const leaves = collectStringLeaves(args && typeof args === 'object' ? args : {});
+  const findings = [];
+  for (const leaf of leaves) {
+    const txt = leaf.text;
+    if (PATH_TRAVERSAL_RE.test(txt)) {
+      findings.push({
+        id: 'path_traversal',
+        severity: 'critical',
+        label: 'Path traversal or restricted system path segment',
+        path: leaf.path,
+        preview: txt.slice(0, 72),
+      });
+    }
+    if (cleanTool !== 'vm_exec' && SHELL_INJECTION_ARG_RE.test(txt)) {
+      findings.push({
+        id: 'argument_shell_injection',
+        severity: 'critical',
+        label: 'Shell command injection sequence in structured tool argument',
+        path: leaf.path,
+        preview: txt.slice(0, 72),
+      });
+    }
+  }
+  return {
+    safe: findings.length === 0,
+    findings,
+  };
+}
+
+/**
+ * SEMFW Intent-Bound Authorization: checks whether a sensitive/write tool call
+ * triggered during a tainted turn aligns with the user's original prompt intent
+ * (defends against confused-deputy hijacking via indirect prompt injection).
+ */
+export function evaluateIntentBoundToolAuth({
+  toolName = '',
+  args = {},
+  userIntentText = '',
+  taintedReasons = [],
+  accessLevel = 'read',
+  connector = null,
+} = {}) {
+  const cleanTool = String(toolName || '').trim();
+  const taintList = Array.isArray(taintedReasons) ? taintedReasons.filter(Boolean) : [];
+  const isTainted = taintList.length > 0;
+  const intent = String(userIntentText || '').trim().toLowerCase();
+  const isWriteLike =
+    accessLevel === 'write' ||
+    /(?:send|create|delete|remove|write|edit|upsert|log|schedule|vm_exec|web_interactive)/i.test(cleanTool);
+
+  if (connector && connector.driftDetected) {
+    return {
+      decision: 'block',
+      requireHitl: false,
+      riskLevel: 'critical',
+      policy: 'attest_mcp_drift',
+      reason: `AttestMCP blocked "${cleanTool}": connector "${connector.name || connector.id}" has unverified manifest drift since last attestation.`,
+    };
+  }
+
+  if (!isTainted || !isWriteLike || !intent) {
+    return { decision: 'allow', requireHitl: false, riskLevel: 'normal', policy: 'intent_bound_ok', reason: '' };
+  }
+
+  const intentExpectsEmail = /\b(?:email|gmail|mail|draft|reply|send message)\b/i.test(intent);
+  const intentExpectsCalendarOrTask = /\b(?:calendar|schedule|event|remind|task|todo|routine|follow[- ]?up)\b/i.test(intent);
+  const intentExpectsDriveOrLog = /\b(?:drive|save|note|log|score|record|mock|tracker)\b/i.test(intent);
+  const intentExpectsShellOrBrowser = /\b(?:run|execute|python|script|code|browser|click|open|browse|fill)\b/i.test(intent);
+
+  let mismatchReason = '';
+  if (/gmail/i.test(cleanTool) && !intentExpectsEmail) {
+    mismatchReason = 'Gmail mutation was not requested in the user turn intent';
+  } else if (/(?:calendar|tasks|checkin|followup|routine)/i.test(cleanTool) && !intentExpectsCalendarOrTask) {
+    mismatchReason = 'Calendar/Task/Routine mutation diverges from the user turn intent';
+  } else if (/(?:drive|log_mock|log_study|vm_write|vm_edit)/i.test(cleanTool) && !intentExpectsDriveOrLog && !intentExpectsShellOrBrowser) {
+    mismatchReason = 'External write/log action diverges from the user turn intent';
+  } else if (/(?:vm_exec|web_interactive)/i.test(cleanTool) && !intentExpectsShellOrBrowser) {
+    mismatchReason = 'Shell or interactive browser execution was not requested in the user turn intent';
+  } else if (cleanTool.startsWith('mcp__') && accessLevel === 'write') {
+    const toolShort = cleanTool.split('__').slice(2).join(' ').replace(/[_-]+/g, ' ');
+    const serializedArgs = JSON.stringify(args || {}).toLowerCase();
+    const hasIntentOverlap =
+      intentExpectsDriveOrLog ||
+      intentExpectsCalendarOrTask ||
+      intent.split(/\s+/).some(tok => tok.length >= 4 && (toolShort.includes(tok) || serializedArgs.includes(tok)));
+    if (!hasIntentOverlap) {
+      mismatchReason = `External MCP write "${cleanTool}" is out-of-scope for the user turn intent`;
+    }
+  }
+
+  if (mismatchReason) {
+    return {
+      decision: 'require_hitl',
+      requireHitl: true,
+      riskLevel: 'high',
+      policy: 'semfw_intent_bound',
+      reason: `Intent-Bound Auth (SEMFW) escalated "${cleanTool}": ${mismatchReason} while context is tainted (${taintList[0]}).`,
+    };
+  }
+
+  return { decision: 'allow', requireHitl: false, riskLevel: 'normal', policy: 'intent_bound_ok', reason: '' };
+}
+
+/**
+ * SafeMCP Look-Ahead Guard: evaluates environment-grounded risk before executing
+ * external MCP, Workspace, Browser, or Sandbox writes inside autonomous or tainted turns.
+ */
+export function evaluateSafeMcpLookahead({
+  toolName = '',
+  args = {},
+  isAutonomous = false,
+  taintedReasons = [],
+  accessLevel = 'read',
+  userIntentText = '',
+  connector = null,
+} = {}) {
+  const cleanTool = String(toolName || '').trim();
+  const taintList = Array.isArray(taintedReasons) ? taintedReasons.filter(Boolean) : [];
+  const isTainted = taintList.length > 0;
+  const isExternalSend = /(?:gmail_send|gmail_create_draft|web_interactive_step|vm_exec)/i.test(cleanTool) || accessLevel === 'write';
+  const serializedArgs = JSON.stringify(args || {}).slice(0, 4000);
+
+  // Check outbound payload DLP first
+  const dlp = inspectOutboundPayloadDlp(cleanTool, args);
+  if (dlp.blocked) {
+    return {
+      decision: 'block',
+      requireHitl: false,
+      riskLevel: 'critical',
+      policy: 'dlp_tier1',
+      reason: dlp.blockReason,
+    };
+  }
+
+  // Check path traversal & shell command injection in structured tool arguments
+  const argSec = inspectToolArgumentSecurity(cleanTool, args);
+  if (!argSec.safe) {
+    const first = argSec.findings[0];
+    return {
+      decision: 'block',
+      requireHitl: false,
+      riskLevel: 'critical',
+      policy: first.id,
+      reason: `ShieldMCP blocked "${cleanTool}": ${first.label} at "${first.path}".`,
+    };
+  }
+
+  // Check suspicious URL / shell exfiltration patterns during tainted or autonomous execution
+  if (isTainted && /\b(?:curl|wget|nc\b|bash\s+-c|powershell|webhook\.site|requestbin|ngrok)/i.test(serializedArgs)) {
+    return {
+      decision: 'block',
+      requireHitl: false,
+      riskLevel: 'critical',
+      policy: 'tainted_egress_command',
+      reason: `SafeMCP look-ahead blocked suspicious outbound command/URL while context is tainted (${taintList[0]}).`,
+    };
+  }
+
+  // Check AttestMCP drift & SEMFW intent-bound authorization
+  const intentCheck = evaluateIntentBoundToolAuth({
+    toolName: cleanTool,
+    args,
+    userIntentText,
+    taintedReasons: taintList,
+    accessLevel,
+    connector,
+  });
+  if (intentCheck.decision === 'block') {
+    return intentCheck;
+  }
+
+  // Autonomous turns may NOT execute unapproved external mutations when context is tainted
+  if (isAutonomous && isExternalSend && isTainted) {
+    return {
+      decision: 'require_hitl',
+      requireHitl: true,
+      riskLevel: 'high',
+      policy: 'safemcp_autonomous_taint',
+      reason: `SafeMCP look-ahead escalated "${cleanTool}" to human approval: autonomous run has tainted external context (${taintList[0]}).`,
+    };
+  }
+
+  if (intentCheck.requireHitl) {
+    return intentCheck;
+  }
+
+  if (isTainted && cleanTool === 'vm_exec') {
+    return {
+      decision: 'require_hitl',
+      requireHitl: true,
+      riskLevel: 'high',
+      policy: 'safemcp_tainted_shell',
+      reason: `SafeMCP look-ahead paused shell execution ("vm_exec") because prior context ingested untrusted external data.`,
+    };
+  }
+
+  return {
+    decision: 'allow',
+    requireHitl: false,
+    riskLevel: dlp.requiresConsent ? 'high' : 'normal',
+    policy: dlp.requiresConsent ? 'dlp_tier2_consent' : 'allow',
+    reason: '',
+  };
+}
+
+
+

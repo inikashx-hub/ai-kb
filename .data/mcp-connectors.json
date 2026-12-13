@@ -1,0 +1,29 @@
+{
+  "updatedAt": "2026-12-13T08:29:02.668Z",
+  "routingConfig": {
+    "mode": "static_all",
+    "topK": 6,
+    "includeResources": true,
+    "crossServerDedupe": true
+  },
+  "builtin": {
+    "enabled": true,
+    "enabledRoles": [
+      "coordinator",
+      "worker"
+    ],
+    "writePolicy": "ask",
+    "faultInjection": {
+      "mode": "none",
+      "probability": 1,
+      "recoverOnRetry": true,
+      "delayMs": 0
+    },
+    "interfaceDesign": {
+      "interfaceProfile": "full",
+      "augmentDescriptions": false,
+      "pinnedTools": []
+    }
+  },
+  "connectors": []
+}

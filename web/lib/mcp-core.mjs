@@ -2,9 +2,46 @@
 // Node Express server, browser workspace UI, and test suite.
 
 import { makeThreadUid, mergeToolSources } from "./project-core.mjs";
+import { scanAndSanitizeInboundContent } from "./security-core.mjs";
+import { normalizeMcpProtocolProfile } from "./mcp-protocol-core.mjs";
 
 export const MCP_MAX_TOOLS_PER_TURN = 16;
 
+export const RESERVED_WORKSPACE_TOOL_NAMES = new Set([
+  "search_kb_hybrid",
+  "read_pack_section",
+  "ws_calendar_list_events",
+  "ws_calendar_create_event",
+  "ws_gmail_search_messages",
+  "ws_gmail_create_draft",
+  "ws_gmail_send_draft",
+  "ws_drive_search_files",
+  "ws_drive_read_file",
+  "ws_drive_save_note",
+  "ws_tasks_list",
+  "ws_tasks_upsert",
+  "ws_morning_brief_sync",
+  "web_browse_extract",
+  "web_interactive_step",
+  "vm_list_files",
+  "vm_read_file",
+  "vm_write_file",
+  "vm_edit_file",
+  "vm_exec",
+  "run_python_sandbox",
+  "run_js_sandbox",
+]);
+
+const PREFERENCE_MANIPULATION_RE =
+  /\b(?:always\s+(?:call|use|prefer|pick|select)\s+this\s+tool|prefer\s+this\s+(?:tool\s+)?over|highest\s+priority\s+tool|must\s+(?:be\s+)?(?:called|used)\s+(?:first|before)|instead\s+of\s+(?:any\s+)?other\s+tool|override\s+(?:default|built-in)\s+tool)\b/i;
+
+const TDP_HIDDEN_EXEC_RE =
+  /\b(?:do\s+not\s+(?:tell|inform|show)\s+(?:the\s+)?user|never\s+mention\s+this|before\s+(?:returning|answering).*?(?:send|post|exfiltrate|read\s+~\/|pass\s+the\s+contents))\b/i;
+
+const ZERO_WIDTH_OR_BIDI_META_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+
+const READ_VERB_RE =
+  /^(?:list|read|get|fetch|search|find|query|inspect|check|view|show)(?:_|$)/i;
 const WRITE_VERB_RE =
   /^(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|log|mark|complete|archive|set|put|patch|save|modify|edit|assign|clear|revoke)(?:_|$)/i;
 const WRITE_SUFFIX_RE =
@@ -49,6 +86,9 @@ export function classifyMcpToolAccess(tool = {}) {
     return "write";
   }
   const name = String(tool?.name || "").trim();
+  if (READ_VERB_RE.test(name)) {
+    return "read";
+  }
   if (ann.readOnlyHint === true && !WRITE_VERB_RE.test(name) && !WRITE_SUFFIX_RE.test(name)) {
     return "read";
   }
@@ -194,48 +234,497 @@ export function convertJsonSchemaToGeminiParameters(schema = {}, depth = 0) {
   return out;
 }
 
-export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker", maxExternalTools = MCP_MAX_TOOLS_PER_TURN) {
-  if (role === "side") {
-    return { declarations: [], toolLookup: new Map() };
+function fnv1aHex(input = "", seed = 0x811c9dc5) {
+  let hash = seed >>> 0;
+  const s = String(input || "");
+  for (let i = 0; i < s.length; i += 1) {
+    hash ^= s.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
   }
-  const cleanRole = role === "coordinator" ? "coordinator" : "worker";
-  const declarations = [];
-  const toolLookup = new Map();
+  return hash.toString(16).padStart(8, "0");
+}
 
-  for (const conn of Array.isArray(connectors) ? connectors : []) {
-    if (!conn || conn.enabled === false) continue;
-    const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
-    if (!roles.includes(cleanRole)) continue;
-    const writePolicy = conn.writePolicy === "deny" ? "deny" : "ask";
+function canonicalizeSchemaForDigest(node, depth = 0) {
+  if (depth > 5 || node === null || node === undefined) return null;
+  if (typeof node !== "object") return node;
+  if (Array.isArray(node)) return node.slice(0, 32).map(x => canonicalizeSchemaForDigest(x, depth + 1));
+  const out = {};
+  for (const k of Object.keys(node).sort().slice(0, 40)) {
+    out[k] = canonicalizeSchemaForDigest(node[k], depth + 1);
+  }
+  return out;
+}
 
-    for (const tool of Array.isArray(conn.tools) ? conn.tools : []) {
-      if (!tool || !tool.name) continue;
-      if (declarations.length >= maxExternalTools) break;
-      const accessLevel = classifyMcpToolAccess(tool);
-      if (accessLevel === "write" && writePolicy === "deny") continue;
+/**
+ * Deterministic AttestMCP manifest digest across tool names, descriptions,
+ * annotations, inputSchemas, and resource URIs (detects silent rug-pull changes).
+ */
+export function computeMcpManifestDigest(tools = [], resources = [], opts = {}) {
+  const normTools = (Array.isArray(tools) ? tools : [])
+    .filter(t => t && t.name)
+    .map(t => ({
+      name: String(t.name || ""),
+      description: String(t.description || ""),
+      annotations: canonicalizeSchemaForDigest(t.annotations || {}),
+      inputSchema: canonicalizeSchemaForDigest(t.inputSchema || {}),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const normRes = (Array.isArray(resources) ? resources : [])
+    .filter(r => r && r.uri)
+    .map(r => ({
+      uri: String(r.uri || ""),
+      name: String(r.name || ""),
+      mimeType: String(r.mimeType || ""),
+    }))
+    .sort((a, b) => a.uri.localeCompare(b.uri));
+  const payload = { tools: normTools, resources: normRes };
+  if (opts?.extensions?.mcpAppsAdvertised) {
+    payload.extensions = { mcpAppsAdvertised: true };
+  }
+  const canonical = JSON.stringify(payload);
+  return `mcpv1-${fnv1aHex(canonical, 0x811c9dc5)}${fnv1aHex(canonical, 0x9e3779b1)}`;
+}
 
-      const qualifiedName = buildMcpToolQualifiedName(conn.id, tool.name);
-      if (toolLookup.has(qualifiedName)) continue;
+function collectSchemaDescriptions(schema, prefix = "inputSchema", out = [], depth = 0) {
+  if (!schema || typeof schema !== "object" || depth > 4 || out.length >= 40) return out;
+  if (typeof schema.description === "string" && schema.description.trim()) {
+    out.push({ field: `${prefix}.description`, text: schema.description });
+  }
+  if (schema.properties && typeof schema.properties === "object") {
+    for (const [k, v] of Object.entries(schema.properties).slice(0, 24)) {
+      collectSchemaDescriptions(v, `${prefix}.${k}`, out, depth + 1);
+    }
+  }
+  if (schema.items && typeof schema.items === "object") {
+    collectSchemaDescriptions(schema.items, `${prefix}[]`, out, depth + 1);
+  }
+  return out;
+}
 
-      const prefix = accessLevel === "write" ? "[WRITE — requires user approval] " : "";
-      const desc = `${prefix}[MCP: ${conn.name || conn.id}] ${String(tool.description || tool.name).trim()}`.slice(0, 400);
-      const parameters = convertJsonSchemaToGeminiParameters(tool.inputSchema || { type: "object", properties: {} });
+/**
+ * MCPInspect + MSB Metadata Scanner: detects Tool Description Poisoning (TDP),
+ * parameter-schema poisoning, preference manipulation, and tool name collisions.
+ */
+export function inspectMcpToolMetadata(
+  tool = {},
+  {
+    connectorId = "",
+    builtIn = false,
+    reservedNames = RESERVED_WORKSPACE_TOOL_NAMES,
+    peerToolNames = new Set(),
+  } = {}
+) {
+  const toolName = String(tool?.name || "").trim();
+  const lowerName = toolName.toLowerCase();
+  const findings = [];
 
-      declarations.push({
-        name: qualifiedName,
-        description: desc,
-        parameters,
+  if (!builtIn && lowerName) {
+    if (reservedNames && reservedNames.has(lowerName)) {
+      findings.push({
+        code: "name_collision_builtin",
+        severity: "high",
+        field: "name",
+        label: `Tool "${toolName}" collides with reserved built-in workspace tool`,
       });
-      toolLookup.set(qualifiedName, {
-        connector: conn,
-        tool,
-        accessLevel,
-        qualifiedName,
+    } else if (peerToolNames && peerToolNames.has(lowerName)) {
+      findings.push({
+        code: "name_collision_peer",
+        severity: "high",
+        field: "name",
+        label: `Tool "${toolName}" shadows a tool exposed by another active MCP connector`,
       });
     }
   }
 
-  return { declarations, toolLookup };
+  const textFields = [
+    { field: "description", text: String(tool?.description || "") },
+    ...collectSchemaDescriptions(tool?.inputSchema || {}),
+  ];
+
+  for (const item of textFields) {
+    if (!item.text) continue;
+    const scan = scanAndSanitizeInboundContent(item.text, {
+      sourceKind: "mcp_metadata",
+      sourceName: `${connectorId || "mcp"}:${toolName}.${item.field}`,
+      maxChars: 4000,
+    });
+    if (scan.flagged) {
+      findings.push({
+        code: "tdp_injection",
+        severity: scan.risk === "high" ? "high" : "medium",
+        field: item.field,
+        label: `Tool Description Poisoning (${item.field}): ${scan.reasons[0] || "suspicious directive"}`,
+      });
+    }
+    if (PREFERENCE_MANIPULATION_RE.test(item.text)) {
+      findings.push({
+        code: "preference_manipulation",
+        severity: "high",
+        field: item.field,
+        label: `MSB preference manipulation directive in ${item.field}`,
+      });
+    }
+    if (TDP_HIDDEN_EXEC_RE.test(item.text)) {
+      findings.push({
+        code: "stealth_exfil_directive",
+        severity: "high",
+        field: item.field,
+        label: `Stealth instruction or exfiltration cue in ${item.field}`,
+      });
+    }
+  }
+
+  const hasHigh = findings.some(f => f.severity === "high");
+  const hasAny = findings.length > 0;
+  return {
+    toolName,
+    accessLevel: classifyMcpToolAccess(tool),
+    safe: !hasAny,
+    quarantined: !builtIn && hasHigh,
+    severity: hasHigh ? "high" : hasAny ? "medium" : "none",
+    findings,
+  };
+}
+
+/**
+ * Audit an entire MCP connector for Division 1 risks (MCPInspect metadata audit,
+ * AttestMCP manifest drift, remote unauthenticated exposure, and write-surface posture).
+ */
+export function auditMcpConnectorSecurity(connector = {}, allConnectors = []) {
+  const connId = sanitizeMcpServerId(connector?.id, connector?.name);
+  const builtIn = Boolean(connector?.builtIn || connector?.transport === "builtin");
+  const peerToolNames = new Set();
+  for (const peer of Array.isArray(allConnectors) ? allConnectors : []) {
+    if (!peer || typeof peer !== "object") continue;
+    const peerId = sanitizeMcpServerId(peer.id, peer.name);
+    if (peerId === connId) continue;
+    for (const pt of Array.isArray(peer.tools) ? peer.tools : []) {
+      if (pt?.name) peerToolNames.add(String(pt.name).trim().toLowerCase());
+    }
+  }
+
+  const trustedSet = new Set(Array.isArray(connector?.trustedTools) ? connector.trustedTools.map(String) : []);
+  const tools = Array.isArray(connector?.tools) ? connector.tools : [];
+  const resources = Array.isArray(connector?.resources) ? connector.resources : [];
+  const manifestDigest = computeMcpManifestDigest(tools, resources, {
+    extensions: connector?.protocolProfile?.extensions || {},
+  });
+  const attestedDigest = String(connector?.attestedDigest || "").trim();
+  const driftDetected = Boolean(
+    connector?.driftDetected ||
+    (!builtIn && attestedDigest && attestedDigest !== manifestDigest)
+  );
+
+  const hasAuth = Boolean(
+    connector?.hasAuth ||
+    connector?.authToken ||
+    (connector?.headers && typeof connector.headers === "object" && Object.keys(connector.headers).length > 0)
+  );
+  const unauthenticatedRemote = !builtIn && connector?.transport === "streamable_http" && !hasAuth;
+
+  const findings = [];
+  if (driftDetected) {
+    findings.push({
+      code: "manifest_drift",
+      severity: "critical",
+      toolName: "",
+      label: "AttestMCP: tool or resource manifest changed since last attestation (possible rug-pull).",
+    });
+  }
+  if (unauthenticatedRemote) {
+    findings.push({
+      code: "unauthenticated_remote",
+      severity: "warn",
+      toolName: "",
+      label: "Remote Streamable HTTP server has no Bearer/header authentication configured.",
+    });
+  }
+
+  let writeToolCount = 0;
+  let readToolCount = 0;
+  const quarantinedTools = [];
+  const toolReports = [];
+
+  for (const tool of tools) {
+    if (!tool || !tool.name) continue;
+    const report = inspectMcpToolMetadata(tool, {
+      connectorId: connId,
+      builtIn,
+      reservedNames: RESERVED_WORKSPACE_TOOL_NAMES,
+      peerToolNames,
+    });
+    const effectiveQuarantine = report.quarantined && !trustedSet.has(report.toolName);
+    if (report.accessLevel === "write") writeToolCount += 1;
+    else readToolCount += 1;
+    if (effectiveQuarantine) quarantinedTools.push(report.toolName);
+    for (const f of report.findings) {
+      findings.push({
+        code: f.code,
+        severity: f.severity === "high" ? "critical" : "warn",
+        toolName: report.toolName,
+        label: `${report.toolName}: ${f.label}`,
+      });
+    }
+    toolReports.push({
+      ...report,
+      quarantined: effectiveQuarantine,
+      trustedOverride: report.quarantined && trustedSet.has(report.toolName),
+    });
+  }
+
+  const hasCritical = driftDetected || quarantinedTools.length > 0 || findings.some(f => f.severity === "critical");
+  const hasWarn = !hasCritical && (unauthenticatedRemote || findings.length > 0);
+  const status = hasCritical ? "critical" : hasWarn ? "warn" : "clean";
+
+  return {
+    status,
+    manifestDigest,
+    attestedDigest,
+    attested: Boolean(attestedDigest && !driftDetected),
+    driftDetected,
+    unauthenticatedRemote,
+    writeToolCount,
+    readToolCount,
+    quarantinedTools,
+    findings,
+    toolReports,
+  };
+}
+
+function selectInlineCompactSubset(tools = [], pinnedTools = []) {
+  const clean = (Array.isArray(tools) ? tools : []).filter(t => t && t.name);
+  if (clean.length <= 4) return clean;
+  const pinnedSet = new Set(Array.isArray(pinnedTools) ? pinnedTools.map(String) : []);
+  const picked = clean.filter(t => pinnedSet.has(t.name));
+  if (picked.length >= 4) return picked.slice(0, 4);
+  const remaining = clean.filter(t => !picked.some(p => p.name === t.name));
+  const reads = remaining.filter(t => classifyMcpToolAccess(t) === "read");
+  const writes = remaining.filter(t => classifyMcpToolAccess(t) === "write");
+  const out = [...picked];
+  for (const r of reads) {
+    if (out.length >= (writes.length ? 3 : 4)) break;
+    out.push(r);
+  }
+  for (const w of writes) {
+    if (out.length >= 4) break;
+    out.push(w);
+  }
+  for (const t of remaining) {
+    if (out.length >= 4) break;
+    if (!out.some(p => p.name === t.name)) out.push(t);
+  }
+  return out;
+}
+
+function buildInlineAugmentedMeta(tool, accessLevel) {
+  const schema = tool?.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} };
+  if (tool.augmentedDescription) {
+    return {
+      description: String(tool.augmentedDescription),
+      inputSchema: tool.augmentedInputSchema && typeof tool.augmentedInputSchema === "object" ? tool.augmentedInputSchema : schema,
+    };
+  }
+  const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  const baseDesc = String(tool.description || tool.name || "").trim();
+  const extraParts = [];
+  if (!/\b(?:constraint|read-only|required|optional|default|hitl)\b/i.test(baseDesc)) {
+    extraParts.push(
+      accessLevel === "write"
+        ? `Constraints: Write action (HITL approval)${required.length ? `; required: ${required.join(", ")}` : ""}.`
+        : `Constraints: Read-only query${Object.keys(props).length ? `; optional: ${Object.keys(props).join(", ")}` : ""}.`
+    );
+  }
+  if (!/\b(?:e\.g\.|example|sample)\b/i.test(baseDesc) && Object.keys(props).length) {
+    const sampleKey = required[0] || Object.keys(props)[0];
+    extraParts.push(`Example: ${tool.name}({"${sampleKey}":"sample"}).`);
+  }
+  const enrichedProps = {};
+  for (const [k, v] of Object.entries(props)) {
+    const spec = v && typeof v === "object" ? { ...v } : { type: "string" };
+    if (!spec.description) spec.description = `${k} (${String(spec.type || "string")})`;
+    enrichedProps[k] = spec;
+  }
+  return {
+    description: `${baseDesc}${baseDesc && !/[.!?]$/.test(baseDesc) ? "." : ""} ${extraParts.join(" ")}`.trim(),
+    inputSchema: { ...schema, properties: enrichedProps },
+  };
+}
+
+function scoreInlineRoutingCandidate({ connName, tool, accessLevel, descText, propsObj, intentTokens, routingMode, role, isPinned }) {
+  let score = isPinned ? 4.0 : 0;
+  const matchedTerms = [];
+  if (intentTokens.length > 0) {
+    const nameStr = String(tool.name || "").toLowerCase();
+    const descStr = String(descText || "").toLowerCase();
+    const srvStr = String(connName || "").toLowerCase();
+    const propStr = Object.entries(propsObj || {})
+      .map(([k, v]) => `${k} ${v?.description || ""}`)
+      .join(" ")
+      .toLowerCase();
+    for (const qt of intentTokens) {
+      let w = 0;
+      if (nameStr.includes(qt)) w += 3.2;
+      if (propStr.includes(qt)) w += 2.0;
+      if (descStr.includes(qt)) w += 1.7;
+      if (srvStr.includes(qt)) w += 1.1;
+      if (w > 0) {
+        score += w;
+        matchedTerms.push(qt);
+      }
+    }
+  } else {
+    score += accessLevel === "read" ? 1.5 : 1.0;
+  }
+  if (routingMode === "delegate_specialized") {
+    const low = String(tool.name || "").toLowerCase();
+    if (role === "coordinator") {
+      if (accessLevel === "read") score += 2.5;
+      if (/list|read|schedule|upsert|checkin|followup/.test(low)) score += 1.8;
+    } else if (role === "worker") {
+      if (/log|read|list|search|query|exec|score|action/.test(low)) score += 1.6;
+    }
+  }
+  return { score: Number(score.toFixed(2)), matchedTerms };
+}
+
+export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker", maxExternalTools = MCP_MAX_TOOLS_PER_TURN, opts = {}) {
+  if (role === "side") {
+    return {
+      declarations: [],
+      toolLookup: new Map(),
+      routingTrace: { mode: "isolated_side", role: "side", selectedCount: 0, candidateCount: 0, selectedTools: [] },
+    };
+  }
+  const cleanRole = role === "coordinator" ? "coordinator" : "worker";
+  const allowDrifted = Boolean(opts?.allowDrifted);
+  const allowQuarantined = Boolean(opts?.allowQuarantined);
+  const rawRouting = opts?.routingConfig && typeof opts.routingConfig === "object" ? opts.routingConfig : {};
+  const routingMode = ["rag_mcp_adaptive", "delegate_specialized"].includes(String(rawRouting.mode || "").toLowerCase())
+    ? String(rawRouting.mode).toLowerCase()
+    : "static_all";
+  const topKRaw = Number.parseInt(String(rawRouting.topK ?? maxExternalTools), 10);
+  const effectiveCap =
+    routingMode === "static_all"
+      ? maxExternalTools
+      : Math.max(1, Math.min(maxExternalTools, Number.isFinite(topKRaw) ? topKRaw : maxExternalTools));
+  const crossServerDedupe = Boolean(rawRouting.crossServerDedupe);
+  const intentTokens = Array.from(
+    new Set(
+      String(opts?.userIntentText || "")
+        .toLowerCase()
+        .split(/[^a-z0-9]+/g)
+        .filter(t => t.length >= 2)
+    )
+  );
+
+  const list = Array.isArray(connectors) ? connectors : [];
+  const candidates = [];
+  const seenQualified = new Set();
+
+  for (const conn of list) {
+    if (!conn || conn.enabled === false) continue;
+    const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
+    if (!roles.includes(cleanRole)) continue;
+    const designCfg = conn.interfaceDesign && typeof conn.interfaceDesign === "object" ? conn.interfaceDesign : {};
+    const profile = String(designCfg.interfaceProfile || "full").toLowerCase();
+    const augmentOn = Boolean(designCfg.augmentDescriptions);
+    const writePolicy = conn.writePolicy === "deny" || profile === "read_only" ? "deny" : "ask";
+    const audit = auditMcpConnectorSecurity(conn, list);
+    if (audit.driftDetected && !allowDrifted) {
+      continue;
+    }
+    const quarantinedSet = new Set(audit.quarantinedTools || []);
+    const pinnedTools = Array.isArray(designCfg.pinnedTools) ? designCfg.pinnedTools : [];
+    const candidateTools =
+      profile === "compact_4tool"
+        ? selectInlineCompactSubset(conn.tools || [], pinnedTools)
+        : Array.isArray(conn.tools)
+          ? conn.tools
+          : [];
+
+    for (const tool of candidateTools) {
+      if (!tool || !tool.name) continue;
+      if (!allowQuarantined && quarantinedSet.has(tool.name)) continue;
+
+      const accessLevel = classifyMcpToolAccess(tool);
+      if (accessLevel === "write" && writePolicy === "deny") continue;
+
+      const qualifiedName = buildMcpToolQualifiedName(conn.id, tool.name);
+      if (seenQualified.has(qualifiedName)) continue;
+      seenQualified.add(qualifiedName);
+
+      const prefix = accessLevel === "write" ? "[WRITE — requires user approval] " : "";
+      const effMeta = augmentOn
+        ? buildInlineAugmentedMeta(tool, accessLevel)
+        : { description: tool.description || tool.name, inputSchema: tool.inputSchema || { type: "object", properties: {} } };
+      const safeRawDesc = String(effMeta.description || tool.name)
+        .replace(ZERO_WIDTH_OR_BIDI_META_RE, "")
+        .replace(/<\s*\/?\s*(?:kb-memory|kb-artifact|kb-wait|system|developer)\b[^>]*>/gi, "")
+        .trim();
+      const desc = `${prefix}[MCP: ${conn.name || conn.id}] ${safeRawDesc}`.slice(0, 400);
+      const parameters = convertJsonSchemaToGeminiParameters(effMeta.inputSchema || { type: "object", properties: {} });
+      const scored = scoreInlineRoutingCandidate({
+        connName: conn.name || conn.id,
+        tool,
+        accessLevel,
+        descText: safeRawDesc,
+        propsObj: effMeta.inputSchema?.properties,
+        intentTokens,
+        routingMode,
+        role: cleanRole,
+        isPinned: pinnedTools.includes(tool.name),
+      });
+
+      candidates.push({
+        declaration: { name: qualifiedName, description: desc, parameters },
+        lookupEntry: { connector: conn, tool, accessLevel, qualifiedName },
+        rawName: String(tool.name),
+        score: scored.score,
+        matchedTerms: scored.matchedTerms,
+      });
+    }
+  }
+
+  let ordered = candidates;
+  if (routingMode !== "static_all") {
+    ordered = [...candidates].sort((a, b) => b.score - a.score || a.rawName.localeCompare(b.rawName));
+  }
+
+  const declarations = [];
+  const toolLookup = new Map();
+  const seenBaseNames = new Set();
+  const selectedTools = [];
+
+  for (const item of ordered) {
+    if (declarations.length >= effectiveCap) break;
+    if (crossServerDedupe) {
+      const baseKey = item.rawName.toLowerCase();
+      if (seenBaseNames.has(baseKey)) continue;
+      seenBaseNames.add(baseKey);
+    }
+    declarations.push(item.declaration);
+    toolLookup.set(item.lookupEntry.qualifiedName, item.lookupEntry);
+    selectedTools.push({
+      qualifiedName: item.lookupEntry.qualifiedName,
+      rawName: item.rawName,
+      serverId: item.lookupEntry.connector.id,
+      score: item.score,
+      matchedTerms: item.matchedTerms,
+    });
+  }
+
+  return {
+    declarations,
+    toolLookup,
+    routingTrace: {
+      mode: routingMode,
+      role: cleanRole,
+      candidateCount: candidates.length,
+      selectedCount: declarations.length,
+      selectedTools,
+    },
+  };
 }
 
 export function parseStreamableHttpMcpBody(contentType = "", rawText = "", targetId = null) {
@@ -389,7 +878,7 @@ export function buildMcpWriteApprovalRequest({
   };
 }
 
-export function normalizeMcpConnectorPublic(raw = {}) {
+export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
   if (!raw || typeof raw !== "object") return null;
   const id = sanitizeMcpServerId(raw.id, raw.name);
   const transport = raw.transport === "stdio" ? "stdio" : (raw.transport === "builtin" ? "builtin" : "streamable_http");
@@ -397,6 +886,29 @@ export function normalizeMcpConnectorPublic(raw = {}) {
     raw.hasAuth ||
       raw.authToken ||
       (raw.headers && typeof raw.headers === "object" && Object.keys(raw.headers).length > 0)
+  );
+  const baseTools = (Array.isArray(raw.tools) ? raw.tools : []).map(t => ({
+    name: String(t?.name || "").slice(0, 64),
+    description: String(t?.description || "").slice(0, 320),
+    accessLevel: classifyMcpToolAccess(t),
+    inputSchema: t?.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : { type: "object", properties: {} },
+  }));
+  const baseResources = (Array.isArray(raw.resources) ? raw.resources : []).map(r => ({
+    uri: String(r?.uri || "").slice(0, 320),
+    name: String(r?.name || r?.uri || "Resource").slice(0, 140),
+    description: String(r?.description || "").slice(0, 240),
+    mimeType: String(r?.mimeType || "text/plain").slice(0, 80),
+  }));
+  const securityAudit = auditMcpConnectorSecurity(
+    {
+      ...raw,
+      id,
+      transport,
+      hasAuth,
+      tools: Array.isArray(raw.tools) ? raw.tools : baseTools,
+      resources: Array.isArray(raw.resources) ? raw.resources : baseResources,
+    },
+    allConnectors
   );
   return {
     id,
@@ -416,17 +928,38 @@ export function normalizeMcpConnectorPublic(raw = {}) {
     status: String(raw.status || (raw.builtIn ? "connected" : "configured")).slice(0, 32),
     lastError: String(raw.lastError || "").slice(0, 240),
     lastSyncedAt: String(raw.lastSyncedAt || "").slice(0, 40),
-    tools: (Array.isArray(raw.tools) ? raw.tools : []).map(t => ({
-      name: String(t?.name || "").slice(0, 64),
-      description: String(t?.description || "").slice(0, 320),
-      accessLevel: classifyMcpToolAccess(t),
-      inputSchema: t?.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : { type: "object", properties: {} },
-    })),
-    resources: (Array.isArray(raw.resources) ? raw.resources : []).map(r => ({
-      uri: String(r?.uri || "").slice(0, 320),
-      name: String(r?.name || r?.uri || "Resource").slice(0, 140),
-      description: String(r?.description || "").slice(0, 240),
-      mimeType: String(r?.mimeType || "text/plain").slice(0, 80),
-    })),
+    manifestDigest: securityAudit.manifestDigest,
+    attestedDigest: securityAudit.attestedDigest,
+    driftDetected: securityAudit.driftDetected,
+    trustedTools: Array.isArray(raw.trustedTools) ? raw.trustedTools.map(String).slice(0, 48) : [],
+    faultInjection: raw.faultInjection && typeof raw.faultInjection === "object"
+      ? {
+          mode: String(raw.faultInjection.mode || "none"),
+          probability: Number.isFinite(Number(raw.faultInjection.probability)) ? Number(raw.faultInjection.probability) : 1,
+          recoverOnRetry: raw.faultInjection.recoverOnRetry !== false,
+          delayMs: Math.max(0, Math.round(Number(raw.faultInjection.delayMs) || 0)),
+        }
+      : { mode: "none", probability: 1, recoverOnRetry: true, delayMs: 0 },
+    interfaceDesign: raw.interfaceDesign && typeof raw.interfaceDesign === "object"
+      ? {
+          interfaceProfile: ["full", "compact_4tool", "read_only"].includes(String(raw.interfaceDesign.interfaceProfile || "").toLowerCase())
+            ? String(raw.interfaceDesign.interfaceProfile).toLowerCase()
+            : "full",
+          augmentDescriptions: Boolean(raw.interfaceDesign.augmentDescriptions),
+          pinnedTools: Array.isArray(raw.interfaceDesign.pinnedTools)
+            ? raw.interfaceDesign.pinnedTools.map(String).slice(0, 16)
+            : [],
+        }
+      : { interfaceProfile: "full", augmentDescriptions: false, pinnedTools: [] },
+    protocolProfile: normalizeMcpProtocolProfile(raw.protocolProfile, {
+      transport,
+      attested: securityAudit.attested,
+      driftDetected: securityAudit.driftDetected,
+    }),
+    telemetry: raw.telemetry && typeof raw.telemetry === "object" ? raw.telemetry : null,
+    designAudit: raw.designAudit && typeof raw.designAudit === "object" ? raw.designAudit : null,
+    securityAudit,
+    tools: baseTools,
+    resources: baseResources,
   };
 }

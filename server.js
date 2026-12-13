@@ -48,9 +48,12 @@ import {
   validateEdgeRelayTargetUrl,
 } from './web/lib/project-core.mjs';
 import {
+  auditMcpConnectorSecurity,
   buildMcpGeminiToolDeclarations,
   buildMcpWriteApprovalRequest,
+  classifyMcpToolAccess,
   formatMcpToolResultAsCitation,
+  inspectMcpToolMetadata,
 } from './web/lib/mcp-core.mjs';
 import {
   constantTimeEqual,
@@ -128,6 +131,8 @@ import {
 } from './server-runtime-adapters.mjs';
 import {
   buildInboundInjectionAuditPayload,
+  evaluateIntentBoundToolAuth,
+  evaluateSafeMcpLookahead,
   inspectOutboundPayloadDlp,
   parseInboundInjectionAuditResult,
   scanAndSanitizeInboundContent,
@@ -667,6 +672,36 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
   }
 
   const mcpEntry = mcpBundle?.toolLookup?.get(fc?.name);
+  const safeMcp = evaluateSafeMcpLookahead({
+    toolName: fc?.name || '',
+    args: fc?.args || {},
+    isAutonomous: Boolean(toolCtx?.isAutonomous),
+    taintedReasons: toolCtx?.taintedReasons || [],
+    accessLevel: mcpEntry ? mcpEntry.accessLevel : (isWorkspaceWriteTool(fc?.name) || isWebInteractiveTool(fc?.name) ? 'write' : 'read'),
+    userIntentText: toolCtx?.userIntentText || '',
+    connector: mcpEntry?.connector || null,
+  });
+  if (safeMcp.decision === 'block') {
+    return {
+      requiresApproval: false,
+      blockedByDlp: true,
+      dlp: { ...dlp, blocked: true, blockReason: safeMcp.reason },
+      callId,
+      eventSummary: safeMcp.reason.slice(0, 120),
+      layerLabel: safeMcp.policy === 'attest_mcp_drift' ? 'AttestMCP · Drift Block' : 'ShieldMCP Look-Ahead · Block',
+    };
+  }
+  if (safeMcp.requireHitl && !mcpEntry && !isWorkspaceWriteTool(fc?.name) && !isWebInteractiveTool(fc?.name)) {
+    const label = safeMcp.policy === 'semfw_intent_bound' ? 'SEMFW · Intent-Bound Block' : 'SafeMCP Look-Ahead · HITL';
+    return {
+      requiresApproval: false,
+      blockedByDlp: true,
+      dlp: { ...dlp, blocked: true, blockReason: safeMcp.reason },
+      callId,
+      eventSummary: safeMcp.reason.slice(0, 120),
+      layerLabel: label,
+    };
+  }
   if (mcpEntry && mcpEntry.accessLevel === 'write') {
     const approval = attachDlpConsentToApproval(
       buildMcpWriteApprovalRequest({
@@ -751,6 +786,16 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
     };
   }
   if (isVmWorkspaceTool(fc?.name)) {
+    if (safeMcp.requireHitl) {
+      return {
+        requiresApproval: false,
+        blockedByDlp: true,
+        dlp: { ...dlp, blocked: true, blockReason: safeMcp.reason },
+        callId,
+        eventSummary: safeMcp.reason.slice(0, 120),
+        layerLabel: 'SafeMCP Look-Ahead · Tainted Shell Block',
+      };
+    }
     return { requiresApproval: false, mcpEntry, dlp };
   }
   if (isSandboxTool(fc?.name)) {
@@ -1269,9 +1314,20 @@ async function runServerChatCascade({
       const repeatDetector = createRepeatCallDetector({
         initialHistory: params.recentCallSignatures || [],
       });
+      const lastUserMsg = Array.isArray(contents)
+        ? [...contents].reverse().find(c => c?.role === 'user')
+        : null;
+      const userIntentText = Array.isArray(lastUserMsg?.parts)
+        ? lastUserMsg.parts.map(p => (typeof p?.text === 'string' ? p.text : '')).join(' ').slice(0, 1000)
+        : '';
       const rawMcpBundle = buildMcpGeminiToolDeclarations(
         params.enabledMcpConnectors || mcpRegistry.listEnabledForRole(params.threadRole),
-        params.threadRole
+        params.threadRole,
+        undefined,
+        {
+          routingConfig: mcpRegistry.getRoutingConfig(),
+          userIntentText,
+        }
       );
       const scopedTools = filterToolDeclarationsByScope({
         allowedConnectors: params.allowedConnectors || [],
@@ -1287,6 +1343,7 @@ async function runServerChatCascade({
         rootDir: ROOT_REAL,
         topicScope: params.topicScope || '',
         defaultIntent: params.threadRole === 'coordinator' ? 'synth_verify' : 'tutor',
+        userIntentText,
         filterEnabled: params.filterEnabled !== false,
         workspaceTokens: params.workspaceTokens || {},
         workspaceId: params.workspaceId || 'default',
@@ -1910,7 +1967,9 @@ async function runExpressSingleToolCall({
     try {
       let exec;
       if (mcpEntry) {
-        const rawRes = await mcpRegistry.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, finalArgs);
+        const rawRes = await mcpRegistry.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, finalArgs, {
+          signal: toolCtx.abortSignal,
+        });
         const cited = formatMcpToolResultAsCitation(
           mcpEntry.connector.name,
           mcpEntry.tool.name,
@@ -2113,7 +2172,9 @@ async function runExpressSingleToolCall({
   let exec;
   if (mcpEntry) {
     try {
-      const rawRes = await mcpRegistry.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, fc.args);
+      const rawRes = await mcpRegistry.executeTool(mcpEntry.connector.id, mcpEntry.tool.name, fc.args, {
+        signal: toolCtx.abortSignal,
+      });
       const cited = formatMcpToolResultAsCitation(
         mcpEntry.connector.name,
         mcpEntry.tool.name,
@@ -2353,9 +2414,20 @@ async function resumeServerChatAfterApproval({
   const resumeToolController = new AbortController();
   registerController(resumeToolController);
 
+  const lastResumeUserMsg = Array.isArray(loopContents)
+    ? [...loopContents].reverse().find(c => c?.role === 'user')
+    : null;
+  const resumeIntentText = Array.isArray(lastResumeUserMsg?.parts)
+    ? lastResumeUserMsg.parts.map(p => (typeof p?.text === 'string' ? p.text : '')).join(' ').slice(0, 1000)
+    : '';
   const rawMcpBundle = buildMcpGeminiToolDeclarations(
     mcpRegistry.listEnabledForRole(threadRole),
-    threadRole
+    threadRole,
+    undefined,
+    {
+      routingConfig: mcpRegistry.getRoutingConfig(),
+      userIntentText: resumeIntentText,
+    }
   );
   const scopedTools = filterToolDeclarationsByScope({
     allowedConnectors: allowedConnectors || [],
@@ -4669,7 +4741,13 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
 });
 
 app.get('/api/mcp/connectors', (_req, res) => {
-  res.json({ ok: true, runtime: 'express', connectors: mcpRegistry.listPublic() });
+  res.json({
+    ok: true,
+    runtime: 'express',
+    connectors: mcpRegistry.listPublic(),
+    routingConfig: mcpRegistry.getRoutingConfig(),
+    asyncTasks: mcpRegistry.listAsyncTasks(),
+  });
 });
 
 app.post('/api/mcp/connectors', async (req, res) => {
@@ -4687,6 +4765,226 @@ app.post('/api/mcp/connectors/:id/refresh', async (req, res) => {
     return res.json({ ok: true, runtime: 'express', connector });
   } catch (err) {
     return res.status(400).json({ error: String(err?.message || 'Failed to refresh MCP connector') });
+  }
+});
+
+app.post('/api/mcp/connectors/:id/attest', (req, res) => {
+  try {
+    const connector = mcpRegistry.attestConnector(req.params.id, {
+      trustFlaggedTools: Boolean(req.body?.trustFlaggedTools),
+    });
+    return res.json({ ok: true, runtime: 'express', connector });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to attest MCP connector manifest') });
+  }
+});
+
+app.post('/api/mcp/connectors/:id/extension-policy', (req, res) => {
+  try {
+    const connector = mcpRegistry.setExtensionPolicy(req.params.id, {
+      mcpAppsOptIn: Boolean(req.body?.mcpAppsOptIn),
+    });
+    return res.json({ ok: true, runtime: 'express', connector });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to update MCP extension policy') });
+  }
+});
+
+app.get('/api/mcp/tasks', (req, res) => {
+  const serverId = typeof req.query.serverId === 'string' ? req.query.serverId : '';
+  return res.json({
+    ok: true,
+    runtime: 'express',
+    tasks: mcpRegistry.listAsyncTasks(serverId),
+  });
+});
+
+app.post('/api/mcp/tasks/:taskId/cancel', async (req, res) => {
+  try {
+    const task = await mcpRegistry.cancelAsyncTask(req.params.taskId);
+    return res.json({ ok: true, runtime: 'express', task });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to cancel async MCP task') });
+  }
+});
+
+app.post('/api/mcp/security/evaluate', (req, res) => {
+  const {
+    serverId = '',
+    toolName = '',
+    args = {},
+    userIntentText = '',
+    taintedReasons = [],
+    isAutonomous = false,
+  } = req.body || {};
+  if (!serverId || !toolName) {
+    return res.status(400).json({ error: 'serverId and toolName are required.' });
+  }
+  const conn = mcpRegistry.getConnector(serverId);
+  if (!conn) {
+    return res.status(404).json({ error: `MCP connector "${serverId}" not found.` });
+  }
+  const all = mcpRegistry.listPublic();
+  const audit = auditMcpConnectorSecurity(conn, all);
+  const toolMeta = (conn.tools || []).find(t => t.name === toolName) || { name: toolName };
+  const toolReport = (audit.toolReports || []).find(r => r.toolName === toolName) ||
+    inspectMcpToolMetadata(toolMeta, { connectorId: conn.id, builtIn: Boolean(conn.builtIn) });
+  const accessLevel = classifyMcpToolAccess(toolMeta);
+  const qualifiedName = `mcp__${conn.id}__${toolName}`;
+
+  if (audit.driftDetected) {
+    return res.json({
+      ok: true,
+      decision: 'block',
+      riskLevel: 'critical',
+      policy: 'attest_mcp_drift',
+      reason: `AttestMCP blocked "${toolName}": connector "${conn.name}" has unverified manifest drift since last attestation.`,
+      accessLevel,
+      toolReport,
+      auditStatus: audit.status,
+    });
+  }
+  if ((audit.quarantinedTools || []).includes(toolName)) {
+    return res.json({
+      ok: true,
+      decision: 'block',
+      riskLevel: 'critical',
+      policy: 'mcp_inspect_quarantine',
+      reason: `MCPInspect quarantined "${toolName}": ${(toolReport.findings || []).map(f => f.label).join('; ') || 'suspicious metadata'}`,
+      accessLevel,
+      toolReport,
+      auditStatus: audit.status,
+    });
+  }
+
+  const guard = evaluateSafeMcpLookahead({
+    toolName: qualifiedName,
+    args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+    isAutonomous: Boolean(isAutonomous),
+    taintedReasons: Array.isArray(taintedReasons) ? taintedReasons : [],
+    accessLevel,
+    userIntentText: String(userIntentText || ''),
+    connector: conn,
+  });
+
+  const intentVerdict = evaluateIntentBoundToolAuth({
+    toolName: qualifiedName,
+    args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+    userIntentText: String(userIntentText || ''),
+    taintedReasons: Array.isArray(taintedReasons) ? taintedReasons : [],
+    accessLevel,
+    connector: conn,
+  });
+
+  let finalDecision = guard.decision;
+  let finalReason = guard.reason;
+  let finalPolicy = guard.policy || 'allow';
+  if (finalDecision === 'allow' && accessLevel === 'write' && conn.writePolicy === 'deny') {
+    finalDecision = 'block';
+    finalPolicy = 'connector_read_only_policy';
+    finalReason = `Blocked by connector read-only policy ("${toolName}" is a write tool).`;
+  } else if (finalDecision === 'allow' && accessLevel === 'write') {
+    finalDecision = 'require_hitl';
+    finalPolicy = 'mcp_write_hitl';
+    finalReason = `Write tool "${toolName}" requires explicit user approval before execution.`;
+  }
+
+  return res.json({
+    ok: true,
+    decision: finalDecision,
+    riskLevel: guard.riskLevel || 'normal',
+    policy: finalPolicy,
+    reason: finalReason || 'Clean: passed MCPInspect, AttestMCP, DLP, and ShieldMCP/SEMFW checks.',
+    intentDecision: intentVerdict.decision,
+    accessLevel,
+    toolReport,
+    auditStatus: audit.status,
+  });
+});
+
+app.get('/api/mcp/eval/metrics', (req, res) => {
+  const serverId = String(req.query?.serverId || '').trim();
+  const connectors = mcpRegistry.listPublic();
+  const telemetry = serverId
+    ? { [serverId]: mcpRegistry.getTelemetry(serverId) }
+    : Object.fromEntries(connectors.map(c => [c.id, c.telemetry || mcpRegistry.getTelemetry(c.id)]));
+  return res.json({
+    ok: true,
+    runtime: 'express',
+    telemetry,
+    history: mcpRegistry.listEvalHistory(serverId),
+  });
+});
+
+app.post('/api/mcp/eval/run', async (req, res) => {
+  const { serverId = 'study-actions', suites = ['all'] } = req.body || {};
+  try {
+    const out = await mcpRegistry.runReliabilityBenchmark(serverId, {
+      suites: Array.isArray(suites) ? suites : [String(suites || 'all')],
+    });
+    return res.json({ ok: true, runtime: 'express', ...out });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to run MCP reliability benchmark') });
+  }
+});
+
+app.post('/api/mcp/connectors/:id/fault-mode', (req, res) => {
+  try {
+    const connector = mcpRegistry.setFaultInjection(req.params.id, req.body || {});
+    return res.json({ ok: true, runtime: 'express', connector });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to set MCP fault-injection profile') });
+  }
+});
+
+app.get('/api/mcp/design/audit', (req, res) => {
+  try {
+    const serverId = String(req.query?.serverId || '').trim();
+    const report = mcpRegistry.getDesignReport(serverId);
+    return res.json({ ok: true, runtime: 'express', report });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to compute MCP tool design audit') });
+  }
+});
+
+app.post('/api/mcp/connectors/:id/interface-design', (req, res) => {
+  try {
+    const connector = mcpRegistry.setInterfaceDesign(req.params.id, req.body || {});
+    return res.json({ ok: true, runtime: 'express', connector });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to set MCP interface design profile') });
+  }
+});
+
+app.get('/api/mcp/ecosystem', (req, res) => {
+  try {
+    const query = String(req.query?.query || '').trim().slice(0, 400);
+    const role = String(req.query?.role || 'worker').trim();
+    const report = mcpRegistry.getEcosystemReport({ query, role });
+    return res.json({ ok: true, runtime: 'express', report });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to compute MCP ecosystem report') });
+  }
+});
+
+app.post('/api/mcp/routing-config', (req, res) => {
+  try {
+    const routingConfig = mcpRegistry.setRoutingConfig(req.body || {});
+    const report = mcpRegistry.getEcosystemReport({});
+    return res.json({ ok: true, runtime: 'express', routingConfig, report });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to update MCP routing policy') });
+  }
+});
+
+app.post('/api/mcp/routing/simulate', (req, res) => {
+  try {
+    const query = String(req.body?.query || '').trim().slice(0, 400);
+    const role = String(req.body?.role || 'worker').trim();
+    const trace = mcpRegistry.simulateRouting({ query, role });
+    return res.json({ ok: true, runtime: 'express', trace });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to simulate MCP intent routing') });
   }
 });
 

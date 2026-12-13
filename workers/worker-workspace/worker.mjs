@@ -66,6 +66,7 @@ import {
   createLocalNodeLease,
   evaluateLocalNodeLease,
   validateLocalNodeCommand,
+  validateEditedToolArgs,
 } from "../../web/lib/duet-core.mjs";
 import {
   WORKSPACE_OAUTH_SCOPES,
@@ -129,6 +130,25 @@ import {
   scanAndSanitizeInboundContent,
   shouldRunOutOfBandAudit,
 } from "../../web/lib/security-core.mjs";
+import {
+  auditMcpConnectorSecurity,
+  classifyMcpToolAccess,
+  computeMcpManifestDigest,
+} from "../../web/lib/mcp-core.mjs";
+import {
+  buildMcpInitializeParams,
+  buildMcpRequestHeaders,
+  enforceAttestedExtensionPolicy,
+  executeWithAsyncTaskPolling,
+  isProtocolVersionMismatchError,
+  isValidMcpTaskId,
+  MCP_PROTOCOL_LATEST,
+  MCP_PROTOCOL_LEGACY,
+  normalizeMcpProtocolProfile,
+  normalizeMcpTaskRecord,
+  parseInitializeProtocolProfile,
+  shouldSkipInitializePerCall,
+} from "../../web/lib/mcp-protocol-core.mjs";
 
 const DEFAULT_PRIMARY_TEXT_MODEL = "gemini-4-hydrogen";
 const DEFAULT_FALLBACK_TEXT_MODELS = [
@@ -943,6 +963,8 @@ export class WorkspaceDO {
     this.activeJobControllers = new Map();
     this.browserClientSockets = new Set();
     this.pendingClientRpcs = new Map();
+    this.activeMcpTasks = new Map();
+    this.mcpTaskControllers = new Map();
     this.companionManager = createCompanionNodeManager({
       defaultRpcTimeoutMs: 25_000,
       getLocalNodeStatus: () => this.getLocalNodeStatus(),
@@ -1207,6 +1229,16 @@ export class WorkspaceDO {
     }
     if (!jobCols.includes("trigger_source")) {
       this.sql.exec("ALTER TABLE jobs ADD COLUMN trigger_source TEXT NOT NULL DEFAULT 'manual'");
+    }
+    const mcpCols = this.sql.exec("PRAGMA table_info(mcp_connectors)").toArray().map((c) => c.name);
+    if (!mcpCols.includes("protocol_profile_json")) {
+      this.sql.exec("ALTER TABLE mcp_connectors ADD COLUMN protocol_profile_json TEXT NOT NULL DEFAULT '{}'");
+    }
+    if (!mcpCols.includes("attested_digest")) {
+      this.sql.exec("ALTER TABLE mcp_connectors ADD COLUMN attested_digest TEXT NOT NULL DEFAULT ''");
+    }
+    if (!mcpCols.includes("drift_detected")) {
+      this.sql.exec("ALTER TABLE mcp_connectors ADD COLUMN drift_detected INTEGER NOT NULL DEFAULT 0");
     }
     if (!jobCols.includes("final_args_json")) {
       this.sql.exec("ALTER TABLE jobs ADD COLUMN final_args_json TEXT NOT NULL DEFAULT ''");
@@ -3011,6 +3043,20 @@ export class WorkspaceDO {
     try { ws.close(); } catch {}
   }
 
+  parseWorkerRowProtocolProfile(r) {
+    let parsedProfile = {};
+    try {
+      parsedProfile = JSON.parse(String(r?.protocol_profile_json || "{}"));
+    } catch {}
+    const attested = Boolean(r?.transport === "builtin" || r?.attested_digest);
+    const driftDetected = Boolean(r?.drift_detected);
+    return normalizeMcpProtocolProfile(parsedProfile, {
+      transport: String(r?.transport || "streamable_http"),
+      attested,
+      driftDetected,
+    });
+  }
+
   listMcpConnectorsPublic() {
     const rows = this.sql.exec("SELECT * FROM mcp_connectors ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, updated_at DESC", EDGE_BUILTIN_MCP_ID).toArray();
     return rows.map((r) => {
@@ -3030,6 +3076,16 @@ export class WorkspaceDO {
       const headerKeys = Array.isArray(headersMeta?.keys)
         ? headersMeta.keys.map((k) => String(k))
         : Object.keys(headersMeta || {}).filter((k) => k !== "__enc");
+      const protocolProfile = this.parseWorkerRowProtocolProfile(r);
+      const safeTools = Array.isArray(tools) ? tools : [];
+      const safeResources = Array.isArray(resources) ? resources : [];
+      const manifestDigest = computeMcpManifestDigest(safeTools, safeResources, {
+        extensions: protocolProfile.extensions,
+      });
+      const attestedDigest = String(r.attested_digest || (r.transport === "builtin" ? manifestDigest : ""));
+      const driftDetected = Boolean(
+        r.drift_detected || (r.transport !== "builtin" && attestedDigest && attestedDigest !== manifestDigest)
+      );
       return {
         id: r.id,
         name: r.name,
@@ -3044,13 +3100,21 @@ export class WorkspaceDO {
         status: r.status,
         lastError: r.last_error,
         lastSyncedAt: r.last_synced_at,
-        tools: (Array.isArray(tools) ? tools : []).map((t) => ({
+        manifestDigest,
+        attestedDigest,
+        driftDetected,
+        protocolProfile: enforceAttestedExtensionPolicy(protocolProfile, {
+          attested: Boolean(r.transport === "builtin" || attestedDigest),
+          driftDetected,
+        }),
+        tools: safeTools.map((t) => ({
           name: String(t?.name || ""),
           description: String(t?.description || ""),
           accessLevel: classifyWorkerMcpTool(t),
+          annotations: t?.annotations && typeof t.annotations === "object" ? t.annotations : {},
           inputSchema: t?.inputSchema || { type: "object", properties: {} },
         })),
-        resources: Array.isArray(resources) ? resources : [],
+        resources: safeResources,
       };
     });
   }
@@ -3068,6 +3132,7 @@ export class WorkspaceDO {
     const declarations = [];
     const toolLookup = new Map();
     for (const r of rows) {
+      if (r.drift_detected) continue;
       let roles = ["coordinator", "worker"];
       let tools = [];
       try { roles = JSON.parse(r.enabled_roles_json || '["coordinator","worker"]'); } catch {}
@@ -3094,27 +3159,28 @@ export class WorkspaceDO {
     return { declarations, toolLookup };
   }
 
-  async callWorkerMcpHttp(connectorRow, payload, sessionId = "") {
+  async callWorkerMcpHttp(connectorRow, payload, sessionOrOpts = "") {
+    const opts = typeof sessionOrOpts === "string"
+      ? { sessionId: sessionOrOpts }
+      : (sessionOrOpts && typeof sessionOrOpts === "object" ? sessionOrOpts : {});
+    const sessionId = String(opts.sessionId || "");
+    const protocolVersion = opts.protocolVersion || MCP_PROTOCOL_LEGACY;
     const allowLocalhost = this.env.ALLOW_LOCAL_MCP_TEST === "1";
     const check = validateWorkerMcpUrl(connectorRow.endpoint, { allowLocalhost });
     if (!check.ok) throw new Error(check.error);
 
     const storedHeaders = await this.unsealMcpHeadersRecord(connectorRow.headers_json || "{}");
-    const headers = new Headers({
-      "Content-Type": "application/json",
-      "Accept": "application/json, text/event-stream",
+    const headers = buildMcpRequestHeaders({
+      protocolVersion,
+      sessionId,
+      customHeaders: storedHeaders,
     });
-    if (sessionId) headers.set("Mcp-Session-Id", sessionId);
-    for (const [k, v] of Object.entries(storedHeaders || {})) {
-      if (/^[a-zA-Z0-9-]+$/.test(k) && typeof v === "string" && v) {
-        headers.set(k, v.slice(0, 2048));
-      }
-    }
     const fetcher = typeof this.env.__FETCH_MCP === "function" ? this.env.__FETCH_MCP : fetch;
     const resp = await fetcher(check.url, {
       method: "POST",
       headers,
       redirect: "error",
+      ...(opts.signal ? { signal: opts.signal } : {}),
       body: JSON.stringify(payload),
     });
     const nextSessionId = resp.headers.get("Mcp-Session-Id") || resp.headers.get("mcp-session-id") || sessionId;
@@ -3128,32 +3194,116 @@ export class WorkspaceDO {
   }
 
   async discoverWorkerMcpConnector(connectorRow) {
+    const nowIso = new Date().toISOString();
     if (connectorRow.transport === "builtin") {
-      return { tools: EDGE_BUILTIN_TOOLS, resources: EDGE_BUILTIN_RESOURCES };
+      return {
+        tools: EDGE_BUILTIN_TOOLS,
+        resources: EDGE_BUILTIN_RESOURCES,
+        protocolProfile: normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true, nowIso }),
+      };
     }
-    const initResp = await this.callWorkerMcpHttp(connectorRow, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: { protocolVersion: "2025-03-26", capabilities: { tools: {}, resources: {} }, clientInfo: { name: "ai-kb-edge", version: "1.0.0" } },
-    });
-    const sessionId = initResp.sessionId || "";
+
+    let requestedVersion = MCP_PROTOCOL_LATEST;
+    let initResp;
     try {
-      await this.callWorkerMcpHttp(connectorRow, { jsonrpc: "2.0", method: "notifications/initialized", params: {} }, sessionId);
+      initResp = await this.callWorkerMcpHttp(
+        connectorRow,
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-edge",
+            clientVersion: "1.0.0",
+            preferVersion: MCP_PROTOCOL_LATEST,
+          }),
+        },
+        { protocolVersion: MCP_PROTOCOL_LATEST }
+      );
+    } catch (err) {
+      if (!isProtocolVersionMismatchError(err)) throw err;
+      requestedVersion = MCP_PROTOCOL_LEGACY;
+      initResp = await this.callWorkerMcpHttp(
+        connectorRow,
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-edge",
+            clientVersion: "1.0.0",
+            preferVersion: MCP_PROTOCOL_LEGACY,
+            includeExtensions: false,
+          }),
+        },
+        { protocolVersion: MCP_PROTOCOL_LEGACY }
+      );
+    }
+
+    let existingOptIn = false;
+    try {
+      const prevProf = JSON.parse(String(connectorRow.protocol_profile_json || "{}"));
+      existingOptIn = Boolean(prevProf?.extensions?.mcpAppsOptIn);
     } catch {}
-    const toolsResp = await this.callWorkerMcpHttp(connectorRow, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, sessionId);
+
+    const protocolProfile = parseInitializeProtocolProfile(initResp.result || {}, {
+      transport: "streamable_http",
+      requestedVersion,
+      existingOptIn,
+      attested: Boolean(connectorRow.attested_digest && !connectorRow.drift_detected),
+      driftDetected: Boolean(connectorRow.drift_detected),
+      nowIso,
+    });
+    const sessionId = protocolProfile.stateless ? "" : (initResp.sessionId || "");
+    const activeVersion = protocolProfile.protocolVersion;
+
+    if (!protocolProfile.stateless) {
+      try {
+        await this.callWorkerMcpHttp(
+          connectorRow,
+          { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
+          { sessionId, protocolVersion: activeVersion }
+        );
+      } catch {}
+    }
+
+    const toolsResp = await this.callWorkerMcpHttp(
+      connectorRow,
+      { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+      { sessionId, protocolVersion: activeVersion }
+    );
     let resources = [];
     try {
-      const resResp = await this.callWorkerMcpHttp(connectorRow, { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} }, sessionId);
+      const resResp = await this.callWorkerMcpHttp(
+        connectorRow,
+        { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} },
+        { sessionId, protocolVersion: activeVersion }
+      );
       if (Array.isArray(resResp.result?.resources)) resources = resResp.result.resources;
     } catch {}
     return {
       tools: Array.isArray(toolsResp.result?.tools) ? toolsResp.result.tools : [],
       resources,
+      protocolProfile,
     };
   }
 
-  async executeWorkerMcpTool(connectorRow, rawToolName, args = {}) {
+  trackWorkerAsyncTask(record, controller = null, connectorRow = null) {
+    if (!record || !record.taskId) return;
+    this.activeMcpTasks.set(record.taskId, record);
+    if (controller && !this.mcpTaskControllers.has(record.taskId)) {
+      this.mcpTaskControllers.set(record.taskId, { controller, connectorRow });
+    }
+    if (record.status === "completed" || record.status === "failed" || record.status === "cancelled") {
+      this.mcpTaskControllers.delete(record.taskId);
+    }
+    if (this.activeMcpTasks.size > 32) {
+      const firstKey = this.activeMcpTasks.keys().next().value;
+      if (firstKey) this.activeMcpTasks.delete(firstKey);
+    }
+  }
+
+  async executeWorkerMcpTool(connectorRow, rawToolName, args = {}, execOpts = {}) {
     if (connectorRow.transport === "builtin") {
       const nowIso = new Date().toISOString();
       if (rawToolName === "search_workspace_threads") {
@@ -3263,22 +3413,109 @@ export class WorkspaceDO {
       return { isError: true, content: [{ type: "text", text: `Unknown built-in Edge tool: ${rawToolName}` }] };
     }
 
-    const initResp = await this.callWorkerMcpHttp(connectorRow, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "ai-kb-edge", version: "1.0.0" } },
-    });
-    const sessionId = initResp.sessionId || "";
+    const protocolProfile = this.parseWorkerRowProtocolProfile(connectorRow);
+    const skipInit = shouldSkipInitializePerCall({ transport: connectorRow.transport, protocolProfile });
+    let activeVersion = protocolProfile.protocolVersion || MCP_PROTOCOL_LEGACY;
+    let activeSessionId = "";
+
+    const ensureWorkerLegacySession = async (signal = null) => {
+      const initResp = await this.callWorkerMcpHttp(
+        connectorRow,
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-edge",
+            clientVersion: "1.0.0",
+            preferVersion: activeVersion,
+            includeExtensions: activeVersion === MCP_PROTOCOL_LATEST,
+          }),
+        },
+        { protocolVersion: activeVersion, signal }
+      );
+      activeSessionId = initResp.sessionId || "";
+      try {
+        await this.callWorkerMcpHttp(
+          connectorRow,
+          { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
+          { sessionId: activeSessionId, protocolVersion: activeVersion, signal }
+        );
+      } catch {}
+    };
+
+    const taskController = new AbortController();
+    const externalSignal = execOpts?.signal || null;
+    const onExternalAbort = () => taskController.abort();
+    externalSignal?.addEventListener?.("abort", onExternalAbort, { once: true });
+
     try {
-      await this.callWorkerMcpHttp(connectorRow, { jsonrpc: "2.0", method: "notifications/initialized", params: {} }, sessionId);
-    } catch {}
-    const callResp = await this.callWorkerMcpHttp(
-      connectorRow,
-      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} } },
-      sessionId
-    );
-    return callResp.result || { content: [{ type: "text", text: "Completed." }] };
+      const { result } = await executeWithAsyncTaskPolling({
+        connectorId: connectorRow.id,
+        connectorName: connectorRow.name,
+        toolName: rawToolName,
+        signal: taskController.signal,
+        maxPolls: Number(execOpts?.maxTaskPolls) || 16,
+        maxWallMs: Number(execOpts?.maxTaskWallMs) || 30_000,
+        defaultIntervalMs: 120,
+        onTaskUpdate: (rec) => {
+          this.trackWorkerAsyncTask(rec, taskController, connectorRow);
+        },
+        invokeInitial: async () => {
+          if (!skipInit) {
+            await ensureWorkerLegacySession(taskController.signal);
+          }
+          try {
+            const callResp = await this.callWorkerMcpHttp(
+              connectorRow,
+              {
+                jsonrpc: "2.0",
+                id: skipInit ? 1 : 2,
+                method: "tools/call",
+                params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
+              },
+              { sessionId: activeSessionId, protocolVersion: activeVersion, signal: taskController.signal }
+            );
+            return callResp.result || { content: [{ type: "text", text: "Completed." }] };
+          } catch (err) {
+            if (skipInit && /session|initialize|not initialized/i.test(String(err?.message || ""))) {
+              activeVersion = MCP_PROTOCOL_LEGACY;
+              await ensureWorkerLegacySession(taskController.signal);
+              const retryResp = await this.callWorkerMcpHttp(
+                connectorRow,
+                {
+                  jsonrpc: "2.0",
+                  id: 2,
+                  method: "tools/call",
+                  params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
+                },
+                { sessionId: activeSessionId, protocolVersion: activeVersion, signal: taskController.signal }
+              );
+              return retryResp.result || { content: [{ type: "text", text: "Completed." }] };
+            }
+            throw err;
+          }
+        },
+        pollTask: async (taskId) => {
+          const pollResp = await this.callWorkerMcpHttp(
+            connectorRow,
+            { jsonrpc: "2.0", id: 3, method: "tasks/get", params: { taskId } },
+            { sessionId: activeSessionId, protocolVersion: activeVersion, signal: taskController.signal }
+          );
+          return pollResp.result || {};
+        },
+        cancelTask: async (taskId) => {
+          await this.callWorkerMcpHttp(
+            connectorRow,
+            { jsonrpc: "2.0", id: 4, method: "tasks/cancel", params: { taskId } },
+            { sessionId: activeSessionId, protocolVersion: activeVersion }
+          );
+        },
+      });
+      return result;
+    } finally {
+      externalSignal?.removeEventListener?.("abort", onExternalAbort);
+    }
   }
 
   async readWorkerMcpResource(serverId, uri) {
@@ -3295,14 +3532,32 @@ export class WorkspaceDO {
       }
       return { contents: [] };
     }
-    const initResp = await this.callWorkerMcpHttp(row, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "ai-kb-edge", version: "1.0.0" } },
-    });
-    const sessionId = initResp.sessionId || "";
-    const resResp = await this.callWorkerMcpHttp(row, { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri } }, sessionId);
+    const protocolProfile = this.parseWorkerRowProtocolProfile(row);
+    const skipInit = shouldSkipInitializePerCall({ transport: row.transport, protocolProfile });
+    const activeVersion = protocolProfile.protocolVersion || MCP_PROTOCOL_LEGACY;
+    let sessionId = "";
+    if (!skipInit) {
+      const initResp = await this.callWorkerMcpHttp(
+        row,
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: buildMcpInitializeParams({
+            clientName: "ai-kb-edge",
+            clientVersion: "1.0.0",
+            preferVersion: activeVersion,
+          }),
+        },
+        { protocolVersion: activeVersion }
+      );
+      sessionId = initResp.sessionId || "";
+    }
+    const resResp = await this.callWorkerMcpHttp(
+      row,
+      { jsonrpc: "2.0", id: skipInit ? 1 : 2, method: "resources/read", params: { uri } },
+      { sessionId, protocolVersion: activeVersion }
+    );
     return resResp.result || { contents: [] };
   }
 
@@ -4336,7 +4591,7 @@ export class WorkspaceDO {
       });
 
       try {
-        const rawRes = await this.executeWorkerMcpTool(connectorRow, tool.name, finalArgs);
+        const rawRes = await this.executeWorkerMcpTool(connectorRow, tool.name, finalArgs, { signal });
         const textBlocks = (Array.isArray(rawRes?.content) ? rawRes.content : [])
           .filter((b) => b?.type === "text" && b.text)
           .map((b) => String(b.text));
@@ -6633,7 +6888,12 @@ export class WorkspaceDO {
 
     // Worker 1 MCP Connector Management Routes
     if (pathname === "/api/edge/mcp/connectors" && request.method === "GET") {
-      return jsonRes({ ok: true, runtime: "worker", connectors: this.listMcpConnectorsPublic() });
+      return jsonRes({
+        ok: true,
+        runtime: "worker",
+        connectors: this.listMcpConnectorsPublic(),
+        asyncTasks: Array.from(this.activeMcpTasks.values()).reverse(),
+      });
     }
 
     if (pathname === "/api/edge/mcp/connectors" && request.method === "POST") {
@@ -6660,12 +6920,16 @@ export class WorkspaceDO {
 
       let tools = [];
       let resources = [];
+      let protocolProfile = normalizeMcpProtocolProfile({}, { transport: "streamable_http" });
+      let attestedDigest = "";
       let status = "connected";
       let lastError = "";
       try {
         const disc = await this.discoverWorkerMcpConnector({ transport: "streamable_http", endpoint: urlCheck.url, headers_json: JSON.stringify(storedHeaders) });
         tools = disc.tools;
         resources = disc.resources;
+        protocolProfile = disc.protocolProfile || protocolProfile;
+        attestedDigest = computeMcpManifestDigest(tools, resources, { extensions: protocolProfile.extensions });
       } catch (err) {
         status = "error";
         lastError = String(err?.message || "MCP discovery failed").slice(0, 240);
@@ -6673,9 +6937,9 @@ export class WorkspaceDO {
 
       const sealedHeadersJson = await this.sealMcpHeadersRecord(storedHeaders);
       this.sql.exec(
-        `INSERT INTO mcp_connectors (id, name, transport, endpoint, headers_json, enabled, enabled_roles_json, write_policy, status, last_error, last_synced_at, tools_json, resources_json, updated_at)
-         VALUES (?, ?, 'streamable_http', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name, endpoint=excluded.endpoint, headers_json=excluded.headers_json, enabled=excluded.enabled, enabled_roles_json=excluded.enabled_roles_json, write_policy=excluded.write_policy, status=excluded.status, last_error=excluded.last_error, last_synced_at=excluded.last_synced_at, tools_json=excluded.tools_json, resources_json=excluded.resources_json, updated_at=excluded.updated_at`,
+        `INSERT INTO mcp_connectors (id, name, transport, endpoint, headers_json, enabled, enabled_roles_json, write_policy, status, last_error, last_synced_at, tools_json, resources_json, protocol_profile_json, attested_digest, drift_detected, updated_at)
+         VALUES (?, ?, 'streamable_http', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, endpoint=excluded.endpoint, headers_json=excluded.headers_json, enabled=excluded.enabled, enabled_roles_json=excluded.enabled_roles_json, write_policy=excluded.write_policy, status=excluded.status, last_error=excluded.last_error, last_synced_at=excluded.last_synced_at, tools_json=excluded.tools_json, resources_json=excluded.resources_json, protocol_profile_json=excluded.protocol_profile_json, attested_digest=excluded.attested_digest, drift_detected=0, updated_at=excluded.updated_at`,
         id,
         name,
         urlCheck.url,
@@ -6688,6 +6952,8 @@ export class WorkspaceDO {
         nowIso,
         JSON.stringify(tools),
         JSON.stringify(resources),
+        JSON.stringify(protocolProfile),
+        attestedDigest,
         nowIso
       );
       const connector = this.listMcpConnectorsPublic().find((c) => c.id === id);
@@ -6701,11 +6967,25 @@ export class WorkspaceDO {
       const nowIso = new Date().toISOString();
       try {
         const disc = await this.discoverWorkerMcpConnector(row);
+        const nextDigest = computeMcpManifestDigest(disc.tools, disc.resources, { extensions: disc.protocolProfile?.extensions });
+        const prevDigest = String(row.attested_digest || "");
+        const driftDetected = row.transport !== "builtin" && Boolean(prevDigest && prevDigest !== nextDigest);
+        const nextProfile = enforceAttestedExtensionPolicy(disc.protocolProfile, {
+          attested: Boolean(!driftDetected && (prevDigest || row.transport === "builtin")),
+          driftDetected,
+        });
+        const nextErr = driftDetected
+          ? "AttestMCP: manifest changed since prior attestation. Review and Trust Manifest before running tools."
+          : "";
         this.sql.exec(
-          "UPDATE mcp_connectors SET status = 'connected', last_error = '', last_synced_at = ?, tools_json = ?, resources_json = ?, updated_at = ? WHERE id = ?",
+          "UPDATE mcp_connectors SET status = 'connected', last_error = ?, last_synced_at = ?, tools_json = ?, resources_json = ?, protocol_profile_json = ?, attested_digest = ?, drift_detected = ?, updated_at = ? WHERE id = ?",
+          nextErr,
           nowIso,
           JSON.stringify(disc.tools),
           JSON.stringify(disc.resources),
+          JSON.stringify(nextProfile),
+          prevDigest || nextDigest,
+          driftDetected ? 1 : 0,
           nowIso,
           row.id
         );
@@ -6715,6 +6995,91 @@ export class WorkspaceDO {
         this.sql.exec("UPDATE mcp_connectors SET status = 'error', last_error = ?, updated_at = ? WHERE id = ?", msg, nowIso, row.id);
         return jsonRes({ error: msg }, 400);
       }
+    }
+
+    const mcpAttestMatch = pathname.match(/^\/api\/edge\/mcp\/connectors\/([a-zA-Z0-9_-]{2,40})\/attest$/);
+    if (mcpAttestMatch && request.method === "POST") {
+      const row = this.getMcpConnectorRow(mcpAttestMatch[1]);
+      if (!row) return jsonRes({ error: "Connector not found" }, 404);
+      let tools = [];
+      let resources = [];
+      try { tools = JSON.parse(row.tools_json || "[]"); } catch {}
+      try { resources = JSON.parse(row.resources_json || "[]"); } catch {}
+      const prof = this.parseWorkerRowProtocolProfile(row);
+      const digest = computeMcpManifestDigest(tools, resources, { extensions: prof.extensions });
+      const cleanProf = enforceAttestedExtensionPolicy(prof, { attested: true, driftDetected: false });
+      this.sql.exec(
+        "UPDATE mcp_connectors SET attested_digest = ?, drift_detected = 0, last_error = '', protocol_profile_json = ?, updated_at = ? WHERE id = ?",
+        digest,
+        JSON.stringify(cleanProf),
+        new Date().toISOString(),
+        row.id
+      );
+      return jsonRes({ ok: true, runtime: "worker", connector: this.listMcpConnectorsPublic().find((c) => c.id === row.id) });
+    }
+
+    const mcpExtPolicyMatch = pathname.match(/^\/api\/edge\/mcp\/connectors\/([a-zA-Z0-9_-]{2,40})\/extension-policy$/);
+    if (mcpExtPolicyMatch && request.method === "POST") {
+      const row = this.getMcpConnectorRow(mcpExtPolicyMatch[1]);
+      if (!row) return jsonRes({ error: "Connector not found" }, 404);
+      const body = await request.json().catch(() => ({}));
+      const optIn = Boolean(body?.mcpAppsOptIn);
+      const prof = this.parseWorkerRowProtocolProfile(row);
+      if (optIn) {
+        if (row.transport === "builtin") {
+          return jsonRes({ error: "Built-in Edge connectors do not advertise external MCP Apps." }, 400);
+        }
+        if (!row.attested_digest || row.drift_detected) {
+          return jsonRes({ error: "AttestMCP policy: trust manifest without drift before opting into MCP Apps." }, 400);
+        }
+        if (!prof.extensions.mcpAppsAdvertised) {
+          return jsonRes({ error: "Connector did not advertise MCP Apps UI capability." }, 400);
+        }
+      }
+      prof.extensions.mcpAppsOptIn = optIn;
+      this.sql.exec(
+        "UPDATE mcp_connectors SET protocol_profile_json = ?, updated_at = ? WHERE id = ?",
+        JSON.stringify(prof),
+        new Date().toISOString(),
+        row.id
+      );
+      return jsonRes({ ok: true, runtime: "worker", connector: this.listMcpConnectorsPublic().find((c) => c.id === row.id) });
+    }
+
+    if (pathname === "/api/edge/mcp/tasks" && request.method === "GET") {
+      const srvFilter = String(url.searchParams.get("serverId") || "").trim();
+      let list = Array.from(this.activeMcpTasks.values()).reverse();
+      if (srvFilter) list = list.filter((t) => t.connectorId === sanitizeMcpId(srvFilter));
+      return jsonRes({ ok: true, runtime: "worker", tasks: list });
+    }
+
+    const mcpTaskCancelMatch = pathname.match(/^\/api\/edge\/mcp\/tasks\/([a-zA-Z0-9._:-]{3,96})\/cancel$/);
+    if (mcpTaskCancelMatch && request.method === "POST") {
+      const taskId = mcpTaskCancelMatch[1];
+      if (!isValidMcpTaskId(taskId)) return jsonRes({ error: "Invalid MCP task ID" }, 400);
+      const holder = this.mcpTaskControllers.get(taskId);
+      if (holder?.controller) {
+        holder.controller.abort();
+        this.mcpTaskControllers.delete(taskId);
+      }
+      const existing = this.activeMcpTasks.get(taskId);
+      if (!existing) return jsonRes({ error: "Async MCP task not found" }, 404);
+      const updated = normalizeMcpTaskRecord({
+        ...existing,
+        status: "cancelled",
+        statusMessage: "Cancelled by user",
+        updatedAt: new Date().toISOString(),
+      });
+      this.activeMcpTasks.set(taskId, updated);
+      const row = this.getMcpConnectorRow(existing.connectorId);
+      if (row && row.transport === "streamable_http") {
+        await this.callWorkerMcpHttp(
+          row,
+          { jsonrpc: "2.0", id: 5, method: "tasks/cancel", params: { taskId } },
+          { protocolVersion: MCP_PROTOCOL_LATEST }
+        ).catch(() => {});
+      }
+      return jsonRes({ ok: true, runtime: "worker", task: updated });
     }
 
     const mcpToggleMatch = pathname.match(/^\/api\/edge\/mcp\/connectors\/([a-zA-Z0-9_-]{2,40})\/toggle$/);
@@ -6751,6 +7116,51 @@ export class WorkspaceDO {
         return jsonRes({ ok: true, runtime: "worker", ...resData });
       } catch (err) {
         return jsonRes({ error: String(err?.message || "Failed to read MCP resource") }, 400);
+      }
+    }
+
+    if (pathname === "/api/edge/mcp/tools/execute" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const serverId = String(body?.serverId || "").trim();
+      const toolName = String(body?.toolName || "").trim();
+      const rawArgs = body?.args && typeof body.args === "object" && !Array.isArray(body.args) ? body.args : {};
+      if (!serverId || !toolName) {
+        return jsonRes({ error: "serverId and toolName are required." }, 400);
+      }
+      const row = this.getMcpConnectorRow(serverId);
+      if (!row) return jsonRes({ error: `Connector "${serverId}" not found.` }, 404);
+      if (!row.enabled) return jsonRes({ error: `Connector "${row.name}" is disabled.` }, 403);
+
+      const pub = this.listMcpConnectorsPublic().find((c) => c.id === row.id);
+      const audit = pub?.securityAudit || (pub ? auditMcpConnectorSecurity(pub, [pub]) : null);
+      if (row.drift_detected || audit?.driftDetected) {
+        return jsonRes({ error: `AttestMCP manifest drift detected on "${row.name}". Re-attest before running tools.` }, 403);
+      }
+      if (audit?.quarantinedTools?.includes(toolName)) {
+        return jsonRes({ error: `MCPInspect quarantined tool "${toolName}" due to security findings.` }, 403);
+      }
+      const toolMeta = (pub?.tools || []).find((t) => t.name === toolName) || { name: toolName };
+      if (classifyMcpToolAccess(toolMeta) === "write" && row.write_policy === "deny") {
+        return jsonRes({ error: `Tool "${toolName}" is blocked by connector read-only policy.` }, 403);
+      }
+
+      let cleanArgs = rawArgs;
+      if (toolMeta?.inputSchema) {
+        const checked = validateEditedToolArgs(toolMeta.inputSchema, cleanArgs);
+        if (!checked.ok) {
+          return jsonRes({ error: checked.error || "Invalid tool arguments." }, 400);
+        }
+        cleanArgs = checked.args;
+      }
+      const dlp = inspectOutboundPayloadDlp(`mcp__${row.id}__${toolName}`, cleanArgs);
+      if (dlp.blocked) {
+        return jsonRes({ error: dlp.blockReason, dlpBlocked: true }, 403);
+      }
+      try {
+        const result = await this.executeWorkerMcpTool(row, toolName, cleanArgs);
+        return jsonRes({ ok: true, runtime: "worker", result });
+      } catch (err) {
+        return jsonRes({ error: String(err?.message || "MCP tool execution failed") }, 400);
       }
     }
 

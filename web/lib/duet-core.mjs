@@ -876,14 +876,23 @@ export function normalizeRoutineRecord(input, nowMs = Date.now()) {
   return normalized;
 }
 
-export function shouldDeliverRoutineResult(notifyMode, text, toolCalls = []) {
+export function shouldDeliverRoutineResult(notifyMode, text, toolCalls = [], opts = {}) {
   const mode = String(notifyMode || 'always').toLowerCase();
   if (mode === 'never') return false;
   const clean = String(text || '').trim();
+  // POSDP First-Class Strategic Inaction: honor explicit abstention/deferral signals
+  if (/^(?:abstain|defer[_\s-]?wait|no[_\s-]?action[_\s-]?needed)\b\s*:?/i.test(clean)) {
+    return false;
+  }
+  if (opts?.focusState === 'dnd' && mode !== 'always') {
+    return false;
+  }
+  if (Array.isArray(opts?.recentHashes) && opts.findingHash && opts.recentHashes.includes(opts.findingHash)) {
+    return false;
+  }
   if (mode === 'non_empty') return clean.length > 0;
   if (mode === 'if_findings') {
     if (!clean) return false;
-    if (/^no[_\s-]?action[_\s-]?needed/i.test(clean)) return false;
     return (Array.isArray(toolCalls) && toolCalls.length > 0) || clean.length >= 40;
   }
   return true;

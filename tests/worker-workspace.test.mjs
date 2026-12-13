@@ -1866,3 +1866,190 @@ test("Worker 1: Cloud VM workspace persists across snapshots/hydration and auton
   assert.equal(metricsResp.status, 200);
 });
 
+test("Worker 1 DO: MCP 2026-07-28 stateless discovery, AttestMCP extension-policy gating, async task polling & cancel", async () => {
+  const { env } = createTestHarness();
+  const authHdr = {
+    "Content-Type": "application/json",
+    Authorization: "Bearer ws-secret-9999",
+  };
+
+  const rpcCalls = [];
+  let workerPoll = 0;
+  let workerCancelledTask = "";
+  env.__FETCH_MCP = async (_url, init) => {
+    const body = JSON.parse(String(init.body || "{}"));
+    const protoHdr = init.headers?.get?.("MCP-Protocol-Version") || "";
+    rpcCalls.push({ method: body.method, protoHdr });
+
+    if (body.method === "initialize") {
+      return new Response(JSON.stringify({
+        jsonrpc: "2.0",
+        id: body.id,
+        result: {
+          protocolVersion: "2026-07-28",
+          capabilities: {
+            stateless: true,
+            extensions: {
+              "io.modelcontextprotocol/tasks": {},
+              "io.modelcontextprotocol/ui": {},
+            },
+          },
+        },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (body.method === "tools/list") {
+      return new Response(JSON.stringify({
+        jsonrpc: "2.0",
+        id: body.id,
+        result: {
+          tools: [
+            {
+              name: "edge_async_report",
+              description: "Generate async report over Edge Worker.",
+              annotations: { readOnlyHint: true },
+              inputSchema: { type: "object", properties: { mode: { type: "string" } } },
+            },
+          ],
+        },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (body.method === "resources/list") {
+      return new Response(JSON.stringify({
+        jsonrpc: "2.0",
+        id: body.id,
+        result: { resources: [] },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (body.method === "tools/call") {
+      const tid = body.params?.arguments?.mode === "cancel" ? "edge-task-cancel-1" : "edge-task-run-1";
+      return new Response(JSON.stringify({
+        jsonrpc: "2.0",
+        id: body.id,
+        result: { task: { taskId: tid, status: "working", pollInterval: 100 } },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (body.method === "tasks/get") {
+      workerPoll += 1;
+      const done = body.params.taskId === "edge-task-run-1" && workerPoll >= 2;
+      return new Response(JSON.stringify({
+        jsonrpc: "2.0",
+        id: body.id,
+        result: {
+          task: done
+            ? { taskId: body.params.taskId, status: "completed", result: { content: [{ type: "text", text: "Edge async complete" }] } }
+            : { taskId: body.params.taskId, status: "working", pollInterval: 100 },
+        },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (body.method === "tasks/cancel") {
+      workerCancelledTask = body.params?.taskId || "";
+      return new Response(JSON.stringify({
+        jsonrpc: "2.0",
+        id: body.id,
+        result: { task: { taskId: workerCancelledTask, status: "cancelled" } },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("{}", { status: 200 });
+  };
+
+  // 1. Add stateless 2026-07-28 connector
+  const addRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        name: "Edge 2026 Feed",
+        transport: "streamable_http",
+        endpoint: "https://edge-mcp.example.com/rpc",
+      }),
+    }),
+    env
+  );
+  assert.equal(addRes.status, 201);
+  const added = await addRes.json();
+  assert.equal(added.connector.protocolProfile.protocolVersion, "2026-07-28");
+  assert.equal(added.connector.protocolProfile.stateless, true);
+  assert.equal(added.connector.protocolProfile.extensions.mcpAppsAdvertised, true);
+  assert.equal(added.connector.protocolProfile.extensions.mcpAppsOptIn, false);
+
+  // 2. Opting into MCP Apps succeeds only after AttestMCP attest endpoint
+  const attestRes = await worker.fetch(
+    new Request(`https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors/${added.connector.id}/attest`, {
+      method: "POST",
+      headers: authHdr,
+    }),
+    env
+  );
+  assert.equal(attestRes.status, 200);
+
+  const optRes = await worker.fetch(
+    new Request(`https://ai-kb.inikashx.workers.dev/api/edge/mcp/connectors/${added.connector.id}/extension-policy`, {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ mcpAppsOptIn: true }),
+    }),
+    env
+  );
+  assert.equal(optRes.status, 200);
+  const opted = await optRes.json();
+  assert.equal(opted.connector.protocolProfile.extensions.mcpAppsOptIn, true);
+
+  // 3. Stateless execution polls async task to completion without per-call initialize
+  const execRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/tools/execute", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        serverId: added.connector.id,
+        toolName: "edge_async_report",
+        args: { mode: "run" },
+      }),
+    }),
+    env
+  );
+  assert.equal(execRes.status, 200);
+  const execJson = await execRes.json();
+  assert.equal(execJson.result.content[0].text, "Edge async complete");
+  assert.equal(rpcCalls.filter(c => c.method === "initialize").length, 1);
+  assert.equal(rpcCalls.find(c => c.method === "tools/call")?.protoHdr, "2026-07-28");
+
+  const tasksRes = await worker.fetch(
+    new Request(`https://ai-kb.inikashx.workers.dev/api/edge/mcp/tasks?serverId=${added.connector.id}`, {
+      headers: authHdr,
+    }),
+    env
+  );
+  assert.equal(tasksRes.status, 200);
+  const tasksJson = await tasksRes.json();
+  assert.ok(tasksJson.tasks.some(tk => tk.taskId === "edge-task-run-1" && tk.status === "completed"));
+
+  // 4. Cooperative cancel via /api/edge/mcp/tasks/:taskId/cancel
+  const slowExecPromise = worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/tools/execute", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        serverId: added.connector.id,
+        toolName: "edge_async_report",
+        args: { mode: "cancel" },
+      }),
+    }),
+    env
+  );
+  await new Promise(r => setTimeout(r, 40));
+  const cancelRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/mcp/tasks/edge-task-cancel-1/cancel", {
+      method: "POST",
+      headers: authHdr,
+    }),
+    env
+  );
+  assert.equal(cancelRes.status, 200);
+  const cancelJson = await cancelRes.json();
+  assert.equal(cancelJson.task.status, "cancelled");
+  const slowResp = await slowExecPromise;
+  assert.equal(slowResp.status, 400);
+  assert.equal(workerCancelledTask, "edge-task-cancel-1");
+});
+
+

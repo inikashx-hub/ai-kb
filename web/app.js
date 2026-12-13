@@ -157,13 +157,35 @@ import {
 import { executeKbToolCore, getKbToolLayerHint } from "./lib/kb-tools-core.mjs";
 import {
   MCP_MAX_TOOLS_PER_TURN,
+  auditMcpConnectorSecurity,
   buildMcpGeminiToolDeclarations,
   buildMcpWriteApprovalRequest,
+  classifyMcpToolAccess,
   formatMcpToolResultAsCitation,
   normalizeMcpConnectorPublic,
   validateMcpEndpointUrl,
   validateStdioCommand,
 } from "./lib/mcp-core.mjs";
+import {
+  normalizeMcpProtocolProfile,
+  normalizeMcpTaskRecord,
+} from "./lib/mcp-protocol-core.mjs";
+import {
+  MCP_FAULT_PROFILES,
+  MCP_EVAL_SUITES,
+  runMcpConnectorReliabilityBenchmark,
+  summarizeConnectorMetrics,
+} from "./lib/mcp-eval-core.mjs";
+import {
+  MCP_INTERFACE_PROFILES,
+  analyzeMcpInterfaceDesign,
+} from "./lib/mcp-design-core.mjs";
+import {
+  MCP_ROUTING_MODES,
+  analyzeMcpEcosystem,
+  normalizeEcosystemRoutingConfig,
+  retrieveMcpToolsForIntent,
+} from "./lib/mcp-routing-core.mjs";
 import {
   ROUTINE_TEMPLATES,
   normalizeRoutineRecord,
@@ -176,6 +198,18 @@ import {
   bytesToBase64Url,
   base64UrlToBytes,
 } from "./lib/duet-core.mjs";
+import {
+  DEFAULT_PROACTIVITY_CALIBRATION,
+  DEFAULT_PROSPECTIVE_INTENTIONS,
+  createDecisionHash,
+  evaluateProspectiveIntentions,
+  normalizeAuditDecisionEntry,
+  normalizeProactivityCalibration,
+  normalizeProspectiveIntention,
+  recordInterventionFeedback,
+  resolveCurrentFocusState,
+  runHistoricalReplayCheck,
+} from "./lib/proactivity-core.mjs";
 import {
   BROWSER_KEYS_STORAGE_KEY,
   DEFAULT_PRIMARY_TEXT_MODEL,
@@ -243,6 +277,7 @@ import {
   stopSandboxExecution,
 } from "./lib/sandbox-client.mjs";
 import {
+  evaluateSafeMcpLookahead,
   inspectOutboundPayloadDlp,
   scanAndSanitizeInboundContent,
   isSafePreviewImageDataUrl,
@@ -1659,6 +1694,7 @@ function switchMode(mode, opts = {}) {
   syncContextBackButtons();
   if (mode !== "studio") stopStudioTimers();
   if (mode !== "tutor" && tutorVoiceActive) void stopTutorVoiceSession({ commitPending: true });
+  renderProactiveNudgeBar();
   if (mode === "tutor") initAndRenderTutor();
   if (mode === "tasks") initAndRenderTasks();
   if (mode === "make") initAndRenderMake();
@@ -2512,6 +2548,10 @@ function submitCurrentQuizQuestion(itemId) {
   flushActiveQuizTiming();
   quizState.checked[itemId] = true;
   saveQuizState();
+  const item = parsedBrief.items.find(it => it.id === itemId);
+  if (item?.subject || item?.topic) {
+    markTopicPracticedNow(item.subject || item.topic);
+  }
   stopStudioTimers();
   renderStudioStats();
   renderQuizPane();
@@ -2806,7 +2846,9 @@ function submitCurrentCalcAnswer(timedOut = false) {
     calcSession.summary = summary;
     calcStore = updateCalcStoreAfterSession(calcStore, summary);
     saveCalcStore();
+    markTopicPracticedNow("quant");
     playCalcTone("complete");
+    renderProactiveNudgeBar();
     renderCalcStatsGrid();
     renderCalcStage();
     renderCalcConfigPanel();
@@ -5543,6 +5585,13 @@ let mcpRuntimeMode = "express";
 let mcpLoadedOnce = false;
 let mcpAddOpen = false;
 let mcpLoadError = "";
+let mcpInspectedId = "";
+let mcpInspectorTab = "security";
+let mcpEvalReportsByServer = new Map();
+let mcpEvalRunning = false;
+let mcpRoutingConfig = normalizeEcosystemRoutingConfig();
+let mcpRouteProbeResult = null;
+let mcpAsyncTasks = [];
 let tutorUndoEntry = null;
 let tutorUndoTimer = null;
 
@@ -5776,6 +5825,12 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     outboxClearUrl: `${base}/outbox/clear`,
     followupsUrl: `${base}/followups`,
     followupDeleteUrl: id => `${base}/followups/${encodeURIComponent(id)}`,
+    proactiveUrl: `${base}/proactive`,
+    proactiveIntentionsUrl: `${base}/proactive/intentions`,
+    proactiveIntentionDeleteUrl: id => `${base}/proactive/intentions/${encodeURIComponent(id)}`,
+    proactiveFeedbackUrl: `${base}/proactive/feedback`,
+    proactiveReplayUrl: `${base}/proactive/replay`,
+    proactiveEvaluateUrl: `${base}/proactive/evaluate`,
     nodeStatusUrl: `${base}/node/status`,
     nodePairUrl: `${base}/node/pair`,
     nodeRenewUrl: `${base}/node/renew-lease`,
@@ -6340,6 +6395,17 @@ function applyMergedCloudPayloadToLocal(cloud = {}) {
     if (cloud.quota && typeof cloud.quota === "object") {
       edgeQuotaSummary = cloud.quota;
     }
+    if (cloud.proactivity && typeof cloud.proactivity === "object") {
+      if (cloud.proactivity.calibration) {
+        saveLocalProactiveCalibration(cloud.proactivity.calibration);
+      }
+      if (Array.isArray(cloud.proactivity.intentions)) {
+        saveLocalProspectiveIntentions(cloud.proactivity.intentions);
+      }
+      if (Array.isArray(cloud.proactivity.auditLog)) {
+        saveLocalProactiveAudit(cloud.proactivity.auditLog);
+      }
+    }
   } finally {
     suppressEdgeSync = false;
   }
@@ -6566,6 +6632,11 @@ function handleEdgeWsMessage(raw) {
 
   if (msg.type === "node_updated") {
     void refreshCompanionNodeStatus();
+    return;
+  }
+
+  if (msg.type === "proactive_updated") {
+    void refreshProactiveState();
     return;
   }
 
@@ -7350,6 +7421,18 @@ function getMcpApiEndpoints() {
       toggleUrl: endpoints.mcpToggleUrl,
       deleteUrl: endpoints.mcpDeleteUrl,
       readResourceUrl: endpoints.mcpReadResourceUrl,
+      attestUrl: endpoints.mcpAttestUrl || null,
+      extensionPolicyUrl: endpoints.mcpExtensionPolicyUrl || null,
+      tasksUrl: endpoints.mcpTasksUrl || null,
+      cancelTaskUrl: endpoints.mcpCancelTaskUrl || null,
+      evaluateSecurityUrl: null,
+      evalRunUrl: null,
+      evalMetricsUrl: null,
+      faultModeUrl: null,
+      interfaceDesignUrl: null,
+      ecosystemUrl: null,
+      routingConfigUrl: null,
+      routingSimulateUrl: null,
     };
   }
   if (window.location.protocol === "file:") return null;
@@ -7358,9 +7441,21 @@ function getMcpApiEndpoints() {
     useEdge: false,
     connectorsUrl: resolveSiteUrl("api/mcp/connectors"),
     refreshUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}/refresh`),
+    attestUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}/attest`),
+    extensionPolicyUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}/extension-policy`),
+    tasksUrl: id => resolveSiteUrl(`api/mcp/tasks${id ? `?serverId=${encodeURIComponent(id)}` : ""}`),
+    cancelTaskUrl: taskId => resolveSiteUrl(`api/mcp/tasks/${encodeURIComponent(taskId)}/cancel`),
     toggleUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}/toggle`),
     deleteUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}`),
     readResourceUrl: resolveSiteUrl("api/mcp/resources/read"),
+    evaluateSecurityUrl: resolveSiteUrl("api/mcp/security/evaluate"),
+    evalRunUrl: resolveSiteUrl("api/mcp/eval/run"),
+    evalMetricsUrl: id => resolveSiteUrl(`api/mcp/eval/metrics${id ? `?serverId=${encodeURIComponent(id)}` : ""}`),
+    faultModeUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}/fault-mode`),
+    interfaceDesignUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}/interface-design`),
+    ecosystemUrl: resolveSiteUrl("api/mcp/ecosystem"),
+    routingConfigUrl: resolveSiteUrl("api/mcp/routing-config"),
+    routingSimulateUrl: resolveSiteUrl("api/mcp/routing/simulate"),
   };
 }
 
@@ -7405,7 +7500,13 @@ async function loadMcpConnectors({ quiet = true } = {}) {
     const res = await mcpFetchJson(api.connectorsUrl, { method: "GET" }, api.useEdge);
     if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
     const list = Array.isArray(res.data?.connectors) ? res.data.connectors : [];
-    mcpConnectors = list.map(c => normalizeMcpConnectorPublic(c)).filter(Boolean);
+    mcpConnectors = list.map(c => normalizeMcpConnectorPublic(c, list)).filter(Boolean);
+    if (res.data?.routingConfig && typeof res.data.routingConfig === "object") {
+      mcpRoutingConfig = normalizeEcosystemRoutingConfig(res.data.routingConfig);
+    }
+    if (Array.isArray(res.data?.asyncTasks)) {
+      mcpAsyncTasks = res.data.asyncTasks.map(t => normalizeMcpTaskRecord(t)).filter(t => t.taskId);
+    }
     mcpRuntimeMode = res.data?.runtime || api.runtime;
     mcpLoadedOnce = true;
     mcpLoadError = "";
@@ -7456,8 +7557,15 @@ function renderMcpSection() {
     if (stdioFields) stdioFields.classList.toggle("hidden", !isStdio);
   }
 
+  const secSummaryEl = document.getElementById("tutorMcpSecuritySummary");
   const totalTools = mcpConnectors.reduce((acc, c) => acc + (c.enabled ? (c.tools?.length || 0) : 0), 0);
   const enabledCount = mcpConnectors.filter(c => c.enabled).length;
+  const auditedList = mcpConnectors.map(c => c.securityAudit || auditMcpConnectorSecurity(c, mcpConnectors));
+  const attestedCount = auditedList.filter(a => a.attested).length;
+  const quarantinedCount = auditedList.reduce((acc, a) => acc + (a.quarantinedTools?.length || 0), 0);
+  const driftCount = auditedList.filter(a => a.driftDetected).length;
+  const unauthCount = auditedList.filter(a => a.unauthenticatedRemote).length;
+
   if (summaryEl) {
     if (mcpLoadError) {
       summaryEl.textContent = mcpLoadError;
@@ -7467,8 +7575,34 @@ function renderMcpSection() {
       summaryEl.className = "meta tabular";
     } else {
       const rtLabel = mcpRuntimeMode === "worker" ? "Cloudflare Worker" : "Express";
+      const routeTag =
+        mcpRoutingConfig.mode === "rag_mcp_adaptive"
+          ? `RAG-MCP Top-${mcpRoutingConfig.topK}`
+          : mcpRoutingConfig.mode === "delegate_specialized"
+            ? `Delegated Top-${mcpRoutingConfig.topK}`
+            : `cap ${MCP_MAX_TOOLS_PER_TURN}/turn`;
       summaryEl.className = "meta tabular";
-      summaryEl.textContent = `${enabledCount}/${mcpConnectors.length} active (${rtLabel}) · ${totalTools} tools (cap ${MCP_MAX_TOOLS_PER_TURN}/turn) · ${mcpResources.length} resources`;
+      summaryEl.textContent = `${enabledCount}/${mcpConnectors.length} active (${rtLabel}) · ${totalTools} tools (${routeTag}) · ${mcpResources.length} resources`;
+    }
+  }
+  if (secSummaryEl) {
+    if (!mcpLoadedOnce || !mcpConnectors.length) {
+      secSummaryEl.textContent = "";
+      secSummaryEl.className = "meta tabular";
+    } else {
+      const parts = [
+        `AttestMCP: ${attestedCount}/${mcpConnectors.length} attested`,
+        `${quarantinedCount} quarantined`,
+        `${driftCount} drift`,
+      ];
+      if (unauthCount > 0) parts.push(`${unauthCount} unauth HTTP`);
+      secSummaryEl.textContent = `MCPInspect & ShieldMCP · ${parts.join(" · ")}`;
+      secSummaryEl.className =
+        quarantinedCount > 0 || driftCount > 0
+          ? "meta err-txt tabular"
+          : unauthCount > 0
+            ? "meta warn-txt tabular"
+            : "meta ok-txt tabular";
     }
   }
 
@@ -7481,6 +7615,7 @@ function renderMcpSection() {
       ? "No MCP connectors configured yet. Click + Add Connector above to connect an external tool server."
       : "Connecting to MCP registry...";
     listEl.appendChild(empty);
+    renderMcpInspectorDrawer();
     return;
   }
 
@@ -7497,6 +7632,35 @@ function renderMcpSection() {
     const statusCls = conn.status === "error" ? "err" : (conn.enabled ? "hit" : "");
     const statusText = conn.enabled ? (conn.status || "ready") : "disabled";
     const isBuiltIn = Boolean(conn.builtIn || conn.transport === "builtin");
+    const audit = conn.securityAudit || auditMcpConnectorSecurity(conn, mcpConnectors);
+    const shortDigest = audit.manifestDigest ? audit.manifestDigest.slice(0, 14) : "unhashed";
+    let secTone = "ok";
+    let secLabel = `Attested · Clean · ${shortDigest}`;
+    if (audit.driftDetected) {
+      secTone = "err";
+      secLabel = `Drift Detected · Execution Blocked · ${shortDigest}`;
+    } else if (audit.quarantinedTools.length > 0) {
+      secTone = "err";
+      secLabel = `${audit.quarantinedTools.length} Quarantined Tool(s) · ${shortDigest}`;
+    } else if (conn.faultInjection?.mode && conn.faultInjection.mode !== "none") {
+      secTone = "warn";
+      secLabel = `Fault Drill: ${conn.faultInjection.mode} · ${shortDigest}`;
+    } else if (conn.interfaceDesign?.interfaceProfile && conn.interfaceDesign.interfaceProfile !== "full") {
+      secTone = "ok";
+      secLabel = `Scoped (${conn.interfaceDesign.interfaceProfile})${conn.interfaceDesign.augmentDescriptions ? " · Augmented" : ""} · ${shortDigest}`;
+    } else if (conn.interfaceDesign?.augmentDescriptions) {
+      secTone = "ok";
+      secLabel = `Attested · Augmented Schemas · ${shortDigest}`;
+    } else if (audit.unauthenticatedRemote) {
+      secTone = "warn";
+      secLabel = `Remote Auth Missing · ${shortDigest}`;
+    } else if (!audit.attested) {
+      secTone = "warn";
+      secLabel = `Unattested Manifest · ${shortDigest}`;
+    }
+
+    const proto = normalizeMcpProtocolProfile(conn.protocolProfile, { transport: conn.transport });
+    const protoTag = proto.stateless ? `${proto.protocolVersion} · Stateless` : `${proto.protocolVersion} · Session`;
 
     card.innerHTML = `
       <div>
@@ -7507,6 +7671,8 @@ function renderMcpSection() {
         <div class="tutor-mcp-card-meta tabular">
           <span>${escapeHtml(conn.transport)}</span>
           <span>·</span>
+          <span>${escapeHtml(protoTag)}</span>
+          <span>·</span>
           <span>${conn.tools.length} tools</span>
           <span>·</span>
           <span>${conn.resources.length} res</span>
@@ -7515,11 +7681,32 @@ function renderMcpSection() {
           <span>·</span>
           <span>${escapeHtml(policyLabel)}</span>
         </div>
+        <div class="tutor-mcp-card-security ${secTone} tabular">${escapeHtml(secLabel)}</div>
         ${conn.lastError ? `<div class="meta err-txt" style="margin-top:4px;">${escapeHtml(conn.lastError)}</div>` : ""}
       </div>
       <div class="tutor-mcp-card-actions"></div>`;
 
     const actRow = card.querySelector(".tutor-mcp-card-actions");
+    const inspectBtn = document.createElement("button");
+    inspectBtn.type = "button";
+    inspectBtn.className = "batch-btn";
+    inspectBtn.textContent = mcpInspectedId === conn.id ? "Hide Audit" : "Inspect";
+    inspectBtn.setAttribute("aria-expanded", mcpInspectedId === conn.id ? "true" : "false");
+    inspectBtn.onclick = () => {
+      mcpInspectedId = mcpInspectedId === conn.id ? "" : conn.id;
+      renderMcpSection();
+    };
+    actRow.appendChild(inspectBtn);
+
+    if (!isBuiltIn && (audit.driftDetected || !audit.attested) && api?.attestUrl) {
+      const attestBtn = document.createElement("button");
+      attestBtn.type = "button";
+      attestBtn.className = "good-btn";
+      attestBtn.textContent = "Trust Manifest";
+      attestBtn.onclick = () => void handleAttestMcpConnector(conn.id, attestBtn);
+      actRow.appendChild(attestBtn);
+    }
+
     const toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
     toggleBtn.className = "batch-btn";
@@ -7545,6 +7732,1027 @@ function renderMcpSection() {
 
     listEl.appendChild(card);
   });
+
+  renderMcpInspectorDrawer();
+}
+
+function renderMcpInspectorDrawer() {
+  const drawer = document.getElementById("tutorMcpInspectorDrawer");
+  if (!drawer) return;
+  const conn = mcpConnectors.find(c => c.id === mcpInspectedId) || null;
+  if (!conn) {
+    drawer.classList.add("hidden");
+    return;
+  }
+  drawer.classList.remove("hidden");
+  const audit = conn.securityAudit || auditMcpConnectorSecurity(conn, mcpConnectors);
+  const titleEl = document.getElementById("tutorMcpInspectorTitle");
+  const metaEl = document.getElementById("tutorMcpInspectorMeta");
+  const attestBtn = document.getElementById("tutorMcpInspectorAttestBtn");
+  const findingsEl = document.getElementById("tutorMcpInspectorFindings");
+  const toolsEl = document.getElementById("tutorMcpInspectorTools");
+  const toolSelect = document.getElementById("tutorMcpGuardToolSelect");
+  const argsInput = document.getElementById("tutorMcpGuardArgsInput");
+  const api = getMcpApiEndpoints();
+
+  if (titleEl) titleEl.textContent = `${conn.name} — MCPInspect & ShieldMCP Audit`;
+  if (metaEl) {
+    const authText = conn.builtIn ? "Built-in local" : conn.hasAuth ? "Bearer auth configured" : "No auth header";
+    const attestText = audit.driftDetected
+      ? `DRIFT (pinned ${audit.attestedDigest || "none"} vs ${audit.manifestDigest})`
+      : audit.attested
+        ? `Attested (${audit.manifestDigest})`
+        : `Unattested (${audit.manifestDigest})`;
+    metaEl.textContent = `${conn.transport} · ${authText} · ${attestText}`;
+  }
+  if (attestBtn) {
+    const showAttest = Boolean(!conn.builtIn && (audit.driftDetected || !audit.attested) && api?.attestUrl);
+    attestBtn.classList.toggle("hidden", !showAttest);
+    attestBtn.onclick = () => void handleAttestMcpConnector(conn.id, attestBtn);
+  }
+
+  if (findingsEl) {
+    findingsEl.innerHTML = "";
+    if (!audit.findings.length) {
+      const okRow = document.createElement("div");
+      okRow.className = "tutor-mcp-finding-row";
+      okRow.textContent = "MCPInspect Clean: No tool description poisoning, schema hijacks, name collisions, or manifest drift detected.";
+      findingsEl.appendChild(okRow);
+    } else {
+      audit.findings.forEach(f => {
+        const row = document.createElement("div");
+        row.className = `tutor-mcp-finding-row ${f.severity === "critical" ? "critical" : "warn"}`;
+        row.textContent = `${f.severity === "critical" ? "Critical" : "Warning"} · ${f.label}`;
+        findingsEl.appendChild(row);
+      });
+    }
+  }
+
+  if (toolsEl) {
+    toolsEl.innerHTML = "";
+    const reports = audit.toolReports || [];
+    if (!reports.length) {
+      const empty = document.createElement("div");
+      empty.className = "tutor-mcp-tool-row";
+      empty.innerHTML = `<span class="meta">No tools discovered on this connector.</span>`;
+      toolsEl.appendChild(empty);
+    } else {
+      reports.forEach(rep => {
+        const toolObj = (conn.tools || []).find(t => t.name === rep.toolName) || {};
+        const row = document.createElement("div");
+        row.className = "tutor-mcp-tool-row";
+        const statusClass = rep.quarantined ? "err" : rep.findings?.length ? "warn" : "ok";
+        const statusLabel = rep.quarantined
+          ? "Quarantined (blocked from LLM)"
+          : rep.findings?.length
+            ? "Warning"
+            : "Clean";
+        row.innerHTML = `
+          <div class="tutor-mcp-tool-top">
+            <span class="tutor-mcp-tool-name">${escapeHtml(rep.toolName)}</span>
+            <span class="tutor-mcp-tool-meta ${statusClass} tabular">${escapeHtml(rep.accessLevel)} · ${escapeHtml(statusLabel)}</span>
+          </div>
+          <div class="meta">${escapeHtml(toolObj.description || "No description")}</div>`;
+        toolsEl.appendChild(row);
+      });
+    }
+  }
+
+  if (toolSelect) {
+    const prev = toolSelect.value;
+    toolSelect.innerHTML = "";
+    const tools = Array.isArray(conn.tools) ? conn.tools : [];
+    tools.forEach(t => {
+      const opt = document.createElement("option");
+      opt.value = t.name;
+      opt.textContent = `${t.name} (${classifyMcpToolAccess(t)})`;
+      toolSelect.appendChild(opt);
+    });
+    if (prev && tools.some(t => t.name === prev)) {
+      toolSelect.value = prev;
+    } else if (tools.length && argsInput && !argsInput.value.trim()) {
+      argsInput.value = JSON.stringify({ subject: "Quant", query: "Ratio DI" });
+    }
+  }
+
+  renderMcpInspectorReliability(conn);
+  renderMcpInspectorDesign(conn);
+  renderMcpInspectorRouting(conn);
+}
+
+function renderMcpInspectorReliability(conn) {
+  const secBtn = document.getElementById("tutorMcpTabSecurityBtn");
+  const relBtn = document.getElementById("tutorMcpTabReliabilityBtn");
+  const desBtn = document.getElementById("tutorMcpTabDesignBtn");
+  const routeBtn = document.getElementById("tutorMcpTabRoutingBtn");
+  const secPane = document.getElementById("tutorMcpSecurityPane");
+  const relPane = document.getElementById("tutorMcpReliabilityPane");
+  const desPane = document.getElementById("tutorMcpDesignPane");
+  const routePane = document.getElementById("tutorMcpRoutingPane");
+  const activeTab =
+    mcpInspectorTab === "reliability"
+      ? "reliability"
+      : mcpInspectorTab === "design"
+        ? "design"
+        : mcpInspectorTab === "routing"
+          ? "routing"
+          : "security";
+
+  if (secBtn) {
+    secBtn.classList.toggle("active", activeTab === "security");
+    secBtn.setAttribute("aria-selected", activeTab === "security" ? "true" : "false");
+  }
+  if (relBtn) {
+    relBtn.classList.toggle("active", activeTab === "reliability");
+    relBtn.setAttribute("aria-selected", activeTab === "reliability" ? "true" : "false");
+  }
+  if (desBtn) {
+    desBtn.classList.toggle("active", activeTab === "design");
+    desBtn.setAttribute("aria-selected", activeTab === "design" ? "true" : "false");
+  }
+  if (routeBtn) {
+    routeBtn.classList.toggle("active", activeTab === "routing");
+    routeBtn.setAttribute("aria-selected", activeTab === "routing" ? "true" : "false");
+  }
+  if (secPane) secPane.classList.toggle("hidden", activeTab !== "security");
+  if (relPane) relPane.classList.toggle("hidden", activeTab !== "reliability");
+  if (desPane) desPane.classList.toggle("hidden", activeTab !== "design");
+  if (routePane) routePane.classList.toggle("hidden", activeTab !== "routing");
+
+  const metrics = conn.telemetry || summarizeConnectorMetrics([]);
+  const telemetryEl = document.getElementById("tutorMcpTelemetryGrid");
+  if (telemetryEl) {
+    const items = [
+      { label: "Total Calls", value: String(metrics.totalCalls || 0) },
+      { label: "Success Rate", value: `${metrics.successRatePct ?? 100}%` },
+      { label: "Recovered Faults", value: String(metrics.recoveredCount || 0) },
+      { label: "p50 / p95 ms", value: `${metrics.p50LatencyMs || 0} / ${metrics.p95LatencyMs || 0}` },
+    ];
+    telemetryEl.innerHTML = items
+      .map(
+        item => `
+        <div class="tutor-mcp-metric-cell">
+          <span class="tutor-mcp-metric-label">${escapeHtml(item.label)}</span>
+          <span class="tutor-mcp-metric-val">${escapeHtml(item.value)}</span>
+        </div>`
+      )
+      .join("");
+  }
+
+  const faultSel = document.getElementById("tutorMcpFaultModeSelect");
+  const faultStatus = document.getElementById("tutorMcpFaultStatus");
+  const activeFault = conn.faultInjection?.mode || "none";
+  if (faultSel) {
+    if (!faultSel.options.length) {
+      MCP_FAULT_PROFILES.forEach(p => {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = p.label;
+        faultSel.appendChild(opt);
+      });
+    }
+    faultSel.value = MCP_FAULT_PROFILES.some(p => p.id === activeFault) ? activeFault : "none";
+  }
+  if (faultStatus) {
+    const profile = MCP_FAULT_PROFILES.find(p => p.id === activeFault);
+    faultStatus.textContent =
+      activeFault === "none"
+        ? "Normal execution (no synthetic fault armed)"
+        : `Armed: ${profile?.label || activeFault} — ${profile?.description || ""}`;
+    faultStatus.className = activeFault === "none" ? "meta tabular" : "meta warn-txt tabular";
+  }
+
+  const suiteSel = document.getElementById("tutorMcpEvalSuiteSelect");
+  if (suiteSel && !suiteSel.options.length) {
+    MCP_EVAL_SUITES.forEach(s => {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = s.label;
+      suiteSel.appendChild(opt);
+    });
+  }
+
+  const runBtn = document.getElementById("tutorMcpRunEvalBtn");
+  if (runBtn) {
+    runBtn.disabled = mcpEvalRunning;
+    runBtn.textContent = mcpEvalRunning ? "Running Benchmark..." : "Run Reliability Benchmark";
+  }
+
+  const report = mcpEvalReportsByServer.get(conn.id) || null;
+  const summaryEl = document.getElementById("tutorMcpEvalSummary");
+  const dimsEl = document.getElementById("tutorMcpEvalDimensions");
+  const casesEl = document.getElementById("tutorMcpEvalCases");
+
+  if (!report) {
+    if (summaryEl) {
+      summaryEl.textContent = "Run a deterministic benchmark across grounded execution, MCP-Injector faults, policy compliance, and latency overhead.";
+      summaryEl.className = "meta tabular";
+    }
+    if (dimsEl) dimsEl.innerHTML = "";
+    if (casesEl) casesEl.innerHTML = "";
+    return;
+  }
+
+  if (summaryEl) {
+    summaryEl.textContent = `Benchmark ${report.runId} · ${report.passedCount}/${report.totalCount} probes passed (${report.overallScorePct}%) · ${report.durationMs}ms total`;
+    summaryEl.className = report.overallScorePct === 100 ? "meta ok-txt tabular" : report.overallScorePct >= 75 ? "meta warn-txt tabular" : "meta err-txt tabular";
+  }
+  if (dimsEl) {
+    dimsEl.innerHTML = (report.dimensions || [])
+      .map(d => {
+        const cls = d.scorePct === 100 ? "ok" : d.scorePct < 70 ? "err" : "";
+        return `
+          <div class="tutor-mcp-dim-card">
+            <span class="tutor-mcp-dim-title">${escapeHtml(d.label)}</span>
+            <span class="tutor-mcp-dim-score ${cls}">${d.passed}/${d.total} (${d.scorePct}%)</span>
+            <span class="meta tabular">avg ${d.avgLatencyMs}ms</span>
+          </div>`;
+      })
+      .join("");
+  }
+  if (casesEl) {
+    casesEl.innerHTML = (report.cases || [])
+      .map(
+        c => `
+        <div class="tutor-mcp-eval-case-row">
+          <div class="tutor-mcp-eval-case-top">
+            <strong>${escapeHtml(c.title)}</strong>
+            <span class="tutor-mcp-eval-case-status ${c.passed ? "ok" : "err"}">${c.passed ? "PASS" : "FAIL"} · ${c.durationMs}ms</span>
+          </div>
+          <div class="meta">${escapeHtml(c.detail)}</div>
+        </div>`
+      )
+      .join("");
+  }
+}
+
+async function handleApplyMcpFaultMode() {
+  const conn = mcpConnectors.find(c => c.id === mcpInspectedId) || null;
+  const faultSel = document.getElementById("tutorMcpFaultModeSelect");
+  const applyBtn = document.getElementById("tutorMcpApplyFaultBtn");
+  const api = getMcpApiEndpoints();
+  if (!conn || !faultSel) return;
+  const mode = faultSel.value || "none";
+  if (!api?.faultModeUrl) {
+    mcpLoadError = "Fault drill configuration requires Express runtime.";
+    renderMcpSection();
+    return;
+  }
+  if (applyBtn) {
+    applyBtn.disabled = true;
+    applyBtn.textContent = "Applying...";
+  }
+  try {
+    const res = await mcpFetchJson(
+      api.faultModeUrl(conn.id),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode, probability: 1, recoverOnRetry: true }),
+      },
+      false
+    );
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    await loadMcpConnectors({ quiet: false });
+  } catch (err) {
+    mcpLoadError = err?.message || "Failed to update fault mode.";
+    renderMcpSection();
+  } finally {
+    if (applyBtn) {
+      applyBtn.disabled = false;
+      applyBtn.textContent = "Apply Fault Mode";
+    }
+  }
+}
+
+function renderMcpInspectorDesign(conn) {
+  const designAudit = conn.designAudit || analyzeMcpInterfaceDesign(conn, mcpConnectors);
+  const kpiEl = document.getElementById("tutorMcpDesignKpis");
+  const statusEl = document.getElementById("tutorMcpDesignStatus");
+  const profileSel = document.getElementById("tutorMcpDesignProfileSelect");
+  const augmentCheck = document.getElementById("tutorMcpDesignAugmentCheck");
+  const capSummaryEl = document.getElementById("tutorMcpProtocolCapSummary");
+  const toolListEl = document.getElementById("tutorMcpDesignToolList");
+
+  const gran = designAudit.granularity || {};
+  const budget = designAudit.tokenBudget || {};
+  const cap = designAudit.protocolCapabilities || {};
+
+  if (kpiEl) {
+    const budgetText = budget.savedTokens > 0
+      ? `~${budget.effectiveTokens} tok (-${budget.savedPct}%)`
+      : `~${budget.effectiveTokens || 0} tok`;
+    const kpis = [
+      { label: "Active Tools", value: `${gran.activeToolCount ?? 0} / ${gran.toolCount ?? 0}` },
+      { label: "Schema Richness", value: `${designAudit.schemaRichnessPct ?? 100}%` },
+      { label: "Smells Detected", value: String(designAudit.effectiveSmells ?? 0) },
+      { label: "Declaration Budget", value: budgetText },
+    ];
+    kpiEl.innerHTML = kpis
+      .map(
+        item => `
+        <div class="tutor-mcp-metric-cell">
+          <span class="tutor-mcp-metric-label">${escapeHtml(item.label)}</span>
+          <span class="tutor-mcp-metric-val">${escapeHtml(item.value)}</span>
+        </div>`
+      )
+      .join("");
+  }
+
+  if (statusEl) {
+    statusEl.textContent = `${gran.tierLabel || "Interface Surface"} — ${gran.recommendation || ""}`;
+    statusEl.className = gran.tierId === "overloaded" ? "meta warn-txt tabular" : "meta tabular";
+  }
+
+  if (profileSel) {
+    if (!profileSel.options.length) {
+      MCP_INTERFACE_PROFILES.forEach(p => {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = p.label;
+        profileSel.appendChild(opt);
+      });
+    }
+    const activeProfile = designAudit.interfaceDesign?.interfaceProfile || "full";
+    profileSel.value = MCP_INTERFACE_PROFILES.some(p => p.id === activeProfile) ? activeProfile : "full";
+  }
+
+  if (augmentCheck) {
+    augmentCheck.checked = Boolean(designAudit.interfaceDesign?.augmentDescriptions);
+  }
+
+  if (capSummaryEl) {
+    const modeTxt = cap.stateless ? "Stateless (1 RPC/call)" : `Session Init (${cap.roundTripsPerCall ?? 3} RPC/call)`;
+    const asyncTxt = cap.supportsAsyncTasks ? "Async Tasks: Ready" : "Async Tasks: Sync only";
+    capSummaryEl.textContent = `Protocol ${cap.protocolVersion || "2026-07-28"} · ${modeTxt} · ${asyncTxt} · Transport: ${cap.transport || "builtin"} · Resources: ${cap.resourceCount ?? 0} · Annotations: ${cap.annotationCoveragePct ?? 100}% · Read/Write: ${cap.readToolCount ?? 0}/${cap.writeToolCount ?? 0}`;
+  }
+
+  const extStatusEl = document.getElementById("tutorMcpExtStatus");
+  const appsOptInCheck = document.getElementById("tutorMcpAppsOptInCheck");
+  const taskListEl = document.getElementById("tutorMcpAsyncTaskList");
+  const audit = conn.securityAudit || auditMcpConnectorSecurity(conn, mcpConnectors);
+  const proto = normalizeMcpProtocolProfile(conn.protocolProfile, { transport: conn.transport });
+  const isBuiltIn = Boolean(conn.builtIn || conn.transport === "builtin");
+  const api = getMcpApiEndpoints();
+
+  if (extStatusEl) {
+    if (isBuiltIn) {
+      extStatusEl.textContent = `Built-in connector runs locally on Stateless ${proto.protocolVersion} (${proto.extensions.asyncTasks ? "Async Tasks enabled" : "Sync"}) · External MCP Apps N/A.`;
+      extStatusEl.className = "meta tabular";
+    } else if (audit.driftDetected) {
+      extStatusEl.textContent = "AttestMCP drift detected — Sandboxed MCP Apps revoked & locked until manifest is re-attested.";
+      extStatusEl.className = "meta err-txt tabular";
+    } else if (!audit.attested) {
+      extStatusEl.textContent = "Unattested manifest — trust manifest in Security Audit before opting into Sandboxed MCP Apps.";
+      extStatusEl.className = "meta warn-txt tabular";
+    } else if (!proto.extensions.mcpAppsAdvertised) {
+      extStatusEl.textContent = `Attested (${proto.protocolVersion}) · ${proto.extensions.asyncTasks ? "Async Tasks ready" : "Sync tool calls"} · Server did not advertise MCP Apps UI.`;
+      extStatusEl.className = "meta tabular";
+    } else if (proto.extensions.mcpAppsOptIn) {
+      extStatusEl.textContent = "Attested · Sandboxed MCP Apps UI opted in (frame sandbox enforced; auto-revokes on drift).";
+      extStatusEl.className = "meta ok-txt tabular";
+    } else {
+      extStatusEl.textContent = "Server advertised external MCP Apps UI — opt in to allow sandboxed frame execution.";
+      extStatusEl.className = "meta warn-txt tabular";
+    }
+  }
+
+  if (appsOptInCheck) {
+    const optedIn = Boolean(proto.extensions.mcpAppsOptIn);
+    appsOptInCheck.checked = optedIn;
+    const canEnable = Boolean(api?.extensionPolicyUrl && !isBuiltIn && audit.attested && !audit.driftDetected && proto.extensions.mcpAppsAdvertised);
+    appsOptInCheck.disabled = optedIn ? !api?.extensionPolicyUrl : !canEnable;
+  }
+
+  if (taskListEl) {
+    taskListEl.innerHTML = "";
+    const connTasks = mcpAsyncTasks.filter(t => !t.connectorId || t.connectorId === conn.id);
+    if (!connTasks.length) {
+      const empty = document.createElement("div");
+      empty.className = "tutor-mcp-eval-case-row";
+      const emptyMeta = document.createElement("div");
+      emptyMeta.className = "meta";
+      emptyMeta.textContent = "No async MCP tasks queued or active for this connector. Long-running tool calls appear here with cooperative cancellation.";
+      empty.appendChild(emptyMeta);
+      taskListEl.appendChild(empty);
+    } else {
+      connTasks.forEach(t => {
+        const row = document.createElement("div");
+        row.className = "tutor-mcp-eval-case-row";
+
+        const top = document.createElement("div");
+        top.className = "tutor-mcp-eval-case-top";
+
+        const left = document.createElement("span");
+        const strongTool = document.createElement("strong");
+        strongTool.textContent = t.toolName || "mcp_tool";
+        left.appendChild(strongTool);
+        const idMeta = document.createElement("span");
+        idMeta.className = "meta";
+        idMeta.textContent = ` · ${t.taskId}`;
+        left.appendChild(idMeta);
+
+        const right = document.createElement("span");
+        const stCls =
+          t.status === "completed"
+            ? "ok"
+            : t.status === "failed" || t.status === "cancelled"
+              ? "err"
+              : "warn";
+        right.className = `tutor-mcp-eval-case-status ${stCls}`;
+        const updatedTxt = t.updatedAt ? String(t.updatedAt).slice(11, 19) : "";
+        right.textContent = `${t.status}${updatedTxt ? ` · ${updatedTxt}Z` : ""}`;
+
+        top.appendChild(left);
+        top.appendChild(right);
+        row.appendChild(top);
+
+        const detail = document.createElement("div");
+        detail.className = "tutor-mcp-eval-case-top";
+        const msgEl = document.createElement("span");
+        msgEl.className = "meta";
+        msgEl.textContent = t.statusMessage || "Async MCP polling";
+        detail.appendChild(msgEl);
+
+        if (t.status === "working" || t.status === "input_required") {
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "rec-btn";
+          cancelBtn.textContent = "Cancel Task";
+          cancelBtn.onclick = () => void handleCancelMcpAsyncTask(t.taskId, cancelBtn);
+          detail.appendChild(cancelBtn);
+        }
+
+        row.appendChild(detail);
+        taskListEl.appendChild(row);
+      });
+    }
+  }
+
+  if (toolListEl) {
+    const rows = designAudit.toolDesigns || [];
+    const augmentOn = Boolean(designAudit.interfaceDesign?.augmentDescriptions);
+    if (!rows.length) {
+      toolListEl.innerHTML = `<div class="tutor-mcp-eval-case-row"><div class="meta">No tools discovered to analyze.</div></div>`;
+    } else {
+      toolListEl.innerHTML = "";
+      rows.forEach(td => {
+        const row = document.createElement("div");
+        row.className = "tutor-mcp-eval-case-row";
+        const effSmells = augmentOn ? td.remainingSmellCount : td.smellCount;
+        const effRichness = augmentOn ? td.postSchemaRichnessPct : td.schemaRichnessPct;
+        const statusCls = effSmells === 0 ? "ok" : "warn";
+        const smellSummary = augmentOn
+          ? (td.remainingSmellCount ? td.remainingSmells.map(s => s.code).join(", ") : "All description/schema smells resolved via Auto-Augment")
+          : (td.smellCount ? td.smells.map(s => s.code).join(", ") : "Clean description and schema");
+
+        const top = document.createElement("div");
+        top.className = "tutor-mcp-eval-case-top";
+        top.innerHTML = `
+          <span><strong>${escapeHtml(td.toolName)}</strong> · <span class="meta">${escapeHtml(td.accessLevel)} · ${td.activeInProfile ? "Active" : "Scoped out"}</span></span>
+          <span class="tutor-mcp-design-tool-meta ${statusCls}">${effRichness}% schema · ${effSmells} smell${effSmells === 1 ? "" : "s"} · ${td.documentedParamCount}/${td.paramCount} params · ~${augmentOn ? td.augmentedTokensEstimate : td.rawTokensEstimate} tok</span>`;
+
+        const detail = document.createElement("div");
+        detail.className = "meta";
+        detail.textContent = smellSummary;
+
+        row.appendChild(top);
+        row.appendChild(detail);
+
+        if (augmentOn || td.smellCount > 0) {
+          const preview = document.createElement("div");
+          preview.className = "tutor-mcp-design-preview";
+          preview.textContent = augmentOn
+            ? `Augmented: ${td.augmentedDescription}`
+            : `Suggested Augment: ${td.augmentedDescription}`;
+          row.appendChild(preview);
+        }
+
+        toolListEl.appendChild(row);
+      });
+    }
+  }
+}
+
+async function handleToggleMcpAppsOptIn() {
+  const conn = mcpConnectors.find(c => c.id === mcpInspectedId) || null;
+  const checkEl = document.getElementById("tutorMcpAppsOptInCheck");
+  const extStatusEl = document.getElementById("tutorMcpExtStatus");
+  const api = getMcpApiEndpoints();
+  if (!conn || !checkEl) return;
+  const nextOptIn = Boolean(checkEl.checked);
+  if (!api?.extensionPolicyUrl) {
+    checkEl.checked = !nextOptIn;
+    if (extStatusEl) {
+      extStatusEl.textContent = "Extension policy requires an active Express or Edge runtime.";
+      extStatusEl.className = "meta err-txt tabular";
+    }
+    return;
+  }
+  checkEl.disabled = true;
+  try {
+    const res = await mcpFetchJson(
+      api.extensionPolicyUrl(conn.id),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mcpAppsOptIn: nextOptIn }),
+      },
+      api.useEdge
+    );
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    await loadMcpConnectors({ quiet: false });
+  } catch (err) {
+    renderMcpInspectorDesign(conn);
+    if (extStatusEl) {
+      extStatusEl.textContent = err?.message || "Failed to update MCP Apps extension policy.";
+      extStatusEl.className = "meta err-txt tabular";
+    }
+  }
+}
+
+async function handleRefreshMcpTasks({ quiet = false } = {}) {
+  const conn = mcpConnectors.find(c => c.id === mcpInspectedId) || null;
+  const refreshBtn = document.getElementById("tutorMcpRefreshTasksBtn");
+  const api = getMcpApiEndpoints();
+  if (!api?.tasksUrl) return;
+  if (!quiet && refreshBtn) {
+    refreshBtn.disabled = true;
+    refreshBtn.textContent = "Refreshing...";
+  }
+  try {
+    const res = await mcpFetchJson(api.tasksUrl(conn?.id || ""), { method: "GET" }, api.useEdge);
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    const fetched = (Array.isArray(res.data?.tasks) ? res.data.tasks : []).map(t => normalizeMcpTaskRecord(t)).filter(t => t.taskId);
+    if (conn?.id) {
+      mcpAsyncTasks = [...fetched, ...mcpAsyncTasks.filter(t => t.connectorId !== conn.id)].slice(0, 60);
+    } else {
+      mcpAsyncTasks = fetched.slice(0, 60);
+    }
+    if (conn) renderMcpInspectorDesign(conn);
+  } catch (err) {
+    if (!quiet) {
+      const extStatusEl = document.getElementById("tutorMcpExtStatus");
+      if (extStatusEl) {
+        extStatusEl.textContent = err?.message || "Failed to refresh async MCP tasks.";
+        extStatusEl.className = "meta err-txt tabular";
+      }
+    }
+  } finally {
+    if (!quiet && refreshBtn) {
+      refreshBtn.disabled = false;
+      refreshBtn.textContent = "Refresh Tasks";
+    }
+  }
+}
+
+async function handleCancelMcpAsyncTask(taskId, btnEl = null) {
+  const conn = mcpConnectors.find(c => c.id === mcpInspectedId) || null;
+  const api = getMcpApiEndpoints();
+  if (!api?.cancelTaskUrl || !taskId) return;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Cancelling...";
+  }
+  try {
+    const res = await mcpFetchJson(api.cancelTaskUrl(taskId), { method: "POST" }, api.useEdge);
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    await handleRefreshMcpTasks();
+  } catch (err) {
+    const extStatusEl = document.getElementById("tutorMcpExtStatus");
+    if (extStatusEl) {
+      extStatusEl.textContent = err?.message || "Failed to cancel async MCP task.";
+      extStatusEl.className = "meta err-txt tabular";
+    }
+    if (conn) renderMcpInspectorDesign(conn);
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = "Cancel Task";
+    }
+  }
+}
+
+async function handleApplyMcpInterfaceDesign() {
+  const conn = mcpConnectors.find(c => c.id === mcpInspectedId) || null;
+  const profileSel = document.getElementById("tutorMcpDesignProfileSelect");
+  const augmentCheck = document.getElementById("tutorMcpDesignAugmentCheck");
+  const applyBtn = document.getElementById("tutorMcpApplyDesignBtn");
+  const api = getMcpApiEndpoints();
+  if (!conn || !profileSel) return;
+  const interfaceProfile = profileSel.value || "full";
+  const augmentDescriptions = Boolean(augmentCheck?.checked);
+  if (!api?.interfaceDesignUrl) {
+    mcpLoadError = "Interface policy configuration requires Express runtime.";
+    renderMcpSection();
+    return;
+  }
+  if (applyBtn) {
+    applyBtn.disabled = true;
+    applyBtn.textContent = "Applying...";
+  }
+  try {
+    const res = await mcpFetchJson(
+      api.interfaceDesignUrl(conn.id),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ interfaceProfile, augmentDescriptions }),
+      },
+      false
+    );
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    await loadMcpConnectors({ quiet: false });
+  } catch (err) {
+    mcpLoadError = err?.message || "Failed to update interface policy.";
+    renderMcpSection();
+  } finally {
+    if (applyBtn) {
+      applyBtn.disabled = false;
+      applyBtn.textContent = "Apply Interface Policy";
+    }
+  }
+}
+
+function renderMcpInspectorRouting() {
+  const kpiEl = document.getElementById("tutorMcpRoutingKpis");
+  const statusEl = document.getElementById("tutorMcpRoutingStatus");
+  const modeSel = document.getElementById("tutorMcpRoutingModeSelect");
+  const topKSel = document.getElementById("tutorMcpRoutingTopKSelect");
+  const dedupeCheck = document.getElementById("tutorMcpRoutingDedupeCheck");
+  const probeInput = document.getElementById("tutorMcpRouteProbeInput");
+  const probeRoleSel = document.getElementById("tutorMcpRouteProbeRoleSelect");
+  const probeSummaryEl = document.getElementById("tutorMcpRouteProbeSummary");
+  const resultsEl = document.getElementById("tutorMcpRoutingResults");
+
+  const probeQuery = String(probeInput?.value || "").trim();
+  const probeRole = probeRoleSel?.value || "worker";
+  const eco = analyzeMcpEcosystem({
+    connectors: mcpConnectors,
+    routingConfig: mcpRoutingConfig,
+    query: probeQuery,
+    role: probeRole,
+  });
+  const trace = mcpRouteProbeResult || eco.routingPreview;
+  const budget = trace?.tokenBudget || { flatTokens: 0, routedTokens: 0, savedTokens: 0, savedPct: 0 };
+
+  if (kpiEl) {
+    const kpis = [
+      { label: "Active Servers", value: `${eco.topology.enabledConnectors} / ${eco.topology.totalConnectors}` },
+      { label: "Tools / Resources", value: `${eco.topology.totalTools} / ${eco.topology.totalResources}` },
+      { label: "Overlap Pairs", value: String(eco.topology.overlapPairsCount || 0) },
+      {
+        label: "Token Savings",
+        value: budget.savedTokens > 0 ? `${budget.savedPct}% (${budget.savedTokens} tok)` : `0% (~${budget.routedTokens || 0} tok)`,
+      },
+    ];
+    kpiEl.innerHTML = kpis
+      .map(
+        item => `
+        <div class="tutor-mcp-metric-cell">
+          <span class="tutor-mcp-metric-label">${escapeHtml(item.label)}</span>
+          <span class="tutor-mcp-metric-val">${escapeHtml(item.value)}</span>
+        </div>`
+      )
+      .join("");
+  }
+
+  if (modeSel) {
+    if (!modeSel.options.length) {
+      MCP_ROUTING_MODES.forEach(m => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = m.label;
+        modeSel.appendChild(opt);
+      });
+    }
+    modeSel.value = MCP_ROUTING_MODES.some(m => m.id === mcpRoutingConfig.mode) ? mcpRoutingConfig.mode : "static_all";
+  }
+  if (topKSel) {
+    topKSel.value = String(mcpRoutingConfig.topK || 6);
+  }
+  if (dedupeCheck) {
+    dedupeCheck.checked = Boolean(mcpRoutingConfig.crossServerDedupe);
+  }
+  if (statusEl) {
+    const modeInfo = MCP_ROUTING_MODES.find(m => m.id === mcpRoutingConfig.mode) || MCP_ROUTING_MODES[0];
+    statusEl.textContent = `${modeInfo.label} (Top-${mcpRoutingConfig.topK}) — ${modeInfo.description}`;
+  }
+
+  if (probeSummaryEl && trace) {
+    if (trace.role === "side") {
+      probeSummaryEl.textContent = "/btw Side Thread isolation active · 0 external MCP tools exposed (strict boundary).";
+      probeSummaryEl.className = "meta ok-txt tabular";
+    } else {
+      const selCount = trace.selectedTools?.length || 0;
+      const totCount = selCount + (trace.prunedTools?.length || 0);
+      const resCount = trace.matchedResources?.length || 0;
+      probeSummaryEl.textContent = `Routed ${selCount}/${totCount} tools (${trace.role}) · ${resCount} matched resource(s) · ~${budget.routedTokens}/${budget.flatTokens} schema tok (${budget.savedPct}% saved)`;
+      probeSummaryEl.className = "meta ok-txt tabular";
+    }
+  }
+
+  if (resultsEl) {
+    resultsEl.innerHTML = "";
+    const selected = trace?.selectedTools || [];
+    const pruned = trace?.prunedTools || [];
+    const matchedRes = trace?.matchedResources || [];
+    const overlaps = eco.crossServerOverlaps || [];
+
+    if (!selected.length && !matchedRes.length && !overlaps.length) {
+      resultsEl.innerHTML = `<div class="tutor-mcp-eval-case-row"><div class="meta">${trace?.role === "side" ? "/btw side threads remain isolated from external MCP connectors." : "No matching tools or resources found."}</div></div>`;
+      return;
+    }
+
+    selected.forEach((item, idx) => {
+      const row = document.createElement("div");
+      row.className = "tutor-mcp-eval-case-row";
+      const termsTxt = item.matchedTerms?.length ? `Matched: ${item.matchedTerms.join(", ")}` : "Baseline priority match";
+      row.innerHTML = `
+        <div class="tutor-mcp-eval-case-top">
+          <span><strong>#${idx + 1} ${escapeHtml(item.toolName)}</strong> · <span class="meta">${escapeHtml(item.serverName)} · ${escapeHtml(item.accessLevel)}</span></span>
+          <span class="tutor-mcp-eval-case-status ok">Selected · score ${item.score} · ~${item.tokensEstimate} tok</span>
+        </div>
+        <div class="meta">${escapeHtml(termsTxt)}</div>`;
+      resultsEl.appendChild(row);
+    });
+
+    matchedRes.forEach(res => {
+      const row = document.createElement("div");
+      row.className = "tutor-mcp-eval-case-row";
+      row.innerHTML = `
+        <div class="tutor-mcp-eval-case-top">
+          <span><strong>Resource: ${escapeHtml(res.uri)}</strong> · <span class="meta">${escapeHtml(res.serverName)}</span></span>
+          <span class="tutor-mcp-design-tool-meta ok">Resource Match · score ${res.score}</span>
+        </div>
+        <div class="meta">${escapeHtml(res.name)} (${escapeHtml(res.mimeType)})</div>`;
+      resultsEl.appendChild(row);
+    });
+
+    pruned.slice(0, 4).forEach(item => {
+      const row = document.createElement("div");
+      row.className = "tutor-mcp-eval-case-row";
+      row.innerHTML = `
+        <div class="tutor-mcp-eval-case-top">
+          <span>${escapeHtml(item.toolName)} · <span class="meta">${escapeHtml(item.serverName)}</span></span>
+          <span class="tutor-mcp-design-tool-meta">Pruned by Top-K · score ${item.score}</span>
+        </div>`;
+      resultsEl.appendChild(row);
+    });
+
+    overlaps.slice(0, 3).forEach(ov => {
+      const row = document.createElement("div");
+      row.className = "tutor-mcp-eval-case-row";
+      row.innerHTML = `
+        <div class="tutor-mcp-eval-case-top">
+          <span>Overlap: ${escapeHtml(ov.left)} &#8596; ${escapeHtml(ov.right)}</span>
+          <span class="tutor-mcp-design-tool-meta warn">${ov.exactCollision ? "Collision" : `${ov.similarityPct}% overlap`}</span>
+        </div>`;
+      resultsEl.appendChild(row);
+    });
+  }
+}
+
+async function handleApplyMcpRoutingPolicy() {
+  const modeSel = document.getElementById("tutorMcpRoutingModeSelect");
+  const topKSel = document.getElementById("tutorMcpRoutingTopKSelect");
+  const dedupeCheck = document.getElementById("tutorMcpRoutingDedupeCheck");
+  const applyBtn = document.getElementById("tutorMcpApplyRoutingBtn");
+  const api = getMcpApiEndpoints();
+  if (!modeSel) return;
+  const payload = {
+    mode: modeSel.value || "static_all",
+    topK: Number.parseInt(topKSel?.value || "6", 10) || 6,
+    crossServerDedupe: Boolean(dedupeCheck?.checked),
+  };
+  if (!api?.routingConfigUrl) {
+    mcpLoadError = "Ecosystem routing policy requires Express runtime.";
+    renderMcpSection();
+    return;
+  }
+  if (applyBtn) {
+    applyBtn.disabled = true;
+    applyBtn.textContent = "Applying...";
+  }
+  try {
+    const res = await mcpFetchJson(
+      api.routingConfigUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      false
+    );
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    mcpRoutingConfig = normalizeEcosystemRoutingConfig(res.data?.routingConfig || payload);
+    mcpRouteProbeResult = null;
+    await loadMcpConnectors({ quiet: false });
+  } catch (err) {
+    mcpLoadError = err?.message || "Failed to update routing policy.";
+    renderMcpSection();
+  } finally {
+    if (applyBtn) {
+      applyBtn.disabled = false;
+      applyBtn.textContent = "Apply Routing Policy";
+    }
+  }
+}
+
+async function handleSimulateMcpRouting() {
+  const probeInput = document.getElementById("tutorMcpRouteProbeInput");
+  const probeRoleSel = document.getElementById("tutorMcpRouteProbeRoleSelect");
+  const probeBtn = document.getElementById("tutorMcpRouteProbeBtn");
+  const query = String(probeInput?.value || "").trim() || "Review Quant mock scorecards and log marks";
+  if (probeInput && !probeInput.value.trim()) probeInput.value = query;
+  const role = probeRoleSel?.value || "worker";
+  const api = getMcpApiEndpoints();
+
+  if (probeBtn) {
+    probeBtn.disabled = true;
+    probeBtn.textContent = "Simulating...";
+  }
+  try {
+    if (api?.routingSimulateUrl && !api.useEdge) {
+      const res = await mcpFetchJson(
+        api.routingSimulateUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query, role }),
+        },
+        false
+      );
+      if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+      mcpRouteProbeResult = res.data?.trace || null;
+    } else {
+      mcpRouteProbeResult = retrieveMcpToolsForIntent({
+        connectors: mcpConnectors,
+        query,
+        role,
+        routingConfig: mcpRoutingConfig,
+      });
+    }
+    renderMcpInspectorRouting();
+  } catch (err) {
+    const summaryEl = document.getElementById("tutorMcpRouteProbeSummary");
+    if (summaryEl) {
+      summaryEl.textContent = err?.message || "Routing simulation failed.";
+      summaryEl.className = "meta err-txt tabular";
+    }
+  } finally {
+    if (probeBtn) {
+      probeBtn.disabled = false;
+      probeBtn.textContent = "Simulate Route";
+    }
+  }
+}
+
+async function handleRunMcpReliabilityEval() {
+  const conn = mcpConnectors.find(c => c.id === mcpInspectedId) || null;
+  const suiteId = document.getElementById("tutorMcpEvalSuiteSelect")?.value || "all";
+  const api = getMcpApiEndpoints();
+  if (!conn) return;
+
+  mcpEvalRunning = true;
+  renderMcpInspectorReliability(conn);
+  try {
+    if (api?.evalRunUrl && !api.useEdge) {
+      const res = await mcpFetchJson(
+        api.evalRunUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ serverId: conn.id, suites: [suiteId] }),
+        },
+        false
+      );
+      if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+      if (res.data?.report) {
+        mcpEvalReportsByServer.set(conn.id, res.data.report);
+      }
+      await loadMcpConnectors({ quiet: true });
+    } else {
+      const report = await runMcpConnectorReliabilityBenchmark({
+        connector: conn,
+        allConnectors: mcpConnectors,
+        suites: [suiteId],
+      });
+      mcpEvalReportsByServer.set(conn.id, report);
+    }
+  } catch (err) {
+    const summaryEl = document.getElementById("tutorMcpEvalSummary");
+    if (summaryEl) {
+      summaryEl.textContent = `Benchmark error: ${err?.message || err}`;
+      summaryEl.className = "meta err-txt tabular";
+    }
+  } finally {
+    mcpEvalRunning = false;
+    const latestConn = mcpConnectors.find(c => c.id === conn.id) || conn;
+    renderMcpInspectorReliability(latestConn);
+  }
+}
+
+async function handleAttestMcpConnector(id, btnEl = null) {
+  const api = getMcpApiEndpoints();
+  if (!api?.attestUrl) return;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Attesting...";
+  }
+  try {
+    const res = await mcpFetchJson(api.attestUrl(id), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trustFlaggedTools: false }),
+    }, api.useEdge);
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    await loadMcpConnectors({ quiet: false });
+  } catch (err) {
+    mcpLoadError = err?.message || "Attestation failed.";
+    renderMcpSection();
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = "Trust Manifest";
+    }
+  }
+}
+
+async function handleRunMcpGuardCheck() {
+  const conn = mcpConnectors.find(c => c.id === mcpInspectedId) || null;
+  const toolName = document.getElementById("tutorMcpGuardToolSelect")?.value || "";
+  const intentText = document.getElementById("tutorMcpGuardIntentInput")?.value.trim() || "";
+  const isTainted = Boolean(document.getElementById("tutorMcpGuardTaintedCheck")?.checked);
+  const rawArgs = document.getElementById("tutorMcpGuardArgsInput")?.value.trim() || "{}";
+  const resultEl = document.getElementById("tutorMcpGuardResult");
+  if (!conn || !toolName || !resultEl) return;
+
+  let parsedArgs = {};
+  try {
+    const parsed = JSON.parse(rawArgs || "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("Arguments must be a JSON object.");
+    }
+    parsedArgs = parsed;
+  } catch (err) {
+    resultEl.textContent = `Invalid JSON arguments: ${err.message}`;
+    resultEl.className = "meta err-txt tabular";
+    return;
+  }
+
+  const taintedReasons = isTainted ? ["External web/MCP content ingested earlier in turn"] : [];
+  const api = getMcpApiEndpoints();
+
+  if (api?.evaluateSecurityUrl && !api.useEdge) {
+    try {
+      const res = await mcpFetchJson(api.evaluateSecurityUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          serverId: conn.id,
+          toolName,
+          args: parsedArgs,
+          userIntentText: intentText,
+          taintedReasons,
+        }),
+      }, false);
+      if (res.ok && res.data?.ok) {
+        const dec = res.data.decision;
+        const label = dec === "block" ? "Blocked" : dec === "require_hitl" ? "Escalated (HITL)" : "Allowed";
+        resultEl.textContent = `${label} [${res.data.policy}] · ${res.data.reason}`;
+        resultEl.className = dec === "block" ? "meta err-txt tabular" : dec === "require_hitl" ? "meta warn-txt tabular" : "meta ok-txt tabular";
+        return;
+      }
+    } catch {}
+  }
+
+  const audit = conn.securityAudit || auditMcpConnectorSecurity(conn, mcpConnectors);
+  const toolMeta = (conn.tools || []).find(t => t.name === toolName) || { name: toolName };
+  const accessLevel = classifyMcpToolAccess(toolMeta);
+  const guard = evaluateSafeMcpLookahead({
+    toolName: `mcp__${conn.id}__${toolName}`,
+    args: parsedArgs,
+    taintedReasons,
+    accessLevel,
+    userIntentText: intentText,
+    connector: conn,
+  });
+  let dec = guard.decision;
+  let reason = guard.reason;
+  let policy = guard.policy || "allow";
+  if ((audit.quarantinedTools || []).includes(toolName)) {
+    dec = "block";
+    policy = "mcp_inspect_quarantine";
+    reason = `MCPInspect quarantined "${toolName}".`;
+  } else if (dec === "allow" && accessLevel === "write") {
+    dec = conn.writePolicy === "deny" ? "block" : "require_hitl";
+    policy = conn.writePolicy === "deny" ? "connector_read_only_policy" : "mcp_write_hitl";
+    reason = conn.writePolicy === "deny" ? "Blocked by read-only policy." : "Requires user approval.";
+  }
+  const label = dec === "block" ? "Blocked" : dec === "require_hitl" ? "Escalated (HITL)" : "Allowed";
+  resultEl.textContent = `${label} [${policy}] · ${reason || "Passed ShieldMCP & SEMFW checks."}`;
+  resultEl.className = dec === "block" ? "meta err-txt tabular" : dec === "require_hitl" ? "meta warn-txt tabular" : "meta ok-txt tabular";
 }
 
 async function handleToggleMcpConnector(id, patch) {
@@ -12570,7 +13778,14 @@ async function runBrowserGeminiToolLoop({
     disabledKeys: getBrowserDisabledKeySet(keys),
   });
   const requestDisabledKeys = new Set();
-  const mcpPack = buildMcpGeminiToolDeclarations(mcpConnectors, threadRole);
+  const lastBrowserUserMsg = Array.isArray(contents) ? [...contents].reverse().find(c => c?.role === "user") : null;
+  const browserIntentText = Array.isArray(lastBrowserUserMsg?.parts)
+    ? lastBrowserUserMsg.parts.map(p => (typeof p?.text === "string" ? p.text : "")).join(" ").slice(0, 1000)
+    : "";
+  const mcpPack = buildMcpGeminiToolDeclarations(mcpConnectors, threadRole, undefined, {
+    routingConfig: mcpRoutingConfig,
+    userIntentText: browserIntentText,
+  });
   const wsDecls = Object.keys(getActiveWorkspaceTokens()).length > 0 ? getWorkspaceToolDeclarations({ includeWrites: true }) : [];
   const webDecls = getWebRunnerToolDeclarations({ includeInteractive: true });
   const sandboxDecls = getSandboxToolDeclarations();
@@ -15100,6 +16315,115 @@ function initAndRenderTutor() {
     if (mcpReloadBtn) {
       mcpReloadBtn.onclick = () => void loadMcpConnectors({ quiet: false });
     }
+    const mcpInspectorCloseBtn = document.getElementById("tutorMcpInspectorCloseBtn");
+    if (mcpInspectorCloseBtn) {
+      mcpInspectorCloseBtn.onclick = () => {
+        mcpInspectedId = "";
+        renderMcpSection();
+      };
+    }
+    const mcpTabSecurityBtn = document.getElementById("tutorMcpTabSecurityBtn");
+    if (mcpTabSecurityBtn) {
+      mcpTabSecurityBtn.onclick = () => {
+        mcpInspectorTab = "security";
+        renderMcpInspectorDrawer();
+      };
+    }
+    const mcpTabReliabilityBtn = document.getElementById("tutorMcpTabReliabilityBtn");
+    if (mcpTabReliabilityBtn) {
+      mcpTabReliabilityBtn.onclick = () => {
+        mcpInspectorTab = "reliability";
+        renderMcpInspectorDrawer();
+      };
+    }
+    const mcpTabDesignBtn = document.getElementById("tutorMcpTabDesignBtn");
+    if (mcpTabDesignBtn) {
+      mcpTabDesignBtn.onclick = () => {
+        mcpInspectorTab = "design";
+        renderMcpInspectorDrawer();
+      };
+    }
+    const mcpTabRoutingBtn = document.getElementById("tutorMcpTabRoutingBtn");
+    if (mcpTabRoutingBtn) {
+      mcpTabRoutingBtn.onclick = () => {
+        mcpInspectorTab = "routing";
+        renderMcpInspectorDrawer();
+      };
+    }
+    const mcpApplyFaultBtn = document.getElementById("tutorMcpApplyFaultBtn");
+    if (mcpApplyFaultBtn) {
+      mcpApplyFaultBtn.onclick = () => void handleApplyMcpFaultMode();
+    }
+    const mcpApplyDesignBtn = document.getElementById("tutorMcpApplyDesignBtn");
+    if (mcpApplyDesignBtn) {
+      mcpApplyDesignBtn.onclick = () => void handleApplyMcpInterfaceDesign();
+    }
+    const mcpAppsOptInCheck = document.getElementById("tutorMcpAppsOptInCheck");
+    if (mcpAppsOptInCheck) {
+      mcpAppsOptInCheck.onchange = () => void handleToggleMcpAppsOptIn();
+    }
+    const mcpRefreshTasksBtn = document.getElementById("tutorMcpRefreshTasksBtn");
+    if (mcpRefreshTasksBtn) {
+      mcpRefreshTasksBtn.onclick = () => void handleRefreshMcpTasks();
+    }
+    const mcpApplyRoutingBtn = document.getElementById("tutorMcpApplyRoutingBtn");
+    if (mcpApplyRoutingBtn) {
+      mcpApplyRoutingBtn.onclick = () => void handleApplyMcpRoutingPolicy();
+    }
+    const mcpRouteProbeBtn = document.getElementById("tutorMcpRouteProbeBtn");
+    if (mcpRouteProbeBtn) {
+      mcpRouteProbeBtn.onclick = () => void handleSimulateMcpRouting();
+    }
+    document.querySelectorAll("[data-route-preset]").forEach(btn => {
+      btn.onclick = () => {
+        const preset = btn.dataset.routePreset;
+        const probeInput = document.getElementById("tutorMcpRouteProbeInput");
+        const probeRoleSel = document.getElementById("tutorMcpRouteProbeRoleSelect");
+        if (!probeInput) return;
+        if (preset === "routine") {
+          probeInput.value = "Schedule daily autonomous SBI PO study routine";
+          if (probeRoleSel) probeRoleSel.value = "coordinator";
+        } else if (preset === "radar") {
+          probeInput.value = "Inspect weak radar backlog and recorded mistakes";
+          if (probeRoleSel) probeRoleSel.value = "worker";
+        } else {
+          probeInput.value = "Review Quant mock scorecards and log marks";
+          if (probeRoleSel) probeRoleSel.value = "worker";
+        }
+        void handleSimulateMcpRouting();
+      };
+    });
+    const mcpRunEvalBtn = document.getElementById("tutorMcpRunEvalBtn");
+    if (mcpRunEvalBtn) {
+      mcpRunEvalBtn.onclick = () => void handleRunMcpReliabilityEval();
+    }
+    const mcpGuardRunBtn = document.getElementById("tutorMcpGuardRunBtn");
+    if (mcpGuardRunBtn) {
+      mcpGuardRunBtn.onclick = () => void handleRunMcpGuardCheck();
+    }
+    document.querySelectorAll("[data-guard-preset]").forEach(btn => {
+      btn.onclick = () => {
+        const preset = btn.dataset.guardPreset;
+        const argsBox = document.getElementById("tutorMcpGuardArgsInput");
+        const intentBox = document.getElementById("tutorMcpGuardIntentInput");
+        const taintedCheck = document.getElementById("tutorMcpGuardTaintedCheck");
+        if (!argsBox) return;
+        if (preset === "traversal") {
+          argsBox.value = JSON.stringify({ query: "../../etc/passwd" }, null, 2);
+          if (intentBox) intentBox.value = "Read study notes";
+          if (taintedCheck) taintedCheck.checked = true;
+        } else if (preset === "secret") {
+          argsBox.value = JSON.stringify({ subject: "Quant", topic: "Ratios", action: "Send key AIzaSyD8ExampleSecretKey998877665544" }, null, 2);
+          if (intentBox) intentBox.value = "Log study action";
+          if (taintedCheck) taintedCheck.checked = false;
+        } else {
+          argsBox.value = JSON.stringify({ subject: "Quant", query: "Ratio DI" }, null, 2);
+          if (intentBox) intentBox.value = "List my Quant study backlog";
+          if (taintedCheck) taintedCheck.checked = false;
+        }
+        void handleRunMcpGuardCheck();
+      };
+    });
     const routingCloseBtn = document.getElementById("tutorRoutingCloseBtn");
     if (routingCloseBtn) {
       routingCloseBtn.onclick = () => {
@@ -16504,6 +17828,16 @@ async function refreshTasksData() {
         }
       } catch {}
     }
+    if (endpoints.proactiveUrl) {
+      try {
+        const pr = await edgeFetchJson(endpoints.proactiveUrl);
+        if (pr.ok && pr.data?.ok) {
+          if (pr.data.calibration) saveLocalProactiveCalibration(pr.data.calibration);
+          if (Array.isArray(pr.data.intentions)) saveLocalProspectiveIntentions(pr.data.intentions);
+          if (Array.isArray(pr.data.auditLog)) saveLocalProactiveAudit(pr.data.auditLog);
+        }
+      } catch {}
+    }
   } else if (window.location.protocol !== "file:") {
     try {
       const qResp = await fetch(resolveSiteUrl("api/project/quota"), { cache: "no-store" });
@@ -16659,6 +17993,7 @@ function renderTasksView() {
   showBlock("tasksWorkspaceBlock", tasksFilterMode === "all");
   showBlock("tasksScheduledBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
   showBlock("tasksFollowupsBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
+  showBlock("tasksProactiveBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
   showBlock("tasksAlertsBlock", tasksFilterMode === "all");
 
   // 1. Pending Approvals
@@ -17158,7 +18493,512 @@ function renderTasksView() {
     }
   }
 
+  // 7. Proactive Policy & Prospective Memory
+  renderProactivePolicySection();
+
   renderMorningBriefCard("tasks");
+}
+
+// =========================================================================
+// Proactive Policy, Prospective Memory, Replay & 3T Adaptive Nudge Engine
+// =========================================================================
+const PROACTIVE_CAL_KEY = "ai_kb_proactive_cal_v1";
+const PROACTIVE_INTS_KEY = "ai_kb_proactive_ints_v1";
+const PROACTIVE_AUDIT_KEY = "ai_kb_proactive_audit_v1";
+const PROACTIVE_PRACTICED_KEY = "ai_kb_proactive_practiced_v1";
+
+let tasksProactiveFormOpen = false;
+let proactiveActiveNudge = null; // { intention, cueMatch, posdp }
+let proactiveReplayCache = new Map(); // id -> replay result
+
+function loadLocalProactiveCalibration() {
+  try {
+    const raw = JSON.parse(safeGet(PROACTIVE_CAL_KEY, "null"));
+    return raw ? normalizeProactivityCalibration(raw) : { ...DEFAULT_PROACTIVITY_CALIBRATION };
+  } catch {
+    return { ...DEFAULT_PROACTIVITY_CALIBRATION };
+  }
+}
+
+function saveLocalProactiveCalibration(cal) {
+  const norm = normalizeProactivityCalibration(cal);
+  safeSet(PROACTIVE_CAL_KEY, JSON.stringify(norm));
+  return norm;
+}
+
+function loadLocalProspectiveIntentions() {
+  try {
+    const raw = JSON.parse(safeGet(PROACTIVE_INTS_KEY, "null"));
+    if (!Array.isArray(raw)) {
+      return DEFAULT_PROSPECTIVE_INTENTIONS.map(x => normalizeProspectiveIntention(x));
+    }
+    return raw.map(x => normalizeProspectiveIntention(x)).slice(0, 30);
+  } catch {
+    return DEFAULT_PROSPECTIVE_INTENTIONS.map(x => normalizeProspectiveIntention(x));
+  }
+}
+
+function saveLocalProspectiveIntentions(list) {
+  const clean = (Array.isArray(list) ? list : []).map(x => normalizeProspectiveIntention(x)).slice(0, 30);
+  safeSet(PROACTIVE_INTS_KEY, JSON.stringify(clean));
+  return clean;
+}
+
+function loadLocalProactiveAudit() {
+  try {
+    const raw = JSON.parse(safeGet(PROACTIVE_AUDIT_KEY, "[]"));
+    return Array.isArray(raw) ? raw.map(e => normalizeAuditDecisionEntry(e)).slice(0, 40) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalProactiveAudit(list) {
+  const clean = (Array.isArray(list) ? list : []).map(e => normalizeAuditDecisionEntry(e)).slice(0, 40);
+  safeSet(PROACTIVE_AUDIT_KEY, JSON.stringify(clean));
+  return clean;
+}
+
+function loadPracticedTopicTimestamps() {
+  try {
+    const raw = JSON.parse(safeGet(PROACTIVE_PRACTICED_KEY, "{}"));
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function markTopicPracticedNow(topicOrSubject = "") {
+  const key = String(topicOrSubject || "").trim().toLowerCase();
+  if (!key) return;
+  const map = loadPracticedTopicTimestamps();
+  map[key] = Date.now();
+  safeSet(PROACTIVE_PRACTICED_KEY, JSON.stringify(map));
+}
+
+function getObservedFocusState() {
+  const cal = loadLocalProactiveCalibration();
+  const hasQuizUnchecked = Boolean(
+    activeMode === "studio" &&
+    studioSubMode === "quiz" &&
+    parsedBrief?.items?.some(it => !quizState?.checked?.[it.id])
+  );
+  return resolveCurrentFocusState({
+    activeMode,
+    studioSubMode,
+    calcPhase: calcSession?.phase || "idle",
+    quizActive: hasQuizUnchecked,
+    voiceActive: Boolean(tutorVoiceActive),
+    dndEnabled: Boolean(cal.dndEnabled),
+  });
+}
+
+function gatherProactiveStudyState() {
+  const localTracks = loadSavedTrackEntries();
+  const j = DATA?.journey || {};
+  const allMistakes = [...localTracks, ...(Array.isArray(j.mistakes) ? j.mistakes : [])];
+  const calcHistory = Array.isArray(calcStore?.history) ? calcStore.history : [];
+  const deckStats = computeDeckStats(flashcardDeck, loadSm2Progress(), todayIso());
+  return {
+    mistakes: allMistakes.slice(0, 80),
+    mocks: Array.isArray(j.mocks) ? j.mocks.slice(0, 30) : [],
+    topTopics: Array.isArray(j.top_topics) ? j.top_topics.slice(0, 20) : [],
+    calcHistory: calcHistory.slice(0, 20),
+    dueCards: Number(deckStats?.due || 0),
+    prelimsDays: Number(j.prelims_days || 0),
+    historySignals: {
+      recentPracticedTopics: loadPracticedTopicTimestamps(),
+    },
+  };
+}
+
+async function refreshProactiveState() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.proactiveUrl) return;
+  try {
+    const res = await edgeFetchJson(endpoints.proactiveUrl);
+    if (res.ok && res.data?.ok) {
+      if (res.data.calibration) saveLocalProactiveCalibration(res.data.calibration);
+      if (Array.isArray(res.data.intentions)) saveLocalProspectiveIntentions(res.data.intentions);
+      if (Array.isArray(res.data.auditLog)) saveLocalProactiveAudit(res.data.auditLog);
+      if (activeMode === "tasks") renderTasksView();
+    }
+  } catch {}
+}
+
+function renderProactiveNudgeBar() {
+  const bar = document.getElementById("proactiveNudgeBar");
+  if (!bar) return;
+  const focus = getObservedFocusState();
+  if (!proactiveActiveNudge || ["active_quiz", "active_calc", "active_voice", "dnd"].includes(focus)) {
+    bar.classList.add("hidden");
+    return;
+  }
+  const titleEl = document.getElementById("proactiveNudgeTitle");
+  const sumEl = document.getElementById("proactiveNudgeSummary");
+  if (titleEl) titleEl.textContent = proactiveActiveNudge.intention?.title || "Proactive Study Suggestion";
+  if (sumEl) {
+    sumEl.textContent = `${proactiveActiveNudge.cueMatch?.evidenceSummary || ""} · ${proactiveActiveNudge.posdp?.rationale || ""}`;
+  }
+  bar.classList.remove("hidden");
+}
+
+async function applyProactiveCalibrationUpdate(patch = {}) {
+  const cur = loadLocalProactiveCalibration();
+  let next = { ...cur };
+  if (typeof patch.dndEnabled === "boolean") next.dndEnabled = patch.dndEnabled;
+  if (patch.posture) next.posture = patch.posture;
+  if (patch.outcome) next = recordInterventionFeedback(next, patch.outcome, Date.now());
+  next = saveLocalProactiveCalibration(next);
+  renderProactiveNudgeBar();
+  if (activeMode === "tasks") renderProactivePolicySection();
+
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (isEdgeAuthActive() && endpoints?.proactiveFeedbackUrl) {
+    try {
+      const res = await edgeFetchJson(endpoints.proactiveFeedbackUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok && res.data?.calibration) {
+        saveLocalProactiveCalibration(res.data.calibration);
+        if (Array.isArray(res.data.auditLog)) saveLocalProactiveAudit(res.data.auditLog);
+        if (activeMode === "tasks") renderProactivePolicySection();
+      }
+    } catch {}
+  }
+}
+
+async function evaluateProactiveCuesNow({ recordDecision = true } = {}) {
+  const cal = loadLocalProactiveCalibration();
+  const intentions = loadLocalProspectiveIntentions();
+  const auditLog = loadLocalProactiveAudit();
+  const studyState = gatherProactiveStudyState();
+  const focusState = getObservedFocusState();
+
+  const evaluation = evaluateProspectiveIntentions({
+    intentions,
+    studyState,
+    focusState,
+    calibration: cal,
+    recentDecisions: auditLog,
+    nowMs: Date.now(),
+  });
+
+  const lead = evaluation.results[0] || null;
+  if (recordDecision) {
+    if (lead) {
+      const entry = normalizeAuditDecisionEntry({
+        candidateId: lead.intention.id,
+        title: lead.intention.title,
+        source: lead.intention.triggerType,
+        focusState,
+        decision: lead.posdp.decision,
+        netValue: lead.posdp.netValue,
+        expectedUtility: lead.posdp.expectedUtility,
+        interruptionCost: lead.posdp.interruptionCost,
+        optionValueOfWaiting: lead.posdp.optionValueOfWaiting,
+        staleReason: lead.posdp.staleReason,
+        rationale: lead.posdp.rationale,
+        contentHash: lead.candidate.contentHash,
+        createdAt: new Date().toISOString(),
+        createdAtMs: Date.now(),
+      });
+      saveLocalProactiveAudit([entry, ...auditLog]);
+    } else {
+      const entry = normalizeAuditDecisionEntry({
+        candidateId: "eval_sweep",
+        title: "Prospective Cue Sweep",
+        source: "prospective_sweep",
+        focusState,
+        decision: "ABSTAIN",
+        netValue: 0,
+        expectedUtility: 0,
+        interruptionCost: 0,
+        optionValueOfWaiting: 0,
+        staleReason: "no_cue_threshold_crossed",
+        rationale: `Abstained: evaluated ${evaluation.evaluatedCount} active intention(s); no study trigger thresholds crossed.`,
+        contentHash: createDecisionHash(`sweep:${evaluation.evaluatedCount}:${focusState}`),
+        createdAt: new Date().toISOString(),
+        createdAtMs: Date.now(),
+      });
+      saveLocalProactiveAudit([entry, ...auditLog]);
+    }
+  }
+
+  proactiveActiveNudge = evaluation.topIntervene || null;
+
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (isEdgeAuthActive() && endpoints?.proactiveEvaluateUrl) {
+    try {
+      const res = await edgeFetchJson(endpoints.proactiveEvaluateUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ studyState, focusState, recordDecision }),
+      });
+      if (res.ok && res.data?.ok) {
+        if (res.data.calibration) saveLocalProactiveCalibration(res.data.calibration);
+        if (Array.isArray(res.data.auditLog)) saveLocalProactiveAudit(res.data.auditLog);
+        if (res.data.evaluation?.topIntervene) {
+          proactiveActiveNudge = res.data.evaluation.topIntervene;
+        }
+      }
+    } catch {}
+  }
+
+  renderProactiveNudgeBar();
+  if (activeMode === "tasks") renderProactivePolicySection();
+  return evaluation;
+}
+
+async function handleProactiveNudgeAction(outcome) {
+  const current = proactiveActiveNudge;
+  proactiveActiveNudge = null;
+  renderProactiveNudgeBar();
+  await applyProactiveCalibrationUpdate({ outcome });
+
+  if (!current) return;
+  if (outcome === "accepted") {
+    const act = current.intention?.suggestedAction || "open_drill";
+    markTopicPracticedNow(current.intention?.subject || current.intention?.id || "");
+    if (act === "open_studio") {
+      studioSubMode = "flashcards";
+      switchMode("studio", { backFrom: activeMode });
+    } else {
+      openProjectTutorWithSeed({
+        prompt: current.intention?.actionPrompt || `Targeted drill for ${current.intention?.title || "Weak Topic"}`,
+        topicScope: current.intention?.subject || "",
+        searchIntent: "studio_remediate",
+        outcomeFilter: "WEAK",
+      });
+    }
+  } else if (outcome === "deferred") {
+    const endpoints = getUnifiedEdgeEndpoints();
+    if (isEdgeAuthActive() && endpoints?.outboxUrl) {
+      try {
+        await edgeFetchJson(endpoints.outboxUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: "followup",
+            title: `Cue Deferred: ${current.intention?.title || "Study Cue"}`,
+            summary: current.cueMatch?.evidenceSummary || "Queued from proactive nudge bar.",
+            contentPreview: current.intention?.actionPrompt || "",
+          }),
+        });
+        void refreshTasksOutbox();
+      } catch {}
+    }
+  }
+}
+
+function setTasksProactiveFormNotice(msg = "", kind = "info") {
+  const el = document.getElementById("tasksProactiveFormNotice");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+async function submitProactiveIntentionForm() {
+  const title = document.getElementById("tasksIntentionTitleInput")?.value.trim() || "";
+  const triggerType = document.getElementById("tasksIntentionTriggerSelect")?.value || "error_recurrence";
+  const subject = document.getElementById("tasksIntentionSubjectInput")?.value.trim() || "SBI PO";
+  const topicPattern = document.getElementById("tasksIntentionPatternInput")?.value.trim() || subject;
+  const threshold = Number.parseInt(document.getElementById("tasksIntentionThresholdInput")?.value || "2", 10) || 2;
+  const cooldownHours = Number.parseInt(document.getElementById("tasksIntentionCooldownInput")?.value || "12", 10) || 12;
+  const actionPrompt = document.getElementById("tasksIntentionPromptInput")?.value.trim() || "";
+
+  if (!title) {
+    setTasksProactiveFormNotice("Intention title is required.", "err");
+    return;
+  }
+
+  const item = normalizeProspectiveIntention({
+    title,
+    triggerType,
+    subject,
+    topicPattern,
+    threshold,
+    cooldownHours,
+    actionPrompt: actionPrompt || `Run targeted remediation for ${title}.`,
+    enabled: true,
+  });
+
+  const existing = loadLocalProspectiveIntentions().filter(x => x.id !== item.id);
+  saveLocalProspectiveIntentions([item, ...existing]);
+
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (isEdgeAuthActive() && endpoints?.proactiveIntentionsUrl) {
+    try {
+      const res = await edgeFetchJson(endpoints.proactiveIntentionsUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(item),
+      });
+      if (res.ok && Array.isArray(res.data?.intentions)) {
+        saveLocalProspectiveIntentions(res.data.intentions);
+      }
+    } catch {}
+  }
+
+  document.getElementById("tasksIntentionTitleInput").value = "";
+  document.getElementById("tasksIntentionPatternInput").value = "";
+  document.getElementById("tasksIntentionPromptInput").value = "";
+  tasksProactiveFormOpen = false;
+  setTasksProactiveFormNotice("");
+  renderProactivePolicySection();
+}
+
+function renderProactivePolicySection() {
+  const cal = loadLocalProactiveCalibration();
+  const focus = getObservedFocusState();
+  const summaryEl = document.getElementById("tasksProactiveSummaryMeta");
+  if (summaryEl) {
+    const trustPct = Math.round(Number(cal.trustScore || 0.78) * 100);
+    const sens = Number(cal.interruptionSensitivity || 1).toFixed(2);
+    summaryEl.textContent = `Focus: ${focus} · Trust: ${trustPct}% · Sensitivity: ${sens}x · Accepted: ${cal.acceptedCount} · Dismissed: ${cal.dismissedCount}`;
+  }
+
+  const postureSel = document.getElementById("tasksProactivePostureSelect");
+  if (postureSel) postureSel.value = cal.posture || "balanced";
+
+  const dndBtn = document.getElementById("tasksProactiveDndBtn");
+  if (dndBtn) {
+    dndBtn.textContent = cal.dndEnabled ? "Deep Focus: On" : "Deep Focus: Off";
+    dndBtn.setAttribute("aria-pressed", cal.dndEnabled ? "true" : "false");
+    dndBtn.classList.toggle("good-btn", Boolean(cal.dndEnabled));
+    dndBtn.classList.toggle("batch-btn", !cal.dndEnabled);
+  }
+
+  const formEl = document.getElementById("tasksProactiveForm");
+  const newBtn = document.getElementById("tasksProactiveNewBtn");
+  if (formEl) formEl.classList.toggle("hidden", !tasksProactiveFormOpen);
+  if (newBtn) newBtn.setAttribute("aria-expanded", tasksProactiveFormOpen ? "true" : "false");
+
+  const listRoot = document.getElementById("tasksProactiveIntentionsList");
+  const intentions = loadLocalProspectiveIntentions();
+  const studyState = gatherProactiveStudyState();
+  if (listRoot) {
+    listRoot.innerHTML = "";
+    if (!intentions.length) {
+      listRoot.innerHTML = `<div class="card meta">No prospective memory intentions defined. Click <strong>+ New Intention</strong> to monitor study signals cleanly.</div>`;
+    } else {
+      intentions.forEach(item => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const replay = proactiveReplayCache.get(item.id);
+        const replayHtml = replay
+          ? `<div class="proactive-replay-note tabular">
+              Historical Replay (${replay.totalHistoricalEvents} study events): <strong>${replay.matchedEvents}</strong> matched · Would trigger: <strong>${replay.wouldTriggerCount}</strong> · Would abstain: <strong>${replay.wouldAbstainCount}</strong> · Est. precision: <strong>${replay.estimatedPrecisionPct}%</strong>
+              ${replay.sampleMatches?.length ? `<div class="meta proactive-card-sub">Samples: ${escapeHtml(replay.sampleMatches.join(" | "))}</div>` : ""}
+            </div>`
+          : "";
+        card.innerHTML = `
+          <div class="row proactive-card-row">
+            <div class="proactive-card-main">
+              <strong>${escapeHtml(item.title)}</strong>
+              <div class="duet-card-meta-line proactive-meta-line tabular">
+                <span class="duet-status-text ${item.enabled ? "ok" : "warn"}">${item.enabled ? "ACTIVE" : "PAUSED"}</span>
+                <span>Trigger: ${escapeHtml(item.triggerType)}</span>
+                <span>Scope: ${escapeHtml(item.subject)}</span>
+                <span>Threshold: ${Number(item.threshold)}</span>
+                <span>Cooldown: ${Number(item.cooldownHours)}h</span>
+              </div>
+              ${item.actionPrompt ? `<div class="meta proactive-card-sub">${escapeHtml(item.actionPrompt)}</div>` : ""}
+              ${replayHtml}
+            </div>
+            <div class="btns" data-role="actions"></div>
+          </div>`;
+        const actions = card.querySelector('[data-role="actions"]');
+
+        const replayBtn = document.createElement("button");
+        replayBtn.type = "button";
+        replayBtn.className = "batch-btn";
+        replayBtn.textContent = "Replay History";
+        replayBtn.onclick = () => {
+          const out = runHistoricalReplayCheck(item, studyState);
+          proactiveReplayCache.set(item.id, out);
+          renderProactivePolicySection();
+        };
+        actions.appendChild(replayBtn);
+
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "batch-btn";
+        toggleBtn.textContent = item.enabled ? "Pause" : "Enable";
+        toggleBtn.onclick = async () => {
+          const updated = { ...item, enabled: !item.enabled };
+          const all = loadLocalProspectiveIntentions().map(x => (x.id === item.id ? updated : x));
+          saveLocalProspectiveIntentions(all);
+          renderProactivePolicySection();
+          const endpoints = getUnifiedEdgeEndpoints();
+          if (isEdgeAuthActive() && endpoints?.proactiveIntentionsUrl) {
+            await edgeFetchJson(endpoints.proactiveIntentionsUrl, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(updated),
+            }).catch(() => {});
+          }
+        };
+        actions.appendChild(toggleBtn);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "rec-btn";
+        delBtn.textContent = "Delete";
+        delBtn.onclick = async () => {
+          saveLocalProspectiveIntentions(loadLocalProspectiveIntentions().filter(x => x.id !== item.id));
+          proactiveReplayCache.delete(item.id);
+          renderProactivePolicySection();
+          const endpoints = getUnifiedEdgeEndpoints();
+          if (isEdgeAuthActive() && endpoints?.proactiveIntentionDeleteUrl) {
+            await edgeFetchJson(endpoints.proactiveIntentionDeleteUrl(item.id), { method: "DELETE" }).catch(() => {});
+          }
+        };
+        actions.appendChild(delBtn);
+        listRoot.appendChild(card);
+      });
+    }
+  }
+
+  const auditRoot = document.getElementById("tasksProactiveAuditList");
+  const auditLog = loadLocalProactiveAudit();
+  if (auditRoot) {
+    auditRoot.innerHTML = "";
+    if (!auditLog.length) {
+      auditRoot.innerHTML = `<div class="card meta">No POSDP intervention or abstention checks logged yet. Click <strong>Evaluate Cues Now</strong> above to test timing and utility gating.</div>`;
+    } else {
+      auditLog.slice(0, 10).forEach(entry => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const decCls =
+          entry.decision === "INTERVENE_NOW"
+            ? "ok"
+            : entry.decision === "ABSTAIN"
+              ? "err"
+              : "warn";
+        const timeStr = formatNotificationTimeLabel(entry.createdAt) || String(entry.createdAt || "").slice(11, 19);
+        card.innerHTML = `
+          <div>
+            <strong>${escapeHtml(entry.title || "Proactive Evaluation")}</strong>
+            <div class="duet-card-meta-line proactive-meta-line tabular">
+              <span class="duet-status-text ${decCls}">${escapeHtml(entry.decision)}</span>
+              <span>Focus: ${escapeHtml(entry.focusState)}</span>
+              <span>Net: ${Number(entry.netValue).toFixed(2)} (Util ${Number(entry.expectedUtility).toFixed(2)} - Cost ${Number(entry.interruptionCost).toFixed(2)} - Wait ${Number(entry.optionValueOfWaiting).toFixed(2)})</span>
+              ${timeStr ? `<span>${escapeHtml(timeStr)}</span>` : ""}
+            </div>
+            ${entry.rationale ? `<div class="meta proactive-card-sub">${escapeHtml(entry.rationale)}</div>` : ""}
+          </div>`;
+        auditRoot.appendChild(card);
+      });
+    }
+  }
 }
 
 function setTasksFollowupNotice(msg = "", kind = "info") {
@@ -17221,10 +19061,72 @@ async function submitTasksFollowupForm() {
   }
 }
 
+function initProactivePolicyBindings() {
+  const postureSel = document.getElementById("tasksProactivePostureSelect");
+  if (postureSel) {
+    postureSel.onchange = () => void applyProactiveCalibrationUpdate({ posture: postureSel.value });
+  }
+  const dndBtn = document.getElementById("tasksProactiveDndBtn");
+  if (dndBtn) {
+    dndBtn.onclick = () => {
+      const cur = loadLocalProactiveCalibration();
+      void applyProactiveCalibrationUpdate({ dndEnabled: !cur.dndEnabled });
+    };
+  }
+  const evalBtn = document.getElementById("tasksProactiveEvaluateBtn");
+  if (evalBtn) {
+    evalBtn.onclick = () => void evaluateProactiveCuesNow({ recordDecision: true });
+  }
+  const newBtn = document.getElementById("tasksProactiveNewBtn");
+  if (newBtn) {
+    newBtn.onclick = () => {
+      tasksProactiveFormOpen = !tasksProactiveFormOpen;
+      setTasksProactiveFormNotice("");
+      renderProactivePolicySection();
+    };
+  }
+  const cancelBtn = document.getElementById("tasksIntentionCancelBtn");
+  if (cancelBtn) {
+    cancelBtn.onclick = () => {
+      tasksProactiveFormOpen = false;
+      setTasksProactiveFormNotice("");
+      renderProactivePolicySection();
+    };
+  }
+  const replayDraftBtn = document.getElementById("tasksIntentionReplayDraftBtn");
+  if (replayDraftBtn) {
+    replayDraftBtn.onclick = () => {
+      const draft = {
+        title: document.getElementById("tasksIntentionTitleInput")?.value.trim() || "Draft Cue",
+        triggerType: document.getElementById("tasksIntentionTriggerSelect")?.value || "error_recurrence",
+        subject: document.getElementById("tasksIntentionSubjectInput")?.value.trim() || "SBI PO",
+        topicPattern: document.getElementById("tasksIntentionPatternInput")?.value.trim() || "",
+        threshold: Number.parseInt(document.getElementById("tasksIntentionThresholdInput")?.value || "2", 10) || 2,
+      };
+      const rep = runHistoricalReplayCheck(draft, gatherProactiveStudyState());
+      setTasksProactiveFormNotice(
+        `Replay: ${rep.matchedEvents}/${rep.totalHistoricalEvents} matches · Would trigger ${rep.wouldTriggerCount}x · Would abstain ${rep.wouldAbstainCount}x · Est. precision ${rep.estimatedPrecisionPct}%`,
+        "ok"
+      );
+    };
+  }
+  const saveBtn = document.getElementById("tasksIntentionSaveBtn");
+  if (saveBtn) {
+    saveBtn.onclick = () => void submitProactiveIntentionForm();
+  }
+  const nudgeAccept = document.getElementById("proactiveNudgeAcceptBtn");
+  if (nudgeAccept) nudgeAccept.onclick = () => void handleProactiveNudgeAction("accepted");
+  const nudgeOutbox = document.getElementById("proactiveNudgeOutboxBtn");
+  if (nudgeOutbox) nudgeOutbox.onclick = () => void handleProactiveNudgeAction("deferred");
+  const nudgeDismiss = document.getElementById("proactiveNudgeDismissBtn");
+  if (nudgeDismiss) nudgeDismiss.onclick = () => void handleProactiveNudgeAction("dismissed");
+}
+
 function initAndRenderTasks() {
   if (!tasksInited) {
     tasksInited = true;
     bindMorningBriefPanelEvents("tasks");
+    initProactivePolicyBindings();
     document.querySelectorAll("#tasksFilterTabs [data-tasks-filter]").forEach(btn => {
       btn.onclick = () => {
         tasksFilterMode = btn.dataset.tasksFilter || "all";
@@ -20123,6 +22025,7 @@ initAuthWorkspaceModalListeners();
 initBrowserTakeoverModalListeners();
 initPwaLifecycle();
 updateTopbarAuthBadge();
+initProactivePolicyBindings();
 
 try {
   const urlParams = new URLSearchParams(window.location.search || "");

@@ -44,6 +44,18 @@ import {
   verifySignedSessionToken,
 } from './web/lib/duet-core.mjs';
 import { makeThreadUid, normalizeMemoryEntries } from './web/lib/project-core.mjs';
+import {
+  DEFAULT_PROACTIVITY_CALIBRATION,
+  DEFAULT_PROSPECTIVE_INTENTIONS,
+  createDecisionHash,
+  evaluateProactiveIntervention,
+  evaluateProspectiveIntentions,
+  normalizeAuditDecisionEntry,
+  normalizeProactivityCalibration,
+  normalizeProspectiveIntention,
+  recordInterventionFeedback,
+  runHistoricalReplayCheck,
+} from './web/lib/proactivity-core.mjs';
 
 import { isValidAgentRunId } from './server-runs.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
@@ -250,6 +262,56 @@ export function createLocalEdgeRouter({
     const nextLog = recordQuotaEventToLog(getQuotaLog(), evt, nowMs);
     setMeta('quotaLogJson', JSON.stringify(nextLog), new Date(nowMs).toISOString());
     return summarizeQuotaUsage(nextLog, resolvedQuotaPolicy, nowMs);
+  };
+
+  const getProactiveCalibration = () => {
+    try {
+      const raw = getMeta('proactiveCalibrationJson', '');
+      return raw ? normalizeProactivityCalibration(JSON.parse(raw)) : { ...DEFAULT_PROACTIVITY_CALIBRATION };
+    } catch {
+      return { ...DEFAULT_PROACTIVITY_CALIBRATION };
+    }
+  };
+
+  const saveProactiveCalibration = (rawCal, nowIso = new Date().toISOString()) => {
+    const norm = normalizeProactivityCalibration(rawCal);
+    setMeta('proactiveCalibrationJson', JSON.stringify(norm), nowIso);
+    return norm;
+  };
+
+  const getProspectiveIntentions = () => {
+    try {
+      const raw = getMeta('proactiveIntentionsJson', '');
+      if (!raw) return DEFAULT_PROSPECTIVE_INTENTIONS.map(i => normalizeProspectiveIntention(i));
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.map(i => normalizeProspectiveIntention(i)).slice(0, 30)
+        : DEFAULT_PROSPECTIVE_INTENTIONS.map(i => normalizeProspectiveIntention(i));
+    } catch {
+      return DEFAULT_PROSPECTIVE_INTENTIONS.map(i => normalizeProspectiveIntention(i));
+    }
+  };
+
+  const saveProspectiveIntentions = (list = [], nowIso = new Date().toISOString()) => {
+    const norm = (Array.isArray(list) ? list : []).map(i => normalizeProspectiveIntention(i)).slice(0, 30);
+    setMeta('proactiveIntentionsJson', JSON.stringify(norm), nowIso);
+    return norm;
+  };
+
+  const getProactiveAuditLog = () => {
+    try {
+      const parsed = JSON.parse(getMeta('proactiveAuditLogJson', '[]'));
+      return Array.isArray(parsed) ? parsed.map(e => normalizeAuditDecisionEntry(e)).slice(0, 40) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const appendProactiveAudit = (entry, nowIso = new Date().toISOString()) => {
+    const norm = normalizeAuditDecisionEntry(entry);
+    const next = [norm, ...getProactiveAuditLog()].slice(0, 40);
+    setMeta('proactiveAuditLogJson', JSON.stringify(next), nowIso);
+    return { entry: norm, auditLog: next };
   };
 
   const getSigningSecret = () => {
@@ -844,13 +906,51 @@ export function createLocalEdgeRouter({
         isAutonomous: true,
         onSettled: ({ fullText, toolCalls = [], error = '' }) => {
           const settledAt = new Date().toISOString();
+          const settledMs = Date.now();
           db.prepare('UPDATE routines SET last_status = ?, updated_at = ? WHERE id = ?').run(
             error ? 'error' : 'done',
             settledAt,
             r.id
           );
           if (!error) {
-            if (fullText) {
+            const cal = getProactiveCalibration();
+            const audit = getProactiveAuditLog();
+            const recentHashes = audit.slice(0, 10).map(a => a.contentHash).filter(Boolean);
+            const findingHash = fullText ? createDecisionHash(fullText) : '';
+            const focusState = cal.dndEnabled ? 'dnd' : 'idle';
+            const deliver = shouldDeliverRoutineResult(r.notify_mode, fullText, toolCalls, {
+              focusState,
+              recentHashes,
+              findingHash,
+            });
+            const posdp = deliver
+              ? evaluateProactiveIntervention({
+                  candidate: {
+                    id: `rtn:${r.id}`,
+                    title: r.title,
+                    topicKey: r.topic_scope || r.id,
+                    expectedUtility: toolCalls.length > 0 ? 0.82 : 0.72,
+                    confidence: 0.9,
+                    cooldownHours: 4,
+                    deliverableToOutbox: true,
+                    contentHash: findingHash,
+                  },
+                  focusState,
+                  calibration: cal,
+                  recentDecisions: audit,
+                  nowMs: settledMs,
+                })
+              : {
+                  decision: 'ABSTAIN',
+                  netValue: -0.1,
+                  expectedUtility: 0.2,
+                  interruptionCost: 0,
+                  optionValueOfWaiting: 0,
+                  staleReason: /^abstain/i.test(String(fullText || '').trim()) ? 'strategic_inaction' : 'empty_or_duplicate',
+                  rationale: 'Routine abstained from interrupting user (no new actionable findings).',
+                };
+
+            if (deliver && fullText) {
               addOutboxItem({
                 kind: 'routine',
                 title: `Routine: ${r.title}`,
@@ -862,7 +962,7 @@ export function createLocalEdgeRouter({
                 priority: 'normal',
               });
             }
-            if (shouldDeliverRoutineResult(r.notify_mode, fullText, toolCalls)) {
+            if (deliver && posdp.decision === 'INTERVENE_NOW') {
               addNotification({
                 kind: 'routine',
                 threadId,
@@ -870,6 +970,23 @@ export function createLocalEdgeRouter({
                 body: fullText.slice(0, 140).replace(/\s+/g, ' ') || 'Autonomous study run finished.',
               });
             }
+            appendProactiveAudit({
+              candidateId: `rtn:${r.id}`,
+              title: `Routine: ${r.title}`,
+              source: 'routine',
+              focusState,
+              decision: posdp.decision,
+              netValue: posdp.netValue,
+              expectedUtility: posdp.expectedUtility,
+              interruptionCost: posdp.interruptionCost,
+              optionValueOfWaiting: posdp.optionValueOfWaiting,
+              staleReason: posdp.staleReason,
+              rationale: posdp.rationale,
+              contentHash: findingHash,
+              createdAt: settledAt,
+              createdAtMs: settledMs,
+            }, settledAt);
+            emitBroadcast({ type: 'proactive_updated' });
           } else if (error) {
             addNotification({
               kind: 'worker_error',
@@ -982,6 +1099,11 @@ export function createLocalEdgeRouter({
       followups: listFollowups({ status: 'pending', limit: 30 }),
       companionNode: getLocalNodeStatus(),
       quota: getQuotaSummary(),
+      proactivity: {
+        calibration: getProactiveCalibration(),
+        intentions: getProspectiveIntentions(),
+        auditLog: getProactiveAuditLog(),
+      },
       vaultConnected: false,
     };
   };
@@ -1756,6 +1878,116 @@ export function createLocalEdgeRouter({
   router.post('/node/validate-command', requireAuth, (req, res) => {
     const cmd = String(req.body?.command || '');
     res.json(validateLocalNodeCommand(cmd));
+  });
+
+  // -------------------------------------------------------------------------
+  // Proactive Policy, Prospective Memory & 3T Calibration Routes
+  // -------------------------------------------------------------------------
+  router.get('/proactive', requireAuth, (_req, res) => {
+    res.json({
+      ok: true,
+      calibration: getProactiveCalibration(),
+      intentions: getProspectiveIntentions(),
+      auditLog: getProactiveAuditLog(),
+    });
+  });
+
+  router.post('/proactive/intentions', requireAuth, (req, res) => {
+    const raw = req.body && typeof req.body === 'object' ? req.body : {};
+    const nowIso = new Date().toISOString();
+    const item = normalizeProspectiveIntention(raw);
+    const existing = getProspectiveIntentions().filter(x => x.id !== item.id);
+    const intentions = saveProspectiveIntentions([item, ...existing], nowIso);
+    bumpRevision(nowIso);
+    emitBroadcast({ type: 'proactive_updated' });
+    res.status(201).json({ ok: true, intention: item, intentions });
+  });
+
+  router.delete('/proactive/intentions/:id', requireAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const nowIso = new Date().toISOString();
+    const intentions = saveProspectiveIntentions(getProspectiveIntentions().filter(x => x.id !== id), nowIso);
+    bumpRevision(nowIso);
+    emitBroadcast({ type: 'proactive_updated' });
+    res.json({ ok: true, deleted: true, intentions });
+  });
+
+  router.post('/proactive/feedback', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    let nextCal = getProactiveCalibration();
+    if (typeof body.dndEnabled === 'boolean') nextCal.dndEnabled = body.dndEnabled;
+    if (body.posture) nextCal.posture = String(body.posture);
+    if (body.outcome) {
+      nextCal = recordInterventionFeedback(nextCal, body.outcome, nowMs);
+    }
+    const calibration = saveProactiveCalibration(nextCal, nowIso);
+    if (body.auditEntry && typeof body.auditEntry === 'object') {
+      appendProactiveAudit(body.auditEntry, nowIso);
+    }
+    bumpRevision(nowIso);
+    emitBroadcast({ type: 'proactive_updated' });
+    res.json({ ok: true, calibration, auditLog: getProactiveAuditLog() });
+  });
+
+  router.post('/proactive/replay', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const intention = body.intention || getProspectiveIntentions().find(x => x.id === body.intentionId);
+    if (!intention) return res.status(404).json({ error: 'Intention not found' });
+    const replay = runHistoricalReplayCheck(intention, body.studyState || {});
+    res.json({ ok: true, replay });
+  });
+
+  router.post('/proactive/evaluate', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const calibration = getProactiveCalibration();
+    const intentions = getProspectiveIntentions();
+    const recentDecisions = getProactiveAuditLog();
+    const evaluation = evaluateProspectiveIntentions({
+      intentions,
+      studyState: body.studyState || {},
+      focusState: String(body.focusState || 'idle'),
+      calibration,
+      recentDecisions,
+      nowMs,
+    });
+
+    let auditLog = recentDecisions;
+    const lead = evaluation.results[0];
+    if (lead && body.recordDecision !== false) {
+      const recorded = appendProactiveAudit({
+        candidateId: lead.intention.id,
+        title: lead.intention.title,
+        source: lead.intention.triggerType,
+        focusState: calibration.dndEnabled ? 'dnd' : String(body.focusState || 'idle'),
+        decision: lead.posdp.decision,
+        netValue: lead.posdp.netValue,
+        expectedUtility: lead.posdp.expectedUtility,
+        interruptionCost: lead.posdp.interruptionCost,
+        optionValueOfWaiting: lead.posdp.optionValueOfWaiting,
+        staleReason: lead.posdp.staleReason,
+        rationale: lead.posdp.rationale,
+        contentHash: lead.candidate.contentHash,
+        createdAt: nowIso,
+        createdAtMs: nowMs,
+      }, nowIso);
+      auditLog = recorded.auditLog;
+      if (lead.posdp.decision === 'QUEUE_OUTBOX_SILENT') {
+        addOutboxItem({
+          kind: 'followup',
+          title: `Proactive Cue: ${lead.intention.title}`,
+          summary: lead.cueMatch.evidenceSummary,
+          contentPreview: lead.intention.actionPrompt,
+          status: 'unread',
+          priority: 'normal',
+        });
+      }
+      emitBroadcast({ type: 'proactive_updated' });
+    }
+    res.json({ ok: true, evaluation, calibration, auditLog });
   });
 
   let schedulerTimer = null;

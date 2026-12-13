@@ -5,7 +5,7 @@
 
 import { escapeHtml, formatStudyRichText, stripHtmlComments } from "./studio-core.mjs";
 import { detectCrossSourceContradictions, sliceAnchorBlock } from "./search-core.mjs";
-import { isSafePreviewImageDataUrl } from "./security-core.mjs";
+import { assessMemoryPoisoningRisk, isSafePreviewImageDataUrl } from "./security-core.mjs";
 
 export const DEFAULT_MENTOR_FALLBACK = `# Banking Exam Mentor Profile (SBI PO 2027)
 1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
@@ -840,18 +840,37 @@ export function recordMemoryNotesWithProvenance({
     entries.filter(e => e.status === "quarantined").map(e => e.text.toLowerCase())
   );
 
-  const cleanNotes = [];
+  const acceptedClean = [];
+  const quarantinedNew = [];
   for (const rawNote of Array.isArray(notes) ? notes : []) {
     const clean = String(rawNote || "").replace(/^[-*•]\s*/, "").replace(/\s+/g, " ").trim().slice(0, 320);
     if (clean.length < 4) continue;
     const norm = clean.toLowerCase();
     if (approvedSet.has(norm) || pendingSet.has(norm)) continue;
-    if (tainted) pendingSet.add(norm);
-    else approvedSet.add(norm);
-    cleanNotes.push(clean);
+    const memGuard = assessMemoryPoisoningRisk(clean, { existingMemory, tainted });
+    if (memGuard.quarantine) {
+      pendingSet.add(norm);
+      const reasonStr = memGuard.reasons.length
+        ? memGuard.reasons.join("; ")
+        : (taintedReason || "Turn ingested external web/connector data");
+      quarantinedNew.push({
+        id: makeThreadUid("mem"),
+        text: clean,
+        sourceThreadId: String(sourceThreadId || "").slice(0, 80),
+        sourceTitle: String(sourceTitle || "").slice(0, 96),
+        sourceRole: String(sourceRole || "worker").slice(0, 24),
+        taintedByExternalTool: Boolean(tainted || memGuard.riskScore >= 2),
+        taintedReason: String(taintedReason || reasonStr).replace(/[<>]/g, "").slice(0, 180),
+        status: "quarantined",
+        createdAt: nowIso,
+      });
+    } else {
+      approvedSet.add(norm);
+      acceptedClean.push(clean);
+    }
   }
 
-  if (!cleanNotes.length) {
+  if (!acceptedClean.length && !quarantinedNew.length) {
     return {
       projectMemory: String(existingMemory || ""),
       memoryEntries: entries,
@@ -860,29 +879,25 @@ export function recordMemoryNotesWithProvenance({
     };
   }
 
-  let nextMemory = String(existingMemory || "");
-  if (!tainted) {
-    nextMemory = mergeProjectMemory(nextMemory, cleanNotes);
-  }
-
-  const newEntries = cleanNotes.map(text => ({
+  const nextMemory = acceptedClean.length ? mergeProjectMemory(String(existingMemory || ""), acceptedClean) : String(existingMemory || "");
+  const approvedNew = acceptedClean.map(text => ({
     id: makeThreadUid("mem"),
     text,
     sourceThreadId: String(sourceThreadId || "").slice(0, 80),
     sourceTitle: String(sourceTitle || "").slice(0, 96),
     sourceRole: String(sourceRole || "worker").slice(0, 24),
-    taintedByExternalTool: Boolean(tainted),
-    taintedReason: tainted ? String(taintedReason || "Turn ingested external web/connector data").replace(/[<>]/g, "").slice(0, 180) : "",
-    status: tainted ? "quarantined" : "approved",
+    taintedByExternalTool: false,
+    taintedReason: "",
+    status: "approved",
     createdAt: nowIso,
   }));
 
-  const combinedEntries = normalizeMemoryEntries([...newEntries, ...entries], 80);
+  const combinedEntries = normalizeMemoryEntries([...approvedNew, ...quarantinedNew, ...entries], 80);
   return {
     projectMemory: nextMemory,
     memoryEntries: combinedEntries,
-    addedApprovedCount: tainted ? 0 : newEntries.length,
-    addedQuarantinedCount: tainted ? newEntries.length : 0,
+    addedApprovedCount: approvedNew.length,
+    addedQuarantinedCount: quarantinedNew.length,
   };
 }
 
@@ -2548,7 +2563,9 @@ export function buildToolInstructionsSection(role = "worker") {
     "- You have persistent Cloud Workspace `/workspace` tools (`vm_list_files`, `vm_read_file`, `vm_write_file`, `vm_edit_file`, `vm_exec`) that save scripts, study notes, datasets, and reports across turns and autonomous routines even when tabs are closed.",
     "- When you have 5-slot Google Workspace tools (`ws_*` for Calendar, Gmail, Drive, Tasks across `reasoning`, `maths`, `english`, `ga`, `misc`) or live web tools (`web_browse_extract`, `web_interactive_step`), read operations run automatically; external write actions (`ws_calendar_create_event`, `ws_gmail_create_draft`, `ws_gmail_send_draft`, `ws_drive_save_note`, `ws_tasks_upsert`, `web_interactive_step`) pause for explicit user approval first.",
     "- When a KB tool returns `[S#]`, Workspace returns a source, or `web_browse_extract` returns `[W#]`, cite that exact `[S#]` / `[W#]` marker inline in your answer.",
-    "- Keep tool calls focused and verify calculations and saved files cleanly before synthesizing a crisp, exam-focused answer.",
+    "- Proactive Timing & Strategic Inaction: In background routines or check-ins, if there are no new weak topics, no overdue revisions, and no fresh actionable updates beyond what was already handled, start your reply with `ABSTAIN:` followed by a 1-line reason so the student is not interrupted unnecessarily.",
+    "- Learn-to-Ask Uncertainty Calibration: Only emit `<kb-wait ...>` when ambiguity materially changes a high-cost deliverable or requires private student preference (e.g., exam target vs. speed drill). For reversible lookups or minor defaults, state your assumption briefly and proceed cleanly.",
+    "- Keep tool reasoning direct and concise during time-sensitive checks so answers arrive while context is fresh.",
   ];
   if (role === "coordinator") {
     lines.push("- In Coordinator or Synthesis mode, prefer `search_kb_hybrid` with `intent: \"synth_verify\"` when verifying factual claims, resolving conflicting figures across sources, or checking missing sub-topics.");
@@ -3840,6 +3857,12 @@ export function resolveEdgeApiEndpoints(rawRelayUrl = "", locationOrigin = "") {
     vaultTracksUrl: `${origin}/api/edge/vault/tracks`,
     mcpConnectorsUrl: `${origin}/api/edge/mcp/connectors`,
     mcpRefreshUrl: id => `${origin}/api/edge/mcp/connectors/${encodeURIComponent(String(id || ""))}/refresh`,
+    mcpToggleUrl: id => `${origin}/api/edge/mcp/connectors/${encodeURIComponent(String(id || ""))}/toggle`,
+    mcpDeleteUrl: id => `${origin}/api/edge/mcp/connectors/${encodeURIComponent(String(id || ""))}`,
+    mcpAttestUrl: id => `${origin}/api/edge/mcp/connectors/${encodeURIComponent(String(id || ""))}/attest`,
+    mcpExtensionPolicyUrl: id => `${origin}/api/edge/mcp/connectors/${encodeURIComponent(String(id || ""))}/extension-policy`,
+    mcpTasksUrl: id => `${origin}/api/edge/mcp/tasks${id ? `?serverId=${encodeURIComponent(String(id))}` : ""}`,
+    mcpCancelTaskUrl: taskId => `${origin}/api/edge/mcp/tasks/${encodeURIComponent(String(taskId || ""))}/cancel`,
     mcpReadResourceUrl: `${origin}/api/edge/mcp/resources/read`,
     jobResolveToolUrl: jobId => `${origin}/api/edge/jobs/${encodeURIComponent(String(jobId || ""))}/resolve-tool`,
     jobsUrl: `${origin}/api/project/jobs`,

@@ -56,6 +56,18 @@
       <div class="tabs hidden" id="examTabs" style="margin-bottom:0;"></div>
     </div>
 
+    <div id="proactiveNudgeBar" class="card proactive-nudge-bar hidden" role="region" aria-label="Proactive study suggestion">
+      <div class="proactive-nudge-main">
+        <strong id="proactiveNudgeTitle">Proactive Study Suggestion</strong>
+        <div class="meta" id="proactiveNudgeSummary"></div>
+      </div>
+      <div class="btns">
+        <button type="button" class="primary-btn" id="proactiveNudgeAcceptBtn">Open Drill</button>
+        <button type="button" class="batch-btn" id="proactiveNudgeOutboxBtn">Send to Outbox</button>
+        <button type="button" class="batch-btn" id="proactiveNudgeDismissBtn">Dismiss</button>
+      </div>
+    </div>
+
     <section id="view-packs">
       <input class="search" id="searchBox" type="search" placeholder="Filter topics, chapters, or sessions..." aria-label="Filter packs and topics" />
       <div class="tabs" id="subjectTabs"></div>
@@ -228,6 +240,7 @@
             <div>
               <strong>Connectors &amp; MCP Servers</strong>
               <div class="meta tabular" id="tutorMcpSummary">Loading active MCP connectors...</div>
+              <div class="meta tabular" id="tutorMcpSecuritySummary"></div>
             </div>
             <div class="btns">
               <button type="button" class="batch-btn" id="tutorMcpToggleAddBtn" aria-expanded="false" aria-controls="tutorMcpAddForm">+ Add Connector</button>
@@ -235,6 +248,137 @@
             </div>
           </div>
           <div class="tutor-mcp-list" id="tutorMcpList"></div>
+          <div class="tutor-mcp-inspector hidden" id="tutorMcpInspectorDrawer" role="region" aria-label="MCP Connector Security and Reliability Inspector">
+            <div class="tutor-mcp-inspector-head">
+              <div>
+                <strong id="tutorMcpInspectorTitle">Connector Inspector</strong>
+                <div class="meta tabular" id="tutorMcpInspectorMeta"></div>
+              </div>
+              <div class="btns">
+                <button type="button" class="good-btn hidden" id="tutorMcpInspectorAttestBtn">Trust Manifest</button>
+                <button type="button" class="batch-btn" id="tutorMcpInspectorCloseBtn">Close</button>
+              </div>
+            </div>
+            <div class="seg-control tutor-mcp-inspector-tabs" role="tablist" aria-label="Inspector view">
+              <button type="button" class="seg-btn active" id="tutorMcpTabSecurityBtn" role="tab" aria-selected="true" data-mcp-tab="security">Security Audit</button>
+              <button type="button" class="seg-btn" id="tutorMcpTabReliabilityBtn" role="tab" aria-selected="false" data-mcp-tab="reliability">Reliability &amp; Benchmarks</button>
+              <button type="button" class="seg-btn" id="tutorMcpTabDesignBtn" role="tab" aria-selected="false" data-mcp-tab="design">Tool Design &amp; Protocol</button>
+              <button type="button" class="seg-btn" id="tutorMcpTabRoutingBtn" role="tab" aria-selected="false" data-mcp-tab="routing">Discovery &amp; Routing</button>
+            </div>
+            <div id="tutorMcpSecurityPane" class="tutor-mcp-pane" role="tabpanel" aria-labelledby="tutorMcpTabSecurityBtn">
+              <div class="tutor-mcp-inspector-findings" id="tutorMcpInspectorFindings"></div>
+              <div class="tutor-mcp-inspector-tools" id="tutorMcpInspectorTools"></div>
+              <div class="tutor-mcp-guard-box">
+                <div class="tutor-mcp-guard-head">
+                  <strong>Pre-Call Guard Check (ShieldMCP &amp; Intent-Bound Auth)</strong>
+                  <div class="btns">
+                    <button type="button" class="batch-btn" data-guard-preset="clean">Clean Args</button>
+                    <button type="button" class="batch-btn" data-guard-preset="traversal">Path Traversal Probe</button>
+                    <button type="button" class="batch-btn" data-guard-preset="secret">API Key Leak Probe</button>
+                  </div>
+                </div>
+                <div class="tutor-mcp-guard-grid">
+                  <select id="tutorMcpGuardToolSelect" aria-label="Select MCP tool for guard check"></select>
+                  <input type="text" id="tutorMcpGuardIntentInput" placeholder="User turn intent (e.g., Summarize RBI notice)" aria-label="User turn intent" />
+                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpGuardTaintedCheck" /> Tainted external context</label>
+                </div>
+                <textarea id="tutorMcpGuardArgsInput" rows="2" aria-label="Tool call JSON arguments" placeholder='{"subject": "Quant"}'></textarea>
+                <div class="tutor-mcp-guard-foot">
+                  <div class="meta tabular" id="tutorMcpGuardResult" role="status" aria-live="polite">Select a tool and arguments to verify ShieldMCP, DLP, AttestMCP, and SEMFW rules.</div>
+                  <button type="button" class="primary-btn" id="tutorMcpGuardRunBtn">Run Guard Check</button>
+                </div>
+              </div>
+            </div>
+            <div id="tutorMcpReliabilityPane" class="tutor-mcp-pane hidden" role="tabpanel" aria-labelledby="tutorMcpTabReliabilityBtn">
+              <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpTelemetryGrid"></div>
+              <div class="tutor-mcp-fault-row">
+                <div class="tutor-mcp-fault-copy">
+                  <strong>MCP-Injector Fault Drill</strong>
+                  <span class="meta tabular" id="tutorMcpFaultStatus">Normal execution (no synthetic fault armed)</span>
+                </div>
+                <div class="tutor-mcp-fault-controls">
+                  <select id="tutorMcpFaultModeSelect" aria-label="Select MCP-Injector fault profile"></select>
+                  <button type="button" class="batch-btn" id="tutorMcpApplyFaultBtn">Apply Fault Mode</button>
+                </div>
+              </div>
+              <div class="tutor-mcp-eval-bar">
+                <select id="tutorMcpEvalSuiteSelect" aria-label="Select benchmark suite"></select>
+                <button type="button" class="primary-btn" id="tutorMcpRunEvalBtn">Run Reliability Benchmark</button>
+              </div>
+              <div class="meta tabular" id="tutorMcpEvalSummary" role="status" aria-live="polite">Run a deterministic benchmark across grounded execution, MCP-Injector faults, policy compliance, and latency overhead.</div>
+              <div class="tutor-mcp-eval-dims tabular" id="tutorMcpEvalDimensions"></div>
+              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpEvalCases"></div>
+            </div>
+            <div id="tutorMcpDesignPane" class="tutor-mcp-pane hidden" role="tabpanel" aria-labelledby="tutorMcpTabDesignBtn">
+              <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpDesignKpis"></div>
+              <div class="tutor-mcp-design-row">
+                <div class="tutor-mcp-fault-copy">
+                  <strong>Interface Granularity &amp; Schema Augmentation</strong>
+                  <span class="meta tabular" id="tutorMcpDesignStatus">Analyzing tool descriptions, schema richness, and MCP-GRANITE surface...</span>
+                </div>
+                <div class="tutor-mcp-design-controls">
+                  <select id="tutorMcpDesignProfileSelect" aria-label="Select MCP-GRANITE interface profile"></select>
+                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpDesignAugmentCheck" /> Auto-Augment Schemas</label>
+                  <button type="button" class="primary-btn" id="tutorMcpApplyDesignBtn">Apply Interface Policy</button>
+                </div>
+              </div>
+              <div class="meta tabular" id="tutorMcpProtocolCapSummary"></div>
+              <div class="tutor-mcp-design-row" id="tutorMcpProtocolExtRow">
+                <div class="tutor-mcp-fault-copy">
+                  <strong>MCP 2026-07-28 Extensions &amp; Async Tasks</strong>
+                  <span class="meta tabular" id="tutorMcpExtStatus">Stateless core ready · Async tasks polling ready · Sandboxed MCP Apps locked until attested</span>
+                </div>
+                <div class="tutor-mcp-design-controls">
+                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpAppsOptInCheck" /> Sandboxed MCP Apps (Opt-In, Attested)</label>
+                  <button type="button" class="batch-btn" id="tutorMcpRefreshTasksBtn">Refresh Tasks</button>
+                </div>
+              </div>
+              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpAsyncTaskList"></div>
+              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpDesignToolList"></div>
+            </div>
+            <div id="tutorMcpRoutingPane" class="tutor-mcp-pane hidden" role="tabpanel" aria-labelledby="tutorMcpTabRoutingBtn">
+              <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpRoutingKpis"></div>
+              <div class="tutor-mcp-design-row">
+                <div class="tutor-mcp-fault-copy">
+                  <strong>Dynamic RAG-MCP &amp; Federated Routing Policy</strong>
+                  <span class="meta tabular" id="tutorMcpRoutingStatus">Static All — exposing all active connector tools up to the 16-tool turn cap.</span>
+                </div>
+                <div class="tutor-mcp-design-controls">
+                  <select id="tutorMcpRoutingModeSelect" aria-label="Select ecosystem routing mode"></select>
+                  <select id="tutorMcpRoutingTopKSelect" aria-label="Select RAG-MCP Top-K tool limit">
+                    <option value="2">Top-2 tools</option>
+                    <option value="4">Top-4 tools</option>
+                    <option value="6" selected>Top-6 tools</option>
+                    <option value="8">Top-8 tools</option>
+                    <option value="12">Top-12 tools</option>
+                  </select>
+                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingDedupeCheck" /> Dedupe Collisions</label>
+                  <button type="button" class="primary-btn" id="tutorMcpApplyRoutingBtn">Apply Routing Policy</button>
+                </div>
+              </div>
+              <div class="tutor-mcp-guard-box">
+                <div class="tutor-mcp-guard-head">
+                  <strong>Live RAG-MCP Intent &amp; Resource Discovery Probe</strong>
+                  <div class="btns">
+                    <button type="button" class="batch-btn" data-route-preset="mock">Mock Review</button>
+                    <button type="button" class="batch-btn" data-route-preset="routine">Study Routine</button>
+                    <button type="button" class="batch-btn" data-route-preset="radar">Weak Radar</button>
+                  </div>
+                </div>
+                <div class="tutor-mcp-routing-probe-row">
+                  <input type="text" id="tutorMcpRouteProbeInput" placeholder="Enter turn intent (e.g., Review Quant mock scorecards and log marks)" aria-label="Turn intent query for RAG-MCP simulation" />
+                  <select id="tutorMcpRouteProbeRoleSelect" aria-label="Select target agent role">
+                    <option value="worker">Worker Thread</option>
+                    <option value="coordinator">Coordinator</option>
+                    <option value="side">/btw Side Thread</option>
+                  </select>
+                  <button type="button" class="primary-btn" id="tutorMcpRouteProbeBtn">Simulate Route</button>
+                </div>
+                <div class="meta tabular" id="tutorMcpRouteProbeSummary" role="status" aria-live="polite">Simulate an intent query to inspect cross-server RAG-MCP ranking, matched resources, and declaration token savings.</div>
+              </div>
+              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpRoutingResults"></div>
+            </div>
+          </div>
           <form class="tutor-mcp-add-form hidden" id="tutorMcpAddForm">
             <div class="tutor-mcp-form-grid">
               <input type="text" id="tutorMcpNameInput" maxlength="64" placeholder="Connector Name (e.g. Anki Vault MCP)" aria-label="MCP Connector name" />
@@ -773,6 +917,72 @@
           </div>
         </div>
         <div id="tasksFollowupsList"></div>
+      </div>
+
+      <div id="tasksProactiveBlock">
+        <div class="duet-section-head">
+          <div>
+            <div class="section-title">Proactive Policy &amp; Prospective Memory</div>
+            <div class="duet-card-meta-line tabular" id="tasksProactiveSummaryMeta">Focus: idle · Trust: 78% · Sensitivity: 1.00x</div>
+          </div>
+          <div class="btns">
+            <select id="tasksProactivePostureSelect" aria-label="Proactive interruption posture">
+              <option value="conservative">Conservative</option>
+              <option value="balanced" selected>Balanced</option>
+              <option value="active">Active Coach</option>
+            </select>
+            <button type="button" class="batch-btn" id="tasksProactiveDndBtn" aria-pressed="false">Deep Focus: Off</button>
+            <button type="button" class="batch-btn" id="tasksProactiveEvaluateBtn">Evaluate Cues Now</button>
+            <button type="button" class="batch-btn" id="tasksProactiveNewBtn" aria-expanded="false">+ New Intention</button>
+          </div>
+        </div>
+        <div id="tasksProactiveForm" class="card hidden">
+          <div class="make-form-grid">
+            <div>
+              <label class="meta" for="tasksIntentionTitleInput"><strong>Intention Title</strong></label>
+              <input type="text" id="tasksIntentionTitleInput" maxlength="120" placeholder="e.g. Quant Ratio &amp; DI Remediation" />
+            </div>
+            <div>
+              <label class="meta" for="tasksIntentionTriggerSelect"><strong>Trigger Type</strong></label>
+              <select id="tasksIntentionTriggerSelect">
+                <option value="error_recurrence">Error Recurrence</option>
+                <option value="topic_idle_decay">Topic Idle Decay</option>
+                <option value="mock_score_drop">Mock Score Drop</option>
+                <option value="schedule_gap">Schedule Gap</option>
+                <option value="horizontal_link">Horizontal Cross-Link</option>
+              </select>
+            </div>
+            <div>
+              <label class="meta" for="tasksIntentionSubjectInput"><strong>Subject Scope</strong></label>
+              <input type="text" id="tasksIntentionSubjectInput" maxlength="48" placeholder="Quant / Reasoning / Mixed" />
+            </div>
+            <div>
+              <label class="meta" for="tasksIntentionPatternInput"><strong>Topic Pattern (Regex/Words)</strong></label>
+              <input type="text" id="tasksIntentionPatternInput" maxlength="160" placeholder="e.g. ratio|di|percentage" />
+            </div>
+            <div>
+              <label class="meta" for="tasksIntentionThresholdInput"><strong>Threshold (Count / %ile)</strong></label>
+              <input type="number" id="tasksIntentionThresholdInput" min="1" max="100" value="2" />
+            </div>
+            <div>
+              <label class="meta" for="tasksIntentionCooldownInput"><strong>Cooldown (Hours)</strong></label>
+              <input type="number" id="tasksIntentionCooldownInput" min="1" max="168" value="12" />
+            </div>
+          </div>
+          <label class="meta" for="tasksIntentionPromptInput"><strong>Cue Action Prompt</strong></label>
+          <textarea id="tasksIntentionPromptInput" rows="2" placeholder="What drill or review should trigger when cue conditions align?"></textarea>
+          <div class="duet-form-foot">
+            <span class="meta hidden" id="tasksProactiveFormNotice" role="status" aria-live="polite"></span>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="tasksIntentionReplayDraftBtn">Replay History</button>
+              <button type="button" class="batch-btn" id="tasksIntentionCancelBtn">Cancel</button>
+              <button type="button" class="good-btn" id="tasksIntentionSaveBtn">Save Intention</button>
+            </div>
+          </div>
+        </div>
+        <div id="tasksProactiveIntentionsList"></div>
+        <div class="section-title proactive-audit-heading">POSDP Intervention &amp; Abstention Audit</div>
+        <div id="tasksProactiveAuditList"></div>
       </div>
 
       <div id="tasksAlertsBlock">
