@@ -705,5 +705,176 @@ test("server-edge: Standing Rules CRUD, hard-block 403 enforcement, taint suspen
   }
 });
 
+test("server-edge: encrypted Workspace token vault, autonomous routine hydration, zero secret leakage, and 401 expiry notification", async () => {
+  const dispatched = [];
+  const events = [];
+  const ctx = await startTestApp({
+    hasGeminiKeys: () => true,
+    onBroadcast: evt => events.push(evt),
+    dispatchBackgroundTurn: payload => {
+      dispatched.push(payload);
+      return { jobId: `job-vault-${dispatched.length}` };
+    },
+    fetchImpl: async (url, init = {}) => {
+      // Mock Google Workspace endpoint: 401 unauthorized to verify authExpired detection
+      if (String(url).includes("googleapis.com")) {
+        return new Response(JSON.stringify({
+          error: { code: 401, message: "Invalid Credentials: token has been expired or revoked" }
+        }), { status: 401, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 200 });
+    },
+  });
+
+  try {
+    const boot = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({ passcode: "vault-edge-pass-2027", label: "DevLab" }),
+    });
+    assert.equal(boot.status, 201);
+    const cookieHeader = extractCookieValue(boot.headers.get("set-cookie") || "");
+    const headers = { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin };
+
+    // 1. Unauthenticated or cross-origin access rejected
+    const unauthPost = await fetch(`${ctx.baseUrl}/workspace/tokens`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ slot: "maths", accessToken: "ya29.unauth-token-12345678" }),
+    });
+    assert.equal(unauthPost.status, 401);
+
+    const evilOriginPost = await fetch(`${ctx.baseUrl}/workspace/tokens`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: "https://evil.attacker.com" },
+      body: JSON.stringify({ slot: "maths", accessToken: "ya29.evil-token-12345678" }),
+    });
+    assert.equal(evilOriginPost.status, 403);
+
+    // 2. Authenticated POST /workspace/tokens stores encrypted token
+    const postRes = await fetch(`${ctx.baseUrl}/workspace/tokens`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        syncDigest: false,
+        slots: [
+          {
+            slot: "maths",
+            accessToken: "ya29.maths-vaulted-token-abcdef123456",
+            expiresInSec: 3500,
+            email: "maths.prof@gmail.com",
+            displayName: "Maths Professor",
+          },
+          {
+            slot: "english",
+            accessToken: "ya29.english-vaulted-token-ghijkl789012",
+            expiresInSec: 3500,
+            email: "english.prof@gmail.com",
+            displayName: "English Professor",
+          },
+        ],
+      }),
+    });
+    assert.equal(postRes.status, 200);
+    const postJson = await postRes.json();
+    assert.equal(postJson.ok, true);
+    assert.deepEqual(postJson.updatedSlots, ["maths", "english"]);
+
+    // 3. Status endpoint and state endpoint NEVER expose accessToken
+    const statusRes = await fetch(`${ctx.baseUrl}/workspace/tokens/status`, {
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(statusRes.status, 200);
+    const statusJson = await statusRes.json();
+    const rawStatusText = JSON.stringify(statusJson);
+    assert.equal(rawStatusText.includes("ya29.maths-vaulted"), false);
+    assert.equal(rawStatusText.includes("ya29.english-vaulted"), false);
+    assert.equal(rawStatusText.includes("accessToken"), false);
+
+    const mathsSlot = statusJson.slots.find(s => s.slot === "maths");
+    assert.equal(mathsSlot.connected, true);
+    assert.equal(mathsSlot.vaultBacked, true);
+    assert.equal(mathsSlot.email, "maths.prof@gmail.com");
+
+    const stateRes = await fetch(`${ctx.baseUrl}/state`, {
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(stateRes.status, 200);
+    const stateJson = await stateRes.json();
+    const rawStateText = JSON.stringify(stateJson);
+    assert.equal(rawStateText.includes("ya29.maths-vaulted"), false);
+    assert.ok(Array.isArray(stateJson.workspaceVault));
+    assert.equal(stateJson.workspaceVault.find(s => s.slot === "maths")?.connected, true);
+
+    // 4. Inspect raw SQLite table: must be encrypted ciphertext enc:v1:
+    const metaRow = ctx.edge.db.prepare("SELECT value FROM workspace_meta WHERE key = ?").get("workspaceTokenVaultEnc");
+    assert.ok(metaRow?.value);
+    assert.match(metaRow.value, /^enc:v1:/);
+    assert.equal(metaRow.value.includes("ya29.maths-vaulted"), false);
+
+    // 5. Create a routine and trigger it without any HTTP headers -> vault tokens must hydrate into background turn
+    const createR = await fetch(`${ctx.baseUrl}/routines`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Autonomous Quant Sync",
+        scheduleKind: "daily",
+        scheduleValue: "09:00",
+        targetRole: "quant",
+        goalPrompt: "Analyze quant blocks.",
+      }),
+    });
+    assert.equal(createR.status, 201);
+    const { routine } = await createR.json();
+
+    const runRes = await fetch(`${ctx.baseUrl}/routines/${routine.id}/run`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader, Origin: ctx.origin },
+      // Notice: NO X-Google-Workspace-Tokens header sent!
+    });
+    assert.equal(runRes.status, 202);
+    assert.equal(dispatched.length, 1);
+    assert.equal(dispatched[0].workspaceTokens?.maths, "ya29.maths-vaulted-token-abcdef123456");
+    assert.equal(dispatched[0].workspaceTokens?.english, "ya29.english-vaulted-token-ghijkl789012");
+
+    // 6. Test sync-digest with mock Google 401 -> automatically marks expired and dispatches workspace_auth_expired notification
+    const syncDigRes = await fetch(`${ctx.baseUrl}/workspace/sync-digest`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ force: true }),
+    });
+    assert.equal(syncDigRes.status, 200);
+
+    const statusAfter401 = await (await fetch(`${ctx.baseUrl}/workspace/tokens/status`, {
+      headers: { Cookie: cookieHeader },
+    })).json();
+    const mathsAfter401 = statusAfter401.slots.find(s => s.slot === "maths");
+    assert.equal(mathsAfter401.connected, false);
+    assert.equal(mathsAfter401.needsReconnect, true);
+    assert.equal(mathsAfter401.email, "maths.prof@gmail.com");
+
+    const stateAfter401 = await (await fetch(`${ctx.baseUrl}/state`, {
+      headers: { Cookie: cookieHeader },
+    })).json();
+    const notif = stateAfter401.notifications.find(n => n.kind === "workspace_auth_expired");
+    assert.ok(notif, "Expected workspace_auth_expired notification");
+    assert.match(notif.title, /Reconnect Google Workspace/);
+
+    // 7. DELETE /workspace/tokens/:slot removes slot
+    const delRes = await fetch(`${ctx.baseUrl}/workspace/tokens/english`, {
+      method: "DELETE",
+      headers: { Cookie: cookieHeader, Origin: ctx.origin },
+    });
+    assert.equal(delRes.status, 200);
+    const delJson = await delRes.json();
+    assert.equal(delJson.removed, true);
+    const engAfterDel = delJson.slots.find(s => s.slot === "english");
+    assert.equal(engAfterDel.connected, false);
+    assert.equal(engAfterDel.vaultBacked, false);
+  } finally {
+    await ctx.close();
+  }
+});
+
 
 

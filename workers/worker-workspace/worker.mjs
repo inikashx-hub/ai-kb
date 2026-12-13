@@ -71,6 +71,7 @@ import {
 import {
   WORKSPACE_OAUTH_SCOPES,
   WORKSPACE_SLOTS,
+  buildScheduleDigest,
   buildWorkspaceWriteApprovalRequest,
   executeMorningBriefSync,
   executeWorkspaceProxyAction,
@@ -166,6 +167,19 @@ import {
   parseDomainPackImport,
   validateDomainPackCandidate,
 } from "../../web/lib/domain-packs-core.mjs";
+import {
+  createEmptyWorkspaceVault,
+  markVaultSlotExpired,
+  markVaultSlotExpiringNotified,
+  mergeWorkspaceTokenMaps,
+  normalizeWorkspaceVaultStore,
+  removeVaultSlotRecord,
+  resolveActiveVaultTokensForPack,
+  sanitizeAccessToken,
+  sanitizeVaultPackId,
+  summarizeVaultSlotStatuses,
+  upsertVaultSlotRecords,
+} from "../../web/lib/workspace-vault-core.mjs";
 
 const DEFAULT_PRIMARY_TEXT_MODEL = "gemini-4-hydrogen";
 const DEFAULT_FALLBACK_TEXT_MODELS = [
@@ -193,6 +207,9 @@ const MAX_JOB_TEXT_CHARS = 240_000;
 const ARTIFACT_OFFLOAD_THRESHOLD_BYTES = 10 * 1024;
 const ARTIFACT_SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
 const EDGE_BUILTIN_MCP_ID = "edge-study-vault";
+const WORKSPACE_TOKEN_VAULT_META_KEY = "workspaceTokenVaultEnc";
+const WORKSPACE_TOKEN_VAULT_B2_KEY = "workspace/token_vault.enc.json";
+const AUTO_DIGEST_STALE_MS = 15 * 60_000;
 const MCP_WRITE_VERB_RE = /^(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|log|mark|complete|archive|set|put|patch|save|modify|edit|assign|clear|revoke)(?:_|$)/i;
 const MCP_WRITE_SUFFIX_RE = /_(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|log|save|modify|edit|set|put|patch)$/i;
 
@@ -1022,10 +1039,16 @@ export class WorkspaceDO {
       packs: new Map(),
       queryVecs: new Map(),
     };
+    this.cachedWorkspaceVault = createEmptyWorkspaceVault();
+    this.workspaceVaultLoaded = false;
+    this.workspaceVaultLoadPromise = null;
+    this.autoDigestRefreshPromise = null;
+    this.lastAutoDigestAttemptMs = 0;
     this.schemaReady = false;
     if (typeof this.ctx.blockConcurrencyWhile === "function") {
       this.ctx.blockConcurrencyWhile(async () => {
         this.ensureSchema();
+        await this.loadWorkspaceVaultAsync().catch(() => {});
       });
     } else {
       this.ensureSchema();
@@ -1357,6 +1380,326 @@ export class WorkspaceDO {
     return parsed;
   }
 
+  async loadWorkspaceVaultAsync() {
+    if (this.workspaceVaultLoaded) return this.cachedWorkspaceVault;
+    if (this.workspaceVaultLoadPromise) return this.workspaceVaultLoadPromise;
+    this.workspaceVaultLoadPromise = (async () => {
+      let raw = this.getMeta(WORKSPACE_TOKEN_VAULT_META_KEY, "");
+      if (!raw) {
+        const b2Resp = await callB2Vault(this.env, WORKSPACE_TOKEN_VAULT_B2_KEY, { method: "GET" }).catch(() => null);
+        if (b2Resp?.ok) {
+          const b2Json = await b2Resp.json().catch(() => null);
+          if (typeof b2Json?.enc === "string" && isEncryptedSecretEnvelope(b2Json.enc)) {
+            raw = b2Json.enc;
+            this.setMeta(WORKSPACE_TOKEN_VAULT_META_KEY, raw);
+          }
+        }
+      }
+      if (!raw || !isEncryptedSecretEnvelope(raw)) {
+        this.cachedWorkspaceVault = createEmptyWorkspaceVault();
+        this.workspaceVaultLoaded = true;
+        return this.cachedWorkspaceVault;
+      }
+      try {
+        const sealKey = await this.getOrCreateMcpSealKey();
+        const dec = await decryptSecretPayloadAsync(raw, sealKey);
+        this.cachedWorkspaceVault = normalizeWorkspaceVaultStore(dec);
+      } catch {
+        this.cachedWorkspaceVault = createEmptyWorkspaceVault();
+      }
+      this.workspaceVaultLoaded = true;
+      return this.cachedWorkspaceVault;
+    })().finally(() => {
+      this.workspaceVaultLoadPromise = null;
+    });
+    return this.workspaceVaultLoadPromise;
+  }
+
+  async saveWorkspaceVaultAsync(nextVault, nowIso = new Date().toISOString()) {
+    const normalized = normalizeWorkspaceVaultStore(nextVault);
+    this.cachedWorkspaceVault = normalized;
+    this.workspaceVaultLoaded = true;
+    const sealKey = await this.getOrCreateMcpSealKey();
+    const sealed = await encryptSecretPayloadAsync(normalized, sealKey);
+    this.setMeta(WORKSPACE_TOKEN_VAULT_META_KEY, sealed, nowIso);
+    const b2Put = callB2Vault(this.env, WORKSPACE_TOKEN_VAULT_B2_KEY, {
+      method: "PUT",
+      body: JSON.stringify({ updatedAt: nowIso, enc: sealed }),
+      contentType: "application/json; charset=utf-8",
+    }).catch(() => {});
+    if (typeof this.ctx.waitUntil === "function") {
+      this.ctx.waitUntil(b2Put);
+    }
+    return normalized;
+  }
+
+  getWorkspaceVaultStatusesSync({ packId = "", slotDefs = null, nowMs = Date.now() } = {}) {
+    const pack = this.getActiveDomainPack(packId);
+    return summarizeVaultSlotStatuses(this.cachedWorkspaceVault, {
+      packId: pack.id,
+      slotDefs: slotDefs || pack.workspaceSlots,
+      nowMs,
+    });
+  }
+
+  async getWorkspaceVaultStatusesAsync({ packId = "", slotDefs = null, nowMs = Date.now() } = {}) {
+    await this.loadWorkspaceVaultAsync();
+    return this.getWorkspaceVaultStatusesSync({ packId, slotDefs, nowMs });
+  }
+
+  emitWorkspaceVaultBroadcast(packId = "") {
+    const pack = this.getActiveDomainPack(packId);
+    const statuses = this.getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots });
+    this.broadcast({
+      type: "workspace_vault_updated",
+      packId: pack.id,
+      statuses,
+    });
+    return statuses;
+  }
+
+  async upsertWorkspaceVaultTokensAsync(entries = [], { packId = "", slotDefs = null, nowMs = Date.now() } = {}) {
+    const vault = await this.loadWorkspaceVaultAsync();
+    const pack = this.getActiveDomainPack(packId);
+    const up = upsertVaultSlotRecords(vault, entries, {
+      packId: pack.id,
+      slotDefs: slotDefs || pack.workspaceSlots,
+      nowMs,
+    });
+    if (up.updatedSlots.length > 0) {
+      const nowIso = new Date(nowMs).toISOString();
+      await this.saveWorkspaceVaultAsync(up.vault, nowIso);
+      this.bumpRevision(nowIso);
+      const statuses = this.emitWorkspaceVaultBroadcast(pack.id);
+      return { ok: true, updatedSlots: up.updatedSlots, packId: pack.id, statuses };
+    }
+    return {
+      ok: false,
+      updatedSlots: [],
+      packId: pack.id,
+      statuses: this.getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots, nowMs }),
+    };
+  }
+
+  async markVaultedSlotExpiredAsync({
+    packId = "",
+    slot = "",
+    reason = "Google Workspace access token expired",
+    nowMs = Date.now(),
+  } = {}) {
+    const vault = await this.loadWorkspaceVaultAsync();
+    const pack = this.getActiveDomainPack(packId);
+    const res = markVaultSlotExpired(vault, {
+      packId: pack.id,
+      slot,
+      reason,
+      nowMs,
+    });
+    if (res.changed) {
+      const nowIso = new Date(nowMs).toISOString();
+      await this.saveWorkspaceVaultAsync(res.vault, nowIso);
+      this.bumpRevision(nowIso);
+      this.emitWorkspaceVaultBroadcast(pack.id);
+    }
+    if (res.shouldNotify) {
+      const slotCfg = (pack.workspaceSlots || []).find((s) => s.id === String(slot || "").trim().toLowerCase());
+      const slotLabel = slotCfg?.label || slot;
+      const acctHint = res.record?.email ? ` (${res.record.email})` : "";
+      this.addNotification({
+        kind: "workspace_auth_expired",
+        title: `Reconnect Google Workspace · ${slotLabel}`,
+        body: `${slotLabel}${acctHint} access token expired during background sync. Click Sign In → Reconnect to restore live Calendar/Gmail/Tasks access.`,
+        url: "/?mode=tutor&openWorkspaceAuth=1",
+      });
+    }
+    return {
+      ok: true,
+      changed: res.changed,
+      notified: res.shouldNotify,
+      statuses: this.getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots, nowMs }),
+    };
+  }
+
+  async deleteVaultedSlotTokenAsync({ packId = "", slot = "", nowMs = Date.now() } = {}) {
+    const vault = await this.loadWorkspaceVaultAsync();
+    const pack = this.getActiveDomainPack(packId);
+    const rem = removeVaultSlotRecord(vault, { packId: pack.id, slot, nowMs });
+    if (rem.removed) {
+      const nowIso = new Date(nowMs).toISOString();
+      await this.saveWorkspaceVaultAsync(rem.vault, nowIso);
+      this.bumpRevision(nowIso);
+    }
+    const statuses = this.emitWorkspaceVaultBroadcast(pack.id);
+    return { ok: true, removed: rem.removed, packId: pack.id, statuses };
+  }
+
+  async resolveVaultedTokensAsync({ packId = "", slotDefs = null, nowMs = Date.now() } = {}) {
+    let vault = await this.loadWorkspaceVaultAsync();
+    const pack = this.getActiveDomainPack(packId);
+    const resolved = resolveActiveVaultTokensForPack(vault, {
+      packId: pack.id,
+      slotDefs: slotDefs || pack.workspaceSlots,
+      nowMs,
+    });
+    let vaultDirty = false;
+    for (const exp of resolved.expiredSlots) {
+      const m = markVaultSlotExpired(vault, {
+        packId: pack.id,
+        slot: exp.slot,
+        reason: "Google OAuth 1h token expired",
+        nowMs,
+      });
+      if (m.changed) {
+        vault = m.vault;
+        vaultDirty = true;
+      }
+      if (m.shouldNotify) {
+        const acctHint = exp.email ? ` (${exp.email})` : "";
+        this.addNotification({
+          kind: "workspace_auth_expired",
+          title: `Reconnect Google Workspace · ${exp.label || exp.slot}`,
+          body: `${exp.label || exp.slot}${acctHint} OAuth token expired. Reconnect in Google Workspace Accounts to resume unattended sync.`,
+          url: "/?mode=tutor&openWorkspaceAuth=1",
+        });
+      }
+    }
+    for (const soon of resolved.expiringSoonSlots) {
+      const sRes = markVaultSlotExpiringNotified(vault, {
+        packId: pack.id,
+        slot: soon.slot,
+        nowMs,
+      });
+      if (sRes.changed) {
+        vault = sRes.vault;
+        vaultDirty = true;
+      }
+      if (sRes.shouldNotify) {
+        const minsLeft = Math.max(1, Math.ceil((Number(soon.ttlRemainingMs) || 0) / 60_000));
+        this.addNotification({
+          kind: "workspace_token_expiring",
+          title: `Google Token Expiring Soon · ${soon.label || soon.slot}`,
+          body: `${soon.label || soon.slot} expires in ~${minsLeft}m. Reconnect soon to keep background routines uninterrupted.`,
+          url: "/?mode=tutor&openWorkspaceAuth=1",
+        });
+      }
+    }
+    if (vaultDirty) {
+      await this.saveWorkspaceVaultAsync(vault, new Date(nowMs).toISOString());
+      this.emitWorkspaceVaultBroadcast(pack.id);
+    }
+    return resolved.tokens;
+  }
+
+  async resolveMergedWorkspaceTokens(request = null, activePack = null, seedTokens = {}) {
+    const pack = activePack || this.getActiveDomainPack("");
+    const vaultTokens = await this.resolveVaultedTokensAsync({
+      packId: pack.id,
+      slotDefs: pack.workspaceSlots,
+    });
+    const transient = request ? extractTransientWorkspaceTokens(request) : {};
+    return mergeWorkspaceTokenMaps(vaultTokens, seedTokens, transient);
+  }
+
+  async saveScheduleDigestPayload(raw = {}, nowIso = new Date().toISOString()) {
+    const safeDigest = {
+      version: Number(raw?.version || 1),
+      updatedAt: nowIso,
+      slots: raw?.slots && typeof raw.slots === "object"
+        ? Object.fromEntries(
+            Object.entries(raw.slots).map(([k, v]) => [
+              String(k).slice(0, 24),
+              { label: String(v?.label || k).slice(0, 40), email: String(v?.email || "").slice(0, 120), connected: Boolean(v?.connected) },
+            ])
+          )
+        : {},
+      upcomingEvents: Array.isArray(raw?.upcomingEvents) ? raw.upcomingEvents.slice(0, 12) : [],
+      dueTasks: Array.isArray(raw?.dueTasks) ? raw.dueTasks.slice(0, 12) : [],
+      examAlerts: Array.isArray(raw?.examAlerts) ? raw.examAlerts.slice(0, 10) : [],
+      weakTopics: Array.isArray(raw?.weakTopics) ? raw.weakTopics.slice(0, 8) : [],
+    };
+    const serialized = JSON.stringify(safeDigest);
+    this.setMeta("scheduleDigestJson", serialized, nowIso);
+    this.broadcast({ type: "schedule_digest_updated", updatedAt: nowIso });
+    await callB2Vault(this.env, "workspace/schedule_digest.json", {
+      method: "PUT",
+      body: serialized,
+      contentType: "application/json; charset=utf-8",
+    }).catch(() => null);
+    return safeDigest;
+  }
+
+  async refreshScheduleDigestFromVaultAsync({ force = false, packId = "" } = {}) {
+    if (this.autoDigestRefreshPromise) return this.autoDigestRefreshPromise;
+    this.autoDigestRefreshPromise = (async () => {
+      const nowMs = Date.now();
+      if (!force && nowMs - this.lastAutoDigestAttemptMs < 3 * 60_000) {
+        return { ok: true, skipped: "throttle" };
+      }
+      const pack = this.getActiveDomainPack(packId);
+      const tokensMap = await this.resolveVaultedTokensAsync({
+        packId: pack.id,
+        slotDefs: pack.workspaceSlots,
+        nowMs,
+      });
+      if (Object.keys(tokensMap).length === 0) {
+        return { ok: true, skipped: "no_tokens" };
+      }
+      if (!force) {
+        try {
+          const existing = JSON.parse(this.getMeta("scheduleDigestJson", "null"));
+          const updatedMs = existing?.updatedAt ? Date.parse(existing.updatedAt) : 0;
+          if (Number.isFinite(updatedMs) && updatedMs > 0 && nowMs - updatedMs < AUTO_DIGEST_STALE_MS) {
+            return { ok: true, skipped: "fresh" };
+          }
+        } catch {}
+      }
+      this.lastAutoDigestAttemptMs = nowMs;
+      let weakTopics = [];
+      let recentMistakes = [];
+      try {
+        const rOut = await this.executeWorkerKbTool("get_weak_radar_and_clusters", {}, {});
+        weakTopics = rOut?.toolResult?.recurringWeakTopics || [];
+        recentMistakes = rOut?.toolResult?.recentMistakes || [];
+      } catch {}
+      const statuses = this.getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots, nowMs });
+      const connectedSlotProfiles = Object.fromEntries(
+        statuses.map((s) => [s.slot, { email: s.email, displayName: s.displayName, connected: s.connected }])
+      );
+      const brief = await executeMorningBriefSync({
+        tokensMap,
+        focusSlot: "all",
+        weakTopics,
+        recentMistakes,
+        connectedSlotProfiles,
+        slotDefs: pack.workspaceSlots,
+        pack,
+      });
+      if (Array.isArray(brief?.authExpiredSlots) && brief.authExpiredSlots.length > 0) {
+        for (const expSlot of brief.authExpiredSlots) {
+          await this.markVaultedSlotExpiredAsync({
+            packId: pack.id,
+            slot: expSlot,
+            reason: brief?.slotSummaries?.[expSlot]?.error || "Google Workspace access token expired (401)",
+            nowMs,
+          });
+        }
+      }
+      const nowIso = new Date(nowMs).toISOString();
+      const digest = buildScheduleDigest({
+        slotStates: brief?.slotSummaries || connectedSlotProfiles,
+        morningBrief: brief,
+        slotDefs: pack.workspaceSlots,
+        pack,
+        nowIso,
+      });
+      const saved = await this.saveScheduleDigestPayload(digest, nowIso);
+      return { ok: true, refreshed: true, updatedAt: saved.updatedAt, brief, digest: saved };
+    })().finally(() => {
+      this.autoDigestRefreshPromise = null;
+    });
+    return this.autoDigestRefreshPromise;
+  }
+
   async sanitizeWorkerInboundText(rawText, { sourceKind = "external", sourceName = "", maxChars = 12000, signal = null } = {}) {
     const scan = scanAndSanitizeInboundContent(rawText, { sourceKind, sourceName, maxChars });
     let blockedByAudit = false;
@@ -1657,8 +2000,16 @@ export class WorkspaceDO {
     );
     const notif = { id, kind, threadId, title, body, createdAt, read: false };
     this.broadcast({ type: "notification", notification: notif });
-    if (["worker_ready", "worker_waiting", "cron_brief", "routine", "reminder", "browser_takeover"].includes(kind)) {
-      const targetUrl = url || (kind === "worker_waiting" ? "/?mode=tasks" : threadId ? `/?thread=${encodeURIComponent(threadId)}` : "/?mode=tasks");
+    if (["worker_ready", "worker_waiting", "cron_brief", "routine", "reminder", "browser_takeover", "workspace_auth_expired", "workspace_token_expiring"].includes(kind)) {
+      const targetUrl =
+        url ||
+        (kind === "worker_waiting"
+          ? "/?mode=tasks"
+          : (kind === "workspace_auth_expired" || kind === "workspace_token_expiring")
+            ? "/?mode=tutor&openWorkspaceAuth=1"
+            : threadId
+              ? `/?thread=${encodeURIComponent(threadId)}`
+              : "/?mode=tasks");
       const pushPromise = this.dispatchWebPush({
         title: notif.title,
         body: notif.body,
@@ -1940,6 +2291,10 @@ export class WorkspaceDO {
       JSON.stringify(threadObj)
     );
 
+    const activePack = this.getActiveDomainPack("");
+    await this.refreshScheduleDigestFromVaultAsync({ packId: activePack.id }).catch(() => null);
+    const workspaceTokens = await this.resolveMergedWorkspaceTokens(null, activePack);
+
     let enrichedPrompt = String(r.goal_prompt || "");
     try {
       const digestRaw = this.getMeta("scheduleDigestJson", "");
@@ -1973,9 +2328,11 @@ export class WorkspaceDO {
         isAutonomous: true,
         allowedConnectors,
         notifyMode: r.notify_mode || "always",
+        domainPackId: activePack.id,
         messages: [{ role: "user", text: enrichedPrompt }],
       },
-      ctrl.signal
+      ctrl.signal,
+      workspaceTokens
     );
     if (typeof this.ctx.waitUntil === "function") {
       this.ctx.waitUntil(runPromise);
@@ -2050,6 +2407,7 @@ export class WorkspaceDO {
       followups: this.listFollowups({ status: "pending", limit: 30 }),
       companionNode: this.getLocalNodeStatus(),
       quota: this.getQuotaSummary(),
+      workspaceVault: this.getWorkspaceVaultStatusesSync(),
       vaultConnected: Boolean(this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT),
     };
   }
@@ -2301,6 +2659,8 @@ export class WorkspaceDO {
     );
 
     const promptText = `[Scheduled Proactive Follow-Up: ${fu.reason || "Check-In"}]\n\n${fu.prompt}`;
+    const activePack = this.getActiveDomainPack("");
+    const workspaceTokens = await this.resolveMergedWorkspaceTokens(null, activePack);
     const ctrl = new AbortController();
     this.activeJobControllers.set(jobId, ctrl);
     const runPromise = this.runBackgroundGeminiJob(
@@ -2315,9 +2675,11 @@ export class WorkspaceDO {
         enableTools: true,
         isAutonomous: true,
         notifyMode: "always",
+        domainPackId: activePack.id,
         messages: [{ role: "user", text: promptText }],
       },
-      ctrl.signal
+      ctrl.signal,
+      workspaceTokens
     ).then(() => {
       this.sql.exec("UPDATE followups SET status = 'completed' WHERE id = ?", fu.id);
     }).catch(() => {
@@ -2665,13 +3027,15 @@ export class WorkspaceDO {
       let slice = null;
       try { slice = JSON.parse(sRow.paused_slice_json || "null"); } catch {}
       if (!slice || !slice.jobId) continue;
+      const slicePack = this.getActiveDomainPack(slice.domainPackId || "");
+      const sliceTokens = await this.resolveMergedWorkspaceTokens(null, slicePack);
       const ctrl = new AbortController();
       this.activeJobControllers.set(slice.jobId, ctrl);
       await this.continueWorkerToolLoop({
         ...slice,
         runId: sRow.run_id,
         signal: ctrl.signal,
-        workspaceTokens: {},
+        workspaceTokens: sliceTokens,
       }).catch((err) => {
         const msg = String(err?.message || "Durable slice resume failed").slice(0, 1200);
         this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, new Date().toISOString(), Date.now(), slice.jobId);
@@ -2700,6 +3064,7 @@ export class WorkspaceDO {
         notification: notif,
       });
     }
+    await this.refreshScheduleDigestFromVaultAsync().catch(() => {});
     const dueRoutines = this.sql
       .exec("SELECT id FROM routines WHERE enabled = 1 AND next_run_ms > 0 AND next_run_ms <= ?", now)
       .toArray();
@@ -4676,6 +5041,11 @@ export class WorkspaceDO {
       : Array.isArray(state.loopContents)
         ? state.loopContents
         : [];
+    const mergedWorkspaceTokens = await this.resolveMergedWorkspaceTokens(
+      null,
+      this.getActiveDomainPack(state.domainPackId || ""),
+      workspaceTokens
+    );
     const resumePromise = this.continueWorkerToolLoop({
       jobId,
       runId: resumeRunId,
@@ -4708,7 +5078,7 @@ export class WorkspaceDO {
       citedSources: state.citedSources || null,
       recentCallSignatures: Array.isArray(state.recentCallSignatures) ? state.recentCallSignatures : [],
       domainPackId: state.domainPackId || "",
-      workspaceTokens,
+      workspaceTokens: mergedWorkspaceTokens,
     }).catch((err) => {
       const errIso = new Date().toISOString();
       const msg = String(err?.message || "Job resume failed").slice(0, 1200);
@@ -5039,6 +5409,13 @@ export class WorkspaceDO {
             };
           },
         });
+        if (exec?.toolResult?.authExpired && exec?.toolResult?.slot) {
+          await this.markVaultedSlotExpiredAsync({
+            packId: toolCtx.activePack?.id || "",
+            slot: exec.toolResult.slot,
+            reason: exec.toolResult.error || "Google Workspace access token expired (401)",
+          }).catch(() => {});
+        }
         if (!exec?.toolResult?.error) {
           const scan = await this.sanitizeWorkerInboundText(JSON.stringify(exec.toolResult || {}), {
             sourceKind: "workspace",
@@ -6281,6 +6658,7 @@ export class WorkspaceDO {
       }
     } catch {}
 
+    await this.refreshScheduleDigestFromVaultAsync().catch(() => null);
     let scheduleDigestSummary = "";
     try {
       const sdResp = await callB2Vault(this.env, "workspace/schedule_digest.json", { method: "GET" });
@@ -6435,6 +6813,7 @@ export class WorkspaceDO {
 
   async fetch(request) {
     this.ensureSchema();
+    await this.loadWorkspaceVaultAsync().catch(() => {});
     const url = new URL(request.url);
     const pathname = url.pathname;
 
@@ -6752,6 +7131,7 @@ export class WorkspaceDO {
     }
 
     if (pathname === "/api/edge/state" && request.method === "GET") {
+      await this.loadWorkspaceVaultAsync();
       return jsonRes(this.getFullState());
     }
 
@@ -7106,7 +7486,8 @@ export class WorkspaceDO {
 
       const ctrl = new AbortController();
       this.activeJobControllers.set(jobId, ctrl);
-      const workspaceTokens = extractTransientWorkspaceTokens(request);
+      const jobPack = this.getActiveDomainPack(request.headers.get("x-domain-pack-id") || body.domainPackId || "");
+      const workspaceTokens = await this.resolveMergedWorkspaceTokens(request, jobPack);
       const runPromise = this.runBackgroundGeminiJob(jobId, body, ctrl.signal, workspaceTokens);
       if (typeof this.ctx.waitUntil === "function") {
         this.ctx.waitUntil(runPromise);
@@ -7163,9 +7544,11 @@ export class WorkspaceDO {
     const jobResumeMatch = pathname.match(/^\/api\/(?:project|edge)\/jobs\/([a-zA-Z0-9_-]{4,64})\/resume$/);
     if (jobResumeMatch && request.method === "POST") {
       const body = await request.json().catch(() => ({}));
+      const resumePack = this.getActiveDomainPack(request.headers.get("x-domain-pack-id") || body?.domainPackId || "");
+      const mergedTokens = await this.resolveMergedWorkspaceTokens(request, resumePack);
       const out = await this.resumeWorkerJobById(jobResumeMatch[1], {
         overrides: body && typeof body === "object" ? body : {},
-        workspaceTokens: extractTransientWorkspaceTokens(request),
+        workspaceTokens: mergedTokens,
       });
       if (!out.ok) return jsonRes({ error: out.error || "Unable to resume job" }, out.status || 400);
       return jsonRes({ ok: true, ...out.job });
@@ -7259,7 +7642,11 @@ export class WorkspaceDO {
         allowedConnectors: pausedState.allowedConnectors || [],
         taintedReasons: pausedState.taintedReasons || [],
         citedSources: pausedState.citedSources || null,
-        workspaceTokens: extractTransientWorkspaceTokens(request),
+        domainPackId: pausedState.domainPackId || "",
+        workspaceTokens: await this.resolveMergedWorkspaceTokens(
+          request,
+          this.getActiveDomainPack(pausedState.domainPackId || "")
+        ),
       }).catch((err) => {
         const errIso = new Date().toISOString();
         const msg = String(err?.message || "Tool resume failed").slice(0, 1200);
@@ -7915,11 +8302,89 @@ export class WorkspaceDO {
       return jsonRes(out, out.ok ? 200 : (out.status || 404));
     }
 
+    if (pathname === "/api/edge/workspace/tokens/status" && request.method === "GET") {
+      const reqPackId = request.headers.get("x-domain-pack-id") || url.searchParams.get("domainPackId") || "";
+      const activePack = this.getActiveDomainPack(reqPackId);
+      const statuses = await this.getWorkspaceVaultStatusesAsync({
+        packId: activePack.id,
+        slotDefs: activePack.workspaceSlots,
+      });
+      return jsonRes({
+        ok: true,
+        runtime: "worker",
+        packId: activePack.id,
+        statuses,
+        connectedCount: statuses.filter((s) => s.connected).length,
+        totalSlots: statuses.length,
+      });
+    }
+
+    if (pathname === "/api/edge/workspace/tokens" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const reqPackId = request.headers.get("x-domain-pack-id") || body?.packId || body?.domainPackId || "";
+      const activePack = this.getActiveDomainPack(reqPackId);
+      const headerTokens = extractTransientWorkspaceTokens(request);
+      const entries = [];
+      if (Array.isArray(body?.slots)) {
+        for (const item of body.slots) {
+          if (item && typeof item === "object") entries.push(item);
+        }
+      } else if (body?.slot) {
+        entries.push({
+          slot: body.slot,
+          accessToken: body.accessToken || body.token || headerTokens[String(body.slot).trim().toLowerCase()] || "",
+          expiresAtMs: body.expiresAtMs,
+          expiresInSec: body.expiresInSec,
+          email: body.email,
+          displayName: body.displayName,
+        });
+      }
+      for (const [hdrSlot, hdrTok] of Object.entries(headerTokens)) {
+        if (!entries.some((e) => String(e.slot || "").trim().toLowerCase() === hdrSlot && sanitizeAccessToken(e.accessToken || e.token))) {
+          entries.push({ slot: hdrSlot, accessToken: hdrTok });
+        }
+      }
+      if (!entries.length) {
+        return jsonRes({ error: "No valid Google Workspace access tokens provided." }, 400);
+      }
+      const out = await this.upsertWorkspaceVaultTokensAsync(entries, {
+        packId: activePack.id,
+        slotDefs: activePack.workspaceSlots,
+      });
+      if (!out.ok) {
+        return jsonRes({ error: "No matching Workspace slot tokens were stored." }, 400);
+      }
+      if (body?.triggerDigestRefresh === true) {
+        const bgRefresh = this.refreshScheduleDigestFromVaultAsync({ force: true, packId: activePack.id }).catch(() => null);
+        if (typeof this.ctx.waitUntil === "function") this.ctx.waitUntil(bgRefresh);
+      }
+      return jsonRes({ ok: true, runtime: "worker", ...out });
+    }
+
+    const wsTokDelMatch = pathname.match(/^\/api\/edge\/workspace\/tokens\/([a-zA-Z0-9_-]{1,24})$/);
+    if (wsTokDelMatch && request.method === "DELETE") {
+      const slot = decodeURIComponent(wsTokDelMatch[1]);
+      const reqPackId = request.headers.get("x-domain-pack-id") || url.searchParams.get("packId") || url.searchParams.get("domainPackId") || "";
+      const activePack = this.getActiveDomainPack(reqPackId);
+      const out = await this.deleteVaultedSlotTokenAsync({ packId: activePack.id, slot });
+      return jsonRes({ ok: true, runtime: "worker", ...out });
+    }
+
+    if (pathname === "/api/edge/workspace/sync-digest" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const reqPackId = request.headers.get("x-domain-pack-id") || body?.packId || body?.domainPackId || "";
+      const out = await this.refreshScheduleDigestFromVaultAsync({
+        force: body?.force !== false,
+        packId: reqPackId,
+      });
+      return jsonRes({ ok: true, runtime: "worker", ...out });
+    }
+
     if (pathname === "/api/edge/workspace/proxy" && request.method === "POST") {
       const body = await request.json().catch(() => ({}));
-      const tokensMap = extractTransientWorkspaceTokens(request);
       const reqPackId = request.headers.get("x-domain-pack-id") || body.domainPackId || "";
       const activePack = this.getActiveDomainPack(reqPackId);
+      const tokensMap = await this.resolveMergedWorkspaceTokens(request, activePack);
       try {
         const out = await executeWorkspaceProxyAction({
           action: body.action || "",
@@ -7934,15 +8399,22 @@ export class WorkspaceDO {
         });
         return jsonRes(out);
       } catch (err) {
-        return jsonRes({ error: String(err?.message || "Workspace proxy failed"), slot: err?.slot || "" }, err?.status || 400);
+        if ((err?.status === 401 || /invalid credentials|expired|401/i.test(String(err?.message || ""))) && err?.slot) {
+          await this.markVaultedSlotExpiredAsync({
+            packId: activePack?.id || "",
+            slot: err.slot,
+            reason: String(err?.message || "Google Workspace access token expired (401)"),
+          }).catch(() => {});
+        }
+        return jsonRes({ error: String(err?.message || "Workspace proxy failed"), slot: err?.slot || "", authExpired: err?.status === 401 }, err?.status || 400);
       }
     }
 
     if (pathname === "/api/edge/workspace/morning-brief" && (request.method === "GET" || request.method === "POST")) {
-      const tokensMap = extractTransientWorkspaceTokens(request);
       const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
       const reqPackId = request.headers.get("x-domain-pack-id") || body?.domainPackId || url.searchParams.get("domainPackId") || "";
       const activePack = this.getActiveDomainPack(reqPackId);
+      const tokensMap = await this.resolveMergedWorkspaceTokens(request, activePack);
       let weakTopics = [];
       let recentMistakes = [];
       try {
@@ -7950,16 +8422,29 @@ export class WorkspaceDO {
         weakTopics = rOut?.toolResult?.recurringWeakTopics || [];
         recentMistakes = rOut?.toolResult?.recentMistakes || [];
       } catch {}
+      const vaultStatuses = this.getWorkspaceVaultStatusesSync({ packId: activePack?.id, slotDefs: activePack?.workspaceSlots });
+      const vaultProfileMap = Object.fromEntries(
+        vaultStatuses.map((s) => [s.slot, { email: s.email, displayName: s.displayName, connected: s.connected }])
+      );
       const brief = await executeMorningBriefSync({
         tokensMap,
         focusSlot: String(url.searchParams.get("slot") || body?.focusSlot || "all"),
         weakTopics,
         recentMistakes,
-        connectedSlotProfiles: body?.connectedSlotProfiles || {},
+        connectedSlotProfiles: { ...vaultProfileMap, ...(body?.connectedSlotProfiles || {}) },
         slotDefs: activePack?.workspaceSlots || null,
         pack: activePack || null,
       });
-      return jsonRes({ ok: true, runtime: "worker", brief });
+      if (Array.isArray(brief?.authExpiredSlots) && brief.authExpiredSlots.length > 0) {
+        for (const expSlot of brief.authExpiredSlots) {
+          await this.markVaultedSlotExpiredAsync({
+            packId: activePack?.id || "",
+            slot: expSlot,
+            reason: brief?.slotSummaries?.[expSlot]?.error || "Google Workspace access token expired (401)",
+          }).catch(() => {});
+        }
+      }
+      return jsonRes({ ok: true, runtime: "worker", brief, workspaceVault: this.getWorkspaceVaultStatusesSync({ packId: activePack?.id }) });
     }
 
     if ((pathname === "/api/edge/web/extract" || pathname === "/api/browser/run") && request.method === "POST") {
@@ -8071,8 +8556,9 @@ export class WorkspaceDO {
       if (!out.ok) return jsonRes(out, 404);
       let resumedJob = null;
       if (out.session?.jobId) {
+        const hbPack = this.getActiveDomainPack("");
         const resJob = await this.resumeWorkerJobById(out.session.jobId, {
-          workspaceTokens: extractTransientWorkspaceTokens(request),
+          workspaceTokens: await this.resolveMergedWorkspaceTokens(request, hbPack),
         }).catch(() => null);
         if (resJob?.ok) resumedJob = resJob.job;
       }
@@ -8188,6 +8674,7 @@ export default {
           authRequired: true,
           browserRunner: "http-fallback",
           workspaceOAuthConfigured: true,
+          workspaceVaultSupported: true,
           workspaceSlots: WORKSPACE_SLOTS.map((s) => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),
           workspaceScopes: WORKSPACE_OAUTH_SCOPES,
           vaultConfigured: Boolean(env.B2_VAULT || env.B2_VAULT_URL || env.__FETCH_VAULT),

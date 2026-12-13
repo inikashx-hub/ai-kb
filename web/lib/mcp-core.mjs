@@ -420,7 +420,7 @@ export function auditMcpConnectorSecurity(connector = {}, allConnectors = []) {
     connector?.authToken ||
     (connector?.headers && typeof connector.headers === "object" && Object.keys(connector.headers).length > 0)
   );
-  const unauthenticatedRemote = !builtIn && connector?.transport === "streamable_http" && !hasAuth;
+  const unauthenticatedRemote = !builtIn && (connector?.transport === "streamable_http" || connector?.transport === "curated_hybrid") && !hasAuth;
 
   const findings = [];
   if (driftDetected) {
@@ -881,7 +881,14 @@ export function buildMcpWriteApprovalRequest({
 export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
   if (!raw || typeof raw !== "object") return null;
   const id = sanitizeMcpServerId(raw.id, raw.name);
-  const transport = raw.transport === "stdio" ? "stdio" : (raw.transport === "builtin" ? "builtin" : "streamable_http");
+  const transport =
+    raw.transport === "stdio"
+      ? "stdio"
+      : raw.transport === "builtin"
+        ? "builtin"
+        : raw.transport === "curated_hybrid"
+          ? "curated_hybrid"
+          : "streamable_http";
   const hasAuth = Boolean(
     raw.hasAuth ||
       raw.authToken ||
@@ -914,7 +921,19 @@ export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
     id,
     name: String(raw.name || id).trim().slice(0, 80),
     transport,
-    endpoint: transport === "streamable_http" ? String(raw.endpoint || "").trim().slice(0, 320) : "",
+    providerId: String(raw.providerId || "").slice(0, 32),
+    authMethod: String(raw.authMethod || "").slice(0, 24),
+    executionMode: String(raw.executionMode || "").slice(0, 24),
+    activeBackend: String(raw.activeBackend || "").slice(0, 24),
+    accountMeta:
+      raw.accountMeta && typeof raw.accountMeta === "object"
+        ? {
+            label: String(raw.accountMeta.label || "").slice(0, 120),
+            workspace: String(raw.accountMeta.workspace || "").slice(0, 80),
+            user: String(raw.accountMeta.user || "").slice(0, 80),
+          }
+        : null,
+    endpoint: (transport === "streamable_http" || transport === "curated_hybrid") ? String(raw.endpoint || "").trim().slice(0, 320) : "",
     command: transport === "stdio" ? String(raw.command || "").trim().slice(0, 160) : "",
     args: transport === "stdio" && Array.isArray(raw.args) ? raw.args.map(a => String(a)).slice(0, 24) : [],
     enabled: raw.enabled !== false,

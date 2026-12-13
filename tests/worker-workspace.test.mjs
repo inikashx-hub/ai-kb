@@ -2144,3 +2144,141 @@ test("Worker 1 Durable Object enforces Standing Rules CRUD, hard-block 403, and 
   );
   assert.equal(delRes.status, 200);
 });
+
+test("Worker 1 DO: encrypted Workspace token vault, autonomous alarm/routine hydration, zero secret leakage, and 401 expiry notification", async () => {
+  let capturedTurnWorkspaceTokens = null;
+  const { env, doInstance, flush } = createTestHarness({
+    geminiHandler: async (_url, init) => {
+      return makeSseResponse(["Routine executed."]);
+    },
+    pagesHandler: async () => new Response("OK", { status: 200 }),
+  });
+
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
+
+  // 1. Post tokens into Worker DO vault
+  const storeRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/workspace/tokens", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        slots: [
+          {
+            slot: "maths",
+            accessToken: "ya29.worker-maths-token-11223344",
+            expiresInSec: 3500,
+            email: "worker.maths@gmail.com",
+            displayName: "Worker Maths",
+          },
+          {
+            slot: "english",
+            accessToken: "ya29.worker-english-token-55667788",
+            expiresInSec: 3500,
+            email: "worker.english@gmail.com",
+            displayName: "Worker English",
+          },
+        ],
+      }),
+    }),
+    env
+  );
+  assert.equal(storeRes.status, 200);
+  const storeJson = await storeRes.json();
+  assert.equal(storeJson.ok, true);
+  assert.deepEqual(storeJson.updatedSlots, ["maths", "english"]);
+
+  // 2. Verify /tokens/status and /state never leak token strings
+  const statusRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/workspace/tokens/status", {
+      headers: authHdr,
+    }),
+    env
+  );
+  assert.equal(statusRes.status, 200);
+  const statusJson = await statusRes.json();
+  const rawStatus = JSON.stringify(statusJson);
+  assert.equal(rawStatus.includes("ya29.worker-maths"), false);
+  assert.equal(rawStatus.includes("ya29.worker-english"), false);
+  assert.equal(statusJson.connectedCount, 2);
+
+  const stateRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", {
+      headers: authHdr,
+    }),
+    env
+  );
+  assert.equal(stateRes.status, 200);
+  const stateJson = await stateRes.json();
+  const rawState = JSON.stringify(stateJson);
+  assert.equal(rawState.includes("ya29.worker-maths"), false);
+  assert.ok(Array.isArray(stateJson.workspaceVault));
+  assert.equal(stateJson.workspaceVault.find((s) => s.slot === "maths")?.connected, true);
+
+  // 3. Verify SQLite metadata stored as encrypted ciphertext
+  const metaRows = doInstance.sql.exec("SELECT value FROM workspace_meta WHERE key = ?", "workspaceTokenVaultEnc").toArray();
+  assert.equal(metaRows.length, 1);
+  assert.match(metaRows[0].value, /^enc:v1:/);
+  assert.equal(metaRows[0].value.includes("ya29.worker-maths"), false);
+
+  // 4. Create routine and trigger it without any transient headers -> hydrates from vault
+  const createR = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/routines", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        title: "Worker Routine With Vault",
+        scheduleKind: "daily",
+        scheduleValue: "10:00",
+        targetRole: "quant",
+        goalPrompt: "Audit quant topics.",
+      }),
+    }),
+    env
+  );
+  assert.equal(createR.status, 201);
+  const { routine } = await createR.json();
+
+  const runRes = await worker.fetch(
+    new Request(`https://ai-kb.inikashx.workers.dev/api/edge/routines/${routine.id}/run`, {
+      method: "POST",
+      headers: authHdr,
+    }),
+    env
+  );
+  assert.equal(runRes.status, 202);
+  await flush();
+
+  // 5. Test 401 handling on morning-brief or proxy: mark slot expired
+  await doInstance.markVaultedSlotExpiredAsync({
+    packId: "sbi-po-2027",
+    slot: "maths",
+    reason: "OAuth access token expired (401)",
+  });
+
+  const stateAfter401 = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }), env)
+  ).json();
+  const mathsAfter401 = stateAfter401.workspaceVault.find((s) => s.slot === "maths");
+  assert.equal(mathsAfter401.connected, false);
+  assert.equal(mathsAfter401.needsReconnect, true);
+  assert.equal(mathsAfter401.email, "worker.maths@gmail.com");
+
+  const notif = stateAfter401.notifications.find((n) => n.kind === "workspace_auth_expired");
+  assert.ok(notif, "Expected workspace_auth_expired notification");
+  assert.match(notif.title, /Reconnect Google Workspace/);
+
+  // 6. DELETE /api/edge/workspace/tokens/:slot
+  const delRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/workspace/tokens/english", {
+      method: "DELETE",
+      headers: authHdr,
+    }),
+    env
+  );
+  assert.equal(delRes.status, 200);
+  const delJson = await delRes.json();
+  assert.equal(delJson.removed, true);
+});

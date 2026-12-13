@@ -577,7 +577,7 @@ export function buildRuleDraftFromPendingAction(pendingAction = {}, { ttlMode = 
     label = `Run ${predicates.language === 'javascript' ? 'JS' : 'Python'} in local WASM sandbox`;
   } else {
     connectorId = String(pa.serverId || (toolName.startsWith('mcp__') ? toolName.split('__')[1] : '') || '').trim();
-    const scopeKeys = ['path', 'folder', 'repo', 'project', 'database_id', 'page_id', 'channel', 'board_id', 'workspace', 'title'];
+    const scopeKeys = ['path', 'folder', 'repo', 'project', 'team_id', 'issue_id', 'database_id', 'parent_page_id', 'page_id', 'channel', 'board_id', 'workspace', 'title'];
     const argEquals = {};
     const argPrefix = {};
     for (const k of scopeKeys) {

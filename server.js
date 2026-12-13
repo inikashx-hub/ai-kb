@@ -60,10 +60,29 @@ import {
   filterToolDeclarationsByScope,
   isToolAllowedByConnectors,
   normalizeAllowedConnectors,
+  parseCookieHeader,
   resolveQuotaAdaptiveThinking,
   validateEditedToolArgs,
   verifyCookieRequestOrigin,
 } from './web/lib/duet-core.mjs';
+import {
+  buildCuratedConnectorId,
+  buildCuratedDirectoryStatusList,
+  getCuratedDirectorySpec,
+  normalizeCuratedTokenInput,
+} from './web/lib/mcp-directory-core.mjs';
+import {
+  OAUTH_STATE_COOKIE_NAME,
+  buildOAuthStateCookieOptions,
+  buildProviderOAuthStart,
+  consumeProviderOAuthState,
+  exchangeProviderOAuthCode,
+  getOAuthAppUrl,
+  getOAuthRedirectUri,
+  isAllowedOAuthMutationOrigin,
+  probeProviderAccountMeta,
+  renderOAuthCallbackHtml,
+} from './server-oauth-mcp.mjs';
 import {
   buildDualOrderFilterPayloads,
   fuseDualOrderFilterVerdicts,
@@ -84,6 +103,10 @@ import {
   isWorkspaceTool,
   isWorkspaceWriteTool,
 } from './web/lib/workspace-core.mjs';
+import {
+  isWorkspaceAuthFailure,
+  mergeWorkspaceTokenMaps,
+} from './web/lib/workspace-vault-core.mjs';
 import {
   buildWebInteractiveApprovalRequest,
   detectLoginOr2faWall,
@@ -145,11 +168,20 @@ import {
   DEFAULT_DOMAIN_PACK_ID,
   getBuiltInDomainPack,
 } from './web/lib/domain-packs-core.mjs';
+import {
+  DEPLOY_TARGET_PLATFORMS,
+  buildDeploymentTemplates,
+  buildRuntimeReadinessSummary,
+  resolveDeployDataPaths,
+  resolveSchedulerConfig,
+} from './web/lib/deploy-core.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_REAL = fs.realpathSync(__dirname);
-const LOCAL_DATA_DB_PATH = path.join(ROOT_REAL, '.data', 'workspace-local.sqlite');
+const DEPLOY_PATHS = resolveDeployDataPaths({ rootDir: ROOT_REAL, env: process.env });
+const SCHEDULER_CONFIG = resolveSchedulerConfig(process.env);
+const LOCAL_DATA_DB_PATH = DEPLOY_PATHS.sqlitePath;
 
 const ALLOWED_KB_DIRS = ['_ai_bundles', 'core', 'distilled'].map(d =>
   path.resolve(ROOT_REAL, d)
@@ -1037,6 +1069,25 @@ function resolveRequestDomainPack(req, fallbackBody = null) {
   return resolveActiveDomainPack(headerId || bodyId || queryId || '');
 }
 
+async function resolveMergedWorkspaceTokens(req = null, activePack = null, seedTokens = null) {
+  const pack = activePack || resolveActiveDomainPack();
+  const transient = {
+    ...(seedTokens && typeof seedTokens === 'object' ? seedTokens : {}),
+    ...(req ? extractTransientWorkspaceTokens(req, pack?.workspaceSlots) : {}),
+  };
+  const allowVault = !req || verifyExpressSameOrigin(req).ok;
+  let vaulted = {};
+  if (allowVault && localEdge?.resolveVaultedTokensAsync) {
+    try {
+      vaulted = await localEdge.resolveVaultedTokensAsync({
+        packId: pack?.id,
+        slotDefs: pack?.workspaceSlots,
+      });
+    } catch {}
+  }
+  return mergeWorkspaceTokenMaps(transient, vaulted, pack?.workspaceSlots);
+}
+
 function buildTutorSystemPrompt({
   instructions,
   sources,
@@ -1161,6 +1212,7 @@ app.use(express.json({ limit: '28mb' }));
 
 const mcpRegistry = createMcpRegistry({
   rootDir: ROOT_REAL,
+  persistRelPath: DEPLOY_PATHS.mcpJsonPath,
   allowLocalhost: true,
   approvalDbPath: LOCAL_DATA_DB_PATH,
 });
@@ -1180,13 +1232,13 @@ void createOutboundEgressProxy()
   .catch(() => {});
 
 const serverSandbox = createExpressSandboxRuntime({
-  baseDir: path.join(ROOT_REAL, '.data', 'workspaces'),
-  snapshotsDir: path.join(ROOT_REAL, '.data', 'workspace-snapshots'),
+  baseDir: DEPLOY_PATHS.workspacesDir,
+  snapshotsDir: DEPLOY_PATHS.snapshotsDir,
   getProxyEnv: () => serverEgressProxy?.getProxyEnv?.() || null,
 });
 const browserSessionRuntime = createBrowserSessionRuntime({
   sandboxRuntime: serverSandbox,
-  profilesRoot: resolveBrowserProfilesRoot(),
+  profilesRoot: DEPLOY_PATHS.browserProfilesDir || resolveBrowserProfilesRoot(),
 });
 const companionManager = createCompanionNodeManager({
   getLocalNodeStatus: () => localEdge?.getLocalNodeStatus?.() || { node: null },
@@ -2224,6 +2276,13 @@ async function runExpressSingleToolCall({
           confirmed: true,
           signal: toolCtx.abortSignal,
         });
+        if (exec?.toolResult?.authExpired && exec?.toolResult?.slot && localEdge?.markVaultedSlotExpiredAsync) {
+          void localEdge.markVaultedSlotExpiredAsync({
+            packId: toolCtx.activePack?.id,
+            slot: exec.toolResult.slot,
+            reason: exec.toolResult.error || 'Google Workspace access token expired (401)',
+          }).catch(() => {});
+        }
         toolCtx.citedSources = exec.allSources || toolCtx.citedSources;
       } else {
         const { decision, adapter } = resolveExpressRuntimeAdapter(toolCtx);
@@ -2447,6 +2506,13 @@ async function runExpressSingleToolCall({
         };
       },
     });
+    if (exec?.toolResult?.authExpired && exec?.toolResult?.slot && localEdge?.markVaultedSlotExpiredAsync) {
+      void localEdge.markVaultedSlotExpiredAsync({
+        packId: toolCtx.activePack?.id,
+        slot: exec.toolResult.slot,
+        reason: exec.toolResult.error || 'Google Workspace access token expired (401)',
+      }).catch(() => {});
+    }
     if (!exec?.toolResult?.error) {
       const scan = await sanitizeExpressInboundToolText({
         text: JSON.stringify(exec.toolResult || {}),
@@ -3544,9 +3610,60 @@ app.get('/api/project/firebase-config', (_req, res) => {
   return res.json({ ok: true, configured: true, config: cfg });
 });
 
+function getServerRuntimeReadiness() {
+  const browserCap = detectBrowserCapability();
+  let dataDirWritable = false;
+  try {
+    fs.mkdirSync(DEPLOY_PATHS.dataDir, { recursive: true });
+    fs.accessSync(DEPLOY_PATHS.dataDir, fs.constants.W_OK);
+    dataDirWritable = true;
+  } catch {}
+  return buildRuntimeReadinessSummary({
+    browserCap,
+    sandboxReady: Boolean(serverSandbox),
+    dockerImage: String(process.env.AIKB_DOCKER_SANDBOX_IMAGE || '').trim(),
+    schedulerEnabled: SCHEDULER_CONFIG.enabled,
+    schedulerPollMs: SCHEDULER_CONFIG.pollIntervalMs,
+    dataDir: DEPLOY_PATHS.dataDir,
+    dataDirWritable,
+    env: process.env,
+  });
+}
+
+app.get('/healthz', (_req, res) => {
+  const readiness = getServerRuntimeReadiness();
+  return res.status(readiness.ok ? 200 : 503).json({
+    ok: readiness.ok,
+    status: readiness.ok ? 'ok' : 'degraded',
+    uptimeSec: Math.round(process.uptime()),
+    port: PORT,
+    browserRunner: readiness.browserRunner,
+    chromiumReady: readiness.chromiumReady,
+    sandboxReady: readiness.sandboxReady,
+    sandboxMode: readiness.sandboxMode,
+    workerSchedulerActive: readiness.workerSchedulerActive,
+    dataDirWritable: readiness.dataDirWritable,
+  });
+});
+
+app.get('/api/deploy/template', (_req, res) => {
+  const readiness = getServerRuntimeReadiness();
+  const appUrl = getOAuthAppUrl(process.env);
+  return res.json({
+    ok: true,
+    readiness,
+    platforms: DEPLOY_TARGET_PLATFORMS,
+    templates: buildDeploymentTemplates({
+      port: PORT,
+      dataDir: process.env.AIKB_DATA_DIR || '/data',
+      appUrl,
+    }),
+  });
+});
+
 app.get('/api/project/health', (req, res) => {
   const keys = getGeminiApiKeys();
-  const browserCap = detectBrowserCapability();
+  const readiness = getServerRuntimeReadiness();
   const fbCfg = readPublicFirebaseConfig();
   const activePack = resolveRequestDomainPack(req);
   const packSlots = Array.isArray(activePack?.workspaceSlots) && activePack.workspaceSlots.length
@@ -3557,10 +3674,16 @@ app.get('/api/project/health', (req, res) => {
     serverAiAvailable: keys.length > 0,
     backgroundJobsAvailable: keys.length > 0,
     mcpAvailable: true,
-    browserRunner: browserCap.browserRunner,
+    browserRunner: readiness.browserRunner,
+    chromiumReady: readiness.chromiumReady,
+    sandboxReady: readiness.sandboxReady,
+    sandboxMode: readiness.sandboxMode,
+    workerSchedulerActive: readiness.workerSchedulerActive,
+    dataDir: readiness.dataDir,
     workspaceOAuthConfigured: Boolean(fbCfg?.apiKey && fbCfg?.authDomain),
     activeDomainPackId: activePack?.id || DEFAULT_DOMAIN_PACK_ID,
     workspaceSlots: packSlots.map(s => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),
+    workspaceVaultConnectedCount: (localEdge?.getWorkspaceVaultStatusesSync?.({ packId: activePack?.id, slotDefs: packSlots }) || []).filter(s => s.connected).length,
     workspaceScopes: WORKSPACE_OAUTH_SCOPES,
     keyCount: keys.length,
     model: 'gemini-4-hydrogen',
@@ -3574,8 +3697,8 @@ app.get('/api/project/quota', (_req, res) => {
 
 app.post('/api/workspace/proxy', async (req, res) => {
   const body = req.body || {};
-  const tokensMap = extractTransientWorkspaceTokens(req);
   const activePack = resolveRequestDomainPack(req, body);
+  const tokensMap = await resolveMergedWorkspaceTokens(req, activePack);
   try {
     const out = await executeWorkspaceProxyAction({
       action: body.action || '',
@@ -3590,6 +3713,13 @@ app.post('/api/workspace/proxy', async (req, res) => {
     });
     return res.json(out);
   } catch (err) {
+    if (err?.slot && isWorkspaceAuthFailure(err?.status, err?.message) && localEdge?.markVaultedSlotExpiredAsync) {
+      void localEdge.markVaultedSlotExpiredAsync({
+        packId: activePack?.id,
+        slot: err.slot,
+        reason: err.message,
+      }).catch(() => {});
+    }
     const status = err?.status || 400;
     return res.status(status).json({ error: String(err?.message || 'Workspace action failed'), slot: err?.slot || '' });
   }
@@ -3599,9 +3729,9 @@ app.all('/api/workspace/morning-brief', async (req, res) => {
   if (req.method !== 'GET' && req.method !== 'POST') {
     return res.status(405).json({ error: 'Use GET or POST' });
   }
-  const tokensMap = extractTransientWorkspaceTokens(req);
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const activePack = resolveRequestDomainPack(req, body);
+  const tokensMap = await resolveMergedWorkspaceTokens(req, activePack);
   let weakTopics = [];
   let recentMistakes = [];
   try {
@@ -3619,6 +3749,15 @@ app.all('/api/workspace/morning-brief', async (req, res) => {
       slotDefs: activePack?.workspaceSlots || null,
       pack: activePack || null,
     });
+    if (Array.isArray(brief?.authExpiredSlots) && brief.authExpiredSlots.length > 0 && localEdge?.markVaultedSlotExpiredAsync) {
+      for (const expSlot of brief.authExpiredSlots) {
+        await localEdge.markVaultedSlotExpiredAsync({
+          packId: activePack?.id,
+          slot: expSlot,
+          reason: brief?.slotSummaries?.[expSlot]?.error || 'Google Workspace access token expired (401)',
+        }).catch(() => {});
+      }
+    }
     return res.json({ ok: true, runtime: 'express', brief });
   } catch (err) {
     return res.status(500).json({ error: String(err?.message || 'Morning brief failed') });
@@ -3806,8 +3945,9 @@ app.post('/api/project/chat', async (req, res) => {
   }
 
   const activePack = resolveRequestDomainPack(req, req.body || {});
+  const workspaceTokens = await resolveMergedWorkspaceTokens(req, activePack);
   const params = parseChatRequestParams(req.body || {}, {
-    workspaceTokens: extractTransientWorkspaceTokens(req),
+    workspaceTokens,
     domainPackId: activePack.id,
   });
   if (params.error) {
@@ -3932,11 +4072,13 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
 
   let result = { completed: false, pausedForApproval: false, lastErr: null, meta: {} };
   try {
+    const resumePack = resolveActiveDomainPack(pausedState?.domainPackId || '');
+    const workspaceTokens = await resolveMergedWorkspaceTokens(req, resumePack);
     result = await resumeServerChatAfterApproval({
       keys,
       pausedState,
       decision: { approved: Boolean(body.approved), args: body.args, sandboxResult: body.sandboxResult },
-      workspaceTokens: extractTransientWorkspaceTokens(req),
+      workspaceTokens,
       isAborted: () => aborted,
       registerController: ctrl => { activeAttemptController = ctrl; },
       callbacks: {
@@ -4418,6 +4560,8 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
     const gatheredTools = [];
     let currentRound = 0;
     try {
+      const bgPack = resolveActiveDomainPack(body.domainPackId || params.domainPackId || '');
+      params.workspaceTokens = await resolveMergedWorkspaceTokens(null, bgPack, params.workspaceTokens || workspaceTokens);
       const runner = kind === 'synthesize' ? runServerSynthesizeCascade : runServerChatCascade;
       const result = await runner({
         keys,
@@ -4659,11 +4803,13 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
     const gatheredTools = Array.isArray(cp.toolCalls) ? [...cp.toolCalls] : [];
     let currentRound = Number(cp.round || 0);
     try {
+      const cpPack = resolveActiveDomainPack(cp?.domainPackId || '');
+      const mergedWorkspaceTokens = await resolveMergedWorkspaceTokens(null, cpPack, workspaceTokens);
       const result = await resumeServerChatAfterApproval({
         keys,
         pausedState: resumedState,
         decision: { approved: true },
-        workspaceTokens,
+        workspaceTokens: mergedWorkspaceTokens,
         isAborted: () => ctrl.signal.aborted,
         registerController: c => { activeAttemptController = c; },
         callbacks: {
@@ -4824,11 +4970,13 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
     const gatheredTools = [];
     let currentRound = Number(resumed.pausedLoopState?.round || 0);
     try {
+      const pausedPack = resolveActiveDomainPack(resumed.pausedLoopState?.domainPackId || '');
+      const mergedWorkspaceTokens = await resolveMergedWorkspaceTokens(req, pausedPack);
       const result = await resumeServerChatAfterApproval({
         keys,
         pausedState: resumed.pausedLoopState,
         decision: { approved: Boolean(body.approved), args: body.args, sandboxResult: body.sandboxResult },
-        workspaceTokens: extractTransientWorkspaceTokens(req),
+        workspaceTokens: mergedWorkspaceTokens,
         isAborted: () => jobSignal.aborted,
         registerController: c => { activeAttemptController = c; },
         callbacks: {
@@ -4994,6 +5142,175 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
   })();
 
   return res.json({ ok: true, ...resumed.job });
+});
+
+app.get('/api/mcp/directory', (_req, res) => {
+  const connectors = mcpRegistry.listPublic();
+  const appUrl = getOAuthAppUrl(process.env);
+  return res.json({
+    ok: true,
+    runtime: 'express',
+    callbackUrl: getOAuthRedirectUri(process.env, '/auth/callback'),
+    providers: buildCuratedDirectoryStatusList({
+      connectors,
+      env: process.env,
+      appUrl,
+    }),
+  });
+});
+
+app.get('/api/mcp/oauth/:providerId/url', (req, res) => {
+  try {
+    const started = buildProviderOAuthStart(req.params.providerId, { env: process.env });
+    res.cookie(OAUTH_STATE_COOKIE_NAME, started.nonce, buildOAuthStateCookieOptions());
+    return res.json({
+      ok: true,
+      providerId: started.providerId,
+      providerName: started.providerName,
+      url: started.url,
+      redirectUri: started.redirectUri,
+    });
+  } catch (err) {
+    const msg = String(err?.message || 'OAuth URL generation failed');
+    const status = /not configured/i.test(msg) ? 503 : 400;
+    return res.status(status).json({
+      error: msg,
+      code: /not configured/i.test(msg) ? 'OAUTH_NOT_CONFIGURED' : 'OAUTH_START_ERROR',
+    });
+  }
+});
+
+app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+  const error = typeof req.query?.error === 'string' ? req.query.error : '';
+  const code = typeof req.query?.code === 'string' ? req.query.code : '';
+  const state = typeof req.query?.state === 'string' ? req.query.state : '';
+  const cookies = parseCookieHeader(req.headers.cookie);
+  const stateNonce = cookies[OAUTH_STATE_COOKIE_NAME] || '';
+
+  res.clearCookie(OAUTH_STATE_COOKIE_NAME, buildOAuthStateCookieOptions());
+
+  const consumed = !error && code ? consumeProviderOAuthState(state, stateNonce) : null;
+  if (error || !code || !consumed) {
+    return res
+      .status(400)
+      .type('html')
+      .send(renderOAuthCallbackHtml(false, { error: error || 'Invalid or expired OAuth state' }));
+  }
+
+  const spec = getCuratedDirectorySpec(consumed.providerId);
+  try {
+    const redirectUri = getOAuthRedirectUri(process.env, '/auth/callback');
+    const tokenRes = await exchangeProviderOAuthCode(consumed.providerId, {
+      code,
+      redirectUri,
+      env: process.env,
+    });
+    let accountMeta = tokenRes.accountMeta || null;
+    try {
+      const probed = await probeProviderAccountMeta(consumed.providerId, tokenRes.accessToken);
+      if (probed?.label) accountMeta = probed;
+    } catch {}
+
+    await mcpRegistry.upsertCuratedConnector({
+      providerId: consumed.providerId,
+      authToken: tokenRes.accessToken,
+      refreshToken: tokenRes.refreshToken,
+      tokenType: tokenRes.tokenType,
+      expiresAtMs: tokenRes.expiresAtMs,
+      authMethod: 'oauth',
+      accountMeta,
+      writePolicy: 'ask',
+    });
+
+    return res.status(200).type('html').send(
+      renderOAuthCallbackHtml(true, {
+        providerId: consumed.providerId,
+        providerName: spec?.name || consumed.providerId,
+      })
+    );
+  } catch (err) {
+    return res.status(500).type('html').send(
+      renderOAuthCallbackHtml(false, {
+        providerId: consumed.providerId,
+        error: String(err?.message || 'OAuth token exchange failed'),
+      })
+    );
+  }
+});
+
+app.post('/api/mcp/oauth/:providerId/token', async (req, res) => {
+  const originCheck = isAllowedOAuthMutationOrigin(req, process.env);
+  if (!originCheck.ok) {
+    return res.status(403).json({ error: 'Cross-site curated connector update rejected.' });
+  }
+  const parsed = normalizeCuratedTokenInput(req.params.providerId, req.body || {});
+  if (!parsed.ok) {
+    return res.status(400).json({ error: parsed.error });
+  }
+  const spec = getCuratedDirectorySpec(parsed.providerId);
+  let accountMeta = { label: `${spec?.name || parsed.providerId} (Token)`, workspace: '', user: '' };
+  if (req.body?.skipProbe !== true) {
+    try {
+      accountMeta = await probeProviderAccountMeta(parsed.providerId, parsed.token);
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (/authentication failed|invalid_auth|token_revoked|not_authed|401|403/i.test(msg)) {
+        return res.status(401).json({ error: msg });
+      }
+      if (req.body?.requireLiveProbe === true) {
+        return res.status(400).json({ error: msg || 'Failed to verify token with provider.' });
+      }
+    }
+  }
+  try {
+    const out = await mcpRegistry.upsertCuratedConnector({
+      providerId: parsed.providerId,
+      authToken: parsed.token,
+      authMethod: 'token',
+      executionMode: parsed.executionMode,
+      customEndpoint: parsed.customEndpoint,
+      accountMeta,
+      writePolicy: parsed.writePolicy,
+      enabledRoles: parsed.enabledRoles,
+    });
+    const connectors = mcpRegistry.listPublic();
+    return res.status(201).json({
+      ok: true,
+      runtime: 'express',
+      ...out,
+      connectors,
+      providers: buildCuratedDirectoryStatusList({
+        connectors,
+        env: process.env,
+        appUrl: getOAuthAppUrl(process.env),
+      }),
+    });
+  } catch (err) {
+    return res.status(400).json({ error: String(err?.message || 'Failed to save curated connector token.') });
+  }
+});
+
+app.post('/api/mcp/oauth/:providerId/disconnect', (req, res) => {
+  const originCheck = isAllowedOAuthMutationOrigin(req, process.env);
+  if (!originCheck.ok) {
+    return res.status(403).json({ error: 'Cross-site curated connector disconnect rejected.' });
+  }
+  const connectorId = buildCuratedConnectorId(req.params.providerId);
+  if (!connectorId) {
+    return res.status(400).json({ error: `Unknown curated provider "${req.params.providerId}".` });
+  }
+  const deleted = mcpRegistry.removeConnector(connectorId);
+  const connectors = mcpRegistry.listPublic();
+  return res.json({
+    ok: true,
+    disconnected: Boolean(deleted),
+    connectors,
+    providers: buildCuratedDirectoryStatusList({
+      connectors,
+      env: process.env,
+      appUrl: getOAuthAppUrl(process.env),
+    }),
+  });
 });
 
 app.get('/api/mcp/connectors', (_req, res) => {
@@ -6320,13 +6637,23 @@ function pendingActionLabel(job) {
 
 localEdge = createLocalEdgeRouter({
   rootDir: ROOT_REAL,
+  dbPath: LOCAL_DATA_DB_PATH,
   serverJobStore,
   serverRunStore,
   serverSandbox,
   mcpRegistry,
   hasGeminiKeys: () => getGeminiApiKeys().length > 0,
+  startScheduler: SCHEDULER_CONFIG.enabled,
+  schedulerIntervalMs: SCHEDULER_CONFIG.pollIntervalMs,
   onBroadcast: broadcastEdgeEvent,
-  dispatchBackgroundTurn: ({ threadId, threadRole, topicScope, goalPrompt, routineId, notifyMode, allowedConnectors = [], isAutonomous = true, domainPackId = '', onSettled }) => {
+  getWeakRadar: async () => {
+    const rOut = await executeServerKbTool('get_weak_radar_and_clusters', {}, { rootDir: ROOT_REAL, citedSources: [] });
+    return {
+      topTopics: rOut?.toolResult?.recurringWeakTopics || [],
+      mistakes: rOut?.toolResult?.recentMistakes || [],
+    };
+  },
+  dispatchBackgroundTurn: ({ threadId, threadRole, topicScope, goalPrompt, routineId, notifyMode, allowedConnectors = [], isAutonomous = true, domainPackId = '', workspaceTokens = {}, onSettled }) => {
     const resolvedPack = resolveActiveDomainPack(domainPackId || '');
     const out = startExpressBackgroundJob(
       {
@@ -6342,7 +6669,7 @@ localEdge = createLocalEdgeRouter({
         messages: [{ role: 'user', text: goalPrompt }],
         enableTools: true,
       },
-      { routineId, isAutonomous, onSettled }
+      { routineId, isAutonomous, workspaceTokens, onSettled }
     );
     return out.job || null;
   },

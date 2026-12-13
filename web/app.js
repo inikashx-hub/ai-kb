@@ -175,6 +175,10 @@ import {
   validateStdioCommand,
 } from "./lib/mcp-core.mjs";
 import {
+  buildCuratedDirectoryStatusList,
+  getCuratedDirectorySpec,
+} from "./lib/mcp-directory-core.mjs";
+import {
   normalizeMcpProtocolProfile,
   normalizeMcpTaskRecord,
 } from "./lib/mcp-protocol-core.mjs";
@@ -294,14 +298,23 @@ import {
   isSafePreviewImageDataUrl,
 } from "./lib/security-core.mjs";
 import {
+  clearServerWorkspaceVaultStatuses,
   connectWorkspaceSlot,
   disconnectWorkspaceSlot,
+  exportActiveTokensForSync,
   getWorkspaceSlotStatuses,
   buildWorkspaceTokenHeader,
   getActiveWorkspaceTokens,
   getConnectedSlotProfileMap,
+  hasAnyWorkspaceConnection,
+  markLocalSlotExpired,
+  setServerWorkspaceVaultStatuses,
   subscribeWorkspaceAuthChanges,
 } from "./lib/firebase-workspace-auth.mjs";
+import {
+  formatWorkspaceTtlShort,
+  isWorkspaceAuthFailure,
+} from "./lib/workspace-vault-core.mjs";
 import {
   HARD_BLOCK_CATEGORIES,
   STANDING_RULE_TTL_OPTIONS,
@@ -333,6 +346,11 @@ import {
   serializeDomainPackToMarkdown,
   validateDomainPackCandidate,
 } from "./lib/domain-packs-core.mjs";
+import {
+  DEPLOY_TARGET_PLATFORMS,
+  buildDeploymentTemplates,
+  buildRuntimeReadinessSummary,
+} from "./lib/deploy-core.mjs";
 const DATA = JSON.parse(document.getElementById("kb-data").textContent);
 const SITE_ROOT = document.documentElement.dataset.root || "./";
 const MAX_URLS = DATA.max_urls || 20;
@@ -1722,11 +1740,17 @@ function initPwaLifecycle() {
       if (msg.type === "duet_navigate") {
         let navSessionId = msg.sessionId || "";
         let navRunId = msg.runId || "";
-        if (!navSessionId && msg.url) {
+        let openWsAuth = Boolean(msg.openWorkspaceAuth);
+        if (msg.url) {
           try {
             const parsed = new URL(msg.url, window.location.origin);
-            navSessionId = parsed.searchParams.get("takeoverSession") || "";
-            navRunId = navRunId || parsed.searchParams.get("runId") || "";
+            if (!navSessionId) {
+              navSessionId = parsed.searchParams.get("takeoverSession") || "";
+              navRunId = navRunId || parsed.searchParams.get("runId") || "";
+            }
+            if (parsed.searchParams.get("openWorkspaceAuth") === "1") {
+              openWsAuth = true;
+            }
           } catch {}
         }
         if (navSessionId) {
@@ -1741,6 +1765,9 @@ function initPwaLifecycle() {
           switchMode("tutor");
         } else if (msg.mode) {
           switchMode(msg.mode);
+        }
+        if (openWsAuth) {
+          openAuthWorkspaceModal();
         }
       }
     });
@@ -5721,8 +5748,30 @@ let mcpEvalRunning = false;
 let mcpRoutingConfig = normalizeEcosystemRoutingConfig();
 let mcpRouteProbeResult = null;
 let mcpAsyncTasks = [];
+let mcpDirectoryProviders = buildCuratedDirectoryStatusList({
+  connectors: [],
+  env: {},
+  appUrl: typeof window !== "undefined" ? window.location.origin : "",
+});
+let mcpDirectoryCallbackUrl = typeof window !== "undefined" ? `${window.location.origin}/auth/callback` : "/auth/callback";
+let mcpDirectoryNotice = "";
+let mcpDirectoryNoticeTone = "info";
+let mcpTokenDrawerProviderId = "";
+let mcpCallbackHelpOpen = false;
+let mcpOAuthConnectingProviderId = "";
+let mcpOAuthPopupRef = null;
+let mcpOAuthPollTimer = null;
 let tutorUndoEntry = null;
 let tutorUndoTimer = null;
+let deployOpen = false;
+let deployPlatformId = "docker_compose";
+let deployReadiness = null;
+let deployTemplates = buildDeploymentTemplates({
+  appUrl: typeof window !== "undefined" ? window.location.origin : "",
+});
+let deployNotice = "";
+let deployNoticeTone = "info";
+let deployLoadedOnce = false;
 
 function clearTutorUndoBanner() {
   if (tutorUndoTimer) {
@@ -5979,7 +6028,11 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     pushSubscribeUrl: `${base}/push/subscribe`,
     pushUnsubscribeUrl: `${base}/push/unsubscribe`,
     pushTestUrl: `${base}/push/test`,
-    scheduleDigestUrl: isLocalExpress ? `${base}/workspace/schedule-digest` : "",
+    scheduleDigestUrl: `${base}/workspace/schedule-digest`,
+    workspaceTokensStatusUrl: `${base}/workspace/tokens/status`,
+    workspaceTokensUrl: `${base}/workspace/tokens`,
+    workspaceTokenDeleteUrl: slot => `${base}/workspace/tokens/${encodeURIComponent(slot)}`,
+    workspaceSyncDigestUrl: `${base}/workspace/sync-digest`,
     edgeJobsListUrl: isLocalExpress ? `${base}/jobs` : jobsUrl,
     jobsUrl,
     runsUrl: isLocalExpress ? resolveSiteUrl("api/runs") : `${base}/runs`,
@@ -6044,6 +6097,15 @@ function resolveWorkspaceApiUrl(kind) {
   if (kind === "schedule-digest") {
     return useRemoteWorker ? `${remote.origin}/api/edge/workspace/schedule-digest` : resolveSiteUrl("api/edge/workspace/schedule-digest");
   }
+  if (kind === "tokens-status") {
+    return useRemoteWorker ? `${remote.origin}/api/edge/workspace/tokens/status` : resolveSiteUrl("api/edge/workspace/tokens/status");
+  }
+  if (kind === "tokens") {
+    return useRemoteWorker ? `${remote.origin}/api/edge/workspace/tokens` : resolveSiteUrl("api/edge/workspace/tokens");
+  }
+  if (kind === "sync-digest") {
+    return useRemoteWorker ? `${remote.origin}/api/edge/workspace/sync-digest` : resolveSiteUrl("api/edge/workspace/sync-digest");
+  }
   if (kind === "sandbox-files") {
     return useRemoteWorker ? `${remote.origin}/api/edge/workspace/files` : resolveSiteUrl("api/sandbox/files");
   }
@@ -6072,6 +6134,102 @@ function resolveWorkspaceApiUrl(kind) {
     return resolveSiteUrl("api/browser/step");
   }
   return resolveSiteUrl("api/workspace/proxy");
+}
+
+function applyWorkspaceVaultStatuses(statuses, { packId = "" } = {}) {
+  const activePack = getActiveDomainPack();
+  const targetPackId = packId || activePack.id;
+  const targetPack = (domainPacksList || []).find(p => p.id === targetPackId) || activePack;
+  setServerWorkspaceVaultStatuses(
+    { packId: targetPackId, pack: targetPack, slotDefs: targetPack?.workspaceSlots },
+    Array.isArray(statuses) ? statuses : []
+  );
+  updateTopbarAuthBadge();
+  renderWorkspaceAccountsPanel();
+  renderMorningBriefCard("tutor");
+  renderMorningBriefCard("tasks");
+}
+
+async function syncWorkspaceTokensToEdgeVault(entries = [], { packId = "", triggerDigestRefresh = false } = {}) {
+  if (!isEdgeAuthActive()) return { ok: false, skipped: true };
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.workspaceTokensUrl) return { ok: false, error: "Vault endpoint unavailable." };
+  const cleanEntries = (Array.isArray(entries) ? entries : [entries]).filter(e => e && e.slot && e.accessToken);
+  if (!cleanEntries.length) return { ok: false, skipped: true };
+  const targetPackId = packId || getActiveDomainPack().id;
+  try {
+    const res = await edgeFetchJson(endpoints.workspaceTokensUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Domain-Pack-Id": targetPackId,
+      },
+      body: JSON.stringify({
+        packId: targetPackId,
+        slots: cleanEntries,
+        syncDigest: triggerDigestRefresh,
+        triggerDigestRefresh,
+      }),
+    });
+    if (res.ok) {
+      const nextStatuses = res.data?.slots || res.data?.statuses;
+      if (Array.isArray(nextStatuses)) {
+        applyWorkspaceVaultStatuses(nextStatuses, { packId: res.data?.packId || targetPackId });
+      }
+      return { ok: true, data: res.data };
+    }
+    return { ok: false, error: res.data?.error || `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err?.message || "Failed to sync token to vault." };
+  }
+}
+
+async function deleteWorkspaceTokenFromEdgeVault(slot, { packId = "" } = {}) {
+  if (!isEdgeAuthActive() || !slot) return { ok: false, skipped: true };
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.workspaceTokenDeleteUrl) return { ok: false };
+  const targetPackId = packId || getActiveDomainPack().id;
+  try {
+    const url = `${endpoints.workspaceTokenDeleteUrl(slot)}?packId=${encodeURIComponent(targetPackId)}`;
+    const res = await edgeFetchJson(url, {
+      method: "DELETE",
+      headers: {
+        "X-Domain-Pack-Id": targetPackId,
+      },
+    });
+    if (res.ok) {
+      const nextStatuses = res.data?.slots || res.data?.statuses;
+      if (Array.isArray(nextStatuses)) {
+        applyWorkspaceVaultStatuses(nextStatuses, { packId: res.data?.packId || targetPackId });
+      }
+      return { ok: true };
+    }
+    return { ok: false, error: res.data?.error || `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err?.message || "Failed to remove vaulted token." };
+  }
+}
+
+async function refreshWorkspaceVaultStatuses({ packId = "" } = {}) {
+  if (!isEdgeAuthActive()) return [];
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.workspaceTokensStatusUrl) return [];
+  const targetPackId = packId || getActiveDomainPack().id;
+  try {
+    const url = `${endpoints.workspaceTokensStatusUrl}?domainPackId=${encodeURIComponent(targetPackId)}`;
+    const res = await edgeFetchJson(url, {
+      method: "GET",
+      headers: {
+        "X-Domain-Pack-Id": targetPackId,
+      },
+    });
+    const nextStatuses = res.data?.slots || res.data?.statuses;
+    if (res.ok && Array.isArray(nextStatuses)) {
+      applyWorkspaceVaultStatuses(nextStatuses, { packId: res.data?.packId || targetPackId });
+      return nextStatuses;
+    }
+  } catch {}
+  return [];
 }
 
 function isRemoteWorkersDevFetch(urlStr) {
@@ -6424,7 +6582,163 @@ function renderTutorRoutingPopover() {
   }
   updateTopbarAuthBadge();
   renderMcpSection();
+  renderDeploySection();
   renderQbatControlsUI();
+}
+
+function setDeployNotice(msg = "", tone = "info") {
+  deployNotice = String(msg || "");
+  deployNoticeTone = tone;
+  const el = document.getElementById("tutorDeployNotice");
+  if (!el) return;
+  if (!deployNotice) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = deployNotice;
+  el.className = tone === "err" ? "meta err-txt tabular" : tone === "ok" ? "meta ok-txt tabular" : "meta tabular";
+}
+
+async function loadDeployTemplates({ quiet = true } = {}) {
+  try {
+    const res = await fetch("/api/deploy/template", { method: "GET" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (data?.readiness) deployReadiness = data.readiness;
+    if (data?.templates && typeof data.templates === "object") deployTemplates = data.templates;
+    deployLoadedOnce = true;
+    if (!quiet) setDeployNotice("Runtime readiness and deployment templates refreshed.", "ok");
+  } catch (err) {
+    deployLoadedOnce = true;
+    deployTemplates = buildDeploymentTemplates({
+      appUrl: typeof window !== "undefined" ? window.location.origin : "",
+    });
+    if (!deployReadiness) {
+      deployReadiness = buildRuntimeReadinessSummary({
+        browserCap: { browserRunner: serverProjectHealth.browserRunner || "http-fallback" },
+        sandboxReady: Boolean(serverProjectHealth.sandboxReady),
+        schedulerEnabled: true,
+      });
+    }
+    if (!quiet) setDeployNotice(`Using built-in templates (${err?.message || "offline preview"}).`, "info");
+  }
+  renderDeploySection();
+}
+
+function renderDeploySection() {
+  const summaryEl = document.getElementById("tutorDeploySummary");
+  const toggleBtn = document.getElementById("tutorDeployToggleBtn");
+  const bodyEl = document.getElementById("tutorDeployBody");
+  const gridEl = document.getElementById("tutorDeployReadinessGrid");
+  const tabsEl = document.getElementById("tutorDeployTabs");
+  const platSummaryEl = document.getElementById("tutorDeployPlatformSummary");
+  const quickCmdEl = document.getElementById("tutorDeployQuickCmd");
+  const codeEl = document.getElementById("tutorDeployCodeBlock");
+  const secretsEl = document.getElementById("tutorDeploySecretsList");
+
+  if (bodyEl) bodyEl.classList.toggle("hidden", !deployOpen);
+  if (toggleBtn) {
+    toggleBtn.setAttribute("aria-expanded", deployOpen ? "true" : "false");
+    toggleBtn.textContent = deployOpen ? "Hide Templates" : "Show Templates";
+  }
+
+  const r = deployReadiness || buildRuntimeReadinessSummary({
+    browserCap: { browserRunner: serverProjectHealth.browserRunner || "http-fallback" },
+    sandboxReady: Boolean(serverProjectHealth.sandboxReady ?? true),
+    schedulerEnabled: serverProjectHealth.workerSchedulerActive ?? true,
+  });
+
+  if (summaryEl) {
+    const browserTxt = r.chromiumReady ? "Chromium Ready" : "HTTP Fallback";
+    const sandboxTxt = r.sandboxMode === "docker_sibling" ? "Docker Sandbox" : "Subprocess Sandbox";
+    const schedTxt = r.workerSchedulerActive ? "Scheduler Active" : "Scheduler Off";
+    summaryEl.textContent = `${browserTxt} · ${sandboxTxt} · ${schedTxt}`;
+  }
+
+  if (gridEl) {
+    const cards = [
+      {
+        label: "Browser Engine",
+        value: r.chromiumReady ? "Chromium Ready" : "Fallback Mode",
+        tone: r.chromiumReady ? "ok" : "warn",
+        sub: r.chromePath ? r.chromePath.split("/").slice(-1)[0] : r.browserRunner,
+      },
+      {
+        label: "Code Sandbox",
+        value: r.sandboxReady ? (r.sandboxMode === "docker_sibling" ? "Docker Image" : "Subprocess") : "Unavailable",
+        tone: r.sandboxReady ? "ok" : "warn",
+        sub: r.dockerImage || "Node + Python 3",
+      },
+      {
+        label: "Worker Scheduler",
+        value: r.workerSchedulerActive ? "Active" : "Disabled",
+        tone: r.workerSchedulerActive ? "ok" : "warn",
+        sub: `${Math.round((Number(r.schedulerPollMs) || 20000) / 1000)}s poll`,
+      },
+      {
+        label: "Data Volume",
+        value: r.dataDirWritable ? "Writable" : "Read-only",
+        tone: r.dataDirWritable ? "ok" : "warn",
+        sub: r.dataDir || ".data",
+      },
+    ];
+    const frag = document.createDocumentFragment();
+    for (const card of cards) {
+      const box = document.createElement("div");
+      box.className = "tutor-deploy-stat";
+      const lbl = document.createElement("span");
+      lbl.className = "tutor-deploy-stat-label";
+      lbl.textContent = card.label;
+      const val = document.createElement("span");
+      val.className = `tutor-deploy-stat-value ${card.tone}`;
+      val.textContent = card.value;
+      const sub = document.createElement("span");
+      sub.className = "tutor-deploy-stat-sub";
+      sub.textContent = card.sub;
+      box.append(lbl, val, sub);
+      frag.appendChild(box);
+    }
+    gridEl.replaceChildren(frag);
+  }
+
+  const tpl = deployTemplates[deployPlatformId] || deployTemplates.docker_compose || Object.values(deployTemplates)[0];
+  if (tabsEl) {
+    tabsEl.querySelectorAll("[data-deploy-platform]").forEach(tabBtn => {
+      const active = tabBtn.dataset.deployPlatform === (tpl?.id || deployPlatformId);
+      tabBtn.classList.toggle("active", active);
+      tabBtn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+  }
+  if (platSummaryEl && tpl) {
+    platSummaryEl.textContent = `${tpl.fileName} · ${tpl.summary}`;
+  }
+  if (quickCmdEl && tpl) {
+    quickCmdEl.textContent = tpl.quickCommand || "";
+  }
+  if (codeEl && tpl) {
+    codeEl.textContent = tpl.content || "";
+  }
+  if (secretsEl) {
+    const sFrag = document.createDocumentFragment();
+    for (const item of r.secretsChecklist || []) {
+      const row = document.createElement("div");
+      row.className = "tutor-deploy-secret-row";
+      const keyEl = document.createElement("span");
+      keyEl.className = "tutor-deploy-secret-key";
+      keyEl.textContent = item.key;
+      keyEl.title = item.purpose || "";
+      const stateEl = document.createElement("span");
+      stateEl.className = `tutor-deploy-secret-state ${item.configured ? "ok" : (item.required ? "req" : "")}`;
+      stateEl.textContent = item.configured
+        ? "Configured"
+        : (item.required ? "Required · Not set" : "Optional · Not set");
+      row.append(keyEl, stateEl);
+      sFrag.appendChild(row);
+    }
+    secretsEl.replaceChildren(sFrag);
+  }
+  setDeployNotice(deployNotice, deployNoticeTone);
 }
 
 function getDefaultInstructionsForPack(pack = getActiveDomainPack()) {
@@ -6712,6 +7026,13 @@ function applyMergedCloudPayloadToLocal(cloud = {}) {
     if (cloud.domainPacks && typeof cloud.domainPacks === "object") {
       applyDomainPackRegistryResponse(cloud.domainPacks, { persistLocal: true, renderUi: false });
     }
+    if (Array.isArray(cloud.workspaceVault)) {
+      const targetPackId = cloud.domainPacks?.activePackId || getActiveDomainPack().id;
+      setServerWorkspaceVaultStatuses(
+        { packId: targetPackId, pack: getActiveDomainPack() },
+        cloud.workspaceVault
+      );
+    }
   } finally {
     suppressEdgeSync = false;
   }
@@ -6911,6 +7232,9 @@ function handleEdgeWsMessage(raw) {
       edgeReminders = edgeReminders.filter(r => r.id !== msg.reminderId);
       if (tutorRemindOpen) renderTutorRemindPopover();
     }
+    if (notif.kind === "workspace_auth_expired") {
+      void refreshWorkspaceVaultStatuses();
+    }
     renderTutorAlertsUi();
     if (activeMode === "tasks") renderTasksView();
     return;
@@ -6951,6 +7275,23 @@ function handleEdgeWsMessage(raw) {
 
   if (msg.type === "standing_rules_updated") {
     void refreshStandingRulesState();
+    return;
+  }
+
+  if (msg.type === "workspace_vault_updated") {
+    const nextSlots = msg.slots || msg.statuses;
+    if (Array.isArray(nextSlots)) {
+      applyWorkspaceVaultStatuses(nextSlots, { packId: msg.packId || "" });
+    } else {
+      void refreshWorkspaceVaultStatuses({ packId: msg.packId || "" });
+    }
+    return;
+  }
+
+  if (msg.type === "schedule_digest_updated") {
+    if (hasAnyWorkspaceConnection({ pack: getActiveDomainPack() })) {
+      void refreshWorkspaceMorningBrief({ syncDigest: false });
+    }
     return;
   }
 
@@ -7330,6 +7671,15 @@ async function hydrateAuthenticatedWorkspace(endpoints) {
     } catch {}
   }
 
+  const activePackBeforePush = getActiveDomainPack();
+  const preUnlockTokens = exportActiveTokensForSync({ pack: activePackBeforePush });
+  if (preUnlockTokens.length > 0) {
+    await syncWorkspaceTokensToEdgeVault(preUnlockTokens, {
+      packId: activePackBeforePush.id,
+      triggerDigestRefresh: false,
+    });
+  }
+
   await connectEdgeWebSocket();
   await pushEdgeWorkspaceSync({ force: false, silent: true });
   await loadMcpConnectors({ quiet: true });
@@ -7337,11 +7687,15 @@ async function hydrateAuthenticatedWorkspace(endpoints) {
   await refreshPushSubscriptionState();
   await refreshCompanionNodeStatus();
   updateTopbarAuthBadge();
+  renderWorkspaceAccountsPanel();
   renderTutorRoutingPopover();
   refreshTutorStatusSummary();
   if (activeMode === "tutor") await renderTutorAll();
   if (activeMode === "tasks") await refreshTasksData();
   if (activeMode === "make") await refreshMakeRoutines();
+  if (hasAnyWorkspaceConnection({ pack: getActiveDomainPack() })) {
+    void refreshWorkspaceMorningBrief({ syncDigest: false });
+  }
   resumePendingBackgroundJobs({ forcePollNow: true });
 }
 
@@ -7708,7 +8062,11 @@ async function lockEdgeWorkspace() {
   }
   edgeNotifications = loadLocalNotifications();
   edgeReminders = loadLocalReminders();
+  clearServerWorkspaceVaultStatuses({ pack: getActiveDomainPack() });
   updateTopbarAuthBadge();
+  renderWorkspaceAccountsPanel();
+  renderMorningBriefCard("tutor");
+  renderMorningBriefCard("tasks");
   setEdgeAuthNotice("Signed out · Cloud sync paused.", "info");
   setAuthModalNotice("Signed out.", "info");
   void loadMcpConnectors({ quiet: true });
@@ -7754,6 +8112,10 @@ function getMcpApiEndpoints() {
     runtime: "express",
     useEdge: false,
     connectorsUrl: resolveSiteUrl("api/mcp/connectors"),
+    directoryUrl: resolveSiteUrl("api/mcp/directory"),
+    oauthStartUrl: pid => resolveSiteUrl(`api/mcp/oauth/${encodeURIComponent(pid)}/url`),
+    oauthTokenUrl: pid => resolveSiteUrl(`api/mcp/oauth/${encodeURIComponent(pid)}/token`),
+    oauthDisconnectUrl: pid => resolveSiteUrl(`api/mcp/oauth/${encodeURIComponent(pid)}/disconnect`),
     refreshUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}/refresh`),
     attestUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}/attest`),
     extensionPolicyUrl: id => resolveSiteUrl(`api/mcp/connectors/${encodeURIComponent(id)}/extension-policy`),
@@ -7775,7 +8137,7 @@ function getMcpApiEndpoints() {
 
 async function mcpFetchJson(url, opts = {}, useEdge = false) {
   if (useEdge) return edgeFetchJson(url, opts);
-  const resp = await fetch(url, { cache: "no-store", ...opts });
+  const resp = await fetch(url, { cache: "no-store", credentials: "include", ...opts });
   const data = await resp.json().catch(() => ({}));
   return { ok: resp.ok, status: resp.status, data };
 }
@@ -7811,7 +8173,12 @@ async function loadMcpConnectors({ quiet = true } = {}) {
     return [];
   }
   try {
-    const res = await mcpFetchJson(api.connectorsUrl, { method: "GET" }, api.useEdge);
+    const [res, dirRes] = await Promise.all([
+      mcpFetchJson(api.connectorsUrl, { method: "GET" }, api.useEdge),
+      !api.useEdge && api.directoryUrl
+        ? mcpFetchJson(api.directoryUrl, { method: "GET" }, false).catch(() => null)
+        : Promise.resolve(null),
+    ]);
     if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
     const list = Array.isArray(res.data?.connectors) ? res.data.connectors : [];
     mcpConnectors = list.map(c => normalizeMcpConnectorPublic(c, list)).filter(Boolean);
@@ -7820,6 +8187,16 @@ async function loadMcpConnectors({ quiet = true } = {}) {
     }
     if (Array.isArray(res.data?.asyncTasks)) {
       mcpAsyncTasks = res.data.asyncTasks.map(t => normalizeMcpTaskRecord(t)).filter(t => t.taskId);
+    }
+    if (dirRes?.ok && Array.isArray(dirRes.data?.providers)) {
+      mcpDirectoryProviders = dirRes.data.providers;
+      if (dirRes.data.callbackUrl) mcpDirectoryCallbackUrl = dirRes.data.callbackUrl;
+    } else {
+      mcpDirectoryProviders = buildCuratedDirectoryStatusList({
+        connectors: mcpConnectors,
+        env: {},
+        appUrl: window.location.origin,
+      });
     }
     mcpRuntimeMode = res.data?.runtime || api.runtime;
     mcpLoadedOnce = true;
@@ -7846,7 +8223,366 @@ function setMcpFormNotice(msg = "", kind = "info") {
   el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
 }
 
+function getCuratedProviderSvgIcon(providerId = "") {
+  if (providerId === "slack") {
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14.5 10c-.83 0-1.5-.67-1.5-1.5v-5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5v5c0 .83-.67 1.5-1.5 1.5z"/><path d="M20.5 10H19V8.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/><path d="M9.5 14c.83 0 1.5.67 1.5 1.5v5c0 .83-.67 1.5-1.5 1.5S8 21.33 8 20.5v-5c0-.83.67-1.5 1.5-1.5z"/><path d="M3.5 14H5v1.5c0 .83-.67 1.5-1.5 1.5S2 16.33 2 15.5 2.67 14 3.5 14z"/><path d="M14 14.5c0-.83.67-1.5 1.5-1.5h5c.83 0 1.5.67 1.5 1.5s-.67 1.5-1.5 1.5h-5c-.83 0-1.5-.67-1.5-1.5z"/><path d="M15.5 19H14v1.5c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5-.67-1.5-1.5-1.5z"/><path d="M10 9.5C10 8.67 9.33 8 8.5 8h-5C2.67 8 2 8.67 2 9.5S2.67 11 3.5 11h5c.83 0 1.5-.67 1.5-1.5z"/><path d="M8.5 5H10V3.5C10 2.67 9.33 2 8.5 2S7 2.67 7 3.5 7.67 5 8.5 5z"/></svg>';
+  }
+  if (providerId === "notion") {
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5l11-1 5 3v12l-13 1-3-3V5z"/><path d="M9 9v7M9 9l6 7V9"/></svg>';
+  }
+  if (providerId === "github") {
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>';
+  }
+  return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5 12l7 7M7.5 7.5l9 9M12 5l7 7"/></svg>';
+}
+
+function setMcpDirectoryNotice(msg = "", tone = "info") {
+  mcpDirectoryNotice = String(msg || "");
+  mcpDirectoryNoticeTone = tone;
+  const el = document.getElementById("tutorMcpDirectoryNotice");
+  if (!el) return;
+  if (!mcpDirectoryNotice) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = mcpDirectoryNotice;
+  el.className = tone === "err" ? "meta err-txt" : tone === "ok" ? "meta ok-txt" : "meta";
+}
+
+function setMcpTokenNotice(msg = "", tone = "info") {
+  const el = document.getElementById("tutorMcpTokenNotice");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = tone === "err" ? "meta err-txt" : tone === "ok" ? "meta ok-txt" : "meta";
+}
+
+function stopMcpOAuthPolling() {
+  if (mcpOAuthPollTimer !== null) {
+    window.clearInterval(mcpOAuthPollTimer);
+    mcpOAuthPollTimer = null;
+  }
+}
+
+function openMcpTokenDrawer(providerId) {
+  const spec = getCuratedDirectorySpec(providerId);
+  if (!spec) return;
+  mcpTokenDrawerProviderId = spec.providerId;
+  setMcpTokenNotice("");
+  const inputEl = document.getElementById("tutorMcpTokenInput");
+  if (inputEl) inputEl.value = "";
+  const execSel = document.getElementById("tutorMcpTokenExecSelect");
+  if (execSel) {
+    const remoteOpt = execSel.querySelector('option[value="remote_mcp"]');
+    if (remoteOpt) remoteOpt.disabled = !spec.remoteMcpUrl;
+    execSel.value = spec.defaultExecutionMode || "hybrid";
+  }
+  renderMcpDirectory();
+  document.getElementById("tutorMcpTokenInput")?.focus();
+}
+
+function closeMcpTokenDrawer() {
+  mcpTokenDrawerProviderId = "";
+  setMcpTokenNotice("");
+  renderMcpDirectory();
+}
+
+async function handleStartCuratedOAuth(providerId) {
+  const api = getMcpApiEndpoints();
+  if (!api || api.useEdge || !api.oauthStartUrl) {
+    setMcpDirectoryNotice("OAuth popup requires the Express server runtime. Use Token fallback instead.", "err");
+    return;
+  }
+  const spec = getCuratedDirectorySpec(providerId);
+  setMcpDirectoryNotice(`Opening ${spec?.name || providerId} OAuth consent window...`, "info");
+  mcpOAuthConnectingProviderId = providerId;
+  renderMcpDirectory();
+
+  try {
+    const res = await mcpFetchJson(api.oauthStartUrl(providerId), { method: "GET" }, false);
+    if (!res.ok || !res.data?.url) {
+      if (res.data?.code === "OAUTH_NOT_CONFIGURED") {
+        mcpOAuthConnectingProviderId = "";
+        setMcpDirectoryNotice(`${spec?.name || providerId} OAuth client secrets are not set yet. Connect immediately using Token mode below or configure secrets via OAuth Callback URI.`, "info");
+        openMcpTokenDrawer(providerId);
+        return;
+      }
+      throw new Error(res.data?.error || `HTTP ${res.status}`);
+    }
+
+    const popup = window.open(res.data.url, "oauth_popup", "width=600,height=700");
+    if (!popup) {
+      mcpOAuthConnectingProviderId = "";
+      renderMcpDirectory();
+      setMcpDirectoryNotice("Popup was blocked by your browser. Allow popups or use Token mode.", "err");
+      return;
+    }
+
+    mcpOAuthPopupRef = popup;
+    stopMcpOAuthPolling();
+    mcpOAuthPollTimer = window.setInterval(async () => {
+      if (!popup.closed) return;
+      stopMcpOAuthPolling();
+      mcpOAuthPopupRef = null;
+      mcpOAuthConnectingProviderId = "";
+      await loadMcpConnectors({ quiet: false });
+      renderMcpDirectory();
+    }, 500);
+  } catch (err) {
+    mcpOAuthConnectingProviderId = "";
+    renderMcpDirectory();
+    setMcpDirectoryNotice(err?.message || "Failed to start OAuth flow.", "err");
+  }
+}
+
+async function handleSubmitCuratedToken(e) {
+  if (e?.preventDefault) e.preventDefault();
+  const providerId = mcpTokenDrawerProviderId;
+  const spec = getCuratedDirectorySpec(providerId);
+  if (!spec) return;
+  const api = getMcpApiEndpoints();
+  if (!api || api.useEdge || !api.oauthTokenUrl) {
+    setMcpTokenNotice("Curated provider tokens require the Express server runtime.", "err");
+    return;
+  }
+  const token = document.getElementById("tutorMcpTokenInput")?.value.trim() || "";
+  const executionMode = document.getElementById("tutorMcpTokenExecSelect")?.value || spec.defaultExecutionMode;
+  const writePolicy = document.getElementById("tutorMcpTokenPolicySelect")?.value === "deny" ? "deny" : "ask";
+  if (!token || token.length < 8) {
+    setMcpTokenNotice(`Enter a valid ${spec.name} access token or integration secret.`, "err");
+    return;
+  }
+
+  const submitBtn = document.getElementById("tutorMcpTokenSubmitBtn");
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Connecting...";
+  }
+  setMcpTokenNotice(`Verifying ${spec.name} credentials and discovering tools...`, "info");
+
+  try {
+    const res = await mcpFetchJson(
+      api.oauthTokenUrl(providerId),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, executionMode, writePolicy }),
+      },
+      false
+    );
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    if (Array.isArray(res.data?.providers)) mcpDirectoryProviders = res.data.providers;
+    mcpTokenDrawerProviderId = "";
+    setMcpTokenNotice("");
+    setMcpDirectoryNotice(`${spec.name} connected (${res.data?.connector?.activeBackend === "remote_mcp" ? "Remote MCP" : "Built-in API"}).`, "ok");
+    await loadMcpConnectors({ quiet: false });
+  } catch (err) {
+    setMcpTokenNotice(err?.message || `Failed to connect ${spec.name}.`, "err");
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Connect";
+    }
+  }
+}
+
+async function handleDisconnectCuratedProvider(providerId) {
+  const spec = getCuratedDirectorySpec(providerId);
+  const api = getMcpApiEndpoints();
+  if (!api || api.useEdge || !api.oauthDisconnectUrl) return;
+  try {
+    const res = await mcpFetchJson(api.oauthDisconnectUrl(providerId), { method: "POST" }, false);
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    if (Array.isArray(res.data?.providers)) mcpDirectoryProviders = res.data.providers;
+    if (mcpInspectedId === spec?.connectorId) mcpInspectedId = "";
+    setMcpDirectoryNotice(`Disconnected ${spec?.name || providerId}.`, "info");
+    await loadMcpConnectors({ quiet: false });
+  } catch (err) {
+    setMcpDirectoryNotice(err?.message || `Failed to disconnect ${spec?.name || providerId}.`, "err");
+  }
+}
+
+function renderMcpDirectory() {
+  const gridEl = document.getElementById("tutorMcpDirectoryGrid");
+  const metaEl = document.getElementById("tutorMcpDirectoryMeta");
+  const helpBox = document.getElementById("tutorMcpCallbackHelpBox");
+  const helpBtn = document.getElementById("tutorMcpCallbackHelpBtn");
+  const cbUrlEl = document.getElementById("tutorMcpCallbackUrlText");
+  const cbEnvEl = document.getElementById("tutorMcpCallbackEnvHint");
+  const drawer = document.getElementById("tutorMcpTokenDrawer");
+
+  const providers = Array.isArray(mcpDirectoryProviders) && mcpDirectoryProviders.length
+    ? mcpDirectoryProviders
+    : buildCuratedDirectoryStatusList({ connectors: mcpConnectors, env: {}, appUrl: window.location.origin });
+
+  const connectedCount = providers.filter(p => p.connected).length;
+  const oauthReadyCount = providers.filter(p => p.oauthConfigured).length;
+  if (metaEl) {
+    metaEl.textContent = `${connectedCount}/4 connected · ${oauthReadyCount}/4 OAuth secrets ready`;
+  }
+
+  if (helpBox) helpBox.classList.toggle("hidden", !mcpCallbackHelpOpen);
+  if (helpBtn) helpBtn.setAttribute("aria-expanded", mcpCallbackHelpOpen ? "true" : "false");
+  if (cbUrlEl) cbUrlEl.textContent = `${window.location.origin}/auth/callback`;
+  if (cbEnvEl) {
+    const envPairs = providers.map(p => `${p.clientIdEnv}/${p.clientSecretEnv}${p.oauthConfigured ? " (set)" : ""}`).join(" · ");
+    cbEnvEl.textContent = `Secrets: ${envPairs}`;
+  }
+
+  const noticeEl = document.getElementById("tutorMcpDirectoryNotice");
+  if (noticeEl) {
+    if (mcpDirectoryNotice) {
+      noticeEl.textContent = mcpDirectoryNotice;
+      noticeEl.className = mcpDirectoryNoticeTone === "err" ? "meta err-txt" : mcpDirectoryNoticeTone === "ok" ? "meta ok-txt" : "meta";
+    } else {
+      noticeEl.textContent = "";
+      noticeEl.className = "meta hidden";
+    }
+  }
+
+  if (gridEl) {
+    gridEl.innerHTML = "";
+    providers.forEach(prov => {
+      const card = document.createElement("div");
+      card.className = "tutor-mcp-dir-card" + (prov.connected ? " connected" : "");
+      card.dataset.providerId = prov.providerId;
+
+      const isConnecting = mcpOAuthConnectingProviderId === prov.providerId;
+      const statusText = prov.connected
+        ? "Connected"
+        : isConnecting
+          ? "Authorizing..."
+          : prov.oauthConfigured
+            ? "OAuth Ready"
+            : "Token Fallback";
+      const statusCls = prov.connected ? "connected" : prov.oauthConfigured ? "oauth" : "";
+      const backendTag = prov.connected
+        ? (prov.activeBackend === "remote_mcp" ? "Remote MCP" : "API Adapter")
+        : (prov.remoteMcpUrl ? "Hybrid MCP" : "API Adapter");
+      const metaItems = [
+        `${prov.readToolCount} read`,
+        `${prov.writeToolCount} write`,
+        backendTag,
+      ];
+      if (prov.connected && prov.accountMeta?.label) {
+        metaItems.push(prov.accountMeta.label);
+      }
+
+      card.innerHTML = `
+        <div>
+          <div class="tutor-mcp-dir-top">
+            <div class="tutor-mcp-dir-brand">
+              <span class="tutor-mcp-dir-icon">${getCuratedProviderSvgIcon(prov.providerId)}</span>
+              <span class="tutor-mcp-dir-name">${escapeHtml(prov.name)}</span>
+            </div>
+            <span class="tutor-mcp-dir-status ${statusCls}">${escapeHtml(statusText)}</span>
+          </div>
+          <div class="tutor-mcp-dir-tagline">${escapeHtml(prov.tagline)}</div>
+          <div class="tutor-mcp-dir-meta">${metaItems.map(m => `<span>${escapeHtml(m)}</span>`).join('<span aria-hidden="true">·</span>')}</div>
+        </div>
+        <div class="tutor-mcp-dir-actions"></div>`;
+
+      const actionsEl = card.querySelector(".tutor-mcp-dir-actions");
+      if (!prov.connected) {
+        if (prov.oauthConfigured) {
+          const oauthBtn = document.createElement("button");
+          oauthBtn.type = "button";
+          oauthBtn.className = "primary-btn";
+          oauthBtn.textContent = isConnecting ? "Authorizing..." : "Connect OAuth";
+          oauthBtn.setAttribute("aria-label", `Connect ${prov.name} via OAuth`);
+          oauthBtn.disabled = isConnecting;
+          oauthBtn.onclick = () => void handleStartCuratedOAuth(prov.providerId);
+          actionsEl.appendChild(oauthBtn);
+
+          const tokenBtn = document.createElement("button");
+          tokenBtn.type = "button";
+          tokenBtn.className = "batch-btn";
+          tokenBtn.textContent = "Use Token";
+          tokenBtn.setAttribute("aria-label", `Use token for ${prov.name}`);
+          tokenBtn.onclick = () => openMcpTokenDrawer(prov.providerId);
+          actionsEl.appendChild(tokenBtn);
+        } else {
+          const tokenBtn = document.createElement("button");
+          tokenBtn.type = "button";
+          tokenBtn.className = "primary-btn";
+          tokenBtn.textContent = "Use Token";
+          tokenBtn.setAttribute("aria-label", `Connect ${prov.name} with Token`);
+          tokenBtn.onclick = () => openMcpTokenDrawer(prov.providerId);
+          actionsEl.appendChild(tokenBtn);
+
+          const setupBtn = document.createElement("button");
+          setupBtn.type = "button";
+          setupBtn.className = "batch-btn";
+          setupBtn.textContent = "OAuth Setup";
+          setupBtn.setAttribute("aria-label", `View OAuth setup for ${prov.name}`);
+          setupBtn.onclick = () => {
+            mcpCallbackHelpOpen = true;
+            renderMcpDirectory();
+          };
+          actionsEl.appendChild(setupBtn);
+        }
+      } else {
+        const inspectBtn = document.createElement("button");
+        inspectBtn.type = "button";
+        inspectBtn.className = "batch-btn";
+        inspectBtn.textContent = mcpInspectedId === prov.connectorId ? "Hide Audit" : "Inspect";
+        inspectBtn.setAttribute("aria-label", `Inspect ${prov.name} connector`);
+        inspectBtn.onclick = () => {
+          mcpInspectedId = mcpInspectedId === prov.connectorId ? "" : prov.connectorId;
+          renderMcpSection();
+        };
+        actionsEl.appendChild(inspectBtn);
+
+        const updateBtn = document.createElement("button");
+        updateBtn.type = "button";
+        updateBtn.className = "batch-btn";
+        updateBtn.textContent = prov.oauthConfigured ? "Reconnect" : "Update Token";
+        updateBtn.setAttribute("aria-label", `Update ${prov.name} credentials`);
+        updateBtn.onclick = () => {
+          if (prov.oauthConfigured && prov.authMethod === "oauth") {
+            void handleStartCuratedOAuth(prov.providerId);
+          } else {
+            openMcpTokenDrawer(prov.providerId);
+          }
+        };
+        actionsEl.appendChild(updateBtn);
+
+        const disconnectBtn = document.createElement("button");
+        disconnectBtn.type = "button";
+        disconnectBtn.className = "rec-btn";
+        disconnectBtn.textContent = "Disconnect";
+        disconnectBtn.setAttribute("aria-label", `Disconnect ${prov.name}`);
+        disconnectBtn.onclick = () => void handleDisconnectCuratedProvider(prov.providerId);
+        actionsEl.appendChild(disconnectBtn);
+      }
+
+      gridEl.appendChild(card);
+    });
+  }
+
+  if (drawer) {
+    const spec = getCuratedDirectorySpec(mcpTokenDrawerProviderId);
+    if (!spec) {
+      drawer.classList.add("hidden");
+    } else {
+      drawer.classList.remove("hidden");
+      const titleEl = document.getElementById("tutorMcpTokenDrawerTitle");
+      const hintEl = document.getElementById("tutorMcpTokenDrawerHint");
+      const noteEl = document.getElementById("tutorMcpTokenRuleNote");
+      if (titleEl) titleEl.textContent = `Connect ${spec.name} via Token`;
+      if (hintEl) hintEl.textContent = spec.tokenHint;
+      if (noteEl) noteEl.textContent = spec.standingRuleNote;
+    }
+  }
+}
+
 function renderMcpSection() {
+  renderMcpDirectory();
   const summaryEl = document.getElementById("tutorMcpSummary");
   const listEl = document.getElementById("tutorMcpList");
   const addForm = document.getElementById("tutorMcpAddForm");
@@ -9352,6 +10088,19 @@ function renderTutorAlertsUi() {
         }
       };
       actions.appendChild(jumpBtn);
+    }
+
+    if (item.kind === "workspace_auth_expired" || item.kind === "workspace_token_expiring") {
+      const reconBtn = document.createElement("button");
+      reconBtn.type = "button";
+      reconBtn.className = "batch-btn";
+      reconBtn.textContent = "Reconnect";
+      reconBtn.onclick = () => {
+        tutorNotifOpen = false;
+        renderTutorAlertsUi();
+        openAuthWorkspaceModal();
+      };
+      actions.appendChild(reconBtn);
     }
 
     const dismissBtn = document.createElement("button");
@@ -14045,8 +14794,20 @@ async function executeBrowserWorkspaceToolCall(toolName, rawArgs, toolCtx, { con
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok || data?.error) {
       const errMsg = data?.error || `Workspace tool failed (HTTP ${resp.status})`;
+      const resolvedExpSlot = data?.slot || slot;
+      if ((resp.status === 401 || data?.authExpired || isWorkspaceAuthFailure(resp.status, errMsg)) && resolvedExpSlot) {
+        markLocalSlotExpired(resolvedExpSlot, {
+          pack: getActiveDomainPack(),
+          reason: errMsg,
+        });
+        renderWorkspaceAccountsPanel();
+        updateTopbarAuthBadge();
+        renderMorningBriefCard("tutor");
+        renderMorningBriefCard("tasks");
+        void refreshWorkspaceVaultStatuses();
+      }
       return {
-        toolResult: { error: errMsg },
+        toolResult: { error: errMsg, authExpired: Boolean(resp.status === 401 || data?.authExpired) },
         addedSources: [],
         summary: errMsg.slice(0, 90),
         layerLabel: `Workspace · ${slot || "auto"}`,
@@ -14292,7 +15053,7 @@ async function runBrowserGeminiToolLoop({
     userIntentText: browserIntentText,
   });
   const activePack = getActiveDomainPack();
-  const wsDecls = Object.keys(getActiveWorkspaceTokens({ pack: activePack })).length > 0
+  const wsDecls = hasAnyWorkspaceConnection({ pack: activePack })
     ? getWorkspaceToolDeclarations({ includeWrites: true, slotDefs: activePack.workspaceSlots })
     : [];
   const webDecls = getWebRunnerToolDeclarations({ includeInteractive: true });
@@ -16874,7 +17635,83 @@ function initAndRenderTutor() {
         if (next) closeTopPopoversExcept("routing");
         tutorRoutingOpen = next;
         if (next && !mcpLoadedOnce) void loadMcpConnectors({ quiet: true });
+        if (next && !deployLoadedOnce) void loadDeployTemplates({ quiet: true });
         renderTopPopovers();
+      };
+    }
+
+    const deployToggleBtn = document.getElementById("tutorDeployToggleBtn");
+    if (deployToggleBtn) {
+      deployToggleBtn.onclick = () => {
+        deployOpen = !deployOpen;
+        if (deployOpen && !deployLoadedOnce) void loadDeployTemplates({ quiet: true });
+        renderDeploySection();
+      };
+    }
+    const deployRefreshBtn = document.getElementById("tutorDeployRefreshBtn");
+    if (deployRefreshBtn) {
+      deployRefreshBtn.onclick = () => {
+        if (!deployOpen) deployOpen = true;
+        void loadDeployTemplates({ quiet: false });
+      };
+    }
+    const deployTabsEl = document.getElementById("tutorDeployTabs");
+    if (deployTabsEl) {
+      deployTabsEl.addEventListener("click", event => {
+        const tabBtn = event.target?.closest?.("[data-deploy-platform]");
+        if (!tabBtn) return;
+        const nextId = tabBtn.dataset.deployPlatform || "docker_compose";
+        if (DEPLOY_TARGET_PLATFORMS.some(p => p.id === nextId)) {
+          deployPlatformId = nextId;
+          setDeployNotice("");
+          renderDeploySection();
+        }
+      });
+    }
+    const deployCopyCmdBtn = document.getElementById("tutorDeployCopyCmdBtn");
+    if (deployCopyCmdBtn) {
+      deployCopyCmdBtn.onclick = async () => {
+        const tpl = deployTemplates[deployPlatformId] || deployTemplates.docker_compose;
+        const txt = tpl?.quickCommand || "";
+        if (!txt) return;
+        try {
+          await navigator.clipboard.writeText(txt);
+          setDeployNotice(`Copied CLI command for ${tpl.label}.`, "ok");
+        } catch {
+          setDeployNotice(`CLI: ${txt}`, "info");
+        }
+      };
+    }
+    const deployCopyConfigBtn = document.getElementById("tutorDeployCopyConfigBtn");
+    if (deployCopyConfigBtn) {
+      deployCopyConfigBtn.onclick = async () => {
+        const tpl = deployTemplates[deployPlatformId] || deployTemplates.docker_compose;
+        const txt = tpl?.content || "";
+        if (!txt) return;
+        try {
+          await navigator.clipboard.writeText(txt);
+          setDeployNotice(`Copied ${tpl.fileName} to clipboard.`, "ok");
+        } catch {
+          setDeployNotice(`Unable to copy automatically — select text from ${tpl.fileName} preview.`, "info");
+        }
+      };
+    }
+    const deployDownloadBtn = document.getElementById("tutorDeployDownloadBtn");
+    if (deployDownloadBtn) {
+      deployDownloadBtn.onclick = () => {
+        const tpl = deployTemplates[deployPlatformId] || deployTemplates.docker_compose;
+        if (!tpl?.content) return;
+        const fileName = tpl.id === "cloudflare_workers" ? "deploy-cloudflare.sh" : tpl.fileName;
+        const blob = new Blob([tpl.content], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setDeployNotice(`Downloaded ${fileName}.`, "ok");
       };
     }
 
@@ -16907,6 +17744,51 @@ function initAndRenderTutor() {
     if (mcpReloadBtn) {
       mcpReloadBtn.onclick = () => void loadMcpConnectors({ quiet: false });
     }
+    const mcpCallbackHelpBtn = document.getElementById("tutorMcpCallbackHelpBtn");
+    if (mcpCallbackHelpBtn) {
+      mcpCallbackHelpBtn.onclick = () => {
+        mcpCallbackHelpOpen = !mcpCallbackHelpOpen;
+        renderMcpDirectory();
+      };
+    }
+    const mcpCopyCallbackBtn = document.getElementById("tutorMcpCopyCallbackBtn");
+    if (mcpCopyCallbackBtn) {
+      mcpCopyCallbackBtn.onclick = async () => {
+        const uri = `${window.location.origin}/auth/callback`;
+        try {
+          await navigator.clipboard.writeText(uri);
+          setMcpDirectoryNotice(`Copied callback URI: ${uri}`, "ok");
+        } catch {
+          setMcpDirectoryNotice(`Callback URI: ${uri}`, "info");
+        }
+      };
+    }
+    const mcpTokenDrawer = document.getElementById("tutorMcpTokenDrawer");
+    if (mcpTokenDrawer) {
+      mcpTokenDrawer.onsubmit = e => void handleSubmitCuratedToken(e);
+    }
+    const mcpTokenCancelBtn = document.getElementById("tutorMcpTokenCancelBtn");
+    if (mcpTokenCancelBtn) {
+      mcpTokenCancelBtn.onclick = () => closeMcpTokenDrawer();
+    }
+    window.addEventListener("message", event => {
+      if (event.origin !== window.location.origin) return;
+      if (!mcpOAuthPopupRef || event.source !== mcpOAuthPopupRef) return;
+      const msgType = event.data?.type;
+      if (msgType === "OAUTH_AUTH_SUCCESS") {
+        stopMcpOAuthPolling();
+        mcpOAuthPopupRef = null;
+        mcpOAuthConnectingProviderId = "";
+        setMcpDirectoryNotice(`${event.data?.providerName || "Connector"} authorized via OAuth.`, "ok");
+        void loadMcpConnectors({ quiet: false });
+      } else if (msgType === "OAUTH_AUTH_ERROR") {
+        stopMcpOAuthPolling();
+        mcpOAuthPopupRef = null;
+        mcpOAuthConnectingProviderId = "";
+        renderMcpDirectory();
+        setMcpDirectoryNotice(event.data?.error || "OAuth authorization failed.", "err");
+      }
+    });
     const mcpInspectorCloseBtn = document.getElementById("tutorMcpInspectorCloseBtn");
     if (mcpInspectorCloseBtn) {
       mcpInspectorCloseBtn.onclick = () => {
@@ -21477,15 +22359,19 @@ function renderWorkspaceAccountsPanel() {
   const pack = getActiveDomainPack();
   const statuses = getWorkspaceSlotStatuses({ pack });
   const activeCount = statuses.filter(s => s.connected).length;
+  const reconnectCount = statuses.filter(s => s.needsReconnect).length;
+  const signedIn = isEdgeAuthActive();
   if (headingEl) {
     headingEl.textContent = `Google Workspace Accounts (${statuses.length} Slot${statuses.length === 1 ? "" : "s"})`;
   }
   if (descEl) {
     const slotList = statuses.map(s => s.shortLabel || s.label).join(", ");
-    descEl.textContent = `Link separate Google accounts across ${pack.shortLabel || pack.name} slots (${slotList}) for Calendar, Gmail, Drive & Tasks routing.`;
+    descEl.textContent = `Link Google accounts across ${pack.shortLabel || pack.name} slots (${slotList}) for Calendar, Gmail, Drive & Tasks. Syncs via AES-256-GCM Encrypted Cloud Vault when signed in.`;
   }
   if (summaryEl) {
-    summaryEl.textContent = `${activeCount} / ${statuses.length} connected · Tokens stay strictly in memory`;
+    const vaultModeLabel = signedIn ? "Encrypted Cloud Vault active" : "Sign in above to sync across devices";
+    const reconnectSuffix = reconnectCount > 0 ? ` · ${reconnectCount} need reconnect` : "";
+    summaryEl.textContent = `${activeCount} / ${statuses.length} connected · ${vaultModeLabel}${reconnectSuffix}`;
   }
   if (!listEl) return;
   listEl.innerHTML = "";
@@ -21493,16 +22379,33 @@ function renderWorkspaceAccountsPanel() {
     const row = document.createElement("div");
     row.className = "ws-account-row";
     row.dataset.slot = st.slot;
-    const tagCls = st.connected ? "hit" : st.needsReconnect ? "warn" : "";
-    const tagText = st.connected ? "Connected" : st.needsReconnect ? "Reconnect" : "Not Linked";
+    const tagCls = st.connected ? (st.expiringSoon ? "warn" : "hit") : st.needsReconnect ? "warn" : "";
+    const tagText = st.connected
+      ? (st.expiringSoon ? "Expiring Soon" : "Connected")
+      : st.needsReconnect
+        ? "Reconnect"
+        : "Not Linked";
+    const syncTag = st.connected
+      ? (st.vaultBacked
+          ? `<span class="meta-tag accent">Vault Synced</span>`
+          : `<span class="meta-tag">Local Tab</span>`)
+      : "";
+    const ttlStr = st.connected && st.ttlRemainingMs > 0 ? formatWorkspaceTtlShort(st.ttlRemainingMs) : "";
+    const ttlTag = ttlStr ? `<span class="meta-tag tabular">${escapeHtml(ttlStr)}</span>` : "";
+    const reasonHtml = !st.connected && st.needsReconnect && st.expiredReason
+      ? `<div class="meta err-txt" style="margin-top:2px;">${escapeHtml(st.expiredReason)}</div>`
+      : "";
     const info = document.createElement("div");
     info.className = "ws-account-info";
     info.innerHTML = `
       <div class="ws-account-title">
         <strong>${escapeHtml(st.label)}</strong>
         <span class="meta-tag ${tagCls}">${escapeHtml(tagText)}</span>
+        ${syncTag}
+        ${ttlTag}
       </div>
-      <div class="ws-account-email">${escapeHtml(st.email || st.description || "No Google account linked yet")}</div>`;
+      <div class="ws-account-email">${escapeHtml(st.email || st.description || "No Google account linked yet")}</div>
+      ${reasonHtml}`;
     const btns = document.createElement("div");
     btns.className = "btns";
 
@@ -21515,7 +22418,22 @@ function renderWorkspaceAccountsPanel() {
       setWsAccountsNotice(`Opening Google sign-in for ${st.label}...`, "info");
       try {
         const res = await connectWorkspaceSlot(st.slot, { loginHint: st.email || "", pack: getActiveDomainPack() });
-        setWsAccountsNotice(`Linked ${st.label} (${res?.email || "Google account"}).`, "ok");
+        let vaultMsg = "";
+        if (isEdgeAuthActive() && res?.accessToken) {
+          const synced = await syncWorkspaceTokensToEdgeVault(
+            [{
+              slot: st.slot,
+              accessToken: res.accessToken,
+              expiresAtMs: res.expiresAtMs,
+              email: res.email,
+              displayName: res.displayName,
+              packId: res.packId,
+            }],
+            { packId: res.packId, triggerDigestRefresh: true }
+          );
+          vaultMsg = synced?.ok ? " · Encrypted Cloud Vault synced" : " · Local memory only (vault sync pending)";
+        }
+        setWsAccountsNotice(`Linked ${st.label} (${res?.email || "Google account"})${vaultMsg}.`, "ok");
         await refreshWorkspaceMorningBrief({ syncDigest: true });
       } catch (err) {
         setWsAccountsNotice(err?.message || `Could not connect ${st.label}.`, "err");
@@ -21532,11 +22450,21 @@ function renderWorkspaceAccountsPanel() {
       discBtn.type = "button";
       discBtn.className = "rec-btn";
       discBtn.textContent = "Disconnect";
-      discBtn.onclick = () => {
-        disconnectWorkspaceSlot(st.slot, { clearSavedEmail: true, pack: getActiveDomainPack() });
-        setWsAccountsNotice(`Disconnected ${st.label}.`, "info");
-        renderWorkspaceAccountsPanel();
-        updateTopbarAuthBadge();
+      discBtn.onclick = async () => {
+        discBtn.disabled = true;
+        try {
+          const activePack = getActiveDomainPack();
+          disconnectWorkspaceSlot(st.slot, { clearSavedEmail: true, pack: activePack });
+          if (isEdgeAuthActive()) {
+            await deleteWorkspaceTokenFromEdgeVault(st.slot, { packId: activePack.id });
+          }
+          setWsAccountsNotice(`Disconnected ${st.label}.`, "info");
+          renderWorkspaceAccountsPanel();
+          updateTopbarAuthBadge();
+          await refreshWorkspaceMorningBrief({ syncDigest: false });
+        } finally {
+          discBtn.disabled = false;
+        }
       };
       btns.appendChild(discBtn);
     }
@@ -21592,10 +22520,11 @@ async function refreshWorkspaceMorningBrief({ syncDigest = true } = {}) {
   const weakTopics = collectWeakTopicsForBrief();
   const connectedProfiles = getConnectedSlotProfileMap({ pack });
   const activeTokens = getActiveWorkspaceTokens({ pack });
+  const hasVaultConn = isEdgeAuthActive() && hasAnyWorkspaceConnection({ pack });
   let payload = null;
   let errText = "";
 
-  if (Object.keys(activeTokens).length > 0 && window.location.protocol !== "file:") {
+  if ((Object.keys(activeTokens).length > 0 || hasVaultConn) && window.location.protocol !== "file:") {
     try {
       const briefUrl = resolveWorkspaceApiUrl("morning-brief");
       const resp = await edgeRelayAwareFetch(briefUrl, {
@@ -21608,8 +22537,21 @@ async function refreshWorkspaceMorningBrief({ syncDigest = true } = {}) {
         }),
       });
       const data = await resp.json().catch(() => ({}));
+      if (Array.isArray(data?.workspaceVault)) {
+        applyWorkspaceVaultStatuses(data.workspaceVault, { packId: pack.id });
+      }
       if (resp.ok && (data?.brief || data?.slotSummaries)) {
         payload = data.brief || data;
+        if (Array.isArray(payload?.authExpiredSlots) && payload.authExpiredSlots.length > 0) {
+          for (const expSlot of payload.authExpiredSlots) {
+            markLocalSlotExpired(expSlot, {
+              pack,
+              reason: payload?.slotSummaries?.[expSlot]?.error || "Google Workspace access token expired (401)",
+            });
+          }
+          renderWorkspaceAccountsPanel();
+          updateTopbarAuthBadge();
+        }
       } else {
         errText = data?.error || `Morning Brief failed (HTTP ${resp.status})`;
       }
@@ -23407,6 +24349,12 @@ async function switchActiveDomainPack(packId) {
       if (domainPackModalOpen) renderDomainPackRegistryList();
     }
   } catch {}
+  if (isEdgeAuthActive()) {
+    await refreshWorkspaceVaultStatuses({ packId: target.id });
+    if (hasAnyWorkspaceConnection({ pack: getActiveDomainPack() })) {
+      void refreshWorkspaceMorningBrief({ syncDigest: false });
+    }
+  }
 }
 
 function createBlankCustomPackDraft() {
@@ -24213,6 +25161,7 @@ try {
   const urlParams = new URLSearchParams(window.location.search || "");
   const takeoverSession = urlParams.get("takeoverSession");
   const takeoverRunId = urlParams.get("runId") || "";
+  const openWsAuth = urlParams.get("openWorkspaceAuth") === "1";
   const reqMode = urlParams.get("mode");
   if (reqMode && ["tutor", "tasks", "make", "studio", "packs", "search", "semantic", "journey", "audio", "keys"].includes(reqMode)) {
     const reqThread = urlParams.get("thread");
@@ -24225,6 +25174,8 @@ try {
   if (takeoverSession) {
     if (!reqMode) switchMode("tasks");
     void openBrowserTakeoverModal(takeoverSession, takeoverRunId);
+  } else if (openWsAuth) {
+    openAuthWorkspaceModal();
   }
 } catch {}
 

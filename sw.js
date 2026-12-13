@@ -1,4 +1,4 @@
-const CACHE_VERSION = "ai-kb-duet-v8";
+const CACHE_VERSION = "ai-kb-duet-v9";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -11,8 +11,11 @@ const PRECACHE_URLS = [
   "/web/lib/calc-core.mjs",
   "/web/lib/kb-tools-core.mjs",
   "/web/lib/mcp-core.mjs",
+  "/web/lib/mcp-directory-core.mjs",
+  "/web/lib/deploy-core.mjs",
   "/web/lib/standing-rules-core.mjs",
   "/web/lib/workspace-core.mjs",
+  "/web/lib/workspace-vault-core.mjs",
   "/web/lib/web-runner-core.mjs",
   "/web/lib/sandbox-core.mjs",
   "/web/lib/sandbox-client.mjs",
@@ -52,8 +55,8 @@ self.addEventListener("fetch", event => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache dynamic API, auth, SSE, WebSocket, or push endpoints
-  if (url.pathname.startsWith("/api/") || url.pathname === "/sw.js") {
+  // Never cache dynamic API, OAuth callback, healthz, auth, SSE, WebSocket, or push endpoints
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/") || url.pathname === "/healthz" || url.pathname === "/sw.js") {
     return;
   }
 

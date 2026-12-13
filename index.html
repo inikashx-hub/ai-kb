@@ -291,6 +291,51 @@
               <button type="button" class="batch-btn" id="tutorMcpReloadBtn">Refresh All</button>
             </div>
           </div>
+          <div class="tutor-mcp-directory-wrap" id="tutorMcpDirectoryWrap">
+            <div class="tutor-mcp-directory-head">
+              <div>
+                <strong>Curated OAuth Directory</strong>
+                <span class="meta tabular" id="tutorMcpDirectoryMeta">Slack · Notion · GitHub · Linear</span>
+              </div>
+              <button type="button" class="batch-btn" id="tutorMcpCallbackHelpBtn" aria-expanded="false" aria-controls="tutorMcpCallbackHelpBox">OAuth Callback URI</button>
+            </div>
+            <div class="tutor-mcp-callback-box hidden" id="tutorMcpCallbackHelpBox" role="region" aria-label="OAuth Callback URL Setup">
+              <div class="meta">Register this callback URL in your Slack, Notion, GitHub, or Linear OAuth app settings:</div>
+              <div class="tutor-mcp-callback-row">
+                <code class="tabular" id="tutorMcpCallbackUrlText"></code>
+                <button type="button" class="batch-btn" id="tutorMcpCopyCallbackBtn">Copy URI</button>
+              </div>
+              <div class="meta tabular" id="tutorMcpCallbackEnvHint"></div>
+            </div>
+            <div class="meta hidden" id="tutorMcpDirectoryNotice" role="status" aria-live="polite"></div>
+            <div class="tutor-mcp-directory-grid" id="tutorMcpDirectoryGrid"></div>
+            <form class="tutor-mcp-token-drawer hidden" id="tutorMcpTokenDrawer" aria-label="Connect Provider with Access Token">
+              <div class="tutor-mcp-token-head">
+                <strong id="tutorMcpTokenDrawerTitle">Connect Provider via Token</strong>
+                <span class="meta" id="tutorMcpTokenDrawerHint"></span>
+              </div>
+              <div class="tutor-mcp-token-fields">
+                <input type="password" id="tutorMcpTokenInput" autocomplete="off" spellcheck="false" placeholder="Paste access token or integration secret" aria-label="Provider access token" />
+                <select id="tutorMcpTokenExecSelect" aria-label="Execution mode">
+                  <option value="hybrid">Hybrid (Remote MCP + API fallback)</option>
+                  <option value="builtin_api">Built-in API Adapter</option>
+                  <option value="remote_mcp">Remote MCP Only</option>
+                </select>
+                <select id="tutorMcpTokenPolicySelect" aria-label="Write tool policy">
+                  <option value="ask">Ask before write tools</option>
+                  <option value="deny">Read-only (block writes)</option>
+                </select>
+              </div>
+              <div class="tutor-mcp-form-foot">
+                <span class="meta" id="tutorMcpTokenRuleNote"></span>
+                <div class="btns">
+                  <button type="submit" class="good-btn" id="tutorMcpTokenSubmitBtn">Connect</button>
+                  <button type="button" class="batch-btn" id="tutorMcpTokenCancelBtn">Cancel</button>
+                </div>
+              </div>
+              <div class="meta hidden" id="tutorMcpTokenNotice" role="status" aria-live="polite"></div>
+            </form>
+          </div>
           <div class="tutor-mcp-list" id="tutorMcpList"></div>
           <div class="tutor-mcp-inspector hidden" id="tutorMcpInspectorDrawer" role="region" aria-label="MCP Connector Security and Reliability Inspector">
             <div class="tutor-mcp-inspector-head">
@@ -458,6 +503,42 @@
             </div>
             <div class="meta hidden" id="tutorMcpFormNotice" role="status" aria-live="polite"></div>
           </form>
+        </div>
+
+        <div class="tutor-routing-section tutor-deploy-section" id="tutorDeploySection">
+          <div class="tutor-routing-head">
+            <div>
+              <strong>1-Click Container &amp; Cloud Deployment</strong>
+              <span class="meta tabular" id="tutorDeploySummary">Checking runtime readiness...</span>
+            </div>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="tutorDeployRefreshBtn">Refresh</button>
+              <button type="button" class="batch-btn" id="tutorDeployToggleBtn" aria-expanded="false" aria-controls="tutorDeployBody">Show Templates</button>
+            </div>
+          </div>
+          <div id="tutorDeployBody" class="tutor-deploy-body hidden">
+            <div class="tutor-deploy-readiness-grid tabular" id="tutorDeployReadinessGrid"></div>
+            <div class="seg-control tutor-deploy-tabs" id="tutorDeployTabs" role="tablist" aria-label="Deployment platform">
+              <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-deploy-platform="docker_compose">Docker Compose</button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-deploy-platform="render">Render</button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-deploy-platform="fly_io">Fly.io</button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-deploy-platform="cloudflare_workers">Cloudflare Workers</button>
+            </div>
+            <div class="tutor-deploy-command-row">
+              <div class="tutor-deploy-command-copy">
+                <span class="meta" id="tutorDeployPlatformSummary"></span>
+                <code class="tabular" id="tutorDeployQuickCmd"></code>
+              </div>
+              <div class="btns">
+                <button type="button" class="batch-btn" id="tutorDeployCopyCmdBtn">Copy CLI</button>
+                <button type="button" class="batch-btn" id="tutorDeployCopyConfigBtn">Copy Config</button>
+                <button type="button" class="good-btn" id="tutorDeployDownloadBtn">Download</button>
+              </div>
+            </div>
+            <pre class="tutor-deploy-code-block tabular" id="tutorDeployCodeBlock"></pre>
+            <div class="tutor-deploy-secrets-box tabular" id="tutorDeploySecretsList"></div>
+            <div class="meta hidden" id="tutorDeployNotice" role="status" aria-live="polite"></div>
+          </div>
         </div>
       </div>
 

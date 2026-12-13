@@ -3,9 +3,10 @@
  * supporting dynamic 1–5 Domain Pack workspace slots.
  *
  * Security invariant:
- * - OAuth access tokens stay strictly in an in-memory Map for the active tab.
- * - NEVER written to localStorage, sessionStorage, IndexedDB, SQLite, or logs.
- * - Only non-secret profile metadata (email, displayName, connectedAt) is persisted.
+ * - Fresh OAuth access tokens stay strictly in an in-memory Map in the tab,
+ *   and may be synced once to the authenticated server's encrypted Cloud Vault.
+ * - NEVER written to localStorage, sessionStorage, IndexedDB, or logs.
+ * - Only non-secret profile metadata (email, displayName, connectedAt) is persisted locally.
  */
 
 import {
@@ -13,14 +14,21 @@ import {
   normalizeWorkspaceSlotId,
   resolveWorkspaceSlots,
 } from './workspace-core.mjs';
+import {
+  WORKSPACE_TOKEN_EXPIRING_SOON_MS,
+  WORKSPACE_TOKEN_REFRESH_SKEW_MS,
+  sanitizeVaultPackId,
+} from './workspace-vault-core.mjs';
 import { DEFAULT_DOMAIN_PACK_ID } from './domain-packs-core.mjs';
 
 const LEGACY_META_STORAGE_KEY = 'ai_kb_ws_slots_v1';
 const META_STORAGE_KEY = 'ai_kb_ws_slots_v2';
-const TOKEN_REFRESH_SKEW_MS = 60_000;
+const TOKEN_REFRESH_SKEW_MS = WORKSPACE_TOKEN_REFRESH_SKEW_MS;
 const FIREBASE_SDK_VERSION = '11.6.0';
 
 const activeTokens = new Map();
+// Sanitized status summaries fetched from /api/edge/workspace/tokens/status or /state (zero secrets)
+const serverVaultByPack = new Map();
 let cachedFirebaseConfig = null;
 let firebaseModulesPromise = null;
 let firebaseAppInstance = null;
@@ -28,7 +36,7 @@ const changeListeners = new Set();
 
 function resolvePackContext(opts = {}) {
   const pack = opts?.pack && typeof opts.pack === 'object' ? opts.pack : null;
-  const packId = String(opts?.packId || pack?.id || DEFAULT_DOMAIN_PACK_ID).trim() || DEFAULT_DOMAIN_PACK_ID;
+  const packId = sanitizeVaultPackId(opts?.packId || pack?.id || DEFAULT_DOMAIN_PACK_ID);
   const slots = resolveWorkspaceSlots(opts?.slotDefs || opts?.slots || pack);
   return { packId, slotDefs: slots, slots };
 }
@@ -113,6 +121,97 @@ function writeSlotMetadataMap(mapObj, opts = {}) {
   } catch {}
 }
 
+export function setServerWorkspaceVaultStatuses(packIdOrOpts = '', statuses = []) {
+  const opts = typeof packIdOrOpts === 'object' && packIdOrOpts !== null && !Array.isArray(packIdOrOpts)
+    ? packIdOrOpts
+    : { packId: String(packIdOrOpts || DEFAULT_DOMAIN_PACK_ID) };
+  const ctx = resolvePackContext(opts);
+  const incoming = Array.isArray(statuses) ? statuses : [];
+  const sanitized = incoming
+    .filter(s => s && typeof s === 'object' && s.slot)
+    .map(s => ({
+      slot: String(s.slot).trim().toLowerCase(),
+      email: String(s.email || '').slice(0, 160),
+      displayName: String(s.displayName || '').slice(0, 120),
+      connectedAt: String(s.connectedAt || '').slice(0, 48),
+      connected: Boolean(s.connected),
+      vaultBacked: Boolean(s.vaultBacked || s.connected),
+      expiringSoon: Boolean(s.expiringSoon),
+      needsReconnect: Boolean(s.needsReconnect),
+      expiresAtMs: Number(s.expiresAtMs || 0) || 0,
+      ttlRemainingMs: Number(s.ttlRemainingMs || 0) || 0,
+      expiredReason: String(s.expiredReason || '').slice(0, 200),
+    }));
+  serverVaultByPack.set(ctx.packId, sanitized);
+
+  // Sync strictly non-secret email/displayName hints into localStorage metadata so reconnect UX works offline/across devices
+  const existingMeta = readSlotMetadataMap(ctx);
+  let metaDirty = false;
+  for (const s of sanitized) {
+    if (s.email && (!existingMeta[s.slot] || existingMeta[s.slot].email !== s.email)) {
+      existingMeta[s.slot] = {
+        email: s.email,
+        displayName: s.displayName || s.email,
+        connectedAt: s.connectedAt || new Date().toISOString(),
+      };
+      metaDirty = true;
+    }
+  }
+  if (metaDirty) writeSlotMetadataMap(existingMeta, ctx);
+  notifyListeners(ctx);
+}
+
+export function clearServerWorkspaceVaultStatuses(opts = {}) {
+  serverVaultByPack.clear();
+  notifyListeners(opts);
+}
+
+export function markLocalSlotExpired(slotId, { reason = 'Google Workspace OAuth token expired', packId = '', slotDefs = null, pack = null } = {}) {
+  const ctx = resolvePackContext({ packId, slotDefs, pack });
+  const slot = normalizeWorkspaceSlotId(slotId, ctx.slots);
+  if (!slot) return;
+  activeTokens.delete(tokenMapKey(ctx.packId, slot));
+  const curList = serverVaultByPack.get(ctx.packId) || [];
+  if (curList.length > 0) {
+    const nextList = curList.map(entry =>
+      entry.slot === slot
+        ? {
+            ...entry,
+            connected: false,
+            vaultBacked: false,
+            expiringSoon: false,
+            needsReconnect: true,
+            expiresAtMs: 0,
+            ttlRemainingMs: 0,
+            expiredReason: String(reason || '').slice(0, 200),
+          }
+        : entry
+    );
+    serverVaultByPack.set(ctx.packId, nextList);
+  }
+  notifyListeners(ctx);
+}
+
+export function exportActiveTokensForSync({ packId = '', slotDefs = null, pack = null, nowMs = Date.now() } = {}) {
+  const ctx = resolvePackContext({ packId, slotDefs, pack });
+  const entries = [];
+  for (const def of ctx.slots) {
+    const rec = activeTokens.get(tokenMapKey(ctx.packId, def.id));
+    if (!rec?.accessToken) continue;
+    if (rec.expiresAt <= nowMs + TOKEN_REFRESH_SKEW_MS) continue;
+    entries.push({
+      packId: ctx.packId,
+      slot: def.id,
+      accessToken: rec.accessToken,
+      expiresAtMs: rec.expiresAt,
+      email: rec.email || '',
+      displayName: rec.displayName || '',
+      connectedAt: rec.connectedAt || '',
+    });
+  }
+  return entries;
+}
+
 export async function loadFirebaseWorkspaceConfig(forceReload = false) {
   if (cachedFirebaseConfig && !forceReload) return cachedFirebaseConfig;
   const resp = await fetch('api/project/firebase-config');
@@ -181,7 +280,8 @@ export async function connectWorkspaceSlot(slotId, { loginHint = '', packId = ''
 
   const { auth, authMod } = await ensureFirebaseAuthSdk();
   const meta = readSlotMetadataMap(ctx);
-  const hint = String(loginHint || meta?.[slot]?.email || '').trim();
+  const srvEntry = (serverVaultByPack.get(ctx.packId) || []).find(s => s.slot === slot);
+  const hint = String(loginHint || meta?.[slot]?.email || srvEntry?.email || '').trim();
 
   const provider = new authMod.GoogleAuthProvider();
   for (const scope of WORKSPACE_OAUTH_SCOPES) {
@@ -209,7 +309,14 @@ export async function connectWorkspaceSlot(slotId, { loginHint = '', packId = ''
     packId: ctx.packId,
     slotDefs: ctx.slots,
   });
-  return getWorkspaceSlotStatuses(ctx).find(s => s.slot === slot);
+  const status = getWorkspaceSlotStatuses(ctx).find(s => s.slot === slot);
+  return {
+    ...status,
+    accessToken,
+    expiresInSec: 3500,
+    expiresAtMs: status?.expiresAt || (Date.now() + 3500_000),
+    packId: ctx.packId,
+  };
 }
 
 export function disconnectWorkspaceSlot(slotId, { clearSavedEmail = false, packId = '', slotDefs = null, pack = null } = {}) {
@@ -217,6 +324,28 @@ export function disconnectWorkspaceSlot(slotId, { clearSavedEmail = false, packI
   const slot = normalizeWorkspaceSlotId(slotId, ctx.slots);
   if (!slot) return;
   activeTokens.delete(tokenMapKey(ctx.packId, slot));
+  const curList = serverVaultByPack.get(ctx.packId) || [];
+  if (curList.length > 0) {
+    serverVaultByPack.set(
+      ctx.packId,
+      curList.map(entry =>
+        entry.slot === slot
+          ? {
+              ...entry,
+              email: clearSavedEmail ? '' : entry.email,
+              displayName: clearSavedEmail ? '' : entry.displayName,
+              connected: false,
+              vaultBacked: false,
+              expiringSoon: false,
+              needsReconnect: false,
+              expiresAtMs: 0,
+              ttlRemainingMs: 0,
+              expiredReason: '',
+            }
+          : entry
+      )
+    );
+  }
   if (clearSavedEmail) {
     const meta = readSlotMetadataMap(ctx);
     delete meta[slot];
@@ -262,24 +391,50 @@ export function getWorkspaceSlotStatuses(nowMsOrOpts = Date.now(), maybeOpts = {
   const opts = typeof nowMsOrOpts === 'object' && nowMsOrOpts !== null ? nowMsOrOpts : maybeOpts;
   const ctx = resolvePackContext(opts);
   const meta = readSlotMetadataMap(ctx);
+  const srvRows = serverVaultByPack.get(ctx.packId) || [];
+  const srvMap = new Map(srvRows.map(r => [r.slot, r]));
+
   return ctx.slots.map(def => {
     const rec = activeTokens.get(tokenMapKey(ctx.packId, def.id));
     const saved = meta[def.id] || null;
-    const isActive = Boolean(rec?.accessToken && rec.expiresAt > nowMs + TOKEN_REFRESH_SKEW_MS);
+    const srv = srvMap.get(def.id) || null;
+    const localActive = Boolean(rec?.accessToken && rec.expiresAt > nowMs + TOKEN_REFRESH_SKEW_MS);
+    const srvExpiresMs = Number(srv?.expiresAtMs || 0);
+    const srvValid = Boolean(srv && srv.connected && (!srvExpiresMs || srvExpiresMs > nowMs + TOKEN_REFRESH_SKEW_MS));
+    const isConnected = localActive || srvValid;
+    const expiresAt = localActive ? rec.expiresAt : srvValid ? srvExpiresMs : 0;
+    const ttlRemainingMs = isConnected && expiresAt > 0 ? Math.max(0, expiresAt - nowMs) : 0;
+    const expiringSoon = Boolean(isConnected && expiresAt > 0 && ttlRemainingMs <= WORKSPACE_TOKEN_EXPIRING_SOON_MS);
+    const email = rec?.email || srv?.email || saved?.email || '';
+    const displayName = rec?.displayName || srv?.displayName || saved?.displayName || '';
+    const connectedAt = rec?.connectedAt || srv?.connectedAt || saved?.connectedAt || '';
+    const needsReconnect = Boolean(!isConnected && (srv?.needsReconnect || saved?.email || email));
+
     return {
       slot: def.id,
       label: def.label,
       shortLabel: def.shortLabel,
       accent: def.accent,
       description: def.description,
-      email: rec?.email || saved?.email || '',
-      displayName: rec?.displayName || saved?.displayName || '',
-      connectedAt: rec?.connectedAt || saved?.connectedAt || '',
-      connected: isActive,
-      needsReconnect: Boolean(!isActive && saved?.email),
-      expiresAt: isActive ? rec.expiresAt : 0,
+      email,
+      displayName,
+      connectedAt,
+      connected: isConnected,
+      localActive,
+      vaultBacked: Boolean(srvValid),
+      expiringSoon,
+      needsReconnect,
+      expiredReason: !isConnected ? String(srv?.expiredReason || '') : '',
+      expiresAt,
+      expiresAtMs: expiresAt,
+      ttlRemainingMs,
+      source: localActive && srvValid ? 'memory+vault' : localActive ? 'memory' : srvValid ? 'vault' : email ? 'saved_profile' : 'none',
     };
   });
+}
+
+export function hasAnyWorkspaceConnection(opts = {}) {
+  return getWorkspaceSlotStatuses(opts).some(s => s.connected);
 }
 
 export function getConnectedSlotProfileMap(opts = {}) {
@@ -289,7 +444,9 @@ export function getConnectedSlotProfileMap(opts = {}) {
       email: st.email,
       displayName: st.displayName,
       connected: st.connected,
+      vaultBacked: st.vaultBacked,
       needsReconnect: st.needsReconnect,
+      expiringSoon: st.expiringSoon,
     };
   }
   return out;

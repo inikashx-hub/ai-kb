@@ -1,0 +1,52 @@
+services:
+  ai-kb:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ai-kb:latest
+    ports:
+      - "${PORT:-3000}:3000"
+    shm_size: "1gb"
+    init: true
+    restart: unless-stopped
+    environment:
+      PORT: ${PORT:-3000}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      AIKB_DATA_DIR: /data
+      AIKB_BROWSER_PROFILES_DIR: /data/browser-profiles
+      CHROME_BIN: /usr/bin/chromium
+      ENABLE_WORKER_SCHEDULER: ${ENABLE_WORKER_SCHEDULER:-1}
+      AIKB_SCHEDULER_INTERVAL_MS: ${AIKB_SCHEDULER_INTERVAL_MS:-20000}
+      AIKB_DOCKER_SANDBOX_IMAGE: ${AIKB_DOCKER_SANDBOX_IMAGE:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_API_KEYS: ${GEMINI_API_KEYS:-}
+      WORKSPACE_AUTH_SECRET: ${WORKSPACE_AUTH_SECRET:-}
+      MCP_ENCRYPTION_SECRET: ${MCP_ENCRYPTION_SECRET:-}
+      SESSION_SIGNING_SECRET: ${SESSION_SIGNING_SECRET:-}
+      SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:-}
+      SLACK_CLIENT_SECRET: ${SLACK_CLIENT_SECRET:-}
+      NOTION_CLIENT_ID: ${NOTION_CLIENT_ID:-}
+      NOTION_CLIENT_SECRET: ${NOTION_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      LINEAR_CLIENT_ID: ${LINEAR_CLIENT_ID:-}
+      LINEAR_CLIENT_SECRET: ${LINEAR_CLIENT_SECRET:-}
+    volumes:
+      - aikb_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  sandbox-image:
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    image: ai-kb-sandbox:latest
+    profiles: ["sandbox"]
+    command: ["true"]
+
+volumes:
+  aikb_data:

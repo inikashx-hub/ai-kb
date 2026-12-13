@@ -45,6 +45,14 @@ import {
   parseInitializeProtocolProfile,
   shouldSkipInitializePerCall,
 } from "./web/lib/mcp-protocol-core.mjs";
+import {
+  getCuratedDirectorySpec,
+  normalizeCuratedExecutionMode,
+} from "./web/lib/mcp-directory-core.mjs";
+import {
+  executeCuratedProviderApiTool,
+  readCuratedProviderResource,
+} from "./server-oauth-mcp.mjs";
 
 const SEAL_PREFIX = "enc:v1:";
 
@@ -755,15 +763,17 @@ export function createMcpRegistry({
   const stripSecretsForStorage = conn => {
     const secrets = {
       authToken: String(conn.authToken || ""),
+      refreshToken: String(conn.refreshToken || ""),
       headers: conn.headers && typeof conn.headers === "object" ? conn.headers : {},
       envVars: conn.envVars && typeof conn.envVars === "object" ? conn.envVars : {},
     };
     const hasSecrets = Boolean(
       secrets.authToken ||
+        secrets.refreshToken ||
         Object.keys(secrets.headers).length > 0 ||
         Object.keys(secrets.envVars).length > 0
     );
-    const { authToken: _at, headers: _hdr, envVars: _env, encryptedSecrets: _es, ...rest } = conn;
+    const { authToken: _at, refreshToken: _rt, headers: _hdr, envVars: _env, encryptedSecrets: _es, ...rest } = conn;
     return {
       ...rest,
       hasAuth: Boolean(hasSecrets),
@@ -873,6 +883,7 @@ export function createMcpRegistry({
           delete hydrated.encryptedSecrets;
           if (decrypted) {
             hydrated.authToken = String(decrypted.authToken || "");
+            hydrated.refreshToken = String(decrypted.refreshToken || "");
             hydrated.headers = decrypted.headers && typeof decrypted.headers === "object" ? decrypted.headers : {};
             hydrated.envVars = decrypted.envVars && typeof decrypted.envVars === "object" ? decrypted.envVars : {};
           }
@@ -903,6 +914,103 @@ export function createMcpRegistry({
       conn.protocolProfile = normalizeMcpProtocolProfile({}, { transport: "builtin", attested: true, nowIso });
       conn.attestedDigest = computeMcpManifestDigest(BUILTIN_TOOLS, BUILTIN_RESOURCES);
       conn.driftDetected = false;
+      conn.status = "connected";
+      conn.lastError = "";
+      conn.lastSyncedAt = nowIso;
+      return conn;
+    }
+
+    if (conn.transport === "curated_hybrid") {
+      const spec = getCuratedDirectorySpec(conn.providerId || conn.id);
+      if (!spec) throw new Error(`Unknown curated connector "${conn.providerId || conn.id}".`);
+      const mode = normalizeCuratedExecutionMode(conn.executionMode, spec.providerId);
+      const remoteUrl = String(conn.endpoint || spec.remoteMcpUrl || "").trim();
+
+      if ((mode === "hybrid" || mode === "remote_mcp") && remoteUrl) {
+        try {
+          const remoteConn = { ...conn, endpoint: remoteUrl, transport: "streamable_http" };
+          let requestedVersion = MCP_PROTOCOL_LATEST;
+          let initResp;
+          try {
+            initResp = await callStreamableHttpRpc(
+              remoteConn,
+              {
+                jsonrpc: "2.0",
+                id: 1,
+                method: "initialize",
+                params: buildMcpInitializeParams({
+                  clientName: "ai-kb-workspace",
+                  clientVersion: "1.0.0",
+                  preferVersion: MCP_PROTOCOL_LATEST,
+                }),
+              },
+              { protocolVersion: MCP_PROTOCOL_LATEST, timeoutMs: 7000, allowLocalhost }
+            );
+          } catch (err) {
+            if (!isProtocolVersionMismatchError(err)) throw err;
+            requestedVersion = MCP_PROTOCOL_LEGACY;
+            initResp = await callStreamableHttpRpc(
+              remoteConn,
+              {
+                jsonrpc: "2.0",
+                id: 1,
+                method: "initialize",
+                params: buildMcpInitializeParams({
+                  clientName: "ai-kb-workspace",
+                  clientVersion: "1.0.0",
+                  preferVersion: MCP_PROTOCOL_LEGACY,
+                  includeExtensions: false,
+                }),
+              },
+              { protocolVersion: MCP_PROTOCOL_LEGACY, timeoutMs: 7000, allowLocalhost }
+            );
+          }
+          const negotiatedProfile = parseInitializeProtocolProfile(initResp.result || {}, {
+            transport: "streamable_http",
+            requestedVersion,
+            existingOptIn: Boolean(conn.protocolProfile?.extensions?.mcpAppsOptIn),
+            attested: true,
+            driftDetected: false,
+            nowIso,
+          });
+          const sessionId = negotiatedProfile.stateless ? "" : (initResp.sessionId || "");
+          const activeVersion = negotiatedProfile.protocolVersion;
+          const toolsResp = await callStreamableHttpRpc(
+            remoteConn,
+            { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+            { sessionId, protocolVersion: activeVersion, timeoutMs: 7000, allowLocalhost }
+          );
+          const remoteTools = Array.isArray(toolsResp.result?.tools) ? toolsResp.result.tools : [];
+          if (remoteTools.length > 0) {
+            let remoteResources = [];
+            try {
+              const resResp = await callStreamableHttpRpc(
+                remoteConn,
+                { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} },
+                { sessionId, protocolVersion: activeVersion, timeoutMs: 5000, allowLocalhost }
+              );
+              if (Array.isArray(resResp.result?.resources)) remoteResources = resResp.result.resources;
+            } catch {}
+            conn.activeBackend = "remote_mcp";
+            conn.tools = remoteTools;
+            conn.resources = remoteResources.length ? remoteResources : spec.resources;
+            conn.protocolProfile = negotiatedProfile;
+            conn.status = "connected";
+            conn.lastError = "";
+            conn.lastSyncedAt = nowIso;
+            return conn;
+          }
+        } catch (remoteErr) {
+          if (mode === "remote_mcp") {
+            throw remoteErr;
+          }
+        }
+      }
+
+      conn.activeBackend = "builtin_api";
+      conn.tools = spec.tools;
+      conn.resources = spec.resources;
+      conn.protocolProfile = normalizeMcpProtocolProfile({}, { transport: "curated_hybrid", attested: true, nowIso });
       conn.status = "connected";
       conn.lastError = "";
       conn.lastSyncedAt = nowIso;
@@ -1152,6 +1260,90 @@ export function createMcpRegistry({
     return { connector: attachTelemetry(conn, all), discoveryError: "" };
   };
 
+  const upsertCuratedConnector = async ({
+    providerId = "",
+    authToken = "",
+    refreshToken = "",
+    tokenType = "Bearer",
+    expiresAtMs = 0,
+    authMethod = "oauth",
+    executionMode = "",
+    customEndpoint = "",
+    accountMeta = null,
+    writePolicy = "ask",
+    enabledRoles = ["coordinator", "worker"],
+  } = {}) => {
+    const spec = getCuratedDirectorySpec(providerId);
+    if (!spec) throw new Error(`Unknown curated provider "${providerId}".`);
+    const cleanToken = String(authToken || "").trim().slice(0, 2048);
+    if (!cleanToken) throw new Error(`Missing access token for ${spec.name}.`);
+
+    const resolvedMode = normalizeCuratedExecutionMode(executionMode, spec.providerId);
+    const endpoint = String(customEndpoint || spec.remoteMcpUrl || "").trim();
+    if (endpoint) {
+      const urlCheck = validateMcpEndpointUrl(endpoint, { allowLocalhost });
+      if (!urlCheck.ok) throw new Error(urlCheck.error);
+    }
+
+    const existing = connectors.get(spec.connectorId);
+    const cleanRoles = Array.isArray(enabledRoles)
+      ? enabledRoles.filter(r => r === "coordinator" || r === "worker")
+      : ["coordinator", "worker"];
+
+    const conn = {
+      id: spec.connectorId,
+      providerId: spec.providerId,
+      name: spec.name,
+      transport: "curated_hybrid",
+      endpoint,
+      executionMode: resolvedMode,
+      activeBackend: resolvedMode === "builtin_api" ? "builtin_api" : "",
+      authMethod: authMethod === "token" ? "token" : "oauth",
+      authToken: cleanToken,
+      refreshToken: String(refreshToken || existing?.refreshToken || "").trim().slice(0, 2048),
+      tokenType: String(tokenType || "Bearer").slice(0, 32),
+      expiresAtMs: Number(expiresAtMs) > 0 ? Math.trunc(Number(expiresAtMs)) : 0,
+      authHeaderName: "Authorization",
+      headers: {},
+      envVars: {},
+      accountMeta: accountMeta && typeof accountMeta === "object" ? accountMeta : (existing?.accountMeta || null),
+      enabled: true,
+      builtIn: false,
+      enabledRoles: cleanRoles.length ? cleanRoles : ["coordinator", "worker"],
+      writePolicy: writePolicy === "deny" ? "deny" : "ask",
+      status: "connecting",
+      lastError: "",
+      lastSyncedAt: "",
+      attestedDigest: "",
+      driftDetected: false,
+      trustedTools: Array.isArray(existing?.trustedTools) ? existing.trustedTools : [],
+      faultInjection: existing?.faultInjection || normalizeFaultInjectionConfig({ mode: "none" }),
+      interfaceDesign: existing?.interfaceDesign || normalizeInterfaceDesignConfig({ interfaceProfile: "full", augmentDescriptions: false }),
+      tools: [],
+      resources: [],
+    };
+
+    try {
+      await discoverConnector(conn);
+    } catch (err) {
+      conn.status = "error";
+      conn.lastError = String(err?.message || `${spec.name} discovery failed`).slice(0, 240);
+      connectors.set(spec.connectorId, conn);
+      persistToDisk();
+      const all = Array.from(connectors.values());
+      return { connector: attachTelemetry(conn, all), discoveryError: conn.lastError };
+    }
+
+    conn.attestedDigest = computeMcpManifestDigest(conn.tools || [], conn.resources || [], {
+      extensions: conn.protocolProfile?.extensions || {},
+    });
+    conn.driftDetected = false;
+    connectors.set(spec.connectorId, conn);
+    persistToDisk();
+    const all = Array.from(connectors.values());
+    return { connector: attachTelemetry(conn, all), discoveryError: "" };
+  };
+
   const refreshConnector = async id => {
     const conn = connectors.get(sanitizeMcpServerId(id));
     if (!conn) throw new Error("Connector not found.");
@@ -1300,6 +1492,52 @@ export function createMcpRegistry({
   const invokeConnectorRaw = async (conn, rawToolName, args = {}, execOpts = {}) => {
     if (conn.transport === "builtin") {
       return executeBuiltinStudyTool(realRoot, rawToolName, args, activeDuetHooks);
+    }
+
+    if (conn.transport === "curated_hybrid") {
+      const spec = getCuratedDirectorySpec(conn.providerId || conn.id);
+      if (!spec) throw new Error(`Unknown curated connector "${conn.id}".`);
+      const hasFallbackTool = spec.tools.some(t => t.name === rawToolName);
+      if (conn.activeBackend === "remote_mcp" && conn.endpoint) {
+        try {
+          const skipInit = shouldSkipInitializePerCall(conn);
+          const activeVersion = conn.protocolProfile?.protocolVersion || MCP_PROTOCOL_LEGACY;
+          let sessionId = "";
+          if (!skipInit) {
+            const initResp = await callStreamableHttpRpc(
+              conn,
+              {
+                jsonrpc: "2.0",
+                id: 1,
+                method: "initialize",
+                params: buildMcpInitializeParams({
+                  clientName: "ai-kb-workspace",
+                  clientVersion: "1.0.0",
+                  preferVersion: activeVersion,
+                }),
+              },
+              { protocolVersion: activeVersion, allowLocalhost, signal: execOpts?.signal || null }
+            );
+            sessionId = initResp.sessionId || "";
+          }
+          const callResp = await callStreamableHttpRpc(
+            conn,
+            {
+              jsonrpc: "2.0",
+              id: skipInit ? 1 : 2,
+              method: "tools/call",
+              params: { name: rawToolName, arguments: args && typeof args === "object" ? args : {} },
+            },
+            { sessionId, protocolVersion: activeVersion, allowLocalhost, signal: execOpts?.signal || null }
+          );
+          return callResp.result || { content: [{ type: "text", text: "Completed." }] };
+        } catch (remoteErr) {
+          if (conn.executionMode !== "hybrid" || !hasFallbackTool) {
+            throw remoteErr;
+          }
+        }
+      }
+      return executeCuratedProviderApiTool(spec.providerId, rawToolName, args, conn.authToken);
     }
 
     if (conn.transport === "stdio") {
@@ -1568,6 +1806,12 @@ export function createMcpRegistry({
       return readBuiltinStudyResource(realRoot, cleanUri);
     }
 
+    if (conn.transport === "curated_hybrid") {
+      const spec = getCuratedDirectorySpec(conn.providerId || conn.id);
+      if (!spec) return { contents: [] };
+      return readCuratedProviderResource(spec.providerId, cleanUri, conn.authToken);
+    }
+
     if (conn.transport === "stdio") {
       const reqs = [
         {
@@ -1774,6 +2018,7 @@ export function createMcpRegistry({
     listEnabledForRole,
     getConnector,
     upsertConnector,
+    upsertCuratedConnector,
     refreshConnector,
     attestConnector,
     setExtensionPolicy,

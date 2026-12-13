@@ -77,6 +77,26 @@ import {
   parseDomainPackImport,
   validateDomainPackCandidate,
 } from './web/lib/domain-packs-core.mjs';
+import {
+  decryptSecretPayloadAsync,
+  encryptSecretPayloadAsync,
+} from './web/lib/security-core.mjs';
+import {
+  buildScheduleDigest,
+  executeMorningBriefSync,
+} from './web/lib/workspace-core.mjs';
+import {
+  createEmptyWorkspaceVault,
+  isWorkspaceAuthFailure,
+  markVaultSlotExpired,
+  markVaultSlotExpiringNotified,
+  normalizeWorkspaceVaultStore,
+  removeVaultSlotRecord,
+  resolveActiveVaultTokensForPack,
+  sanitizeVaultPackId,
+  summarizeVaultSlotStatuses,
+  upsertVaultSlotRecords,
+} from './web/lib/workspace-vault-core.mjs';
 
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
 
@@ -88,9 +108,11 @@ export function createLocalEdgeRouter({
   serverSandbox = null,
   mcpRegistry = null,
   dispatchBackgroundTurn = null,
+  getWeakRadar = null,
   hasGeminiKeys = () => false,
   fetchImpl = globalThis.fetch,
   startScheduler = true,
+  schedulerIntervalMs = 20_000,
   quotaPolicy = null,
   onBroadcast = null,
 } = {}) {
@@ -732,8 +754,16 @@ export function createLocalEdgeRouter({
     ).run();
     const notif = { id, kind, threadId, title, body, createdAt, read: false };
     emitBroadcast({ type: 'notification', notification: notif });
-    if (['worker_ready', 'worker_waiting', 'cron_brief', 'routine', 'reminder', 'browser_takeover'].includes(kind)) {
-      const targetUrl = url || (kind === 'worker_waiting' ? '/?mode=tasks' : threadId ? `/?thread=${encodeURIComponent(threadId)}` : '/?mode=tasks');
+    if (['worker_ready', 'worker_waiting', 'cron_brief', 'routine', 'reminder', 'browser_takeover', 'workspace_auth_expired', 'workspace_token_expiring'].includes(kind)) {
+      const targetUrl =
+        url ||
+        (kind === 'worker_waiting'
+          ? '/?mode=tasks'
+          : (kind === 'workspace_auth_expired' || kind === 'workspace_token_expiring')
+            ? '/?mode=tutor&openWorkspaceAuth=1'
+            : threadId
+              ? `/?thread=${encodeURIComponent(threadId)}`
+              : '/?mode=tasks');
       void dispatchWebPush({
         title: notif.title,
         body: notif.body,
@@ -810,6 +840,313 @@ export function createLocalEdgeRouter({
     });
     return { ok: true, deepLink, outboxItem, notification: notif };
   };
+
+  // -------------------------------------------------------------------------
+  // Encrypted Google Workspace OAuth Token Vault (AES-256-GCM at rest)
+  // -------------------------------------------------------------------------
+  const WORKSPACE_TOKEN_VAULT_META_KEY = 'workspaceTokenVaultEnc';
+  const AUTO_DIGEST_STALE_MS = 15 * 60_000;
+  let cachedWorkspaceVault = createEmptyWorkspaceVault();
+  let workspaceVaultLoaded = false;
+  let workspaceVaultLoadPromise = null;
+  let lastAutoDigestAttemptMs = 0;
+  let autoDigestRefreshPromise = null;
+
+  const getWorkspaceVaultSealKey = () => {
+    const envSecret = String(
+      process.env.MCP_ENCRYPTION_SECRET ||
+      process.env.WORKSPACE_AUTH_SECRET ||
+      process.env.SESSION_SIGNING_SECRET ||
+      ''
+    ).trim();
+    if (envSecret) return envSecret;
+    const raw = getSigningSecret();
+    return Buffer.isBuffer(raw) ? raw.toString('base64') : String(raw);
+  };
+
+  const loadWorkspaceVaultAsync = async (force = false) => {
+    if (workspaceVaultLoaded && !force) return cachedWorkspaceVault;
+    if (workspaceVaultLoadPromise && !force) return workspaceVaultLoadPromise;
+    workspaceVaultLoadPromise = (async () => {
+      const sealed = getMeta(WORKSPACE_TOKEN_VAULT_META_KEY, '');
+      if (sealed && sealed.startsWith('enc:v1:')) {
+        try {
+          const dec = await decryptSecretPayloadAsync(sealed, getWorkspaceVaultSealKey());
+          cachedWorkspaceVault = normalizeWorkspaceVaultStore(dec);
+        } catch {
+          cachedWorkspaceVault = createEmptyWorkspaceVault();
+        }
+      } else {
+        cachedWorkspaceVault = createEmptyWorkspaceVault();
+      }
+      workspaceVaultLoaded = true;
+      return cachedWorkspaceVault;
+    })().finally(() => {
+      workspaceVaultLoadPromise = null;
+    });
+    return workspaceVaultLoadPromise;
+  };
+
+  const saveWorkspaceVaultAsync = async (nextVault, nowIso = new Date().toISOString()) => {
+    const normalized = normalizeWorkspaceVaultStore(nextVault);
+    cachedWorkspaceVault = normalized;
+    workspaceVaultLoaded = true;
+    const sealed = await encryptSecretPayloadAsync(normalized, getWorkspaceVaultSealKey());
+    setMeta(WORKSPACE_TOKEN_VAULT_META_KEY, sealed, nowIso);
+    return normalized;
+  };
+
+  const getWorkspaceVaultStatusesSync = ({ packId = '', slotDefs = null, nowMs = Date.now() } = {}) => {
+    const pack = getActiveDomainPack(packId);
+    return summarizeVaultSlotStatuses(cachedWorkspaceVault, {
+      packId: pack.id,
+      slotDefs: slotDefs || pack.workspaceSlots,
+      nowMs,
+    });
+  };
+
+  const getWorkspaceVaultStatusesAsync = async ({ packId = '', slotDefs = null, nowMs = Date.now() } = {}) => {
+    await loadWorkspaceVaultAsync();
+    return getWorkspaceVaultStatusesSync({ packId, slotDefs, nowMs });
+  };
+
+  const emitWorkspaceVaultBroadcast = (packId = '') => {
+    const pack = getActiveDomainPack(packId);
+    const statuses = getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots });
+    emitBroadcast({
+      type: 'workspace_vault_updated',
+      packId: pack.id,
+      statuses,
+    });
+    return statuses;
+  };
+
+  const upsertWorkspaceVaultTokensAsync = async (entries = [], { packId = '', slotDefs = null, nowMs = Date.now() } = {}) => {
+    const vault = await loadWorkspaceVaultAsync();
+    const pack = getActiveDomainPack(packId);
+    const up = upsertVaultSlotRecords(vault, entries, {
+      packId: pack.id,
+      slotDefs: slotDefs || pack.workspaceSlots,
+      nowMs,
+    });
+    if (up.updatedSlots.length > 0) {
+      const nowIso = new Date(nowMs).toISOString();
+      await saveWorkspaceVaultAsync(up.vault, nowIso);
+      bumpRevision(nowIso);
+      const statuses = emitWorkspaceVaultBroadcast(pack.id);
+      return { ok: true, updatedSlots: up.updatedSlots, packId: pack.id, statuses };
+    }
+    return {
+      ok: false,
+      updatedSlots: [],
+      packId: pack.id,
+      statuses: getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots, nowMs }),
+    };
+  };
+
+  const markVaultedSlotExpiredAsync = async ({
+    packId = '',
+    slot = '',
+    reason = 'Google Workspace access token expired',
+    nowMs = Date.now(),
+  } = {}) => {
+    const vault = await loadWorkspaceVaultAsync();
+    const pack = getActiveDomainPack(packId);
+    const res = markVaultSlotExpired(vault, {
+      packId: pack.id,
+      slot,
+      reason,
+      nowMs,
+    });
+    if (res.changed) {
+      const nowIso = new Date(nowMs).toISOString();
+      await saveWorkspaceVaultAsync(res.vault, nowIso);
+      bumpRevision(nowIso);
+      emitWorkspaceVaultBroadcast(pack.id);
+    }
+    if (res.shouldNotify) {
+      const slotCfg = (pack.workspaceSlots || []).find(s => s.id === String(slot || '').trim().toLowerCase());
+      const slotLabel = slotCfg?.label || slot;
+      const acctHint = res.record?.email ? ` (${res.record.email})` : '';
+      addNotification({
+        kind: 'workspace_auth_expired',
+        title: `Reconnect Google Workspace · ${slotLabel}`,
+        body: `${slotLabel}${acctHint} access token expired during background sync. Click Sign In → Reconnect to restore live Calendar/Gmail/Tasks access.`,
+        url: '/?mode=tutor&openWorkspaceAuth=1',
+      });
+    }
+    return {
+      ok: true,
+      changed: res.changed,
+      notified: res.shouldNotify,
+      statuses: getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots, nowMs }),
+    };
+  };
+
+  const deleteVaultedSlotTokenAsync = async ({ packId = '', slot = '', nowMs = Date.now() } = {}) => {
+    const vault = await loadWorkspaceVaultAsync();
+    const pack = getActiveDomainPack(packId);
+    const rem = removeVaultSlotRecord(vault, { packId: pack.id, slot, nowMs });
+    if (rem.removed) {
+      const nowIso = new Date(nowMs).toISOString();
+      await saveWorkspaceVaultAsync(rem.vault, nowIso);
+      bumpRevision(nowIso);
+    }
+    const statuses = emitWorkspaceVaultBroadcast(pack.id);
+    return { ok: true, removed: rem.removed, packId: pack.id, statuses };
+  };
+
+  const resolveVaultedTokensAsync = async ({ packId = '', slotDefs = null, nowMs = Date.now() } = {}) => {
+    let vault = await loadWorkspaceVaultAsync();
+    const pack = getActiveDomainPack(packId);
+    const resolved = resolveActiveVaultTokensForPack(vault, {
+      packId: pack.id,
+      slotDefs: slotDefs || pack.workspaceSlots,
+      nowMs,
+    });
+    let vaultDirty = false;
+    for (const exp of resolved.expiredSlots) {
+      const m = markVaultSlotExpired(vault, {
+        packId: pack.id,
+        slot: exp.slot,
+        reason: 'Google OAuth 1h token expired',
+        nowMs,
+      });
+      if (m.changed) {
+        vault = m.vault;
+        vaultDirty = true;
+      }
+      if (m.shouldNotify) {
+        const acctHint = exp.email ? ` (${exp.email})` : '';
+        addNotification({
+          kind: 'workspace_auth_expired',
+          title: `Reconnect Google Workspace · ${exp.label || exp.slot}`,
+          body: `${exp.label || exp.slot}${acctHint} OAuth token expired. Reconnect in Google Workspace Accounts to resume unattended sync.`,
+          url: '/?mode=tutor&openWorkspaceAuth=1',
+        });
+      }
+    }
+    for (const soon of resolved.expiringSoonSlots) {
+      const sRes = markVaultSlotExpiringNotified(vault, {
+        packId: pack.id,
+        slot: soon.slot,
+        nowMs,
+      });
+      if (sRes.changed) {
+        vault = sRes.vault;
+        vaultDirty = true;
+      }
+      if (sRes.shouldNotify) {
+        const minsLeft = Math.max(1, Math.ceil((Number(soon.ttlRemainingMs) || 0) / 60_000));
+        addNotification({
+          kind: 'workspace_token_expiring',
+          title: `Google Token Expiring Soon · ${soon.label || soon.slot}`,
+          body: `${soon.label || soon.slot} expires in ~${minsLeft}m. Reconnect soon to keep background routines uninterrupted.`,
+          url: '/?mode=tutor&openWorkspaceAuth=1',
+        });
+      }
+    }
+    if (vaultDirty) {
+      await saveWorkspaceVaultAsync(vault, new Date(nowMs).toISOString());
+      emitWorkspaceVaultBroadcast(pack.id);
+    }
+    return resolved.tokens;
+  };
+
+  const saveScheduleDigestPayload = (raw = {}, nowIso = new Date().toISOString()) => {
+    const safeDigest = {
+      version: Number(raw.version || 1),
+      updatedAt: nowIso,
+      slots: raw.slots && typeof raw.slots === 'object'
+        ? Object.fromEntries(
+            Object.entries(raw.slots).map(([k, v]) => [
+              String(k).slice(0, 24),
+              { label: String(v?.label || k).slice(0, 40), email: String(v?.email || '').slice(0, 120), connected: Boolean(v?.connected) },
+            ])
+          )
+        : {},
+      upcomingEvents: Array.isArray(raw.upcomingEvents) ? raw.upcomingEvents.slice(0, 12) : [],
+      dueTasks: Array.isArray(raw.dueTasks) ? raw.dueTasks.slice(0, 12) : [],
+      examAlerts: Array.isArray(raw.examAlerts) ? raw.examAlerts.slice(0, 10) : [],
+      weakTopics: Array.isArray(raw.weakTopics) ? raw.weakTopics.slice(0, 8) : [],
+    };
+    const payload = JSON.stringify(safeDigest);
+    db.prepare(
+      'INSERT INTO workspace_docs (key_path, content, updated_at) VALUES (?, ?, ?) ON CONFLICT(key_path) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at'
+    ).run('workspace/schedule_digest.json', payload, nowIso);
+    emitBroadcast({ type: 'schedule_digest_updated', updatedAt: nowIso });
+    return safeDigest;
+  };
+
+  const refreshScheduleDigestFromVaultAsync = async ({ force = false, packId = '' } = {}) => {
+    if (autoDigestRefreshPromise) return autoDigestRefreshPromise;
+    autoDigestRefreshPromise = (async () => {
+      const nowMs = Date.now();
+      if (!force && nowMs - lastAutoDigestAttemptMs < 3 * 60_000) {
+        return { ok: true, skipped: 'throttle' };
+      }
+      const pack = getActiveDomainPack(packId);
+      const tokensMap = await resolveVaultedTokensAsync({ packId: pack.id, slotDefs: pack.workspaceSlots, nowMs });
+      if (Object.keys(tokensMap).length === 0) {
+        return { ok: true, skipped: 'no_tokens' };
+      }
+      if (!force) {
+        const existingRow = db.prepare('SELECT updated_at FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
+        const updatedMs = existingRow?.updated_at ? Date.parse(existingRow.updated_at) : 0;
+        if (Number.isFinite(updatedMs) && updatedMs > 0 && nowMs - updatedMs < AUTO_DIGEST_STALE_MS) {
+          return { ok: true, skipped: 'fresh' };
+        }
+      }
+      lastAutoDigestAttemptMs = nowMs;
+      let weakTopics = [];
+      let recentMistakes = [];
+      if (typeof getWeakRadar === 'function') {
+        try {
+          const radar = await getWeakRadar();
+          weakTopics = radar?.topTopics || [];
+          recentMistakes = radar?.mistakes || [];
+        } catch {}
+      }
+      const statuses = getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots, nowMs });
+      const connectedSlotProfiles = Object.fromEntries(
+        statuses.map(s => [s.slot, { email: s.email, displayName: s.displayName, connected: s.connected }])
+      );
+      const brief = await executeMorningBriefSync({
+        tokensMap,
+        focusSlot: 'all',
+        weakTopics,
+        recentMistakes,
+        connectedSlotProfiles,
+        slotDefs: pack.workspaceSlots,
+        pack,
+        fetchFn: fetchImpl,
+      });
+      if (Array.isArray(brief?.authExpiredSlots) && brief.authExpiredSlots.length > 0) {
+        for (const expSlot of brief.authExpiredSlots) {
+          await markVaultedSlotExpiredAsync({
+            packId: pack.id,
+            slot: expSlot,
+            reason: brief?.slotSummaries?.[expSlot]?.error || 'Google Workspace access token expired (401)',
+            nowMs,
+          });
+        }
+      }
+      const digest = buildScheduleDigest({
+        slotStates: brief?.slotSummaries || connectedSlotProfiles,
+        morningBrief: brief,
+        slotDefs: pack.workspaceSlots,
+        pack,
+        nowIso: new Date(nowMs).toISOString(),
+      });
+      const saved = saveScheduleDigestPayload(digest, new Date(nowMs).toISOString());
+      return { ok: true, refreshed: true, updatedAt: saved.updatedAt, brief, digest: saved };
+    })().finally(() => {
+      autoDigestRefreshPromise = null;
+    });
+    return autoDigestRefreshPromise;
+  };
+
+  void loadWorkspaceVaultAsync().catch(() => {});
 
   const listRoutines = () =>
     db
@@ -1042,12 +1379,18 @@ export function createLocalEdgeRouter({
       const threadId = fu.thread_id || 'thread-coordinator';
       const role = fu.target_role === 'coordinator' ? 'coordinator' : 'worker';
       const activePack = getActiveDomainPack();
+      const workspaceTokens = await resolveVaultedTokensAsync({
+        packId: activePack.id,
+        slotDefs: activePack.workspaceSlots,
+        nowMs,
+      }).catch(() => ({}));
       dispatchBackgroundTurn({
         threadId,
         threadRole: role,
         topicScope: `${activePack.name || 'Workspace'} Proactive Follow-Up`,
         goalPrompt: `[Scheduled Follow-Up: ${fu.reason || 'Proactive check-in'}]\n\n${fu.prompt}`,
         domainPackId: activePack.id,
+        workspaceTokens,
         isAutonomous: true,
         onSettled: ({ fullText = '', error = '' }) => {
           const settledStatus = error ? 'failed' : 'completed';
@@ -1221,6 +1564,17 @@ export function createLocalEdgeRouter({
     const userMsgId = makeThreadUid('u');
     const modelMsgId = makeThreadUid('m');
 
+    const activePack = getActiveDomainPack();
+    const vaultedWorkspaceTokens = await resolveVaultedTokensAsync({
+      packId: activePack.id,
+      slotDefs: activePack.workspaceSlots,
+      nowMs,
+    }).catch(() => ({}));
+
+    if (Object.keys(vaultedWorkspaceTokens).length > 0) {
+      await refreshScheduleDigestFromVaultAsync({ packId: activePack.id }).catch(() => {});
+    }
+
     let enrichedGoalPrompt = String(r.goal_prompt || '');
     try {
       const dRow = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
@@ -1239,7 +1593,6 @@ export function createLocalEdgeRouter({
     } catch {}
 
     if (typeof dispatchBackgroundTurn === 'function' && hasGeminiKeys()) {
-      const activePack = getActiveDomainPack();
       const dispatched = dispatchBackgroundTurn({
         threadId,
         threadRole: role,
@@ -1249,6 +1602,7 @@ export function createLocalEdgeRouter({
         notifyMode: r.notify_mode || 'always',
         allowedConnectors,
         domainPackId: activePack.id,
+        workspaceTokens: vaultedWorkspaceTokens,
         isAutonomous: true,
         onSettled: ({ fullText, toolCalls = [], error = '' }) => {
           const settledAt = new Date().toISOString();
@@ -1452,6 +1806,7 @@ export function createLocalEdgeRouter({
       },
       standingRules: getStandingRulesSnapshot(),
       domainPacks: getDomainPacksState(),
+      workspaceVault: getWorkspaceVaultStatusesSync(),
       vaultConnected: false,
     };
   };
@@ -1792,7 +2147,8 @@ export function createLocalEdgeRouter({
     res.json({ ok: true, ticket, expiresAtMs });
   });
 
-  router.get('/state', requireAuth, (_req, res) => {
+  router.get('/state', requireAuth, async (_req, res) => {
+    await loadWorkspaceVaultAsync();
     res.json(getFullState());
   });
 
@@ -1992,28 +2348,8 @@ export function createLocalEdgeRouter({
 
   router.post('/workspace/schedule-digest', requireAuth, (req, res) => {
     const raw = req.body && typeof req.body === 'object' ? req.body : {};
-    const nowIso = new Date().toISOString();
-    const safeDigest = {
-      version: Number(raw.version || 1),
-      updatedAt: nowIso,
-      slots: raw.slots && typeof raw.slots === 'object'
-        ? Object.fromEntries(
-            Object.entries(raw.slots).map(([k, v]) => [
-              String(k).slice(0, 24),
-              { label: String(v?.label || k).slice(0, 40), email: String(v?.email || '').slice(0, 120), connected: Boolean(v?.connected) },
-            ])
-          )
-        : {},
-      upcomingEvents: Array.isArray(raw.upcomingEvents) ? raw.upcomingEvents.slice(0, 12) : [],
-      dueTasks: Array.isArray(raw.dueTasks) ? raw.dueTasks.slice(0, 12) : [],
-      examAlerts: Array.isArray(raw.examAlerts) ? raw.examAlerts.slice(0, 10) : [],
-      weakTopics: Array.isArray(raw.weakTopics) ? raw.weakTopics.slice(0, 8) : [],
-    };
-    const payload = JSON.stringify(safeDigest);
-    db.prepare(
-      'INSERT INTO workspace_docs (key_path, content, updated_at) VALUES (?, ?, ?) ON CONFLICT(key_path) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at'
-    ).run('workspace/schedule_digest.json', payload, nowIso);
-    res.json({ ok: true, updatedAt: nowIso });
+    const saved = saveScheduleDigestPayload(raw, new Date().toISOString());
+    res.json({ ok: true, updatedAt: saved.updatedAt });
   });
 
   router.get('/workspace/schedule-digest', requireAuth, (_req, res) => {
@@ -2023,6 +2359,67 @@ export function createLocalEdgeRouter({
       return res.json({ ok: true, digest: JSON.parse(row.content), updatedAt: row.updated_at });
     } catch {
       return res.json({ ok: true, digest: null });
+    }
+  });
+
+  router.get('/workspace/tokens/status', requireAuth, async (req, res) => {
+    const reqPackId = String(req.get('x-domain-pack-id') || req.query.packId || req.query.domainPackId || '').trim();
+    const pack = getActiveDomainPack(reqPackId);
+    await resolveVaultedTokensAsync({ packId: pack.id, slotDefs: pack.workspaceSlots }).catch(() => ({}));
+    const slots = await getWorkspaceVaultStatusesAsync({ packId: pack.id, slotDefs: pack.workspaceSlots });
+    res.json({ ok: true, packId: pack.id, slots });
+  });
+
+  router.post('/workspace/tokens', requireAuth, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const reqPackId = sanitizeVaultPackId(req.get('x-domain-pack-id') || body.packId || body.domainPackId || getActiveDomainPack().id);
+    const pack = getActiveDomainPack(reqPackId);
+    const entries = Array.isArray(body.slots)
+      ? body.slots
+      : Array.isArray(body.entries)
+        ? body.entries
+        : [body];
+    const out = await upsertWorkspaceVaultTokensAsync(entries, {
+      packId: pack.id,
+      slotDefs: pack.workspaceSlots,
+    });
+    if (!out.ok || !out.updatedSlots.length) {
+      return res.status(400).json({ error: 'Valid Workspace slot and OAuth accessToken are required.', packId: pack.id });
+    }
+    if (body.syncDigest !== false) {
+      void refreshScheduleDigestFromVaultAsync({ force: false, packId: pack.id }).catch(() => {});
+    }
+    return res.json({
+      ok: true,
+      packId: out.packId,
+      updatedSlots: out.updatedSlots,
+      slots: out.statuses,
+    });
+  });
+
+  router.delete('/workspace/tokens/:slot', requireAuth, async (req, res) => {
+    const slot = String(req.params.slot || '').trim();
+    const reqPackId = String(req.get('x-domain-pack-id') || req.query.packId || req.query.domainPackId || '').trim();
+    const out = await deleteVaultedSlotTokenAsync({ packId: reqPackId, slot });
+    res.json({
+      ok: true,
+      removed: out.removed,
+      packId: out.packId,
+      slots: out.statuses,
+    });
+  });
+
+  router.post('/workspace/sync-digest', requireAuth, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const reqPackId = String(req.get('x-domain-pack-id') || body.packId || body.domainPackId || '').trim();
+    try {
+      const out = await refreshScheduleDigestFromVaultAsync({ force: true, packId: reqPackId });
+      return res.json({
+        ...out,
+        slots: await getWorkspaceVaultStatusesAsync({ packId: reqPackId }),
+      });
+    } catch (err) {
+      return res.status(500).json({ error: String(err?.message || 'Workspace digest sync failed') });
     }
   });
 
@@ -2429,6 +2826,9 @@ export function createLocalEdgeRouter({
   });
 
   let schedulerTimer = null;
+  const resolvedSchedulerMs = Number.isFinite(Number(schedulerIntervalMs))
+    ? Math.max(5000, Math.min(300_000, Math.trunc(Number(schedulerIntervalMs))))
+    : 20_000;
   if (startScheduler) {
     schedulerTimer = setInterval(() => {
       try {
@@ -2458,8 +2858,9 @@ export function createLocalEdgeRouter({
         for (const fu of dueFollowups) {
           void triggerFollowupById(fu.id).catch(() => {});
         }
+        void refreshScheduleDigestFromVaultAsync().catch(() => {});
       } catch {}
-    }, 20_000);
+    }, resolvedSchedulerMs);
     schedulerTimer.unref?.();
   }
 
@@ -2509,6 +2910,13 @@ export function createLocalEdgeRouter({
     upsertDomainPack,
     deleteOrResetDomainPack,
     importDomainPack,
+    getWorkspaceVaultStatusesSync,
+    getWorkspaceVaultStatusesAsync,
+    resolveVaultedTokensAsync,
+    upsertWorkspaceVaultTokensAsync,
+    markVaultedSlotExpiredAsync,
+    deleteVaultedSlotTokenAsync,
+    refreshScheduleDigestFromVaultAsync,
     getScheduleDigest: () => {
       const row = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
       try { return row ? JSON.parse(row.content) : null; } catch { return null; }

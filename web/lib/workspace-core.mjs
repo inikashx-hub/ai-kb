@@ -1107,16 +1107,27 @@ export async function executeWorkspaceProxyAction({
     throw err;
   }
 
+  const runSlotCall = async fn => {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err && typeof err === 'object' && !err.slot) {
+        err.slot = routed.slot;
+      }
+      throw err;
+    }
+  };
+
   if (normalizedAction === 'calendar_list_events' || normalizedAction === 'ws_calendar_list_events') {
     const reqDef = buildCalendarListRequest(args);
-    const json = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
+    const json = await runSlotCall(() => googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal }));
     const events = normalizeCalendarListResponse(json, routed.slot, slots);
     return { ok: true, slot: routed.slot, slotLabel: routed.label, events };
   }
 
   if (normalizedAction === 'calendar_create_event' || normalizedAction === 'ws_calendar_create_event') {
     const reqDef = buildCalendarCreateRequest(args);
-    const json = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
+    const json = await runSlotCall(() => googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal }));
     return {
       ok: true,
       slot: routed.slot,
@@ -1235,6 +1246,12 @@ export async function executeMorningBriefSync({
     ? pack.gmailAlertKeywords
     : null;
 
+  const isAuthErr = e =>
+    e?.status === 401 ||
+    /\b(?:invalid authentication credentials|invalid credentials|token has been expired or revoked|oauth token expired|invalid_token)\b/i.test(
+      String(e?.message || '')
+    );
+
   await Promise.all(
     targetSlots.map(async def => {
       const token = tokensMap?.[def.id] || '';
@@ -1242,7 +1259,7 @@ export async function executeMorningBriefSync({
         slotResults[def.id] = { connected: false, events: [], messages: [], tasks: [] };
         return;
       }
-      const res = { connected: true, events: [], messages: [], tasks: [], error: '' };
+      const res = { connected: true, events: [], messages: [], tasks: [], error: '', authExpired: false };
       await Promise.all([
         executeWorkspaceProxyAction({
           action: 'calendar_list_events',
@@ -1254,7 +1271,10 @@ export async function executeMorningBriefSync({
           signal,
         })
           .then(out => { res.events = out.events || []; })
-          .catch(e => { res.error = res.error || e.message; }),
+          .catch(e => {
+            res.error = res.error || e.message;
+            if (isAuthErr(e)) res.authExpired = true;
+          }),
         executeWorkspaceProxyAction({
           action: 'gmail_search_messages',
           slot: def.id,
@@ -1266,7 +1286,10 @@ export async function executeMorningBriefSync({
           signal,
         })
           .then(out => { res.messages = out.messages || []; })
-          .catch(e => { res.error = res.error || e.message; }),
+          .catch(e => {
+            res.error = res.error || e.message;
+            if (isAuthErr(e)) res.authExpired = true;
+          }),
         executeWorkspaceProxyAction({
           action: 'tasks_list',
           slot: def.id,
@@ -1277,13 +1300,20 @@ export async function executeMorningBriefSync({
           signal,
         })
           .then(out => { res.tasks = out.tasks || []; })
-          .catch(e => { res.error = res.error || e.message; }),
+          .catch(e => {
+            res.error = res.error || e.message;
+            if (isAuthErr(e)) res.authExpired = true;
+          }),
       ]);
       slotResults[def.id] = res;
     })
   );
 
-  return buildMorningBriefPayload({
+  const authExpiredSlots = Object.entries(slotResults)
+    .filter(([, r]) => r?.authExpired)
+    .map(([slotId]) => slotId);
+
+  const payload = buildMorningBriefPayload({
     slotResults,
     weakTopics,
     recentMistakes,
@@ -1291,6 +1321,7 @@ export async function executeMorningBriefSync({
     slotDefs: slots,
     pack,
   });
+  return authExpiredSlots.length > 0 ? { ...payload, authExpiredSlots } : payload;
 }
 
 export async function executeWorkspaceTool({
@@ -1379,8 +1410,18 @@ export async function executeWorkspaceTool({
       durationMs: Date.now() - t0,
     };
   } catch (err) {
+    const authExpired =
+      err?.status === 401 ||
+      /\b(?:invalid authentication credentials|invalid credentials|token has been expired or revoked|oauth token expired|invalid_token)\b/i.test(
+        String(err?.message || '')
+      );
     return {
-      toolResult: { error: String(err?.message || 'Workspace action failed') },
+      toolResult: {
+        error: String(err?.message || 'Workspace action failed'),
+        ...(err?.status ? { status: err.status } : {}),
+        ...(err?.slot ? { slot: err.slot } : {}),
+        ...(authExpired ? { authExpired: true } : {}),
+      },
       addedSources: [],
       allSources: citedSources,
       summary: `Workspace error: ${String(err?.message || '').slice(0, 72)}`,

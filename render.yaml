@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: ai-kb
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /healthz
+    disk:
+      name: aikb-data
+      mountPath: /data
+      sizeGB: 10
+    envVars:
+      - key: PORT
+        value: "3000"
+      - key: AIKB_DATA_DIR
+        value: "/data"
+      - key: AIKB_BROWSER_PROFILES_DIR
+        value: "/data/browser-profiles"
+      - key: CHROME_BIN
+        value: "/usr/bin/chromium"
+      - key: ENABLE_WORKER_SCHEDULER
+        value: "1"
+      - key: AIKB_SCHEDULER_INTERVAL_MS
+        value: "20000"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: WORKSPACE_AUTH_SECRET
+        generateValue: true
+      - key: MCP_ENCRYPTION_SECRET
+        generateValue: true
+      - key: SESSION_SIGNING_SECRET
+        generateValue: true
+      - key: APP_URL
+        sync: false
