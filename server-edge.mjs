@@ -9,41 +9,30 @@ import {
   DEFAULT_SESSION_TTL_MS,
   ROUTINE_TEMPLATES,
   DEFAULT_OUTBOX_LIMIT,
-  normalizeOutboxItem,
-  filterActiveOutboxItems,
   buildOutboxDigestSummary,
   DEFAULT_FOLLOWUP_DELAY_MIN,
   MAX_FOLLOWUP_DELAY_MIN,
-  normalizeFollowupItem,
   isFollowupDue,
   LOCAL_NODE_DEFAULT_LEASE_MS,
   LOCAL_NODE_ALLOWED_PLATFORMS,
   LOCAL_NODE_COMMAND_ALLOWLIST,
-  createLocalNodeLease,
-  evaluateLocalNodeLease,
   validateLocalNodeCommand,
-  buildVapidAuthHeader,
   computeNextRoutineRunMs,
   constantTimeEqual,
-  createSignedSessionToken,
-  encryptWebPushPayload,
   formatSessionCookieHeader,
-  generateVapidKeyPair,
   hashPasscode,
   normalizeAllowedConnectors,
-  normalizeRoutineRecord,
   parseCookieHeader,
   randomTokenBase64Url,
-  recordQuotaEventToLog,
   shouldDeliverRoutineResult,
-  summarizeQuotaUsage,
   verifyCookieRequestOrigin,
   verifyPasscodeHash,
   verifyPasskeyAssertionResponse,
   verifyPasskeyRegistrationResponse,
   verifySignedSessionToken,
+  createSignedSessionToken,
 } from './web/lib/duet-core.mjs';
-import { makeThreadUid, normalizeMemoryEntries } from './web/lib/project-core.mjs';
+import { makeThreadUid } from './web/lib/project-core.mjs';
 import {
   DEFAULT_PROACTIVITY_CALIBRATION,
   DEFAULT_PROSPECTIVE_INTENTIONS,
@@ -59,35 +48,13 @@ import {
   recordInterventionFeedback,
   runHistoricalReplayCheck,
 } from './web/lib/proactivity-core.mjs';
-
-import {
-  HARD_BLOCK_CATEGORIES,
-  appendStandingRuleAuditEntry,
-  evaluateStandingRules,
-  normalizeStandingRule,
-  normalizeStandingRuleAuditLog,
-  summarizeStandingRulesMetrics,
-  validateStandingRuleCandidate,
-} from './web/lib/standing-rules-core.mjs';
-
 import { isValidAgentRunId } from './server-runs.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
 import {
   DEFAULT_DOMAIN_PACK_ID,
-  getBuiltInDomainPack,
-  isBuiltInDomainPackId,
-  mergeDomainPacksRegistry,
-  parseDomainPackImport,
-  validateDomainPackCandidate,
 } from './web/lib/domain-packs-core.mjs';
 import {
-  decryptSecretPayloadAsync,
-  encryptSecretPayloadAsync,
-} from './web/lib/security-core.mjs';
-import {
   buildGmailMessageRequest,
-  buildScheduleDigest,
-  executeMorningBriefSync,
   googleFetchJsonOrText,
   normalizeGmailMessageSummary,
 } from './web/lib/workspace-core.mjs';
@@ -109,21 +76,17 @@ import {
   normalizeWebhookSourceRecord,
 } from './web/lib/event-ingestion-core.mjs';
 import {
-  createEmptyWorkspaceVault,
   isWorkspaceAuthFailure,
-  markVaultSlotExpired,
-  markVaultSlotExpiringNotified,
-  normalizeWorkspaceVaultStore,
-  removeVaultSlotRecord,
-  resolveActiveVaultTokensForPack,
   sanitizeVaultPackId,
-  summarizeVaultSlotStatuses,
-  upsertVaultSlotRecords,
 } from './web/lib/workspace-vault-core.mjs';
 import {
   BROWSER_PROFILE_PRUNE_AGE_MS,
   normalizePersistentBrowserSessionRecord,
 } from './web/lib/browser-stream-core.mjs';
+import {
+  createEdgeStateCore,
+  wrapNodeSqlite,
+} from './web/lib/edge-storage-core.mjs';
 
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
 
@@ -292,6 +255,10 @@ export function createLocalEdgeRouter({
       ticket TEXT PRIMARY KEY,
       expires_at_ms INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS consumed_push_tokens (
+      jti TEXT PRIMARY KEY,
+      expires_at_ms INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS domain_packs (
       id TEXT PRIMARY KEY,
       is_builtin_override INTEGER NOT NULL DEFAULT 0,
@@ -368,46 +335,155 @@ export function createLocalEdgeRouter({
     );
   `);
 
-  const getMeta = (key, fallback = '') => {
-    const row = db.prepare('SELECT value FROM workspace_meta WHERE key = ?').get(key);
-    return row ? String(row.value) : fallback;
-  };
-
-  const setMeta = (key, value, nowIso = new Date().toISOString()) => {
-    db.prepare(
-      'INSERT INTO workspace_meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at'
-    ).run(key, String(value ?? ''), nowIso);
-  };
-
-  const getRevision = () => Number(getMeta('revision', '0')) || 0;
-  const bumpRevision = (nowIso = new Date().toISOString()) => {
-    const next = getRevision() + 1;
-    setMeta('revision', String(next), nowIso);
-    setMeta('updatedAt', nowIso, nowIso);
-    return next;
-  };
-
-  const resolvedQuotaPolicy = {
-    ...DEFAULT_QUOTA_POLICY,
-    ...(quotaPolicy && typeof quotaPolicy === 'object' ? quotaPolicy : {}),
-  };
-
-  const getQuotaLog = () => {
+  let cachedMentorProfile = null;
+  const readDiskMentorProfile = () => {
+    if (cachedMentorProfile !== null) return cachedMentorProfile;
     try {
-      const parsed = JSON.parse(getMeta('quotaLogJson', '[]'));
-      return Array.isArray(parsed) ? parsed : [];
+      const p = path.resolve(realRoot, 'mentor-profile.md');
+      cachedMentorProfile = fs.existsSync(p) ? fs.readFileSync(p, 'utf8').trim() : '';
     } catch {
-      return [];
+      cachedMentorProfile = '';
     }
+    return cachedMentorProfile;
   };
 
-  const getQuotaSummary = (nowMs = Date.now()) => summarizeQuotaUsage(getQuotaLog(), resolvedQuotaPolicy, nowMs);
-
-  const recordQuotaUsage = (evt = {}, nowMs = Date.now()) => {
-    const nextLog = recordQuotaEventToLog(getQuotaLog(), evt, nowMs);
-    setMeta('quotaLogJson', JSON.stringify(nextLog), new Date(nowMs).toISOString());
-    return summarizeQuotaUsage(nextLog, resolvedQuotaPolicy, nowMs);
+  const getSigningSecret = () => {
+    const fromEnv = String(process.env.SESSION_SIGNING_SECRET || process.env.WORKSPACE_AUTH_SECRET || '').trim();
+    if (fromEnv) return fromEnv;
+    if (resolvedDbPath === ':memory:') return EPHEMERAL_SESSION_KEY;
+    let persisted = getMeta('sessionSigningSecret', '');
+    if (!persisted) {
+      persisted = randomTokenBase64Url(32);
+      setMeta('sessionSigningSecret', persisted);
+    }
+    return persisted;
   };
+
+  const getWorkspaceVaultSealKey = () => {
+    const envSecret = String(
+      process.env.MCP_ENCRYPTION_SECRET ||
+      process.env.WORKSPACE_AUTH_SECRET ||
+      process.env.SESSION_SIGNING_SECRET ||
+      ''
+    ).trim();
+    if (envSecret) return envSecret;
+    const raw = getSigningSecret();
+    return Buffer.isBuffer(raw) ? raw.toString('base64') : String(raw);
+  };
+
+  const edgeCore = createEdgeStateCore({
+    sql: wrapNodeSqlite(db),
+    getEnv: () => process.env,
+    fetchImpl,
+    quotaPolicy,
+    emitBroadcast,
+    makeUid: makeThreadUid,
+    getSigningSecret,
+    getSealKey: getWorkspaceVaultSealKey,
+    getWeakRadar,
+    hasGeminiKeys,
+    onDomainPacksMerged: (merged, { sbiOverridden }) => {
+      if (!sbiOverridden) {
+        const diskMentor = readDiskMentorProfile();
+        if (diskMentor) {
+          merged.packs = merged.packs.map(p =>
+            p.id === DEFAULT_DOMAIN_PACK_ID
+              ? {
+                  ...p,
+                  persona: {
+                    ...p.persona,
+                    coordinatorPrompt: diskMentor,
+                  },
+                }
+              : p
+          );
+          if (merged.activePack.id === DEFAULT_DOMAIN_PACK_ID) {
+            merged.activePack = merged.packs.find(p => p.id === DEFAULT_DOMAIN_PACK_ID) || merged.activePack;
+          }
+        }
+      }
+      return merged;
+    },
+    dispatchFollowupTurn: async ({ followup, threadId, role, activePack, workspaceTokens, onSettled }) => {
+      if (typeof dispatchBackgroundTurn !== 'function') return null;
+      dispatchBackgroundTurn({
+        threadId,
+        threadRole: role,
+        topicScope: `${activePack.name || 'Workspace'} Proactive Follow-Up`,
+        goalPrompt: `[Scheduled Follow-Up: ${followup.reason || 'Proactive check-in'}]\n\n${followup.prompt}`,
+        domainPackId: activePack.id,
+        workspaceTokens,
+        isAutonomous: true,
+        onSettled,
+      });
+      return {};
+    },
+  });
+
+  const {
+    getMeta,
+    setMeta,
+    getRevision,
+    bumpRevision,
+    getQuotaLog,
+    getQuotaSummary,
+    recordQuotaUsage,
+    getMemoryEntries,
+    saveMemoryEntries,
+    listStandingRules,
+    saveStandingRules,
+    getStandingRuleAuditLog,
+    getStandingRulesSnapshot,
+    upsertStandingRule,
+    toggleStandingRule,
+    deleteStandingRule,
+    recordStandingRuleDecision,
+    evaluateStandingRuleForTool,
+    getDomainPacksState,
+    getActiveDomainPack,
+    setActiveDomainPackId,
+    upsertDomainPack,
+    deleteOrResetDomainPack,
+    importDomainPack,
+    issuePushActionToken,
+    verifyAndConsumePushActionToken,
+    getOrCreateVapidKeys,
+    dispatchWebPush,
+    addNotification,
+    triggerBrowserTakeoverAlert,
+    loadWorkspaceVaultAsync,
+    saveWorkspaceVaultAsync,
+    getWorkspaceVaultStatusesSync,
+    getWorkspaceVaultStatusesAsync,
+    emitWorkspaceVaultBroadcast,
+    upsertWorkspaceVaultTokensAsync,
+    markVaultedSlotExpiredAsync,
+    deleteVaultedSlotTokenAsync,
+    resolveVaultedTokensAsync,
+    saveScheduleDigestPayload,
+    refreshScheduleDigestFromVaultAsync,
+    listOutboxItems,
+    addOutboxItem,
+    markOutboxItemRead,
+    dismissOutboxItem,
+    clearOutbox,
+    listRoutines,
+    upsertRoutineRecord,
+    createReminder,
+    listReminders,
+    listFollowups,
+    addFollowup,
+    cancelFollowup,
+    triggerFollowupById,
+    getLocalNodeStatus,
+    pairLocalNode,
+    renewLocalNodeLease,
+    revokeLocalNode,
+    recordLocalNodeHeartbeat,
+    buildRoutineScheduleEnrichment,
+  } = edgeCore;
+
+  void loadWorkspaceVaultAsync().catch(() => {});
 
   const getProactiveCalibration = () => {
     try {
@@ -582,1168 +658,8 @@ export function createLocalEdgeRouter({
     return baseState;
   };
 
-  const listStandingRules = () => {
-    try {
-      const parsed = JSON.parse(getMeta('standingRulesJson', '[]'));
-      if (!Array.isArray(parsed)) return [];
-      return parsed
-        .map(r => normalizeStandingRule(r))
-        .filter(r => validateStandingRuleCandidate(r).ok)
-        .slice(0, 80);
-    } catch {
-      return [];
-    }
-  };
-
-  const saveStandingRules = (rules = [], nowIso = new Date().toISOString()) => {
-    const clean = (Array.isArray(rules) ? rules : [])
-      .map(r => normalizeStandingRule(r))
-      .filter(r => validateStandingRuleCandidate(r).ok)
-      .slice(0, 80);
-    setMeta('standingRulesJson', JSON.stringify(clean), nowIso);
-    return clean;
-  };
-
-  const getStandingRuleAuditLog = () => {
-    try {
-      const parsed = JSON.parse(getMeta('standingRuleAuditJson', '[]'));
-      return normalizeStandingRuleAuditLog(parsed);
-    } catch {
-      return [];
-    }
-  };
-
-  let cachedMentorProfile = null;
-  const readDiskMentorProfile = () => {
-    if (cachedMentorProfile !== null) return cachedMentorProfile;
-    try {
-      const p = path.resolve(realRoot, 'mentor-profile.md');
-      cachedMentorProfile = fs.existsSync(p) ? fs.readFileSync(p, 'utf8').trim() : '';
-    } catch {
-      cachedMentorProfile = '';
-    }
-    return cachedMentorProfile;
-  };
-
-  const getDomainPacksState = () => {
-    const rows = db.prepare('SELECT id, is_builtin_override, data_json, updated_at FROM domain_packs ORDER BY updated_at ASC').all();
-    const stored = [];
-    let sbiOverridden = false;
-    for (const r of rows) {
-      try {
-        const parsed = JSON.parse(r.data_json);
-        if (parsed && typeof parsed === 'object') {
-          if (r.id === DEFAULT_DOMAIN_PACK_ID) sbiOverridden = true;
-          stored.push({ ...parsed, id: r.id, updatedAt: r.updated_at });
-        }
-      } catch {}
-    }
-    const activePackId = getMeta('activeDomainPackId', DEFAULT_DOMAIN_PACK_ID) || DEFAULT_DOMAIN_PACK_ID;
-    const merged = mergeDomainPacksRegistry(stored, activePackId);
-    if (!sbiOverridden) {
-      const diskMentor = readDiskMentorProfile();
-      if (diskMentor) {
-        merged.packs = merged.packs.map(p =>
-          p.id === DEFAULT_DOMAIN_PACK_ID
-            ? {
-                ...p,
-                persona: {
-                  ...p.persona,
-                  coordinatorPrompt: diskMentor,
-                },
-              }
-            : p
-        );
-        if (merged.activePack.id === DEFAULT_DOMAIN_PACK_ID) {
-          merged.activePack = merged.packs.find(p => p.id === DEFAULT_DOMAIN_PACK_ID) || merged.activePack;
-        }
-      }
-    }
-    return merged;
-  };
-
-  const getActiveDomainPack = (requestedId = '') => {
-    const state = getDomainPacksState();
-    const target = String(requestedId || '').trim().toLowerCase();
-    if (target) {
-      return state.packs.find(p => p.id === target) || state.activePack;
-    }
-    return state.activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
-  };
-
-  const setActiveDomainPackId = (packId = '') => {
-    const state = getDomainPacksState();
-    const target = String(packId || '').trim().toLowerCase();
-    const found = state.packs.find(p => p.id === target);
-    if (!found) {
-      return { ok: false, status: 404, error: `Domain Pack "${packId}" not found.` };
-    }
-    const nowIso = new Date().toISOString();
-    setMeta('activeDomainPackId', found.id, nowIso);
-    bumpRevision(nowIso);
-    const nextState = getDomainPacksState();
-    emitBroadcast({ type: 'domain_packs_updated', activePackId: nextState.activePackId });
-    return { ok: true, ...nextState };
-  };
-
-  const upsertDomainPack = (rawPack = {}, targetId = '') => {
-    const src = rawPack && typeof rawPack === 'object' ? { ...rawPack } : {};
-    if (targetId && !src.id) src.id = targetId;
-    const checked = validateDomainPackCandidate(src);
-    if (!checked.ok) {
-      return { ok: false, status: 400, errors: checked.errors, error: checked.errors.join(' ') };
-    }
-    const pack = checked.pack;
-    const nowIso = new Date().toISOString();
-    const isBuiltIn = isBuiltInDomainPackId(pack.id);
-    const toStore = {
-      ...pack,
-      isBuiltIn,
-      hasOverride: isBuiltIn,
-      updatedAt: nowIso,
-    };
-    db.prepare(
-      'INSERT INTO domain_packs (id, is_builtin_override, data_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET is_builtin_override=excluded.is_builtin_override, data_json=excluded.data_json, updated_at=excluded.updated_at'
-    ).run(pack.id, isBuiltIn ? 1 : 0, JSON.stringify(toStore), nowIso);
-    if (src.activate === true) {
-      setMeta('activeDomainPackId', pack.id, nowIso);
-    }
-    bumpRevision(nowIso);
-    const nextState = getDomainPacksState();
-    emitBroadcast({ type: 'domain_packs_updated', activePackId: nextState.activePackId });
-    return {
-      ok: true,
-      pack: nextState.packs.find(p => p.id === pack.id) || toStore,
-      ...nextState,
-    };
-  };
-
-  const deleteOrResetDomainPack = (packId = '') => {
-    const cleanId = String(packId || '').trim().toLowerCase();
-    if (!cleanId) {
-      return { ok: false, status: 400, error: 'Pack ID is required.' };
-    }
-    const isBuiltIn = isBuiltInDomainPackId(cleanId);
-    const info = db.prepare('DELETE FROM domain_packs WHERE id = ?').run(cleanId);
-    if (!isBuiltIn && info.changes === 0) {
-      return { ok: false, status: 404, error: `Domain Pack "${cleanId}" not found.` };
-    }
-    const nowIso = new Date().toISOString();
-    if (!isBuiltIn && getMeta('activeDomainPackId', DEFAULT_DOMAIN_PACK_ID) === cleanId) {
-      setMeta('activeDomainPackId', DEFAULT_DOMAIN_PACK_ID, nowIso);
-    }
-    bumpRevision(nowIso);
-    const nextState = getDomainPacksState();
-    emitBroadcast({ type: 'domain_packs_updated', activePackId: nextState.activePackId });
-    return {
-      ok: true,
-      action: isBuiltIn ? 'reset_builtin' : 'deleted_custom',
-      ...nextState,
-    };
-  };
-
-  const importDomainPack = (rawText = '', { activate = false } = {}) => {
-    const parsed = parseDomainPackImport(rawText);
-    if (!parsed.ok) {
-      return { ok: false, status: 400, errors: parsed.errors, error: parsed.errors.join(' ') };
-    }
-    return upsertDomainPack({ ...parsed.pack, activate });
-  };
-
-  const getStandingRulesSnapshot = (nowMs = Date.now()) => {
-    const rules = listStandingRules();
-    const auditLog = getStandingRuleAuditLog();
-    return {
-      rules,
-      auditLog,
-      metrics: summarizeStandingRulesMetrics(rules, auditLog, nowMs),
-      hardBlockCategories: HARD_BLOCK_CATEGORIES,
-    };
-  };
-
-  const upsertStandingRule = (input = {}, meta = {}) => {
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    const checked = validateStandingRuleCandidate(input, meta);
-    if (!checked.ok) {
-      return {
-        ok: false,
-        hardBlocked: Boolean(checked.hardBlocked),
-        category: checked.category || '',
-        error: checked.error || 'Invalid Standing Rule.',
-      };
-    }
-    const existing = listStandingRules();
-    const idx = existing.findIndex(r => r.id === checked.rule.id);
-    let next;
-    if (idx >= 0) {
-      next = [...existing];
-      next[idx] = {
-        ...existing[idx],
-        ...checked.rule,
-        hitCount: existing[idx].hitCount || 0,
-        lastMatchedAt: existing[idx].lastMatchedAt || '',
-        createdAt: existing[idx].createdAt || checked.rule.createdAt,
-        updatedAt: nowIso,
-      };
-    } else {
-      next = [checked.rule, ...existing].slice(0, 80);
-    }
-    const saved = saveStandingRules(next, nowIso);
-    const rule = saved.find(r => r.id === checked.rule.id) || checked.rule;
-    bumpRevision(nowIso);
-    emitBroadcast({ type: 'standing_rules_updated' });
-    return {
-      ok: true,
-      rule,
-      ...getStandingRulesSnapshot(nowMs),
-    };
-  };
-
-  const toggleStandingRule = (ruleId = '', patch = {}) => {
-    const cleanId = String(ruleId || '').trim();
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    const existing = listStandingRules();
-    const idx = existing.findIndex(r => r.id === cleanId);
-    if (idx < 0) return { ok: false, status: 404, error: 'Standing rule not found.' };
-    const cur = existing[idx];
-    const updatedCandidate = {
-      ...cur,
-      ...(typeof patch.enabled === 'boolean' ? { enabled: patch.enabled } : {}),
-      ...(typeof patch.label === 'string' && patch.label.trim() ? { label: patch.label.trim().slice(0, 140) } : {}),
-      ...(typeof patch.ttlMode === 'string' ? { ttlMode: patch.ttlMode } : {}),
-      updatedAt: nowIso,
-    };
-    const checked = validateStandingRuleCandidate(updatedCandidate);
-    if (!checked.ok) {
-      return { ok: false, status: checked.hardBlocked ? 403 : 400, error: checked.error };
-    }
-    const next = [...existing];
-    next[idx] = {
-      ...cur,
-      ...checked.rule,
-      hitCount: cur.hitCount || 0,
-      lastMatchedAt: cur.lastMatchedAt || '',
-      createdAt: cur.createdAt,
-      updatedAt: nowIso,
-    };
-    saveStandingRules(next, nowIso);
-    bumpRevision(nowIso);
-    emitBroadcast({ type: 'standing_rules_updated' });
-    return {
-      ok: true,
-      rule: next[idx],
-      ...getStandingRulesSnapshot(nowMs),
-    };
-  };
-
-  const deleteStandingRule = (ruleId = '') => {
-    const cleanId = String(ruleId || '').trim();
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    const existing = listStandingRules();
-    const next = existing.filter(r => r.id !== cleanId);
-    if (next.length === existing.length) {
-      return { ok: false, status: 404, error: 'Standing rule not found.' };
-    }
-    saveStandingRules(next, nowIso);
-    bumpRevision(nowIso);
-    emitBroadcast({ type: 'standing_rules_updated' });
-    return {
-      ok: true,
-      deleted: true,
-      ...getStandingRulesSnapshot(nowMs),
-    };
-  };
-
-  const recordStandingRuleDecision = (entry = {}, nowMs = Date.now()) => {
-    const nowIso = new Date(nowMs).toISOString();
-    if (entry.decision === 'auto_approved' && entry.ruleId) {
-      const rules = listStandingRules();
-      const idx = rules.findIndex(r => r.id === entry.ruleId);
-      if (idx >= 0) {
-        const nextRules = [...rules];
-        nextRules[idx] = {
-          ...rules[idx],
-          hitCount: (Number(rules[idx].hitCount) || 0) + 1,
-          lastMatchedAt: nowIso,
-          updatedAt: nowIso,
-        };
-        saveStandingRules(nextRules, nowIso);
-      }
-    }
-    const nextAudit = appendStandingRuleAuditEntry(getStandingRuleAuditLog(), entry, nowMs);
-    setMeta('standingRuleAuditJson', JSON.stringify(nextAudit), nowIso);
-    emitBroadcast({ type: 'standing_rules_updated' });
-    return nextAudit;
-  };
-
-  const evaluateStandingRuleForTool = ({
-    toolName = '',
-    args = {},
-    connectorId = '',
-    workspaceSlot = '',
-    taintedReasons = [],
-    meta = {},
-    nowMs = Date.now(),
-  } = {}) => {
-    return evaluateStandingRules({
-      toolName,
-      args,
-      connectorId,
-      workspaceSlot,
-      taintedReasons,
-      rules: listStandingRules(),
-      meta,
-      nowMs,
-    });
-  };
-
-  const getSigningSecret = () => {
-    const fromEnv = String(process.env.SESSION_SIGNING_SECRET || process.env.WORKSPACE_AUTH_SECRET || '').trim();
-    if (fromEnv) return fromEnv;
-    if (resolvedDbPath === ':memory:') return EPHEMERAL_SESSION_KEY;
-    let persisted = getMeta('sessionSigningSecret', '');
-    if (!persisted) {
-      persisted = randomTokenBase64Url(32);
-      setMeta('sessionSigningSecret', persisted);
-    }
-    return persisted;
-  };
-
-  const getOrCreateVapidKeys = async () => {
-    const pubEnv = String(process.env.VAPID_PUBLIC_KEY || '').trim();
-    const privEnv = String(process.env.VAPID_PRIVATE_KEY || '').trim();
-    const subject = String(process.env.VAPID_SUBJECT || 'mailto:study@localhost').trim();
-    if (pubEnv && privEnv) return { publicKey: pubEnv, privateKey: privEnv, subject };
-    let pub = getMeta('vapidPublicKey', '');
-    let priv = getMeta('vapidPrivateKey', '');
-    if (!pub || !priv) {
-      const kp = await generateVapidKeyPair();
-      pub = kp.publicKey;
-      priv = kp.privateKey;
-      setMeta('vapidPublicKey', pub);
-      setMeta('vapidPrivateKey', priv);
-    }
-    return { publicKey: pub, privateKey: priv, subject };
-  };
-
-  const dispatchWebPush = async payloadObj => {
-    const subs = db.prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions LIMIT 25').all();
-    if (!subs.length) return { sent: 0, removed: 0 };
-    const vapid = await getOrCreateVapidKeys();
-    let sent = 0;
-    let removed = 0;
-    for (const sub of subs) {
-      try {
-        const authHdr = await buildVapidAuthHeader({
-          endpoint: sub.endpoint,
-          subject: vapid.subject,
-          publicKey: vapid.publicKey,
-          privateKey: vapid.privateKey,
-        });
-        const bodyBytes = await encryptWebPushPayload(sub, payloadObj);
-        const resp = await fetchImpl(sub.endpoint, {
-          method: 'POST',
-          headers: {
-            Authorization: authHdr,
-            'Content-Encoding': 'aes128gcm',
-            'Content-Type': 'application/octet-stream',
-            TTL: '3600',
-          },
-          body: bodyBytes,
-        });
-        if (resp.status === 404 || resp.status === 410) {
-          db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(sub.endpoint);
-          removed += 1;
-        } else if (resp.ok) {
-          sent += 1;
-        }
-      } catch {}
-    }
-    return { sent, removed };
-  };
-
-  const addNotification = ({ kind = 'info', threadId = '', title = '', body = '', url = '', extraPush = null }) => {
-    const id = makeThreadUid('notif');
-    const createdAt = new Date().toISOString();
-    db.prepare(
-      'INSERT INTO notifications (id, kind, thread_id, title, body, created_at, read) VALUES (?, ?, ?, ?, ?, ?, 0)'
-    ).run(id, String(kind).slice(0, 40), String(threadId).slice(0, 80), String(title).slice(0, 140), String(body).slice(0, 400), createdAt);
-    db.prepare(
-      'DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY created_at DESC LIMIT 50)'
-    ).run();
-    const notif = { id, kind, threadId, title, body, createdAt, read: false };
-    emitBroadcast({ type: 'notification', notification: notif });
-    if (['worker_ready', 'worker_waiting', 'cron_brief', 'routine', 'reminder', 'browser_takeover', 'workspace_auth_expired', 'workspace_token_expiring', 'proactive_event'].includes(kind)) {
-      const targetUrl =
-        url ||
-        (kind === 'worker_waiting'
-          ? '/?mode=tasks'
-          : (kind === 'workspace_auth_expired' || kind === 'workspace_token_expiring')
-            ? '/?mode=tutor&openWorkspaceAuth=1'
-            : threadId
-              ? `/?thread=${encodeURIComponent(threadId)}`
-              : '/?mode=tasks');
-      void dispatchWebPush({
-        title: notif.title,
-        body: notif.body,
-        kind: notif.kind,
-        threadId: notif.threadId,
-        url: targetUrl,
-        ...(extraPush && typeof extraPush === 'object' ? extraPush : {}),
-      }).catch(() => {});
-    }
-    return notif;
-  };
-
-  const triggerBrowserTakeoverAlert = async ({
-    sessionId = '',
-    runId = '',
-    jobId = '',
-    threadId = '',
-    title = 'Take Control Required',
-    reason = 'login_or_2fa_required',
-    summary = 'An unattended browser run paused at a login or 2FA challenge.',
-    url = '',
-  } = {}) => {
-    const cleanSession = String(sessionId || '').trim().slice(0, 80);
-    const cleanRun = String(runId || '').trim().slice(0, 80);
-    const deepLink = `/?takeoverSession=${encodeURIComponent(cleanSession)}&runId=${encodeURIComponent(cleanRun)}`;
-    const safeSummary = String(summary || '').replace(/password\s*[:=]\s*\S+/gi, 'password=[REDACTED]').slice(0, 260);
-    const outboxItem = addOutboxItem({
-      kind: 'browser_takeover',
-      title: String(title || 'Take Control Required').slice(0, 140),
-      summary: safeSummary,
-      threadId: String(threadId || '').slice(0, 80),
-      jobId: String(jobId || '').slice(0, 80),
-      sessionId: cleanSession,
-      runId: cleanRun,
-      url: String(url || '').slice(0, 320),
-      contentPreview: `Takeover session parked (${reason}). Open ${deepLink} to sign in with Privacy Mode active.`,
-      artifacts: [
-        {
-          id: cleanSession || cleanRun,
-          title: 'Privacy Mode Takeover Session',
-          type: 'browser_takeover',
-          kind: 'browser_takeover',
-          sessionId: cleanSession,
-          runId: cleanRun,
-          url: String(url || '').slice(0, 500),
-          reason: String(reason || 'login_or_2fa_required').slice(0, 80),
-          deepLink,
-        },
-      ],
-      status: 'unread',
-      priority: 'urgent',
-    });
-    const notif = addNotification({
-      kind: 'browser_takeover',
-      threadId: String(threadId || '').slice(0, 80),
-      title: String(title || 'Take Control Required').slice(0, 140),
-      body: safeSummary,
-      url: deepLink,
-      extraPush: {
-        sessionId: cleanSession,
-        runId: cleanRun,
-        deepLink,
-      },
-    });
-    emitBroadcast({
-      type: 'browser_takeover_paused',
-      sessionId: cleanSession,
-      runId: cleanRun,
-      jobId: String(jobId || ''),
-      threadId: String(threadId || ''),
-      reason,
-      url: deepLink,
-      outboxItem,
-    });
-    return { ok: true, deepLink, outboxItem, notification: notif };
-  };
-
-  // -------------------------------------------------------------------------
-  // Encrypted Google Workspace OAuth Token Vault (AES-256-GCM at rest)
-  // -------------------------------------------------------------------------
-  const WORKSPACE_TOKEN_VAULT_META_KEY = 'workspaceTokenVaultEnc';
-  const AUTO_DIGEST_STALE_MS = 15 * 60_000;
-  let cachedWorkspaceVault = createEmptyWorkspaceVault();
-  let workspaceVaultLoaded = false;
-  let workspaceVaultLoadPromise = null;
-  let lastAutoDigestAttemptMs = 0;
-  let autoDigestRefreshPromise = null;
-
-  const getWorkspaceVaultSealKey = () => {
-    const envSecret = String(
-      process.env.MCP_ENCRYPTION_SECRET ||
-      process.env.WORKSPACE_AUTH_SECRET ||
-      process.env.SESSION_SIGNING_SECRET ||
-      ''
-    ).trim();
-    if (envSecret) return envSecret;
-    const raw = getSigningSecret();
-    return Buffer.isBuffer(raw) ? raw.toString('base64') : String(raw);
-  };
-
-  const loadWorkspaceVaultAsync = async (force = false) => {
-    if (workspaceVaultLoaded && !force) return cachedWorkspaceVault;
-    if (workspaceVaultLoadPromise && !force) return workspaceVaultLoadPromise;
-    workspaceVaultLoadPromise = (async () => {
-      const sealed = getMeta(WORKSPACE_TOKEN_VAULT_META_KEY, '');
-      if (sealed && sealed.startsWith('enc:v1:')) {
-        try {
-          const dec = await decryptSecretPayloadAsync(sealed, getWorkspaceVaultSealKey());
-          cachedWorkspaceVault = normalizeWorkspaceVaultStore(dec);
-        } catch {
-          cachedWorkspaceVault = createEmptyWorkspaceVault();
-        }
-      } else {
-        cachedWorkspaceVault = createEmptyWorkspaceVault();
-      }
-      workspaceVaultLoaded = true;
-      return cachedWorkspaceVault;
-    })().finally(() => {
-      workspaceVaultLoadPromise = null;
-    });
-    return workspaceVaultLoadPromise;
-  };
-
-  const saveWorkspaceVaultAsync = async (nextVault, nowIso = new Date().toISOString()) => {
-    const normalized = normalizeWorkspaceVaultStore(nextVault);
-    cachedWorkspaceVault = normalized;
-    workspaceVaultLoaded = true;
-    const sealed = await encryptSecretPayloadAsync(normalized, getWorkspaceVaultSealKey());
-    setMeta(WORKSPACE_TOKEN_VAULT_META_KEY, sealed, nowIso);
-    return normalized;
-  };
-
-  const getWorkspaceVaultStatusesSync = ({ packId = '', slotDefs = null, nowMs = Date.now() } = {}) => {
-    const pack = getActiveDomainPack(packId);
-    return summarizeVaultSlotStatuses(cachedWorkspaceVault, {
-      packId: pack.id,
-      slotDefs: slotDefs || pack.workspaceSlots,
-      nowMs,
-    });
-  };
-
-  const getWorkspaceVaultStatusesAsync = async ({ packId = '', slotDefs = null, nowMs = Date.now() } = {}) => {
-    await loadWorkspaceVaultAsync();
-    return getWorkspaceVaultStatusesSync({ packId, slotDefs, nowMs });
-  };
-
-  const emitWorkspaceVaultBroadcast = (packId = '') => {
-    const pack = getActiveDomainPack(packId);
-    const statuses = getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots });
-    emitBroadcast({
-      type: 'workspace_vault_updated',
-      packId: pack.id,
-      statuses,
-    });
-    return statuses;
-  };
-
-  const upsertWorkspaceVaultTokensAsync = async (entries = [], { packId = '', slotDefs = null, nowMs = Date.now() } = {}) => {
-    const vault = await loadWorkspaceVaultAsync();
-    const pack = getActiveDomainPack(packId);
-    const up = upsertVaultSlotRecords(vault, entries, {
-      packId: pack.id,
-      slotDefs: slotDefs || pack.workspaceSlots,
-      nowMs,
-    });
-    if (up.updatedSlots.length > 0) {
-      const nowIso = new Date(nowMs).toISOString();
-      await saveWorkspaceVaultAsync(up.vault, nowIso);
-      bumpRevision(nowIso);
-      const statuses = emitWorkspaceVaultBroadcast(pack.id);
-      return { ok: true, updatedSlots: up.updatedSlots, packId: pack.id, statuses };
-    }
-    return {
-      ok: false,
-      updatedSlots: [],
-      packId: pack.id,
-      statuses: getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots, nowMs }),
-    };
-  };
-
-  const markVaultedSlotExpiredAsync = async ({
-    packId = '',
-    slot = '',
-    reason = 'Google Workspace access token expired',
-    nowMs = Date.now(),
-  } = {}) => {
-    const vault = await loadWorkspaceVaultAsync();
-    const pack = getActiveDomainPack(packId);
-    const res = markVaultSlotExpired(vault, {
-      packId: pack.id,
-      slot,
-      reason,
-      nowMs,
-    });
-    if (res.changed) {
-      const nowIso = new Date(nowMs).toISOString();
-      await saveWorkspaceVaultAsync(res.vault, nowIso);
-      bumpRevision(nowIso);
-      emitWorkspaceVaultBroadcast(pack.id);
-    }
-    if (res.shouldNotify) {
-      const slotCfg = (pack.workspaceSlots || []).find(s => s.id === String(slot || '').trim().toLowerCase());
-      const slotLabel = slotCfg?.label || slot;
-      const acctHint = res.record?.email ? ` (${res.record.email})` : '';
-      addNotification({
-        kind: 'workspace_auth_expired',
-        title: `Reconnect Google Workspace · ${slotLabel}`,
-        body: `${slotLabel}${acctHint} access token expired during background sync. Click Sign In → Reconnect to restore live Calendar/Gmail/Tasks access.`,
-        url: '/?mode=tutor&openWorkspaceAuth=1',
-      });
-    }
-    return {
-      ok: true,
-      changed: res.changed,
-      notified: res.shouldNotify,
-      statuses: getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots, nowMs }),
-    };
-  };
-
-  const deleteVaultedSlotTokenAsync = async ({ packId = '', slot = '', nowMs = Date.now() } = {}) => {
-    const vault = await loadWorkspaceVaultAsync();
-    const pack = getActiveDomainPack(packId);
-    const rem = removeVaultSlotRecord(vault, { packId: pack.id, slot, nowMs });
-    if (rem.removed) {
-      const nowIso = new Date(nowMs).toISOString();
-      await saveWorkspaceVaultAsync(rem.vault, nowIso);
-      bumpRevision(nowIso);
-    }
-    const statuses = emitWorkspaceVaultBroadcast(pack.id);
-    return { ok: true, removed: rem.removed, packId: pack.id, statuses };
-  };
-
-  const resolveVaultedTokensAsync = async ({ packId = '', slotDefs = null, nowMs = Date.now() } = {}) => {
-    let vault = await loadWorkspaceVaultAsync();
-    const pack = getActiveDomainPack(packId);
-    const resolved = resolveActiveVaultTokensForPack(vault, {
-      packId: pack.id,
-      slotDefs: slotDefs || pack.workspaceSlots,
-      nowMs,
-    });
-    let vaultDirty = false;
-    for (const exp of resolved.expiredSlots) {
-      const m = markVaultSlotExpired(vault, {
-        packId: pack.id,
-        slot: exp.slot,
-        reason: 'Google OAuth 1h token expired',
-        nowMs,
-      });
-      if (m.changed) {
-        vault = m.vault;
-        vaultDirty = true;
-      }
-      if (m.shouldNotify) {
-        const acctHint = exp.email ? ` (${exp.email})` : '';
-        addNotification({
-          kind: 'workspace_auth_expired',
-          title: `Reconnect Google Workspace · ${exp.label || exp.slot}`,
-          body: `${exp.label || exp.slot}${acctHint} OAuth token expired. Reconnect in Google Workspace Accounts to resume unattended sync.`,
-          url: '/?mode=tutor&openWorkspaceAuth=1',
-        });
-      }
-    }
-    for (const soon of resolved.expiringSoonSlots) {
-      const sRes = markVaultSlotExpiringNotified(vault, {
-        packId: pack.id,
-        slot: soon.slot,
-        nowMs,
-      });
-      if (sRes.changed) {
-        vault = sRes.vault;
-        vaultDirty = true;
-      }
-      if (sRes.shouldNotify) {
-        const minsLeft = Math.max(1, Math.ceil((Number(soon.ttlRemainingMs) || 0) / 60_000));
-        addNotification({
-          kind: 'workspace_token_expiring',
-          title: `Google Token Expiring Soon · ${soon.label || soon.slot}`,
-          body: `${soon.label || soon.slot} expires in ~${minsLeft}m. Reconnect soon to keep background routines uninterrupted.`,
-          url: '/?mode=tutor&openWorkspaceAuth=1',
-        });
-      }
-    }
-    if (vaultDirty) {
-      await saveWorkspaceVaultAsync(vault, new Date(nowMs).toISOString());
-      emitWorkspaceVaultBroadcast(pack.id);
-    }
-    return resolved.tokens;
-  };
-
-  const saveScheduleDigestPayload = (raw = {}, nowIso = new Date().toISOString()) => {
-    const safeDigest = {
-      version: Number(raw.version || 1),
-      updatedAt: nowIso,
-      slots: raw.slots && typeof raw.slots === 'object'
-        ? Object.fromEntries(
-            Object.entries(raw.slots).map(([k, v]) => [
-              String(k).slice(0, 24),
-              { label: String(v?.label || k).slice(0, 40), email: String(v?.email || '').slice(0, 120), connected: Boolean(v?.connected) },
-            ])
-          )
-        : {},
-      upcomingEvents: Array.isArray(raw.upcomingEvents) ? raw.upcomingEvents.slice(0, 12) : [],
-      dueTasks: Array.isArray(raw.dueTasks) ? raw.dueTasks.slice(0, 12) : [],
-      examAlerts: Array.isArray(raw.examAlerts) ? raw.examAlerts.slice(0, 10) : [],
-      weakTopics: Array.isArray(raw.weakTopics) ? raw.weakTopics.slice(0, 8) : [],
-    };
-    const payload = JSON.stringify(safeDigest);
-    db.prepare(
-      'INSERT INTO workspace_docs (key_path, content, updated_at) VALUES (?, ?, ?) ON CONFLICT(key_path) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at'
-    ).run('workspace/schedule_digest.json', payload, nowIso);
-    emitBroadcast({ type: 'schedule_digest_updated', updatedAt: nowIso });
-    return safeDigest;
-  };
-
-  const refreshScheduleDigestFromVaultAsync = async ({ force = false, packId = '' } = {}) => {
-    if (autoDigestRefreshPromise) return autoDigestRefreshPromise;
-    autoDigestRefreshPromise = (async () => {
-      const nowMs = Date.now();
-      if (!force && nowMs - lastAutoDigestAttemptMs < 3 * 60_000) {
-        return { ok: true, skipped: 'throttle' };
-      }
-      const pack = getActiveDomainPack(packId);
-      const tokensMap = await resolveVaultedTokensAsync({ packId: pack.id, slotDefs: pack.workspaceSlots, nowMs });
-      if (Object.keys(tokensMap).length === 0) {
-        return { ok: true, skipped: 'no_tokens' };
-      }
-      if (!force) {
-        const existingRow = db.prepare('SELECT updated_at FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
-        const updatedMs = existingRow?.updated_at ? Date.parse(existingRow.updated_at) : 0;
-        if (Number.isFinite(updatedMs) && updatedMs > 0 && nowMs - updatedMs < AUTO_DIGEST_STALE_MS) {
-          return { ok: true, skipped: 'fresh' };
-        }
-      }
-      lastAutoDigestAttemptMs = nowMs;
-      let weakTopics = [];
-      let recentMistakes = [];
-      if (typeof getWeakRadar === 'function') {
-        try {
-          const radar = await getWeakRadar();
-          weakTopics = radar?.topTopics || [];
-          recentMistakes = radar?.mistakes || [];
-        } catch {}
-      }
-      const statuses = getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots, nowMs });
-      const connectedSlotProfiles = Object.fromEntries(
-        statuses.map(s => [s.slot, { email: s.email, displayName: s.displayName, connected: s.connected }])
-      );
-      const brief = await executeMorningBriefSync({
-        tokensMap,
-        focusSlot: 'all',
-        weakTopics,
-        recentMistakes,
-        connectedSlotProfiles,
-        slotDefs: pack.workspaceSlots,
-        pack,
-        fetchFn: fetchImpl,
-      });
-      if (Array.isArray(brief?.authExpiredSlots) && brief.authExpiredSlots.length > 0) {
-        for (const expSlot of brief.authExpiredSlots) {
-          await markVaultedSlotExpiredAsync({
-            packId: pack.id,
-            slot: expSlot,
-            reason: brief?.slotSummaries?.[expSlot]?.error || 'Google Workspace access token expired (401)',
-            nowMs,
-          });
-        }
-      }
-      const digest = buildScheduleDigest({
-        slotStates: brief?.slotSummaries || connectedSlotProfiles,
-        morningBrief: brief,
-        slotDefs: pack.workspaceSlots,
-        pack,
-        nowIso: new Date(nowMs).toISOString(),
-      });
-      const saved = saveScheduleDigestPayload(digest, new Date(nowMs).toISOString());
-      return { ok: true, refreshed: true, updatedAt: saved.updatedAt, brief, digest: saved };
-    })().finally(() => {
-      autoDigestRefreshPromise = null;
-    });
-    return autoDigestRefreshPromise;
-  };
-
-  void loadWorkspaceVaultAsync().catch(() => {});
-
-  const listRoutines = () =>
-    db
-      .prepare('SELECT * FROM routines ORDER BY updated_at DESC')
-      .all()
-      .map(r => {
-        let allowedConnectors = [];
-        try { allowedConnectors = JSON.parse(r.allowed_connectors_json || '[]'); } catch {}
-        return {
-          id: r.id,
-          title: r.title,
-          enabled: Boolean(r.enabled),
-          scheduleKind: r.schedule_kind,
-          scheduleValue: r.schedule_value,
-          timezoneOffsetMin: Number(r.timezone_offset_min ?? 330),
-          goalPrompt: r.goal_prompt,
-          topicScope: r.topic_scope,
-          targetRole: r.target_role,
-          allowedConnectors,
-          notifyMode: r.notify_mode,
-          hasWebhookSecret: Boolean(r.webhook_secret),
-          lastRunAt: r.last_run_at,
-          nextRunMs: Number(r.next_run_ms || 0),
-          lastJobId: r.last_job_id,
-          lastStatus: r.last_status,
-          updatedAt: r.updated_at,
-        };
-      });
-
-  const upsertRoutineRecord = input => {
-    const nowMs = Date.now();
-    const norm = normalizeRoutineRecord(input, nowMs);
-    if (!norm.webhookSecret) {
-      const existing = db.prepare('SELECT webhook_secret FROM routines WHERE id = ?').get(norm.id);
-      norm.webhookSecret = existing?.webhook_secret || randomTokenBase64Url(16);
-    }
-    db.prepare(
-      `INSERT INTO routines (id, title, enabled, schedule_kind, schedule_value, timezone_offset_min, goal_prompt, topic_scope, target_role, allowed_connectors_json, notify_mode, webhook_secret, last_run_at, next_run_ms, last_job_id, last_status, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET title=excluded.title, enabled=excluded.enabled, schedule_kind=excluded.schedule_kind, schedule_value=excluded.schedule_value, timezone_offset_min=excluded.timezone_offset_min, goal_prompt=excluded.goal_prompt, topic_scope=excluded.topic_scope, target_role=excluded.target_role, allowed_connectors_json=excluded.allowed_connectors_json, notify_mode=excluded.notify_mode, webhook_secret=excluded.webhook_secret, next_run_ms=excluded.next_run_ms, updated_at=excluded.updated_at`
-    ).run(
-      norm.id,
-      norm.title,
-      norm.enabled ? 1 : 0,
-      norm.scheduleKind,
-      norm.scheduleValue,
-      norm.timezoneOffsetMin,
-      norm.goalPrompt,
-      norm.topicScope,
-      norm.targetRole,
-      JSON.stringify(norm.allowedConnectors),
-      norm.notifyMode,
-      norm.webhookSecret,
-      norm.lastRunAt,
-      norm.nextRunMs,
-      norm.lastJobId,
-      norm.lastStatus,
-      norm.updatedAt
-    );
-    const saved = listRoutines().find(r => r.id === norm.id);
-    return { ...saved, webhookSecret: norm.webhookSecret };
-  };
-
-  const createReminder = ({ threadId = 'thread-coordinator', message = 'Study check-in', delayMs = 3_600_000, fireAtMs = 0 }) => {
-    const id = makeThreadUid('rem');
-    const createdAt = new Date().toISOString();
-    const targetMs =
-      Number.isFinite(Number(fireAtMs)) && Number(fireAtMs) > Date.now()
-        ? Number(fireAtMs)
-        : Date.now() + Math.max(5_000, Math.min(30 * 86_400_000, Number(delayMs) || 3_600_000));
-    db.prepare(
-      "INSERT INTO reminders (id, thread_id, message, fire_at_ms, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)"
-    ).run(id, String(threadId).slice(0, 80), String(message).trim().slice(0, 240), targetMs, createdAt);
-    return { id, threadId, message, fireAtMs: targetMs, status: 'pending', createdAt };
-  };
-
-  const listReminders = (limit = 50) => {
-    return db
-      .prepare('SELECT id, thread_id, message, fire_at_ms, status, created_at FROM reminders ORDER BY fire_at_ms ASC LIMIT ?')
-      .all(limit)
-      .map(r => ({
-        id: r.id,
-        threadId: r.thread_id,
-        message: r.message,
-        fireAtMs: Number(r.fire_at_ms) || 0,
-        status: r.status,
-        createdAt: r.created_at,
-      }));
-  };
-
-  const listOutboxItems = ({ status = 'active', limit = DEFAULT_OUTBOX_LIMIT } = {}) => {
-    let rows;
-    if (status === 'unread' || status === 'read' || status === 'dismissed') {
-      rows = db.prepare('SELECT * FROM outbox_items WHERE status = ? ORDER BY created_at DESC LIMIT ?').all(status, limit);
-    } else if (status === 'all') {
-      rows = db.prepare('SELECT * FROM outbox_items ORDER BY created_at DESC LIMIT ?').all(limit);
-    } else {
-      // 'active' means not dismissed
-      rows = db.prepare("SELECT * FROM outbox_items WHERE status != 'dismissed' ORDER BY created_at DESC LIMIT ?").all(limit);
-    }
-    return rows.map(r => {
-      let artifacts = [];
-      try { artifacts = JSON.parse(r.artifacts_json || '[]'); } catch {}
-      return {
-        id: r.id,
-        kind: r.kind,
-        title: r.title,
-        summary: r.summary,
-        threadId: r.thread_id,
-        jobId: r.job_id,
-        routineId: r.routine_id,
-        contentPreview: r.content_preview,
-        artifacts,
-        status: r.status,
-        priority: r.priority,
-        createdAt: r.created_at,
-        readAt: r.read_at,
-      };
-    });
-  };
-
-  const addOutboxItem = (rawItem = {}) => {
-    const nowIso = new Date().toISOString();
-    const norm = normalizeOutboxItem(rawItem, nowIso);
-    db.prepare(`
-      INSERT INTO outbox_items (id, kind, title, summary, thread_id, job_id, routine_id, content_preview, artifacts_json, status, priority, created_at, read_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET title=excluded.title, summary=excluded.summary, content_preview=excluded.content_preview, artifacts_json=excluded.artifacts_json, status=excluded.status, priority=excluded.priority
-    `).run(
-      norm.id,
-      norm.kind,
-      norm.title,
-      norm.summary,
-      norm.threadId,
-      norm.jobId,
-      norm.routineId,
-      norm.contentPreview,
-      JSON.stringify(norm.artifacts || []),
-      norm.status,
-      norm.priority,
-      norm.createdAt,
-      norm.readAt
-    );
-    db.prepare('DELETE FROM outbox_items WHERE id NOT IN (SELECT id FROM outbox_items ORDER BY created_at DESC LIMIT 100)').run();
-    bumpRevision(nowIso);
-    emitBroadcast({ type: 'outbox_updated', item: norm });
-    return norm;
-  };
-
-  const markOutboxItemRead = (id) => {
-    const nowIso = new Date().toISOString();
-    db.prepare("UPDATE outbox_items SET status = 'read', read_at = ? WHERE id = ?").run(nowIso, id);
-    bumpRevision(nowIso);
-    emitBroadcast({ type: 'outbox_updated', id, status: 'read' });
-    return { ok: true, id, status: 'read', readAt: nowIso };
-  };
-
-  const dismissOutboxItem = (id) => {
-    const nowIso = new Date().toISOString();
-    db.prepare("UPDATE outbox_items SET status = 'dismissed' WHERE id = ?").run(id);
-    bumpRevision(nowIso);
-    emitBroadcast({ type: 'outbox_updated', id, status: 'dismissed' });
-    return { ok: true, id, status: 'dismissed' };
-  };
-
-  const clearOutbox = () => {
-    const nowIso = new Date().toISOString();
-    db.prepare("UPDATE outbox_items SET status = 'dismissed' WHERE status != 'dismissed'").run();
-    bumpRevision(nowIso);
-    emitBroadcast({ type: 'outbox_updated', cleared: true });
-    return { ok: true, cleared: true };
-  };
-
-  const listFollowups = ({ status = 'pending', limit = 50 } = {}) => {
-    let rows;
-    if (status && status !== 'all') {
-      rows = db.prepare('SELECT * FROM followups WHERE status = ? ORDER BY due_at_ms ASC LIMIT ?').all(status, limit);
-    } else {
-      rows = db.prepare('SELECT * FROM followups ORDER BY due_at_ms ASC LIMIT ?').all(limit);
-    }
-    return rows.map(r => ({
-      id: r.id,
-      threadId: r.thread_id,
-      targetRole: r.target_role,
-      dueAtMs: Number(r.due_at_ms),
-      prompt: r.prompt,
-      reason: r.reason,
-      status: r.status,
-      createdAt: r.created_at,
-    }));
-  };
-
-  const addFollowup = (raw = {}) => {
-    const nowMs = Date.now();
-    const norm = normalizeFollowupItem(raw, nowMs);
-    db.prepare(`
-      INSERT INTO followups (id, thread_id, target_role, due_at_ms, prompt, reason, status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET due_at_ms=excluded.due_at_ms, prompt=excluded.prompt, reason=excluded.reason, status=excluded.status
-    `).run(
-      norm.id,
-      norm.threadId,
-      norm.targetRole,
-      norm.dueAtMs,
-      norm.prompt,
-      norm.reason,
-      norm.status,
-      norm.createdAt
-    );
-    bumpRevision(new Date(nowMs).toISOString());
-    emitBroadcast({ type: 'followup_updated', followup: norm });
-    return norm;
-  };
-
-  const cancelFollowup = (id) => {
-    db.prepare("UPDATE followups SET status = 'cancelled' WHERE id = ?").run(id);
-    bumpRevision();
-    emitBroadcast({ type: 'followup_updated', id, status: 'cancelled' });
-    return { ok: true, id, status: 'cancelled' };
-  };
-
-  const triggerFollowupById = async (followupId) => {
-    const fu = db.prepare('SELECT * FROM followups WHERE id = ?').get(followupId);
-    if (!fu) return null;
-    const nowMs = Date.now();
-    db.prepare("UPDATE followups SET status = 'running' WHERE id = ?").run(fu.id);
-    emitBroadcast({ type: 'followup_updated', id: fu.id, status: 'running' });
-
-    if (typeof dispatchBackgroundTurn === 'function' && hasGeminiKeys()) {
-      const threadId = fu.thread_id || 'thread-coordinator';
-      const role = fu.target_role === 'coordinator' ? 'coordinator' : 'worker';
-      const activePack = getActiveDomainPack();
-      const workspaceTokens = await resolveVaultedTokensAsync({
-        packId: activePack.id,
-        slotDefs: activePack.workspaceSlots,
-        nowMs,
-      }).catch(() => ({}));
-      dispatchBackgroundTurn({
-        threadId,
-        threadRole: role,
-        topicScope: `${activePack.name || 'Workspace'} Proactive Follow-Up`,
-        goalPrompt: `[Scheduled Follow-Up: ${fu.reason || 'Proactive check-in'}]\n\n${fu.prompt}`,
-        domainPackId: activePack.id,
-        workspaceTokens,
-        isAutonomous: true,
-        onSettled: ({ fullText = '', error = '' }) => {
-          const settledStatus = error ? 'failed' : 'completed';
-          db.prepare("UPDATE followups SET status = ? WHERE id = ?").run(settledStatus, fu.id);
-          emitBroadcast({ type: 'followup_updated', id: fu.id, status: settledStatus });
-          if (!error && fullText.trim()) {
-            addOutboxItem({
-              kind: 'followup',
-              title: `Follow-Up: ${fu.reason || 'Check-In'}`,
-              summary: fullText.slice(0, 240).replace(/\s+/g, ' ') || 'Follow-up deliverable complete.',
-              threadId,
-              contentPreview: fullText.slice(0, 360),
-              status: 'unread',
-              priority: 'normal',
-            });
-            addNotification({
-              kind: 'routine',
-              threadId,
-              title: `Follow-Up Delivered · ${fu.reason || 'Study Check-In'}`,
-              body: fullText.slice(0, 140).replace(/\s+/g, ' ') || 'Proactive follow-up delivered to outbox.',
-            });
-          }
-        },
-      });
-      return { ok: true, followupId: fu.id, status: 'running' };
-    }
-    db.prepare("UPDATE followups SET status = 'completed' WHERE id = ?").run(fu.id);
-    emitBroadcast({ type: 'followup_updated', id: fu.id, status: 'completed' });
-    return { ok: true, followupId: fu.id, status: 'completed' };
-  };
-
-  const getLocalNodeStatus = (nowMs = Date.now()) => {
-    const row = db.prepare('SELECT * FROM local_nodes ORDER BY paired_at DESC LIMIT 1').get();
-    if (!row) {
-      return {
-        node: null,
-        lease: evaluateLocalNodeLease(null, nowMs),
-      };
-    }
-    let capabilities = [];
-    try { capabilities = JSON.parse(row.capabilities_json || '[]'); } catch {}
-    const node = {
-      nodeId: row.node_id,
-      nodeName: row.node_name,
-      platform: row.platform,
-      status: row.status,
-      capabilities,
-      leaseExpiresAtMs: Number(row.lease_expires_at_ms),
-      pairedAt: row.paired_at,
-      lastHeartbeatAt: row.last_heartbeat_at,
-    };
-    const lease = evaluateLocalNodeLease(node, nowMs);
-    if (!lease.valid && node.status === 'active' && lease.status === 'lease_expired') {
-      db.prepare("UPDATE local_nodes SET status = 'lease_expired' WHERE node_id = ?").run(node.nodeId);
-      node.status = 'lease_expired';
-    }
-    return { node, lease };
-  };
-
-  const pairLocalNode = (data = {}, nowMs = Date.now()) => {
-    const leaseData = createLocalNodeLease({ ...data, nowMs });
-    db.prepare(`
-      INSERT INTO local_nodes (node_id, node_name, platform, status, capabilities_json, lease_expires_at_ms, paired_at, last_heartbeat_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(node_id) DO UPDATE SET
-        node_name=excluded.node_name,
-        platform=excluded.platform,
-        status='active',
-        capabilities_json=excluded.capabilities_json,
-        lease_expires_at_ms=excluded.lease_expires_at_ms,
-        last_heartbeat_at=excluded.last_heartbeat_at
-    `).run(
-      leaseData.nodeId,
-      leaseData.nodeName,
-      leaseData.platform,
-      'active',
-      JSON.stringify(leaseData.capabilities),
-      leaseData.leaseExpiresAtMs,
-      leaseData.pairedAt,
-      leaseData.lastHeartbeatAt
-    );
-    bumpRevision(new Date(nowMs).toISOString());
-    emitBroadcast({ type: 'node_updated' });
-    return { ok: true, node: leaseData, lease: evaluateLocalNodeLease(leaseData, nowMs) };
-  };
-
-  const renewLocalNodeLease = (nodeId = '', leaseMs = LOCAL_NODE_DEFAULT_LEASE_MS, nowMs = Date.now()) => {
-    const row = nodeId
-      ? db.prepare('SELECT * FROM local_nodes WHERE node_id = ?').get(nodeId)
-      : db.prepare('SELECT * FROM local_nodes ORDER BY paired_at DESC LIMIT 1').get();
-    if (!row) {
-      return { ok: false, error: 'No companion node found to renew.' };
-    }
-    if (row.status === 'revoked') {
-      return { ok: false, error: 'Cannot renew a revoked companion node lease. Re-pairing required.' };
-    }
-    const newExpiresAtMs = nowMs + Math.max(60_000, Number(leaseMs) || LOCAL_NODE_DEFAULT_LEASE_MS);
-    const nowIso = new Date(nowMs).toISOString();
-    db.prepare(
-      "UPDATE local_nodes SET lease_expires_at_ms = ?, status = 'active', last_heartbeat_at = ? WHERE node_id = ?"
-    ).run(newExpiresAtMs, nowIso, row.node_id);
-    bumpRevision(nowIso);
-    emitBroadcast({ type: 'node_updated' });
-    return { ok: true, ...getLocalNodeStatus(nowMs) };
-  };
-
-  const revokeLocalNode = (nodeId = '', nowMs = Date.now()) => {
-    const row = nodeId
-      ? db.prepare('SELECT * FROM local_nodes WHERE node_id = ?').get(nodeId)
-      : db.prepare('SELECT * FROM local_nodes ORDER BY paired_at DESC LIMIT 1').get();
-    if (!row) {
-      return { ok: false, error: 'No companion node found to revoke.' };
-    }
-    const nowIso = new Date(nowMs).toISOString();
-    db.prepare(
-      "UPDATE local_nodes SET status = 'revoked', last_heartbeat_at = ? WHERE node_id = ?"
-    ).run(nowIso, row.node_id);
-    bumpRevision(nowIso);
-    emitBroadcast({ type: 'node_updated' });
-    return { ok: true, nodeId: row.node_id, status: 'revoked' };
-  };
-
-  const recordLocalNodeHeartbeat = (nodeId = '', nowMs = Date.now()) => {
-    const row = nodeId
-      ? db.prepare('SELECT node_id FROM local_nodes WHERE node_id = ?').get(nodeId)
-      : db.prepare('SELECT node_id FROM local_nodes ORDER BY paired_at DESC LIMIT 1').get();
-    if (!row) return false;
-    const nowIso = new Date(nowMs).toISOString();
-    db.prepare('UPDATE local_nodes SET last_heartbeat_at = ? WHERE node_id = ?').run(nowIso, row.node_id);
-    return true;
-  };
+  // Standing rules, domain packs, push tokens, notifications, vault, outbox, followups,
+  // routines, reminders, and local node methods are provided by edgeCore above.
 
   if (mcpRegistry && typeof mcpRegistry.setDuetHooks === 'function') {
     mcpRegistry.setDuetHooks({
@@ -1797,22 +713,7 @@ export function createLocalEdgeRouter({
       await refreshScheduleDigestFromVaultAsync({ packId: activePack.id }).catch(() => {});
     }
 
-    let enrichedGoalPrompt = String(r.goal_prompt || '');
-    try {
-      const dRow = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
-      if (dRow?.content) {
-        const parsedDigest = JSON.parse(dRow.content);
-        const evLines = (parsedDigest?.upcomingEvents || []).slice(0, 6).map(e => `- [${e.slot}] ${e.summary} (${e.start || ''})`);
-        const taskLines = (parsedDigest?.dueTasks || []).slice(0, 6).map(t => `- [${t.slot}] ${t.title}`);
-        const alertLines = (parsedDigest?.examAlerts || []).slice(0, 5).map(a => `- [${a.slot}] ${a.subject}`);
-        if (evLines.length || taskLines.length || alertLines.length) {
-          enrichedGoalPrompt += `\n\n### Synced Google Workspace Schedule Digest (${parsedDigest.updatedAt || 'recent'})\n` +
-            (evLines.length ? `Calendar:\n${evLines.join('\n')}\n` : '') +
-            (taskLines.length ? `Due Tasks:\n${taskLines.join('\n')}\n` : '') +
-            (alertLines.length ? `Exam Alerts:\n${alertLines.join('\n')}\n` : '');
-        }
-      }
-    } catch {}
+    let enrichedGoalPrompt = String(r.goal_prompt || '') + buildRoutineScheduleEnrichment();
 
     if (typeof dispatchBackgroundTurn === 'function' && hasGeminiKeys()) {
       const dispatched = dispatchBackgroundTurn({
@@ -2576,11 +1477,10 @@ export function createLocalEdgeRouter({
     let pinnedIds = [];
     let roleRouting = null;
     let customNotes = [];
-    let memoryEntries = [];
     try { pinnedIds = JSON.parse(getMeta('pinnedIds', '[]')); } catch {}
     try { const rr = getMeta('roleRouting', ''); roleRouting = rr ? JSON.parse(rr) : null; } catch {}
     try { customNotes = JSON.parse(getMeta('customNotes', '[]')); } catch {}
-    try { memoryEntries = normalizeMemoryEntries(JSON.parse(getMeta('memoryEntriesJson', '[]')), 80); } catch {}
+    const memoryEntries = getMemoryEntries();
 
     return {
       ok: true,
@@ -3362,7 +2262,7 @@ export function createLocalEdgeRouter({
       title: 'AI KB Duet Push Test',
       body: 'Background alerts & approval notifications are active on this device.',
       kind: 'test',
-      url: '/?mode=tasks',
+      url: '/?mode=home',
     });
     res.json({ ok: true, ...result });
   });
@@ -4041,6 +2941,8 @@ export function createLocalEdgeRouter({
     addNotification,
     triggerBrowserTakeoverAlert,
     dispatchWebPush,
+    issuePushActionToken,
+    verifyAndConsumePushActionToken,
     createReminder,
     upsertRoutineRecord,
     triggerRoutineById,

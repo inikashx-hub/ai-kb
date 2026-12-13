@@ -67,6 +67,9 @@ import {
   evaluateLocalNodeLease,
   validateLocalNodeCommand,
   validateEditedToolArgs,
+  createPushActionToken,
+  verifyPushActionToken,
+  buildApprovalPushPayload,
 } from "../../web/lib/duet-core.mjs";
 import {
   WORKSPACE_OAUTH_SCOPES,
@@ -623,7 +626,7 @@ function buildCorsHeaders(request, env) {
   const allowed = new Set([url.origin, ...DEFAULT_ALLOWED_ORIGINS, ...extra]);
   const headers = {
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, X-Workspace-Token, X-Google-Workspace-Tokens, X-Domain-Pack-Id, Content-Type, X-Webhook-Secret, X-Requested-With",
+    "Access-Control-Allow-Headers": "Authorization, X-Workspace-Token, X-Google-Workspace-Tokens, X-Domain-Pack-Id, X-Push-Action-Token, Content-Type, X-Webhook-Secret, X-Requested-With",
     "Vary": "Origin",
   };
   if (origin && (allowed.has(origin) || /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(origin))) {
@@ -1108,6 +1111,10 @@ export class WorkspaceDO {
       );
       CREATE TABLE IF NOT EXISTS ws_tickets (
         ticket TEXT PRIMARY KEY,
+        expires_at_ms INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS consumed_push_tokens (
+        jti TEXT PRIMARY KEY,
         expires_at_ms INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS mcp_connectors (
@@ -2004,20 +2011,46 @@ export class WorkspaceDO {
       const targetUrl =
         url ||
         (kind === "worker_waiting"
-          ? "/?mode=tasks"
+          ? "/?mode=home"
           : (kind === "workspace_auth_expired" || kind === "workspace_token_expiring")
-            ? "/?mode=tutor&openWorkspaceAuth=1"
+            ? "/?mode=home&openWorkspaceAuth=1"
             : threadId
-              ? `/?thread=${encodeURIComponent(threadId)}`
-              : "/?mode=tasks");
-      const pushPromise = this.dispatchWebPush({
-        title: notif.title,
-        body: notif.body,
-        kind: notif.kind,
-        threadId: notif.threadId,
-        url: targetUrl,
-        ...(extraPush && typeof extraPush === "object" ? extraPush : {}),
-      }).catch(() => {});
+              ? `/?mode=home&thread=${encodeURIComponent(threadId)}`
+              : "/?mode=home");
+      const pushPromise = (async () => {
+        if (kind === "worker_waiting" && extraPush && typeof extraPush === "object" && extraPush.jobId) {
+          const actionToken = extraPush.actionToken || await this.issuePushActionToken({
+            jobId: extraPush.jobId,
+            approvalId: extraPush.approvalId || extraPush.pendingToolAction?.approvalId || "",
+            runId: extraPush.runId || "",
+            threadId: notif.threadId,
+          });
+          const pushPayload = buildApprovalPushPayload({
+            title: notif.title,
+            body: notif.body,
+            jobId: extraPush.jobId,
+            approvalId: extraPush.approvalId || extraPush.pendingToolAction?.approvalId || "",
+            runId: extraPush.runId || "",
+            threadId: notif.threadId,
+            toolName: extraPush.toolName || "",
+            summary: extraPush.summary || "",
+            pendingToolAction: extraPush.pendingToolAction || null,
+            approval: extraPush.approval || null,
+            actionToken,
+            resolveUrl: extraPush.resolveUrl || "",
+            defaultUrl: url || "",
+          });
+          return this.dispatchWebPush(pushPayload);
+        }
+        return this.dispatchWebPush({
+          title: notif.title,
+          body: notif.body,
+          kind: notif.kind,
+          threadId: notif.threadId,
+          url: targetUrl,
+          ...(extraPush && typeof extraPush === "object" ? extraPush : {}),
+        });
+      })().catch(() => {});
       if (typeof this.ctx.waitUntil === "function") {
         this.ctx.waitUntil(pushPromise);
       }
@@ -2099,6 +2132,35 @@ export class WorkspaceDO {
       this.setMeta("internalSessionKey", stored);
     }
     return stored;
+  }
+
+  async issuePushActionToken({ jobId = "", approvalId = "", runId = "", threadId = "", ttlMs = undefined } = {}) {
+    return createPushActionToken(
+      { jobId, approvalId, runId, threadId },
+      this.getCookieSigningSecret(),
+      ttlMs
+    );
+  }
+
+  async verifyAndConsumePushActionToken(token, { expectedJobId = "", expectedApprovalId = "" } = {}) {
+    const ver = await verifyPushActionToken(token, this.getCookieSigningSecret(), {
+      expectedJobId,
+      expectedApprovalId,
+    });
+    if (!ver.ok) return ver;
+    const nowMs = Date.now();
+    this.sql.exec("DELETE FROM consumed_push_tokens WHERE expires_at_ms < ?", nowMs);
+    const jti = String(ver.payload.jti || "").trim();
+    const existing = this.sql.exec("SELECT jti FROM consumed_push_tokens WHERE jti = ?", jti).toArray();
+    if (existing.length) {
+      return { ok: false, reason: "already_used" };
+    }
+    this.sql.exec(
+      "INSERT INTO consumed_push_tokens (jti, expires_at_ms) VALUES (?, ?)",
+      jti,
+      Number(ver.payload.exp || nowMs + 900_000)
+    );
+    return ver;
   }
 
   async getOrCreateVapidKeys() {
@@ -4910,11 +4972,23 @@ export class WorkspaceDO {
       pendingToolAction: pendingAction,
       clarification,
     });
+    const originPrefix = String(this.lastPublicOrigin || this.getMeta("lastPublicOrigin", "") || "").replace(/\/+$/, "");
+    const resolvePath = `/api/edge/jobs/${encodeURIComponent(jobId)}/resolve-tool`;
     this.addNotification({
       kind: "worker_waiting",
       threadId,
       title: `Approval Required: ${pendingAction.rawToolName}`,
       body: pendingAction.summary || "External write tool waiting for confirmation.",
+      extraPush: {
+        jobId,
+        approvalId: pendingAction.approvalId || "",
+        runId: pausedRunId,
+        toolName: pendingAction.rawToolName || pendingAction.toolName || "",
+        summary: pendingAction.summary || "",
+        pendingToolAction: pendingAction,
+        approval: clarification,
+        resolveUrl: originPrefix ? `${originPrefix}${resolvePath}` : resolvePath,
+      },
     });
   }
 
@@ -6816,6 +6890,12 @@ export class WorkspaceDO {
     await this.loadWorkspaceVaultAsync().catch(() => {});
     const url = new URL(request.url);
     const pathname = url.pathname;
+    if ((url.protocol === "https:" || url.protocol === "http:") && url.hostname !== "workspace.internal") {
+      this.lastPublicOrigin = url.origin;
+      if (this.getMeta("lastPublicOrigin", "") !== url.origin) {
+        this.setMeta("lastPublicOrigin", url.origin);
+      }
+    }
 
     const issueSessionCookie = async (method, label = "") => {
       const nowMs = Date.now();
@@ -6993,7 +7073,8 @@ export class WorkspaceDO {
     }
 
     // Internal cookie session check when outer fetch forwarded a cookie-only request
-    if (request.headers.get("X-Internal-Auth-Mode") === "cookie") {
+    const internalAuthMode = request.headers.get("X-Internal-Auth-Mode") || "";
+    if (internalAuthMode === "cookie") {
       const cookies = parseCookieHeader(request.headers.get("Cookie") || "");
       const tok = cookies[SESSION_COOKIE_NAME] || "";
       const ver = await verifySignedSessionToken(tok, this.getCookieSigningSecret());
@@ -7004,6 +7085,11 @@ export class WorkspaceDO {
         const originCheck = verifyCookieRequestOrigin(request.headers, allowedOriginsList);
         if (!originCheck.ok) return jsonRes({ error: `CSRF origin check failed (${originCheck.reason})` }, 403);
       }
+    } else if (
+      internalAuthMode === "push_action" &&
+      !(request.method === "POST" && /^\/api\/(?:project|edge)\/jobs\/([a-zA-Z0-9_-]{4,64})\/resolve-tool$/.test(pathname))
+    ) {
+      return jsonRes({ error: "Unauthorized push action route" }, 401);
     }
 
     // Authenticated passkey enrollment & listing endpoints
@@ -7566,8 +7652,27 @@ export class WorkspaceDO {
       let pausedState;
       try { pausedState = JSON.parse(r.paused_state_json); } catch { pausedState = null; }
       if (!pausedState) return jsonRes({ error: "Corrupted paused job state" }, 500);
+      let pendingToolObj = null;
+      try { pendingToolObj = r.pending_tool_json ? JSON.parse(r.pending_tool_json) : null; } catch {}
 
       const body = await request.json().catch(() => ({}));
+      const expectedApprovalId = String(pendingToolObj?.approvalId || "").trim();
+      if (body.approvalId && expectedApprovalId && String(body.approvalId).trim() !== expectedApprovalId) {
+        return jsonRes({ error: "Approval ID mismatch or stale notification" }, 409);
+      }
+      const pushToken = String(request.headers.get("X-Push-Action-Token") || body.actionToken || "").trim();
+      if (request.headers.get("X-Internal-Auth-Mode") === "push_action" && !pushToken) {
+        return jsonRes({ error: "Push action token required" }, 401);
+      }
+      if (pushToken) {
+        const ver = await this.verifyAndConsumePushActionToken(pushToken, {
+          expectedJobId: jobId,
+          expectedApprovalId: expectedApprovalId || String(body.approvalId || "").trim(),
+        });
+        if (!ver.ok) {
+          return jsonRes({ error: "Invalid, expired, or already-used push action token", reason: ver.reason }, 401);
+        }
+      }
       if (body.approved) {
         const editedArgs = body.args && typeof body.args === "object" && !Array.isArray(body.args)
           ? body.args
@@ -7597,6 +7702,14 @@ export class WorkspaceDO {
           } catch {}
         }
       }
+      this.broadcast({
+        type: "approval_resolved",
+        jobId,
+        approvalId: expectedApprovalId || String(body.approvalId || ""),
+        threadId: pausedState.threadId || "",
+        approved: Boolean(body.approved),
+        status: "running",
+      });
 
       const ctrl = new AbortController();
       this.activeJobControllers.set(jobId, ctrl);
@@ -8084,7 +8197,7 @@ export class WorkspaceDO {
         title: "AI KB Duet Push Test",
         body: "Background alerts & approval notifications are active on this device.",
         kind: "test",
-        url: "/?mode=tasks",
+        url: "/?mode=home",
       });
       return jsonRes({ ok: true, ...res });
     }
@@ -8740,22 +8853,30 @@ export default {
       ]);
       const isPublicWebhook = /^\/api\/edge\/webhooks\/[a-zA-Z0-9_-]{4,48}$/.test(pathname);
 
+      const isPushResolveRoute =
+        request.method === "POST" &&
+        /^\/api\/(?:project|edge)\/jobs\/([a-zA-Z0-9_-]{4,64})\/resolve-tool$/.test(pathname) &&
+        Boolean(request.headers.get("X-Push-Action-Token"));
+
       let fwdRequest = request;
       if (!publicAuthEndpoints.has(pathname) && !isPublicWebhook) {
         const auth = await verifyWorkspaceAuth(request, env);
+        const h = new Headers(request.headers);
+        h.delete("X-Internal-Auth-Mode");
         if (!auth.ok) {
-          if (auth.reason === "missing_secret") {
-            return jsonRes({ error: "WORKSPACE_AUTH_SECRET is not configured on Worker 1" }, 503, corsHeaders);
+          if (isPushResolveRoute) {
+            h.set("X-Internal-Auth-Mode", "push_action");
+            fwdRequest = new Request(request, { headers: h });
+          } else {
+            if (auth.reason === "missing_secret") {
+              return jsonRes({ error: "WORKSPACE_AUTH_SECRET is not configured on Worker 1" }, 503, corsHeaders);
+            }
+            return jsonRes({ error: "Unauthorized workspace access" }, 401, corsHeaders);
           }
-          return jsonRes({ error: "Unauthorized workspace access" }, 401, corsHeaders);
-        }
-        if (auth.mode === "cookie") {
-          const h = new Headers(request.headers);
-          h.set("X-Internal-Auth-Mode", "cookie");
-          fwdRequest = new Request(request, { headers: h });
         } else {
-          const h = new Headers(request.headers);
-          h.delete("X-Internal-Auth-Mode");
+          if (auth.mode === "cookie") {
+            h.set("X-Internal-Auth-Mode", "cookie");
+          }
           fwdRequest = new Request(request, { headers: h });
         }
       } else {

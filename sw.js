@@ -1,4 +1,4 @@
-const CACHE_VERSION = "ai-kb-duet-v9";
+const CACHE_VERSION = "ai-kb-duet-v10";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -22,6 +22,8 @@ const PRECACHE_URLS = [
   "/web/lib/sandbox-worker.mjs",
   "/web/lib/run-state-core.mjs",
   "/web/lib/agent-loop-core.mjs",
+  "/web/lib/edge-storage-core.mjs",
+  "/web/lib/agent-runtime-core.mjs",
   "/web/lib/security-core.mjs",
   "/web/lib/firebase-workspace-auth.mjs",
   "/web/icons/icon-192.png",
@@ -99,14 +101,40 @@ self.addEventListener("fetch", event => {
   );
 });
 
+async function focusOrOpenWindowClient(targetUrl, navPayload = {}) {
+  const clientList = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  for (const client of clientList) {
+    if (client.url.startsWith(self.location.origin) && "focus" in client) {
+      await client.focus();
+      client.postMessage({
+        type: "duet_navigate",
+        url: targetUrl,
+        ...navPayload,
+      });
+      return client;
+    }
+  }
+  if (self.clients.openWindow) {
+    return self.clients.openWindow(targetUrl);
+  }
+  return null;
+}
+
 self.addEventListener("push", event => {
   let payload = {
     title: "AI KB — SBI PO 2027",
     body: "A background study update is ready.",
-    url: "/?mode=tasks",
+    url: "/?mode=home",
     threadId: "",
     sessionId: "",
     runId: "",
+    jobId: "",
+    approvalId: "",
+    toolName: "",
+    requiresInput: false,
+    resolveUrl: "",
+    actionToken: "",
+    actions: [],
     kind: "routine",
   };
   if (event.data) {
@@ -122,50 +150,155 @@ self.addEventListener("push", event => {
       } catch {}
     }
   }
-  event.waitUntil(
-    self.registration.showNotification(payload.title || "AI KB — SBI PO 2027", {
-      body: payload.body || "Open workspace to review.",
-      icon: "/web/icons/icon-192.png",
-      badge: "/web/icons/icon-192.png",
-      tag: payload.sessionId
-        ? `aikb-takeover-${payload.sessionId}`
+  const cleanActions = Array.isArray(payload.actions)
+    ? payload.actions
+        .filter(a => a && typeof a === "object" && a.action && a.title)
+        .slice(0, 2)
+        .map(a => ({ action: String(a.action), title: String(a.title) }))
+    : [];
+  const notifOptions = {
+    body: payload.body || "Open workspace to review.",
+    icon: "/web/icons/icon-192.png",
+    badge: "/web/icons/icon-192.png",
+    requireInteraction: payload.kind === "worker_waiting" || payload.kind === "browser_takeover",
+    tag: payload.sessionId
+      ? `aikb-takeover-${payload.sessionId}`
+      : payload.approvalId
+        ? `aikb-approval-${payload.approvalId}`
         : payload.threadId
           ? `aikb-${payload.threadId}`
           : `aikb-${payload.kind || "alert"}`,
-      data: {
-        url: payload.url || "/?mode=tasks",
-        threadId: payload.threadId || "",
-        sessionId: payload.sessionId || "",
-        runId: payload.runId || "",
-        kind: payload.kind || "info",
-      },
-    })
+    data: {
+      url: payload.url || "/?mode=home",
+      threadId: payload.threadId || "",
+      sessionId: payload.sessionId || "",
+      runId: payload.runId || "",
+      jobId: payload.jobId || "",
+      approvalId: payload.approvalId || "",
+      toolName: payload.toolName || "",
+      requiresInput: Boolean(payload.requiresInput),
+      resolveUrl: payload.resolveUrl || "",
+      actionToken: payload.actionToken || "",
+      kind: payload.kind || "info",
+    },
+  };
+  if (cleanActions.length > 0) {
+    notifOptions.actions = cleanActions;
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title || "AI KB — SBI PO 2027", notifOptions)
   );
 });
 
 self.addEventListener("notificationclick", event => {
   event.notification.close();
   const data = event.notification.data || {};
-  const targetUrl = new URL(data.url || "/?mode=tasks", self.location.origin).toString();
-  event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(clientList => {
-      for (const client of clientList) {
-        if (client.url.startsWith(self.location.origin) && "focus" in client) {
-          client.focus();
-          client.postMessage({
-            type: "duet_navigate",
-            url: targetUrl,
-            threadId: data.threadId || "",
-            sessionId: data.sessionId || "",
-            runId: data.runId || "",
-            kind: data.kind || "",
+  const focusKey = data.approvalId || data.jobId || "";
+  const defaultPath = data.url || (focusKey ? `/?mode=home&focusApproval=${encodeURIComponent(focusKey)}` : "/?mode=home");
+  const targetUrl = new URL(defaultPath, self.location.origin).toString();
+  const action = String(event.action || "").toLowerCase();
+
+  if (action === "approve" || action === "deny") {
+    const approved = action === "approve";
+    if ((approved && data.requiresInput) || (!data.jobId && !data.resolveUrl)) {
+      event.waitUntil(
+        focusOrOpenWindowClient(targetUrl, {
+          mode: "home",
+          threadId: data.threadId || "",
+          sessionId: data.sessionId || "",
+          runId: data.runId || "",
+          jobId: data.jobId || "",
+          approvalId: data.approvalId || "",
+          focusApproval: focusKey,
+          kind: data.kind || "",
+        })
+      );
+      return;
+    }
+
+    const resolveEndpoint = new URL(
+      data.resolveUrl || `/api/project/jobs/${encodeURIComponent(data.jobId)}/resolve-tool`,
+      self.location.origin
+    ).toString();
+
+    event.waitUntil(
+      (async () => {
+        try {
+          const headers = { "Content-Type": "application/json" };
+          if (data.actionToken) {
+            headers["X-Push-Action-Token"] = data.actionToken;
+          }
+          const resp = await fetch(resolveEndpoint, {
+            method: "POST",
+            credentials: "include",
+            headers,
+            body: JSON.stringify({
+              approvalId: data.approvalId || "",
+              approved,
+              ...(data.actionToken ? { actionToken: data.actionToken } : {}),
+            }),
           });
-          return;
-        }
-      }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
-      }
+          if (resp.ok) {
+            const clientList = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+            for (const client of clientList) {
+              if (client.url.startsWith(self.location.origin)) {
+                client.postMessage({
+                  type: "approval_resolved",
+                  jobId: data.jobId || "",
+                  approvalId: data.approvalId || "",
+                  threadId: data.threadId || "",
+                  approved,
+                });
+              }
+            }
+            const toolLabel = data.toolName ? ` (${data.toolName})` : "";
+            await self.registration.showNotification(
+              approved ? "Approved · Worker Resuming" : "Action Denied · Worker Notified",
+              {
+                body: approved
+                  ? `Confirmed background tool execution${toolLabel}.`
+                  : `Denied background tool execution${toolLabel}.`,
+                icon: "/web/icons/icon-192.png",
+                badge: "/web/icons/icon-192.png",
+                tag: data.threadId ? `aikb-${data.threadId}` : "aikb-approval-resolved",
+                data: {
+                  url: "/?mode=home",
+                  mode: "home",
+                  threadId: data.threadId || "",
+                  kind: "info",
+                },
+              }
+            );
+            return;
+          }
+        } catch {}
+
+        await focusOrOpenWindowClient(targetUrl, {
+          mode: "home",
+          threadId: data.threadId || "",
+          sessionId: data.sessionId || "",
+          runId: data.runId || "",
+          jobId: data.jobId || "",
+          approvalId: data.approvalId || "",
+          focusApproval: focusKey,
+          kind: data.kind || "",
+        });
+      })()
+    );
+    return;
+  }
+
+  event.waitUntil(
+    focusOrOpenWindowClient(targetUrl, {
+      mode: "home",
+      threadId: data.threadId || "",
+      sessionId: data.sessionId || "",
+      runId: data.runId || "",
+      jobId: data.jobId || "",
+      approvalId: data.approvalId || "",
+      focusApproval: focusKey,
+      kind: data.kind || "",
     })
   );
 });
+

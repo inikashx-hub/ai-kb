@@ -136,6 +136,11 @@ import {
   buildLoopCheckpoint,
   createRepeatCallDetector,
 } from './web/lib/agent-loop-core.mjs';
+import {
+  buildTutorSystemPromptCore,
+  resolveMergedWorkspaceTokensCore,
+  validateAndAuthorizeToolApprovalCore,
+} from './web/lib/agent-runtime-core.mjs';
 import { createExpressSandboxRuntime, normalizeWorkspaceId } from './server-sandbox.mjs';
 import { createOutboundEgressProxy } from './server-egress-proxy.mjs';
 import { createAgentRunStore, isValidAgentRunId } from './server-runs.mjs';
@@ -1107,21 +1112,17 @@ function resolveRequestDomainPack(req, fallbackBody = null) {
 
 async function resolveMergedWorkspaceTokens(req = null, activePack = null, seedTokens = null) {
   const pack = activePack || resolveActiveDomainPack();
-  const transient = {
-    ...(seedTokens && typeof seedTokens === 'object' ? seedTokens : {}),
-    ...(req ? extractTransientWorkspaceTokens(req, pack?.workspaceSlots) : {}),
-  };
   const allowVault = !req || verifyExpressSameOrigin(req).ok;
-  let vaulted = {};
-  if (allowVault && localEdge?.resolveVaultedTokensAsync) {
-    try {
-      vaulted = await localEdge.resolveVaultedTokensAsync({
-        packId: pack?.id,
-        slotDefs: pack?.workspaceSlots,
-      });
-    } catch {}
-  }
-  return mergeWorkspaceTokenMaps(transient, vaulted, pack?.workspaceSlots);
+  return resolveMergedWorkspaceTokensCore({
+    request: req,
+    activePack: pack,
+    seedTokens,
+    resolveVaultedTokensAsync: localEdge?.resolveVaultedTokensAsync
+      ? opts => localEdge.resolveVaultedTokensAsync(opts)
+      : null,
+    allowVault,
+    preferTransient: true,
+  });
 }
 
 function buildTutorSystemPrompt({
@@ -1135,108 +1136,19 @@ function buildTutorSystemPrompt({
   activePack = null,
 }) {
   const pack = activePack || resolveActiveDomainPack();
-  const isSbi = pack.id === DEFAULT_DOMAIN_PACK_ID;
-  const packName = pack.name || 'SBI PO 2027';
-  const trackerTagHint = pack.persona?.trackerTagHint || '[TRACK | Subject: ... | Topic: ... | Platform: Tutor | Error: ... | Action: ...]';
-  const clarificationHint = pack.persona?.clarificationHint || 'scope, depth, or target deliverable format';
-  const customCoordPersona = String(pack.persona?.coordinatorPrompt || '').trim();
-  const customWorkerPersona = String(pack.persona?.workerPrompt || '').trim();
-
-  const parts = [
-    `You are the dedicated ${packName} Project Tutor & Knowledge Mentor working inside the user's curated workspace.`,
-    'Follow the Project Instructions below strictly while grounding every factual claim in the numbered Project Knowledge Sources.',
-    '',
-    '### Grounding & Citation Rules',
-    '- When referencing rules, numbers, traps, or examples from a loaded source, cite it inline with [S1], [S2], etc.',
-    isSbi
-      ? '- If the loaded sources do not cover part of the question, state clearly what is missing from loaded sources before giving general banking exam guidance.'
-      : `- If the loaded sources do not cover part of the question, state clearly what is missing from loaded sources before giving general ${packName} guidance.`,
-    isSbi
-      ? '- Keep explanations concise, crisp, and exam-oriented (Mains depth first, then fastest Prelims shortcut).'
-      : `- Keep explanations concise, structured, and high-signal for ${packName}.`,
-    `- Whenever you diagnose a gap, bug, or recurring issue, append a single structured line at the end: ${trackerTagHint}`,
-    '- If you uncover a reusable rule, recurring blind spot, or cross-topic pattern worth sharing with sibling worker threads, optionally append <kb-memory>- Concise 1-line takeaway</kb-memory> at the end.',
-  ];
-
-  if (customCoordPersona && threadRole !== 'worker') {
-    parts.push('', `### Domain Pack Persona (${packName})`, customCoordPersona);
-  } else if (customWorkerPersona && threadRole === 'worker') {
-    parts.push('', `### Domain Pack Worker Directive (${packName})`, customWorkerPersona);
-  }
-
-  if (toolsEnabled && threadRole !== 'side') {
-    parts.push('', buildToolInstructionsSection(threadRole, { activePack: pack }));
-    const activeMcp = (Array.isArray(mcpConnectors) ? mcpConnectors : []).filter(
-      c => c && c.enabled !== false && Array.isArray(c.tools) && c.tools.length > 0
-    );
-    if (activeMcp.length) {
-      parts.push(
-        '',
-        '### Connected External MCP Tools',
-        '- Read-only MCP tools execute automatically and cite returned data cleanly.',
-        '- Write/mutating MCP tools (marked [WRITE — requires user approval]) will pause the thread and ask the user for confirmation before executing. Only call write tools when the user asks to record, log, save, or modify records.',
-        ...activeMcp.map(c => `- ${c.name} (${c.transport}): ${c.tools.map(t => t.name).slice(0, 8).join(', ')}`)
-      );
-    }
-  }
-
-  if (threadRole === 'side') {
-    parts.push(
-      '',
-      '### Side-Thread (/btw) Mode',
-      '- Answer this quick side question crisply and directly in 3-6 lines so the user can stay focused on their main thread.'
-    );
-  } else if (threadRole === 'coordinator') {
-    parts.push(
-      '',
-      `### ${pack.persona?.coordinatorRoleLabel || 'Project Coordinator Mode'}`,
-      '- Act as the chief-of-staff coordinator across the user\'s parallel threads, synthesizing takeaways from Shared Project Memory and guiding priorities.'
-    );
-  } else if (threadRole === 'worker') {
-    parts.push(
-      '',
-      '### Parallel Worker Clarification Protocol (<kb-wait>)',
-      '- Execute focused tasks directly with exact [S1]/[S2] source citations whenever the prompt is clear.',
-      `- Only if a critical scope choice would materially change the deliverable (for example: ${clarificationHint}), pause and append ONE clarification tag at the end:`,
-      '  <kb-wait question="Crisp 1-sentence question for the user?" options="Option A|Option B|Option C" detail="Optional 1-line context"></kb-wait>',
-      '- Once the user replies with clarification, proceed directly with the full answer and do NOT emit another <kb-wait> loop.'
-    );
-  }
-
-  parts.push(
-    '',
-    '### Interactive Artifacts Protocol',
-    preferArtifact
-      ? '- The user explicitly requested an interactive Artifact deliverable for this turn. Wrap the main structured deliverable (cheat-sheet, comparison table, timed quiz, runnable Python/JS script, or self-contained HTML+JS interactive explainer) inside <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz|python|javascript">...</kb-artifact>.'
-      : '- When the user asks for a reusable cheat-sheet, comparison table, drill quiz, runnable Python/JS verification script, or visual explainer, wrap that standalone deliverable in <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz|python|javascript">...</kb-artifact> and keep conversational guidance outside the tag.',
-    '- For type="html", output clean self-contained HTML + inline <style> + inline <script> (dark slate palette compatible, zero external CDNs or network calls; optional host bridge window.__AIKB_BRIDGE__.emitTrack({subject,topic,error,action}) and saveState(obj)).',
-    '- For type="quiz", output valid JSON matching {"questions":[{"id":"q1","question":"...","options":["...","...","...","..."],"correctIndex":0,"explanation":"...","subject":"Quant","topic":"..."}],"timeLimitSec":300,"negativeMark":0.25}.'
-  );
-
-  const cleanInst = String(instructions || '').trim().slice(0, 8000);
-  if (cleanInst) {
-    parts.push('', '### Project Instructions', cleanInst);
-  }
-
-  const cleanMem = String(projectMemory || '').trim().slice(0, 6000);
-  if (cleanMem) {
-    parts.push('', '### Shared Project Memory (Cross-Thread Insights)', cleanMem);
-  }
-
-  if (Array.isArray(sources) && sources.length) {
-    parts.push('', '### Loaded Project Knowledge Sources');
-    for (const s of sources.slice(0, 14)) {
-      const key = String(s.citeKey || 'S?').slice(0, 8);
-      const title = String(s.title || 'Source').slice(0, 140);
-      const diskText = s.relPath ? readAllowedKbFile(s.relPath) : '';
-      const body = String(diskText || s.text || '').trim().slice(0, 12000);
-      if (!body) continue;
-      const header = formatProjectSourcePromptHeader({ ...s, citeKey: key, title }, { includeCategory: true });
-      parts.push(`\n${header}\n${body}`);
-    }
-  }
-
-  return parts.join('\n');
+  return buildTutorSystemPromptCore({
+    instructions,
+    sources,
+    preferArtifact,
+    projectMemory,
+    threadRole,
+    toolsEnabled,
+    mcpConnectors,
+    activePack: pack,
+    maxSources: 14,
+    maxSourceChars: 12000,
+    readDiskSource: relPath => (relPath ? readAllowedKbFile(relPath) : ''),
+  });
 }
 
 const app = express();
@@ -4933,7 +4845,17 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
               kind: 'worker_waiting',
               threadId: threadIdForNotif,
               title: `Approval Needed · ${titleForNotif}`,
-              body: approval?.question || pendingAction.summary || 'Review pending write action in Tasks.',
+              body: approval?.question || pendingAction.summary || 'Review pending write action.',
+              extraPush: {
+                jobId: job.jobId,
+                approvalId: pendingAction.approvalId || '',
+                runId: durableRun.runId,
+                toolName: pendingAction.rawToolName || pendingAction.toolName || '',
+                summary: pendingAction.summary || approval?.question || '',
+                pendingToolAction: pendingAction,
+                approval,
+                resolveUrl: `/api/project/jobs/${encodeURIComponent(job.jobId)}/resolve-tool`,
+              },
             });
           },
         },
@@ -5127,6 +5049,22 @@ function launchResumedExpressBackgroundJob(jobId, { appendUserPrompt = '', works
             pausedAgain = true;
             const pendingAction = { ...approval.pendingToolAction, jobId, runId, runtime: 'express' };
             serverJobStore.pauseJobForApproval(jobId, { pendingToolAction: pendingAction, pausedLoopState: loopState });
+            localEdge?.addNotification({
+              kind: 'worker_waiting',
+              threadId: cp.threadId || '',
+              title: 'Approval Needed',
+              body: approval?.question || pendingAction.summary || 'Review pending write action.',
+              extraPush: {
+                jobId,
+                approvalId: pendingAction.approvalId || '',
+                runId,
+                toolName: pendingAction.rawToolName || pendingAction.toolName || '',
+                summary: pendingAction.summary || approval?.question || '',
+                pendingToolAction: pendingAction,
+                approval,
+                resolveUrl: `/api/project/jobs/${encodeURIComponent(jobId)}/resolve-tool`,
+              },
+            });
           },
         },
       });
@@ -5194,7 +5132,7 @@ app.post('/api/project/jobs/:jobId/resume', (req, res) => {
   return res.json({ ok: true, ...out.job });
 });
 
-app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
+app.post('/api/project/jobs/:jobId/resolve-tool', async (req, res) => {
   const keys = getGeminiApiKeys();
   if (!keys.length) {
     return res.status(503).json({ error: 'Server GEMINI_API_KEY is not configured.', code: 'MISSING_API_KEY' });
@@ -5203,6 +5141,32 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
   if (!isValidBackgroundJobId(jobId)) {
     return res.status(400).json({ error: 'Invalid jobId format' });
   }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const existingJob = serverJobStore.getJob(jobId);
+  if (!existingJob || existingJob.status !== 'waiting_approval') {
+    return res.status(404).json({ error: 'Background job not waiting for tool approval' });
+  }
+  const pendingAct = existingJob.pendingToolAction || {};
+  const expectedApprovalId = String(pendingAct.approvalId || '').trim();
+  if (body.approvalId && expectedApprovalId && String(body.approvalId).trim() !== expectedApprovalId) {
+    return res.status(409).json({ error: 'Approval ID mismatch or stale notification' });
+  }
+  const authVal = await validateAndAuthorizeToolApprovalCore({
+    jobId,
+    expectedApprovalId,
+    body,
+    pendingArgs: pendingAct.args || {},
+    pendingToolName: pendingAct.toolName || pendingAct.rawToolName || '',
+    pushToken: String(req.get('x-push-action-token') || body.actionToken || '').trim(),
+    verifyAndConsumePushActionToken: localEdge?.verifyAndConsumePushActionToken
+      ? (token, opts) => localEdge.verifyAndConsumePushActionToken(token, opts)
+      : null,
+    verifySameOrigin: () => verifyExpressSameOrigin(req),
+    hasOriginOrReferer: Boolean(req.headers.origin || req.headers.referer),
+  });
+  if (!authVal.ok) {
+    return res.status(authVal.status).json(authVal.body);
+  }
   const ctrl = new AbortController();
   const resumed = serverJobStore.resumeJobFromPause(jobId, ctrl);
   if (!resumed || !resumed.pausedLoopState) {
@@ -5210,7 +5174,14 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
   }
   const runId = `run-${jobId}`;
   const hasDurableRun = Boolean(serverRunStore.getRun(runId));
-  const body = req.body || {};
+  localEdge?.emitBroadcast?.({
+    type: 'approval_resolved',
+    jobId,
+    approvalId: expectedApprovalId || String(body.approvalId || ''),
+    threadId: resumed.pausedLoopState?.threadId || '',
+    approved: Boolean(body.approved),
+    status: 'running',
+  });
   if (hasDurableRun) {
     serverRunStore.appendStep(runId, {
       round: Number(resumed.pausedLoopState?.round || 0),
@@ -5332,9 +5303,19 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
             }
             localEdge?.addNotification({
               kind: 'worker_waiting',
-              threadId: '',
+              threadId: resumed.pausedLoopState?.threadId || '',
               title: 'Approval Needed',
               body: approval?.question || pendingAction.summary || 'Review pending write action.',
+              extraPush: {
+                jobId,
+                approvalId: pendingAction.approvalId || '',
+                runId,
+                toolName: pendingAction.rawToolName || pendingAction.toolName || '',
+                summary: pendingAction.summary || approval?.question || '',
+                pendingToolAction: pendingAction,
+                approval,
+                resolveUrl: `/api/project/jobs/${encodeURIComponent(jobId)}/resolve-tool`,
+              },
             });
           },
         },

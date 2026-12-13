@@ -526,7 +526,7 @@ function todayIso() {
   return new Date().toISOString().slice(0, 10);
 }
 
-let activeMode = "packs";
+let activeMode = "home";
 let activeExam = (DATA.exams && DATA.exams[0]) || "sbi-po";
 let activeSubject = "all";
 let activeQuery = "";
@@ -576,6 +576,13 @@ const PROJECT_PINNED_CACHE_KEY = "ai_kb_project_pinned_cache_v1";
 const PROJECT_ARTIFACT_STATES_KEY = "ai_kb_project_artifact_states_v1";
 const PROJECT_QUIZ_FLASHCARDS_KEY = "ai_kb_quiz_flashcards_v1";
 const SAVED_TRACKS_KEY = "ai_kb_saved_tracks_v1";
+const HOME_BRIEF_EXPANDED_KEY = "ai_kb_home_brief_expanded_v1";
+
+let advancedInspectorOpen = false;
+let advancedInspectorTab = "proactivity";
+let homeBriefExpanded = false;
+let tutorActionsMoreOpen = false;
+let focusedApprovalHighlightId = "";
 
 let browserPreferredKeyIndex = 0;
 const browserUnavailableModels = new Map();
@@ -1675,10 +1682,17 @@ const backNavState = {
   studioBackTo: "",
 };
 
+function normalizeNavMode(mode) {
+  const raw = String(mode || "").trim().toLowerCase();
+  if (!raw || raw === "tutor" || raw === "home") return "home";
+  return raw;
+}
+
 function getModeDisplayName(mode) {
+  const norm = normalizeNavMode(mode);
   const names = {
+    home: "Home",
     packs: "Packs",
-    tutor: "Project",
     tasks: "Tasks",
     make: "Make",
     studio: "Studio",
@@ -1688,38 +1702,144 @@ function getModeDisplayName(mode) {
     audio: "Audio",
     keys: "Keys",
   };
-  return names[mode] || "Workspace";
+  return names[norm] || "Workspace";
 }
 
-const SECONDARY_NAV_MODES = new Set(["search", "semantic", "journey", "audio", "keys"]);
+const SECONDARY_NAV_MODES = new Set(["tasks", "search", "semantic", "journey", "audio", "keys"]);
 let navMoreOpen = false;
+let navMoreAnchorEl = null;
 let deferredPwaPrompt = null;
 
 function renderTopbarMoreMenu() {
   const menu = document.getElementById("navMoreMenu");
   const btn = document.getElementById("navMoreBtn");
-  if (!menu || !btn) return;
+  const mobileBtn = document.getElementById("mobileNavMoreBtn");
+  if (!menu) return;
   menu.classList.toggle("hidden", !navMoreOpen);
-  btn.setAttribute("aria-expanded", navMoreOpen ? "true" : "false");
-  btn.classList.toggle("active", SECONDARY_NAV_MODES.has(activeMode));
+  if (btn) {
+    btn.setAttribute("aria-expanded", navMoreOpen ? "true" : "false");
+    btn.classList.toggle("active", SECONDARY_NAV_MODES.has(activeMode) || advancedInspectorOpen);
+  }
+  if (mobileBtn) {
+    mobileBtn.setAttribute("aria-expanded", navMoreOpen ? "true" : "false");
+    mobileBtn.classList.toggle("active", activeMode === "make" || SECONDARY_NAV_MODES.has(activeMode) || advancedInspectorOpen);
+  }
   menu.querySelectorAll(".nav-more-item[data-mode]").forEach(item => {
     item.classList.toggle("active", item.dataset.mode === activeMode);
   });
+  const inspItem = document.getElementById("navOpenInspectorBtn");
+  if (inspItem) inspItem.classList.toggle("active", advancedInspectorOpen);
+
   if (navMoreOpen) {
-    const rect = btn.getBoundingClientRect();
-    const menuWidth = Math.max(156, menu.offsetWidth || 168);
-    const maxLeft = Math.max(8, window.innerWidth - menuWidth - 8);
-    const left = Math.max(8, Math.min(rect.left, maxLeft));
-    const top = Math.min(rect.bottom + 6, Math.max(8, window.innerHeight - 240));
-    menu.style.left = `${Math.round(left)}px`;
-    menu.style.top = `${Math.round(top)}px`;
+    const mobileVisible = mobileBtn && mobileBtn.offsetParent !== null;
+    const anchor = navMoreAnchorEl && navMoreAnchorEl.offsetParent !== null
+      ? navMoreAnchorEl
+      : (mobileVisible ? mobileBtn : btn);
+    if (anchor) {
+      const rect = anchor.getBoundingClientRect();
+      const menuWidth = Math.max(176, menu.offsetWidth || 184);
+      const maxLeft = Math.max(8, window.innerWidth - menuWidth - 8);
+      const left = Math.max(8, Math.min(rect.left - (mobileVisible ? 48 : 0), maxLeft));
+      menu.style.left = `${Math.round(left)}px`;
+      if (rect.top >= window.innerHeight * 0.55) {
+        menu.style.top = "auto";
+        menu.style.bottom = `${Math.max(8, Math.round(window.innerHeight - rect.top + 8))}px`;
+      } else {
+        menu.style.bottom = "auto";
+        const top = Math.min(rect.bottom + 6, Math.max(8, window.innerHeight - 280));
+        menu.style.top = `${Math.round(top)}px`;
+      }
+    }
   }
 }
 
 function closeTopbarMoreMenu() {
   if (!navMoreOpen) return;
   navMoreOpen = false;
+  navMoreAnchorEl = null;
   renderTopbarMoreMenu();
+}
+
+function focusHomeApprovalCard(approvalOrJobId) {
+  if (!approvalOrJobId) return;
+  const escId = CSS?.escape ? CSS.escape(String(approvalOrJobId)) : String(approvalOrJobId);
+  const el = document.querySelector(`#homeApprovalsList [data-approval-id="${escId}"], #homeApprovalsList [data-job-id="${escId}"], #homeApprovalsList [data-thread-id="${escId}"]`);
+  if (!el) return;
+  el.classList.add("home-approval-highlight");
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  setTimeout(() => el.classList.remove("home-approval-highlight"), 2800);
+}
+
+function handleApprovalResolvedEvent(payload = {}) {
+  const jobId = String(payload.jobId || "").trim();
+  const approvalId = String(payload.approvalId || "").trim();
+  const threadId = String(payload.threadId || "").trim();
+  const approved = typeof payload.approved === "boolean" ? payload.approved : null;
+  const status = String(payload.status || "").trim();
+
+  const threads = loadProjectThreads();
+  let updatedAny = false;
+  let matchedThread = null;
+  for (const th of threads) {
+    const matchByThread = threadId && th.id === threadId;
+    const matchByJob = jobId && th.bgJobId === jobId;
+    const matchByApproval = approvalId && th.clarification?.pendingToolAction?.approvalId === approvalId;
+    if (!matchByThread && !matchByJob && !matchByApproval) continue;
+
+    matchedThread = th;
+    updatedAny = true;
+    th.clarification = null;
+    if (status) {
+      th.bgJobStatus = status;
+    } else if (approved === false) {
+      th.bgJobStatus = "done";
+    } else if (approved === true) {
+      th.bgJobStatus = "running";
+    }
+    const isTerminal = ["done", "error", "cancelled"].includes(th.bgJobStatus) || approved === false;
+    th.status = isTerminal ? "idle" : "running";
+    th.updatedAt = todayIso();
+
+    if (isTerminal) {
+      const poll = tutorBgPollMap.get(th.id);
+      if (poll) {
+        poll.cancelled = true;
+        if (poll.timerId) clearTimeout(poll.timerId);
+        tutorBgPollMap.delete(th.id);
+      }
+    }
+    suppressEdgeSync = true;
+    try {
+      replaceThreadInCache(th);
+    } finally {
+      suppressEdgeSync = false;
+    }
+    if (!isTerminal && approved === true && (th.bgJobId || jobId)) {
+      const targetNode = [...(th.nodes || [])].reverse().find(n => n.role === "model" && (n.bgJobId === (th.bgJobId || jobId) || n.role === "model"));
+      void pollBackgroundJob(th.id, targetNode?.id || "", th.bgJobId || jobId, resolveBackgroundJobEndpointBase(th.bgJobEndpoint || ""));
+    }
+  }
+
+  if (jobId && Array.isArray(tasksServerJobs) && tasksServerJobs.length) {
+    const nextStatus = status || (approved === false ? "done" : approved === true ? "running" : "");
+    if (nextStatus) {
+      tasksServerJobs = tasksServerJobs.map(j => (j.jobId === jobId ? { ...j, status: nextStatus } : j));
+    }
+  }
+
+  if (updatedAny || activeMode === "home") {
+    renderTutorSidebar();
+    if (matchedThread && getTutorThreadsState().activeId === matchedThread.id) {
+      renderTutorConversation();
+    } else {
+      renderTutorBatchProgressBar();
+      if (tutorSplitOpen) renderTutorSplitPane();
+    }
+    renderHomePriorityDeck();
+  }
+  if (activeMode === "tasks") {
+    void refreshTasksData();
+  }
 }
 
 function updatePwaOfflineBanner() {
@@ -1766,9 +1886,14 @@ function initPwaLifecycle() {
     navigator.serviceWorker.register(resolveSiteUrl("sw.js")).catch(() => {});
     navigator.serviceWorker.addEventListener("message", ev => {
       const msg = ev.data || {};
+      if (msg.type === "approval_resolved") {
+        handleApprovalResolvedEvent(msg);
+        return;
+      }
       if (msg.type === "duet_navigate") {
         let navSessionId = msg.sessionId || "";
         let navRunId = msg.runId || "";
+        let navFocusApproval = msg.focusApproval || "";
         let openWsAuth = Boolean(msg.openWorkspaceAuth);
         if (msg.url) {
           try {
@@ -1776,6 +1901,9 @@ function initPwaLifecycle() {
             if (!navSessionId) {
               navSessionId = parsed.searchParams.get("takeoverSession") || "";
               navRunId = navRunId || parsed.searchParams.get("runId") || "";
+            }
+            if (!navFocusApproval) {
+              navFocusApproval = parsed.searchParams.get("focusApproval") || "";
             }
             if (parsed.searchParams.get("openWorkspaceAuth") === "1") {
               openWsAuth = true;
@@ -1791,9 +1919,13 @@ function initPwaLifecycle() {
           if (threads.some(t => t.id === msg.threadId)) {
             saveProjectThreads(threads, msg.threadId);
           }
-          switchMode("tutor");
+          switchMode("home");
         } else if (msg.mode) {
           switchMode(msg.mode);
+        }
+        if (navFocusApproval) {
+          focusedApprovalHighlightId = navFocusApproval;
+          setTimeout(() => focusHomeApprovalCard(navFocusApproval), 120);
         }
         if (openWsAuth) {
           openAuthWorkspaceModal();
@@ -1819,27 +1951,31 @@ function syncContextBackButtons() {
 }
 
 function switchMode(mode, opts = {}) {
+  const normalized = normalizeNavMode(mode);
   const prevMode = activeMode;
-  if (opts.backFrom && opts.backFrom !== mode) {
-    if (mode === "keys") backNavState.keysBackTo = opts.backFrom;
-    if (mode === "studio") backNavState.studioBackTo = opts.backFrom;
+  if (opts.backFrom && normalizeNavMode(opts.backFrom) !== normalized) {
+    if (normalized === "keys") backNavState.keysBackTo = normalizeNavMode(opts.backFrom);
+    if (normalized === "studio") backNavState.studioBackTo = normalizeNavMode(opts.backFrom);
   } else if (!opts.preserveBackNav) {
-    if (mode === "keys") backNavState.keysBackTo = prevMode && prevMode !== "keys" ? prevMode : "";
-    if (mode === "studio") backNavState.studioBackTo = prevMode && prevMode !== "studio" ? prevMode : "";
+    if (normalized === "keys") backNavState.keysBackTo = prevMode && prevMode !== "keys" ? prevMode : "";
+    if (normalized === "studio") backNavState.studioBackTo = prevMode && prevMode !== "studio" ? prevMode : "";
   }
-  activeMode = mode;
+  activeMode = normalized;
   closeTopbarMoreMenu();
-  document.querySelectorAll(".mode-btn[data-mode]").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
+  document.querySelectorAll(".mode-btn[data-mode], .mobile-nav-btn[data-mode]").forEach(b => {
+    b.classList.toggle("active", normalizeNavMode(b.dataset.mode) === normalized);
+  });
   renderTopbarMoreMenu();
-  ["packs", "tutor", "tasks", "make", "studio", "search", "semantic", "journey", "audio", "keys"].forEach(m => {
-    const el = document.getElementById("view-" + m);
-    if (el) el.classList.toggle("hidden", m !== mode);
+  ["home", "packs", "tasks", "make", "studio", "search", "semantic", "journey", "audio", "keys"].forEach(m => {
+    const domId = m === "home" ? "tutor" : m;
+    const el = document.getElementById("view-" + domId);
+    if (el) el.classList.toggle("hidden", m !== normalized);
   });
   const wrapEl = document.querySelector("main.wrap");
   if (wrapEl) {
-    wrapEl.classList.toggle("tutor-wide", mode === "tutor");
+    wrapEl.classList.toggle("tutor-wide", normalized === "home");
   }
-  const showQuick = mode === "packs" || mode === "search" || mode === "semantic";
+  const showQuick = normalized === "packs" || normalized === "search" || normalized === "semantic";
   const wsBar = document.querySelector(".workspace-bar");
   const quickBarEl = document.getElementById("quickBar");
   const examTabsEl = document.getElementById("examTabs");
@@ -1851,43 +1987,79 @@ function switchMode(mode, opts = {}) {
     wsBar.classList.toggle("ws-bar-compact", !showQuick);
   }
   syncContextBackButtons();
-  if (mode !== "studio") stopStudioTimers();
-  if (mode !== "tutor" && tutorVoiceActive) void stopTutorVoiceSession({ commitPending: true });
+  if (normalized !== "studio") stopStudioTimers();
+  if (normalized !== "home" && tutorVoiceActive) void stopTutorVoiceSession({ commitPending: true });
   renderProactiveNudgeBar();
-  if (mode === "tutor") initAndRenderTutor();
-  if (mode === "tasks") initAndRenderTasks();
-  if (mode === "make") initAndRenderMake();
-  if (mode === "studio") initAndRenderStudio();
-  if (mode === "search") openSearchTab();
-  if (mode === "journey") renderJourney();
-  if (mode === "audio") initAudioAndSpeakingUI();
-  if (mode === "keys") initKeysUI();
+  if (normalized === "home") initAndRenderTutor();
+  if (normalized === "tasks") initAndRenderTasks();
+  if (normalized === "make") initAndRenderMake();
+  if (normalized === "studio") initAndRenderStudio();
+  if (normalized === "search") openSearchTab();
+  if (normalized === "journey") renderJourney();
+  if (normalized === "audio") initAudioAndSpeakingUI();
+  if (normalized === "keys") initKeysUI();
 }
 
-document.querySelectorAll(".mode-btn[data-mode]").forEach(btn => {
+document.querySelectorAll(".mode-btn[data-mode], .mobile-nav-btn[data-mode]").forEach(btn => {
   btn.onclick = () => switchMode(btn.dataset.mode);
 });
 document.querySelectorAll(".nav-more-item[data-mode]").forEach(btn => {
   btn.onclick = () => switchMode(btn.dataset.mode);
 });
+const navOpenInspectorBtnEl = document.getElementById("navOpenInspectorBtn");
+if (navOpenInspectorBtnEl) {
+  navOpenInspectorBtnEl.onclick = () => {
+    closeTopbarMoreMenu();
+    openAdvancedInspector("proactivity");
+  };
+}
 const navMoreBtnEl = document.getElementById("navMoreBtn");
 if (navMoreBtnEl) {
   navMoreBtnEl.onclick = ev => {
     ev.stopPropagation();
+    navMoreAnchorEl = navMoreBtnEl;
+    navMoreOpen = !navMoreOpen;
+    renderTopbarMoreMenu();
+  };
+}
+const mobileNavMoreBtnEl = document.getElementById("mobileNavMoreBtn");
+if (mobileNavMoreBtnEl) {
+  mobileNavMoreBtnEl.onclick = ev => {
+    ev.stopPropagation();
+    navMoreAnchorEl = mobileNavMoreBtnEl;
     navMoreOpen = !navMoreOpen;
     renderTopbarMoreMenu();
   };
 }
 document.addEventListener("click", ev => {
-  if (!navMoreOpen) return;
-  const wrap = document.getElementById("navMoreWrap");
-  if (wrap && !wrap.contains(ev.target)) {
-    closeTopbarMoreMenu();
+  if (navMoreOpen) {
+    const wrap = document.getElementById("navMoreWrap");
+    const mobileMore = document.getElementById("mobileNavMoreBtn");
+    const menu = document.getElementById("navMoreMenu");
+    if (
+      (!wrap || !wrap.contains(ev.target)) &&
+      (!mobileMore || !mobileMore.contains(ev.target)) &&
+      (!menu || !menu.contains(ev.target))
+    ) {
+      closeTopbarMoreMenu();
+    }
+  }
+  if (tutorActionsMoreOpen) {
+    const actWrap = document.getElementById("tutorActionsMoreWrap");
+    if (!actWrap || !actWrap.contains(ev.target)) {
+      tutorActionsMoreOpen = false;
+      renderTutorActionsMoreMenu();
+    }
   }
 });
 document.addEventListener("keydown", ev => {
   if (ev.key === "Escape") {
     closeTopbarMoreMenu();
+    if (tutorActionsMoreOpen) {
+      tutorActionsMoreOpen = false;
+      renderTutorActionsMoreMenu();
+    }
+    closeAdvancedInspector();
     closeAuthWorkspaceModal();
   }
 });
@@ -4838,15 +5010,12 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
   }
 
   const graphAddedTotal = graphTopicSet.size + graphGenSet.size;
-  const qbatStatusBit = searchQbatMeta?.active && searchQbatMeta.features?.valid
-    ? ` · QBAT ${searchQbatMeta.modeUsed} (D1/σ ${searchQbatMeta.features.ambiguityRatio.toFixed(2)})`
-    : "";
   st.textContent = embedErrMsg
-    ? `${embedErrMsg}${qbatStatusBit}`
+    ? embedErrMsg
     : (
         queryVecs
-          ? `MUVERA Stage 1 (${targetTopics.length} topic shards${graphAddedTotal ? `, ${graphAddedTotal} via 1-hop graph` : ""}) + SiftMax (${siftBatch.stats.refined} refined · ${siftBatch.stats.pruned} pruned) + RRF (${candidates.length} matches)${filterInfo.used ? ` · Final filter: ${filterInfo.model}@HIGH` : ""}${qbatStatusBit}`
-          : `BM25F across ${targetTopics.length} topic shard(s)${graphAddedTotal ? ` (+${graphAddedTotal} 1-hop graph)` : ""} · ${candidates.length} matches${qbatStatusBit} — tap Deep Search for SiftMax Chamfer`
+          ? `MUVERA Stage 1 (${targetTopics.length} topic shards${graphAddedTotal ? `, ${graphAddedTotal} via 1-hop graph` : ""}) + SiftMax (${siftBatch.stats.refined} refined · ${siftBatch.stats.pruned} pruned) + RRF (${candidates.length} matches)${filterInfo.used ? ` · Final filter: ${filterInfo.model}@HIGH` : ""}`
+          : `BM25F across ${targetTopics.length} topic shard(s)${graphAddedTotal ? ` (+${graphAddedTotal} 1-hop graph)` : ""} · ${candidates.length} matches — tap Deep Search for SiftMax Chamfer`
       );
 
   root.innerHTML = "";
@@ -6181,8 +6350,10 @@ function applyWorkspaceVaultStatuses(statuses, { packId = "" } = {}) {
   );
   updateTopbarAuthBadge();
   renderWorkspaceAccountsPanel();
+  renderMorningBriefCard("home");
   renderMorningBriefCard("tutor");
   renderMorningBriefCard("tasks");
+  renderHomePriorityDeck();
 }
 
 async function syncWorkspaceTokensToEdgeVault(entries = [], { packId = "", triggerDigestRefresh = false } = {}) {
@@ -7423,7 +7594,12 @@ function handleEdgeWsMessage(raw) {
     return;
   }
 
-  if (msg.type === "job_meta" || msg.type === "job_chunk" || msg.type === "job_done" || msg.type === "job_error" || msg.type === "job_cancelled" || msg.type === "job_waiting_approval") {
+    if (msg.type === "approval_resolved") {
+      handleApprovalResolvedEvent(msg);
+      return;
+    }
+
+    if (msg.type === "job_meta" || msg.type === "job_chunk" || msg.type === "job_done" || msg.type === "job_error" || msg.type === "job_cancelled" || msg.type === "job_waiting_approval") {
     const jobId = msg.jobId;
     if (!jobId) return;
     const threads = loadProjectThreads();
@@ -7480,6 +7656,7 @@ function handleEdgeWsMessage(raw) {
       renderTutorBatchProgressBar();
       if (tutorSplitOpen) renderTutorSplitPane();
     }
+    if (activeMode === "home") renderHomePriorityDeck();
     if (activeMode === "tasks") void refreshTasksData();
   }
 }
@@ -7748,7 +7925,7 @@ async function hydrateAuthenticatedWorkspace(endpoints) {
   renderWorkspaceAccountsPanel();
   renderTutorRoutingPopover();
   refreshTutorStatusSummary();
-  if (activeMode === "tutor") await renderTutorAll();
+  if (activeMode === "home") await renderTutorAll();
   if (activeMode === "tasks") await refreshTasksData();
   if (activeMode === "make") await refreshMakeRoutines();
   if (hasAnyWorkspaceConnection({ pack: getActiveDomainPack() })) {
@@ -8132,8 +8309,10 @@ async function lockEdgeWorkspace() {
   clearServerWorkspaceVaultStatuses({ pack: getActiveDomainPack() });
   updateTopbarAuthBadge();
   renderWorkspaceAccountsPanel();
+  renderMorningBriefCard("home");
   renderMorningBriefCard("tutor");
   renderMorningBriefCard("tasks");
+  renderHomePriorityDeck();
   setEdgeAuthNotice("Signed out · Cloud sync paused.", "info");
   setAuthModalNotice("Signed out.", "info");
   void loadMcpConnectors({ quiet: true });
@@ -8750,30 +8929,26 @@ function renderMcpSection() {
     const statusText = conn.enabled ? (conn.status || "ready") : "disabled";
     const isBuiltIn = Boolean(conn.builtIn || conn.transport === "builtin");
     const audit = conn.securityAudit || auditMcpConnectorSecurity(conn, mcpConnectors);
-    const shortDigest = audit.manifestDigest ? audit.manifestDigest.slice(0, 14) : "unhashed";
     let secTone = "ok";
-    let secLabel = `Attested · Clean · ${shortDigest}`;
+    let secLabel = "Verified";
     if (audit.driftDetected) {
       secTone = "err";
-      secLabel = `Drift Detected · Execution Blocked · ${shortDigest}`;
+      secLabel = "Manifest changed — review required";
     } else if (audit.quarantinedTools.length > 0) {
       secTone = "err";
-      secLabel = `${audit.quarantinedTools.length} Quarantined Tool(s) · ${shortDigest}`;
+      secLabel = `${audit.quarantinedTools.length} blocked tool(s)`;
     } else if (conn.faultInjection?.mode && conn.faultInjection.mode !== "none") {
       secTone = "warn";
-      secLabel = `Fault Drill: ${conn.faultInjection.mode} · ${shortDigest}`;
+      secLabel = "Test mode active";
     } else if (conn.interfaceDesign?.interfaceProfile && conn.interfaceDesign.interfaceProfile !== "full") {
       secTone = "ok";
-      secLabel = `Scoped (${conn.interfaceDesign.interfaceProfile})${conn.interfaceDesign.augmentDescriptions ? " · Augmented" : ""} · ${shortDigest}`;
-    } else if (conn.interfaceDesign?.augmentDescriptions) {
-      secTone = "ok";
-      secLabel = `Attested · Augmented Schemas · ${shortDigest}`;
+      secLabel = "Scoped tools";
     } else if (audit.unauthenticatedRemote) {
       secTone = "warn";
-      secLabel = `Remote Auth Missing · ${shortDigest}`;
+      secLabel = "Remote auth missing";
     } else if (!audit.attested) {
       secTone = "warn";
-      secLabel = `Unattested Manifest · ${shortDigest}`;
+      secLabel = "Unverified manifest";
     }
 
     const proto = normalizeMcpProtocolProfile(conn.protocolProfile, { transport: conn.transport });
@@ -8807,11 +8982,9 @@ function renderMcpSection() {
     const inspectBtn = document.createElement("button");
     inspectBtn.type = "button";
     inspectBtn.className = "batch-btn";
-    inspectBtn.textContent = mcpInspectedId === conn.id ? "Hide Audit" : "Inspect";
-    inspectBtn.setAttribute("aria-expanded", mcpInspectedId === conn.id ? "true" : "false");
+    inspectBtn.textContent = "Inspect";
     inspectBtn.onclick = () => {
-      mcpInspectedId = mcpInspectedId === conn.id ? "" : conn.id;
-      renderMcpSection();
+      openAdvancedInspector("connectors", conn.id);
     };
     actRow.appendChild(inspectBtn);
 
@@ -8854,14 +9027,32 @@ function renderMcpSection() {
 }
 
 function renderMcpInspectorDrawer() {
-  const drawer = document.getElementById("tutorMcpInspectorDrawer");
+  const connSel = document.getElementById("inspectorMcpConnectorSelect");
+  if (connSel) {
+    connSel.innerHTML = "";
+    mcpConnectors.forEach(c => {
+      const opt = document.createElement("option");
+      opt.value = c.id;
+      opt.textContent = `${c.name} (${c.transport})`;
+      connSel.appendChild(opt);
+    });
+    if (!mcpInspectedId || !mcpConnectors.some(c => c.id === mcpInspectedId)) {
+      mcpInspectedId = mcpConnectors[0]?.id || "";
+    }
+    if (mcpInspectedId) connSel.value = mcpInspectedId;
+  }
+
+  const drawer = document.getElementById("tutorMcpInspectorDrawer") || document.getElementById("tutorMcpSecurityPane");
   if (!drawer) return;
-  const conn = mcpConnectors.find(c => c.id === mcpInspectedId) || null;
+  const conn = mcpConnectors.find(c => c.id === mcpInspectedId) || mcpConnectors[0] || null;
   if (!conn) {
-    drawer.classList.add("hidden");
+    const findingsEl = document.getElementById("tutorMcpInspectorFindings");
+    if (findingsEl) findingsEl.innerHTML = `<div class="tutor-mcp-finding-row">No MCP connectors loaded yet.</div>`;
     return;
   }
-  drawer.classList.remove("hidden");
+  mcpInspectedId = conn.id;
+  if (connSel) connSel.value = conn.id;
+
   const audit = conn.securityAudit || auditMcpConnectorSecurity(conn, mcpConnectors);
   const titleEl = document.getElementById("tutorMcpInspectorTitle");
   const metaEl = document.getElementById("tutorMcpInspectorMeta");
@@ -8967,13 +9158,11 @@ function renderMcpInspectorReliability(conn) {
   const desPane = document.getElementById("tutorMcpDesignPane");
   const routePane = document.getElementById("tutorMcpRoutingPane");
   const activeTab =
-    mcpInspectorTab === "reliability"
-      ? "reliability"
-      : mcpInspectorTab === "design"
-        ? "design"
-        : mcpInspectorTab === "routing"
-          ? "routing"
-          : "security";
+    mcpInspectorTab === "design"
+      ? "design"
+      : mcpInspectorTab === "routing"
+        ? "routing"
+        : "reliability";
 
   if (secBtn) {
     secBtn.classList.toggle("active", activeTab === "security");
@@ -8991,7 +9180,7 @@ function renderMcpInspectorReliability(conn) {
     routeBtn.classList.toggle("active", activeTab === "routing");
     routeBtn.setAttribute("aria-selected", activeTab === "routing" ? "true" : "false");
   }
-  if (secPane) secPane.classList.toggle("hidden", activeTab !== "security");
+  if (secPane && secBtn) secPane.classList.toggle("hidden", activeTab !== "security");
   if (relPane) relPane.classList.toggle("hidden", activeTab !== "reliability");
   if (desPane) desPane.classList.toggle("hidden", activeTab !== "design");
   if (routePane) routePane.classList.toggle("hidden", activeTab !== "routing");
@@ -11510,10 +11699,6 @@ function updateTutorDynamicStrip(state = null, packed = tutorLastPackedContext) 
       tokStr,
     ];
     if (savedPct > 0) parts.push(`${savedPct}% trimmed`);
-    if (stats.qbat?.features?.valid) {
-      const mShort = stats.qbat.modeUsed === "performance" ? "Perf" : "Cons";
-      parts.push(`QBAT ${mShort} (${Number(stats.qbat.features.ambiguityRatio).toFixed(1)})`);
-    }
     parts.push(modeNote);
     summaryEl.textContent = parts.join(" · ");
   } else if (srcCount > 0) {
@@ -11571,12 +11756,9 @@ function renderTutorRetrievedSources(packed) {
   const budgetEl = document.getElementById("tutorBudgetTag");
   if (budgetEl) {
     const tokLabel = `~${Math.max(1, Math.round(packed.estTokens / 100) / 10)}k tok`;
-    const qbatTag = stats.qbat?.modeUsed
-      ? ` · QBAT ${stats.qbat.modeUsed === "performance" ? "Perf" : "Cons"}`
-      : "";
     budgetEl.textContent = stats.savedPct > 0
-      ? `${packed.includedSources.length} src · ${tokLabel} · -${stats.savedPct}%${qbatTag}`
-      : `${packed.includedSources.length} src · ${tokLabel}${qbatTag}`;
+      ? `${packed.includedSources.length} src · ${tokLabel} · -${stats.savedPct}%`
+      : `${packed.includedSources.length} src · ${tokLabel}`;
   }
   const root = document.getElementById("tutorRetrievedList");
   if (root) {
@@ -14906,8 +15088,10 @@ async function executeBrowserWorkspaceToolCall(toolName, rawArgs, toolCtx, { con
         });
         renderWorkspaceAccountsPanel();
         updateTopbarAuthBadge();
+        renderMorningBriefCard("home");
         renderMorningBriefCard("tutor");
         renderMorningBriefCard("tasks");
+        renderHomePriorityDeck();
         void refreshWorkspaceVaultStatuses();
       }
       return {
@@ -15698,12 +15882,14 @@ function pollBackgroundJob(threadId, targetNodeId, jobId, endpointBase = "") {
         renderTutorSidebar();
         if (isActive) renderTutorConversation();
         else renderTutorBatchProgressBar();
+        if (activeMode === "home") renderHomePriorityDeck();
 
         if (applied.settled) {
           tutorBgPollMap.delete(threadId);
           renderTutorSidebar();
           if (getTutorThreadsState().activeId === threadId) renderTutorConversation();
           else renderTutorBatchProgressBar();
+          if (activeMode === "home") renderHomePriorityDeck();
           if (applied.completedCleanly) {
             await maybeTriggerDeferredBatchSynthesis(applied.thread);
           } else if (
@@ -15884,6 +16070,7 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
       replaceThreadInCache(thread);
       renderTutorSidebar();
       renderTutorConversation();
+      if (activeMode === "home") renderHomePriorityDeck();
       if (activeMode === "tasks") void refreshTasksData();
       return;
     }
@@ -16061,6 +16248,7 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
       renderTutorSidebar();
       if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
       else renderTutorBatchProgressBar();
+      if (activeMode === "home") renderHomePriorityDeck();
       if (activeMode === "tasks") void refreshTasksData();
     }
     if (completedCleanly) {
@@ -16118,6 +16306,7 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
     replaceThreadInCache(thread);
     renderTutorSidebar();
     renderTutorConversation();
+    if (activeMode === "home") renderHomePriorityDeck();
 
     try {
       const resp = await edgeRelayAwareFetch(resolveUrl, {
@@ -16142,6 +16331,7 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
       replaceThreadInCache(thread);
       renderTutorSidebar();
       renderTutorConversation();
+      if (activeMode === "home") renderHomePriorityDeck();
     }
     return;
   }
@@ -16156,6 +16346,7 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
   replaceThreadInCache(thread);
   renderTutorSidebar();
   renderTutorConversation();
+  if (activeMode === "home") renderHomePriorityDeck();
 
   let fullText = String(targetNode.text || "").replace(/^Retrieving study sources[\s\S]*$/i, "");
   let completedCleanly = false;
@@ -16534,6 +16725,7 @@ async function executeThreadTurn(threadId, opts = {}) {
           renderTutorSidebar();
           if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
           else renderTutorBatchProgressBar();
+          if (activeMode === "home") renderHomePriorityDeck();
           if (activeMode === "tasks") void refreshTasksData();
           return;
         }
@@ -16613,6 +16805,7 @@ async function executeThreadTurn(threadId, opts = {}) {
         renderTutorSidebar();
         if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
         else renderTutorBatchProgressBar();
+        if (activeMode === "home") renderHomePriorityDeck();
         return;
       }
     }
@@ -16649,6 +16842,7 @@ async function executeThreadTurn(threadId, opts = {}) {
     } else {
       renderTutorBatchProgressBar();
     }
+    if (activeMode === "home") renderHomePriorityDeck();
   }
   if (completedCleanly) {
     await maybeTriggerDeferredBatchSynthesis(thread);
@@ -17663,6 +17857,7 @@ async function runSlashWebExtractTurn(activeThread, rawArg) {
 
 async function renderTutorAll() {
   renderTutorSidebar();
+  renderHomePriorityDeck();
   const { threads, activeId } = getTutorThreadsState();
   const activeThread = threads.find(t => t.id === activeId) || threads[0];
   const scopeVal = activeThread?.topicScope || document.getElementById("tutorTopicScope")?.value || "";
@@ -17684,10 +17879,52 @@ async function renderTutorAll() {
   renderArtifactWorkspace();
 }
 
+function renderTutorActionsMoreMenu() {
+  const menu = document.getElementById("tutorActionsMoreMenu");
+  const btn = document.getElementById("tutorActionsMoreBtn");
+  if (menu) menu.classList.toggle("hidden", !tutorActionsMoreOpen);
+  if (btn) btn.setAttribute("aria-expanded", tutorActionsMoreOpen ? "true" : "false");
+}
+
 function initAndRenderTutor() {
   if (!tutorInited) {
     tutorInited = true;
+    homeBriefExpanded = safeGet(HOME_BRIEF_EXPANDED_KEY, "0") === "1";
     initLocalRemindersOnBoot();
+    bindMorningBriefPanelEvents("home");
+
+    const homeToggleBtn = document.getElementById("homeBriefToggleBtn");
+    if (homeToggleBtn) {
+      homeToggleBtn.onclick = () => {
+        homeBriefExpanded = !homeBriefExpanded;
+        safeSet(HOME_BRIEF_EXPANDED_KEY, homeBriefExpanded ? "1" : "0");
+        renderHomePriorityDeck();
+        if (homeBriefExpanded && !workspaceMorningBriefState.payload && !workspaceMorningBriefState.loading) {
+          void refreshWorkspaceMorningBrief({ syncDigest: true });
+        }
+      };
+    }
+
+    const homeViewTasksBtn = document.getElementById("homeViewAllTasksBtn");
+    if (homeViewTasksBtn) {
+      homeViewTasksBtn.onclick = () => switchMode("tasks");
+    }
+
+    const actionsMoreBtn = document.getElementById("tutorActionsMoreBtn");
+    if (actionsMoreBtn) {
+      actionsMoreBtn.onclick = ev => {
+        ev.stopPropagation();
+        tutorActionsMoreOpen = !tutorActionsMoreOpen;
+        renderTutorActionsMoreMenu();
+      };
+    }
+    const actionsMoreMenu = document.getElementById("tutorActionsMoreMenu");
+    if (actionsMoreMenu) {
+      actionsMoreMenu.addEventListener("click", () => {
+        tutorActionsMoreOpen = false;
+        renderTutorActionsMoreMenu();
+      });
+    }
 
     const depthSel = document.getElementById("tutorDepthSelect");
     if (depthSel) {
@@ -17715,12 +17952,14 @@ function initAndRenderTutor() {
     const briefBtn = document.getElementById("tutorBriefBtn");
     if (briefBtn) {
       briefBtn.onclick = () => {
-        const next = !tutorBriefOpen;
-        if (next) closeTopPopoversExcept("brief");
-        tutorBriefOpen = next;
-        renderTopPopovers();
-        if (next && !workspaceMorningBriefState.payload && !workspaceMorningBriefState.loading) {
-          void refreshWorkspaceMorningBrief({ syncDigest: true });
+        homeBriefExpanded = !homeBriefExpanded;
+        safeSet(HOME_BRIEF_EXPANDED_KEY, homeBriefExpanded ? "1" : "0");
+        renderHomePriorityDeck();
+        if (homeBriefExpanded) {
+          document.getElementById("homeBriefStrip")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          if (!workspaceMorningBriefState.payload && !workspaceMorningBriefState.loading) {
+            void refreshWorkspaceMorningBrief({ syncDigest: true });
+          }
         }
       };
     }
@@ -17979,6 +18218,7 @@ function initAndRenderTutor() {
     const mcpStandingBtn = document.getElementById("tutorMcpOpenStandingRulesBtn");
     if (mcpStandingBtn) {
       mcpStandingBtn.onclick = () => {
+        closeAdvancedInspector();
         tasksFilterMode = "standing_rules";
         switchMode("tasks");
       };
@@ -18198,7 +18438,7 @@ function initAndRenderTutor() {
     }
 
     window.addEventListener("resize", () => {
-      if (activeMode === "tutor") renderTutorSplitPane();
+      if (activeMode === "home") renderTutorSplitPane();
     });
     const sidebarOpenLibBtn = document.getElementById("tutorSidebarOpenLibBtn");
     if (sidebarOpenLibBtn) {
@@ -18339,7 +18579,7 @@ function initAndRenderTutor() {
         renderQbatControlsUI();
         refreshTutorStatusSummary();
         if (activeMode === "search") runHybridSearch(false);
-        if (activeMode === "tutor") scheduleTutorDynamicUpdate({ immediate: true });
+        if (activeMode === "home") scheduleTutorDynamicUpdate({ immediate: true });
       };
     });
     const qbatRecallSel = document.getElementById("qbatTargetRecallSelect");
@@ -18987,7 +19227,7 @@ function initAndRenderTutor() {
     }
 
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && activeMode === "tutor") {
+      if (document.visibilityState === "visible" && activeMode === "home") {
         resumePendingBackgroundJobs({ forcePollNow: true });
       }
     });
@@ -19555,6 +19795,117 @@ async function refreshTasksFollowups() {
   } catch {}
 }
 
+function renderWaitingThreadsList(rootEl, { threads = null, emptyHtml = "" } = {}) {
+  if (!rootEl) return 0;
+  const list = Array.isArray(threads) ? threads : loadProjectThreads();
+  const waitingThreads = list.filter(t => t.status === "waiting" && (t.clarification?.pendingToolAction || t.clarification?.question));
+  rootEl.innerHTML = "";
+  if (!waitingThreads.length) {
+    if (emptyHtml) rootEl.innerHTML = emptyHtml;
+    return 0;
+  }
+  waitingThreads.forEach(th => {
+    const card = document.createElement("div");
+    card.className = "card";
+    const clar = th.clarification || {};
+    card.dataset.threadId = th.id || "";
+    if (th.bgJobId) card.dataset.jobId = th.bgJobId;
+    if (clar.pendingToolAction?.approvalId) card.dataset.approvalId = clar.pendingToolAction.approvalId;
+
+    const head = document.createElement("div");
+    head.className = "tutor-panel-head";
+    head.style.marginBottom = "8px";
+    head.innerHTML = `<strong>${escapeHtml(th.title || "Worker Thread")}</strong>`;
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "batch-btn";
+    openBtn.textContent = "Open Thread";
+    openBtn.onclick = () => openThreadInProjectMode(th.id);
+    head.appendChild(openBtn);
+    card.appendChild(head);
+
+    const body = document.createElement("div");
+    card.appendChild(body);
+    if (clar.kind === "browser_takeover") {
+      const sId = clar.sessionId || clar.pendingToolAction?.sessionId || "";
+      const rId = clar.runId || clar.pendingToolAction?.runId || "";
+      body.innerHTML = `<div class="meta" style="margin-bottom:8px;">${escapeHtml(clar.question || "Paused at login or 2FA wall.")}</div>`;
+      const takeBtn = document.createElement("button");
+      takeBtn.type = "button";
+      takeBtn.className = "good-btn";
+      takeBtn.textContent = "Take Control";
+      takeBtn.onclick = () => void openBrowserTakeoverModal(sId, rId);
+      body.appendChild(takeBtn);
+    } else if (clar.kind === "paused_resumable") {
+      const rJobId = clar.jobId || th.bgJobId || "";
+      body.innerHTML = `<div class="meta" style="margin-bottom:8px;">${escapeHtml(clar.question || "Run paused cleanly at checkpoint.")}</div>`;
+      const resBtn = document.createElement("button");
+      resBtn.type = "button";
+      resBtn.className = "good-btn";
+      resBtn.textContent = "Resume Run";
+      resBtn.onclick = () => void resumeBackgroundJobById(rJobId, th.id);
+      body.appendChild(resBtn);
+    } else if ((clar.kind === "mcp_write_approval" || clar.kind === "client_tool_request") && clar.pendingToolAction) {
+      mountMcpApprovalEditor(body, clar.pendingToolAction, clar, {
+        onApprove: args => void resolveMcpToolApproval(th.id, { approved: true, args }),
+        onDeny: () => void resolveMcpToolApproval(th.id, { approved: false }),
+      });
+    } else {
+      body.innerHTML = `<div class="meta">${escapeHtml(clar.question || "Clarification requested.")}</div>`;
+    }
+    rootEl.appendChild(card);
+  });
+  return waitingThreads.length;
+}
+
+function summarizeHomeBriefHeadline(pack, brief, activeCount, totalSlots) {
+  const eventsN = Array.isArray(brief?.calendarEvents || brief?.events) ? (brief.calendarEvents || brief.events).length : 0;
+  const alertsN = Array.isArray(brief?.alerts) && brief.alerts.length
+    ? brief.alerts.length
+    : (Array.isArray(brief?.gmailMessages || brief?.emails) ? (brief.gmailMessages || brief.emails).length : 0);
+  const tasksN = Array.isArray(brief?.tasksDue || brief?.tasks) ? (brief.tasksDue || brief.tasks).length : 0;
+  const weakList = collectWeakTopicsForBrief();
+  const topWeak = weakList[0] ? `Focus: ${weakList[0]}` : `${pack.shortLabel || pack.name} ready`;
+  if (workspaceMorningBriefState.loading) return "Refreshing Brief...";
+  if (activeCount > 0) {
+    return `${eventsN} event${eventsN === 1 ? "" : "s"} · ${alertsN} alert${alertsN === 1 ? "" : "s"} · ${tasksN} task${tasksN === 1 ? "" : "s"} · ${topWeak}`;
+  }
+  return `${topWeak} · ${Array.isArray(edgeRoutines) ? edgeRoutines.length : 0} routines · ${totalSlots} slots available`;
+}
+
+function renderHomePriorityDeck() {
+  const feedEl = document.getElementById("homeApprovalsFeed");
+  const listEl = document.getElementById("homeApprovalsList");
+  const countEl = document.getElementById("homeApprovalsCount");
+  if (feedEl && listEl) {
+    const waitingCount = renderWaitingThreadsList(listEl);
+    feedEl.classList.toggle("hidden", waitingCount === 0);
+    if (countEl) countEl.textContent = `${waitingCount} pending`;
+  }
+
+  const pack = getActiveDomainPack();
+  const statuses = getWorkspaceSlotStatuses({ pack });
+  const activeCount = statuses.filter(s => s.connected).length;
+  const brief = workspaceMorningBriefState.payload || buildMorningBriefPayload({
+    weakTopics: collectWeakTopicsForBrief(),
+    connectedSlotProfiles: getConnectedSlotProfileMap({ pack }),
+    slotDefs: pack.workspaceSlots,
+    pack,
+  });
+
+  const headEl = document.getElementById("homeBriefHeadline");
+  if (headEl) headEl.textContent = summarizeHomeBriefHeadline(pack, brief, activeCount, statuses.length);
+
+  const expEl = document.getElementById("homeBriefExpandable");
+  const toggleBtn = document.getElementById("homeBriefToggleBtn");
+  if (expEl) expEl.classList.toggle("hidden", !homeBriefExpanded);
+  if (toggleBtn) {
+    toggleBtn.textContent = homeBriefExpanded ? "Collapse" : "Expand";
+    toggleBtn.setAttribute("aria-expanded", homeBriefExpanded ? "true" : "false");
+  }
+  if (homeBriefExpanded) renderMorningBriefCard("home");
+}
+
 function renderTasksView() {
   const threads = loadProjectThreads();
   const mergedJobsMap = new Map();
@@ -19672,66 +20023,16 @@ function renderTasksView() {
   showBlock("tasksWorkspaceBlock", tasksFilterMode === "all");
   showBlock("tasksScheduledBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
   showBlock("tasksFollowupsBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
-  showBlock("tasksProactiveBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
   showBlock("tasksStandingRulesBlock", tasksFilterMode === "all" || tasksFilterMode === "standing_rules");
   showBlock("tasksAlertsBlock", tasksFilterMode === "all");
 
   // 1. Pending Approvals
   const apprRoot = document.getElementById("tasksApprovalList");
   if (apprRoot) {
-    const waitingThreads = threads.filter(t => t.status === "waiting" && (t.clarification?.pendingToolAction || t.clarification?.question));
-    apprRoot.innerHTML = "";
-    if (!waitingThreads.length) {
-      apprRoot.innerHTML = `<div class="card meta">No tools or workers waiting for your approval.</div>`;
-    } else {
-      waitingThreads.forEach(th => {
-        const card = document.createElement("div");
-        card.className = "card";
-        const head = document.createElement("div");
-        head.className = "tutor-panel-head";
-        head.style.marginBottom = "8px";
-        head.innerHTML = `<strong>${escapeHtml(th.title || "Worker Thread")}</strong>`;
-        const openBtn = document.createElement("button");
-        openBtn.type = "button";
-        openBtn.className = "batch-btn";
-        openBtn.textContent = "Open Thread";
-        openBtn.onclick = () => openThreadInProjectMode(th.id);
-        head.appendChild(openBtn);
-        card.appendChild(head);
-
-        const body = document.createElement("div");
-        card.appendChild(body);
-        const clar = th.clarification || {};
-        if (clar.kind === "browser_takeover") {
-          const sId = clar.sessionId || clar.pendingToolAction?.sessionId || "";
-          const rId = clar.runId || clar.pendingToolAction?.runId || "";
-          body.innerHTML = `<div class="meta" style="margin-bottom:8px;">${escapeHtml(clar.question || "Paused at login or 2FA wall.")}</div>`;
-          const takeBtn = document.createElement("button");
-          takeBtn.type = "button";
-          takeBtn.className = "good-btn";
-          takeBtn.textContent = "Take Control";
-          takeBtn.onclick = () => void openBrowserTakeoverModal(sId, rId);
-          body.appendChild(takeBtn);
-        } else if (clar.kind === "paused_resumable") {
-          const rJobId = clar.jobId || th.bgJobId || "";
-          body.innerHTML = `<div class="meta" style="margin-bottom:8px;">${escapeHtml(clar.question || "Run paused cleanly at checkpoint.")}</div>`;
-          const resBtn = document.createElement("button");
-          resBtn.type = "button";
-          resBtn.className = "good-btn";
-          resBtn.textContent = "Resume Run";
-          resBtn.onclick = () => void resumeBackgroundJobById(rJobId, th.id);
-          body.appendChild(resBtn);
-        } else if ((clar.kind === "mcp_write_approval" || clar.kind === "client_tool_request") && clar.pendingToolAction) {
-          mountMcpApprovalEditor(body, clar.pendingToolAction, clar, {
-            onApprove: args => void resolveMcpToolApproval(th.id, { approved: true, args }),
-            onDeny: () => void resolveMcpToolApproval(th.id, { approved: false }),
-          });
-        } else {
-          body.innerHTML = `<div class="meta">${escapeHtml(clar.question || "Clarification requested.")}</div>`;
-        }
-        apprRoot.appendChild(card);
-      });
-    }
+    renderWaitingThreadsList(apprRoot, {
+      threads,
+      emptyHtml: `<div class="card meta">No tools or workers waiting for your approval.</div>`,
+    });
   }
 
   // 2. Durable Multi-Step & Background Runs
@@ -20173,8 +20474,10 @@ function renderTasksView() {
     }
   }
 
-  // 7. Proactive Policy & Prospective Memory
-  renderProactivePolicySection();
+  // 7. Proactive Policy & Prospective Memory (shown inside Advanced Inspector)
+  if (advancedInspectorOpen && advancedInspectorTab === "proactivity") {
+    renderProactivePolicySection();
+  }
 
   // 8. Standing Rules & Hard-Block Policy
   renderStandingRulesSection();
@@ -20248,7 +20551,7 @@ function recordLocalStandingRuleDecision(entry = {}) {
     saveLocalStandingRules(rules);
   }
   scheduleEdgeWorkspaceSync();
-  if (activeMode === "tasks") renderStandingRulesSection();
+  if (activeMode === "tasks" || advancedInspectorOpen) renderStandingRulesSection();
   return audit;
 }
 
@@ -20260,7 +20563,7 @@ async function refreshStandingRulesState() {
     if (res.ok && res.data?.ok) {
       if (Array.isArray(res.data.rules)) saveLocalStandingRules(res.data.rules);
       if (Array.isArray(res.data.auditLog)) saveLocalStandingRuleAudit(res.data.auditLog);
-      if (activeMode === "tasks") renderStandingRulesSection();
+      if (activeMode === "tasks" || advancedInspectorOpen) renderStandingRulesSection();
     }
   } catch {}
 }
@@ -20542,7 +20845,7 @@ function renderStandingRulesSection() {
   const rulesRoot = document.getElementById("tasksStandingRulesList");
   const lockedWrap = document.getElementById("tasksStandingLockedWrap");
   const showRules = tasksStandingFilterMode !== "locked";
-  const showLocked = tasksStandingFilterMode === "all" || tasksStandingFilterMode === "locked";
+  const showLocked = Boolean(advancedInspectorOpen && advancedInspectorTab === "security") || tasksStandingFilterMode === "all" || tasksStandingFilterMode === "locked";
   if (rulesRoot) rulesRoot.classList.toggle("hidden", !showRules);
   if (lockedWrap) lockedWrap.classList.toggle("hidden", !showLocked);
 
@@ -20669,7 +20972,11 @@ function renderStandingRulesSection() {
   }
 }
 
+let standingRulesBindingsInited = false;
 function initStandingRulesBindings() {
+  if (standingRulesBindingsInited) return;
+  standingRulesBindingsInited = true;
+
   document.querySelectorAll("#tasksStandingFilterTabs [data-standing-filter]").forEach(btn => {
     btn.onclick = () => {
       tasksStandingFilterMode = btn.dataset.standingFilter || "all";
@@ -20706,6 +21013,111 @@ function initStandingRulesBindings() {
   const saveBtn = document.getElementById("tasksStandingSaveBtn");
   if (saveBtn) {
     saveBtn.onclick = () => void submitStandingRuleForm();
+  }
+}
+
+let advancedInspectorInited = false;
+function openAdvancedInspector(tab = "proactivity", connectorId = "") {
+  const validTabs = ["proactivity", "security", "retrieval", "connectors"];
+  advancedInspectorTab = validTabs.includes(tab) ? tab : "proactivity";
+  if (connectorId) mcpInspectedId = String(connectorId);
+  advancedInspectorOpen = true;
+  initAdvancedInspectorBindings();
+  renderTopbarMoreMenu();
+  renderAdvancedInspectorDrawer();
+  if (!mcpLoadedOnce) void loadMcpConnectors({ quiet: true });
+  if (isEdgeAuthActive()) {
+    void refreshProactiveState();
+    void refreshStandingRulesState();
+    void refreshIngestStatus({ skipRender: false });
+  }
+}
+
+function closeAdvancedInspector() {
+  if (!advancedInspectorOpen) return;
+  advancedInspectorOpen = false;
+  renderTopbarMoreMenu();
+  const drawer = document.getElementById("advancedInspectorDrawer");
+  if (drawer) drawer.classList.add("hidden");
+}
+
+function renderAdvancedInspectorDrawer() {
+  const drawer = document.getElementById("advancedInspectorDrawer");
+  if (!drawer) return;
+  drawer.classList.toggle("hidden", !advancedInspectorOpen);
+  if (!advancedInspectorOpen) return;
+
+  document.querySelectorAll("#inspectorTabBar [data-inspector-tab]").forEach(btn => {
+    const active = btn.dataset.inspectorTab === advancedInspectorTab;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  const paneMap = {
+    proactivity: "inspectorPaneProactivity",
+    security: "inspectorPaneSecurity",
+    retrieval: "inspectorPaneRetrieval",
+    connectors: "inspectorPaneConnectors",
+  };
+  Object.entries(paneMap).forEach(([key, id]) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle("hidden", advancedInspectorTab !== key);
+  });
+
+  const connBar = document.getElementById("inspectorConnectorSelectWrap");
+  if (connBar) {
+    connBar.classList.toggle("hidden", advancedInspectorTab !== "security" && advancedInspectorTab !== "connectors");
+  }
+
+  if (advancedInspectorTab === "proactivity") {
+    renderProactivePolicySection();
+  } else if (advancedInspectorTab === "security") {
+    renderMcpSection();
+    renderMcpInspectorDrawer();
+    renderStandingRulesSection();
+  } else if (advancedInspectorTab === "retrieval") {
+    renderQbatControlsUI();
+  } else if (advancedInspectorTab === "connectors") {
+    if (mcpInspectorTab === "security") mcpInspectorTab = "reliability";
+    renderMcpSection();
+    renderMcpInspectorDrawer();
+  }
+}
+
+function initAdvancedInspectorBindings() {
+  if (advancedInspectorInited) return;
+  advancedInspectorInited = true;
+
+  initProactivePolicyBindings();
+  initStandingRulesBindings();
+
+  const drawer = document.getElementById("advancedInspectorDrawer");
+  const closeBtn = document.getElementById("inspectorCloseBtn");
+  if (closeBtn) closeBtn.onclick = () => closeAdvancedInspector();
+  if (drawer) {
+    drawer.addEventListener("click", ev => {
+      if (ev.target === drawer) closeAdvancedInspector();
+    });
+  }
+
+  document.querySelectorAll("#inspectorTabBar [data-inspector-tab]").forEach(btn => {
+    btn.onclick = () => {
+      advancedInspectorTab = btn.dataset.inspectorTab || "proactivity";
+      renderAdvancedInspectorDrawer();
+    };
+  });
+
+  const connSel = document.getElementById("inspectorMcpConnectorSelect");
+  if (connSel) {
+    connSel.onchange = () => {
+      mcpInspectedId = connSel.value || "";
+      renderMcpInspectorDrawer();
+    };
+  }
+
+  const tasksSecBtn = document.getElementById("tasksOpenSecurityInspectorBtn");
+  if (tasksSecBtn) {
+    tasksSecBtn.onclick = () => openAdvancedInspector("security");
   }
 }
 
@@ -20879,7 +21291,7 @@ async function syncProactiveTelemetryToEdge({ evaluateNow = false } = {}) {
         proactiveActiveNudge = res.data.evaluation.topIntervene;
         renderProactiveNudgeBar();
       }
-      if (activeMode === "tasks") renderEventIngestionSection();
+      if (activeMode === "tasks" || advancedInspectorOpen) renderEventIngestionSection();
       return res.data;
     }
     return null;
@@ -20906,6 +21318,7 @@ async function refreshProactiveState() {
         if (Array.isArray(res.data.ingestion.recentEvents)) edgeIngestState.recentEvents = res.data.ingestion.recentEvents;
       }
       if (activeMode === "tasks") renderTasksView();
+      else if (advancedInspectorOpen) renderProactivePolicySection();
     }
   } catch {}
 }
@@ -20935,7 +21348,7 @@ async function applyProactiveCalibrationUpdate(patch = {}) {
   if (patch.outcome) next = recordInterventionFeedback(next, patch.outcome, Date.now());
   next = saveLocalProactiveCalibration(next);
   renderProactiveNudgeBar();
-  if (activeMode === "tasks") renderProactivePolicySection();
+  if (activeMode === "tasks" || advancedInspectorOpen) renderProactivePolicySection();
 
   const endpoints = getUnifiedEdgeEndpoints();
   if (isEdgeAuthActive() && endpoints?.proactiveFeedbackUrl) {
@@ -20948,7 +21361,7 @@ async function applyProactiveCalibrationUpdate(patch = {}) {
       if (res.ok && res.data?.calibration) {
         saveLocalProactiveCalibration(res.data.calibration);
         if (Array.isArray(res.data.auditLog)) saveLocalProactiveAudit(res.data.auditLog);
-        if (activeMode === "tasks") renderProactivePolicySection();
+        if (activeMode === "tasks" || advancedInspectorOpen) renderProactivePolicySection();
       }
     } catch {}
   }
@@ -21036,7 +21449,7 @@ async function evaluateProactiveCuesNow({ recordDecision = true } = {}) {
   }
 
   renderProactiveNudgeBar();
-  if (activeMode === "tasks") renderProactivePolicySection();
+  if (activeMode === "tasks" || advancedInspectorOpen) renderProactivePolicySection();
   return evaluation;
 }
 
@@ -21331,7 +21744,7 @@ async function refreshIngestStatus({ skipRender = false } = {}) {
       edgeIngestState.recentEvents = Array.isArray(res.data.recentEvents) ? res.data.recentEvents : [];
       if (res.data.telemetrySummary) edgeIngestState.telemetrySummary = res.data.telemetrySummary;
       if (res.data.pushConfigured) edgeIngestState.pushConfigured = res.data.pushConfigured;
-      if (!skipRender && activeMode === "tasks") renderEventIngestionSection();
+      if (!skipRender && (activeMode === "tasks" || advancedInspectorOpen)) renderEventIngestionSection();
     }
   } catch {}
 }
@@ -21361,7 +21774,7 @@ async function syncIngestEventsNow() {
     }
   } catch {} finally {
     edgeIngestState.syncing = false;
-    if (activeMode === "tasks") renderEventIngestionSection();
+    if (activeMode === "tasks" || advancedInspectorOpen) renderEventIngestionSection();
   }
 }
 
@@ -21648,7 +22061,10 @@ async function submitTasksFollowupForm() {
   }
 }
 
+let proactiveBindingsInited = false;
 function initProactivePolicyBindings() {
+  if (proactiveBindingsInited) return;
+  proactiveBindingsInited = true;
   const postureSel = document.getElementById("tasksProactivePostureSelect");
   if (postureSel) {
     postureSel.onchange = () => void applyProactiveCalibrationUpdate({ posture: postureSel.value });
@@ -22293,8 +22709,10 @@ function initAuthWorkspaceModalListeners() {
   subscribeWorkspaceAuthChanges(() => {
     updateTopbarAuthBadge();
     renderWorkspaceAccountsPanel();
+    renderMorningBriefCard("home");
     renderMorningBriefCard("tutor");
     renderMorningBriefCard("tasks");
+    renderHomePriorityDeck();
   });
 }
 
@@ -23453,8 +23871,10 @@ async function syncWorkspaceScheduleDigest(briefPayload) {
 async function refreshWorkspaceMorningBrief({ syncDigest = true } = {}) {
   workspaceMorningBriefState.loading = true;
   workspaceMorningBriefState.error = "";
+  renderMorningBriefCard("home");
   renderMorningBriefCard("tutor");
   renderMorningBriefCard("tasks");
+  renderHomePriorityDeck();
 
   const pack = getActiveDomainPack();
   const weakTopics = collectWeakTopicsForBrief();
@@ -23514,8 +23934,10 @@ async function refreshWorkspaceMorningBrief({ syncDigest = true } = {}) {
     error: errText,
     payload,
   };
+  renderMorningBriefCard("home");
   renderMorningBriefCard("tutor");
   renderMorningBriefCard("tasks");
+  renderHomePriorityDeck();
   if (syncDigest) {
     void syncWorkspaceScheduleDigest(payload);
   }
@@ -25254,12 +25676,14 @@ function applyActiveDomainPackToUi({ skipSwitchChecks = false } = {}) {
 
   updateTopbarAuthBadge();
   renderWorkspaceAccountsPanel();
+  renderMorningBriefCard("home");
   renderMorningBriefCard("tutor");
   renderMorningBriefCard("tasks");
+  renderHomePriorityDeck();
   renderJourney();
   renderMakeView();
   renderStandingRulesSection();
-  renderProactivePolicySection();
+  if (advancedInspectorOpen && advancedInspectorTab === "proactivity") renderProactivePolicySection();
 
   const instTa = document.getElementById("tutorInstTextarea");
   if (instTa) instTa.value = loadProjectInstructions();
@@ -26093,7 +26517,7 @@ initAuthWorkspaceModalListeners();
 initBrowserTakeoverModalListeners();
 initPwaLifecycle();
 updateTopbarAuthBadge();
-initProactivePolicyBindings();
+initAdvancedInspectorBindings();
 renderQbatControlsUI();
 void hydrateDomainPacksFromServer();
 
@@ -26102,22 +26526,32 @@ try {
   const takeoverSession = urlParams.get("takeoverSession");
   const takeoverRunId = urlParams.get("runId") || "";
   const openWsAuth = urlParams.get("openWorkspaceAuth") === "1";
+  const reqFocusApproval = urlParams.get("focusApproval") || "";
   const reqMode = urlParams.get("mode");
-  if (reqMode && ["tutor", "tasks", "make", "studio", "packs", "search", "semantic", "journey", "audio", "keys"].includes(reqMode)) {
-    const reqThread = urlParams.get("thread");
-    if (reqThread) {
-      const threads = loadProjectThreads();
-      if (threads.some(t => t.id === reqThread)) saveProjectThreads(threads, reqThread);
-    }
-    switchMode(reqMode);
+  const reqThread = urlParams.get("thread");
+  if (reqThread) {
+    const threads = loadProjectThreads();
+    if (threads.some(t => t.id === reqThread)) saveProjectThreads(threads, reqThread);
   }
+  const normalizedReqMode = reqMode ? normalizeNavMode(reqMode) : "";
   if (takeoverSession) {
-    if (!reqMode) switchMode("tasks");
+    switchMode(normalizedReqMode || "tasks");
     void openBrowserTakeoverModal(takeoverSession, takeoverRunId);
-  } else if (openWsAuth) {
+  } else if (normalizedReqMode && ["home", "packs", "tasks", "make", "studio", "search", "semantic", "journey", "audio", "keys"].includes(normalizedReqMode)) {
+    switchMode(normalizedReqMode);
+  } else {
+    switchMode("home");
+  }
+  if (reqFocusApproval) {
+    focusedApprovalHighlightId = reqFocusApproval;
+    setTimeout(() => focusHomeApprovalCard(reqFocusApproval), 140);
+  }
+  if (openWsAuth) {
     openAuthWorkspaceModal();
   }
-} catch {}
+} catch {
+  switchMode("home");
+}
 
 void refreshEdgeAuthStatus({ hydrateIfAuthenticated: true });
 checkServerProjectHealth().then(() => {

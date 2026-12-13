@@ -24,20 +24,12 @@
       </div>
 
       <nav class="mode-nav" aria-label="Workspace navigation">
-        <button type="button" class="mode-btn" data-mode="tutor" id="navTutorBtn">Project</button>
-        <button type="button" class="mode-btn" data-mode="tasks" id="navTasksBtn">Tasks</button>
-        <button type="button" class="mode-btn" data-mode="make" id="navMakeBtn">Make</button>
+        <button type="button" class="mode-btn active" data-mode="home" id="navTutorBtn">Home</button>
+        <button type="button" class="mode-btn" data-mode="packs">Packs</button>
         <button type="button" class="mode-btn" data-mode="studio" id="navStudioBtn">Studio</button>
-        <button type="button" class="mode-btn active" data-mode="packs">Packs</button>
+        <button type="button" class="mode-btn" data-mode="make" id="navMakeBtn">Make</button>
         <div class="nav-more-wrap" id="navMoreWrap">
           <button type="button" class="mode-btn" id="navMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="navMoreMenu">More &#9662;</button>
-          <div class="nav-more-menu hidden" id="navMoreMenu" role="menu" aria-label="Additional study tools">
-            <button type="button" class="nav-more-item" data-mode="search" role="menuitem">Search</button>
-            <button type="button" class="nav-more-item" data-mode="semantic" role="menuitem">Clusters</button>
-            <button type="button" class="nav-more-item" data-mode="journey" role="menuitem">Journey</button>
-            <button type="button" class="nav-more-item" data-mode="audio" role="menuitem">Audio</button>
-            <button type="button" class="nav-more-item" data-mode="keys" id="navKeysBtn" role="menuitem">Keys</button>
-          </div>
         </div>
       </nav>
 
@@ -50,8 +42,8 @@
     </div>
   </header>
 
-  <main class="wrap">
-    <div class="workspace-bar">
+  <main class="wrap tutor-wide">
+    <div class="workspace-bar ws-bar-compact">
       <div class="domain-pack-bar" id="domainPackSwitcherWrap">
         <div class="domain-pack-switcher-shell">
           <span class="domain-pack-kicker">Domain Pack</span>
@@ -67,7 +59,7 @@
           <button type="button" class="batch-btn" id="openDomainPackBuilderBtn">Manage Packs</button>
         </div>
       </div>
-      <div class="quick" id="quickBar"></div>
+      <div class="quick hidden" id="quickBar"></div>
       <div class="tabs hidden" id="examTabs" style="margin-bottom:0;"></div>
     </div>
 
@@ -83,13 +75,13 @@
       </div>
     </div>
 
-    <section id="view-packs">
+    <section id="view-packs" class="hidden">
       <input class="search" id="searchBox" type="search" placeholder="Filter topics, chapters, or sessions..." aria-label="Filter packs and topics" />
       <div class="tabs" id="subjectTabs"></div>
       <div id="listRoot"></div>
     </section>
 
-    <section id="view-tutor" class="hidden">
+    <section id="view-tutor">
       <div class="tutor-header-bar">
         <div class="tutor-header-left">
           <div class="tutor-title-row">
@@ -105,23 +97,64 @@
             <option value="HIGH" selected>Deep (HIGH)</option>
             <option value="XHIGH">Max (XHIGH)</option>
           </select>
-          <button type="button" class="batch-btn" id="tutorBriefBtn" aria-expanded="false" aria-controls="tutorMorningBriefPanel" title="Morning Brief &amp; Study Triage across Calendar, Gmail, Tasks, and Weak Radar">Brief</button>
           <button type="button" class="batch-btn" id="tutorRoutingBtn" aria-expanded="false" aria-controls="tutorRoutingPopover" title="Configure per-role Gemini model, reasoning depth, and Cloudflare Edge Sync">Routing</button>
           <button type="button" class="batch-btn" id="tutorLibraryBtn" aria-expanded="false" aria-controls="tutorLibraryHub" title="Unified Project Library Hub: Mastery docs, B2 cold packs &amp; audio transcripts, Clusters/sidx, Artifacts &amp; Custom Notes">Library</button>
-          <button type="button" class="batch-btn" id="tutorPinThreadBtn" aria-pressed="false" title="Pin or unpin this thread in Thread Overview">Pin</button>
           <button type="button" class="batch-btn" id="tutorSplitToggleBtn" aria-expanded="false" aria-controls="tutorSplitPane" title="Compare two threads side by side on desktop">Split View</button>
-          <button type="button" class="batch-btn" id="tutorRemindBtn" aria-expanded="false" aria-controls="tutorRemindPopover" title="Schedule a study reminder for this thread">Remind</button>
-          <button type="button" class="batch-btn" id="tutorShareBtn" aria-expanded="false" aria-controls="tutorSharePopover" title="Create or revoke a public read-only /s/ snapshot link">Share</button>
           <button type="button" class="batch-btn" id="tutorNotifBtn" aria-expanded="false" aria-controls="tutorNotifPopover" title="Alerts, reminders, and worker updates">Alerts</button>
-          <button type="button" class="batch-btn" id="tutorToggleSideBtn" aria-expanded="false">/btw Side Q</button>
+          <div class="nav-more-wrap tutor-actions-more-wrap" id="tutorActionsMoreWrap">
+            <button type="button" class="batch-btn" id="tutorActionsMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="tutorActionsMoreMenu">Actions &#9662;</button>
+            <div class="tutor-actions-more-menu hidden" id="tutorActionsMoreMenu" role="menu" aria-label="Thread actions">
+              <button type="button" class="nav-more-item" id="tutorBriefBtn" aria-expanded="false" aria-controls="homeBriefStrip" role="menuitem">Brief</button>
+              <button type="button" class="nav-more-item" id="tutorPinThreadBtn" aria-pressed="false" role="menuitem">Pin Thread</button>
+              <button type="button" class="nav-more-item" id="tutorRemindBtn" aria-expanded="false" aria-controls="tutorRemindPopover" role="menuitem">Remind</button>
+              <button type="button" class="nav-more-item" id="tutorShareBtn" aria-expanded="false" aria-controls="tutorSharePopover" role="menuitem">Share Link</button>
+              <button type="button" class="nav-more-item" id="tutorToggleSideBtn" aria-expanded="false" role="menuitem">/btw Side Q</button>
+              <button type="button" class="nav-more-item" id="tutorForkThreadBtn" role="menuitem">Fork Thread</button>
+              <button type="button" class="nav-more-item" id="tutorResolveBtn" role="menuitem">Resolve</button>
+              <button type="button" class="nav-more-item" id="tutorSynthesizeBtn" role="menuitem">Synthesize Workers</button>
+              <button type="button" class="nav-more-item" id="tutorExportThreadBtn" role="menuitem">Export .md</button>
+            </div>
+          </div>
           <button type="button" class="batch-btn hidden" id="tutorSteerBtn" title="Steer or redirect this worker (/steer)">Steer Worker</button>
-          <button type="button" class="batch-btn" id="tutorForkThreadBtn">Fork</button>
-          <button type="button" class="batch-btn" id="tutorResolveBtn">Resolve</button>
-          <button type="button" class="batch-btn" id="tutorSynthesizeBtn" title="Synthesize worker outputs into Coordinator brief (/synthesize)">Synthesize Workers</button>
-          <button type="button" class="batch-btn" id="tutorExportThreadBtn">Export .md</button>
           <button type="button" class="batch-btn hidden" id="tutorBackToCoordBtn" title="Return to Project Coordinator">&larr; Coordinator</button>
           <button type="button" class="rec-btn hidden" id="tutorRemoveWorkerBtn" title="Remove this worker thread (Undo available)">Remove Worker</button>
           <button type="button" class="primary-btn" id="tutorNewThreadBtn">+ New Worker</button>
+        </div>
+      </div>
+
+      <div class="home-priority-deck" id="homePriorityDeck">
+        <div class="home-approvals-feed hidden" id="homeApprovalsFeed" role="region" aria-label="Pending approvals">
+          <div class="home-approvals-head">
+            <div class="home-approvals-title">
+              <strong>Needs Your Approval</strong>
+              <span class="meta tabular" id="homeApprovalsCount">0 pending</span>
+            </div>
+            <button type="button" class="batch-btn" id="homeViewAllTasksBtn">All Tasks</button>
+          </div>
+          <div id="homeApprovalsList"></div>
+        </div>
+
+        <div class="home-brief-strip" id="homeBriefStrip" role="region" aria-label="Today's Brief">
+          <div class="home-brief-summary-bar">
+            <div class="home-brief-summary-main">
+              <span class="home-brief-kicker">Today&apos;s Brief</span>
+              <span class="meta tabular" id="homeBriefHeadline">Checking schedule, alerts, and focus areas...</span>
+            </div>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="homeBriefRefreshBtn">Refresh</button>
+              <button type="button" class="batch-btn" id="homeBriefToggleBtn" aria-expanded="false" aria-controls="homeBriefExpandable">Expand</button>
+            </div>
+          </div>
+          <div class="home-brief-expandable hidden" id="homeBriefExpandable">
+            <div class="meta tabular home-brief-sub" id="homeBriefSubtitle">Connect Google Workspace accounts in Sign In for live Calendar, Gmail &amp; Tasks triage.</div>
+            <div id="homeBriefBody"></div>
+            <div class="btns" style="margin-top:10px;" id="homeBriefActions">
+              <button type="button" class="primary-btn" id="homeBriefPracticeBtn">Start Practice Worker</button>
+              <button type="button" class="good-btn" id="homeBriefAddTaskBtn">Add to Google Tasks</button>
+              <button type="button" class="batch-btn" id="homeBriefScheduleBtn">Schedule Study Block</button>
+              <button type="button" class="batch-btn" id="homeBriefAccountsBtn">Workspace Accounts</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -223,35 +256,6 @@
           </div>
         </div>
         <div class="meta" id="tutorRoutingNote" style="margin-top:8px;">Free tier uses Hydrogen &amp; Flash 3.x with automatic fallback. Paid Gemini keys unlock Gemini 4 Neon &amp; Carbon.</div>
-        <div class="qbat-routing-section" id="qbatRoutingSection">
-          <div class="qbat-section-head">
-            <div>
-              <strong>Query-Aware Budget Autotuner (QBAT)</strong>
-              <div class="meta tabular" id="qbatFormulaSummary">Perf: 1.50 + 0.75·(D1/σ)^0.95 · Cons: 2.20 + 1.05·(D1/σ)^1.00</div>
-            </div>
-            <div class="qbat-controls-row">
-              <div class="segmented" role="group" aria-label="QBAT budgeting mode">
-                <button type="button" class="seg-btn active" data-qbat-mode="auto" id="qbatModeAutoBtn" aria-pressed="true">Auto</button>
-                <button type="button" class="seg-btn" data-qbat-mode="performance" id="qbatModePerfBtn" aria-pressed="false">Performance</button>
-                <button type="button" class="seg-btn" data-qbat-mode="consistency" id="qbatModeConsBtn" aria-pressed="false">Consistency</button>
-              </div>
-              <select id="qbatTargetRecallSelect" aria-label="QBAT target recall threshold">
-                <option value="0.85">Recall 0.85</option>
-                <option value="0.90">Recall 0.90</option>
-                <option value="0.95" selected>Recall 0.95</option>
-                <option value="0.99">Recall 0.99</option>
-              </select>
-            </div>
-          </div>
-          <div class="qbat-calibrator-bar">
-            <div class="meta tabular" id="qbatDriftStatus">Nominal · Ready for 48-query DP sample calibration</div>
-            <div class="btns">
-              <button type="button" class="good-btn" id="qbatRunCalibrateBtn">Run Sample Calibration</button>
-              <button type="button" class="batch-btn" id="qbatResetCalibrateBtn">Reset Presets</button>
-            </div>
-          </div>
-          <div class="qbat-cal-table-wrap" id="qbatCalibrationTableWrap"></div>
-        </div>
         <div class="tutor-routing-relay">
           <div class="tutor-routing-relay-head">
             <label for="tutorEdgeRelayInput"><strong>Cloudflare Edge Workspace &amp; Background Relay</strong></label>
@@ -284,7 +288,6 @@
             <div>
               <strong>Connectors &amp; MCP Servers</strong>
               <div class="meta tabular" id="tutorMcpSummary">Loading active MCP connectors...</div>
-              <div class="meta tabular" id="tutorMcpSecuritySummary"></div>
             </div>
             <div class="btns">
               <button type="button" class="batch-btn" id="tutorMcpToggleAddBtn" aria-expanded="false" aria-controls="tutorMcpAddForm">+ Add Connector</button>
@@ -337,140 +340,6 @@
             </form>
           </div>
           <div class="tutor-mcp-list" id="tutorMcpList"></div>
-          <div class="tutor-mcp-inspector hidden" id="tutorMcpInspectorDrawer" role="region" aria-label="MCP Connector Security and Reliability Inspector">
-            <div class="tutor-mcp-inspector-head">
-              <div>
-                <strong id="tutorMcpInspectorTitle">Connector Inspector</strong>
-                <div class="meta tabular" id="tutorMcpInspectorMeta"></div>
-              </div>
-              <div class="btns">
-                <button type="button" class="good-btn hidden" id="tutorMcpInspectorAttestBtn">Trust Manifest</button>
-                <button type="button" class="batch-btn" id="tutorMcpInspectorCloseBtn">Close</button>
-              </div>
-            </div>
-            <div class="seg-control tutor-mcp-inspector-tabs" role="tablist" aria-label="Inspector view">
-              <button type="button" class="seg-btn active" id="tutorMcpTabSecurityBtn" role="tab" aria-selected="true" data-mcp-tab="security">Security Audit</button>
-              <button type="button" class="seg-btn" id="tutorMcpTabReliabilityBtn" role="tab" aria-selected="false" data-mcp-tab="reliability">Reliability &amp; Benchmarks</button>
-              <button type="button" class="seg-btn" id="tutorMcpTabDesignBtn" role="tab" aria-selected="false" data-mcp-tab="design">Tool Design &amp; Protocol</button>
-              <button type="button" class="seg-btn" id="tutorMcpTabRoutingBtn" role="tab" aria-selected="false" data-mcp-tab="routing">Discovery &amp; Routing</button>
-            </div>
-            <div id="tutorMcpSecurityPane" class="tutor-mcp-pane" role="tabpanel" aria-labelledby="tutorMcpTabSecurityBtn">
-              <div class="tutor-mcp-inspector-findings" id="tutorMcpInspectorFindings"></div>
-              <div class="tutor-mcp-inspector-tools" id="tutorMcpInspectorTools"></div>
-              <div class="tutor-mcp-guard-box">
-                <div class="tutor-mcp-guard-head">
-                  <strong>Pre-Call Guard Check (ShieldMCP &amp; Intent-Bound Auth)</strong>
-                  <div class="btns">
-                    <button type="button" class="batch-btn" data-guard-preset="clean">Clean Args</button>
-                    <button type="button" class="batch-btn" data-guard-preset="traversal">Path Traversal Probe</button>
-                    <button type="button" class="batch-btn" data-guard-preset="secret">API Key Leak Probe</button>
-                  </div>
-                </div>
-                <div class="tutor-mcp-guard-grid">
-                  <select id="tutorMcpGuardToolSelect" aria-label="Select MCP tool for guard check"></select>
-                  <input type="text" id="tutorMcpGuardIntentInput" placeholder="User turn intent (e.g., Summarize RBI notice)" aria-label="User turn intent" />
-                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpGuardTaintedCheck" /> Tainted external context</label>
-                </div>
-                <textarea id="tutorMcpGuardArgsInput" rows="2" aria-label="Tool call JSON arguments" placeholder='{"subject": "Quant"}'></textarea>
-                <div class="tutor-mcp-guard-foot">
-                  <div class="meta tabular" id="tutorMcpGuardResult" role="status" aria-live="polite">Select a tool and arguments to verify ShieldMCP, DLP, AttestMCP, and SEMFW rules.</div>
-                  <div class="btns">
-                    <button type="button" class="batch-btn" id="tutorMcpOpenStandingRulesBtn">Standing Rules</button>
-                    <button type="button" class="primary-btn" id="tutorMcpGuardRunBtn">Run Guard Check</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div id="tutorMcpReliabilityPane" class="tutor-mcp-pane hidden" role="tabpanel" aria-labelledby="tutorMcpTabReliabilityBtn">
-              <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpTelemetryGrid"></div>
-              <div class="tutor-mcp-fault-row">
-                <div class="tutor-mcp-fault-copy">
-                  <strong>MCP-Injector Fault Drill</strong>
-                  <span class="meta tabular" id="tutorMcpFaultStatus">Normal execution (no synthetic fault armed)</span>
-                </div>
-                <div class="tutor-mcp-fault-controls">
-                  <select id="tutorMcpFaultModeSelect" aria-label="Select MCP-Injector fault profile"></select>
-                  <button type="button" class="batch-btn" id="tutorMcpApplyFaultBtn">Apply Fault Mode</button>
-                </div>
-              </div>
-              <div class="tutor-mcp-eval-bar">
-                <select id="tutorMcpEvalSuiteSelect" aria-label="Select benchmark suite"></select>
-                <button type="button" class="primary-btn" id="tutorMcpRunEvalBtn">Run Reliability Benchmark</button>
-              </div>
-              <div class="meta tabular" id="tutorMcpEvalSummary" role="status" aria-live="polite">Run a deterministic benchmark across grounded execution, MCP-Injector faults, policy compliance, and latency overhead.</div>
-              <div class="tutor-mcp-eval-dims tabular" id="tutorMcpEvalDimensions"></div>
-              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpEvalCases"></div>
-            </div>
-            <div id="tutorMcpDesignPane" class="tutor-mcp-pane hidden" role="tabpanel" aria-labelledby="tutorMcpTabDesignBtn">
-              <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpDesignKpis"></div>
-              <div class="tutor-mcp-design-row">
-                <div class="tutor-mcp-fault-copy">
-                  <strong>Interface Granularity &amp; Schema Augmentation</strong>
-                  <span class="meta tabular" id="tutorMcpDesignStatus">Analyzing tool descriptions, schema richness, and MCP-GRANITE surface...</span>
-                </div>
-                <div class="tutor-mcp-design-controls">
-                  <select id="tutorMcpDesignProfileSelect" aria-label="Select MCP-GRANITE interface profile"></select>
-                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpDesignAugmentCheck" /> Auto-Augment Schemas</label>
-                  <button type="button" class="primary-btn" id="tutorMcpApplyDesignBtn">Apply Interface Policy</button>
-                </div>
-              </div>
-              <div class="meta tabular" id="tutorMcpProtocolCapSummary"></div>
-              <div class="tutor-mcp-design-row" id="tutorMcpProtocolExtRow">
-                <div class="tutor-mcp-fault-copy">
-                  <strong>MCP 2026-07-28 Extensions &amp; Async Tasks</strong>
-                  <span class="meta tabular" id="tutorMcpExtStatus">Stateless core ready · Async tasks polling ready · Sandboxed MCP Apps locked until attested</span>
-                </div>
-                <div class="tutor-mcp-design-controls">
-                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpAppsOptInCheck" /> Sandboxed MCP Apps (Opt-In, Attested)</label>
-                  <button type="button" class="batch-btn" id="tutorMcpRefreshTasksBtn">Refresh Tasks</button>
-                </div>
-              </div>
-              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpAsyncTaskList"></div>
-              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpDesignToolList"></div>
-            </div>
-            <div id="tutorMcpRoutingPane" class="tutor-mcp-pane hidden" role="tabpanel" aria-labelledby="tutorMcpTabRoutingBtn">
-              <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpRoutingKpis"></div>
-              <div class="tutor-mcp-design-row">
-                <div class="tutor-mcp-fault-copy">
-                  <strong>Dynamic RAG-MCP &amp; Federated Routing Policy</strong>
-                  <span class="meta tabular" id="tutorMcpRoutingStatus">Static All — exposing all active connector tools up to the 16-tool turn cap.</span>
-                </div>
-                <div class="tutor-mcp-design-controls">
-                  <select id="tutorMcpRoutingModeSelect" aria-label="Select ecosystem routing mode"></select>
-                  <select id="tutorMcpRoutingTopKSelect" aria-label="Select RAG-MCP Top-K tool limit">
-                    <option value="2">Top-2 tools</option>
-                    <option value="4">Top-4 tools</option>
-                    <option value="6" selected>Top-6 tools</option>
-                    <option value="8">Top-8 tools</option>
-                    <option value="12">Top-12 tools</option>
-                  </select>
-                  <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingDedupeCheck" /> Dedupe Collisions</label>
-                  <button type="button" class="primary-btn" id="tutorMcpApplyRoutingBtn">Apply Routing Policy</button>
-                </div>
-              </div>
-              <div class="tutor-mcp-guard-box">
-                <div class="tutor-mcp-guard-head">
-                  <strong>Live RAG-MCP Intent &amp; Resource Discovery Probe</strong>
-                  <div class="btns">
-                    <button type="button" class="batch-btn" data-route-preset="mock">Mock Review</button>
-                    <button type="button" class="batch-btn" data-route-preset="routine">Study Routine</button>
-                    <button type="button" class="batch-btn" data-route-preset="radar">Weak Radar</button>
-                  </div>
-                </div>
-                <div class="tutor-mcp-routing-probe-row">
-                  <input type="text" id="tutorMcpRouteProbeInput" placeholder="Enter turn intent (e.g., Review Quant mock scorecards and log marks)" aria-label="Turn intent query for RAG-MCP simulation" />
-                  <select id="tutorMcpRouteProbeRoleSelect" aria-label="Select target agent role">
-                    <option value="worker">Worker Thread</option>
-                    <option value="coordinator">Coordinator</option>
-                    <option value="side">/btw Side Thread</option>
-                  </select>
-                  <button type="button" class="primary-btn" id="tutorMcpRouteProbeBtn">Simulate Route</button>
-                </div>
-                <div class="meta tabular" id="tutorMcpRouteProbeSummary" role="status" aria-live="polite">Simulate an intent query to inspect cross-server RAG-MCP ranking, matched resources, and declaration token savings.</div>
-              </div>
-              <div class="tutor-mcp-eval-cases tabular" id="tutorMcpRoutingResults"></div>
-            </div>
-          </div>
           <form class="tutor-mcp-add-form hidden" id="tutorMcpAddForm">
             <div class="tutor-mcp-form-grid">
               <input type="text" id="tutorMcpNameInput" maxlength="64" placeholder="Connector Name (e.g. Anki Vault MCP)" aria-label="MCP Connector name" />
@@ -1048,150 +917,6 @@
         <div id="tasksFollowupsList"></div>
       </div>
 
-      <div id="tasksProactiveBlock">
-        <div class="duet-section-head">
-          <div>
-            <div class="section-title">Proactive Policy &amp; Prospective Memory</div>
-            <div class="duet-card-meta-line tabular" id="tasksProactiveSummaryMeta">Focus: idle · Trust: 78% · Sensitivity: 1.00x</div>
-          </div>
-          <div class="btns">
-            <select id="tasksProactivePostureSelect" aria-label="Proactive interruption posture">
-              <option value="conservative">Conservative</option>
-              <option value="balanced" selected>Balanced</option>
-              <option value="active">Active Coach</option>
-            </select>
-            <button type="button" class="batch-btn" id="tasksProactiveDndBtn" aria-pressed="false">Deep Focus: Off</button>
-            <button type="button" class="batch-btn" id="tasksProactiveEvaluateBtn">Evaluate Cues Now</button>
-            <button type="button" class="batch-btn" id="tasksProactiveNewBtn" aria-expanded="false">+ New Intention</button>
-          </div>
-        </div>
-        <div id="tasksProactiveForm" class="card hidden">
-          <div class="make-form-grid">
-            <div>
-              <label class="meta" for="tasksIntentionTitleInput"><strong>Intention Title</strong></label>
-              <input type="text" id="tasksIntentionTitleInput" maxlength="120" placeholder="e.g. Quant Ratio &amp; DI Remediation" />
-            </div>
-            <div>
-              <label class="meta" for="tasksIntentionTriggerSelect"><strong>Trigger Type</strong></label>
-              <select id="tasksIntentionTriggerSelect">
-                <option value="error_recurrence">Error Recurrence</option>
-                <option value="topic_neglect">Topic Idle Decay</option>
-                <option value="mock_dip">Mock Score Drop</option>
-                <option value="due_flashcards">SM-2 Flashcards Due</option>
-                <option value="exam_countdown">Exam Countdown</option>
-                <option value="gmail_alert">Gmail Exam / Priority Alert</option>
-                <option value="calendar_change">Calendar Schedule Change</option>
-                <option value="webhook_event">External Webhook Event</option>
-              </select>
-            </div>
-            <div>
-              <label class="meta" for="tasksIntentionSubjectInput"><strong>Subject Scope</strong></label>
-              <input type="text" id="tasksIntentionSubjectInput" maxlength="48" placeholder="Quant / Reasoning / Mixed" />
-            </div>
-            <div>
-              <label class="meta" for="tasksIntentionPatternInput"><strong>Topic Pattern (Regex/Words)</strong></label>
-              <input type="text" id="tasksIntentionPatternInput" maxlength="160" placeholder="e.g. ratio|di|percentage" />
-            </div>
-            <div>
-              <label class="meta" for="tasksIntentionThresholdInput"><strong>Threshold (Count / %ile)</strong></label>
-              <input type="number" id="tasksIntentionThresholdInput" min="1" max="100" value="2" />
-            </div>
-            <div>
-              <label class="meta" for="tasksIntentionCooldownInput"><strong>Cooldown (Hours)</strong></label>
-              <input type="number" id="tasksIntentionCooldownInput" min="1" max="168" value="12" />
-            </div>
-          </div>
-          <label class="meta" for="tasksIntentionPromptInput"><strong>Cue Action Prompt</strong></label>
-          <textarea id="tasksIntentionPromptInput" rows="2" placeholder="What drill or review should trigger when cue conditions align?"></textarea>
-          <div class="duet-form-foot">
-            <span class="meta hidden" id="tasksProactiveFormNotice" role="status" aria-live="polite"></span>
-            <div class="btns">
-              <button type="button" class="batch-btn" id="tasksIntentionReplayDraftBtn">Replay History</button>
-              <button type="button" class="batch-btn" id="tasksIntentionCancelBtn">Cancel</button>
-              <button type="button" class="good-btn" id="tasksIntentionSaveBtn">Save Intention</button>
-            </div>
-          </div>
-        </div>
-        <div id="tasksProactiveIntentionsList"></div>
-        <div class="section-title proactive-audit-heading">POSDP Intervention &amp; Abstention Audit</div>
-        <div id="tasksProactiveAuditList"></div>
-
-        <div class="duet-section-head ingest-section-head">
-          <div>
-            <div class="section-title">Server Event Ingestion &amp; Webhooks</div>
-            <div class="duet-card-meta-line tabular" id="tasksIngestSummaryMeta">Telemetry: not synced · Sources: 0 · Events: 0</div>
-          </div>
-          <div class="btns">
-            <button type="button" class="batch-btn" id="tasksIngestSyncBtn">Sync Events Now</button>
-            <button type="button" class="batch-btn" id="tasksWebhookNewBtn" aria-expanded="false">+ Add Webhook Source</button>
-          </div>
-        </div>
-        <div id="tasksWebhookForm" class="card hidden">
-          <div class="make-form-grid">
-            <div>
-              <label class="meta" for="tasksWebhookLabelInput"><strong>Source Label</strong></label>
-              <input type="text" id="tasksWebhookLabelInput" maxlength="80" placeholder="e.g. Mock Portal / Exam Scraper" />
-            </div>
-            <div>
-              <label class="meta" for="tasksWebhookSubjectInput"><strong>Subject Scope</strong></label>
-              <input type="text" id="tasksWebhookSubjectInput" maxlength="48" placeholder="Quant / CA / General" />
-            </div>
-            <div>
-              <label class="meta" for="tasksWebhookPrioritySelect"><strong>Default Priority</strong></label>
-              <select id="tasksWebhookPrioritySelect">
-                <option value="normal" selected>Normal</option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
-                <option value="low">Low</option>
-              </select>
-            </div>
-            <div>
-              <label class="meta" for="tasksWebhookRoutineSelect"><strong>Target Triage Routine</strong></label>
-              <select id="tasksWebhookRoutineSelect">
-                <option value="">None (Outbox / Alert Only)</option>
-              </select>
-            </div>
-          </div>
-          <label class="ingest-checkbox-row" for="tasksWebhookAutoTriageChk">
-            <input type="checkbox" id="tasksWebhookAutoTriageChk" />
-            <span>Automatically trigger the selected routine when an event passes POSDP</span>
-          </label>
-          <div class="duet-form-foot">
-            <span class="meta hidden" id="tasksWebhookFormNotice" role="status" aria-live="polite"></span>
-            <div class="btns">
-              <button type="button" class="batch-btn" id="tasksWebhookCancelBtn">Cancel</button>
-              <button type="button" class="good-btn" id="tasksWebhookSaveBtn">Create Webhook</button>
-            </div>
-          </div>
-        </div>
-        <div id="tasksWebhookSecretBanner" class="card ingest-secret-banner hidden" aria-live="polite">
-          <div class="row proactive-card-row">
-            <div class="proactive-card-main">
-              <strong>Webhook Endpoint Created (Copy Secret Now)</strong>
-              <div class="meta proactive-card-sub">Shown once only. Send <code>Authorization: Bearer &lt;secret&gt;</code> or <code>X-Webhook-Secret</code> to ingest events.</div>
-              <div class="ingest-secret-lines tabular">
-                <div><span class="meta">URL:</span> <code id="tasksWebhookSecretUrl"></code></div>
-                <div><span class="meta">Secret:</span> <code id="tasksWebhookSecretValue"></code></div>
-              </div>
-            </div>
-            <div class="btns">
-              <button type="button" class="batch-btn" id="tasksWebhookCopySecretBtn">Copy Curl / Secret</button>
-              <button type="button" class="batch-btn" id="tasksWebhookDismissSecretBtn">Dismiss</button>
-            </div>
-          </div>
-        </div>
-        <div class="ingest-columns">
-          <div>
-            <div class="meta ingest-subhead"><strong>Ingestion Cursors &amp; Webhook Sources</strong></div>
-            <div id="tasksIngestSourcesList"></div>
-          </div>
-          <div>
-            <div class="meta ingest-subhead"><strong>Recent Ingested Events</strong></div>
-            <div id="tasksIngestEventsList"></div>
-          </div>
-        </div>
-      </div>
-
       <div id="tasksStandingRulesBlock">
         <div class="duet-section-head">
           <div>
@@ -1229,7 +954,7 @@
             <button type="button" class="seg-btn active" data-standing-filter="all" role="tab" aria-selected="true">All</button>
             <button type="button" class="seg-btn" data-standing-filter="active" role="tab" aria-selected="false">Active</button>
             <button type="button" class="seg-btn" data-standing-filter="paused" role="tab" aria-selected="false">Paused</button>
-            <button type="button" class="seg-btn" data-standing-filter="locked" role="tab" aria-selected="false">Locked Categories</button>
+            <button type="button" class="seg-btn" id="tasksOpenSecurityInspectorBtn">Security Inspector...</button>
           </div>
           <input type="text" id="tasksStandingSearchInput" class="standing-search-input" maxlength="120" placeholder="Search tool, scope, or label..." aria-label="Search standing rules" />
         </div>
@@ -1287,14 +1012,6 @@
         </div>
 
         <div id="tasksStandingRulesList"></div>
-        <div id="tasksStandingLockedWrap">
-          <div class="section-title standing-sub-heading">Non-Overridable Hard-Blocked Categories</div>
-          <div id="tasksStandingLockedList" class="standing-locked-grid"></div>
-        </div>
-        <div id="tasksStandingAuditWrap">
-          <div class="section-title standing-sub-heading">Recent Standing Rule Audit Trail</div>
-          <div id="tasksStandingAuditList"></div>
-        </div>
       </div>
 
       <div id="tasksAlertsBlock">
@@ -1482,14 +1199,6 @@
       </div>
       <div class="tabs" id="docSearchSubjTabs"></div>
       <div class="tabs" id="docSearchTopicTabs"></div>
-      <div class="qbat-search-strip" id="qbatSearchStrip">
-        <div class="segmented" role="group" aria-label="Search query budget mode">
-          <button type="button" class="seg-btn active" data-qbat-mode="auto" aria-pressed="true">QBAT Auto</button>
-          <button type="button" class="seg-btn" data-qbat-mode="performance" aria-pressed="false">Performance</button>
-          <button type="button" class="seg-btn" data-qbat-mode="consistency" aria-pressed="false">Consistency</button>
-        </div>
-        <span class="meta tabular" id="qbatSearchHardnessMeta">Auto Consistency for search · D1/σ evaluated per query</span>
-      </div>
       <div class="meta" id="searchStatusLine" style="margin-bottom:8px;"></div>
       <div id="smartBundleBanner" class="hidden"></div>
       <div id="docSearchRoot"></div>
@@ -2053,6 +1762,379 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <aside class="auth-modal-backdrop hidden" id="advancedInspectorDrawer" role="dialog" aria-modal="true" aria-labelledby="inspectorDrawerTitle">
+    <div class="auth-modal-card inspector-drawer-card">
+      <div class="tutor-panel-head" style="padding-bottom:10px;border-bottom:1px solid var(--border);margin-bottom:10px;">
+        <div>
+          <strong id="inspectorDrawerTitle">Advanced Diagnostics &amp; Policy Inspector</strong>
+          <div class="meta">POSDP proactivity, ShieldMCP &amp; AttestMCP security, QBAT autotuner, and MCP connector reliability.</div>
+        </div>
+        <button type="button" class="batch-btn" id="inspectorCloseBtn">Done</button>
+      </div>
+
+      <div class="segmented inspector-tab-bar" id="inspectorTabBar" role="tablist" aria-label="Advanced Inspector sections">
+        <button type="button" class="seg-btn active" id="inspectorTabProactivity" role="tab" aria-selected="true" data-inspector-tab="proactivity">Proactivity &amp; Ingestion</button>
+        <button type="button" class="seg-btn" id="inspectorTabSecurity" role="tab" aria-selected="false" data-inspector-tab="security">Security &amp; Trust</button>
+        <button type="button" class="seg-btn" id="inspectorTabRetrieval" role="tab" aria-selected="false" data-inspector-tab="retrieval">Retrieval &amp; QBAT</button>
+        <button type="button" class="seg-btn" id="inspectorTabConnectors" role="tab" aria-selected="false" data-inspector-tab="connectors">Connectors &amp; Routing</button>
+      </div>
+
+      <div class="inspector-conn-bar hidden" id="inspectorConnectorSelectWrap">
+        <label class="meta" for="inspectorMcpConnectorSelect"><strong>Inspected Connector:</strong></label>
+        <select id="inspectorMcpConnectorSelect" aria-label="Select MCP connector to inspect"></select>
+      </div>
+
+      <div id="inspectorPaneProactivity" class="inspector-pane" role="tabpanel" aria-labelledby="inspectorTabProactivity">
+        <div id="tasksProactiveBlock">
+          <div class="duet-section-head">
+            <div>
+              <div class="section-title" style="margin-top:4px;">Proactive Policy &amp; Prospective Memory</div>
+              <div class="duet-card-meta-line tabular" id="tasksProactiveSummaryMeta">Focus: idle · Trust: 78% · Sensitivity: 1.00x</div>
+            </div>
+            <div class="btns">
+              <select id="tasksProactivePostureSelect" aria-label="Proactive interruption posture">
+                <option value="conservative">Conservative</option>
+                <option value="balanced" selected>Balanced</option>
+                <option value="active">Active Coach</option>
+              </select>
+              <button type="button" class="batch-btn" id="tasksProactiveDndBtn" aria-pressed="false">Deep Focus: Off</button>
+              <button type="button" class="batch-btn" id="tasksProactiveEvaluateBtn">Evaluate Cues Now</button>
+              <button type="button" class="batch-btn" id="tasksProactiveNewBtn" aria-expanded="false">+ New Intention</button>
+            </div>
+          </div>
+          <div id="tasksProactiveForm" class="card hidden">
+            <div class="make-form-grid">
+              <div>
+                <label class="meta" for="tasksIntentionTitleInput"><strong>Intention Title</strong></label>
+                <input type="text" id="tasksIntentionTitleInput" maxlength="120" placeholder="e.g. Quant Ratio &amp; DI Remediation" />
+              </div>
+              <div>
+                <label class="meta" for="tasksIntentionTriggerSelect"><strong>Trigger Type</strong></label>
+                <select id="tasksIntentionTriggerSelect">
+                  <option value="error_recurrence">Error Recurrence</option>
+                  <option value="topic_neglect">Topic Idle Decay</option>
+                  <option value="mock_dip">Mock Score Drop</option>
+                  <option value="due_flashcards">SM-2 Flashcards Due</option>
+                  <option value="exam_countdown">Exam Countdown</option>
+                  <option value="gmail_alert">Gmail Exam / Priority Alert</option>
+                  <option value="calendar_change">Calendar Schedule Change</option>
+                  <option value="webhook_event">External Webhook Event</option>
+                </select>
+              </div>
+              <div>
+                <label class="meta" for="tasksIntentionSubjectInput"><strong>Subject Scope</strong></label>
+                <input type="text" id="tasksIntentionSubjectInput" maxlength="48" placeholder="Quant / Reasoning / Mixed" />
+              </div>
+              <div>
+                <label class="meta" for="tasksIntentionPatternInput"><strong>Topic Pattern (Regex/Words)</strong></label>
+                <input type="text" id="tasksIntentionPatternInput" maxlength="160" placeholder="e.g. ratio|di|percentage" />
+              </div>
+              <div>
+                <label class="meta" for="tasksIntentionThresholdInput"><strong>Threshold (Count / %ile)</strong></label>
+                <input type="number" id="tasksIntentionThresholdInput" min="1" max="100" value="2" />
+              </div>
+              <div>
+                <label class="meta" for="tasksIntentionCooldownInput"><strong>Cooldown (Hours)</strong></label>
+                <input type="number" id="tasksIntentionCooldownInput" min="1" max="168" value="12" />
+              </div>
+            </div>
+            <label class="meta" for="tasksIntentionPromptInput"><strong>Cue Action Prompt</strong></label>
+            <textarea id="tasksIntentionPromptInput" rows="2" placeholder="What drill or review should trigger when cue conditions align?"></textarea>
+            <div class="duet-form-foot">
+              <span class="meta hidden" id="tasksProactiveFormNotice" role="status" aria-live="polite"></span>
+              <div class="btns">
+                <button type="button" class="batch-btn" id="tasksIntentionReplayDraftBtn">Replay History</button>
+                <button type="button" class="batch-btn" id="tasksIntentionCancelBtn">Cancel</button>
+                <button type="button" class="good-btn" id="tasksIntentionSaveBtn">Save Intention</button>
+              </div>
+            </div>
+          </div>
+          <div id="tasksProactiveIntentionsList"></div>
+          <div class="section-title proactive-audit-heading">POSDP Intervention &amp; Abstention Audit</div>
+          <div id="tasksProactiveAuditList"></div>
+
+          <div class="duet-section-head ingest-section-head">
+            <div>
+              <div class="section-title">Server Event Ingestion &amp; Webhooks</div>
+              <div class="duet-card-meta-line tabular" id="tasksIngestSummaryMeta">Telemetry: not synced · Sources: 0 · Events: 0</div>
+            </div>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="tasksIngestSyncBtn">Sync Events Now</button>
+              <button type="button" class="batch-btn" id="tasksWebhookNewBtn" aria-expanded="false">+ Add Webhook Source</button>
+            </div>
+          </div>
+          <div id="tasksWebhookForm" class="card hidden">
+            <div class="make-form-grid">
+              <div>
+                <label class="meta" for="tasksWebhookLabelInput"><strong>Source Label</strong></label>
+                <input type="text" id="tasksWebhookLabelInput" maxlength="80" placeholder="e.g. Mock Portal / Exam Scraper" />
+              </div>
+              <div>
+                <label class="meta" for="tasksWebhookSubjectInput"><strong>Subject Scope</strong></label>
+                <input type="text" id="tasksWebhookSubjectInput" maxlength="48" placeholder="Quant / CA / General" />
+              </div>
+              <div>
+                <label class="meta" for="tasksWebhookPrioritySelect"><strong>Default Priority</strong></label>
+                <select id="tasksWebhookPrioritySelect">
+                  <option value="normal" selected>Normal</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                  <option value="low">Low</option>
+                </select>
+              </div>
+              <div>
+                <label class="meta" for="tasksWebhookRoutineSelect"><strong>Target Triage Routine</strong></label>
+                <select id="tasksWebhookRoutineSelect">
+                  <option value="">None (Outbox / Alert Only)</option>
+                </select>
+              </div>
+            </div>
+            <label class="ingest-checkbox-row" for="tasksWebhookAutoTriageChk">
+              <input type="checkbox" id="tasksWebhookAutoTriageChk" />
+              <span>Automatically trigger the selected routine when an event passes POSDP</span>
+            </label>
+            <div class="duet-form-foot">
+              <span class="meta hidden" id="tasksWebhookFormNotice" role="status" aria-live="polite"></span>
+              <div class="btns">
+                <button type="button" class="batch-btn" id="tasksWebhookCancelBtn">Cancel</button>
+                <button type="button" class="good-btn" id="tasksWebhookSaveBtn">Create Webhook</button>
+              </div>
+            </div>
+          </div>
+          <div id="tasksWebhookSecretBanner" class="card ingest-secret-banner hidden" aria-live="polite">
+            <div class="row proactive-card-row">
+              <div class="proactive-card-main">
+                <strong>Webhook Endpoint Created (Copy Secret Now)</strong>
+                <div class="meta proactive-card-sub">Shown once only. Send <code>Authorization: Bearer &lt;secret&gt;</code> or <code>X-Webhook-Secret</code> to ingest events.</div>
+                <div class="ingest-secret-lines tabular">
+                  <div><span class="meta">URL:</span> <code id="tasksWebhookSecretUrl"></code></div>
+                  <div><span class="meta">Secret:</span> <code id="tasksWebhookSecretValue"></code></div>
+                </div>
+              </div>
+              <div class="btns">
+                <button type="button" class="batch-btn" id="tasksWebhookCopySecretBtn">Copy Curl / Secret</button>
+                <button type="button" class="batch-btn" id="tasksWebhookDismissSecretBtn">Dismiss</button>
+              </div>
+            </div>
+          </div>
+          <div class="ingest-columns">
+            <div>
+              <div class="meta ingest-subhead"><strong>Ingestion Cursors &amp; Webhook Sources</strong></div>
+              <div id="tasksIngestSourcesList"></div>
+            </div>
+            <div>
+              <div class="meta ingest-subhead"><strong>Recent Ingested Events</strong></div>
+              <div id="tasksIngestEventsList"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="inspectorPaneSecurity" class="inspector-pane hidden" role="tabpanel" aria-labelledby="inspectorTabSecurity">
+        <div class="meta tabular" id="tutorMcpSecuritySummary" style="margin-bottom:8px;"></div>
+        <div class="tutor-mcp-inspector-head">
+          <div>
+            <strong id="tutorMcpInspectorTitle">Connector Security Audit</strong>
+            <div class="meta tabular" id="tutorMcpInspectorMeta"></div>
+          </div>
+          <div class="btns">
+            <button type="button" class="good-btn hidden" id="tutorMcpInspectorAttestBtn">Trust Manifest</button>
+          </div>
+        </div>
+        <div id="tutorMcpSecurityPane" class="tutor-mcp-pane">
+          <div class="tutor-mcp-inspector-findings" id="tutorMcpInspectorFindings"></div>
+          <div class="tutor-mcp-inspector-tools" id="tutorMcpInspectorTools"></div>
+          <div class="tutor-mcp-guard-box">
+            <div class="tutor-mcp-guard-head">
+              <strong>Pre-Call Guard Check (ShieldMCP &amp; Intent-Bound Auth)</strong>
+              <div class="btns">
+                <button type="button" class="batch-btn" data-guard-preset="clean">Clean Args</button>
+                <button type="button" class="batch-btn" data-guard-preset="traversal">Path Traversal Probe</button>
+                <button type="button" class="batch-btn" data-guard-preset="secret">API Key Leak Probe</button>
+              </div>
+            </div>
+            <div class="tutor-mcp-guard-grid">
+              <select id="tutorMcpGuardToolSelect" aria-label="Select MCP tool for guard check"></select>
+              <input type="text" id="tutorMcpGuardIntentInput" placeholder="User turn intent (e.g., Summarize RBI notice)" aria-label="User turn intent" />
+              <label class="checkbox-label"><input type="checkbox" id="tutorMcpGuardTaintedCheck" /> Tainted external context</label>
+            </div>
+            <textarea id="tutorMcpGuardArgsInput" rows="2" aria-label="Tool call JSON arguments" placeholder='{"subject": "Quant"}'></textarea>
+            <div class="tutor-mcp-guard-foot">
+              <div class="meta tabular" id="tutorMcpGuardResult" role="status" aria-live="polite">Select a tool and arguments to verify ShieldMCP, DLP, AttestMCP, and SEMFW rules.</div>
+              <div class="btns">
+                <button type="button" class="batch-btn" id="tutorMcpOpenStandingRulesBtn">Standing Rules</button>
+                <button type="button" class="primary-btn" id="tutorMcpGuardRunBtn">Run Guard Check</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="tasksStandingLockedWrap">
+          <div class="section-title standing-sub-heading">Non-Overridable Hard-Blocked Categories</div>
+          <div id="tasksStandingLockedList" class="standing-locked-grid"></div>
+        </div>
+        <div id="tasksStandingAuditWrap">
+          <div class="section-title standing-sub-heading">Recent Standing Rule Audit Trail</div>
+          <div id="tasksStandingAuditList"></div>
+        </div>
+      </div>
+
+      <div id="inspectorPaneRetrieval" class="inspector-pane hidden" role="tabpanel" aria-labelledby="inspectorTabRetrieval">
+        <div class="qbat-routing-section" id="qbatRoutingSection" style="margin-top:0;padding-top:0;border-top:none;">
+          <div class="qbat-section-head">
+            <div>
+              <strong>Query-Aware Budget Autotuner (QBAT)</strong>
+              <div class="meta tabular" id="qbatFormulaSummary">Perf: 1.50 + 0.75·(D1/σ)^0.95 · Cons: 2.20 + 1.05·(D1/σ)^1.00</div>
+            </div>
+            <div class="qbat-controls-row">
+              <div class="segmented" role="group" aria-label="QBAT budgeting mode">
+                <button type="button" class="seg-btn active" data-qbat-mode="auto" id="qbatModeAutoBtn" aria-pressed="true">Auto</button>
+                <button type="button" class="seg-btn" data-qbat-mode="performance" id="qbatModePerfBtn" aria-pressed="false">Performance</button>
+                <button type="button" class="seg-btn" data-qbat-mode="consistency" id="qbatModeConsBtn" aria-pressed="false">Consistency</button>
+              </div>
+              <select id="qbatTargetRecallSelect" aria-label="QBAT target recall threshold">
+                <option value="0.85">Recall 0.85</option>
+                <option value="0.90">Recall 0.90</option>
+                <option value="0.95" selected>Recall 0.95</option>
+                <option value="0.99">Recall 0.99</option>
+              </select>
+            </div>
+          </div>
+          <div class="qbat-calibrator-bar">
+            <div class="meta tabular" id="qbatDriftStatus">Nominal · Ready for 48-query DP sample calibration</div>
+            <div class="btns">
+              <button type="button" class="good-btn" id="qbatRunCalibrateBtn">Run Sample Calibration</button>
+              <button type="button" class="batch-btn" id="qbatResetCalibrateBtn">Reset Presets</button>
+            </div>
+          </div>
+          <div class="qbat-cal-table-wrap" id="qbatCalibrationTableWrap"></div>
+        </div>
+        <div class="qbat-search-strip" id="qbatSearchStrip" style="margin-top:12px;">
+          <div class="segmented" role="group" aria-label="Search query budget mode">
+            <button type="button" class="seg-btn active" data-qbat-mode="auto" aria-pressed="true">QBAT Auto</button>
+            <button type="button" class="seg-btn" data-qbat-mode="performance" aria-pressed="false">Performance</button>
+            <button type="button" class="seg-btn" data-qbat-mode="consistency" aria-pressed="false">Consistency</button>
+          </div>
+          <span class="meta tabular" id="qbatSearchHardnessMeta">Auto Consistency for search · D1/σ evaluated per query</span>
+        </div>
+      </div>
+
+      <div id="inspectorPaneConnectors" class="inspector-pane hidden" role="tabpanel" aria-labelledby="inspectorTabConnectors">
+        <div class="seg-control tutor-mcp-inspector-tabs" role="tablist" aria-label="Connector inspector view">
+          <button type="button" class="seg-btn active" id="tutorMcpTabReliabilityBtn" role="tab" aria-selected="true" data-mcp-tab="reliability">Reliability &amp; Benchmarks</button>
+          <button type="button" class="seg-btn" id="tutorMcpTabDesignBtn" role="tab" aria-selected="false" data-mcp-tab="design">Tool Design &amp; Protocol</button>
+          <button type="button" class="seg-btn" id="tutorMcpTabRoutingBtn" role="tab" aria-selected="false" data-mcp-tab="routing">Discovery &amp; Routing</button>
+        </div>
+        <div id="tutorMcpReliabilityPane" class="tutor-mcp-pane" role="tabpanel" aria-labelledby="tutorMcpTabReliabilityBtn">
+          <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpTelemetryGrid"></div>
+          <div class="tutor-mcp-fault-row">
+            <div class="tutor-mcp-fault-copy">
+              <strong>MCP-Injector Fault Drill</strong>
+              <span class="meta tabular" id="tutorMcpFaultStatus">Normal execution (no synthetic fault armed)</span>
+            </div>
+            <div class="tutor-mcp-fault-controls">
+              <select id="tutorMcpFaultModeSelect" aria-label="Select MCP-Injector fault profile"></select>
+              <button type="button" class="batch-btn" id="tutorMcpApplyFaultBtn">Apply Fault Mode</button>
+            </div>
+          </div>
+          <div class="tutor-mcp-eval-bar">
+            <select id="tutorMcpEvalSuiteSelect" aria-label="Select benchmark suite"></select>
+            <button type="button" class="primary-btn" id="tutorMcpRunEvalBtn">Run Reliability Benchmark</button>
+          </div>
+          <div class="meta tabular" id="tutorMcpEvalSummary" role="status" aria-live="polite">Run a deterministic benchmark across grounded execution, MCP-Injector faults, policy compliance, and latency overhead.</div>
+          <div class="tutor-mcp-eval-dims tabular" id="tutorMcpEvalDimensions"></div>
+          <div class="tutor-mcp-eval-cases tabular" id="tutorMcpEvalCases"></div>
+        </div>
+        <div id="tutorMcpDesignPane" class="tutor-mcp-pane hidden" role="tabpanel" aria-labelledby="tutorMcpTabDesignBtn">
+          <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpDesignKpis"></div>
+          <div class="tutor-mcp-design-row">
+            <div class="tutor-mcp-fault-copy">
+              <strong>Interface Granularity &amp; Schema Augmentation</strong>
+              <span class="meta tabular" id="tutorMcpDesignStatus">Analyzing tool descriptions, schema richness, and MCP-GRANITE surface...</span>
+            </div>
+            <div class="tutor-mcp-design-controls">
+              <select id="tutorMcpDesignProfileSelect" aria-label="Select MCP-GRANITE interface profile"></select>
+              <label class="checkbox-label"><input type="checkbox" id="tutorMcpDesignAugmentCheck" /> Auto-Augment Schemas</label>
+              <button type="button" class="primary-btn" id="tutorMcpApplyDesignBtn">Apply Interface Policy</button>
+            </div>
+          </div>
+          <div class="meta tabular" id="tutorMcpProtocolCapSummary"></div>
+          <div class="tutor-mcp-design-row" id="tutorMcpProtocolExtRow">
+            <div class="tutor-mcp-fault-copy">
+              <strong>MCP 2026-07-28 Extensions &amp; Async Tasks</strong>
+              <span class="meta tabular" id="tutorMcpExtStatus">Stateless core ready · Async tasks polling ready · Sandboxed MCP Apps locked until attested</span>
+            </div>
+            <div class="tutor-mcp-design-controls">
+              <label class="checkbox-label"><input type="checkbox" id="tutorMcpAppsOptInCheck" /> Sandboxed MCP Apps (Opt-In, Attested)</label>
+              <button type="button" class="batch-btn" id="tutorMcpRefreshTasksBtn">Refresh Tasks</button>
+            </div>
+          </div>
+          <div class="tutor-mcp-eval-cases tabular" id="tutorMcpAsyncTaskList"></div>
+          <div class="tutor-mcp-eval-cases tabular" id="tutorMcpDesignToolList"></div>
+        </div>
+        <div id="tutorMcpRoutingPane" class="tutor-mcp-pane hidden" role="tabpanel" aria-labelledby="tutorMcpTabRoutingBtn">
+          <div class="tutor-mcp-telemetry-grid tabular" id="tutorMcpRoutingKpis"></div>
+          <div class="tutor-mcp-design-row">
+            <div class="tutor-mcp-fault-copy">
+              <strong>Dynamic RAG-MCP &amp; Federated Routing Policy</strong>
+              <span class="meta tabular" id="tutorMcpRoutingStatus">Static All — exposing all active connector tools up to the 16-tool turn cap.</span>
+            </div>
+            <div class="tutor-mcp-design-controls">
+              <select id="tutorMcpRoutingModeSelect" aria-label="Select ecosystem routing mode"></select>
+              <select id="tutorMcpRoutingTopKSelect" aria-label="Select RAG-MCP Top-K tool limit">
+                <option value="2">Top-2 tools</option>
+                <option value="4">Top-4 tools</option>
+                <option value="6" selected>Top-6 tools</option>
+                <option value="8">Top-8 tools</option>
+                <option value="12">Top-12 tools</option>
+              </select>
+              <label class="checkbox-label"><input type="checkbox" id="tutorMcpRoutingDedupeCheck" /> Dedupe Collisions</label>
+              <button type="button" class="primary-btn" id="tutorMcpApplyRoutingBtn">Apply Routing Policy</button>
+            </div>
+          </div>
+          <div class="tutor-mcp-guard-box">
+            <div class="tutor-mcp-guard-head">
+              <strong>Live RAG-MCP Intent &amp; Resource Discovery Probe</strong>
+              <div class="btns">
+                <button type="button" class="batch-btn" data-route-preset="mock">Mock Review</button>
+                <button type="button" class="batch-btn" data-route-preset="routine">Study Routine</button>
+                <button type="button" class="batch-btn" data-route-preset="radar">Weak Radar</button>
+              </div>
+            </div>
+            <div class="tutor-mcp-routing-probe-row">
+              <input type="text" id="tutorMcpRouteProbeInput" placeholder="Enter turn intent (e.g., Review Quant mock scorecards and log marks)" aria-label="Turn intent query for RAG-MCP simulation" />
+              <select id="tutorMcpRouteProbeRoleSelect" aria-label="Select target agent role">
+                <option value="worker">Worker Thread</option>
+                <option value="coordinator">Coordinator</option>
+                <option value="side">/btw Side Thread</option>
+              </select>
+              <button type="button" class="primary-btn" id="tutorMcpRouteProbeBtn">Simulate Route</button>
+            </div>
+            <div class="meta tabular" id="tutorMcpRouteProbeSummary" role="status" aria-live="polite">Simulate an intent query to inspect cross-server RAG-MCP ranking, matched resources, and declaration token savings.</div>
+          </div>
+          <div class="tutor-mcp-eval-cases tabular" id="tutorMcpRoutingResults"></div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Primary mobile navigation">
+    <button type="button" class="mobile-nav-btn active" data-mode="home">Home</button>
+    <button type="button" class="mobile-nav-btn" data-mode="packs">Packs</button>
+    <button type="button" class="mobile-nav-btn" data-mode="studio">Studio</button>
+    <button type="button" class="mobile-nav-btn" id="mobileNavMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="navMoreMenu">More &#9662;</button>
+  </nav>
+
+  <div class="nav-more-menu hidden" id="navMoreMenu" role="menu" aria-label="Additional study tools">
+    <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="make" role="menuitem">Make</button>
+    <button type="button" class="nav-more-item" data-mode="tasks" id="navTasksBtn" role="menuitem">Tasks</button>
+    <button type="button" class="nav-more-item" data-mode="search" role="menuitem">Search</button>
+    <button type="button" class="nav-more-item" data-mode="semantic" role="menuitem">Clusters</button>
+    <button type="button" class="nav-more-item" data-mode="journey" role="menuitem">Journey</button>
+    <button type="button" class="nav-more-item" data-mode="audio" role="menuitem">Audio</button>
+    <button type="button" class="nav-more-item" data-mode="keys" id="navKeysBtn" role="menuitem">Keys</button>
+    <button type="button" class="nav-more-item nav-more-divider" id="navOpenInspectorBtn" role="menuitem">Advanced Inspector...</button>
   </div>
 
   <div class="bar" id="mixBar">

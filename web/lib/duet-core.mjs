@@ -1679,4 +1679,149 @@ export function validateLocalNodeCommand(commandInput = '', { allowDangerous = f
   };
 }
 
+// ---------------------------------------------------------------------------
+// Scoped Web Push Action Tokens & Approval Notification Payloads
+// ---------------------------------------------------------------------------
 
+export const DEFAULT_PUSH_ACTION_TTL_MS = 15 * 60 * 1000;
+
+export async function createPushActionToken(
+  payload = {},
+  secretInput,
+  ttlMs = DEFAULT_PUSH_ACTION_TTL_MS,
+  nowMs = Date.now()
+) {
+  const jobId = String(payload?.jobId || '').trim().slice(0, 80);
+  if (!jobId) throw new Error('Push action token requires jobId.');
+  const body = {
+    kind: 'push_action',
+    jti: String(payload?.jti || randomTokenBase64Url(16)).slice(0, 64),
+    jobId,
+    approvalId: String(payload?.approvalId || '').trim().slice(0, 80),
+    runId: String(payload?.runId || '').trim().slice(0, 80),
+    threadId: String(payload?.threadId || '').trim().slice(0, 80),
+    iat: Number(nowMs),
+    exp: Number(nowMs) + Math.max(30_000, Number(ttlMs || DEFAULT_PUSH_ACTION_TTL_MS)),
+  };
+  const encodedPayload = bytesToBase64Url(utf8ToBytes(JSON.stringify(body)));
+  const key = await importHmacKey(secretInput);
+  const sig = await globalThis.crypto.subtle.sign('HMAC', key, utf8ToBytes(encodedPayload));
+  return `${encodedPayload}.${bytesToBase64Url(new Uint8Array(sig))}`;
+}
+
+export async function verifyPushActionToken(
+  token,
+  secretInput,
+  { expectedJobId = '', expectedApprovalId = '', nowMs = Date.now() } = {}
+) {
+  const raw = String(token || '').trim();
+  const dot = raw.indexOf('.');
+  if (dot <= 0 || dot >= raw.length - 1) {
+    return { ok: false, reason: 'malformed' };
+  }
+  const encodedPayload = raw.slice(0, dot);
+  const encodedSig = raw.slice(dot + 1);
+  if (!encodedPayload || !encodedSig || encodedSig.includes('.')) {
+    return { ok: false, reason: 'malformed' };
+  }
+  try {
+    const key = await importHmacKey(secretInput);
+    const sigBytes = base64UrlToBytes(encodedSig);
+    const valid = await globalThis.crypto.subtle.verify(
+      'HMAC',
+      key,
+      sigBytes,
+      utf8ToBytes(encodedPayload)
+    );
+    if (!valid) return { ok: false, reason: 'invalid_signature' };
+    const parsed = JSON.parse(bytesToUtf8(base64UrlToBytes(encodedPayload)));
+    if (!parsed || typeof parsed !== 'object' || parsed.kind !== 'push_action' || !parsed.jti || !parsed.jobId) {
+      return { ok: false, reason: 'invalid_payload' };
+    }
+    if (!Number.isFinite(parsed.exp) || parsed.exp <= Number(nowMs)) {
+      return { ok: false, reason: 'expired' };
+    }
+    const cleanExpJob = String(expectedJobId || '').trim();
+    if (cleanExpJob && parsed.jobId !== cleanExpJob) {
+      return { ok: false, reason: 'job_mismatch' };
+    }
+    const cleanExpAppr = String(expectedApprovalId || '').trim();
+    if (cleanExpAppr && String(parsed.approvalId || '').trim() !== cleanExpAppr) {
+      return { ok: false, reason: 'approval_mismatch' };
+    }
+    return { ok: true, payload: parsed };
+  } catch {
+    return { ok: false, reason: 'invalid_token' };
+  }
+}
+
+export function doesApprovalRequireInput(pendingAction = null, approval = null) {
+  const act = pendingAction && typeof pendingAction === 'object' ? pendingAction : {};
+  const appr = approval && typeof approval === 'object' ? approval : {};
+  const kind = String(act.kind || '').toLowerCase();
+  if (kind === 'browser_takeover' || kind === 'sandbox_browser_exec') return true;
+  if (String(act.category || '').toLowerCase() === 'sandbox' || act.isClientSandbox === true) return true;
+  if (act.dlpWarning || act.hardBlocked || act.requiresInput === true || appr.requiresInput === true) return true;
+  const reqFields = Array.isArray(act.inputSchema?.required) ? act.inputSchema.required : [];
+  if (reqFields.length > 0) {
+    const args = act.args && typeof act.args === 'object' ? act.args : {};
+    for (const field of reqFields) {
+      const val = args[field];
+      if (val === undefined || val === null || val === '') {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function buildApprovalPushPayload({
+  title = 'Approval Needed',
+  body = 'Review pending write action.',
+  jobId = '',
+  approvalId = '',
+  runId = '',
+  threadId = '',
+  toolName = '',
+  summary = '',
+  pendingToolAction = null,
+  approval = null,
+  actionToken = '',
+  resolveUrl = '',
+  defaultUrl = '',
+} = {}) {
+  const act = pendingToolAction && typeof pendingToolAction === 'object' ? pendingToolAction : {};
+  const cleanJobId = String(jobId || act.jobId || '').trim().slice(0, 80);
+  const cleanApprovalId = String(approvalId || act.approvalId || '').trim().slice(0, 80);
+  const cleanThreadId = String(threadId || '').trim().slice(0, 80);
+  const cleanRunId = String(runId || act.runId || '').trim().slice(0, 80);
+  const cleanToolName = String(toolName || act.rawToolName || act.toolName || '').trim().slice(0, 120);
+  const requiresInput = doesApprovalRequireInput(act, approval);
+  const focusKey = cleanApprovalId || cleanJobId;
+  const fallbackUrl =
+    defaultUrl ||
+    (focusKey
+      ? `/?mode=home&focusApproval=${encodeURIComponent(focusKey)}${cleanThreadId ? `&thread=${encodeURIComponent(cleanThreadId)}` : ''}`
+      : '/?mode=home');
+
+  return {
+    title: String(title || 'Approval Needed').slice(0, 140),
+    body: String(body || summary || act.summary || 'Review pending write action.').slice(0, 400),
+    kind: 'worker_waiting',
+    threadId: cleanThreadId,
+    jobId: cleanJobId,
+    approvalId: cleanApprovalId,
+    runId: cleanRunId,
+    toolName: cleanToolName,
+    requiresInput,
+    url: fallbackUrl,
+    resolveUrl: resolveUrl || (cleanJobId ? `/api/project/jobs/${encodeURIComponent(cleanJobId)}/resolve-tool` : ''),
+    ...(actionToken ? { actionToken: String(actionToken) } : {}),
+    actions: cleanJobId
+      ? [
+          { action: 'approve', title: requiresInput ? 'Review & Approve' : 'Approve' },
+          { action: 'deny', title: 'Deny' },
+        ]
+      : [],
+  };
+}
