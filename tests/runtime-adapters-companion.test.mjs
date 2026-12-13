@@ -49,6 +49,25 @@ test('selectSandboxRuntimeAdapter routes Free-tier Workers to CompanionNodeRunti
     hasDockerOrLocalServer: true,
   });
   assert.equal(expiredFallback.adapter, 'docker_local');
+
+  // Container runtime takes priority over optional Companion Node unless explicitly preferred
+  const containerOverCompanion = selectSandboxRuntimeAdapter({
+    companionNodeStatus: { node: activeLeaseNode },
+    hasCompanionConnection: true,
+    hasCloudflareSandbox: false,
+    hasDockerOrLocalServer: true,
+    isAutonomous: false,
+  });
+  assert.equal(containerOverCompanion.adapter, 'docker_local');
+
+  const preferredCompanion = selectSandboxRuntimeAdapter({
+    preferred: 'companion_node',
+    companionNodeStatus: { node: activeLeaseNode },
+    hasCompanionConnection: true,
+    hasCloudflareSandbox: false,
+    hasDockerOrLocalServer: true,
+  });
+  assert.equal(preferredCompanion.adapter, 'companion_node');
 });
 
 test('createDockerSandboxAdapter executes via Docker CLI when image is configured', async () => {

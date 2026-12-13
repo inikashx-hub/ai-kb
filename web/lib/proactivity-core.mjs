@@ -57,7 +57,29 @@ export function getPackProspectiveIntentions(pack = null) {
 }
 
 const VALID_POSTURES = new Set(["conservative", "balanced", "proactive"]);
-const VALID_TRIGGERS = new Set(["error_recurrence", "mock_dip", "due_flashcards", "topic_neglect", "exam_countdown"]);
+const VALID_TRIGGERS = new Set([
+  "error_recurrence",
+  "mock_dip",
+  "due_flashcards",
+  "topic_neglect",
+  "exam_countdown",
+  "gmail_alert",
+  "calendar_change",
+  "webhook_event",
+]);
+const TRIGGER_ALIASES = {
+  mock_score_drop: "mock_dip",
+  topic_idle_decay: "topic_neglect",
+  schedule_gap: "calendar_change",
+  horizontal_link: "topic_neglect",
+  active: "proactive",
+};
+
+function canonicalizeTriggerType(raw = "error_recurrence") {
+  const clean = String(raw || "error_recurrence").trim().toLowerCase();
+  const mapped = TRIGGER_ALIASES[clean] || clean;
+  return VALID_TRIGGERS.has(mapped) ? mapped : "error_recurrence";
+}
 
 export function createDecisionHash(text = "") {
   let h1 = 0x811c9dc5;
@@ -75,7 +97,8 @@ export function createDecisionHash(text = "") {
 
 export function normalizeProactivityCalibration(raw = {}) {
   const src = raw && typeof raw === "object" ? raw : {};
-  const rawPosture = String(src.posture || "balanced").trim().toLowerCase();
+  const rawPostureRaw = String(src.posture || "balanced").trim().toLowerCase();
+  const rawPosture = rawPostureRaw === "active" ? "proactive" : rawPostureRaw;
   const trustRaw = Number(src.trustScore);
   const sensRaw = Number(src.interruptionSensitivity);
   return {
@@ -100,11 +123,11 @@ export function normalizeProspectiveIntention(raw = {}, opts = {}) {
       .replace(/^-+|-+$/g, "")
       .slice(0, 64) ||
     `int-${createDecisionHash(`${title}:${src.subject || ""}`).slice(-10)}`;
-  const rawTrig = String(src.triggerType || "error_recurrence").trim().toLowerCase();
-  const triggerType = VALID_TRIGGERS.has(rawTrig) ? rawTrig : "error_recurrence";
+  const triggerType = canonicalizeTriggerType(src.triggerType);
   const thresholdRaw = Number(src.threshold);
   const cooldownRaw = Number(src.cooldownHours);
   const defaultSubject = String(opts?.defaultSubject || "General").trim().slice(0, 48) || "General";
+  const targetRoutineId = String(src.targetRoutineId || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
   return {
     id: cleanId,
     title,
@@ -115,6 +138,7 @@ export function normalizeProspectiveIntention(raw = {}, opts = {}) {
     cooldownHours: Number.isFinite(cooldownRaw) ? Math.max(1, Math.min(168, Math.round(cooldownRaw))) : 12,
     suggestedAction: src.suggestedAction === "open_studio" ? "open_studio" : "open_drill",
     actionPrompt: String(src.actionPrompt || `Run targeted remediation for ${title}.`).trim().slice(0, 600),
+    targetRoutineId,
     enabled: src.enabled !== false,
     createdAt: String(src.createdAt || new Date().toISOString()),
   };
@@ -373,6 +397,31 @@ function evaluateCueMatch(intention, studyState = {}, nowMs = Date.now()) {
     };
   }
 
+  const ingestedEvents = Array.isArray(studyState?.ingestedEvents) ? studyState.ingestedEvents : [];
+  const lookbackMs = Math.max(1, Number(intention.cooldownHours) || 24) * 3_600_000;
+
+  if (intention.triggerType === "gmail_alert" || intention.triggerType === "calendar_change" || intention.triggerType === "webhook_event") {
+    const matchingEvents = ingestedEvents.filter(ev => {
+      if (!ev || ev.sourceKind !== intention.triggerType) return false;
+      const ageMs = nowMs - (Number(ev.ingestedAtMs) || Date.parse(ev.occurredAt || "") || nowMs);
+      if (ageMs > lookbackMs) return false;
+      const hay = `${ev.title || ""} ${ev.summary || ""} ${ev.subject || ""} ${ev.sourceId || ""} ${ev.slotId || ""} ${(ev.topicTags || []).join(" ")}`;
+      return !re || re.test(hay);
+    });
+    const threshold = Math.max(1, Number(intention.threshold) || 1);
+    const matched = matchingEvents.length >= threshold;
+    const topEvent = matchingEvents[0] || null;
+    const maxUtil = matchingEvents.reduce((acc, ev) => Math.max(acc, Number(ev.expectedUtility) || 0.72), 0.72);
+    return {
+      matched,
+      count: matchingEvents.length,
+      expectedUtility: matched ? Number(Math.max(0.62, Math.min(0.96, maxUtil)).toFixed(3)) : 0.2,
+      evidenceSummary: matched
+        ? `${matchingEvents.length} ${intention.triggerType.replace("_", " ")} signal(s): ${topEvent?.title || intention.subject}.`
+        : `No recent ${intention.triggerType.replace("_", " ")} signals matching ${intention.subject}.`,
+    };
+  }
+
   // Default: error_recurrence
   const matchingMistakes = mistakes.filter(m => {
     const txt =
@@ -387,6 +436,199 @@ function evaluateCueMatch(intention, studyState = {}, nowMs = Date.now()) {
     count: matchingMistakes.length,
     expectedUtility: matched ? Math.min(0.92, 0.62 + matchingMistakes.length * 0.08) : 0.2,
     evidenceSummary: `${matchingMistakes.length} matching error/mistake tag(s) for ${intention.subject} (threshold ${intention.threshold}).`,
+  };
+}
+
+export function normalizeStudyTelemetrySnapshot(raw = {}, nowMs = Date.now()) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const mistakes = (Array.isArray(src.mistakes) ? src.mistakes : [])
+    .slice(0, 80)
+    .map(m =>
+      typeof m === "string"
+        ? m.slice(0, 280)
+        : m && typeof m === "object"
+          ? {
+              subject: String(m.subject || "").slice(0, 60),
+              topic: String(m.topic || "").slice(0, 80),
+              tag: String(m.tag || "").slice(0, 80),
+              note: String(m.note || "").slice(0, 180),
+              title: String(m.title || "").slice(0, 120),
+            }
+          : null
+    )
+    .filter(Boolean);
+
+  const mocks = (Array.isArray(src.mocks) ? src.mocks : [])
+    .slice(0, 30)
+    .map(m =>
+      m && typeof m === "object"
+        ? {
+            title: String(m.title || "Mock").slice(0, 120),
+            section: String(m.section || "").slice(0, 60),
+            subject: String(m.subject || "").slice(0, 60),
+            accuracyPct: Number(m.accuracyPct ?? m.accuracy ?? m.scorePct ?? m.score ?? 100),
+          }
+        : null
+    )
+    .filter(Boolean);
+
+  const topTopics = (Array.isArray(src.topTopics) ? src.topTopics : [])
+    .slice(0, 20)
+    .map(t =>
+      typeof t === "string"
+        ? t.slice(0, 80)
+        : t && typeof t === "object"
+          ? {
+              topic: String(t.topic || "").slice(0, 80),
+              subject: String(t.subject || "").slice(0, 60),
+              count: Number(t.count || 0),
+            }
+          : null
+    )
+    .filter(Boolean);
+
+  const calcHistory = (Array.isArray(src.calcHistory) ? src.calcHistory : [])
+    .slice(0, 20)
+    .map(c =>
+      c && typeof c === "object"
+        ? {
+            mode: String(c.mode || "Calc").slice(0, 40),
+            topic: String(c.topic || "").slice(0, 80),
+            accuracyPct: Number(c.accuracyPct ?? 0),
+          }
+        : null
+    )
+    .filter(Boolean);
+
+  const rawPracticed = src.historySignals?.recentPracticedTopics;
+  const recentPracticedTopics = {};
+  if (rawPracticed && typeof rawPracticed === "object" && !Array.isArray(rawPracticed)) {
+    for (const [k, v] of Object.entries(rawPracticed).slice(0, 40)) {
+      const cleanK = String(k || "").trim().toLowerCase().slice(0, 64);
+      const ts = Number(v || 0);
+      if (cleanK && Number.isFinite(ts) && ts > 0) recentPracticedTopics[cleanK] = Math.trunc(ts);
+    }
+  }
+
+  return {
+    mistakes,
+    mocks,
+    topTopics,
+    calcHistory,
+    dueCards: Math.max(0, Number.parseInt(String(src.dueCards ?? 0), 10) || 0),
+    prelimsDays: Math.max(0, Number.parseInt(String(src.prelimsDays ?? 0), 10) || 0),
+    historySignals: { recentPracticedTopics },
+    focusStateHint: String(src.focusStateHint || "idle").slice(0, 32),
+    syncedAtMs: Number(src.syncedAtMs) || nowMs,
+  };
+}
+
+export function mergeServerStudyState({
+  telemetry = {},
+  trackerRadar = {},
+  scheduleDigest = null,
+  ingestedEvents = [],
+  nowMs = Date.now(),
+} = {}) {
+  const normTel = normalizeStudyTelemetrySnapshot(telemetry, nowMs);
+  const serverMistakes = Array.isArray(trackerRadar?.mistakes) ? trackerRadar.mistakes : [];
+  const serverTopics = Array.isArray(trackerRadar?.topTopics) ? trackerRadar.topTopics : [];
+  const digestAlerts = Array.isArray(scheduleDigest?.examAlerts) ? scheduleDigest.examAlerts : [];
+  const digestEvents = Array.isArray(scheduleDigest?.upcomingEvents) ? scheduleDigest.upcomingEvents : [];
+
+  const seenMistakes = new Set();
+  const mergedMistakes = [];
+  for (const m of [...normTel.mistakes, ...serverMistakes]) {
+    const key = typeof m === "string" ? m.toLowerCase() : `${m?.subject || ""}:${m?.topic || ""}:${m?.tag || ""}:${m?.note || ""}`.toLowerCase();
+    if (!key || seenMistakes.has(key)) continue;
+    seenMistakes.add(key);
+    mergedMistakes.push(m);
+    if (mergedMistakes.length >= 80) break;
+  }
+
+  const seenTopics = new Set();
+  const mergedTopics = [];
+  for (const t of [...normTel.topTopics, ...serverTopics]) {
+    const key = (typeof t === "string" ? t : `${t?.subject || ""}:${t?.topic || ""}`).toLowerCase();
+    if (!key || seenTopics.has(key)) continue;
+    seenTopics.add(key);
+    mergedTopics.push(t);
+    if (mergedTopics.length >= 20) break;
+  }
+
+  const cleanEvents = (Array.isArray(ingestedEvents) ? ingestedEvents : []).slice(0, 50);
+  const syntheticDigestAlerts = digestAlerts.map(a => ({
+    id: `dig-alert-${createDecisionHash(`${a?.slot || ""}:${a?.subject || ""}`).slice(-8)}`,
+    sourceKind: "gmail_alert",
+    sourceId: `digest:${a?.slot || "misc"}`,
+    slotId: String(a?.slot || "misc"),
+    subject: String(a?.slot || "Exam Alert"),
+    title: String(a?.subject || "Workspace Exam Alert"),
+    summary: String(a?.from || ""),
+    urgency: "high",
+    expectedUtility: 0.78,
+    topicTags: [String(a?.slot || "misc"), "exam_alert"],
+    ingestedAtMs: Date.parse(scheduleDigest?.updatedAt || "") || nowMs,
+  }));
+
+  const combinedEvents = cleanEvents.length ? cleanEvents : syntheticDigestAlerts;
+
+  return {
+    ...normTel,
+    mistakes: mergedMistakes,
+    topTopics: mergedTopics,
+    ingestedEvents: combinedEvents,
+    scheduleDigestEvents: digestEvents.slice(0, 12),
+    mergedAtMs: nowMs,
+  };
+}
+
+export function evaluateIngestedEventCandidate({
+  event = {},
+  intentions = [],
+  focusState = "idle",
+  calibration = {},
+  recentDecisions = [],
+  nowMs = Date.now(),
+} = {}) {
+  const ev = event && typeof event === "object" ? event : {};
+  const activeIntentions = (Array.isArray(intentions) ? intentions : [])
+    .map(i => normalizeProspectiveIntention(i))
+    .filter(i => i.enabled);
+
+  const matchingIntention = activeIntentions.find(int => {
+    if (int.triggerType !== ev.sourceKind) return false;
+    const re = buildTopicRegex(int);
+    const hay = `${ev.title || ""} ${ev.summary || ""} ${ev.subject || ""} ${ev.sourceId || ""} ${ev.slotId || ""} ${(ev.topicTags || []).join(" ")}`;
+    return !re || re.test(hay);
+  }) || null;
+
+  const baseUtility = Number(ev.expectedUtility) || (ev.urgency === "urgent" ? 0.91 : ev.urgency === "high" ? 0.83 : 0.68);
+  const contentHash = String(ev.dedupHash || createDecisionHash(`${ev.sourceKind}:${ev.sourceId}:${ev.title}`)).slice(0, 80);
+  const candidate = {
+    id: `ing:${ev.sourceKind}:${ev.sourceId || ev.slotId || "default"}`,
+    title: String(ev.title || "Workspace Event").slice(0, 140),
+    topicKey: String(ev.subject || ev.slotId || "General").slice(0, 48),
+    expectedUtility: matchingIntention ? Math.max(baseUtility, 0.8) : baseUtility,
+    confidence: ev.urgency === "urgent" || ev.urgency === "high" ? 0.92 : 0.82,
+    cooldownHours: matchingIntention ? matchingIntention.cooldownHours : ev.urgency === "urgent" ? 1 : 4,
+    deliverableToOutbox: true,
+    contentHash,
+  };
+
+  const posdp = evaluateProactiveIntervention({
+    candidate,
+    focusState,
+    calibration,
+    recentDecisions,
+    nowMs,
+  });
+
+  return {
+    event: ev,
+    matchingIntention,
+    candidate,
+    posdp,
   };
 }
 

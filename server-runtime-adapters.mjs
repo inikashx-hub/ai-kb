@@ -45,19 +45,19 @@ export function selectSandboxRuntimeAdapter({
     return { adapter: 'docker_local', reason: 'explicit_docker_local' };
   }
 
-  // On Free-tier Workers (no paid env.SANDBOX container binding), automatically
-  // route unattended / VM / Chromium calls over the paired Companion Node tunnel.
-  if (!hasCloudflareSandbox && leaseValid) {
-    return {
-      adapter: 'companion_node',
-      reason: isAutonomous ? 'free_tier_autonomous_companion_tunnel' : 'active_companion_node_lease',
-    };
-  }
+  // Prefer built-in container or cloud container runtimes first; Companion Node is strictly optional.
   if (hasCloudflareSandbox) {
     return { adapter: 'cloudflare_container', reason: 'cloudflare_container_binding' };
   }
   if (hasDockerOrLocalServer) {
     return { adapter: 'docker_local', reason: 'express_local_or_docker' };
+  }
+  // Only fall back to the optional Companion Node tunnel when no container runtime exists.
+  if (leaseValid) {
+    return {
+      adapter: 'companion_node',
+      reason: isAutonomous ? 'free_tier_autonomous_companion_tunnel' : 'active_companion_node_lease',
+    };
   }
   return { adapter: 'none', reason: 'no_runtime_backend_available' };
 }

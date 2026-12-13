@@ -254,6 +254,11 @@ import {
   buildMorningBriefPayload,
 } from "./lib/workspace-core.mjs";
 import {
+  TAKEOVER_VIEWPORT_HEIGHT,
+  TAKEOVER_VIEWPORT_WIDTH,
+  normalizeCanvasPointerCoordinates,
+} from "./lib/browser-stream-core.mjs";
+import {
   isWebRunnerTool,
   isWebInteractiveTool,
   validatePublicWebUrl,
@@ -811,6 +816,11 @@ let serverProjectHealth = {
   checked: false,
   serverAiAvailable: false,
   backgroundJobsAvailable: false,
+  chromiumReady: false,
+  sandboxReady: false,
+  sandboxMode: "container_isolated",
+  profilesPersistent: false,
+  companionOptional: true,
   model: "gemini-4-hydrogen",
 };
 async function checkServerProjectHealth(force = false) {
@@ -820,6 +830,11 @@ async function checkServerProjectHealth(force = false) {
       checked: true,
       serverAiAvailable: false,
       backgroundJobsAvailable: false,
+      chromiumReady: false,
+      sandboxReady: false,
+      sandboxMode: "browser_only",
+      profilesPersistent: false,
+      companionOptional: true,
       model: "gemini-4-hydrogen",
     };
     return serverProjectHealth;
@@ -835,9 +850,15 @@ async function checkServerProjectHealth(force = false) {
         backgroundJobsAvailable: Boolean(j.backgroundJobsAvailable ?? j.serverAiAvailable),
         mcpAvailable: Boolean(j.mcpAvailable ?? true),
         browserRunner: j.browserRunner || null,
+        chromiumReady: Boolean(j.chromiumReady),
+        sandboxReady: Boolean(j.sandboxReady),
+        sandboxMode: j.sandboxMode || "container_isolated",
+        profilesPersistent: Boolean(j.profilesPersistent),
+        companionOptional: j.companionOptional !== false,
         workspaceOAuthConfigured: Boolean(j.workspaceOAuthConfigured),
         model: j.model || "gemini-4-hydrogen",
       };
+      if (typeof renderContainerRuntimeStatus === "function") renderContainerRuntimeStatus();
       return serverProjectHealth;
     }
   } catch {}
@@ -847,9 +868,15 @@ async function checkServerProjectHealth(force = false) {
     backgroundJobsAvailable: false,
     mcpAvailable: false,
     browserRunner: null,
+    chromiumReady: false,
+    sandboxReady: false,
+    sandboxMode: "unknown",
+    profilesPersistent: false,
+    companionOptional: true,
     workspaceOAuthConfigured: false,
     model: "gemini-4-hydrogen",
   };
+  if (typeof renderContainerRuntimeStatus === "function") renderContainerRuntimeStatus();
   return serverProjectHealth;
 }
 
@@ -1395,6 +1422,7 @@ function loadCalcStore() {
 
 function saveCalcStore() {
   safeSet(CALC_STORE_KEY, JSON.stringify(calcStore));
+  scheduleProactiveTelemetrySync();
 }
 
 function loadSm2Progress() {
@@ -1408,6 +1436,7 @@ function loadSm2Progress() {
 
 function saveSm2Progress(map) {
   safeSet(SM2_STORE_KEY, JSON.stringify(map));
+  scheduleProactiveTelemetrySync();
 }
 
 function loadQuizState() {
@@ -6012,6 +6041,12 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     proactiveFeedbackUrl: `${base}/proactive/feedback`,
     proactiveReplayUrl: `${base}/proactive/replay`,
     proactiveEvaluateUrl: `${base}/proactive/evaluate`,
+    proactiveTelemetryUrl: `${base}/proactive/telemetry`,
+    ingestStatusUrl: `${base}/ingest/status`,
+    ingestSyncUrl: `${base}/ingest/sync`,
+    ingestSourcesUrl: `${base}/ingest/sources`,
+    ingestSourceItemUrl: id => `${base}/ingest/sources/${encodeURIComponent(id)}`,
+    ingestWebhookUrl: id => `${base}/ingest/webhooks/${encodeURIComponent(id)}`,
     standingRulesUrl: `${base}/standing-rules`,
     standingRuleItemUrl: id => `${base}/standing-rules/${encodeURIComponent(id)}`,
     standingRulesEvaluateUrl: `${base}/standing-rules/evaluate`,
@@ -7014,6 +7049,17 @@ function applyMergedCloudPayloadToLocal(cloud = {}) {
       if (Array.isArray(cloud.proactivity.auditLog)) {
         saveLocalProactiveAudit(cloud.proactivity.auditLog);
       }
+      if (cloud.proactivity.telemetrySyncedAtMs) {
+        edgeIngestState.telemetrySummary = {
+          ...(edgeIngestState.telemetrySummary || {}),
+          syncedAtMs: Number(cloud.proactivity.telemetrySyncedAtMs) || 0,
+        };
+      }
+    }
+    if (cloud.ingestion && typeof cloud.ingestion === "object") {
+      if (Array.isArray(cloud.ingestion.cursors)) edgeIngestState.cursors = cloud.ingestion.cursors;
+      if (Array.isArray(cloud.ingestion.webhookSources)) edgeIngestState.webhookSources = cloud.ingestion.webhookSources;
+      if (Array.isArray(cloud.ingestion.recentEvents)) edgeIngestState.recentEvents = cloud.ingestion.recentEvents;
     }
     if (cloud.standingRules && typeof cloud.standingRules === "object") {
       if (Array.isArray(cloud.standingRules.rules)) {
@@ -7132,6 +7178,7 @@ async function pushEdgeWorkspaceSync({ force = false, silent = true } = {}) {
     edgeRevision = Number(res.data?.revision || edgeRevision);
     renderTutorRoutingPopover();
     refreshTutorStatusSummary();
+    void syncProactiveTelemetryToEdge();
     if (!silent) setEdgeAuthNotice(`Synced workspace at revision ${edgeRevision}.`, "ok");
     return { ok: true, revision: edgeRevision };
   } catch (err) {
@@ -7269,6 +7316,13 @@ function handleEdgeWsMessage(raw) {
   }
 
   if (msg.type === "proactive_updated") {
+    void refreshProactiveState();
+    return;
+  }
+
+  if (msg.type === "ingestion_updated") {
+    void refreshIngestStatus();
+    void refreshTasksOutbox();
     void refreshProactiveState();
     return;
   }
@@ -7648,6 +7702,10 @@ function renderAuthWorkspaceModal() {
       pushTestBtn.classList.add("hidden");
       pushDisableBtn.classList.add("hidden");
     }
+  }
+  renderContainerRuntimeStatus();
+  if (!serverProjectHealth.checked) {
+    void checkServerProjectHealth().then(() => renderContainerRuntimeStatus());
   }
   renderCompanionNodePanel();
 }
@@ -8052,6 +8110,15 @@ async function lockEdgeWorkspace() {
   edgeRoutines = [];
   edgeOutboxItems = [];
   edgeFollowups = [];
+  edgeIngestState = {
+    cursors: [],
+    webhookSources: [],
+    recentEvents: [],
+    telemetrySummary: null,
+    pushConfigured: { gmailPubSub: false, calendarWatch: false },
+    syncing: false,
+  };
+  edgeWebhookCreatedBanner = null;
   edgeLocalNodeState = { node: null, lease: null };
   edgeUseExpressRelay = false;
   edgeWsStatus = "locked";
@@ -13122,7 +13189,10 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
   const argsFormatted = JSON.stringify(pending.args || {}, null, 2);
   const runtimeLabel = pending.runtime === "worker" ? "Cloudflare Worker" : pending.runtime === "browser" ? "Browser Mode" : "Express Server";
   const isSandboxApproval = pending.category === "sandbox" || Boolean(pending.isClientSandbox) || clar.approvalCategory === "sandbox" || clar.kind === "client_tool_request";
-  const badgeText = pending.category === "workspace"
+  const isHttpFallbackApproval = pending.category === "browser_http_fallback" || clar.approvalCategory === "browser_http_fallback";
+  const badgeText = isHttpFallbackApproval
+    ? "BROWSER HTTP FALLBACK GATE"
+    : pending.category === "workspace"
     ? "GOOGLE WORKSPACE APPROVAL"
     : pending.category === "browser"
     ? "BROWSER ACTION APPROVAL"
@@ -13146,6 +13216,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
   const hardBlockText = pending.hardBlockReason || initialRuleDraft.reason || "This action belongs to a non-overridable locked category.";
   const hasTaintPause = Boolean(pending.taintSuspendedRule || pending.taintSuspendedReason);
   const canPromoteRule = Boolean(
+    !isHttpFallbackApproval &&
     !pending.dlpWarning &&
     !isHardBlockedRule &&
     !hasTaintPause &&
@@ -13164,6 +13235,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
         <button type="button" class="batch-btn" data-role="toggle-raw" aria-expanded="false" style="min-height:26px;padding:2px 8px;font-size:0.74rem;">${fields.length ? "Raw JSON" : "JSON"}</button>
       </div>
       <div class="tutor-wait-question">${escapeHtml(clar.question || `Approve tool "${pending.rawToolName || pending.toolName}"?`)}</div>
+      ${isHttpFallbackApproval && clar.detail ? `<div class="meta" style="margin:4px 0 6px;">${escapeHtml(clar.detail)}</div>` : ""}
       <div class="tutor-mcp-approval-meta">
         <span>Tool: <code>${escapeHtml(pending.rawToolName || pending.toolName || "")}</code></span>
         ${pending.summary ? `<span>· ${escapeHtml(pending.summary)}</span>` : ""}
@@ -13182,7 +13254,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
       <div class="meta err-txt hidden" data-role="error" role="status"></div>
       <div class="meta hidden" data-role="browser-preview-status" role="status"></div>
       <div class="tutor-mcp-approval-actions">
-        <button type="button" class="good-btn" data-role="approve">Approve &amp; Run</button>
+        <button type="button" class="good-btn" data-role="approve">${isHttpFallbackApproval ? "Proceed with HTTP Fetch" : "Approve &amp; Run"}</button>
         ${canPromoteRule ? `<button type="button" class="batch-btn" data-role="promote-toggle" aria-expanded="false">Always Allow Matching...</button>` : ""}
         ${showBrowserControls ? `<button type="button" class="batch-btn" data-role="browser-preview">Preview Viewport</button><button type="button" class="batch-btn" data-role="browser-reextract" title="${escapeHtml(reextractTitle)}">${reextractLabel}</button>` : ""}
         <button type="button" class="rec-btn" data-role="deny">Deny</button>
@@ -13331,89 +13403,121 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
     return true;
   };
 
-  if (previewBtn) {
-    previewBtn.onclick = async () => {
-      const targetUrl = resolvePreviewUrlArg();
-      if (!targetUrl) {
-        if (errEl) {
-          errEl.textContent = "Enter a valid https:// URL before requesting viewport preview.";
-          errEl.classList.remove("hidden");
+  const runPreviewFetch = async (allowHttpFallback = false) => {
+    const targetUrl = resolvePreviewUrlArg();
+    if (!targetUrl) {
+      if (errEl) {
+        errEl.textContent = "Enter a valid https:// URL before requesting viewport preview.";
+        errEl.classList.remove("hidden");
+      }
+      return;
+    }
+    if (errEl) errEl.classList.add("hidden");
+    if (previewBtn) previewBtn.disabled = true;
+    if (previewStatusEl) {
+      previewStatusEl.textContent = allowHttpFallback ? "Fetching static HTML via explicit HTTP fallback..." : "Capturing cloud browser viewport...";
+      previewStatusEl.classList.remove("hidden");
+    }
+    try {
+      const resp = await edgeRelayAwareFetch(resolveWorkspaceApiUrl("web-preview"), {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ url: targetUrl, allowHttpFallback }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 503 && data?.chromiumUnavailable && !allowHttpFallback) {
+        if (previewStatusEl) {
+          previewStatusEl.innerHTML = `${escapeHtml(data.error || "Chromium unavailable.")} `;
+          const fbBtn = document.createElement("button");
+          fbBtn.type = "button";
+          fbBtn.className = "batch-btn";
+          fbBtn.style.marginLeft = "6px";
+          fbBtn.textContent = "Retry with Plain HTTP Fetch";
+          fbBtn.onclick = () => void runPreviewFetch(true);
+          previewStatusEl.appendChild(fbBtn);
+          previewStatusEl.classList.remove("hidden");
         }
         return;
       }
-      if (errEl) errEl.classList.add("hidden");
-      previewBtn.disabled = true;
+      if (!resp.ok || data?.error) throw new Error(data?.error || `Preview failed (${resp.status})`);
+      const shown = applyBrowserScreenshotData(data.screenshotDataUrl, `${data.title || targetUrl} · ${data.runner || "viewport"}`);
       if (previewStatusEl) {
-        previewStatusEl.textContent = "Capturing cloud browser viewport...";
-        previewStatusEl.classList.remove("hidden");
+        previewStatusEl.textContent = shown
+          ? `Viewport updated (${data.runner || "headless"}).`
+          : `Fetched page text (${data.runner || "http-fallback"}) — approved plain HTTP fetch extracted DOM targets only.`;
       }
-      try {
-        const resp = await edgeRelayAwareFetch(resolveWorkspaceApiUrl("web-preview"), {
-          method: "POST",
-          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ url: targetUrl }),
-        });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok || data?.error) throw new Error(data?.error || `Preview failed (${resp.status})`);
-        const shown = applyBrowserScreenshotData(data.screenshotDataUrl, `${data.title || targetUrl} · ${data.runner || "viewport"}`);
-        if (previewStatusEl) {
-          previewStatusEl.textContent = shown
-            ? `Viewport updated (${data.runner || "headless"}).`
-            : `Fetched page text (${data.runner || "http-fallback"}) — graphical Chromium preview unavailable on host.`;
-        }
-      } catch (err) {
-        if (previewStatusEl) previewStatusEl.classList.add("hidden");
-        if (errEl) {
-          errEl.textContent = err?.message || "Failed to capture browser preview.";
-          errEl.classList.remove("hidden");
-        }
-      } finally {
-        previewBtn.disabled = false;
+    } catch (err) {
+      if (previewStatusEl) previewStatusEl.classList.add("hidden");
+      if (errEl) {
+        errEl.textContent = err?.message || "Failed to capture browser preview.";
+        errEl.classList.remove("hidden");
       }
-    };
+    } finally {
+      if (previewBtn) previewBtn.disabled = false;
+    }
+  };
+
+  if (previewBtn) {
+    previewBtn.onclick = () => void runPreviewFetch(false);
   }
 
-  if (reextractBtn) {
-    reextractBtn.onclick = async () => {
-      const targetUrl = resolvePreviewUrlArg();
-      if (!targetUrl) {
-        if (errEl) {
-          errEl.textContent = "Enter a valid https:// URL before re-extracting.";
-          errEl.classList.remove("hidden");
+  const runReextractFetch = async (allowHttpFallback = false) => {
+    const targetUrl = resolvePreviewUrlArg();
+    if (!targetUrl) {
+      if (errEl) {
+        errEl.textContent = "Enter a valid https:// URL before re-extracting.";
+        errEl.classList.remove("hidden");
+      }
+      return;
+    }
+    if (errEl) errEl.classList.add("hidden");
+    if (reextractBtn) reextractBtn.disabled = true;
+    if (previewStatusEl) {
+      previewStatusEl.textContent = allowHttpFallback ? "Re-extracting via explicit HTTP fallback..." : "Re-extracting page content in isolated cloud browser...";
+      previewStatusEl.classList.remove("hidden");
+    }
+    try {
+      const resp = await edgeRelayAwareFetch(resolveWorkspaceApiUrl("web-extract"), {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ url: targetUrl, maxChars: 12000, allowHttpFallback }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 503 && data?.chromiumUnavailable && !allowHttpFallback) {
+        if (previewStatusEl) {
+          previewStatusEl.innerHTML = `${escapeHtml(data.error || "Chromium unavailable.")} `;
+          const fbBtn = document.createElement("button");
+          fbBtn.type = "button";
+          fbBtn.className = "batch-btn";
+          fbBtn.style.marginLeft = "6px";
+          fbBtn.textContent = "Retry with Plain HTTP Fetch";
+          fbBtn.onclick = () => void runReextractFetch(true);
+          previewStatusEl.appendChild(fbBtn);
+          previewStatusEl.classList.remove("hidden");
         }
         return;
       }
-      if (errEl) errEl.classList.add("hidden");
-      reextractBtn.disabled = true;
+      if (!resp.ok || data?.error || data?.ok === false) {
+        throw new Error(data?.error || `Re-extraction failed (${resp.status})`);
+      }
+      applyBrowserScreenshotData(data.screenshotDataUrl, `${data.title || targetUrl} · Re-extracted`);
+      const charCount = String(data.textMarkdown || data.markdown || "").length;
       if (previewStatusEl) {
-        previewStatusEl.textContent = "Re-extracting page content in isolated cloud browser...";
-        previewStatusEl.classList.remove("hidden");
+        previewStatusEl.textContent = `Re-extracted ${charCount} chars from ${data.finalUrl || data.url || targetUrl} (${data.runner || "browser"}). Click Approve & Run or Deny.`;
       }
-      try {
-        const resp = await edgeRelayAwareFetch(resolveWorkspaceApiUrl("web-extract"), {
-          method: "POST",
-          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ url: targetUrl, maxChars: 12000 }),
-        });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok || data?.error || data?.ok === false) {
-          throw new Error(data?.error || `Re-extraction failed (${resp.status})`);
-        }
-        applyBrowserScreenshotData(data.screenshotDataUrl, `${data.title || targetUrl} · Re-extracted`);
-        const charCount = String(data.textMarkdown || data.markdown || "").length;
-        if (previewStatusEl) {
-          previewStatusEl.textContent = `Re-extracted ${charCount} chars from ${data.finalUrl || data.url || targetUrl} (${data.runner || "browser"}). Click Approve & Run or Deny.`;
-        }
-      } catch (err) {
-        if (previewStatusEl) previewStatusEl.classList.add("hidden");
-        if (errEl) {
-          errEl.textContent = err?.message || "Failed to re-extract URL.";
-          errEl.classList.remove("hidden");
-        }
-      } finally {
-        reextractBtn.disabled = false;
+    } catch (err) {
+      if (previewStatusEl) previewStatusEl.classList.add("hidden");
+      if (errEl) {
+        errEl.textContent = err?.message || "Failed to re-extract URL.";
+        errEl.classList.remove("hidden");
       }
-    };
+    } finally {
+      if (reextractBtn) reextractBtn.disabled = false;
+    }
+  };
+
+  if (reextractBtn) {
+    reextractBtn.onclick = () => void runReextractFetch(false);
   }
 
   if (approveBtn) {
@@ -19410,6 +19514,9 @@ async function refreshTasksData() {
     if (endpoints.standingRulesUrl) {
       await refreshStandingRulesState();
     }
+    if (endpoints.ingestStatusUrl) {
+      await refreshIngestStatus({ skipRender: true });
+    }
   } else if (window.location.protocol !== "file:") {
     try {
       const qResp = await fetch(resolveSiteUrl("api/project/quota"), { cache: "no-store" });
@@ -20611,7 +20718,19 @@ const PROACTIVE_AUDIT_KEY = "ai_kb_proactive_audit_v1";
 const PROACTIVE_PRACTICED_KEY = "ai_kb_proactive_practiced_v1";
 
 let tasksProactiveFormOpen = false;
+let tasksWebhookFormOpen = false;
 let proactiveActiveNudge = null; // { intention, cueMatch, posdp }
+let edgeIngestState = {
+  cursors: [],
+  webhookSources: [],
+  recentEvents: [],
+  telemetrySummary: null,
+  pushConfigured: { gmailPubSub: false, calendarWatch: false },
+  syncing: false,
+};
+let edgeWebhookCreatedBanner = null;
+let telemetrySyncTimer = null;
+let telemetrySyncInFlight = false;
 let proactiveReplayCache = new Map(); // id -> replay result
 
 function loadLocalProactiveCalibration() {
@@ -20687,6 +20806,7 @@ function markTopicPracticedNow(topicOrSubject = "") {
   const map = loadPracticedTopicTimestamps();
   map[key] = Date.now();
   safeSet(PROACTIVE_PRACTICED_KEY, JSON.stringify(map));
+  scheduleProactiveTelemetrySync();
 }
 
 function getObservedFocusState() {
@@ -20719,10 +20839,55 @@ function gatherProactiveStudyState() {
     calcHistory: calcHistory.slice(0, 20),
     dueCards: Number(deckStats?.due || 0),
     prelimsDays: Number(j.prelims_days || 0),
+    focusStateHint: getObservedFocusState(),
     historySignals: {
       recentPracticedTopics: loadPracticedTopicTimestamps(),
     },
   };
+}
+
+function scheduleProactiveTelemetrySync(delayMs = 1500) {
+  if (!isEdgeAuthActive()) return;
+  if (telemetrySyncTimer) clearTimeout(telemetrySyncTimer);
+  telemetrySyncTimer = setTimeout(() => {
+    telemetrySyncTimer = null;
+    void syncProactiveTelemetryToEdge();
+  }, Math.max(250, Number(delayMs) || 1500));
+}
+
+async function syncProactiveTelemetryToEdge({ evaluateNow = false } = {}) {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.proactiveTelemetryUrl) return null;
+  if (telemetrySyncInFlight && !evaluateNow) return null;
+  telemetrySyncInFlight = true;
+  try {
+    const studyState = gatherProactiveStudyState();
+    const res = await edgeFetchJson(endpoints.proactiveTelemetryUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        studyState,
+        focusState: getObservedFocusState(),
+        evaluateNow: Boolean(evaluateNow),
+      }),
+    });
+    if (res.ok && res.data?.ok) {
+      if (res.data.telemetrySummary) {
+        edgeIngestState.telemetrySummary = res.data.telemetrySummary;
+      }
+      if (res.data.evaluation?.topIntervene) {
+        proactiveActiveNudge = res.data.evaluation.topIntervene;
+        renderProactiveNudgeBar();
+      }
+      if (activeMode === "tasks") renderEventIngestionSection();
+      return res.data;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    telemetrySyncInFlight = false;
+  }
 }
 
 async function refreshProactiveState() {
@@ -20734,6 +20899,12 @@ async function refreshProactiveState() {
       if (res.data.calibration) saveLocalProactiveCalibration(res.data.calibration);
       if (Array.isArray(res.data.intentions)) saveLocalProspectiveIntentions(res.data.intentions);
       if (Array.isArray(res.data.auditLog)) saveLocalProactiveAudit(res.data.auditLog);
+      if (res.data.telemetrySummary) edgeIngestState.telemetrySummary = res.data.telemetrySummary;
+      if (res.data.ingestion && typeof res.data.ingestion === "object") {
+        if (Array.isArray(res.data.ingestion.cursors)) edgeIngestState.cursors = res.data.ingestion.cursors;
+        if (Array.isArray(res.data.ingestion.webhookSources)) edgeIngestState.webhookSources = res.data.ingestion.webhookSources;
+        if (Array.isArray(res.data.ingestion.recentEvents)) edgeIngestState.recentEvents = res.data.ingestion.recentEvents;
+      }
       if (activeMode === "tasks") renderTasksView();
     }
   } catch {}
@@ -20787,7 +20958,10 @@ async function evaluateProactiveCuesNow({ recordDecision = true } = {}) {
   const cal = loadLocalProactiveCalibration();
   const intentions = loadLocalProspectiveIntentions();
   const auditLog = loadLocalProactiveAudit();
-  const studyState = gatherProactiveStudyState();
+  const studyState = {
+    ...gatherProactiveStudyState(),
+    ingestedEvents: Array.isArray(edgeIngestState.recentEvents) ? edgeIngestState.recentEvents : [],
+  };
   const focusState = getObservedFocusState();
 
   const evaluation = evaluateProspectiveIntentions({
@@ -20848,7 +21022,7 @@ async function evaluateProactiveCuesNow({ recordDecision = true } = {}) {
       const res = await edgeFetchJson(endpoints.proactiveEvaluateUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ studyState, focusState, recordDecision }),
+        body: JSON.stringify({ studyState, focusState, recordDecision, useServerState: true }),
       });
       if (res.ok && res.data?.ok) {
         if (res.data.calibration) saveLocalProactiveCalibration(res.data.calibration);
@@ -20856,6 +21030,7 @@ async function evaluateProactiveCuesNow({ recordDecision = true } = {}) {
         if (res.data.evaluation?.topIntervene) {
           proactiveActiveNudge = res.data.evaluation.topIntervene;
         }
+        void refreshTasksOutbox();
       }
     } catch {}
   }
@@ -21113,6 +21288,304 @@ function renderProactivePolicySection() {
       });
     }
   }
+
+  renderEventIngestionSection();
+}
+
+function setTasksWebhookFormNotice(msg = "", kind = "info") {
+  const el = document.getElementById("tasksWebhookFormNotice");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+function populateWebhookRoutineSelect() {
+  const sel = document.getElementById("tasksWebhookRoutineSelect");
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = `<option value="">None (Outbox / Alert Only)</option>`;
+  (Array.isArray(edgeRoutines) ? edgeRoutines : []).forEach(r => {
+    const opt = document.createElement("option");
+    opt.value = r.id;
+    opt.textContent = `${r.title} (${r.targetRole || "coordinator"})`;
+    sel.appendChild(opt);
+  });
+  if (prev && Array.from(sel.options).some(o => o.value === prev)) {
+    sel.value = prev;
+  }
+}
+
+async function refreshIngestStatus({ skipRender = false } = {}) {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.ingestStatusUrl) return;
+  try {
+    const res = await edgeFetchJson(endpoints.ingestStatusUrl);
+    if (res.ok && res.data?.ok) {
+      edgeIngestState.cursors = Array.isArray(res.data.cursors) ? res.data.cursors : [];
+      edgeIngestState.webhookSources = Array.isArray(res.data.webhookSources) ? res.data.webhookSources : [];
+      edgeIngestState.recentEvents = Array.isArray(res.data.recentEvents) ? res.data.recentEvents : [];
+      if (res.data.telemetrySummary) edgeIngestState.telemetrySummary = res.data.telemetrySummary;
+      if (res.data.pushConfigured) edgeIngestState.pushConfigured = res.data.pushConfigured;
+      if (!skipRender && activeMode === "tasks") renderEventIngestionSection();
+    }
+  } catch {}
+}
+
+async function syncIngestEventsNow() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive()) {
+    setTasksWebhookFormNotice("Sign in to sync server ingestion sources.", "err");
+    openAuthWorkspaceModal();
+    return;
+  }
+  if (!endpoints?.ingestSyncUrl || edgeIngestState.syncing) return;
+  edgeIngestState.syncing = true;
+  renderEventIngestionSection();
+  try {
+    await syncProactiveTelemetryToEdge({ evaluateNow: false });
+    const res = await edgeFetchJson(endpoints.ingestSyncUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: true, evaluateCues: true }),
+    });
+    if (res.ok && res.data) {
+      if (Array.isArray(res.data.cursors)) edgeIngestState.cursors = res.data.cursors;
+      if (Array.isArray(res.data.recentEvents)) edgeIngestState.recentEvents = res.data.recentEvents;
+      await refreshProactiveState();
+      await refreshTasksOutbox();
+    }
+  } catch {} finally {
+    edgeIngestState.syncing = false;
+    if (activeMode === "tasks") renderEventIngestionSection();
+  }
+}
+
+async function submitWebhookSourceForm() {
+  const label = document.getElementById("tasksWebhookLabelInput")?.value.trim() || "";
+  const subject = document.getElementById("tasksWebhookSubjectInput")?.value.trim() || "General";
+  const defaultPriority = document.getElementById("tasksWebhookPrioritySelect")?.value || "normal";
+  const targetRoutineId = document.getElementById("tasksWebhookRoutineSelect")?.value || "";
+  const autoTriage = Boolean(document.getElementById("tasksWebhookAutoTriageChk")?.checked && targetRoutineId);
+
+  if (!label) {
+    setTasksWebhookFormNotice("Webhook source label is required.", "err");
+    return;
+  }
+  if (!isEdgeAuthActive()) {
+    setTasksWebhookFormNotice("Sign in first to create a server webhook source.", "err");
+    openAuthWorkspaceModal();
+    return;
+  }
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.ingestSourcesUrl) {
+    setTasksWebhookFormNotice("Webhook endpoints require HTTP/HTTPS server mode.", "err");
+    return;
+  }
+
+  setTasksWebhookFormNotice("Creating webhook source...", "info");
+  try {
+    const res = await edgeFetchJson(endpoints.ingestSourcesUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        label,
+        subject,
+        defaultPriority,
+        targetRoutineId,
+        autoTriage,
+      }),
+    });
+    if (!res.ok || !res.data?.source) {
+      throw new Error(res.data?.error || `HTTP ${res.status}`);
+    }
+    const created = res.data.source;
+    edgeIngestState.webhookSources = [
+      created,
+      ...edgeIngestState.webhookSources.filter(s => s.id !== created.id),
+    ];
+    if (res.data.webhookSecret) {
+      const origin = endpoints.origin || window.location.origin;
+      edgeWebhookCreatedBanner = {
+        id: created.id,
+        label: created.label,
+        url: `${origin}${res.data.webhookPath || `/api/edge/ingest/webhooks/${created.id}`}`,
+        webhookSecret: res.data.webhookSecret,
+      };
+    }
+    document.getElementById("tasksWebhookLabelInput").value = "";
+    document.getElementById("tasksWebhookSubjectInput").value = "";
+    const chkEl = document.getElementById("tasksWebhookAutoTriageChk");
+    if (chkEl) chkEl.checked = false;
+    tasksWebhookFormOpen = false;
+    setTasksWebhookFormNotice("");
+    renderEventIngestionSection();
+  } catch (err) {
+    setTasksWebhookFormNotice(err?.message || "Failed to create webhook source.", "err");
+  }
+}
+
+function renderEventIngestionSection() {
+  const metaEl = document.getElementById("tasksIngestSummaryMeta");
+  const syncBtn = document.getElementById("tasksIngestSyncBtn");
+  const newBtn = document.getElementById("tasksWebhookNewBtn");
+  const formEl = document.getElementById("tasksWebhookForm");
+  const bannerEl = document.getElementById("tasksWebhookSecretBanner");
+  const sourcesRoot = document.getElementById("tasksIngestSourcesList");
+  const eventsRoot = document.getElementById("tasksIngestEventsList");
+
+  const tel = edgeIngestState.telemetrySummary;
+  const telTime = tel?.syncedAtMs ? (formatNotificationTimeLabel(new Date(tel.syncedAtMs).toISOString()) || "synced") : "not synced";
+  const srcCount = edgeIngestState.cursors.length + edgeIngestState.webhookSources.length;
+  const evtCount = edgeIngestState.recentEvents.length;
+  const pushModes = [
+    edgeIngestState.pushConfigured?.gmailPubSub ? "Gmail Pub/Sub" : "",
+    edgeIngestState.pushConfigured?.calendarWatch ? "Calendar Watch" : "",
+  ].filter(Boolean);
+  if (metaEl) {
+    metaEl.textContent = `Telemetry: ${telTime} · Sources: ${srcCount} · Events: ${evtCount}${pushModes.length ? ` · Push: ${pushModes.join(" + ")}` : " · Poll + Webhook active"}`;
+  }
+  if (syncBtn) {
+    syncBtn.disabled = Boolean(edgeIngestState.syncing);
+    syncBtn.textContent = edgeIngestState.syncing ? "Syncing..." : "Sync Events Now";
+  }
+  if (formEl) formEl.classList.toggle("hidden", !tasksWebhookFormOpen);
+  if (newBtn) newBtn.setAttribute("aria-expanded", tasksWebhookFormOpen ? "true" : "false");
+  if (tasksWebhookFormOpen) populateWebhookRoutineSelect();
+
+  if (bannerEl) {
+    if (edgeWebhookCreatedBanner) {
+      const urlEl = document.getElementById("tasksWebhookSecretUrl");
+      const secEl = document.getElementById("tasksWebhookSecretValue");
+      if (urlEl) urlEl.textContent = edgeWebhookCreatedBanner.url;
+      if (secEl) secEl.textContent = edgeWebhookCreatedBanner.webhookSecret;
+      bannerEl.classList.remove("hidden");
+    } else {
+      bannerEl.classList.add("hidden");
+    }
+  }
+
+  if (sourcesRoot) {
+    sourcesRoot.innerHTML = "";
+    const cursors = edgeIngestState.cursors;
+    const webhooks = edgeIngestState.webhookSources;
+    if (!cursors.length && !webhooks.length) {
+      sourcesRoot.innerHTML = `<div class="card meta">No ingestion cursors or webhook sources yet. Connect Google Workspace accounts for Gmail/Calendar polling or click <strong>+ Add Webhook Source</strong>.</div>`;
+    } else {
+      cursors.forEach(c => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const stCls = c.status === "active" || c.status === "reseeded" ? "ok" : c.status === "auth_expired" || c.status === "error" ? "err" : "warn";
+        const polledTxt = c.lastPolledAtMs ? formatNotificationTimeLabel(new Date(c.lastPolledAtMs).toISOString()) : "pending";
+        const watchTxt = c.watchActive ? " · Push watch active" : "";
+        card.innerHTML = `
+          <div>
+            <strong>${escapeHtml(c.provider === "gmail" ? "Gmail History" : "Calendar Sync")} · ${escapeHtml(c.slotId || "misc")}</strong>
+            <div class="duet-card-meta-line proactive-meta-line tabular">
+              <span class="duet-status-text ${stCls}">${escapeHtml(String(c.status || "active").toUpperCase())}</span>
+              <span>Polled: ${escapeHtml(polledTxt || "just now")}</span>
+              <span>Cursor: ${c.hasCursor ? "synced" : "initializing"}${escapeHtml(watchTxt)}</span>
+            </div>
+            ${c.lastError ? `<div class="meta err-txt proactive-card-sub">${escapeHtml(c.lastError)}</div>` : ""}
+          </div>`;
+        sourcesRoot.appendChild(card);
+      });
+
+      webhooks.forEach(wh => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const stCls = wh.enabled ? "ok" : "warn";
+        const endpoints = getUnifiedEdgeEndpoints();
+        const fullUrl = `${endpoints?.origin || window.location.origin}/api/edge/ingest/webhooks/${wh.id}`;
+        const rtnLabel = wh.targetRoutineId
+          ? (edgeRoutines.find(r => r.id === wh.targetRoutineId)?.title || wh.targetRoutineId)
+          : "";
+        card.innerHTML = `
+          <div class="row proactive-card-row">
+            <div class="proactive-card-main">
+              <strong>${escapeHtml(wh.label)}</strong>
+              <div class="duet-card-meta-line proactive-meta-line tabular">
+                <span class="duet-status-text ${stCls}">${wh.enabled ? "ACTIVE" : "PAUSED"}</span>
+                <span>Scope: ${escapeHtml(wh.subject || "General")}</span>
+                <span>Priority: ${escapeHtml(wh.defaultPriority || "normal")}</span>
+                <span>Events: ${Number(wh.eventCount || 0)}</span>
+                ${rtnLabel ? `<span>Triage: ${escapeHtml(rtnLabel)}</span>` : ""}
+              </div>
+              <div class="meta proactive-card-sub tabular">${escapeHtml(fullUrl)}</div>
+            </div>
+            <div class="btns" data-role="actions"></div>
+          </div>`;
+        const actions = card.querySelector('[data-role="actions"]');
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "batch-btn";
+        toggleBtn.textContent = wh.enabled ? "Pause" : "Enable";
+        toggleBtn.setAttribute("aria-label", `${wh.enabled ? "Pause" : "Enable"} webhook ${wh.label}`);
+        toggleBtn.onclick = async () => {
+          const ep = getUnifiedEdgeEndpoints();
+          if (!ep?.ingestSourceItemUrl) return;
+          const res = await edgeFetchJson(ep.ingestSourceItemUrl(wh.id), {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: !wh.enabled }),
+          }).catch(() => null);
+          if (res?.ok && res.data?.source) {
+            edgeIngestState.webhookSources = edgeIngestState.webhookSources.map(x => (x.id === wh.id ? res.data.source : x));
+            renderEventIngestionSection();
+          }
+        };
+        actions.appendChild(toggleBtn);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "rec-btn";
+        delBtn.textContent = "Delete";
+        delBtn.setAttribute("aria-label", `Delete webhook ${wh.label}`);
+        delBtn.onclick = async () => {
+          const ep = getUnifiedEdgeEndpoints();
+          if (!ep?.ingestSourceItemUrl) return;
+          const res = await edgeFetchJson(ep.ingestSourceItemUrl(wh.id), { method: "DELETE" }).catch(() => null);
+          if (res?.ok) {
+            edgeIngestState.webhookSources = edgeIngestState.webhookSources.filter(x => x.id !== wh.id);
+            renderEventIngestionSection();
+          }
+        };
+        actions.appendChild(delBtn);
+        sourcesRoot.appendChild(card);
+      });
+    }
+  }
+
+  if (eventsRoot) {
+    eventsRoot.innerHTML = "";
+    const evts = edgeIngestState.recentEvents;
+    if (!evts.length) {
+      eventsRoot.innerHTML = `<div class="card meta">No ingested background events recorded yet. Events from Gmail, Calendar, and custom webhooks appear here with POSDP verdicts.</div>`;
+    } else {
+      evts.slice(0, 10).forEach(ev => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const decCls = ev.decision === "INTERVENE_NOW" ? "ok" : ev.decision === "ABSTAIN" ? "err" : "warn";
+        const timeTxt = ev.ingestedAtMs ? formatNotificationTimeLabel(new Date(ev.ingestedAtMs).toISOString()) : "";
+        card.innerHTML = `
+          <div>
+            <strong>${escapeHtml(ev.title || "Workspace Event")}</strong>
+            <div class="duet-card-meta-line proactive-meta-line tabular">
+              <span class="duet-status-text ${decCls}">${escapeHtml(ev.decision || "EVALUATED")}</span>
+              <span>Source: ${escapeHtml(ev.sourceKind || "webhook_event")}</span>
+              <span>Urgency: ${escapeHtml(ev.urgency || "normal")}</span>
+              ${timeTxt ? `<span>${escapeHtml(timeTxt)}</span>` : ""}
+            </div>
+            ${ev.summary ? `<div class="meta proactive-card-sub">${escapeHtml(ev.summary)}</div>` : ""}
+          </div>`;
+        eventsRoot.appendChild(card);
+      });
+    }
+  }
 }
 
 function setTasksFollowupNotice(msg = "", kind = "info") {
@@ -21218,7 +21691,10 @@ function initProactivePolicyBindings() {
         topicPattern: document.getElementById("tasksIntentionPatternInput")?.value.trim() || "",
         threshold: Number.parseInt(document.getElementById("tasksIntentionThresholdInput")?.value || "2", 10) || 2,
       };
-      const rep = runHistoricalReplayCheck(draft, gatherProactiveStudyState());
+      const rep = runHistoricalReplayCheck(draft, {
+        ...gatherProactiveStudyState(),
+        ingestedEvents: Array.isArray(edgeIngestState.recentEvents) ? edgeIngestState.recentEvents : [],
+      });
       setTasksProactiveFormNotice(
         `Replay: ${rep.matchedEvents}/${rep.totalHistoricalEvents} matches · Would trigger ${rep.wouldTriggerCount}x · Would abstain ${rep.wouldAbstainCount}x · Est. precision ${rep.estimatedPrecisionPct}%`,
         "ok"
@@ -21228,6 +21704,49 @@ function initProactivePolicyBindings() {
   const saveBtn = document.getElementById("tasksIntentionSaveBtn");
   if (saveBtn) {
     saveBtn.onclick = () => void submitProactiveIntentionForm();
+  }
+  const ingestSyncBtn = document.getElementById("tasksIngestSyncBtn");
+  if (ingestSyncBtn) {
+    ingestSyncBtn.onclick = () => void syncIngestEventsNow();
+  }
+  const whNewBtn = document.getElementById("tasksWebhookNewBtn");
+  if (whNewBtn) {
+    whNewBtn.onclick = () => {
+      tasksWebhookFormOpen = !tasksWebhookFormOpen;
+      setTasksWebhookFormNotice("");
+      renderEventIngestionSection();
+    };
+  }
+  const whCancelBtn = document.getElementById("tasksWebhookCancelBtn");
+  if (whCancelBtn) {
+    whCancelBtn.onclick = () => {
+      tasksWebhookFormOpen = false;
+      setTasksWebhookFormNotice("");
+      renderEventIngestionSection();
+    };
+  }
+  const whSaveBtn = document.getElementById("tasksWebhookSaveBtn");
+  if (whSaveBtn) {
+    whSaveBtn.onclick = () => void submitWebhookSourceForm();
+  }
+  const whCopyBtn = document.getElementById("tasksWebhookCopySecretBtn");
+  if (whCopyBtn) {
+    whCopyBtn.onclick = async () => {
+      if (!edgeWebhookCreatedBanner) return;
+      const snippet = `curl -X POST "${edgeWebhookCreatedBanner.url}" -H "Authorization: Bearer ${edgeWebhookCreatedBanner.webhookSecret}" -H "Content-Type: application/json" -d '{"title":"Study Alert","urgency":"high"}'`;
+      try {
+        await navigator.clipboard.writeText(snippet);
+        whCopyBtn.textContent = "Copied!";
+        setTimeout(() => { whCopyBtn.textContent = "Copy Curl / Secret"; }, 1800);
+      } catch {}
+    };
+  }
+  const whDismissBtn = document.getElementById("tasksWebhookDismissSecretBtn");
+  if (whDismissBtn) {
+    whDismissBtn.onclick = () => {
+      edgeWebhookCreatedBanner = null;
+      renderEventIngestionSection();
+    };
   }
   const nudgeAccept = document.getElementById("proactiveNudgeAcceptBtn");
   if (nudgeAccept) nudgeAccept.onclick = () => void handleProactiveNudgeAction("accepted");
@@ -21788,6 +22307,15 @@ let browserTakeoverState = {
   runId: "",
   session: null,
   busy: false,
+  ws: null,
+  streamState: "idle",
+  privacyMode: true,
+  sensitiveFocused: false,
+  viewportWidth: TAKEOVER_VIEWPORT_WIDTH,
+  viewportHeight: TAKEOVER_VIEWPORT_HEIGHT,
+  reconnectTimer: null,
+  pingTimer: null,
+  lastMoveSentAt: 0,
 };
 let takeoverListenersInited = false;
 
@@ -21800,6 +22328,14 @@ function resolveBrowserTakeoverApiUrl(subPath = "") {
   return subPath ? `${base}/${String(subPath).replace(/^\/+/, "")}` : base;
 }
 
+function resolveBrowserTakeoverStreamWsUrl(sessionId, ticket = "") {
+  const apiUrl = resolveBrowserTakeoverApiUrl(`${encodeURIComponent(sessionId)}/stream`);
+  const abs = new URL(apiUrl, window.location.origin);
+  abs.protocol = abs.protocol === "https:" ? "wss:" : "ws:";
+  if (ticket) abs.searchParams.set("ticket", ticket);
+  return abs.toString();
+}
+
 function setBrowserTakeoverNotice(msg = "", kind = "info") {
   const el = document.getElementById("takeoverModalStatus");
   if (!el) return;
@@ -21810,6 +22346,215 @@ function setBrowserTakeoverNotice(msg = "", kind = "info") {
   }
   el.textContent = msg;
   el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+function disconnectTakeoverStream() {
+  if (browserTakeoverState.reconnectTimer) {
+    clearTimeout(browserTakeoverState.reconnectTimer);
+    browserTakeoverState.reconnectTimer = null;
+  }
+  if (browserTakeoverState.pingTimer) {
+    clearInterval(browserTakeoverState.pingTimer);
+    browserTakeoverState.pingTimer = null;
+  }
+  if (browserTakeoverState.ws) {
+    try {
+      browserTakeoverState.ws.onclose = null;
+      browserTakeoverState.ws.onerror = null;
+      browserTakeoverState.ws.onmessage = null;
+      browserTakeoverState.ws.close();
+    } catch {}
+    browserTakeoverState.ws = null;
+  }
+  browserTakeoverState.streamState = "idle";
+}
+
+function sendTakeoverControlFrame(payload) {
+  const ws = browserTakeoverState.ws;
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  try {
+    ws.send(JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function drawTakeoverCanvasFrame(b64Data, width = TAKEOVER_VIEWPORT_WIDTH, height = TAKEOVER_VIEWPORT_HEIGHT) {
+  const canvas = document.getElementById("takeoverStreamCanvas");
+  const imgEl = document.getElementById("takeoverPreviewImg");
+  const emptyEl = document.getElementById("takeoverPreviewEmpty");
+  if (!canvas || !b64Data || !/^[A-Za-z0-9+/=]+$/.test(b64Data)) return;
+
+  const w = Math.max(320, Number(width) || TAKEOVER_VIEWPORT_WIDTH);
+  const h = Math.max(240, Number(height) || TAKEOVER_VIEWPORT_HEIGHT);
+  browserTakeoverState.viewportWidth = w;
+  browserTakeoverState.viewportHeight = h;
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
+
+  const frameImg = new Image();
+  frameImg.onload = () => {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(frameImg, 0, 0, canvas.width, canvas.height);
+    canvas.classList.remove("hidden");
+    if (imgEl) imgEl.classList.add("hidden");
+    if (emptyEl) emptyEl.classList.add("hidden");
+  };
+  frameImg.src = `data:image/jpeg;base64,${b64Data}`;
+}
+
+function updateTakeoverStreamBadges() {
+  const privacyBadge = document.getElementById("takeoverPrivacyBadge");
+  const streamBadge = document.getElementById("takeoverStreamStatusBadge");
+  const sensitiveBanner = document.getElementById("takeoverSensitiveBanner");
+  const privacyToggleBtn = document.getElementById("takeoverPrivacyToggleBtn");
+
+  const priv = browserTakeoverState.privacyMode !== false;
+  if (privacyBadge) {
+    privacyBadge.textContent = priv ? "PRIVACY MODE · ACTIVE" : "PRIVACY SHIELD PAUSED";
+    privacyBadge.className = priv ? "meta-tag ok" : "meta-tag warn";
+  }
+  if (privacyToggleBtn) {
+    privacyToggleBtn.textContent = priv ? "Privacy Shield On" : "Privacy Shield Off";
+    privacyToggleBtn.setAttribute("aria-pressed", priv ? "true" : "false");
+  }
+  if (sensitiveBanner) {
+    sensitiveBanner.classList.toggle("hidden", !browserTakeoverState.sensitiveFocused);
+  }
+  if (streamBadge) {
+    const st = browserTakeoverState.streamState;
+    if (st === "live") {
+      streamBadge.textContent = "LIVE STREAM";
+      streamBadge.className = "meta-tag ok";
+    } else if (st === "connecting") {
+      streamBadge.textContent = "CONNECTING STREAM";
+      streamBadge.className = "meta-tag";
+    } else if (st === "unavailable") {
+      streamBadge.textContent = "STATIC SNAPSHOT";
+      streamBadge.className = "meta-tag warn";
+    } else {
+      streamBadge.textContent = "OFFLINE";
+      streamBadge.className = "meta-tag";
+    }
+  }
+}
+
+async function connectTakeoverLiveStream(sessionId) {
+  disconnectTakeoverStream();
+  const sId = String(sessionId || "").trim();
+  if (!sId || !browserTakeoverState.open || typeof WebSocket !== "function") return;
+  if (browserTakeoverState.session && browserTakeoverState.session.streamAvailable === false) {
+    browserTakeoverState.streamState = "unavailable";
+    updateTakeoverStreamBadges();
+    return;
+  }
+
+  browserTakeoverState.streamState = "connecting";
+  updateTakeoverStreamBadges();
+
+  let ticket = "";
+  try {
+    const endpoints = getUnifiedEdgeEndpoints();
+    if (endpoints?.wsTicketUrl) {
+      const res = await edgeFetchJson(endpoints.wsTicketUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ purpose: "browser_takeover", sessionId: sId }),
+      });
+      if (res.ok && res.data?.ticket) ticket = String(res.data.ticket);
+    }
+  } catch {}
+
+  if (!browserTakeoverState.open || browserTakeoverState.sessionId !== sId) return;
+
+  try {
+    const wsUrl = resolveBrowserTakeoverStreamWsUrl(sId, ticket);
+    const ws = new WebSocket(wsUrl);
+    browserTakeoverState.ws = ws;
+
+    ws.onopen = () => {
+      if (browserTakeoverState.ws !== ws) return;
+      browserTakeoverState.pingTimer = setInterval(() => {
+        sendTakeoverControlFrame({ type: "ping" });
+      }, 20_000);
+    };
+
+    ws.onmessage = ev => {
+      if (browserTakeoverState.ws !== ws) return;
+      let msg;
+      try {
+        msg = JSON.parse(typeof ev.data === "string" ? ev.data : "");
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+
+      if (msg.type === "frame" && msg.data) {
+        browserTakeoverState.streamState = "live";
+        if (typeof msg.privacyMode === "boolean") browserTakeoverState.privacyMode = msg.privacyMode;
+        browserTakeoverState.sensitiveFocused = Boolean(msg.sensitiveFocused);
+        if (msg.url && browserTakeoverState.session) {
+          browserTakeoverState.session.url = msg.url;
+          const urlLine = document.getElementById("takeoverUrlLine");
+          if (urlLine) urlLine.textContent = msg.url;
+        }
+        drawTakeoverCanvasFrame(msg.data, msg.width, msg.height);
+        updateTakeoverStreamBadges();
+        setBrowserTakeoverNotice("Live Chromium stream connected (click or type inside viewport · keystrokes unlogged).", "ok");
+      } else if (msg.type === "meta" && msg.session) {
+        browserTakeoverState.session = { ...(browserTakeoverState.session || {}), ...msg.session };
+        browserTakeoverState.privacyMode = msg.session.privacyMode !== false;
+        browserTakeoverState.sensitiveFocused = Boolean(msg.session.sensitiveFocused);
+        renderBrowserTakeoverModal();
+      } else if (msg.type === "privacy_state") {
+        browserTakeoverState.privacyMode = msg.privacyMode !== false;
+        browserTakeoverState.sensitiveFocused = Boolean(msg.sensitiveFocused);
+        updateTakeoverStreamBadges();
+      } else if (msg.type === "stream_unavailable") {
+        browserTakeoverState.streamState = "unavailable";
+        if (msg.screenshotDataUrl && browserTakeoverState.session) {
+          browserTakeoverState.session.screenshotDataUrl = msg.screenshotDataUrl;
+        }
+        renderBrowserTakeoverModal();
+        setBrowserTakeoverNotice(msg.error || "Live Chromium screencast unavailable; showing snapshot & fallback controls.", "info");
+      } else if (msg.type === "control_error" && msg.error) {
+        setBrowserTakeoverNotice(msg.error, "err");
+      } else if (msg.type === "closed") {
+        disconnectTakeoverStream();
+        renderBrowserTakeoverModal();
+      }
+    };
+
+    ws.onclose = () => {
+      if (browserTakeoverState.pingTimer) {
+        clearInterval(browserTakeoverState.pingTimer);
+        browserTakeoverState.pingTimer = null;
+      }
+      if (browserTakeoverState.ws === ws) browserTakeoverState.ws = null;
+      if (browserTakeoverState.open && browserTakeoverState.sessionId === sId && browserTakeoverState.streamState === "live") {
+        browserTakeoverState.streamState = "connecting";
+        updateTakeoverStreamBadges();
+        browserTakeoverState.reconnectTimer = setTimeout(() => {
+          browserTakeoverState.reconnectTimer = null;
+          if (browserTakeoverState.open && browserTakeoverState.sessionId === sId) {
+            void connectTakeoverLiveStream(sId);
+          }
+        }, 1800);
+      }
+    };
+
+    ws.onerror = () => {
+      if (browserTakeoverState.ws === ws && browserTakeoverState.streamState !== "live") {
+        browserTakeoverState.streamState = "unavailable";
+        updateTakeoverStreamBadges();
+      }
+    };
+  } catch {
+    browserTakeoverState.streamState = "unavailable";
+    updateTakeoverStreamBadges();
+  }
 }
 
 async function resumeBackgroundJobById(jobId, threadId = "") {
@@ -21862,6 +22607,7 @@ function renderBrowserTakeoverModal() {
   const s = browserTakeoverState.session;
   const metaLine = document.getElementById("takeoverMetaLine");
   const urlLine = document.getElementById("takeoverUrlLine");
+  const canvasEl = document.getElementById("takeoverStreamCanvas");
   const imgEl = document.getElementById("takeoverPreviewImg");
   const emptyEl = document.getElementById("takeoverPreviewEmpty");
   const targetsList = document.getElementById("takeoverTargetsList");
@@ -21872,21 +22618,28 @@ function renderBrowserTakeoverModal() {
   const handbackBtn = document.getElementById("takeoverHandbackBtn");
   const termBtn = document.getElementById("takeoverTerminateBtn");
   const refreshBtn = document.getElementById("takeoverRefreshBtn");
+  const backBtn = document.getElementById("takeoverBackBtn");
+  const fwdBtn = document.getElementById("takeoverForwardBtn");
+  const reloadBtn = document.getElementById("takeoverReloadBtn");
+  const privToggleBtn = document.getElementById("takeoverPrivacyToggleBtn");
 
   const hasSession = Boolean(s && s.sessionId);
   if (metaLine) {
     metaLine.textContent = hasSession
-      ? `Session ${s.sessionId}${s.runId ? ` · Run ${s.runId}` : ""} · Controller: ${s.controller || "human"}`
+      ? `Session ${s.sessionId}${s.runId ? ` · Run ${s.runId}` : ""} · Persistent Profile`
       : browserTakeoverState.sessionId
       ? `Session ${browserTakeoverState.sessionId} unavailable or closed`
       : "No active parked browser session";
   }
   if (urlLine) urlLine.textContent = s?.url || "—";
 
+  updateTakeoverStreamBadges();
+
+  const streamIsLive = browserTakeoverState.streamState === "live" && canvasEl && !canvasEl.classList.contains("hidden");
   const previewUrl = s?.screenshotDataUrl && isSafePreviewImageDataUrl(s.screenshotDataUrl)
     ? s.screenshotDataUrl
     : "";
-  if (imgEl && emptyEl) {
+  if (!streamIsLive && imgEl && emptyEl) {
     if (previewUrl) {
       imgEl.src = previewUrl;
       imgEl.classList.remove("hidden");
@@ -21894,6 +22647,9 @@ function renderBrowserTakeoverModal() {
     } else {
       imgEl.removeAttribute("src");
       imgEl.classList.add("hidden");
+      emptyEl.textContent = hasSession && browserTakeoverState.streamState === "connecting"
+        ? "Connecting live Chromium viewport stream..."
+        : "Viewport preview unavailable for this parked session.";
       emptyEl.classList.remove("hidden");
     }
   }
@@ -21905,7 +22661,7 @@ function renderBrowserTakeoverModal() {
     targetSelect.innerHTML = "";
     const defaultOpt = document.createElement("option");
     defaultOpt.value = "";
-    defaultOpt.textContent = elements.length ? "Select element (#SoM)..." : "Focused element";
+    defaultOpt.textContent = elements.length ? "Focused canvas field (or pick #SoM)" : "Focused element";
     targetSelect.appendChild(defaultOpt);
     elements.slice(0, 40).forEach((el, idx) => {
       const opt = document.createElement("option");
@@ -21945,7 +22701,7 @@ function renderBrowserTakeoverModal() {
     }
   }
 
-  [sendBtn, enterBtn, handbackBtn, termBtn, refreshBtn].forEach(b => {
+  [sendBtn, enterBtn, handbackBtn, termBtn, refreshBtn, backBtn, fwdBtn, reloadBtn, privToggleBtn].forEach(b => {
     if (b) b.disabled = !hasSession || browserTakeoverState.busy;
   });
 }
@@ -21988,7 +22744,12 @@ async function refreshTakeoverSessionState() {
     }
     browserTakeoverState.session = data.session;
     browserTakeoverState.runId = data.session.runId || browserTakeoverState.runId;
-    setBrowserTakeoverNotice("Privacy Mode active: inputs are sent directly without persistence.", "ok");
+    browserTakeoverState.privacyMode = data.session.privacyMode !== false;
+    browserTakeoverState.sensitiveFocused = Boolean(data.session.sensitiveFocused);
+    if (!browserTakeoverState.ws || browserTakeoverState.ws.readyState !== WebSocket.OPEN) {
+      void connectTakeoverLiveStream(data.session.sessionId);
+    }
+    setBrowserTakeoverNotice("Privacy Mode active: password masking & zero-log input active.", "ok");
   } catch (err) {
     browserTakeoverState.session = null;
     setBrowserTakeoverNotice(err?.message || "Unable to load browser takeover state.", "err");
@@ -21999,10 +22760,15 @@ async function refreshTakeoverSessionState() {
 }
 
 async function openBrowserTakeoverModal(sessionId = "", runId = "") {
+  disconnectTakeoverStream();
   browserTakeoverState.open = true;
   browserTakeoverState.sessionId = String(sessionId || "").trim();
   browserTakeoverState.runId = String(runId || "").trim();
   browserTakeoverState.session = null;
+  browserTakeoverState.privacyMode = true;
+  browserTakeoverState.sensitiveFocused = false;
+  const canvasEl = document.getElementById("takeoverStreamCanvas");
+  if (canvasEl) canvasEl.classList.add("hidden");
   const typeInp = document.getElementById("takeoverTypeInput");
   if (typeInp) {
     typeInp.value = "";
@@ -22013,17 +22779,20 @@ async function openBrowserTakeoverModal(sessionId = "", runId = "") {
     maskBtn.textContent = "Show";
     maskBtn.setAttribute("aria-pressed", "true");
   }
-  setBrowserTakeoverNotice("Loading parked browser session...", "info");
+  setBrowserTakeoverNotice("Loading persistent browser session...", "info");
   renderBrowserTakeoverModal();
   await refreshTakeoverSessionState();
 }
 
 function closeBrowserTakeoverModal() {
+  disconnectTakeoverStream();
   const typeInp = document.getElementById("takeoverTypeInput");
   if (typeInp) {
     typeInp.value = "";
     typeInp.type = "password";
   }
+  const canvasEl = document.getElementById("takeoverStreamCanvas");
+  if (canvasEl) canvasEl.classList.add("hidden");
   browserTakeoverState.open = false;
   renderBrowserTakeoverModal();
 }
@@ -22059,14 +22828,17 @@ async function submitTakeoverMaskedInput() {
   const selectEl = document.getElementById("takeoverTargetSelect");
   const rawText = typeInp?.value || "";
   if (!rawText) return;
-  // Clear password/input field immediately before sending; never persist or log rawText
   typeInp.value = "";
   let targetSpec = { somId: 0, backendNodeId: 0, selector: "" };
   try {
     if (selectEl?.value) targetSpec = { ...targetSpec, ...JSON.parse(selectEl.value) };
   } catch {}
+  if (!targetSpec.somId && !targetSpec.backendNodeId && !targetSpec.selector && sendTakeoverControlFrame({ type: "masked_input", text: rawText })) {
+    setBrowserTakeoverNotice("Masked input sent directly (keystrokes not recorded).", "ok");
+    return;
+  }
   await submitTakeoverHumanAction({
-    action: "type",
+    action: "insert_text",
     ...targetSpec,
     text: rawText,
     isPassword: true,
@@ -22080,6 +22852,7 @@ async function handBackTakeoverSession() {
   renderBrowserTakeoverModal();
   setBrowserTakeoverNotice("Handing browser session back to agent...", "info");
   try {
+    disconnectTakeoverStream();
     const resp = await edgeRelayAwareFetch(resolveBrowserTakeoverApiUrl(`${encodeURIComponent(sId)}/handback`), {
       method: "POST",
       headers: edgeWorkspaceHeaders({ "Content-Type": "application/json" }),
@@ -22120,6 +22893,7 @@ async function closeAndTerminateTakeoverSession() {
   }
   browserTakeoverState.busy = true;
   renderBrowserTakeoverModal();
+  disconnectTakeoverStream();
   try {
     await edgeRelayAwareFetch(resolveBrowserTakeoverApiUrl(encodeURIComponent(sId)), {
       method: "DELETE",
@@ -22140,11 +22914,147 @@ function initBrowserTakeoverModalListeners() {
     if (el) el.onclick = fn;
   };
   bind("takeoverCloseBtn", () => closeBrowserTakeoverModal());
-  bind("takeoverRefreshBtn", () => void refreshTakeoverSessionState());
+  bind("takeoverRefreshBtn", () => {
+    if (!sendTakeoverControlFrame({ type: "nav", action: "refresh_frame" })) {
+      void refreshTakeoverSessionState();
+    }
+  });
+  bind("takeoverBackBtn", () => {
+    sendTakeoverControlFrame({ type: "nav", action: "back" });
+  });
+  bind("takeoverForwardBtn", () => {
+    sendTakeoverControlFrame({ type: "nav", action: "forward" });
+  });
+  bind("takeoverReloadBtn", () => {
+    sendTakeoverControlFrame({ type: "nav", action: "reload" });
+  });
+  bind("takeoverPrivacyToggleBtn", () => {
+    const nextPriv = !browserTakeoverState.privacyMode;
+    browserTakeoverState.privacyMode = nextPriv;
+    updateTakeoverStreamBadges();
+    sendTakeoverControlFrame({ type: "privacy", privacyMode: nextPriv });
+  });
   bind("takeoverSendInputBtn", () => void submitTakeoverMaskedInput());
-  bind("takeoverEnterBtn", () => void submitTakeoverHumanAction({ action: "press_enter" }));
+  bind("takeoverEnterBtn", () => {
+    if (!sendTakeoverControlFrame({ type: "key", subtype: "keyDown", key: "Enter", code: "Enter", keyCode: 13 })) {
+      void submitTakeoverHumanAction({ action: "press_enter" });
+    } else {
+      sendTakeoverControlFrame({ type: "key", subtype: "keyUp", key: "Enter", code: "Enter", keyCode: 13 });
+    }
+  });
   bind("takeoverHandbackBtn", () => void handBackTakeoverSession());
   bind("takeoverTerminateBtn", () => void closeAndTerminateTakeoverSession());
+
+  const canvasEl = document.getElementById("takeoverStreamCanvas");
+  if (canvasEl) {
+    const mapCoords = ev => {
+      const rect = canvasEl.getBoundingClientRect();
+      return normalizeCanvasPointerCoordinates({
+        clientX: ev.clientX,
+        clientY: ev.clientY,
+        rectLeft: rect.left,
+        rectTop: rect.top,
+        rectWidth: rect.width,
+        rectHeight: rect.height,
+        viewportWidth: browserTakeoverState.viewportWidth,
+        viewportHeight: browserTakeoverState.viewportHeight,
+      });
+    };
+    const eventModifiers = ev =>
+      (ev.altKey ? 1 : 0) | (ev.ctrlKey ? 2 : 0) | (ev.metaKey ? 4 : 0) | (ev.shiftKey ? 8 : 0);
+    const mapMouseButton = btnIdx => (btnIdx === 2 ? "right" : btnIdx === 1 ? "middle" : "left");
+
+    canvasEl.addEventListener("contextmenu", ev => ev.preventDefault());
+    canvasEl.addEventListener("mousedown", ev => {
+      ev.preventDefault();
+      canvasEl.focus({ preventScroll: true });
+      const { x, y } = mapCoords(ev);
+      sendTakeoverControlFrame({
+        type: "mouse",
+        subtype: "mousePressed",
+        button: mapMouseButton(ev.button),
+        clickCount: Math.max(1, Number(ev.detail || 1)),
+        modifiers: eventModifiers(ev),
+        x,
+        y,
+      });
+    });
+    canvasEl.addEventListener("mouseup", ev => {
+      ev.preventDefault();
+      const { x, y } = mapCoords(ev);
+      sendTakeoverControlFrame({
+        type: "mouse",
+        subtype: "mouseReleased",
+        button: mapMouseButton(ev.button),
+        clickCount: Math.max(1, Number(ev.detail || 1)),
+        modifiers: eventModifiers(ev),
+        x,
+        y,
+      });
+    });
+    canvasEl.addEventListener("mousemove", ev => {
+      const now = Date.now();
+      if (now - browserTakeoverState.lastMoveSentAt < 45) return;
+      browserTakeoverState.lastMoveSentAt = now;
+      const { x, y } = mapCoords(ev);
+      sendTakeoverControlFrame({
+        type: "mouse",
+        subtype: "mouseMoved",
+        modifiers: eventModifiers(ev),
+        x,
+        y,
+      });
+    });
+    canvasEl.addEventListener("wheel", ev => {
+      ev.preventDefault();
+      const { x, y } = mapCoords(ev);
+      sendTakeoverControlFrame({
+        type: "mouse",
+        subtype: "mouseWheel",
+        deltaX: Math.round(ev.deltaX || 0),
+        deltaY: Math.round(ev.deltaY || 0),
+        modifiers: eventModifiers(ev),
+        x,
+        y,
+      });
+    }, { passive: false });
+    canvasEl.addEventListener("keydown", ev => {
+      if (ev.key === "Escape") {
+        closeBrowserTakeoverModal();
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && String(ev.key || "").toLowerCase() === "v") return;
+      ev.preventDefault();
+      sendTakeoverControlFrame({
+        type: "key",
+        subtype: "keyDown",
+        key: String(ev.key || ""),
+        code: String(ev.code || ""),
+        keyCode: Number(ev.keyCode || 0),
+        text: ev.key && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey ? ev.key : "",
+        modifiers: eventModifiers(ev),
+      });
+    });
+    canvasEl.addEventListener("keyup", ev => {
+      if (ev.key === "Escape") return;
+      ev.preventDefault();
+      sendTakeoverControlFrame({
+        type: "key",
+        subtype: "keyUp",
+        key: String(ev.key || ""),
+        code: String(ev.code || ""),
+        keyCode: Number(ev.keyCode || 0),
+        modifiers: eventModifiers(ev),
+      });
+    });
+    canvasEl.addEventListener("paste", ev => {
+      const pasted = ev.clipboardData?.getData("text/plain") || "";
+      if (!pasted) return;
+      ev.preventDefault();
+      sendTakeoverControlFrame({ type: "masked_input", text: pasted });
+    });
+  }
+
   const maskBtn = document.getElementById("takeoverMaskToggleBtn");
   const typeInp = document.getElementById("takeoverTypeInput");
   if (maskBtn && typeInp) {
@@ -22166,6 +23076,32 @@ function initBrowserTakeoverModalListeners() {
     backdrop.addEventListener("click", ev => {
       if (ev.target === backdrop) closeBrowserTakeoverModal();
     });
+  }
+}
+
+function renderContainerRuntimeStatus() {
+  const lineEl = document.getElementById("containerRuntimeStatusLine");
+  const badgeEl = document.getElementById("containerRuntimeBadge");
+  if (!lineEl && !badgeEl) return;
+  if (!serverProjectHealth.checked) {
+    if (badgeEl) {
+      badgeEl.textContent = "CHECKING";
+      badgeEl.className = "meta-tag";
+    }
+    return;
+  }
+  const chromOk = Boolean(serverProjectHealth.chromiumReady);
+  const sbxOk = Boolean(serverProjectHealth.sandboxReady);
+  if (badgeEl) {
+    badgeEl.textContent = chromOk && sbxOk ? "READY" : sbxOk ? "NO CHROMIUM" : "DEGRADED";
+    badgeEl.className = chromOk && sbxOk ? "meta-tag ok" : "meta-tag warn";
+  }
+  if (lineEl) {
+    const modeLabel = serverProjectHealth.sandboxMode === "docker_sibling" ? "Docker Sandbox" : "Container Isolated";
+    const profLabel = serverProjectHealth.profilesPersistent ? "Persistent Browser Profiles" : "Ephemeral Browser Profiles";
+    lineEl.textContent = chromOk
+      ? `${modeLabel} · Persistent Chromium Ready · ${profLabel}`
+      : `${modeLabel} · Chromium missing (explicit HTTP fallback consent required)`;
   }
 }
 
@@ -22195,15 +23131,19 @@ function renderCompanionNodePanel() {
   const st = String(lease.status || "unpaired").toLowerCase();
 
   if (badge) {
-    badge.textContent = st === "lease_expired" ? "EXPIRED" : st.toUpperCase();
+    badge.textContent = !node && st === "unpaired"
+      ? "OPTIONAL"
+      : st === "lease_expired"
+      ? "EXPIRED"
+      : st.toUpperCase();
     badge.className = st === "active" ? "meta-tag ok" : st === "revoked" || st === "lease_expired" ? "meta-tag warn" : "meta-tag";
   }
 
   if (statusLine) {
     if (!isEdgeAuthActive()) {
-      statusLine.textContent = "Sign in above to manage companion node leases and validate commands.";
+      statusLine.textContent = "Optional: built-in container execution is active by default. Sign in to configure a local Companion Bridge.";
     } else if (!node) {
-      statusLine.textContent = "No companion node paired yet.";
+      statusLine.textContent = "Optional local bridge not paired (built-in container sandbox active by default).";
     } else if (st === "active") {
       const minsLeft = Math.max(0, Math.round(Number(lease.remainingMs || 0) / 60_000));
       const hrs = Math.floor(minsLeft / 60);

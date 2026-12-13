@@ -140,6 +140,7 @@ import { createExpressSandboxRuntime, normalizeWorkspaceId } from './server-sand
 import { createOutboundEgressProxy } from './server-egress-proxy.mjs';
 import { createAgentRunStore, isValidAgentRunId } from './server-runs.mjs';
 import {
+  ChromiumUnavailableError,
   createBrowserSessionRuntime,
   detectBrowserCapability,
   resolveBrowserProfilesRoot,
@@ -147,6 +148,9 @@ import {
   runWebInteractiveStep,
   runWebVisualPreview,
 } from './server-browser.mjs';
+import {
+  buildHttpFallbackApprovalRequest,
+} from './web/lib/browser-stream-core.mjs';
 import {
   createCompanionNodeManager,
   createDockerSandboxAdapter,
@@ -951,6 +955,38 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       },
     };
   }
+  if (
+    fc?.name === 'web_browse_extract' &&
+    toolCtx?.allowHttpFallback !== true &&
+    fc?.args?.allowHttpFallback !== true
+  ) {
+    const cap = detectBrowserCapability();
+    if (cap.browserRunner !== 'playwright' || !cap.executablePath) {
+      const approval = buildHttpFallbackApprovalRequest({
+        callId,
+        args: fc.args || {},
+        reason: cap.reason,
+        errorDetail: `Headless Chromium is unavailable (${cap.reason}). Approve HTTP fallback to fetch static HTML instead.`,
+        jobId: toolCtx?.jobId || '',
+        runtime: 'express',
+      });
+      return {
+        requiresApproval: true,
+        callId,
+        approval,
+        eventSummary: `Chromium unavailable · Approve HTTP fallback for ${String(fc.args?.url || '').slice(0, 64)}`,
+        layerLabel: 'Browser Guard · HTTP Fallback Gate',
+        pendingCallMeta: {
+          callId,
+          fc,
+          category: 'browser_http_fallback',
+          serverId: 'web-browser-runner',
+          serverName: 'Browser Runtime Fallback Gate',
+          rawToolName: fc.name,
+        },
+      };
+    }
+  }
   if (isVmWorkspaceTool(fc?.name)) {
     if (safeMcp.requireHitl) {
       return {
@@ -1238,7 +1274,7 @@ const serverSandbox = createExpressSandboxRuntime({
 });
 const browserSessionRuntime = createBrowserSessionRuntime({
   sandboxRuntime: serverSandbox,
-  profilesRoot: DEPLOY_PATHS.browserProfilesDir || resolveBrowserProfilesRoot(),
+  profilesRoot: DEPLOY_PATHS.browserProfilesDir || path.join(DEPLOY_PATHS.dataDir, 'browser-profiles'),
 });
 const companionManager = createCompanionNodeManager({
   getLocalNodeStatus: () => localEdge?.getLocalNodeStatus?.() || { node: null },
@@ -1813,6 +1849,53 @@ async function runServerChatCascade({
             bumpStreamTimer();
             if (execOut?.responsePart) {
               responseParts.push(execOut.responsePart);
+            }
+            if (execOut?.httpFallbackApprovalNeeded) {
+              const fbApproval = execOut.httpFallbackApprovalNeeded;
+              callbacks.onToolEvent?.({
+                id: fbApproval.pendingToolAction?.callId || callId,
+                name: fc.name,
+                args: fc.args,
+                status: 'waiting_approval',
+                summary: `Chromium unavailable · Approve HTTP fallback for ${String(fc.args?.url || '').slice(0, 64)}`,
+                layerLabel: 'Browser Guard · HTTP Fallback Gate',
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              callbacks.onToolApproval?.({
+                approval: fbApproval,
+                loopState: {
+                  model: step.model,
+                  thinkingLevel: effectiveLevelKey,
+                  requestedLevel,
+                  requestedPrimaryModel,
+                  threadRole: params.threadRole,
+                  topicScope: params.topicScope || '',
+                  filterEnabled: params.filterEnabled !== false,
+                  allowedConnectors: scopedTools.scope,
+                  taintedReasons: turnTaintedReasons,
+                  workspaceId: toolCtx.workspaceId,
+                  domainPackId: activePack.id,
+                  sandboxMode: toolCtx.sandboxMode,
+                  sandboxAutoRun: toolCtx.sandboxAutoRun,
+                  sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
+                  preferredRuntime: toolCtx.preferredRuntime,
+                  isAutonomous: toolCtx.isAutonomous,
+                  isBackground: toolCtx.isBackground,
+                  systemInstruction,
+                  loopContents,
+                  pendingCall: execOut.pendingCallMeta,
+                  remainingCalls: calls.slice(callIdx + 1),
+                  completedResponseParts: responseParts,
+                  citedSources: toolCtx.citedSources,
+                  recentCallSignatures: repeatDetector.getHistory(),
+                  round,
+                  maxRounds: MAX_TOOL_ROUNDS,
+                },
+              });
+              pausedForApproval = true;
+              pausedApprovalObj = fbApproval;
+              return;
             }
             if (execOut?.takeoverPaused) {
               pausedForTakeover = true;
@@ -2532,6 +2615,34 @@ async function runExpressSingleToolCall({
     }
     toolCtx.citedSources = exec.allSources || toolCtx.citedSources;
   } else if (fc.name === 'web_browse_extract') {
+    if (forceMcpDecision && !forceMcpDecision.approved) {
+      const deniedErr = 'Plain HTTP fallback denied by user. Chromium browser execution is required.';
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: 'error',
+        summary: deniedErr,
+        layerLabel: 'Browser Guard · Denied',
+        durationMs: Date.now() - t0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: { denied: true, error: deniedErr } },
+          },
+        },
+      };
+    }
+    const allowHttpFallback = Boolean(
+      toolCtx?.allowHttpFallback ||
+      fc?.args?.allowHttpFallback ||
+      forceMcpDecision?.allowHttpFallback ||
+      forceMcpDecision?.args?.allowHttpFallback
+    );
     try {
       const { decision, adapter } = resolveExpressRuntimeAdapter(toolCtx);
       const webRes = decision.adapter === 'companion_node'
@@ -2545,6 +2656,7 @@ async function runExpressSingleToolCall({
             selector: fc.args?.selector,
             maxChars: fc.args?.maxChars,
             signal: toolCtx.abortSignal,
+            allowHttpFallback,
           });
       if (webRes.screenshotDataUrl) cacheBrowserPreview(webRes.url, webRes.screenshotDataUrl);
       const scan = await sanitizeExpressInboundToolText({
@@ -2617,6 +2729,26 @@ async function runExpressSingleToolCall({
         durationMs: Date.now() - t0,
       };
     } catch (webErr) {
+      if (webErr instanceof ChromiumUnavailableError && !allowHttpFallback) {
+        return {
+          httpFallbackApprovalNeeded: buildHttpFallbackApprovalRequest({
+            callId,
+            args: fc.args || {},
+            reason: webErr.reason,
+            errorDetail: webErr.message,
+            jobId: toolCtx?.jobId || '',
+            runtime: 'express',
+          }),
+          pendingCallMeta: {
+            callId,
+            fc,
+            category: 'browser_http_fallback',
+            serverId: 'web-browser-runner',
+            serverName: 'Browser Runtime Fallback Gate',
+            rawToolName: fc.name,
+          },
+        };
+      }
       exec = {
         toolResult: { error: String(webErr?.message || 'Web extraction failed') },
         addedSources: [],
@@ -2773,6 +2905,7 @@ async function resumeServerChatAfterApproval({
       callbacks,
       forceMcpDecision: {
         approved: Boolean(decision.approved),
+        allowHttpFallback: Boolean(decision.approved && pendingCall?.category === 'browser_http_fallback'),
         args: decision.args,
         sandboxResult: decision.sandboxResult,
       },
@@ -2920,6 +3053,62 @@ async function resumeServerChatAfterApproval({
         ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
         : null,
     });
+    if (out?.httpFallbackApprovalNeeded) {
+      const fbApproval = out.httpFallbackApprovalNeeded;
+      callbacks.onToolEvent?.({
+        id: fbApproval.pendingToolAction?.callId || fc.id || makeThreadUid('tc'),
+        name: fc.name,
+        args: fc.args,
+        status: 'waiting_approval',
+        summary: `Chromium unavailable · Approve HTTP fallback for ${String(fc.args?.url || '').slice(0, 64)}`,
+        layerLabel: 'Browser Guard · HTTP Fallback Gate',
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+      callbacks.onToolApproval?.({
+        approval: fbApproval,
+        loopState: {
+          model,
+          thinkingLevel,
+          requestedLevel,
+          requestedPrimaryModel,
+          threadRole,
+          topicScope: String(topicScope || ''),
+          filterEnabled: filterEnabled !== false,
+          allowedConnectors: scopedTools.scope,
+          taintedReasons: resumeTaintedReasons,
+          workspaceId: toolCtx.workspaceId,
+          domainPackId: activePack.id,
+          sandboxMode: toolCtx.sandboxMode,
+          sandboxAutoRun: toolCtx.sandboxAutoRun,
+          sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
+          preferredRuntime: toolCtx.preferredRuntime,
+          isAutonomous: toolCtx.isAutonomous,
+          isBackground: toolCtx.isBackground,
+          systemInstruction,
+          loopContents,
+          pendingCall: out.pendingCallMeta,
+          remainingCalls: remainingCalls.slice(i + 1),
+          completedResponseParts: responseParts,
+          citedSources: toolCtx.citedSources,
+          recentCallSignatures: repeatDetector.getHistory(),
+          round,
+          maxRounds,
+        },
+      });
+      return {
+        completed: true,
+        pausedForApproval: true,
+        approval: fbApproval,
+        meta: {
+          model,
+          thinkingLevel,
+          requestedThinkingLevel: requestedLevel,
+          memoryTainted: resumeTaintedReasons.length > 0,
+          taintReason: Array.from(new Set(resumeTaintedReasons)).join('; ').slice(0, 180),
+        },
+      };
+    }
     if (out?.responsePart) responseParts.push(out.responsePart);
   }
 
@@ -3118,6 +3307,62 @@ async function resumeServerChatAfterApproval({
                 ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
                 : null,
             });
+            if (out?.httpFallbackApprovalNeeded) {
+              const fbApproval = out.httpFallbackApprovalNeeded;
+              callbacks.onToolEvent?.({
+                id: fbApproval.pendingToolAction?.callId || fc.id || makeThreadUid('tc'),
+                name: fc.name,
+                args: fc.args,
+                status: 'waiting_approval',
+                summary: `Chromium unavailable · Approve HTTP fallback for ${String(fc.args?.url || '').slice(0, 64)}`,
+                layerLabel: 'Browser Guard · HTTP Fallback Gate',
+                durationMs: 0,
+                addedCiteKeys: [],
+              });
+              callbacks.onToolApproval?.({
+                approval: fbApproval,
+                loopState: {
+                  model: model || requestedPrimaryModel,
+                  thinkingLevel,
+                  requestedLevel,
+                  requestedPrimaryModel,
+                  threadRole,
+                  topicScope: String(topicScope || ''),
+                  filterEnabled: filterEnabled !== false,
+                  allowedConnectors: scopedTools.scope,
+                  taintedReasons: resumeTaintedReasons,
+                  workspaceId: toolCtx.workspaceId,
+                  domainPackId: activePack.id,
+                  sandboxMode: toolCtx.sandboxMode,
+                  sandboxAutoRun: toolCtx.sandboxAutoRun,
+                  sandboxHasOpenTab: toolCtx.sandboxHasOpenTab,
+                  preferredRuntime: toolCtx.preferredRuntime,
+                  isAutonomous: toolCtx.isAutonomous,
+                  isBackground: toolCtx.isBackground,
+                  systemInstruction,
+                  loopContents: nextContents,
+                  pendingCall: out.pendingCallMeta,
+                  remainingCalls: calls.slice(ci + 1),
+                  completedResponseParts: roundParts,
+                  citedSources: toolCtx.citedSources,
+                  recentCallSignatures: repeatDetector.getHistory(),
+                  round: r,
+                  maxRounds,
+                },
+              });
+              return {
+                completed: true,
+                pausedForApproval: true,
+                approval: fbApproval,
+                meta: {
+                  model: model || requestedPrimaryModel,
+                  thinkingLevel,
+                  requestedThinkingLevel: requestedLevel,
+                  memoryTainted: resumeTaintedReasons.length > 0,
+                  taintReason: Array.from(new Set(resumeTaintedReasons)).join('; ').slice(0, 180),
+                },
+              };
+            }
             if (out?.responsePart) roundParts.push(out.responsePart);
             if (out?.takeoverPaused) {
               const takeoverCp = buildLoopCheckpoint({
@@ -3641,6 +3886,8 @@ app.get('/healthz', (_req, res) => {
     chromiumReady: readiness.chromiumReady,
     sandboxReady: readiness.sandboxReady,
     sandboxMode: readiness.sandboxMode,
+    profilesPersistent: Boolean(readiness.profilesPersistent),
+    companionOptional: Boolean(readiness.companionOptional),
     workerSchedulerActive: readiness.workerSchedulerActive,
     dataDirWritable: readiness.dataDirWritable,
   });
@@ -3678,6 +3925,8 @@ app.get('/api/project/health', (req, res) => {
     chromiumReady: readiness.chromiumReady,
     sandboxReady: readiness.sandboxReady,
     sandboxMode: readiness.sandboxMode,
+    profilesPersistent: Boolean(readiness.profilesPersistent),
+    companionOptional: Boolean(readiness.companionOptional),
     workerSchedulerActive: readiness.workerSchedulerActive,
     dataDir: readiness.dataDir,
     workspaceOAuthConfigured: Boolean(fbCfg?.apiKey && fbCfg?.authDomain),
@@ -3775,6 +4024,7 @@ app.post('/api/browser/run', async (req, res) => {
       url: String(body.url || ''),
       selector: String(body.selector || ''),
       maxChars: Number(body.maxChars) || 12000,
+      allowHttpFallback: Boolean(body.allowHttpFallback),
     });
     const scan = scanAndSanitizeInboundContent(out.textMarkdown || '', {
       sourceKind: 'web',
@@ -3788,6 +4038,15 @@ app.post('/api/browser/run', async (req, res) => {
       security: { flagged: scan.flagged, risk: scan.risk, reasons: scan.reasons },
     });
   } catch (err) {
+    if (err instanceof ChromiumUnavailableError) {
+      return res.status(503).json({
+        ok: false,
+        chromiumUnavailable: true,
+        httpFallbackAvailable: err.canHttpFallback !== false,
+        reason: err.reason,
+        error: err.message,
+      });
+    }
     return res.status(err?.status || 500).json({ error: String(err?.message || 'Browser extraction failed') });
   }
 });
@@ -3838,7 +4097,11 @@ app.post('/api/browser/preview', async (req, res) => {
       url: String(body.url || ''),
       selector: String(body.selector || ''),
       maxChars: Number(body.maxChars) || 4000,
+      allowHttpFallback: Boolean(body.allowHttpFallback),
     });
+    if (out.chromiumUnavailable) {
+      return res.status(503).json(out);
+    }
     if (out.screenshotDataUrl) cacheBrowserPreview(out.url, out.screenshotDataUrl);
     return res.json(out);
   } catch (err) {
@@ -6645,6 +6908,7 @@ localEdge = createLocalEdgeRouter({
   hasGeminiKeys: () => getGeminiApiKeys().length > 0,
   startScheduler: SCHEDULER_CONFIG.enabled,
   schedulerIntervalMs: SCHEDULER_CONFIG.pollIntervalMs,
+  ingestPollIntervalMs: Number(process.env.AIKB_INGEST_POLL_INTERVAL_MS || 0) || undefined,
   onBroadcast: broadcastEdgeEvent,
   getWeakRadar: async () => {
     const rOut = await executeServerKbTool('get_weak_radar_and_clusters', {}, { rootDir: ROOT_REAL, citedSources: [] });
@@ -6674,6 +6938,8 @@ localEdge = createLocalEdgeRouter({
     return out.job || null;
   },
 });
+
+browserSessionRuntime.attachSessionStore(localEdge);
 
 app.get('/api/domain-packs', (_req, res) => {
   res.json({ ok: true, ...localEdge.getDomainPacksState() });
@@ -6782,14 +7048,16 @@ app.post('/api/edge-relay', async (req, res) => {
 });
 
 function verifyExpressSameOrigin(req) {
-  const host = String(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000');
-  const proto = req.secure || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http';
+  const hdrs = req?.headers || {};
+  const readHdr = name => (typeof req?.get === 'function' ? req.get(name) : hdrs[String(name).toLowerCase()]) || '';
+  const host = String(readHdr('x-forwarded-host') || readHdr('host') || 'localhost:3000');
+  const proto = req?.secure || req?.socket?.encrypted || readHdr('x-forwarded-proto') === 'https' ? 'https' : 'http';
   const allowed = [`${proto}://${host}`, 'http://localhost:3000', 'http://127.0.0.1:3000'];
-  const originHdr = String(req.get('origin') || '').trim();
+  const originHdr = String(readHdr('origin') || '').trim();
   if (/^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(originHdr)) {
     allowed.push(originHdr);
   }
-  return verifyCookieRequestOrigin(req.headers, allowed);
+  return verifyCookieRequestOrigin(hdrs, allowed);
 }
 
 app.get('/api/sandbox/files', async (req, res) => {
@@ -6968,6 +7236,10 @@ const edgeWsWss = new WebSocketServer({
   noServer: true,
   maxPayload: 1024 * 1024,
 });
+const takeoverWsWss = new WebSocketServer({
+  noServer: true,
+  maxPayload: 512 * 1024,
+});
 
 function sendWsJson(ws, payload) {
   if (ws.readyState === WebSocket.OPEN) {
@@ -7029,44 +7301,109 @@ edgeWsWss.on('connection', (ws, request) => {
   });
 });
 
-server.on('upgrade', (request, socket, head) => {
-  let pathname = '';
-  let ticket = '';
-  let nodeId = '';
+takeoverWsWss.on('connection', async (ws, request) => {
+  const sessionId = String(request?.takeoverSessionId || '').trim();
+  const cleanup = () => {
+    void browserSessionRuntime.detachStreamSubscriber(sessionId, ws).catch(() => {});
+  };
+  ws.on('close', cleanup);
+  ws.on('error', cleanup);
+  ws.on('message', async raw => {
+    let msg;
+    try {
+      msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
+    } catch {
+      sendWsJson(ws, { type: 'control_error', error: 'Invalid control frame JSON.' });
+      return;
+    }
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'ping') {
+      sendWsJson(ws, { type: 'pong', ts: Date.now() });
+      return;
+    }
+    const res = await browserSessionRuntime.dispatchLiveInput(sessionId, msg);
+    if (res && !res.ok && res.error) {
+      sendWsJson(ws, { type: 'control_error', error: res.error });
+    }
+  });
+  await browserSessionRuntime.attachStreamSubscriber(sessionId, ws).catch(err => {
+    sendWsJson(ws, { type: 'stream_unavailable', error: String(err?.message || 'Stream attach failed.') });
+  });
+});
+
+server.on('upgrade', async (request, socket, head) => {
   try {
-    const u = new URL(request.url || '/', 'http://localhost');
-    pathname = u.pathname;
-    ticket = String(u.searchParams.get('ticket') || '').trim();
-    nodeId = String(u.searchParams.get('nodeId') || '').trim();
-  } catch {
-    socket.destroy();
-    return;
-  }
-  if (pathname === '/api/live') {
-    liveWss.handleUpgrade(request, socket, head, ws => {
-      liveWss.emit('connection', ws, request);
-    });
-    return;
-  }
-  if (pathname === '/api/edge/ws') {
-    const authHdr = String(request.headers?.authorization || '').trim();
-    const expectedSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
-    const bearerOk = Boolean(expectedSecret && authHdr.toLowerCase().startsWith('bearer ') && constantTimeEqual(authHdr.slice(7).trim(), expectedSecret));
-    const ticketOk = Boolean(ticket && localEdge?.consumeWsTicket?.(ticket));
-    const leaseStatus = localEdge?.getLocalNodeStatus?.() || null;
-    const nodeLeaseOk = Boolean(nodeId && leaseStatus?.node?.nodeId === nodeId && !leaseStatus?.node?.revoked);
-    if (!ticketOk && !bearerOk && !nodeLeaseOk) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+    let pathname = '';
+    let ticket = '';
+    let nodeId = '';
+    try {
+      const u = new URL(request.url || '/', 'http://localhost');
+      pathname = u.pathname;
+      ticket = String(u.searchParams.get('ticket') || '').trim();
+      nodeId = String(u.searchParams.get('nodeId') || '').trim();
+    } catch {
       socket.destroy();
       return;
     }
-    request.isTicketAuthenticated = ticketOk || bearerOk;
-    edgeWsWss.handleUpgrade(request, socket, head, ws => {
-      edgeWsWss.emit('connection', ws, request);
-    });
-    return;
+    if (pathname === '/api/live') {
+      liveWss.handleUpgrade(request, socket, head, ws => {
+        liveWss.emit('connection', ws, request);
+      });
+      return;
+    }
+    if (pathname === '/api/edge/ws') {
+      const authHdr = String(request.headers?.authorization || '').trim();
+      const expectedSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
+      const bearerOk = Boolean(expectedSecret && authHdr.toLowerCase().startsWith('bearer ') && constantTimeEqual(authHdr.slice(7).trim(), expectedSecret));
+      const ticketOk = Boolean(ticket && localEdge?.consumeWsTicket?.(ticket));
+      const leaseStatus = localEdge?.getLocalNodeStatus?.() || null;
+      const nodeLeaseOk = Boolean(nodeId && leaseStatus?.node?.nodeId === nodeId && !leaseStatus?.node?.revoked);
+      if (!ticketOk && !bearerOk && !nodeLeaseOk) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      request.isTicketAuthenticated = ticketOk || bearerOk;
+      edgeWsWss.handleUpgrade(request, socket, head, ws => {
+        edgeWsWss.emit('connection', ws, request);
+      });
+      return;
+    }
+    const takeoverMatch = pathname.match(/^\/api\/browser\/takeover\/([A-Za-z0-9_-]{3,64})\/stream$/);
+    if (takeoverMatch) {
+      const sessionId = takeoverMatch[1];
+      const authHdr = String(request.headers?.authorization || '').trim();
+      const expectedSecret = String(process.env.WORKSPACE_AUTH_SECRET || '').trim();
+      const bearerOk = Boolean(expectedSecret && authHdr.toLowerCase().startsWith('bearer ') && constantTimeEqual(authHdr.slice(7).trim(), expectedSecret));
+      const ticketOk = Boolean(ticket && localEdge?.consumeWsTicket?.(ticket));
+      let cookieOk = false;
+      if (!ticketOk && !bearerOk) {
+        const originCheck = verifyExpressSameOrigin(request);
+        if (originCheck.ok) {
+          cookieOk = Boolean(await localEdge?.verifyUpgradeSessionCookie?.(request).catch(() => false));
+        }
+      }
+      if (!ticketOk && !bearerOk && !cookieOk) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const existing = browserSessionRuntime.getSessionPublicState(sessionId);
+      if (!existing) {
+        socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      request.takeoverSessionId = sessionId;
+      takeoverWsWss.handleUpgrade(request, socket, head, ws => {
+        takeoverWsWss.emit('connection', ws, request);
+      });
+      return;
+    }
+    socket.destroy();
+  } catch {
+    try { socket.destroy(); } catch {}
   }
-  socket.destroy();
 });
 
 liveWss.on('connection', clientWs => {

@@ -48,11 +48,14 @@ import {
   DEFAULT_PROACTIVITY_CALIBRATION,
   DEFAULT_PROSPECTIVE_INTENTIONS,
   createDecisionHash,
+  evaluateIngestedEventCandidate,
   evaluateProactiveIntervention,
   evaluateProspectiveIntentions,
+  mergeServerStudyState,
   normalizeAuditDecisionEntry,
   normalizeProactivityCalibration,
   normalizeProspectiveIntention,
+  normalizeStudyTelemetrySnapshot,
   recordInterventionFeedback,
   runHistoricalReplayCheck,
 } from './web/lib/proactivity-core.mjs';
@@ -82,9 +85,29 @@ import {
   encryptSecretPayloadAsync,
 } from './web/lib/security-core.mjs';
 import {
+  buildGmailMessageRequest,
   buildScheduleDigest,
   executeMorningBriefSync,
+  googleFetchJsonOrText,
+  normalizeGmailMessageSummary,
 } from './web/lib/workspace-core.mjs';
+import {
+  DEFAULT_CALENDAR_WATCH_TTL_SEC,
+  DEFAULT_INGEST_POLL_INTERVAL_MS,
+  WATCH_RENEWAL_BUFFER_MS,
+  buildCalendarSyncRequest,
+  buildCalendarWatchRequest,
+  buildGmailHistoryListRequest,
+  buildGmailProfileRequest,
+  buildGmailWatchRequest,
+  decodePubSubPushMessage,
+  evaluateGmailAlertEvent,
+  extractGmailAddedMessageIds,
+  normalizeCalendarSyncDelta,
+  normalizeIngestedEvent,
+  normalizeWebhookPayloadToEvent,
+  normalizeWebhookSourceRecord,
+} from './web/lib/event-ingestion-core.mjs';
 import {
   createEmptyWorkspaceVault,
   isWorkspaceAuthFailure,
@@ -97,6 +120,10 @@ import {
   summarizeVaultSlotStatuses,
   upsertVaultSlotRecords,
 } from './web/lib/workspace-vault-core.mjs';
+import {
+  BROWSER_PROFILE_PRUNE_AGE_MS,
+  normalizePersistentBrowserSessionRecord,
+} from './web/lib/browser-stream-core.mjs';
 
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
 
@@ -113,6 +140,10 @@ export function createLocalEdgeRouter({
   fetchImpl = globalThis.fetch,
   startScheduler = true,
   schedulerIntervalMs = 20_000,
+  ingestPollIntervalMs = DEFAULT_INGEST_POLL_INTERVAL_MS,
+  gmailPubSubTopic = process.env.GMAIL_PUBSUB_TOPIC || '',
+  gmailPushVerificationToken = process.env.GMAIL_PUSH_VERIFICATION_TOKEN || '',
+  watchPublicBaseUrl = process.env.WORKSPACE_WATCH_BASE_URL || '',
   quotaPolicy = null,
   onBroadcast = null,
 } = {}) {
@@ -267,6 +298,74 @@ export function createLocalEdgeRouter({
       data_json TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS ingestion_cursors (
+      source_key TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      slot_id TEXT NOT NULL DEFAULT '',
+      cursor_value TEXT NOT NULL DEFAULT '',
+      watch_channel_id TEXT NOT NULL DEFAULT '',
+      watch_resource_id TEXT NOT NULL DEFAULT '',
+      watch_token_hash TEXT NOT NULL DEFAULT '',
+      watch_expires_at_ms INTEGER NOT NULL DEFAULT 0,
+      last_polled_at_ms INTEGER NOT NULL DEFAULT 0,
+      last_event_at_ms INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'idle',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS webhook_sources (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      subject TEXT NOT NULL DEFAULT 'General',
+      topic_tags_json TEXT NOT NULL DEFAULT '[]',
+      default_priority TEXT NOT NULL DEFAULT 'normal',
+      target_routine_id TEXT NOT NULL DEFAULT '',
+      auto_triage INTEGER NOT NULL DEFAULT 0,
+      secret_hash TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      last_event_at_ms INTEGER NOT NULL DEFAULT 0,
+      event_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ingested_events (
+      id TEXT PRIMARY KEY,
+      dedup_hash TEXT NOT NULL UNIQUE,
+      source_kind TEXT NOT NULL,
+      source_id TEXT NOT NULL DEFAULT '',
+      slot_id TEXT NOT NULL DEFAULT '',
+      subject TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      urgency TEXT NOT NULL DEFAULT 'normal',
+      expected_utility REAL NOT NULL DEFAULT 0.72,
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      decision TEXT NOT NULL DEFAULT '',
+      outbox_id TEXT NOT NULL DEFAULT '',
+      routine_job_id TEXT NOT NULL DEFAULT '',
+      occurred_at TEXT NOT NULL,
+      ingested_at_ms INTEGER NOT NULL,
+      processed_at_ms INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS browser_sessions (
+      session_id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL DEFAULT 'default',
+      run_id TEXT NOT NULL DEFAULT '',
+      job_id TEXT NOT NULL DEFAULT '',
+      thread_id TEXT NOT NULL DEFAULT '',
+      profile_dir TEXT NOT NULL DEFAULT '',
+      handoff_downloads_dir TEXT NOT NULL DEFAULT '',
+      url TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      controller TEXT NOT NULL DEFAULT 'human',
+      privacy_mode INTEGER NOT NULL DEFAULT 1,
+      reason TEXT NOT NULL DEFAULT '',
+      runner TEXT NOT NULL DEFAULT 'playwright',
+      interactive_elements_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      expires_at_ms INTEGER NOT NULL
+    );
   `);
 
   const getMeta = (key, fallback = '') => {
@@ -358,6 +457,129 @@ export function createLocalEdgeRouter({
     const next = [norm, ...getProactiveAuditLog()].slice(0, 40);
     setMeta('proactiveAuditLogJson', JSON.stringify(next), nowIso);
     return { entry: norm, auditLog: next };
+  };
+
+  const sha256Hex = value => crypto.createHash('sha256').update(String(value || '')).digest('hex');
+
+  const getStudyTelemetrySnapshot = () => {
+    try {
+      const raw = getMeta('studyTelemetryJson', '');
+      return raw ? normalizeStudyTelemetrySnapshot(JSON.parse(raw)) : normalizeStudyTelemetrySnapshot({});
+    } catch {
+      return normalizeStudyTelemetrySnapshot({});
+    }
+  };
+
+  const saveStudyTelemetrySnapshot = (rawTel = {}, nowMs = Date.now()) => {
+    const norm = normalizeStudyTelemetrySnapshot(rawTel, nowMs);
+    setMeta('studyTelemetryJson', JSON.stringify(norm), new Date(nowMs).toISOString());
+    return norm;
+  };
+
+  const listRecentIngestedEvents = ({ limit = 30, maxAgeMs = 48 * 3_600_000 } = {}) => {
+    const cutoffMs = Date.now() - Math.max(60_000, Number(maxAgeMs) || 48 * 3_600_000);
+    const rows = db
+      .prepare('SELECT * FROM ingested_events WHERE ingested_at_ms >= ? ORDER BY ingested_at_ms DESC LIMIT ?')
+      .all(cutoffMs, Math.max(1, Math.min(100, Number(limit) || 30)));
+    return rows.map(r => {
+      let payloadMeta = {};
+      try { payloadMeta = JSON.parse(r.payload_json || '{}'); } catch {}
+      return {
+        id: r.id,
+        dedupHash: r.dedup_hash,
+        sourceKind: r.source_kind,
+        sourceId: r.source_id,
+        slotId: r.slot_id,
+        subject: r.subject,
+        title: r.title,
+        summary: r.summary,
+        urgency: r.urgency,
+        expectedUtility: Number(r.expected_utility ?? 0.72),
+        payloadMeta,
+        decision: r.decision,
+        outboxId: r.outbox_id,
+        routineJobId: r.routine_job_id,
+        occurredAt: r.occurred_at,
+        ingestedAtMs: Number(r.ingested_at_ms) || 0,
+        processedAtMs: Number(r.processed_at_ms) || 0,
+      };
+    });
+  };
+
+  const listWebhookSources = () =>
+    db
+      .prepare('SELECT id, label, subject, topic_tags_json, default_priority, target_routine_id, auto_triage, enabled, last_event_at_ms, event_count, created_at, updated_at FROM webhook_sources ORDER BY created_at DESC')
+      .all()
+      .map(r => {
+        let topicTags = [];
+        try { topicTags = JSON.parse(r.topic_tags_json || '[]'); } catch {}
+        return normalizeWebhookSourceRecord({
+          id: r.id,
+          label: r.label,
+          subject: r.subject,
+          topicTags,
+          defaultPriority: r.default_priority,
+          targetRoutineId: r.target_routine_id,
+          autoTriage: Boolean(r.auto_triage),
+          enabled: Boolean(r.enabled),
+          hasSecret: true,
+          lastEventAtMs: Number(r.last_event_at_ms) || 0,
+          eventCount: Number(r.event_count) || 0,
+          createdAt: r.created_at,
+          updatedAt: r.updated_at,
+        });
+      });
+
+  const listIngestionCursors = () =>
+    db
+      .prepare('SELECT source_key, provider, slot_id, cursor_value, watch_channel_id, watch_expires_at_ms, last_polled_at_ms, last_event_at_ms, last_error, status, updated_at FROM ingestion_cursors ORDER BY provider ASC, slot_id ASC')
+      .all()
+      .map(r => ({
+        sourceKey: r.source_key,
+        provider: r.provider,
+        slotId: r.slot_id,
+        hasCursor: Boolean(r.cursor_value),
+        watchActive: Boolean(r.watch_channel_id && Number(r.watch_expires_at_ms) > Date.now()),
+        watchExpiresAtMs: Number(r.watch_expires_at_ms) || 0,
+        lastPolledAtMs: Number(r.last_polled_at_ms) || 0,
+        lastEventAtMs: Number(r.last_event_at_ms) || 0,
+        lastError: r.last_error || '',
+        status: r.status || 'idle',
+        updatedAt: r.updated_at || '',
+      }));
+
+  const buildServerStudyStateAsync = async ({ overrideStudyState = null, nowMs = Date.now() } = {}) => {
+    const telemetry = getStudyTelemetrySnapshot();
+    let trackerRadar = { topTopics: [], mistakes: [] };
+    if (typeof getWeakRadar === 'function') {
+      try {
+        trackerRadar = (await getWeakRadar()) || { topTopics: [], mistakes: [] };
+      } catch {}
+    }
+    let scheduleDigest = null;
+    try {
+      const dRow = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
+      if (dRow?.content) scheduleDigest = JSON.parse(dRow.content);
+    } catch {}
+    const ingestedEvents = listRecentIngestedEvents({ limit: 40, maxAgeMs: 48 * 3_600_000 });
+    const baseState = mergeServerStudyState({
+      telemetry,
+      trackerRadar,
+      scheduleDigest,
+      ingestedEvents,
+      nowMs,
+    });
+    if (overrideStudyState && typeof overrideStudyState === 'object' && Object.keys(overrideStudyState).length > 0) {
+      const mergedOverride = mergeServerStudyState({
+        telemetry: overrideStudyState,
+        trackerRadar,
+        scheduleDigest,
+        ingestedEvents,
+        nowMs,
+      });
+      return { ...baseState, ...mergedOverride, ingestedEvents };
+    }
+    return baseState;
   };
 
   const listStandingRules = () => {
@@ -754,7 +976,7 @@ export function createLocalEdgeRouter({
     ).run();
     const notif = { id, kind, threadId, title, body, createdAt, read: false };
     emitBroadcast({ type: 'notification', notification: notif });
-    if (['worker_ready', 'worker_waiting', 'cron_brief', 'routine', 'reminder', 'browser_takeover', 'workspace_auth_expired', 'workspace_token_expiring'].includes(kind)) {
+    if (['worker_ready', 'worker_waiting', 'cron_brief', 'routine', 'reminder', 'browser_takeover', 'workspace_auth_expired', 'workspace_token_expiring', 'proactive_event'].includes(kind)) {
       const targetUrl =
         url ||
         (kind === 'worker_waiting'
@@ -1731,6 +1953,588 @@ export function createLocalEdgeRouter({
     return { missingKey: true, routineId: r.id };
   };
 
+  // -------------------------------------------------------------------------
+  // Server-Side Event Ingestion Engine (Gmail, Calendar, Webhooks -> POSDP)
+  // -------------------------------------------------------------------------
+  let eventIngestionInFlight = null;
+  let lastPeriodicCueEvalMs = 0;
+
+  const deliverProactiveDecisionOutcome = async ({
+    decision = 'ABSTAIN',
+    title = 'Proactive Cue',
+    summary = '',
+    contentPreview = '',
+    kind = 'followup',
+    priority = 'normal',
+    targetRoutineId = '',
+    autoTriage = false,
+    threadId = '',
+  } = {}) => {
+    let outboxItem = null;
+    let routineRun = null;
+
+    if (decision === 'INTERVENE_NOW' || decision === 'QUEUE_OUTBOX_SILENT') {
+      outboxItem = addOutboxItem({
+        kind,
+        title: String(title || 'Proactive Cue').slice(0, 140),
+        summary: String(summary || 'Background event detected.').slice(0, 260),
+        threadId: String(threadId || '').slice(0, 80),
+        contentPreview: String(contentPreview || summary || '').slice(0, 420),
+        status: 'unread',
+        priority: decision === 'INTERVENE_NOW' && (priority === 'urgent' || priority === 'high') ? priority : 'normal',
+      });
+    }
+
+    if (decision === 'INTERVENE_NOW') {
+      addNotification({
+        kind: 'proactive_event',
+        threadId: String(threadId || '').slice(0, 80),
+        title: String(title || 'Proactive Alert').slice(0, 140),
+        body: String(summary || 'Background study signal requires attention.').slice(0, 200),
+        url: '/?mode=tasks',
+      });
+    }
+
+    if (
+      autoTriage &&
+      targetRoutineId &&
+      (decision === 'INTERVENE_NOW' || decision === 'QUEUE_OUTBOX_SILENT')
+    ) {
+      try {
+        routineRun = await triggerRoutineById(targetRoutineId, 'event_ingest');
+      } catch {}
+    }
+
+    return { outboxItem, routineRun };
+  };
+
+  const ingestCanonicalEventAsync = async (
+    rawEvent = {},
+    { targetRoutineId = '', autoTriage = false, focusState = '' } = {}
+  ) => {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const norm = normalizeIngestedEvent(rawEvent, { nowMs });
+
+    const existing = db
+      .prepare('SELECT id, decision FROM ingested_events WHERE dedup_hash = ?')
+      .get(norm.dedupHash);
+    if (existing) {
+      return { ok: true, duplicate: true, event: norm, decision: existing.decision };
+    }
+
+    db.prepare(
+      `INSERT INTO ingested_events (
+        id, dedup_hash, source_kind, source_id, slot_id, subject, title, summary,
+        urgency, expected_utility, payload_json, decision, outbox_id, routine_job_id,
+        occurred_at, ingested_at_ms, processed_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, 0)`
+    ).run(
+      norm.id,
+      norm.dedupHash,
+      norm.sourceKind,
+      norm.sourceId,
+      norm.slotId,
+      norm.subject,
+      norm.title,
+      norm.summary,
+      norm.urgency,
+      norm.expectedUtility,
+      JSON.stringify(norm.payloadMeta || {}),
+      norm.occurredAt,
+      norm.ingestedAtMs
+    );
+    db.prepare(
+      'DELETE FROM ingested_events WHERE id NOT IN (SELECT id FROM ingested_events ORDER BY ingested_at_ms DESC LIMIT 200)'
+    ).run();
+
+    const calibration = getProactiveCalibration();
+    const intentions = getProspectiveIntentions();
+    const recentDecisions = getProactiveAuditLog();
+    const telemetry = getStudyTelemetrySnapshot();
+    const effectiveFocus = calibration.dndEnabled ? 'dnd' : String(focusState || telemetry.focusStateHint || 'idle');
+
+    const evalRes = evaluateIngestedEventCandidate({
+      event: norm,
+      intentions,
+      focusState: effectiveFocus,
+      calibration,
+      recentDecisions,
+      nowMs,
+    });
+
+    const resolvedRoutineId = String(targetRoutineId || evalRes.matchingIntention?.targetRoutineId || '').trim();
+    const shouldAutoTriage = Boolean(autoTriage || evalRes.matchingIntention?.targetRoutineId);
+    const delivered = await deliverProactiveDecisionOutcome({
+      decision: evalRes.posdp.decision,
+      title: `${norm.sourceKind === 'gmail_alert' ? 'Gmail' : norm.sourceKind === 'calendar_change' ? 'Calendar' : 'Webhook'}: ${norm.title}`,
+      summary: norm.summary || evalRes.posdp.rationale,
+      contentPreview: evalRes.matchingIntention?.actionPrompt || norm.summary || norm.title,
+      kind: 'followup',
+      priority: norm.urgency,
+      targetRoutineId: resolvedRoutineId,
+      autoTriage: shouldAutoTriage,
+    });
+
+    db.prepare(
+      'UPDATE ingested_events SET decision = ?, outbox_id = ?, routine_job_id = ?, processed_at_ms = ? WHERE id = ?'
+    ).run(
+      evalRes.posdp.decision,
+      String(delivered.outboxItem?.id || ''),
+      String(delivered.routineRun?.jobId || ''),
+      nowMs,
+      norm.id
+    );
+
+    appendProactiveAudit(
+      {
+        candidateId: evalRes.candidate.id,
+        title: norm.title,
+        source: norm.sourceKind,
+        focusState: effectiveFocus,
+        decision: evalRes.posdp.decision,
+        netValue: evalRes.posdp.netValue,
+        expectedUtility: evalRes.posdp.expectedUtility,
+        interruptionCost: evalRes.posdp.interruptionCost,
+        optionValueOfWaiting: evalRes.posdp.optionValueOfWaiting,
+        staleReason: evalRes.posdp.staleReason,
+        rationale: evalRes.posdp.rationale,
+        contentHash: evalRes.candidate.contentHash,
+        createdAt: nowIso,
+        createdAtMs: nowMs,
+      },
+      nowIso
+    );
+
+    bumpRevision(nowIso);
+    emitBroadcast({ type: 'proactive_updated' });
+    emitBroadcast({
+      type: 'ingestion_updated',
+      eventId: norm.id,
+      sourceKind: norm.sourceKind,
+      decision: evalRes.posdp.decision,
+    });
+
+    return {
+      ok: true,
+      duplicate: false,
+      event: norm,
+      decision: evalRes.posdp.decision,
+      posdp: evalRes.posdp,
+      outboxItem: delivered.outboxItem,
+      routineRun: delivered.routineRun,
+    };
+  };
+
+  const evaluateServerProactiveCuesAsync = async ({
+    overrideStudyState = null,
+    focusState = '',
+    recordDecision = true,
+  } = {}) => {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const calibration = getProactiveCalibration();
+    const intentions = getProspectiveIntentions();
+    const recentDecisions = getProactiveAuditLog();
+    const studyState = await buildServerStudyStateAsync({ overrideStudyState, nowMs });
+    const effectiveFocus = calibration.dndEnabled ? 'dnd' : String(focusState || studyState.focusStateHint || 'idle');
+
+    const evaluation = evaluateProspectiveIntentions({
+      intentions,
+      studyState,
+      focusState: effectiveFocus,
+      calibration,
+      recentDecisions,
+      nowMs,
+    });
+
+    let auditLog = recentDecisions;
+    const lead = evaluation.results[0] || null;
+    if (lead && recordDecision) {
+      const recorded = appendProactiveAudit(
+        {
+          candidateId: lead.intention.id,
+          title: lead.intention.title,
+          source: lead.intention.triggerType,
+          focusState: effectiveFocus,
+          decision: lead.posdp.decision,
+          netValue: lead.posdp.netValue,
+          expectedUtility: lead.posdp.expectedUtility,
+          interruptionCost: lead.posdp.interruptionCost,
+          optionValueOfWaiting: lead.posdp.optionValueOfWaiting,
+          staleReason: lead.posdp.staleReason,
+          rationale: lead.posdp.rationale,
+          contentHash: lead.candidate.contentHash,
+          createdAt: nowIso,
+          createdAtMs: nowMs,
+        },
+        nowIso
+      );
+      auditLog = recorded.auditLog;
+      await deliverProactiveDecisionOutcome({
+        decision: lead.posdp.decision,
+        title: `Proactive Cue: ${lead.intention.title}`,
+        summary: lead.cueMatch.evidenceSummary,
+        contentPreview: lead.intention.actionPrompt,
+        kind: 'followup',
+        priority: lead.posdp.decision === 'INTERVENE_NOW' ? 'high' : 'normal',
+        targetRoutineId: lead.intention.targetRoutineId || '',
+        autoTriage: Boolean(lead.intention.targetRoutineId),
+      });
+      emitBroadcast({ type: 'proactive_updated' });
+    }
+
+    return { evaluation, calibration, auditLog, studyState };
+  };
+
+  const upsertIngestionCursor = ({
+    sourceKey,
+    provider,
+    slotId = '',
+    cursorValue = null,
+    watchChannelId = null,
+    watchResourceId = null,
+    watchTokenHash = null,
+    watchExpiresAtMs = null,
+    lastPolledAtMs = null,
+    lastEventAtMs = null,
+    lastError = '',
+    status = 'active',
+  }) => {
+    const prev = db.prepare('SELECT * FROM ingestion_cursors WHERE source_key = ?').get(sourceKey);
+    const nowIso = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO ingestion_cursors (
+        source_key, provider, slot_id, cursor_value, watch_channel_id, watch_resource_id,
+        watch_token_hash, watch_expires_at_ms, last_polled_at_ms, last_event_at_ms,
+        last_error, status, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(source_key) DO UPDATE SET
+        cursor_value=excluded.cursor_value,
+        watch_channel_id=excluded.watch_channel_id,
+        watch_resource_id=excluded.watch_resource_id,
+        watch_token_hash=excluded.watch_token_hash,
+        watch_expires_at_ms=excluded.watch_expires_at_ms,
+        last_polled_at_ms=excluded.last_polled_at_ms,
+        last_event_at_ms=excluded.last_event_at_ms,
+        last_error=excluded.last_error,
+        status=excluded.status,
+        updated_at=excluded.updated_at`
+    ).run(
+      sourceKey,
+      provider,
+      slotId,
+      cursorValue !== null ? String(cursorValue) : String(prev?.cursor_value || ''),
+      watchChannelId !== null ? String(watchChannelId) : String(prev?.watch_channel_id || ''),
+      watchResourceId !== null ? String(watchResourceId) : String(prev?.watch_resource_id || ''),
+      watchTokenHash !== null ? String(watchTokenHash) : String(prev?.watch_token_hash || ''),
+      watchExpiresAtMs !== null ? Number(watchExpiresAtMs) : Number(prev?.watch_expires_at_ms || 0),
+      lastPolledAtMs !== null ? Number(lastPolledAtMs) : Number(prev?.last_polled_at_ms || 0),
+      lastEventAtMs !== null ? Number(lastEventAtMs) : Number(prev?.last_event_at_ms || 0),
+      String(lastError || '').slice(0, 220),
+      String(status || 'active').slice(0, 32),
+      nowIso
+    );
+  };
+
+  const pollGmailSlotAsync = async (slotId, token, pack, { force = false } = {}) => {
+    const nowMs = Date.now();
+    const sourceKey = `gmail:${slotId}`;
+    const existing = db.prepare('SELECT * FROM ingestion_cursors WHERE source_key = ?').get(sourceKey);
+    const intervalMs = Math.max(5_000, Number(ingestPollIntervalMs) || DEFAULT_INGEST_POLL_INTERVAL_MS);
+    if (!force && existing?.last_polled_at_ms && nowMs - Number(existing.last_polled_at_ms) < intervalMs) {
+      return { ok: true, slotId, provider: 'gmail', skipped: 'throttle', ingestedCount: 0 };
+    }
+
+    let cursor = String(existing?.cursor_value || '').trim();
+    let ingestedCount = 0;
+
+    try {
+      if (!cursor) {
+        const prof = await googleFetchJsonOrText({
+          ...buildGmailProfileRequest(),
+          token,
+          fetchFn: fetchImpl,
+        });
+        cursor = String(prof?.historyId || '').trim();
+        upsertIngestionCursor({
+          sourceKey,
+          provider: 'gmail',
+          slotId,
+          cursorValue: cursor,
+          lastPolledAtMs: nowMs,
+          status: 'active',
+        });
+      } else {
+        let historyJson;
+        try {
+          historyJson = await googleFetchJsonOrText({
+            ...buildGmailHistoryListRequest({ startHistoryId: cursor }),
+            token,
+            fetchFn: fetchImpl,
+          });
+        } catch (err) {
+          if (err?.httpStatus === 404 || err?.httpStatus === 410) {
+            const prof = await googleFetchJsonOrText({
+              ...buildGmailProfileRequest(),
+              token,
+              fetchFn: fetchImpl,
+            });
+            cursor = String(prof?.historyId || '').trim();
+            upsertIngestionCursor({
+              sourceKey,
+              provider: 'gmail',
+              slotId,
+              cursorValue: cursor,
+              lastPolledAtMs: nowMs,
+              status: 'reseeded',
+            });
+            return { ok: true, slotId, provider: 'gmail', reseeded: true, ingestedCount: 0 };
+          }
+          throw err;
+        }
+
+        const extracted = extractGmailAddedMessageIds(historyJson);
+        const nextHistoryId = extracted.historyId || cursor;
+        for (const msgId of extracted.messageIds.slice(0, 10)) {
+          try {
+            const rawMsg = await googleFetchJsonOrText({
+              ...buildGmailMessageRequest(msgId),
+              token,
+              fetchFn: fetchImpl,
+            });
+            const labels = Array.isArray(rawMsg?.labelIds) ? rawMsg.labelIds : [];
+            if (labels.includes('SENT') && !labels.includes('INBOX')) continue;
+            const normMsg = normalizeGmailMessageSummary(rawMsg, slotId, {
+              slotDefs: pack.workspaceSlots,
+              alertKeywords: Array.isArray(pack.gmailAlertKeywords) ? pack.gmailAlertKeywords : null,
+            });
+            const evt = evaluateGmailAlertEvent(normMsg, { slot: slotId, pack });
+            const ing = await ingestCanonicalEventAsync(evt);
+            if (!ing.duplicate) ingestedCount += 1;
+          } catch {}
+        }
+        upsertIngestionCursor({
+          sourceKey,
+          provider: 'gmail',
+          slotId,
+          cursorValue: nextHistoryId,
+          lastPolledAtMs: nowMs,
+          lastEventAtMs: ingestedCount > 0 ? nowMs : null,
+          status: 'active',
+        });
+      }
+
+      if (
+        gmailPubSubTopic &&
+        (!existing?.watch_expires_at_ms || nowMs > Number(existing.watch_expires_at_ms) - WATCH_RENEWAL_BUFFER_MS)
+      ) {
+        try {
+          const watchRes = await googleFetchJsonOrText({
+            ...buildGmailWatchRequest({ topicName: gmailPubSubTopic }),
+            token,
+            fetchFn: fetchImpl,
+          });
+          upsertIngestionCursor({
+            sourceKey,
+            provider: 'gmail',
+            slotId,
+            watchChannelId: 'pubsub',
+            watchExpiresAtMs: Number(watchRes?.expiration) || nowMs + 6 * 86_400_000,
+          });
+        } catch {}
+      }
+
+      return { ok: true, slotId, provider: 'gmail', ingestedCount };
+    } catch (err) {
+      if (isWorkspaceAuthFailure(err)) {
+        await markVaultedSlotExpiredAsync({ packId: pack.id, slot: slotId, reason: err.message, nowMs });
+      }
+      upsertIngestionCursor({
+        sourceKey,
+        provider: 'gmail',
+        slotId,
+        lastPolledAtMs: nowMs,
+        lastError: err?.message || 'Gmail ingestion poll failed',
+        status: isWorkspaceAuthFailure(err) ? 'auth_expired' : 'error',
+      });
+      return { ok: false, slotId, provider: 'gmail', error: err?.message || 'Gmail poll failed', ingestedCount: 0 };
+    }
+  };
+
+  const pollCalendarSlotAsync = async (slotId, token, pack, { force = false } = {}) => {
+    const nowMs = Date.now();
+    const sourceKey = `calendar:${slotId}`;
+    const existing = db.prepare('SELECT * FROM ingestion_cursors WHERE source_key = ?').get(sourceKey);
+    const intervalMs = Math.max(5_000, Number(ingestPollIntervalMs) || DEFAULT_INGEST_POLL_INTERVAL_MS);
+    if (!force && existing?.last_polled_at_ms && nowMs - Number(existing.last_polled_at_ms) < intervalMs) {
+      return { ok: true, slotId, provider: 'calendar', skipped: 'throttle', ingestedCount: 0 };
+    }
+
+    let syncToken = String(existing?.cursor_value || '').trim();
+    let ingestedCount = 0;
+
+    try {
+      const isBootstrap = !syncToken;
+      let pageToken = '';
+      let nextSyncToken = syncToken;
+      const collectedEvents = [];
+
+      for (let page = 0; page < 3; page += 1) {
+        let calJson;
+        try {
+          calJson = await googleFetchJsonOrText({
+            ...buildCalendarSyncRequest({ syncToken: isBootstrap ? '' : syncToken, pageToken }),
+            token,
+            fetchFn: fetchImpl,
+          });
+        } catch (err) {
+          if (!isBootstrap && (err?.httpStatus === 410 || err?.httpStatus === 404)) {
+            syncToken = '';
+            const freshJson = await googleFetchJsonOrText({
+              ...buildCalendarSyncRequest({ syncToken: '' }),
+              token,
+              fetchFn: fetchImpl,
+            });
+            const reseed = normalizeCalendarSyncDelta(freshJson, {
+              slot: slotId,
+              slotDefs: pack.workspaceSlots,
+              nowMs,
+              emitEvents: false,
+            });
+            upsertIngestionCursor({
+              sourceKey,
+              provider: 'calendar',
+              slotId,
+              cursorValue: reseed.nextSyncToken,
+              lastPolledAtMs: nowMs,
+              status: 'reseeded',
+            });
+            return { ok: true, slotId, provider: 'calendar', reseeded: true, ingestedCount: 0 };
+          }
+          throw err;
+        }
+
+        const delta = normalizeCalendarSyncDelta(calJson, {
+          slot: slotId,
+          slotDefs: pack.workspaceSlots,
+          nowMs,
+          emitEvents: !isBootstrap,
+        });
+        collectedEvents.push(...delta.events);
+        if (delta.nextSyncToken) nextSyncToken = delta.nextSyncToken;
+        pageToken = delta.nextPageToken;
+        if (!pageToken) break;
+      }
+
+      for (const evt of collectedEvents.slice(0, 12)) {
+        const ing = await ingestCanonicalEventAsync(evt);
+        if (!ing.duplicate) ingestedCount += 1;
+      }
+
+      upsertIngestionCursor({
+        sourceKey,
+        provider: 'calendar',
+        slotId,
+        cursorValue: nextSyncToken,
+        lastPolledAtMs: nowMs,
+        lastEventAtMs: ingestedCount > 0 ? nowMs : null,
+        status: 'active',
+      });
+
+      const cleanBase = String(watchPublicBaseUrl || '').trim().replace(/\/+$/, '');
+      if (
+        /^https:\/\//i.test(cleanBase) &&
+        (!existing?.watch_expires_at_ms || nowMs > Number(existing.watch_expires_at_ms) - WATCH_RENEWAL_BUFFER_MS)
+      ) {
+        try {
+          const channelId = `cal-${slotId}-${randomTokenBase64Url(8)}`;
+          const channelToken = randomTokenBase64Url(20);
+          const watchRes = await googleFetchJsonOrText({
+            ...buildCalendarWatchRequest({
+              channelId,
+              address: `${cleanBase}/api/edge/ingest/push/calendar`,
+              token: channelToken,
+              ttlSec: DEFAULT_CALENDAR_WATCH_TTL_SEC,
+            }),
+            token,
+            fetchFn: fetchImpl,
+          });
+          upsertIngestionCursor({
+            sourceKey,
+            provider: 'calendar',
+            slotId,
+            watchChannelId: String(watchRes?.id || channelId),
+            watchResourceId: String(watchRes?.resourceId || ''),
+            watchTokenHash: sha256Hex(channelToken),
+            watchExpiresAtMs: Number(watchRes?.expiration) || nowMs + DEFAULT_CALENDAR_WATCH_TTL_SEC * 1000,
+          });
+        } catch {}
+      }
+
+      return { ok: true, slotId, provider: 'calendar', ingestedCount };
+    } catch (err) {
+      if (isWorkspaceAuthFailure(err)) {
+        await markVaultedSlotExpiredAsync({ packId: pack.id, slot: slotId, reason: err.message, nowMs });
+      }
+      upsertIngestionCursor({
+        sourceKey,
+        provider: 'calendar',
+        slotId,
+        lastPolledAtMs: nowMs,
+        lastError: err?.message || 'Calendar ingestion poll failed',
+        status: isWorkspaceAuthFailure(err) ? 'auth_expired' : 'error',
+      });
+      return { ok: false, slotId, provider: 'calendar', error: err?.message || 'Calendar poll failed', ingestedCount: 0 };
+    }
+  };
+
+  const runEventIngestionPassAsync = async ({ force = false, targetSlot = '', providers = null, evaluateCues = false } = {}) => {
+    if (eventIngestionInFlight && !force) return eventIngestionInFlight;
+    const job = (async () => {
+      const nowMs = Date.now();
+      const pack = getActiveDomainPack();
+      const tokensMap = await resolveVaultedTokensAsync({
+        packId: pack.id,
+        slotDefs: pack.workspaceSlots,
+        nowMs,
+      });
+      const providerSet = Array.isArray(providers) && providers.length ? new Set(providers) : null;
+      const syncResults = [];
+      let ingestedCount = 0;
+
+      for (const [slotId, token] of Object.entries(tokensMap)) {
+        if (targetSlot && slotId !== targetSlot) continue;
+        if (!providerSet || providerSet.has('gmail')) {
+          const gRes = await pollGmailSlotAsync(slotId, token, pack, { force });
+          syncResults.push(gRes);
+          ingestedCount += Number(gRes.ingestedCount || 0);
+        }
+        if (!providerSet || providerSet.has('calendar')) {
+          const cRes = await pollCalendarSlotAsync(slotId, token, pack, { force });
+          syncResults.push(cRes);
+          ingestedCount += Number(cRes.ingestedCount || 0);
+        }
+      }
+
+      let evaluation = null;
+      if (evaluateCues || nowMs - lastPeriodicCueEvalMs >= 5 * 60_000) {
+        lastPeriodicCueEvalMs = nowMs;
+        const evOut = await evaluateServerProactiveCuesAsync({ recordDecision: true }).catch(() => null);
+        evaluation = evOut?.evaluation || null;
+      }
+
+      if (ingestedCount > 0) {
+        emitBroadcast({ type: 'ingestion_updated', ingestedCount });
+      }
+      return { ok: true, syncResults, ingestedCount, evaluation };
+    })().finally(() => {
+      eventIngestionInFlight = null;
+    });
+    if (!force) eventIngestionInFlight = job;
+    return job;
+  };
+
   const getFullState = () => {
     const threadRows = db
       .prepare('SELECT id, pinned, data_json FROM threads ORDER BY pinned DESC, sort_order ASC, updated_at DESC')
@@ -1803,6 +2607,13 @@ export function createLocalEdgeRouter({
         calibration: getProactiveCalibration(),
         intentions: getProspectiveIntentions(),
         auditLog: getProactiveAuditLog(),
+        telemetrySyncedAtMs: getStudyTelemetrySnapshot().syncedAtMs,
+        recentIngestedCount: listRecentIngestedEvents({ limit: 25 }).length,
+      },
+      ingestion: {
+        cursors: listIngestionCursors(),
+        webhookSources: listWebhookSources(),
+        recentEvents: listRecentIngestedEvents({ limit: 15 }),
       },
       standingRules: getStandingRulesSnapshot(),
       domainPacks: getDomainPacksState(),
@@ -2044,6 +2855,116 @@ export function createLocalEdgeRouter({
     return res.status(202).json({ ok: true, ...out });
   });
 
+  // Public signed inbound webhook ingestion feeding proactivity-core.mjs
+  router.post('/ingest/webhooks/:sourceId', async (req, res) => {
+    const sourceId = String(req.params.sourceId || '').trim();
+    const row = db.prepare('SELECT * FROM webhook_sources WHERE id = ?').get(sourceId);
+    if (!row) return res.status(404).json({ error: 'Webhook source not found' });
+    if (!row.enabled) return res.status(409).json({ error: 'Webhook source is paused' });
+
+    const authHdr = req.get('authorization') || '';
+    const bearer = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.replace(/^Bearer\s+/i, '').trim() : '';
+    const provided = bearer || req.get('x-webhook-secret') || String(req.query.token || '');
+    if (!provided || !row.secret_hash || !(await constantTimeEqual(sha256Hex(provided), row.secret_hash))) {
+      return res.status(401).json({ error: 'Invalid webhook secret' });
+    }
+
+    let topicTags = [];
+    try { topicTags = JSON.parse(row.topic_tags_json || '[]'); } catch {}
+    const sourceObj = normalizeWebhookSourceRecord({
+      id: row.id,
+      label: row.label,
+      subject: row.subject,
+      topicTags,
+      defaultPriority: row.default_priority,
+      targetRoutineId: row.target_routine_id,
+      autoTriage: Boolean(row.auto_triage),
+      enabled: Boolean(row.enabled),
+    });
+
+    const nowMs = Date.now();
+    const event = normalizeWebhookPayloadToEvent({
+      source: sourceObj,
+      body: req.body && typeof req.body === 'object' ? req.body : {},
+      nowMs,
+    });
+    const out = await ingestCanonicalEventAsync(event, {
+      targetRoutineId: sourceObj.targetRoutineId,
+      autoTriage: sourceObj.autoTriage,
+    });
+
+    if (!out.duplicate) {
+      db.prepare('UPDATE webhook_sources SET last_event_at_ms = ?, event_count = event_count + 1, updated_at = ? WHERE id = ?')
+        .run(nowMs, new Date(nowMs).toISOString(), sourceObj.id);
+    }
+
+    return res.status(out.duplicate ? 200 : 202).json({
+      ok: true,
+      duplicate: Boolean(out.duplicate),
+      eventId: out.event.id,
+      decision: out.decision,
+      outboxId: out.outboxItem?.id || '',
+      routineJobId: out.routineRun?.jobId || '',
+    });
+  });
+
+  // Optional Gmail Pub/Sub Push Callback (triggers immediate incremental history poll)
+  router.post('/ingest/push/gmail', async (req, res) => {
+    const expectedToken = String(gmailPushVerificationToken || process.env.WORKSPACE_AUTH_SECRET || '').trim();
+    if (!expectedToken) {
+      return res.status(503).json({ error: 'Push verification token not configured on server.' });
+    }
+    const authHdr = req.get('authorization') || '';
+    const bearer = /^Bearer\s+(.+)$/i.test(authHdr) ? authHdr.replace(/^Bearer\s+/i, '').trim() : '';
+    const provided = bearer || req.get('x-webhook-secret') || String(req.query.token || '');
+    if (!provided || !(await constantTimeEqual(provided, expectedToken))) {
+      return res.status(401).json({ error: 'Invalid Gmail push verification token.' });
+    }
+
+    const decoded = decodePubSubPushMessage(req.body || {});
+    if (!decoded.ok) return res.status(400).json({ error: decoded.error });
+
+    const pack = getActiveDomainPack();
+    const statuses = await getWorkspaceVaultStatusesAsync({ packId: pack.id, slotDefs: pack.workspaceSlots });
+    const matchedSlot = decoded.emailAddress
+      ? statuses.find(s => s.connected && String(s.email || '').toLowerCase() === decoded.emailAddress)?.slot || ''
+      : '';
+
+    const out = await runEventIngestionPassAsync({
+      force: true,
+      targetSlot: matchedSlot,
+      providers: ['gmail'],
+      evaluateCues: false,
+    });
+    return res.status(202).json({ ok: true, slot: matchedSlot || 'all', ...out });
+  });
+
+  // Optional Google Calendar Watch Push Callback (triggers immediate syncToken poll)
+  router.post('/ingest/push/calendar', async (req, res) => {
+    const channelId = String(req.get('x-goog-channel-id') || '').trim();
+    const channelToken = String(req.get('x-goog-channel-token') || '').trim();
+    const resourceState = String(req.get('x-goog-resource-state') || '').trim().toLowerCase();
+    if (!channelId || !channelToken) {
+      return res.status(401).json({ error: 'Missing Calendar watch channel headers.' });
+    }
+    const row = db
+      .prepare("SELECT slot_id, watch_token_hash FROM ingestion_cursors WHERE provider = 'calendar' AND watch_channel_id = ?")
+      .get(channelId);
+    if (!row || !row.watch_token_hash || !(await constantTimeEqual(sha256Hex(channelToken), row.watch_token_hash))) {
+      return res.status(401).json({ error: 'Invalid Calendar watch channel token.' });
+    }
+    if (resourceState === 'sync') {
+      return res.status(200).json({ ok: true, ack: 'sync', slot: row.slot_id });
+    }
+    const out = await runEventIngestionPassAsync({
+      force: true,
+      targetSlot: row.slot_id,
+      providers: ['calendar'],
+      evaluateCues: false,
+    });
+    return res.status(202).json({ ok: true, slot: row.slot_id, ...out });
+  });
+
   // Protected routes middleware
   const requireAuth = async (req, res, next) => {
     const auth = await authenticateSessionOrBearer(req);
@@ -2138,6 +3059,106 @@ export function createLocalEdgeRouter({
     if (!row) return false;
     db.prepare('DELETE FROM ws_tickets WHERE ticket = ?').run(clean);
     return true;
+  };
+
+  const verifyUpgradeSessionCookie = async request => {
+    const cookies = parseCookieHeader(request?.headers?.cookie || '');
+    const tok = cookies[SESSION_COOKIE_NAME] || '';
+    if (!tok) return false;
+    const ver = await verifySignedSessionToken(tok, getSigningSecret());
+    if (!ver.ok || !ver.payload?.sid) return false;
+    const row = db
+      .prepare('SELECT id FROM sessions WHERE id = ? AND expires_at_ms >= ?')
+      .get(ver.payload.sid, Date.now());
+    return Boolean(row);
+  };
+
+  const upsertBrowserSession = record => {
+    const norm = normalizePersistentBrowserSessionRecord(record);
+    if (!norm) return null;
+    db.prepare(`
+      INSERT INTO browser_sessions (
+        session_id, workspace_id, run_id, job_id, thread_id,
+        profile_dir, handoff_downloads_dir, url, title,
+        controller, privacy_mode, reason, runner,
+        interactive_elements_json, created_at, updated_at, expires_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        workspace_id=excluded.workspace_id,
+        run_id=excluded.run_id,
+        job_id=excluded.job_id,
+        thread_id=excluded.thread_id,
+        profile_dir=excluded.profile_dir,
+        handoff_downloads_dir=excluded.handoff_downloads_dir,
+        url=excluded.url,
+        title=excluded.title,
+        controller=excluded.controller,
+        privacy_mode=excluded.privacy_mode,
+        reason=excluded.reason,
+        runner=excluded.runner,
+        interactive_elements_json=excluded.interactive_elements_json,
+        updated_at=excluded.updated_at,
+        expires_at_ms=excluded.expires_at_ms
+    `).run(
+      norm.sessionId,
+      norm.workspaceId,
+      norm.runId,
+      norm.jobId,
+      norm.threadId,
+      norm.profileDir,
+      norm.handoffDownloadsDir,
+      norm.url,
+      norm.title,
+      norm.controller,
+      norm.privacyMode ? 1 : 0,
+      norm.reason,
+      norm.runner,
+      JSON.stringify(Array.isArray(norm.interactiveElements) ? norm.interactiveElements.slice(0, 48) : []),
+      norm.createdAt,
+      norm.updatedAt,
+      norm.expiresAtMs
+    );
+    return norm;
+  };
+
+  const getBrowserSession = sessionId => {
+    const cleanId = String(sessionId || '').trim();
+    if (!cleanId) return null;
+    const row = db.prepare('SELECT * FROM browser_sessions WHERE session_id = ?').get(cleanId);
+    if (!row) return null;
+    if (Number(row.expires_at_ms || 0) < Date.now()) {
+      db.prepare('DELETE FROM browser_sessions WHERE session_id = ?').run(cleanId);
+      return null;
+    }
+    return normalizePersistentBrowserSessionRecord(row);
+  };
+
+  const listBrowserSessions = () => {
+    const now = Date.now();
+    db.prepare('DELETE FROM browser_sessions WHERE expires_at_ms < ?').run(now);
+    const rows = db.prepare('SELECT * FROM browser_sessions ORDER BY updated_at DESC LIMIT 32').all();
+    return rows.map(r => normalizePersistentBrowserSessionRecord(r)).filter(Boolean);
+  };
+
+  const deleteBrowserSession = sessionId => {
+    const cleanId = String(sessionId || '').trim();
+    if (!cleanId) return false;
+    const res = db.prepare('DELETE FROM browser_sessions WHERE session_id = ?').run(cleanId);
+    return Number(res?.changes || 0) > 0;
+  };
+
+  const pruneExpiredBrowserSessions = (nowMs = Date.now()) => {
+    const cutoff = Number(nowMs) || Date.now();
+    const expired = db
+      .prepare('SELECT session_id, profile_dir FROM browser_sessions WHERE expires_at_ms < ?')
+      .all(cutoff);
+    if (expired.length > 0) {
+      db.prepare('DELETE FROM browser_sessions WHERE expires_at_ms < ?').run(cutoff);
+    }
+    return expired.map(r => ({
+      sessionId: String(r.session_id || ''),
+      profileDir: String(r.profile_dir || ''),
+    }));
   };
 
   router.post('/ws-ticket', requireAuth, (_req, res) => {
@@ -2640,11 +3661,50 @@ export function createLocalEdgeRouter({
   // Proactive Policy, Prospective Memory & 3T Calibration Routes
   // -------------------------------------------------------------------------
   router.get('/proactive', requireAuth, (_req, res) => {
+    const telemetry = getStudyTelemetrySnapshot();
     res.json({
       ok: true,
       calibration: getProactiveCalibration(),
       intentions: getProspectiveIntentions(),
       auditLog: getProactiveAuditLog(),
+      telemetrySummary: {
+        syncedAtMs: telemetry.syncedAtMs,
+        dueCards: telemetry.dueCards,
+        mistakesCount: telemetry.mistakes.length,
+        mocksCount: telemetry.mocks.length,
+        prelimsDays: telemetry.prelimsDays,
+      },
+      ingestion: {
+        cursors: listIngestionCursors(),
+        webhookSources: listWebhookSources(),
+        recentEvents: listRecentIngestedEvents({ limit: 15 }),
+      },
+    });
+  });
+
+  router.post('/proactive/telemetry', requireAuth, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const nowMs = Date.now();
+    const saved = saveStudyTelemetrySnapshot(body.studyState || body, nowMs);
+    let evaluation = null;
+    if (body.evaluateNow === true) {
+      const evOut = await evaluateServerProactiveCuesAsync({
+        focusState: String(body.focusState || saved.focusStateHint || 'idle'),
+        recordDecision: body.recordDecision !== false,
+      });
+      evaluation = evOut.evaluation;
+    }
+    res.json({
+      ok: true,
+      syncedAtMs: saved.syncedAtMs,
+      telemetrySummary: {
+        syncedAtMs: saved.syncedAtMs,
+        dueCards: saved.dueCards,
+        mistakesCount: saved.mistakes.length,
+        mocksCount: saved.mocks.length,
+        prelimsDays: saved.prelimsDays,
+      },
+      ...(evaluation ? { evaluation } : {}),
     });
   });
 
@@ -2687,63 +3747,169 @@ export function createLocalEdgeRouter({
     res.json({ ok: true, calibration, auditLog: getProactiveAuditLog() });
   });
 
-  router.post('/proactive/replay', requireAuth, (req, res) => {
+  router.post('/proactive/replay', requireAuth, async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const intention = body.intention || getProspectiveIntentions().find(x => x.id === body.intentionId);
     if (!intention) return res.status(404).json({ error: 'Intention not found' });
-    const replay = runHistoricalReplayCheck(intention, body.studyState || {});
+    const studyState = await buildServerStudyStateAsync({ overrideStudyState: body.studyState || null });
+    const replay = runHistoricalReplayCheck(intention, studyState);
     res.json({ ok: true, replay });
   });
 
-  router.post('/proactive/evaluate', requireAuth, (req, res) => {
+  router.post('/proactive/evaluate', requireAuth, async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    const calibration = getProactiveCalibration();
-    const intentions = getProspectiveIntentions();
-    const recentDecisions = getProactiveAuditLog();
-    const evaluation = evaluateProspectiveIntentions({
-      intentions,
-      studyState: body.studyState || {},
-      focusState: String(body.focusState || 'idle'),
-      calibration,
-      recentDecisions,
-      nowMs,
-    });
-
-    let auditLog = recentDecisions;
-    const lead = evaluation.results[0];
-    if (lead && body.recordDecision !== false) {
-      const recorded = appendProactiveAudit({
-        candidateId: lead.intention.id,
-        title: lead.intention.title,
-        source: lead.intention.triggerType,
-        focusState: calibration.dndEnabled ? 'dnd' : String(body.focusState || 'idle'),
-        decision: lead.posdp.decision,
-        netValue: lead.posdp.netValue,
-        expectedUtility: lead.posdp.expectedUtility,
-        interruptionCost: lead.posdp.interruptionCost,
-        optionValueOfWaiting: lead.posdp.optionValueOfWaiting,
-        staleReason: lead.posdp.staleReason,
-        rationale: lead.posdp.rationale,
-        contentHash: lead.candidate.contentHash,
-        createdAt: nowIso,
-        createdAtMs: nowMs,
-      }, nowIso);
-      auditLog = recorded.auditLog;
-      if (lead.posdp.decision === 'QUEUE_OUTBOX_SILENT') {
-        addOutboxItem({
-          kind: 'followup',
-          title: `Proactive Cue: ${lead.intention.title}`,
-          summary: lead.cueMatch.evidenceSummary,
-          contentPreview: lead.intention.actionPrompt,
-          status: 'unread',
-          priority: 'normal',
-        });
-      }
-      emitBroadcast({ type: 'proactive_updated' });
+    if (body.studyState && typeof body.studyState === 'object' && Object.keys(body.studyState).length > 0) {
+      saveStudyTelemetrySnapshot(body.studyState, Date.now());
     }
-    res.json({ ok: true, evaluation, calibration, auditLog });
+    const out = await evaluateServerProactiveCuesAsync({
+      overrideStudyState: body.useServerState === true ? null : body.studyState || null,
+      focusState: String(body.focusState || ''),
+      recordDecision: body.recordDecision !== false,
+    });
+    res.json({
+      ok: true,
+      evaluation: out.evaluation,
+      calibration: out.calibration,
+      auditLog: out.auditLog,
+      usedServerStudyState: !(body.studyState && Object.keys(body.studyState).length > 0),
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Event Ingestion Status, Manual Sync & Custom Webhook Sources CRUD
+  // -------------------------------------------------------------------------
+  router.get('/ingest/status', requireAuth, (_req, res) => {
+    const telemetry = getStudyTelemetrySnapshot();
+    res.json({
+      ok: true,
+      cursors: listIngestionCursors(),
+      webhookSources: listWebhookSources(),
+      recentEvents: listRecentIngestedEvents({ limit: 25 }),
+      telemetrySummary: {
+        syncedAtMs: telemetry.syncedAtMs,
+        dueCards: telemetry.dueCards,
+        mistakesCount: telemetry.mistakes.length,
+        mocksCount: telemetry.mocks.length,
+      },
+      pushConfigured: {
+        gmailPubSub: Boolean(gmailPubSubTopic),
+        calendarWatch: /^https:\/\//i.test(String(watchPublicBaseUrl || '').trim()),
+      },
+    });
+  });
+
+  router.post('/ingest/sync', requireAuth, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const out = await runEventIngestionPassAsync({
+      force: true,
+      targetSlot: String(body.slot || '').trim().toLowerCase(),
+      providers: Array.isArray(body.providers) ? body.providers : null,
+      evaluateCues: body.evaluateCues !== false,
+    });
+    res.json({
+      ...out,
+      cursors: listIngestionCursors(),
+      recentEvents: listRecentIngestedEvents({ limit: 25 }),
+    });
+  });
+
+  router.get('/ingest/sources', requireAuth, (_req, res) => {
+    res.json({ ok: true, sources: listWebhookSources() });
+  });
+
+  router.post('/ingest/sources', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (!String(body.label || body.name || '').trim()) {
+      return res.status(400).json({ error: 'Webhook source label is required.' });
+    }
+    const nowMs = Date.now();
+    const norm = normalizeWebhookSourceRecord(body, { nowMs });
+    const existing = db.prepare('SELECT id, secret_hash FROM webhook_sources WHERE id = ?').get(norm.id);
+    const plainSecret = existing ? '' : `whsec_${randomTokenBase64Url(24)}`;
+    const secretHash = existing ? existing.secret_hash : sha256Hex(plainSecret);
+    db.prepare(
+      `INSERT INTO webhook_sources (
+        id, label, subject, topic_tags_json, default_priority, target_routine_id,
+        auto_triage, secret_hash, enabled, last_event_at_ms, event_count, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        label=excluded.label,
+        subject=excluded.subject,
+        topic_tags_json=excluded.topic_tags_json,
+        default_priority=excluded.default_priority,
+        target_routine_id=excluded.target_routine_id,
+        auto_triage=excluded.auto_triage,
+        enabled=excluded.enabled,
+        updated_at=excluded.updated_at`
+    ).run(
+      norm.id,
+      norm.label,
+      norm.subject,
+      JSON.stringify(norm.topicTags),
+      norm.defaultPriority,
+      norm.targetRoutineId,
+      norm.autoTriage ? 1 : 0,
+      secretHash,
+      norm.enabled ? 1 : 0,
+      norm.lastEventAtMs,
+      norm.eventCount,
+      norm.createdAt,
+      norm.updatedAt
+    );
+    const saved = listWebhookSources().find(s => s.id === norm.id);
+    emitBroadcast({ type: 'ingestion_updated' });
+    return res.status(existing ? 200 : 201).json({
+      ok: true,
+      source: saved,
+      webhookPath: `/api/edge/ingest/webhooks/${encodeURIComponent(norm.id)}`,
+      ...(plainSecret ? { webhookSecret: plainSecret } : {}),
+    });
+  });
+
+  router.put('/ingest/sources/:id', requireAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const existing = db.prepare('SELECT * FROM webhook_sources WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Webhook source not found' });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    let existingTags = [];
+    try { existingTags = JSON.parse(existing.topic_tags_json || '[]'); } catch {}
+    const norm = normalizeWebhookSourceRecord(
+      {
+        id,
+        label: body.label ?? existing.label,
+        subject: body.subject ?? existing.subject,
+        topicTags: body.topicTags ?? existingTags,
+        defaultPriority: body.defaultPriority ?? existing.default_priority,
+        targetRoutineId: body.targetRoutineId ?? existing.target_routine_id,
+        autoTriage: body.autoTriage ?? Boolean(existing.auto_triage),
+        enabled: body.enabled ?? Boolean(existing.enabled),
+        createdAt: existing.created_at,
+      },
+      { nowMs: Date.now() }
+    );
+    db.prepare(
+      'UPDATE webhook_sources SET label=?, subject=?, topic_tags_json=?, default_priority=?, target_routine_id=?, auto_triage=?, enabled=?, updated_at=? WHERE id=?'
+    ).run(
+      norm.label,
+      norm.subject,
+      JSON.stringify(norm.topicTags),
+      norm.defaultPriority,
+      norm.targetRoutineId,
+      norm.autoTriage ? 1 : 0,
+      norm.enabled ? 1 : 0,
+      norm.updatedAt,
+      id
+    );
+    const saved = listWebhookSources().find(s => s.id === id);
+    emitBroadcast({ type: 'ingestion_updated' });
+    return res.json({ ok: true, source: saved });
+  });
+
+  router.delete('/ingest/sources/:id', requireAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    db.prepare('DELETE FROM webhook_sources WHERE id = ?').run(id);
+    emitBroadcast({ type: 'ingestion_updated' });
+    res.json({ ok: true, deleted: true, sources: listWebhookSources() });
   });
 
   router.get('/standing-rules', requireAuth, (_req, res) => {
@@ -2859,6 +4025,7 @@ export function createLocalEdgeRouter({
           void triggerFollowupById(fu.id).catch(() => {});
         }
         void refreshScheduleDigestFromVaultAsync().catch(() => {});
+        void runEventIngestionPassAsync().catch(() => {});
       } catch {}
     }, resolvedSchedulerMs);
     schedulerTimer.unref?.();
@@ -2895,6 +4062,12 @@ export function createLocalEdgeRouter({
     getQuotaSummary,
     recordQuotaUsage,
     consumeWsTicket,
+    verifyUpgradeSessionCookie,
+    upsertBrowserSession,
+    getBrowserSession,
+    listBrowserSessions,
+    deleteBrowserSession,
+    pruneExpiredBrowserSessions,
     emitBroadcast,
     listStandingRules,
     getStandingRuleAuditLog,
@@ -2917,6 +4090,10 @@ export function createLocalEdgeRouter({
     markVaultedSlotExpiredAsync,
     deleteVaultedSlotTokenAsync,
     refreshScheduleDigestFromVaultAsync,
+    ingestCanonicalEventAsync,
+    runEventIngestionPassAsync,
+    evaluateServerProactiveCuesAsync,
+    buildServerStudyStateAsync,
     getScheduleDigest: () => {
       const row = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
       try { return row ? JSON.parse(row.content) : null; } catch { return null; }

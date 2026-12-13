@@ -24,6 +24,57 @@ import {
   createOutboundEgressProxy,
   resolveAndValidatePublicHost,
 } from './server-egress-proxy.mjs';
+import {
+  BROWSER_PROFILE_PRUNE_AGE_MS,
+  TAKEOVER_SESSION_IDLE_TTL_MS,
+  TAKEOVER_STREAM_DEFAULT_MAX_FPS,
+  TAKEOVER_VIEWPORT_HEIGHT,
+  TAKEOVER_VIEWPORT_WIDTH,
+  isSensitiveBrowserField,
+  normalizePersistentBrowserSessionRecord,
+  sanitizeTakeoverControlMessage,
+} from './web/lib/browser-stream-core.mjs';
+
+export class ChromiumUnavailableError extends Error {
+  constructor(
+    message = 'Headless Chromium browser runtime is unavailable.',
+    { reason = 'chromium_unavailable', canHttpFallback = true } = {}
+  ) {
+    super(message);
+    this.name = 'ChromiumUnavailableError';
+    this.code = 'CHROMIUM_UNAVAILABLE';
+    this.status = 503;
+    this.reason = String(reason || 'chromium_unavailable');
+    this.canHttpFallback = Boolean(canHttpFallback);
+  }
+}
+
+export function pruneStaleBrowserProfiles(
+  profilesRoot,
+  maxAgeMs = Number(process.env.AIKB_BROWSER_PROFILE_PRUNE_DAYS || 7) * 24 * 60 * 60 * 1000 || BROWSER_PROFILE_PRUNE_AGE_MS,
+  activeProfileDirs = new Set()
+) {
+  const root = String(profilesRoot || '').trim();
+  if (!root || !fs.existsSync(root)) return [];
+  const thresholdMs = Date.now() - Math.max(60_000, Number(maxAgeMs) || BROWSER_PROFILE_PRUNE_AGE_MS);
+  const removed = [];
+  try {
+    const entries = fs.readdirSync(root, { withFileTypes: true });
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const fullPath = path.join(root, ent.name);
+      if (activeProfileDirs.has(fullPath)) continue;
+      try {
+        const st = fs.statSync(fullPath);
+        if (st.mtimeMs < thresholdMs) {
+          fs.rmSync(fullPath, { recursive: true, force: true });
+          removed.push(fullPath);
+        }
+      } catch {}
+    }
+  } catch {}
+  return removed;
+}
 
 const DEFAULT_CHROME_CANDIDATES = [
   process.env.CHROME_BIN || '',
@@ -190,15 +241,17 @@ async function openCdpBrowser(
   timeoutMs = 12000,
   {
     profileId = '',
+    profilesRoot = '',
     persistent = false,
     allowLoopbackForTest = false,
     downloadsDir = '',
   } = {}
 ) {
-  const profilesRoot = resolveBrowserProfilesRoot();
+  const effectiveProfilesRoot = String(profilesRoot || '').trim() || resolveBrowserProfilesRoot();
+  fs.mkdirSync(effectiveProfilesRoot, { recursive: true, mode: 0o700 });
   const userDataDir = persistent && profileId
-    ? path.join(profilesRoot, String(profileId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64))
-    : fs.mkdtempSync(path.join(profilesRoot, 'ephemeral-'));
+    ? path.join(effectiveProfilesRoot, String(profileId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64))
+    : fs.mkdtempSync(path.join(effectiveProfilesRoot, 'ephemeral-'));
   fs.mkdirSync(userDataDir, { recursive: true, mode: 0o700 });
 
   const proxy = await getSharedEgressProxy({ allowLoopbackForTest });
@@ -681,30 +734,65 @@ async function performInteractiveDomAction(
 }
 
 export async function runWebVisualPreview(
-  { url = '', selector = '', maxChars = 4000, timeoutMs = 15000, signal = null } = {},
-  { allowLoopbackForTest = false } = {}
+  { url = '', selector = '', maxChars = 4000, timeoutMs = 15000, signal = null, allowHttpFallback = false } = {},
+  { allowLoopbackForTest = false, allowHttpFallback: optAllowHttpFallback = false } = {}
 ) {
-  const out = await runWebBrowseExtract(
-    { url, selector, maxChars, timeoutMs, signal, includeScreenshot: true },
-    { allowLoopbackForTest }
-  );
-  return {
-    ok: Boolean(out?.ok),
-    runner: out?.runner || 'http-fallback',
-    url: out?.url || url,
-    title: out?.title || '',
-    screenshotDataUrl: out?.screenshotDataUrl || '',
-    interactiveElements: Array.isArray(out?.interactiveElements) ? out.interactiveElements : [],
-    loginWall: out?.loginWall || { detected: false, reason: '' },
-    ...(out?.screenshotDataUrl
-      ? {}
-      : { previewUnavailableReason: 'Live visual rendering requires headless Chromium; extracted interactive DOM targets instead.' }),
-  };
+  try {
+    const out = await runWebBrowseExtract(
+      {
+        url,
+        selector,
+        maxChars,
+        timeoutMs,
+        signal,
+        includeScreenshot: true,
+        allowHttpFallback: Boolean(allowHttpFallback || optAllowHttpFallback),
+      },
+      { allowLoopbackForTest }
+    );
+    return {
+      ok: Boolean(out?.ok),
+      runner: out?.runner || 'http-fallback',
+      url: out?.url || url,
+      title: out?.title || '',
+      screenshotDataUrl: out?.screenshotDataUrl || '',
+      interactiveElements: Array.isArray(out?.interactiveElements) ? out.interactiveElements : [],
+      loginWall: out?.loginWall || { detected: false, reason: '' },
+      ...(out?.screenshotDataUrl
+        ? {}
+        : { previewUnavailableReason: 'Live visual rendering uses headless Chromium; HTTP fallback extracted DOM targets only.' }),
+    };
+  } catch (err) {
+    if (err instanceof ChromiumUnavailableError) {
+      return {
+        ok: false,
+        runner: 'chromium-unavailable',
+        chromiumUnavailable: true,
+        httpFallbackAvailable: err.canHttpFallback !== false,
+        reason: err.reason,
+        error: err.message,
+        url,
+        title: '',
+        screenshotDataUrl: '',
+        interactiveElements: [],
+        loginWall: { detected: false, reason: '' },
+      };
+    }
+    throw err;
+  }
 }
 
 export async function runWebBrowseExtract(
-  { url = '', selector = '', maxChars = 12000, timeoutMs = 15000, signal = null, includeScreenshot = true } = {},
-  { allowLoopbackForTest = false } = {}
+  {
+    url = '',
+    selector = '',
+    maxChars = 12000,
+    timeoutMs = 15000,
+    signal = null,
+    includeScreenshot = true,
+    allowHttpFallback = false,
+  } = {},
+  { allowLoopbackForTest = false, allowHttpFallback: optAllowHttpFallback = false } = {}
 ) {
   const urlCheck = validatePublicWebUrl(url, { allowLoopbackForTest });
   if (!urlCheck.ok) {
@@ -713,8 +801,16 @@ export async function runWebBrowseExtract(
     throw err;
   }
 
+  const httpFallbackApproved = Boolean(allowHttpFallback || optAllowHttpFallback);
   const cap = detectBrowserCapability();
-  if (cap.browserRunner === 'playwright' && cap.executablePath) {
+  if (cap.browserRunner !== 'playwright' || !cap.executablePath) {
+    if (!httpFallbackApproved) {
+      throw new ChromiumUnavailableError(
+        `Headless Chromium is unavailable (${cap.reason}). Approve HTTP fallback to fetch static HTML instead.`,
+        { reason: cap.reason, canHttpFallback: true }
+      );
+    }
+  } else {
     let cdp = null;
     try {
       cdp = await openCdpBrowser(cap.executablePath, Math.min(timeoutMs, 12000), { allowLoopbackForTest });
@@ -772,6 +868,12 @@ export async function runWebBrowseExtract(
       };
     } catch (cdpErr) {
       if (cdpErr?.status === 400) throw cdpErr;
+      if (!httpFallbackApproved) {
+        throw new ChromiumUnavailableError(
+          `Chromium failed to render ${urlCheck.url} (${String(cdpErr?.message || 'launch error').slice(0, 120)}). Approve HTTP fallback to fetch static HTML instead.`,
+          { reason: 'chromium_launch_failed', canHttpFallback: true }
+        );
+      }
     } finally {
       if (cdp) await cdp.close();
     }
@@ -944,10 +1046,19 @@ export async function runWebInteractiveStep(
 export function createBrowserSessionRuntime({
   sandboxRuntime = null,
   profilesRoot = '',
+  sessionStore = null,
+  idleTtlMs = Number(process.env.AIKB_TAKEOVER_IDLE_TTL_MS || 0) || TAKEOVER_SESSION_IDLE_TTL_MS,
+  profileMaxAgeMs = Number(process.env.AIKB_BROWSER_PROFILE_PRUNE_DAYS || 7) * 24 * 60 * 60 * 1000 || BROWSER_PROFILE_PRUNE_AGE_MS,
   allowLoopbackForTest = false,
 } = {}) {
   const sessions = new Map();
+  let activeStore = sessionStore || null;
   const effectiveProfilesRoot = profilesRoot || resolveBrowserProfilesRoot();
+  try {
+    fs.mkdirSync(effectiveProfilesRoot, { recursive: true, mode: 0o700 });
+  } catch {}
+  const resolvedIdleTtlMs = Math.max(15_000, Number(idleTtlMs) || TAKEOVER_SESSION_IDLE_TTL_MS);
+  const resolvedProfileMaxAgeMs = Math.max(60_000, Number(profileMaxAgeMs) || BROWSER_PROFILE_PRUNE_AGE_MS);
 
   const resolveDownloadsDir = workspaceId => {
     try {
@@ -957,10 +1068,103 @@ export function createBrowserSessionRuntime({
     }
   };
 
-  const getSessionPublicState = sessionId => {
+  const persistSessionRecord = s => {
+    if (!s || !activeStore?.upsertBrowserSession) return;
+    try {
+      activeStore.upsertBrowserSession({
+        sessionId: s.sessionId,
+        workspaceId: s.workspaceId,
+        runId: s.runId,
+        jobId: s.jobId,
+        threadId: s.threadId,
+        profileDir: s.profileDir,
+        handoffDownloadsDir: s.handoffDownloadsDir,
+        url: s.url,
+        title: s.title,
+        controller: s.controller,
+        privacyMode: s.privacyMode,
+        reason: s.reason,
+        runner: s.runner,
+        interactiveElements: s.interactiveElements,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+        expiresAtMs: Date.now() + resolvedProfileMaxAgeMs,
+      });
+    } catch {}
+  };
+
+  const hydrateFromStore = () => {
+    if (!activeStore) return 0;
+    try {
+      const rows = activeStore.listBrowserSessions?.() || [];
+      let count = 0;
+      for (const raw of rows) {
+        const norm = normalizePersistentBrowserSessionRecord(raw);
+        if (!norm || sessions.has(norm.sessionId)) continue;
+        sessions.set(norm.sessionId, {
+          ...norm,
+          cdp: null,
+          cdpSessionId: '',
+          screenshotDataUrl: '',
+          subscribers: new Set(),
+          screencastActive: false,
+          screencastListener: null,
+          sensitiveFocused: false,
+          lastActivityAt: Date.now(),
+        });
+        count += 1;
+      }
+      const expired = activeStore.pruneExpiredBrowserSessions?.(Date.now(), resolvedProfileMaxAgeMs) || [];
+      for (const item of expired) {
+        if (item.profileDir && fs.existsSync(item.profileDir) && item.profileDir.startsWith(effectiveProfilesRoot)) {
+          fs.rmSync(item.profileDir, { recursive: true, force: true });
+        }
+      }
+      const activeDirs = new Set(Array.from(sessions.values()).map(s => s.profileDir).filter(Boolean));
+      pruneStaleBrowserProfiles(effectiveProfilesRoot, resolvedProfileMaxAgeMs, activeDirs);
+      return count;
+    } catch {
+      return 0;
+    }
+  };
+
+  const attachSessionStore = store => {
+    activeStore = store || null;
+    return hydrateFromStore();
+  };
+
+  if (activeStore) {
+    hydrateFromStore();
+  }
+
+  const getOrHydrateSession = sessionId => {
     const id = String(sessionId || '').trim();
-    const s = sessions.get(id);
+    if (!id) return null;
+    if (sessions.has(id)) return sessions.get(id);
+    const stored = activeStore?.getBrowserSession?.(id);
+    if (!stored) return null;
+    const norm = normalizePersistentBrowserSessionRecord(stored);
+    if (!norm) return null;
+    const record = {
+      ...norm,
+      cdp: null,
+      cdpSessionId: '',
+      screenshotDataUrl: '',
+      subscribers: new Set(),
+      screencastActive: false,
+      screencastListener: null,
+      sensitiveFocused: false,
+      lastActivityAt: Date.now(),
+    };
+    sessions.set(norm.sessionId, record);
+    return record;
+  };
+
+  const getSessionPublicState = sessionId => {
+    const s = getOrHydrateSession(sessionId);
     if (!s) return null;
+    const cap = detectBrowserCapability();
+    const streamAvailable = Boolean((s.cdp && s.cdpSessionId) || (cap.browserRunner === 'playwright' && cap.executablePath));
     return {
       sessionId: s.sessionId,
       runId: s.runId,
@@ -973,6 +1177,11 @@ export function createBrowserSessionRuntime({
       privacyMode: s.controller === 'human' || Boolean(s.privacyMode),
       reason: s.reason || '',
       runner: s.runner || 'http-fallback',
+      streamAvailable,
+      streamActive: Boolean(s.screencastActive && s.subscribers?.size > 0),
+      subscriberCount: Number(s.subscribers?.size || 0),
+      sensitiveFocused: Boolean(s.sensitiveFocused),
+      viewport: { width: TAKEOVER_VIEWPORT_WIDTH, height: TAKEOVER_VIEWPORT_HEIGHT },
       screenshotDataUrl: s.screenshotDataUrl || '',
       interactiveElements: Array.isArray(s.interactiveElements) ? s.interactiveElements : [],
       handoffDownloadsDir: s.handoffDownloadsDir || '',
@@ -982,7 +1191,403 @@ export function createBrowserSessionRuntime({
     };
   };
 
-  const listSessions = () => Array.from(sessions.keys()).map(k => getSessionPublicState(k)).filter(Boolean);
+  const listSessions = () => {
+    if (activeStore) hydrateFromStore();
+    return Array.from(sessions.keys()).map(k => getSessionPublicState(k)).filter(Boolean);
+  };
+
+  const sendWsPayload = (ws, payload) => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify(payload));
+      } catch {}
+    }
+  };
+
+  const broadcastToSessionSubscribers = (s, payload) => {
+    if (!s?.subscribers?.size) return;
+    const raw = JSON.stringify(payload);
+    for (const ws of s.subscribers) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(raw);
+        } catch {}
+      }
+    }
+  };
+
+  const inspectActiveElementSensitivity = async s => {
+    if (!s?.cdp || !s?.cdpSessionId) return false;
+    try {
+      const meta = await evaluateInSession(
+        s.cdp,
+        s.cdpSessionId,
+        `(() => {
+          const el = document.activeElement;
+          if (!el) return null;
+          return {
+            tagName: el.tagName || '',
+            type: el.type || '',
+            name: el.name || '',
+            id: el.id || '',
+            autocomplete: el.autocomplete || '',
+            placeholder: el.placeholder || '',
+            ariaLabel: el.getAttribute ? (el.getAttribute('aria-label') || '') : '',
+          };
+        })()`
+      );
+      const sensitive = isSensitiveBrowserField(meta || {});
+      s.sensitiveFocused = sensitive;
+      return sensitive;
+    } catch {
+      return false;
+    }
+  };
+
+  const ensureLiveCdpSession = async s => {
+    if (!s) return false;
+    if (s.cdp && s.cdpSessionId) return true;
+    const cap = detectBrowserCapability();
+    if (cap.browserRunner !== 'playwright' || !cap.executablePath) {
+      return false;
+    }
+    let cdp = null;
+    try {
+      cdp = await openCdpBrowser(cap.executablePath, 12000, {
+        profileId: s.sessionId,
+        profilesRoot: effectiveProfilesRoot,
+        persistent: true,
+        allowLoopbackForTest,
+        downloadsDir: s.handoffDownloadsDir || resolveDownloadsDir(s.workspaceId),
+      });
+      const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+      const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+      const cdpSessionId = attached.sessionId;
+      await cdp.send(
+        'Emulation.setDeviceMetricsOverride',
+        { width: TAKEOVER_VIEWPORT_WIDTH, height: TAKEOVER_VIEWPORT_HEIGHT, deviceScaleFactor: 1, mobile: false },
+        cdpSessionId
+      ).catch(() => {});
+
+      const targetUrl = String(s.url || '').trim();
+      if (targetUrl && targetUrl !== 'about:blank') {
+        await navigatePageWithEgressGuard(cdp, cdpSessionId, targetUrl, { allowLoopbackForTest });
+      } else {
+        await cdp.send('Page.enable', {}, cdpSessionId);
+        await cdp.send('Runtime.enable', {}, cdpSessionId);
+        await cdp.send('DOM.enable', {}, cdpSessionId).catch(() => {});
+        await cdp.send('Accessibility.enable', {}, cdpSessionId).catch(() => {});
+      }
+
+      if (s.privacyMode) {
+        await redactPasswordInputsInDom(cdp, cdpSessionId);
+      }
+      s.cdp = cdp;
+      s.cdpSessionId = cdpSessionId;
+      s.runner = 'playwright';
+      s.lastActivityAt = Date.now();
+      return true;
+    } catch {
+      if (cdp) await cdp.close().catch(() => {});
+      return false;
+    }
+  };
+
+  const startSessionScreencast = async s => {
+    if (!s?.cdp || !s?.cdpSessionId || s.screencastActive) return;
+    s.screencastActive = true;
+    let lastPrivacySweepAt = 0;
+
+    const listener = async msg => {
+      if (msg.sessionId !== s.cdpSessionId) return;
+      if (msg.method === 'Page.screencastFrame') {
+        const frameData = String(msg.params?.data || '');
+        const ackId = msg.params?.sessionId;
+        if (ackId !== undefined) {
+          void s.cdp.send('Page.screencastFrameAck', { sessionId: ackId }, s.cdpSessionId).catch(() => {});
+        }
+        if (!frameData) return;
+        const now = Date.now();
+        s.lastActivityAt = now;
+        if (s.privacyMode && now - lastPrivacySweepAt > 900) {
+          lastPrivacySweepAt = now;
+          void redactPasswordInputsInDom(s.cdp, s.cdpSessionId);
+          void inspectActiveElementSensitivity(s);
+        }
+        const meta = msg.params?.metadata || {};
+        broadcastToSessionSubscribers(s, {
+          type: 'frame',
+          data: frameData,
+          mimeType: 'image/jpeg',
+          width: Number(meta.deviceWidth || TAKEOVER_VIEWPORT_WIDTH),
+          height: Number(meta.deviceHeight || TAKEOVER_VIEWPORT_HEIGHT),
+          url: s.url,
+          title: s.title,
+          privacyMode: Boolean(s.privacyMode),
+          sensitiveFocused: Boolean(s.sensitiveFocused),
+          ts: now,
+        });
+      } else if (msg.method === 'Page.frameNavigated' && msg.params?.frame?.parentId === undefined) {
+        const navUrl = String(msg.params?.frame?.url || '');
+        if (navUrl && navUrl !== 'about:blank') {
+          s.url = navUrl;
+          s.updatedAt = new Date().toISOString();
+          if (s.privacyMode) void redactPasswordInputsInDom(s.cdp, s.cdpSessionId);
+          persistSessionRecord(s);
+          broadcastToSessionSubscribers(s, {
+            type: 'meta',
+            session: getSessionPublicState(s.sessionId),
+          });
+        }
+      }
+    };
+
+    s.screencastListener = listener;
+    s.cdp.eventListeners.add(listener);
+
+    try {
+      await s.cdp.send(
+        'Page.startScreencast',
+        {
+          format: 'jpeg',
+          quality: 68,
+          maxWidth: TAKEOVER_VIEWPORT_WIDTH,
+          maxHeight: TAKEOVER_VIEWPORT_HEIGHT,
+          everyNthFrame: 1,
+        },
+        s.cdpSessionId
+      );
+      if (s.privacyMode) await redactPasswordInputsInDom(s.cdp, s.cdpSessionId);
+      const initialDataUrl = await captureCdpViewportPreview(s.cdp, s.cdpSessionId, { redactPasswords: Boolean(s.privacyMode) });
+      if (initialDataUrl) {
+        s.screenshotDataUrl = initialDataUrl;
+        const b64 = initialDataUrl.replace(/^data:image\/jpeg;base64,/, '');
+        broadcastToSessionSubscribers(s, {
+          type: 'frame',
+          data: b64,
+          mimeType: 'image/jpeg',
+          width: TAKEOVER_VIEWPORT_WIDTH,
+          height: TAKEOVER_VIEWPORT_HEIGHT,
+          url: s.url,
+          title: s.title,
+          privacyMode: Boolean(s.privacyMode),
+          sensitiveFocused: Boolean(s.sensitiveFocused),
+          ts: Date.now(),
+        });
+      }
+    } catch {
+      s.screencastActive = false;
+      if (s.screencastListener) {
+        s.cdp.eventListeners.delete(s.screencastListener);
+        s.screencastListener = null;
+      }
+    }
+  };
+
+  const stopSessionScreencast = async s => {
+    if (!s) return;
+    s.screencastActive = false;
+    if (s.cdp && s.screencastListener) {
+      s.cdp.eventListeners.delete(s.screencastListener);
+      s.screencastListener = null;
+    }
+    if (s.cdp && s.cdpSessionId) {
+      await s.cdp.send('Page.stopScreencast', {}, s.cdpSessionId).catch(() => {});
+    }
+  };
+
+  const attachStreamSubscriber = async (sessionId, ws) => {
+    const s = getOrHydrateSession(sessionId);
+    if (!s) {
+      sendWsPayload(ws, { type: 'error', error: 'Browser takeover session not found.' });
+      return { ok: false, error: 'Browser takeover session not found.' };
+    }
+    s.subscribers = s.subscribers || new Set();
+    s.subscribers.add(ws);
+    s.lastActivityAt = Date.now();
+
+    const cdpReady = await ensureLiveCdpSession(s);
+    sendWsPayload(ws, {
+      type: 'meta',
+      session: getSessionPublicState(s.sessionId),
+      maxFps: TAKEOVER_STREAM_DEFAULT_MAX_FPS,
+    });
+
+    if (!cdpReady) {
+      sendWsPayload(ws, {
+        type: 'stream_unavailable',
+        reason: detectBrowserCapability().reason || 'chromium_unavailable',
+        screenshotDataUrl: s.screenshotDataUrl || '',
+      });
+      return { ok: true, streamActive: false };
+    }
+
+    await startSessionScreencast(s);
+    persistSessionRecord(s);
+    return { ok: true, streamActive: Boolean(s.screencastActive) };
+  };
+
+  const detachStreamSubscriber = async (sessionId, ws) => {
+    const s = sessions.get(String(sessionId || '').trim());
+    if (!s || !s.subscribers) return;
+    s.subscribers.delete(ws);
+    if (s.subscribers.size === 0) {
+      await stopSessionScreencast(s);
+    }
+  };
+
+  /**
+   * Dispatch live interactive pointer/keyboard/navigation/privacy controls over WebSocket.
+   * Never stores, echoes, or logs keystrokes or masked inputs anywhere.
+   */
+  const dispatchLiveInput = async (sessionId, rawMsg) => {
+    const s = getOrHydrateSession(sessionId);
+    if (!s) return { ok: false, error: 'Browser takeover session not found.' };
+    const parsed = sanitizeTakeoverControlMessage(rawMsg);
+    if (!parsed.ok) return parsed;
+
+    if (parsed.type === 'ping') {
+      return { ok: true, type: 'pong', ts: Date.now() };
+    }
+
+    s.lastActivityAt = Date.now();
+    s.updatedAt = new Date().toISOString();
+
+    if (parsed.type === 'privacy') {
+      s.privacyMode = s.controller === 'human' ? Boolean(parsed.privacyMode) : Boolean(parsed.privacyMode);
+      if (s.cdp && s.cdpSessionId) {
+        if (s.privacyMode) await redactPasswordInputsInDom(s.cdp, s.cdpSessionId);
+        else await restoreRedactedPasswordInputsInDom(s.cdp, s.cdpSessionId);
+      }
+      persistSessionRecord(s);
+      broadcastToSessionSubscribers(s, {
+        type: 'privacy_state',
+        privacyMode: Boolean(s.privacyMode),
+        sensitiveFocused: Boolean(s.sensitiveFocused),
+      });
+      return { ok: true, privacyMode: Boolean(s.privacyMode) };
+    }
+
+    if (s.controller !== 'human') {
+      return { ok: false, error: 'Session is under agent control. Open Take Control before sending live inputs.' };
+    }
+
+    const ready = await ensureLiveCdpSession(s);
+    if (!ready || !s.cdp || !s.cdpSessionId) {
+      return { ok: false, error: 'Live Chromium viewport is unavailable for this session.' };
+    }
+
+    if (parsed.type === 'mouse') {
+      const payload = {
+        type: parsed.subtype,
+        x: parsed.x,
+        y: parsed.y,
+        button: parsed.button,
+        clickCount: parsed.clickCount,
+        modifiers: parsed.modifiers,
+      };
+      if (parsed.subtype === 'mouseWheel') {
+        payload.deltaX = parsed.deltaX;
+        payload.deltaY = parsed.deltaY;
+      }
+      await s.cdp.send('Input.dispatchMouseEvent', payload, s.cdpSessionId).catch(() => {});
+      if (parsed.subtype === 'mouseReleased') {
+        const sensitive = await inspectActiveElementSensitivity(s);
+        if (sensitive && !s.privacyMode) {
+          s.privacyMode = true;
+          await redactPasswordInputsInDom(s.cdp, s.cdpSessionId);
+        }
+        broadcastToSessionSubscribers(s, {
+          type: 'privacy_state',
+          privacyMode: Boolean(s.privacyMode),
+          sensitiveFocused: sensitive,
+        });
+      }
+      return { ok: true, type: 'mouse' };
+    }
+
+    if (parsed.type === 'key') {
+      const sensitive = await inspectActiveElementSensitivity(s);
+      if (sensitive && !s.privacyMode) {
+        s.privacyMode = true;
+        await redactPasswordInputsInDom(s.cdp, s.cdpSessionId);
+        broadcastToSessionSubscribers(s, {
+          type: 'privacy_state',
+          privacyMode: true,
+          sensitiveFocused: true,
+        });
+      }
+      const cdpType = parsed.subtype === 'keyDown' ? 'keyDown' : parsed.subtype === 'keyUp' ? 'keyUp' : 'char';
+      const keyPayload = {
+        type: cdpType,
+        modifiers: parsed.modifiers,
+        ...(parsed.key ? { key: parsed.key } : {}),
+        ...(parsed.code ? { code: parsed.code } : {}),
+        ...(parsed.text && cdpType !== 'keyUp' ? { text: parsed.text, unmodifiedText: parsed.text } : {}),
+        ...(parsed.windowsVirtualKeyCode ? { windowsVirtualKeyCode: parsed.windowsVirtualKeyCode, nativeVirtualKeyCode: parsed.windowsVirtualKeyCode } : {}),
+      };
+      await s.cdp.send('Input.dispatchKeyEvent', keyPayload, s.cdpSessionId).catch(() => {});
+      return { ok: true, type: 'key', keystrokesRecorded: false };
+    }
+
+    if (parsed.type === 'masked_input') {
+      s.privacyMode = true;
+      await redactPasswordInputsInDom(s.cdp, s.cdpSessionId);
+      await s.cdp.send('Input.insertText', { text: String(parsed.text || '') }, s.cdpSessionId).catch(() => {});
+      if (parsed.pressEnter) {
+        await s.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, s.cdpSessionId).catch(() => {});
+        await s.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, s.cdpSessionId).catch(() => {});
+      }
+      return { ok: true, type: 'masked_input', keystrokesRecorded: false, passwordRedacted: true };
+    }
+
+    if (parsed.type === 'nav') {
+      if (parsed.action === 'back') {
+        await evaluateInSession(s.cdp, s.cdpSessionId, 'history.back()').catch(() => {});
+      } else if (parsed.action === 'forward') {
+        await evaluateInSession(s.cdp, s.cdpSessionId, 'history.forward()').catch(() => {});
+      } else if (parsed.action === 'reload') {
+        await s.cdp.send('Page.reload', { ignoreCache: false }, s.cdpSessionId).catch(() => {});
+      }
+      if (parsed.action !== 'refresh_frame') {
+        await new Promise(r => setTimeout(r, 320));
+      }
+      if (s.privacyMode) await redactPasswordInputsInDom(s.cdp, s.cdpSessionId);
+      const shot = await captureCdpViewportPreview(s.cdp, s.cdpSessionId, { redactPasswords: Boolean(s.privacyMode) });
+      const meta = await evaluateInSession(
+        s.cdp,
+        s.cdpSessionId,
+        `({ url: location.href, title: document.title || '' })`
+      ).catch(() => null);
+      if (meta?.url) {
+        const chk = validatePublicWebUrl(meta.url, { allowLoopbackForTest });
+        if (chk.ok) s.url = chk.url;
+      }
+      if (meta?.title) s.title = meta.title;
+      s.interactiveElements = await collectAxElementsAndAnnotateSom(s.cdp, s.cdpSessionId, { includeSomOverlays: false }).catch(() => s.interactiveElements);
+      if (shot) {
+        s.screenshotDataUrl = shot;
+        const b64 = shot.replace(/^data:image\/jpeg;base64,/, '');
+        broadcastToSessionSubscribers(s, {
+          type: 'frame',
+          data: b64,
+          mimeType: 'image/jpeg',
+          width: TAKEOVER_VIEWPORT_WIDTH,
+          height: TAKEOVER_VIEWPORT_HEIGHT,
+          url: s.url,
+          title: s.title,
+          privacyMode: Boolean(s.privacyMode),
+          sensitiveFocused: Boolean(s.sensitiveFocused),
+          ts: Date.now(),
+        });
+      }
+      persistSessionRecord(s);
+      broadcastToSessionSubscribers(s, { type: 'meta', session: getSessionPublicState(s.sessionId) });
+      return { ok: true, type: 'nav', session: getSessionPublicState(s.sessionId) };
+    }
+
+    return { ok: false, error: 'Unhandled control frame.' };
+  };
 
   const openOrParkSession = async ({
     sessionId = '',
@@ -1003,28 +1608,39 @@ export function createBrowserSessionRuntime({
     const ctrlMode = controller === 'agent' ? 'agent' : 'human';
     const handoffDownloadsDir = resolveDownloadsDir(workspaceId);
     const nowIso = new Date().toISOString();
+    const existing = sessions.get(cleanId);
 
-    let cdp = null;
-    let cdpSessionId = '';
-    let runner = 'http-fallback';
-    let finalScreenshot = screenshotDataUrl;
-    let finalElements = Array.isArray(interactiveElements) ? interactiveElements : [];
-    let finalTitle = title;
-    let finalUrl = url;
+    let cdp = existing?.cdp || null;
+    let cdpSessionId = existing?.cdpSessionId || '';
+    let runner = existing?.runner || 'http-fallback';
+    let finalScreenshot = screenshotDataUrl || existing?.screenshotDataUrl || '';
+    let finalElements = Array.isArray(interactiveElements) && interactiveElements.length
+      ? interactiveElements
+      : (existing?.interactiveElements || []);
+    let finalTitle = title || existing?.title || '';
+    let finalUrl = url || existing?.url || '';
 
     const cap = detectBrowserCapability();
-    if (cap.browserRunner === 'playwright' && cap.executablePath && url) {
+    if (cap.browserRunner === 'playwright' && cap.executablePath && finalUrl && (!cdp || (url && url !== existing?.url))) {
       try {
-        cdp = await openCdpBrowser(cap.executablePath, 12000, {
-          profileId: cleanId,
-          persistent: true,
-          allowLoopbackForTest,
-          downloadsDir: handoffDownloadsDir,
-        });
-        const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
-        const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-        cdpSessionId = attached.sessionId;
-        await navigatePageWithEgressGuard(cdp, cdpSessionId, url, { allowLoopbackForTest });
+        if (!cdp) {
+          cdp = await openCdpBrowser(cap.executablePath, 12000, {
+            profileId: cleanId,
+            profilesRoot: effectiveProfilesRoot,
+            persistent: true,
+            allowLoopbackForTest,
+            downloadsDir: handoffDownloadsDir,
+          });
+          const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+          const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+          cdpSessionId = attached.sessionId;
+          await cdp.send(
+            'Emulation.setDeviceMetricsOverride',
+            { width: TAKEOVER_VIEWPORT_WIDTH, height: TAKEOVER_VIEWPORT_HEIGHT, deviceScaleFactor: 1, mobile: false },
+            cdpSessionId
+          ).catch(() => {});
+        }
+        await navigatePageWithEgressGuard(cdp, cdpSessionId, finalUrl, { allowLoopbackForTest });
         runner = 'playwright';
         finalElements = await collectAxElementsAndAnnotateSom(cdp, cdpSessionId, { includeSomOverlays: false });
         if (!finalScreenshot) {
@@ -1038,19 +1654,20 @@ export function createBrowserSessionRuntime({
         if (meta?.url) finalUrl = meta.url;
         if (meta?.title) finalTitle = meta.title;
       } catch {
-        if (cdp) {
+        if (cdp && !existing?.cdp) {
           await cdp.close().catch(() => {});
           cdp = null;
+          cdpSessionId = '';
         }
       }
     }
 
     const record = {
       sessionId: cleanId,
-      runId: String(runId || ''),
-      jobId: String(jobId || ''),
-      threadId: String(threadId || ''),
-      workspaceId: String(workspaceId || 'default'),
+      runId: String(runId || existing?.runId || ''),
+      jobId: String(jobId || existing?.jobId || ''),
+      threadId: String(threadId || existing?.threadId || ''),
+      workspaceId: String(workspaceId || existing?.workspaceId || 'default'),
       url: String(finalUrl || ''),
       title: String(finalTitle || finalUrl || 'Browser Session'),
       controller: ctrlMode,
@@ -1063,10 +1680,16 @@ export function createBrowserSessionRuntime({
       interactiveElements: finalElements,
       handoffDownloadsDir,
       profileDir: path.join(effectiveProfilesRoot, cleanId),
-      createdAt: sessions.get(cleanId)?.createdAt || nowIso,
+      subscribers: existing?.subscribers || new Set(),
+      screencastActive: Boolean(existing?.screencastActive),
+      screencastListener: existing?.screencastListener || null,
+      sensitiveFocused: Boolean(existing?.sensitiveFocused),
+      lastActivityAt: Date.now(),
+      createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
     };
     sessions.set(cleanId, record);
+    persistSessionRecord(record);
     return getSessionPublicState(cleanId);
   };
 
@@ -1078,14 +1701,19 @@ export function createBrowserSessionRuntime({
     sessionId,
     { action = 'click', selector = '', somId = 0, backendNodeId = 0, text = '', isPassword = false } = {}
   ) => {
-    const s = sessions.get(String(sessionId || ''));
+    const s = getOrHydrateSession(sessionId);
     if (!s) return { ok: false, error: 'Browser takeover session not found.' };
     if (s.controller !== 'human') {
       return { ok: false, error: 'Session is not currently under human control.' };
     }
     const cleanAction = String(action || 'click').toLowerCase();
     s.privacyMode = true;
+    s.lastActivityAt = Date.now();
     s.updatedAt = new Date().toISOString();
+
+    if (!s.cdp && s.url) {
+      await ensureLiveCdpSession(s);
+    }
 
     if (s.cdp && s.cdpSessionId) {
       if (cleanAction === 'insert_text' || (cleanAction === 'fill' && isPassword)) {
@@ -1097,7 +1725,6 @@ export function createBrowserSessionRuntime({
             backendNodeId: targetSpec.backendNodeId,
           }).catch(() => {});
         }
-        // Dispatch via CDP Input.insertText directly WITHOUT storing or echoing keystrokes
         await s.cdp.send('Input.insertText', { text: String(text || '') }, s.cdpSessionId).catch(() => {});
       } else {
         const targetSpec = resolveInteractiveTargetSpec({ selector, somId, backendNodeId }, s.interactiveElements);
@@ -1118,9 +1745,24 @@ export function createBrowserSessionRuntime({
       ).catch(() => null);
       if (meta?.url) s.url = meta.url;
       if (meta?.title) s.title = meta.title;
+      if (s.screenshotDataUrl) {
+        broadcastToSessionSubscribers(s, {
+          type: 'frame',
+          data: s.screenshotDataUrl.replace(/^data:image\/jpeg;base64,/, ''),
+          mimeType: 'image/jpeg',
+          width: TAKEOVER_VIEWPORT_WIDTH,
+          height: TAKEOVER_VIEWPORT_HEIGHT,
+          url: s.url,
+          title: s.title,
+          privacyMode: true,
+          sensitiveFocused: Boolean(s.sensitiveFocused),
+          ts: Date.now(),
+        });
+      }
     }
 
-    // Strict Privacy Mode return: never return keystroke text / password content
+    persistSessionRecord(s);
+
     return {
       ok: true,
       privacyMode: true,
@@ -1132,31 +1774,83 @@ export function createBrowserSessionRuntime({
   };
 
   const handBackToAgent = async sessionId => {
-    const s = sessions.get(String(sessionId || ''));
+    const s = getOrHydrateSession(sessionId);
     if (!s) return { ok: false, error: 'Browser takeover session not found.' };
     s.controller = 'agent';
     s.privacyMode = false;
+    s.lastActivityAt = Date.now();
     s.updatedAt = new Date().toISOString();
+    await stopSessionScreencast(s);
     if (s.cdp && s.cdpSessionId) {
       s.screenshotDataUrl = await captureCdpViewportPreview(s.cdp, s.cdpSessionId, { redactPasswords: true });
     }
+    persistSessionRecord(s);
+    broadcastToSessionSubscribers(s, { type: 'handback', session: getSessionPublicState(s.sessionId) });
     return { ok: true, session: getSessionPublicState(s.sessionId) };
   };
 
   const closeSession = async sessionId => {
-    const s = sessions.get(String(sessionId || ''));
+    const cleanId = String(sessionId || '').trim();
+    const s = getOrHydrateSession(cleanId);
     if (!s) return { ok: false };
-    sessions.delete(String(sessionId));
+    await stopSessionScreencast(s);
+    if (s.subscribers) {
+      for (const ws of s.subscribers) {
+        sendWsPayload(ws, { type: 'closed', sessionId: cleanId });
+        try { ws.close(); } catch {}
+      }
+      s.subscribers.clear();
+    }
+    sessions.delete(cleanId);
+    activeStore?.deleteBrowserSession?.(cleanId);
     if (s.cdp) await s.cdp.close().catch(() => {});
-    return { ok: true, sessionId };
+    if (s.profileDir && fs.existsSync(s.profileDir) && s.profileDir.startsWith(effectiveProfilesRoot)) {
+      try { fs.rmSync(s.profileDir, { recursive: true, force: true }); } catch {}
+    }
+    return { ok: true, sessionId: cleanId };
+  };
+
+  const reapIdleProcesses = async (nowMs = Date.now()) => {
+    let closedCount = 0;
+    for (const s of sessions.values()) {
+      if (s.cdp && (!s.subscribers || s.subscribers.size === 0) && nowMs - (s.lastActivityAt || nowMs) > resolvedIdleTtlMs) {
+        await stopSessionScreencast(s).catch(() => {});
+        await s.cdp.close().catch(() => {});
+        s.cdp = null;
+        s.cdpSessionId = '';
+        closedCount += 1;
+      }
+    }
+    return closedCount;
+  };
+
+  const idleTimer = setInterval(() => {
+    void reapIdleProcesses().catch(() => {});
+  }, 60_000);
+  idleTimer.unref?.();
+
+  const dispose = async () => {
+    clearInterval(idleTimer);
+    for (const s of sessions.values()) {
+      await stopSessionScreencast(s).catch(() => {});
+      if (s.cdp) await s.cdp.close().catch(() => {});
+      s.cdp = null;
+    }
   };
 
   return {
+    attachSessionStore,
+    hydrateFromStore,
     openOrParkSession,
     getSessionPublicState,
     listSessions,
     performHumanAction,
     handBackToAgent,
     closeSession,
+    attachStreamSubscriber,
+    detachStreamSubscriber,
+    dispatchLiveInput,
+    reapIdleProcesses,
+    dispose,
   };
 }

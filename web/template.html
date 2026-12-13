@@ -1075,10 +1075,13 @@
               <label class="meta" for="tasksIntentionTriggerSelect"><strong>Trigger Type</strong></label>
               <select id="tasksIntentionTriggerSelect">
                 <option value="error_recurrence">Error Recurrence</option>
-                <option value="topic_idle_decay">Topic Idle Decay</option>
-                <option value="mock_score_drop">Mock Score Drop</option>
-                <option value="schedule_gap">Schedule Gap</option>
-                <option value="horizontal_link">Horizontal Cross-Link</option>
+                <option value="topic_neglect">Topic Idle Decay</option>
+                <option value="mock_dip">Mock Score Drop</option>
+                <option value="due_flashcards">SM-2 Flashcards Due</option>
+                <option value="exam_countdown">Exam Countdown</option>
+                <option value="gmail_alert">Gmail Exam / Priority Alert</option>
+                <option value="calendar_change">Calendar Schedule Change</option>
+                <option value="webhook_event">External Webhook Event</option>
               </select>
             </div>
             <div>
@@ -1112,6 +1115,81 @@
         <div id="tasksProactiveIntentionsList"></div>
         <div class="section-title proactive-audit-heading">POSDP Intervention &amp; Abstention Audit</div>
         <div id="tasksProactiveAuditList"></div>
+
+        <div class="duet-section-head ingest-section-head">
+          <div>
+            <div class="section-title">Server Event Ingestion &amp; Webhooks</div>
+            <div class="duet-card-meta-line tabular" id="tasksIngestSummaryMeta">Telemetry: not synced · Sources: 0 · Events: 0</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="tasksIngestSyncBtn">Sync Events Now</button>
+            <button type="button" class="batch-btn" id="tasksWebhookNewBtn" aria-expanded="false">+ Add Webhook Source</button>
+          </div>
+        </div>
+        <div id="tasksWebhookForm" class="card hidden">
+          <div class="make-form-grid">
+            <div>
+              <label class="meta" for="tasksWebhookLabelInput"><strong>Source Label</strong></label>
+              <input type="text" id="tasksWebhookLabelInput" maxlength="80" placeholder="e.g. Mock Portal / Exam Scraper" />
+            </div>
+            <div>
+              <label class="meta" for="tasksWebhookSubjectInput"><strong>Subject Scope</strong></label>
+              <input type="text" id="tasksWebhookSubjectInput" maxlength="48" placeholder="Quant / CA / General" />
+            </div>
+            <div>
+              <label class="meta" for="tasksWebhookPrioritySelect"><strong>Default Priority</strong></label>
+              <select id="tasksWebhookPrioritySelect">
+                <option value="normal" selected>Normal</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+            <div>
+              <label class="meta" for="tasksWebhookRoutineSelect"><strong>Target Triage Routine</strong></label>
+              <select id="tasksWebhookRoutineSelect">
+                <option value="">None (Outbox / Alert Only)</option>
+              </select>
+            </div>
+          </div>
+          <label class="ingest-checkbox-row" for="tasksWebhookAutoTriageChk">
+            <input type="checkbox" id="tasksWebhookAutoTriageChk" />
+            <span>Automatically trigger the selected routine when an event passes POSDP</span>
+          </label>
+          <div class="duet-form-foot">
+            <span class="meta hidden" id="tasksWebhookFormNotice" role="status" aria-live="polite"></span>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="tasksWebhookCancelBtn">Cancel</button>
+              <button type="button" class="good-btn" id="tasksWebhookSaveBtn">Create Webhook</button>
+            </div>
+          </div>
+        </div>
+        <div id="tasksWebhookSecretBanner" class="card ingest-secret-banner hidden" aria-live="polite">
+          <div class="row proactive-card-row">
+            <div class="proactive-card-main">
+              <strong>Webhook Endpoint Created (Copy Secret Now)</strong>
+              <div class="meta proactive-card-sub">Shown once only. Send <code>Authorization: Bearer &lt;secret&gt;</code> or <code>X-Webhook-Secret</code> to ingest events.</div>
+              <div class="ingest-secret-lines tabular">
+                <div><span class="meta">URL:</span> <code id="tasksWebhookSecretUrl"></code></div>
+                <div><span class="meta">Secret:</span> <code id="tasksWebhookSecretValue"></code></div>
+              </div>
+            </div>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="tasksWebhookCopySecretBtn">Copy Curl / Secret</button>
+              <button type="button" class="batch-btn" id="tasksWebhookDismissSecretBtn">Dismiss</button>
+            </div>
+          </div>
+        </div>
+        <div class="ingest-columns">
+          <div>
+            <div class="meta ingest-subhead"><strong>Ingestion Cursors &amp; Webhook Sources</strong></div>
+            <div id="tasksIngestSourcesList"></div>
+          </div>
+          <div>
+            <div class="meta ingest-subhead"><strong>Recent Ingested Events</strong></div>
+            <div id="tasksIngestEventsList"></div>
+          </div>
+        </div>
       </div>
 
       <div id="tasksStandingRulesBlock">
@@ -1696,34 +1774,47 @@
         <div class="meta hidden" id="wsAccountsNotice" role="status" aria-live="polite" style="margin-top:6px;"></div>
       </div>
 
-      <div class="auth-subpanel" id="authCompanionNodePanel">
+      <div class="auth-subpanel" id="authContainerRuntimePanel">
         <div class="tutor-panel-head">
           <div>
-            <strong>Companion Node Lease (18h Authorization)</strong>
-            <div class="meta tabular" id="nodeLeaseStatusLine">Checking companion node lease...</div>
+            <strong>Built-in Container &amp; Persistent Chromium</strong>
+            <div class="meta tabular" id="containerRuntimeStatusLine">Checking container sandbox and persistent Chromium runtime...</div>
           </div>
-          <span class="meta-tag" id="nodeLeaseBadge">UNPAIRED</span>
+          <span class="meta-tag" id="containerRuntimeBadge">CHECKING</span>
         </div>
-        <div class="meta" style="margin:4px 0 8px;">Tracks an 18-hour pairing lease, static command allowlist (<code class="inline-code">git</code>, <code class="inline-code">node</code>, <code class="inline-code">npm</code>, <code class="inline-code">ls</code>), and live outbound WebSocket tunnel (<code class="inline-code">node bin/companion-node.mjs</code>) for unattended bash, Python, and persistent Chromium execution.</div>
-        <div class="duet-node-row">
-          <input type="text" id="nodePairNameInput" maxlength="64" placeholder="Node name (e.g. Study MacBook)" aria-label="Companion node name" />
-          <select id="nodePairPlatformSelect" aria-label="Companion node platform">
-            <option value="darwin">macOS (darwin)</option>
-            <option value="linux">Linux</option>
-            <option value="win32">Windows (win32)</option>
-          </select>
-        </div>
-        <div class="btns" style="margin-bottom:8px;">
-          <button type="button" class="good-btn" id="nodePairBtn">Pair 18h Lease</button>
-          <button type="button" class="batch-btn hidden" id="nodeRenewBtn">Renew 18h</button>
-          <button type="button" class="rec-btn hidden" id="nodeRevokeBtn">Revoke</button>
-        </div>
-        <div class="tutor-input-row">
-          <input type="text" id="nodeCmdValidateInput" maxlength="200" placeholder="Test command allowlist (e.g. git status)" aria-label="Test companion command" style="margin-bottom:0;" />
-          <button type="button" class="batch-btn" id="nodeCmdValidateBtn">Check Command</button>
-        </div>
-        <div class="meta hidden" id="nodeLeaseNotice" role="status" aria-live="polite" style="margin-top:6px;"></div>
       </div>
+
+      <details class="auth-worker-details" id="authCompanionNodeDetails">
+        <summary>Optional: Local Companion Node Bridge (18h Lease)</summary>
+        <div class="auth-subpanel" id="authCompanionNodePanel" style="margin-top:8px;">
+          <div class="tutor-panel-head">
+            <div>
+              <strong>Companion Node Lease (18h Authorization)</strong>
+              <div class="meta tabular" id="nodeLeaseStatusLine">Checking companion node lease...</div>
+            </div>
+            <span class="meta-tag" id="nodeLeaseBadge">OPTIONAL</span>
+          </div>
+          <div class="meta" style="margin:4px 0 8px;">Optional bridge for running allowlisted commands (<code class="inline-code">git</code>, <code class="inline-code">node</code>, <code class="inline-code">npm</code>, <code class="inline-code">ls</code>) on a local machine (<code class="inline-code">node bin/companion-node.mjs</code>) instead of the built-in container sandbox.</div>
+          <div class="duet-node-row">
+            <input type="text" id="nodePairNameInput" maxlength="64" placeholder="Node name (e.g. Study MacBook)" aria-label="Companion node name" />
+            <select id="nodePairPlatformSelect" aria-label="Companion node platform">
+              <option value="darwin">macOS (darwin)</option>
+              <option value="linux">Linux</option>
+              <option value="win32">Windows (win32)</option>
+            </select>
+          </div>
+          <div class="btns" style="margin-bottom:8px;">
+            <button type="button" class="good-btn" id="nodePairBtn">Pair 18h Lease</button>
+            <button type="button" class="batch-btn hidden" id="nodeRenewBtn">Renew 18h</button>
+            <button type="button" class="rec-btn hidden" id="nodeRevokeBtn">Revoke</button>
+          </div>
+          <div class="tutor-input-row">
+            <input type="text" id="nodeCmdValidateInput" maxlength="200" placeholder="Test command allowlist (e.g. git status)" aria-label="Test companion command" style="margin-bottom:0;" />
+            <button type="button" class="batch-btn" id="nodeCmdValidateBtn">Check Command</button>
+          </div>
+          <div class="meta hidden" id="nodeLeaseNotice" role="status" aria-live="polite" style="margin-top:6px;"></div>
+        </div>
+      </details>
 
       <details class="auth-worker-details">
         <summary>Optional: Remote Cloudflare Edge Worker URL</summary>
@@ -1762,46 +1853,60 @@
     <div class="auth-modal-card takeover-modal-card">
       <div class="tutor-panel-head" style="padding-bottom:10px;border-bottom:1px solid var(--border);margin-bottom:10px;">
         <div>
-          <span class="meta-tag warn" id="takeoverPrivacyBadge">PRIVACY MODE · KEYSTROKES NOT LOGGED</span>
-          <strong id="takeoverModalTitle" style="display:block;margin-top:4px;">Take Control · Persistent Browser Session</strong>
-          <div class="meta tabular" id="takeoverMetaLine">Checking parked browser session...</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            <span class="meta-tag ok" id="takeoverPrivacyBadge">PRIVACY MODE · ACTIVE</span>
+            <span class="meta-tag" id="takeoverStreamStatusBadge">CONNECTING STREAM</span>
+          </div>
+          <strong id="takeoverModalTitle" style="display:block;margin-top:4px;">Take Control · Live Browser Session</strong>
+          <div class="meta tabular" id="takeoverMetaLine">Checking persistent browser session...</div>
         </div>
         <button type="button" class="batch-btn" id="takeoverCloseBtn">Close</button>
       </div>
 
-      <div class="takeover-url-row">
-        <span class="meta">Active URL:</span>
+      <div class="takeover-toolbar">
+        <div class="takeover-nav-group">
+          <button type="button" class="batch-btn" id="takeoverBackBtn" title="Back" aria-label="Browser Back">Back</button>
+          <button type="button" class="batch-btn" id="takeoverForwardBtn" title="Forward" aria-label="Browser Forward">Fwd</button>
+          <button type="button" class="batch-btn" id="takeoverReloadBtn" title="Reload Page" aria-label="Reload Page">Reload</button>
+        </div>
         <code class="inline-code takeover-url-code" id="takeoverUrlLine">—</code>
-        <button type="button" class="batch-btn" id="takeoverRefreshBtn">Refresh Viewport</button>
+        <div class="takeover-nav-group">
+          <button type="button" class="batch-btn" id="takeoverPrivacyToggleBtn" aria-pressed="true" title="Toggle Privacy Shield (password blur + unlogged keystrokes)">Privacy Shield On</button>
+          <button type="button" class="batch-btn" id="takeoverRefreshBtn">Refresh</button>
+        </div>
       </div>
 
       <div class="takeover-preview-frame" id="takeoverPreviewFrame">
+        <div class="takeover-privacy-overlay hidden" id="takeoverSensitiveBanner" role="status">Sensitive field focused — passwords blurred &amp; keystrokes unlogged</div>
+        <canvas id="takeoverStreamCanvas" class="takeover-stream-canvas hidden" width="1280" height="760" tabindex="0" aria-label="Live interactive Chromium viewport"></canvas>
         <img id="takeoverPreviewImg" class="takeover-preview-img hidden" alt="Redacted browser session viewport preview" />
-        <div class="meta" id="takeoverPreviewEmpty">Viewport preview unavailable for this parked session.</div>
+        <div class="meta" id="takeoverPreviewEmpty">Connecting live Chromium viewport stream...</div>
       </div>
 
-      <div class="auth-subpanel" style="margin-top:10px;">
-        <div class="tutor-panel-head" style="margin-bottom:6px;">
-          <strong>Interactive Elements (AXTree &amp; Set-of-Mark)</strong>
-          <span class="meta tabular" id="takeoverTargetCount">0 targets</span>
+      <details class="takeover-advanced-details" id="takeoverAdvancedDetails">
+        <summary>Fallback Controls · Masked Input &amp; AXTree Targets</summary>
+        <div class="auth-subpanel" style="margin-top:8px;">
+          <label class="meta" for="takeoverTypeInput" style="display:block;margin-bottom:6px;">
+            <strong>Send Masked Input in Privacy Mode</strong> (never written to trace logs, job history, or storage)
+          </label>
+          <div class="takeover-input-row">
+            <select id="takeoverTargetSelect" aria-label="Target browser element for input"></select>
+            <input type="password" id="takeoverTypeInput" autocomplete="off" spellcheck="false" placeholder="Enter OTP, password, or text..." style="margin-bottom:0;" />
+            <button type="button" class="batch-btn" id="takeoverMaskToggleBtn" aria-pressed="true">Show</button>
+          </div>
+          <div class="btns" style="margin-top:8px;">
+            <button type="button" class="primary-btn" id="takeoverSendInputBtn">Send Masked Input</button>
+            <button type="button" class="batch-btn" id="takeoverEnterBtn">Press Enter</button>
+          </div>
         </div>
-        <div class="takeover-som-grid" id="takeoverTargetsList"></div>
-      </div>
-
-      <div class="auth-subpanel" style="margin-top:10px;">
-        <label class="meta" for="takeoverTypeInput" style="display:block;margin-bottom:6px;">
-          <strong>Send Input in Privacy Mode</strong> (never written to trace logs, job history, or storage)
-        </label>
-        <div class="takeover-input-row">
-          <select id="takeoverTargetSelect" aria-label="Target browser element for input"></select>
-          <input type="password" id="takeoverTypeInput" autocomplete="off" spellcheck="false" placeholder="Enter OTP, password, or text..." style="margin-bottom:0;" />
-          <button type="button" class="batch-btn" id="takeoverMaskToggleBtn" aria-pressed="true">Show</button>
+        <div class="auth-subpanel" style="margin-top:8px;">
+          <div class="tutor-panel-head" style="margin-bottom:6px;">
+            <strong>Interactive Elements (AXTree &amp; Set-of-Mark)</strong>
+            <span class="meta tabular" id="takeoverTargetCount">0 targets</span>
+          </div>
+          <div class="takeover-som-grid" id="takeoverTargetsList"></div>
         </div>
-        <div class="btns" style="margin-top:8px;">
-          <button type="button" class="primary-btn" id="takeoverSendInputBtn">Send Masked Input</button>
-          <button type="button" class="batch-btn" id="takeoverEnterBtn">Press Enter</button>
-        </div>
-      </div>
+      </details>
 
       <div class="meta hidden" id="takeoverModalStatus" role="status" aria-live="polite" style="margin-top:8px;"></div>
 

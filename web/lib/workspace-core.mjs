@@ -1010,7 +1010,7 @@ export function extractTransientWorkspaceTokens(rawHeaderOrReq, slotDefs = null)
   return out;
 }
 
-async function googleFetchJsonOrText({
+export async function googleFetchJsonOrText({
   url,
   method = 'GET',
   token = '',
@@ -1041,6 +1041,7 @@ async function googleFetchJsonOrText({
       if (parsed?.error?.message) errMsg = `${parsed.error.message} (HTTP ${resp.status})`;
     } catch {}
     const err = new Error(errMsg);
+    err.httpStatus = resp.status;
     err.status = resp.status === 401 || resp.status === 403 ? resp.status : 502;
     throw err;
   }

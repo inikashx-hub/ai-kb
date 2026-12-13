@@ -588,6 +588,11 @@ test("server-edge P0: ws-ticket single-use validation, onBroadcast events, and H
         'id="tasksStandingRulesBlock"',
         'id="tasksStandingSaveBtn"',
         'id="tutorMcpOpenStandingRulesBtn"',
+        'id="tasksIngestSummaryMeta"',
+        'id="tasksIngestSyncBtn"',
+        'id="tasksWebhookForm"',
+        'id="tasksIngestSourcesList"',
+        'id="tasksIngestEventsList"',
       ]) {
         assert.ok(html.includes(anchor), `${rel} missing ${anchor}`);
       }
@@ -875,6 +880,335 @@ test("server-edge: encrypted Workspace token vault, autonomous routine hydration
     await ctx.close();
   }
 });
+
+test("server-edge: telemetry snapshot persistence, server-assembled studyState evaluation, and webhook auto-triage", async () => {
+  const dispatched = [];
+  const events = [];
+  const ctx = await startTestApp({
+    hasGeminiKeys: () => true,
+    onBroadcast: evt => events.push(evt),
+    dispatchBackgroundTurn: payload => {
+      dispatched.push(payload);
+      return { jobId: `job-ingest-${dispatched.length}` };
+    },
+    getWeakRadar: async () => ({
+      topTopics: [{ topic: "Data Interpretation", subject: "Quant", count: 5 }],
+      mistakes: [{ subject: "Quant", topic: "Data Interpretation", tag: "ratio" }],
+    }),
+  });
+
+  try {
+    const boot = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({ passcode: "ingest-telemetry-2027" }),
+    });
+    assert.equal(boot.status, 201);
+    const cookieHeader = extractCookieValue(boot.headers.get("set-cookie") || "");
+    const headers = { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin };
+
+    // 1. Sync client study telemetry snapshot to SQLite
+    const telRes = await fetch(`${ctx.baseUrl}/proactive/telemetry`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        studyState: {
+          dueCards: 14,
+          mocks: [{ title: "SBI Mock #8", accuracyPct: 52, subject: "Quant" }],
+          mistakes: [{ subject: "Quant", topic: "Profit & Loss", tag: "ratio" }],
+          prelimsDays: 21,
+          focusStateHint: "idle",
+        },
+      }),
+    });
+    assert.equal(telRes.status, 200);
+    const telJson = await telRes.json();
+    assert.equal(telJson.telemetrySummary.dueCards, 14);
+
+    // 2. Evaluate proactive cues WITHOUT sending studyState -> server merges telemetry + tracker + digest
+    const evalRes = await fetch(`${ctx.baseUrl}/proactive/evaluate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ focusState: "idle", recordDecision: true }),
+    });
+    assert.equal(evalRes.status, 200);
+    const evalJson = await evalRes.json();
+    assert.equal(evalJson.usedServerStudyState, true);
+    assert.ok(evalJson.evaluation.matchedCount >= 1);
+    assert.equal(evalJson.evaluation.topIntervene?.posdp.decision, "INTERVENE_NOW");
+
+    // 3. Create a target triage routine & webhook source
+    const rtnRes = await fetch(`${ctx.baseUrl}/routines`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Exam Portal Triage",
+        scheduleKind: "daily",
+        scheduleValue: "08:00",
+        targetRole: "quant",
+        goalPrompt: "Summarize newly ingested mock portal alerts.",
+      }),
+    });
+    assert.equal(rtnRes.status, 201);
+    const { routine } = await rtnRes.json();
+
+    const badWh = await fetch(`${ctx.baseUrl}/ingest/sources`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ label: "" }),
+    });
+    assert.equal(badWh.status, 400);
+
+    const whCreate = await fetch(`${ctx.baseUrl}/ingest/sources`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        label: "Mock Exam Portal",
+        subject: "Quant",
+        defaultPriority: "urgent",
+        targetRoutineId: routine.id,
+        autoTriage: true,
+      }),
+    });
+    assert.equal(whCreate.status, 201);
+    const whJson = await whCreate.json();
+    assert.ok(whJson.webhookSecret.startsWith("whsec_"));
+    const sourceId = whJson.source.id;
+
+    // Secret must never be returned on GET /ingest/sources
+    const listWh = await (await fetch(`${ctx.baseUrl}/ingest/sources`, { headers: { Cookie: cookieHeader } })).json();
+    assert.equal(JSON.stringify(listWh).includes(whJson.webhookSecret), false);
+
+    // 4. Reject invalid webhook secret with 401
+    const unauthHook = await fetch(`${ctx.baseUrl}/ingest/webhooks/${sourceId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer bad-secret" },
+      body: JSON.stringify({ title: "Spoof" }),
+    });
+    assert.equal(unauthHook.status, 401);
+
+    // 5. Valid webhook ingest triggers POSDP -> Outbox + notification + auto-triage routine
+    const okHook = await fetch(`${ctx.baseUrl}/ingest/webhooks/${sourceId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${whJson.webhookSecret}` },
+      body: JSON.stringify({
+        eventId: "portal-evt-1",
+        title: "Quant Mock #9 Scorecard Released",
+        summary: "Scorecard shows 54% accuracy in DI.",
+        urgency: "urgent",
+      }),
+    });
+    assert.equal(okHook.status, 202);
+    const okHookJson = await okHook.json();
+    assert.equal(okHookJson.duplicate, false);
+    assert.equal(okHookJson.decision, "INTERVENE_NOW");
+    assert.ok(okHookJson.outboxId);
+    assert.ok(okHookJson.routineJobId);
+    assert.equal(dispatched.length, 1);
+    assert.equal(dispatched[0].routineId, routine.id);
+
+    // 6. Duplicate webhook delivery is deduplicated
+    const dupHook = await fetch(`${ctx.baseUrl}/ingest/webhooks/${sourceId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Webhook-Secret": whJson.webhookSecret },
+      body: JSON.stringify({ eventId: "portal-evt-1", title: "Quant Mock #9 Scorecard Released" }),
+    });
+    assert.equal(dupHook.status, 200);
+    const dupJson = await dupHook.json();
+    assert.equal(dupJson.duplicate, true);
+    assert.equal(dispatched.length, 1);
+
+    // 7. Pause webhook returns 409, Delete removes it
+    await fetch(`${ctx.baseUrl}/ingest/sources/${sourceId}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ enabled: false }),
+    });
+    const pausedHook = await fetch(`${ctx.baseUrl}/ingest/webhooks/${sourceId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${whJson.webhookSecret}` },
+      body: JSON.stringify({ eventId: "portal-evt-2", title: "Should fail" }),
+    });
+    assert.equal(pausedHook.status, 409);
+
+    const delRes = await fetch(`${ctx.baseUrl}/ingest/sources/${sourceId}`, { method: "DELETE", headers });
+    assert.equal(delRes.status, 200);
+    assert.ok(events.some(e => e.type === "ingestion_updated"));
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("server-edge: hybrid Gmail history & Calendar syncToken polling, 410 reseed, and push webhook callbacks", async () => {
+  let gmailPollStep = 0;
+  let calPollStep = 0;
+  const ctx = await startTestApp({
+    gmailPushVerificationToken: "pubsub-verify-secret",
+    fetchImpl: async url => {
+      const u = String(url);
+      if (u.includes("/gmail/v1/users/me/profile")) {
+        return new Response(JSON.stringify({ emailAddress: "maths.prof@gmail.com", historyId: "1000" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (u.includes("/gmail/v1/users/me/history")) {
+        gmailPollStep += 1;
+        return new Response(
+          JSON.stringify({
+            historyId: "1020",
+            history: [
+              { messagesAdded: [{ message: { id: `gm-added-${gmailPollStep}`, labelIds: ["INBOX", "UNREAD"] } }] },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (u.includes("/gmail/v1/users/me/messages/")) {
+        return new Response(
+          JSON.stringify({
+            id: "gm-added-1",
+            threadId: "thr-1",
+            labelIds: ["INBOX", "UNREAD"],
+            snippet: "Your SBI PO Prelims Admit Card is available.",
+            payload: {
+              headers: [
+                { name: "Subject", value: "SBI PO Admit Card Notice" },
+                { name: "From", value: "exam@ibps.in" },
+              ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (u.includes("/calendar/v3/calendars/primary/events")) {
+        calPollStep += 1;
+        if (u.includes("syncToken=cal-tok-1")) {
+          return new Response(
+            JSON.stringify({
+              nextSyncToken: "cal-tok-2",
+              items: [
+                {
+                  id: "cal-ev-1",
+                  status: "confirmed",
+                  summary: "Full-Length Quant Mock",
+                  start: { dateTime: new Date(Date.now() + 3_600_000).toISOString() },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (u.includes("syncToken=cal-tok-2")) {
+          // Simulate expired syncToken 410 Gone
+          return new Response(JSON.stringify({ error: { code: 410, message: "Sync token expired" } }), {
+            status: 410,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            nextSyncToken: calPollStep >= 3 ? "cal-tok-reseeded" : "cal-tok-1",
+            items: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("{}", { status: 200 });
+    },
+  });
+
+  try {
+    const boot = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({ passcode: "hybrid-sync-2027" }),
+    });
+    const cookieHeader = extractCookieValue(boot.headers.get("set-cookie") || "");
+    const headers = { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin };
+
+    await fetch(`${ctx.baseUrl}/workspace/tokens`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        syncDigest: false,
+        slots: [{ slot: "maths", accessToken: "ya29.maths-sync-token", expiresInSec: 3600, email: "maths.prof@gmail.com" }],
+      }),
+    });
+
+    // Pass 1: bootstraps Gmail profile historyId + Calendar initial syncToken (0 events)
+    const sync1 = await (await fetch(`${ctx.baseUrl}/ingest/sync`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    })).json();
+    assert.equal(sync1.ok, true);
+    assert.equal(sync1.ingestedCount, 0);
+
+    // Pass 2: incremental sync ingests new Gmail message + new Calendar event
+    const sync2 = await (await fetch(`${ctx.baseUrl}/ingest/sync`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    })).json();
+    assert.equal(sync2.ok, true);
+    assert.equal(sync2.ingestedCount, 2);
+    assert.ok(sync2.recentEvents.some(e => e.sourceKind === "gmail_alert"));
+    assert.ok(sync2.recentEvents.some(e => e.sourceKind === "calendar_change"));
+
+    // Pass 3: Calendar syncToken=cal-tok-2 returns 410 Gone -> reseeds cleanly to cal-tok-reseeded
+    const sync3 = await (await fetch(`${ctx.baseUrl}/ingest/sync`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ providers: ["calendar"] }),
+    })).json();
+    const calCursor = sync3.cursors.find(c => c.sourceKey === "calendar:maths");
+    assert.equal(calCursor.status, "reseeded");
+    assert.equal(calCursor.hasCursor, true);
+    const dbCalRow = ctx.edge.db.prepare("SELECT cursor_value FROM ingestion_cursors WHERE source_key = ?").get("calendar:maths");
+    assert.equal(dbCalRow.cursor_value, "cal-tok-reseeded");
+
+    // Pass 4: Gmail Pub/Sub push webhook verification + trigger
+    const badPush = await fetch(`${ctx.baseUrl}/ingest/push/gmail`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer wrong" },
+      body: JSON.stringify({ message: { data: "e30=" } }),
+    });
+    assert.equal(badPush.status, 401);
+
+    const pushData = Buffer.from(JSON.stringify({ emailAddress: "maths.prof@gmail.com", historyId: "1021" })).toString("base64url");
+    const okPush = await fetch(`${ctx.baseUrl}/ingest/push/gmail`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer pubsub-verify-secret" },
+      body: JSON.stringify({ message: { data: pushData, messageId: "ps-99" } }),
+    });
+    assert.equal(okPush.status, 202);
+    const pushJson = await okPush.json();
+    assert.equal(pushJson.slot, "maths");
+
+    // Calendar Watch push validates channel token hash and handles sync ack + exists notification
+    const chanToken = "cal-chan-sec-123";
+    const { default: cryptoMod } = await import("node:crypto");
+    const tokenHash = cryptoMod.createHash("sha256").update(chanToken).digest("hex");
+    ctx.edge.db
+      .prepare("UPDATE ingestion_cursors SET watch_channel_id = ?, watch_token_hash = ? WHERE source_key = ?")
+      .run("cal-chan-1", tokenHash, "calendar:maths");
+
+    const calSyncAck = await fetch(`${ctx.baseUrl}/ingest/push/calendar`, {
+      method: "POST",
+      headers: {
+        "X-Goog-Channel-ID": "cal-chan-1",
+        "X-Goog-Channel-Token": chanToken,
+        "X-Goog-Resource-State": "sync",
+      },
+    });
+    assert.equal(calSyncAck.status, 200);
+    assert.equal((await calSyncAck.json()).ack, "sync");
+  } finally {
+    await ctx.close();
+  }
+});
+
 
 
 
