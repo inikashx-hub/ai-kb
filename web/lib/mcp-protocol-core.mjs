@@ -1,58 +1,71 @@
-// Pure zero-dependency MCP 2026-07-28 Stateless Core & Async Tasks helpers
-// Shared identically across Node Express, Cloudflare Worker, browser UI, and tests.
+// Pure zero-dependency MCP 2026-07-28 & 2025-03-26 protocol helpers
+// shared across Express, Cloudflare Workers, browser UI, and tests.
 
 export const MCP_PROTOCOL_LATEST = "2026-07-28";
 export const MCP_PROTOCOL_LEGACY = "2025-03-26";
-export const MCP_SUPPORTED_PROTOCOL_VERSIONS = Object.freeze([
-  MCP_PROTOCOL_LATEST,
-  MCP_PROTOCOL_LEGACY,
-]);
-
-export const MCP_EXT_ASYNC_TASKS = "io.modelcontextprotocol/tasks";
-export const MCP_EXT_UI_APPS = "io.modelcontextprotocol/ui";
-
-export const MCP_TASK_TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled"]);
-export const MCP_TASK_ACTIVE_STATUSES = new Set(["working", "input_required"]);
 
 const VALID_TASK_ID_RE = /^[a-zA-Z0-9._:-]{3,96}$/;
+const TERMINAL_TASK_STATUSES = new Set(["completed", "failed", "cancelled"]);
+const VALID_TASK_STATUSES = new Set(["working", "input_required", "completed", "failed", "cancelled"]);
 
-export function isValidMcpTaskId(taskId) {
-  return VALID_TASK_ID_RE.test(String(taskId || "").trim());
-}
-
-export function normalizeMcpProtocolVersion(rawVersion = "", fallback = MCP_PROTOCOL_LEGACY) {
-  const clean = String(rawVersion || "").trim();
-  if (clean === MCP_PROTOCOL_LATEST) return MCP_PROTOCOL_LATEST;
-  if (clean === MCP_PROTOCOL_LEGACY || clean === "2024-11-05" || clean === "2025-06-18" || clean === "2025-11-25") {
-    return clean;
-  }
-  return fallback === MCP_PROTOCOL_LATEST ? MCP_PROTOCOL_LATEST : MCP_PROTOCOL_LEGACY;
-}
-
-export function buildMcpInitializeParams({
-  clientName = "ai-kb-workspace",
-  clientVersion = "1.0.0",
-  preferVersion = MCP_PROTOCOL_LATEST,
-  includeExtensions = true,
-} = {}) {
-  const version = normalizeMcpProtocolVersion(preferVersion, MCP_PROTOCOL_LATEST);
-  const capabilities = {
-    tools: {},
-    resources: {},
-  };
-  if (includeExtensions && version === MCP_PROTOCOL_LATEST) {
-    capabilities.extensions = {
-      [MCP_EXT_ASYNC_TASKS]: {},
-    };
-  }
+export function enforceAttestedExtensionPolicy(profile = {}, { attested = false, driftDetected = false } = {}) {
+  const base = profile && typeof profile === "object" ? profile : {};
+  const ext = base.extensions && typeof base.extensions === "object" ? base.extensions : {};
+  const mcpAppsAdvertised = Boolean(ext.mcpAppsAdvertised);
+  const canOptIn = Boolean(attested && !driftDetected && mcpAppsAdvertised);
   return {
-    protocolVersion: version,
-    capabilities,
-    clientInfo: {
-      name: String(clientName || "ai-kb-workspace").slice(0, 64),
-      version: String(clientVersion || "1.0.0").slice(0, 32),
+    ...base,
+    extensions: {
+      asyncTasks: Boolean(ext.asyncTasks),
+      mcpAppsAdvertised,
+      mcpAppsOptIn: canOptIn ? Boolean(ext.mcpAppsOptIn) : false,
     },
   };
+}
+
+export function normalizeMcpProtocolProfile(
+  raw = {},
+  { transport = "streamable_http", attested = false, driftDetected = false, nowIso = "" } = {}
+) {
+  const cleanTransport = String(transport || "streamable_http").trim().toLowerCase();
+  const isBuiltin = cleanTransport === "builtin";
+  const src = raw && typeof raw === "object" ? raw : {};
+  const rawVer = String(src.protocolVersion || "").trim();
+  const protocolVersion = isBuiltin
+    ? MCP_PROTOCOL_LATEST
+    : rawVer === MCP_PROTOCOL_LEGACY
+      ? MCP_PROTOCOL_LEGACY
+      : MCP_PROTOCOL_LATEST;
+
+  const stateless = isBuiltin
+    ? true
+    : cleanTransport === "streamable_http" && protocolVersion === MCP_PROTOCOL_LATEST && Boolean(src.stateless);
+
+  const handshakeMode = isBuiltin
+    ? "stateless_direct"
+    : src.handshakeMode === "stateless_direct" && stateless
+      ? "stateless_direct"
+      : stateless
+        ? "stateless_direct"
+        : "legacy_session";
+
+  const srcExt = src.extensions && typeof src.extensions === "object" ? src.extensions : {};
+  const profile = {
+    protocolVersion,
+    stateless,
+    handshakeMode,
+    extensions: {
+      asyncTasks: isBuiltin ? true : Boolean(protocolVersion === MCP_PROTOCOL_LATEST && srcExt.asyncTasks),
+      mcpAppsAdvertised: isBuiltin ? false : Boolean(protocolVersion === MCP_PROTOCOL_LATEST && srcExt.mcpAppsAdvertised),
+      mcpAppsOptIn: Boolean(srcExt.mcpAppsOptIn),
+    },
+    negotiatedAt: String(src.negotiatedAt || nowIso || ""),
+  };
+
+  return enforceAttestedExtensionPolicy(profile, {
+    attested: isBuiltin ? true : Boolean(attested),
+    driftDetected: isBuiltin ? false : Boolean(driftDetected),
+  });
 }
 
 export function parseInitializeProtocolProfile(
@@ -63,151 +76,69 @@ export function parseInitializeProtocolProfile(
     existingOptIn = false,
     attested = false,
     driftDetected = false,
-    nowIso = new Date().toISOString(),
+    nowIso = "",
   } = {}
 ) {
+  const cleanTransport = String(transport || "streamable_http").trim().toLowerCase();
   const res = initResult && typeof initResult === "object" ? initResult : {};
+  const serverVer = String(res.protocolVersion || requestedVersion || MCP_PROTOCOL_LEGACY).trim();
+  const protocolVersion = serverVer === MCP_PROTOCOL_LATEST ? MCP_PROTOCOL_LATEST : MCP_PROTOCOL_LEGACY;
   const caps = res.capabilities && typeof res.capabilities === "object" ? res.capabilities : {};
   const exts = caps.extensions && typeof caps.extensions === "object" ? caps.extensions : {};
 
-  const serverVersion = String(res.protocolVersion || "").trim();
-  const negotiatedVersion = serverVersion
-    ? normalizeMcpProtocolVersion(serverVersion, MCP_PROTOCOL_LEGACY)
-    : normalizeMcpProtocolVersion(requestedVersion, MCP_PROTOCOL_LEGACY);
+  const supportsStateless =
+    cleanTransport === "streamable_http" &&
+    protocolVersion === MCP_PROTOCOL_LATEST &&
+    Boolean(caps.stateless);
 
-  const is2026 = negotiatedVersion === MCP_PROTOCOL_LATEST;
-  const requiresStatefulSession = caps.sessions === true || caps.stateful === true;
-  const explicitlyStateless = caps.stateless === true || (is2026 && !requiresStatefulSession);
+  const asyncTasks =
+    protocolVersion === MCP_PROTOCOL_LATEST &&
+    Boolean(exts["io.modelcontextprotocol/tasks"] || caps.tasks);
 
-  const stateless = transport === "builtin"
-    ? true
-    : transport === "stdio"
-      ? false
-      : Boolean(is2026 && explicitlyStateless);
+  const mcpAppsAdvertised =
+    protocolVersion === MCP_PROTOCOL_LATEST &&
+    Boolean(exts["io.modelcontextprotocol/ui"] || caps.ui);
 
-  const asyncTasks = transport === "builtin"
-    ? true
-    : Boolean(
-        caps.tasks ||
-          exts[MCP_EXT_ASYNC_TASKS] ||
-          exts.tasks
-      );
-
-  const mcpAppsAdvertised = transport === "builtin"
-    ? false
-    : Boolean(
-        caps.apps ||
-          caps.ui ||
-          exts[MCP_EXT_UI_APPS] ||
-          exts.apps
-      );
-
-  const mcpAppsOptIn = Boolean(existingOptIn && attested && !driftDetected && mcpAppsAdvertised);
-
-  return {
-    protocolVersion: negotiatedVersion,
-    stateless,
-    handshakeMode: stateless ? "stateless_direct" : "legacy_session",
-    extensions: {
-      asyncTasks,
-      mcpAppsAdvertised,
-      mcpAppsOptIn,
+  return normalizeMcpProtocolProfile(
+    {
+      protocolVersion,
+      stateless: supportsStateless,
+      handshakeMode: supportsStateless ? "stateless_direct" : "legacy_session",
+      extensions: {
+        asyncTasks,
+        mcpAppsAdvertised,
+        mcpAppsOptIn: Boolean(existingOptIn),
+      },
+      negotiatedAt: nowIso || new Date().toISOString(),
     },
-    lastNegotiatedAt: String(nowIso || "").slice(0, 40),
-  };
+    { transport: cleanTransport, attested, driftDetected, nowIso }
+  );
 }
 
-export function normalizeMcpProtocolProfile(
-  raw = {},
-  {
-    transport = "streamable_http",
-    attested = false,
-    driftDetected = false,
-  } = {}
-) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  if (transport === "builtin") {
-    return {
-      protocolVersion: MCP_PROTOCOL_LATEST,
-      stateless: true,
-      handshakeMode: "stateless_direct",
-      extensions: {
-        asyncTasks: true,
-        mcpAppsAdvertised: false,
-        mcpAppsOptIn: false,
-      },
-      lastNegotiatedAt: String(src.lastNegotiatedAt || "").slice(0, 40),
-    };
-  }
-
-  const protocolVersion = normalizeMcpProtocolVersion(
-    src.protocolVersion,
-    MCP_PROTOCOL_LEGACY
-  );
-  const stateless = transport === "stdio"
-    ? false
-    : typeof src.stateless === "boolean"
-      ? Boolean(src.stateless && protocolVersion === MCP_PROTOCOL_LATEST)
-      : false;
-  const rawExt = src.extensions && typeof src.extensions === "object" ? src.extensions : {};
-  const asyncTasks = Boolean(rawExt.asyncTasks);
-  const mcpAppsAdvertised = Boolean(rawExt.mcpAppsAdvertised);
-  const mcpAppsOptIn = Boolean(rawExt.mcpAppsOptIn && attested && !driftDetected && mcpAppsAdvertised);
-
+export function buildMcpInitializeParams({
+  clientName = "ai-kb-workspace",
+  clientVersion = "1.0.0",
+  preferVersion = MCP_PROTOCOL_LATEST,
+  includeExtensions = true,
+} = {}) {
+  const protocolVersion = preferVersion === MCP_PROTOCOL_LEGACY ? MCP_PROTOCOL_LEGACY : MCP_PROTOCOL_LATEST;
+  const capabilities =
+    includeExtensions && protocolVersion === MCP_PROTOCOL_LATEST
+      ? {
+          extensions: {
+            "io.modelcontextprotocol/tasks": {},
+            "io.modelcontextprotocol/ui": {},
+          },
+        }
+      : {};
   return {
     protocolVersion,
-    stateless,
-    handshakeMode: stateless ? "stateless_direct" : "legacy_session",
-    extensions: {
-      asyncTasks,
-      mcpAppsAdvertised,
-      mcpAppsOptIn,
+    capabilities,
+    clientInfo: {
+      name: String(clientName || "ai-kb-workspace").slice(0, 64),
+      version: String(clientVersion || "1.0.0").slice(0, 32),
     },
-    lastNegotiatedAt: String(src.lastNegotiatedAt || "").slice(0, 40),
   };
-}
-
-export function enforceAttestedExtensionPolicy(profile = {}, { attested = false, driftDetected = false } = {}) {
-  const norm = normalizeMcpProtocolProfile(profile, {
-    transport: "streamable_http",
-    attested,
-    driftDetected,
-  });
-  if (!attested || driftDetected) {
-    norm.extensions.mcpAppsOptIn = false;
-  }
-  return norm;
-}
-
-export function shouldSkipInitializePerCall(connOrProfile = {}) {
-  if (!connOrProfile || typeof connOrProfile !== "object") return false;
-  const transport = String(connOrProfile.transport || "streamable_http");
-  if (transport === "builtin") return true;
-  if (transport !== "streamable_http") return false;
-  const profile = connOrProfile.protocolProfile && typeof connOrProfile.protocolProfile === "object"
-    ? connOrProfile.protocolProfile
-    : connOrProfile;
-  return Boolean(
-    profile.protocolVersion === MCP_PROTOCOL_LATEST &&
-      profile.stateless === true &&
-      profile.handshakeMode !== "legacy_session"
-  );
-}
-
-export function isProtocolVersionMismatchError(errOrMessage = "") {
-  const msg = String(
-    typeof errOrMessage === "string"
-      ? errOrMessage
-      : errOrMessage?.message || ""
-  ).toLowerCase();
-  if (!msg) return false;
-  return (
-    msg.includes("unsupported protocol") ||
-    msg.includes("protocol version") ||
-    msg.includes("protocolversion") ||
-    msg.includes("version mismatch") ||
-    (msg.includes("2026-07-28") && (msg.includes("unsupported") || msg.includes("invalid") || msg.includes("400") || msg.includes("-32602")))
-  );
 }
 
 export function buildMcpRequestHeaders({
@@ -216,234 +147,227 @@ export function buildMcpRequestHeaders({
   customHeaders = {},
   authToken = "",
 } = {}) {
-  const headers = new Headers({
+  const headers = {
     "Content-Type": "application/json",
-    "Accept": "application/json, text/event-stream",
-    "MCP-Protocol-Version": normalizeMcpProtocolVersion(protocolVersion, MCP_PROTOCOL_LEGACY),
-  });
-  if (sessionId) {
-    headers.set("Mcp-Session-Id", String(sessionId).slice(0, 256));
-  }
-  if (customHeaders && typeof customHeaders === "object") {
+    Accept: "application/json, text/event-stream",
+    "MCP-Protocol-Version": protocolVersion === MCP_PROTOCOL_LATEST ? MCP_PROTOCOL_LATEST : MCP_PROTOCOL_LEGACY,
+  };
+  if (customHeaders && typeof customHeaders === "object" && !Array.isArray(customHeaders)) {
     for (const [k, v] of Object.entries(customHeaders)) {
-      if (/^[a-zA-Z0-9-]+$/.test(k) && typeof v === "string" && v) {
-        headers.set(k, v.slice(0, 2048));
-      }
+      const key = String(k || "").trim();
+      if (!key || v === undefined || v === null || v === "") continue;
+      if (/^(?:content-type|mcp-protocol-version|mcp-session-id)$/i.test(key)) continue;
+      headers[key] = String(v);
     }
   }
-  if (authToken && !headers.has("Authorization")) {
-    headers.set("Authorization", authToken.startsWith("Bearer ") ? authToken : `Bearer ${authToken}`);
+  const cleanToken = String(authToken || "").trim();
+  if (cleanToken && !Object.keys(headers).some(k => k.toLowerCase() === "authorization")) {
+    headers.Authorization = /^Bearer\s+/i.test(cleanToken) ? cleanToken : `Bearer ${cleanToken}`;
   }
-  return headers;
+  const cleanSession = String(sessionId || "").trim();
+  if (cleanSession) {
+    headers["Mcp-Session-Id"] = cleanSession;
+  }
+  return new Headers(headers);
 }
 
-export function extractMcpTaskHandle(rawResult = {}) {
-  if (!rawResult || typeof rawResult !== "object") return null;
-  const taskObj =
-    (rawResult.task && typeof rawResult.task === "object" && rawResult.task) ||
-    (rawResult._meta?.task && typeof rawResult._meta.task === "object" && rawResult._meta.task) ||
-    (rawResult.taskId ? rawResult : null);
-  if (!taskObj) return null;
-
-  const taskId = String(taskObj.taskId || taskObj.id || "").trim();
-  if (!isValidMcpTaskId(taskId)) return null;
-
-  const rawStatus = String(taskObj.status || "working").trim().toLowerCase();
-  const status = MCP_TASK_TERMINAL_STATUSES.has(rawStatus) || MCP_TASK_ACTIVE_STATUSES.has(rawStatus)
-    ? rawStatus
-    : "working";
-  const pollIntervalMs = Math.max(
-    100,
-    Math.min(5000, Math.round(Number(taskObj.pollInterval || taskObj.pollIntervalMs || 300) || 300))
+export function isProtocolVersionMismatchError(errOrMsg) {
+  const msg = String(errOrMsg && typeof errOrMsg === "object" ? errOrMsg.message || "" : errOrMsg || "");
+  if (!msg) return false;
+  return /unsupported\s+protocol\s+version|protocol\s*version.*(?:mismatch|unsupported|not\s+supported|invalid)|2026-07-28.*(?:unsupported|not\s+supported|invalid)/i.test(
+    msg
   );
-  const progressPctRaw = Number(taskObj.progressPct ?? taskObj.progress);
-  const progressPct = Number.isFinite(progressPctRaw)
-    ? Math.max(0, Math.min(100, Math.round(progressPctRaw)))
-    : null;
+}
 
+export function shouldSkipInitializePerCall(conn = {}) {
+  const transport = String(conn?.transport || "").trim().toLowerCase();
+  const prof = conn?.protocolProfile && typeof conn.protocolProfile === "object" ? conn.protocolProfile : {};
+  return Boolean(
+    transport === "streamable_http" &&
+      prof.stateless === true &&
+      prof.protocolVersion === MCP_PROTOCOL_LATEST
+  );
+}
+
+export function isValidMcpTaskId(taskId = "") {
+  return VALID_TASK_ID_RE.test(String(taskId || "").trim());
+}
+
+export function normalizeMcpTaskRecord(raw = {}) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const taskId = String(src.taskId || src.id || "").trim().slice(0, 96);
+  const rawStatus = String(src.status || "working").trim().toLowerCase();
+  const status = VALID_TASK_STATUSES.has(rawStatus) ? rawStatus : "working";
+  const pollInterval = Math.max(25, Math.min(30_000, Number(src.pollInterval) || 150));
+  const nowIso = new Date().toISOString();
   return {
     taskId,
+    connectorId: String(src.connectorId || "").trim().slice(0, 48),
+    connectorName: String(src.connectorName || "").trim().slice(0, 80),
+    toolName: String(src.toolName || "").trim().slice(0, 80),
     status,
-    statusMessage: String(taskObj.statusMessage || taskObj.message || "").slice(0, 240),
-    pollIntervalMs,
-    progressPct,
-    result: taskObj.result || rawResult.result || null,
+    statusMessage: String(src.statusMessage || src.message || "").slice(0, 240),
+    pollInterval,
+    createdAt: String(src.createdAt || nowIso),
+    updatedAt: String(src.updatedAt || nowIso),
   };
 }
 
-export function normalizeMcpTaskRecord(raw = {}, extra = {}) {
-  const nowIso = new Date().toISOString();
-  const taskId = String(raw?.taskId || extra?.taskId || "").trim();
-  const statusRaw = String(raw?.status || extra?.status || "working").trim().toLowerCase();
-  const status = MCP_TASK_TERMINAL_STATUSES.has(statusRaw) || MCP_TASK_ACTIVE_STATUSES.has(statusRaw)
-    ? statusRaw
-    : "working";
-  const progressRaw = Number(raw?.progressPct ?? extra?.progressPct);
-  return {
-    taskId: isValidMcpTaskId(taskId) ? taskId : "",
-    connectorId: String(raw?.connectorId || extra?.connectorId || "").slice(0, 40),
-    connectorName: String(raw?.connectorName || extra?.connectorName || "").slice(0, 80),
-    toolName: String(raw?.toolName || extra?.toolName || "").slice(0, 64),
-    status,
-    statusMessage: String(raw?.statusMessage || extra?.statusMessage || "").slice(0, 240),
-    progressPct: Number.isFinite(progressRaw) ? Math.max(0, Math.min(100, Math.round(progressRaw))) : null,
-    pollCount: Math.max(0, Math.round(Number(raw?.pollCount ?? extra?.pollCount ?? 0) || 0)),
-    startedAt: String(raw?.startedAt || extra?.startedAt || nowIso).slice(0, 40),
-    updatedAt: String(raw?.updatedAt || extra?.updatedAt || nowIso).slice(0, 40),
-  };
-}
-
-function sleepWithAbort(ms, signal) {
-  if (ms <= 0) return Promise.resolve();
+function sleepAbortable(ms, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
-      reject(new Error("MCP async task cancelled"));
+      reject(new Error("Async MCP task cancelled."));
       return;
     }
     const timer = setTimeout(() => {
       signal?.removeEventListener?.("abort", onAbort);
       resolve();
     }, ms);
-    function onAbort() {
+    const onAbort = () => {
       clearTimeout(timer);
-      signal?.removeEventListener?.("abort", onAbort);
-      reject(new Error("MCP async task cancelled"));
-    }
+      reject(new Error("Async MCP task cancelled."));
+    };
     signal?.addEventListener?.("abort", onAbort, { once: true });
   });
 }
 
 export async function executeWithAsyncTaskPolling({
-  invokeInitial,
-  pollTask,
-  cancelTask = null,
   connectorId = "",
   connectorName = "",
   toolName = "",
   signal = null,
   maxPolls = 20,
   maxWallMs = 45_000,
-  defaultIntervalMs = 300,
+  defaultIntervalMs = 120,
   onTaskUpdate = null,
-}) {
-  const initialRes = await invokeInitial();
-  const initialHandle = extractMcpTaskHandle(initialRes);
-  if (!initialHandle) {
-    return { result: initialRes, taskRecord: null };
+  invokeInitial,
+  pollTask,
+  cancelTask = null,
+} = {}) {
+  if (signal?.aborted) {
+    throw new Error("Async MCP task cancelled.");
+  }
+  const initialResult = await invokeInitial();
+  const rawTask = initialResult && typeof initialResult === "object" ? initialResult.task : null;
+  if (!rawTask || !isValidMcpTaskId(rawTask.taskId || rawTask.id || "")) {
+    return { result: initialResult, task: null };
   }
 
   const startedAtMs = Date.now();
-  const startedAtIso = new Date(startedAtMs).toISOString();
-  let current = initialHandle;
-  let pollCount = 0;
-
+  const nowIso = new Date(startedAtMs).toISOString();
   let record = normalizeMcpTaskRecord({
-    taskId: current.taskId,
+    ...rawTask,
     connectorId,
     connectorName,
     toolName,
-    status: current.status,
-    statusMessage: current.statusMessage,
-    progressPct: current.progressPct,
-    pollCount: 0,
-    startedAt: startedAtIso,
-    updatedAt: startedAtIso,
+    createdAt: rawTask.createdAt || nowIso,
+    updatedAt: nowIso,
   });
   onTaskUpdate?.(record);
 
-  if (current.status === "completed") {
+  if (record.status === "completed") {
     return {
-      result: current.result || initialRes?.result || { content: [{ type: "text", text: current.statusMessage || "Task completed." }] },
-      taskRecord: record,
+      result: rawTask.result || initialResult.result || { content: [{ type: "text", text: "Async task completed." }] },
+      task: record,
     };
   }
-  if (current.status === "failed" || current.status === "cancelled") {
-    throw new Error(current.statusMessage || `MCP async task ${current.status}`);
+  if (record.status === "failed") {
+    throw new Error(record.statusMessage || `Async MCP task "${record.taskId}" failed.`);
+  }
+  if (record.status === "cancelled") {
+    throw new Error(record.statusMessage || `Async MCP task "${record.taskId}" cancelled.`);
   }
 
-  const maxSteps = Math.max(1, Math.min(60, Number(maxPolls) || 20));
-  const wallLimit = Math.max(1000, Math.min(180_000, Number(maxWallMs) || 45_000));
+  const maxAttempts = Math.max(1, Math.min(120, Number(maxPolls) || 20));
+  const wallBudgetMs = Math.max(500, Number(maxWallMs) || 45_000);
 
-  while (pollCount < maxSteps && Date.now() - startedAtMs < wallLimit) {
-    if (signal?.aborted) {
-      if (typeof cancelTask === "function") {
-        await cancelTask(current.taskId).catch(() => {});
-      }
-      record = normalizeMcpTaskRecord({
-        ...record,
-        status: "cancelled",
-        statusMessage: "Cancelled by user or run abort",
-        updatedAt: new Date().toISOString(),
-      });
-      onTaskUpdate?.(record);
-      throw new Error("MCP async task cancelled.");
-    }
-
-    const waitMs = Math.max(25, Math.min(4000, current.pollIntervalMs || defaultIntervalMs));
+  for (let poll = 1; poll <= maxAttempts; poll += 1) {
+    const waitMs = Math.max(20, Math.min(2000, Number(record.pollInterval) || defaultIntervalMs));
     try {
-      await sleepWithAbort(waitMs, signal);
+      await sleepAbortable(waitMs, signal);
     } catch {
       if (typeof cancelTask === "function") {
-        await cancelTask(current.taskId).catch(() => {});
+        await Promise.resolve(cancelTask(record.taskId)).catch(() => {});
       }
       record = normalizeMcpTaskRecord({
         ...record,
         status: "cancelled",
-        statusMessage: "Cancelled during wait interval",
+        statusMessage: "Cancelled by user",
         updatedAt: new Date().toISOString(),
       });
       onTaskUpdate?.(record);
-      throw new Error("MCP async task cancelled.");
+      throw new Error(`Async MCP task "${record.taskId}" cancelled.`);
     }
 
-    pollCount += 1;
-    const pollRes = await pollTask(current.taskId);
-    const nextHandle = extractMcpTaskHandle(pollRes);
-
-    if (!nextHandle) {
-      // Server returned direct final tool output on tasks/get
+    if (Date.now() - startedAtMs > wallBudgetMs) {
+      if (typeof cancelTask === "function") {
+        await Promise.resolve(cancelTask(record.taskId)).catch(() => {});
+      }
       record = normalizeMcpTaskRecord({
         ...record,
-        status: "completed",
-        pollCount,
-        progressPct: 100,
+        status: "failed",
+        statusMessage: "Async MCP task timed out.",
         updatedAt: new Date().toISOString(),
       });
       onTaskUpdate?.(record);
-      return { result: pollRes, taskRecord: record };
+      throw new Error(`Async MCP task "${record.taskId}" timed out.`);
     }
 
-    current = nextHandle;
+    let polled;
+    try {
+      polled = await pollTask(record.taskId);
+    } catch (err) {
+      if (signal?.aborted) {
+        if (typeof cancelTask === "function") {
+          await Promise.resolve(cancelTask(record.taskId)).catch(() => {});
+        }
+        record = normalizeMcpTaskRecord({
+          ...record,
+          status: "cancelled",
+          statusMessage: "Cancelled by user",
+          updatedAt: new Date().toISOString(),
+        });
+        onTaskUpdate?.(record);
+        throw new Error(`Async MCP task "${record.taskId}" cancelled.`);
+      }
+      throw err;
+    }
+
+    const nextRaw = polled?.task && typeof polled.task === "object" ? polled.task : (polled || {});
     record = normalizeMcpTaskRecord({
       ...record,
-      status: current.status,
-      statusMessage: current.statusMessage,
-      progressPct: current.progressPct ?? (current.status === "completed" ? 100 : record.progressPct),
-      pollCount,
+      ...nextRaw,
+      taskId: nextRaw.taskId || record.taskId,
+      connectorId,
+      connectorName,
+      toolName,
       updatedAt: new Date().toISOString(),
     });
     onTaskUpdate?.(record);
 
-    if (current.status === "completed") {
-      return {
-        result: current.result || pollRes?.result || { content: [{ type: "text", text: current.statusMessage || "Task completed." }] },
-        taskRecord: record,
-      };
-    }
-    if (current.status === "failed" || current.status === "cancelled") {
-      throw new Error(current.statusMessage || `MCP async task ${current.status}`);
+    if (TERMINAL_TASK_STATUSES.has(record.status)) {
+      if (record.status === "completed") {
+        return {
+          result: nextRaw.result || polled?.result || { content: [{ type: "text", text: "Async task completed." }] },
+          task: record,
+        };
+      }
+      if (record.status === "cancelled") {
+        throw new Error(record.statusMessage || `Async MCP task "${record.taskId}" cancelled.`);
+      }
+      throw new Error(record.statusMessage || `Async MCP task "${record.taskId}" failed.`);
     }
   }
 
   if (typeof cancelTask === "function") {
-    await cancelTask(current.taskId).catch(() => {});
+    await Promise.resolve(cancelTask(record.taskId)).catch(() => {});
   }
   record = normalizeMcpTaskRecord({
     ...record,
     status: "failed",
-    statusMessage: `Async task polling exceeded limit (${pollCount} polls)`,
+    statusMessage: "Async MCP task exceeded max poll attempts.",
     updatedAt: new Date().toISOString(),
   });
   onTaskUpdate?.(record);
-  throw new Error(`MCP async task timed out after ${pollCount} poll(s).`);
+  throw new Error(`Async MCP task "${record.taskId}" exceeded maximum polls.`);
 }

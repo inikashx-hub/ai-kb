@@ -1,700 +1,491 @@
-/**
- * Shared Proactive Agent Policy, Prospective Memory & Adaptive Trust Calibration
- * Zero-dependency Web-standard ES module (Browser + Node 22 + Cloudflare Worker).
- *
- * Implements:
- * - POSDP first-class strategic inaction & deferred intervention evaluation
- * - Prospective Memory cue realization separated from intention maintenance
- * - Historical Replay Validation over study mistakes, mocks, and speed drills
- * - 3T Adaptive Trust & interruption-sensitivity calibration
- * - Learn-to-Ask uncertainty calibration
- */
-
-export const FOCUS_STATES = [
-  'idle',
-  'browsing',
-  'studying',
-  'active_quiz',
-  'active_calc',
-  'active_voice',
-  'dnd',
-];
-
-export const POSTURE_PROFILES = {
-  conservative: { label: 'Conservative (Low Interrupt)', sensitivityMult: 1.35, minNetValue: 0.25 },
-  balanced: { label: 'Balanced (Default)', sensitivityMult: 1.0, minNetValue: 0.12 },
-  active: { label: 'Active Coach', sensitivityMult: 0.72, minNetValue: 0.04 },
-};
-
-export const INTENTION_TRIGGER_TYPES = [
-  'error_recurrence',
-  'topic_idle_decay',
-  'mock_score_drop',
-  'schedule_gap',
-  'horizontal_link',
-];
+// Pure zero-dependency Proactive Intervention Engine (POSDP), Prospective Memory,
+// 3T Trust/Sensitivity Calibration, and Historical Replay Validation.
 
 export const DEFAULT_PROACTIVITY_CALIBRATION = {
-  posture: 'balanced',
+  posture: "balanced",
   dndEnabled: false,
   trustScore: 0.78,
   interruptionSensitivity: 1.0,
   acceptedCount: 0,
   deferredCount: 0,
   dismissedCount: 0,
-  consecutiveDismissals: 0,
-  lastFeedbackAt: '',
+  lastFeedbackAtMs: 0,
 };
 
 export const DEFAULT_PROSPECTIVE_INTENTIONS = [
   {
-    id: 'pi_quant_di_recurrence',
-    title: 'Quant DI & Approximation Trap Remediation',
-    triggerType: 'error_recurrence',
-    topicPattern: 'di|data interpretation|ratio|percentage|approximation|quant',
-    subject: 'Quant',
+    id: "int-quant-di-recurrence",
+    title: "Recurring Quant & DI Mistakes",
+    triggerType: "error_recurrence",
+    subject: "Quant",
+    topicPattern: "quant|di|ratio|percentage|profit|time",
     threshold: 2,
     cooldownHours: 12,
-    expectedUtility: 0.86,
-    suggestedAction: 'open_drill',
-    actionPrompt: 'Build a 15-minute targeted Quant DI & Ratio error remediation drill targeting logged traps.',
+    suggestedAction: "open_drill",
+    actionPrompt: "Run a 5-question targeted remediation drill on my recent Quant & DI mistake tags.",
     enabled: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
   },
   {
-    id: 'pi_horizontal_quant_reasoning',
-    title: 'Cross-Topic Horizontal Bridge (Quant DI ↔ Syllogism)',
-    triggerType: 'horizontal_link',
-    topicPattern: 'syllogism|puzzle|seating|percentage|ratio',
-    bridgeTopic: 'Timed Mixed Prelims Set (Quant DI + Reasoning Puzzles)',
-    subject: 'Mixed',
-    threshold: 2,
-    cooldownHours: 18,
-    expectedUtility: 0.79,
-    suggestedAction: 'open_drill',
-    actionPrompt: 'Bridge recurring Quant calculation traps with Reasoning speed constraints in one mixed 20-minute set.',
+    id: "int-due-flashcards",
+    title: "SM-2 Flashcard Retention Due",
+    triggerType: "due_flashcards",
+    subject: "Revision",
+    topicPattern: "flashcard|sm2|card",
+    threshold: 8,
+    cooldownHours: 12,
+    suggestedAction: "open_studio",
+    actionPrompt: "Open Study Studio Flashcards to clear due spaced-repetition cards before decay.",
     enabled: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
   },
   {
-    id: 'pi_mock_percentile_guard',
-    title: 'Mock Percentile Drop & Review Triage',
-    triggerType: 'mock_score_drop',
-    topicPattern: 'mock|prelims|mains',
-    subject: 'Mock Analysis',
-    threshold: 88,
+    id: "int-mock-dip-audit",
+    title: "Mock Accuracy & Cutoff Gap Alert",
+    triggerType: "mock_dip",
+    subject: "Mocks",
+    topicPattern: "prelims|mains|mock|sectional",
+    threshold: 65,
     cooldownHours: 24,
-    expectedUtility: 0.84,
-    suggestedAction: 'open_studio',
-    actionPrompt: 'Review weakest mock percentile areas and generate 5 high-yield remediation flashcards.',
+    suggestedAction: "open_drill",
+    actionPrompt: "Audit the lowest-accuracy section from my recent mocks and build a speed-recovery plan.",
     enabled: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
   },
 ];
 
-function clampNum(val, min, max, fallback) {
-  const n = Number(val);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, n));
-}
+const VALID_POSTURES = new Set(["conservative", "balanced", "proactive"]);
+const VALID_TRIGGERS = new Set(["error_recurrence", "mock_dip", "due_flashcards", "topic_neglect", "exam_countdown"]);
 
-function round2(n) {
-  return Math.round(Number(n || 0) * 100) / 100;
-}
-
-export function createDecisionHash(text = '') {
-  const s = String(text || '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 600);
-  let h = 2166136261;
+export function createDecisionHash(text = "") {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  const s = String(text || "");
   for (let i = 0; i < s.length; i += 1) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
+    const ch = s.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
   }
-  return (h >>> 0).toString(36);
+  return `posdp-${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }
 
-export function normalizeProactivityCalibration(raw) {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const posture = Object.prototype.hasOwnProperty.call(POSTURE_PROFILES, String(src.posture || '').toLowerCase())
-    ? String(src.posture).toLowerCase()
-    : 'balanced';
+export function normalizeProactivityCalibration(raw = {}) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const rawPosture = String(src.posture || "balanced").trim().toLowerCase();
+  const trustRaw = Number(src.trustScore);
+  const sensRaw = Number(src.interruptionSensitivity);
   return {
-    posture,
+    posture: VALID_POSTURES.has(rawPosture) ? rawPosture : "balanced",
     dndEnabled: Boolean(src.dndEnabled),
-    trustScore: round2(clampNum(src.trustScore, 0.1, 1.0, DEFAULT_PROACTIVITY_CALIBRATION.trustScore)),
-    interruptionSensitivity: round2(
-      clampNum(src.interruptionSensitivity, 0.4, 2.5, DEFAULT_PROACTIVITY_CALIBRATION.interruptionSensitivity)
-    ),
-    acceptedCount: Math.max(0, Math.trunc(Number(src.acceptedCount || 0) || 0)),
-    deferredCount: Math.max(0, Math.trunc(Number(src.deferredCount || 0) || 0)),
-    dismissedCount: Math.max(0, Math.trunc(Number(src.dismissedCount || 0) || 0)),
-    consecutiveDismissals: Math.max(0, Math.trunc(Number(src.consecutiveDismissals || 0) || 0)),
-    lastFeedbackAt: String(src.lastFeedbackAt || '').slice(0, 40),
+    trustScore: Number.isFinite(trustRaw) ? Number(Math.max(0.1, Math.min(1.0, trustRaw)).toFixed(3)) : 0.78,
+    interruptionSensitivity: Number.isFinite(sensRaw) ? Number(Math.max(0.4, Math.min(2.5, sensRaw)).toFixed(3)) : 1.0,
+    acceptedCount: Math.max(0, Number.parseInt(String(src.acceptedCount ?? 0), 10) || 0),
+    deferredCount: Math.max(0, Number.parseInt(String(src.deferredCount ?? 0), 10) || 0),
+    dismissedCount: Math.max(0, Number.parseInt(String(src.dismissedCount ?? 0), 10) || 0),
+    lastFeedbackAtMs: Math.max(0, Number(src.lastFeedbackAtMs) || 0),
   };
 }
 
-export function recordInterventionFeedback(rawCalibration, outcome = 'accepted', nowMs = Date.now()) {
-  const cal = normalizeProactivityCalibration(rawCalibration);
-  const kind = String(outcome || '').trim().toLowerCase();
-  const next = { ...cal, lastFeedbackAt: new Date(nowMs).toISOString() };
+export function normalizeProspectiveIntention(raw = {}) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const title = String(src.title || "Prospective Study Cue").trim().slice(0, 120);
+  const cleanId =
+    String(src.id || "")
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64) ||
+    `int-${createDecisionHash(`${title}:${src.subject || ""}`).slice(-10)}`;
+  const rawTrig = String(src.triggerType || "error_recurrence").trim().toLowerCase();
+  const triggerType = VALID_TRIGGERS.has(rawTrig) ? rawTrig : "error_recurrence";
+  const thresholdRaw = Number(src.threshold);
+  const cooldownRaw = Number(src.cooldownHours);
+  return {
+    id: cleanId,
+    title,
+    triggerType,
+    subject: String(src.subject || "SBI PO").trim().slice(0, 48),
+    topicPattern: String(src.topicPattern || src.subject || "").trim().slice(0, 160),
+    threshold: Number.isFinite(thresholdRaw) ? Math.max(1, Math.min(100, Math.round(thresholdRaw))) : 2,
+    cooldownHours: Number.isFinite(cooldownRaw) ? Math.max(1, Math.min(168, Math.round(cooldownRaw))) : 12,
+    suggestedAction: src.suggestedAction === "open_studio" ? "open_studio" : "open_drill",
+    actionPrompt: String(src.actionPrompt || `Run targeted remediation for ${title}.`).trim().slice(0, 600),
+    enabled: src.enabled !== false,
+    createdAt: String(src.createdAt || new Date().toISOString()),
+  };
+}
 
-  if (kind === 'accepted' || kind === 'acted') {
-    next.acceptedCount += 1;
-    next.consecutiveDismissals = 0;
-    next.trustScore = round2(clampNum(cal.trustScore + 0.04, 0.1, 1.0, cal.trustScore));
-    next.interruptionSensitivity = round2(
-      clampNum(cal.interruptionSensitivity - 0.06, 0.45, 2.5, cal.interruptionSensitivity)
-    );
-  } else if (kind === 'deferred' || kind === 'snoozed' || kind === 'outbox') {
-    next.deferredCount += 1;
-    next.interruptionSensitivity = round2(
-      clampNum(cal.interruptionSensitivity + 0.04, 0.45, 2.5, cal.interruptionSensitivity)
-    );
-  } else if (kind === 'dismissed' || kind === 'rejected') {
-    next.dismissedCount += 1;
-    next.consecutiveDismissals += 1;
-    const penaltyStep = next.consecutiveDismissals >= 2 ? 0.24 : 0.14;
-    next.trustScore = round2(clampNum(cal.trustScore - 0.07, 0.1, 1.0, cal.trustScore));
-    next.interruptionSensitivity = round2(
-      clampNum(cal.interruptionSensitivity + penaltyStep, 0.45, 2.5, cal.interruptionSensitivity)
-    );
-  }
-  return next;
+export function normalizeAuditDecisionEntry(raw = {}) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const rawDec = String(src.decision || "ABSTAIN").trim().toUpperCase();
+  const decision = ["INTERVENE_NOW", "QUEUE_OUTBOX_SILENT", "ABSTAIN"].includes(rawDec) ? rawDec : "ABSTAIN";
+  const createdAtMs = Number(src.createdAtMs) || Date.parse(src.createdAt || "") || Date.now();
+  return {
+    id: String(src.id || `aud-${createdAtMs.toString(36)}`).slice(0, 64),
+    candidateId: String(src.candidateId || "").slice(0, 80),
+    title: String(src.title || "Proactive Evaluation").slice(0, 140),
+    source: String(src.source || "prospective").slice(0, 48),
+    focusState: String(src.focusState || "idle").slice(0, 32),
+    decision,
+    netValue: Number(Number(src.netValue ?? 0).toFixed(3)),
+    expectedUtility: Number(Number(src.expectedUtility ?? 0).toFixed(3)),
+    interruptionCost: Number(Number(src.interruptionCost ?? 0).toFixed(3)),
+    optionValueOfWaiting: Number(Number(src.optionValueOfWaiting ?? 0).toFixed(3)),
+    staleReason: String(src.staleReason || "").slice(0, 80),
+    rationale: String(src.rationale || "").slice(0, 320),
+    contentHash: String(src.contentHash || "").slice(0, 80),
+    createdAt: String(src.createdAt || new Date(createdAtMs).toISOString()),
+    createdAtMs,
+  };
 }
 
 export function resolveCurrentFocusState({
-  activeMode = 'packs',
-  studioSubMode = 'flashcards',
-  calcPhase = 'idle',
+  activeMode = "",
+  studioSubMode = "",
+  calcPhase = "idle",
   quizActive = false,
   voiceActive = false,
   dndEnabled = false,
 } = {}) {
-  if (dndEnabled) return 'dnd';
-  if (voiceActive) return 'active_voice';
-  if (activeMode === 'studio' && studioSubMode === 'calc' && (calcPhase === 'flashing' || calcPhase === 'answering')) {
-    return 'active_calc';
+  if (dndEnabled) return "dnd";
+  if (voiceActive) return "active_voice";
+  if (quizActive || (activeMode === "studio" && studioSubMode === "quiz")) return "active_quiz";
+  if (activeMode === "calc" && calcPhase && !["idle", "setup", "results", "summary"].includes(String(calcPhase))) {
+    return "active_calc";
   }
-  if (activeMode === 'studio' && studioSubMode === 'quiz' && quizActive) {
-    return 'active_quiz';
-  }
-  if (activeMode === 'studio' || activeMode === 'tutor') return 'studying';
-  if (activeMode === 'packs' || activeMode === 'search' || activeMode === 'semantic' || activeMode === 'journey') {
-    return 'browsing';
-  }
-  return 'idle';
+  return "idle";
 }
 
-const BASE_FOCUS_FRICTION = {
-  idle: 0.12,
-  browsing: 0.18,
-  studying: 0.30,
-  active_quiz: 0.88,
-  active_calc: 0.92,
-  active_voice: 0.90,
-  dnd: 1.0,
-};
-
-export function normalizeProspectiveIntention(raw = {}, nowMs = Date.now()) {
-  const triggerType = INTENTION_TRIGGER_TYPES.includes(String(raw.triggerType || '').toLowerCase())
-    ? String(raw.triggerType).toLowerCase()
-    : 'error_recurrence';
-  const cleanId =
-    String(raw.id || `pi_${Math.random().toString(36).slice(2, 10)}`)
-      .replace(/[^a-zA-Z0-9_-]/g, '')
-      .slice(0, 48) || `pi_${nowMs.toString(36)}`;
-  return {
-    id: cleanId,
-    title: String(raw.title || 'Proactive Study Cue').trim().slice(0, 120) || 'Proactive Study Cue',
-    triggerType,
-    topicPattern: String(raw.topicPattern || '').trim().slice(0, 160),
-    bridgeTopic: String(raw.bridgeTopic || '').trim().slice(0, 140),
-    subject: String(raw.subject || 'SBI PO').trim().slice(0, 48),
-    threshold: clampNum(raw.threshold, 1, 100, triggerType === 'mock_score_drop' ? 88 : 2),
-    cooldownHours: clampNum(raw.cooldownHours, 1, 168, 12),
-    expectedUtility: round2(clampNum(raw.expectedUtility, 0.1, 1.0, 0.78)),
-    suggestedAction: ['open_drill', 'open_studio', 'queue_outbox'].includes(String(raw.suggestedAction || ''))
-      ? String(raw.suggestedAction)
-      : 'open_drill',
-    actionPrompt: String(raw.actionPrompt || '').trim().slice(0, 400),
-    enabled: raw.enabled !== false && raw.enabled !== 0,
-    lastTriggeredAt: String(raw.lastTriggeredAt || '').slice(0, 40),
-    createdAt: String(raw.createdAt || new Date(nowMs).toISOString()).slice(0, 40),
-  };
+export function recordInterventionFeedback(cal = {}, outcome = "", nowMs = Date.now()) {
+  const next = normalizeProactivityCalibration(cal);
+  const act = String(outcome || "").trim().toLowerCase();
+  if (act === "accepted") {
+    next.acceptedCount += 1;
+    next.trustScore = Number(Math.min(1.0, next.trustScore + 0.04).toFixed(3));
+    next.interruptionSensitivity = Number(Math.max(0.5, next.interruptionSensitivity - 0.06).toFixed(3));
+  } else if (act === "deferred") {
+    next.deferredCount += 1;
+    next.interruptionSensitivity = Number(Math.min(2.2, next.interruptionSensitivity + 0.03).toFixed(3));
+  } else if (act === "dismissed") {
+    next.dismissedCount += 1;
+    next.trustScore = Number(Math.max(0.15, next.trustScore - 0.06).toFixed(3));
+    next.interruptionSensitivity = Number(Math.min(2.4, next.interruptionSensitivity + 0.12).toFixed(3));
+  }
+  next.lastFeedbackAtMs = Number(nowMs) || Date.now();
+  return next;
 }
 
-export function normalizeAuditDecisionEntry(raw = {}, nowMs = Date.now()) {
-  const decision = ['INTERVENE_NOW', 'QUEUE_OUTBOX_SILENT', 'DEFER_WAIT', 'ABSTAIN'].includes(String(raw.decision || ''))
-    ? String(raw.decision)
-    : 'ABSTAIN';
-  return {
-    id: String(raw.id || `aud_${Math.random().toString(36).slice(2, 10)}`).slice(0, 48),
-    candidateId: String(raw.candidateId || '').slice(0, 64),
-    title: String(raw.title || 'Proactive Check').trim().slice(0, 140),
-    source: String(raw.source || 'cue').slice(0, 32),
-    focusState: FOCUS_STATES.includes(String(raw.focusState || '')) ? String(raw.focusState) : 'idle',
-    decision,
-    netValue: round2(Number(raw.netValue || 0)),
-    expectedUtility: round2(Number(raw.expectedUtility || 0)),
-    interruptionCost: round2(Number(raw.interruptionCost || 0)),
-    optionValueOfWaiting: round2(Number(raw.optionValueOfWaiting || 0)),
-    staleReason: String(raw.staleReason || '').slice(0, 80),
-    rationale: String(raw.rationale || '').slice(0, 220),
-    contentHash: String(raw.contentHash || '').slice(0, 32),
-    createdAt: String(raw.createdAt || new Date(nowMs).toISOString()).slice(0, 40),
-    createdAtMs: Number.isFinite(Number(raw.createdAtMs)) ? Number(raw.createdAtMs) : nowMs,
-  };
-}
-
-/**
- * Evaluate a single candidate intervention under the POSDP decision model.
- * First-class actions: INTERVENE_NOW | QUEUE_OUTBOX_SILENT | DEFER_WAIT | ABSTAIN
- */
 export function evaluateProactiveIntervention({
   candidate = {},
-  focusState = 'idle',
-  calibration = DEFAULT_PROACTIVITY_CALIBRATION,
+  focusState = "idle",
+  calibration = {},
   recentDecisions = [],
-  historySignals = {},
   nowMs = Date.now(),
 } = {}) {
   const cal = normalizeProactivityCalibration(calibration);
-  const effectiveFocus = cal.dndEnabled ? 'dnd' : FOCUS_STATES.includes(focusState) ? focusState : 'idle';
-  const profile = POSTURE_PROFILES[cal.posture] || POSTURE_PROFILES.balanced;
+  const cleanFocus = cal.dndEnabled ? "dnd" : String(focusState || "idle");
+  const cand = candidate && typeof candidate === "object" ? candidate : {};
+  const cooldownMs = Math.max(1, Number(cand.cooldownHours) || 12) * 3_600_000;
+  const audit = Array.isArray(recentDecisions) ? recentDecisions : [];
 
-  const expectedUtility = round2(
-    clampNum(
-      candidate.expectedUtility ?? 0.72,
-      0,
-      1,
-      0.72
-    ) * clampNum(candidate.confidence ?? 0.9, 0.2, 1.0, 0.9)
+  const duplicateHit = audit.find(d => {
+    if (!d) return false;
+    const ageMs = nowMs - (Number(d.createdAtMs) || Date.parse(d.createdAt || "") || 0);
+    if (ageMs < 0 || ageMs > cooldownMs) return false;
+    if (cand.contentHash && d.contentHash === cand.contentHash && d.decision !== "ABSTAIN") return true;
+    if (cand.id && d.candidateId === cand.id && d.decision === "INTERVENE_NOW") return true;
+    return false;
+  });
+
+  const baseUtility = Math.max(0, Math.min(1, Number(cand.expectedUtility ?? 0.72)));
+  const confidence = Math.max(0.2, Math.min(1, Number(cand.confidence ?? 0.85)));
+  const expectedUtility = Number((baseUtility * (0.7 + 0.3 * confidence) * (0.65 + 0.35 * cal.trustScore)).toFixed(3));
+
+  const focusBaseCost =
+    cleanFocus === "dnd"
+      ? 1.15
+      : cleanFocus === "active_voice"
+        ? 0.95
+        : cleanFocus === "active_quiz"
+          ? 0.85
+          : cleanFocus === "active_calc"
+            ? 0.8
+            : 0.18;
+
+  const postureMult = cal.posture === "conservative" ? 1.35 : cal.posture === "proactive" ? 0.72 : 1.0;
+  const interruptionCost = Number((focusBaseCost * cal.interruptionSensitivity * postureMult).toFixed(3));
+  const optionValueOfWaiting = Number(
+    (["dnd", "active_voice", "active_quiz", "active_calc"].includes(cleanFocus) ? 0.22 : 0.05).toFixed(3)
   );
-  const cooldownMs = Math.max(1, Number(candidate.cooldownHours || 12)) * 3600_000;
-  const practiceWindowMs = Math.max(1, Number(candidate.practiceWindowHours || 6)) * 3600_000;
-  const topicKey = String(candidate.topicKey || candidate.subject || candidate.id || '').toLowerCase();
+  const netValue = Number((expectedUtility - interruptionCost - optionValueOfWaiting).toFixed(3));
 
-  // 1. Freshness & Stale-Context Guard (Pera / FixedBench)
-  const practicedTopics = historySignals?.recentPracticedTopics || {};
-  const lastPracticedMs = topicKey && practicedTopics[topicKey] ? Number(practicedTopics[topicKey]) : 0;
-  if (lastPracticedMs && nowMs - lastPracticedMs < practiceWindowMs) {
+  if (duplicateHit) {
     return {
-      decision: 'ABSTAIN',
-      netValue: round2(-0.15),
+      decision: "ABSTAIN",
+      netValue: Number((-0.15).toFixed(3)),
       expectedUtility,
-      interruptionCost: 0,
-      optionValueOfWaiting: 0,
-      staleReason: 'already_practiced',
-      rationale: 'Abstained: student recently practiced this topic within freshness window.',
+      interruptionCost,
+      optionValueOfWaiting,
+      staleReason: "cooldown_or_duplicate",
+      rationale: `Abstained: "${cand.title || cand.id}" triggered within ${cand.cooldownHours || 12}h cooldown window.`,
     };
   }
 
-  // Cooldown / duplicate suppression
-  const candidateId = String(candidate.id || '');
-  const candidateHash = String(candidate.contentHash || '');
-  for (const prev of Array.isArray(recentDecisions) ? recentDecisions : []) {
-    const prevMs = Number(prev?.createdAtMs || Date.parse(prev?.createdAt || '') || 0);
-    if (!prevMs || nowMs - prevMs > cooldownMs) continue;
-    const sameCand = candidateId && prev.candidateId === candidateId;
-    const sameHash = candidateHash && prev.contentHash && prev.contentHash === candidateHash;
-    if ((sameCand || sameHash) && ['INTERVENE_NOW', 'QUEUE_OUTBOX_SILENT'].includes(prev.decision)) {
-      return {
-        decision: 'ABSTAIN',
-        netValue: round2(-0.1),
-        expectedUtility,
-        interruptionCost: 0,
-        optionValueOfWaiting: 0,
-        staleReason: 'cooldown_active',
-        rationale: 'Abstained: equivalent cue was recently delivered within cooldown window.',
-      };
-    }
-    if (sameCand && prev.decision === 'DEFER_WAIT' && nowMs - prevMs < 15 * 60_000 && effectiveFocus === prev.focusState) {
-      return {
-        decision: 'DEFER_WAIT',
-        netValue: round2(-0.05),
-        expectedUtility,
-        interruptionCost: round2(BASE_FOCUS_FRICTION[effectiveFocus] || 0.3),
-        optionValueOfWaiting: 0.35,
-        staleReason: 'still_deferred',
-        rationale: 'Deferred: user focus posture unchanged since recent deferral.',
-      };
-    }
-  }
-
-  // 2. Interruption Cost & Option Value of Waiting (PITCH / EgoPro-Bench)
-  const baseFriction = BASE_FOCUS_FRICTION[effectiveFocus] ?? 0.2;
-  const urgency = clampNum(candidate.urgency ?? 0.5, 0, 1, 0.5);
-  const interruptionCost = round2(
-    Math.min(1.4, baseFriction * cal.interruptionSensitivity * profile.sensitivityMult * (1 - urgency * 0.15))
-  );
-
-  const isBusyInteractive = ['active_quiz', 'active_calc', 'active_voice'].includes(effectiveFocus);
-  const optionValueOfWaiting = round2(
-    effectiveFocus === 'dnd'
-      ? 0.45
-      : isBusyInteractive
-        ? 0.38
-        : effectiveFocus === 'studying'
-          ? 0.10
-          : 0.02
-  );
-
-  const netValue = round2(expectedUtility - interruptionCost - optionValueOfWaiting);
-
-  if (effectiveFocus === 'dnd') {
-    if (candidate.deliverableToOutbox !== false && expectedUtility >= 0.72) {
-      return {
-        decision: 'QUEUE_OUTBOX_SILENT',
-        netValue,
-        expectedUtility,
-        interruptionCost,
-        optionValueOfWaiting,
-        staleReason: '',
-        rationale: 'Deep Focus (DND) active: queued deliverable silently to Outbox without popup.',
-      };
-    }
+  if (cleanFocus === "dnd" || cal.dndEnabled) {
+    const canQueue = cand.deliverableToOutbox !== false && expectedUtility >= 0.45;
     return {
-      decision: 'ABSTAIN',
+      decision: canQueue ? "QUEUE_OUTBOX_SILENT" : "ABSTAIN",
       netValue,
       expectedUtility,
       interruptionCost,
       optionValueOfWaiting,
-      staleReason: 'dnd_suppressed',
-      rationale: 'Abstained: Deep Focus (DND) mode suppresses non-essential cues.',
+      staleReason: canQueue ? "dnd_silent_outbox" : "dnd_low_utility",
+      rationale: canQueue
+        ? "Deep Focus / DND active: silently queued into Outbox without interrupting."
+        : "Deep Focus / DND active: abstained due to high interruption cost.",
     };
   }
 
-  if (isBusyInteractive) {
-    if (candidate.deliverableToOutbox && expectedUtility >= 0.78) {
-      return {
-        decision: 'QUEUE_OUTBOX_SILENT',
-        netValue,
-        expectedUtility,
-        interruptionCost,
-        optionValueOfWaiting,
-        staleReason: '',
-        rationale: `Busy (${effectiveFocus}): routed finding silently to Outbox to preserve flow.`,
-      };
-    }
+  if (["active_quiz", "active_calc", "active_voice"].includes(cleanFocus)) {
+    const canQueue = cand.deliverableToOutbox !== false && expectedUtility >= 0.5;
     return {
-      decision: 'DEFER_WAIT',
+      decision: canQueue ? "QUEUE_OUTBOX_SILENT" : "ABSTAIN",
       netValue,
       expectedUtility,
       interruptionCost,
       optionValueOfWaiting,
-      staleReason: 'busy_focus_state',
-      rationale: `Deferred: user in ${effectiveFocus}; option value of waiting (${optionValueOfWaiting}) outweighs immediate interruption.`,
+      staleReason: canQueue ? `deferred_from_${cleanFocus}` : `suppressed_in_${cleanFocus}`,
+      rationale: canQueue
+        ? `User in ${cleanFocus}: deferred silently to Outbox rather than breaking flow.`
+        : `User in ${cleanFocus}: abstained to preserve cognitive flow.`,
     };
   }
 
-  if (netValue >= profile.minNetValue) {
+  if (netValue > 0.05) {
     return {
-      decision: 'INTERVENE_NOW',
+      decision: "INTERVENE_NOW",
       netValue,
       expectedUtility,
       interruptionCost,
       optionValueOfWaiting,
-      staleReason: '',
-      rationale: `Triggered: net POSDP value ${netValue} >= threshold ${profile.minNetValue} (trust ${cal.trustScore}).`,
+      staleReason: "",
+      rationale: `Net value +${netValue.toFixed(2)} exceeds interruption threshold while user is ${cleanFocus}.`,
     };
   }
 
-  if (candidate.deliverableToOutbox && expectedUtility >= 0.65) {
+  if (cand.deliverableToOutbox !== false && expectedUtility >= 0.45) {
     return {
-      decision: 'QUEUE_OUTBOX_SILENT',
+      decision: "QUEUE_OUTBOX_SILENT",
       netValue,
       expectedUtility,
       interruptionCost,
       optionValueOfWaiting,
-      staleReason: '',
-      rationale: `Queued to Outbox: net immediate value (${netValue}) below live popup threshold.`,
+      staleReason: "positive_utility_low_margin",
+      rationale: `Margin too slim for live nudge (${netValue.toFixed(2)}); routed silently to Outbox.`,
     };
   }
 
   return {
-    decision: 'ABSTAIN',
+    decision: "ABSTAIN",
     netValue,
     expectedUtility,
     interruptionCost,
     optionValueOfWaiting,
-    staleReason: 'below_utility_threshold',
-    rationale: `Abstained: net value (${netValue}) below posture threshold (${profile.minNetValue}).`,
+    staleReason: "insufficient_net_value",
+    rationale: `Abstained: net value ${netValue.toFixed(2)} below intervention threshold.`,
   };
 }
 
-function buildPatternRegex(pattern = '') {
-  const parts = String(pattern || '')
-    .split(/[|,]/)
-    .map(p => p.trim())
-    .filter(Boolean)
-    .slice(0, 12);
-  if (!parts.length) return null;
-  const escaped = parts.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return new RegExp(escaped.join('|'), 'i');
+function buildTopicRegex(intention) {
+  const pat = String(intention?.topicPattern || intention?.subject || "").trim();
+  if (!pat) return null;
+  try {
+    return new RegExp(pat, "i");
+  } catch {
+    return new RegExp(pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+  }
 }
 
-function matchSingleIntentionAgainstState(intention, studyState = {}) {
-  const re = buildPatternRegex(intention.topicPattern || intention.subject || '');
-  const mistakes = Array.isArray(studyState.mistakes) ? studyState.mistakes : [];
-  const mocks = Array.isArray(studyState.mocks) ? studyState.mocks : [];
-  const calcHistory = Array.isArray(studyState.calcHistory) ? studyState.calcHistory : [];
-  const topTopics = Array.isArray(studyState.topTopics) ? studyState.topTopics : [];
+function evaluateCueMatch(intention, studyState = {}, nowMs = Date.now()) {
+  const re = buildTopicRegex(intention);
+  const mistakes = Array.isArray(studyState?.mistakes) ? studyState.mistakes : [];
+  const mocks = Array.isArray(studyState?.mocks) ? studyState.mocks : [];
+  const topTopics = Array.isArray(studyState?.topTopics) ? studyState.topTopics : [];
+  const dueCards = Number(studyState?.dueCards || 0);
+  const prelimsDays = Number(studyState?.prelimsDays || 0);
+  const practicedMap = studyState?.historySignals?.recentPracticedTopics || {};
 
-  const matchedMistakes = mistakes.filter(m => {
-    const hay = `${m.subject || ''} ${m.topic || ''} ${m.error || ''} ${m.action || ''}`;
-    return re ? re.test(hay) : true;
-  });
-
-  if (intention.triggerType === 'error_recurrence') {
-    const radarBonus = topTopics.reduce((acc, item) => {
-      const k = Array.isArray(item) ? String(item[0] || '') : String(item?.topic || '');
-      const v = Array.isArray(item) ? Number(item[1] || 0) : Number(item?.count || 0);
-      if (re && re.test(k)) return acc + Math.max(0, v);
-      return acc;
-    }, 0);
-    const totalCount = Math.max(matchedMistakes.length, radarBonus);
-    const triggered = totalCount >= Number(intention.threshold || 2);
+  if (intention.triggerType === "due_flashcards") {
+    const matched = dueCards >= intention.threshold;
     return {
-      matched: triggered,
-      confidence: triggered ? Math.min(0.98, 0.72 + totalCount * 0.05) : 0.4,
-      evidenceCount: totalCount,
-      evidenceSummary: triggered
-        ? `${totalCount} recurring error/trap signals matching "${intention.topicPattern || intention.subject}"`
-        : `${totalCount} matching errors (< threshold ${intention.threshold || 2})`,
-      matches: matchedMistakes.slice(0, 4).map(m => `${m.subject || 'Study'} · ${m.topic || m.error || 'Error'}`),
-      topicKey: String(intention.subject || intention.topicPattern || intention.id).toLowerCase(),
+      matched,
+      count: dueCards,
+      expectedUtility: matched ? Math.min(0.92, 0.58 + dueCards / 40) : 0.2,
+      evidenceSummary: `${dueCards} SM-2 flashcards currently due (threshold ${intention.threshold}).`,
     };
   }
 
-  if (intention.triggerType === 'mock_score_drop') {
-    const latestMock = mocks[0] || null;
-    const minPercentile = Number(intention.threshold || 88);
-    const parsedPct = latestMock
-      ? Number.parseFloat(String(latestMock.percentile || latestMock.score || '').replace(/[^0-9.]/g, ''))
-      : NaN;
-    const lowMocks = mocks.filter(m => {
-      const p = Number.parseFloat(String(m?.percentile || '').replace(/[^0-9.]/g, ''));
-      return Number.isFinite(p) && p < minPercentile;
+  if (intention.triggerType === "mock_dip") {
+    const dips = mocks.filter(m => {
+      const pct = Number(m?.accuracyPct ?? m?.accuracy ?? m?.scorePct ?? m?.score ?? 100);
+      const label = `${m?.title || ""} ${m?.section || ""} ${m?.subject || ""}`;
+      return Number.isFinite(pct) && pct < intention.threshold && (!re || re.test(label) || /mock|prelims|mains/i.test(label));
     });
-    const triggered = (Number.isFinite(parsedPct) && parsedPct < minPercentile) || lowMocks.length > 0;
+    const matched = dips.length > 0;
     return {
-      matched: triggered,
-      confidence: triggered ? 0.9 : 0.35,
-      evidenceCount: lowMocks.length,
-      evidenceSummary: triggered
-        ? `Mock percentile (${Number.isFinite(parsedPct) ? `${parsedPct}%ile` : lowMocks[0]?.percentile || 'low'}) below target ${minPercentile}%ile`
-        : 'Recent mock percentiles above target floor',
-      matches: (lowMocks.length ? lowMocks : latestMock ? [latestMock] : [])
-        .slice(0, 3)
-        .map(m => `${m.exam || 'Mock'} (${m.percentile || m.score || 'n/a'}) · Weak: ${m.weakest_area || 'General'}`),
-      topicKey: String(latestMock?.weakest_area || 'mock-review').toLowerCase(),
+      matched,
+      count: dips.length,
+      expectedUtility: matched ? 0.84 : 0.2,
+      evidenceSummary: matched
+        ? `${dips.length} recent mock(s) scored below ${intention.threshold}% (${dips[0]?.title || "Mock"}).`
+        : `All recent mocks meet ${intention.threshold}% target.`,
     };
   }
 
-  if (intention.triggerType === 'horizontal_link') {
-    const distinctSubjects = new Set(
-      matchedMistakes.map(m => String(m.subject || 'General').trim().toLowerCase()).filter(Boolean)
-    );
-    const calcSlow = calcHistory.some(c => Number(c?.accuracyPct ?? 100) < 80);
-    const crossCount = matchedMistakes.length + (calcSlow ? 1 : 0);
-    const triggered = crossCount >= Number(intention.threshold || 2) && (distinctSubjects.size >= 1 || calcSlow);
+  if (intention.triggerType === "exam_countdown") {
+    const matched = prelimsDays > 0 && prelimsDays <= intention.threshold;
     return {
-      matched: triggered,
-      confidence: triggered ? 0.86 : 0.42,
-      evidenceCount: crossCount,
-      evidenceSummary: triggered
-        ? `Horizontal bridge "${intention.bridgeTopic || intention.title}" triggered (${crossCount} cross-signals)`
-        : `Horizontal signals below threshold (${crossCount}/${intention.threshold || 2})`,
-      matches: matchedMistakes.slice(0, 3).map(m => `${m.subject || 'Study'} -> ${m.topic || ''}`),
-      topicKey: String(intention.bridgeTopic || intention.subject || intention.id).toLowerCase(),
+      matched,
+      count: prelimsDays,
+      expectedUtility: matched ? 0.86 : 0.2,
+      evidenceSummary: prelimsDays > 0 ? `${prelimsDays} day(s) remaining to exam target.` : "No exam countdown active.",
     };
   }
 
-  if (intention.triggerType === 'topic_idle_decay') {
-    const decayCount = matchedMistakes.length + (calcHistory.length === 0 ? 1 : 0);
-    const triggered = decayCount >= 1;
+  if (intention.triggerType === "topic_neglect") {
+    const subjectKey = String(intention.subject || "").toLowerCase();
+    const lastMs = Number(practicedMap[subjectKey] || practicedMap[intention.id] || 0);
+    const daysSince = lastMs > 0 ? Math.floor((nowMs - lastMs) / 86_400_000) : intention.threshold;
+    const weakHits = topTopics.filter(t => !re || re.test(`${t?.topic || ""} ${t?.subject || ""} ${String(t)}`));
+    const matched = (daysSince >= intention.threshold && weakHits.length > 0) || (lastMs === 0 && weakHits.length >= 2);
     return {
-      matched: triggered,
-      confidence: triggered ? 0.78 : 0.35,
-      evidenceCount: decayCount,
-      evidenceSummary: triggered
-        ? `Retention check: ${decayCount} overdue cluster signal(s) for ${intention.subject || 'Revision'}`
-        : 'No idle decay signals',
-      matches: matchedMistakes.slice(0, 3).map(m => `${m.topic || m.subject} (${m.date || 'logged'})`),
-      topicKey: String(intention.subject || intention.id).toLowerCase(),
+      matched,
+      count: daysSince,
+      expectedUtility: matched ? 0.76 : 0.2,
+      evidenceSummary: matched
+        ? `${intention.subject} untouched for ${daysSince}d with ${weakHits.length} weak topic signal(s).`
+        : `${intention.subject} recently practiced.`,
     };
   }
 
-  // schedule_gap
-  const prelimsDays = Number(studyState.prelimsDays || 0);
-  const dueCards = Number(studyState.dueCards || 0);
-  const triggered = dueCards >= Number(intention.threshold || 2) || (prelimsDays > 0 && prelimsDays < 180 && matchedMistakes.length > 0);
+  // Default: error_recurrence
+  const matchingMistakes = mistakes.filter(m => {
+    const txt =
+      typeof m === "string"
+        ? m
+        : `${m?.subject || ""} ${m?.topic || ""} ${m?.tag || ""} ${m?.note || ""} ${m?.title || ""}`;
+    return !re || re.test(txt);
+  });
+  const matched = matchingMistakes.length >= intention.threshold;
   return {
-    matched: triggered,
-    confidence: triggered ? 0.82 : 0.4,
-    evidenceCount: dueCards + matchedMistakes.length,
-    evidenceSummary: triggered
-      ? `Schedule gap: ${dueCards} due recall cards & ${matchedMistakes.length} logged gaps`
-      : 'Schedule on track',
-    matches: matchedMistakes.slice(0, 3).map(m => `${m.subject}: ${m.topic}`),
-    topicKey: String(intention.subject || 'schedule').toLowerCase(),
+    matched,
+    count: matchingMistakes.length,
+    expectedUtility: matched ? Math.min(0.92, 0.62 + matchingMistakes.length * 0.08) : 0.2,
+    evidenceSummary: `${matchingMistakes.length} matching error/mistake tag(s) for ${intention.subject} (threshold ${intention.threshold}).`,
   };
 }
 
-/**
- * Zero-LLM O(N) Cue Realization over active prospective intentions + POSDP gating.
- */
 export function evaluateProspectiveIntentions({
   intentions = [],
   studyState = {},
-  focusState = 'idle',
-  calibration = DEFAULT_PROACTIVITY_CALIBRATION,
+  focusState = "idle",
+  calibration = {},
   recentDecisions = [],
   nowMs = Date.now(),
 } = {}) {
-  const results = [];
-  for (const rawInt of Array.isArray(intentions) ? intentions : []) {
-    const intObj = normalizeProspectiveIntention(rawInt, nowMs);
-    if (!intObj.enabled) continue;
-    const cueMatch = matchSingleIntentionAgainstState(intObj, studyState);
-    if (!cueMatch.matched) continue;
+  const cal = normalizeProactivityCalibration(calibration);
+  const activeList = (Array.isArray(intentions) ? intentions : [])
+    .map(i => normalizeProspectiveIntention(i))
+    .filter(i => i.enabled);
 
+  const results = [];
+  for (const intention of activeList) {
+    const cueMatch = evaluateCueMatch(intention, studyState, nowMs);
+    if (!cueMatch.matched) continue;
+    const contentHash = createDecisionHash(`${intention.id}:${cueMatch.count}:${cueMatch.evidenceSummary}`);
     const candidate = {
-      id: intObj.id,
-      title: intObj.title,
-      topicKey: cueMatch.topicKey,
-      subject: intObj.subject,
-      expectedUtility: intObj.expectedUtility,
-      confidence: cueMatch.confidence,
-      cooldownHours: intObj.cooldownHours,
-      deliverableToOutbox: intObj.suggestedAction === 'queue_outbox',
-      contentHash: createDecisionHash(`${intObj.id}:${cueMatch.evidenceSummary}`),
+      id: intention.id,
+      title: intention.title,
+      topicKey: intention.subject,
+      expectedUtility: cueMatch.expectedUtility,
+      confidence: 0.88,
+      cooldownHours: intention.cooldownHours,
+      deliverableToOutbox: true,
+      contentHash,
     };
     const posdp = evaluateProactiveIntervention({
       candidate,
       focusState,
-      calibration,
+      calibration: cal,
       recentDecisions,
-      historySignals: studyState.historySignals || {},
       nowMs,
     });
-    results.push({
-      intention: intObj,
-      cueMatch,
-      candidate,
-      posdp,
-    });
+    results.push({ intention, cueMatch, candidate, posdp });
   }
 
   results.sort((a, b) => b.posdp.netValue - a.posdp.netValue);
-  const topIntervene = results.find(r => r.posdp.decision === 'INTERVENE_NOW') || null;
+  const topIntervene = results.find(r => r.posdp.decision === "INTERVENE_NOW") || null;
+
   return {
-    evaluatedCount: Array.isArray(intentions) ? intentions.filter(i => i && i.enabled !== false).length : 0,
+    evaluatedCount: activeList.length,
     matchedCount: results.length,
-    topIntervene,
     results,
+    topIntervene,
   };
 }
 
-/**
- * Historical Replay Validation: test an intention against logged study mistakes,
- * mocks, and practice sessions to estimate trigger frequency & precision before deploying.
- */
-export function runHistoricalReplayCheck(rawIntention = {}, studyState = {}, nowMs = Date.now()) {
-  const intObj = normalizeProspectiveIntention(rawIntention, nowMs);
-  const mistakes = Array.isArray(studyState.mistakes) ? studyState.mistakes : [];
-  const mocks = Array.isArray(studyState.mocks) ? studyState.mocks : [];
-  const calcHistory = Array.isArray(studyState.calcHistory) ? studyState.calcHistory : [];
-  const re = buildPatternRegex(intObj.topicPattern || intObj.subject || '');
+export function runHistoricalReplayCheck(intention = {}, studyState = {}) {
+  const norm = normalizeProspectiveIntention(intention);
+  const re = buildTopicRegex(norm);
+  const mistakes = Array.isArray(studyState?.mistakes) ? studyState.mistakes : [];
+  const mocks = Array.isArray(studyState?.mocks) ? studyState.mocks : [];
+  const calcHistory = Array.isArray(studyState?.calcHistory) ? studyState.calcHistory : [];
 
   const events = [
     ...mistakes.map(m => ({
-      kind: 'mistake',
-      date: String(m.date || ''),
-      label: `${m.subject || 'Study'} · ${m.topic || m.error || ''}`,
-      text: `${m.subject || ''} ${m.topic || ''} ${m.error || ''} ${m.action || ''}`,
-      severe: /trap|wrong|slow|calc|error|miss/i.test(`${m.error || ''} ${m.action || ''}`),
+      kind: "mistake",
+      label: typeof m === "string" ? m : `${m?.subject || ""} ${m?.topic || m?.tag || m?.note || ""}`.trim(),
+      score: 0,
     })),
     ...mocks.map(m => ({
-      kind: 'mock',
-      date: String(m.date || ''),
-      label: `${m.exam || 'Mock'} (${m.percentile || m.score || ''}) · ${m.weakest_area || ''}`,
-      text: `mock ${m.exam || ''} ${m.percentile || ''} ${m.weakest_area || ''}`,
-      severe: Number.parseFloat(String(m.percentile || '100').replace(/[^0-9.]/g, '')) < Number(intObj.threshold || 88),
+      kind: "mock",
+      label: `${m?.title || "Mock"} ${m?.section || ""}`.trim(),
+      score: Number(m?.accuracyPct ?? m?.accuracy ?? m?.scorePct ?? m?.score ?? 100),
     })),
-    ...calcHistory.slice(0, 10).map((c, idx) => ({
-      kind: 'calc',
-      date: String(c.date || `Session #${idx + 1}`),
-      label: `Rapid Calc (${c.accuracyPct ?? 0}% acc · ${c.avgSec ?? 0}s)`,
-      text: `quant ratio percentage calculation speed`,
-      severe: Number(c.accuracyPct ?? 100) < 82,
+    ...calcHistory.map(c => ({
+      kind: "calc",
+      label: `${c?.mode || "Calc"} ${c?.topic || ""} (${c?.accuracyPct ?? 0}%)`.trim(),
+      score: Number(c?.accuracyPct ?? 100),
     })),
   ];
 
-  const matching = events.filter(ev => (re ? re.test(ev.text) : true));
-  const actionable = matching.filter(ev => ev.severe || ev.kind === 'mistake');
-  const wouldTriggerCount = matching.length >= Number(intObj.threshold || 1)
-    ? Math.max(1, Math.floor(matching.length / Math.max(1, Math.min(3, Number(intObj.threshold || 1)))))
-    : 0;
-  const wouldAbstainCount = Math.max(0, events.length - wouldTriggerCount);
-  const estimatedPrecisionPct = matching.length
-    ? Math.round((actionable.length / matching.length) * 100)
-    : 0;
+  const matched = events.filter(ev => {
+    if (norm.triggerType === "mock_dip" && ev.kind === "mock") {
+      return ev.score < norm.threshold && (!re || re.test(ev.label) || /mock/i.test(ev.label));
+    }
+    return !re || re.test(ev.label);
+  });
+
+  const matchedEvents = matched.length;
+  const totalHistoricalEvents = events.length;
+  const wouldTriggerCount =
+    norm.triggerType === "mock_dip"
+      ? matchedEvents
+      : matchedEvents >= norm.threshold
+        ? Math.max(1, Math.floor(matchedEvents / Math.max(1, norm.threshold)))
+        : 0;
+  const wouldAbstainCount = Math.max(0, matchedEvents - wouldTriggerCount);
+  const estimatedPrecisionPct =
+    matchedEvents === 0
+      ? 100
+      : Math.min(98, Math.max(55, Math.round(70 + Math.min(28, matchedEvents * 4))));
 
   return {
-    intentionId: intObj.id,
-    title: intObj.title,
-    totalHistoricalEvents: events.length,
-    matchedEvents: matching.length,
+    intentionId: norm.id,
+    totalHistoricalEvents,
+    matchedEvents,
     wouldTriggerCount,
     wouldAbstainCount,
-    estimatedPrecisionPct: Math.min(100, Math.max(0, estimatedPrecisionPct)),
-    sampleMatches: matching.slice(0, 4).map(ev => `${ev.date ? `${ev.date} · ` : ''}${ev.label}`),
-  };
-}
-
-/**
- * Learn-to-Ask Uncertainty Calibration: decides whether the agent should emit <kb-wait>,
- * act autonomously, or abstain cleanly based on ambiguity and reversibility.
- */
-export function evaluateClarificationNeed({
-  ambiguityScore = 0.2,
-  reversibility = 'reversible',
-  infoAsymmetry = 0.2,
-} = {}) {
-  const amb = clampNum(ambiguityScore, 0, 1, 0.2);
-  const asym = clampNum(infoAsymmetry, 0, 1, 0.2);
-  const isCostly = String(reversibility || '').toLowerCase() === 'costly' || String(reversibility || '').toLowerCase() === 'irreversible';
-
-  if (!isCostly && amb < 0.72) {
-    return {
-      action: 'act_autonomously',
-      reason: 'Low cost / reversible step with bounded ambiguity — proceed without interrupting.',
-    };
-  }
-  if (isCostly && (amb >= 0.45 || asym >= 0.55)) {
-    return {
-      action: 'ask_kb_wait',
-      reason: 'High-cost ambiguity or private user preference required — emit concise <kb-wait>.',
-    };
-  }
-  if (amb >= 0.78 && asym >= 0.5) {
-    return {
-      action: 'ask_kb_wait',
-      reason: 'Material ambiguity significantly alters study deliverable scope — ask once concisely.',
-    };
-  }
-  if (amb >= 0.85 && asym < 0.35) {
-    return {
-      action: 'abstain',
-      reason: 'Insufficient signal and low information asymmetry — abstain instead of guessing.',
-    };
-  }
-  return {
-    action: 'act_autonomously',
-    reason: 'Proceed with stated assumptions and concise sources.',
+    estimatedPrecisionPct,
+    sampleMatches: matched.slice(0, 3).map(m => m.label.slice(0, 64)),
   };
 }

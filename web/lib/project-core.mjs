@@ -6,6 +6,12 @@
 import { escapeHtml, formatStudyRichText, stripHtmlComments } from "./studio-core.mjs";
 import { detectCrossSourceContradictions, sliceAnchorBlock } from "./search-core.mjs";
 import { assessMemoryPoisoningRisk, isSafePreviewImageDataUrl } from "./security-core.mjs";
+import {
+  DEFAULT_QBAT_CONFIG,
+  normalizeQbatConfig,
+  extractQueryHardnessFeatures,
+  allocateSearchAndContextBudgets,
+} from "./qbat-core.mjs";
 
 export const DEFAULT_MENTOR_FALLBACK = `# Banking Exam Mentor Profile (SBI PO 2027)
 1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
@@ -330,6 +336,7 @@ export function assembleProjectContext(sources, opts = {}) {
       retrievalMode: String(opts.retrievalMode || "hybrid"),
       intent: String(opts.intent || "tutor"),
       outcomeFilter: String(opts.outcomeFilter || ""),
+      qbat: opts.qbat && typeof opts.qbat === "object" ? opts.qbat : null,
     },
   };
 }
@@ -3467,8 +3474,9 @@ export function computeAdaptiveContextBudget(queryText = "", candidates = [], op
   const isBtw = norm.slashCmd === "btw" || opts.intent === "side";
   const hasCandidates = Array.isArray(candidates) && candidates.length > 0;
 
+  let base;
   if (isBtw) {
-    return {
+    base = {
       tier: "side_compact",
       maxChars: Math.max(9000, Math.min(18000, pinnedChars + 9000)),
       perDocChars: 2800,
@@ -3477,46 +3485,86 @@ export function computeAdaptiveContextBudget(queryText = "", candidates = [], op
       maxRetrievedPacks: 3,
       minRelativeScore: 0.4,
     };
+  } else {
+    const isNarrowTarget =
+      norm.tokens.length >= 2 ||
+      norm.effectiveLen >= 8 ||
+      /[0-9_%/]/.test(norm.retrieveQuery);
+
+    if (norm.retrieveQuery && isNarrowTarget) {
+      base = {
+        tier: "targeted",
+        maxChars: Math.max(16000, Math.min(30000, (hasPinned ? Math.min(pinnedChars, 14000) : 0) + 16000)),
+        perDocChars: 2800,
+        perTopicRollupChars: 4800,
+        perPinnedChars: 11000,
+        maxRetrievedPacks: 3,
+        minRelativeScore: hasCandidates ? 0.35 : 0.3,
+      };
+    } else if (norm.retrieveQuery) {
+      base = {
+        tier: "focused",
+        maxChars: Math.max(20000, Math.min(34000, (hasPinned ? Math.min(pinnedChars, 14000) : 0) + 20000)),
+        perDocChars: 3800,
+        perTopicRollupChars: 6000,
+        perPinnedChars: 12000,
+        maxRetrievedPacks: 4,
+        minRelativeScore: 0.25,
+      };
+    } else {
+      base = {
+        tier: "broad",
+        maxChars: 36000,
+        perDocChars: 5200,
+        perTopicRollupChars: 8000,
+        perPinnedChars: 14000,
+        maxRetrievedPacks: 5,
+        minRelativeScore: 0,
+      };
+    }
   }
 
-  const isNarrowTarget =
-    norm.tokens.length >= 2 ||
-    norm.effectiveLen >= 8 ||
-    /[0-9_%/]/.test(norm.retrieveQuery);
+  const qbatCfg = opts.qbatConfig ? normalizeQbatConfig(opts.qbatConfig) : null;
+  const qbatFeatures = opts.qbat?.features?.valid
+    ? opts.qbat.features
+    : (qbatCfg?.enabled && hasCandidates && candidates.length >= 2
+        ? extractQueryHardnessFeatures({
+            lexicalScores: candidates.map(c => Number(c?.rrf || c?.score || c?.bm || c?.chamfer || 0)).filter(v => v > 0),
+            pLow: qbatCfg.pLow,
+            pHigh: qbatCfg.pHigh,
+          })
+        : null);
 
-  if (norm.retrieveQuery && isNarrowTarget) {
+  if (qbatFeatures?.valid && (qbatCfg?.enabled || opts.qbat?.active)) {
+    const effCfg = qbatCfg || DEFAULT_QBAT_CONFIG;
+    const effRole = String(opts.role || (isBtw ? "side" : (opts.intent || "coordinator"))).trim().toLowerCase();
+    const alloc = allocateSearchAndContextBudgets({
+      features: qbatFeatures,
+      config: effCfg,
+      role: effRole,
+      baseContextParams: base,
+    });
+    const pinnedFloor = hasPinned ? Math.min(pinnedChars + 4000, 38000) : 0;
     return {
-      tier: "targeted",
-      maxChars: Math.max(16000, Math.min(30000, (hasPinned ? Math.min(pinnedChars, 14000) : 0) + 16000)),
-      perDocChars: 2800,
-      perTopicRollupChars: 4800,
-      perPinnedChars: 11000,
-      maxRetrievedPacks: 3,
-      minRelativeScore: hasCandidates ? 0.35 : 0.3,
+      ...base,
+      maxChars: Math.max(pinnedFloor, alloc.contextBudget.maxChars),
+      perDocChars: alloc.contextBudget.perDocChars,
+      perTopicRollupChars: alloc.contextBudget.perTopicRollupChars,
+      maxRetrievedPacks: alloc.contextBudget.maxRetrievedPacks,
+      minRelativeScore: alloc.contextBudget.minRelativeScore,
+      qbat: {
+        active: true,
+        role: alloc.policy.role,
+        modeUsed: alloc.policy.modeUsed,
+        modeConfigured: alloc.policy.modeConfigured,
+        tierLabel: alloc.tierLabel,
+        features: alloc.features,
+        prediction: alloc.prediction,
+      },
     };
   }
 
-  if (norm.retrieveQuery) {
-    return {
-      tier: "focused",
-      maxChars: Math.max(20000, Math.min(34000, (hasPinned ? Math.min(pinnedChars, 14000) : 0) + 20000)),
-      perDocChars: 3800,
-      perTopicRollupChars: 6000,
-      perPinnedChars: 12000,
-      maxRetrievedPacks: 4,
-      minRelativeScore: 0.25,
-    };
-  }
-
-  return {
-    tier: "broad",
-    maxChars: 36000,
-    perDocChars: 5200,
-    perTopicRollupChars: 8000,
-    perPinnedChars: 14000,
-    maxRetrievedPacks: 5,
-    minRelativeScore: 0,
-  };
+  return base;
 }
 
 export function selectTargetCandidatesForWindow(candidates = [], budget = {}) {

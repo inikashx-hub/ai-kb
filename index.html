@@ -208,6 +208,35 @@
           </div>
         </div>
         <div class="meta" id="tutorRoutingNote" style="margin-top:8px;">Free tier uses Hydrogen &amp; Flash 3.x with automatic fallback. Paid Gemini keys unlock Gemini 4 Neon &amp; Carbon.</div>
+        <div class="qbat-routing-section" id="qbatRoutingSection">
+          <div class="qbat-section-head">
+            <div>
+              <strong>Query-Aware Budget Autotuner (QBAT)</strong>
+              <div class="meta tabular" id="qbatFormulaSummary">Perf: 1.50 + 0.75·(D1/σ)^0.95 · Cons: 2.20 + 1.05·(D1/σ)^1.00</div>
+            </div>
+            <div class="qbat-controls-row">
+              <div class="segmented" role="group" aria-label="QBAT budgeting mode">
+                <button type="button" class="seg-btn active" data-qbat-mode="auto" id="qbatModeAutoBtn" aria-pressed="true">Auto</button>
+                <button type="button" class="seg-btn" data-qbat-mode="performance" id="qbatModePerfBtn" aria-pressed="false">Performance</button>
+                <button type="button" class="seg-btn" data-qbat-mode="consistency" id="qbatModeConsBtn" aria-pressed="false">Consistency</button>
+              </div>
+              <select id="qbatTargetRecallSelect" aria-label="QBAT target recall threshold">
+                <option value="0.85">Recall 0.85</option>
+                <option value="0.90">Recall 0.90</option>
+                <option value="0.95" selected>Recall 0.95</option>
+                <option value="0.99">Recall 0.99</option>
+              </select>
+            </div>
+          </div>
+          <div class="qbat-calibrator-bar">
+            <div class="meta tabular" id="qbatDriftStatus">Nominal · Ready for 48-query DP sample calibration</div>
+            <div class="btns">
+              <button type="button" class="good-btn" id="qbatRunCalibrateBtn">Run Sample Calibration</button>
+              <button type="button" class="batch-btn" id="qbatResetCalibrateBtn">Reset Presets</button>
+            </div>
+          </div>
+          <div class="qbat-cal-table-wrap" id="qbatCalibrationTableWrap"></div>
+        </div>
         <div class="tutor-routing-relay">
           <div class="tutor-routing-relay-head">
             <label for="tutorEdgeRelayInput"><strong>Cloudflare Edge Workspace &amp; Background Relay</strong></label>
@@ -1170,6 +1199,14 @@
       </div>
       <div class="tabs" id="docSearchSubjTabs"></div>
       <div class="tabs" id="docSearchTopicTabs"></div>
+      <div class="qbat-search-strip" id="qbatSearchStrip">
+        <div class="segmented" role="group" aria-label="Search query budget mode">
+          <button type="button" class="seg-btn active" data-qbat-mode="auto" aria-pressed="true">QBAT Auto</button>
+          <button type="button" class="seg-btn" data-qbat-mode="performance" aria-pressed="false">Performance</button>
+          <button type="button" class="seg-btn" data-qbat-mode="consistency" aria-pressed="false">Consistency</button>
+        </div>
+        <span class="meta tabular" id="qbatSearchHardnessMeta">Auto Consistency for search · D1/σ evaluated per query</span>
+      </div>
       <div class="meta" id="searchStatusLine" style="margin-bottom:8px;"></div>
       <div id="smartBundleBanner" class="hidden"></div>
       <div id="docSearchRoot"></div>

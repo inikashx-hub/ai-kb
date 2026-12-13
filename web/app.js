@@ -154,6 +154,14 @@ import {
   buildTopicTutorSeedPrompt,
   enrichWorkerTasksWithCoordinatorGrounding,
 } from "./lib/project-core.mjs";
+import {
+  DEFAULT_QBAT_CONFIG,
+  normalizeQbatConfig,
+  resolveQbatPolicyForRole,
+  runQbatCalibration,
+  buildCalibrationSampleWorkload,
+  evaluateQbatDrift,
+} from "./lib/qbat-core.mjs";
 import { executeKbToolCore, getKbToolLayerHint } from "./lib/kb-tools-core.mjs";
 import {
   MCP_MAX_TOOLS_PER_TURN,
@@ -456,6 +464,7 @@ const PROJECT_PINS_KEY = "ai_kb_project_pins_v1";
 const PROJECT_ARTIFACTS_KEY = "ai_kb_project_artifacts_v1";
 const PROJECT_BTW_MODE_KEY = "ai_kb_project_btw_ephemeral_v1";
 const PROJECT_ROLE_ROUTING_KEY = "ai_kb_project_role_routing_v1";
+const PROJECT_QBAT_CONFIG_KEY = "ai_kb_qbat_config_v1";
 const PROJECT_BG_MODE_KEY = "ai_kb_project_bg_mode_v1";
 const PROJECT_EDGE_RELAY_KEY = "ai_kb_project_edge_relay_v1";
 const PROJECT_CUSTOM_NOTES_KEY = "ai_kb_project_custom_notes_v1";
@@ -4528,6 +4537,8 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
         applyEmptyQueryItemCap: true,
         keepEmptyTokenCandidates: true,
         filterEnabled: useDeepVectors && Boolean(qRaw || photoObj),
+        qbatConfig: loadQbatConfig(),
+        qbatRole: "search",
         cduTopN: 12,
         maxCdus: 10,
         maxGroupParts: 3,
@@ -4557,8 +4568,12 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
     filterInfo,
     coherentUnits: searchCdus,
     conflicts: searchConflicts,
+    qbat: searchQbatMeta,
   } = pipelineOut;
   const tokens = qTokObj.allTokens;
+  lastSearchQbatMeta = searchQbatMeta || null;
+  if (searchQbatMeta) recordQbatTelemetrySnapshot(searchQbatMeta);
+  else renderQbatControlsUI();
 
   lastSearchCandidates = candidates;
   const topTopicKey = candidates[0]?.it?.topic_key || "";
@@ -4669,11 +4684,16 @@ async function runHybridSearch(useDeepVectors, photoObj = null) {
   }
 
   const graphAddedTotal = graphTopicSet.size + graphGenSet.size;
-  st.textContent = embedErrMsg || (
-    queryVecs
-      ? `MUVERA Stage 1 (${targetTopics.length} topic shards${graphAddedTotal ? `, ${graphAddedTotal} via 1-hop graph` : ""}) + SiftMax (${siftBatch.stats.refined} refined · ${siftBatch.stats.pruned} pruned) + RRF (${candidates.length} matches)${filterInfo.used ? ` · Final filter: ${filterInfo.model}@HIGH` : ""}`
-      : `BM25F across ${targetTopics.length} topic shard(s)${graphAddedTotal ? ` (+${graphAddedTotal} 1-hop graph)` : ""} · ${candidates.length} matches — tap Deep Search for SiftMax Chamfer`
-  );
+  const qbatStatusBit = searchQbatMeta?.active && searchQbatMeta.features?.valid
+    ? ` · QBAT ${searchQbatMeta.modeUsed} (D1/σ ${searchQbatMeta.features.ambiguityRatio.toFixed(2)})`
+    : "";
+  st.textContent = embedErrMsg
+    ? `${embedErrMsg}${qbatStatusBit}`
+    : (
+        queryVecs
+          ? `MUVERA Stage 1 (${targetTopics.length} topic shards${graphAddedTotal ? `, ${graphAddedTotal} via 1-hop graph` : ""}) + SiftMax (${siftBatch.stats.refined} refined · ${siftBatch.stats.pruned} pruned) + RRF (${candidates.length} matches)${filterInfo.used ? ` · Final filter: ${filterInfo.model}@HIGH` : ""}${qbatStatusBit}`
+          : `BM25F across ${targetTopics.length} topic shard(s)${graphAddedTotal ? ` (+${graphAddedTotal} 1-hop graph)` : ""} · ${candidates.length} matches${qbatStatusBit} — tap Deep Search for SiftMax Chamfer`
+      );
 
   root.innerHTML = "";
   if (!qRaw && !queryVecs && (DATA.sidx_shards || []).length) {
@@ -6036,6 +6056,147 @@ function saveRoleRouting(nextRouting) {
   return normalized;
 }
 
+let recentQbatSnapshots = [];
+let lastSearchQbatMeta = null;
+
+function loadQbatConfig() {
+  try {
+    const raw = safeGet(PROJECT_QBAT_CONFIG_KEY, "");
+    if (raw) return normalizeQbatConfig(JSON.parse(raw));
+  } catch {}
+  return normalizeQbatConfig(DEFAULT_QBAT_CONFIG);
+}
+
+function saveQbatConfig(nextConfig) {
+  const normalized = normalizeQbatConfig(nextConfig);
+  safeSet(PROJECT_QBAT_CONFIG_KEY, JSON.stringify(normalized));
+  return normalized;
+}
+
+function recordQbatTelemetrySnapshot(qbatObj) {
+  if (!qbatObj?.features?.valid) return;
+  const ratio = Number(qbatObj.features.ambiguityRatio);
+  if (!Number.isFinite(ratio)) return;
+  recentQbatSnapshots.push({
+    ambiguityRatio: ratio,
+    modeUsed: qbatObj.modeUsed || "consistency",
+    role: qbatObj.role || "search",
+    predictedBudget: Number(qbatObj.prediction?.predictedBudget || 0),
+    ts: Date.now(),
+  });
+  if (recentQbatSnapshots.length > 24) {
+    recentQbatSnapshots = recentQbatSnapshots.slice(-24);
+  }
+  renderQbatControlsUI();
+}
+
+function renderQbatControlsUI() {
+  const cfg = loadQbatConfig();
+
+  document.querySelectorAll("[data-qbat-mode]").forEach(btn => {
+    const isActive = btn.dataset.qbatMode === cfg.mode;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+  });
+
+  const recallSel = document.getElementById("qbatTargetRecallSelect");
+  if (recallSel) {
+    const targetStr = cfg.targetRecall.toFixed(2);
+    if (Array.from(recallSel.options).some(o => o.value === targetStr)) {
+      recallSel.value = targetStr;
+    }
+  }
+
+  const formulaEl = document.getElementById("qbatFormulaSummary");
+  if (formulaEl) {
+    const p = cfg.profiles.performance;
+    const c = cfg.profiles.consistency;
+    formulaEl.textContent = `Perf: ${p.a.toFixed(2)} + ${p.b.toFixed(2)}·(D1/σ)^${p.c.toFixed(2)} · Cons: ${c.a.toFixed(2)} + ${c.b.toFixed(2)}·(D1/σ)^${c.c.toFixed(2)}`;
+  }
+
+  const driftEl = document.getElementById("qbatDriftStatus");
+  if (driftEl) {
+    const drift = evaluateQbatDrift(recentQbatSnapshots, cfg.driftBaseline, cfg.driftThreshold);
+    if (drift.evaluated && drift.driftDetected) {
+      driftEl.className = "meta warn-txt tabular";
+      driftEl.textContent = `Drift alert (+${Math.round(drift.relativeShift * 100)}% D1/σ shift) · Recalibrate recommended`;
+    } else if (cfg.baselineComparison) {
+      driftEl.className = "meta ok-txt tabular";
+      const driftNote = drift.evaluated
+        ? `Drift ${(drift.relativeShift * 100).toFixed(1)}% OK`
+        : `Sampling (${recentQbatSnapshots.length}/4)`;
+      driftEl.textContent = `Calibrated (${cfg.sampleCount} queries · Target ${cfg.targetRecall.toFixed(2)}) · ${driftNote}`;
+    } else {
+      driftEl.className = "meta tabular";
+      driftEl.textContent = "Nominal · Ready for 48-query DP sample calibration";
+    }
+  }
+
+  const tableWrap = document.getElementById("qbatCalibrationTableWrap");
+  if (tableWrap) {
+    const comp = cfg.baselineComparison;
+    if (!comp) {
+      tableWrap.innerHTML = `<div class="meta">Run sample calibration to solve Algorithm 1 DP budgets for Performance mode and per-query thresholds for Consistency mode against Static baselines.</div>`;
+    } else {
+      const perfDeltaStr = comp.perfBudgetReductionPct >= 0
+        ? `-${comp.perfBudgetReductionPct}% budget`
+        : `+${Math.abs(comp.perfBudgetReductionPct)}% budget`;
+      const perfDeltaCls = comp.perfBudgetReductionPct >= 0 ? "num ok-txt" : "num warn-txt";
+      const maeDeltaStr = comp.constMaeReductionPct >= 0
+        ? `-${comp.constMaeReductionPct}% MAE`
+        : `+${Math.abs(comp.constMaeReductionPct)}% MAE`;
+      const constBudgetDeltaStr = comp.constBudgetReductionPct >= 0
+        ? `-${comp.constBudgetReductionPct}% leaves`
+        : `+${Math.abs(comp.constBudgetReductionPct)}% leaves`;
+      const constDeltaCls = comp.constMaeReductionPct >= 0 ? "num ok-txt" : "num";
+      tableWrap.innerHTML = `
+        <table class="qbat-cal-table">
+          <thead>
+            <tr>
+              <th>Policy</th>
+              <th class="num">Avg Leaves</th>
+              <th class="num">Avg Recall</th>
+              <th class="num">Gain vs Static</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Static Baseline</td>
+              <td class="num">${Number(comp.staticPerfBudget || 0).toFixed(2)}</td>
+              <td class="num">${(Number(comp.staticPerfAvgRecall || 0) * 100).toFixed(1)}%</td>
+              <td class="num">MAE ${(Number(comp.staticConstMae || 0) * 100).toFixed(2)}%</td>
+            </tr>
+            <tr>
+              <td>QBAT Performance (DP)</td>
+              <td class="num">${Number(comp.qbatPerfMeanBudget || 0).toFixed(2)}</td>
+              <td class="num">${(Number(comp.qbatPerfAvgRecall || 0) * 100).toFixed(1)}%</td>
+              <td class="${perfDeltaCls}">${escapeHtml(perfDeltaStr)}</td>
+            </tr>
+            <tr>
+              <td>QBAT Consistency</td>
+              <td class="num">${Number(comp.qbatConstMeanBudget || 0).toFixed(2)}</td>
+              <td class="num">${(Number(comp.qbatConstAvgRecall || 0) * 100).toFixed(1)}%</td>
+              <td class="${constDeltaCls}">${escapeHtml(`${maeDeltaStr} · ${constBudgetDeltaStr}`)}</td>
+            </tr>
+          </tbody>
+        </table>`;
+    }
+  }
+
+  const searchMetaEl = document.getElementById("qbatSearchHardnessMeta");
+  if (searchMetaEl) {
+    const searchPolicy = resolveQbatPolicyForRole(cfg, "search");
+    const modeTitle = searchPolicy.modeUsed === "performance" ? "Performance" : "Consistency";
+    const scopePrefix = cfg.mode === "auto" ? "Auto" : "Manual";
+    if (lastSearchQbatMeta?.active && lastSearchQbatMeta.features?.valid) {
+      const sb = lastSearchQbatMeta.searchBudget || {};
+      searchMetaEl.textContent = `${scopePrefix} ${modeTitle} · D1/σ ${Number(lastSearchQbatMeta.features.ambiguityRatio).toFixed(2)} · Shards ${sb.minTopics || 3}–${sb.maxTopics || 12} · SiftMax ${sb.maxRefinements || 240}`;
+    } else {
+      searchMetaEl.textContent = `${scopePrefix} ${modeTitle} for search · D1/σ evaluated per query`;
+    }
+  }
+}
+
 function setEdgeAuthNotice(message = "", kind = "info") {
   const el = document.getElementById("tutorEdgeAuthNotice");
   if (!el) return;
@@ -6144,6 +6305,7 @@ function renderTutorRoutingPopover() {
   }
   updateTopbarAuthBadge();
   renderMcpSection();
+  renderQbatControlsUI();
 }
 
 function loadProjectInstructions() {
@@ -9796,10 +9958,15 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
   let unprunedChars = pinnedChars;
 
   // Dynamic targeted retrieval: BM25F + 1-hop graph in "fast" mode; adds MUVERA + SiftMax + Flash-Lite HIGH filter in "hybrid" mode
+  const qbatConfig = loadQbatConfig();
+  const qbatRole = opts.intent === "side" ? "side" : "coordinator";
+  let lastPipelineQbat = null;
   let budget = computeAdaptiveContextBudget(queryText, [], {
     hasPinned: sources.length > 0,
     pinnedChars,
     intent: opts.intent || norm.slashCmd,
+    qbatConfig,
+    role: qbatRole,
   });
 
   const photoObj = opts.photoObj || null;
@@ -9851,6 +10018,8 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
       maxRefinements: 180,
       keepEmptyTokenCandidates: false,
       filterEnabled: retrievalMode === "hybrid" && Boolean(qClean || photoObj),
+      qbatConfig,
+      qbatRole,
       computeCdus: false,
       computeConflicts: Boolean(qClean || photoObj),
       reuseCacheKey,
@@ -9880,6 +10049,8 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
     }
     externalConflicts = Array.isArray(pipelineOut.conflicts) ? pipelineOut.conflicts : [];
     resolvedIntent = pipelineOut.intent || searchIntent;
+    lastPipelineQbat = pipelineOut.qbat || null;
+    if (lastPipelineQbat) recordQbatTelemetrySnapshot(lastPipelineQbat);
 
     const candidates = pipelineOut.candidates;
     if (pipelineOut.totalScanned && (pipelineOut.qTokObj.allTokens.length || queryVecs)) {
@@ -9888,6 +10059,9 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
         hasPinned: sources.length > 0,
         pinnedChars,
         intent: opts.intent || norm.slashCmd,
+        qbat: lastPipelineQbat,
+        qbatConfig,
+        role: qbatRole,
       });
       const topCands = selectTargetCandidatesForWindow(candidates, budget);
       const cdus = stitchCoherentDocumentUnits(topCands, candidates, {
@@ -9958,6 +10132,7 @@ async function retrieveProjectSources(queryText, topicScopeKey = "", opts = {}) 
     unprunedChars,
     targetQuery: qAnchorPhrase || qClean,
     budgetTier: budget.tier,
+    qbat: budget.qbat || lastPipelineQbat || null,
     retrievalMode,
     intent: resolvedIntent,
     outcomeFilter,
@@ -10335,6 +10510,10 @@ function updateTutorDynamicStrip(state = null, packed = tutorLastPackedContext) 
       tokStr,
     ];
     if (savedPct > 0) parts.push(`${savedPct}% trimmed`);
+    if (stats.qbat?.features?.valid) {
+      const mShort = stats.qbat.modeUsed === "performance" ? "Perf" : "Cons";
+      parts.push(`QBAT ${mShort} (${Number(stats.qbat.features.ambiguityRatio).toFixed(1)})`);
+    }
     parts.push(modeNote);
     summaryEl.textContent = parts.join(" · ");
   } else if (srcCount > 0) {
@@ -10392,9 +10571,12 @@ function renderTutorRetrievedSources(packed) {
   const budgetEl = document.getElementById("tutorBudgetTag");
   if (budgetEl) {
     const tokLabel = `~${Math.max(1, Math.round(packed.estTokens / 100) / 10)}k tok`;
+    const qbatTag = stats.qbat?.modeUsed
+      ? ` · QBAT ${stats.qbat.modeUsed === "performance" ? "Perf" : "Cons"}`
+      : "";
     budgetEl.textContent = stats.savedPct > 0
-      ? `${packed.includedSources.length} src · ${tokLabel} · -${stats.savedPct}%`
-      : `${packed.includedSources.length} src · ${tokLabel}`;
+      ? `${packed.includedSources.length} src · ${tokLabel} · -${stats.savedPct}%${qbatTag}`
+      : `${packed.includedSources.length} src · ${tokLabel}${qbatTag}`;
   }
   const root = document.getElementById("tutorRetrievedList");
   if (root) {
@@ -16745,6 +16927,82 @@ function initAndRenderTutor() {
       };
     });
 
+    document.querySelectorAll("[data-qbat-mode]").forEach(qBtn => {
+      qBtn.onclick = () => {
+        const nextMode = qBtn.dataset.qbatMode;
+        const cfg = loadQbatConfig();
+        saveQbatConfig({ ...cfg, mode: nextMode });
+        renderQbatControlsUI();
+        refreshTutorStatusSummary();
+        if (activeMode === "search") runHybridSearch(false);
+        if (activeMode === "tutor") scheduleTutorDynamicUpdate({ immediate: true });
+      };
+    });
+    const qbatRecallSel = document.getElementById("qbatTargetRecallSelect");
+    if (qbatRecallSel) {
+      qbatRecallSel.onchange = () => {
+        const nextRecall = Number(qbatRecallSel.value);
+        const cfg = loadQbatConfig();
+        if (cfg.baselineComparison) {
+          const workload = buildCalibrationSampleWorkload({
+            topicCount: (DATA?.topics || []).length || 12,
+            sampleSize: 48,
+          });
+          const cal = runQbatCalibration({ ...workload, targetRecall: nextRecall });
+          if (cal.ok) {
+            saveQbatConfig({
+              ...cfg,
+              targetRecall: nextRecall,
+              profiles: cal.profiles,
+              calibratedAt: cal.calibratedAt,
+              sampleCount: cal.sampleCount,
+              baselineComparison: cal.baselineComparison,
+              driftBaseline: cal.driftBaseline,
+            });
+          } else {
+            saveQbatConfig({ ...cfg, targetRecall: nextRecall });
+          }
+        } else {
+          saveQbatConfig({ ...cfg, targetRecall: nextRecall });
+        }
+        renderQbatControlsUI();
+      };
+    }
+    const qbatCalBtn = document.getElementById("qbatRunCalibrateBtn");
+    if (qbatCalBtn) {
+      qbatCalBtn.onclick = () => {
+        const cfg = loadQbatConfig();
+        const workload = buildCalibrationSampleWorkload({
+          topicCount: (DATA?.topics || []).length || 12,
+          sampleSize: 48,
+        });
+        const cal = runQbatCalibration({ ...workload, targetRecall: cfg.targetRecall });
+        if (cal.ok) {
+          saveQbatConfig({
+            ...cfg,
+            profiles: cal.profiles,
+            calibratedAt: cal.calibratedAt,
+            sampleCount: cal.sampleCount,
+            baselineComparison: cal.baselineComparison,
+            driftBaseline: cal.driftBaseline,
+          });
+          renderQbatControlsUI();
+          refreshTutorStatusSummary();
+          flashBtn(qbatCalBtn, "Calibrated ✓");
+        }
+      };
+    }
+    const qbatResetBtn = document.getElementById("qbatResetCalibrateBtn");
+    if (qbatResetBtn) {
+      qbatResetBtn.onclick = () => {
+        saveQbatConfig(DEFAULT_QBAT_CONFIG);
+        recentQbatSnapshots = [];
+        renderQbatControlsUI();
+        refreshTutorStatusSummary();
+        flashBtn(qbatResetBtn, "Reset ✓");
+      };
+    }
+
     const bgCheck = document.getElementById("tutorBgModeCheck");
     if (bgCheck) {
       bgCheck.checked = Boolean(tutorBgMode);
@@ -22026,6 +22284,7 @@ initBrowserTakeoverModalListeners();
 initPwaLifecycle();
 updateTopbarAuthBadge();
 initProactivePolicyBindings();
+renderQbatControlsUI();
 
 try {
   const urlParams = new URLSearchParams(window.location.search || "");

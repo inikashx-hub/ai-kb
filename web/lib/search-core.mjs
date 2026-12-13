@@ -1,6 +1,13 @@
 // Pure BM25F lexical + MUVERA FDE + Chamfer + RRF + Conditional Flash-Lite Filter utilities.
 // Shared identically between browser UI and Node.js unit tests.
 
+import {
+  DEFAULT_QBAT_CONFIG,
+  normalizeQbatConfig,
+  extractQueryHardnessFeatures,
+  allocateSearchAndContextBudgets,
+} from "./qbat-core.mjs";
+
 export const FINAL_FILTER_MODEL = "gemini-3.5-flash-lite";
 export const FINAL_FILTER_LEVEL = "HIGH";
 
@@ -1178,6 +1185,8 @@ export function selectStage1Shards({
   expandGraph = true,
   maxHopTopics = 3,
   decodeEntryFde = null,
+  qbatConfig = null,
+  qbatRole = "search",
 }) {
   const origTokens = qTokObj?.origTokens || [];
   const synTokens = qTokObj?.synTokens || [];
@@ -1185,6 +1194,7 @@ export function selectStage1Shards({
   const fdeTopic = {};
   const fdeGeneral = {};
   const bestClusterByTopic = {};
+  const fdeAllTopicSims = [];
 
   const getFde = e => {
     if (decodeEntryFde) return decodeEntryFde(e);
@@ -1215,6 +1225,7 @@ export function selectStage1Shards({
         const fdeVec = getFde(e);
         if (!fdeVec) continue;
         const sim = dotFloat(fq, fdeVec);
+        fdeAllTopicSims.push(sim);
         if (e.kind === "topic_cluster" && tkey) {
           const prevC = bestClusterByTopic[tkey];
           if (!prevC || sim > prevC.score) {
@@ -1228,6 +1239,9 @@ export function selectStage1Shards({
     }
   }
 
+  const effQbatCfg = qbatConfig ? normalizeQbatConfig(qbatConfig) : null;
+  let qbatInfo = null;
+
   if (activeSearchTopicKey) {
     return {
       targetTopics: allTopics.filter(t => t.topic_key === activeSearchTopicKey),
@@ -1237,10 +1251,16 @@ export function selectStage1Shards({
       graphExpandedTopicKeys: [],
       graphExpandedGeneralIds: [],
       graphEdgeReasons: {},
+      qbat: null,
     };
   }
 
   let targetTopics = [];
+  let effMinTopics = minTopics;
+  let effMaxTopics = maxTopics;
+  let effHopTopics = maxHopTopics;
+  let effCutFactor = 0.52;
+
   if (hasQuery) {
     const scoredTopics = allTopics
       .map(t => {
@@ -1254,10 +1274,45 @@ export function selectStage1Shards({
       })
       .sort((a, b) => b.sc - a.sc || b.lexHits - a.lexHits);
 
+    const cfgForFeatures = effQbatCfg || DEFAULT_QBAT_CONFIG;
+    const fdeTopicVals = Object.values(fdeTopic);
+    const centroidSims = fdeAllTopicSims.length >= 3 ? fdeAllTopicSims : fdeTopicVals;
+    const lexScores = scoredTopics.map(x => x.sc).filter(v => v > 0);
+    const qbatFeatures = (queryVecs?.length && centroidSims.length >= 2)
+      ? extractQueryHardnessFeatures({
+          similarities: centroidSims,
+          pLow: cfgForFeatures.pLow,
+          pHigh: cfgForFeatures.pHigh,
+          initialCandidateN: cfgForFeatures.initialCandidateN,
+        })
+      : (lexScores.length >= 2
+          ? extractQueryHardnessFeatures({
+              lexicalScores: lexScores,
+              pLow: cfgForFeatures.pLow,
+              pHigh: cfgForFeatures.pHigh,
+              initialCandidateN: cfgForFeatures.initialCandidateN,
+            })
+          : null);
+
+    if (qbatFeatures?.valid) {
+      qbatInfo = allocateSearchAndContextBudgets({
+        features: qbatFeatures,
+        config: cfgForFeatures,
+        role: qbatRole,
+        baseSearchParams: { minTopics, maxTopics, maxHopTopics },
+      });
+      if (effQbatCfg?.enabled) {
+        effMinTopics = Math.min(allTopics.length || qbatInfo.searchBudget.minTopics, qbatInfo.searchBudget.minTopics);
+        effMaxTopics = Math.max(effMinTopics, qbatInfo.searchBudget.maxTopics);
+        effHopTopics = qbatInfo.searchBudget.maxHopTopics;
+        effCutFactor = qbatInfo.searchBudget.minCutFactor;
+      }
+    }
+
     const bestSc = scoredTopics[0]?.sc || 0;
-    const minCut = queryVecs?.length ? Math.max(0.14, bestSc * 0.52) : Math.max(0.8, bestSc * 0.42);
+    const minCut = queryVecs?.length ? Math.max(0.14, bestSc * effCutFactor) : Math.max(0.8, bestSc * Math.min(0.55, effCutFactor * 0.85));
     targetTopics = scoredTopics
-      .filter((x, i) => i < minTopics || (i < maxTopics && (x.sc >= minCut || x.lexHits > 0)))
+      .filter((x, i) => i < effMinTopics || (i < effMaxTopics && (x.sc >= minCut || x.lexHits > 0)))
       .map(x => x.t);
   } else {
     targetTopics = allTopics.slice(0, Math.min(3, minTopics));
@@ -1285,7 +1340,7 @@ export function selectStage1Shards({
       activeSearchSubj,
       activeSearchTopicKey,
       includeMisc,
-      maxHopTopics,
+      maxHopTopics: effHopTopics,
     });
     return {
       targetTopics: expanded.targetTopics,
@@ -1295,6 +1350,7 @@ export function selectStage1Shards({
       graphExpandedTopicKeys: expanded.graphExpandedTopicKeys,
       graphExpandedGeneralIds: expanded.graphExpandedGeneralIds,
       graphEdgeReasons: expanded.graphEdgeReasons,
+      qbat: qbatInfo,
     };
   }
 
@@ -1306,6 +1362,7 @@ export function selectStage1Shards({
     graphExpandedTopicKeys: [],
     graphExpandedGeneralIds: [],
     graphEdgeReasons: {},
+    qbat: qbatInfo,
   };
 }
 
@@ -2592,7 +2649,10 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
   const hasVecs = Boolean(queryVecs?.length);
   const qSignWords = hasVecs ? queryVecs.map(packBinarySignWords) : null;
 
-  // Stage 1: Wide shard selection with a single consolidated 1-hop graph pass
+  const qbatConfig = params.qbatConfig ? normalizeQbatConfig(params.qbatConfig) : null;
+  const qbatRole = String(params.qbatRole || intent || "search").trim().toLowerCase();
+
+  // Stage 1: Wide shard selection with QBAT query-hardness sizing
   const stage1 = selectStage1Shards({
     allTopics,
     generalShards: allGenShards,
@@ -2609,7 +2669,16 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     maxTopics,
     includeMisc,
     expandGraph: false,
+    qbatConfig,
+    qbatRole,
   });
+
+  const qbatInfo = stage1.qbat || null;
+  const qbatActive = Boolean(qbatConfig?.enabled && qbatInfo?.features?.valid);
+  const effMaxHopTopics = qbatActive ? qbatInfo.searchBudget.maxHopTopics : maxHopTopics;
+  const effMaxHopGeneral = qbatActive ? qbatInfo.searchBudget.maxHopGeneral : maxHopGeneral;
+  const effTopKCutoff = qbatActive ? qbatInfo.searchBudget.topKCutoff : topKCutoff;
+  const effMaxRefinements = qbatActive ? qbatInfo.searchBudget.maxRefinements : maxRefinements;
 
   const stage1Descriptors = [];
   const seenStage1Paths = new Set();
@@ -2636,7 +2705,7 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
 
   const loadedStage1Shards = stage1Descriptors.map(d => getShard(d.idx_path)).filter(Boolean);
   const hasQuerySignal = (qTokObj.origTokens?.length || 0) > 0 || hasVecs;
-  const expanded = (hasQuerySignal && !activeSearchTopicKey && (maxHopTopics > 0 || maxHopGeneral > 0))
+  const expanded = (hasQuerySignal && !activeSearchTopicKey && (effMaxHopTopics > 0 || effMaxHopGeneral > 0))
     ? expandStage1GraphHops({
         targetTopics: stage1.targetTopics,
         targetGeneral: stage1.targetGeneral,
@@ -2648,8 +2717,8 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
         activeSearchSubj,
         activeSearchTopicKey,
         includeMisc,
-        maxHopTopics,
-        maxHopGeneral,
+        maxHopTopics: effMaxHopTopics,
+        maxHopGeneral: effMaxHopGeneral,
       })
     : {
         targetTopics: [...(stage1.targetTopics || [])],
@@ -2856,8 +2925,8 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     dim: 256,
     boundMargin: 0.24,
     basePruneFloor: 0.24,
-    topKCutoff,
-    maxRefinements,
+    topKCutoff: effTopKCutoff,
+    maxRefinements: effMaxRefinements,
     isForceExact: e => e.bm > 0,
   });
 
@@ -2980,6 +3049,46 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
       )
     : [];
 
+  let finalQbatInfo = qbatInfo;
+  if ((!finalQbatInfo || !finalQbatInfo.features?.valid) && qbatConfig) {
+    const s2Scores = siftBatch.scored
+      .map(e => (hasVecs && e.chamfer > 0 ? e.chamfer : Math.max(e.bm || 0, e.chamfer || 0)))
+      .filter(v => Number.isFinite(v) && v > 0);
+    if (s2Scores.length >= 2) {
+      const s2Features = extractQueryHardnessFeatures(
+        hasVecs && siftBatch.scored.some(e => e.chamfer > 0)
+          ? {
+              similarities: s2Scores,
+              pLow: qbatConfig.pLow,
+              pHigh: qbatConfig.pHigh,
+              initialCandidateN: qbatConfig.initialCandidateN,
+            }
+          : {
+              lexicalScores: s2Scores,
+              pLow: qbatConfig.pLow,
+              pHigh: qbatConfig.pHigh,
+              initialCandidateN: qbatConfig.initialCandidateN,
+            }
+      );
+      if (s2Features.valid) {
+        finalQbatInfo = allocateSearchAndContextBudgets({
+          features: s2Features,
+          config: qbatConfig,
+          role: qbatRole,
+          baseSearchParams: {
+            minTopics: Math.max(1, Math.min(minTopics, expanded.targetTopics?.length || 1)),
+            maxTopics: Math.max(maxTopics, (expanded.targetTopics?.length || 0) + (expanded.targetGeneral?.length || 0)),
+            maxHopTopics,
+            maxHopGeneral,
+            maxRefinements,
+            topKCutoff,
+          },
+        });
+      }
+    }
+  }
+  const finalQbatActive = Boolean(qbatConfig?.enabled && finalQbatInfo?.features?.valid);
+
   const retrievalLabel = hasVecs
     ? (filterInfo.used ? "MUVERA + SiftMax + Flash-Lite" : "MUVERA + SiftMax + RRF")
     : (filterInfo.used ? "BM25F + Flash-Lite" : "BM25F + Outcome RRF");
@@ -3009,6 +3118,17 @@ export async function runHybridSearchPipeline(params = {}, adapters = {}) {
     conflicts,
     retrievalLabel,
     reusableState,
+    qbat: finalQbatInfo ? {
+      active: finalQbatActive,
+      role: finalQbatInfo.policy.role,
+      modeUsed: finalQbatInfo.policy.modeUsed,
+      modeConfigured: finalQbatInfo.policy.modeConfigured,
+      tierLabel: finalQbatInfo.tierLabel,
+      features: finalQbatInfo.features,
+      prediction: finalQbatInfo.prediction,
+      searchBudget: finalQbatInfo.searchBudget,
+      contextBudget: finalQbatInfo.contextBudget,
+    } : null,
   };
 }
 
