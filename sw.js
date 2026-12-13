@@ -1,4 +1,4 @@
-const CACHE_VERSION = "ai-kb-duet-v5";
+const CACHE_VERSION = "ai-kb-duet-v6";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -13,6 +13,9 @@ const PRECACHE_URLS = [
   "/web/lib/mcp-core.mjs",
   "/web/lib/workspace-core.mjs",
   "/web/lib/web-runner-core.mjs",
+  "/web/lib/sandbox-core.mjs",
+  "/web/lib/sandbox-client.mjs",
+  "/web/lib/sandbox-worker.mjs",
   "/web/lib/security-core.mjs",
   "/web/lib/firebase-workspace-auth.mjs",
   "/web/icons/icon-192.png",

@@ -344,8 +344,10 @@ function parseTagAttrs(attrStr) {
   return attrs;
 }
 
-function normalizeArtifactType(rawType, content) {
+export function normalizeArtifactType(rawType, content) {
   const t = String(rawType || "").toLowerCase();
+  if (t === "py" || t === "python") return "python";
+  if (t === "js" || t === "javascript") return "javascript";
   if (t === "html" || t === "svg" || t === "quiz" || t === "table" || t === "markdown") {
     return t;
   }
@@ -1212,9 +1214,20 @@ export function getArtifactDownloadInfo(artifact) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "") || "study-artifact";
-  const isHtml = artifact?.type === "html";
-  const ext = isHtml ? "html" : "md";
-  const mime = isHtml ? "text/html;charset=utf-8" : "text/markdown;charset=utf-8";
+  const type = String(artifact?.type || "").toLowerCase();
+  const isHtml = type === "html";
+  const isPython = type === "python";
+  const isJs = type === "javascript";
+  const ext = isHtml ? "html" : isPython ? "py" : isJs ? "js" : type === "svg" ? "svg" : "md";
+  const mime = isHtml
+    ? "text/html;charset=utf-8"
+    : isPython
+      ? "text/x-python;charset=utf-8"
+      : isJs
+        ? "text/javascript;charset=utf-8"
+        : type === "svg"
+          ? "image/svg+xml;charset=utf-8"
+          : "text/markdown;charset=utf-8";
   let content = String(artifact?.content || "");
   if (isHtml && !/<html/i.test(content)) {
     content = `<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8"><title>${escapeHtml(artifact?.title || "Artifact")}</title></head>\n<body>\n${content}\n</body>\n</html>`;
@@ -2520,9 +2533,10 @@ export function extractGeminiFunctionCalls(candidateOrResponse) {
 
 export function buildToolInstructionsSection(role = "worker") {
   const lines = [
-    "### 5-Layer Knowledge Base, Workspace & Live Web Tools",
+    "### 5-Layer Knowledge Base, Workspace, Live Web & Browser Sandbox Tools",
     "- You have live read/search tools over the student's 5-layer KB (`search_kb_hybrid`, `read_topic_mastery`, `read_pack_section`, `get_weak_radar_and_clusters`).",
     "- Whenever pre-loaded [S#] sources are incomplete, too brief, or you need exact rules/examples from another pack or L1 Topic Mastery, call the relevant KB tool BEFORE answering instead of guessing.",
+    "- For multi-step Quantitative Aptitude, DI ratios, probability, compound interest, or statistical calculations, call `wasm_run_python` or `wasm_run_js` to verify exact numeric results inside the student's browser WASM sandbox instead of doing mental arithmetic.",
     "- When you have 5-slot Google Workspace tools (`ws_*` for Calendar, Gmail, Drive, Tasks across `reasoning`, `maths`, `english`, `ga`, `misc`) or live web tools (`web_browse_extract`, `web_interactive_step`), read operations run automatically; write actions (`ws_calendar_create_event`, `ws_gmail_create_draft`, `ws_gmail_send_draft`, `ws_drive_save_note`, `ws_tasks_upsert`, `web_interactive_step`) pause for explicit user approval first.",
     "- When a KB tool returns `[S#]`, Workspace returns a source, or `web_browse_extract` returns `[W#]`, cite that exact `[S#]` / `[W#]` marker inline in your answer.",
     "- Keep tool calls targeted (typically 1 to 4 calls) and synthesize a crisp, exam-focused answer.",

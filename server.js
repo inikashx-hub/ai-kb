@@ -87,6 +87,13 @@ import {
   isWebRunnerTool,
 } from './web/lib/web-runner-core.mjs';
 import {
+  buildSandboxClientToolRequest,
+  getSandboxLanguageForTool,
+  getSandboxToolDeclarations,
+  isSandboxTool,
+  sanitizeSandboxResult,
+} from './web/lib/sandbox-core.mjs';
+import {
   detectBrowserCapability,
   runWebBrowseExtract,
   runWebInteractiveStep,
@@ -517,6 +524,9 @@ function getKbToolLayerHint(name) {
   if (name === 'get_weak_radar_and_clusters') return 'Semantic + Radar';
   if (isWorkspaceTool(name)) return 'Google Workspace';
   if (isWebRunnerTool(name)) return 'Web Browser';
+  if (isSandboxTool(name)) {
+    return getSandboxLanguageForTool(name) === 'javascript' ? 'Worker · JavaScript' : 'WASM · Python';
+  }
   return 'KB Tool';
 }
 
@@ -713,6 +723,32 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       },
     };
   }
+  if (isSandboxTool(fc?.name)) {
+    const lang = getSandboxLanguageForTool(fc.name) || 'python';
+    const rawApproval = buildSandboxClientToolRequest({
+      callId,
+      toolName: fc.name,
+      args: fc.args || {},
+      runtime: 'express',
+    });
+    const approval = attachDlpConsentToApproval(rawApproval, dlp);
+    const pa = approval.pendingToolAction;
+    return {
+      requiresApproval: true,
+      callId,
+      approval,
+      eventSummary: `Running ${lang === 'python' ? 'Python (WASM)' : 'JS (Worker)'} in browser sandbox...`,
+      layerLabel: lang === 'python' ? 'WASM · Python' : 'Worker · JavaScript',
+      pendingCallMeta: {
+        callId,
+        fc,
+        category: 'sandbox',
+        serverId: pa.serverId,
+        serverName: pa.serverName,
+        rawToolName: fc.name,
+      },
+    };
+  }
   return { requiresApproval: false, mcpEntry, dlp };
 }
 
@@ -780,8 +816,8 @@ function buildTutorSystemPrompt({
     '',
     '### Interactive Artifacts Protocol',
     preferArtifact
-      ? '- The user explicitly requested an interactive Artifact deliverable for this turn. Wrap the main structured deliverable (cheat-sheet, comparison table, timed quiz, or self-contained HTML+JS interactive explainer) inside <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz">...</kb-artifact>.'
-      : '- When the user asks for a reusable cheat-sheet, comparison table, drill quiz, or visual explainer, wrap that standalone deliverable in <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz">...</kb-artifact> and keep conversational guidance outside the tag.',
+      ? '- The user explicitly requested an interactive Artifact deliverable for this turn. Wrap the main structured deliverable (cheat-sheet, comparison table, timed quiz, runnable Python/JS script, or self-contained HTML+JS interactive explainer) inside <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz|python|javascript">...</kb-artifact>.'
+      : '- When the user asks for a reusable cheat-sheet, comparison table, drill quiz, runnable Python/JS verification script, or visual explainer, wrap that standalone deliverable in <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz|python|javascript">...</kb-artifact> and keep conversational guidance outside the tag.',
     '- For type="html", output clean self-contained HTML + inline <style> + inline <script> (dark slate palette compatible, zero external CDNs or network calls; optional host bridge window.__AIKB_BRIDGE__.emitTrack({subject,topic,error,action}) and saveState(obj)).',
     '- For type="quiz", output valid JSON matching {"questions":[{"id":"q1","question":"...","options":["...","...","...","..."],"correctIndex":0,"explanation":"...","subject":"Quant","topic":"..."}],"timeLimitSec":300,"negativeMark":0.25}.'
   );
@@ -1075,6 +1111,7 @@ async function runServerChatCascade({
         kbDeclarations: getKbToolDeclarations(),
         workspaceDeclarations: getWorkspaceToolDeclarations(),
         webDeclarations: getWebRunnerToolDeclarations(),
+        sandboxDeclarations: getSandboxToolDeclarations(),
         mcpBundle: rawMcpBundle,
       });
       const mcpBundle = scopedTools.mcpBundle;
@@ -1369,10 +1406,76 @@ async function runExpressSingleToolCall({
   const mcpEntry = mcpLookup.get(fc.name);
   const isWsWrite = isWorkspaceWriteTool(fc.name);
   const isWebWrite = isWebInteractiveTool(fc.name);
+  const isSandbox = isSandboxTool(fc.name);
   const layerHint = mcpEntry
     ? `MCP · ${mcpEntry.connector.name}`
     : getKbToolLayerHint(fc.name);
   const t0 = Date.now();
+
+  if (isSandbox) {
+    const lang = getSandboxLanguageForTool(fc.name) || 'python';
+    if (!forceMcpDecision || !forceMcpDecision.approved) {
+      const deniedRes = { denied: true, reason: 'Denied by student in browser sandbox.' };
+      callbacks.onToolEvent?.({
+        id: callId,
+        name: fc.name,
+        args: fc.args,
+        status: 'error',
+        summary: `Denied: Browser WASM Sandbox (${lang})`,
+        layerLabel: layerHint,
+        durationMs: 0,
+        addedCiteKeys: [],
+      });
+      return {
+        responsePart: {
+          functionResponse: {
+            ...(fc.id ? { id: fc.id } : {}),
+            name: fc.name,
+            response: { result: deniedRes },
+          },
+        },
+      };
+    }
+    const sanitized = sanitizeSandboxResult(forceMcpDecision.sandboxResult || {}, {
+      toolName: fc.name,
+      language: lang,
+    });
+    if (sanitized.flagged) {
+      toolCtx.taintedReasons?.push(`Sandbox (${lang}): sanitized output`);
+    }
+    const toolResult = {
+      ok: sanitized.ok,
+      language: sanitized.language,
+      stdout: sanitized.sanitizedStdout || sanitized.stdout,
+      stderr: sanitized.stderr,
+      returnValue: sanitized.returnValue,
+      ...(sanitized.tableData ? { tableData: sanitized.tableData } : {}),
+      filesCreated: sanitized.filesCreated,
+      durationMs: sanitized.durationMs,
+      ...(sanitized.error ? { error: sanitized.error } : {}),
+    };
+    callbacks.onToolEvent?.({
+      id: callId,
+      name: fc.name,
+      args: fc.args,
+      status: sanitized.ok ? 'done' : 'error',
+      summary: sanitized.ok
+        ? `${lang === 'python' ? 'Python' : 'JS'} ran in ${sanitized.durationMs}ms`
+        : (sanitized.error || 'Sandbox error').slice(0, 120),
+      layerLabel: layerHint,
+      durationMs: sanitized.durationMs,
+      addedCiteKeys: [],
+    });
+    return {
+      responsePart: {
+        functionResponse: {
+          ...(fc.id ? { id: fc.id } : {}),
+          name: fc.name,
+          response: { result: toolResult },
+        },
+      },
+    };
+  }
 
   if (forceMcpDecision && (mcpEntry || isWsWrite || isWebWrite)) {
     const labelName = mcpEntry ? `${mcpEntry.connector.name} · ${mcpEntry.tool.name}` : fc.name;
@@ -1817,6 +1920,7 @@ async function resumeServerChatAfterApproval({
     kbDeclarations: getKbToolDeclarations(),
     workspaceDeclarations: getWorkspaceToolDeclarations(),
     webDeclarations: getWebRunnerToolDeclarations(),
+    sandboxDeclarations: getSandboxToolDeclarations(),
     mcpBundle: rawMcpBundle,
   });
   const mcpBundle = scopedTools.mcpBundle;
@@ -1857,6 +1961,7 @@ async function resumeServerChatAfterApproval({
       forceMcpDecision: {
         approved: Boolean(decision.approved),
         args: decision.args,
+        sandboxResult: decision.sandboxResult,
       },
     });
     if (firstOut?.responsePart) {
@@ -2721,7 +2826,11 @@ app.post('/api/project/chat', async (req, res) => {
         onToolApproval: ({ approval, loopState }) => {
           if (!aborted && !res.writableEnded && approval?.pendingToolAction?.approvalId) {
             mcpRegistry.savePendingApproval(approval.pendingToolAction.approvalId, loopState);
-            res.write(`data: ${JSON.stringify({ toolApproval: approval })}\n\n`);
+            const payload =
+              approval.kind === 'client_tool_request'
+                ? { client_tool_request: approval, toolApproval: approval }
+                : { toolApproval: approval };
+            res.write(`data: ${JSON.stringify(payload)}\n\n`);
           }
         },
       },
@@ -2784,7 +2893,7 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
     result = await resumeServerChatAfterApproval({
       keys,
       pausedState,
-      decision: { approved: Boolean(body.approved), args: body.args },
+      decision: { approved: Boolean(body.approved), args: body.args, sandboxResult: body.sandboxResult },
       workspaceTokens: extractTransientWorkspaceTokens(req),
       isAborted: () => aborted,
       registerController: ctrl => { activeAttemptController = ctrl; },
@@ -2804,7 +2913,11 @@ app.post('/api/project/chat/resume-tool', async (req, res) => {
         onToolApproval: ({ approval, loopState }) => {
           if (!aborted && !res.writableEnded && approval?.pendingToolAction?.approvalId) {
             mcpRegistry.savePendingApproval(approval.pendingToolAction.approvalId, loopState);
-            res.write(`data: ${JSON.stringify({ toolApproval: approval })}\n\n`);
+            const payload =
+              approval.kind === 'client_tool_request'
+                ? { client_tool_request: approval, toolApproval: approval }
+                : { toolApproval: approval };
+            res.write(`data: ${JSON.stringify(payload)}\n\n`);
           }
         },
       },
@@ -3375,7 +3488,7 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
       const result = await resumeServerChatAfterApproval({
         keys,
         pausedState: resumed.pausedLoopState,
-        decision: { approved: Boolean(body.approved), args: body.args },
+        decision: { approved: Boolean(body.approved), args: body.args, sandboxResult: body.sandboxResult },
         workspaceTokens: extractTransientWorkspaceTokens(req),
         isAborted: () => jobSignal.aborted,
         registerController: c => { activeAttemptController = c; },
@@ -3403,6 +3516,18 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
       if (jobSignal.aborted || pausedAgain || result.pausedForApproval) return;
       if (result.completed) {
         serverJobStore.finishJob(jobId, result.meta);
+        if (gatheredText && gatheredText.trim()) {
+          localEdge?.addOutboxItem({
+            kind: 'approval',
+            title: `${pendingActionLabel(resumed.job) || 'Approved Task'} Deliverable`,
+            summary: gatheredText.slice(0, 240).replace(/\s+/g, ' ') || 'Background task finished after approval.',
+            threadId: '',
+            jobId,
+            contentPreview: gatheredText.slice(0, 360),
+            status: 'unread',
+            priority: 'normal',
+          });
+        }
         localEdge?.addNotification({
           kind: 'worker_ready',
           threadId: '',
@@ -4475,11 +4600,31 @@ app.post('/api/audio/lite-4g', async (req, res) => {
   }
 });
 
+const edgeWsClients = new Set();
+
+function broadcastEdgeEvent(evt) {
+  if (!evt || typeof evt !== 'object' || !edgeWsClients.size) return;
+  const payload = JSON.stringify(evt);
+  for (const client of edgeWsClients) {
+    if (client.readyState === WebSocket.OPEN) {
+      try {
+        client.send(payload);
+      } catch {}
+    }
+  }
+}
+
+function pendingActionLabel(job) {
+  const toolName = String(job?.pendingToolAction?.name || '').trim();
+  return toolName ? toolName.replace(/^ws_|^mcp__[^_]+__/i, '').replace(/_/g, ' ') : '';
+}
+
 localEdge = createLocalEdgeRouter({
   rootDir: ROOT_REAL,
   serverJobStore,
   mcpRegistry,
   hasGeminiKeys: () => getGeminiApiKeys().length > 0,
+  onBroadcast: broadcastEdgeEvent,
   dispatchBackgroundTurn: ({ threadId, threadRole, topicScope, goalPrompt, routineId, notifyMode, allowedConnectors = [], isAutonomous = true, onSettled }) => {
     const out = startExpressBackgroundJob(
       {
@@ -4578,9 +4723,12 @@ app.get('/', (_req, res) => {
 
 const server = http.createServer(app);
 const liveWss = new WebSocketServer({
-  server,
-  path: '/api/live',
+  noServer: true,
   maxPayload: 4 * 1024 * 1024,
+});
+const edgeWsWss = new WebSocketServer({
+  noServer: true,
+  maxPayload: 1024 * 1024,
 });
 
 function sendWsJson(ws, payload) {
@@ -4590,6 +4738,54 @@ function sendWsJson(ws, payload) {
     } catch {}
   }
 }
+
+edgeWsWss.on('connection', ws => {
+  edgeWsClients.add(ws);
+  const cleanup = () => {
+    edgeWsClients.delete(ws);
+  };
+  ws.on('close', cleanup);
+  ws.on('error', cleanup);
+  ws.on('message', raw => {
+    try {
+      const msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
+      if (msg && msg.type === 'ping') {
+        sendWsJson(ws, { type: 'pong', ts: Date.now() });
+      }
+    } catch {}
+  });
+});
+
+server.on('upgrade', (request, socket, head) => {
+  let pathname = '';
+  let ticket = '';
+  try {
+    const u = new URL(request.url || '/', 'http://localhost');
+    pathname = u.pathname;
+    ticket = String(u.searchParams.get('ticket') || '').trim();
+  } catch {
+    socket.destroy();
+    return;
+  }
+  if (pathname === '/api/live') {
+    liveWss.handleUpgrade(request, socket, head, ws => {
+      liveWss.emit('connection', ws, request);
+    });
+    return;
+  }
+  if (pathname === '/api/edge/ws') {
+    if (!localEdge?.consumeWsTicket?.(ticket)) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    edgeWsWss.handleUpgrade(request, socket, head, ws => {
+      edgeWsWss.emit('connection', ws, request);
+    });
+    return;
+  }
+  socket.destroy();
+});
 
 liveWss.on('connection', clientWs => {
   let session = null;

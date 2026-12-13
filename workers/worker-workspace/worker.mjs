@@ -89,6 +89,13 @@ import {
   validatePublicWebUrl,
 } from "../../web/lib/web-runner-core.mjs";
 import {
+  buildSandboxClientToolRequest,
+  getSandboxLanguageForTool,
+  getSandboxToolDeclarations,
+  isSandboxTool,
+  sanitizeSandboxResult,
+} from "../../web/lib/sandbox-core.mjs";
+import {
   buildInboundInjectionAuditPayload,
   decryptSecretPayloadAsync,
   encryptSecretPayloadAsync,
@@ -305,6 +312,22 @@ const EDGE_BUILTIN_TOOLS = [
         topicScope: { type: "string", description: "Optional SBI PO subject/topic" },
       },
       required: ["title", "goalPrompt"],
+    },
+  },
+  {
+    name: "schedule_duet_followup",
+    description: "Schedule a proactive agent follow-up run after delayMinutes. Dispatches background agent check-in and queues a finished deliverable into Outbox.",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Agent prompt or instruction to execute during the follow-up" },
+        reason: { type: "string", description: "Reason for follow-up (e.g., 'Review Quant Sectional errors', 'Post-drill mock review')" },
+        delayMinutes: { type: "integer", description: "Minutes from now to trigger follow-up run (default 60, max 10080)" },
+        threadId: { type: "string", description: "Optional thread ID to run in (default 'thread-coordinator')" },
+        targetRole: { type: "string", description: "Agent role ('coordinator' or 'worker', default 'coordinator')" },
+      },
+      required: ["prompt"],
     },
   },
 ];
@@ -659,7 +682,7 @@ function buildTutorSystemInstruction({ instructions, projectMemory, sources, con
     );
   }
   if (preferArtifact) {
-    parts.push('Wrap standalone deliverables inside <kb-artifact title="..." type="markdown|table|html|quiz">...</kb-artifact>.');
+    parts.push('Wrap standalone deliverables inside <kb-artifact title="..." type="markdown|table|html|quiz|python|javascript">...</kb-artifact>.');
   }
   if (String(instructions || "").trim()) {
     parts.push("\n### Project Instructions\n" + String(instructions).trim().slice(0, 8000));
@@ -1677,6 +1700,7 @@ export class WorkspaceDO {
     const nowIso = new Date().toISOString();
     this.sql.exec("UPDATE outbox_items SET status = 'read', read_at = ? WHERE id = ?", nowIso, id);
     this.bumpRevision(nowIso);
+    this.broadcast({ type: "outbox_updated", id, status: "read" });
     return { ok: true, id, status: "read", readAt: nowIso };
   }
 
@@ -1684,6 +1708,7 @@ export class WorkspaceDO {
     const nowIso = new Date().toISOString();
     this.sql.exec("UPDATE outbox_items SET status = 'dismissed' WHERE id = ?", id);
     this.bumpRevision(nowIso);
+    this.broadcast({ type: "outbox_updated", id, status: "dismissed" });
     return { ok: true, id, status: "dismissed" };
   }
 
@@ -1691,6 +1716,7 @@ export class WorkspaceDO {
     const nowIso = new Date().toISOString();
     this.sql.exec("UPDATE outbox_items SET status = 'dismissed' WHERE status != 'dismissed'");
     this.bumpRevision(nowIso);
+    this.broadcast({ type: "outbox_updated", cleared: true });
     return { ok: true, cleared: true };
   }
 
@@ -1730,6 +1756,7 @@ export class WorkspaceDO {
       norm.createdAt
     );
     this.bumpRevision(new Date(nowMs).toISOString());
+    this.broadcast({ type: "followup_updated", followup: norm });
     void this.scheduleNextAlarm();
     return norm;
   }
@@ -1737,6 +1764,7 @@ export class WorkspaceDO {
   cancelFollowup(id) {
     this.sql.exec("UPDATE followups SET status = 'cancelled' WHERE id = ?", id);
     this.bumpRevision();
+    this.broadcast({ type: "followup_updated", id, status: "cancelled" });
     void this.scheduleNextAlarm();
     return { ok: true, id, status: "cancelled" };
   }
@@ -2224,6 +2252,26 @@ export class WorkspaceDO {
         });
         await this.scheduleNextAlarm();
         return { content: [{ type: "text", text: `Saved autonomous routine "${saved.title}" (${saved.scheduleKind} ${saved.scheduleValue}).` }] };
+      }
+      if (rawToolName === "schedule_duet_followup") {
+        const prompt = String(args?.prompt || "").trim().slice(0, 2000);
+        if (!prompt) {
+          return { isError: true, content: [{ type: "text", text: "Followup prompt is required." }] };
+        }
+        const delayMinutes = Math.max(1, Math.min(10080, Number.parseInt(args?.delayMinutes ?? 60, 10) || 60));
+        const reason = String(args?.reason || "Scheduled proactive agent check-in").trim().slice(0, 200);
+        const threadId = String(args?.threadId || "thread-coordinator").trim().slice(0, 80);
+        const targetRole = String(args?.targetRole || "coordinator").trim().slice(0, 24);
+        const fu = this.addFollowup({
+          threadId,
+          targetRole,
+          delayMinutes,
+          prompt,
+          reason,
+        });
+        return {
+          content: [{ type: "text", text: `Scheduled autonomous agent follow-up "${reason}" in ${delayMinutes} min (id: ${fu?.id || "ok"}).` }],
+        };
       }
       return { isError: true, content: [{ type: "text", text: `Unknown built-in Edge tool: ${rawToolName}` }] };
     }
@@ -2942,11 +2990,13 @@ export class WorkspaceDO {
     const kbDeclarations = enableTools !== false && threadRole !== "side" ? getKbToolDeclarations() : [];
     const wsDeclarations = enableTools !== false && threadRole !== "side" ? getWorkspaceToolDeclarations() : [];
     const webDeclarations = enableTools !== false && threadRole !== "side" ? getWebRunnerToolDeclarations() : [];
+    const sandboxDeclarations = enableTools !== false && threadRole !== "side" ? getSandboxToolDeclarations() : [];
     const scopedTools = filterToolDeclarationsByScope({
       allowedConnectors,
       kbDeclarations,
       workspaceDeclarations: wsDeclarations,
       webDeclarations,
+      sandboxDeclarations,
       mcpBundle: rawMcpBundle,
     });
     const mcpBundle = scopedTools.mcpBundle;
@@ -3392,8 +3442,9 @@ export class WorkspaceDO {
         const isMcpWrite = Boolean(entry && entry.accessLevel === "write");
         const isWsWrite = isWorkspaceWriteTool(fc.name);
         const isWebWrite = isWebInteractiveTool(fc.name);
+        const isSandbox = isSandboxTool(fc.name);
 
-        if (!isFirstResumed && (isMcpWrite || isWsWrite || isWebWrite)) {
+        if (!isFirstResumed && (isMcpWrite || isWsWrite || isWebWrite || isSandbox)) {
           const callId = fc.id || makeUid("tc");
           const preDlp = inspectOutboundPayloadDlp(fc.name, fc.args || {});
           if (preDlp.blocked) {
@@ -3449,7 +3500,7 @@ export class WorkspaceDO {
             pendingAction = reqObj.pendingToolAction;
             waitLayer = `Workspace Write · ${pendingAction.slotLabel}`;
             waitSummary = `Awaiting Workspace approval: ${pendingAction.slotLabel} · ${fc.name}`;
-          } else {
+          } else if (isWebWrite) {
             const reqObj = buildWebInteractiveApprovalRequest({
               approvalId,
               callId,
@@ -3460,6 +3511,19 @@ export class WorkspaceDO {
             pendingAction = reqObj.pendingToolAction;
             waitLayer = "Browser Action · HITL";
             waitSummary = `Awaiting Browser approval: ${fc.args?.action || "step"}`;
+          } else {
+            const lang = getSandboxLanguageForTool(fc.name) || "python";
+            const reqObj = buildSandboxClientToolRequest({
+              approvalId,
+              callId,
+              toolName: fc.name,
+              args: fc.args || {},
+              jobId,
+              runtime: "worker",
+            });
+            pendingAction = reqObj.pendingToolAction;
+            waitLayer = lang === "python" ? "WASM · Python" : "Worker · JavaScript";
+            waitSummary = `Running ${lang === "python" ? "Python (WASM)" : "JS (Worker)"} in browser sandbox...`;
           }
           if (preDlp.requiresConsent) {
             pendingAction = {
@@ -3518,7 +3582,67 @@ export class WorkspaceDO {
           return { paused: true };
         }
         let outPart;
-        if (kbToolSet.has(fc.name)) {
+        if (isSandbox) {
+          const callId = fc.id || makeUid("tc");
+          const lang = getSandboxLanguageForTool(fc.name) || "python";
+          const layerLbl = lang === "python" ? "WASM · Python" : "Worker · JavaScript";
+          if (!firstDecision?.approved) {
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: "denied",
+              summary: "Denied by student in browser sandbox",
+              layerLabel: layerLbl,
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            outPart = {
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: { result: { denied: true, reason: "Denied by student in browser sandbox." } },
+              },
+            };
+          } else {
+            const sanitized = sanitizeSandboxResult(firstDecision.sandboxResult || {}, {
+              toolName: fc.name,
+              language: lang,
+            });
+            if (sanitized.flagged) turnTaintedReasons.push(`Sandbox (${lang}): sanitized output`);
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: sanitized.ok ? "done" : "error",
+              summary: sanitized.ok
+                ? `${lang === "python" ? "Python" : "JS"} ran in ${sanitized.durationMs}ms`
+                : (sanitized.error || "Sandbox error").slice(0, 120),
+              layerLabel: layerLbl,
+              durationMs: sanitized.durationMs,
+              addedCiteKeys: [],
+            });
+            outPart = {
+              functionResponse: {
+                ...(fc.id ? { id: fc.id } : {}),
+                name: fc.name,
+                response: {
+                  result: {
+                    ok: sanitized.ok,
+                    language: sanitized.language,
+                    stdout: sanitized.sanitizedStdout || sanitized.stdout,
+                    stderr: sanitized.stderr,
+                    returnValue: sanitized.returnValue,
+                    ...(sanitized.tableData ? { tableData: sanitized.tableData } : {}),
+                    filesCreated: sanitized.filesCreated,
+                    durationMs: sanitized.durationMs,
+                    ...(sanitized.error ? { error: sanitized.error } : {}),
+                  },
+                },
+              },
+            };
+          }
+        } else if (kbToolSet.has(fc.name)) {
           outPart = await runSingleKbCall(fc);
         } else if (isWorkspaceTool(fc.name) || fc.name === "web_browse_extract" || isWebInteractiveTool(fc.name)) {
           outPart = await runSingleWorkspaceOrWebCall(fc, isFirstResumed ? firstDecision : null);
@@ -3665,6 +3789,7 @@ export class WorkspaceDO {
       kbDeclarations: enableTools ? getKbToolDeclarations() : [],
       workspaceDeclarations: enableTools ? getWorkspaceToolDeclarations() : [],
       webDeclarations: enableTools ? getWebRunnerToolDeclarations() : [],
+      sandboxDeclarations: enableTools ? getSandboxToolDeclarations() : [],
       mcpBundle: rawMcpBundle,
     });
 
@@ -4753,7 +4878,7 @@ export class WorkspaceDO {
         remainingCalls: pausedState.remainingCalls || [],
         pendingCall: pausedState.pendingCall,
         completedResponseParts: pausedState.completedResponseParts || [],
-        forceDecision: { approved: Boolean(body.approved), args: body.args },
+        forceDecision: { approved: Boolean(body.approved), args: body.args, sandboxResult: body.sandboxResult },
         topicScope: pausedState.topicScope || "",
         filterEnabled: pausedState.filterEnabled !== false,
         enableTools: pausedState.enableTools !== false,

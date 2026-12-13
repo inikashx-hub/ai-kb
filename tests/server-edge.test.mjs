@@ -520,3 +520,78 @@ test("server-edge P2: Outbox queue CRUD, Follow-ups scheduling, and Local Node 1
   }
 });
 
+test("server-edge P0: ws-ticket single-use validation, onBroadcast events, and HTML DOM anchors parity", async () => {
+  const events = [];
+  const ctx = await startTestApp({
+    onBroadcast: evt => events.push(evt),
+  });
+  try {
+    const boot = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({ passcode: "p0-ws-test-99" }),
+    });
+    assert.equal(boot.status, 201);
+    const cookieHeader = extractCookieValue(boot.headers.get("set-cookie") || "");
+
+    const unauthTicket = await fetch(`${ctx.baseUrl}/ws-ticket`, {
+      method: "POST",
+      headers: { Origin: ctx.origin },
+    });
+    assert.equal(unauthTicket.status, 401);
+
+    const ticketRes = await fetch(`${ctx.baseUrl}/ws-ticket`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader, Origin: ctx.origin },
+    });
+    assert.equal(ticketRes.status, 200);
+    const ticketJson = await ticketRes.json();
+    assert.ok(ticketJson.ticket);
+    assert.equal(ctx.edge.consumeWsTicket(ticketJson.ticket), true);
+    assert.equal(ctx.edge.consumeWsTicket(ticketJson.ticket), false);
+    assert.equal(ctx.edge.consumeWsTicket("bad-ticket"), false);
+
+    await fetch(`${ctx.baseUrl}/outbox`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({ title: "Quant Brief", summary: "Summary text", kind: "study" }),
+    });
+    await fetch(`${ctx.baseUrl}/followups`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({ prompt: "Check DI set", reason: "Check-in", delayMinutes: 15 }),
+    });
+    await fetch(`${ctx.baseUrl}/node/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin },
+      body: JSON.stringify({ nodeName: "Test Laptop", platform: "linux" }),
+    });
+
+    const types = new Set(events.map(e => e.type));
+    assert.equal(types.has("outbox_updated"), true);
+    assert.equal(types.has("followup_updated"), true);
+    assert.equal(types.has("node_updated"), true);
+
+    const fsMod = await import("node:fs");
+    const pathMod = await import("node:path");
+    for (const rel of ["web/template.html", "index.html"]) {
+      const html = fsMod.readFileSync(pathMod.resolve(process.cwd(), rel), "utf8");
+      for (const anchor of [
+        'id="tasksQuotaBanner"',
+        'id="tasksOutboxList"',
+        'id="tasksFollowupsList"',
+        'id="tasksFollowupForm"',
+        'id="makeRoutineScopeConnectors"',
+        'name="makeRoutineConnector"',
+        'id="authCompanionNodePanel"',
+        'id="nodePairBtn"',
+      ]) {
+        assert.ok(html.includes(anchor), `${rel} missing ${anchor}`);
+      }
+    }
+  } finally {
+    await ctx.close();
+  }
+});
+
+

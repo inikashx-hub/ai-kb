@@ -7,7 +7,7 @@ import { mergeToolSources } from './project-core.mjs';
 
 export const WEB_INTERACTIVE_TOOLS = new Set(['web_interactive_step']);
 export const WEB_RUNNER_TOOL_NAMES = new Set(['web_browse_extract', 'web_interactive_step']);
-export const TRACE_STEP_KINDS = new Set(['kb', 'workspace', 'browser', 'mcp']);
+export const TRACE_STEP_KINDS = new Set(['kb', 'workspace', 'browser', 'mcp', 'sandbox']);
 
 export function isWebRunnerTool(name = '') {
   return WEB_RUNNER_TOOL_NAMES.has(String(name || '').trim());
@@ -396,6 +396,7 @@ export function classifyToolTraceKind(toolName = '') {
   const name = String(toolName || '').trim();
   if (name.startsWith('ws_')) return 'workspace';
   if (name.startsWith('web_')) return 'browser';
+  if (name.startsWith('wasm_')) return 'sandbox';
   if (name.startsWith('mcp__')) return 'mcp';
   return 'kb';
 }

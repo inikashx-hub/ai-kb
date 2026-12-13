@@ -1171,6 +1171,7 @@ export const DEFAULT_CONNECTOR_SCOPES = [
   { id: 'kb', label: 'Local Study KB', description: 'Search syllabus packs, Weak Radar & Topic Mastery' },
   { id: 'workspace', label: 'Google Workspace', description: 'Calendar, Gmail, Tasks & Drive notes' },
   { id: 'web', label: 'Web Browser', description: 'Public URL extraction & interactive steps' },
+  { id: 'sandbox', label: 'Browser WASM Sandbox', description: 'Isolated in-browser Python & JavaScript calculation runner' },
   { id: 'mcp', label: 'MCP Connectors', description: 'Connected external MCP tools' },
 ];
 
@@ -1211,6 +1212,9 @@ export function isToolAllowedByConnectors(toolName = '', allowedConnectors = [],
   if (cleanName.startsWith('web_')) {
     return scopeSet.has('web') || scopeSet.has('browser') || scopeSet.has('web:*');
   }
+  if (cleanName.startsWith('wasm_')) {
+    return scopeSet.has('sandbox') || scopeSet.has('wasm') || scopeSet.has('sandbox:*');
+  }
   if (cleanName.startsWith('mcp__')) {
     if (scopeSet.has('mcp') || scopeSet.has('mcp:*')) return true;
     const mcpEntry = mcpBundle?.toolLookup?.get?.(cleanName);
@@ -1230,6 +1234,7 @@ export function filterToolDeclarationsByScope({
   kbDeclarations = [],
   workspaceDeclarations = [],
   webDeclarations = [],
+  sandboxDeclarations = [],
   mcpBundle = { declarations: [], toolLookup: new Map() },
 } = {}) {
   const scope = normalizeAllowedConnectors(allowedConnectors);
@@ -1241,11 +1246,13 @@ export function filterToolDeclarationsByScope({
       kbDeclarations: Array.isArray(kbDeclarations) ? kbDeclarations : [],
       workspaceDeclarations: Array.isArray(workspaceDeclarations) ? workspaceDeclarations : [],
       webDeclarations: Array.isArray(webDeclarations) ? webDeclarations : [],
+      sandboxDeclarations: Array.isArray(sandboxDeclarations) ? sandboxDeclarations : [],
       mcpBundle: mcpBundle || { declarations: [], toolLookup: new Map() },
       allDeclarations: [
         ...(Array.isArray(kbDeclarations) ? kbDeclarations : []),
         ...(Array.isArray(workspaceDeclarations) ? workspaceDeclarations : []),
         ...(Array.isArray(webDeclarations) ? webDeclarations : []),
+        ...(Array.isArray(sandboxDeclarations) ? sandboxDeclarations : []),
         ...(Array.isArray(mcpBundle?.declarations) ? mcpBundle.declarations : []),
       ],
     };
@@ -1258,6 +1265,9 @@ export function filterToolDeclarationsByScope({
     isToolAllowedByConnectors(d?.name, scope, mcpBundle)
   );
   const nextWeb = (Array.isArray(webDeclarations) ? webDeclarations : []).filter(d =>
+    isToolAllowedByConnectors(d?.name, scope, mcpBundle)
+  );
+  const nextSandbox = (Array.isArray(sandboxDeclarations) ? sandboxDeclarations : []).filter(d =>
     isToolAllowedByConnectors(d?.name, scope, mcpBundle)
   );
   const nextMcpDecls = (Array.isArray(mcpBundle?.declarations) ? mcpBundle.declarations : []).filter(d =>
@@ -1278,8 +1288,9 @@ export function filterToolDeclarationsByScope({
     kbDeclarations: nextKb,
     workspaceDeclarations: nextWs,
     webDeclarations: nextWeb,
+    sandboxDeclarations: nextSandbox,
     mcpBundle: { declarations: nextMcpDecls, toolLookup: nextLookup },
-    allDeclarations: [...nextKb, ...nextWs, ...nextWeb, ...nextMcpDecls],
+    allDeclarations: [...nextKb, ...nextWs, ...nextWeb, ...nextSandbox, ...nextMcpDecls],
   };
 }
 

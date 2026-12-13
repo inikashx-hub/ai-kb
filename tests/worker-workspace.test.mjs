@@ -1575,6 +1575,40 @@ test("worker-workspace P1: routine allowedConnectors scope guard, QUOTA_POLICY_J
   assert.equal(blockedBody.quotaExceeded, true);
 });
 
+test("Worker P0: builtin MCP tool schedule_duet_followup schedules follow-up, sets alarm, and broadcasts", async () => {
+  const { env, doInstance, wsEvents, getNextAlarmMs, flush } = createTestHarness();
+  const authHdr = { Authorization: `Bearer ${env.WORKSPACE_AUTH_SECRET}`, "Content-Type": "application/json" };
+
+  const out = await doInstance.executeWorkerMcpTool(
+    { id: "edge_builtin", transport: "builtin" },
+    "schedule_duet_followup",
+    {
+      prompt: "Audit Quant Ratio & Proportion errors from yesterday",
+      reason: "Quant Follow-Up",
+      delayMinutes: 25,
+      threadId: "thread-quant-1",
+      targetRole: "worker",
+    }
+  );
+  assert.equal(Boolean(out.isError), false);
+  assert.match(out.content[0].text, /Scheduled autonomous agent follow-up "Quant Follow-Up" in 25 min/);
+  await flush();
+
+  const fuRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/followups?status=pending", { headers: authHdr }),
+    env
+  );
+  assert.equal(fuRes.status, 200);
+  const fuJson = await fuRes.json();
+  assert.equal(fuJson.followups.length, 1);
+  assert.equal(fuJson.followups[0].reason, "Quant Follow-Up");
+  assert.equal(fuJson.followups[0].threadId, "thread-quant-1");
+  assert.equal(fuJson.followups[0].targetRole, "worker");
+  assert.ok(getNextAlarmMs() > Date.now());
+  assert.equal(wsEvents.some(e => e.type === "followup_updated"), true);
+});
+
+
 
 
 

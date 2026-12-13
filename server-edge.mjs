@@ -57,7 +57,15 @@ export function createLocalEdgeRouter({
   fetchImpl = globalThis.fetch,
   startScheduler = true,
   quotaPolicy = null,
+  onBroadcast = null,
 } = {}) {
+  const emitBroadcast = evt => {
+    if (typeof onBroadcast === 'function' && evt && typeof evt === 'object') {
+      try {
+        onBroadcast(evt);
+      } catch {}
+    }
+  };
   const realRoot = fs.realpathSync(rootDir);
   const resolvedDbPath = dbPath
     ? dbPath
@@ -192,6 +200,10 @@ export function createLocalEdgeRouter({
       paired_at TEXT NOT NULL,
       last_heartbeat_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS ws_tickets (
+      ticket TEXT PRIMARY KEY,
+      expires_at_ms INTEGER NOT NULL
+    );
   `);
 
   const getMeta = (key, fallback = '') => {
@@ -310,6 +322,7 @@ export function createLocalEdgeRouter({
       'DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY created_at DESC LIMIT 50)'
     ).run();
     const notif = { id, kind, threadId, title, body, createdAt, read: false };
+    emitBroadcast({ type: 'notification', notification: notif });
     if (['worker_ready', 'worker_waiting', 'cron_brief', 'routine', 'reminder'].includes(kind)) {
       void dispatchWebPush({
         title: notif.title,
@@ -466,6 +479,7 @@ export function createLocalEdgeRouter({
     );
     db.prepare('DELETE FROM outbox_items WHERE id NOT IN (SELECT id FROM outbox_items ORDER BY created_at DESC LIMIT 100)').run();
     bumpRevision(nowIso);
+    emitBroadcast({ type: 'outbox_updated', item: norm });
     return norm;
   };
 
@@ -473,6 +487,7 @@ export function createLocalEdgeRouter({
     const nowIso = new Date().toISOString();
     db.prepare("UPDATE outbox_items SET status = 'read', read_at = ? WHERE id = ?").run(nowIso, id);
     bumpRevision(nowIso);
+    emitBroadcast({ type: 'outbox_updated', id, status: 'read' });
     return { ok: true, id, status: 'read', readAt: nowIso };
   };
 
@@ -480,6 +495,7 @@ export function createLocalEdgeRouter({
     const nowIso = new Date().toISOString();
     db.prepare("UPDATE outbox_items SET status = 'dismissed' WHERE id = ?").run(id);
     bumpRevision(nowIso);
+    emitBroadcast({ type: 'outbox_updated', id, status: 'dismissed' });
     return { ok: true, id, status: 'dismissed' };
   };
 
@@ -487,6 +503,7 @@ export function createLocalEdgeRouter({
     const nowIso = new Date().toISOString();
     db.prepare("UPDATE outbox_items SET status = 'dismissed' WHERE status != 'dismissed'").run();
     bumpRevision(nowIso);
+    emitBroadcast({ type: 'outbox_updated', cleared: true });
     return { ok: true, cleared: true };
   };
 
@@ -527,12 +544,14 @@ export function createLocalEdgeRouter({
       norm.createdAt
     );
     bumpRevision(new Date(nowMs).toISOString());
+    emitBroadcast({ type: 'followup_updated', followup: norm });
     return norm;
   };
 
   const cancelFollowup = (id) => {
     db.prepare("UPDATE followups SET status = 'cancelled' WHERE id = ?").run(id);
     bumpRevision();
+    emitBroadcast({ type: 'followup_updated', id, status: 'cancelled' });
     return { ok: true, id, status: 'cancelled' };
   };
 
@@ -541,6 +560,7 @@ export function createLocalEdgeRouter({
     if (!fu) return null;
     const nowMs = Date.now();
     db.prepare("UPDATE followups SET status = 'running' WHERE id = ?").run(fu.id);
+    emitBroadcast({ type: 'followup_updated', id: fu.id, status: 'running' });
 
     if (typeof dispatchBackgroundTurn === 'function' && hasGeminiKeys()) {
       const threadId = fu.thread_id || 'thread-coordinator';
@@ -554,6 +574,7 @@ export function createLocalEdgeRouter({
         onSettled: ({ fullText = '', error = '' }) => {
           const settledStatus = error ? 'failed' : 'completed';
           db.prepare("UPDATE followups SET status = ? WHERE id = ?").run(settledStatus, fu.id);
+          emitBroadcast({ type: 'followup_updated', id: fu.id, status: settledStatus });
           if (!error && fullText.trim()) {
             addOutboxItem({
               kind: 'followup',
@@ -576,6 +597,7 @@ export function createLocalEdgeRouter({
       return { ok: true, followupId: fu.id, status: 'running' };
     }
     db.prepare("UPDATE followups SET status = 'completed' WHERE id = ?").run(fu.id);
+    emitBroadcast({ type: 'followup_updated', id: fu.id, status: 'completed' });
     return { ok: true, followupId: fu.id, status: 'completed' };
   };
 
@@ -630,6 +652,7 @@ export function createLocalEdgeRouter({
       leaseData.lastHeartbeatAt
     );
     bumpRevision(new Date(nowMs).toISOString());
+    emitBroadcast({ type: 'node_updated' });
     return { ok: true, node: leaseData, lease: evaluateLocalNodeLease(leaseData, nowMs) };
   };
 
@@ -649,6 +672,7 @@ export function createLocalEdgeRouter({
       "UPDATE local_nodes SET lease_expires_at_ms = ?, status = 'active', last_heartbeat_at = ? WHERE node_id = ?"
     ).run(newExpiresAtMs, nowIso, row.node_id);
     bumpRevision(nowIso);
+    emitBroadcast({ type: 'node_updated' });
     return { ok: true, ...getLocalNodeStatus(nowMs) };
   };
 
@@ -664,6 +688,7 @@ export function createLocalEdgeRouter({
       "UPDATE local_nodes SET status = 'revoked', last_heartbeat_at = ? WHERE node_id = ?"
     ).run(nowIso, row.node_id);
     bumpRevision(nowIso);
+    emitBroadcast({ type: 'node_updated' });
     return { ok: true, nodeId: row.node_id, status: 'revoked' };
   };
 
@@ -1195,6 +1220,26 @@ export function createLocalEdgeRouter({
     res.json({ ok: true, deleted: true });
   });
 
+  const consumeWsTicket = ticket => {
+    const clean = String(ticket || '').trim();
+    if (!clean) return false;
+    const now = Date.now();
+    db.prepare('DELETE FROM ws_tickets WHERE expires_at_ms < ?').run(now);
+    const row = db
+      .prepare('SELECT ticket FROM ws_tickets WHERE ticket = ? AND expires_at_ms >= ?')
+      .get(clean, now);
+    if (!row) return false;
+    db.prepare('DELETE FROM ws_tickets WHERE ticket = ?').run(clean);
+    return true;
+  };
+
+  router.post('/ws-ticket', requireAuth, (_req, res) => {
+    const ticket = makeThreadUid('wst');
+    const expiresAtMs = Date.now() + 60_000;
+    db.prepare('INSERT INTO ws_tickets (ticket, expires_at_ms) VALUES (?, ?)').run(ticket, expiresAtMs);
+    res.json({ ok: true, ticket, expiresAtMs });
+  });
+
   router.get('/state', requireAuth, (_req, res) => {
     res.json(getFullState());
   });
@@ -1240,6 +1285,12 @@ export function createLocalEdgeRouter({
       }
     }
     const revision = bumpRevision(nowIso);
+    emitBroadcast({
+      type: 'workspace_sync',
+      revision,
+      updatedAt: nowIso,
+      clientId: String(body.clientId || ''),
+    });
     res.json({ ok: true, revision, updatedAt: nowIso });
   });
 
@@ -1258,6 +1309,7 @@ export function createLocalEdgeRouter({
       threadId
     );
     const revision = bumpRevision(nowIso);
+    emitBroadcast({ type: 'thread_pinned', threadId, pinned: Boolean(nextPinned), revision });
     res.json({ ok: true, threadId, pinned: Boolean(nextPinned), revision });
   });
 
@@ -1278,11 +1330,14 @@ export function createLocalEdgeRouter({
 
   router.post('/reminders', requireAuth, (req, res) => {
     const reminder = createReminder(req.body || {});
+    emitBroadcast({ type: 'reminder_scheduled', reminder });
     res.status(201).json({ ok: true, reminder });
   });
 
   router.delete('/reminders/:id', requireAuth, (req, res) => {
-    db.prepare('DELETE FROM reminders WHERE id = ?').run(String(req.params.id || ''));
+    const id = String(req.params.id || '');
+    db.prepare('DELETE FROM reminders WHERE id = ?').run(id);
+    emitBroadcast({ type: 'reminder_deleted', reminderId: id });
     res.json({ ok: true, deleted: true });
   });
 
@@ -1509,6 +1564,7 @@ export function createLocalEdgeRouter({
             title: 'Thread Reminder',
             body: r.message || 'Scheduled study check-in.',
           });
+          emitBroadcast({ type: 'reminder_deleted', reminderId: r.id });
         }
         const dueRoutines = db
           .prepare('SELECT id FROM routines WHERE enabled = 1 AND next_run_ms > 0 AND next_run_ms <= ?')
@@ -1554,6 +1610,8 @@ export function createLocalEdgeRouter({
     getFullState,
     getQuotaSummary,
     recordQuotaUsage,
+    consumeWsTicket,
+    emitBroadcast,
     getScheduleDigest: () => {
       const row = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
       try { return row ? JSON.parse(row.content) : null; } catch { return null; }

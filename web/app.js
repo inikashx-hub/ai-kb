@@ -171,6 +171,8 @@ import {
   validateEditedToolArgs,
   buildEditableToolFields,
   summarizeTaskCounts,
+  normalizeOutboxItem,
+  normalizeFollowupItem,
   bytesToBase64Url,
   base64UrlToBytes,
 } from "./lib/duet-core.mjs";
@@ -213,6 +215,26 @@ import {
   classifyToolTraceKind,
   appendTraceStep,
 } from "./lib/web-runner-core.mjs";
+import {
+  SANDBOX_STARTER_SNIPPETS,
+  buildSavedSandboxArtifact,
+  buildSandboxClientToolRequest,
+  getSandboxLanguageForTool,
+  getSandboxToolDeclarations,
+  isSandboxTool,
+  normalizeSandboxLanguage,
+} from "./lib/sandbox-core.mjs";
+import {
+  executeSandboxCode,
+  executeSandboxToolCall,
+  getSandboxClientState,
+  listThreadScratchFiles,
+  loadSandboxAutoRun,
+  removeThreadScratchDirs,
+  resetThreadScratch,
+  saveSandboxAutoRun,
+  stopSandboxExecution,
+} from "./lib/sandbox-client.mjs";
 import {
   inspectOutboundPayloadDlp,
   scanAndSanitizeInboundContent,
@@ -5446,7 +5468,21 @@ function resolveActiveTutorRetrievalIntent(thread = null) {
   return thread?.role === "coordinator" ? "synth_verify" : "tutor";
 }
 let tutorActiveArtifactId = "";
-let tutorArtifactMode = "preview"; // "preview" | "source"
+let tutorArtifactMode = "preview"; // "preview" | "source" | "runner"
+const sandboxRunRecordByCallId = new Map();
+const sandboxAutoResolvingApprovalIds = new Set();
+const sandboxRunnerDraft = {
+  artifactId: "",
+  title: SANDBOX_STARTER_SNIPPETS[0].title,
+  language: "python",
+  code: SANDBOX_STARTER_SNIPPETS[0].code,
+  result: null,
+  status: "idle", // "idle" | "loading" | "running" | "ready" | "error"
+  statusText: "Idle · Runs locally in isolated browser Worker",
+  scratchFiles: [],
+  storageMode: "opfs",
+  loadedThreadId: "",
+};
 let tutorMobilePane = "chat";
 let tutorOverviewFilter = "all"; // "all" | "active" | "resolved"
 let tutorEditingNodeId = "";
@@ -5554,6 +5590,10 @@ let edgeAuthState = {
 };
 let edgePasskeys = [];
 let edgeRoutines = [];
+let edgeOutboxItems = [];
+let edgeFollowups = [];
+let edgeLocalNodeState = { node: null, lease: null };
+let tasksFollowupFormOpen = false;
 let edgeQuotaSummary = null;
 let edgePushSubscribed = false;
 let authModalOpen = false;
@@ -5668,6 +5708,8 @@ function getEdgeEndpoints(preferredRelay = "") {
 function buildDuetApiPaths(origin, isLocalExpress = false) {
   const base = isLocalExpress ? resolveSiteUrl("api/edge").replace(/\/+$/, "") : `${origin}/api/edge`;
   const jobsUrl = isLocalExpress ? resolveSiteUrl("api/project/jobs") : `${origin}/api/edge/jobs`;
+  const wsOrigin = origin.replace(/^http/i, "ws");
+  const basePath = isLocalExpress ? new URL(base, origin).pathname.replace(/\/+$/, "") : "/api/edge";
   return {
     origin,
     isLocalExpress,
@@ -5681,6 +5723,12 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     passkeyLoginVerifyUrl: `${base}/auth/passkey/login-verify`,
     passkeyRegOptsUrl: `${base}/auth/passkey/register-options`,
     passkeyRegVerifyUrl: `${base}/auth/passkey/register-verify`,
+    wsTicketUrl: `${base}/ws-ticket`,
+    wsUrl: (ticket, clientId = "") => {
+      const qs = new URLSearchParams({ ticket: String(ticket || "") });
+      if (clientId) qs.set("clientId", String(clientId));
+      return `${wsOrigin}${basePath}/ws?${qs.toString()}`;
+    },
     stateUrl: `${base}/state`,
     syncUrl: `${base}/sync`,
     pinThreadUrl: id => `${base}/threads/${encodeURIComponent(id)}/pin`,
@@ -5691,6 +5739,17 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     routineItemUrl: id => `${base}/routines/${encodeURIComponent(id)}`,
     routineRunUrl: id => `${base}/routines/${encodeURIComponent(id)}/run`,
     webhookUrl: id => `${base}/webhooks/${encodeURIComponent(id)}`,
+    outboxUrl: `${base}/outbox`,
+    outboxReadUrl: id => `${base}/outbox/${encodeURIComponent(id)}/read`,
+    outboxDismissUrl: id => `${base}/outbox/${encodeURIComponent(id)}/dismiss`,
+    outboxClearUrl: `${base}/outbox/clear`,
+    followupsUrl: `${base}/followups`,
+    followupDeleteUrl: id => `${base}/followups/${encodeURIComponent(id)}`,
+    nodeStatusUrl: `${base}/node/status`,
+    nodePairUrl: `${base}/node/pair`,
+    nodeRenewUrl: `${base}/node/renew-lease`,
+    nodeRevokeUrl: `${base}/node/revoke`,
+    nodeValidateUrl: `${base}/node/validate-command`,
     pushVapidUrl: `${base}/push/vapid-public-key`,
     pushSubscribeUrl: `${base}/push/subscribe`,
     pushUnsubscribeUrl: `${base}/push/unsubscribe`,
@@ -5711,8 +5770,6 @@ function getUnifiedEdgeEndpoints(preferredRelay = "") {
   if (window.location.protocol !== "file:") {
     return {
       autoDetected: false,
-      wsTicketUrl: "",
-      wsUrl: () => "",
       sharesUrl: "",
       shareDeleteUrl: null,
       vaultSnapshotUrl: "",
@@ -6211,6 +6268,15 @@ function applyMergedCloudPayloadToLocal(cloud = {}) {
     if (Array.isArray(cloud.routines)) {
       edgeRoutines = cloud.routines.map(r => normalizeRoutineRecord(r));
     }
+    if (Array.isArray(cloud.outbox)) {
+      edgeOutboxItems = cloud.outbox.map(item => normalizeOutboxItem(item));
+    }
+    if (Array.isArray(cloud.followups)) {
+      edgeFollowups = cloud.followups.map(f => normalizeFollowupItem(f));
+    }
+    if (cloud.companionNode && typeof cloud.companionNode === "object") {
+      edgeLocalNodeState = cloud.companionNode;
+    }
     if (cloud.quota && typeof cloud.quota === "object") {
       edgeQuotaSummary = cloud.quota;
     }
@@ -6424,6 +6490,22 @@ function handleEdgeWsMessage(raw) {
   if (msg.type === "reminder_deleted" && msg.reminderId) {
     edgeReminders = edgeReminders.filter(r => r.id !== msg.reminderId);
     if (tutorRemindOpen) renderTutorRemindPopover();
+    if (activeMode === "tasks") renderTasksView();
+    return;
+  }
+
+  if (msg.type === "outbox_updated") {
+    void refreshTasksOutbox();
+    return;
+  }
+
+  if (msg.type === "followup_updated") {
+    void refreshTasksFollowups();
+    return;
+  }
+
+  if (msg.type === "node_updated") {
+    void refreshCompanionNodeStatus();
     return;
   }
 
@@ -6580,6 +6662,7 @@ function openAuthWorkspaceModal() {
     if (edgeWorkspaceUnlocked) {
       void loadEdgePasskeys();
       void refreshPushSubscriptionState();
+      void refreshCompanionNodeStatus();
     }
   });
   renderAuthWorkspaceModal();
@@ -6699,6 +6782,7 @@ function renderAuthWorkspaceModal() {
       pushDisableBtn.classList.add("hidden");
     }
   }
+  renderCompanionNodePanel();
 }
 
 async function hydrateAuthenticatedWorkspace(endpoints) {
@@ -6725,6 +6809,7 @@ async function hydrateAuthenticatedWorkspace(endpoints) {
   await loadMcpConnectors({ quiet: true });
   await loadEdgePasskeys();
   await refreshPushSubscriptionState();
+  await refreshCompanionNodeStatus();
   updateTopbarAuthBadge();
   renderTutorRoutingPopover();
   refreshTutorStatusSummary();
@@ -7085,6 +7170,9 @@ async function lockEdgeWorkspace() {
   edgeAuthState = { ...edgeAuthState, authenticated: false, method: "", expiresAtMs: 0 };
   edgePasskeys = [];
   edgeRoutines = [];
+  edgeOutboxItems = [];
+  edgeFollowups = [];
+  edgeLocalNodeState = { node: null, lease: null };
   edgeUseExpressRelay = false;
   edgeWsStatus = "locked";
   closeEdgeWebSocket();
@@ -7101,6 +7189,8 @@ async function lockEdgeWorkspace() {
   renderTutorRoutingPopover();
   refreshTutorStatusSummary();
   renderTutorAlertsUi();
+  if (activeMode === "tasks") renderTasksView();
+  if (activeMode === "make") renderMakeView();
   renderAuthWorkspaceModal();
 }
 
@@ -9761,6 +9851,375 @@ function renderArtifactQuizRunner(viewer, artifact, quiz) {
   startTimer();
 }
 
+function openSandboxRunnerWith({
+  language = "python",
+  code = "",
+  title = "",
+  result = null,
+  artifactId = "",
+  switchMobilePane = true,
+} = {}) {
+  const normLang = normalizeSandboxLanguage(language) || "python";
+  sandboxRunnerDraft.artifactId = String(artifactId || "");
+  sandboxRunnerDraft.language = normLang;
+  sandboxRunnerDraft.code = String(code || "");
+  sandboxRunnerDraft.title = String(
+    title || (normLang === "python" ? "Python Verification Script" : "JavaScript Verification Script")
+  );
+  sandboxRunnerDraft.result = result || null;
+  sandboxRunnerDraft.status = result ? (result.ok ? "ready" : "error") : "idle";
+  sandboxRunnerDraft.statusText = result
+    ? (result.ok ? `Verified · ${Number(result.durationMs || 0)}ms` : (result.error || "Runtime error"))
+    : "Ready · Runs locally in isolated browser Worker";
+  tutorArtifactMode = "runner";
+  renderArtifactWorkspace(artifactId || "");
+  if (switchMobilePane && window.innerWidth <= 1080) {
+    setTutorMobilePane("artifacts");
+  }
+}
+
+function openTraceCallInRunner(callId, msg = null) {
+  const rec = sandboxRunRecordByCallId.get(callId);
+  if (rec) {
+    openSandboxRunnerWith({
+      language: rec.language,
+      code: rec.code,
+      title: `${rec.language === "python" ? "Python" : "JS"} Tool Verification`,
+      result: rec.result,
+    });
+    return;
+  }
+  const tc = (Array.isArray(msg?.toolCalls) ? msg.toolCalls : []).find(t => t && (t.id === callId || t.name === callId));
+  const lang = getSandboxLanguageForTool(tc?.name) || "python";
+  const code = typeof tc?.args?.code === "string" ? tc.args.code : "";
+  openSandboxRunnerWith({
+    language: lang,
+    code: code || SANDBOX_STARTER_SNIPPETS.find(s => s.language === lang)?.code || "",
+    title: `${lang === "python" ? "Python" : "JS"} Tool Trace`,
+  });
+}
+
+function renderSandboxOutputHtml(result) {
+  if (!result) {
+    return `
+      <div class="sandbox-runner-empty">
+        <div class="meta"><strong>Run Python or JavaScript locally in your browser.</strong> No server execution, no DOM/localStorage access, and isolated per-thread scratch files.</div>
+        <div class="sandbox-runner-starters">
+          ${SANDBOX_STARTER_SNIPPETS.map(
+            s => `<button type="button" class="batch-btn" data-sbx-starter="${escapeHtml(s.id)}">${escapeHtml(s.label)} (${s.language === "python" ? "Python" : "JS"})</button>`
+          ).join("")}
+        </div>
+      </div>`;
+  }
+
+  const parts = [];
+  if (result.tableData?.columns?.length && result.tableData?.rows?.length) {
+    const ths = result.tableData.columns.map(c => `<th>${escapeHtml(c)}</th>`).join("");
+    const trs = result.tableData.rows
+      .map(r => `<tr>${r.map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`)
+      .join("");
+    parts.push(`
+      <div>
+        <div class="meta" style="margin-bottom:4px;">Structured Output Table (${result.tableData.rows.length} rows)</div>
+        <div class="sandbox-runner-table-wrap">
+          <table class="sandbox-runner-table">
+            <thead><tr>${ths}</tr></thead>
+            <tbody>${trs}</tbody>
+          </table>
+        </div>
+      </div>`);
+  }
+  if (result.svgOutput) {
+    parts.push(`
+      <div>
+        <div class="meta" style="margin-bottom:4px;">Generated Vector Plot</div>
+        <div class="sandbox-runner-svg">${result.svgOutput}</div>
+      </div>`);
+  }
+  if (result.stdout) {
+    parts.push(`
+      <div>
+        <div class="meta" style="margin-bottom:4px;">Stdout</div>
+        <pre class="sandbox-runner-pre">${escapeHtml(result.stdout)}</pre>
+      </div>`);
+  }
+  if (result.returnValue && !result.tableData) {
+    parts.push(`
+      <div>
+        <div class="meta" style="margin-bottom:4px;">Return Value</div>
+        <pre class="sandbox-runner-pre">${escapeHtml(result.returnValue)}</pre>
+      </div>`);
+  }
+  if (result.stderr || (!result.ok && result.error)) {
+    const errText = result.stderr || result.error || "Execution failed.";
+    parts.push(`
+      <div>
+        <div class="meta" style="margin-bottom:4px;color:var(--danger);">Runtime Traceback / Stderr</div>
+        <pre class="sandbox-runner-pre stderr">${escapeHtml(errText)}</pre>
+      </div>`);
+  }
+  if (!parts.length) {
+    parts.push(`<div class="meta">Execution completed with no output in ${Number(result.durationMs || 0)}ms.</div>`);
+  }
+  return `<div class="sandbox-runner-output">${parts.join("")}</div>`;
+}
+
+function renderSandboxArtifactRunner(viewer, artifact = null) {
+  if (!viewer) return;
+  const activeThreadId = getTutorThreadsState().activeId || "default-scratch";
+  const activeThread = loadProjectThreads().find(t => t.id === activeThreadId) || null;
+
+  if (artifact && (artifact.type === "python" || artifact.type === "javascript")) {
+    if (sandboxRunnerDraft.artifactId !== artifact.id) {
+      sandboxRunnerDraft.artifactId = artifact.id;
+      sandboxRunnerDraft.language = artifact.type;
+      sandboxRunnerDraft.code = String(artifact.content || "");
+      sandboxRunnerDraft.title = artifact.title || "Code Artifact";
+      sandboxRunnerDraft.result = null;
+      sandboxRunnerDraft.status = "idle";
+      sandboxRunnerDraft.statusText = "Ready · Edit & Run locally";
+    }
+  } else if (sandboxRunnerDraft.artifactId && (!artifact || (artifact.type !== "python" && artifact.type !== "javascript"))) {
+    sandboxRunnerDraft.artifactId = "";
+  }
+
+  const clientState = getSandboxClientState();
+  const isRunning = clientState.status === "running" || clientState.status === "loading";
+  const curRes = sandboxRunnerDraft.result;
+  const durationSeg = curRes ? `${(Number(curRes.durationMs || 0) / 1000).toFixed(2)}s` : "Ready";
+  const langBadge = sandboxRunnerDraft.language === "python" ? "PYTHON" : "JAVASCRIPT";
+  const verBadge = artifact ? `v${artifact.version || 1}` : "Scratch";
+  const metaLine = `${langBadge} · ${verBadge} · Thread Scratch · ${durationSeg}`;
+  const statusCls = isRunning
+    ? "warn"
+    : curRes
+      ? (curRes.ok ? "ok" : "err")
+      : (sandboxRunnerDraft.status === "error" ? "err" : "");
+  const statusLabel = isRunning
+    ? (clientState.statusText || "Running...")
+    : curRes
+      ? (curRes.ok ? `Verified (${curRes.durationMs}ms)` : "Runtime Error")
+      : (sandboxRunnerDraft.statusText || "Idle");
+
+  const scratchList = sandboxRunnerDraft.scratchFiles || [];
+  const scratchText = scratchList.length
+    ? scratchList.map(f => `${f.name} (${f.bytes} B)`).join(" · ")
+    : "Empty (/aikb-scratch/" + activeThreadId.slice(0, 18) + ")";
+  const confirmChecked = !loadSandboxAutoRun();
+
+  const runtimeBadge =
+    sandboxRunnerDraft.language === "python"
+      ? "Python 3 · WASM Worker · No Net"
+      : "JS ES2022 · Isolated Worker · No DOM/Net";
+
+  const titleEl = document.getElementById("artifactTitleDisplay");
+  if (titleEl && (!artifact || (artifact.type !== "python" && artifact.type !== "javascript"))) {
+    titleEl.textContent = sandboxRunnerDraft.title || "Browser WASM Sandbox Runner";
+  }
+  const metaDisplay = document.getElementById("artifactMetaDisplay");
+  if (metaDisplay) {
+    metaDisplay.textContent = metaLine;
+  }
+
+  viewer.scrollTop = 0;
+  viewer.innerHTML = `
+    <div class="sandbox-runner-shell">
+      <div class="sandbox-runner-meta-bar">
+        <span class="sandbox-runner-meta-text" id="sbxMetaSummary">${escapeHtml(runtimeBadge)}</span>
+        <span class="sandbox-runner-status ${statusCls}" id="sbxRunStatus">${escapeHtml(statusLabel)}</span>
+      </div>
+      <div class="sandbox-runner-toolbar">
+        <select id="sbxLangSelect" aria-label="Sandbox runtime language">
+          <option value="python"${sandboxRunnerDraft.language === "python" ? " selected" : ""}>Python (WASM)</option>
+          <option value="javascript"${sandboxRunnerDraft.language === "javascript" ? " selected" : ""}>JavaScript (Worker)</option>
+        </select>
+        <select id="sbxStarterSelect" aria-label="Load starter calculation snippet">
+          <option value="">Starter Snippets...</option>
+          ${SANDBOX_STARTER_SNIPPETS.map(
+            s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)} (${s.language === "python" ? "Python" : "JS"})</option>`
+          ).join("")}
+        </select>
+        <button type="button" class="primary-btn" id="sbxRunBtn" ${isRunning ? "disabled" : ""}>${isRunning ? "Running..." : "Run"}</button>
+        <button type="button" class="rec-btn ${isRunning ? "" : "hidden"}" id="sbxStopBtn">Stop</button>
+        <button type="button" class="batch-btn" id="sbxResetScratchBtn" ${isRunning ? "disabled" : ""}>Reset Scratch</button>
+        <button type="button" class="good-btn" id="sbxSaveArtifactBtn">Save to Artifact</button>
+        ${curRes && !curRes.ok ? `<button type="button" class="batch-btn" id="sbxAskTutorFixBtn">Ask Tutor to Fix</button>` : ""}
+        <label class="sandbox-runner-confirm-lbl" title="Require manual click-to-run confirmation when the AI tutor invokes the browser sandbox">
+          <input type="checkbox" id="sbxConfirmBeforeRunCheck" ${confirmChecked ? "checked" : ""} />
+          <span>Confirm agent runs</span>
+        </label>
+      </div>
+      <textarea id="sbxCodeEditor" class="sandbox-runner-editor" spellcheck="false" aria-label="Sandbox code editor"></textarea>
+      <div class="sandbox-runner-scratch-bar">
+        <span>Ephemeral Thread Scratch (<span class="tabular">${escapeHtml(sandboxRunnerDraft.storageMode.toUpperCase())}</span>): <span class="sandbox-runner-scratch-files" id="sbxScratchFilesLabel">${escapeHtml(scratchText)}</span></span>
+      </div>
+      <div id="sbxOutputContainer">${renderSandboxOutputHtml(curRes)}</div>
+    </div>`;
+
+  const editorEl = viewer.querySelector("#sbxCodeEditor");
+  if (editorEl) {
+    editorEl.value = sandboxRunnerDraft.code;
+    editorEl.oninput = () => {
+      sandboxRunnerDraft.code = editorEl.value;
+    };
+  }
+
+  const langSel = viewer.querySelector("#sbxLangSelect");
+  if (langSel) {
+    langSel.onchange = () => {
+      sandboxRunnerDraft.language = langSel.value === "javascript" ? "javascript" : "python";
+      sandboxRunnerDraft.result = null;
+      renderSandboxArtifactRunner(viewer, artifact);
+    };
+  }
+
+  const applyStarter = starterId => {
+    const found = SANDBOX_STARTER_SNIPPETS.find(s => s.id === starterId);
+    if (!found) return;
+    sandboxRunnerDraft.artifactId = "";
+    sandboxRunnerDraft.language = found.language;
+    sandboxRunnerDraft.code = found.code;
+    sandboxRunnerDraft.title = found.title;
+    sandboxRunnerDraft.result = null;
+    sandboxRunnerDraft.status = "idle";
+    sandboxRunnerDraft.statusText = `Loaded "${found.label}"`;
+    renderSandboxArtifactRunner(viewer, null);
+  };
+
+  const starterSel = viewer.querySelector("#sbxStarterSelect");
+  if (starterSel) {
+    starterSel.onchange = () => {
+      if (starterSel.value) applyStarter(starterSel.value);
+    };
+  }
+  viewer.querySelectorAll("[data-sbx-starter]").forEach(btn => {
+    btn.onclick = () => applyStarter(btn.dataset.sbxStarter);
+  });
+
+  const confirmCheck = viewer.querySelector("#sbxConfirmBeforeRunCheck");
+  if (confirmCheck) {
+    confirmCheck.onchange = () => {
+      saveSandboxAutoRun(!confirmCheck.checked);
+    };
+  }
+
+  const runBtn = viewer.querySelector("#sbxRunBtn");
+  if (runBtn) {
+    runBtn.onclick = async () => {
+      const code = editorEl ? editorEl.value : sandboxRunnerDraft.code;
+      sandboxRunnerDraft.code = code;
+      sandboxRunnerDraft.status = "running";
+      sandboxRunnerDraft.statusText = sandboxRunnerDraft.language === "python" ? "Loading / Running Python..." : "Running JavaScript...";
+      renderSandboxArtifactRunner(viewer, artifact);
+
+      const res = await executeSandboxCode({
+        language: sandboxRunnerDraft.language,
+        code,
+        threadId: activeThreadId,
+        onStatus: st => {
+          sandboxRunnerDraft.status = st.stage === "loading_python" ? "loading" : "running";
+          sandboxRunnerDraft.statusText = st.message || "Running...";
+          const stEl = viewer.querySelector("#sbxRunStatus");
+          if (stEl) {
+            stEl.className = "sandbox-runner-status warn";
+            stEl.textContent = sandboxRunnerDraft.statusText;
+          }
+        },
+      });
+      sandboxRunnerDraft.result = res;
+      sandboxRunnerDraft.status = res.ok ? "ready" : "error";
+      sandboxRunnerDraft.statusText = res.ok ? `Verified · ${res.durationMs}ms` : (res.error || "Runtime error");
+      const latestClient = getSandboxClientState();
+      sandboxRunnerDraft.scratchFiles = latestClient.scratchFiles || [];
+      sandboxRunnerDraft.storageMode = latestClient.storageMode || "opfs";
+      if (tutorArtifactMode === "runner" || (artifact && (artifact.type === "python" || artifact.type === "javascript"))) {
+        renderSandboxArtifactRunner(viewer, artifact);
+      }
+    };
+  }
+
+  const stopBtn = viewer.querySelector("#sbxStopBtn");
+  if (stopBtn) {
+    stopBtn.onclick = () => {
+      stopSandboxExecution();
+      sandboxRunnerDraft.status = "error";
+      sandboxRunnerDraft.statusText = "Stopped by user";
+      renderSandboxArtifactRunner(viewer, artifact);
+    };
+  }
+
+  const resetBtn = viewer.querySelector("#sbxResetScratchBtn");
+  if (resetBtn) {
+    resetBtn.onclick = async () => {
+      const updated = await resetThreadScratch(activeThreadId);
+      sandboxRunnerDraft.scratchFiles = updated.files || [];
+      sandboxRunnerDraft.storageMode = updated.storageMode || "opfs";
+      sandboxRunnerDraft.statusText = "Scratch cleared";
+      renderSandboxArtifactRunner(viewer, artifact);
+      showArtifactBridgeToast("Thread OPFS scratchpad reset ✓");
+    };
+  }
+
+  const saveBtn = viewer.querySelector("#sbxSaveArtifactBtn");
+  if (saveBtn) {
+    saveBtn.onclick = () => {
+      const code = editorEl ? editorEl.value : sandboxRunnerDraft.code;
+      const savedEntry = buildSavedSandboxArtifact({
+        title: sandboxRunnerDraft.title || (artifact?.title ? `${artifact.title} (Verified)` : ""),
+        language: sandboxRunnerDraft.language,
+        code,
+        result: sandboxRunnerDraft.result,
+        threadTitle: activeThread?.title || "Sandbox Runner",
+      });
+      const prevSnapshot = [...loadCustomArtifacts()];
+      const nextCustom = mergeVersionedArtifacts(prevSnapshot, [savedEntry], {
+        sourceLabel: activeThread?.title || "Browser WASM Sandbox",
+        createdAt: todayIso(),
+      });
+      saveCustomArtifacts(nextCustom);
+      tutorArtifactMode = "preview";
+      renderArtifactWorkspace(savedEntry.id);
+      if (tutorLibraryOpen) renderTutorLibraryHub();
+      showTutorUndoBanner({
+        label: `Saved "${savedEntry.title}" to Artifacts`,
+        onUndo: () => {
+          saveCustomArtifacts(prevSnapshot);
+          tutorArtifactMode = "runner";
+          renderArtifactWorkspace();
+        },
+      });
+    };
+  }
+
+  const fixBtn = viewer.querySelector("#sbxAskTutorFixBtn");
+  if (fixBtn) {
+    fixBtn.onclick = () => {
+      const inp = document.getElementById("tutorInputBox");
+      if (!inp) return;
+      const errMsg = curRes?.stderr || curRes?.error || "Unknown error";
+      inp.value = `Please fix this ${sandboxRunnerDraft.language} script error:\n\n\`\`\`${sandboxRunnerDraft.language}\n${sandboxRunnerDraft.code}\n\`\`\`\n\nError:\n\`\`\`text\n${errMsg.slice(0, 1200)}\n\`\`\``;
+      scheduleTutorDynamicUpdate({ immediate: true });
+      inp.focus();
+      if (window.innerWidth <= 1080) setTutorMobilePane("chat");
+    };
+  }
+
+  // Lazy-refresh scratch file list for current thread once when viewing Runner
+  if (sandboxRunnerDraft.loadedThreadId !== activeThreadId) {
+    sandboxRunnerDraft.loadedThreadId = activeThreadId;
+    void listThreadScratchFiles(activeThreadId).then(info => {
+      sandboxRunnerDraft.scratchFiles = info.files || [];
+      sandboxRunnerDraft.storageMode = info.storageMode || "opfs";
+      const lbl = document.getElementById("sbxScratchFilesLabel");
+      if (lbl) {
+        lbl.textContent = sandboxRunnerDraft.scratchFiles.length
+          ? sandboxRunnerDraft.scratchFiles.map(f => `${f.name} (${f.bytes} B)`).join(" · ")
+          : "Empty (/aikb-scratch/" + activeThreadId.slice(0, 18) + ")";
+      }
+    });
+  }
+}
+
 function renderArtifactWorkspace(selectId = "") {
   stopArtifactQuizTimer();
   activeArtifactIframe = null;
@@ -9774,15 +10233,28 @@ function renderArtifactWorkspace(selectId = "") {
   const viewer = document.getElementById("artifactViewerBody");
   const mobTab = document.getElementById("tutorMobileArtTab");
   const removeBtn = document.getElementById("artifactRemoveBtn");
+  const previewBtn = document.getElementById("artModePreviewBtn");
+  const sourceBtn = document.getElementById("artModeSourceBtn");
+  const runnerBtn = document.getElementById("artModeRunnerBtn");
   if (mobTab) mobTab.textContent = artifacts.length ? `Artifacts (${artifacts.length})` : "Artifacts";
+
+  if (previewBtn) previewBtn.classList.toggle("active", tutorArtifactMode === "preview");
+  if (sourceBtn) sourceBtn.classList.toggle("active", tutorArtifactMode === "source");
+  if (runnerBtn) runnerBtn.classList.toggle("active", tutorArtifactMode === "runner");
 
   if (!artifacts.length) {
     if (sel) sel.innerHTML = "<option>No artifacts yet</option>";
     if (verSel) verSel.classList.add("hidden");
     if (removeBtn) removeBtn.classList.add("hidden");
+    if (tutorArtifactMode === "runner") {
+      if (titleEl) titleEl.textContent = sandboxRunnerDraft.title || "Browser WASM Sandbox Runner";
+      if (metaEl) metaEl.textContent = "";
+      if (viewer) renderSandboxArtifactRunner(viewer, null);
+      return;
+    }
     if (titleEl) titleEl.textContent = "No artifact selected";
     if (metaEl) metaEl.textContent = "";
-    if (viewer) viewer.innerHTML = `<div class="meta">Ask the Project Tutor to generate a cheat-sheet, comparison table, interactive quiz, or HTML visualizer.</div>`;
+    if (viewer) viewer.innerHTML = `<div class="meta">Ask the Project Tutor to generate a cheat-sheet, comparison table, interactive quiz, or HTML visualizer — or switch to <strong>Runner</strong> to run Python &amp; JavaScript locally.</div>`;
     return;
   }
 
@@ -9790,6 +10262,10 @@ function renderArtifactWorkspace(selectId = "") {
 
   if (selectId && byId.has(selectId)) {
     tutorActiveArtifactId = selectId;
+    const picked = byId.get(selectId);
+    if ((picked?.type === "python" || picked?.type === "javascript") && tutorArtifactMode === "preview") {
+      tutorArtifactMode = "runner";
+    }
   } else if (!byId.has(tutorActiveArtifactId)) {
     tutorActiveArtifactId = groups[0]?.latest?.id || artifacts[0].id;
   }
@@ -9828,7 +10304,15 @@ function renderArtifactWorkspace(selectId = "") {
     }
   }
 
-  if (titleEl) titleEl.textContent = cur.title;
+  if (previewBtn) previewBtn.classList.toggle("active", tutorArtifactMode === "preview");
+  if (sourceBtn) sourceBtn.classList.toggle("active", tutorArtifactMode === "source");
+  if (runnerBtn) runnerBtn.classList.toggle("active", tutorArtifactMode === "runner");
+
+  if (titleEl) {
+    titleEl.textContent = tutorArtifactMode === "runner" && cur.type !== "python" && cur.type !== "javascript"
+      ? (sandboxRunnerDraft.title || "Browser WASM Sandbox Runner")
+      : cur.title;
+  }
   if (metaEl) {
     const metaText = [
       String(cur.type || "markdown").toUpperCase(),
@@ -9840,16 +10324,20 @@ function renderArtifactWorkspace(selectId = "") {
     metaEl.textContent = metaText;
   }
 
-  document.getElementById("artModePreviewBtn").classList.toggle("active", tutorArtifactMode === "preview");
-  document.getElementById("artModeSourceBtn").classList.toggle("active", tutorArtifactMode === "source");
   if (removeBtn) {
     const isCustomArtifact = loadCustomArtifacts().some(a => a && a.id === cur.id);
     removeBtn.classList.toggle("hidden", !isCustomArtifact);
   }
 
   if (!viewer) return;
+  if (tutorArtifactMode === "runner") {
+    renderSandboxArtifactRunner(viewer, cur);
+    return;
+  }
   if (tutorArtifactMode === "source") {
     viewer.innerHTML = `<pre class="artifact-source-pre"><code>${escapeHtml(cur.content)}</code></pre>`;
+  } else if (cur.type === "python" || cur.type === "javascript") {
+    renderSandboxArtifactRunner(viewer, cur);
   } else if (cur.type === "html" || cur.type === "svg") {
     const nonce = makeThreadUid("art");
     activeArtifactBridgeNonce = nonce;
@@ -9900,6 +10388,7 @@ function removeWorkerThreadsByIds(rawIds = [], { label = "" } = {}) {
   if (!removedThreads.length) return false;
   tutorSteerOpen = false;
   saveProjectThreads(nextThreads, nextActiveId);
+  void removeThreadScratchDirs(removedThreads.map(t => t.id));
   renderTutorAll();
   const undoLabel = label || (removedThreads.length === 1
     ? `Removed worker "${removedThreads[0].title}"`
@@ -10414,7 +10903,7 @@ function renderTutorWaitSteerBanner(thread) {
 
   if (isWaiting) {
     const clar = thread.clarification || {};
-    if (clar.kind === "mcp_write_approval" && clar.pendingToolAction) {
+    if ((clar.kind === "mcp_write_approval" || clar.kind === "client_tool_request") && clar.pendingToolAction) {
       const pending = clar.pendingToolAction;
       mountMcpApprovalEditor(banner, pending, clar, {
         onApprove: args => void resolveMcpToolApproval(thread.id, { approved: true, args }),
@@ -10762,7 +11251,7 @@ function renderTutorConversation() {
         const runningCount = traceEntries.filter(t => t.status === "running" || t.status === "waiting_approval").length;
         const kindsPresent = [...new Set(traceEntries.map(t => t.kind || "kb"))].join(" · ");
         const rowsHtml = traceEntries.map(tr => {
-          const kindCls = ["kb", "workspace", "browser", "mcp"].includes(tr.kind) ? tr.kind : "kb";
+          const kindCls = ["kb", "workspace", "browser", "mcp", "sandbox"].includes(tr.kind) ? tr.kind : "kb";
           const stCls = tr.status === "error" || tr.status === "denied" ? "err" : (tr.status === "running" || tr.status === "waiting_approval" ? "warn" : "hit");
           const stLabel = tr.status === "waiting_approval"
             ? "Approval"
@@ -10777,6 +11266,9 @@ function renderTutorConversation() {
           const slotLabel = tr.slot || tr.slotOrHost || "";
           const stepDetail = tr.summary || tr.detail || "";
           const cites = (tr.citeKeys || []).map(k => `[${escapeHtml(k)}]`).join(" ");
+          const openRunnerBtn = kindCls === "sandbox" || isSandboxTool(stepTitle)
+            ? `<button type="button" class="tutor-trace-open-btn" data-open-runner-call="${escapeHtml(tr.id)}">Open in Runner</button>`
+            : "";
           return `
             <div class="tutor-trace-row">
               <div class="tutor-trace-left">
@@ -10786,7 +11278,10 @@ function renderTutorConversation() {
                 ${stepDetail ? `<span class="meta">${escapeHtml(stepDetail)}</span>` : ""}
                 ${cites ? `<span class="meta tabular">${cites}</span>` : ""}
               </div>
-              <span class="meta-tag ${stCls} tabular">${escapeHtml(stLabel)}</span>
+              <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                ${openRunnerBtn}
+                <span class="meta-tag ${stCls} tabular">${escapeHtml(stLabel)}</span>
+              </div>
             </div>`;
         }).join("");
 
@@ -10855,6 +11350,9 @@ function renderTutorConversation() {
         renderArtifactWorkspace(btn.dataset.artifactId);
         if (window.innerWidth <= 1080) setTutorMobilePane("artifacts");
       };
+    });
+    card.querySelectorAll("[data-open-runner-call]").forEach(btn => {
+      btn.onclick = () => openTraceCallInRunner(btn.dataset.openRunnerCall, msg);
     });
 
     // Inline Edit & Branch UI for user node
@@ -11227,7 +11725,7 @@ function buildBrowserTutorSystemPrompt({ instructions = "", projectMemory = "", 
     parts.push("## Mode: Project Coordinator\nProvide concise SBI PO coaching anchored strictly in retrieved sources with [S1]/[S2] citations.");
   }
   if (preferArtifact) {
-    parts.push("Wrap self-contained deliverables in <kb-artifact title=\"Title\" type=\"markdown\">...</kb-artifact>.");
+    parts.push('Wrap self-contained deliverables in <kb-artifact title="Title" type="markdown|table|html|quiz|python|javascript">...</kb-artifact>.');
   }
   if (Array.isArray(sources) && sources.length) {
     const srcText = sources
@@ -11824,6 +12322,7 @@ async function runBrowserGeminiToolLoop({
   primaryModel = DEFAULT_PRIMARY_TEXT_MODEL,
   fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS,
   workerOffset = 0,
+  threadId = "",
   threadRole = "worker",
   topicScope = "",
   defaultIntent = "tutor",
@@ -11849,7 +12348,8 @@ async function runBrowserGeminiToolLoop({
   const mcpPack = buildMcpGeminiToolDeclarations(mcpConnectors, threadRole);
   const wsDecls = Object.keys(getActiveWorkspaceTokens()).length > 0 ? getWorkspaceToolDeclarations({ includeWrites: true }) : [];
   const webDecls = getWebRunnerToolDeclarations({ includeInteractive: true });
-  const toolDecls = [...getKbToolDeclarations(), ...wsDecls, ...webDecls, ...mcpPack.declarations];
+  const sandboxDecls = getSandboxToolDeclarations();
+  const toolDecls = [...getKbToolDeclarations(), ...wsDecls, ...webDecls, ...sandboxDecls, ...mcpPack.declarations];
   let lastErr = null;
   let completed = false;
   let pausedToolApproval = null;
@@ -11889,6 +12389,7 @@ async function runBrowserGeminiToolLoop({
       let useVertex = false;
       const toolCtx = {
         citedSources: initialSources.map(s => ({ ...s })),
+        threadId: String(threadId || getTutorThreadsState().activeId || ""),
         topicScope: String(topicScope || ""),
         defaultIntent: String(defaultIntent || "tutor"),
         filterEnabled: resolveRoleExecutionRoute(loadRoleRouting(), "filter").enabled,
@@ -11928,6 +12429,8 @@ async function runBrowserGeminiToolLoop({
             const isWsWrite = isWorkspaceWriteTool(fc.name);
             const isWebStep = isWebInteractiveTool(fc.name);
             const isMcpWrite = Boolean(mcpEntry && mcpEntry.accessLevel === "write");
+            const isSandbox = isSandboxTool(fc.name);
+            const requireSandboxConfirm = isSandbox && !loadSandboxAutoRun();
             const dlp = inspectOutboundPayloadDlp(fc.name, fc.args || {});
 
             if (dlp.blocked) {
@@ -11944,7 +12447,7 @@ async function runBrowserGeminiToolLoop({
               });
               onTraceStep?.({
                 id: callId,
-                kind: isWsWrite ? "workspace" : isWebStep ? "browser" : mcpEntry ? "mcp" : "kb",
+                kind: isWsWrite ? "workspace" : isWebStep ? "browser" : isSandbox ? "sandbox" : mcpEntry ? "mcp" : "kb",
                 name: fc.name,
                 slotOrHost: "DLP Guard",
                 detail: dlp.blockReason.slice(0, 120),
@@ -11961,12 +12464,14 @@ async function runBrowserGeminiToolLoop({
               continue;
             }
 
-            if (isWsWrite || isWebStep || isMcpWrite) {
-              const kindTag = isWsWrite ? "workspace" : isWebStep ? "browser" : "mcp";
+            if (isWsWrite || isWebStep || isMcpWrite || requireSandboxConfirm) {
+              const kindTag = isWsWrite ? "workspace" : isWebStep ? "browser" : isSandbox ? "sandbox" : "mcp";
               const layerLbl = isWsWrite
                 ? `Workspace · ${fc.args?.slot || "auto"}`
                 : isWebStep
                 ? "Browser Action"
+                : isSandbox
+                ? (getSandboxLanguageForTool(fc.name) === "javascript" ? "Worker · JavaScript" : "WASM · Python")
                 : `MCP · ${mcpEntry.connector?.name || "Connector"}`;
               onToolEvent?.({
                 id: callId,
@@ -11998,6 +12503,13 @@ async function runBrowserGeminiToolLoop({
                     args: fc.args || {},
                     runtime: "browser",
                   })
+                : isSandbox
+                ? buildSandboxClientToolRequest({
+                    callId,
+                    toolName: fc.name,
+                    args: fc.args || {},
+                    runtime: "browser",
+                  })
                 : buildMcpWriteApprovalRequest({
                     callId,
                     serverId: mcpEntry.connector.id,
@@ -12024,6 +12536,7 @@ async function runBrowserGeminiToolLoop({
                 primaryModel,
                 fallbackModels,
                 workerOffset,
+                threadId: toolCtx.threadId,
                 threadRole,
                 topicScope,
                 defaultIntent,
@@ -12042,13 +12555,15 @@ async function runBrowserGeminiToolLoop({
               break;
             }
 
-            const activeKind = mcpEntry ? "mcp" : isWorkspaceTool(fc.name) ? "workspace" : isWebRunnerTool(fc.name) ? "browser" : "kb";
+            const activeKind = mcpEntry ? "mcp" : isWorkspaceTool(fc.name) ? "workspace" : isWebRunnerTool(fc.name) ? "browser" : isSandbox ? "sandbox" : "kb";
             const startLayerLabel = mcpEntry
               ? `MCP · ${mcpEntry.connector?.name || "Connector"}`
               : isWorkspaceTool(fc.name)
               ? `Workspace · ${fc.args?.slot || "auto"}`
               : isWebRunnerTool(fc.name)
               ? "Browser Extract"
+              : isSandbox
+              ? (getSandboxLanguageForTool(fc.name) === "javascript" ? "Worker · JavaScript" : "WASM · Python")
               : getKbToolLayerHint(fc.name);
             onToolEvent?.({
               id: callId,
@@ -12073,7 +12588,26 @@ async function runBrowserGeminiToolLoop({
               ? await executeBrowserWorkspaceToolCall(fc.name, fc.args, toolCtx)
               : fc.name === "web_browse_extract"
               ? await executeBrowserWebExtractToolCall(fc.args, toolCtx)
+              : isSandbox
+              ? await executeSandboxToolCall(fc.name, fc.args, {
+                  threadId: toolCtx.threadId,
+                  onStatus: st => {
+                    onToolEvent?.({
+                      id: callId,
+                      name: fc.name,
+                      args: fc.args,
+                      status: "running",
+                      summary: st.message || "Running in browser sandbox...",
+                      layerLabel: startLayerLabel,
+                      durationMs: 0,
+                      addedCiteKeys: [],
+                    });
+                  },
+                })
               : await executeBrowserKbTool(fc.name, fc.args, toolCtx);
+            if (isSandbox && exec.sandboxRun) {
+              sandboxRunRecordByCallId.set(callId, exec.sandboxRun);
+            }
             if (Array.isArray(exec.addedSources) && exec.addedSources.length > 0) {
               onSourcesAppend?.(exec.addedSources);
             }
@@ -12284,6 +12818,19 @@ function pollBackgroundJob(threadId, targetNodeId, jobId, endpointBase = "") {
           else renderTutorBatchProgressBar();
           if (applied.completedCleanly) {
             await maybeTriggerDeferredBatchSynthesis(applied.thread);
+          } else if (
+            String(snap.status || "").toLowerCase() === "waiting_approval" &&
+            applied.thread?.clarification?.pendingToolAction?.category === "sandbox" &&
+            loadSandboxAutoRun()
+          ) {
+            const pAction = applied.thread.clarification.pendingToolAction;
+            const apprId = pAction.approvalId || `bg-${cleanJobId}-${pAction.callId || ""}`;
+            if (!sandboxAutoResolvingApprovalIds.has(apprId)) {
+              sandboxAutoResolvingApprovalIds.add(apprId);
+              void resolveMcpToolApproval(threadId, { approved: true, args: pAction.args }).finally(() => {
+                sandboxAutoResolvingApprovalIds.delete(apprId);
+              });
+            }
           }
           resolveWait();
           return;
@@ -12407,8 +12954,8 @@ async function consumeProjectChatSseStream(resp, {
       }
       if (obj.traceStep) onTraceStep?.(obj.traceStep);
       if (obj.sourcesAppend) onSourcesAppend?.(obj.sourcesAppend);
-      if (obj.toolApproval) {
-        pausedToolApproval = obj.toolApproval;
+      if (obj.client_tool_request || obj.toolApproval) {
+        pausedToolApproval = obj.client_tool_request || obj.toolApproval;
         if (
           lastPreviewImage &&
           pausedToolApproval.pendingToolAction?.category === "browser" &&
@@ -12478,7 +13025,12 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
           ? await executeBrowserMcpToolCall(saved.mcpEntry, checked.args, saved.toolCtx)
           : saved.actionCategory === "workspace"
           ? await executeBrowserWorkspaceToolCall(saved.fc.name, checked.args, saved.toolCtx, { confirmed: true })
+          : saved.actionCategory === "sandbox"
+          ? await executeSandboxToolCall(saved.fc.name, checked.args, { threadId: thread.id })
           : await executeBrowserWebStepToolCall(checked.args, saved.toolCtx, { approved: true });
+        if (saved.actionCategory === "sandbox" && execResult.sandboxRun) {
+          sandboxRunRecordByCallId.set(saved.callId, execResult.sandboxRun);
+        }
         if (Array.isArray(execResult.addedSources) && execResult.addedSources.length) {
           const merged = mergeToolSources(targetNode.sources || [], execResult.addedSources);
           targetNode.sources = merged.allSources;
@@ -12557,6 +13109,7 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
         primaryModel: saved.primaryModel,
         fallbackModels: saved.fallbackModels,
         workerOffset: saved.workerOffset,
+        threadId: thread.id,
         threadRole: saved.threadRole,
         topicScope: saved.topicScope,
         defaultIntent: saved.defaultIntent,
@@ -12628,6 +13181,36 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
     return;
   }
 
+  let clientSandboxResult = undefined;
+  if (pending.category === "sandbox" && approved) {
+    const execArgs = args && typeof args === "object" && !Array.isArray(args) ? args : (pending.args || {});
+    const sbxExec = await executeSandboxToolCall(pending.toolName, execArgs, { threadId: thread.id });
+    if (sbxExec.sandboxRun) {
+      sandboxRunRecordByCallId.set(pending.callId || sbxExec.sandboxRun.toolName, sbxExec.sandboxRun);
+    }
+    clientSandboxResult = sbxExec.sandboxRun?.result || sbxExec.toolResult;
+    targetNode.toolCalls = upsertToolCallEvent(targetNode.toolCalls, {
+      id: pending.callId || makeThreadUid("tc"),
+      name: pending.toolName,
+      args: execArgs,
+      status: clientSandboxResult?.ok ? "done" : "error",
+      summary: sbxExec.summary,
+      layerLabel: sbxExec.layerLabel,
+      durationMs: sbxExec.durationMs,
+      addedCiteKeys: [],
+    });
+    targetNode.traceSteps = appendTraceStep(targetNode.traceSteps, {
+      id: pending.callId || makeThreadUid("tr"),
+      kind: "sandbox",
+      name: pending.toolName,
+      slotOrHost: sbxExec.layerLabel,
+      detail: sbxExec.summary,
+      status: clientSandboxResult?.ok ? "done" : "error",
+      durationMs: sbxExec.durationMs,
+      citeKeys: [],
+    });
+  }
+
   // Background Express or Cloudflare Worker Job Resume
   if (pending.mode !== "sse" && (isValidJobId(pending.jobId) || isValidJobId(thread.bgJobId))) {
     const jobId = pending.jobId || thread.bgJobId;
@@ -12656,6 +13239,7 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
           approvalId: pending.approvalId || "",
           approved: Boolean(approved),
           args,
+          ...(clientSandboxResult ? { sandboxResult: clientSandboxResult } : {}),
         }),
       });
       const data = await resp.json().catch(() => ({}));
@@ -12696,6 +13280,7 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
         approvalId: pending.approvalId,
         approved: Boolean(approved),
         args,
+        ...(clientSandboxResult ? { sandboxResult: clientSandboxResult } : {}),
       }),
     });
     if (!resp.ok) {
@@ -12738,6 +13323,12 @@ async function resolveMcpToolApproval(threadId, { approved = false, args = undef
         modelNodeId: targetNode.id,
         pendingToolAction: { ...pausedToolApproval.pendingToolAction, mode: "sse" },
       };
+      if (pausedToolApproval.pendingToolAction.category === "sandbox" && loadSandboxAutoRun()) {
+        tutorThreadAbortMap.delete(thread.id);
+        replaceThreadInCache(thread);
+        void resolveMcpToolApproval(thread.id, { approved: true, args: pausedToolApproval.pendingToolAction.args });
+        return;
+      }
     } else {
       targetNode.text = fullText.trim() || "Tool action completed.";
       ingestModelOutputs(thread, targetNode, { finalizeStatus: true });
@@ -13019,6 +13610,7 @@ async function executeThreadTurn(threadId, opts = {}) {
           primaryModel: roleRoute.primaryModel,
           fallbackModels: roleRoute.fallbackModels,
           workerOffset: Number.isInteger(opts.workerIndex) ? opts.workerIndex : 0,
+          threadId: thread.id,
           threadRole: thread.role,
           topicScope: thread.topicScope || "",
           defaultIntent: thread.role === "coordinator" ? "synth_verify" : "tutor",
@@ -13105,7 +13697,7 @@ async function executeThreadTurn(threadId, opts = {}) {
       });
 
       if (pausedToolApproval?.pendingToolAction) {
-        modelNode.text = fullText.trim() || "Waiting for MCP connector approval...";
+        modelNode.text = fullText.trim() || (pausedToolApproval.pendingToolAction.category === "sandbox" ? "Running browser sandbox check..." : "Waiting for MCP connector approval...");
         modelNode.isStreaming = false;
         thread.status = "waiting";
         thread.clarification = {
@@ -13116,6 +13708,10 @@ async function executeThreadTurn(threadId, opts = {}) {
         tutorThreadAbortMap.delete(thread.id);
         thread.updatedAt = todayIso();
         replaceThreadInCache(thread);
+        if (pausedToolApproval.pendingToolAction.category === "sandbox" && loadSandboxAutoRun()) {
+          void resolveMcpToolApproval(thread.id, { approved: true, args: pausedToolApproval.pendingToolAction.args });
+          return;
+        }
         renderTutorSidebar();
         if (getTutorThreadsState().activeId === thread.id) renderTutorConversation();
         else renderTutorBatchProgressBar();
@@ -13483,6 +14079,7 @@ async function runCoordinatorSynthesis({ batchId = "", goal = "", workerIds = []
           requestedLevel: thinkingLevel,
           primaryModel: coordRoute.primaryModel,
           fallbackModels: coordRoute.fallbackModels,
+          threadId: coord.id,
           defaultIntent: "synth_verify",
           initialSources: packedSynthSources,
           signal: ctrl.signal,
@@ -15112,6 +15709,13 @@ function initAndRenderTutor() {
       tutorArtifactMode = "source";
       renderArtifactWorkspace();
     };
+    const artRunnerBtn = document.getElementById("artModeRunnerBtn");
+    if (artRunnerBtn) {
+      artRunnerBtn.onclick = () => {
+        tutorArtifactMode = "runner";
+        renderArtifactWorkspace();
+      };
+    }
     document.getElementById("artifactCopyBtn").onclick = () => {
       const cur = getAllWorkspaceArtifacts().find(a => a.id === tutorActiveArtifactId);
       if (cur) copyText(cur.content, document.getElementById("artifactCopyBtn"));
@@ -15573,6 +16177,22 @@ async function refreshTasksData() {
         }
       } catch {}
     }
+    if (endpoints.outboxUrl) {
+      try {
+        const ob = await edgeFetchJson(`${endpoints.outboxUrl}?status=active`);
+        if (ob.ok && Array.isArray(ob.data?.items)) {
+          edgeOutboxItems = ob.data.items.map(item => normalizeOutboxItem(item));
+        }
+      } catch {}
+    }
+    if (endpoints.followupsUrl) {
+      try {
+        const fu = await edgeFetchJson(`${endpoints.followupsUrl}?status=all`);
+        if (fu.ok && Array.isArray(fu.data?.followups)) {
+          edgeFollowups = fu.data.followups.map(f => normalizeFollowupItem(f));
+        }
+      } catch {}
+    }
     if (endpoints.quotaUrl) {
       try {
         const qt = await edgeFetchJson(endpoints.quotaUrl);
@@ -15592,6 +16212,30 @@ async function refreshTasksData() {
   }
   tasksServerJobs = collected;
   renderTasksView();
+}
+
+async function refreshTasksOutbox() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.outboxUrl) return;
+  try {
+    const ob = await edgeFetchJson(`${endpoints.outboxUrl}?status=active`);
+    if (ob.ok && Array.isArray(ob.data?.items)) {
+      edgeOutboxItems = ob.data.items.map(item => normalizeOutboxItem(item));
+      if (activeMode === "tasks") renderTasksView();
+    }
+  } catch {}
+}
+
+async function refreshTasksFollowups() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.followupsUrl) return;
+  try {
+    const fu = await edgeFetchJson(`${endpoints.followupsUrl}?status=all`);
+    if (fu.ok && Array.isArray(fu.data?.followups)) {
+      edgeFollowups = fu.data.followups.map(f => normalizeFollowupItem(f));
+      if (activeMode === "tasks") renderTasksView();
+    }
+  } catch {}
 }
 
 function renderTasksView() {
@@ -15706,8 +16350,10 @@ function renderTasksView() {
     if (el) el.classList.toggle("hidden", !visible);
   };
   showBlock("tasksApprovalBlock", tasksFilterMode === "all" || tasksFilterMode === "waiting_approval");
+  showBlock("tasksOutboxBlock", tasksFilterMode === "all" || tasksFilterMode === "done");
   showBlock("tasksJobsBlock", tasksFilterMode === "all" || tasksFilterMode === "running" || tasksFilterMode === "done");
   showBlock("tasksScheduledBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
+  showBlock("tasksFollowupsBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
   showBlock("tasksAlertsBlock", tasksFilterMode === "all");
 
   // 1. Pending Approvals
@@ -15736,7 +16382,7 @@ function renderTasksView() {
         const body = document.createElement("div");
         card.appendChild(body);
         const clar = th.clarification || {};
-        if (clar.kind === "mcp_write_approval" && clar.pendingToolAction) {
+        if ((clar.kind === "mcp_write_approval" || clar.kind === "client_tool_request") && clar.pendingToolAction) {
           mountMcpApprovalEditor(body, clar.pendingToolAction, clar, {
             onApprove: args => void resolveMcpToolApproval(th.id, { approved: true, args }),
             onDeny: () => void resolveMcpToolApproval(th.id, { approved: false }),
@@ -15783,7 +16429,7 @@ function renderTasksView() {
           const det = document.createElement("details");
           det.className = "tutor-trace-drawer";
           const rows = j.traceSteps.map(tr => {
-            const kindCls = ["kb", "workspace", "browser", "mcp"].includes(tr.kind) ? tr.kind : "kb";
+            const kindCls = ["kb", "workspace", "browser", "mcp", "sandbox"].includes(tr.kind) ? tr.kind : "kb";
             const stepName = tr.toolName || tr.name || "step";
             const stepSlot = tr.slot || tr.slotOrHost || "";
             return `
@@ -15908,7 +16554,223 @@ function renderTasksView() {
       });
     }
   }
+
+  // 5. Deliverables Outbox
+  const outboxRoot = document.getElementById("tasksOutboxList");
+  const outboxCountLbl = document.getElementById("tasksOutboxCountLabel");
+  const outboxClearBtn = document.getElementById("tasksOutboxClearBtn");
+  const activeOutbox = (Array.isArray(edgeOutboxItems) ? edgeOutboxItems : []).filter(item => item.status !== "dismissed");
+  const unreadOutboxCount = activeOutbox.filter(item => item.status === "unread").length;
+  if (outboxCountLbl) {
+    outboxCountLbl.textContent = activeOutbox.length
+      ? `(${unreadOutboxCount} unread · ${activeOutbox.length} active)`
+      : "";
+  }
+  if (outboxClearBtn) {
+    outboxClearBtn.disabled = !isEdgeAuthActive() || !activeOutbox.length;
+  }
+  if (outboxRoot) {
+    outboxRoot.innerHTML = "";
+    if (!isEdgeAuthActive()) {
+      outboxRoot.innerHTML = `<div class="card meta">Sign in via top-right <strong>Sign In</strong> to view deliverables queued by background workers, routines, and follow-ups.</div>`;
+    } else if (!activeOutbox.length) {
+      outboxRoot.innerHTML = `<div class="card meta">Deliverables Outbox is clear. Finished background study briefs, post-approval outputs, and follow-ups appear here.</div>`;
+    } else {
+      const endpoints = getUnifiedEdgeEndpoints();
+      activeOutbox.slice(0, 20).forEach(item => {
+        const card = document.createElement("div");
+        card.className = `card duet-outbox-card${item.status === "unread" ? " unread" : ""}`;
+        const timeStr = formatNotificationTimeLabel(item.createdAt) || String(item.createdAt || "").slice(0, 16).replace("T", " ");
+        const showPreview = item.contentPreview && item.contentPreview.trim() && item.contentPreview.trim() !== item.summary.trim();
+        const artifactHtml = Array.isArray(item.artifacts) && item.artifacts.length
+          ? `<div class="duet-card-meta-line">${item.artifacts.map(a => `<span class="meta-tag">${escapeHtml(a.title || a.type || "Artifact")}</span>`).join("")}</div>`
+          : "";
+        card.innerHTML = `
+          <div class="row" style="align-items:flex-start;">
+            <div style="flex:1;min-width:220px;">
+              <strong>${escapeHtml(item.title || "Study Deliverable")}</strong>
+              <div class="duet-card-meta-line tabular">
+                <span class="duet-status-text ${item.status === "unread" ? "ok" : ""}">${item.status === "unread" ? "UNREAD" : "READ"}</span>
+                · ${escapeHtml(String(item.kind || "study").toUpperCase())}
+                ${item.priority === "urgent" ? ` · <span class="duet-status-text warn">URGENT</span>` : ""}
+                ${timeStr ? ` · ${escapeHtml(timeStr)}` : ""}
+              </div>
+              ${item.summary ? `<div class="meta" style="margin-top:5px;">${escapeHtml(item.summary)}</div>` : ""}
+              ${showPreview ? `<div class="duet-outbox-preview">${escapeHtml(item.contentPreview)}</div>` : ""}
+              ${artifactHtml}
+            </div>
+            <div class="btns" data-role="actions"></div>
+          </div>`;
+        const actions = card.querySelector('[data-role="actions"]');
+        if (item.status === "unread" && endpoints?.outboxReadUrl) {
+          const readBtn = document.createElement("button");
+          readBtn.type = "button";
+          readBtn.className = "batch-btn";
+          readBtn.textContent = "Mark Read";
+          readBtn.onclick = async () => {
+            const res = await edgeFetchJson(endpoints.outboxReadUrl(item.id), { method: "POST" });
+            if (res.ok) {
+              edgeOutboxItems = edgeOutboxItems.map(x => (x.id === item.id ? { ...x, status: "read", readAt: res.data?.readAt || new Date().toISOString() } : x));
+              renderTasksView();
+            }
+          };
+          actions.appendChild(readBtn);
+        }
+        if (item.threadId) {
+          const openBtn = document.createElement("button");
+          openBtn.type = "button";
+          openBtn.className = "batch-btn";
+          openBtn.textContent = "Open Thread";
+          openBtn.onclick = () => openThreadInProjectMode(item.threadId);
+          actions.appendChild(openBtn);
+        }
+        if (endpoints?.outboxDismissUrl) {
+          const dismissBtn = document.createElement("button");
+          dismissBtn.type = "button";
+          dismissBtn.className = "rec-btn";
+          dismissBtn.textContent = "Dismiss";
+          dismissBtn.onclick = async () => {
+            const res = await edgeFetchJson(endpoints.outboxDismissUrl(item.id), { method: "POST" });
+            if (res.ok) {
+              edgeOutboxItems = edgeOutboxItems.filter(x => x.id !== item.id);
+              renderTasksView();
+            }
+          };
+          actions.appendChild(dismissBtn);
+        }
+        outboxRoot.appendChild(card);
+      });
+    }
+  }
+
+  // 6. Proactive Agent Follow-Ups
+  const fuRoot = document.getElementById("tasksFollowupsList");
+  const fuForm = document.getElementById("tasksFollowupForm");
+  const fuToggleBtn = document.getElementById("tasksFollowupToggleBtn");
+  if (fuForm) fuForm.classList.toggle("hidden", !tasksFollowupFormOpen);
+  if (fuToggleBtn) fuToggleBtn.setAttribute("aria-expanded", tasksFollowupFormOpen ? "true" : "false");
+  if (fuRoot) {
+    fuRoot.innerHTML = "";
+    const sortedFollowups = [...(Array.isArray(edgeFollowups) ? edgeFollowups : [])]
+      .sort((a, b) => {
+        const rank = s => (s === "running" ? 0 : s === "pending" ? 1 : 2);
+        const diff = rank(a.status) - rank(b.status);
+        return diff !== 0 ? diff : Number(a.dueAtMs || 0) - Number(b.dueAtMs || 0);
+      });
+    if (!isEdgeAuthActive()) {
+      fuRoot.innerHTML = `<div class="card meta">Sign in to schedule or cancel autonomous agent follow-ups.</div>`;
+    } else if (!sortedFollowups.length) {
+      fuRoot.innerHTML = `<div class="card meta">No agent follow-ups scheduled. Click <strong>+ Schedule Follow-Up</strong> or let the tutor schedule a proactive check-in.</div>`;
+    } else {
+      const endpoints = getUnifiedEdgeEndpoints();
+      sortedFollowups.slice(0, 15).forEach(fu => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const dueStr = new Date(Number(fu.dueAtMs || Date.now())).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+        const st = String(fu.status || "pending").toLowerCase();
+        const stCls = st === "pending" ? "warn" : st === "running" || st === "completed" ? "ok" : "";
+        card.innerHTML = `
+          <div class="row" style="align-items:flex-start;">
+            <div style="flex:1;min-width:220px;">
+              <strong>${escapeHtml(fu.reason || "Proactive Agent Check-In")}</strong>
+              <div class="duet-card-meta-line tabular">
+                <span class="duet-status-text ${stCls}">${escapeHtml(st.toUpperCase())}</span>
+                · Role: ${escapeHtml(fu.targetRole || "coordinator")}
+                · Due ${escapeHtml(dueStr)}
+              </div>
+              ${fu.prompt ? `<div class="meta" style="margin-top:4px;">${escapeHtml(fu.prompt)}</div>` : ""}
+            </div>
+            <div class="btns" data-role="actions"></div>
+          </div>`;
+        const actions = card.querySelector('[data-role="actions"]');
+        if (fu.threadId) {
+          const openBtn = document.createElement("button");
+          openBtn.type = "button";
+          openBtn.className = "batch-btn";
+          openBtn.textContent = "Open Thread";
+          openBtn.onclick = () => openThreadInProjectMode(fu.threadId);
+          actions.appendChild(openBtn);
+        }
+        if (st === "pending" && endpoints?.followupDeleteUrl) {
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "rec-btn";
+          cancelBtn.textContent = "Cancel";
+          cancelBtn.onclick = async () => {
+            const res = await edgeFetchJson(endpoints.followupDeleteUrl(fu.id), { method: "DELETE" });
+            if (res.ok) {
+              edgeFollowups = edgeFollowups.map(x => (x.id === fu.id ? { ...x, status: "cancelled" } : x));
+              renderTasksView();
+            }
+          };
+          actions.appendChild(cancelBtn);
+        }
+        fuRoot.appendChild(card);
+      });
+    }
+  }
+
   renderMorningBriefCard("tasks");
+}
+
+function setTasksFollowupNotice(msg = "", kind = "info") {
+  const el = document.getElementById("tasksFollowupNotice");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+async function submitTasksFollowupForm() {
+  if (!isEdgeAuthActive()) {
+    setTasksFollowupNotice("Sign in first to schedule agent follow-ups.", "err");
+    openAuthWorkspaceModal();
+    return;
+  }
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.followupsUrl) {
+    setTasksFollowupNotice("Follow-up API unavailable in file:// preview.", "err");
+    return;
+  }
+  const reason = document.getElementById("tasksFollowupReasonInput")?.value.trim() || "Scheduled proactive check-in";
+  const delayMinutes = Math.max(1, Math.min(10080, Number.parseInt(document.getElementById("tasksFollowupDelayInput")?.value || "60", 10) || 60));
+  const targetRole = document.getElementById("tasksFollowupRoleSelect")?.value || "coordinator";
+  const prompt = document.getElementById("tasksFollowupPromptInput")?.value.trim() || "";
+  if (!prompt) {
+    setTasksFollowupNotice("Follow-up agent prompt is required.", "err");
+    return;
+  }
+  setTasksFollowupNotice("Scheduling follow-up...", "info");
+  try {
+    const activeThreadId = getTutorThreadsState()?.activeId || "thread-coordinator";
+    const res = await edgeFetchJson(endpoints.followupsUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        threadId: activeThreadId,
+        targetRole,
+        delayMinutes,
+        reason,
+        prompt,
+      }),
+    });
+    if (!res.ok || !res.data?.followup) {
+      throw new Error(res.data?.error || `HTTP ${res.status}`);
+    }
+    const created = normalizeFollowupItem(res.data.followup);
+    edgeFollowups = [created, ...edgeFollowups.filter(f => f.id !== created.id)];
+    document.getElementById("tasksFollowupReasonInput").value = "";
+    document.getElementById("tasksFollowupPromptInput").value = "";
+    tasksFollowupFormOpen = false;
+    setTasksFollowupNotice("", "info");
+    renderTasksView();
+  } catch (err) {
+    setTasksFollowupNotice(err?.message || "Failed to schedule follow-up.", "err");
+  }
 }
 
 function initAndRenderTasks() {
@@ -15928,6 +16790,38 @@ function initAndRenderTasks() {
     const refreshBtn = document.getElementById("tasksRefreshBtn");
     if (refreshBtn) {
       refreshBtn.onclick = () => void refreshTasksData();
+    }
+    const outboxClearBtn = document.getElementById("tasksOutboxClearBtn");
+    if (outboxClearBtn) {
+      outboxClearBtn.onclick = async () => {
+        const endpoints = getUnifiedEdgeEndpoints();
+        if (!isEdgeAuthActive() || !endpoints?.outboxClearUrl) return;
+        const res = await edgeFetchJson(endpoints.outboxClearUrl, { method: "POST" });
+        if (res.ok) {
+          edgeOutboxItems = [];
+          renderTasksView();
+        }
+      };
+    }
+    const fuToggleBtn = document.getElementById("tasksFollowupToggleBtn");
+    if (fuToggleBtn) {
+      fuToggleBtn.onclick = () => {
+        tasksFollowupFormOpen = !tasksFollowupFormOpen;
+        setTasksFollowupNotice("");
+        renderTasksView();
+      };
+    }
+    const fuCancelBtn = document.getElementById("tasksFollowupCancelBtn");
+    if (fuCancelBtn) {
+      fuCancelBtn.onclick = () => {
+        tasksFollowupFormOpen = false;
+        setTasksFollowupNotice("");
+        renderTasksView();
+      };
+    }
+    const fuSubmitBtn = document.getElementById("tasksFollowupSubmitBtn");
+    if (fuSubmitBtn) {
+      fuSubmitBtn.onclick = () => void submitTasksFollowupForm();
     }
   }
   renderTasksView();
@@ -16360,6 +17254,10 @@ function initAuthWorkspaceModalListeners() {
   bindClick("authPushEnableBtn", () => void enableWebPushAlerts());
   bindClick("authPushTestBtn", () => void testWebPushAlert());
   bindClick("authPushDisableBtn", () => void disableWebPushAlerts());
+  bindClick("nodePairBtn", () => void pairCompanionNode());
+  bindClick("nodeRenewBtn", () => void renewCompanionNode());
+  bindClick("nodeRevokeBtn", () => void revokeCompanionNode());
+  bindClick("nodeCmdValidateBtn", () => void validateCompanionNodeCmd());
 
   const bindEnter = (id, fn) => {
     const el = document.getElementById(id);
@@ -16373,6 +17271,7 @@ function initAuthWorkspaceModalListeners() {
   };
   bindEnter("authBootConfirmInput", () => void submitEdgeBootstrap());
   bindEnter("authLoginPasscodeInput", () => void submitEdgeLogin());
+  bindEnter("nodeCmdValidateInput", () => void validateCompanionNodeCmd());
 
   const saveUrlBtn = document.getElementById("authSaveWorkerUrlBtn");
   const clearUrlBtn = document.getElementById("authClearWorkerUrlBtn");
@@ -16404,6 +17303,171 @@ function initAuthWorkspaceModalListeners() {
     renderMorningBriefCard("tutor");
     renderMorningBriefCard("tasks");
   });
+}
+
+function setNodeLeaseNotice(msg = "", kind = "info") {
+  const el = document.getElementById("nodeLeaseNotice");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+function renderCompanionNodePanel() {
+  const badge = document.getElementById("nodeLeaseBadge");
+  const statusLine = document.getElementById("nodeLeaseStatusLine");
+  const renewBtn = document.getElementById("nodeRenewBtn");
+  const revokeBtn = document.getElementById("nodeRevokeBtn");
+  const pairBtn = document.getElementById("nodePairBtn");
+  const nameInput = document.getElementById("nodePairNameInput");
+  const platformSelect = document.getElementById("nodePairPlatformSelect");
+
+  const node = edgeLocalNodeState?.node || null;
+  const lease = edgeLocalNodeState?.lease || { valid: false, status: "unpaired", remainingMs: 0 };
+  const st = String(lease.status || "unpaired").toLowerCase();
+
+  if (badge) {
+    badge.textContent = st === "lease_expired" ? "EXPIRED" : st.toUpperCase();
+    badge.className = st === "active" ? "meta-tag ok" : st === "revoked" || st === "lease_expired" ? "meta-tag warn" : "meta-tag";
+  }
+
+  if (statusLine) {
+    if (!isEdgeAuthActive()) {
+      statusLine.textContent = "Sign in above to manage companion node leases and validate commands.";
+    } else if (!node) {
+      statusLine.textContent = "No companion node paired yet.";
+    } else if (st === "active") {
+      const minsLeft = Math.max(0, Math.round(Number(lease.remainingMs || 0) / 60_000));
+      const hrs = Math.floor(minsLeft / 60);
+      const mins = minsLeft % 60;
+      statusLine.textContent = `${node.nodeName} (${node.platform}) · ${node.nodeId} · ${hrs}h ${mins}m remaining`;
+    } else {
+      statusLine.textContent = `${node.nodeName} (${node.platform}) · ${lease.reason || st}`;
+    }
+  }
+
+  if (nameInput && node?.nodeName && !nameInput.value && document.activeElement !== nameInput) {
+    nameInput.value = node.nodeName;
+  }
+  if (platformSelect && node?.platform && document.activeElement !== platformSelect) {
+    platformSelect.value = node.platform;
+  }
+
+  const hasNode = Boolean(isEdgeAuthActive() && node);
+  if (pairBtn) pairBtn.disabled = false;
+  if (renewBtn) renewBtn.classList.toggle("hidden", !hasNode || st === "revoked");
+  if (revokeBtn) revokeBtn.classList.toggle("hidden", !hasNode || st === "revoked");
+}
+
+async function refreshCompanionNodeStatus() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.nodeStatusUrl) {
+    edgeLocalNodeState = { node: null, lease: null };
+    renderCompanionNodePanel();
+    return;
+  }
+  try {
+    const res = await edgeFetchJson(endpoints.nodeStatusUrl);
+    if (res.ok && res.data?.ok) {
+      edgeLocalNodeState = { node: res.data.node || null, lease: res.data.lease || null };
+      renderCompanionNodePanel();
+    }
+  } catch {}
+}
+
+async function pairCompanionNode() {
+  if (!isEdgeAuthActive()) {
+    setNodeLeaseNotice("Sign in to your workspace first before pairing a companion node lease.", "err");
+    return;
+  }
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.nodePairUrl) return;
+  const nodeName = document.getElementById("nodePairNameInput")?.value.trim() || "Study Laptop";
+  const platform = document.getElementById("nodePairPlatformSelect")?.value || "darwin";
+  setNodeLeaseNotice("Pairing 18-hour lease...", "info");
+  try {
+    const res = await edgeFetchJson(endpoints.nodePairUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeName, platform }),
+    });
+    if (!res.ok || !res.data?.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    edgeLocalNodeState = { node: res.data.node || null, lease: res.data.lease || null };
+    setNodeLeaseNotice(`Paired "${nodeName}" for 18 hours.`, "ok");
+    renderCompanionNodePanel();
+  } catch (err) {
+    setNodeLeaseNotice(err?.message || "Failed to pair companion node.", "err");
+  }
+}
+
+async function renewCompanionNode() {
+  if (!isEdgeAuthActive()) return;
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.nodeRenewUrl) return;
+  const nodeId = edgeLocalNodeState?.node?.nodeId || "";
+  setNodeLeaseNotice("Renewing 18-hour lease...", "info");
+  try {
+    const res = await edgeFetchJson(endpoints.nodeRenewUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId }),
+    });
+    if (!res.ok || !res.data?.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    edgeLocalNodeState = { node: res.data.node || null, lease: res.data.lease || null };
+    setNodeLeaseNotice("Companion node lease renewed for another 18 hours.", "ok");
+    renderCompanionNodePanel();
+  } catch (err) {
+    setNodeLeaseNotice(err?.message || "Failed to renew lease.", "err");
+  }
+}
+
+async function revokeCompanionNode() {
+  if (!isEdgeAuthActive()) return;
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.nodeRevokeUrl) return;
+  const nodeId = edgeLocalNodeState?.node?.nodeId || "";
+  try {
+    const res = await edgeFetchJson(endpoints.nodeRevokeUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId }),
+    });
+    if (!res.ok || !res.data?.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    await refreshCompanionNodeStatus();
+    setNodeLeaseNotice("Companion node lease revoked. Re-pair to re-authorize.", "info");
+  } catch (err) {
+    setNodeLeaseNotice(err?.message || "Failed to revoke lease.", "err");
+  }
+}
+
+async function validateCompanionNodeCmd() {
+  if (!isEdgeAuthActive()) {
+    setNodeLeaseNotice("Sign in first to validate commands against the companion node allowlist.", "err");
+    return;
+  }
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!endpoints?.nodeValidateUrl) return;
+  const cmd = document.getElementById("nodeCmdValidateInput")?.value.trim() || "";
+  if (!cmd) {
+    setNodeLeaseNotice("Enter a shell command to check against the companion allowlist.", "err");
+    return;
+  }
+  try {
+    const res = await edgeFetchJson(endpoints.nodeValidateUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command: cmd }),
+    });
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    const safe = Boolean(res.data?.safe);
+    setNodeLeaseNotice(res.data?.reason || (safe ? "Approved command." : "Blocked or requires confirmation."), safe ? "ok" : "err");
+  } catch (err) {
+    setNodeLeaseNotice(err?.message || "Command validation failed.", "err");
+  }
 }
 
 // =========================================================================
