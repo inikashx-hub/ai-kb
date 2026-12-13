@@ -149,6 +149,15 @@ import {
   parseInitializeProtocolProfile,
   shouldSkipInitializePerCall,
 } from "../../web/lib/mcp-protocol-core.mjs";
+import {
+  HARD_BLOCK_CATEGORIES,
+  appendStandingRuleAuditEntry,
+  evaluateStandingRules,
+  normalizeStandingRule,
+  normalizeStandingRuleAuditLog,
+  summarizeStandingRulesMetrics,
+  validateStandingRuleCandidate,
+} from "../../web/lib/standing-rules-core.mjs";
 
 const DEFAULT_PRIMARY_TEXT_MODEL = "gemini-4-hydrogen";
 const DEFAULT_FALLBACK_TEXT_MODELS = [
@@ -1411,6 +1420,187 @@ export class WorkspaceDO {
     return normalized;
   }
 
+  listStandingRules() {
+    try {
+      const parsed = JSON.parse(this.getMeta("standingRulesJson", "[]"));
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map((r) => normalizeStandingRule(r)).slice(0, 80);
+    } catch {
+      return [];
+    }
+  }
+
+  saveStandingRules(rules = [], nowIso = new Date().toISOString()) {
+    const nowMs = Date.now();
+    const normalized = Array.isArray(rules)
+      ? rules
+          .filter((r) => r && typeof r === "object")
+          .map((r) => normalizeStandingRule(r, nowMs))
+          .filter((r) => validateStandingRuleCandidate(r).ok)
+          .slice(0, 80)
+      : [];
+    this.setMeta("standingRulesJson", JSON.stringify(normalized), nowIso);
+    return normalized;
+  }
+
+  getStandingRuleAuditLog() {
+    try {
+      return normalizeStandingRuleAuditLog(JSON.parse(this.getMeta("standingRuleAuditJson", "[]")));
+    } catch {
+      return [];
+    }
+  }
+
+  getStandingRulesSnapshot(nowMs = Date.now()) {
+    const rules = this.listStandingRules();
+    const auditLog = this.getStandingRuleAuditLog();
+    return {
+      rules,
+      auditLog: auditLog.slice().reverse(),
+      hardBlockedCategories: HARD_BLOCK_CATEGORIES,
+      metrics: summarizeStandingRulesMetrics(rules, auditLog, nowMs),
+    };
+  }
+
+  upsertStandingRule(input = {}, meta = {}) {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const checked = validateStandingRuleCandidate(input, meta);
+    if (!checked.ok) {
+      return {
+        ok: false,
+        hardBlocked: Boolean(checked.hardBlocked),
+        category: checked.category || "",
+        error: checked.error || "Invalid Standing Rule.",
+      };
+    }
+    const existing = this.listStandingRules();
+    const idx = existing.findIndex((r) => r.id === checked.rule.id);
+    let next;
+    if (idx >= 0) {
+      next = [...existing];
+      next[idx] = {
+        ...existing[idx],
+        ...checked.rule,
+        hitCount: existing[idx].hitCount || 0,
+        lastMatchedAt: existing[idx].lastMatchedAt || "",
+        createdAt: existing[idx].createdAt || checked.rule.createdAt,
+        updatedAt: nowIso,
+      };
+    } else {
+      next = [checked.rule, ...existing].slice(0, 80);
+    }
+    const saved = this.saveStandingRules(next, nowIso);
+    const rule = saved.find((r) => r.id === checked.rule.id) || checked.rule;
+    this.bumpRevision(nowIso);
+    this.broadcast({ type: "standing_rules_updated" });
+    return {
+      ok: true,
+      rule,
+      ...this.getStandingRulesSnapshot(nowMs),
+    };
+  }
+
+  toggleStandingRule(ruleId = "", patch = {}) {
+    const cleanId = String(ruleId || "").trim();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const existing = this.listStandingRules();
+    const idx = existing.findIndex((r) => r.id === cleanId);
+    if (idx < 0) return { ok: false, status: 404, error: "Standing rule not found." };
+    const cur = existing[idx];
+    const updatedCandidate = {
+      ...cur,
+      ...(typeof patch.enabled === "boolean" ? { enabled: patch.enabled } : {}),
+      ...(typeof patch.label === "string" && patch.label.trim() ? { label: patch.label.trim().slice(0, 140) } : {}),
+      ...(typeof patch.ttlMode === "string" ? { ttlMode: patch.ttlMode } : {}),
+      updatedAt: nowIso,
+    };
+    const checked = validateStandingRuleCandidate(updatedCandidate);
+    if (!checked.ok) {
+      return { ok: false, status: checked.hardBlocked ? 403 : 400, error: checked.error };
+    }
+    const next = [...existing];
+    next[idx] = {
+      ...cur,
+      ...checked.rule,
+      hitCount: cur.hitCount || 0,
+      lastMatchedAt: cur.lastMatchedAt || "",
+      createdAt: cur.createdAt,
+      updatedAt: nowIso,
+    };
+    this.saveStandingRules(next, nowIso);
+    this.bumpRevision(nowIso);
+    this.broadcast({ type: "standing_rules_updated" });
+    return {
+      ok: true,
+      rule: next[idx],
+      ...this.getStandingRulesSnapshot(nowMs),
+    };
+  }
+
+  deleteStandingRule(ruleId = "") {
+    const cleanId = String(ruleId || "").trim();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const existing = this.listStandingRules();
+    const next = existing.filter((r) => r.id !== cleanId);
+    if (next.length === existing.length) {
+      return { ok: false, status: 404, error: "Standing rule not found." };
+    }
+    this.saveStandingRules(next, nowIso);
+    this.bumpRevision(nowIso);
+    this.broadcast({ type: "standing_rules_updated" });
+    return {
+      ok: true,
+      deleted: true,
+      ...this.getStandingRulesSnapshot(nowMs),
+    };
+  }
+
+  recordStandingRuleDecision(entry = {}, nowMs = Date.now()) {
+    const nowIso = new Date(nowMs).toISOString();
+    if (entry.decision === "auto_approved" && entry.ruleId) {
+      const rules = this.listStandingRules();
+      const idx = rules.findIndex((r) => r.id === entry.ruleId);
+      if (idx >= 0) {
+        const nextRules = [...rules];
+        nextRules[idx] = {
+          ...rules[idx],
+          hitCount: (Number(rules[idx].hitCount) || 0) + 1,
+          lastMatchedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        this.saveStandingRules(nextRules, nowIso);
+      }
+    }
+    const nextAudit = appendStandingRuleAuditEntry(this.getStandingRuleAuditLog(), entry, nowMs);
+    this.setMeta("standingRuleAuditJson", JSON.stringify(nextAudit), nowIso);
+    this.broadcast({ type: "standing_rules_updated" });
+    return nextAudit;
+  }
+
+  evaluateStandingRuleForTool({
+    toolName = "",
+    args = {},
+    connectorId = "",
+    workspaceSlot = "",
+    taintedReasons = [],
+    meta = {},
+    nowMs = Date.now(),
+  } = {}) {
+    return evaluateStandingRules({
+      toolName,
+      args,
+      connectorId,
+      workspaceSlot,
+      taintedReasons,
+      rules: this.listStandingRules(),
+      meta,
+      nowMs,
+    });
+  }
+
   broadcast(eventObj, excludeClientId = "") {
     const sockets = typeof this.ctx.getWebSockets === "function" ? this.ctx.getWebSockets() : [];
     const payload = JSON.stringify(eventObj);
@@ -1819,6 +2009,7 @@ export class WorkspaceDO {
       instructions: this.getMeta("instructions", ""),
       projectMemory: this.getMeta("projectMemory", ""),
       memoryEntries: this.getMemoryEntries(),
+      standingRules: this.getStandingRulesSnapshot(),
       pinnedIds: Array.isArray(pinnedIds) ? pinnedIds : [],
       roleRouting,
       btwEphemeral: this.getMeta("btwEphemeral", "0") === "1",
@@ -4628,8 +4819,10 @@ export class WorkspaceDO {
           name: fc.name,
           args: finalArgs,
           status: rawRes?.isError ? "error" : "done",
-          summary: `${connectorRow.name}: ${tool.name} [${citeKey}]${inboundScan.flagged ? " (sanitized)" : ""}`,
-          layerLabel: `MCP · ${connectorRow.name}`,
+          summary: decisionOverride?.standingRule
+            ? `Auto-approved (${decisionOverride.standingRule.label}): ${connectorRow.name} · ${tool.name} [${citeKey}]`
+            : `${connectorRow.name}: ${tool.name} [${citeKey}]${inboundScan.flagged ? " (sanitized)" : ""}`,
+          layerLabel: decisionOverride?.standingRule ? "Standing Rule · Auto-Approved" : `MCP · ${connectorRow.name}`,
           durationMs: Date.now() - t0,
           addedCiteKeys: [citeKey],
         });
@@ -4748,8 +4941,10 @@ export class WorkspaceDO {
           name: fc.name,
           args: finalArgs,
           status: exec.toolResult?.error ? "error" : "done",
-          summary: exec.summary,
-          layerLabel: exec.layerLabel,
+          summary: decisionOverride?.standingRule
+            ? `Auto-approved (${decisionOverride.standingRule.label}): ${exec.summary}`
+            : exec.summary,
+          layerLabel: decisionOverride?.standingRule ? "Standing Rule · Auto-Approved" : exec.layerLabel,
           durationMs: exec.durationMs || (Date.now() - t0),
           addedCiteKeys: (exec.addedSources || []).map((s) => s.citeKey).filter(Boolean),
         });
@@ -4953,8 +5148,10 @@ export class WorkspaceDO {
             name: fc.name,
             args: finalArgs,
             status: takeoverPaused ? "waiting_approval" : "done",
-            summary: `Browser ${stepRes.action || "step"}: ${String(stepRes.title || stepRes.url || "").slice(0, 32)}`,
-            layerLabel: "Companion · Browser",
+            summary: decisionOverride?.standingRule
+              ? `Auto-approved (${decisionOverride.standingRule.label}): Browser ${stepRes.action || "step"}`
+              : `Browser ${stepRes.action || "step"}: ${String(stepRes.title || stepRes.url || "").slice(0, 32)}`,
+            layerLabel: decisionOverride?.standingRule ? "Standing Rule · Auto-Approved" : "Companion · Browser",
             durationMs: Date.now() - t0,
             addedCiteKeys: cited.addedSources.map((s) => s.citeKey).filter(Boolean),
           });
@@ -5063,6 +5260,7 @@ export class WorkspaceDO {
         const canInlineClientSandbox = !isFirstResumed && sandboxTier0Eligible && Boolean(sandboxAutoRun) && this.hasOpenBrowserClient();
         const sandboxRequiresBrowserHitl = sandboxTier0Eligible && !canInlineClientSandbox;
 
+        let autoApproveDecision = null;
         if (!isFirstResumed && !isVm && (isMcpWrite || isWsWrite || isWebWrite || sandboxRequiresBrowserHitl)) {
           const callId = fc.id || makeUid("tc");
           const preDlp = inspectOutboundPayloadDlp(fc.name, fc.args || {});
@@ -5086,11 +5284,17 @@ export class WorkspaceDO {
             });
             continue;
           }
-          const approvalId = makeUid("appr");
+
+          let approvalId = makeUid("appr");
           let pendingAction;
           let waitLayer = "";
           let waitSummary = "";
+          let wsSlotForRule = "";
+          let ruleMeta = { rawToolName: fc.name };
+          let connectorIdForRule = "";
           if (isMcpWrite) {
+            connectorIdForRule = entry.connectorRow.id;
+            ruleMeta = { rawToolName: entry.tool.name, description: entry.tool.description || "" };
             pendingAction = {
               approvalId,
               callId,
@@ -5117,6 +5321,7 @@ export class WorkspaceDO {
               runtime: "worker",
             });
             pendingAction = reqObj.pendingToolAction;
+            wsSlotForRule = pendingAction.slot || "";
             waitLayer = `Workspace Write · ${pendingAction.slotLabel}`;
             waitSummary = `Awaiting Workspace approval: ${pendingAction.slotLabel} · ${fc.name}`;
           } else if (isWebWrite) {
@@ -5144,69 +5349,113 @@ export class WorkspaceDO {
             waitLayer = lang === "python" ? "WASM · Python" : "Worker · JavaScript";
             waitSummary = `Running ${lang === "python" ? "Python (WASM)" : "JS (Worker)"} in browser sandbox...`;
           }
-          if (preDlp.requiresConsent) {
+
+          const standing = this.evaluateStandingRuleForTool({
+            toolName: fc.name,
+            args: fc.args || {},
+            connectorId: connectorIdForRule,
+            workspaceSlot: wsSlotForRule,
+            taintedReasons: turnTaintedReasons,
+            meta: ruleMeta,
+          });
+          if (standing.taintedSuspended && standing.suspendedRule) {
+            this.recordStandingRuleDecision({
+              decision: "suspended_taint",
+              ruleId: standing.suspendedRule.id,
+              ruleLabel: standing.suspendedRule.label,
+              toolName: fc.name,
+              summary: standing.reason.slice(0, 180),
+              threadId,
+              runtime: "worker",
+            });
+          }
+          if (standing.decision === "auto_approve" && !preDlp.requiresConsent) {
+            this.recordStandingRuleDecision({
+              decision: "auto_approved",
+              ruleId: standing.matchedRule.id,
+              ruleLabel: standing.matchedRule.label,
+              toolName: fc.name,
+              summary: pendingAction.summary || fc.name,
+              threadId,
+              runtime: "worker",
+            });
+            autoApproveDecision = { approved: true, standingRule: standing.matchedRule };
+          } else {
+            if (preDlp.requiresConsent) {
+              pendingAction = {
+                ...pendingAction,
+                riskLevel: preDlp.riskLevel || "high",
+                dlpWarning: preDlp.warningSummary,
+                dlpFindings: preDlp.findings,
+              };
+            }
+            const canPromote = Boolean(standing?.promotionEligible !== false) && !standing?.hardBlocked && !preDlp.requiresConsent;
             pendingAction = {
               ...pendingAction,
-              riskLevel: preDlp.riskLevel || "high",
-              dlpWarning: preDlp.warningSummary,
-              dlpFindings: preDlp.findings,
+              promotionEligible: canPromote,
+              hardBlocked: Boolean(standing?.hardBlocked),
+              hardBlockCategory: standing?.hardBlockCategory || "",
+              hardBlockCategoryLabel: standing?.hardBlockCategoryLabel || "",
+              hardBlockReason: standing?.hardBlocked ? standing.reason : "",
+              taintSuspendedRule: standing?.taintedSuspended ? standing.suspendedRule : null,
+              taintSuspendedReason: standing?.taintedSuspended ? standing.reason : "",
             };
-          }
 
-          upsertToolRecord({
-            id: callId,
-            name: fc.name,
-            args: fc.args,
-            status: "waiting_approval",
-            summary: waitSummary,
-            layerLabel: waitLayer,
-            durationMs: 0,
-            addedCiteKeys: [],
-          });
-          await this.pauseWorkerJobForApproval({
-            jobId,
-            threadId,
-            targetNodeId,
-            meta: lastMeta,
-            toolCalls: records,
-            addedSources: sources,
-            pendingAction,
-            pausedState: {
-              kind,
+            upsertToolRecord({
+              id: callId,
+              name: fc.name,
+              args: fc.args,
+              status: "waiting_approval",
+              summary: waitSummary,
+              layerLabel: waitLayer,
+              durationMs: 0,
+              addedCiteKeys: [],
+            });
+            await this.pauseWorkerJobForApproval({
+              jobId,
               threadId,
               targetNodeId,
-              primaryModel,
-              fallbackModels,
-              requestedLevel,
-              workerOffset,
-              systemInstruction,
-              threadRole,
-              topicScope: toolCtx.topicScope,
-              filterEnabled: toolCtx.filterEnabled,
-              enableTools: enableTools !== false,
-              allowedConnectors: scopedTools.scope,
-              taintedReasons: turnTaintedReasons,
-              citedSources: toolCtx.citedSources,
-              recentCallSignatures: repeatDetector.getHistory(),
-              loopContents: activeContents,
-              pendingCall: fc,
-              remainingCalls: callsList.slice(i + 1),
-              completedResponseParts: responseParts,
+              meta: lastMeta,
               toolCalls: records,
-              traceSteps: traces,
               addedSources: sources,
-              round: curRound,
-              maxRounds,
-              sliceRounds: effectiveSliceRounds,
-              sandboxMode: normalizedSandboxMode,
-              sandboxAutoRun: Boolean(sandboxAutoRun),
-              sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
-              preferredRuntime,
-              isAutonomous,
-              runId: activeRunId,
-            },
-          });
-          return { paused: true };
+              pendingAction,
+              pausedState: {
+                kind,
+                threadId,
+                targetNodeId,
+                primaryModel,
+                fallbackModels,
+                requestedLevel,
+                workerOffset,
+                systemInstruction,
+                threadRole,
+                topicScope: toolCtx.topicScope,
+                filterEnabled: toolCtx.filterEnabled,
+                enableTools: enableTools !== false,
+                allowedConnectors: scopedTools.scope,
+                taintedReasons: turnTaintedReasons,
+                citedSources: toolCtx.citedSources,
+                recentCallSignatures: repeatDetector.getHistory(),
+                loopContents: activeContents,
+                pendingCall: fc,
+                remainingCalls: callsList.slice(i + 1),
+                completedResponseParts: responseParts,
+                toolCalls: records,
+                traceSteps: traces,
+                addedSources: sources,
+                round: curRound,
+                maxRounds,
+                sliceRounds: effectiveSliceRounds,
+                sandboxMode: normalizedSandboxMode,
+                sandboxAutoRun: Boolean(sandboxAutoRun),
+                sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
+                preferredRuntime,
+                isAutonomous,
+                runId: activeRunId,
+              },
+            });
+            return { paused: true };
+          }
         }
 
         let inlineClientDecision = isFirstResumed ? firstDecision : null;
@@ -5357,7 +5606,7 @@ export class WorkspaceDO {
           outPart = await runSingleKbCall(fc);
           this.appendDurableRunStep(activeRunId, { round: curRound, kind: "kb", toolName: fc.name, status: "done", summary: fc.name });
         } else if (isWorkspaceTool(fc.name) || fc.name === "web_browse_extract" || isWebInteractiveTool(fc.name)) {
-          const webOut = await runSingleWorkspaceOrWebCall(fc, isFirstResumed ? firstDecision : null);
+          const webOut = await runSingleWorkspaceOrWebCall(fc, isFirstResumed ? firstDecision : autoApproveDecision);
           outPart = webOut.responsePart;
           takeoverPaused = webOut.takeoverPaused || null;
           this.appendDurableRunStep(activeRunId, {
@@ -5368,7 +5617,7 @@ export class WorkspaceDO {
             summary: fc.name,
           });
         } else {
-          outPart = await runSingleMcpCall(fc, isFirstResumed ? firstDecision : null);
+          outPart = await runSingleMcpCall(fc, isFirstResumed ? firstDecision : autoApproveDecision);
           this.appendDurableRunStep(activeRunId, { round: curRound, kind: "mcp", toolName: fc.name, status: "done", summary: fc.name });
         }
         responseParts.push(outPart);
@@ -6398,6 +6647,10 @@ export class WorkspaceDO {
       if (typeof body.instructions === "string") this.setMeta("instructions", body.instructions.slice(0, 8000), nowIso);
       if (typeof body.projectMemory === "string") this.setMeta("projectMemory", body.projectMemory.slice(0, 6000), nowIso);
       if (Array.isArray(body.memoryEntries)) this.saveMemoryEntries(body.memoryEntries, nowIso);
+      if (Array.isArray(body.standingRules)) this.saveStandingRules(body.standingRules, nowIso);
+      if (Array.isArray(body.standingRuleAudit)) {
+        this.setMeta("standingRuleAuditJson", JSON.stringify(normalizeStandingRuleAuditLog(body.standingRuleAudit)), nowIso);
+      }
       if (Array.isArray(body.pinnedIds)) this.setMeta("pinnedIds", JSON.stringify(body.pinnedIds.slice(0, 40)), nowIso);
       if (body.roleRouting && typeof body.roleRouting === "object") this.setMeta("roleRouting", JSON.stringify(body.roleRouting), nowIso);
       if (typeof body.btwEphemeral === "boolean") this.setMeta("btwEphemeral", body.btwEphemeral ? "1" : "0", nowIso);
@@ -7162,6 +7415,50 @@ export class WorkspaceDO {
       } catch (err) {
         return jsonRes({ error: String(err?.message || "MCP tool execution failed") }, 400);
       }
+    }
+
+    // Standing Rules & Hard-Block Routes
+    if (pathname === "/api/edge/standing-rules" && request.method === "GET") {
+      return jsonRes({ ok: true, runtime: "worker", ...this.getStandingRulesSnapshot() });
+    }
+
+    if (pathname === "/api/edge/standing-rules" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const out = this.upsertStandingRule(body, body?.meta || {});
+      if (!out.ok) {
+        return jsonRes(out, out.hardBlocked ? 403 : 400);
+      }
+      return jsonRes(out, 201);
+    }
+
+    const standingRuleIdMatch = pathname.match(/^\/api\/edge\/standing-rules\/([a-zA-Z0-9_-]{3,48})$/);
+    if (standingRuleIdMatch && request.method === "PUT") {
+      const body = await request.json().catch(() => ({}));
+      const out = this.toggleStandingRule(standingRuleIdMatch[1], body);
+      if (!out.ok) {
+        return jsonRes(out, out.status || 400);
+      }
+      return jsonRes(out);
+    }
+    if (standingRuleIdMatch && request.method === "DELETE") {
+      const out = this.deleteStandingRule(standingRuleIdMatch[1]);
+      if (!out.ok) {
+        return jsonRes(out, out.status || 404);
+      }
+      return jsonRes(out);
+    }
+
+    if (pathname === "/api/edge/standing-rules/evaluate" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const evaluation = this.evaluateStandingRuleForTool({
+        toolName: String(body?.toolName || ""),
+        args: body?.args && typeof body.args === "object" ? body.args : {},
+        connectorId: String(body?.connectorId || ""),
+        workspaceSlot: String(body?.workspaceSlot || ""),
+        taintedReasons: Array.isArray(body?.taintedReasons) ? body.taintedReasons : [],
+        meta: body?.meta && typeof body.meta === "object" ? body.meta : {},
+      });
+      return jsonRes({ ok: true, evaluation });
     }
 
     // Duet Unified Rolling Quota Summary

@@ -2052,4 +2052,95 @@ test("Worker 1 DO: MCP 2026-07-28 stateless discovery, AttestMCP extension-polic
   assert.equal(workerCancelledTask, "edge-task-cancel-1");
 });
 
+test("Worker 1 Durable Object enforces Standing Rules CRUD, hard-block 403, and taint suspension", async () => {
+  const { env } = createTestHarness();
+  const authHdr = {
+    Authorization: "Bearer ws-secret-9999",
+    "Content-Type": "application/json",
+  };
 
+  // 1. Hard-blocked external_send rejected 403
+  const blockedRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/standing-rules", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        toolName: "ws_gmail_send_draft",
+        category: "workspace",
+        workspaceSlot: "misc",
+      }),
+    }),
+    env
+  );
+  assert.equal(blockedRes.status, 403);
+  const blockedJson = await blockedRes.json();
+  assert.equal(blockedJson.hardBlocked, true);
+
+  // 2. Scoped rule creation succeeds 201
+  const createRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/standing-rules", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        label: "WASM Python Auto-Run",
+        category: "sandbox",
+        toolName: "wasm_run_python",
+        predicates: { language: "python", maxTimeoutMs: 10000 },
+        ttlMode: "permanent",
+      }),
+    }),
+    env
+  );
+  assert.equal(createRes.status, 201);
+  const created = await createRes.json();
+  const ruleId = created.rule.id;
+
+  // 3. Evaluate clean vs tainted turn
+  const cleanEval = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/standing-rules/evaluate", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({
+          toolName: "wasm_run_python",
+          args: { code: "print(1+1)", timeoutMs: 4000 },
+          taintedReasons: [],
+        }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(cleanEval.evaluation.decision, "auto_approve");
+
+  const taintedEval = await (
+    await worker.fetch(
+      new Request("https://ai-kb.inikashx.workers.dev/api/edge/standing-rules/evaluate", {
+        method: "POST",
+        headers: authHdr,
+        body: JSON.stringify({
+          toolName: "wasm_run_python",
+          args: { code: "print(1+1)", timeoutMs: 4000 },
+          taintedReasons: ["mcp_untrusted_source"],
+        }),
+      }),
+      env
+    )
+  ).json();
+  assert.equal(taintedEval.evaluation.decision, "require_hitl");
+  assert.equal(taintedEval.evaluation.taintedSuspended, true);
+
+  // 4. getFullState includes standingRules & DELETE revokes
+  const fullState = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", { headers: authHdr }), env)
+  ).json();
+  assert.equal(fullState.standingRules.rules.length, 1);
+
+  const delRes = await worker.fetch(
+    new Request(`https://ai-kb.inikashx.workers.dev/api/edge/standing-rules/${encodeURIComponent(ruleId)}`, {
+      method: "DELETE",
+      headers: authHdr,
+    }),
+    env
+  );
+  assert.equal(delRes.status, 200);
+});

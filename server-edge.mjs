@@ -57,6 +57,16 @@ import {
   runHistoricalReplayCheck,
 } from './web/lib/proactivity-core.mjs';
 
+import {
+  HARD_BLOCK_CATEGORIES,
+  appendStandingRuleAuditEntry,
+  evaluateStandingRules,
+  normalizeStandingRule,
+  normalizeStandingRuleAuditLog,
+  summarizeStandingRulesMetrics,
+  validateStandingRuleCandidate,
+} from './web/lib/standing-rules-core.mjs';
+
 import { isValidAgentRunId } from './server-runs.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
 
@@ -312,6 +322,187 @@ export function createLocalEdgeRouter({
     const next = [norm, ...getProactiveAuditLog()].slice(0, 40);
     setMeta('proactiveAuditLogJson', JSON.stringify(next), nowIso);
     return { entry: norm, auditLog: next };
+  };
+
+  const listStandingRules = () => {
+    try {
+      const parsed = JSON.parse(getMeta('standingRulesJson', '[]'));
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .map(r => normalizeStandingRule(r))
+        .filter(r => validateStandingRuleCandidate(r).ok)
+        .slice(0, 80);
+    } catch {
+      return [];
+    }
+  };
+
+  const saveStandingRules = (rules = [], nowIso = new Date().toISOString()) => {
+    const clean = (Array.isArray(rules) ? rules : [])
+      .map(r => normalizeStandingRule(r))
+      .filter(r => validateStandingRuleCandidate(r).ok)
+      .slice(0, 80);
+    setMeta('standingRulesJson', JSON.stringify(clean), nowIso);
+    return clean;
+  };
+
+  const getStandingRuleAuditLog = () => {
+    try {
+      const parsed = JSON.parse(getMeta('standingRuleAuditJson', '[]'));
+      return normalizeStandingRuleAuditLog(parsed);
+    } catch {
+      return [];
+    }
+  };
+
+  const getStandingRulesSnapshot = (nowMs = Date.now()) => {
+    const rules = listStandingRules();
+    const auditLog = getStandingRuleAuditLog();
+    return {
+      rules,
+      auditLog,
+      metrics: summarizeStandingRulesMetrics(rules, auditLog, nowMs),
+      hardBlockCategories: HARD_BLOCK_CATEGORIES,
+    };
+  };
+
+  const upsertStandingRule = (input = {}, meta = {}) => {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const checked = validateStandingRuleCandidate(input, meta);
+    if (!checked.ok) {
+      return {
+        ok: false,
+        hardBlocked: Boolean(checked.hardBlocked),
+        category: checked.category || '',
+        error: checked.error || 'Invalid Standing Rule.',
+      };
+    }
+    const existing = listStandingRules();
+    const idx = existing.findIndex(r => r.id === checked.rule.id);
+    let next;
+    if (idx >= 0) {
+      next = [...existing];
+      next[idx] = {
+        ...existing[idx],
+        ...checked.rule,
+        hitCount: existing[idx].hitCount || 0,
+        lastMatchedAt: existing[idx].lastMatchedAt || '',
+        createdAt: existing[idx].createdAt || checked.rule.createdAt,
+        updatedAt: nowIso,
+      };
+    } else {
+      next = [checked.rule, ...existing].slice(0, 80);
+    }
+    const saved = saveStandingRules(next, nowIso);
+    const rule = saved.find(r => r.id === checked.rule.id) || checked.rule;
+    bumpRevision(nowIso);
+    emitBroadcast({ type: 'standing_rules_updated' });
+    return {
+      ok: true,
+      rule,
+      ...getStandingRulesSnapshot(nowMs),
+    };
+  };
+
+  const toggleStandingRule = (ruleId = '', patch = {}) => {
+    const cleanId = String(ruleId || '').trim();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const existing = listStandingRules();
+    const idx = existing.findIndex(r => r.id === cleanId);
+    if (idx < 0) return { ok: false, status: 404, error: 'Standing rule not found.' };
+    const cur = existing[idx];
+    const updatedCandidate = {
+      ...cur,
+      ...(typeof patch.enabled === 'boolean' ? { enabled: patch.enabled } : {}),
+      ...(typeof patch.label === 'string' && patch.label.trim() ? { label: patch.label.trim().slice(0, 140) } : {}),
+      ...(typeof patch.ttlMode === 'string' ? { ttlMode: patch.ttlMode } : {}),
+      updatedAt: nowIso,
+    };
+    const checked = validateStandingRuleCandidate(updatedCandidate);
+    if (!checked.ok) {
+      return { ok: false, status: checked.hardBlocked ? 403 : 400, error: checked.error };
+    }
+    const next = [...existing];
+    next[idx] = {
+      ...cur,
+      ...checked.rule,
+      hitCount: cur.hitCount || 0,
+      lastMatchedAt: cur.lastMatchedAt || '',
+      createdAt: cur.createdAt,
+      updatedAt: nowIso,
+    };
+    saveStandingRules(next, nowIso);
+    bumpRevision(nowIso);
+    emitBroadcast({ type: 'standing_rules_updated' });
+    return {
+      ok: true,
+      rule: next[idx],
+      ...getStandingRulesSnapshot(nowMs),
+    };
+  };
+
+  const deleteStandingRule = (ruleId = '') => {
+    const cleanId = String(ruleId || '').trim();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const existing = listStandingRules();
+    const next = existing.filter(r => r.id !== cleanId);
+    if (next.length === existing.length) {
+      return { ok: false, status: 404, error: 'Standing rule not found.' };
+    }
+    saveStandingRules(next, nowIso);
+    bumpRevision(nowIso);
+    emitBroadcast({ type: 'standing_rules_updated' });
+    return {
+      ok: true,
+      deleted: true,
+      ...getStandingRulesSnapshot(nowMs),
+    };
+  };
+
+  const recordStandingRuleDecision = (entry = {}, nowMs = Date.now()) => {
+    const nowIso = new Date(nowMs).toISOString();
+    if (entry.decision === 'auto_approved' && entry.ruleId) {
+      const rules = listStandingRules();
+      const idx = rules.findIndex(r => r.id === entry.ruleId);
+      if (idx >= 0) {
+        const nextRules = [...rules];
+        nextRules[idx] = {
+          ...rules[idx],
+          hitCount: (Number(rules[idx].hitCount) || 0) + 1,
+          lastMatchedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        saveStandingRules(nextRules, nowIso);
+      }
+    }
+    const nextAudit = appendStandingRuleAuditEntry(getStandingRuleAuditLog(), entry, nowMs);
+    setMeta('standingRuleAuditJson', JSON.stringify(nextAudit), nowIso);
+    emitBroadcast({ type: 'standing_rules_updated' });
+    return nextAudit;
+  };
+
+  const evaluateStandingRuleForTool = ({
+    toolName = '',
+    args = {},
+    connectorId = '',
+    workspaceSlot = '',
+    taintedReasons = [],
+    meta = {},
+    nowMs = Date.now(),
+  } = {}) => {
+    return evaluateStandingRules({
+      toolName,
+      args,
+      connectorId,
+      workspaceSlot,
+      taintedReasons,
+      rules: listStandingRules(),
+      meta,
+      nowMs,
+    });
   };
 
   const getSigningSecret = () => {
@@ -1104,6 +1295,7 @@ export function createLocalEdgeRouter({
         intentions: getProspectiveIntentions(),
         auditLog: getProactiveAuditLog(),
       },
+      standingRules: getStandingRulesSnapshot(),
       vaultConnected: false,
     };
   };
@@ -1464,6 +1656,10 @@ export function createLocalEdgeRouter({
     if (typeof body.btwEphemeral === 'boolean') setMeta('btwEphemeral', body.btwEphemeral ? '1' : '0', nowIso);
     if (typeof body.activeThreadId === 'string') setMeta('activeThreadId', body.activeThreadId.slice(0, 80), nowIso);
     if (Array.isArray(body.customNotes)) setMeta('customNotes', JSON.stringify(body.customNotes.slice(0, 40)), nowIso);
+    if (Array.isArray(body.standingRules)) saveStandingRules(body.standingRules, nowIso);
+    if (Array.isArray(body.standingRuleAudit)) {
+      setMeta('standingRuleAuditJson', JSON.stringify(normalizeStandingRuleAuditLog(body.standingRuleAudit)), nowIso);
+    }
 
     if (Array.isArray(body.threads)) {
       const incoming = body.threads.slice(0, 24);
@@ -1990,6 +2186,49 @@ export function createLocalEdgeRouter({
     res.json({ ok: true, evaluation, calibration, auditLog });
   });
 
+  router.get('/standing-rules', requireAuth, (_req, res) => {
+    res.json({ ok: true, ...getStandingRulesSnapshot() });
+  });
+
+  router.post('/standing-rules', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const out = upsertStandingRule(body, body.meta || {});
+    if (!out.ok) {
+      return res.status(out.hardBlocked ? 403 : 400).json(out);
+    }
+    return res.status(201).json(out);
+  });
+
+  router.put('/standing-rules/:id', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const out = toggleStandingRule(req.params.id, body);
+    if (!out.ok) {
+      return res.status(out.status || 400).json(out);
+    }
+    return res.json(out);
+  });
+
+  router.delete('/standing-rules/:id', requireAuth, (req, res) => {
+    const out = deleteStandingRule(req.params.id);
+    if (!out.ok) {
+      return res.status(out.status || 404).json(out);
+    }
+    return res.json(out);
+  });
+
+  router.post('/standing-rules/evaluate', requireAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const evaluation = evaluateStandingRuleForTool({
+      toolName: String(body.toolName || ''),
+      args: body.args && typeof body.args === 'object' ? body.args : {},
+      connectorId: String(body.connectorId || ''),
+      workspaceSlot: String(body.workspaceSlot || ''),
+      taintedReasons: Array.isArray(body.taintedReasons) ? body.taintedReasons : [],
+      meta: body.meta && typeof body.meta === 'object' ? body.meta : {},
+    });
+    res.json({ ok: true, evaluation });
+  });
+
   let schedulerTimer = null;
   if (startScheduler) {
     schedulerTimer = setInterval(() => {
@@ -2057,6 +2296,14 @@ export function createLocalEdgeRouter({
     recordQuotaUsage,
     consumeWsTicket,
     emitBroadcast,
+    listStandingRules,
+    getStandingRuleAuditLog,
+    getStandingRulesSnapshot,
+    upsertStandingRule,
+    toggleStandingRule,
+    deleteStandingRule,
+    recordStandingRuleDecision,
+    evaluateStandingRuleForTool,
     getScheduleDigest: () => {
       const row = db.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
       try { return row ? JSON.parse(row.content) : null; } catch { return null; }

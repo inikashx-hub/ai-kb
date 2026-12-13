@@ -1364,6 +1364,20 @@ export function ensureThreadSchema(rawThread, opts = {}) {
       ...(pta.riskLevel ? { riskLevel: String(pta.riskLevel).slice(0, 24) } : {}),
       ...(pta.dlpWarning ? { dlpWarning: String(pta.dlpWarning).slice(0, 400) } : {}),
       ...(Array.isArray(pta.dlpFindings) ? { dlpFindings: pta.dlpFindings.slice(0, 12) } : {}),
+      ...(typeof pta.promotionEligible === "boolean" ? { promotionEligible: pta.promotionEligible } : {}),
+      ...(pta.hardBlocked ? { hardBlocked: true } : {}),
+      ...(pta.hardBlockCategory ? { hardBlockCategory: String(pta.hardBlockCategory).slice(0, 40) } : {}),
+      ...(pta.hardBlockCategoryLabel ? { hardBlockCategoryLabel: String(pta.hardBlockCategoryLabel).slice(0, 80) } : {}),
+      ...(pta.hardBlockReason ? { hardBlockReason: String(pta.hardBlockReason).slice(0, 320) } : {}),
+      ...(pta.taintSuspendedRule && typeof pta.taintSuspendedRule === "object"
+        ? {
+            taintSuspendedRule: {
+              id: String(pta.taintSuspendedRule.id || "").slice(0, 48),
+              label: String(pta.taintSuspendedRule.label || "").slice(0, 140),
+            },
+          }
+        : {}),
+      ...(pta.taintSuspendedReason ? { taintSuspendedReason: String(pta.taintSuspendedReason).slice(0, 320) } : {}),
       ...(safePreview ? { previewImage: safePreview } : {}),
     };
   }
@@ -3919,6 +3933,9 @@ export function resolveEdgeApiEndpoints(rawRelayUrl = "", locationOrigin = "") {
     outboxItemUrl: id => `${origin}/api/edge/outbox/${encodeURIComponent(String(id || ""))}`,
     followupsUrl: `${origin}/api/edge/followups`,
     followupItemUrl: id => `${origin}/api/edge/followups/${encodeURIComponent(String(id || ""))}`,
+    standingRulesUrl: `${origin}/api/edge/standing-rules`,
+    standingRuleItemUrl: id => `${origin}/api/edge/standing-rules/${encodeURIComponent(String(id || ""))}`,
+    standingRulesEvaluateUrl: `${origin}/api/edge/standing-rules/evaluate`,
     nodeStatusUrl: `${origin}/api/node/status`,
     nodePairUrl: `${origin}/api/node/pair`,
     nodeRenewUrl: `${origin}/api/node/renew-lease`,

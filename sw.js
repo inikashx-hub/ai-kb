@@ -1,4 +1,4 @@
-const CACHE_VERSION = "ai-kb-duet-v7";
+const CACHE_VERSION = "ai-kb-duet-v8";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -11,6 +11,7 @@ const PRECACHE_URLS = [
   "/web/lib/calc-core.mjs",
   "/web/lib/kb-tools-core.mjs",
   "/web/lib/mcp-core.mjs",
+  "/web/lib/standing-rules-core.mjs",
   "/web/lib/workspace-core.mjs",
   "/web/lib/web-runner-core.mjs",
   "/web/lib/sandbox-core.mjs",

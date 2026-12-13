@@ -138,6 +138,9 @@ import {
   scanAndSanitizeInboundContent,
   shouldRunOutOfBandAudit,
 } from './web/lib/security-core.mjs';
+import {
+  evaluateStandingRules,
+} from './web/lib/standing-rules-core.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -642,19 +645,59 @@ async function sanitizeExpressInboundToolText({
   };
 }
 
-function attachDlpConsentToApproval(approval, dlp) {
-  if (!approval || !dlp?.requiresConsent) return approval;
+function attachStandingRuleMetaToApproval(approval, standing, dlp, safeMcp) {
+  if (!approval) return approval;
   const pa = approval.pendingToolAction || {};
+  const canPromote =
+    Boolean(standing?.promotionEligible !== false) &&
+    !standing?.hardBlocked &&
+    !dlp?.requiresConsent &&
+    !safeMcp?.requireHitl;
+  let detail = approval.detail || '';
+  if (standing?.taintedSuspended && standing?.reason) {
+    detail = `[Standing Rule Paused (Taint): ${standing.reason}] · ${detail}`.slice(0, 360);
+  } else if (standing?.hardBlocked && standing?.reason) {
+    detail = `[Hard-Blocked Category: ${standing.hardBlockCategoryLabel || standing.hardBlockCategory}] · ${detail}`.slice(0, 360);
+  }
   return {
     ...approval,
-    detail: `[DLP Warning: ${dlp.warningSummary}] · ${approval.detail || ''}`.slice(0, 360),
+    detail,
     pendingToolAction: {
       ...pa,
-      riskLevel: dlp.riskLevel || 'high',
-      dlpWarning: dlp.warningSummary,
-      dlpFindings: dlp.findings,
+      promotionEligible: canPromote,
+      hardBlocked: Boolean(standing?.hardBlocked),
+      hardBlockCategory: standing?.hardBlockCategory || '',
+      hardBlockCategoryLabel: standing?.hardBlockCategoryLabel || '',
+      hardBlockReason: standing?.hardBlocked ? standing.reason : '',
+      taintSuspendedRule: standing?.taintedSuspended ? standing.suspendedRule : null,
+      taintSuspendedReason: standing?.taintedSuspended ? standing.reason : '',
     },
   };
+}
+
+function evaluateToolStandingRule(toolName, args, toolCtx, { connectorId = '', workspaceSlot = '', meta = {} } = {}) {
+  const rules = localEdge?.listStandingRules?.() || [];
+  const standing = evaluateStandingRules({
+    toolName,
+    args,
+    connectorId,
+    workspaceSlot,
+    taintedReasons: toolCtx?.taintedReasons || [],
+    rules,
+    meta,
+  });
+  if (standing.taintedSuspended && standing.suspendedRule) {
+    localEdge?.recordStandingRuleDecision?.({
+      decision: 'suspended_taint',
+      ruleId: standing.suspendedRule.id,
+      ruleLabel: standing.suspendedRule.label,
+      toolName,
+      summary: standing.reason.slice(0, 180),
+      threadId: toolCtx?.threadId || '',
+      runtime: 'express',
+    });
+  }
+  return standing;
 }
 
 function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
@@ -703,18 +746,47 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
     };
   }
   if (mcpEntry && mcpEntry.accessLevel === 'write') {
-    const approval = attachDlpConsentToApproval(
-      buildMcpWriteApprovalRequest({
-        callId,
-        serverId: mcpEntry.connector.id,
-        serverName: mcpEntry.connector.name,
+    const standing = evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
+      connectorId: mcpEntry.connector.id,
+      meta: { rawToolName: mcpEntry.tool.name, description: mcpEntry.tool.description || '' },
+    });
+    if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl) {
+      localEdge?.recordStandingRuleDecision?.({
+        decision: 'auto_approved',
+        ruleId: standing.matchedRule.id,
+        ruleLabel: standing.matchedRule.label,
         toolName: fc.name,
-        rawToolName: mcpEntry.tool.name,
-        args: fc.args,
-        inputSchema: mcpEntry.tool.inputSchema || null,
+        summary: `${mcpEntry.connector.name} · ${mcpEntry.tool.name}`,
+        threadId: toolCtx?.threadId || '',
         runtime: 'express',
-      }),
-      dlp
+      });
+      return {
+        requiresApproval: false,
+        autoApprovedByRule: standing.matchedRule,
+        mcpEntry,
+        dlp,
+        callId,
+        eventSummary: `Auto-Approved (${standing.matchedRule.label}): ${mcpEntry.tool.name}`,
+        layerLabel: 'Standing Rule · Auto-Approved',
+      };
+    }
+    const approval = attachStandingRuleMetaToApproval(
+      attachDlpConsentToApproval(
+        buildMcpWriteApprovalRequest({
+          callId,
+          serverId: mcpEntry.connector.id,
+          serverName: mcpEntry.connector.name,
+          toolName: fc.name,
+          rawToolName: mcpEntry.tool.name,
+          args: fc.args,
+          inputSchema: mcpEntry.tool.inputSchema || null,
+          runtime: 'express',
+        }),
+        dlp
+      ),
+      standing,
+      dlp,
+      safeMcp
     );
     return {
       requiresApproval: true,
@@ -740,7 +812,36 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       topicScope: toolCtx?.topicScope || '',
       runtime: 'express',
     });
-    const approval = attachDlpConsentToApproval(rawApproval, dlp);
+    const standing = evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
+      workspaceSlot: rawApproval?.pendingToolAction?.slot || '',
+      meta: { rawToolName: fc.name },
+    });
+    if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl) {
+      localEdge?.recordStandingRuleDecision?.({
+        decision: 'auto_approved',
+        ruleId: standing.matchedRule.id,
+        ruleLabel: standing.matchedRule.label,
+        toolName: fc.name,
+        summary: `${rawApproval?.pendingToolAction?.slotLabel || 'Workspace'} · ${fc.name}`,
+        threadId: toolCtx?.threadId || '',
+        runtime: 'express',
+      });
+      return {
+        requiresApproval: false,
+        autoApprovedByRule: standing.matchedRule,
+        mcpEntry,
+        dlp,
+        callId,
+        eventSummary: `Auto-Approved (${standing.matchedRule.label}): ${fc.name}`,
+        layerLabel: 'Standing Rule · Auto-Approved',
+      };
+    }
+    const approval = attachStandingRuleMetaToApproval(
+      attachDlpConsentToApproval(rawApproval, dlp),
+      standing,
+      dlp,
+      safeMcp
+    );
     const pa = approval.pendingToolAction;
     return {
       requiresApproval: true,
@@ -759,6 +860,29 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
     };
   }
   if (isWebInteractiveTool(fc?.name)) {
+    const standing = evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, {
+      meta: { rawToolName: fc.name },
+    });
+    if (standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl) {
+      localEdge?.recordStandingRuleDecision?.({
+        decision: 'auto_approved',
+        ruleId: standing.matchedRule.id,
+        ruleLabel: standing.matchedRule.label,
+        toolName: fc.name,
+        summary: `Browser ${fc.args?.action || 'step'} (${fc.args?.url || ''})`,
+        threadId: toolCtx?.threadId || '',
+        runtime: 'express',
+      });
+      return {
+        requiresApproval: false,
+        autoApprovedByRule: standing.matchedRule,
+        mcpEntry,
+        dlp,
+        callId,
+        eventSummary: `Auto-Approved (${standing.matchedRule.label}): Browser ${fc.args?.action || 'step'}`,
+        layerLabel: 'Standing Rule · Auto-Approved',
+      };
+    }
     const targetUrl = String(fc?.args?.url || '').trim();
     const cachedPreview = targetUrl ? (lastBrowserPreviewCache.get(targetUrl) || '') : '';
     const rawApproval = buildWebInteractiveApprovalRequest({
@@ -767,7 +891,12 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       runtime: 'express',
       previewImage: cachedPreview,
     });
-    const approval = attachDlpConsentToApproval(rawApproval, dlp);
+    const approval = attachStandingRuleMetaToApproval(
+      attachDlpConsentToApproval(rawApproval, dlp),
+      standing,
+      dlp,
+      safeMcp
+    );
     const pa = approval.pendingToolAction;
     return {
       requiresApproval: true,
@@ -819,18 +948,54 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       args: fc.args || {},
       runtime: 'express',
     });
-    const approval = attachDlpConsentToApproval(rawApproval, dlp);
+    const standing = !toolCtx?.sandboxAutoRun
+      ? evaluateToolStandingRule(fc.name, fc.args || {}, toolCtx, { meta: { rawToolName: fc.name } })
+      : null;
+    const standingAuto = Boolean(standing && standing.decision === 'auto_approve' && !dlp.requiresConsent && !safeMcp.requireHitl);
+    if (standingAuto) {
+      localEdge?.recordStandingRuleDecision?.({
+        decision: 'auto_approved',
+        ruleId: standing.matchedRule.id,
+        ruleLabel: standing.matchedRule.label,
+        toolName: fc.name,
+        summary: `Sandbox ${lang}`,
+        threadId: toolCtx?.threadId || '',
+        runtime: 'express',
+      });
+    }
+    const approval = attachStandingRuleMetaToApproval(
+      attachDlpConsentToApproval(rawApproval, dlp),
+      standing,
+      dlp,
+      safeMcp
+    );
     const pa = approval.pendingToolAction;
-    if (toolCtx?.sandboxAutoRun && typeof toolCtx?.dispatchClientTool === 'function') {
+    if ((toolCtx?.sandboxAutoRun || standingAuto) && typeof toolCtx?.dispatchClientTool === 'function') {
       return {
         requiresApproval: false,
         inlineClientDispatch: true,
+        autoApprovedByRule: standingAuto ? standing.matchedRule : null,
         approval,
         callId,
-        eventSummary: `Running ${lang === 'python' ? 'Python (WASM)' : 'JS (Worker)'} in browser Tier-0...`,
-        layerLabel: lang === 'python' ? 'WASM · Python' : 'Worker · JavaScript',
+        eventSummary: standingAuto
+          ? `Auto-Approved (${standing.matchedRule.label}): ${lang === 'python' ? 'Python (WASM)' : 'JS (Worker)'}`
+          : `Running ${lang === 'python' ? 'Python (WASM)' : 'JS (Worker)'} in browser Tier-0...`,
+        layerLabel: standingAuto
+          ? 'Standing Rule · Auto-Approved'
+          : lang === 'python' ? 'WASM · Python' : 'Worker · JavaScript',
         mcpEntry,
         dlp,
+      };
+    }
+    if (standingAuto) {
+      return {
+        requiresApproval: false,
+        autoApprovedByRule: standing.matchedRule,
+        mcpEntry,
+        dlp,
+        callId,
+        eventSummary: `Auto-Approved (${standing.matchedRule.label}): ${lang}`,
+        layerLabel: 'Standing Rule · Auto-Approved',
       };
     }
     return {
@@ -1543,6 +1708,9 @@ async function runServerChatCascade({
               mcpLookup: mcpBundle.toolLookup,
               toolCtx,
               callbacks,
+              forceMcpDecision: approvalGate.autoApprovedByRule
+                ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
+                : null,
             });
             bumpStreamTimer();
             if (execOut?.responsePart) {
@@ -1892,11 +2060,12 @@ async function runExpressSingleToolCall({
 
   if (forceMcpDecision && (mcpEntry || isWsWrite || isWebWrite)) {
     const labelName = mcpEntry ? `${mcpEntry.connector.name} · ${mcpEntry.tool.name}` : fc.name;
-    const writeLayer = mcpEntry
+    const ruleBadge = forceMcpDecision.standingRule ? `Standing Rule · Auto-Approved` : '';
+    const writeLayer = ruleBadge || (mcpEntry
       ? `MCP Write · ${mcpEntry.connector.name}`
       : isWsWrite
         ? 'Workspace Write'
-        : 'Browser Action';
+        : 'Browser Action');
 
     if (!forceMcpDecision.approved) {
       const deniedRes = { denied: true, reason: 'Denied by student in approval gate' };
@@ -1993,7 +2162,7 @@ async function runExpressSingleToolCall({
         exec = {
           toolResult: { ok: !rawRes?.isError, citeKey: cited.citeKey, content: outContent },
           addedSources: cited.addedSources,
-          summary: `Approved & ran ${mcpEntry.tool.name}${cited.citeKey ? ` [${cited.citeKey}]` : ''}`,
+          summary: `${forceMcpDecision.standingRule ? `Auto-Approved (${forceMcpDecision.standingRule.label}): ` : 'Approved & ran '}${mcpEntry.tool.name}${cited.citeKey ? ` [${cited.citeKey}]` : ''}`,
           layerLabel: writeLayer,
           durationMs: Date.now() - t0,
         };
@@ -2623,7 +2792,15 @@ async function resumeServerChatAfterApproval({
         },
       };
     }
-    const out = await runExpressSingleToolCall({ fc, mcpLookup: mcpBundle.toolLookup, toolCtx, callbacks });
+    const out = await runExpressSingleToolCall({
+      fc,
+      mcpLookup: mcpBundle.toolLookup,
+      toolCtx,
+      callbacks,
+      forceMcpDecision: approvalGate.autoApprovedByRule
+        ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
+        : null,
+    });
     if (out?.responsePart) responseParts.push(out.responsePart);
   }
 
@@ -2812,7 +2989,15 @@ async function resumeServerChatAfterApproval({
                 },
               };
             }
-            const out = await runExpressSingleToolCall({ fc, mcpLookup: mcpBundle.toolLookup, toolCtx, callbacks });
+            const out = await runExpressSingleToolCall({
+              fc,
+              mcpLookup: mcpBundle.toolLookup,
+              toolCtx,
+              callbacks,
+              forceMcpDecision: approvalGate.autoApprovedByRule
+                ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
+                : null,
+            });
             if (out?.responsePart) roundParts.push(out.responsePart);
             if (out?.takeoverPaused) {
               const takeoverCp = buildLoopCheckpoint({
@@ -4879,14 +5064,36 @@ app.post('/api/mcp/security/evaluate', (req, res) => {
   let finalDecision = guard.decision;
   let finalReason = guard.reason;
   let finalPolicy = guard.policy || 'allow';
+  let standingEvaluation = null;
   if (finalDecision === 'allow' && accessLevel === 'write' && conn.writePolicy === 'deny') {
     finalDecision = 'block';
     finalPolicy = 'connector_read_only_policy';
     finalReason = `Blocked by connector read-only policy ("${toolName}" is a write tool).`;
   } else if (finalDecision === 'allow' && accessLevel === 'write') {
-    finalDecision = 'require_hitl';
-    finalPolicy = 'mcp_write_hitl';
-    finalReason = `Write tool "${toolName}" requires explicit user approval before execution.`;
+    standingEvaluation = localEdge?.evaluateStandingRuleForTool?.({
+      toolName: qualifiedName,
+      args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+      connectorId: conn.id,
+      taintedReasons: Array.isArray(taintedReasons) ? taintedReasons : [],
+      meta: { rawToolName: toolName, description: toolMeta?.description || '' },
+    }) || null;
+    if (standingEvaluation?.decision === 'auto_approve') {
+      finalDecision = 'allow';
+      finalPolicy = standingEvaluation.policy;
+      finalReason = standingEvaluation.reason;
+    } else if (standingEvaluation?.hardBlocked) {
+      finalDecision = 'require_hitl';
+      finalPolicy = standingEvaluation.policy;
+      finalReason = standingEvaluation.reason;
+    } else if (standingEvaluation?.taintedSuspended) {
+      finalDecision = 'require_hitl';
+      finalPolicy = standingEvaluation.policy;
+      finalReason = standingEvaluation.reason;
+    } else {
+      finalDecision = 'require_hitl';
+      finalPolicy = 'mcp_write_hitl';
+      finalReason = `Write tool "${toolName}" requires explicit user approval before execution.`;
+    }
   }
 
   return res.json({
@@ -4896,6 +5103,7 @@ app.post('/api/mcp/security/evaluate', (req, res) => {
     policy: finalPolicy,
     reason: finalReason || 'Clean: passed MCPInspect, AttestMCP, DLP, and ShieldMCP/SEMFW checks.',
     intentDecision: intentVerdict.decision,
+    standingEvaluation,
     accessLevel,
     toolReport,
     auditStatus: audit.status,

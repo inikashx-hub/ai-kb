@@ -585,6 +585,9 @@ test("server-edge P0: ws-ticket single-use validation, onBroadcast events, and H
         'name="makeRoutineConnector"',
         'id="authCompanionNodePanel"',
         'id="nodePairBtn"',
+        'id="tasksStandingRulesBlock"',
+        'id="tasksStandingSaveBtn"',
+        'id="tutorMcpOpenStandingRulesBtn"',
       ]) {
         assert.ok(html.includes(anchor), `${rel} missing ${anchor}`);
       }
@@ -593,5 +596,114 @@ test("server-edge P0: ws-ticket single-use validation, onBroadcast events, and H
     await ctx.close();
   }
 });
+
+test("server-edge: Standing Rules CRUD, hard-block 403 enforcement, taint suspension, and evaluate endpoint", async () => {
+  const ctx = await startTestApp();
+  try {
+    const boot = await fetch(`${ctx.baseUrl}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ctx.origin },
+      body: JSON.stringify({ passcode: "standing-rules-pass", label: "Desk" }),
+    });
+    assert.equal(boot.status, 201);
+    const cookieHeader = extractCookieValue(boot.headers.get("set-cookie") || "");
+    const headers = { "Content-Type": "application/json", Cookie: cookieHeader, Origin: ctx.origin };
+
+    // 1. Reject hard-blocked categories with 403 (financial, destructive, credential, external_send)
+    for (const badRule of [
+      { toolName: "ws_gmail_send_draft", category: "workspace", workspaceSlot: "misc" },
+      { toolName: "mcp__stripe__stripe_charge", category: "mcp", connectorId: "stripe" },
+      { toolName: "mcp__notion__delete_page", category: "mcp", connectorId: "notion", predicates: { argEquals: { page_id: "p1" } } },
+      { toolName: "web_interactive_step", category: "browser", predicates: { urlOrigin: "https://auth.example.com", argPrefix: { selector: "input[type=\"password\"]" } } },
+    ]) {
+      const rej = await fetch(`${ctx.baseUrl}/standing-rules`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(badRule),
+      });
+      assert.equal(rej.status, 403, `Expected 403 for ${badRule.toolName}`);
+      const rejJson = await rej.json();
+      assert.equal(rejJson.hardBlocked, true);
+    }
+
+    // 2. Create a scoped rule for ws_drive_save_note in maths slot
+    const createRes = await fetch(`${ctx.baseUrl}/standing-rules`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        label: "Maths Drive Notes",
+        category: "workspace",
+        toolName: "ws_drive_save_note",
+        workspaceSlot: "maths",
+        predicates: { argPrefix: { folder: "SBI PO" } },
+        ttlMode: "permanent",
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = await createRes.json();
+    assert.equal(created.ok, true);
+    assert.equal(created.rule.toolName, "ws_drive_save_note");
+    const ruleId = created.rule.id;
+
+    // 3. Evaluate matching clean action -> auto_approve
+    const cleanEval = await fetch(`${ctx.baseUrl}/standing-rules/evaluate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        toolName: "ws_drive_save_note",
+        workspaceSlot: "maths",
+        args: { slot: "maths", folder: "SBI PO/Quant", title: "Ratio" },
+        taintedReasons: [],
+      }),
+    });
+    assert.equal(cleanEval.status, 200);
+    const cleanJson = await cleanEval.json();
+    assert.equal(cleanJson.evaluation.decision, "auto_approve");
+    assert.equal(cleanJson.evaluation.matchedRule.id, ruleId);
+
+    // 4. Evaluate same action on tainted turn -> require_hitl + taintedSuspended
+    const taintedEval = await fetch(`${ctx.baseUrl}/standing-rules/evaluate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        toolName: "ws_drive_save_note",
+        workspaceSlot: "maths",
+        args: { slot: "maths", folder: "SBI PO/Quant", title: "Ratio" },
+        taintedReasons: ["web_browse_extract: https://untrusted.example.com"],
+      }),
+    });
+    assert.equal(taintedEval.status, 200);
+    const taintedJson = await taintedEval.json();
+    assert.equal(taintedJson.evaluation.decision, "require_hitl");
+    assert.equal(taintedJson.evaluation.taintedSuspended, true);
+
+    // 5. Toggle pause, verify state includes standingRules, and delete
+    const toggleRes = await fetch(`${ctx.baseUrl}/standing-rules/${encodeURIComponent(ruleId)}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ enabled: false }),
+    });
+    assert.equal(toggleRes.status, 200);
+    const toggled = await toggleRes.json();
+    assert.equal(toggled.rule.enabled, false);
+
+    const stateRes = await fetch(`${ctx.baseUrl}/state`, { headers: { Cookie: cookieHeader } });
+    assert.equal(stateRes.status, 200);
+    const stateJson = await stateRes.json();
+    assert.ok(Array.isArray(stateJson.standingRules?.rules));
+    assert.equal(stateJson.standingRules.rules.length, 1);
+
+    const delRes = await fetch(`${ctx.baseUrl}/standing-rules/${encodeURIComponent(ruleId)}`, {
+      method: "DELETE",
+      headers,
+    });
+    assert.equal(delRes.status, 200);
+    const listAfter = await (await fetch(`${ctx.baseUrl}/standing-rules`, { headers: { Cookie: cookieHeader } })).json();
+    assert.equal(listAfter.rules.length, 0);
+  } finally {
+    await ctx.close();
+  }
+});
+
 
 

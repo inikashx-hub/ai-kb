@@ -314,7 +314,10 @@
                 <textarea id="tutorMcpGuardArgsInput" rows="2" aria-label="Tool call JSON arguments" placeholder='{"subject": "Quant"}'></textarea>
                 <div class="tutor-mcp-guard-foot">
                   <div class="meta tabular" id="tutorMcpGuardResult" role="status" aria-live="polite">Select a tool and arguments to verify ShieldMCP, DLP, AttestMCP, and SEMFW rules.</div>
-                  <button type="button" class="primary-btn" id="tutorMcpGuardRunBtn">Run Guard Check</button>
+                  <div class="btns">
+                    <button type="button" class="batch-btn" id="tutorMcpOpenStandingRulesBtn">Standing Rules</button>
+                    <button type="button" class="primary-btn" id="tutorMcpGuardRunBtn">Run Guard Check</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -846,6 +849,7 @@
           <button type="button" class="seg-btn" data-tasks-filter="running" role="tab" aria-selected="false">Running</button>
           <button type="button" class="seg-btn" data-tasks-filter="scheduled" role="tab" aria-selected="false">Scheduled</button>
           <button type="button" class="seg-btn" data-tasks-filter="done" role="tab" aria-selected="false">Completed</button>
+          <button type="button" class="seg-btn" data-tasks-filter="standing_rules" role="tab" aria-selected="false">Standing Rules</button>
         </div>
         <div class="btns">
           <button type="button" class="batch-btn" id="tasksMarkAlertsReadBtn">Mark Alerts Read</button>
@@ -1012,6 +1016,111 @@
         <div id="tasksProactiveIntentionsList"></div>
         <div class="section-title proactive-audit-heading">POSDP Intervention &amp; Abstention Audit</div>
         <div id="tasksProactiveAuditList"></div>
+      </div>
+
+      <div id="tasksStandingRulesBlock">
+        <div class="duet-section-head">
+          <div>
+            <div class="section-title">Standing Rules &amp; Hard-Block Policy</div>
+            <div class="duet-card-meta-line tabular" id="tasksStandingSummaryMeta">0 active · Auto-approve suspended automatically on tainted turns · 4 locked categories</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="tasksStandingNewBtn" aria-expanded="false">+ New Rule</button>
+          </div>
+        </div>
+
+        <div class="card standing-metrics-card" id="tasksStandingMetricsCard">
+          <div class="standing-metrics-grid">
+            <div class="duet-quota-item">
+              <span class="duet-quota-label">Active Rules</span>
+              <span class="duet-quota-val tabular" id="tasksStandingMetricActive">0</span>
+            </div>
+            <div class="duet-quota-item">
+              <span class="duet-quota-label">Auto-Approved Today</span>
+              <span class="duet-quota-val tabular" id="tasksStandingMetricAutoToday">0</span>
+            </div>
+            <div class="duet-quota-item">
+              <span class="duet-quota-label">Suspended by Taint</span>
+              <span class="duet-quota-val tabular" id="tasksStandingMetricTaint">0</span>
+            </div>
+            <div class="duet-quota-item">
+              <span class="duet-quota-label">Locked Categories</span>
+              <span class="duet-quota-val tabular" id="tasksStandingMetricLocked">4</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="standing-toolbar">
+          <div class="segmented" id="tasksStandingFilterTabs" role="tablist" aria-label="Filter standing rules">
+            <button type="button" class="seg-btn active" data-standing-filter="all" role="tab" aria-selected="true">All</button>
+            <button type="button" class="seg-btn" data-standing-filter="active" role="tab" aria-selected="false">Active</button>
+            <button type="button" class="seg-btn" data-standing-filter="paused" role="tab" aria-selected="false">Paused</button>
+            <button type="button" class="seg-btn" data-standing-filter="locked" role="tab" aria-selected="false">Locked Categories</button>
+          </div>
+          <input type="text" id="tasksStandingSearchInput" class="standing-search-input" maxlength="120" placeholder="Search tool, scope, or label..." aria-label="Search standing rules" />
+        </div>
+
+        <div id="tasksStandingForm" class="card hidden">
+          <div class="tutor-panel-head" style="margin-bottom:8px;">
+            <strong>Create Scoped Standing Rule</strong>
+            <span class="meta">Financial, destructive, credential, and external send actions remain strictly blocked.</span>
+          </div>
+          <div class="standing-presets-row" id="tasksStandingPresets"></div>
+          <div class="make-form-grid">
+            <div>
+              <label class="meta" for="tasksStandingToolInput"><strong>Tool Name *</strong></label>
+              <input type="text" id="tasksStandingToolInput" maxlength="120" placeholder="e.g. ws_drive_save_note or wasm_run_python" />
+            </div>
+            <div>
+              <label class="meta" for="tasksStandingScopeKindSelect"><strong>Target Scope Type</strong></label>
+              <select id="tasksStandingScopeKindSelect">
+                <option value="workspaceSlot">Workspace Slot (maths, reasoning...)</option>
+                <option value="connectorId">MCP Connector ID</option>
+                <option value="urlOrigin">Browser URL Origin</option>
+                <option value="allowedDomains">Browser Domain Allowlist</option>
+                <option value="pathPrefix">Path Prefix</option>
+                <option value="language">Sandbox Language (python / javascript)</option>
+              </select>
+            </div>
+            <div>
+              <label class="meta" for="tasksStandingScopeValInput"><strong>Target Scope Value *</strong></label>
+              <input type="text" id="tasksStandingScopeValInput" maxlength="160" placeholder="e.g. maths or notion or https://docs.python.org" />
+            </div>
+            <div>
+              <label class="meta" for="tasksStandingArgPredInput"><strong>Arg Predicate (key=prefix or key=val)</strong></label>
+              <input type="text" id="tasksStandingArgPredInput" maxlength="160" placeholder="e.g. folder=SBI PO (prefix) or action=click" />
+            </div>
+            <div>
+              <label class="meta" for="tasksStandingTtlSelect"><strong>Lifetime</strong></label>
+              <select id="tasksStandingTtlSelect">
+                <option value="permanent" selected>Permanent (until revoked)</option>
+                <option value="24h">24-hour lease</option>
+                <option value="7d">7-day lease</option>
+              </select>
+            </div>
+            <div>
+              <label class="meta" for="tasksStandingLabelInput"><strong>Rule Label (Optional)</strong></label>
+              <input type="text" id="tasksStandingLabelInput" maxlength="140" placeholder="Auto-generated if left blank" />
+            </div>
+          </div>
+          <div class="duet-form-foot">
+            <span class="meta hidden" id="tasksStandingFormNotice" role="status" aria-live="polite"></span>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="tasksStandingCancelBtn">Cancel</button>
+              <button type="button" class="good-btn" id="tasksStandingSaveBtn">Save Standing Rule</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="tasksStandingRulesList"></div>
+        <div id="tasksStandingLockedWrap">
+          <div class="section-title standing-sub-heading">Non-Overridable Hard-Blocked Categories</div>
+          <div id="tasksStandingLockedList" class="standing-locked-grid"></div>
+        </div>
+        <div id="tasksStandingAuditWrap">
+          <div class="section-title standing-sub-heading">Recent Standing Rule Audit Trail</div>
+          <div id="tasksStandingAuditList"></div>
+        </div>
       </div>
 
       <div id="tasksAlertsBlock">

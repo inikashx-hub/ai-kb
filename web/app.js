@@ -299,6 +299,19 @@ import {
   getConnectedSlotProfileMap,
   subscribeWorkspaceAuthChanges,
 } from "./lib/firebase-workspace-auth.mjs";
+import {
+  HARD_BLOCK_CATEGORIES,
+  STANDING_RULE_TTL_OPTIONS,
+  STANDING_RULE_PRESETS,
+  appendStandingRuleAuditEntry,
+  buildRuleDraftFromPendingAction,
+  evaluateStandingRules,
+  formatStandingRuleScopeSummary,
+  normalizeStandingRule,
+  normalizeStandingRuleAuditLog,
+  summarizeStandingRulesMetrics,
+  validateStandingRuleCandidate,
+} from "./lib/standing-rules-core.mjs";
 const DATA = JSON.parse(document.getElementById("kb-data").textContent);
 const SITE_ROOT = document.documentElement.dataset.root || "./";
 const MAX_URLS = DATA.max_urls || 20;
@@ -5851,6 +5864,9 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     proactiveFeedbackUrl: `${base}/proactive/feedback`,
     proactiveReplayUrl: `${base}/proactive/replay`,
     proactiveEvaluateUrl: `${base}/proactive/evaluate`,
+    standingRulesUrl: `${base}/standing-rules`,
+    standingRuleItemUrl: id => `${base}/standing-rules/${encodeURIComponent(id)}`,
+    standingRulesEvaluateUrl: `${base}/standing-rules/evaluate`,
     nodeStatusUrl: `${base}/node/status`,
     nodePairUrl: `${base}/node/pair`,
     nodeRenewUrl: `${base}/node/renew-lease`,
@@ -6568,6 +6584,14 @@ function applyMergedCloudPayloadToLocal(cloud = {}) {
         saveLocalProactiveAudit(cloud.proactivity.auditLog);
       }
     }
+    if (cloud.standingRules && typeof cloud.standingRules === "object") {
+      if (Array.isArray(cloud.standingRules.rules)) {
+        saveLocalStandingRules(cloud.standingRules.rules);
+      }
+      if (Array.isArray(cloud.standingRules.auditLog)) {
+        saveLocalStandingRuleAudit(cloud.standingRules.auditLog);
+      }
+    }
   } finally {
     suppressEdgeSync = false;
   }
@@ -6637,6 +6661,8 @@ async function pushEdgeWorkspaceSync({ force = false, silent = true } = {}) {
         replaceThreads: true,
         artifacts: loadCustomArtifacts(),
         artifactStates: loadArtifactStates(),
+        standingRules: loadLocalStandingRules(),
+        standingRuleAudit: loadLocalStandingRuleAudit(),
       };
     };
 
@@ -6799,6 +6825,11 @@ function handleEdgeWsMessage(raw) {
 
   if (msg.type === "proactive_updated") {
     void refreshProactiveState();
+    return;
+  }
+
+  if (msg.type === "standing_rules_updated") {
+    void refreshStandingRulesState();
     return;
   }
 
@@ -8881,8 +8912,16 @@ async function handleRunMcpGuardCheck() {
       }, false);
       if (res.ok && res.data?.ok) {
         const dec = res.data.decision;
+        const se = res.data.standingEvaluation;
         const label = dec === "block" ? "Blocked" : dec === "require_hitl" ? "Escalated (HITL)" : "Allowed";
-        resultEl.textContent = `${label} [${res.data.policy}] · ${res.data.reason}`;
+        const suffix = se?.hardBlocked
+          ? ` · Locked Category (${se.hardBlockCategoryLabel || se.hardBlockCategory})`
+          : se?.taintedSuspended
+          ? " · Standing Rule Suspended (Tainted Turn)"
+          : se?.matchedRule
+          ? ` · Matched Rule: ${se.matchedRule.label}`
+          : "";
+        resultEl.textContent = `${label} [${res.data.policy}] · ${res.data.reason}${suffix}`;
         resultEl.className = dec === "block" ? "meta err-txt tabular" : dec === "require_hitl" ? "meta warn-txt tabular" : "meta ok-txt tabular";
         return;
       }
@@ -8908,9 +8947,33 @@ async function handleRunMcpGuardCheck() {
     policy = "mcp_inspect_quarantine";
     reason = `MCPInspect quarantined "${toolName}".`;
   } else if (dec === "allow" && accessLevel === "write") {
-    dec = conn.writePolicy === "deny" ? "block" : "require_hitl";
-    policy = conn.writePolicy === "deny" ? "connector_read_only_policy" : "mcp_write_hitl";
-    reason = conn.writePolicy === "deny" ? "Blocked by read-only policy." : "Requires user approval.";
+    if (conn.writePolicy === "deny") {
+      dec = "block";
+      policy = "connector_read_only_policy";
+      reason = "Blocked by read-only policy.";
+    } else {
+      const se = evaluateStandingRules({
+        rules: loadLocalStandingRules(),
+        toolName: `mcp__${conn.id}__${toolName}`,
+        args: parsedArgs,
+        connectorId: conn.id,
+        taintedReasons,
+        meta: { rawToolName: toolName, description: toolMeta.description || "" },
+      });
+      if (se.decision === "auto_approve") {
+        dec = "allow";
+        policy = se.policy;
+        reason = se.reason;
+      } else if (se.hardBlocked || se.taintedSuspended) {
+        dec = "require_hitl";
+        policy = se.policy;
+        reason = se.reason;
+      } else {
+        dec = "require_hitl";
+        policy = "mcp_write_hitl";
+        reason = "Requires user approval.";
+      }
+    }
   }
   const label = dec === "block" ? "Blocked" : dec === "require_hitl" ? "Escalated (HITL)" : "Allowed";
   resultEl.textContent = `${label} [${policy}] · ${reason || "Passed ShieldMCP & SEMFW checks."}`;
@@ -12204,6 +12267,20 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
     ? "Resume from your persistent cloud browser session"
     : "Re-fetch public URL in an isolated stateless browser (sign-in cookies are not persisted yet)";
 
+  const initialRuleDraft = buildRuleDraftFromPendingAction(pending, { ttlMode: "permanent" });
+  const isHardBlockedRule = Boolean(pending.hardBlocked || initialRuleDraft.hardBlocked);
+  const hardBlockCategoryTitle = pending.hardBlockCategoryLabel || initialRuleDraft.categoryLabel || "Protected Category";
+  const hardBlockText = pending.hardBlockReason || initialRuleDraft.reason || "This action belongs to a non-overridable locked category.";
+  const hasTaintPause = Boolean(pending.taintSuspendedRule || pending.taintSuspendedReason);
+  const canPromoteRule = Boolean(
+    !pending.dlpWarning &&
+    !isHardBlockedRule &&
+    !hasTaintPause &&
+    pending.promotionEligible !== false &&
+    initialRuleDraft.eligible
+  );
+  const ttlSelectId = `promoteTtlSel_${String(pending.approvalId || "cur").replace(/[^a-zA-Z0-9_-]/g, "")}`;
+
   containerEl.innerHTML = `
     <div class="tutor-mcp-approval-box" data-testid="mcp-approval-banner">
       <div class="tutor-panel-head">
@@ -12219,6 +12296,8 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
         ${pending.summary ? `<span>· ${escapeHtml(pending.summary)}</span>` : ""}
       </div>
       ${pending.dlpWarning ? `<div class="tutor-dlp-warning-box" role="alert"><span class="meta-tag warn">DLP REVIEW</span> <span>${escapeHtml(pending.dlpWarning)}</span></div>` : ""}
+      ${isHardBlockedRule ? `<div class="standing-rule-hardblock-box" role="note"><strong>Locked Category (${escapeHtml(hardBlockCategoryTitle)})</strong> · ${escapeHtml(hardBlockText)}</div>` : ""}
+      ${!isHardBlockedRule && hasTaintPause ? `<div class="standing-rule-taint-box" role="note"><strong>Standing Rule Paused (Tainted Turn)</strong> · ${escapeHtml(pending.taintSuspendedReason || "Untrusted external content ingested earlier in this turn requires manual approval.")}</div>` : ""}
       ${showBrowserControls ? `
         <div class="duet-browser-preview-wrap ${safePreviewImg ? "" : "hidden"}" data-role="browser-preview-wrap">
           ${safePreviewImg ? `<img class="duet-browser-preview-img" src="${safePreviewImg}" alt="Cloud Browser viewport preview" />` : `<img class="duet-browser-preview-img hidden" alt="Cloud Browser viewport preview" />`}
@@ -12231,9 +12310,26 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
       <div class="meta hidden" data-role="browser-preview-status" role="status"></div>
       <div class="tutor-mcp-approval-actions">
         <button type="button" class="good-btn" data-role="approve">Approve &amp; Run</button>
+        ${canPromoteRule ? `<button type="button" class="batch-btn" data-role="promote-toggle" aria-expanded="false">Always Allow Matching...</button>` : ""}
         ${showBrowserControls ? `<button type="button" class="batch-btn" data-role="browser-preview">Preview Viewport</button><button type="button" class="batch-btn" data-role="browser-reextract" title="${escapeHtml(reextractTitle)}">${reextractLabel}</button>` : ""}
         <button type="button" class="rec-btn" data-role="deny">Deny</button>
       </div>
+      ${canPromoteRule ? `
+        <div class="standing-promote-drawer hidden" data-role="promote-panel">
+          <div class="standing-promote-head">
+            <strong>Promote to Scoped Standing Rule</strong>
+            <span class="meta tabular" data-role="promote-scope-preview">${escapeHtml(initialRuleDraft.scopeSummary || "")}</span>
+          </div>
+          <div class="standing-promote-controls">
+            <label class="meta" for="${ttlSelectId}">Lifetime</label>
+            <select id="${ttlSelectId}" data-role="promote-ttl">
+              ${STANDING_RULE_TTL_OPTIONS.map(opt => `<option value="${escapeHtml(opt.id)}"${opt.id === "permanent" ? " selected" : ""}>${escapeHtml(opt.label)}</option>`).join("")}
+            </select>
+            <button type="button" class="good-btn" data-role="promote-save-run">Save Rule &amp; Run</button>
+          </div>
+          <div class="meta err-txt hidden" data-role="promote-error" role="status"></div>
+        </div>
+      ` : ""}
     </div>`;
 
   const fieldsEl = containerEl.querySelector('[data-role="form-fields"]');
@@ -12248,6 +12344,12 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
   const reextractBtn = containerEl.querySelector('[data-role="browser-reextract"]');
   const approveBtn = containerEl.querySelector('[data-role="approve"]');
   const denyBtn = containerEl.querySelector('[data-role="deny"]');
+  const promoteToggleBtn = containerEl.querySelector('[data-role="promote-toggle"]');
+  const promotePanelEl = containerEl.querySelector('[data-role="promote-panel"]');
+  const promoteScopeEl = containerEl.querySelector('[data-role="promote-scope-preview"]');
+  const promoteTtlSel = containerEl.querySelector('[data-role="promote-ttl"]');
+  const promoteSaveRunBtn = containerEl.querySelector('[data-role="promote-save-run"]');
+  const promoteErrEl = containerEl.querySelector('[data-role="promote-error"]');
 
   let rawMode = fields.length === 0;
   if (rawTa) rawTa.value = argsFormatted;
@@ -12455,6 +12557,76 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
       }
       if (errEl) errEl.classList.add("hidden");
       onApprove?.(res.args);
+    };
+  }
+
+  if (promoteToggleBtn && promotePanelEl) {
+    promoteToggleBtn.onclick = () => {
+      const opening = promotePanelEl.classList.contains("hidden");
+      promotePanelEl.classList.toggle("hidden", !opening);
+      promoteToggleBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+      if (promoteErrEl) promoteErrEl.classList.add("hidden");
+      if (opening && promoteScopeEl) {
+        const cur = rawMode ? validateEditedToolArgs(schema, rawTa?.value || "{}") : collectFormArgs();
+        const draftCheck = buildRuleDraftFromPendingAction(
+          { ...pending, args: cur.ok ? cur.args : (pending.args || {}) },
+          { ttlMode: promoteTtlSel?.value || "permanent" }
+        );
+        if (draftCheck.eligible && draftCheck.scopeSummary) {
+          promoteScopeEl.textContent = draftCheck.scopeSummary;
+        } else if (draftCheck.reason) {
+          promoteScopeEl.textContent = draftCheck.reason;
+        }
+      }
+    };
+  }
+
+  if (promoteSaveRunBtn) {
+    promoteSaveRunBtn.onclick = async () => {
+      const res = rawMode
+        ? validateEditedToolArgs(schema, rawTa?.value || "{}")
+        : collectFormArgs();
+      if (!res.ok) {
+        if (errEl) {
+          errEl.textContent = res.error || "Invalid tool arguments.";
+          errEl.classList.remove("hidden");
+        }
+        return;
+      }
+      if (errEl) errEl.classList.add("hidden");
+      if (promoteErrEl) promoteErrEl.classList.add("hidden");
+
+      const ttlMode = promoteTtlSel?.value || "permanent";
+      const draftCheck = buildRuleDraftFromPendingAction({ ...pending, args: res.args }, { ttlMode });
+      if (!draftCheck.eligible || !draftCheck.ruleDraft) {
+        if (promoteErrEl) {
+          promoteErrEl.textContent = draftCheck.reason || "Cannot promote this action to a Standing Rule.";
+          promoteErrEl.classList.remove("hidden");
+        }
+        return;
+      }
+
+      promoteSaveRunBtn.disabled = true;
+      try {
+        const saved = await upsertClientStandingRule(draftCheck.ruleDraft, {
+          description: pending.summary || "",
+        });
+        if (!saved?.ok) {
+          if (promoteErrEl) {
+            promoteErrEl.textContent = saved?.error || "Failed to save Standing Rule.";
+            promoteErrEl.classList.remove("hidden");
+          }
+          promoteSaveRunBtn.disabled = false;
+          return;
+        }
+        onApprove?.(res.args);
+      } catch (err) {
+        if (promoteErrEl) {
+          promoteErrEl.textContent = err?.message || "Failed to save Standing Rule.";
+          promoteErrEl.classList.remove("hidden");
+        }
+        promoteSaveRunBtn.disabled = false;
+      }
     };
   }
 
@@ -14086,7 +14258,65 @@ async function runBrowserGeminiToolLoop({
               continue;
             }
 
-            if (isWsWrite || isWebStep || isMcpWrite || requireSandboxConfirm) {
+            const needsHitlCheck = isWsWrite || isWebStep || isMcpWrite || requireSandboxConfirm;
+            const safeMcpPre = needsHitlCheck
+              ? evaluateSafeMcpLookahead({
+                  toolName: fc.name,
+                  args: fc.args || {},
+                  taintedReasons: toolCtx.taintedReasons || [],
+                  accessLevel: (isWsWrite || isWebStep || isMcpWrite) ? "write" : "read",
+                  userIntentText: toolCtx.userIntentText || "",
+                  connector: mcpEntry?.connector || null,
+                })
+              : { decision: "allow", requireHitl: false };
+            const standingEval = needsHitlCheck
+              ? evaluateStandingRules({
+                  rules: loadLocalStandingRules(),
+                  toolName: fc.name,
+                  args: fc.args || {},
+                  connectorId: mcpEntry?.connector?.id || "",
+                  workspaceSlot: fc.args?.slot || "",
+                  taintedReasons: toolCtx.taintedReasons || [],
+                  meta: {
+                    rawToolName: mcpEntry?.tool?.name || fc.name,
+                    description: mcpEntry?.tool?.description || "",
+                  },
+                })
+              : null;
+
+            if (standingEval?.taintedSuspended && standingEval.suspendedRule) {
+              recordLocalStandingRuleDecision({
+                decision: "suspended_taint",
+                ruleId: standingEval.suspendedRule.id,
+                ruleLabel: standingEval.suspendedRule.label,
+                toolName: fc.name,
+                summary: standingEval.reason,
+                threadId: toolCtx.threadId || "",
+                runtime: "browser",
+              });
+            }
+
+            const standingAutoApprove = Boolean(
+              needsHitlCheck &&
+              standingEval?.decision === "auto_approve" &&
+              !dlp.requiresConsent &&
+              safeMcpPre.decision !== "block" &&
+              !safeMcpPre.requireHitl
+            );
+
+            if (standingAutoApprove) {
+              recordLocalStandingRuleDecision({
+                decision: "auto_approved",
+                ruleId: standingEval.matchedRule.id,
+                ruleLabel: standingEval.matchedRule.label,
+                toolName: fc.name,
+                summary: standingEval.reason,
+                threadId: toolCtx.threadId || "",
+                runtime: "browser",
+              });
+            }
+
+            if (needsHitlCheck && !standingAutoApprove) {
               const kindTag = isWsWrite ? "workspace" : isWebStep ? "browser" : isSandbox ? "sandbox" : "mcp";
               const layerLbl = isWsWrite
                 ? `Workspace · ${fc.args?.slot || "auto"}`
@@ -14142,15 +14372,24 @@ async function runBrowserGeminiToolLoop({
                     inputSchema: mcpEntry.tool.inputSchema || { type: "object", properties: {} },
                     runtime: "browser",
                   });
-              const enrichedPending = dlp.requiresConsent
-                ? {
-                    ...baseApprovalReq.pendingToolAction,
-                    mode: "browser",
-                    riskLevel: dlp.riskLevel || "high",
-                    dlpWarning: dlp.warningSummary,
-                    dlpFindings: dlp.findings,
-                  }
-                : { ...baseApprovalReq.pendingToolAction, mode: "browser" };
+              const enrichedPending = {
+                ...baseApprovalReq.pendingToolAction,
+                mode: "browser",
+                ...(dlp.requiresConsent
+                  ? {
+                      riskLevel: dlp.riskLevel || "high",
+                      dlpWarning: dlp.warningSummary,
+                      dlpFindings: dlp.findings,
+                    }
+                  : {}),
+                promotionEligible: Boolean(standingEval?.promotionEligible !== false) && !standingEval?.hardBlocked && !dlp.requiresConsent,
+                hardBlocked: Boolean(standingEval?.hardBlocked),
+                hardBlockCategory: standingEval?.hardBlockCategory || "",
+                hardBlockCategoryLabel: standingEval?.hardBlockCategoryLabel || "",
+                hardBlockReason: standingEval?.hardBlocked ? standingEval.reason : "",
+                taintSuspendedRule: standingEval?.taintedSuspended ? standingEval.suspendedRule : null,
+                taintSuspendedReason: standingEval?.taintedSuspended ? standingEval.reason : "",
+              };
               const approvalReq = { ...baseApprovalReq, pendingToolAction: enrichedPending };
               browserApprovalStateMap.set(enrichedPending.approvalId, {
                 keys,
@@ -14178,7 +14417,9 @@ async function runBrowserGeminiToolLoop({
             }
 
             const activeKind = mcpEntry ? "mcp" : isWorkspaceTool(fc.name) ? "workspace" : isWebRunnerTool(fc.name) ? "browser" : isSandbox ? "sandbox" : "kb";
-            const startLayerLabel = mcpEntry
+            const startLayerLabel = standingAutoApprove
+              ? "Standing Rule · Auto-Approved"
+              : mcpEntry
               ? `MCP · ${mcpEntry.connector?.name || "Connector"}`
               : isWorkspaceTool(fc.name)
               ? `Workspace · ${fc.args?.slot || "auto"}`
@@ -14207,7 +14448,9 @@ async function runBrowserGeminiToolLoop({
             const exec = mcpEntry
               ? await executeBrowserMcpToolCall(mcpEntry, fc.args, toolCtx)
               : isWorkspaceTool(fc.name)
-              ? await executeBrowserWorkspaceToolCall(fc.name, fc.args, toolCtx)
+              ? await executeBrowserWorkspaceToolCall(fc.name, fc.args, toolCtx, { confirmed: standingAutoApprove && isWsWrite })
+              : isWebStep
+              ? await executeBrowserWebStepToolCall(fc.args, toolCtx, { approved: true })
               : fc.name === "web_browse_extract"
               ? await executeBrowserWebExtractToolCall(fc.args, toolCtx)
               : isSandbox
@@ -14235,13 +14478,17 @@ async function runBrowserGeminiToolLoop({
             }
             const citeKeysOut = (exec.addedSources || []).map(s => s.citeKey);
             const finalStatus = exec.toolResult?.error ? "error" : "done";
+            const finalSummary = standingAutoApprove
+              ? `Auto-Approved (${standingEval.matchedRule.label}): ${exec.summary || fc.name}`
+              : exec.summary;
+            const finalLayerLabel = standingAutoApprove ? "Standing Rule · Auto-Approved" : exec.layerLabel;
             onToolEvent?.({
               id: callId,
               name: fc.name,
               args: fc.args,
               status: finalStatus,
-              summary: exec.summary,
-              layerLabel: exec.layerLabel,
+              summary: finalSummary,
+              layerLabel: finalLayerLabel,
               durationMs: exec.durationMs,
               addedCiteKeys: citeKeysOut,
             });
@@ -16579,6 +16826,13 @@ function initAndRenderTutor() {
     if (mcpRunEvalBtn) {
       mcpRunEvalBtn.onclick = () => void handleRunMcpReliabilityEval();
     }
+    const mcpStandingBtn = document.getElementById("tutorMcpOpenStandingRulesBtn");
+    if (mcpStandingBtn) {
+      mcpStandingBtn.onclick = () => {
+        tasksFilterMode = "standing_rules";
+        switchMode("tasks");
+      };
+    }
     const mcpGuardRunBtn = document.getElementById("tutorMcpGuardRunBtn");
     if (mcpGuardRunBtn) {
       mcpGuardRunBtn.onclick = () => void handleRunMcpGuardCheck();
@@ -18096,6 +18350,9 @@ async function refreshTasksData() {
         }
       } catch {}
     }
+    if (endpoints.standingRulesUrl) {
+      await refreshStandingRulesState();
+    }
   } else if (window.location.protocol !== "file:") {
     try {
       const qResp = await fetch(resolveSiteUrl("api/project/quota"), { cache: "no-store" });
@@ -18252,6 +18509,7 @@ function renderTasksView() {
   showBlock("tasksScheduledBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
   showBlock("tasksFollowupsBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
   showBlock("tasksProactiveBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
+  showBlock("tasksStandingRulesBlock", tasksFilterMode === "all" || tasksFilterMode === "standing_rules");
   showBlock("tasksAlertsBlock", tasksFilterMode === "all");
 
   // 1. Pending Approvals
@@ -18754,7 +19012,537 @@ function renderTasksView() {
   // 7. Proactive Policy & Prospective Memory
   renderProactivePolicySection();
 
+  // 8. Standing Rules & Hard-Block Policy
+  renderStandingRulesSection();
+
   renderMorningBriefCard("tasks");
+}
+
+// =========================================================================
+// Standing Rules Management & Hard-Block Policy UI
+// =========================================================================
+const STANDING_RULES_KEY = "aikb_standing_rules_v1";
+const STANDING_RULE_AUDIT_KEY = "aikb_standing_rule_audit_v1";
+
+let tasksStandingFormOpen = false;
+let tasksStandingFilterMode = "all";
+let tasksStandingSearchQuery = "";
+
+function loadLocalStandingRules() {
+  try {
+    const raw = JSON.parse(safeGet(STANDING_RULES_KEY, "[]"));
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const norm = normalizeStandingRule(item);
+      if (norm.toolName) out.push(norm);
+    }
+    return out.slice(0, 120);
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalStandingRules(rules = []) {
+  const clean = [];
+  for (const item of Array.isArray(rules) ? rules : []) {
+    if (!item || typeof item !== "object") continue;
+    const norm = normalizeStandingRule(item);
+    if (norm.toolName) clean.push(norm);
+  }
+  const bounded = clean.slice(0, 120);
+  safeSet(STANDING_RULES_KEY, JSON.stringify(bounded));
+  return bounded;
+}
+
+function loadLocalStandingRuleAudit() {
+  try {
+    const raw = JSON.parse(safeGet(STANDING_RULE_AUDIT_KEY, "[]"));
+    return normalizeStandingRuleAuditLog(Array.isArray(raw) ? raw : []);
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalStandingRuleAudit(list = []) {
+  const clean = normalizeStandingRuleAuditLog(Array.isArray(list) ? list : []);
+  safeSet(STANDING_RULE_AUDIT_KEY, JSON.stringify(clean));
+  return clean;
+}
+
+function recordLocalStandingRuleDecision(entry = {}) {
+  const audit = appendStandingRuleAuditEntry(loadLocalStandingRuleAudit(), entry, Date.now());
+  saveLocalStandingRuleAudit(audit);
+  if (entry.decision === "auto_approved" && entry.ruleId) {
+    const nowIso = new Date().toISOString();
+    const rules = loadLocalStandingRules().map(r => (
+      r.id === entry.ruleId
+        ? { ...r, hitCount: Number(r.hitCount || 0) + 1, lastMatchedAt: nowIso }
+        : r
+    ));
+    saveLocalStandingRules(rules);
+  }
+  scheduleEdgeWorkspaceSync();
+  if (activeMode === "tasks") renderStandingRulesSection();
+  return audit;
+}
+
+async function refreshStandingRulesState() {
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (!isEdgeAuthActive() || !endpoints?.standingRulesUrl) return;
+  try {
+    const res = await edgeFetchJson(endpoints.standingRulesUrl);
+    if (res.ok && res.data?.ok) {
+      if (Array.isArray(res.data.rules)) saveLocalStandingRules(res.data.rules);
+      if (Array.isArray(res.data.auditLog)) saveLocalStandingRuleAudit(res.data.auditLog);
+      if (activeMode === "tasks") renderStandingRulesSection();
+    }
+  } catch {}
+}
+
+async function upsertClientStandingRule(candidate = {}, meta = {}) {
+  const checked = validateStandingRuleCandidate(candidate, meta);
+  if (!checked.ok) {
+    return checked;
+  }
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (isEdgeAuthActive() && endpoints?.standingRulesUrl) {
+    try {
+      const res = await edgeFetchJson(endpoints.standingRulesUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...checked.rule, meta }),
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          hardBlocked: Boolean(res.data?.hardBlocked || res.status === 403),
+          error: res.data?.error || `Failed to save Standing Rule (HTTP ${res.status})`,
+        };
+      }
+      if (Array.isArray(res.data?.rules)) saveLocalStandingRules(res.data.rules);
+      if (Array.isArray(res.data?.auditLog)) saveLocalStandingRuleAudit(res.data.auditLog);
+      renderStandingRulesSection();
+      return { ok: true, rule: res.data?.rule || checked.rule };
+    } catch (err) {
+      return { ok: false, error: err?.message || "Failed to save Standing Rule." };
+    }
+  }
+
+  const prev = loadLocalStandingRules().filter(r => r.id !== checked.rule.id);
+  saveLocalStandingRules([checked.rule, ...prev]);
+  scheduleEdgeWorkspaceSync();
+  renderStandingRulesSection();
+  return { ok: true, rule: checked.rule };
+}
+
+async function toggleClientStandingRule(ruleId, patch = {}) {
+  const existing = loadLocalStandingRules();
+  const nextLocal = existing.map(r => {
+    if (r.id !== ruleId) return r;
+    const enabled = typeof patch.enabled === "boolean" ? patch.enabled : !r.enabled;
+    return { ...r, enabled };
+  });
+  saveLocalStandingRules(nextLocal);
+  scheduleEdgeWorkspaceSync();
+  renderStandingRulesSection();
+
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (isEdgeAuthActive() && endpoints?.standingRuleItemUrl) {
+    try {
+      const res = await edgeFetchJson(endpoints.standingRuleItemUrl(ruleId), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok && Array.isArray(res.data?.rules)) {
+        saveLocalStandingRules(res.data.rules);
+        renderStandingRulesSection();
+      }
+    } catch {}
+  }
+}
+
+async function deleteClientStandingRule(ruleId) {
+  const nextLocal = loadLocalStandingRules().filter(r => r.id !== ruleId);
+  saveLocalStandingRules(nextLocal);
+  scheduleEdgeWorkspaceSync();
+  renderStandingRulesSection();
+
+  const endpoints = getUnifiedEdgeEndpoints();
+  if (isEdgeAuthActive() && endpoints?.standingRuleItemUrl) {
+    try {
+      const res = await edgeFetchJson(endpoints.standingRuleItemUrl(ruleId), { method: "DELETE" });
+      if (res.ok && Array.isArray(res.data?.rules)) {
+        saveLocalStandingRules(res.data.rules);
+        renderStandingRulesSection();
+      }
+    } catch {}
+  }
+}
+
+function setTasksStandingFormNotice(msg = "", kind = "info") {
+  const el = document.getElementById("tasksStandingFormNotice");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "meta hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = kind === "err" ? "meta err-txt" : kind === "ok" ? "meta ok-txt" : "meta";
+}
+
+function applyStandingPresetToForm(preset) {
+  if (!preset) return;
+  const toolInput = document.getElementById("tasksStandingToolInput");
+  const scopeKindSel = document.getElementById("tasksStandingScopeKindSelect");
+  const scopeValInput = document.getElementById("tasksStandingScopeValInput");
+  const argPredInput = document.getElementById("tasksStandingArgPredInput");
+  const labelInput = document.getElementById("tasksStandingLabelInput");
+  const ttlSel = document.getElementById("tasksStandingTtlSelect");
+
+  if (toolInput) toolInput.value = preset.toolName || "";
+  if (labelInput) labelInput.value = preset.label || "";
+  if (ttlSel) ttlSel.value = "permanent";
+
+  if (preset.workspaceSlot) {
+    if (scopeKindSel) scopeKindSel.value = "workspaceSlot";
+    if (scopeValInput) scopeValInput.value = preset.workspaceSlot;
+  } else if (preset.connectorId) {
+    if (scopeKindSel) scopeKindSel.value = "connectorId";
+    if (scopeValInput) scopeValInput.value = preset.connectorId;
+  } else if (preset.predicates?.language) {
+    if (scopeKindSel) scopeKindSel.value = "language";
+    if (scopeValInput) scopeValInput.value = preset.predicates.language;
+  } else if (preset.predicates?.urlOrigin) {
+    if (scopeKindSel) scopeKindSel.value = "urlOrigin";
+    if (scopeValInput) scopeValInput.value = preset.predicates.urlOrigin;
+  }
+
+  if (argPredInput) {
+    const prefixEntries = Object.entries(preset.predicates?.argPrefix || {});
+    const eqEntries = Object.entries(preset.predicates?.argEquals || {});
+    if (prefixEntries.length) {
+      argPredInput.value = `${prefixEntries[0][0]}=${prefixEntries[0][1]}*`;
+    } else if (eqEntries.length) {
+      argPredInput.value = `${eqEntries[0][0]}=${eqEntries[0][1]}`;
+    } else {
+      argPredInput.value = "";
+    }
+  }
+  setTasksStandingFormNotice(`Loaded preset "${preset.label}". Review scope or click Save Standing Rule.`, "info");
+}
+
+async function submitStandingRuleForm() {
+  const toolName = document.getElementById("tasksStandingToolInput")?.value.trim() || "";
+  const scopeKind = document.getElementById("tasksStandingScopeKindSelect")?.value || "workspaceSlot";
+  const scopeVal = document.getElementById("tasksStandingScopeValInput")?.value.trim() || "";
+  const argPredRaw = document.getElementById("tasksStandingArgPredInput")?.value.trim() || "";
+  const ttlMode = document.getElementById("tasksStandingTtlSelect")?.value || "permanent";
+  const label = document.getElementById("tasksStandingLabelInput")?.value.trim() || "";
+
+  if (!toolName) {
+    setTasksStandingFormNotice("Tool Name is required.", "err");
+    return;
+  }
+
+  const category = toolName.startsWith("ws_")
+    ? "workspace"
+    : toolName.startsWith("mcp__")
+    ? "mcp"
+    : toolName.startsWith("web_")
+    ? "browser"
+    : toolName.startsWith("wasm_")
+    ? "sandbox"
+    : scopeKind === "connectorId"
+    ? "mcp"
+    : scopeKind === "urlOrigin" || scopeKind === "allowedDomains"
+    ? "browser"
+    : scopeKind === "language"
+    ? "sandbox"
+    : "workspace";
+
+  const predicates = {};
+  let workspaceSlot = "";
+  let connectorId = "";
+
+  if (scopeKind === "workspaceSlot" && scopeVal) {
+    workspaceSlot = scopeVal.toLowerCase();
+  } else if (scopeKind === "connectorId" && scopeVal) {
+    connectorId = scopeVal;
+  } else if (scopeKind === "urlOrigin" && scopeVal) {
+    predicates.urlOrigin = scopeVal;
+  } else if (scopeKind === "allowedDomains" && scopeVal) {
+    predicates.allowedDomains = scopeVal.split(",").map(s => s.trim()).filter(Boolean);
+  } else if (scopeKind === "pathPrefix" && scopeVal) {
+    predicates.pathPrefix = scopeVal;
+  } else if (scopeKind === "language" && scopeVal) {
+    predicates.language = scopeVal.toLowerCase();
+    predicates.maxTimeoutMs = 10000;
+  }
+
+  if (argPredRaw && argPredRaw.includes("=")) {
+    const eqIdx = argPredRaw.indexOf("=");
+    const k = argPredRaw.slice(0, eqIdx).trim();
+    const rawV = argPredRaw.slice(eqIdx + 1).trim();
+    if (k && rawV) {
+      if (rawV.endsWith("*")) {
+        predicates.argPrefix = { [k]: rawV.slice(0, -1).trim() };
+      } else if (["folder", "title", "summary", "selector", "path"].includes(k)) {
+        predicates.argPrefix = { [k]: rawV };
+      } else {
+        predicates.argEquals = { [k]: rawV };
+      }
+    }
+  }
+
+  const candidate = {
+    label: label || `${toolName} · ${scopeVal || "scoped"}`,
+    source: "manual",
+    category,
+    toolName,
+    rawToolName: toolName.includes("__") ? toolName.split("__").slice(2).join("__") : toolName,
+    connectorId,
+    workspaceSlot,
+    predicates,
+    ttlMode,
+  };
+
+  const res = await upsertClientStandingRule(candidate);
+  if (!res.ok) {
+    setTasksStandingFormNotice(res.error || "Rule validation failed.", "err");
+    return;
+  }
+
+  const resetIds = ["tasksStandingToolInput", "tasksStandingScopeValInput", "tasksStandingArgPredInput", "tasksStandingLabelInput"];
+  resetIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
+  tasksStandingFormOpen = false;
+  setTasksStandingFormNotice("");
+  renderStandingRulesSection();
+}
+
+function renderStandingRulesSection() {
+  const rules = loadLocalStandingRules();
+  const auditLog = loadLocalStandingRuleAudit();
+  const nowMs = Date.now();
+  const metrics = summarizeStandingRulesMetrics(rules, auditLog, nowMs);
+
+  const setMetric = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(val);
+  };
+  setMetric("tasksStandingMetricActive", metrics.activeCount);
+  setMetric("tasksStandingMetricAutoToday", metrics.autoApprovedToday);
+  setMetric("tasksStandingMetricTaint", metrics.taintSuspendedCount);
+  setMetric("tasksStandingMetricLocked", metrics.hardBlockedCategoriesCount);
+
+  const summaryEl = document.getElementById("tasksStandingSummaryMeta");
+  if (summaryEl) {
+    summaryEl.textContent = `${metrics.activeCount} active · ${metrics.pausedCount} paused · Auto-approve suspended automatically on tainted turns · ${metrics.hardBlockedCategoriesCount} locked categories`;
+  }
+
+  const formEl = document.getElementById("tasksStandingForm");
+  const newBtn = document.getElementById("tasksStandingNewBtn");
+  if (formEl) formEl.classList.toggle("hidden", !tasksStandingFormOpen);
+  if (newBtn) newBtn.setAttribute("aria-expanded", tasksStandingFormOpen ? "true" : "false");
+
+  const presetsEl = document.getElementById("tasksStandingPresets");
+  if (presetsEl) {
+    presetsEl.innerHTML = "";
+    STANDING_RULE_PRESETS.forEach(preset => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "batch-btn standing-preset-btn";
+      btn.textContent = preset.label;
+      btn.onclick = () => applyStandingPresetToForm(preset);
+      presetsEl.appendChild(btn);
+    });
+  }
+
+  document.querySelectorAll("#tasksStandingFilterTabs [data-standing-filter]").forEach(btn => {
+    const active = btn.dataset.standingFilter === tasksStandingFilterMode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  const searchInput = document.getElementById("tasksStandingSearchInput");
+  if (searchInput && searchInput.value !== tasksStandingSearchQuery) {
+    searchInput.value = tasksStandingSearchQuery;
+  }
+
+  const rulesRoot = document.getElementById("tasksStandingRulesList");
+  const lockedWrap = document.getElementById("tasksStandingLockedWrap");
+  const showRules = tasksStandingFilterMode !== "locked";
+  const showLocked = tasksStandingFilterMode === "all" || tasksStandingFilterMode === "locked";
+  if (rulesRoot) rulesRoot.classList.toggle("hidden", !showRules);
+  if (lockedWrap) lockedWrap.classList.toggle("hidden", !showLocked);
+
+  if (rulesRoot && showRules) {
+    const needle = tasksStandingSearchQuery.trim().toLowerCase();
+    const filtered = rules.filter(rule => {
+      const isExpired = Number(rule.expiresAtMs || 0) > 0 && nowMs >= Number(rule.expiresAtMs);
+      const isActive = rule.enabled !== false && !isExpired;
+      if (tasksStandingFilterMode === "active" && !isActive) return false;
+      if (tasksStandingFilterMode === "paused" && isActive) return false;
+      if (!needle) return true;
+      const hay = [
+        rule.label,
+        rule.toolName,
+        rule.rawToolName,
+        rule.workspaceSlot,
+        rule.connectorId,
+        formatStandingRuleScopeSummary(rule),
+      ].join(" ").toLowerCase();
+      return hay.includes(needle);
+    });
+
+    rulesRoot.innerHTML = "";
+    if (!filtered.length) {
+      rulesRoot.innerHTML = rules.length
+        ? `<div class="card meta">No Standing Rules match the current filter or search.</div>`
+        : `<div class="card meta">No Standing Rules yet. Promote an approval card with <strong>Always Allow Matching...</strong> or click <strong>+ New Rule</strong> to configure a scoped auto-approve predicate.</div>`;
+    } else {
+      filtered.forEach(rule => {
+        const isExpired = Number(rule.expiresAtMs || 0) > 0 && nowMs >= Number(rule.expiresAtMs);
+        const isActive = rule.enabled !== false && !isExpired;
+        const statusCls = isActive ? "ok" : "warn";
+        const statusLbl = isExpired ? "EXPIRED" : isActive ? "ACTIVE" : "PAUSED";
+        const ttlLabel = rule.ttlMode === "permanent" || !rule.expiresAtMs
+          ? "Permanent"
+          : `Lease (${rule.ttlMode})`;
+        const scopeStr = formatStandingRuleScopeSummary(rule) || "Scoped predicate";
+
+        const card = document.createElement("div");
+        card.className = "card standing-rule-card";
+        card.innerHTML = `
+          <div class="row standing-rule-row">
+            <div class="standing-rule-main">
+              <strong>${escapeHtml(rule.label || rule.toolName)}</strong>
+              <div class="duet-card-meta-line standing-rule-meta tabular">
+                <span class="duet-status-text ${statusCls}">${statusLbl}</span>
+                <span><code>${escapeHtml(rule.toolName)}</code></span>
+                <span>${escapeHtml(scopeStr)}</span>
+                <span>${escapeHtml(ttlLabel)}</span>
+                <span>Hits: ${Number(rule.hitCount || 0)}</span>
+              </div>
+            </div>
+            <div class="btns" data-role="actions"></div>
+          </div>`;
+
+        const actions = card.querySelector('[data-role="actions"]');
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "batch-btn";
+        toggleBtn.textContent = rule.enabled ? "Pause" : "Resume";
+        toggleBtn.setAttribute("aria-label", `${rule.enabled ? "Pause" : "Resume"} ${rule.label || rule.toolName}`);
+        toggleBtn.onclick = () => void toggleClientStandingRule(rule.id, { enabled: !rule.enabled });
+        actions.appendChild(toggleBtn);
+
+        const revokeBtn = document.createElement("button");
+        revokeBtn.type = "button";
+        revokeBtn.className = "rec-btn";
+        revokeBtn.textContent = "Revoke";
+        revokeBtn.setAttribute("aria-label", `Revoke ${rule.label || rule.toolName}`);
+        revokeBtn.onclick = () => void deleteClientStandingRule(rule.id);
+        actions.appendChild(revokeBtn);
+
+        rulesRoot.appendChild(card);
+      });
+    }
+  }
+
+  const lockedRoot = document.getElementById("tasksStandingLockedList");
+  if (lockedRoot && showLocked) {
+    lockedRoot.innerHTML = "";
+    HARD_BLOCK_CATEGORIES.forEach(cat => {
+      const card = document.createElement("div");
+      card.className = "card standing-locked-card";
+      card.innerHTML = `
+        <div class="standing-locked-head">
+          <strong>${escapeHtml(cat.label)}</strong>
+          <span class="duet-status-text err">LOCKED</span>
+        </div>
+        <div class="meta standing-locked-desc">${escapeHtml(cat.description)}</div>`;
+      lockedRoot.appendChild(card);
+    });
+  }
+
+  const auditRoot = document.getElementById("tasksStandingAuditList");
+  if (auditRoot) {
+    auditRoot.innerHTML = "";
+    if (!auditLog.length) {
+      auditRoot.innerHTML = `<div class="card meta">No Standing Rule matches or taint suspensions recorded yet.</div>`;
+    } else {
+      auditLog.slice(-10).reverse().forEach(entry => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const cls = entry.decision === "auto_approved" ? "ok" : entry.decision === "hard_block_enforced" ? "err" : "warn";
+        const lbl = entry.decision === "auto_approved"
+          ? "AUTO-APPROVED"
+          : entry.decision === "hard_block_enforced"
+          ? "HARD-BLOCKED"
+          : "SUSPENDED (TAINT)";
+        const timeStr = formatNotificationTimeLabel(entry.timestamp) || String(entry.timestamp || "").slice(11, 19);
+        card.innerHTML = `
+          <div>
+            <strong>${escapeHtml(entry.ruleLabel || entry.toolName || "Standing Rule Check")}</strong>
+            <div class="duet-card-meta-line standing-rule-meta tabular">
+              <span class="duet-status-text ${cls}">${lbl}</span>
+              <span><code>${escapeHtml(entry.toolName || "")}</code></span>
+              <span>${escapeHtml(entry.runtime || "express")}</span>
+              ${timeStr ? `<span>${escapeHtml(timeStr)}</span>` : ""}
+            </div>
+            ${entry.summary ? `<div class="meta standing-audit-summary">${escapeHtml(entry.summary)}</div>` : ""}
+          </div>`;
+        auditRoot.appendChild(card);
+      });
+    }
+  }
+}
+
+function initStandingRulesBindings() {
+  document.querySelectorAll("#tasksStandingFilterTabs [data-standing-filter]").forEach(btn => {
+    btn.onclick = () => {
+      tasksStandingFilterMode = btn.dataset.standingFilter || "all";
+      renderStandingRulesSection();
+    };
+  });
+
+  const searchInput = document.getElementById("tasksStandingSearchInput");
+  if (searchInput) {
+    searchInput.oninput = () => {
+      tasksStandingSearchQuery = searchInput.value || "";
+      renderStandingRulesSection();
+    };
+  }
+
+  const newBtn = document.getElementById("tasksStandingNewBtn");
+  if (newBtn) {
+    newBtn.onclick = () => {
+      tasksStandingFormOpen = !tasksStandingFormOpen;
+      setTasksStandingFormNotice("");
+      renderStandingRulesSection();
+    };
+  }
+
+  const cancelBtn = document.getElementById("tasksStandingCancelBtn");
+  if (cancelBtn) {
+    cancelBtn.onclick = () => {
+      tasksStandingFormOpen = false;
+      setTasksStandingFormNotice("");
+      renderStandingRulesSection();
+    };
+  }
+
+  const saveBtn = document.getElementById("tasksStandingSaveBtn");
+  if (saveBtn) {
+    saveBtn.onclick = () => void submitStandingRuleForm();
+  }
 }
 
 // =========================================================================
@@ -19385,6 +20173,7 @@ function initAndRenderTasks() {
     tasksInited = true;
     bindMorningBriefPanelEvents("tasks");
     initProactivePolicyBindings();
+    initStandingRulesBindings();
     document.querySelectorAll("#tasksFilterTabs [data-tasks-filter]").forEach(btn => {
       btn.onclick = () => {
         tasksFilterMode = btn.dataset.tasksFilter || "all";
