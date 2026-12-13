@@ -91,8 +91,19 @@ import {
   getSandboxLanguageForTool,
   getSandboxToolDeclarations,
   isSandboxTool,
+  isVmWorkspaceTool,
   sanitizeSandboxResult,
 } from './web/lib/sandbox-core.mjs';
+import {
+  DEFAULT_MAX_RUN_STEPS,
+  DEFAULT_RUN_SLICE_ROUNDS,
+  clampMaxRunSteps,
+  clampSliceRounds,
+  isTerminalRunState,
+  normalizeSandboxMode,
+} from './web/lib/run-state-core.mjs';
+import { createExpressSandboxRuntime, normalizeWorkspaceId } from './server-sandbox.mjs';
+import { createAgentRunStore, isValidAgentRunId } from './server-runs.mjs';
 import {
   detectBrowserCapability,
   runWebBrowseExtract,
@@ -723,7 +734,17 @@ function checkToolRequiresApproval(fc, mcpBundle, toolCtx) {
       },
     };
   }
+  if (isVmWorkspaceTool(fc?.name)) {
+    return { requiresApproval: false, mcpEntry, dlp };
+  }
   if (isSandboxTool(fc?.name)) {
+    const useClientTier0 =
+      toolCtx?.sandboxMode === 'browser_tier0' &&
+      !toolCtx?.isAutonomous &&
+      !toolCtx?.isBackground;
+    if (!useClientTier0) {
+      return { requiresApproval: false, mcpEntry, dlp };
+    }
     const lang = getSandboxLanguageForTool(fc.name) || 'python';
     const rawApproval = buildSandboxClientToolRequest({
       callId,
@@ -866,6 +887,13 @@ const serverJobStore = createBackgroundJobStore({
   ttlMs: 30 * 60 * 1000,
   dbPath: LOCAL_DATA_DB_PATH,
 });
+const serverRunStore = createAgentRunStore({
+  dbPath: LOCAL_DATA_DB_PATH,
+});
+const serverSandbox = createExpressSandboxRuntime({
+  baseDir: path.join(ROOT_REAL, '.data', 'workspaces'),
+  snapshotsDir: path.join(ROOT_REAL, '.data', 'workspace-snapshots'),
+});
 let localEdge = null;
 const lastBrowserPreviewCache = new Map();
 function cacheBrowserPreview(url = '', dataUrl = '') {
@@ -927,6 +955,15 @@ function parseChatRequestParams(body = {}, extra = {}) {
   const topicScope = String(body.topicScope || '').trim().slice(0, 120);
   const filterEnabled = body.filterEnabled !== false;
   const workspaceTokens = extra?.workspaceTokens && typeof extra.workspaceTokens === 'object' ? extra.workspaceTokens : {};
+  const isBackground = Boolean(extra?.isBackground || body.isBackground);
+  const sandboxMode = isAutonomous || isBackground
+    ? 'cloud_vm'
+    : normalizeSandboxMode(body.sandboxMode ?? extra?.sandboxMode ?? 'cloud_vm');
+  const workspaceId = normalizeWorkspaceId(body.workspaceId || extra?.workspaceId || 'default');
+  const maxRounds = clampMaxRunSteps(
+    body.maxRounds ?? extra?.maxRounds ?? (isAutonomous || isBackground ? DEFAULT_MAX_RUN_STEPS : 12)
+  );
+  const sliceRounds = clampSliceRounds(body.sliceRounds ?? extra?.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS);
 
   const systemInstruction = buildTutorSystemPrompt({
     instructions: body.instructions,
@@ -946,6 +983,11 @@ function parseChatRequestParams(body = {}, extra = {}) {
     rawRequestedLevel,
     quotaThrottledReason: adaptive.reason || '',
     isAutonomous,
+    isBackground,
+    sandboxMode,
+    workspaceId,
+    maxRounds,
+    sliceRounds,
     routineId: String(body.routineId || extra?.routineId || '').slice(0, 48),
     allowedConnectors,
     roleFallbackModels,
@@ -1101,7 +1143,7 @@ async function runServerChatCascade({
         return;
       }
 
-      const MAX_TOOL_ROUNDS = 4;
+      const MAX_TOOL_ROUNDS = clampMaxRunSteps(params.maxRounds ?? 12);
       const rawMcpBundle = buildMcpGeminiToolDeclarations(
         params.enabledMcpConnectors || mcpRegistry.listEnabledForRole(params.threadRole),
         params.threadRole
@@ -1111,7 +1153,7 @@ async function runServerChatCascade({
         kbDeclarations: getKbToolDeclarations(),
         workspaceDeclarations: getWorkspaceToolDeclarations(),
         webDeclarations: getWebRunnerToolDeclarations(),
-        sandboxDeclarations: getSandboxToolDeclarations(),
+        sandboxDeclarations: getSandboxToolDeclarations({ includeVmTools: true }),
         mcpBundle: rawMcpBundle,
       });
       const mcpBundle = scopedTools.mcpBundle;
@@ -1122,6 +1164,10 @@ async function runServerChatCascade({
         defaultIntent: params.threadRole === 'coordinator' ? 'synth_verify' : 'tutor',
         filterEnabled: params.filterEnabled !== false,
         workspaceTokens: params.workspaceTokens || {},
+        workspaceId: params.workspaceId || 'default',
+        sandboxMode: params.sandboxMode || 'cloud_vm',
+        isAutonomous: Boolean(params.isAutonomous),
+        isBackground: Boolean(params.isBackground),
         allowedConnectors: scopedTools.scope,
         taintedReasons: turnTaintedReasons,
         abortSignal: attemptController.signal,
@@ -1233,6 +1279,10 @@ async function runServerChatCascade({
                   filterEnabled: params.filterEnabled !== false,
                   allowedConnectors: scopedTools.scope,
                   taintedReasons: turnTaintedReasons,
+                  workspaceId: toolCtx.workspaceId,
+                  sandboxMode: toolCtx.sandboxMode,
+                  isAutonomous: toolCtx.isAutonomous,
+                  isBackground: toolCtx.isBackground,
                   systemInstruction,
                   loopContents,
                   pendingCall: approvalGate.pendingCallMeta,
@@ -1260,6 +1310,11 @@ async function runServerChatCascade({
             }
           }
           loopContents.push({ role: 'user', parts: responseParts });
+          callbacks.onRoundCheckpoint?.({
+            round: round + 1,
+            maxRounds: MAX_TOOL_ROUNDS,
+            toolCount: calls.length,
+          });
           continue;
         }
 
@@ -1412,40 +1467,87 @@ async function runExpressSingleToolCall({
     : getKbToolLayerHint(fc.name);
   const t0 = Date.now();
 
+  if (isVmWorkspaceTool(fc.name)) {
+    const vmRes = await serverSandbox.executeVmTool(fc.name, fc.args || {}, {
+      workspaceId: toolCtx.workspaceId || 'default',
+    });
+    const vmLayer = `Cloud VM · ${fc.name.replace(/^vm_/, '')}`;
+    const summaryText = vmRes.ok
+      ? `${fc.name} (${fc.args?.path || fc.args?.command || fc.args?.dirPath || 'workspace'})`
+      : (vmRes.error || 'Workspace VM error').slice(0, 120);
+    callbacks.onToolEvent?.({
+      id: callId,
+      name: fc.name,
+      args: fc.args,
+      status: vmRes.ok ? 'done' : 'error',
+      summary: summaryText,
+      layerLabel: vmLayer,
+      durationMs: Number(vmRes.durationMs || (Date.now() - t0)),
+      addedCiteKeys: [],
+    });
+    return {
+      responsePart: {
+        functionResponse: {
+          ...(fc.id ? { id: fc.id } : {}),
+          name: fc.name,
+          response: { result: vmRes },
+        },
+      },
+    };
+  }
+
   if (isSandbox) {
     const lang = getSandboxLanguageForTool(fc.name) || 'python';
-    if (!forceMcpDecision || !forceMcpDecision.approved) {
-      const deniedRes = { denied: true, reason: 'Denied by student in browser sandbox.' };
+    let sanitized;
+    let execLayerLabel = layerHint;
+    if (forceMcpDecision) {
+      if (!forceMcpDecision.approved) {
+        const deniedRes = { denied: true, reason: 'Denied by student in browser sandbox.' };
+        callbacks.onToolEvent?.({
+          id: callId,
+          name: fc.name,
+          args: fc.args,
+          status: 'error',
+          summary: `Denied: Browser WASM Sandbox (${lang})`,
+          layerLabel: layerHint,
+          durationMs: 0,
+          addedCiteKeys: [],
+        });
+        return {
+          responsePart: {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: deniedRes },
+            },
+          },
+        };
+      }
+      sanitized = sanitizeSandboxResult(forceMcpDecision.sandboxResult || {}, {
+        toolName: fc.name,
+        language: lang,
+      });
+    } else {
+      execLayerLabel = lang === 'python' ? 'Cloud VM · Python' : 'Cloud VM · JS';
       callbacks.onToolEvent?.({
         id: callId,
         name: fc.name,
         args: fc.args,
-        status: 'error',
-        summary: `Denied: Browser WASM Sandbox (${lang})`,
-        layerLabel: layerHint,
+        status: 'running',
+        summary: `Running ${lang === 'python' ? 'Python 3' : 'Node.js'} in persistent workspace...`,
+        layerLabel: execLayerLabel,
         durationMs: 0,
         addedCiteKeys: [],
       });
-      return {
-        responsePart: {
-          functionResponse: {
-            ...(fc.id ? { id: fc.id } : {}),
-            name: fc.name,
-            response: { result: deniedRes },
-          },
-        },
-      };
+      sanitized = await serverSandbox.runCode(toolCtx.workspaceId || 'default', lang, fc.args || {});
     }
-    const sanitized = sanitizeSandboxResult(forceMcpDecision.sandboxResult || {}, {
-      toolName: fc.name,
-      language: lang,
-    });
     if (sanitized.flagged) {
       toolCtx.taintedReasons?.push(`Sandbox (${lang}): sanitized output`);
     }
     const toolResult = {
       ok: sanitized.ok,
       language: sanitized.language,
+      runtime: sanitized.runtime || (forceMcpDecision ? 'browser_tier0' : 'cloud_vm'),
       stdout: sanitized.sanitizedStdout || sanitized.stdout,
       stderr: sanitized.stderr,
       returnValue: sanitized.returnValue,
@@ -1460,9 +1562,9 @@ async function runExpressSingleToolCall({
       args: fc.args,
       status: sanitized.ok ? 'done' : 'error',
       summary: sanitized.ok
-        ? `${lang === 'python' ? 'Python' : 'JS'} ran in ${sanitized.durationMs}ms`
+        ? `${lang === 'python' ? 'Python' : 'JS'} (${toolResult.runtime === 'cloud_vm' ? 'Cloud VM' : 'WASM'}) ran in ${sanitized.durationMs}ms`
         : (sanitized.error || 'Sandbox error').slice(0, 120),
-      layerLabel: layerHint,
+      layerLabel: execLayerLabel,
       durationMs: sanitized.durationMs,
       addedCiteKeys: [],
     });
@@ -1898,6 +2000,10 @@ async function resumeServerChatAfterApproval({
     filterEnabled = true,
     allowedConnectors = [],
     taintedReasons = [],
+    workspaceId = 'default',
+    sandboxMode = 'cloud_vm',
+    isAutonomous = false,
+    isBackground = false,
     systemInstruction = '',
     loopContents = [],
     pendingCall,
@@ -1905,7 +2011,7 @@ async function resumeServerChatAfterApproval({
     completedResponseParts = [],
     citedSources = [],
     round = 0,
-    maxRounds = 4,
+    maxRounds = 12,
   } = pausedState || {};
 
   const resumeToolController = new AbortController();
@@ -1920,7 +2026,7 @@ async function resumeServerChatAfterApproval({
     kbDeclarations: getKbToolDeclarations(),
     workspaceDeclarations: getWorkspaceToolDeclarations(),
     webDeclarations: getWebRunnerToolDeclarations(),
-    sandboxDeclarations: getSandboxToolDeclarations(),
+    sandboxDeclarations: getSandboxToolDeclarations({ includeVmTools: true }),
     mcpBundle: rawMcpBundle,
   });
   const mcpBundle = scopedTools.mcpBundle;
@@ -1933,6 +2039,10 @@ async function resumeServerChatAfterApproval({
     filterEnabled: filterEnabled !== false,
     allowedConnectors: scopedTools.scope,
     taintedReasons: resumeTaintedReasons,
+    workspaceId: workspaceId || 'default',
+    sandboxMode: sandboxMode || 'cloud_vm',
+    isAutonomous: Boolean(isAutonomous),
+    isBackground: Boolean(isBackground),
     workspaceTokens: workspaceTokens && typeof workspaceTokens === 'object' ? workspaceTokens : {},
     abortSignal: resumeToolController.signal,
     citedSources: Array.isArray(citedSources) ? citedSources.map(s => ({ ...s })) : [],
@@ -2408,7 +2518,7 @@ async function runServerSynthesizeCascade({
         return;
       }
 
-      const MAX_TOOL_ROUNDS = 4;
+      const MAX_TOOL_ROUNDS = clampMaxRunSteps(params.maxRounds ?? 12);
       const toolDecls = getKbToolDeclarations();
       const toolCtx = {
         rootDir: ROOT_REAL,
@@ -3327,7 +3437,7 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
   const kind = body.kind === 'synthesize' ? 'synthesize' : 'chat';
   const params = kind === 'synthesize'
     ? parseSynthesizeRequestParams(body)
-    : parseChatRequestParams(body, { workspaceTokens, routineId, isAutonomous });
+    : parseChatRequestParams(body, { workspaceTokens, routineId, isAutonomous, isBackground: true });
 
   if (params.error) {
     return { errorStatus: 400, error: params.error };
@@ -3351,10 +3461,24 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
   const threadIdForNotif = String(body.threadId || (routineId ? `routine-${routineId}` : '')).slice(0, 80);
   const titleForNotif = String(body.threadTitle || 'Background Worker').slice(0, 80);
 
+  const durableRun = serverRunStore.createRun({
+    runId: isValidAgentRunId(body.runId) ? body.runId : `run-${job.jobId}`,
+    jobId: job.jobId,
+    threadId: threadIdForNotif,
+    workspaceId: params.workspaceId || 'default',
+    kind,
+    sandboxMode: params.sandboxMode || 'cloud_vm',
+    modelUsed: params.requestedPrimaryModel,
+    maxSteps: params.maxRounds || DEFAULT_MAX_RUN_STEPS,
+    sliceRounds: params.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS,
+  });
+  job.runId = durableRun.runId;
+
   void (async () => {
     let pausedByApproval = false;
     let gatheredText = '';
     const gatheredTools = [];
+    let currentRound = 0;
     try {
       const runner = kind === 'synthesize' ? runServerSynthesizeCascade : runServerChatCascade;
       const result = await runner({
@@ -3365,7 +3489,12 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
           activeAttemptController = ctrl;
         },
         callbacks: {
-          onMeta: meta => serverJobStore.setMeta(job.jobId, meta),
+          onMeta: meta => {
+            serverJobStore.setMeta(job.jobId, meta);
+            if (meta?.model) {
+              serverRunStore.updateRunState(durableRun.runId, 'running', { modelUsed: meta.model });
+            }
+          },
           onChunk: chunk => {
             gatheredText += String(chunk || '');
             serverJobStore.appendChunk(job.jobId, chunk);
@@ -3373,14 +3502,44 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
           onToolEvent: evt => {
             if (evt) gatheredTools.push(evt);
             serverJobStore.upsertToolEvent(job.jobId, evt);
+            if (evt && evt.status && evt.status !== 'running') {
+              serverRunStore.appendStep(durableRun.runId, {
+                round: currentRound,
+                kind: 'tool',
+                toolName: evt.name,
+                status: evt.status,
+                summary: evt.summary || evt.name,
+                durationMs: evt.durationMs || 0,
+              });
+            }
+          },
+          onRoundCheckpoint: cp => {
+            currentRound = Number(cp?.round || currentRound + 1);
+            serverRunStore.updateRunState(durableRun.runId, 'running', {
+              currentRound,
+              text: gatheredText,
+              toolCalls: gatheredTools,
+            });
           },
           onSourcesAppend: sources => serverJobStore.appendSources(job.jobId, sources),
           onToolApproval: ({ approval, loopState }) => {
             pausedByApproval = true;
-            const pendingAction = { ...approval.pendingToolAction, jobId: job.jobId, runtime: 'express' };
+            const pendingAction = { ...approval.pendingToolAction, jobId: job.jobId, runId: durableRun.runId, runtime: 'express' };
             serverJobStore.pauseJobForApproval(job.jobId, {
               pendingToolAction: pendingAction,
               pausedLoopState: loopState,
+            });
+            serverRunStore.appendStep(durableRun.runId, {
+              round: loopState?.round || currentRound,
+              kind: 'approval',
+              toolName: pendingAction.rawToolName || pendingAction.toolName || 'approval',
+              status: 'paused_approval',
+              summary: pendingAction.summary || approval?.question || 'Paused for human approval',
+            });
+            serverRunStore.updateRunState(durableRun.runId, 'paused_approval', {
+              pendingToolAction: pendingAction,
+              text: gatheredText,
+              toolCalls: gatheredTools,
             });
             localEdge?.addNotification({
               kind: 'worker_waiting',
@@ -3392,9 +3551,26 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
         },
       });
 
-      if (jobSignal?.aborted || pausedByApproval || result.pausedForApproval) return;
+      if (jobSignal?.aborted) {
+        serverRunStore.cancelRun(durableRun.runId);
+        return;
+      }
+      if (pausedByApproval || result.pausedForApproval) return;
       if (result.completed) {
         serverJobStore.finishJob(job.jobId, result.meta);
+        serverRunStore.appendStep(durableRun.runId, {
+          round: currentRound,
+          kind: 'final',
+          toolName: 'synthesize',
+          status: 'completed',
+          summary: `Completed in ${gatheredTools.length} tool call${gatheredTools.length === 1 ? '' : 's'}`,
+        });
+        serverRunStore.updateRunState(durableRun.runId, 'completed', {
+          modelUsed: result.meta?.model || params.requestedPrimaryModel,
+          text: gatheredText,
+          toolCalls: gatheredTools,
+          pendingToolAction: null,
+        });
         if (gatheredText && gatheredText.trim()) {
           localEdge?.addOutboxItem({
             kind: routineId ? 'routine' : body.kind === 'synthesize' ? 'synthesize' : 'study',
@@ -3422,6 +3598,14 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
         const msg = formatGeminiError(result.lastErr, 'Background job failed');
         console.error(`[project-jobs:${job.jobId}] all cascade attempts failed:`, msg);
         serverJobStore.failJob(job.jobId, msg);
+        serverRunStore.appendStep(durableRun.runId, {
+          round: currentRound,
+          kind: 'error',
+          toolName: 'run',
+          status: 'failed',
+          summary: msg.slice(0, 240),
+        });
+        serverRunStore.updateRunState(durableRun.runId, 'failed', { error: msg, text: gatheredText, toolCalls: gatheredTools });
         if (onSettled) {
           onSettled({ fullText: gatheredText, toolCalls: gatheredTools, error: msg });
         } else {
@@ -3437,6 +3621,7 @@ function startExpressBackgroundJob(body = {}, { routineId = '', isAutonomous = f
       if (!jobSignal?.aborted && !pausedByApproval) {
         const errMsg = formatGeminiError(err, 'Background job failed');
         serverJobStore.failJob(job.jobId, errMsg);
+        serverRunStore.updateRunState(durableRun.runId, 'failed', { error: errMsg, text: gatheredText });
         if (onSettled) {
           onSettled({ fullText: gatheredText, toolCalls: gatheredTools, error: errMsg });
         }
@@ -3474,7 +3659,19 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
   if (!resumed || !resumed.pausedLoopState) {
     return res.status(404).json({ error: 'Background job not waiting for tool approval' });
   }
+  const runId = `run-${jobId}`;
+  const hasDurableRun = Boolean(serverRunStore.getRun(runId));
   const body = req.body || {};
+  if (hasDurableRun) {
+    serverRunStore.appendStep(runId, {
+      round: Number(resumed.pausedLoopState?.round || 0),
+      kind: 'approval',
+      toolName: resumed.pausedLoopState?.pendingCall?.name || 'approval',
+      status: body.approved ? 'done' : 'denied',
+      summary: body.approved ? 'Approved by user; resuming run' : 'Denied by user; resuming run',
+    });
+    serverRunStore.updateRunState(runId, 'running', { pendingToolAction: null });
+  }
   const jobSignal = ctrl.signal;
   let activeAttemptController = null;
   jobSignal.addEventListener('abort', () => {
@@ -3484,6 +3681,8 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
   void (async () => {
     let pausedAgain = false;
     let gatheredText = '';
+    const gatheredTools = [];
+    let currentRound = Number(resumed.pausedLoopState?.round || 0);
     try {
       const result = await resumeServerChatAfterApproval({
         keys,
@@ -3493,17 +3692,59 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
         isAborted: () => jobSignal.aborted,
         registerController: c => { activeAttemptController = c; },
         callbacks: {
-          onMeta: meta => serverJobStore.setMeta(jobId, meta),
+          onMeta: meta => {
+            serverJobStore.setMeta(jobId, meta);
+            if (hasDurableRun && meta?.model) {
+              serverRunStore.updateRunState(runId, 'running', { modelUsed: meta.model });
+            }
+          },
           onChunk: chunk => {
             gatheredText += String(chunk || '');
             serverJobStore.appendChunk(jobId, chunk);
           },
-          onToolEvent: evt => serverJobStore.upsertToolEvent(jobId, evt),
+          onToolEvent: evt => {
+            if (evt) gatheredTools.push(evt);
+            serverJobStore.upsertToolEvent(jobId, evt);
+            if (hasDurableRun && evt && evt.status && evt.status !== 'running') {
+              serverRunStore.appendStep(runId, {
+                round: currentRound,
+                kind: 'tool',
+                toolName: evt.name,
+                status: evt.status,
+                summary: evt.summary || evt.name,
+                durationMs: evt.durationMs || 0,
+              });
+            }
+          },
+          onRoundCheckpoint: cp => {
+            currentRound = Number(cp?.round || currentRound + 1);
+            if (hasDurableRun) {
+              serverRunStore.updateRunState(runId, 'running', {
+                currentRound,
+                text: gatheredText,
+                toolCalls: gatheredTools,
+              });
+            }
+          },
           onSourcesAppend: sources => serverJobStore.appendSources(jobId, sources),
           onToolApproval: ({ approval, loopState }) => {
             pausedAgain = true;
-            const pendingAction = { ...approval.pendingToolAction, jobId, runtime: 'express' };
+            const pendingAction = { ...approval.pendingToolAction, jobId, runId, runtime: 'express' };
             serverJobStore.pauseJobForApproval(jobId, { pendingToolAction: pendingAction, pausedLoopState: loopState });
+            if (hasDurableRun) {
+              serverRunStore.appendStep(runId, {
+                round: loopState?.round || currentRound,
+                kind: 'approval',
+                toolName: pendingAction.rawToolName || pendingAction.toolName || 'approval',
+                status: 'paused_approval',
+                summary: pendingAction.summary || approval?.question || 'Paused for human approval',
+              });
+              serverRunStore.updateRunState(runId, 'paused_approval', {
+                pendingToolAction: pendingAction,
+                text: gatheredText,
+                toolCalls: gatheredTools,
+              });
+            }
             localEdge?.addNotification({
               kind: 'worker_waiting',
               threadId: '',
@@ -3513,9 +3754,28 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
           },
         },
       });
-      if (jobSignal.aborted || pausedAgain || result.pausedForApproval) return;
+      if (jobSignal.aborted) {
+        if (hasDurableRun) serverRunStore.cancelRun(runId);
+        return;
+      }
+      if (pausedAgain || result.pausedForApproval) return;
       if (result.completed) {
         serverJobStore.finishJob(jobId, result.meta);
+        if (hasDurableRun) {
+          serverRunStore.appendStep(runId, {
+            round: currentRound,
+            kind: 'final',
+            toolName: 'synthesize',
+            status: 'completed',
+            summary: 'Completed after tool approval',
+          });
+          serverRunStore.updateRunState(runId, 'completed', {
+            modelUsed: result.meta?.model,
+            text: gatheredText,
+            toolCalls: gatheredTools,
+            pendingToolAction: null,
+          });
+        }
         if (gatheredText && gatheredText.trim()) {
           localEdge?.addOutboxItem({
             kind: 'approval',
@@ -3535,11 +3795,26 @@ app.post('/api/project/jobs/:jobId/resolve-tool', (req, res) => {
           body: gatheredText.slice(0, 140).replace(/\s+/g, ' ') || 'Background task finished after approval.',
         });
       } else {
-        serverJobStore.failJob(jobId, formatGeminiError(result.lastErr, 'Background tool resume failed'));
+        const errMsg = formatGeminiError(result.lastErr, 'Background tool resume failed');
+        serverJobStore.failJob(jobId, errMsg);
+        if (hasDurableRun) {
+          serverRunStore.appendStep(runId, {
+            round: currentRound,
+            kind: 'error',
+            toolName: 'run',
+            status: 'failed',
+            summary: errMsg.slice(0, 240),
+          });
+          serverRunStore.updateRunState(runId, 'failed', { error: errMsg, text: gatheredText });
+        }
       }
     } catch (err) {
       if (!jobSignal.aborted && !pausedAgain) {
-        serverJobStore.failJob(jobId, formatGeminiError(err, 'Background tool resume failed'));
+        const errMsg = formatGeminiError(err, 'Background tool resume failed');
+        serverJobStore.failJob(jobId, errMsg);
+        if (hasDurableRun) {
+          serverRunStore.updateRunState(runId, 'failed', { error: errMsg, text: gatheredText });
+        }
       }
     }
   })();
@@ -3683,6 +3958,7 @@ app.post('/api/project/jobs/:jobId/cancel', (req, res) => {
   if (!job) {
     return res.status(404).json({ error: 'Background job not found or expired' });
   }
+  serverRunStore.cancelRun(`run-${jobId}`);
   return res.json({
     ok: true,
     ...job,
@@ -4622,6 +4898,8 @@ function pendingActionLabel(job) {
 localEdge = createLocalEdgeRouter({
   rootDir: ROOT_REAL,
   serverJobStore,
+  serverRunStore,
+  serverSandbox,
   mcpRegistry,
   hasGeminiKeys: () => getGeminiApiKeys().length > 0,
   onBroadcast: broadcastEdgeEvent,
@@ -4705,6 +4983,170 @@ app.post('/api/edge-relay', async (req, res) => {
   } finally {
     clearTimeout(timer);
   }
+});
+
+function verifyExpressSameOrigin(req) {
+  const host = String(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000');
+  const proto = req.secure || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http';
+  const allowed = [`${proto}://${host}`, 'http://localhost:3000', 'http://127.0.0.1:3000'];
+  const originHdr = String(req.get('origin') || '').trim();
+  if (/^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(originHdr)) {
+    allowed.push(originHdr);
+  }
+  return verifyCookieRequestOrigin(req.headers, allowed);
+}
+
+app.get('/api/sandbox/files', async (req, res) => {
+  try {
+    const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+    const dirPath = String(req.query.dirPath || '');
+    await serverSandbox.ensureWorkspace(workspaceId);
+    const out = await serverSandbox.listFiles(workspaceId, dirPath);
+    return res.status(out.ok ? 200 : 400).json({
+      ...out,
+      lease: serverSandbox.getLeaseStatus(workspaceId),
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to list workspace files') });
+  }
+});
+
+app.get('/api/sandbox/file', async (req, res) => {
+  try {
+    const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+    const filePath = String(req.query.path || '');
+    const out = await serverSandbox.readFile(workspaceId, filePath, Number(req.query.maxChars) || 32_000);
+    return res.status(out.ok ? 200 : 404).json(out);
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to read workspace file') });
+  }
+});
+
+app.post('/api/sandbox/write', async (req, res) => {
+  const originCheck = verifyExpressSameOrigin(req);
+  if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site sandbox write rejected.' });
+  try {
+    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const out = await serverSandbox.writeFile(workspaceId, req.body?.path || '', req.body?.content ?? '');
+    return res.status(out.ok ? 200 : 400).json(out);
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to write workspace file') });
+  }
+});
+
+app.post('/api/sandbox/run', async (req, res) => {
+  const originCheck = verifyExpressSameOrigin(req);
+  if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site sandbox execution rejected.' });
+  try {
+    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const lang = String(req.body?.language || 'python');
+    const out = await serverSandbox.runCode(workspaceId, lang, req.body || {});
+    return res.json(out);
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to run code in Cloud VM') });
+  }
+});
+
+app.post('/api/sandbox/snapshot', async (req, res) => {
+  const originCheck = verifyExpressSameOrigin(req);
+  if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site snapshot rejected.' });
+  try {
+    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const out = await serverSandbox.snapshot(workspaceId);
+    return res.json(out);
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to snapshot workspace') });
+  }
+});
+
+app.post('/api/sandbox/hibernate', async (req, res) => {
+  const originCheck = verifyExpressSameOrigin(req);
+  if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site hibernate rejected.' });
+  try {
+    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    const out = await serverSandbox.hibernate(workspaceId);
+    return res.json(out);
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to hibernate workspace') });
+  }
+});
+
+app.get('/api/runs', (req, res) => {
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 24));
+  const status = String(req.query.status || '').trim();
+  const runs = serverRunStore.listRuns({ limit, status });
+  return res.json({ ok: true, runs });
+});
+
+app.get('/api/runs/:runId', (req, res) => {
+  const runId = String(req.params.runId || '').trim();
+  if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
+  const run = serverRunStore.getRun(runId);
+  if (!run) return res.status(404).json({ error: 'Durable run not found' });
+  return res.json({ ok: true, run });
+});
+
+app.get('/api/runs/:runId/events', (req, res) => {
+  const runId = String(req.params.runId || '').trim();
+  if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
+  const run = serverRunStore.getRun(runId);
+  if (!run) return res.status(404).json({ error: 'Durable run not found' });
+
+  const afterSeqRaw = req.query.afterSeq ?? req.get('last-event-id') ?? 0;
+  const afterSeq = Math.max(0, Number.parseInt(String(afterSeqRaw), 10) || 0);
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  res.write(`event: run_state\ndata: ${JSON.stringify({ type: 'run_state', seq: run.currentStep, run })}\n\n`);
+  const replay = serverRunStore.getEventsAfter(runId, afterSeq);
+  for (const evt of replay) {
+    res.write(`id: ${evt.seq}\nevent: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
+  }
+
+  if (isTerminalRunState(run.status)) {
+    res.write(`event: run_settled\ndata: ${JSON.stringify({ type: 'run_settled', seq: run.currentStep, status: run.status, run })}\n\n`);
+    res.end();
+    return;
+  }
+
+  let closed = false;
+  const unsub = serverRunStore.subscribe(runId, evt => {
+    if (closed || res.writableEnded) return;
+    try {
+      res.write(`id: ${evt.seq || 0}\nevent: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
+      if (evt.type === 'run_settled') {
+        closed = true;
+        clearInterval(keepalive);
+        unsub();
+        res.end();
+      }
+    } catch {}
+  });
+  const keepalive = setInterval(() => {
+    if (!closed && !res.writableEnded) {
+      try { res.write(': keepalive\n\n'); } catch {}
+    }
+  }, 5000);
+  req.on('close', () => {
+    closed = true;
+    clearInterval(keepalive);
+    unsub();
+  });
+});
+
+app.post('/api/runs/:runId/cancel', (req, res) => {
+  const originCheck = verifyExpressSameOrigin(req);
+  if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site run cancel rejected.' });
+  const runId = String(req.params.runId || '').trim();
+  if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId format' });
+  const run = serverRunStore.getRun(runId);
+  if (!run) return res.status(404).json({ error: 'Durable run not found' });
+  if (run.jobId) serverJobStore.cancelJob(run.jobId);
+  const cancelled = serverRunStore.cancelRun(runId);
+  return res.json({ ok: true, run: cancelled });
 });
 
 app.use(

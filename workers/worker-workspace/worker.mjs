@@ -93,8 +93,19 @@ import {
   getSandboxLanguageForTool,
   getSandboxToolDeclarations,
   isSandboxTool,
+  isVmWorkspaceTool,
+  normalizeWorkspaceRelPath,
   sanitizeSandboxResult,
+  validateVmToolArgs,
 } from "../../web/lib/sandbox-core.mjs";
+import {
+  DEFAULT_MAX_RUN_STEPS,
+  DEFAULT_RUN_SLICE_ROUNDS,
+  clampMaxRunSteps,
+  clampSliceRounds,
+  isTerminalRunState,
+  normalizeSandboxMode,
+} from "../../web/lib/run-state-core.mjs";
 import {
   buildInboundInjectionAuditPayload,
   decryptSecretPayloadAsync,
@@ -115,6 +126,9 @@ const DEFAULT_FALLBACK_TEXT_MODELS = [
 ];
 const XHIGH_CAPABLE_MODELS = new Set(["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]);
 const VALID_JOB_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
+const VALID_RUN_ID_RE = /^[a-zA-Z0-9_-]{6,80}$/;
+const WORKSPACE_SNAPSHOT_VAULT_KEY = "workspace/vm-snapshots/default.json";
+const MAX_WORKER_VM_FILE_BYTES = 256 * 1024;
 const VALID_SHARE_TOKEN_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 const DEFAULT_PAGES_ORIGIN = "https://inikashx-hub.github.io/ai-kb";
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -1096,6 +1110,44 @@ export class WorkspaceDO {
         paired_at TEXT NOT NULL,
         last_heartbeat_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS workspace_files (
+        path TEXT PRIMARY KEY,
+        content TEXT NOT NULL DEFAULT '',
+        bytes INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS agent_runs (
+        run_id TEXT PRIMARY KEY,
+        job_id TEXT NOT NULL DEFAULT '',
+        thread_id TEXT NOT NULL DEFAULT '',
+        workspace_id TEXT NOT NULL DEFAULT 'default',
+        kind TEXT NOT NULL DEFAULT 'chat',
+        status TEXT NOT NULL DEFAULT 'running',
+        sandbox_mode TEXT NOT NULL DEFAULT 'cloud_vm',
+        model_used TEXT NOT NULL DEFAULT '',
+        current_step INTEGER NOT NULL DEFAULT 0,
+        max_steps INTEGER NOT NULL DEFAULT 16,
+        slice_rounds INTEGER NOT NULL DEFAULT 3,
+        current_round INTEGER NOT NULL DEFAULT 0,
+        paused_slice_json TEXT NOT NULL DEFAULT '',
+        error TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS agent_run_steps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        round INTEGER NOT NULL DEFAULT 0,
+        kind TEXT NOT NULL DEFAULT 'tool',
+        tool_name TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'done',
+        summary TEXT NOT NULL DEFAULT '',
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_worker_agent_run_steps ON agent_run_steps(run_id, seq);
     `);
     const jobCols = this.sql.exec("PRAGMA table_info(jobs)").toArray().map((c) => c.name);
     if (!jobCols.includes("pending_tool_json")) {
@@ -1958,6 +2010,13 @@ export class WorkspaceDO {
 
   async scheduleNextAlarm() {
     if (typeof this.ctx.storage?.setAlarm !== "function") return;
+    const sliceRows = this.sql
+      .exec("SELECT COUNT(*) AS cnt FROM agent_runs WHERE status = 'running' AND paused_slice_json != ''")
+      .toArray();
+    if (Number(sliceRows?.[0]?.cnt || 0) > 0) {
+      await this.ctx.storage.setAlarm(Date.now() + 25);
+      return;
+    }
     const remRows = this.sql
       .exec("SELECT MIN(fire_at_ms) AS next_ms FROM reminders WHERE status = 'pending'")
       .toArray();
@@ -1977,6 +2036,30 @@ export class WorkspaceDO {
   async alarm() {
     this.ensureSchema();
     const now = Date.now();
+    const dueSlices = this.sql
+      .exec("SELECT run_id, job_id, paused_slice_json FROM agent_runs WHERE status = 'running' AND paused_slice_json != '' ORDER BY updated_at_ms ASC LIMIT 4")
+      .toArray();
+    for (const sRow of dueSlices) {
+      this.sql.exec("UPDATE agent_runs SET paused_slice_json = '' WHERE run_id = ?", sRow.run_id);
+      let slice = null;
+      try { slice = JSON.parse(sRow.paused_slice_json || "null"); } catch {}
+      if (!slice || !slice.jobId) continue;
+      const ctrl = new AbortController();
+      this.activeJobControllers.set(slice.jobId, ctrl);
+      await this.continueWorkerToolLoop({
+        ...slice,
+        runId: sRow.run_id,
+        signal: ctrl.signal,
+        workspaceTokens: {},
+      }).catch((err) => {
+        const msg = String(err?.message || "Durable slice resume failed").slice(0, 1200);
+        this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, new Date().toISOString(), Date.now(), slice.jobId);
+        this.updateDurableRun(sRow.run_id, "failed", { error: msg });
+        this.broadcast({ type: "job_error", jobId: slice.jobId, threadId: slice.threadId || "", error: msg });
+      }).finally(() => {
+        this.activeJobControllers.delete(slice.jobId);
+      });
+    }
     const due = this.sql
       .exec("SELECT id, thread_id, message FROM reminders WHERE status = 'pending' AND fire_at_ms <= ?", now)
       .toArray();
@@ -2009,6 +2092,484 @@ export class WorkspaceDO {
       await this.triggerFollowupById(fu.id).catch(() => {});
     }
     await this.scheduleNextAlarm();
+  }
+
+  // -------------------------------------------------------------------------
+  // Worker Cloud VM Workspace & Durable Agent Run Helpers
+  // -------------------------------------------------------------------------
+  resolveSafeWorkerPath(rawPath = "", { allowRoot = false } = {}) {
+    const trimmed = String(rawPath ?? "").trim();
+    const cleanRaw = trimmed === "." ? "" : trimmed;
+    const norm = normalizeWorkspaceRelPath(cleanRaw, { allowEmpty: allowRoot });
+    if (norm === null || (!allowRoot && !norm)) {
+      return { ok: false, error: `Invalid workspace path: "${String(rawPath || "")}"` };
+    }
+    return { ok: true, relPath: norm };
+  }
+
+  async hydrateWorkspaceFromVault({ force = false } = {}) {
+    if (!force) {
+      const cntRows = this.sql.exec("SELECT COUNT(*) AS cnt FROM workspace_files").toArray();
+      if (Number(cntRows?.[0]?.cnt || 0) > 0) {
+        return { ok: true, restoredCount: 0, alreadyPopulated: true };
+      }
+    }
+    const resp = await callB2Vault(this.env, WORKSPACE_SNAPSHOT_VAULT_KEY, { method: "GET" }).catch(() => null);
+    if (!resp || resp.status === 404 || !resp.ok) {
+      return { ok: true, restoredCount: 0 };
+    }
+    const data = await resp.json().catch(() => null);
+    const filesMap = data?.files && typeof data.files === "object" ? data.files : {};
+    let restoredCount = 0;
+    const nowIso = new Date().toISOString();
+    for (const [rawPath, entry] of Object.entries(filesMap)) {
+      const check = this.resolveSafeWorkerPath(rawPath);
+      if (!check.ok || !check.relPath) continue;
+      const content = typeof entry === "string" ? entry : String(entry?.content ?? "");
+      const bytes = enc.encode(content).byteLength;
+      if (bytes > MAX_WORKER_VM_FILE_BYTES) continue;
+      const updatedAt = String(entry?.updatedAt || nowIso);
+      this.sql.exec(
+        "INSERT INTO workspace_files (path, content, bytes, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET content=excluded.content, bytes=excluded.bytes, updated_at=excluded.updated_at",
+        check.relPath,
+        content,
+        bytes,
+        updatedAt
+      );
+      restoredCount += 1;
+    }
+    if (restoredCount > 0) this.setMeta("vmLastHydratedAt", nowIso, nowIso);
+    return { ok: true, restoredCount };
+  }
+
+  async snapshotWorkspaceToVault() {
+    const rows = this.sql.exec("SELECT path, content, bytes, updated_at FROM workspace_files ORDER BY path ASC").toArray();
+    const files = {};
+    for (const r of rows) {
+      files[r.path] = { content: String(r.content || ""), bytes: Number(r.bytes || 0), updatedAt: r.updated_at };
+    }
+    const snapshotAt = new Date().toISOString();
+    const payload = { version: 1, workspaceId: "default", snapshotAt, files };
+    const resp = await callB2Vault(this.env, WORKSPACE_SNAPSHOT_VAULT_KEY, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+      contentType: "application/json; charset=utf-8",
+    }).catch(() => null);
+    if (resp && resp.ok) {
+      this.setMeta("vmLastSnapshotAt", snapshotAt, snapshotAt);
+      return { ok: true, workspaceId: "default", fileCount: rows.length, vaultKey: WORKSPACE_SNAPSHOT_VAULT_KEY, snapshotAt };
+    }
+    return {
+      ok: false,
+      workspaceId: "default",
+      fileCount: rows.length,
+      error: "B2 Vault unavailable for VM snapshot (files remain saved in Durable Object SQLite).",
+    };
+  }
+
+  async listWorkspaceFiles(dirPath = ".") {
+    await this.hydrateWorkspaceFromVault();
+    const check = this.resolveSafeWorkerPath(dirPath || ".", { allowRoot: true });
+    if (!check.ok) return { ok: false, error: check.error };
+    const prefix = check.relPath ? `${check.relPath}/` : "";
+    const rows = this.sql.exec("SELECT path, bytes, updated_at FROM workspace_files ORDER BY path ASC LIMIT 200").toArray();
+    const files = [];
+    for (const r of rows) {
+      if (!prefix || r.path === check.relPath || r.path.startsWith(prefix)) {
+        files.push({ path: r.path, sizeBytes: Number(r.bytes || 0), updatedAt: r.updated_at });
+      }
+    }
+    return {
+      ok: true,
+      workspaceId: "default",
+      runtime: "worker-vm",
+      path: check.relPath || ".",
+      files,
+      lastSnapshotAt: this.getMeta("vmLastSnapshotAt", ""),
+    };
+  }
+
+  async readWorkspaceFile(relPath, maxChars = 32000) {
+    await this.hydrateWorkspaceFromVault();
+    const check = this.resolveSafeWorkerPath(relPath);
+    if (!check.ok) return { ok: false, error: check.error };
+    const rows = this.sql.exec("SELECT path, content, bytes, updated_at FROM workspace_files WHERE path = ?", check.relPath).toArray();
+    if (!rows.length) return { ok: false, error: `File not found in /workspace: ${check.relPath}` };
+    const raw = String(rows[0].content || "");
+    const cap = Math.min(64000, Math.max(200, Number(maxChars) || 32000));
+    const truncated = raw.length > cap;
+    return {
+      ok: true,
+      workspaceId: "default",
+      path: rows[0].path,
+      content: truncated ? `${raw.slice(0, cap)}\n\n...[truncated]` : raw,
+      truncated,
+      bytes: Number(rows[0].bytes || 0),
+      updatedAt: rows[0].updated_at,
+    };
+  }
+
+  async writeWorkspaceFile(relPath, content) {
+    await this.hydrateWorkspaceFromVault();
+    const check = this.resolveSafeWorkerPath(relPath);
+    if (!check.ok) return { ok: false, error: check.error };
+    const text = String(content ?? "");
+    const bytes = enc.encode(text).byteLength;
+    if (bytes > MAX_WORKER_VM_FILE_BYTES) {
+      return { ok: false, error: `File exceeds Worker VM limit (${MAX_WORKER_VM_FILE_BYTES} bytes).` };
+    }
+    const nowIso = new Date().toISOString();
+    this.sql.exec(
+      "INSERT INTO workspace_files (path, content, bytes, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET content=excluded.content, bytes=excluded.bytes, updated_at=excluded.updated_at",
+      check.relPath,
+      text,
+      bytes,
+      nowIso
+    );
+    return { ok: true, workspaceId: "default", path: check.relPath, bytes, updatedAt: nowIso };
+  }
+
+  async editWorkspaceFile(relPath, oldText, newText) {
+    await this.hydrateWorkspaceFromVault();
+    const check = this.resolveSafeWorkerPath(relPath);
+    if (!check.ok) return { ok: false, error: check.error };
+    const rows = this.sql.exec("SELECT content FROM workspace_files WHERE path = ?", check.relPath).toArray();
+    if (!rows.length) return { ok: false, error: `File not found in /workspace: ${check.relPath}` };
+    const raw = String(rows[0].content || "");
+    if (!oldText || !raw.includes(oldText)) {
+      return { ok: false, error: "oldText snippet not found in target file." };
+    }
+    const updated = raw.replace(oldText, String(newText ?? ""));
+    return this.writeWorkspaceFile(check.relPath, updated);
+  }
+
+  async delegateToRemoteWorkerSandbox(payload) {
+    if (this.env.SANDBOX && typeof this.env.SANDBOX.fetch === "function") {
+      const resp = await this.env.SANDBOX.fetch("https://sandbox.internal/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) throw new Error(`Remote Sandbox returned HTTP ${resp.status}`);
+      return await resp.json();
+    }
+    const urlStr = String(this.env.SANDBOX_URL || "").trim();
+    if (urlStr) {
+      const fetcher = typeof this.env.__FETCH_SANDBOX === "function" ? this.env.__FETCH_SANDBOX : fetch;
+      const resp = await fetcher(urlStr, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) throw new Error(`Remote SANDBOX_URL returned HTTP ${resp.status}`);
+      return await resp.json();
+    }
+    return null;
+  }
+
+  async execWorkspaceCommand(args = {}) {
+    await this.hydrateWorkspaceFromVault();
+    const normArgs = args && typeof args === "object"
+      ? { ...args, command: args.command || args.cmd || "" }
+      : {};
+    const v = validateVmToolArgs("vm_exec", normArgs);
+    if (!v.ok) return { ok: false, error: v.error };
+    const { command: cmd, args: subArgs } = v;
+    if (cmd === "pwd") return { ok: true, cmd, exitCode: 0, stdout: "/workspace", stderr: "" };
+    if (cmd === "echo") return { ok: true, cmd, exitCode: 0, stdout: subArgs.join(" "), stderr: "" };
+    if (cmd === "ls" || cmd === "find") {
+      const target = subArgs.find((a) => !a.startsWith("-")) || ".";
+      const listed = await this.listWorkspaceFiles(target);
+      if (!listed.ok) return listed;
+      return { ok: true, cmd, exitCode: 0, stdout: listed.files.map((f) => f.path).join("\n"), stderr: "" };
+    }
+    if (cmd === "cat" || cmd === "head" || cmd === "tail" || cmd === "wc" || cmd === "stat") {
+      const target = subArgs.find((a) => !a.startsWith("-")) || "";
+      if (!target) return { ok: false, error: `${cmd} requires a file path.` };
+      const rd = await this.readWorkspaceFile(target, 64000);
+      if (!rd.ok) return rd;
+      const lines = rd.content.split(/\r?\n/);
+      let stdout = rd.content;
+      if (cmd === "head") stdout = lines.slice(0, 20).join("\n");
+      else if (cmd === "tail") stdout = lines.slice(-20).join("\n");
+      else if (cmd === "wc") {
+        const words = rd.content.trim() ? rd.content.trim().split(/\s+/).length : 0;
+        stdout = `${lines.length} ${words} ${rd.bytes} ${rd.path}`;
+      } else if (cmd === "stat") {
+        stdout = `File: ${rd.path}\nSize: ${rd.bytes} bytes\nModified: ${rd.updatedAt}`;
+      }
+      return { ok: true, cmd, exitCode: 0, stdout, stderr: "" };
+    }
+    if (cmd === "grep") {
+      const pattern = subArgs.find((a) => !a.startsWith("-")) || "";
+      if (!pattern) return { ok: false, error: "grep requires a pattern." };
+      const rows = this.sql.exec("SELECT path, content FROM workspace_files ORDER BY path ASC LIMIT 100").toArray();
+      const hits = [];
+      for (const r of rows) {
+        const lines = String(r.content || "").split(/\r?\n/);
+        lines.forEach((line, idx) => {
+          if (line.includes(pattern) && hits.length < 60) {
+            hits.push(`${r.path}:${idx + 1}:${line.slice(0, 160)}`);
+          }
+        });
+      }
+      return { ok: true, cmd, exitCode: 0, stdout: hits.join("\n"), stderr: "" };
+    }
+    if (cmd === "touch") {
+      const target = subArgs.find((a) => !a.startsWith("-")) || "";
+      if (!target) return { ok: false, error: "touch requires a file path." };
+      const check = this.resolveSafeWorkerPath(target);
+      if (!check.ok) return { ok: false, error: check.error };
+      const exists = this.sql.exec("SELECT path FROM workspace_files WHERE path = ?", check.relPath).toArray();
+      if (!exists.length) await this.writeWorkspaceFile(check.relPath, "");
+      return { ok: true, cmd, exitCode: 0, stdout: "", stderr: "" };
+    }
+    if (cmd === "cp" || cmd === "mv") {
+      const nonFlags = subArgs.filter((a) => !a.startsWith("-"));
+      if (nonFlags.length < 2) return { ok: false, error: `${cmd} requires source and destination paths.` };
+      const rd = await this.readWorkspaceFile(nonFlags[0], 64000);
+      if (!rd.ok) return rd;
+      const wr = await this.writeWorkspaceFile(nonFlags[1], rd.content);
+      if (!wr.ok) return wr;
+      if (cmd === "mv") {
+        const srcNorm = this.resolveSafeWorkerPath(nonFlags[0]);
+        if (srcNorm.ok) this.sql.exec("DELETE FROM workspace_files WHERE path = ?", srcNorm.relPath);
+      }
+      return { ok: true, cmd, exitCode: 0, stdout: "", stderr: "" };
+    }
+    if (cmd === "mkdir") {
+      return { ok: true, cmd, exitCode: 0, stdout: "", stderr: "" };
+    }
+    const remote = await this.delegateToRemoteWorkerSandbox({ type: "exec", cmd, args: subArgs }).catch((e) => ({
+      ok: false,
+      error: String(e?.message || "Remote container exec failed"),
+    }));
+    if (remote) return remote;
+    return {
+      ok: false,
+      cmd,
+      exitCode: 1,
+      error: `Command "${cmd}" requires a connected container binding (SANDBOX / SANDBOX_URL) on Cloudflare Worker or local Express Cloud VM.`,
+    };
+  }
+
+  async executeWorkerVmTool(toolName, args = {}) {
+    const t0 = Date.now();
+    const normArgs = toolName === "vm_exec"
+      ? { ...args, command: args?.command || args?.cmd || "" }
+      : toolName === "vm_list_files"
+        ? { ...args, dirPath: (args?.dirPath ?? args?.path ?? "") === "." ? "" : (args?.dirPath ?? args?.path ?? "") }
+        : args;
+    const v = validateVmToolArgs(toolName, normArgs);
+    if (!v.ok) {
+      return {
+        toolResult: { ok: false, error: v.error },
+        summary: v.error.slice(0, 90),
+        layerLabel: "Cloud VM · Guard",
+        durationMs: Date.now() - t0,
+      };
+    }
+    let res;
+    if (toolName === "vm_list_files") {
+      res = await this.listWorkspaceFiles(v.dirPath || ".");
+    } else if (toolName === "vm_read_file") {
+      res = await this.readWorkspaceFile(v.path, v.maxChars);
+    } else if (toolName === "vm_write_file") {
+      res = await this.writeWorkspaceFile(v.path, v.content);
+    } else if (toolName === "vm_edit_file") {
+      res = await this.editWorkspaceFile(v.path, v.oldText, v.newText);
+    } else if (toolName === "vm_exec") {
+      res = await this.execWorkspaceCommand(v);
+    } else {
+      res = { ok: false, error: `Unknown VM tool: ${toolName}` };
+    }
+    const labelMap = {
+      vm_list_files: "Cloud VM · List Files",
+      vm_read_file: "Cloud VM · Read File",
+      vm_write_file: "Cloud VM · Write File",
+      vm_edit_file: "Cloud VM · Edit File",
+      vm_exec: "Cloud VM · Exec",
+    };
+    return {
+      toolResult: res,
+      summary: res.ok
+        ? (toolName === "vm_list_files"
+            ? `${res.files?.length || 0} file(s) in /workspace`
+            : toolName === "vm_exec"
+              ? `${v.command} -> exit ${res.exitCode ?? 0}`
+              : `${res.path || "workspace"} (${res.bytes ?? 0} B)`)
+        : String(res.error || "VM tool error").slice(0, 90),
+      layerLabel: labelMap[toolName] || "Cloud VM",
+      durationMs: Date.now() - t0,
+    };
+  }
+
+  async executeWorkerSandboxTool(toolName, args = {}) {
+    const t0 = Date.now();
+    const lang = getSandboxLanguageForTool(toolName) || "python";
+    const remote = await this.delegateToRemoteWorkerSandbox({
+      type: "code",
+      language: lang,
+      code: String(args?.code || ""),
+      inputJson: args?.inputJson ? String(args.inputJson) : "",
+    }).catch((err) => ({ ok: false, error: String(err?.message || "Remote sandbox execution failed") }));
+    if (remote) {
+      const sanitized = sanitizeSandboxResult(remote, { toolName, language: lang });
+      if (Array.isArray(remote.createdFilesContent)) {
+        for (const f of remote.createdFilesContent) {
+          if (f?.path) await this.writeWorkspaceFile(f.path, String(f.content ?? "")).catch(() => {});
+        }
+      }
+      return {
+        sanitized,
+        durationMs: Number(sanitized.durationMs || Date.now() - t0),
+      };
+    }
+    return {
+      sanitized: sanitizeSandboxResult(
+        {
+          ok: false,
+          language: lang,
+          error: `Cloudflare Worker isolate cannot spawn ${lang} without a SANDBOX container binding; use vm_write_file/vm_read_file to persist workspace files or run on Express Cloud VM.`,
+          durationMs: Date.now() - t0,
+        },
+        { toolName, language: lang }
+      ),
+      durationMs: Date.now() - t0,
+    };
+  }
+
+  ensureDurableRunForJob({ jobId, threadId = "", kind = "chat", sandboxMode = "cloud_vm", primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, maxSteps = DEFAULT_MAX_RUN_STEPS, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS }) {
+    const runId = `run-${jobId}`;
+    const existing = this.sql.exec("SELECT run_id FROM agent_runs WHERE run_id = ?", runId).toArray();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    if (!existing.length) {
+      this.sql.exec(
+        `INSERT INTO agent_runs (run_id, job_id, thread_id, workspace_id, kind, status, sandbox_mode, model_used, current_step, max_steps, slice_rounds, current_round, paused_slice_json, error, created_at, updated_at, updated_at_ms)
+         VALUES (?, ?, ?, 'default', ?, 'running', ?, ?, 0, ?, ?, 0, '', '', ?, ?, ?)`,
+        runId,
+        jobId,
+        String(threadId || ""),
+        kind === "synthesize" ? "synthesize" : "chat",
+        normalizeSandboxMode(sandboxMode),
+        String(primaryModel || ""),
+        clampMaxRunSteps(maxSteps),
+        clampSliceRounds(sliceRounds),
+        nowIso,
+        nowIso,
+        nowMs
+      );
+    }
+    return runId;
+  }
+
+  appendDurableRunStep(runId, { round = 0, kind = "tool", toolName = "", status = "done", summary = "", durationMs = 0 } = {}) {
+    if (!runId) return null;
+    const seqRow = this.sql.exec("SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM agent_run_steps WHERE run_id = ?", runId).toArray();
+    const seq = Number(seqRow?.[0]?.next_seq || 1);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    this.sql.exec(
+      "INSERT INTO agent_run_steps (run_id, seq, round, kind, tool_name, status, summary, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      runId,
+      seq,
+      Number(round || 0),
+      String(kind || "tool").slice(0, 32),
+      String(toolName || "").slice(0, 80),
+      String(status || "done").slice(0, 32),
+      String(summary || "").slice(0, 240),
+      Math.max(0, Math.round(Number(durationMs) || 0)),
+      nowIso
+    );
+    this.sql.exec("UPDATE agent_runs SET current_step = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?", seq, nowIso, nowMs, runId);
+    const step = { runId, seq, round: Number(round || 0), kind, toolName, status, summary, durationMs: Math.max(0, Math.round(Number(durationMs) || 0)), createdAt: nowIso };
+    this.broadcast({ type: "run_step", runId, step });
+    return step;
+  }
+
+  updateDurableRun(runId, status, { modelUsed = undefined, currentRound = undefined, pausedSlice = undefined, error = undefined } = {}) {
+    if (!runId) return null;
+    const rows = this.sql.exec("SELECT * FROM agent_runs WHERE run_id = ?", runId).toArray();
+    if (!rows.length) return null;
+    const cur = rows[0];
+    if (isTerminalRunState(cur.status) && status !== cur.status) return this.serializeDurableRunRow(cur);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const nextPausedSlice = pausedSlice !== undefined ? (pausedSlice ? JSON.stringify(pausedSlice) : "") : cur.paused_slice_json;
+    this.sql.exec(
+      "UPDATE agent_runs SET status = ?, model_used = ?, current_round = ?, paused_slice_json = ?, error = ?, updated_at = ?, updated_at_ms = ? WHERE run_id = ?",
+      status,
+      modelUsed !== undefined ? String(modelUsed || "") : cur.model_used,
+      currentRound !== undefined ? Number(currentRound || 0) : cur.current_round,
+      nextPausedSlice,
+      error !== undefined ? String(error || "").slice(0, 1200) : cur.error,
+      nowIso,
+      nowMs,
+      runId
+    );
+    const updated = this.getDurableRun(runId, { includeSteps: false });
+    this.broadcast({ type: "run_state", runId, status, run: updated });
+    return updated;
+  }
+
+  serializeDurableRunRow(r, { includeSteps = false, afterSeq = 0 } = {}) {
+    const out = {
+      runId: r.run_id,
+      jobId: r.job_id || "",
+      threadId: r.thread_id || "",
+      workspaceId: r.workspace_id || "default",
+      kind: r.kind || "chat",
+      status: r.status || "running",
+      sandboxMode: r.sandbox_mode || "cloud_vm",
+      modelUsed: r.model_used || "",
+      currentStep: Number(r.current_step || 0),
+      maxSteps: Number(r.max_steps || DEFAULT_MAX_RUN_STEPS),
+      sliceRounds: Number(r.slice_rounds || DEFAULT_RUN_SLICE_ROUNDS),
+      currentRound: Number(r.current_round || 0),
+      error: r.error || "",
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+    if (includeSteps) {
+      const steps = this.sql
+        .exec("SELECT seq, round, kind, tool_name, status, summary, duration_ms, created_at FROM agent_run_steps WHERE run_id = ? AND seq > ? ORDER BY seq ASC LIMIT 200", r.run_id, Math.max(0, Number(afterSeq) || 0))
+        .toArray();
+      out.steps = steps.map((s) => ({
+        seq: Number(s.seq),
+        round: Number(s.round),
+        kind: s.kind,
+        toolName: s.tool_name,
+        status: s.status,
+        summary: s.summary,
+        durationMs: Number(s.duration_ms || 0),
+        createdAt: s.created_at,
+      }));
+    }
+    return out;
+  }
+
+  listDurableRuns({ limit = 24, status = "" } = {}) {
+    const lim = Math.min(100, Math.max(1, Number(limit) || 24));
+    const rows = status
+      ? this.sql.exec("SELECT * FROM agent_runs WHERE status = ? ORDER BY updated_at_ms DESC LIMIT ?", status, lim).toArray()
+      : this.sql.exec("SELECT * FROM agent_runs ORDER BY updated_at_ms DESC LIMIT ?", lim).toArray();
+    return rows.map((r) => this.serializeDurableRunRow(r, { includeSteps: true }));
+  }
+
+  getDurableRun(runId, { includeSteps = true, afterSeq = 0 } = {}) {
+    const rows = this.sql.exec("SELECT * FROM agent_runs WHERE run_id = ?", runId).toArray();
+    return rows.length ? this.serializeDurableRunRow(rows[0], { includeSteps, afterSeq }) : null;
+  }
+
+  cancelDurableRun(runId) {
+    const row = this.getDurableRun(runId, { includeSteps: false });
+    if (!row) return null;
+    if (!isTerminalRunState(row.status)) {
+      this.appendDurableRunStep(runId, { round: row.currentRound, kind: "cancel", toolName: "user", status: "cancelled", summary: "Run cancelled by user" });
+      return this.updateDurableRun(runId, "cancelled", { pausedSlice: "" });
+    }
+    return row;
   }
 
   async webSocketMessage(ws, message) {
@@ -2793,6 +3354,11 @@ export class WorkspaceDO {
       now,
       jobId
     );
+    const settledRunId = `run-${jobId}`;
+    if (this.getDurableRun(settledRunId, { includeSteps: false })) {
+      this.appendDurableRunStep(settledRunId, { kind: "final", toolName: "synthesize", status: "completed", summary: "Completed worker run" });
+      this.updateDurableRun(settledRunId, "completed", { modelUsed: meta.model, pausedSlice: "" });
+    }
 
     let threadMetaTitle = threadId || "Background Worker";
     let threadMetaRole = kind === "synthesize" ? "coordinator" : "worker";
@@ -2935,6 +3501,17 @@ export class WorkspaceDO {
       now,
       jobId
     );
+    const pausedRunId = `run-${jobId}`;
+    if (this.getDurableRun(pausedRunId, { includeSteps: false })) {
+      this.appendDurableRunStep(pausedRunId, {
+        round: Number(pausedState?.round || 0),
+        kind: "approval",
+        toolName: pendingAction.rawToolName || pendingAction.toolName || "approval",
+        status: "paused_approval",
+        summary: pendingAction.summary || "Waiting for human approval",
+      });
+      this.updateDurableRun(pausedRunId, "paused_approval", { modelUsed: meta.model || "", pausedSlice: "" });
+    }
 
     const clarification = {
       kind: "mcp_write_approval",
@@ -2984,7 +3561,10 @@ export class WorkspaceDO {
     });
   }
 
-  async continueWorkerToolLoop({ jobId, kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, toolCalls, traceSteps = [], addedSources, round, maxRounds, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], citedSources = null, workspaceTokens = {} }) {
+  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], citedSources = null, workspaceTokens = {} }) {
+    const activeRunId = runId || this.ensureDurableRunForJob({ jobId, threadId, kind, sandboxMode, primaryModel, maxSteps: maxRounds });
+    const effectiveSliceRounds = clampSliceRounds(sliceRounds);
+    const normalizedSandboxMode = isAutonomous ? "cloud_vm" : normalizeSandboxMode(sandboxMode);
     const threadRole = loopContents?.threadRole || "worker";
     const rawMcpBundle = this.buildWorkerMcpToolBundle(threadRole);
     const kbDeclarations = enableTools !== false && threadRole !== "side" ? getKbToolDeclarations() : [];
@@ -3442,9 +4022,11 @@ export class WorkspaceDO {
         const isMcpWrite = Boolean(entry && entry.accessLevel === "write");
         const isWsWrite = isWorkspaceWriteTool(fc.name);
         const isWebWrite = isWebInteractiveTool(fc.name);
+        const isVm = isVmWorkspaceTool(fc.name);
         const isSandbox = isSandboxTool(fc.name);
+        const sandboxRequiresBrowserHitl = isSandbox && normalizedSandboxMode === "browser_tier0" && !isAutonomous;
 
-        if (!isFirstResumed && (isMcpWrite || isWsWrite || isWebWrite || isSandbox)) {
+        if (!isFirstResumed && !isVm && (isMcpWrite || isWsWrite || isWebWrite || sandboxRequiresBrowserHitl)) {
           const callId = fc.id || makeUid("tc");
           const preDlp = inspectOutboundPayloadDlp(fc.name, fc.args || {});
           if (preDlp.blocked) {
@@ -3577,16 +4159,58 @@ export class WorkspaceDO {
               addedSources: sources,
               round: curRound,
               maxRounds,
+              sliceRounds: effectiveSliceRounds,
+              sandboxMode: normalizedSandboxMode,
+              isAutonomous,
+              runId: activeRunId,
             },
           });
           return { paused: true };
         }
         let outPart;
-        if (isSandbox) {
+        if (isVm) {
+          const callId = fc.id || makeUid("tc");
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: fc.args,
+            status: "running",
+            layerLabel: "Cloud VM",
+            durationMs: 0,
+            addedCiteKeys: [],
+          });
+          const vmExec = await this.executeWorkerVmTool(fc.name, fc.args || {});
+          const vmStatus = vmExec.toolResult?.ok === false ? "error" : "done";
+          upsertToolRecord({
+            id: callId,
+            name: fc.name,
+            args: fc.args,
+            status: vmStatus,
+            summary: vmExec.summary,
+            layerLabel: vmExec.layerLabel,
+            durationMs: vmExec.durationMs,
+            addedCiteKeys: [],
+          });
+          this.appendDurableRunStep(activeRunId, {
+            round: curRound,
+            kind: "vm",
+            toolName: fc.name,
+            status: vmStatus,
+            summary: vmExec.summary,
+            durationMs: vmExec.durationMs,
+          });
+          outPart = {
+            functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
+              name: fc.name,
+              response: { result: vmExec.toolResult },
+            },
+          };
+        } else if (isSandbox) {
           const callId = fc.id || makeUid("tc");
           const lang = getSandboxLanguageForTool(fc.name) || "python";
           const layerLbl = lang === "python" ? "WASM · Python" : "Worker · JavaScript";
-          if (!firstDecision?.approved) {
+          if (isFirstResumed && !firstDecision?.approved) {
             upsertToolRecord({
               id: callId,
               name: fc.name,
@@ -3605,10 +4229,12 @@ export class WorkspaceDO {
               },
             };
           } else {
-            const sanitized = sanitizeSandboxResult(firstDecision.sandboxResult || {}, {
-              toolName: fc.name,
-              language: lang,
-            });
+            const sanitized = (isFirstResumed && firstDecision?.sandboxResult)
+              ? sanitizeSandboxResult(firstDecision.sandboxResult || {}, {
+                  toolName: fc.name,
+                  language: lang,
+                })
+              : (await this.executeWorkerSandboxTool(fc.name, fc.args || {})).sanitized;
             if (sanitized.flagged) turnTaintedReasons.push(`Sandbox (${lang}): sanitized output`);
             upsertToolRecord({
               id: callId,
@@ -3621,6 +4247,14 @@ export class WorkspaceDO {
               layerLabel: layerLbl,
               durationMs: sanitized.durationMs,
               addedCiteKeys: [],
+            });
+            this.appendDurableRunStep(activeRunId, {
+              round: curRound,
+              kind: "sandbox",
+              toolName: fc.name,
+              status: sanitized.ok ? "done" : "error",
+              summary: sanitized.ok ? `${lang} (${sanitized.durationMs}ms)` : (sanitized.error || "Sandbox error").slice(0, 120),
+              durationMs: sanitized.durationMs,
             });
             outPart = {
               functionResponse: {
@@ -3644,10 +4278,13 @@ export class WorkspaceDO {
           }
         } else if (kbToolSet.has(fc.name)) {
           outPart = await runSingleKbCall(fc);
+          this.appendDurableRunStep(activeRunId, { round: curRound, kind: "kb", toolName: fc.name, status: "done", summary: fc.name });
         } else if (isWorkspaceTool(fc.name) || fc.name === "web_browse_extract" || isWebInteractiveTool(fc.name)) {
           outPart = await runSingleWorkspaceOrWebCall(fc, isFirstResumed ? firstDecision : null);
+          this.appendDurableRunStep(activeRunId, { round: curRound, kind: isWorkspaceTool(fc.name) ? "workspace" : "browser", toolName: fc.name, status: "done", summary: fc.name });
         } else {
           outPart = await runSingleMcpCall(fc, isFirstResumed ? firstDecision : null);
+          this.appendDurableRunStep(activeRunId, { round: curRound, kind: "mcp", toolName: fc.name, status: "done", summary: fc.name });
         }
         responseParts.push(outPart);
       }
@@ -3659,8 +4296,10 @@ export class WorkspaceDO {
       const batchRes = await handleCallsBatch([pendingCall, ...remainingCalls], round, completedResponseParts, forceDecision);
       if (batchRes.paused) return { paused: true };
       round += 1;
+      this.updateDurableRun(activeRunId, "running", { currentRound: round, modelUsed: lastMeta.model });
     }
 
+    let roundsInSlice = 0;
     for (let r = round; r < maxRounds; r++) {
       if (signal?.aborted) throw new Error("Cancelled by user");
       const gen = await this.callGeminiGenerateWithTools({
@@ -3680,6 +4319,43 @@ export class WorkspaceDO {
         if (gen.content) activeContents.push(gen.content);
         const batchRes = await handleCallsBatch(gen.functionCalls, r, [], null);
         if (batchRes.paused) return { paused: true };
+        roundsInSlice += 1;
+        this.updateDurableRun(activeRunId, "running", { currentRound: r + 1, modelUsed: lastMeta.model });
+        if (roundsInSlice >= effectiveSliceRounds && r + 1 < maxRounds - 1 && typeof this.ctx.storage?.setAlarm === "function") {
+          const nextSliceState = {
+            jobId,
+            kind,
+            threadId,
+            targetNodeId,
+            primaryModel,
+            fallbackModels,
+            requestedLevel,
+            workerOffset,
+            systemInstruction,
+            loopContents: { messages: activeContents, threadRole },
+            toolCalls: records,
+            traceSteps: traces,
+            addedSources: sources,
+            round: r + 1,
+            maxRounds,
+            sliceRounds: effectiveSliceRounds,
+            sandboxMode: normalizedSandboxMode,
+            isAutonomous,
+            topicScope: toolCtx.topicScope,
+            filterEnabled: toolCtx.filterEnabled,
+            enableTools: enableTools !== false,
+            allowedConnectors: scopedTools.scope,
+            taintedReasons: turnTaintedReasons,
+            citedSources: toolCtx.citedSources,
+          };
+          this.updateDurableRun(activeRunId, "running", {
+            currentRound: r + 1,
+            modelUsed: lastMeta.model,
+            pausedSlice: nextSliceState,
+          });
+          await this.ctx.storage.setAlarm(Date.now() + 25);
+          return { paused: false, sliced: true };
+        }
         continue;
       }
 
@@ -3793,10 +4469,24 @@ export class WorkspaceDO {
       mcpBundle: rawMcpBundle,
     });
 
+    const maxRounds = clampMaxRunSteps(body.maxRounds ?? (isAutonomous ? 16 : 12));
+    const sliceRounds = clampSliceRounds(body.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS);
+    const sandboxMode = isAutonomous ? "cloud_vm" : normalizeSandboxMode(body.sandboxMode);
+    const runId = this.ensureDurableRunForJob({
+      jobId,
+      threadId,
+      kind,
+      sandboxMode,
+      primaryModel,
+      maxSteps: maxRounds,
+      sliceRounds,
+    });
+
     if (enableTools || scopedInit.allDeclarations.length > 0) {
       try {
         await this.continueWorkerToolLoop({
           jobId,
+          runId,
           kind,
           threadId,
           targetNodeId,
@@ -3810,7 +4500,10 @@ export class WorkspaceDO {
           traceSteps: [],
           addedSources: [],
           round: 0,
-          maxRounds: 4,
+          maxRounds,
+          sliceRounds,
+          sandboxMode,
+          isAutonomous,
           signal,
           topicScope,
           filterEnabled,
@@ -3828,7 +4521,11 @@ export class WorkspaceDO {
         if (!isCancelled) {
           const msg = String(err?.message || "Background Gemini tool job failed").slice(0, 1200);
           this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, nowIso, now, jobId);
+          this.appendDurableRunStep(runId, { kind: "error", toolName: "run", status: "failed", summary: msg.slice(0, 200) });
+          this.updateDurableRun(runId, "failed", { error: msg, pausedSlice: "" });
           this.broadcast({ type: "job_error", jobId, threadId, error: msg });
+        } else {
+          this.cancelDurableRun(runId);
         }
       } finally {
         this.activeJobControllers.delete(jobId);
@@ -4807,6 +5504,7 @@ export class WorkspaceDO {
         if (ctrl) {
           try { ctrl.abort(new Error("Cancelled by user")); } catch {}
         }
+        this.cancelDurableRun(`run-${jobId}`);
         this.broadcast({ type: "job_cancelled", jobId, threadId: job.threadId });
       }
       return jsonRes({ ok: true, ...this.getJob(jobId) });
@@ -4858,8 +5556,20 @@ export class WorkspaceDO {
 
       const ctrl = new AbortController();
       this.activeJobControllers.set(jobId, ctrl);
+      const resumeRunId = pausedState.runId || `run-${jobId}`;
+      if (this.getDurableRun(resumeRunId, { includeSteps: false })) {
+        this.appendDurableRunStep(resumeRunId, {
+          round: Number(pausedState.round || 0),
+          kind: "approval",
+          toolName: pausedState.pendingCall?.name || "approval",
+          status: body.approved ? "done" : "denied",
+          summary: body.approved ? "Approved by user; resuming run" : "Denied by user; resuming run",
+        });
+        this.updateDurableRun(resumeRunId, "running", { pausedSlice: "" });
+      }
       const resumePromise = this.continueWorkerToolLoop({
         jobId,
+        runId: resumeRunId,
         kind: pausedState.kind || "chat",
         threadId: pausedState.threadId || "",
         targetNodeId: pausedState.targetNodeId || "",
@@ -4873,7 +5583,10 @@ export class WorkspaceDO {
         traceSteps: pausedState.traceSteps || [],
         addedSources: pausedState.addedSources || [],
         round: Number(pausedState.round || 0),
-        maxRounds: Number(pausedState.maxRounds || 4),
+        maxRounds: clampMaxRunSteps(pausedState.maxRounds || DEFAULT_MAX_RUN_STEPS),
+        sliceRounds: clampSliceRounds(pausedState.sliceRounds || DEFAULT_RUN_SLICE_ROUNDS),
+        sandboxMode: pausedState.sandboxMode || "cloud_vm",
+        isAutonomous: Boolean(pausedState.isAutonomous),
         signal: ctrl.signal,
         remainingCalls: pausedState.remainingCalls || [],
         pendingCall: pausedState.pendingCall,
@@ -4890,6 +5603,7 @@ export class WorkspaceDO {
         const errIso = new Date().toISOString();
         const msg = String(err?.message || "Tool resume failed").slice(0, 1200);
         this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, errIso, Date.now(), jobId);
+        this.updateDurableRun(resumeRunId, "failed", { error: msg, pausedSlice: "" });
         this.broadcast({ type: "job_error", jobId, threadId: pausedState.threadId || "", error: msg });
       }).finally(() => {
         this.activeJobControllers.delete(jobId);
@@ -5370,6 +6084,112 @@ export class WorkspaceDO {
       }
     }
 
+    if ((pathname === "/api/edge/web/preview" || pathname === "/api/browser/preview") && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      try {
+        const out = await fetchWorkerPublicHtml(String(body?.url || ""), {
+          maxChars: Number(body?.maxChars) || 4000,
+          allowLoopbackForTest: this.env.ALLOW_LOCAL_MCP_TEST === "1",
+        });
+        return jsonRes({
+          ok: Boolean(out?.ok),
+          runner: out?.runner || "http-fallback",
+          url: out?.url || String(body?.url || ""),
+          title: out?.title || "",
+          screenshotDataUrl: "",
+          interactiveElements: Array.isArray(out?.interactiveElements) ? out.interactiveElements : [],
+          previewUnavailableReason: "Live visual rendering requires headless Chromium; extracted interactive DOM targets instead.",
+        });
+      } catch (err) {
+        return jsonRes({ error: String(err?.message || "Edge web preview failed") }, err?.status || 500);
+      }
+    }
+
+    if (pathname === "/api/edge/runs" && request.method === "GET") {
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 24));
+      const status = String(url.searchParams.get("status") || "").trim();
+      return jsonRes({ ok: true, runtime: "worker", runs: this.listDurableRuns({ limit, status }) });
+    }
+
+    const runEventsMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})\/events$/);
+    if (runEventsMatch && request.method === "GET") {
+      const runId = runEventsMatch[1];
+      if (!VALID_RUN_ID_RE.test(runId)) return jsonRes({ error: "Invalid runId" }, 400);
+      const afterSeq = Math.max(0, Number(url.searchParams.get("afterSeq")) || 0);
+      const run = this.getDurableRun(runId, { includeSteps: true, afterSeq });
+      if (!run) return jsonRes({ error: "Run not found" }, 404);
+      const steps = Array.isArray(run.steps) ? run.steps : [];
+      if (url.searchParams.get("format") === "json") {
+        return jsonRes({ ok: true, run, steps });
+      }
+      const chunks = [
+        `event: run\ndata: ${JSON.stringify({ run })}\n\n`,
+        ...steps.map((step) => `event: step\ndata: ${JSON.stringify({ step })}\n\n`),
+        `event: done\ndata: ${JSON.stringify({ status: run.status, run })}\n\n`,
+      ];
+      return new Response(chunks.join(""), {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+        },
+      });
+    }
+
+    const runCancelMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})\/cancel$/);
+    if (runCancelMatch && request.method === "POST") {
+      const runId = runCancelMatch[1];
+      const run = this.getDurableRun(runId, { includeSteps: false });
+      if (!run) return jsonRes({ error: "Run not found" }, 404);
+      if (run.jobId) {
+        const ctrl = this.activeJobControllers.get(run.jobId);
+        if (ctrl) {
+          try { ctrl.abort(new Error("Cancelled by user")); } catch {}
+        }
+        this.sql.exec("UPDATE jobs SET status = 'cancelled', pending_tool_json = '', paused_state_json = '', updated_at = ?, updated_at_ms = ? WHERE job_id = ?", new Date().toISOString(), Date.now(), run.jobId);
+      }
+      const cancelled = this.cancelDurableRun(runId);
+      return jsonRes({ ok: true, run: cancelled });
+    }
+
+    const runGetMatch = pathname.match(/^\/api\/edge\/runs\/([a-zA-Z0-9_-]{6,80})$/);
+    if (runGetMatch && request.method === "GET") {
+      const run = this.getDurableRun(runGetMatch[1], { includeSteps: true });
+      if (!run) return jsonRes({ error: "Run not found" }, 404);
+      return jsonRes({ ok: true, ...run });
+    }
+
+    if (pathname === "/api/edge/workspace/files" && request.method === "GET") {
+      const dirPath = String(url.searchParams.get("path") || ".");
+      const out = await this.listWorkspaceFiles(dirPath);
+      return jsonRes(out, out.ok ? 200 : 400);
+    }
+
+    if (pathname === "/api/edge/workspace/file" && request.method === "GET") {
+      const filePath = String(url.searchParams.get("path") || "").trim();
+      if (!filePath) return jsonRes({ error: "path is required" }, 400);
+      const out = await this.readWorkspaceFile(filePath, Number(url.searchParams.get("maxChars")) || 32000);
+      return jsonRes(out, out.ok ? 200 : 404);
+    }
+
+    if (pathname === "/api/edge/workspace/write" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const out = await this.writeWorkspaceFile(body?.path || "", body?.content ?? "");
+      return jsonRes(out, out.ok ? 200 : 400);
+    }
+
+    if (pathname === "/api/edge/workspace/snapshot" && request.method === "POST") {
+      const out = await this.snapshotWorkspaceToVault();
+      return jsonRes(out, 200);
+    }
+
+    if (pathname === "/api/edge/workspace/run" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const toolName = body?.language === "javascript" ? "wasm_run_js" : "wasm_run_python";
+      const out = await this.executeWorkerSandboxTool(toolName, body || {});
+      return jsonRes(out.sanitized, out.sanitized?.ok ? 200 : 400);
+    }
+
     if (pathname === "/internal/cron-brief" && request.method === "POST") {
       const res = await this.runCronDailyBrief();
       return jsonRes(res);
@@ -5438,8 +6258,11 @@ export default {
       });
     }
 
-    // Edge API & durable background jobs routes
-    const isEdgeApi = pathname.startsWith("/api/edge/") || pathname.startsWith("/api/project/jobs");
+    // Edge API, browser proxy & durable background jobs routes
+    const isEdgeApi =
+      pathname.startsWith("/api/edge/") ||
+      pathname.startsWith("/api/project/jobs") ||
+      pathname.startsWith("/api/browser/");
     if (isEdgeApi) {
       if (request.method === "OPTIONS") {
         return new Response(null, { status: 204, headers: corsHeaders });

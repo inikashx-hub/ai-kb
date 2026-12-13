@@ -717,8 +717,19 @@
       </div>
 
       <div id="tasksJobsBlock">
-        <div class="section-title">Background Study Runs</div>
+        <div class="section-title">Durable Multi-Step &amp; Background Runs</div>
         <div id="tasksJobsList"></div>
+      </div>
+
+      <div id="tasksWorkspaceBlock">
+        <div class="duet-section-head">
+          <div class="section-title">Persistent Cloud Workspace (<span class="tabular" id="tasksWorkspaceSummaryLabel">/workspace</span>)</div>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="tasksWorkspaceRefreshBtn">Refresh Files</button>
+            <button type="button" class="batch-btn" id="tasksWorkspaceSnapshotBtn">Snapshot Workspace</button>
+          </div>
+        </div>
+        <div id="tasksWorkspaceList"></div>
       </div>
 
       <div id="tasksScheduledBlock">
@@ -838,7 +849,7 @@
             <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="kb" /> Local Study KB</label>
             <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="workspace" /> Google Workspace</label>
             <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="web" /> Web Browser</label>
-            <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="sandbox" /> Browser WASM Sandbox</label>
+            <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="sandbox" /> Cloud VM &amp; WASM Sandbox</label>
             <label class="duet-scope-option"><input type="checkbox" name="makeRoutineConnector" value="mcp" /> MCP Connectors</label>
           </div>
         </div>

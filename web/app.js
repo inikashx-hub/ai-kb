@@ -222,8 +222,15 @@ import {
   getSandboxLanguageForTool,
   getSandboxToolDeclarations,
   isSandboxTool,
+  isVmWorkspaceTool,
   normalizeSandboxLanguage,
 } from "./lib/sandbox-core.mjs";
+import {
+  DEFAULT_SANDBOX_MODE,
+  SANDBOX_MODES,
+  formatRunStatusBadge,
+  normalizeSandboxMode,
+} from "./lib/run-state-core.mjs";
 import {
   executeSandboxCode,
   executeSandboxToolCall,
@@ -5471,6 +5478,17 @@ let tutorActiveArtifactId = "";
 let tutorArtifactMode = "preview"; // "preview" | "source" | "runner"
 const sandboxRunRecordByCallId = new Map();
 const sandboxAutoResolvingApprovalIds = new Set();
+const SANDBOX_MODE_STORAGE_KEY = "aikb_sandbox_mode_v1";
+function loadSandboxMode() {
+  const raw = safeGet(SANDBOX_MODE_STORAGE_KEY, DEFAULT_SANDBOX_MODE);
+  return normalizeSandboxMode(raw);
+}
+function saveSandboxMode(mode) {
+  const clean = normalizeSandboxMode(mode);
+  safeSet(SANDBOX_MODE_STORAGE_KEY, clean);
+  return clean;
+}
+
 const sandboxRunnerDraft = {
   artifactId: "",
   title: SANDBOX_STARTER_SNIPPETS[0].title,
@@ -5478,7 +5496,7 @@ const sandboxRunnerDraft = {
   code: SANDBOX_STARTER_SNIPPETS[0].code,
   result: null,
   status: "idle", // "idle" | "loading" | "running" | "ready" | "error"
-  statusText: "Idle · Runs locally in isolated browser Worker",
+  statusText: "Idle · Cloud VM / Browser WASM",
   scratchFiles: [],
   storageMode: "opfs",
   loadedThreadId: "",
@@ -5757,6 +5775,9 @@ function buildDuetApiPaths(origin, isLocalExpress = false) {
     scheduleDigestUrl: isLocalExpress ? `${base}/workspace/schedule-digest` : "",
     edgeJobsListUrl: isLocalExpress ? `${base}/jobs` : jobsUrl,
     jobsUrl,
+    runsUrl: isLocalExpress ? resolveSiteUrl("api/runs") : `${base}/runs`,
+    runEventsUrl: id => (isLocalExpress ? `${resolveSiteUrl("api/runs")}/${encodeURIComponent(id)}/events` : `${base}/runs/${encodeURIComponent(id)}/events`),
+    runCancelUrl: id => (isLocalExpress ? `${resolveSiteUrl("api/runs")}/${encodeURIComponent(id)}/cancel` : `${base}/runs/${encodeURIComponent(id)}/cancel`),
     quotaUrl: `${base}/quota`,
     jobResolveToolUrl: id => `${jobsUrl.replace(/\/+$/, "")}/${encodeURIComponent(id)}/resolve-tool`,
   };
@@ -5811,8 +5832,29 @@ function resolveWorkspaceApiUrl(kind) {
   if (kind === "schedule-digest") {
     return useRemoteWorker ? `${remote.origin}/api/edge/workspace/schedule-digest` : resolveSiteUrl("api/edge/workspace/schedule-digest");
   }
+  if (kind === "sandbox-files") {
+    return useRemoteWorker ? `${remote.origin}/api/edge/workspace/files` : resolveSiteUrl("api/sandbox/files");
+  }
+  if (kind === "sandbox-file") {
+    return useRemoteWorker ? `${remote.origin}/api/edge/workspace/file` : resolveSiteUrl("api/sandbox/file");
+  }
+  if (kind === "sandbox-write") {
+    return useRemoteWorker ? `${remote.origin}/api/edge/workspace/write` : resolveSiteUrl("api/sandbox/write");
+  }
+  if (kind === "sandbox-run") {
+    return useRemoteWorker ? `${remote.origin}/api/edge/workspace/run` : resolveSiteUrl("api/sandbox/run");
+  }
+  if (kind === "sandbox-snapshot") {
+    return useRemoteWorker ? `${remote.origin}/api/edge/workspace/snapshot` : resolveSiteUrl("api/sandbox/snapshot");
+  }
+  if (kind === "runs") {
+    return useRemoteWorker ? `${remote.origin}/api/edge/runs` : resolveSiteUrl("api/runs");
+  }
   if (kind === "web-extract") {
     return useRemoteWorker ? `${remote.origin}/api/edge/web/extract` : resolveSiteUrl("api/browser/run");
+  }
+  if (kind === "web-preview") {
+    return useRemoteWorker ? `${remote.origin}/api/edge/web/preview` : resolveSiteUrl("api/browser/preview");
   }
   if (kind === "web-step") {
     return resolveSiteUrl("api/browser/step");
@@ -10001,20 +10043,27 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
       ? (curRes.ok ? `Verified (${curRes.durationMs}ms)` : "Runtime Error")
       : (sandboxRunnerDraft.statusText || "Idle");
 
+  const sandboxMode = window.location.protocol === "file:" ? "browser_tier0" : loadSandboxMode();
+  const isCloudVm = sandboxMode === "cloud_vm";
   const scratchList = sandboxRunnerDraft.scratchFiles || [];
-  const scratchText = scratchList.length
-    ? scratchList.map(f => `${f.name} (${f.bytes} B)`).join(" · ")
-    : "Empty (/aikb-scratch/" + activeThreadId.slice(0, 18) + ")";
+  const scratchText = isCloudVm
+    ? "Persistent Cloud VM (/workspace)"
+    : scratchList.length
+      ? scratchList.map(f => `${f.name} (${f.bytes} B)`).join(" · ")
+      : "Empty (/aikb-scratch/" + activeThreadId.slice(0, 18) + ")";
   const confirmChecked = !loadSandboxAutoRun();
 
-  const runtimeBadge =
-    sandboxRunnerDraft.language === "python"
-      ? "Python 3 · WASM Worker · No Net"
-      : "JS ES2022 · Isolated Worker · No DOM/Net";
+  const runtimeBadge = isCloudVm
+    ? (sandboxRunnerDraft.language === "python"
+        ? "Cloud VM · Persistent Python 3 · /workspace"
+        : "Cloud VM · Persistent Node.js · /workspace")
+    : (sandboxRunnerDraft.language === "python"
+        ? "Browser Tier-0 · Python 3 WASM · No Net"
+        : "Browser Tier-0 · JS ES2022 Worker · No DOM/Net");
 
   const titleEl = document.getElementById("artifactTitleDisplay");
   if (titleEl && (!artifact || (artifact.type !== "python" && artifact.type !== "javascript"))) {
-    titleEl.textContent = sandboxRunnerDraft.title || "Browser WASM Sandbox Runner";
+    titleEl.textContent = sandboxRunnerDraft.title || (isCloudVm ? "Cloud Workspace Sandbox Runner" : "Browser WASM Sandbox Runner");
   }
   const metaDisplay = document.getElementById("artifactMetaDisplay");
   if (metaDisplay) {
@@ -10029,9 +10078,13 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
         <span class="sandbox-runner-status ${statusCls}" id="sbxRunStatus">${escapeHtml(statusLabel)}</span>
       </div>
       <div class="sandbox-runner-toolbar">
+        <select id="sbxModeSelect" aria-label="Sandbox execution runtime">
+          <option value="cloud_vm"${sandboxMode === "cloud_vm" ? " selected" : ""}>Cloud VM (Persistent)</option>
+          <option value="browser_tier0"${sandboxMode === "browser_tier0" ? " selected" : ""}>Browser WASM (Tier-0)</option>
+        </select>
         <select id="sbxLangSelect" aria-label="Sandbox runtime language">
-          <option value="python"${sandboxRunnerDraft.language === "python" ? " selected" : ""}>Python (WASM)</option>
-          <option value="javascript"${sandboxRunnerDraft.language === "javascript" ? " selected" : ""}>JavaScript (Worker)</option>
+          <option value="python"${sandboxRunnerDraft.language === "python" ? " selected" : ""}>Python</option>
+          <option value="javascript"${sandboxRunnerDraft.language === "javascript" ? " selected" : ""}>JavaScript</option>
         </select>
         <select id="sbxStarterSelect" aria-label="Load starter calculation snippet">
           <option value="">Starter Snippets...</option>
@@ -10041,17 +10094,17 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
         </select>
         <button type="button" class="primary-btn" id="sbxRunBtn" ${isRunning ? "disabled" : ""}>${isRunning ? "Running..." : "Run"}</button>
         <button type="button" class="rec-btn ${isRunning ? "" : "hidden"}" id="sbxStopBtn">Stop</button>
-        <button type="button" class="batch-btn" id="sbxResetScratchBtn" ${isRunning ? "disabled" : ""}>Reset Scratch</button>
+        <button type="button" class="batch-btn" id="sbxResetScratchBtn" ${isRunning || isCloudVm ? "disabled" : ""}>Reset Scratch</button>
         <button type="button" class="good-btn" id="sbxSaveArtifactBtn">Save to Artifact</button>
         ${curRes && !curRes.ok ? `<button type="button" class="batch-btn" id="sbxAskTutorFixBtn">Ask Tutor to Fix</button>` : ""}
-        <label class="sandbox-runner-confirm-lbl" title="Require manual click-to-run confirmation when the AI tutor invokes the browser sandbox">
+        <label class="sandbox-runner-confirm-lbl" title="Require manual click-to-run confirmation when the AI tutor invokes the Browser Tier-0 WASM sandbox">
           <input type="checkbox" id="sbxConfirmBeforeRunCheck" ${confirmChecked ? "checked" : ""} />
           <span>Confirm agent runs</span>
         </label>
       </div>
       <textarea id="sbxCodeEditor" class="sandbox-runner-editor" spellcheck="false" aria-label="Sandbox code editor"></textarea>
       <div class="sandbox-runner-scratch-bar">
-        <span>Ephemeral Thread Scratch (<span class="tabular">${escapeHtml(sandboxRunnerDraft.storageMode.toUpperCase())}</span>): <span class="sandbox-runner-scratch-files" id="sbxScratchFilesLabel">${escapeHtml(scratchText)}</span></span>
+        <span>${isCloudVm ? "Workspace" : `Ephemeral Thread Scratch (<span class="tabular">${escapeHtml(sandboxRunnerDraft.storageMode.toUpperCase())}</span>)`}: <span class="sandbox-runner-scratch-files" id="sbxScratchFilesLabel">${escapeHtml(scratchText)}</span></span>
       </div>
       <div id="sbxOutputContainer">${renderSandboxOutputHtml(curRes)}</div>
     </div>`;
@@ -10061,6 +10114,15 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
     editorEl.value = sandboxRunnerDraft.code;
     editorEl.oninput = () => {
       sandboxRunnerDraft.code = editorEl.value;
+    };
+  }
+
+  const modeSel = viewer.querySelector("#sbxModeSelect");
+  if (modeSel) {
+    modeSel.onchange = () => {
+      saveSandboxMode(modeSel.value);
+      sandboxRunnerDraft.statusText = modeSel.value === "cloud_vm" ? "Cloud VM · Persistent /workspace" : "Browser WASM · Tier-0";
+      renderSandboxArtifactRunner(viewer, artifact);
     };
   }
 
@@ -10109,26 +10171,47 @@ function renderSandboxArtifactRunner(viewer, artifact = null) {
       const code = editorEl ? editorEl.value : sandboxRunnerDraft.code;
       sandboxRunnerDraft.code = code;
       sandboxRunnerDraft.status = "running";
-      sandboxRunnerDraft.statusText = sandboxRunnerDraft.language === "python" ? "Loading / Running Python..." : "Running JavaScript...";
+      const curMode = window.location.protocol === "file:" ? "browser_tier0" : loadSandboxMode();
+      sandboxRunnerDraft.statusText = curMode === "cloud_vm"
+        ? `Running ${sandboxRunnerDraft.language} in Cloud VM...`
+        : (sandboxRunnerDraft.language === "python" ? "Loading / Running Python..." : "Running JavaScript...");
       renderSandboxArtifactRunner(viewer, artifact);
 
-      const res = await executeSandboxCode({
-        language: sandboxRunnerDraft.language,
-        code,
-        threadId: activeThreadId,
-        onStatus: st => {
-          sandboxRunnerDraft.status = st.stage === "loading_python" ? "loading" : "running";
-          sandboxRunnerDraft.statusText = st.message || "Running...";
-          const stEl = viewer.querySelector("#sbxRunStatus");
-          if (stEl) {
-            stEl.className = "sandbox-runner-status warn";
-            stEl.textContent = sandboxRunnerDraft.statusText;
-          }
-        },
-      });
+      let res;
+      if (curMode === "cloud_vm" && window.location.protocol !== "file:") {
+        try {
+          const resp = await edgeRelayAwareFetch(resolveWorkspaceApiUrl("sandbox-run"), {
+            method: "POST",
+            headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({
+              workspaceId: "default",
+              language: sandboxRunnerDraft.language,
+              code,
+            }),
+          });
+          res = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}`, durationMs: 0 }));
+        } catch (err) {
+          res = { ok: false, error: err?.message || "Cloud VM execution request failed", durationMs: 0 };
+        }
+      } else {
+        res = await executeSandboxCode({
+          language: sandboxRunnerDraft.language,
+          code,
+          threadId: activeThreadId,
+          onStatus: st => {
+            sandboxRunnerDraft.status = st.stage === "loading_python" ? "loading" : "running";
+            sandboxRunnerDraft.statusText = st.message || "Running...";
+            const stEl = viewer.querySelector("#sbxRunStatus");
+            if (stEl) {
+              stEl.className = "sandbox-runner-status warn";
+              stEl.textContent = sandboxRunnerDraft.statusText;
+            }
+          },
+        });
+      }
       sandboxRunnerDraft.result = res;
       sandboxRunnerDraft.status = res.ok ? "ready" : "error";
-      sandboxRunnerDraft.statusText = res.ok ? `Verified · ${res.durationMs}ms` : (res.error || "Runtime error");
+      sandboxRunnerDraft.statusText = res.ok ? `Verified · ${res.durationMs || 0}ms` : (res.error || "Runtime error");
       const latestClient = getSandboxClientState();
       sandboxRunnerDraft.scratchFiles = latestClient.scratchFiles || [];
       sandboxRunnerDraft.storageMode = latestClient.storageMode || "opfs";
@@ -10617,12 +10700,19 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
     ? "GOOGLE WORKSPACE APPROVAL"
     : pending.category === "browser"
     ? "BROWSER ACTION APPROVAL"
+    : pending.category === "sandbox"
+    ? "WASM SANDBOX EXECUTION"
     : "MCP WRITE APPROVAL";
 
   const safePreviewImg = pending.category === "browser" && isSafePreviewImageDataUrl(pending.previewImage || "")
     ? pending.previewImage
     : "";
   const showBrowserControls = pending.category === "browser";
+  const hasPersistentBrowserSession = Boolean(pending.browserSessionId);
+  const reextractLabel = hasPersistentBrowserSession ? "Hand Back & Continue" : "Re-extract Public URL";
+  const reextractTitle = hasPersistentBrowserSession
+    ? "Resume from your persistent cloud browser session"
+    : "Re-fetch public URL in an isolated stateless browser (sign-in cookies are not persisted yet)";
 
   containerEl.innerHTML = `
     <div class="tutor-mcp-approval-box" data-testid="mcp-approval-banner">
@@ -10651,7 +10741,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
       <div class="meta hidden" data-role="browser-preview-status" role="status"></div>
       <div class="tutor-mcp-approval-actions">
         <button type="button" class="good-btn" data-role="approve">Approve &amp; Run</button>
-        ${showBrowserControls ? `<button type="button" class="batch-btn" data-role="browser-preview">Preview Viewport</button><button type="button" class="batch-btn" data-role="browser-reextract">Mark Signed In &amp; Re-extract</button>` : ""}
+        ${showBrowserControls ? `<button type="button" class="batch-btn" data-role="browser-preview">Preview Viewport</button><button type="button" class="batch-btn" data-role="browser-reextract" title="${escapeHtml(reextractTitle)}">${reextractLabel}</button>` : ""}
         <button type="button" class="rec-btn" data-role="deny">Deny</button>
       </div>
     </div>`;
@@ -10793,7 +10883,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
         previewStatusEl.classList.remove("hidden");
       }
       try {
-        const resp = await edgeRelayAwareFetch(resolveSiteUrl("api/browser/preview"), {
+        const resp = await edgeRelayAwareFetch(resolveWorkspaceApiUrl("web-preview"), {
           method: "POST",
           headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ url: targetUrl }),
@@ -10835,7 +10925,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
         previewStatusEl.classList.remove("hidden");
       }
       try {
-        const resp = await edgeRelayAwareFetch(resolveSiteUrl("api/browser/run"), {
+        const resp = await edgeRelayAwareFetch(resolveWorkspaceApiUrl("web-extract"), {
           method: "POST",
           headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ url: targetUrl, maxChars: 12000 }),
@@ -10847,7 +10937,7 @@ function mountMcpApprovalEditor(containerEl, pending, clar = {}, { onApprove, on
         applyBrowserScreenshotData(data.screenshotDataUrl, `${data.title || targetUrl} · Re-extracted`);
         const charCount = String(data.textMarkdown || data.markdown || "").length;
         if (previewStatusEl) {
-          previewStatusEl.textContent = `Re-extracted ${charCount} chars from ${data.finalUrl || targetUrl} (${data.runner || "browser"}). Click Approve & Run or Deny.`;
+          previewStatusEl.textContent = `Re-extracted ${charCount} chars from ${data.finalUrl || data.url || targetUrl} (${data.runner || "browser"}). Click Approve & Run or Deny.`;
         }
       } catch (err) {
         if (previewStatusEl) previewStatusEl.classList.add("hidden");
@@ -13495,6 +13585,8 @@ async function executeThreadTurn(threadId, opts = {}) {
           primaryModel: roleRoute.primaryModel,
           fallbackModels: roleRoute.fallbackModels,
           thinkingLevel,
+          sandboxMode: loadSandboxMode(),
+          maxRounds: 16,
         }),
       });
       const jobData = await resp.json().catch(() => ({}));
@@ -13680,6 +13772,8 @@ async function executeThreadTurn(threadId, opts = {}) {
           primaryModel: roleRoute.primaryModel,
           fallbackModels: roleRoute.fallbackModels,
           thinkingLevel,
+          sandboxMode: loadSandboxMode(),
+          maxRounds: 12,
         }),
       });
 
@@ -16128,6 +16222,10 @@ async function startTutorVoiceSession() {
 let tasksInited = false;
 let tasksFilterMode = "all";
 let tasksServerJobs = [];
+let tasksServerRuns = [];
+let tasksWorkspaceFiles = [];
+let tasksWorkspaceLease = null;
+let tasksWorkspacePreview = null; // { path, content, bytes }
 
 function openThreadInProjectMode(threadId) {
   if (!threadId) return;
@@ -16138,15 +16236,71 @@ function openThreadInProjectMode(threadId) {
   switchMode("tutor");
 }
 
+async function previewTasksWorkspaceFile(filePath) {
+  if (!filePath) return;
+  try {
+    const base = resolveWorkspaceApiUrl("sandbox-file");
+    const url = `${base}?workspaceId=default&path=${encodeURIComponent(filePath)}`;
+    const resp = await edgeRelayAwareFetch(url, { headers: edgeAuthHeaders(), cache: "no-store" });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data.ok) {
+      tasksWorkspacePreview = {
+        path: data.path || filePath,
+        content: String(data.content || ""),
+        bytes: Number(data.bytes || 0),
+        truncated: Boolean(data.truncated),
+      };
+      if (activeMode === "tasks") renderTasksView();
+    }
+  } catch {}
+}
+
+async function snapshotTasksWorkspace() {
+  try {
+    const resp = await edgeRelayAwareFetch(resolveWorkspaceApiUrl("sandbox-snapshot"), {
+      method: "POST",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ workspaceId: "default" }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    const lbl = document.getElementById("tasksWorkspaceSummaryLabel");
+    if (lbl) {
+      lbl.textContent = data.ok
+        ? `/workspace · Snapshot saved (${data.fileCount ?? tasksWorkspaceFiles.length} files)`
+        : (data.error || "Snapshot unavailable");
+    }
+    await refreshTasksData();
+  } catch {}
+}
+
 async function refreshTasksData() {
   const endpoints = getUnifiedEdgeEndpoints();
   const collected = [];
+  const collectedRuns = [];
   if (window.location.protocol !== "file:") {
     try {
       const resp = await fetch(resolveSiteUrl("api/project/jobs"), { cache: "no-store" });
       if (resp.ok) {
         const d = await resp.json().catch(() => ({}));
         if (Array.isArray(d.jobs)) collected.push(...d.jobs);
+      }
+    } catch {}
+    try {
+      const rResp = await fetch(resolveSiteUrl("api/runs"), { cache: "no-store" });
+      if (rResp.ok) {
+        const rd = await rResp.json().catch(() => ({}));
+        if (Array.isArray(rd.runs)) collectedRuns.push(...rd.runs);
+      }
+    } catch {}
+    try {
+      const fResp = await edgeRelayAwareFetch(resolveWorkspaceApiUrl("sandbox-files"), {
+        headers: edgeAuthHeaders(),
+        cache: "no-store",
+      });
+      if (fResp.ok) {
+        const fd = await fResp.json().catch(() => ({}));
+        if (Array.isArray(fd.files)) tasksWorkspaceFiles = fd.files;
+        tasksWorkspaceLease = fd.lease || { state: fd.runtime || "warm", lastSnapshotAt: fd.lastSnapshotAt || "" };
       }
     } catch {}
   }
@@ -16157,6 +16311,16 @@ async function refreshTasksData() {
         if (r.ok && Array.isArray(r.data?.jobs)) {
           for (const j of r.data.jobs) {
             if (!collected.some(x => x.jobId === j.jobId)) collected.push(j);
+          }
+        }
+      } catch {}
+    }
+    if (endpoints.runsUrl && endpoints.runsUrl !== resolveSiteUrl("api/runs")) {
+      try {
+        const rn = await edgeFetchJson(endpoints.runsUrl);
+        if (rn.ok && Array.isArray(rn.data?.runs)) {
+          for (const run of rn.data.runs) {
+            if (!collectedRuns.some(x => x.runId === run.runId)) collectedRuns.push(run);
           }
         }
       } catch {}
@@ -16211,6 +16375,7 @@ async function refreshTasksData() {
     } catch {}
   }
   tasksServerJobs = collected;
+  tasksServerRuns = collectedRuns;
   renderTasksView();
 }
 
@@ -16352,6 +16517,7 @@ function renderTasksView() {
   showBlock("tasksApprovalBlock", tasksFilterMode === "all" || tasksFilterMode === "waiting_approval");
   showBlock("tasksOutboxBlock", tasksFilterMode === "all" || tasksFilterMode === "done");
   showBlock("tasksJobsBlock", tasksFilterMode === "all" || tasksFilterMode === "running" || tasksFilterMode === "done");
+  showBlock("tasksWorkspaceBlock", tasksFilterMode === "all");
   showBlock("tasksScheduledBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
   showBlock("tasksFollowupsBlock", tasksFilterMode === "all" || tasksFilterMode === "scheduled");
   showBlock("tasksAlertsBlock", tasksFilterMode === "all");
@@ -16395,37 +16561,85 @@ function renderTasksView() {
     }
   }
 
-  // 2. Background Jobs
+  // 2. Durable Multi-Step & Background Runs
   const jobsRoot = document.getElementById("tasksJobsList");
   if (jobsRoot) {
-    const filteredJobs = allJobs.filter(j => {
-      const s = String(j.status || "").toLowerCase();
+    const runsByJob = new Map();
+    for (const r of tasksServerRuns) {
+      if (r && r.jobId) runsByJob.set(r.jobId, r);
+    }
+    const mergedDisplay = allJobs.map(j => {
+      const matchedRun = runsByJob.get(j.jobId);
+      return matchedRun ? { ...j, durableRun: matchedRun } : j;
+    });
+    for (const r of tasksServerRuns) {
+      if (r && (!r.jobId || !mergedJobsMap.has(r.jobId))) {
+        mergedDisplay.push({
+          jobId: r.jobId || r.runId,
+          threadId: r.threadId,
+          title: r.kind === "synthesize" ? "Coordinator Synthesis Run" : "Durable Cloud Run",
+          status: r.status,
+          updatedAt: r.updatedAt,
+          durableRun: r,
+        });
+      }
+    }
+    const filteredJobs = mergedDisplay.filter(j => {
+      const s = String(j.durableRun?.status || j.status || "").toLowerCase();
       if (tasksFilterMode === "running") return s === "running" || s === "queued" || s === "pending";
       if (tasksFilterMode === "done") return s === "done" || s === "completed" || s === "failed" || s === "error";
       return true;
     });
     jobsRoot.innerHTML = "";
     if (!filteredJobs.length) {
-      jobsRoot.innerHTML = `<div class="card meta">No background study jobs matching this filter.</div>`;
+      jobsRoot.innerHTML = `<div class="card meta">No durable or background study runs matching this filter.</div>`;
     } else {
       filteredJobs.slice(0, 20).forEach(j => {
-        const s = String(j.status || "done").toLowerCase();
+        const dr = j.durableRun || null;
+        const s = String(dr?.status || j.status || "done").toLowerCase();
         const th = threads.find(t => t.id === j.threadId);
+        const badgeInfo = dr ? formatRunStatusBadge(dr.status) : null;
+        const badge = badgeInfo ? badgeInfo.label : s.toUpperCase();
+        const badgeTone = badgeInfo?.tone !== undefined
+          ? badgeInfo.tone
+          : (s.includes("paused") || s === "waiting_approval" ? "warn" : s === "running" ? "ok" : s === "error" || s === "failed" ? "err" : "");
+        const roundText = dr ? `Round ${Number(dr.currentRound || 0)}/${Number(dr.maxSteps || 16)} · ${dr.sandboxMode === "browser_tier0" ? "Browser Tier-0" : "Cloud VM"}` : "";
         const row = document.createElement("div");
         row.className = "card";
         row.innerHTML = `
           <div class="row" style="align-items:center;">
             <div>
-              <strong>${escapeHtml(th?.title || j.title || j.jobId)}</strong>
+              <strong>${escapeHtml(th?.title || j.title || dr?.runId || j.jobId)}</strong>
               <div class="duet-card-meta-line tabular">
-                <span class="duet-status-text ${s === "waiting_approval" ? "warn" : s === "running" ? "ok" : s === "error" || s === "failed" ? "err" : ""}">${escapeHtml(s.toUpperCase())}</span>
-                · ${escapeHtml(j.jobId)}
+                <span class="duet-status-text ${escapeHtml(badgeTone)}">${escapeHtml(badge)}</span>
+                ${roundText ? ` · ${escapeHtml(roundText)}` : ""}
+                · ${escapeHtml(dr?.runId || j.jobId)}
                 ${j.updatedAt ? ` · ${escapeHtml(String(j.updatedAt).slice(0, 16).replace("T", " "))}` : ""}
               </div>
             </div>
             <div class="btns" data-role="actions"></div>
           </div>`;
-        if (Array.isArray(j.traceSteps) && j.traceSteps.length > 0) {
+        const runSteps = Array.isArray(dr?.steps) ? dr.steps : [];
+        if (runSteps.length > 0) {
+          const det = document.createElement("details");
+          det.className = "tutor-trace-drawer";
+          const stepRows = runSteps.map(st => `
+            <div class="tutor-trace-row">
+              <div class="tutor-trace-left">
+                <span class="trace-kind ${["kb", "workspace", "browser", "mcp", "sandbox", "vm"].includes(st.kind) ? st.kind : "kb"}">#${Number(st.seq || 0)}</span>
+                <code>${escapeHtml(st.toolName || st.kind || "step")}</code>
+                ${st.summary ? `<span class="meta">${escapeHtml(st.summary)}</span>` : ""}
+              </div>
+              <span class="meta tabular">${escapeHtml(st.status || "done")}${st.durationMs ? ` · ${st.durationMs}ms` : ""}</span>
+            </div>`).join("");
+          det.innerHTML = `
+            <summary class="tutor-trace-summary">
+              <span>Checkpointed Run Steps</span>
+              <span class="tabular">${runSteps.length} step${runSteps.length === 1 ? "" : "s"}</span>
+            </summary>
+            <div class="tutor-trace-list">${stepRows}</div>`;
+          row.appendChild(det);
+        } else if (Array.isArray(j.traceSteps) && j.traceSteps.length > 0) {
           const det = document.createElement("details");
           det.className = "tutor-trace-drawer";
           const rows = j.traceSteps.map(tr => {
@@ -16459,15 +16673,66 @@ function renderTasksView() {
           openBtn.onclick = () => openThreadInProjectMode(j.threadId);
           actions.appendChild(openBtn);
         }
-        if ((s === "running" || s === "queued") && j.threadId) {
+        if ((s === "running" || s === "queued") && (j.threadId || dr?.runId)) {
           const stopBtn = document.createElement("button");
           stopBtn.type = "button";
           stopBtn.className = "rec-btn";
           stopBtn.textContent = "Cancel";
-          stopBtn.onclick = () => void cancelBackgroundJob(j.threadId).then(() => refreshTasksData());
+          stopBtn.onclick = async () => {
+            if (j.threadId && th) {
+              await cancelBackgroundJob(j.threadId);
+            } else if (dr?.runId && endpoints?.runCancelUrl) {
+              await edgeRelayAwareFetch(endpoints.runCancelUrl(dr.runId), {
+                method: "POST",
+                headers: edgeAuthHeaders(),
+              }).catch(() => {});
+            }
+            await refreshTasksData();
+          };
           actions.appendChild(stopBtn);
         }
         jobsRoot.appendChild(row);
+      });
+    }
+  }
+
+  // 2b. Persistent Cloud Workspace (/workspace)
+  const wsLbl = document.getElementById("tasksWorkspaceSummaryLabel");
+  if (wsLbl) {
+    const leaseTxt = tasksWorkspaceLease?.status || tasksWorkspaceLease?.state || "ready";
+    const snapTxt = tasksWorkspaceLease?.lastSnapshotAt ? ` · Snap ${String(tasksWorkspaceLease.lastSnapshotAt).slice(0, 16).replace("T", " ")}` : "";
+    wsLbl.textContent = `/workspace · ${tasksWorkspaceFiles.length} file${tasksWorkspaceFiles.length === 1 ? "" : "s"} · ${leaseTxt}${snapTxt}`;
+  }
+  const wsRoot = document.getElementById("tasksWorkspaceList");
+  if (wsRoot) {
+    wsRoot.innerHTML = "";
+    if (!tasksWorkspaceFiles.length) {
+      wsRoot.innerHTML = `<div class="card meta">No files in /workspace yet. Cloud VM runs and Python/Node scripts that write artifacts will persist files here across turns and snapshots.</div>`;
+    } else {
+      tasksWorkspaceFiles.slice(0, 40).forEach(f => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const isPreviewed = tasksWorkspacePreview && tasksWorkspacePreview.path === f.path;
+        card.innerHTML = `
+          <div class="row" style="align-items:center;">
+            <div>
+              <code>${escapeHtml(f.path)}</code>
+              <div class="duet-card-meta-line tabular">${Number(f.sizeBytes ?? f.bytes ?? 0)} B${f.updatedAt ? ` · ${escapeHtml(String(f.updatedAt).slice(0, 16).replace("T", " "))}` : ""}</div>
+            </div>
+            <div class="btns">
+              <button type="button" class="batch-btn" data-role="preview">${isPreviewed ? "Hide" : "Inspect"}</button>
+            </div>
+          </div>
+          ${isPreviewed ? `<pre class="sandbox-runner-pre" style="margin-top:8px;">${escapeHtml(tasksWorkspacePreview.content)}</pre>` : ""}`;
+        card.querySelector('[data-role="preview"]').onclick = () => {
+          if (isPreviewed) {
+            tasksWorkspacePreview = null;
+            renderTasksView();
+          } else {
+            void previewTasksWorkspaceFile(f.path);
+          }
+        };
+        wsRoot.appendChild(card);
       });
     }
   }
@@ -16822,6 +17087,14 @@ function initAndRenderTasks() {
     const fuSubmitBtn = document.getElementById("tasksFollowupSubmitBtn");
     if (fuSubmitBtn) {
       fuSubmitBtn.onclick = () => void submitTasksFollowupForm();
+    }
+    const wsRefreshBtn = document.getElementById("tasksWorkspaceRefreshBtn");
+    if (wsRefreshBtn) {
+      wsRefreshBtn.onclick = () => void refreshTasksData();
+    }
+    const wsSnapshotBtn = document.getElementById("tasksWorkspaceSnapshotBtn");
+    if (wsSnapshotBtn) {
+      wsSnapshotBtn.onclick = () => void snapshotTasksWorkspace();
     }
   }
   renderTasksView();

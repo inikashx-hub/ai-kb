@@ -1608,7 +1608,257 @@ test("Worker P0: builtin MCP tool schedule_duet_followup schedules follow-up, se
   assert.equal(wsEvents.some(e => e.type === "followup_updated"), true);
 });
 
+test("Worker 1 quick wins: routes /api/browser/* and /api/edge/web/preview behind auth and persists schedule_digest to B2_VAULT", async () => {
+  const { env, b2Bucket } = createTestHarness();
+  const authHdr = { Authorization: `Bearer ${env.WORKSPACE_AUTH_SECRET}`, "Content-Type": "application/json" };
 
+  // 1. /api/browser/preview must fail closed without auth (instead of falling through to static ASSETS)
+  const unauthPreview = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/browser/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: "https://example.com" }),
+    }),
+    env
+  );
+  assert.equal(unauthPreview.status, 401);
 
+  // 2. Authorized /api/edge/web/preview and /api/browser/run enforce SSRF checks inside WorkspaceDO
+  const ssrfPreview = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/web/preview", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ url: "http://169.254.169.254/latest/meta-data" }),
+    }),
+    env
+  );
+  assert.equal(ssrfPreview.status, 400);
 
+  const ssrfBrowserRun = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/browser/run", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ url: "http://127.0.0.1:8080/admin" }),
+    }),
+    env
+  );
+  assert.equal(ssrfBrowserRun.status, 400);
+
+  // 3. POST /api/edge/workspace/schedule-digest writes workspace/schedule_digest.json into B2_VAULT cleanly
+  const digRes = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/workspace/schedule-digest", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        upcomingEvents: [{ title: "Quant Mock 7", start: "2026-12-13T07:00:00Z" }],
+        weakTopics: ["Probability"],
+      }),
+    }),
+    env
+  );
+  assert.equal(digRes.status, 200);
+  const b2Key = "https://s3.us-west-004.backblazeb2.com/ai-kb-vault-test/workspace/schedule_digest.json";
+  assert.equal(b2Bucket.has(b2Key), true);
+  const savedDigest = JSON.parse(new TextDecoder().decode(b2Bucket.get(b2Key).body));
+  assert.equal(savedDigest.weakTopics[0], "Probability");
+});
+
+test("Worker 1: Cloud VM workspace persists across snapshots/hydration and autonomous multi-slice runs execute without HITL deadlock", async () => {
+  let geminiCallCount = 0;
+  const { env, doInstance, b2Bucket, flush } = createTestHarness({
+    geminiHandler: async () => {
+      geminiCallCount += 1;
+      if (geminiCallCount === 1) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{
+              content: {
+                role: "model",
+                parts: [{ functionCall: { id: "c1", name: "vm_write_file", args: { path: "reports/morning.md", content: "Quant accuracy: 91%" } } }],
+              },
+            }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (geminiCallCount === 2) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{
+              content: {
+                role: "model",
+                parts: [{ functionCall: { id: "c2", name: "wasm_run_python", args: { code: "print('autonomous-py-ok')" } } }],
+              },
+            }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (geminiCallCount === 3) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{
+              content: {
+                role: "model",
+                parts: [{ functionCall: { id: "c3", name: "vm_exec", args: { command: "grep", args: ["accuracy", "."] } } }],
+              },
+            }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (geminiCallCount === 4) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{
+              content: {
+                role: "model",
+                parts: [{ functionCall: { id: "c4", name: "vm_read_file", args: { path: "reports/morning.md" } } }],
+              },
+            }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [{
+            content: {
+              role: "model",
+              parts: [{ text: "Autonomous multi-slice study run complete." }],
+            },
+          }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    },
+  });
+
+  // Mock remote sandbox container binding on Worker
+  env.SANDBOX = {
+    fetch: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          language: body.language,
+          stdout: "autonomous-py-ok\n",
+          stderr: "",
+          durationMs: 14,
+          createdFilesContent: [{ path: "artifacts/metrics.json", content: "{\"score\":91}" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    },
+  };
+
+  const authHdr = {
+    "Content-Type": "application/json",
+    Authorization: "Bearer ws-secret-9999",
+  };
+
+  // 1. Seed a file via Worker workspace HTTP API and snapshot to B2_VAULT
+  const wrResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/workspace/write", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ path: "seed.txt", content: "hello-vm" }),
+    }),
+    env
+  );
+  assert.equal(wrResp.status, 200);
+
+  const snapResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/workspace/snapshot", {
+      method: "POST",
+      headers: authHdr,
+    }),
+    env
+  );
+  assert.equal(snapResp.status, 200);
+  const snapData = await snapResp.json();
+  assert.equal(snapData.ok, true);
+  assert.equal(snapData.fileCount, 1);
+
+  const b2Key = "https://s3.us-west-004.backblazeb2.com/ai-kb-vault-test/workspace/vm-snapshots/default.json";
+  assert.equal(b2Bucket.has(b2Key), true);
+
+  // Clear local SQLite workspace_files table and verify automatic hydration restores seed.txt from B2_VAULT
+  doInstance.sql.exec("DELETE FROM workspace_files");
+  const rdHydrated = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/workspace/file?path=seed.txt", { headers: authHdr }),
+    env
+  );
+  assert.equal(rdHydrated.status, 200);
+  const rdJson = await rdHydrated.json();
+  assert.equal(rdJson.content, "hello-vm");
+
+  // 2. Run an autonomous job with sliceRounds = 2 and maxRounds = 12 (exceeds old MAX_TOOL_ROUNDS = 4 & exercises alarm slice resume!)
+  const createJobResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/jobs", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({
+        kind: "chat",
+        threadId: "thr-auto-vm",
+        isAutonomous: true,
+        sandboxMode: "cloud_vm",
+        sliceRounds: 2,
+        maxRounds: 12,
+        messages: [{ role: "user", text: "Write morning report, run python, grep, and read back." }],
+      }),
+    }),
+    env
+  );
+  assert.equal(createJobResp.status, 202);
+  const createdJob = await createJobResp.json();
+  await flush();
+
+  // First slice ran 2 rounds (vm_write_file + wasm_run_python) and scheduled alarm for slice 2
+  const midRuns = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/runs", { headers: authHdr }), env)
+  ).json();
+  assert.equal(midRuns.runs.length, 1);
+  assert.equal(midRuns.runs[0].status, "running");
+  assert.equal(midRuns.runs[0].currentRound, 2);
+
+  // Trigger DO alarm to resume slice 2 (executes rounds 3-4: vm_exec + vm_read_file and checkpoints for slice 3)
+  await doInstance.alarm();
+  await flush();
+
+  const slice2Runs = await (
+    await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/api/edge/runs", { headers: authHdr }), env)
+  ).json();
+  assert.equal(slice2Runs.runs[0].status, "running");
+  assert.equal(slice2Runs.runs[0].currentRound, 4);
+
+  // Trigger DO alarm to resume slice 3 -> delivers final response
+  await doInstance.alarm();
+  await flush();
+
+  const finalJob = await (
+    await worker.fetch(new Request(`https://ai-kb.inikashx.workers.dev/api/edge/jobs/${createdJob.jobId}`, { headers: authHdr }), env)
+  ).json();
+  assert.equal(finalJob.status, "done");
+  assert.match(finalJob.text, /Autonomous multi-slice study run complete/);
+
+  const runEvents = await (
+    await worker.fetch(
+      new Request(`https://ai-kb.inikashx.workers.dev/api/edge/runs/run-${createdJob.jobId}/events?format=json`, { headers: authHdr }),
+      env
+    )
+  ).json();
+  assert.equal(runEvents.run.status, "completed");
+  assert.ok(runEvents.steps.some((s) => s.toolName === "vm_write_file"));
+  assert.ok(runEvents.steps.some((s) => s.toolName === "wasm_run_python"));
+  assert.ok(runEvents.steps.some((s) => s.toolName === "vm_exec"));
+  assert.ok(runEvents.steps.some((s) => s.toolName === "vm_read_file"));
+
+  // Check remote sandbox artifact was synced into persistent /workspace
+  const metricsResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/workspace/file?path=artifacts/metrics.json", { headers: authHdr }),
+    env
+  );
+  assert.equal(metricsResp.status, 200);
+});
 

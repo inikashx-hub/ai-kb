@@ -15,8 +15,11 @@ import {
   getSandboxLanguageForTool,
   getSandboxToolDeclarations,
   getSandboxToolSchema,
+  isAnySandboxTool,
   isSandboxTool,
+  isVmWorkspaceTool,
   normalizeSandboxLanguage,
+  normalizeWorkspaceRelPath,
   parseSandboxTableData,
   planOpfsScratchEviction,
   sanitizeSandboxResult,
@@ -24,6 +27,7 @@ import {
   sanitizeScratchThreadId,
   sanitizeSvgMarkup,
   validateSandboxArgs,
+  validateVmToolArgs,
 } from '../web/lib/sandbox-core.mjs';
 import {
   DEFAULT_CONNECTOR_SCOPES,
@@ -44,6 +48,8 @@ test('sandbox-core: tool identification, language normalization, and timeout cla
   assert.equal(SANDBOX_CACHE_NAME, 'aikb-wasm-runtime-v1');
   assert.equal(isSandboxTool('wasm_run_python'), true);
   assert.equal(isSandboxTool('wasm_run_js'), true);
+  assert.equal(isVmWorkspaceTool('vm_write_file'), true);
+  assert.equal(isAnySandboxTool('vm_exec'), true);
   assert.equal(isSandboxTool('search_kb_hybrid'), false);
 
   assert.equal(getSandboxLanguageForTool('wasm_run_python'), 'python');
@@ -63,13 +69,24 @@ test('sandbox-core: tool identification, language normalization, and timeout cla
   assert.equal(clampSandboxTimeout(4500.6), 4501);
 });
 
-test('sandbox-core: declarations, schemas, and starter snippets are well-formed', () => {
-  const decls = getSandboxToolDeclarations();
+test('sandbox-core: declarations, schemas, VM validators, and starter snippets are well-formed', () => {
+  const wasmOnly = getSandboxToolDeclarations({ includeVmTools: false });
   assert.deepEqual(
-    decls.map(d => d.name),
+    wasmOnly.map(d => d.name),
     ['wasm_run_python', 'wasm_run_js']
   );
-  assert.deepEqual(decls[0].parameters.required, ['code']);
+  const allDecls = getSandboxToolDeclarations();
+  assert.deepEqual(
+    allDecls.map(d => d.name),
+    ['wasm_run_python', 'wasm_run_js', 'vm_list_files', 'vm_read_file', 'vm_write_file', 'vm_edit_file', 'vm_exec']
+  );
+  assert.deepEqual(allDecls[0].parameters.required, ['code']);
+
+  assert.equal(normalizeWorkspaceRelPath('../escape.txt'), null);
+  assert.equal(normalizeWorkspaceRelPath('.env'), null);
+  assert.equal(normalizeWorkspaceRelPath('sub/report.md'), 'sub/report.md');
+  assert.equal(validateVmToolArgs('vm_exec', { command: 'rm', args: ['-rf', '/'] }).ok, false);
+  assert.equal(validateVmToolArgs('vm_exec', { command: 'python3', args: ['calc.py'] }).ok, true);
 
   const pySchema = getSandboxToolSchema('wasm_run_python');
   assert.equal(pySchema.type, 'object');
@@ -82,16 +99,17 @@ test('sandbox-core: declarations, schemas, and starter snippets are well-formed'
   assert.ok(SANDBOX_STARTER_SNIPPETS.some(s => s.language === 'javascript' && s.id === 'js-quick-test'));
 });
 
-test('sandbox-core: connector scope gating and trace classification include sandbox cleanly', () => {
+test('sandbox-core: connector scope gating and trace classification include sandbox & vm tools cleanly', () => {
   assert.ok(DEFAULT_CONNECTOR_SCOPES.some(s => s.id === 'sandbox'));
   assert.equal(isToolAllowedByConnectors('wasm_run_python', ['kb']), false);
   assert.equal(isToolAllowedByConnectors('wasm_run_python', ['kb', 'sandbox']), true);
+  assert.equal(isToolAllowedByConnectors('vm_write_file', ['kb', 'sandbox']), true);
   assert.equal(isToolAllowedByConnectors('wasm_run_js', ['*']), true);
 
   const scoped = filterToolDeclarationsByScope({
     allowedConnectors: ['kb', 'sandbox'],
     kbDeclarations: [{ name: 'search_kb_hybrid' }],
-    sandboxDeclarations: getSandboxToolDeclarations(),
+    sandboxDeclarations: getSandboxToolDeclarations({ includeVmTools: false }),
   });
   assert.deepEqual(
     scoped.allDeclarations.map(d => d.name),

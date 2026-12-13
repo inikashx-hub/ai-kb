@@ -93,7 +93,9 @@ export function normalizeAndValidateKey(pathname) {
     /^workspace\/snapshots\/[a-zA-Z0-9._-]+\.json$/i.test(key) ||
     /^workspace\/briefs\/[a-zA-Z0-9._-]+\.json$/i.test(key) ||
     /^workspace\/audio-notes\/[a-zA-Z0-9._-]+\.(mp3|webm|wav|json)$/i.test(key) ||
-    /^workspace\/(notes|tracks|state-backup)\.json$/i.test(key);
+    /^workspace\/vm-snapshots\/[a-zA-Z0-9._-]+\.(tar\.gz\.enc|tar\.zst\.enc|json)$/i.test(key) ||
+    /^workspace\/browser-profiles\/[a-zA-Z0-9._-]+\.(tar\.gz\.enc|tar\.zst\.enc|json)$/i.test(key) ||
+    /^workspace\/(notes|tracks|state-backup|schedule_digest)\.json$/i.test(key);
 
   if (isPrivateWorkspace) {
     return { status: "ok", scope: "private_workspace", writable: true, key, segs: decodedSegs };

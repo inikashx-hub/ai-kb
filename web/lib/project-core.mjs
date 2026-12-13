@@ -1317,10 +1317,14 @@ export function ensureThreadSchema(rawThread, opts = {}) {
     const pta = rawClar.pendingToolAction;
     const cat = String(pta.category || "").trim().toLowerCase();
     const safePreview = isSafePreviewImageDataUrl(pta.previewImage || "") ? String(pta.previewImage).trim() : "";
+    const browserSessionId = String(pta.browserSessionId || "").trim().slice(0, 120);
     pendingToolAction = {
       approvalId: String(pta.approvalId || "").slice(0, 80),
       callId: String(pta.callId || "").slice(0, 80),
-      ...(cat === "browser" || cat === "workspace" || cat === "mcp" ? { category: cat } : {}),
+      ...(cat === "browser" || cat === "workspace" || cat === "mcp" || cat === "sandbox" ? { category: cat } : {}),
+      ...(pta.isClientSandbox ? { isClientSandbox: true } : {}),
+      ...(pta.language ? { language: String(pta.language).slice(0, 24) } : {}),
+      ...(browserSessionId ? { browserSessionId } : {}),
       serverId: String(pta.serverId || "").slice(0, 48),
       serverName: String(pta.serverName || pta.serverId || "MCP Server").slice(0, 80),
       ...(pta.slot ? { slot: String(pta.slot).slice(0, 40) } : {}),
@@ -1341,9 +1345,13 @@ export function ensureThreadSchema(rawThread, opts = {}) {
       ...(safePreview ? { previewImage: safePreview } : {}),
     };
   }
+  const clarKind = rawClar?.kind === "mcp_write_approval" || rawClar?.kind === "client_tool_request"
+    ? rawClar.kind
+    : "clarification";
   const clarification = rawClar && rawClar.question
     ? {
-        kind: rawClar.kind === "mcp_write_approval" ? "mcp_write_approval" : "clarification",
+        kind: clarKind,
+        ...(rawClar.approvalCategory ? { approvalCategory: String(rawClar.approvalCategory).slice(0, 32) } : {}),
         question: String(rawClar.question || "").slice(0, 240),
         options: Array.isArray(rawClar.options)
           ? rawClar.options.map(x => String(x || "").trim().slice(0, 64)).filter(Boolean).slice(0, 4)
@@ -2533,13 +2541,14 @@ export function extractGeminiFunctionCalls(candidateOrResponse) {
 
 export function buildToolInstructionsSection(role = "worker") {
   const lines = [
-    "### 5-Layer Knowledge Base, Workspace, Live Web & Browser Sandbox Tools",
+    "### 5-Layer Knowledge Base, Persistent Cloud VM, Workspace & Web Tools",
     "- You have live read/search tools over the student's 5-layer KB (`search_kb_hybrid`, `read_topic_mastery`, `read_pack_section`, `get_weak_radar_and_clusters`).",
     "- Whenever pre-loaded [S#] sources are incomplete, too brief, or you need exact rules/examples from another pack or L1 Topic Mastery, call the relevant KB tool BEFORE answering instead of guessing.",
-    "- For multi-step Quantitative Aptitude, DI ratios, probability, compound interest, or statistical calculations, call `wasm_run_python` or `wasm_run_js` to verify exact numeric results inside the student's browser WASM sandbox instead of doing mental arithmetic.",
-    "- When you have 5-slot Google Workspace tools (`ws_*` for Calendar, Gmail, Drive, Tasks across `reasoning`, `maths`, `english`, `ga`, `misc`) or live web tools (`web_browse_extract`, `web_interactive_step`), read operations run automatically; write actions (`ws_calendar_create_event`, `ws_gmail_create_draft`, `ws_gmail_send_draft`, `ws_drive_save_note`, `ws_tasks_upsert`, `web_interactive_step`) pause for explicit user approval first.",
+    "- For multi-step Quantitative Aptitude, DI ratios, probability, compound interest, or data analysis, call `wasm_run_python` or `wasm_run_js` (executes automatically inside the Cloud VM workspace or Tier-0 browser sandbox) instead of mental arithmetic.",
+    "- You have persistent Cloud Workspace `/workspace` tools (`vm_list_files`, `vm_read_file`, `vm_write_file`, `vm_edit_file`, `vm_exec`) that save scripts, study notes, datasets, and reports across turns and autonomous routines even when tabs are closed.",
+    "- When you have 5-slot Google Workspace tools (`ws_*` for Calendar, Gmail, Drive, Tasks across `reasoning`, `maths`, `english`, `ga`, `misc`) or live web tools (`web_browse_extract`, `web_interactive_step`), read operations run automatically; external write actions (`ws_calendar_create_event`, `ws_gmail_create_draft`, `ws_gmail_send_draft`, `ws_drive_save_note`, `ws_tasks_upsert`, `web_interactive_step`) pause for explicit user approval first.",
     "- When a KB tool returns `[S#]`, Workspace returns a source, or `web_browse_extract` returns `[W#]`, cite that exact `[S#]` / `[W#]` marker inline in your answer.",
-    "- Keep tool calls targeted (typically 1 to 4 calls) and synthesize a crisp, exam-focused answer.",
+    "- Keep tool calls focused and verify calculations and saved files cleanly before synthesizing a crisp, exam-focused answer.",
   ];
   if (role === "coordinator") {
     lines.push("- In Coordinator or Synthesis mode, prefer `search_kb_hybrid` with `intent: \"synth_verify\"` when verifying factual claims, resolving conflicting figures across sources, or checking missing sub-topics.");

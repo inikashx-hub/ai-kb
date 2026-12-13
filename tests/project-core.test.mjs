@@ -2248,6 +2248,30 @@ test("P1: recordMemoryNotesWithProvenance quarantines tainted turns and approve/
     },
   });
   assert.equal(normBad.clarification.pendingToolAction.previewImage, undefined);
+
+  const normSessionAndSandbox = ensureThreadSchema({
+    id: "t-sess",
+    status: "waiting",
+    clarification: {
+      kind: "client_tool_request",
+      approvalCategory: "sandbox",
+      question: "Run Python in WASM sandbox?",
+      pendingToolAction: {
+        approvalId: "a-sbx",
+        category: "sandbox",
+        isClientSandbox: true,
+        language: "python",
+        browserSessionId: "bsess_live_99",
+        toolName: "wasm_run_python",
+      },
+    },
+  });
+  assert.equal(normSessionAndSandbox.clarification.kind, "client_tool_request");
+  assert.equal(normSessionAndSandbox.clarification.approvalCategory, "sandbox");
+  assert.equal(normSessionAndSandbox.clarification.pendingToolAction.category, "sandbox");
+  assert.equal(normSessionAndSandbox.clarification.pendingToolAction.isClientSandbox, true);
+  assert.equal(normSessionAndSandbox.clarification.pendingToolAction.language, "python");
+  assert.equal(normSessionAndSandbox.clarification.pendingToolAction.browserSessionId, "bsess_live_99");
 });
 
 

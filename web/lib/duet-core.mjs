@@ -1171,7 +1171,7 @@ export const DEFAULT_CONNECTOR_SCOPES = [
   { id: 'kb', label: 'Local Study KB', description: 'Search syllabus packs, Weak Radar & Topic Mastery' },
   { id: 'workspace', label: 'Google Workspace', description: 'Calendar, Gmail, Tasks & Drive notes' },
   { id: 'web', label: 'Web Browser', description: 'Public URL extraction & interactive steps' },
-  { id: 'sandbox', label: 'Browser WASM Sandbox', description: 'Isolated in-browser Python & JavaScript calculation runner' },
+  { id: 'sandbox', label: 'Cloud VM & WASM Sandbox', description: 'Persistent workspace VM files, commands & isolated Python/JS runner' },
   { id: 'mcp', label: 'MCP Connectors', description: 'Connected external MCP tools' },
 ];
 
@@ -1212,8 +1212,8 @@ export function isToolAllowedByConnectors(toolName = '', allowedConnectors = [],
   if (cleanName.startsWith('web_')) {
     return scopeSet.has('web') || scopeSet.has('browser') || scopeSet.has('web:*');
   }
-  if (cleanName.startsWith('wasm_')) {
-    return scopeSet.has('sandbox') || scopeSet.has('wasm') || scopeSet.has('sandbox:*');
+  if (cleanName.startsWith('wasm_') || cleanName.startsWith('vm_')) {
+    return scopeSet.has('sandbox') || scopeSet.has('wasm') || scopeSet.has('vm') || scopeSet.has('sandbox:*');
   }
   if (cleanName.startsWith('mcp__')) {
     if (scopeSet.has('mcp') || scopeSet.has('mcp:*')) return true;

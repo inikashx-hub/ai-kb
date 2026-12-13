@@ -45,12 +45,17 @@ import {
 } from './web/lib/duet-core.mjs';
 import { makeThreadUid, normalizeMemoryEntries } from './web/lib/project-core.mjs';
 
+import { isValidAgentRunId } from './server-runs.mjs';
+import { normalizeWorkspaceId } from './server-sandbox.mjs';
+
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
 
 export function createLocalEdgeRouter({
   rootDir = process.cwd(),
   dbPath = '',
   serverJobStore = null,
+  serverRunStore = null,
+  serverSandbox = null,
   mcpRegistry = null,
   dispatchBackgroundTurn = null,
   hasGeminiKeys = () => false,
@@ -1466,6 +1471,134 @@ export function createLocalEdgeRouter({
   router.get('/jobs', requireAuth, (_req, res) => {
     const jobs = serverJobStore ? serverJobStore.listJobs([]) : [];
     res.json({ ok: true, jobs });
+  });
+
+  // -------------------------------------------------------------------------
+  // Durable Agent Runs & Persistent Cloud VM Workspace Routes (Edge Parity)
+  // -------------------------------------------------------------------------
+  router.get('/runs', requireAuth, (req, res) => {
+    if (!serverRunStore) return res.json({ ok: true, runs: [] });
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 24));
+    const status = String(req.query.status || '').trim();
+    res.json({ ok: true, runtime: 'express', runs: serverRunStore.listRuns({ limit, status }) });
+  });
+
+  router.get('/runs/:runId', requireAuth, (req, res) => {
+    if (!serverRunStore) return res.status(404).json({ error: 'Run store unavailable' });
+    const runId = String(req.params.runId || '').trim();
+    if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+    const run = serverRunStore.getRun(runId);
+    if (!run) return res.status(404).json({ error: 'Run not found' });
+    return res.json({ ok: true, ...run });
+  });
+
+  router.get('/runs/:runId/events', requireAuth, (req, res) => {
+    if (!serverRunStore) return res.status(404).json({ error: 'Run store unavailable' });
+    const runId = String(req.params.runId || '').trim();
+    if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+    const run = serverRunStore.getRun(runId);
+    if (!run) return res.status(404).json({ error: 'Run not found' });
+    const afterSeq = Math.max(0, Number(req.query.afterSeq ?? req.get('last-event-id')) || 0);
+    const events = serverRunStore.getEventsAfter(runId, afterSeq);
+    if (String(req.query.format || '') === 'json') {
+      return res.json({ ok: true, run, events, steps: events.map(e => e.step) });
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+    });
+    const sendEvt = (eventName, payload, id) => {
+      try {
+        if (id !== undefined) res.write(`id: ${id}\n`);
+        res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+      } catch {}
+    };
+    sendEvt('run_state', { type: 'run_state', seq: run.currentStep, run });
+    for (const evt of events) {
+      sendEvt(evt.type, evt, evt.seq);
+    }
+    if (['completed', 'failed', 'cancelled', 'budget_exceeded'].includes(run.status)) {
+      sendEvt('run_settled', { type: 'run_settled', seq: run.currentStep, status: run.status, run });
+      res.end();
+      return;
+    }
+    let closed = false;
+    const unsub = serverRunStore.subscribe(runId, evt => {
+      if (closed) return;
+      sendEvt(evt.type, evt, evt.seq);
+      if (evt.type === 'run_settled') {
+        closed = true;
+        unsub();
+        res.end();
+      }
+    });
+    req.on('close', () => {
+      closed = true;
+      unsub();
+    });
+  });
+
+  router.post('/runs/:runId/cancel', requireAuth, (req, res) => {
+    if (!serverRunStore) return res.status(404).json({ error: 'Run store unavailable' });
+    const runId = String(req.params.runId || '').trim();
+    if (!isValidAgentRunId(runId)) return res.status(400).json({ error: 'Invalid runId' });
+    const run = serverRunStore.getRun(runId);
+    if (!run) return res.status(404).json({ error: 'Run not found' });
+    if (run.jobId && serverJobStore) serverJobStore.cancelJob(run.jobId);
+    const cancelled = serverRunStore.cancelRun(runId);
+    return res.json({ ok: true, run: cancelled });
+  });
+
+  router.get('/workspace/files', requireAuth, async (req, res) => {
+    if (!serverSandbox) return res.json({ ok: true, files: [], workspaceId: 'default' });
+    const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+    const dirPath = String(req.query.path || '.');
+    try {
+      await serverSandbox.ensureWorkspace(workspaceId);
+      const out = await serverSandbox.listFiles(workspaceId, dirPath);
+      if (!out.ok) return res.status(400).json({ error: out.error || 'Failed to list files' });
+      return res.json({ ...out, lease: serverSandbox.getLeaseStatus(workspaceId) });
+    } catch (err) {
+      return res.status(500).json({ error: String(err?.message || 'Workspace list failed') });
+    }
+  });
+
+  router.get('/workspace/file', requireAuth, async (req, res) => {
+    if (!serverSandbox) return res.status(404).json({ error: 'Workspace unavailable' });
+    const workspaceId = normalizeWorkspaceId(req.query.workspaceId || 'default');
+    const filePath = String(req.query.path || '').trim();
+    if (!filePath) return res.status(400).json({ error: 'path is required' });
+    try {
+      const out = await serverSandbox.readFile(workspaceId, filePath, Number(req.query.maxChars) || 32_000);
+      if (!out.ok) return res.status(400).json({ error: out.error || 'Failed to read file' });
+      return res.json(out);
+    } catch (err) {
+      return res.status(500).json({ error: String(err?.message || 'Workspace read failed') });
+    }
+  });
+
+  router.post('/workspace/write', requireAuth, async (req, res) => {
+    if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
+    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    try {
+      const out = await serverSandbox.writeFile(workspaceId, req.body?.path || '', req.body?.content ?? '');
+      if (!out.ok) return res.status(400).json({ error: out.error || 'Failed to write file' });
+      return res.json(out);
+    } catch (err) {
+      return res.status(500).json({ error: String(err?.message || 'Workspace write failed') });
+    }
+  });
+
+  router.post('/workspace/snapshot', requireAuth, async (req, res) => {
+    if (!serverSandbox) return res.status(503).json({ error: 'Workspace unavailable' });
+    const workspaceId = normalizeWorkspaceId(req.body?.workspaceId || 'default');
+    try {
+      const out = await serverSandbox.snapshot(workspaceId);
+      return res.json(out);
+    } catch (err) {
+      return res.status(500).json({ error: String(err?.message || 'Workspace snapshot failed') });
+    }
   });
 
   // -------------------------------------------------------------------------

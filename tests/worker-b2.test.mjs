@@ -72,6 +72,24 @@ test("Worker 2: normalizeAndValidateKey enforces strict traversal and scope allo
   assert.equal(notes.status, "ok");
   assert.equal(notes.scope, "private_workspace");
   assert.equal(notes.writable, true);
+
+  const sched = normalizeAndValidateKey("/workspace/schedule_digest.json");
+  assert.equal(sched.status, "ok");
+  assert.equal(sched.scope, "private_workspace");
+  assert.equal(sched.writable, true);
+
+  const vmSnap = normalizeAndValidateKey("/workspace/vm-snapshots/ws-main.tar.zst.enc");
+  assert.equal(vmSnap.status, "ok");
+  assert.equal(vmSnap.scope, "private_workspace");
+  assert.equal(vmSnap.writable, true);
+
+  const browserProf = normalizeAndValidateKey("/workspace/browser-profiles/default-sso.tar.gz.enc");
+  assert.equal(browserProf.status, "ok");
+  assert.equal(browserProf.scope, "private_workspace");
+  assert.equal(browserProf.writable, true);
+
+  assert.equal(normalizeAndValidateKey("/workspace/vm-snapshots/ws-main.exe").status, "forbidden");
+  assert.equal(normalizeAndValidateKey("/workspace/browser-profiles/default.sqlite").status, "forbidden");
 });
 
 test("Worker 2: blocks bucket listing queries, unsupported methods, and returns health JSON on root", async () => {

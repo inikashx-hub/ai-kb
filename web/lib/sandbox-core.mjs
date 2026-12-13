@@ -10,6 +10,35 @@
 import { scanAndSanitizeInboundContent } from './security-core.mjs';
 
 export const SANDBOX_TOOL_NAMES = new Set(['wasm_run_python', 'wasm_run_js']);
+export const VM_WORKSPACE_TOOL_NAMES = new Set([
+  'vm_exec',
+  'vm_list_files',
+  'vm_read_file',
+  'vm_write_file',
+  'vm_edit_file',
+]);
+export const ALL_SANDBOX_TOOL_NAMES = new Set([
+  ...SANDBOX_TOOL_NAMES,
+  ...VM_WORKSPACE_TOOL_NAMES,
+]);
+export const VM_EXEC_ALLOWED_COMMANDS = new Set([
+  'python3',
+  'node',
+  'ls',
+  'cat',
+  'head',
+  'tail',
+  'wc',
+  'grep',
+  'mkdir',
+  'cp',
+  'mv',
+  'touch',
+  'pwd',
+  'echo',
+  'stat',
+  'find',
+]);
 export const SANDBOX_LANGUAGES = new Set(['python', 'javascript']);
 export const SANDBOX_CACHE_NAME = 'aikb-wasm-runtime-v1';
 export const SANDBOX_AUTO_RUN_STORAGE_KEY = 'aikb_sandbox_auto_run_v1';
@@ -106,6 +135,14 @@ export function isSandboxTool(name = '') {
   return SANDBOX_TOOL_NAMES.has(String(name || '').trim());
 }
 
+export function isVmWorkspaceTool(name = '') {
+  return VM_WORKSPACE_TOOL_NAMES.has(String(name || '').trim());
+}
+
+export function isAnySandboxTool(name = '') {
+  return ALL_SANDBOX_TOOL_NAMES.has(String(name || '').trim());
+}
+
 export function normalizeSandboxLanguage(raw = '') {
   const clean = String(raw || '').trim().toLowerCase();
   if (clean === 'py' || clean === 'python') return 'python';
@@ -145,21 +182,42 @@ export function sanitizeScratchFilename(rawName = '') {
   return safe;
 }
 
+/**
+ * Normalize a nested relative path inside the persistent Cloud VM /workspace.
+ * Allows clean nested paths like `scripts/di_solve.py` or `notes/summary.md`,
+ * while blocking traversal (`..`), leading `/`, backslashes, dotfiles/hidden dirs, and control chars.
+ */
+export function normalizeWorkspaceRelPath(rawPath = '', { allowEmpty = false } = {}) {
+  const raw = String(rawPath ?? '').trim();
+  if (!raw) return allowEmpty ? '' : '';
+  if (raw.length > 200 || raw.includes('\\') || /[\x00-\x1f\x7f]/.test(raw)) return null;
+  if (raw.startsWith('/')) return null;
+  const parts = raw.split('/').filter(Boolean);
+  if (!parts.length) return allowEmpty ? '' : null;
+  const cleanParts = [];
+  for (const part of parts) {
+    if (part === '.' || part === '..' || part.startsWith('.')) return null;
+    if (!/^[a-zA-Z0-9._-]{1,80}$/.test(part)) return null;
+    cleanParts.push(part);
+  }
+  return cleanParts.join('/');
+}
+
 const SANDBOX_TOOL_DEFS = [
   {
     name: 'wasm_run_python',
     description:
-      'Execute Python code safely in the student browser inside an isolated single-threaded WASM Worker (no network, ephemeral per-thread OPFS scratch). Use for exact multi-step Quantitative Aptitude / DI arithmetic, combinatorics, probability, statistical checks, or generating CSV/SVG/tables.',
+      'Execute Python 3 safely in the isolated workspace VM (or local browser WASM in Tier-0 offline mode). Workspace files saved here persist across steps and scheduled background routines.',
     parameters: {
       type: 'OBJECT',
       properties: {
         code: {
           type: 'STRING',
-          description: 'Self-contained Python 3 script to run in the isolated browser sandbox.',
+          description: 'Self-contained Python 3 script to run in the isolated sandbox.',
         },
         inputFiles: {
           type: 'OBJECT',
-          description: 'Optional map of filename -> UTF-8 text content mounted into /scratch.',
+          description: 'Optional map of filename -> UTF-8 text content mounted into /workspace.',
         },
         timeoutMs: {
           type: 'INTEGER',
@@ -172,17 +230,17 @@ const SANDBOX_TOOL_DEFS = [
   {
     name: 'wasm_run_js',
     description:
-      'Execute JavaScript safely in the student browser inside an isolated Web Worker (no DOM, no localStorage, no network, ephemeral per-thread OPFS scratch). Use for fast numeric verification, tabular permutations, financial formulas, or JSON/table generation.',
+      'Execute JavaScript (ES2022) safely in the isolated workspace VM (or local Web Worker in Tier-0 offline mode). Ideal for numeric verification, financial formulas, and generating tables/JSON artifacts.',
     parameters: {
       type: 'OBJECT',
       properties: {
         code: {
           type: 'STRING',
-          description: 'Self-contained ES2022 JavaScript snippet to run in the isolated browser sandbox.',
+          description: 'Self-contained ES2022 JavaScript snippet to run in the isolated sandbox.',
         },
         inputFiles: {
           type: 'OBJECT',
-          description: 'Optional map of filename -> UTF-8 text content mounted into scratch.',
+          description: 'Optional map of filename -> UTF-8 text content mounted into /workspace.',
         },
         timeoutMs: {
           type: 'INTEGER',
@@ -192,14 +250,118 @@ const SANDBOX_TOOL_DEFS = [
       required: ['code'],
     },
   },
+  {
+    name: 'vm_list_files',
+    description:
+      'List persistent files inside the Cloud VM /workspace directory (or a subdirectory). Files persist across turns, server restarts, and scheduled routines.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        dirPath: {
+          type: 'STRING',
+          description: 'Optional relative subdirectory path inside /workspace (empty for root).',
+        },
+      },
+    },
+  },
+  {
+    name: 'vm_read_file',
+    description:
+      'Read a UTF-8 file stored inside the persistent Cloud VM /workspace directory.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        path: {
+          type: 'STRING',
+          description: 'Relative file path inside /workspace (e.g. "notes/di-formulas.md").',
+        },
+        maxChars: {
+          type: 'INTEGER',
+          description: 'Maximum characters to return (default 16000).',
+        },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'vm_write_file',
+    description:
+      'Create or overwrite a UTF-8 file inside the persistent Cloud VM /workspace directory (scripts, CSV datasets, Markdown deliverables).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        path: {
+          type: 'STRING',
+          description: 'Relative file path inside /workspace (e.g. "artifacts/mock-report.md").',
+        },
+        content: {
+          type: 'STRING',
+          description: 'UTF-8 text content to write to the file.',
+        },
+      },
+      required: ['path', 'content'],
+    },
+  },
+  {
+    name: 'vm_edit_file',
+    description:
+      'Replace an exact text snippet inside an existing file in the persistent Cloud VM /workspace directory.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        path: {
+          type: 'STRING',
+          description: 'Relative file path inside /workspace.',
+        },
+        oldText: {
+          type: 'STRING',
+          description: 'Exact substring currently in the file to replace.',
+        },
+        newText: {
+          type: 'STRING',
+          description: 'Replacement UTF-8 text.',
+        },
+      },
+      required: ['path', 'oldText', 'newText'],
+    },
+  },
+  {
+    name: 'vm_exec',
+    description:
+      'Execute a safe allowlisted workspace utility or script command inside /workspace without a shell (supports python3, node, ls, cat, head, tail, wc, grep, mkdir, cp, mv, touch, pwd, stat, find).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        command: {
+          type: 'STRING',
+          description: 'Allowlisted binary name (e.g. "python3", "node", "ls", "grep", "wc").',
+        },
+        args: {
+          type: 'ARRAY',
+          description: 'Argument array passed directly without shell expansion.',
+        },
+        cwd: {
+          type: 'STRING',
+          description: 'Optional relative working directory inside /workspace.',
+        },
+        timeoutMs: {
+          type: 'INTEGER',
+          description: 'Execution timeout in milliseconds (1000-15000, default 8000).',
+        },
+      },
+      required: ['command'],
+    },
+  },
 ];
 
-export function getSandboxToolDeclarations() {
-  return SANDBOX_TOOL_DEFS.map(({ name, description, parameters }) => ({
-    name,
-    description,
-    parameters,
-  }));
+export function getSandboxToolDeclarations({ includeVmTools = true } = {}) {
+  return SANDBOX_TOOL_DEFS
+    .filter(d => includeVmTools || !VM_WORKSPACE_TOOL_NAMES.has(d.name))
+    .map(({ name, description, parameters }) => ({
+      name,
+      description,
+      parameters,
+    }));
 }
 
 export function getSandboxToolSchema(toolName = '') {
@@ -254,6 +416,64 @@ export function validateSandboxArgs(toolName = '', rawArgs = {}) {
     inputFiles: cleanFiles,
     timeoutMs: clampSandboxTimeout(rawArgs?.timeoutMs),
   };
+}
+
+export function validateVmToolArgs(toolName = '', rawArgs = {}) {
+  const name = String(toolName || '').trim();
+  const args = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {};
+  if (name === 'vm_list_files') {
+    const dir = normalizeWorkspaceRelPath(args.dirPath || '', { allowEmpty: true });
+    if (dir === null) return { ok: false, error: 'Invalid workspace directory path.' };
+    return { ok: true, dirPath: dir };
+  }
+  if (name === 'vm_read_file') {
+    const filePath = normalizeWorkspaceRelPath(args.path || '');
+    if (!filePath) return { ok: false, error: 'Valid workspace file path is required.' };
+    const maxChars = Math.max(256, Math.min(80_000, Math.round(Number(args.maxChars || 16_000) || 16_000)));
+    return { ok: true, path: filePath, maxChars };
+  }
+  if (name === 'vm_write_file') {
+    const filePath = normalizeWorkspaceRelPath(args.path || '');
+    if (!filePath) return { ok: false, error: 'Valid workspace file path is required.' };
+    if (typeof args.content !== 'string') return { ok: false, error: 'String content is required.' };
+    if (args.content.length > 400_000) return { ok: false, error: 'File content exceeds 400KB limit.' };
+    return { ok: true, path: filePath, content: args.content };
+  }
+  if (name === 'vm_edit_file') {
+    const filePath = normalizeWorkspaceRelPath(args.path || '');
+    if (!filePath) return { ok: false, error: 'Valid workspace file path is required.' };
+    const oldText = typeof args.oldText === 'string' ? args.oldText : '';
+    const newText = typeof args.newText === 'string' ? args.newText : '';
+    if (!oldText) return { ok: false, error: 'oldText string is required.' };
+    if (newText.length > 400_000) return { ok: false, error: 'Edited file content exceeds 400KB limit.' };
+    return { ok: true, path: filePath, oldText, newText };
+  }
+  if (name === 'vm_exec') {
+    const command = String(args.command || '').trim();
+    if (!VM_EXEC_ALLOWED_COMMANDS.has(command)) {
+      return { ok: false, error: `Command "${command || '(empty)'}" is not in the allowed workspace binary list.` };
+    }
+    const rawArgList = Array.isArray(args.args) ? args.args.slice(0, 24) : [];
+    const cleanArgs = [];
+    for (const a of rawArgList) {
+      const s = String(a ?? '');
+      if (s.length > 2000 || /\0/.test(s)) return { ok: false, error: 'Invalid argument in vm_exec.' };
+      if ((s.includes('..') && (s.includes('/') || s.includes('\\'))) || /^\/(etc|proc|sys|dev|var|usr|root|home)\b/i.test(s)) {
+        return { ok: false, error: 'Path argument outside workspace is not allowed.' };
+      }
+      cleanArgs.push(s);
+    }
+    const cwd = normalizeWorkspaceRelPath(args.cwd || '', { allowEmpty: true });
+    if (cwd === null) return { ok: false, error: 'Invalid cwd path.' };
+    return {
+      ok: true,
+      command,
+      args: cleanArgs,
+      cwd,
+      timeoutMs: clampSandboxTimeout(args.timeoutMs),
+    };
+  }
+  return { ok: false, error: `Unknown VM workspace tool "${name}".` };
 }
 
 export function buildSandboxClientToolRequest({
